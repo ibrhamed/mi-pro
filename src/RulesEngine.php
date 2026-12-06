@@ -659,8 +659,11 @@ final class RulesEngine
 
         $score = max(0, min(100, $score));
 
-        // Persist warnings and score
-        $this->pdo->beginTransaction();
+        // Persist warnings and score (inside the caller's transaction when one is open, e.g. migration 011)
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $del = $this->pdo->prepare('DELETE FROM wo_warnings WHERE work_order_id = :id');
             $del->execute([':id' => $workOrderId]);
@@ -687,9 +690,11 @@ final class RulesEngine
                 ':id'    => $workOrderId,
             ]);
 
-            $this->pdo->commit();
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;

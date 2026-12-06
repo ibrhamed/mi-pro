@@ -1,8 +1,8 @@
 # Migration 010 — رؤوس أوامر العمل من أولاب (OLAP) — نظام التوزيع
 
-- القاعدة: `mipro_test` — الوضع: **تطبيق** — 2026-12-06 12:55
+- القاعدة: `mipro_test` — الوضع: **تطبيق** — 2026-12-06 14:03
 - المخطط: اتطبق: `ALTER TABLE work_orders ADD COLUMN header_source ENUM('manual','olap') NOT NULL DEFAULT 'manual' AFTER price_list_ref, ADD COLUMN olap_synced_at DATETIME NULL AFTER header_source, ADD COLUMN office_name VARCHAR(200) NULL AFTER region, MODIFY COLUMN price_year SMALLINT UNSIGNED NULL DEFAULT 2026, ADD KEY idx_work_orders_scope (operational_stage, deleted_at, updated_at)`
-- أولاب: 22336 شغلانة على 18329 رقم أمر. الوقت: 3.32 ث.
+- أولاب: 22336 شغلانة على 18329 رقم أمر. الوقت: 3.53 ث.
 
 ## الملخص
 

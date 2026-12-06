@@ -218,6 +218,116 @@ $pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header', locatio
 echo "PASS [Suite AB - OLAP Work-Order Headers (migration 010, RN-001)]: 172 = 430 / 4400023690 / 2026 with 308010515 at 50/4, every matched order = OLAP, {$abHdr['n']} header-only rows outside the BOQ queues, idempotent, create reuses the OLAP row.\n";
 
 // -------------------------------------------------------------------------
+// SUITE AC: RN-007 / RN-008 — exactly ONE BOQ row per answered site question (migration 011, last pipeline step),
+//           order 172 R-04 trench duplicates archived, and saveSiteAnswer never adds a second row.
+// -------------------------------------------------------------------------
+$acExpect = ['Q-01' => ['308010515', 11.0], 'Q-02' => ['310000020', 15.0], 'Q-03' => ['310000021', 15.0], 'Q-04' => ['310000023', 15.0],
+    'Q-08' => ['307010101', 32.0], 'Q-09' => ['308020101', 9.0], 'Q-10' => ['308020203', 9.0]];
+$acRows = $pdo->query('SELECT id, item_code, quantity, contractor_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = 172')->fetchAll();
+$acBad = [];
+foreach ($acExpect as $acQ => [$acCode, $acQty]) {
+    $acSame = array_values(array_filter($acRows, static fn($r) => $r['item_code'] === $acCode));
+    $acOwn = array_values(array_filter($acRows, static fn($r) => $r['source_ref'] === 'أسئلة الموقع (' . $acQ . ')'));
+    if (count($acSame) !== 1 || abs((float)$acSame[0]['quantity'] - $acQty) > 0.0005 || count($acOwn) !== 1 || (int)$acOwn[0]['id'] !== (int)$acSame[0]['id']) {
+        $acBad[] = "{$acQ}/{$acCode}: " . json_encode(array_map(static fn($r) => [$r['id'], $r['quantity'], $r['source_ref']], $acSame), JSON_UNESCAPED_UNICODE);
+    }
+}
+assertTrue($acBad === [], 'RN-008 / 011: order 172 has exactly ONE row per answered question, 2026 code, quantity = the answer (' . implode('; ', $acBad) . ')');
+$acQ10Old = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '307020101' AND source_ref = 'أسئلة الموقع (Q-10)'")->fetchColumn();
+assertTrue($acQ10Old === 0, 'RN-008 / 011: the Q-10 answer no longer sits on 307020101 (RMU concrete base) — it is 308020203');
+$acArch = $pdo->query("SELECT original_id, item_code, quantity, migration, row_json FROM wo_boq_items_archive WHERE work_order_id = 172 AND original_id IN (1808, 2370, 2371, 3222) ORDER BY original_id")->fetchAll();
+$acArchOk = count($acArch) === 4 && array_reduce($acArch, static fn($ok, $a) => $ok && $a['migration'] === '011' && (int)(json_decode((string)$a['row_json'], true)['id'] ?? 0) === (int)$a['original_id'], true);
+$acGone = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id IN (1808, 2370, 2371, 3222)')->fetchColumn();
+assertTrue($acArchOk && $acGone === 0, 'RN-008 / 011: duplicate rows 1808 (308010515), 2370 (310000020), 2371 (310000023), 3222 (307010101) are in wo_boq_items_archive (full row JSON) and removed (' . count($acArch) . ' archived, ' . $acGone . ' left)');
+$acAns = $pdo->query("SELECT question_key, item_code, quantity FROM wo_site_answers WHERE work_order_id = 172 AND answer = 'yes' ORDER BY question_key")->fetchAll();
+$acAnsMap = array_column($acAns, 'item_code', 'question_key');
+$acWant = array_map(static fn($e) => $e[0], $acExpect);
+ksort($acWant);
+assertTrue($acAnsMap === $acWant && array_sum(array_column($acAns, 'quantity')) == 106, 'RN-007 / 011: order 172 answers kept (quantities untouched) and re-coded to the 2026 codes (' . json_encode($acAnsMap) . ')');
+$acRecoded = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.site_answer_recoded'")->fetchColumn();
+assertTrue($acRecoded === 7, "RN-007 / 011: every moved answer is audited old → new (data.site_answer_recoded = {$acRecoded})");
+$acTr = array_map('intval', $pdo->query('SELECT id FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
+$acTrArch = array_map('intval', $pdo->query("SELECT original_id FROM wo_trench_rows_archive WHERE work_order_id = 172 AND migration = '011' ORDER BY original_id")->fetchAll(PDO::FETCH_COLUMN));
+assertTrue($acTr === [237, 303, 304, 305] && $acTrArch === [302, 349, 350, 351, 352], 'R-04 / 011: order 172 trench duplicates 302, 349-351 and template row 352 archived; originals 237, 303-305 kept (' . json_encode([$acTr, $acTrArch]) . ')');
+$acSumRows = $pdo->query('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state FROM wo_boq_items WHERE work_order_id = 172')->fetchAll();
+$acSum = CalculationEngine::summarizeBoq($acSumRows);
+$acTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch();
+assertTrue(abs((float)$acTot['contractor_total'] - $acSum['contractor_subtotal']) < 0.01 && abs((float)$acTot['consultant_total'] - $acSum['consultant_subtotal']) < 0.01, 'RN-008 / 011: order 172 stored totals = its BOQ after the archive (' . json_encode([$acTot, $acSum['contractor_subtotal']]) . ')');
+assertTrue(is_file($root . '/docs/reports/migration011_mipro_test_apply.md'), 'RN-008 / 011: apply report written (docs/reports/migration011_mipro_test_apply.md)');
+
+// Idempotent: a real second run changes 0 rows (the apply report of the pipeline run is restored afterwards)
+$acSig = static fn(): string => (string)json_encode([
+    $pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, work_order_id, COALESCE(contract_item_id, 'N'), item_code, description, unit, quantity, COALESCE(contractor_unit_price, 'N'), COALESCE(consultant_unit_price, 'N'), contractor_line_total, source, COALESCE(source_ref, 'N'), verification_state, updated_at))) FROM wo_boq_items")->fetch(PDO::FETCH_NUM),
+    $pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, item_code, answer, quantity, updated_at))) FROM wo_site_answers")->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*), MAX(id) FROM wo_trench_rows')->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*), MAX(id) FROM wo_warnings')->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*), MAX(id) FROM audit_events')->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*) FROM wo_boq_items_archive')->fetchColumn(),
+    $pdo->query('SELECT COUNT(*) FROM wo_trench_rows_archive')->fetchColumn(),
+    $pdo->query("SELECT SUM(CRC32(CONCAT_WS('|', id, contractor_total, consultant_total, readiness_score, updated_at))) FROM work_orders WHERE operational_stage <> 'olap_header'")->fetchColumn(),
+]);
+$acReport = $root . '/docs/reports/migration011_mipro_test_apply.md';
+$acReportText = (string)file_get_contents($acReport);
+$acBefore = $acSig();
+$acOut = [];
+$acCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/011_site_answer_rows.php') . ' 2>&1', $acOut, $acCode);
+file_put_contents($acReport, $acReportText);
+$acLine = implode(' ', $acOut);
+assertTrue($acCode === 0 && str_contains($acLine, 'answers_moved=0 rows_synced=0 boq_archived=0 trench_archived=0 totals_fixed=0 rules_changed=0/') && $acSig() === $acBefore,
+    'RN-008 / 011: re-run is idempotent — 0 answers moved, 0 rows synced / archived, 0 totals or warnings changed, DB signature unchanged (' . $acLine . ')');
+
+// saveSiteAnswer: the same question answered twice = ONE row with the latest quantity; a stale posted code is
+// ignored (site_questions code for the contract year); an existing row of the item is reused; «no» archives the row.
+$acCat = new CatalogRepository($pdo);
+$acBoq = new BoqRepository($pdo);
+$acSvc = new SiteQuestionService($pdo, $acCat, $acBoq, new AuditLogger($pdo));
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555511'")->execute();
+$acWo = $abWoRepo->create(['wo_number' => '2026555511', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار 011'], $abAdminId);
+$acQ = static function (string $code) use ($pdo, $acWo): array {
+    $s = $pdo->prepare('SELECT id, item_code, quantity, source, source_ref, contractor_unit_price FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :c ORDER BY id');
+    $s->execute([':wo' => $acWo, ':c' => $code]);
+    return $s->fetchAll();
+};
+$acSvc->saveAnswer($acWo, 'Q-02', '311000016', 'yes', 3.0, $abAdminId, 'admin'); // stale 2021 code posted
+$acR1 = $acQ('310000020');
+$acSvc->saveAnswer($acWo, 'Q-02', '310000020', 'yes', 5.0, $abAdminId, 'admin');
+$acR2 = $acQ('310000020');
+$acA = $pdo->prepare("SELECT item_code, answer, quantity FROM wo_site_answers WHERE work_order_id = :wo AND question_key = 'Q-02'");
+$acA->execute([':wo' => $acWo]);
+$acAns2 = $acA->fetch();
+assertTrue(count($acR1) === 1 && (float)$acR1[0]['quantity'] === 3.0 && count($acR2) === 1 && (int)$acR2[0]['id'] === (int)$acR1[0]['id'] && (float)$acR2[0]['quantity'] === 5.0
+    && $acQ('311000016') === [] && $acAns2['item_code'] === '310000020' && (float)$acAns2['quantity'] === 5.0,
+    'RN-008 / saveSiteAnswer: Q-02 answered twice = ONE 310000020 row with the latest qty 5; the stale posted 2021 code 311000016 is ignored (' . json_encode([$acR1, $acR2, $acAns2]) . ')');
+$acEv = $pdo->prepare("SELECT after_json, reason FROM audit_events WHERE work_order_id = :wo AND event_type = 'site_question.answered' ORDER BY id LIMIT 1");
+$acEv->execute([':wo' => $acWo]);
+$acEvRow = $acEv->fetch();
+assertTrue(is_array($acEvRow) && (json_decode((string)$acEvRow['after_json'], true)['item_code'] ?? '') === '310000020' && str_contains((string)$acEvRow['reason'], '311000016'), 'RN-008 / saveSiteAnswer: the ignored posted code is logged in the answer audit event');
+$acBoq->addItem($acWo, ['contract_item_id' => null, 'item_code' => '310000021', 'description' => 'x', 'unit' => 'EA', 'quantity' => 2.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'rules', 'source_ref' => 'قالب اختبار'], $abAdminId);
+$acBoq->addItem($acWo, ['contract_item_id' => null, 'item_code' => '310000021', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'ocr', 'source_ref' => 'مقترح اختبار'], $abAdminId);
+$acPre = $acQ('310000021');
+$acSvc->saveAnswer($acWo, 'Q-03', '310000021', 'yes', 4.0, $abAdminId, 'admin');
+$acR3 = $acQ('310000021');
+$acDupArch = $pdo->prepare('SELECT migration, archived_by FROM wo_boq_items_archive WHERE work_order_id = :wo AND original_id = :id');
+$acDupArch->execute([':wo' => $acWo, ':id' => (int)$acPre[1]['id']]);
+$acDupA = $acDupArch->fetch();
+assertTrue(count($acPre) === 2 && count($acR3) === 1 && (int)$acR3[0]['id'] === (int)$acPre[0]['id'] && (float)$acR3[0]['quantity'] === 4.0 && $acR3[0]['source'] === 'manual'
+    && $acR3[0]['source_ref'] === 'أسئلة الموقع (Q-03)' && (float)$acR3[0]['contractor_unit_price'] === 200.0 && is_array($acDupA) && $acDupA['migration'] === null && (int)$acDupA['archived_by'] === $abAdminId,
+    'RN-008 / saveSiteAnswer: an existing 310000021 row is reused (qty 4, priced from the 2026 contract, owned by Q-03) and the extra duplicate is archived (' . json_encode([$acPre, $acR3, $acDupA]) . ')');
+$acSvc->saveAnswer($acWo, 'Q-02', '310000020', 'no', 0.0, $abAdminId, 'admin');
+$acNoArch = $pdo->prepare('SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = :wo AND original_id = :id');
+$acNoArch->execute([':wo' => $acWo, ':id' => (int)$acR2[0]['id']]);
+$acA->execute([':wo' => $acWo]);
+$acAnsNo = $acA->fetch();
+$acTotT = $pdo->prepare('SELECT contractor_total FROM work_orders WHERE id = :id');
+$acTotT->execute([':id' => $acWo]);
+assertTrue($acQ('310000020') === [] && (int)$acNoArch->fetchColumn() === 1 && $acAnsNo['answer'] === 'no' && (float)$acAnsNo['quantity'] === 0.0 && abs((float)$acTotT->fetchColumn() - 800.0) < 0.01,
+    'RN-008 / saveSiteAnswer: changing Q-02 to «no» archives its row and removes it; totals = the remaining Q-03 row (4 × 200)');
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $acWo]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $acWo]);
+echo "PASS [Suite AC - One BOQ Row per Site Answer (migration 011, RN-007/RN-008)]: 172 = one row each for 7 answered questions (2026 codes, user qty), 4 duplicates + 5 R-04 trench rows archived, answers re-coded, idempotent; saveSiteAnswer updates / reuses / archives instead of adding.\n";
+
+// -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------
 assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');

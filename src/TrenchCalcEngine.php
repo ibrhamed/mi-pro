@@ -610,6 +610,41 @@ final class TrenchCalcEngine
         return $map;
     }
 
+    /** source_ref of the BOQ row a site-question answer owns (one row per answered question, RN-008). */
+    public static function siteAnswerSourceRef(string $questionKey): string
+    {
+        return 'أسئلة الموقع (' . $questionKey . ')';
+    }
+
+    /**
+     * Item code of a site question for an order, resolved server-side from site_questions for the order's contract
+     * year (SiteQuestionService::codeForYear). Questions not in site_questions (dynamic Q-15 UDS) keep the given code.
+     *
+     * @param array<string, mixed> $order
+     * @return array{code:string, known:bool}
+     */
+    public function siteQuestionCodeForOrder(string $questionKey, array $order, string $givenCode): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM site_questions WHERE q_id = :q LIMIT 1');
+        $stmt->execute([':q' => $questionKey]);
+        $q = $stmt->fetch();
+        if (!is_array($q)) {
+            return ['code' => trim($givenCode), 'known' => false];
+        }
+        return ['code' => SiteQuestionService::codeForYear($q, CatalogRepository::detectPriceYear($order)), 'known' => true];
+    }
+
+    /**
+     * Records a site-question answer and keeps exactly ONE BOQ row for it (RN-007 / RN-008):
+     *  - the item code comes from site_questions for the order's contract year — a different posted code is ignored
+     *    (logged) so an answer can never land on a stale/wrong code;
+     *  - «yes» + qty > 0: the question's existing row (or an existing row of the same item) is updated to the answer's
+     *    quantity instead of adding a new one; duplicates of that item are archived (wo_boq_items_archive) then removed;
+     *  - «no» / qty 0: the question's own row is archived then removed.
+     * Runs in one transaction (or inside the caller's).
+     *
+     * @return array{item_code:string, code_mismatch:bool, action:string, kept_id:?int, archived:list<array<string, mixed>>, found:bool, before:?array<string, mixed>, after:?array<string, mixed>}
+     */
     public function saveSiteAnswer(
         int $workOrderId,
         string $questionKey,
@@ -617,45 +652,178 @@ final class TrenchCalcEngine
         string $answer,
         float $quantity,
         int $userId
-    ): void {
-        $stmt = $this->pdo->prepare("
-            INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by)
-            VALUES (:wo_id, :qkey, :code, :ans, :qty, :uid)
-            ON DUPLICATE KEY UPDATE
-                answer = VALUES(answer),
-                quantity = VALUES(quantity),
-                answered_by = VALUES(answered_by)
-        ");
-        $stmt->execute([
-            ':wo_id' => $workOrderId,
-            ':qkey'  => $questionKey,
-            ':code'  => $itemCode,
-            ':ans'   => $answer === 'yes' ? 'yes' : 'no',
-            ':qty'   => $answer === 'yes' ? max(0.0, round($quantity, 3)) : 0.0,
-            ':uid'   => $userId,
-        ]);
+    ): array {
+        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $orderStmt->execute([':id' => $workOrderId]);
+        $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+        $q = $this->siteQuestionCodeForOrder($questionKey, $order, $itemCode);
+        $mismatch = $q['known'] && trim($itemCode) !== '' && $q['code'] !== trim($itemCode);
+        if ($mismatch) {
+            error_log("MI PRO saveSiteAnswer: order {$workOrderId} {$questionKey} posted code " . trim($itemCode) . " ignored; site_questions code for the contract year = {$q['code']}");
+        }
+        $isYes = $answer === 'yes';
+        $qty = $isYes ? max(0.0, round($quantity, 3)) : 0.0;
 
-        // If answered YES with positive quantity, add/update corresponding BOQ item via unified PricingService (NULL-safe!)
-        // P0-2: questions without a contract item («بدون بند تعاقدي») record the answer only, never a BOQ line
-        if ($answer === 'yes' && $quantity > 0 && trim($itemCode) !== '') {
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            // P0-2: questions without a contract item («بدون بند تعاقدي») record the answer only, never a BOQ line
+            $sync = $this->syncSiteAnswerBoqRow($workOrderId, $questionKey, $q['code'], $isYes, $qty, $userId, null, $order);
+            $stmt = $this->pdo->prepare("
+                INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by)
+                VALUES (:wo_id, :qkey, :code, :ans, :qty, :uid)
+                ON DUPLICATE KEY UPDATE
+                    item_code = VALUES(item_code),
+                    answer = VALUES(answer),
+                    quantity = VALUES(quantity),
+                    answered_by = VALUES(answered_by)
+            ");
+            $stmt->execute([
+                ':wo_id' => $workOrderId,
+                ':qkey'  => $questionKey,
+                ':code'  => $sync['item_code'],
+                ':ans'   => $isYes ? 'yes' : 'no',
+                ':qty'   => $qty,
+                ':uid'   => $userId,
+            ]);
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        return $sync + ['code_mismatch' => $mismatch];
+    }
+
+    /**
+     * RN-007 / RN-008 core, shared by saveSiteAnswer and migration 011: makes the BOQ hold exactly ONE row for an
+     * answered site question. `$code` = the question's code for the order's year (already resolved by the caller).
+     * Kept row = the question's own row (source_ref «أسئلة الموقع (Q-xx)», newest), else the oldest row of the same
+     * item; it is re-linked to the catalog item of the order's contract (code / description / unit / prices) and gets
+     * quantity = the answer. Every other row of the question or of that item is archived then removed. Rows owned by
+     * ANOTHER question are never touched here (they are re-coded by their own answer). No change when already in shape
+     * (idempotent). Removal needs the archive table (migration 011): before it exists, duplicates are left in place.
+     *
+     * @param array<string, mixed>|null $order work_orders row (loaded when null)
+     * @return array{item_code:string, action:string, kept_id:?int, archived:list<array<string, mixed>>, found:bool, before:?array<string, mixed>, after:?array<string, mixed>}
+     */
+    public function syncSiteAnswerBoqRow(
+        int $workOrderId,
+        string $questionKey,
+        string $code,
+        bool $yes,
+        float $quantity,
+        int $userId,
+        ?string $migration = null,
+        ?array $order = null
+    ): array {
+        if ($order === null) {
             $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
             $orderStmt->execute([':id' => $workOrderId]);
             $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
-            $pricing = new PricingService($this->catalogRepo);
-            $resolved = $pricing->resolveItemForOrder($itemCode, $order, "بند سؤال الموقع {$itemCode}", 'EA');
-            $this->boqRepo->addItem($workOrderId, [
+        }
+        $code = trim($code);
+        $ref = self::siteAnswerSourceRef($questionKey);
+        $rowsStmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id ASC');
+        $rowsStmt->execute([':wo' => $workOrderId]);
+        $rows = $rowsStmt->fetchAll();
+        $own = array_values(array_filter($rows, static fn(array $r): bool => (string)($r['source_ref'] ?? '') === $ref));
+        $canArchive = (new RowArchive($this->pdo))->isReady('wo_boq_items');
+        $actor = $migration === null ? $userId : null;
+        $tag = $migration !== null ? " (migration {$migration})" : '';
+        $archived = [];
+        $archive = function (array $r, string $reason) use ($workOrderId, $actor, $migration, &$archived): void {
+            $row = $this->boqRepo->archiveItem($workOrderId, (int)$r['id'], $reason, $actor, $migration);
+            if ($row !== null) {
+                $archived[] = $row;
+            }
+        };
+        $snap = static fn(?array $r): ?array => $r === null ? null : [
+            'id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'quantity' => (float)$r['quantity'],
+            'contractor_unit_price' => $r['contractor_unit_price'], 'consultant_unit_price' => $r['consultant_unit_price'],
+            'source' => (string)$r['source'], 'source_ref' => $r['source_ref'],
+        ];
+
+        if (!$yes || $quantity <= 0 || $code === '') {
+            if ($own === []) {
+                return ['item_code' => $code, 'action' => 'none', 'kept_id' => null, 'archived' => [], 'found' => false, 'before' => null, 'after' => null];
+            }
+            if (!$canArchive) {
+                return ['item_code' => $code, 'action' => 'kept_no_archive', 'kept_id' => null, 'archived' => [], 'found' => false, 'before' => $snap($own[0]), 'after' => null];
+            }
+            foreach ($own as $r) {
+                $archive($r, "RN-008: إجابة {$questionKey} بقت «لا» / صفر — صف السؤال اتأرشف{$tag}");
+            }
+            return ['item_code' => $code, 'action' => 'archived', 'kept_id' => null, 'archived' => $archived, 'found' => false, 'before' => $snap($own[0]), 'after' => null];
+        }
+
+        $resolved = (new PricingService($this->catalogRepo))->resolveItemForOrder($code, $order, "بند سؤال الموقع {$code}", 'EA');
+        $target = (string)$resolved['target_code'];
+        $otherQuestion = static fn(array $r): bool => str_starts_with((string)($r['source_ref'] ?? ''), 'أسئلة الموقع (') && (string)$r['source_ref'] !== $ref;
+        $same = array_values(array_filter($rows, static fn(array $r): bool => (string)$r['item_code'] === $target
+            && (string)($r['source_ref'] ?? '') !== $ref && !$otherQuestion($r)));
+        $keep = $own !== [] ? $own[count($own) - 1] : ($same[0] ?? null);
+        $before = $snap($keep);
+
+        if ($canArchive && $keep !== null) {
+            foreach (array_merge($own, $same) as $r) {
+                if ((int)$r['id'] !== (int)$keep['id']) {
+                    $archive($r, "RN-008: مكرر لبند إجابة {$questionKey} ({$target}) — المحتفظ به الصف #{$keep['id']}{$tag}");
+                }
+            }
+        }
+
+        if ($keep === null) {
+            $id = $this->boqRepo->addItem($workOrderId, [
                 'contract_item_id'      => $resolved['catalog_id'],
-                'item_code'             => $resolved['target_code'],
-                'description'           => $resolved['description'] ?? "بند سؤال الموقع {$itemCode}",
+                'item_code'             => $target,
+                'description'           => $resolved['description'] ?? "بند سؤال الموقع {$code}",
                 'unit'                  => $resolved['unit'] ?? 'EA',
                 'quantity'              => $quantity,
                 'contractor_unit_price' => $resolved['contractor_price'],
                 'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'manual',
-                'source_ref'            => 'أسئلة الموقع (' . $questionKey . ')',
+                'source_ref'            => $ref,
                 'notes'                 => 'مضاف من أسئلة الموقع (' . $questionKey . ')',
             ], $userId);
+            $added = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE id = :id');
+            $added->execute([':id' => $id]);
+            return ['item_code' => $target, 'action' => 'added', 'kept_id' => $id, 'archived' => $archived, 'found' => $resolved['found'], 'before' => null, 'after' => $snap($added->fetch() ?: null)];
         }
+
+        $changed = false;
+        $kId = (int)$keep['id'];
+        $cid = $resolved['found'] ? $resolved['catalog_id'] : ($keep['contract_item_id'] !== null ? (int)$keep['contract_item_id'] : null);
+        $kCode = $resolved['found'] ? $target : (string)$keep['item_code'];
+        $kDesc = $resolved['found'] ? (string)$resolved['description'] : (string)$keep['description'];
+        $kUnit = $resolved['found'] ? (string)$resolved['unit'] : (string)$keep['unit'];
+        if ((int)($keep['contract_item_id'] ?? 0) !== (int)($cid ?? 0) || (string)$keep['item_code'] !== $kCode
+            || (string)$keep['description'] !== $kDesc || (string)$keep['unit'] !== $kUnit
+            || (string)($keep['source_ref'] ?? '') !== $ref || (string)$keep['source'] !== 'manual') {
+            $this->boqRepo->relinkItem($workOrderId, $kId, $cid, $kCode, $kDesc, $kUnit, $ref, 'manual');
+            $changed = true;
+        }
+        $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $cP = $resolved['found'] ? $price($resolved['contractor_price']) : $price($keep['contractor_unit_price']);
+        $sP = $resolved['found'] ? $price($resolved['consultant_price']) : $price($keep['consultant_unit_price']);
+        if (abs((float)$keep['quantity'] - round($quantity, 3)) > 0.0005
+            || $price($keep['contractor_unit_price']) !== $cP || $price($keep['consultant_unit_price']) !== $sP) {
+            $this->boqRepo->updateItem($workOrderId, $kId, $quantity, $cP, $sP, (string)($keep['notes'] ?? ''), $actor);
+            $changed = true;
+        } elseif ($changed || $archived !== []) {
+            $this->boqRepo->recalculateTotals($workOrderId);
+        }
+        $after = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE id = :id');
+        $after->execute([':id' => $kId]);
+
+        return ['item_code' => $kCode, 'action' => $changed ? 'updated' : 'unchanged', 'kept_id' => $kId, 'archived' => $archived,
+            'found' => $resolved['found'], 'before' => $before, 'after' => $snap($after->fetch() ?: null)];
     }
 
     /**

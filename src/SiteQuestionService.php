@@ -78,6 +78,19 @@ final class SiteQuestionService
     }
 
     /**
+     * The contract item code of a site_questions row for a price-list year (2021 → item_code_2021, else item_code_2026,
+     * each falling back to the other). '' = question without a contract item («بدون بند تعاقدي», P0-2).
+     *
+     * @param array<string, mixed> $question site_questions row
+     */
+    public static function codeForYear(array $question, int $priceYear): string
+    {
+        $c21 = trim((string)($question['item_code_2021'] ?? ''));
+        $c26 = trim((string)($question['item_code_2026'] ?? ''));
+        return $priceYear === 2021 ? ($c21 !== '' ? $c21 : $c26) : ($c26 !== '' ? $c26 : $c21);
+    }
+
+    /**
      * Builds the full list of applicable Site Questions (Q-01..Q-14 + dynamic Q-15 from unexecuted UDS items)
      * enriched with suggested quantities from order documents, materials, trenches & drawing counts,
      * plus saved engineer answers.
@@ -192,9 +205,7 @@ final class SiteQuestionService
             }
 
             $qid = (string)$q['q_id'];
-            $itemCode = $priceYear === 2021
-                ? ((string)$q['item_code_2021'] ?: (string)$q['item_code_2026'])
-                : ((string)$q['item_code_2026'] ?: (string)$q['item_code_2021']);
+            $itemCode = self::codeForYear($q, $priceYear);
 
             $suggestedQty = null;
             $suggestedTier = null;
@@ -411,15 +422,17 @@ final class SiteQuestionService
         string $actorRole
     ): void {
         $trenchCalc = new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo);
-        $trenchCalc->saveSiteAnswer($workOrderId, $qId, $itemCode, $answer, $quantity, $userId);
+        $res = $trenchCalc->saveSiteAnswer($workOrderId, $qId, $itemCode, $answer, $quantity, $userId);
         $this->auditLogger->log(
             $workOrderId,
             'site_question.answered',
             $userId,
             $actorRole,
             ['q_id' => $qId, 'item_code' => $itemCode],
-            ['answer' => $answer, 'quantity' => $answer === 'yes' ? $quantity : 0.0],
+            ['answer' => $answer, 'quantity' => $answer === 'yes' ? $quantity : 0.0, 'item_code' => $res['item_code'],
+                'boq_action' => $res['action'], 'boq_row_id' => $res['kept_id'], 'archived_row_ids' => array_column($res['archived'], 'id')],
             "إجابة سؤال الموقع {$qId}: " . ($answer === 'yes' ? "نعم ({$quantity})" : 'لا')
+                . ($res['code_mismatch'] ? " — الكود المرسل {$itemCode} اتجاهل، كود السؤال لسنة العقد {$res['item_code']}" : '')
         );
     }
 
@@ -440,7 +453,7 @@ final class SiteQuestionService
                     $stmt = $this->pdo->prepare("
                         INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by)
                         VALUES (:wo, :qk, :ic, 'yes', :qty, :uid)
-                        ON DUPLICATE KEY UPDATE answer = 'yes', quantity = VALUES(quantity), answered_by = VALUES(answered_by)
+                        ON DUPLICATE KEY UPDATE item_code = VALUES(item_code), answer = 'yes', quantity = VALUES(quantity), answered_by = VALUES(answered_by)
                     ");
                     $stmt->execute([
                         ':wo'  => $workOrderId,

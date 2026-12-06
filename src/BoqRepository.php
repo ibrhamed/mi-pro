@@ -115,7 +115,10 @@ final class BoqRepository
         $verifiedBy = $vState === 'user_reviewed' ? $userId : null;
         $verifiedAt = $vState === 'user_reviewed' ? date('Y-m-d H:i:s') : null;
 
-        $this->pdo->beginTransaction();
+        $ownTx = !$this->pdo->inTransaction(); // nested in a caller's transaction (migration 011, saveSiteAnswer)
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $stmt = $this->pdo->prepare("
                 INSERT INTO wo_boq_items (
@@ -157,11 +160,13 @@ final class BoqRepository
 
             $id = (int)$this->pdo->lastInsertId();
             $this->recalculateTotalsInTx($workOrderId);
-            $this->pdo->commit();
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
 
             return $id;
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;
@@ -187,7 +192,10 @@ final class BoqRepository
         $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;
         $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
 
-        $this->pdo->beginTransaction();
+        $ownTx = !$this->pdo->inTransaction(); // nested in a caller's transaction (migration 011, saveSiteAnswer)
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $stmt = $this->pdo->prepare("
                 UPDATE wo_boq_items
@@ -215,9 +223,11 @@ final class BoqRepository
             ]);
 
             $this->recalculateTotalsInTx($workOrderId);
-            $this->pdo->commit();
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;
@@ -400,7 +410,10 @@ final class BoqRepository
 
     public function deleteItem(int $workOrderId, int $itemId): void
     {
-        $this->pdo->beginTransaction();
+        $ownTx = !$this->pdo->inTransaction(); // nested in a caller's transaction (migration 011, saveSiteAnswer)
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $stmt = $this->pdo->prepare('DELETE FROM wo_boq_items WHERE id = :id AND work_order_id = :work_order_id');
             $stmt->execute([
@@ -409,13 +422,72 @@ final class BoqRepository
             ]);
 
             $this->recalculateTotalsInTx($workOrderId);
-            $this->pdo->commit();
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;
         }
+    }
+
+    /**
+     * RN-008: removes a BOQ row only after copying it in full into wo_boq_items_archive (RowArchive), then deleteItem
+     * (totals recalculated). Returns the archived row, or null when it no longer exists on that order.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function archiveItem(int $workOrderId, int $itemId, string $reason, ?int $userId = null, ?string $migration = null): ?array
+    {
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $row = (new RowArchive($this->pdo))->archive('wo_boq_items', $itemId, $workOrderId, $reason, $userId, $migration);
+            if ($row !== null) {
+                $this->deleteItem($workOrderId, $itemId);
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $row;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Re-links a BOQ row to a resolved catalog item (code / description / unit for the order's contract year) and
+     * optionally re-assigns its source_ref / source. Quantity and prices go through updateItem. Returns true when it changed.
+     */
+    public function relinkItem(int $workOrderId, int $itemId, ?int $catalogId, string $itemCode, string $description, string $unit, ?string $sourceRef = null, ?string $source = null): bool
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET contract_item_id = :cid, item_code = :code, description = :d, unit = :u,
+                price_source = IF(:cid2 IS NULL, price_source, 'contract'),
+                source_ref = COALESCE(:sref, source_ref),
+                source = COALESCE(:src, source)
+            WHERE id = :id AND work_order_id = :wo
+        ");
+        $stmt->execute([
+            ':cid'  => $catalogId,
+            ':cid2' => $catalogId,
+            ':code' => $itemCode,
+            ':d'    => $description,
+            ':u'    => $unit,
+            ':sref' => $sourceRef,
+            ':src'  => $source,
+            ':id'   => $itemId,
+            ':wo'   => $workOrderId,
+        ]);
+        return $stmt->rowCount() > 0;
     }
 
     public function recalculateTotals(int $workOrderId): void

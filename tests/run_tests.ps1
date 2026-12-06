@@ -39,13 +39,15 @@ $env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics 
 #         so the suites test exactly the state the one-time live apply will produce. Live mi_pro is never touched.
 #         RN-001: 010 (OLAP headers: contract, type, year) runs BEFORE 005/008, so their code and price corrections
 #         are made on the order's corrected contract. 010 needs the staged OLAP data (007 + import) and the 009 key.
+#         RN-007/RN-008: 011 (one BOQ row per answered site question, R-04 archive, rules re-evaluated) runs LAST.
 $pendingSteps = @(
     'database\migrations\007_olap_staging.php',
     'scripts\import_olap.php',
     'database\migrations\009_work_order_composite_key.php',
     'database\migrations\010_olap_work_order_headers.php',
     'database\migrations\005_p02_question_codes_and_catalog.php',
-    'database\migrations\008_catalog_2021_completion.php'
+    'database\migrations\008_catalog_2021_completion.php',
+    'database\migrations\011_site_answer_rows.php'
 )
 foreach ($step in $pendingSteps) {
     & $php (Join-Path $root $step)
