@@ -234,9 +234,19 @@ if (Auth::mustChangePassword()) {
     Helpers::redirect('/account/password');
 }
 
-// Home -> /orders
+// Home -> /today ("عملي اليوم" mobile-first decision hub)
 if ($routePath === '/') {
-    Helpers::redirect('/orders');
+    Helpers::redirect('/today');
+}
+
+if ($routePath === '/today' && $method === 'GET') {
+    $renderPage('today/index', [
+        'pageTitle'  => 'عملي اليوم',
+        'cards'      => $dashRepo->getTodayDecisionCards(24),
+        'recentAuto' => $dashRepo->getRecentAutoActivity(12),
+        'pipeline'   => $woRepo->getExecutivePipelineSummary(),
+    ], 'today');
+    exit;
 }
 
 // -------------------------------------------------------------------------

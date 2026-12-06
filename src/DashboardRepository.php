@@ -229,4 +229,99 @@ final class DashboardRepository
             'critical_orders' => $critical,
         ];
     }
+
+    /**
+     * Builds prioritized semantic decision cards for the /today ("عملي اليوم") mobile-first hub.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getTodayDecisionCards(int $limit = 18): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT wo.id, wo.wo_number, wo.wo_type, wo.contract_no, wo.location,
+                   wo.status, wo.operational_stage, wo.readiness_score,
+                   wo.contractor_total, wo.updated_at,
+                   (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_cnt,
+                   (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'warning') AS warn_cnt,
+                   (SELECT w.rule_code FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_rule,
+                   (SELECT w.title FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_title,
+                   (SELECT w.details FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_details,
+                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_cnt,
+                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
+                   (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS doc_cnt
+            FROM work_orders wo
+            WHERE wo.deleted_at IS NULL AND wo.status <> 'approved'
+            ORDER BY err_cnt DESC, unverified_cnt DESC, wo.contractor_total DESC, wo.updated_at DESC
+            LIMIT :lim
+        ");
+        $stmt->bindValue(':lim', max(1, min(50, $limit)), PDO::PARAM_INT);
+        $stmt->execute();
+
+        $cards = [];
+        foreach ($stmt->fetchAll() as $r) {
+            $errs = (int)$r['err_cnt'];
+            $unv  = (int)$r['unverified_cnt'];
+            $boq  = (int)$r['boq_cnt'];
+            $docs = (int)$r['doc_cnt'];
+
+            if ($errs > 0) {
+                $tone = 'red';
+                $toneLabel = "مانع اعتماد ({$errs})";
+                $headline = (string)($r['top_title'] ?: 'توجد أخطاء حرجة تمنع الاعتماد');
+                $why = (string)($r['top_details'] ?: 'راجع تنبيهات القواعد وأغلق الموانع قبل الاعتماد.');
+                $cta = 'حل المانع الآن';
+                $targetTab = 'review';
+            } elseif ($unv > 0) {
+                $tone = 'amber';
+                $toneLabel = "بانتظار تأكيد D-09 ({$unv})";
+                $headline = "{$unv} بند مستخرج آلياً بانتظار تأكيدك البشري";
+                $why = 'قاعدة D-09: لا يُعتمد أي بند مستخرج تلقائياً دون مراجعتك وتأكيدك المباشر.';
+                $cta = 'راجع وأكّد';
+                $targetTab = 'review';
+            } elseif ($boq === 0) {
+                $tone = 'blue';
+                $toneLabel = $docs > 0 ? 'مرفقات جاهزة للحصر' : 'بانتظار الملفات';
+                $headline = $docs > 0 ? "تم رفع {$docs} مستند — جاهز لحساب الكميات تلقائياً" : 'ارفع ملفات الأمر (الكروكي / SAP / UDS) للبدء';
+                $why = $docs > 0 ? 'يمكنك تشغيل «التجهيز التلقائي» لتوليد الحفريات والمقترحات فوراً.' : 'ارمي الملفات ليلتقط النظام البيانات ويجهز مسودة المقايسة.';
+                $cta = $docs > 0 ? 'جهّز المقايسة' : 'ارفع الملفات';
+                $targetTab = $docs > 0 ? 'quantities' : 'documents';
+            } else {
+                $tone = 'teal';
+                $toneLabel = 'جاهز للاعتماد';
+                $headline = 'لا توجد موانع حرجة — المقايسة جاهزة للمراجعة النهائية والاعتماد';
+                $why = 'كل البنود مؤكدة ومسعّرة؛ تحقق من أسئلة الموقع ثم اعتمد الحزمة.';
+                $cta = 'اعتمد وجهّز الحزمة';
+                $targetTab = 'review';
+            }
+
+            $r['tone']       = $tone;
+            $r['tone_label'] = $toneLabel;
+            $r['headline']   = $headline;
+            $r['why_text']   = $why;
+            $r['cta_label']  = $cta;
+            $r['target_tab'] = $targetTab;
+            $cards[] = $r;
+        }
+        return $cards;
+    }
+
+    /**
+     * Returns recent automated actions for the "اتعمل تلقائي" feed on /today.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getRecentAutoActivity(int $limit = 10): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT a.id, a.work_order_id, a.event_type, a.note, a.created_at,
+                   wo.wo_number
+            FROM audit_events a
+            LEFT JOIN work_orders wo ON wo.id = a.work_order_id
+            ORDER BY a.id DESC
+            LIMIT :lim
+        ");
+        $stmt->bindValue(':lim', max(1, min(30, $limit)), PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll();
+    }
 }

@@ -42,9 +42,139 @@ $suggestedABCount = count(array_filter($unansweredQs, static fn(array $q): bool 
 $remainingItemsCount = count($blockingWarnings) + count($unansweredQs) + count($unverifiedBoqItems);
 $topSuggestions = array_slice($smartSuggestions, 0, 12);
 $extraSuggestions = array_slice($smartSuggestions, 12);
+
+// Build Unified 1-of-N Focused Decision Queue (Blockers -> Site Questions -> B/C Suggestions -> Bulk D-09)
+$decisionQueue = [];
+foreach ($blockingWarnings as $bw) {
+    $decisionQueue[] = [
+        'kind'    => 'blocker',
+        'tone'    => 'red',
+        'badge'   => 'مانع اعتماد · ' . (string)$bw['rule_code'],
+        'title'   => (string)$bw['title'],
+        'now'     => 'حرج (يمنع الاعتماد)',
+        'target'  => 'معالجة أو قرار مهندس موثق',
+        'impact'  => 'بوابة الاعتماد',
+        'why'     => (string)$bw['details'],
+        'jump'    => '#box-a-warnings',
+        'cta'     => 'اذهب لمعالجة المانع ↓',
+    ];
+}
+foreach ($unansweredQs as $uq) {
+    $qSug = (float)($uq['suggested_qty'] ?? 0);
+    $decisionQueue[] = [
+        'kind'    => 'question',
+        'tone'    => 'blue',
+        'badge'   => 'سؤال موقع · ' . (string)$uq['q_code'],
+        'title'   => (string)$uq['question_text'],
+        'now'     => 'بلا إجابة',
+        'target'  => $qSug > 0 ? ('مقترح: ' . $qSug . ' ' . (string)($uq['unit'] ?? '')) : 'نعم / لا (بناءً على الواقع)',
+        'impact'  => (string)($uq['item_code'] ?: 'تدقيق موقع'),
+        'why'     => (string)($uq['evidence_note'] ?: 'سؤال ميداني إلزامي قبل الاعتماد للتأكد من عدم نسيان بنود منفذة.'),
+        'jump'    => '#box-b-questions',
+        'cta'     => 'أجب على السؤال ↓',
+    ];
+}
+foreach (array_slice($smartSuggestions, 0, 8) as $sq) {
+    $decisionQueue[] = [
+        'kind'    => 'suggestion',
+        'tone'    => 'amber',
+        'badge'   => 'اقتراح ذكي · فئة ' . (string)($sq['confidence_tier'] ?? 'B') . ' (' . (string)($sq['source_id'] ?? 'S-01') . ')',
+        'title'   => (string)$sq['item_code'] . ' — ' . (string)$sq['description'],
+        'now'     => 'غير مضاف',
+        'target'  => (string)$sq['quantity'] . ' ' . (string)$sq['unit'],
+        'impact'  => number_format((float)$sq['estimated_total'], 2) . ' ر.س',
+        'why'     => (string)$sq['reason'],
+        'jump'    => '#box-c-suggestions',
+        'cta'     => 'طبّق أو ارفض ↓',
+    ];
+}
+if ($unverifiedBoqItems !== []) {
+    $decisionQueue[] = [
+        'kind'    => 'verify',
+        'tone'    => 'amber',
+        'badge'   => 'بوابة D-09 · فئة A',
+        'title'   => count($unverifiedBoqItems) . ' بند مستخرج آلياً بانتظار تأكيدك البشري',
+        'now'     => count($unverifiedBoqItems) . ' غير مؤكد',
+        'target'  => 'تأكيد بشري بالجملة أو بجانب المصدر',
+        'impact'  => 'فتح بوابة الاعتماد',
+        'why'     => 'بوابة D-09 ثابتة: لا يدخل أي بند الإصدار المعتمد بدون تأكيدك.',
+        'jump'    => '#box-d-verify',
+        'cta'     => 'انتقل للتأكيد الآن ↓',
+    ];
+}
 ?>
 <div class="review-layout">
     <div>
+        <?php if (!$isLocked && $decisionQueue !== []): ?>
+            <!-- Focused 1-of-N Decision Card (OrderDecide) -->
+            <section class="sub-card" id="focused-decision-card" style="border-right:5px solid var(--sem-red); background:var(--surface); margin-bottom:1rem; box-shadow:var(--shadow-sm);">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.55rem;">
+                    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                        <span class="badge badge-neutral num" id="dq-counter">1 من <?= Security::e(count($decisionQueue)) ?></span>
+                        <span class="badge badge-error" id="dq-badge"><?= Security::e($decisionQueue[0]['badge']) ?></span>
+                    </div>
+                    <div style="display:flex; gap:0.35rem;">
+                        <button type="button" class="btn btn-secondary btn-sm" id="dq-prev" title="السابق">→ السابق</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="dq-next" title="التالي">التالي ←</button>
+                    </div>
+                </div>
+
+                <h2 class="card-title" id="dq-title" style="font-size:1.05rem; margin-bottom:0.65rem;"><?= Security::e($decisionQueue[0]['title']) ?></h2>
+
+                <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:0.55rem; margin-bottom:0.65rem;">
+                    <div style="padding:0.5rem 0.65rem; border-radius:9px; background:var(--surface-muted); border:1px solid var(--border);">
+                        <div class="form-hint">الآن</div>
+                        <strong id="dq-now" style="font-size:0.88rem;"><?= Security::e($decisionQueue[0]['now']) ?></strong>
+                    </div>
+                    <div style="padding:0.5rem 0.65rem; border-radius:9px; background:var(--surface-muted); border:1px solid var(--border);">
+                        <div class="form-hint">المقترح / المطلوب</div>
+                        <strong id="dq-target" style="font-size:0.88rem; color:var(--brand);"><?= Security::e($decisionQueue[0]['target']) ?></strong>
+                    </div>
+                    <div style="padding:0.5rem 0.65rem; border-radius:9px; background:var(--surface-muted); border:1px solid var(--border);">
+                        <div class="form-hint">الأثر المالي / البوابة</div>
+                        <strong id="dq-impact" class="num" style="font-size:0.88rem;"><?= Security::e($decisionQueue[0]['impact']) ?></strong>
+                    </div>
+                </div>
+
+                <div id="dq-why-panel" style="display:none; padding:0.6rem 0.75rem; border-radius:9px; background:var(--surface-muted); border:1px dashed var(--border-strong); margin-bottom:0.65rem; font-size:0.86rem; color:var(--text-muted);">
+                    <strong style="color:var(--text);">لماذا والمرجع:</strong> <span id="dq-why"><?= Security::e($decisionQueue[0]['why']) ?></span>
+                </div>
+
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                    <a id="dq-cta" class="btn btn-primary btn-sm" href="<?= Security::e($decisionQueue[0]['jump']) ?>"><?= Security::e($decisionQueue[0]['cta']) ?></a>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="var p=document.getElementById('dq-why-panel'); p.style.display=(p.style.display==='none'?'block':'none');">ليه؟ والمرجع</button>
+                </div>
+            </section>
+            <script>
+            (function(){
+                var q = <?= json_encode($decisionQueue, JSON_UNESCAPED_UNICODE) ?>;
+                if (!q || !q.length) return;
+                var idx = 0;
+                var card = document.getElementById('focused-decision-card');
+                var colors = {red:'var(--sem-red)', amber:'var(--sem-amber)', blue:'var(--sem-blue)', teal:'var(--sem-teal)'};
+                var badgeCls = {red:'badge badge-error', amber:'badge badge-review', blue:'badge badge-ready', teal:'badge badge-approved'};
+                function render(){
+                    var it = q[idx];
+                    card.style.borderRightColor = colors[it.tone] || 'var(--brand)';
+                    document.getElementById('dq-counter').textContent = (idx + 1) + ' من ' + q.length;
+                    var b = document.getElementById('dq-badge');
+                    b.textContent = it.badge;
+                    b.className = badgeCls[it.tone] || 'badge badge-neutral';
+                    document.getElementById('dq-title').textContent = it.title;
+                    document.getElementById('dq-now').textContent = it.now;
+                    document.getElementById('dq-target').textContent = it.target;
+                    document.getElementById('dq-impact').textContent = it.impact;
+                    document.getElementById('dq-why').textContent = it.why;
+                    var cta = document.getElementById('dq-cta');
+                    cta.href = it.jump;
+                    cta.textContent = it.cta;
+                }
+                document.getElementById('dq-next').addEventListener('click', function(){ idx = (idx + 1) % q.length; render(); });
+                document.getElementById('dq-prev').addEventListener('click', function(){ idx = (idx - 1 + q.length) % q.length; render(); });
+            })();
+            </script>
+        <?php endif; ?>
+
         <!-- Rule Version Recalculation Proposals Banner (قديم ← جديد — Spec §8 / AC-08) -->
         <?php if (!$isLocked && $pendingProposals !== [] && Auth::can('orders.edit')): ?>
             <div class="sub-card" style="border-right:4px solid #d97706; background:#fffbeb; margin-bottom:1rem;">
@@ -88,7 +218,7 @@ $extraSuggestions = array_slice($smartSuggestions, 12);
         <!-- ================================================================= -->
         <!-- الصندوق (أ): تنبيهات تمنع الاعتماد (V / D-09 / V-20..V-34)        -->
         <!-- ================================================================= -->
-        <div class="sub-card" style="border-right:4px solid <?= $blockingWarnings !== [] ? 'var(--danger-text,#b91c1c)' : 'var(--brand)' ?>; margin-bottom:1rem;">
+        <div id="box-a-warnings" class="sub-card" style="border-right:4px solid <?= $blockingWarnings !== [] ? 'var(--danger-text,#b91c1c)' : 'var(--brand)' ?>; margin-bottom:1rem;">
             <div class="section-toolbar" style="margin-bottom:0.65rem;">
                 <div>
                     <h2 class="card-title">
@@ -172,7 +302,7 @@ $extraSuggestions = array_slice($smartSuggestions, 12);
         <!-- ================================================================= -->
         <!-- الصندوق (ب): أسئلة الموقع بلا إجابة (Q-01..Q-15 — لا يمر بند بالسكوت) -->
         <!-- ================================================================= -->
-        <div class="sub-card" style="border-right:4px solid <?= $unansweredQs !== [] ? '#2563eb' : 'var(--brand)' ?>; margin-bottom:1rem;">
+        <div id="box-b-questions" class="sub-card" style="border-right:4px solid <?= $unansweredQs !== [] ? '#2563eb' : 'var(--brand)' ?>; margin-bottom:1rem;">
             <div class="section-toolbar" style="margin-bottom:0.7rem; flex-wrap:wrap; gap:0.5rem;">
                 <div>
                     <h2 class="card-title">
@@ -348,7 +478,7 @@ $extraSuggestions = array_slice($smartSuggestions, 12);
                 <?php
             };
             ?>
-            <div class="sub-card" style="border-right:4px solid var(--brand); margin-bottom:1rem;">
+            <div id="box-c-suggestions" class="sub-card" style="border-right:4px solid var(--brand); margin-bottom:1rem;">
                 <div class="section-toolbar" style="margin-bottom:0.7rem;">
                     <div>
                         <h2 class="card-title">(ج) اقتراحات ذكية مرتّبة بالأولوية (<?= Security::e(count($smartSuggestions)) ?> بند · <?= Security::e(number_format($suggTotalValue, 2)) ?> ر.س)</h2>

@@ -90,12 +90,18 @@ $tabs = [
     'materials'  => ['title' => 'المواد', 'count' => count($materials) + count($sapMatched)],
     'log'        => ['title' => 'التسليم والسجل', 'count' => count($logs)],
 ];
+$unansweredSiteCount = count(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered'])));
+$approveBlockers = $errorCount + count($unverifiedBoqItems) + $unansweredSiteCount;
+$packageOrder = $packageOrder ?? [];
+$prePrintChecks = $prePrintChecks ?? [];
 ?>
 
 <div class="page-header">
     <div>
         <div style="margin-bottom:0.3rem; font-size:0.84rem;">
-            <a href="<?= Security::e(Helpers::url('/orders')) ?>">كل الأوامر</a>
+            <a href="<?= Security::e(Helpers::url('/today')) ?>">عملي اليوم</a>
+            <span style="color:var(--faint);"> / </span>
+            <a href="<?= Security::e(Helpers::url('/orders')) ?>">أوامر العمل</a>
             <span style="color:var(--faint);"> / </span>
             <span class="num"><?= Security::e((string)$order['wo_number']) ?></span>
         </div>
@@ -130,11 +136,48 @@ $tabs = [
                 <?= Security::csrfField() ?>
                 <input type="hidden" name="to_status" value="approved">
                 <input type="hidden" name="note" value="اعتماد وإصدار نسخة v<?= Security::e($versionNo) ?>">
-                <button type="submit" class="btn btn-secondary" <?= $errorCount > 0 ? 'title="يجب معالجة الأخطاء الحرجة أولاً"' : '' ?>>اعتماد</button>
+                <button type="submit"
+                        class="btn <?= $approveBlockers === 0 ? 'btn-primary' : 'btn-secondary' ?>"
+                        <?= $approveBlockers > 0 ? 'disabled style="opacity:0.65; cursor:not-allowed;" title="أغلق الموانع المتبقية قبل الاعتماد"' : '' ?>>
+                    <?= $approveBlockers === 0
+                        ? 'اعتمد وجهّز الحزمة ✓'
+                        : ('اعتمد وجهّز الحزمة (بقي ' . Security::e($approveBlockers) . ' مانع)') ?>
+                </button>
             </form>
         <?php endif; ?>
     </div>
 </div>
+
+<?php if ($isLocked): ?>
+    <!-- Approved Handoff State ("تم الاعتماد — الحزمة جاهزة للاستشاري") -->
+    <section class="card" style="border-right:5px solid var(--sem-teal, #14B8A6); background:var(--approved-bg); margin-bottom:1.15rem;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap;">
+            <div>
+                <div style="display:inline-flex; align-items:center; gap:0.45rem; font-weight:800; color:var(--approved-text); font-size:1.05rem;">
+                    <?= Helpers::icon('approve') ?> <span>تم الاعتماد — الحزمة جاهزة للاستشاري (الإصدار v<?= Security::e($versionNo) ?>)</span>
+                </div>
+                <p class="form-hint" style="margin:0.25rem 0 0.65rem;">
+                    ملاحظة الحوكمة: MI PRO يُجهّز ويوثّق ويتابع الحالة فقط — الاعتماد النهائي للتخطيط بالشركة السعودية للكهرباء (SEC).
+                </p>
+                <?php if ($packageOrder !== []): ?>
+                    <details>
+                        <summary style="cursor:pointer; font-weight:700; font-size:0.86rem; color:var(--approved-text);">ترتيب ملفات الحزمة للطباعة والتسليم (نوع <?= Security::e((string)$order['wo_type']) ?>)</summary>
+                        <ol style="margin:0.45rem 0 0; padding-right:1.25rem; font-size:0.84rem; color:var(--text-muted);">
+                            <?php foreach ($packageOrder as $poLine): ?>
+                                <li><?= Security::e($poLine) ?></li>
+                            <?php endforeach; ?>
+                        </ol>
+                    </details>
+                <?php endif; ?>
+            </div>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <a class="btn btn-primary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>"><?= Helpers::icon('export') ?> <span>تنزيل Excel (12 ورقة)</span></a>
+                <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">طباعة حزمة النماذج (7 نماذج)</a>
+                <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=log')) ?>">متابعة مراحل ما بعد التسليم →</a>
+            </div>
+        </div>
+    </section>
+<?php endif; ?>
 
 <!-- 7-Step Visual BOQ Preparation Workflow Stepper -->
 <nav class="boq-stepper" aria-label="مسار إعداد المقايسة">
