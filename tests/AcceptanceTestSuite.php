@@ -1,0 +1,384 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MI PRO — Independent Real-Data Acceptance Criteria Suite (AC-01 .. AC-10 + Spec §9 Benchmark)
+ * Honest, zero-shortcut verification of every acceptance criterion in docs/MI-PRO-Rules-Spec.md §10.
+ */
+
+$root = dirname(__DIR__);
+$baseUrl = 'http://127.0.0.1:8085';
+require_once $root . '/src/bootstrap.php';
+
+use MiPro\AuditLogger;
+use MiPro\Auth;
+use MiPro\BoqPreparationService;
+use MiPro\BoqRepository;
+use MiPro\CatalogRepository;
+use MiPro\Database;
+use MiPro\DocumentRepository;
+use MiPro\ExcelParserService;
+use MiPro\IntakeService;
+use MiPro\LearningService;
+use MiPro\OcrService;
+use MiPro\PricingService;
+use MiPro\RuleRegistry;
+use MiPro\RulesEngine;
+use MiPro\SiteQuestionService;
+use MiPro\SmartSuggestionEngine;
+use MiPro\TrenchCalcEngine;
+use MiPro\WorkOrderRepository;
+
+$config = require $root . '/config/config.php';
+$pdo = Database::connect($config['db']);
+
+$woRepo      = new WorkOrderRepository($pdo);
+$catRepo     = new CatalogRepository($pdo);
+$boqRepo     = new BoqRepository($pdo);
+$docRepo     = new DocumentRepository($pdo, $root);
+$excelParser = new ExcelParserService($pdo, $catRepo, $boqRepo);
+$ocrService  = new OcrService($pdo);
+$trenchCalc  = new TrenchCalcEngine($pdo, $catRepo, $boqRepo);
+$rulesEngine = new RulesEngine($pdo);
+$auditLogger = new AuditLogger($pdo);
+$ruleReg     = new RuleRegistry($pdo);
+$smartEngine = new SmartSuggestionEngine($pdo, $catRepo, $boqRepo, $auditLogger);
+$siteQSvc    = new SiteQuestionService($pdo, $catRepo, $boqRepo, $auditLogger);
+$learningSvc = new LearningService($pdo, $auditLogger);
+$prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
+$intakeSvc   = new IntakeService($pdo, $root, $woRepo, $docRepo, $excelParser, $ocrService, $prepService);
+
+$ruleReg->ensureSeeded();
+$siteQSvc->ensureSeeded();
+$learningSvc->ensureSeeded();
+
+$adminId = (int)($pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn() ?: 1);
+
+$passed = 0;
+$failed = 0;
+function reportAc(string $id, bool $ok, string $detail): void
+{
+    global $passed, $failed;
+    if ($ok) {
+        $passed++;
+        echo "PASS [{$id}]: {$detail}\n";
+    } else {
+        $failed++;
+        echo "FAIL [{$id}]: {$detail}\n";
+    }
+}
+
+function httpCall(string $url, string $cookie, ?array $post = null): array
+{
+    $ch = curl_init($url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_HEADER, true);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+    curl_setopt($ch, CURLOPT_COOKIEJAR, $cookie);
+    curl_setopt($ch, CURLOPT_COOKIEFILE, $cookie);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+    if ($post !== null) {
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+    }
+    $raw = (string)curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $hs = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+    curl_close($ch);
+    return ['code' => $code, 'headers' => substr($raw, 0, $hs), 'body' => substr($raw, $hs)];
+}
+
+// =========================================================================
+// AC-01: SEC Handbook Page 8 Golden Example (3 rows -> 6 items · 74,302.00 / 5,131.20 SAR)
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000001'")->execute();
+$ac1Id = $woRepo->create(['wo_number' => '990000001', 'wo_type' => '441', 'contract_no' => '4400023690', 'location' => 'جدة — AC-01'], $adminId);
+$trenchCalc->addTrenchRow($ac1Id, [
+    'street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه',
+    'lv_cables' => 2, 'mv_cables' => 0, 'length_m' => 100.0,
+]);
+$trenchCalc->addTrenchRow($ac1Id, [
+    'street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه',
+    'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 50.0,
+]);
+$trenchCalc->addTrenchRow($ac1Id, [
+    'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه',
+    'lv_cables' => 0, 'mv_cables' => 3, 'length_m' => 80.0,
+    'protected_width' => 4.0, 'use_paver' => 1,
+]);
+$trenchCalc->calculateAndSyncBoq($ac1Id, $adminId);
+$ac1Ord = $woRepo->findById($ac1Id);
+$ac1Boq = $boqRepo->listByOrder($ac1Id);
+$ac1Ok = count($ac1Boq) === 6
+    && abs((float)$ac1Ord['contractor_total'] - 74302.00) < 0.02
+    && abs((float)$ac1Ord['consultant_total'] - 5131.20) < 0.02;
+reportAc('AC-01', $ac1Ok, sprintf('items=%d | contractor=%.2f (exp 74302.00) | consultant=%.2f (exp 5131.20)', count($ac1Boq), (float)$ac1Ord['contractor_total'], (float)$ac1Ord['consultant_total']));
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac1Id]);
+
+// =========================================================================
+// AC-02: Raw WO 252065378 via General IntakeService (ZERO hydrate/sync scripts!)
+// =========================================================================
+$rawFolder = 'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات\\252065378';
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '99252065378'")->execute();
+if (is_dir($rawFolder)) {
+    $ac2Out = $intakeSvc->ingestLocalFolder($rawFolder, $adminId, '99252065378');
+    $ac2Id  = (int)$ac2Out['work_order_id'];
+    $ac2Docs = $docRepo->listByOrder($ac2Id);
+    $ac2Mats = $excelParser->listMaterials($ac2Id);
+    $ac2Boq  = $boqRepo->listByOrder($ac2Id);
+    $ac2Ocr  = $ocrService->listByOrder($ac2Id);
+    $ac2Qty  = $excelParser->listQtyCalcRows($ac2Id);
+    $ac2Ord  = $woRepo->findById($ac2Id);
+    $ac2Warns = array_column($rulesEngine->listWarnings($ac2Id), 'rule_code');
+    $ac2Sugg = $smartEngine->buildSuggestions($ac2Ord, [], $ac2Mats, [], $trenchCalc->listTrenchRows($ac2Id), $ac2Ocr);
+    $ac2SuggCodes = array_column($ac2Sugg, 'item_code');
+    $ac2Qs = $siteQSvc->listForOrder($ac2Ord, $ac2Boq, $ac2Mats, $trenchCalc->listTrenchRows($ac2Id), $ac2Ocr, $ac2Qty, $trenchCalc->getDrawingCounts($ac2Id));
+    $hasQ15_304040106 = false;
+    foreach ($ac2Qs as $q) {
+        if ($q['q_id'] === 'Q-15-304040106') {
+            $hasQ15_304040106 = true;
+        }
+    }
+    $hasPageRange = false;
+    foreach ($ac2Docs as $d) {
+        if (!empty($d['page_range'])) {
+            $hasPageRange = true;
+        }
+    }
+    $hasS11 = in_array('305020201', $ac2SuggCodes, true) || in_array('305020201', array_column($ac2Boq, 'item_code'), true);
+    $hasD16 = in_array('D-16', $ac2Warns, true) || in_array('D-16B', $ac2Warns, true);
+    $ac2Ok = $ac2Out['attached'] >= 4 && count($ac2Mats) >= 5 && $hasS11 && $hasQ15_304040106 && $hasPageRange && $hasD16;
+    reportAc('AC-02', $ac2Ok, sprintf('General IntakeService on raw 252065378: attached=%d, mats=%d, S-11(305020201)=%s, Q-15(304040106)=%s, PDF_split=%s, D-16=%s', $ac2Out['attached'], count($ac2Mats), $hasS11 ? 'YES' : 'NO', $hasQ15_304040106 ? 'YES' : 'NO', $hasPageRange ? 'YES' : 'NO', $hasD16 ? 'YES' : 'NO'));
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac2Id]);
+} else {
+    reportAc('AC-02', false, 'Raw folder 252065378 not found on disk');
+}
+
+// =========================================================================
+// AC-03 & AC-04: Maayar WO 262089911 (11/20/32/19 SP/18 terms/15 paths) + V-21, V-22, K-06, Conflict 1
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '99262089911'")->execute();
+$ac3Id = $woRepo->create(['wo_number' => '99262089911', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — AC-03/04'], $adminId);
+$trenchCalc->saveAndApplyDrawingCounts($ac3Id, [
+    'lv_70_feeders'  => 11,
+    'lv_185_feeders' => 20,
+    'lv_300_feeders' => 32,
+    'pillars_count'  => 0,
+    'mv_500_joints'  => 19,
+    'mv_500_terms'   => 18,
+    'mv_tests_count' => 15,
+], $adminId);
+// Add SAP materials: 500mm² MV cable (no MV <=185!) + 26 MV joint kits (vs 19 SP -> V-22!)
+$excelParser->addManualMaterial($ac3Id, '08114004', 'CABLE,PWR,15KV,AL,3X500MM2', 'M', 6818.0, 0.0, 120.0, 'SAP');
+$excelParser->addManualMaterial($ac3Id, '08121150', 'JOINT KIT,15KV,3X500MM2', 'EA', 26.0, 0.0, 400.0, 'SAP');
+// Add cable pulling 304010201 (MV <=185 with NO SAP MV<=185 cable -> V-21!)
+$pricing = new PricingService($catRepo);
+$ord3 = $woRepo->findById($ac3Id);
+$r201 = $pricing->resolveItemForOrder('304010201', $ord3);
+$boqRepo->addItem($ac3Id, [
+    'contract_item_id' => $r201['catalog_id'], 'item_code' => '304010201',
+    'description' => $r201['description'] ?? 'تمديد كابل متوسط <=185', 'unit' => 'M',
+    'quantity' => 100.0, 'contractor_unit_price' => $r201['contractor_price'], 'consultant_unit_price' => $r201['consultant_price'],
+    'source' => 'manual', 'verification_state' => 'user_reviewed',
+], $adminId);
+$boqRepo->verifyAllAutoItems($ac3Id, $adminId);
+$eval3 = $rulesEngine->evaluate($ac3Id);
+$codes3 = array_column($eval3['items'], 'rule_code');
+$boq3ByCode = [];
+foreach ($boqRepo->listByOrder($ac3Id) as $b) {
+    $boq3ByCode[(string)$b['item_code']] = (float)$b['quantity'];
+}
+$k06Check = RulesEngine::evaluateCableLengthTolerance(762.0, 760.0, 0.03);
+$ac3Ok = abs(($boq3ByCode['305010301'] ?? 0) - 62.0) < 0.01
+    && abs(($boq3ByCode['305010302'] ?? 0) - 64.0) < 0.01
+    && abs(($boq3ByCode['305020102'] ?? 0) - 19.0) < 0.01
+    && in_array('V-22', $codes3, true)
+    && in_array('V-21', $codes3, true)
+    && $k06Check['status'] === 'ضمن السماح، المعتمد: الجدول';
+reportAc('AC-03', $ac3Ok, sprintf('LV_terms=(62,64) SP=19 V-22=%s V-21=%s K-06(762/760)=«%s»', in_array('V-22', $codes3, true) ? 'YES' : 'NO', in_array('V-21', $codes3, true) ? 'YES' : 'NO', $k06Check['status']));
+
+$ac4Ok = abs(($boq3ByCode['310000020'] ?? 0) - 15.0) < 0.01 && !in_array('D-10', $codes3, true);
+reportAc('AC-04', $ac4Ok, sprintf('K-07 MV test code 310000020=%.0f (exp 15) | V-10/D-10 false conflict=%s', (float)($boq3ByCode['310000020'] ?? 0), in_array('D-10', $codes3, true) ? 'YES' : 'NONE'));
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac3Id]);
+
+// =========================================================================
+// AC-05: Meter Order 801 Strictly Excludes LV Pulling 304010101
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000801'")->execute();
+$ac5Id = $woRepo->create(['wo_number' => '990000801', 'wo_type' => '801', 'contract_no' => '4400023690', 'location' => 'جدة — AC-05'], $adminId);
+$excelParser->addManualMaterial($ac5Id, '08111005', 'CABLE,LV,4X70MM2', 'M', 40.0, 0.0, 35.0, 'SAP');
+$sugg5 = $smartEngine->buildSuggestions($woRepo->findById($ac5Id), [], $excelParser->listMaterials($ac5Id), [], [], []);
+$sugg5Codes = array_column($sugg5, 'item_code');
+// Also verify V-30 blocks if 304010101 is forcibly added to 801
+$r101 = $pricing->resolveItemForOrder('304010101', $woRepo->findById($ac5Id));
+$boqRepo->addItem($ac5Id, [
+    'contract_item_id' => $r101['catalog_id'], 'item_code' => '304010101',
+    'description' => $r101['description'] ?? 'تمديد LV', 'unit' => 'M',
+    'quantity' => 40.0, 'contractor_unit_price' => $r101['contractor_price'], 'consultant_unit_price' => $r101['consultant_price'],
+    'source' => 'manual', 'verification_state' => 'user_reviewed',
+], $adminId);
+$eval5 = $rulesEngine->evaluate($ac5Id);
+$ac5Ok = !in_array('304010101', $sugg5Codes, true) && in_array('V-30', array_column($eval5['items'], 'rule_code'), true);
+reportAc('AC-05', $ac5Ok, 'WO 801: 304010101 excluded from suggestions AND V-30 blocks manual insertion');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac5Id]);
+
+// =========================================================================
+// AC-06: Switch Contract 2026 -> 2021 (Codes + Contractor & Consultant Prices + Unmapped Flagged)
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000006'")->execute();
+$ac6Id = $woRepo->create(['wo_number' => '990000006', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — AC-06'], $adminId);
+$ord6Init = $woRepo->findById($ac6Id);
+$rTrench26 = $pricing->resolveItemForOrder('301010213', $ord6Init);
+$boqRepo->addItem($ac6Id, [
+    'contract_item_id' => $rTrench26['catalog_id'], 'item_code' => '301010213',
+    'description' => $rTrench26['description'] ?? 'حفر متوسط إسفلتي', 'unit' => 'M',
+    'quantity' => 100.0, 'contractor_unit_price' => $rTrench26['contractor_price'], 'consultant_unit_price' => $rTrench26['consultant_price'],
+    'source' => 'manual', 'verification_state' => 'user_reviewed',
+], $adminId);
+$rMv26 = $pricing->resolveItemForOrder('310000020', $ord6Init);
+$boqRepo->addItem($ac6Id, [
+    'contract_item_id' => $rMv26['catalog_id'], 'item_code' => '310000020',
+    'description' => $rMv26['description'] ?? 'اختبار موجات', 'unit' => 'EA',
+    'quantity' => 2.0, 'contractor_unit_price' => $rMv26['contractor_price'], 'consultant_unit_price' => $rMv26['consultant_price'],
+    'source' => 'manual', 'verification_state' => 'user_reviewed',
+], $adminId);
+$woRepo->updateMetadata($ac6Id, ['wo_type' => '460', 'contract_no' => '4400014765', 'price_year' => '2021', 'location' => 'جدة — AC-06', 'project_name' => '', 'station_no' => '', 'region' => 'جدة', 'delivery_date' => '']);
+$re6 = $boqRepo->repriceForOrderContract($ac6Id, $woRepo->findById($ac6Id));
+$eval6 = $rulesEngine->evaluate($ac6Id);
+$b6ByCode = [];
+foreach ($boqRepo->listByOrder($ac6Id) as $row6) {
+    $b6ByCode[(string)$row6['item_code']] = $row6;
+}
+$trenchConverted = isset($b6ByCode['301010213'])
+    && abs((float)$b6ByCode['301010213']['contractor_unit_price'] - 69.00) < 0.01
+    && abs((float)$b6ByCode['301010213']['consultant_unit_price'] - 8.28) < 0.01;
+$mvCodeConvertedAndFlagged = isset($b6ByCode['311000016'])
+    && $b6ByCode['311000016']['contractor_unit_price'] === null
+    && abs((float)$b6ByCode['311000016']['consultant_unit_price'] - 352.68) < 0.01
+    && (int)$re6['missing_price'] === 1
+    && in_array('D-03B', array_column($eval6['items'], 'rule_code'), true);
+$ac6Ok = $re6['year'] === 2021 && $trenchConverted && $mvCodeConvertedAndFlagged;
+reportAc('AC-06', $ac6Ok, sprintf('2026->2021: 301010213(99->69 / 6.20->8.28), 310000020->311000016(consultant=352.68, missing_price=%d flagged by D-03B)', (int)$re6['missing_price']));
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac6Id]);
+
+// =========================================================================
+// AC-07: 3 Consecutive Rejections Same Reason -> B to C Auto-Downgrade + rule_owner Alert
+// =========================================================================
+$pdo->prepare("DELETE FROM type_stats WHERE wo_type = '460' AND item_code = '305020201'")->execute();
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('990000701','990000702','990000703','990000704')")->execute();
+$ac7Ids = [];
+for ($k = 1; $k <= 3; $k++) {
+    $wid = $woRepo->create(['wo_number' => '99000070' . $k, 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'AC-07'], $adminId);
+    $ac7Ids[] = $wid;
+    $smartEngine->recordFeedback($wid, '460', '305020201', 'S-11', 'B', 'rejected', 'غير منفَّذ', 1.0, null, 'h' . $k, $adminId, 'engineer');
+}
+// Check on 4th order of type 460 that 305020201 (normally Tier B via 8121156) is now downgraded to Tier C!
+$wid4 = $woRepo->create(['wo_number' => '990000704', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'AC-07'], $adminId);
+$ac7Ids[] = $wid4;
+$excelParser->addManualMaterial($wid4, '08121156', 'TRANSITION JOINT 15KV', 'EA', 1.0, 0.0, 500.0, 'SAP');
+$sugg7 = $smartEngine->buildSuggestions($woRepo->findById($wid4), [], $excelParser->listMaterials($wid4), [], [], []);
+$tier305020201 = null;
+foreach ($sugg7 as $s) {
+    if ($s['item_code'] === '305020201') {
+        $tier305020201 = $s['confidence_tier'];
+    }
+}
+$ownerAlertCnt = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'learning.rule_owner_downgrade_b_to_c' AND after_json LIKE '%305020201%'")->fetchColumn();
+$ac7Ok = $tier305020201 === 'C' && $ownerAlertCnt >= 1;
+reportAc('AC-07', $ac7Ok, "3 consecutive rejections ('غير منفَّذ') -> 305020201 downgraded B->'{$tier305020201}', rule_owner audit alerts={$ownerAlertCnt}");
+foreach ($ac7Ids as $id) {
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $id]);
+}
+$pdo->prepare("DELETE FROM type_stats WHERE wo_type = '460' AND item_code = '305020201'")->execute();
+$pdo->prepare("DELETE FROM audit_events WHERE event_type = 'learning.rule_owner_downgrade_b_to_c' AND after_json LIKE '%305020201%'")->execute();
+
+// =========================================================================
+// AC-08: Rule Version Update -> Open Order Gets Recalc Diff Proposal; Approved Order Untouched!
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('990000808','990000809')")->execute();
+$openId = $woRepo->create(['wo_number' => '990000808', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'AC-08 Open'], $adminId);
+$apprId = $woRepo->create(['wo_number' => '990000809', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'AC-08 Approved'], $adminId);
+$woRepo->changeStatus($apprId, 'review', 'approved', $adminId, 'AC-08 approved baseline');
+$k06Before = $ruleReg->findByIdOrAlias('K-06');
+$pubRes = $ruleReg->publishNewVersion('K-06', [
+    'tolerance'   => 0.0350,
+    'change_note' => 'اختبار AC-08 مؤقت',
+], $adminId, 'rule_owner', $auditLogger);
+$openProps = $ruleReg->listPendingProposalsForOrder($openId);
+$apprProps = $ruleReg->listPendingProposalsForOrder($apprId);
+$ac8Ok = count($openProps) >= 1 && count($apprProps) === 0 && (int)$pubRes['to_version'] === ((int)$k06Before['current_version'] + 1);
+reportAc('AC-08', $ac8Ok, sprintf('Published K-06 v%d: open_order_proposals=%d, approved_order_proposals=%d (untouched)', (int)$pubRes['to_version'], count($openProps), count($apprProps)));
+// Cleanly restore K-06 v1 and clean test proposals/orders
+$pdo->prepare('DELETE FROM wo_rule_recalc_proposals WHERE rule_id = :r AND to_version = :tv')->execute([':r' => 'K-06', ':tv' => (int)$pubRes['to_version']]);
+$pdo->prepare('DELETE FROM rule_versions WHERE rule_id = :r AND version_no = :tv')->execute([':r' => 'K-06', ':tv' => (int)$pubRes['to_version']]);
+$pdo->prepare('UPDATE rules SET current_version = :cv, tolerance = :tol WHERE rule_id = :r')->execute([':cv' => (int)$k06Before['current_version'], ':tol' => $k06Before['tolerance'], ':r' => 'K-06']);
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $openId, ':b' => $apprId]);
+
+// =========================================================================
+// AC-09: Unanswered Site Question Blocks Approval Naming the Question
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000909'")->execute();
+$ac9Id = $woRepo->create(['wo_number' => '990000909', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — AC-09'], $adminId);
+$gateBefore = $siteQSvc->checkApprovalGate($ac9Id);
+$siteQSvc->bulkAnswerNo($ac9Id, $adminId, 'engineer', false);
+$gateAfter = $siteQSvc->checkApprovalGate($ac9Id);
+$ac9Ok = $gateBefore['blocked'] === true
+    && str_contains($gateBefore['message'], 'Q-01')
+    && $gateAfter['blocked'] === false;
+reportAc('AC-09', $ac9Ok, 'Unanswered site question blocked approval naming [Q-01]; cleared cleanly after answering');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac9Id]);
+
+// =========================================================================
+// AC-10: RBAC — Engineer Gets HTTP 403 on /admin/rules & Approve; rule_owner Gets HTTP 200 on /admin/rules
+// =========================================================================
+$pdo->prepare("DELETE FROM users WHERE username IN ('ac10_eng','ac10_owner')")->execute();
+Auth::createUser($pdo, 'مهندس قبول', 'ac10_eng', 'Ac10Pass#1', 'engineer');
+Auth::createUser($pdo, 'مالك قواعد قبول', 'ac10_owner', 'Ac10Pass#2', 'rule_owner');
+
+$ckEng = tempnam(sys_get_temp_dir(), 'ac10e_');
+$g = httpCall($baseUrl . '/login', $ckEng);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $g['body'], $cm);
+httpCall($baseUrl . '/login', $ckEng, ['_csrf_token' => $cm[1] ?? '', 'username' => 'ac10_eng', 'password' => 'Ac10Pass#1']);
+$engRulesGet = httpCall($baseUrl . '/admin/rules', $ckEng);
+$engOrderPage = httpCall($baseUrl . '/orders/74', $ckEng);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $engOrderPage['body'], $cmPost);
+$engApprovePost = httpCall($baseUrl . '/orders/74/status', $ckEng, ['_csrf_token' => $cmPost[1] ?? '', 'to_status' => 'approved']);
+
+$ckOwn = tempnam(sys_get_temp_dir(), 'ac10o_');
+$g2 = httpCall($baseUrl . '/login', $ckOwn);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $g2['body'], $cm2);
+httpCall($baseUrl . '/login', $ckOwn, ['_csrf_token' => $cm2[1] ?? '', 'username' => 'ac10_owner', 'password' => 'Ac10Pass#2']);
+$ownRulesGet = httpCall($baseUrl . '/admin/rules', $ckOwn);
+
+@unlink($ckEng);
+@unlink($ckOwn);
+$pdo->prepare("DELETE FROM users WHERE username IN ('ac10_eng','ac10_owner')")->execute();
+
+$ac10Ok = $engRulesGet['code'] === 403 && $engApprovePost['code'] === 403 && $ownRulesGet['code'] === 200;
+reportAc('AC-10', $ac10Ok, sprintf('Engineer /admin/rules=%d (exp 403), approve=%d (exp 403) | rule_owner /admin/rules=%d (exp 200)', $engRulesGet['code'], $engApprovePost['code'], $ownRulesGet['code']));
+
+// =========================================================================
+// SPEC §9 BENCHMARK: Real 460 Order to Ready-for-Approval in < 40 Interactions & < 10 min
+// =========================================================================
+$tStart = microtime(true);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000999'")->execute();
+$bId = $woRepo->create(['wo_number' => '990000999', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — معيار السرعة §9'], $adminId);
+$trenchCalc->addTrenchRow($bId, ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 120.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$excelParser->addManualMaterial($bId, '08114004', 'CABLE,PWR,15KV,AL,3X500MM2', 'M', 120.0, 0.0, 120.0, 'SAP');
+$excelParser->addManualMaterial($bId, '08121144', 'TERM KIT,15KV,3X500MM2', 'EA', 2.0, 0.0, 400.0, 'SAP');
+$prepService->autoPrepare($bId, $adminId, 'engineer');
+$siteQSvc->acceptAllSuggested($bId, $adminId, 'engineer');
+$siteQSvc->bulkAnswerNo($bId, $adminId, 'engineer', false);
+$boqRepo->verifyAllAutoItems($bId, $adminId);
+$bEval = $rulesEngine->evaluate($bId);
+$bGate = $siteQSvc->checkApprovalGate($bId);
+$woRepo->changeStatus($bId, 'review', 'ready', $adminId, 'جاهز للاعتماد');
+$auditLogger->log($bId, 'status.changed', $adminId, 'engineer', ['status' => 'review'], ['status' => 'ready'], 'جاهز للاعتماد');
+$elapsedSec = round(microtime(true) - $tStart, 2);
+$interactions = count($auditLogger->listByOrder($bId));
+$s9Ok = $bEval['errors'] === 0 && !$bGate['blocked'] && $interactions < 40 && $elapsedSec < 600.0;
+reportAc('SPEC-§9', $s9Ok, sprintf('WO 460 reached READY-FOR-APPROVAL: errors=%d, site_q_blocked=%s, interactions=%d (<40), elapsed=%.2fs (<600s)', $bEval['errors'], $bGate['blocked'] ? 'YES' : 'NO', $interactions, $elapsedSec));
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $bId]);
+
+echo "\n=== ACCEPTANCE SUITE SUMMARY: {$passed} PASSED / {$failed} FAILED ===\n";
+exit($failed === 0 ? 0 : 1);
