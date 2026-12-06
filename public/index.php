@@ -1689,8 +1689,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload$#', $r
         // Auto-parse SAP or Quantity Calc Excel/CSV immediately on upload
         if ($docType === 'sap_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
             $res = $excelParser->parseSapFile($orderId, (int)$doc['id'], $filePath, $ext);
-            $summary = "تم استخراج {$res['imported']} مادة من صرفية SAP.";
-            $docRepo->updateParseStatus((int)$doc['id'], 'parsed', $summary);
+            $summary = ExcelParserService::sapImportSummary($res);
+            $docRepo->updateParseStatus((int)$doc['id'], ExcelParserService::sapImportStatus($res), $summary);
             $extraMsg = ' ' . $summary;
         } elseif ($docType === 'qty_calc_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
             $res = $excelParser->parseQtyCalcFile($orderId, (int)$doc['id'], $filePath, $ext);
@@ -1757,9 +1757,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/pars
     try {
         if ($doc['doc_type'] === 'sap_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
             $res = $excelParser->parseSapFile($orderId, $docId, $path, $ext);
-            $summary = "تم استخراج {$res['imported']} مادة من صرفية SAP.";
-            $docRepo->updateParseStatus($docId, 'parsed', $summary);
-            Security::flash('success', $summary);
+            $summary = ExcelParserService::sapImportSummary($res);
+            $docRepo->updateParseStatus($docId, ExcelParserService::sapImportStatus($res), $summary);
+            Security::flash(empty($res['failed']) ? 'success' : 'error', $summary);
         } elseif ($doc['doc_type'] === 'qty_calc_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
             $res = $excelParser->parseQtyCalcFile($orderId, $docId, $path, $ext);
             $summary = "تم استخراج {$res['imported']} بند من نموذج حساب الكميات.";

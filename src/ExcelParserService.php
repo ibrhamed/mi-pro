@@ -120,9 +120,9 @@ final class ExcelParserService
     }
 
     /**
-     * Parses a SAP Excel/CSV disbursement sheet into wo_materials.
+     * Parses a SAP Excel/CSV disbursement sheet into wo_materials (columns mapped by header name, see mapSapRows).
      *
-     * @return array{imported:int,skipped:int}
+     * @return array{imported:int,skipped:int,rejected?:list<string>,missing?:list<string>}
      */
     public function parseSapFile(int $workOrderId, int $docId, string $filePath, string $extension): array
     {
@@ -135,56 +135,21 @@ final class ExcelParserService
             return ['imported' => $uds['materials'] + $uds['works'], 'skipped' => 0];
         }
 
-        $headerIdx = -1;
-        $map = [
-            'code'      => 0,
-            'desc'      => 1,
-            'unit'      => 2,
-            'disbursed' => 3,
-            'returned'  => 4,
-            'cost'      => 5,
-        ];
-
-        foreach ($rows as $rIdx => $row) {
-            $joined = mb_strtolower(implode(' | ', $row), 'UTF-8');
-            if (
-                str_contains($joined, 'material')
-                || str_contains($joined, 'مادة')
-                || str_contains($joined, 'المادة')
-                || str_contains($joined, 'مصروف')
-                || str_contains($joined, 'qty')
-                || str_contains($joined, 'كمية')
-            ) {
-                $headerIdx = $rIdx;
-                $detected = [];
-                foreach ($row as $cIdx => $cell) {
-                    $c = mb_strtolower(trim($cell), 'UTF-8');
-                    if (str_contains($c, 'رقم المادة') || str_contains($c, 'كود') || str_contains($c, 'material') || str_contains($c, 'code')) {
-                        $detected['code'] = $cIdx;
-                    } elseif (str_contains($c, 'وصف') || str_contains($c, 'بيان') || str_contains($c, 'desc') || str_contains($c, 'name')) {
-                        $detected['desc'] = $cIdx;
-                    } elseif (str_contains($c, 'وحد') || str_contains($c, 'unit') || $c === 'uom') {
-                        $detected['unit'] = $cIdx;
-                    } elseif (str_contains($c, 'مصروف') || str_contains($c, 'issued') || str_contains($c, 'disburs') || str_contains($c, 'الكمية') || str_contains($c, 'qty')) {
-                        if (!isset($detected['disbursed'])) {
-                            $detected['disbursed'] = $cIdx;
-                        }
-                    } elseif (str_contains($c, 'مرتجع') || str_contains($c, 'معاد') || str_contains($c, 'return')) {
-                        $detected['returned'] = $cIdx;
-                    } elseif (str_contains($c, 'تكلفة') || str_contains($c, 'سعر') || str_contains($c, 'cost') || str_contains($c, 'price')) {
-                        $detected['cost'] = $cIdx;
-                    }
-                }
-                if ($detected !== []) {
-                    $map = array_merge($map, $detected);
-                }
-                break;
-            }
-        }
-
-        $startRow = $headerIdx >= 0 ? $headerIdx + 1 : 0;
+        $mapped = self::mapSapRows($rows);
         $imported = 0;
-        $skipped = 0;
+        $skipped = count($mapped['rejected']);
+
+        // Unusable file (no recognisable header, or every row rejected): keep the document's existing materials
+        // untouched and report failure instead of silently replacing them with nothing.
+        if ($mapped['header_row'] < 0 || ($mapped['rows'] === [] && $mapped['rejected'] !== [])) {
+            return [
+                'imported' => 0,
+                'skipped'  => $skipped,
+                'rejected' => $mapped['rejected'],
+                'missing'  => $mapped['missing'],
+                'failed'   => true,
+            ];
+        }
 
         $this->pdo->beginTransaction();
         try {
@@ -194,44 +159,25 @@ final class ExcelParserService
             $ins = $this->pdo->prepare("
                 INSERT INTO wo_materials (
                     work_order_id, document_id, material_code, description, unit,
-                    disbursed_qty, returned_qty, net_qty, unit_cost
+                    disbursed_qty, returned_qty, net_qty, unit_cost, notes
                 ) VALUES (
                     :wo_id, :doc_id, :code, :desc, :unit,
-                    :disbursed, :returned, :net, :cost
+                    :disbursed, :returned, :net, :cost, :notes
                 )
             ");
 
-            for ($i = $startRow; $i < count($rows); $i++) {
-                $row = $rows[$i];
-                $code = trim((string)($row[$map['code']] ?? ''));
-                $desc = trim((string)($row[$map['desc']] ?? ''));
-                if ($code === '' && $desc === '') {
-                    $skipped++;
-                    continue;
-                }
-                if ($code === '') {
-                    $code = 'MAT-' . ($i + 1);
-                }
-                if ($desc === '') {
-                    $desc = $code;
-                }
-
-                $unit = trim((string)($row[$map['unit']] ?? '')) ?: 'عدد';
-                $disbursed = CatalogRepository::parseNumber((string)($row[$map['disbursed']] ?? '0'));
-                $returned = CatalogRepository::parseNumber((string)($row[$map['returned']] ?? '0'));
-                $cost = CatalogRepository::parseNumber((string)($row[$map['cost']] ?? '0'));
-                $net = round($disbursed - $returned, 3);
-
+            foreach ($mapped['rows'] as $m) {
                 $ins->execute([
                     ':wo_id'     => $workOrderId,
                     ':doc_id'    => $docId,
-                    ':code'      => Helpers::strSub($code, 0, 60),
-                    ':desc'      => Helpers::strSub($desc, 0, 500),
-                    ':unit'      => Helpers::strSub($unit, 0, 40),
-                    ':disbursed' => round($disbursed, 3),
-                    ':returned'  => round($returned, 3),
-                    ':net'       => $net,
-                    ':cost'      => round($cost, 2),
+                    ':code'      => Helpers::strSub($m['code'], 0, 60),
+                    ':desc'      => Helpers::strSub($m['description'], 0, 500),
+                    ':unit'      => Helpers::strSub($m['unit'], 0, 40),
+                    ':disbursed' => $m['disbursed'],
+                    ':returned'  => $m['returned'],
+                    ':net'       => round($m['disbursed'] - $m['returned'], 3),
+                    ':cost'      => $m['unit_cost'],
+                    ':notes'     => $m['notes'] !== '' ? Helpers::strSub($m['notes'], 0, 500) : null,
                 ]);
                 $imported++;
             }
@@ -244,7 +190,253 @@ final class ExcelParserService
             throw $e;
         }
 
-        return ['imported' => $imported, 'skipped' => $skipped];
+        return [
+            'imported' => $imported,
+            'skipped'  => $skipped,
+            'rejected' => $mapped['rejected'],
+            'missing'  => $mapped['missing'],
+            'failed'   => false,
+        ];
+    }
+
+    /**
+     * One-line user summary of a parseSapFile() result, including rejected rows and unmapped key columns.
+     *
+     * @param array{imported:int,skipped:int,rejected?:list<string>,missing?:list<string>,failed?:bool} $res
+     */
+    public static function sapImportSummary(array $res): string
+    {
+        $rejected = $res['rejected'] ?? [];
+        if (!empty($res['failed'])) {
+            return 'فشل استيراد صرفية SAP ولم تُستبدل المواد الحالية: ' . ($rejected[0] ?? 'لا توجد أسطر صالحة.')
+                . (count($rejected) > 1 ? ' (+' . (count($rejected) - 1) . ' سطر مرفوض)' : '');
+        }
+        $msg = "تم استخراج {$res['imported']} مادة من صرفية SAP.";
+        if ($rejected !== []) {
+            $msg .= ' تم رفض ' . count($rejected) . ' سطر: ' . $rejected[0];
+        }
+        $missing = $res['missing'] ?? [];
+        if (in_array('disbursed', $missing, true)) {
+            $msg .= ' ⚠ لم يُعثر على عمود الكمية المصروفة — الكميات = 0 وتحتاج مراجعة.';
+        }
+        if (in_array('cost', $missing, true)) {
+            $msg .= ' لا يوجد عمود تكلفة في الملف.';
+        }
+        return $msg;
+    }
+
+    /**
+     * Document parse status for a parseSapFile() result ('failed' keeps the document flagged for review).
+     *
+     * @param array{failed?:bool} $res
+     */
+    public static function sapImportStatus(array $res): string
+    {
+        return !empty($res['failed']) ? 'failed' : 'parsed';
+    }
+
+    /**
+     * SAP / materials-review header aliases (normalized: lower-case, spaces/underscores/hyphens collapsed to one space).
+     * Matching is by header NAME only; a column's position never decides its meaning.
+     */
+    private const SAP_HEADER_ALIASES = [
+        'code'      => ['code', 'material', 'material code', 'material no', 'material number', 'matnr', 'sap code',
+                        'رقم المادة', 'كود المادة', 'كود', 'الكود', 'رقم الصنف'],
+        'group'     => ['group', 'material group', 'matkl', 'مجموعة', 'المجموعة', 'مجموعة المواد'],
+        'desc'      => ['description', 'desc', 'material description', 'short text', 'name',
+                        'الوصف', 'وصف', 'وصف المادة', 'البيان', 'بيان'],
+        'unit'      => ['unit', 'uom', 'base unit', 'unit of measure', 'الوحدة', 'وحدة', 'وحدة القياس'],
+        // Warehouse (issued) quantity. `uds_actual` is the issued quantity column of the materials-review export
+        // (FIX_PLAN P0-4: the real quantity was landing in "returned").
+        'disbursed' => ['issued', 'issued qty', 'issue qty', 'disbursed', 'disbursed qty', 'uds actual', 'actual',
+                        'qty', 'quantity', 'warehouse qty', 'الكمية', 'الكمية المصروفة', 'مصروف', 'المصروف',
+                        'كمية المستودع', 'الكمية المنصرفة'],
+        'returned'  => ['returned', 'returned qty', 'return qty', 'documented returned', 'return',
+                        'مرتجع', 'المرتجع', 'الكمية المرتجعة', 'معاد'],
+        'cost'      => ['unit cost', 'cost', 'unit price', 'price', 'تكلفة', 'التكلفة', 'تكلفة الوحدة', 'سعر الوحدة', 'السعر'],
+    ];
+
+    private const ARABIC_DIGITS = [
+        '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+        '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+    ];
+
+    /**
+     * Strict quantity/cost parser for SAP sheets: blank = 0; "1,250.5" (thousands commas) is accepted;
+     * an ambiguous comma ("1,5", "1.250,5"), exponents or text return null so the row is rejected, never guessed.
+     */
+    public static function parseSapNumber(string $v): ?float
+    {
+        $v = strtr(trim($v), self::ARABIC_DIGITS + ['٫' => '.', '٬' => ',', "\u{00A0}" => '', ' ' => '']);
+        if ($v === '') {
+            return 0.0;
+        }
+        if (preg_match('/^-?\d{1,3}(,\d{3})+(\.\d+)?$/', $v)) {
+            $v = str_replace(',', '', $v);
+        }
+        return preg_match('/^-?\d+(\.\d+)?$/', $v) ? (float)$v : null;
+    }
+
+    /** Maps a descriptive (non-exact) header to a field, or null. Checked only after exact aliases. */
+    private static function fuzzySapHeaderField(string $h): ?string
+    {
+        $has = static fn(string ...$needles): bool => array_filter($needles, static fn(string $n): bool => str_contains($h, $n)) !== [];
+        if ($has('return', 'مرتجع', 'معاد')) {
+            return 'returned';
+        }
+        if ($has('cost', 'price', 'تكلفة', 'سعر')) {
+            return 'cost';
+        }
+        if ($has('desc', 'وصف', 'بيان', 'short text')) {
+            return 'desc';
+        }
+        if ($has('group', 'مجموعة')) {
+            return 'group';
+        }
+        if ($has('issued', 'issue qty', 'disburs', 'مصروف', 'منصرف', 'صرف', 'qty', 'quantity', 'كمية', 'الكمية')) {
+            return 'disbursed';
+        }
+        if ($has('uom', 'unit', 'وحد')) {
+            return 'unit';
+        }
+        if ($has('material', 'رقم المادة', 'كود', 'code')) {
+            return 'code';
+        }
+        return null;
+    }
+
+    private static function normalizeHeader(string $cell): string
+    {
+        $c = mb_strtolower(trim(str_replace("\u{FEFF}", '', $cell)), 'UTF-8');
+        $c = (string)preg_replace('/[\s_\-\.\/]+/u', ' ', $c);
+        return trim((string)preg_replace('/\s*\(.*?\)\s*/u', ' ', $c));
+    }
+
+    /**
+     * Pure mapper for SAP material-issue / materials-review sheets (P0-4).
+     * - Locates the header row by recognised column NAMES (needs code + at least one quantity/description column).
+     * - Maps every field by header name; a sheet without a recognisable header is rejected, never guessed by position.
+     * - Validates each row: material code must be digits (7–18), quantities must be numeric (blank = 0).
+     *
+     * @param array<int, array<int, string>> $rows
+     * @return array{
+     *   header_row:int,
+     *   mapping:array<string,int>,
+     *   missing:list<string>,
+     *   rows:list<array{code:string,group:string,description:string,unit:string,disbursed:float,returned:float,unit_cost:float,notes:string}>,
+     *   rejected:list<string>
+     * }
+     */
+    public static function mapSapRows(array $rows): array
+    {
+        $headerIdx = -1;
+        $mapping = [];
+        foreach (array_slice($rows, 0, 25, true) as $rIdx => $row) {
+            $candidate = [];
+            $norms = [];
+            foreach ($row as $cIdx => $cell) {
+                $norm = self::normalizeHeader((string)$cell);
+                if ($norm !== '') {
+                    $norms[(int)$cIdx] = $norm;
+                }
+            }
+            // Pass 1: exact header names.
+            foreach ($norms as $cIdx => $norm) {
+                foreach (self::SAP_HEADER_ALIASES as $field => $aliases) {
+                    if (!isset($candidate[$field]) && in_array($norm, $aliases, true)) {
+                        $candidate[$field] = $cIdx;
+                        break;
+                    }
+                }
+            }
+            // Pass 2: descriptive header names (e.g. "Qty Issued", "Material Number (SAP)") for still-unmapped fields.
+            $used = array_flip($candidate);
+            foreach ($norms as $cIdx => $norm) {
+                if (isset($used[$cIdx])) {
+                    continue;
+                }
+                $field = self::fuzzySapHeaderField($norm);
+                if ($field !== null && !isset($candidate[$field])) {
+                    $candidate[$field] = $cIdx;
+                    $used[$cIdx] = $field;
+                }
+            }
+            if (isset($candidate['code']) && (isset($candidate['disbursed']) || isset($candidate['desc']))) {
+                $headerIdx = (int)$rIdx;
+                $mapping = $candidate;
+                break;
+            }
+        }
+
+        $result = ['header_row' => $headerIdx, 'mapping' => $mapping, 'missing' => [], 'rows' => [], 'rejected' => []];
+        if ($headerIdx < 0) {
+            $result['rejected'][] = 'لم يُعثر على صف عناوين معروف (كود/وصف/كمية) — الملف لم يُستورد بدلاً من تخمين ترتيب الأعمدة.';
+            return $result;
+        }
+        foreach (['desc', 'unit', 'disbursed', 'returned', 'cost'] as $f) {
+            if (!isset($mapping[$f])) {
+                $result['missing'][] = $f;
+            }
+        }
+
+        $cell = static fn(array $row, string $f): string => isset($mapping[$f]) ? trim((string)($row[$mapping[$f]] ?? '')) : '';
+        $num = [self::class, 'parseSapNumber'];
+
+        $rowCount = count($rows);
+        $keys = array_keys($rows);
+        for ($k = array_search($headerIdx, $keys, true) + 1; $k < $rowCount; $k++) {
+            $row = $rows[$keys[$k]];
+            $line = (int)$keys[$k] + 1;
+            $code = strtr($cell($row, 'code'), self::ARABIC_DIGITS);
+            $desc = $cell($row, 'desc');
+            if ($code === '' && $desc === '' && trim(implode('', array_map('strval', $row))) === '') {
+                continue; // blank line
+            }
+            if ($code === '') {
+                $result['rejected'][] = "سطر {$line}: بدون كود مادة" . ($desc !== '' ? " («{$desc}»)" : '') . '.';
+                continue;
+            }
+            if (preg_match('/^(\d{7,18})\.0+$/', $code, $cm)) {
+                $code = $cm[1]; // numeric XLSX cell written as "8321012.0"
+            }
+            if (!preg_match('/^\d{7,18}$/', $code)) {
+                $result['rejected'][] = "سطر {$line}: كود المادة «{$code}» ليس رقماً صالحاً (7–18 رقم).";
+                continue;
+            }
+            $disbursed = $num($cell($row, 'disbursed'));
+            $returned = $num($cell($row, 'returned'));
+            $cost = $num($cell($row, 'cost'));
+            if ($disbursed === null || $returned === null || $cost === null) {
+                $result['rejected'][] = "سطر {$line}: كمية أو تكلفة غير رقمية للمادة {$code}.";
+                continue;
+            }
+            if ($disbursed < 0 || $returned < 0 || $cost < 0) {
+                $result['rejected'][] = "سطر {$line}: قيمة سالبة للمادة {$code}.";
+                continue;
+            }
+            $group = $cell($row, 'group');
+            $notes = [];
+            if ($group !== '') {
+                $notes[] = "group: {$group}";
+            }
+            if (!isset($mapping['cost'])) {
+                $notes[] = 'لا توجد تكلفة في ملف المصدر';
+            }
+            if ($returned > $disbursed) {
+                $notes[] = 'تنبيه: المرتجع أكبر من المصروف في ملف المصدر';
+            }
+            $result['rows'][] = [
+                'code'        => $code,
+                'group'       => $group,
+                'description' => $desc !== '' ? $desc : $code,
+                'unit'        => $cell($row, 'unit') ?: 'عدد',
+                'disbursed'   => round($disbursed, 3),
+                'returned'    => round($returned, 3),
+                'unit_cost'   => round($cost, 2),
+                'notes'       => implode(' · ', $notes),
+            ];
+        }
+        return $result;
     }
 
     /**

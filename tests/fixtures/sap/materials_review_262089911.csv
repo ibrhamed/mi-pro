@@ -1,0 +1,8 @@
+"code","group","description","unit","uds_actual","site_used","documented_returned","executed","review_status","source_refs","legacy_quantity_readings"
+"8321012","1010701001","RMU,SF6,13.8KV,400A,CB,3WAY,NON-EXT,OTDR","","5","","","","NEEDS_REVIEW","[]","[]"
+"8111007","1010101007","CABLE,PWR,600V/1KV,AL,4C,300MM2,XLPE","","7737","","120","","NEEDS_REVIEW","[]","[]"
+"8111011","","CABLE,CNTRL,750V,CU,2CORE,2.5SQMM,PVC","","","","","","NEEDS_REVIEW","[]","[]"
+"8114004","1010102003","CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE","","6779","","","","NEEDS_REVIEW","[]","[]"
+"code","group","description","unit","uds_actual","site_used","documented_returned","executed","review_status","source_refs","legacy_quantity_readings"
+"TOTAL","","","","21521","","","","","",""
+"8202053","1040202001","ROD,GROUND,16 MM DIA X 1200 MM LG,COPPER","","abc","","","","NEEDS_REVIEW","[]","[]"

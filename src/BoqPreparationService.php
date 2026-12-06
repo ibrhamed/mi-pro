@@ -130,7 +130,7 @@ final class BoqPreparationService
             try {
                 if ($doc['doc_type'] === 'sap_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
                     $r = $this->excelParser->parseSapFile($workOrderId, (int)$doc['id'], $path, $ext);
-                    $this->docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} مادة SAP.");
+                    $this->docRepo->updateParseStatus((int)$doc['id'], ExcelParserService::sapImportStatus($r), ExcelParserService::sapImportSummary($r));
                     $parsedDocs++;
                 } elseif ($doc['doc_type'] === 'qty_calc_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
                     $r = $this->excelParser->parseQtyCalcFile($workOrderId, (int)$doc['id'], $path, $ext);

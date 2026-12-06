@@ -186,9 +186,11 @@ final class IntakeService
 
             if ($docType === 'sap_excel') {
                 $r = $this->excelParser->parseSapFile($orderId, $docId, $path, $ext);
-                $parseSummary = "تم استخراج {$r['imported']} سجل من ملف المواد/UDS.";
-                $this->docRepo->updateParseStatus($docId, 'parsed', $parseSummary);
-                $actionRequired = 'لا شيء — تم الاستخراج آلياً';
+                $parseSummary = ExcelParserService::sapImportSummary($r);
+                $this->docRepo->updateParseStatus($docId, ExcelParserService::sapImportStatus($r), $parseSummary);
+                $actionRequired = empty($r['failed']) && empty($r['rejected'])
+                    ? 'لا شيء — تم الاستخراج آلياً'
+                    : 'راجع ملف المواد/SAP: ' . $parseSummary;
             } elseif ($docType === 'qty_calc_excel') {
                 $r = $this->excelParser->parseQtyCalcFile($orderId, $docId, $path, $ext);
                 $parseSummary = "تم استخراج {$r['imported']} بند كميات.";

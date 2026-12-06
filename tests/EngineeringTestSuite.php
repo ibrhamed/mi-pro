@@ -1012,9 +1012,64 @@ assertTrue(
 
 echo "PASS [Suite U - Production Rollout, 3 Real Folder Imports, /health & Daily Executive Brief]: 252107706 (2.48M), 252113059 (409K), 262089911 (16.8K), /health JSON & /reports/daily-brief verified!\n";
 
+// -------------------------------------------------------------------------
+// SUITE V: SAP material-issue import maps columns by header NAME (FIX_PLAN P0-4 regression)
+// -------------------------------------------------------------------------
+$sapFx = __DIR__ . '/fixtures/sap/';
+$mr = ExcelParserService::mapSapRows(\MiPro\SimpleXlsx::readFile($sapFx . 'materials_review_262089911.csv', 'csv'));
+$mrCodes = array_column($mr['rows'], 'code');
+assertTrue($mr['header_row'] === 0 && !in_array('code', $mrCodes, true), 'SAP P0-4: header row detected and not imported as a material');
+assertTrue($mrCodes === ['8321012', '8111007', '8111011', '8114004'], 'SAP P0-4: only rows with numeric material codes imported (repeated header & TOTAL rejected), got ' . implode(',', $mrCodes));
+$rmu = $mr['rows'][0];
+assertTrue(
+    $rmu['description'] === 'RMU,SF6,13.8KV,400A,CB,3WAY,NON-EXT,OTDR' && $rmu['group'] === '1010701001' && $rmu['unit'] === 'عدد',
+    'SAP P0-4: description/group/unit read from their own columns (no shift)'
+);
+assertTrue($rmu['disbursed'] === 5.0 && $rmu['returned'] === 0.0, 'SAP P0-4: uds_actual -> warehouse (disbursed) qty, not returned');
+assertTrue($mr['rows'][1]['disbursed'] === 7737.0 && $mr['rows'][1]['returned'] === 120.0, 'SAP P0-4: documented_returned -> returned qty');
+assertTrue($mr['rows'][2]['disbursed'] === 0.0, 'SAP P0-4: blank quantity is 0, not a shifted value');
+$negNet = array_filter($mr['rows'], static fn(array $r): bool => $r['returned'] > $r['disbursed']);
+assertTrue($negNet === [], 'SAP P0-4: no material ends with returned > disbursed from this fixture');
+assertTrue(count($mr['rejected']) === 3 && str_contains(implode(' ', $mr['rejected']), '8202053'), 'SAP P0-4: non-numeric qty row rejected with a reason (3 rejected rows)');
+assertTrue(in_array('cost', $mr['missing'], true) && str_contains($mr['rows'][0]['notes'], 'لا توجد تكلفة'), 'SAP P0-4: missing cost column reported, not silently 0');
+
+$ar = ExcelParserService::mapSapRows(\MiPro\SimpleXlsx::readFile($sapFx . 'sap_issue_arabic.csv', 'csv'));
+assertTrue($ar['header_row'] === 1 && count($ar['rows']) === 2 && $ar['missing'] === [], 'SAP P0-4: Arabic SAP header found below a title line with all columns mapped');
+assertTrue(
+    $ar['rows'][0]['code'] === '08114004' && $ar['rows'][0]['unit'] === 'M' && $ar['rows'][0]['disbursed'] === 1250.5
+    && $ar['rows'][0]['returned'] === 50.0 && $ar['rows'][0]['unit_cost'] === 120.75,
+    'SAP P0-4: Arabic SAP issue row parsed by header name (qty 1,250.5 / returned 50 / cost 120.75)'
+);
+
+$nh = ExcelParserService::mapSapRows(\MiPro\SimpleXlsx::readFile($sapFx . 'no_header.csv', 'csv'));
+assertTrue($nh['header_row'] === -1 && $nh['rows'] === [] && count($nh['rejected']) === 1, 'SAP P0-4: sheet without a recognisable header is rejected, never mapped by position');
+assertTrue(str_contains(ExcelParserService::sapImportSummary(['imported' => 4, 'skipped' => 3, 'rejected' => $mr['rejected']]), 'تم رفض 3'), 'SAP P0-4: import summary reports rejected rows');
+$failRes = ['imported' => 0, 'skipped' => 1, 'rejected' => $nh['rejected'], 'missing' => [], 'failed' => true];
+assertTrue(ExcelParserService::sapImportStatus($failRes) === 'failed' && str_contains(ExcelParserService::sapImportSummary($failRes), 'لم تُستبدل'), 'SAP P0-4: unusable file is reported as failed and keeps existing materials');
+
+// Strict numbers: thousands commas OK, ambiguous decimal commas / exponents rejected (never silently corrupted)
+assertTrue(
+    ExcelParserService::parseSapNumber('1,250.5') === 1250.5 && ExcelParserService::parseSapNumber('٣٢') === 32.0
+    && ExcelParserService::parseSapNumber('') === 0.0 && ExcelParserService::parseSapNumber('1,5') === null
+    && ExcelParserService::parseSapNumber('1.250,5') === null && ExcelParserService::parseSapNumber('1e5') === null,
+    'SAP P0-4: strict quantity parsing (1,250.5 ok; 1,5 / 1.250,5 / 1e5 rejected)'
+);
+// Descriptive headers + numeric XLSX codes ("8321012.0") + returned > issued flagged
+$fz = ExcelParserService::mapSapRows([
+    ['Material Number (SAP)', 'Material Description', 'Base Unit of Measure', 'Qty Issued', 'Qty Returned', 'Unit Cost (SAR)'],
+    ['8321012.0', 'RMU SF6', 'EA', '5', '7', '1,200.00'],
+]);
+assertTrue(
+    $fz['missing'] === [] && $fz['rows'][0]['code'] === '8321012' && $fz['rows'][0]['disbursed'] === 5.0
+    && $fz['rows'][0]['returned'] === 7.0 && $fz['rows'][0]['unit_cost'] === 1200.0
+    && str_contains($fz['rows'][0]['notes'], 'المرتجع أكبر'),
+    'SAP P0-4: descriptive headers mapped by name, XLSX numeric code normalised, returned > issued flagged'
+);
+echo "PASS [Suite V - SAP Import by Header Name (P0-4)]: header skipped, no column shift, uds_actual->issued, returned/cost mapped, invalid rows rejected, positional fallback removed.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 21 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 22 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 21 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 22 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
