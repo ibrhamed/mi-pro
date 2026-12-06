@@ -69,6 +69,7 @@ use MiPro\BoqPreparationService;
 use MiPro\BoqRepository;
 use MiPro\CalculationEngine;
 use MiPro\CatalogRepository;
+use MiPro\PricingService;
 use MiPro\Database;
 use MiPro\DocumentRepository;
 use MiPro\ExcelParserService;
@@ -1069,9 +1070,35 @@ assertTrue(
 );
 echo "PASS [Suite V - SAP Import by Header Name (P0-4)]: header skipped, no column shift, uds_actual->issued, returned/cost mapped, invalid rows rejected, positional fallback removed.\n";
 
+// -------------------------------------------------------------------------
+// SUITE W: price-list year comes from the order's CONTRACT (FIX_PLAN P1-8)
+// -------------------------------------------------------------------------
+$yi21 = CatalogRepository::priceYearInfo(['contract_no' => '4400014765', 'price_year' => 2026]);
+$yi26 = CatalogRepository::priceYearInfo(['contract_no' => '4400023690', 'price_year' => 2021]);
+$yiUnknown = CatalogRepository::priceYearInfo(['contract_no' => '4499999999', 'price_year' => 2021]);
+assertTrue($yi21['year'] === 2021 && $yi21['source'] === 'contract' && $yi21['mismatch'], 'P1-8: 2021 contract wins over a wrong order field (mismatch flagged)');
+assertTrue($yi26['year'] === 2026 && $yi26['source'] === 'contract' && $yi26['mismatch'], 'P1-8: 2026 contract wins over a wrong order field (mismatch flagged)');
+assertTrue($yiUnknown['year'] === 2021 && $yiUnknown['source'] === 'order_field', 'P1-8: unknown contract falls back to the order field and says so');
+$pW = new PricingService(new CatalogRepository($pdo));
+$r21 = $pW->resolveItemForOrder('301010201', ['contract_no' => '4400014765', 'price_year' => 2021]);
+$r26 = $pW->resolveItemForOrder('301010201', ['contract_no' => '4400023690', 'price_year' => 2026]);
+assertTrue($r21['contractor_price'] === 46.0 && $r26['contractor_price'] === 66.0 && $r21['price_year'] === 2021 && $r26['price_year'] === 2026, 'P1-8: 301010201 priced 46.00 on the 2021 contract and 66.00 on the 2026 contract');
+$c21 = (new CatalogRepository($pdo))->findByCodeForYear('308010101', 2021);
+$c26 = (new CatalogRepository($pdo))->findByCodeForYear('308010101', 2026);
+assertTrue(
+    is_array($c21) && is_array($c26) && (string)$c21['item_code'] === '307010101' && (string)$c26['item_code'] === '308010101',
+    'P1-8: shared code 308010101 resolves by year (2021 = pillar concrete base 307010101, 2026 = pillar installation)'
+);
+$wMismatch = 0;
+foreach ($pdo->query('SELECT contract_no, price_year FROM work_orders WHERE deleted_at IS NULL')->fetchAll() as $wo) {
+    $wMismatch += CatalogRepository::priceYearInfo($wo)['mismatch'] ? 1 : 0;
+}
+assertTrue($wMismatch === 0, "P1-8: no work order's stored price_year contradicts its contract ({$wMismatch} found)");
+echo "PASS [Suite W - Price Year by Contract (P1-8)]: contract decides 2021/2026, unknown contracts flagged, 46.00 vs 66.00, year-aware code collisions, 0 mismatched orders.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 22 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 23 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 22 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 23 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

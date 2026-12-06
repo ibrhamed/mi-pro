@@ -148,12 +148,37 @@ final class CatalogRepository
      */
     public static function detectPriceYear(array $order): int
     {
+        return self::priceYearInfo($order)['year'];
+    }
+
+    /**
+     * Price-list year of each known contract (P1-8). The contract decides the year — never a blanket 2026.
+     * Source: sec_contracts labels («العقد الموحد 2021», «عقد العدادات (أسعار 2021)», «العقد الموحد 2026»).
+     */
+    public const CONTRACT_PRICE_YEARS = [
+        '4400014765' => 2021,
+        '4400008652' => 2021,
+        '4400023690' => 2026,
+    ];
+
+    /**
+     * Resolves the price-list year of a work order and where it came from:
+     *  - 'contract'    : the order's contract is in CONTRACT_PRICE_YEARS (authoritative, overrides the order field)
+     *  - 'order_field' : unknown contract — falls back to work_orders.price_year (needs confirmation)
+     * `mismatch` is true when the order's stored price_year disagrees with its contract.
+     *
+     * @param array<string, mixed> $order
+     * @return array{year:int, source:string, mismatch:bool}
+     */
+    public static function priceYearInfo(array $order): array
+    {
         $cno = trim((string)($order['contract_no'] ?? ''));
-        if ($cno === '4400014765' || $cno === '4400008652') {
-            return 2021;
+        $field = (int)($order['price_year'] ?? 0);
+        if (isset(self::CONTRACT_PRICE_YEARS[$cno])) {
+            $year = self::CONTRACT_PRICE_YEARS[$cno];
+            return ['year' => $year, 'source' => 'contract', 'mismatch' => $field !== 0 && $field !== $year];
         }
-        $y = (int)($order['price_year'] ?? 2026);
-        return $y === 2021 ? 2021 : 2026;
+        return ['year' => $field === 2021 ? 2021 : 2026, 'source' => 'order_field', 'mismatch' => false];
     }
 
     /**

@@ -9,6 +9,10 @@ use MiPro\Helpers;
 use MiPro\LifecycleRepository;
 use MiPro\Security;
 use MiPro\TrenchCalcEngine;
+
+// P1-8: price-list year of this order (from its contract), shown next to every unit price
+$boqYearInfo = CatalogRepository::priceYearInfo($order);
+$boqYearLabel = 'أسعار ' . $boqYearInfo['year'] . ($boqYearInfo['source'] === 'contract' ? '' : ' (من حقل الأمر — أكّد العقد)');
 ?>
             <!-- ========================================================= -->
             <!-- TAB 4: بيان الأعمال (Interactive Provenance + 935 Catalog) -->
@@ -196,6 +200,7 @@ use MiPro\TrenchCalcEngine;
                                         <?php else: ?>
                                             <input class="input input-compact" form="<?= Security::e($formId) ?>" type="number" step="0.01" min="0" name="contractor_unit_price" value="<?= Security::e((string)$bi['contractor_unit_price']) ?>" dir="ltr">
                                         <?php endif; ?>
+                                        <div class="muted" style="font-size:11px;" title="سنة قائمة الأسعار حسب عقد الأمر"><?= Security::e($boqYearLabel) ?></div>
                                     </td>
                                     <td class="num"><strong><?= Security::e(number_format((float)$bi['contractor_line_total'], 2)) ?></strong></td>
                                     <td>
