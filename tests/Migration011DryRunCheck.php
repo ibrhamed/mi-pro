@@ -2,12 +2,14 @@
 declare(strict_types=1);
 
 /**
- * MI PRO — pipeline check run by tests/run_tests.ps1 BEFORE migration 011 is applied (state = mi_pro clone after
- * 007 → import_olap → 009 → 010 → 005 → 008, exactly what live will be when 011 runs there):
+ * MI PRO — pre-apply check run by tests/run_tests.ps1 on the throw-away DB `mipro_preapply` (restored from the
+ * byte-exact pre-apply dump of Phase 1 step 9, then 007 → import_olap → 009 → 010 → 005 → 008 — exactly the state
+ * live mi_pro was in when 011 ran there):
  *  1. `011 --dry-run` exits 0 and changes NOTHING persistent (checksums of every table it can touch, no archive table
  *     left behind — the dry-run archives into session TEMPORARY tables);
  *  2. it plans the real changes (answers / duplicate rows / trench rows > 0) and writes the dry-run report.
- * The result is written to storage/logs/m011_dryrun_check.json (Suite AC compares it with the apply run).
+ * The result is written to storage/logs/m011_dryrun_check.json (Suite AC compares its report with the recorded live
+ * apply report docs/reports/migration011_mi_pro_apply.md).
  * Exit 0 = pass, 1 = fail (run_tests.ps1 stops the pipeline).
  */
 
@@ -19,7 +21,7 @@ require_once $root . '/src/bootstrap.php';
 use MiPro\Database;
 
 $config = require $root . '/config/config.php';
-mipro_test_guard($config['db']); // never the live DB
+mipro_test_guard($config['db'], true); // never the live DB (mipro_preapply in the pipeline)
 $pdo = Database::connect($config['db']);
 
 $tables = ['wo_boq_items', 'wo_site_answers', 'wo_trench_rows', 'wo_warnings', 'audit_events', 'work_orders', 'contract_items', 'site_questions'];

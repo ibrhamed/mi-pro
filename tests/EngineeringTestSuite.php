@@ -270,8 +270,9 @@ assertTrue($acArchIds($acOldGen) === $acOldGen && $acArchIds($acTplIds) === $acT
     && array_unique(array_column($acGen, 'verification_state')) === ['auto_extracted'] && count($acGenEarth) === 1 && (float)$acGenEarth[0]['quantity'] < 15968.0 && $acKept === 5,
     'R-04 / 011: order 172 trench-derived rows 2359-2367 archived and regenerated from the corrected trench rows (auto_extracted, 301010201 no longer 15,968), template rows 2368/2369/2372/2373 archived, confirmed suggestions 3224/3226/2374-2376 kept (' . json_encode([$acGen, $acKept, $acTplLeft]) . ')');
 
-// The dry-run on the pre-011 state (pipeline step tests/Migration011DryRunCheck.php) changed nothing persistent and
-// planned exactly what the apply did (same summary table).
+// The dry-run on the pre-011 state (pipeline step tests/Migration011DryRunCheck.php, run by tests/run_tests.ps1 on
+// mipro_preapply = the byte-exact pre-apply dump of Phase 1 step 9 + 007 → … → 008) changed nothing persistent and
+// planned exactly what the live apply did (same summary table as docs/reports/migration011_mi_pro_apply.md).
 $acDry = json_decode((string)@file_get_contents($root . '/storage/logs/m011_dryrun_check.json'), true);
 $acSection = static function (string $file): string {
     $t = (string)@file_get_contents($file);
@@ -279,10 +280,10 @@ $acSection = static function (string $file): string {
     $b = $a === false ? false : strpos($t, "\n## ", $a + 5);
     return $a === false ? '' : substr($t, $a, ($b === false ? strlen($t) : $b) - $a);
 };
-$acDrySum = $acSection($root . '/docs/reports/migration011_mipro_test_dryrun.md');
-$acAppSum = $acSection($root . '/docs/reports/migration011_mipro_test_apply.md');
+$acDrySum = $acSection($root . '/docs/reports/migration011_mipro_preapply_dryrun.md');
+$acAppSum = $acSection($root . '/docs/reports/migration011_mi_pro_apply.md');
 assertTrue(is_array($acDry) && $acDry['pass'] === true && $acDry['changed_tables'] === [] && $acDrySum !== '' && $acDrySum === $acAppSum,
-    'RN-008 / 011: --dry-run on the pre-011 state changed nothing persistent (no archive table left) and its report plans exactly the applied changes (' . json_encode($acDry['checks'] ?? null) . ')');
+    'RN-008 / 011: --dry-run on the pre-011 state (mipro_preapply) changed nothing persistent (no archive table left) and its report plans exactly the live applied changes (' . json_encode($acDry['checks'] ?? null) . ')');
 
 // Idempotent: a real second run changes 0 rows (the apply report of the pipeline run is restored afterwards)
 $acSig = static fn(): string => (string)json_encode([
@@ -499,8 +500,10 @@ $adCat = array_column($pdo->query("SELECT item_code, code_2021, contractor_price
 assertTrue(count($adCat) === 2 && $adCat['307010102']['code_2021'] === '308010102' && (float)$adCat['307010102']['contractor_price'] === 344.0 && (float)$adCat['307010102']['price_2021'] === 290.0
     && (float)$adCat['310000022']['contractor_price'] === 120.0 && ($adCat['310000022']['code_2021'] ?? '') === '' && $adCat['310000022']['price_2021'] === null,
     'RN-015: catalog 307010102 = 344 (2021 308010102 = 290), 310000022 = 120 with no 2021 item — as in the contract files');
-// 012 dry-run (pipeline, pre-012 state) planned exactly what the apply did; a re-run changes nothing.
-$adDry = (string)@file_get_contents($root . '/docs/reports/migration012_mipro_test_dryrun.md');
+// 012 dry-run (pipeline, pre-012 state on mipro_preapply) planned exactly what the live apply did
+// (docs/reports/migration012_mi_pro_apply.md); a re-run on the test clone changes nothing.
+$adDry = (string)@file_get_contents($root . '/docs/reports/migration012_mipro_preapply_dryrun.md');
+$adLive = (string)@file_get_contents($root . '/docs/reports/migration012_mi_pro_apply.md');
 $adApplyFile = $root . '/docs/reports/migration012_mipro_test_apply.md';
 $adApply = (string)@file_get_contents($adApplyFile);
 $adSum = static fn(string $t): string => preg_match('/## الملخص\n(.*?)\n## /su', $t, $m) ? $m[1] : '';
@@ -509,9 +512,9 @@ $adCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/012_site_question_split.php') . ' 2>&1', $adOut, $adCode);
 file_put_contents($adApplyFile, $adApply);
 $adLine = implode(' ', $adOut);
-assertTrue($adSum($adDry) !== '' && $adSum($adDry) === $adSum($adApply) && str_contains($adSum($adApply), '| أسئلة اتعدلت | 2 |') && str_contains($adSum($adApply), '| أسئلة اتضافت | 2 |')
+assertTrue($adSum($adDry) !== '' && $adSum($adDry) === $adSum($adLive) && str_contains($adSum($adLive), '| أسئلة اتعدلت | 2 |') && str_contains($adSum($adLive), '| أسئلة اتضافت | 2 |')
     && $adCode === 0 && str_contains($adLine, 'questions_updated=0 questions_added=0 rule_registered=0 v38_flagged=0 orders_reevaluated=0'),
-    'RN-015 / 012: the dry-run planned exactly the applied changes (2 updated, 2 added); the re-run is idempotent and flags no answer (' . $adLine . ')');
+    'RN-015 / 012: the dry-run on the pre-012 state (mipro_preapply) planned exactly the live applied changes (2 updated, 2 added); the re-run is idempotent and flags no answer (' . $adLine . ')');
 // Order 172: the Q-08 answer (32) stays on steel; no fiberglass row; Q-08B is a separate (unanswered) question.
 $ad172 = $pdo->query("SELECT question_key, item_code, quantity FROM wo_site_answers WHERE work_order_id = 172 AND question_key IN ('Q-08', 'Q-08B')")->fetchAll();
 $ad172Rows = $pdo->query("SELECT item_code, quantity, source_ref FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('307010101', '307010102')")->fetchAll();

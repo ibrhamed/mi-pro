@@ -8,17 +8,23 @@ declare(strict_types=1);
  */
 
 const MIPRO_TEST_DB = 'mipro_test';
+// Throw-away DB restored by tests/run_tests.ps1 from the byte-exact pre-apply dump of Phase 1 step 9, so the
+// pre-apply dry-run checks (011 / 012) still run on the state they were written for. Dropped after those checks.
+const MIPRO_PREAPPLY_DB = 'mipro_preapply';
 
 /**
- * Aborts unless the configured DB is the isolated test DB; returns the base URL of the test server.
+ * Aborts unless the configured DB is the isolated test DB (or, when $allowPreapply, the pre-apply DB);
+ * returns the base URL of the test server.
  *
  * @param array{name:string} $dbConfig
  */
-function mipro_test_guard(array $dbConfig): string
+function mipro_test_guard(array $dbConfig, bool $allowPreapply = false): string
 {
-    if (($dbConfig['name'] ?? '') !== MIPRO_TEST_DB) {
-        fwrite(STDERR, "ABORT: tests must run on the isolated '" . MIPRO_TEST_DB . "' database, not '"
-            . ($dbConfig['name'] ?? '?') . "'. Run: powershell -File tests/run_tests.ps1\n");
+    $name = (string)($dbConfig['name'] ?? '');
+    if ($name !== MIPRO_TEST_DB && !($allowPreapply && $name === MIPRO_PREAPPLY_DB)) {
+        fwrite(STDERR, "ABORT: tests must run on the isolated '" . MIPRO_TEST_DB . "' database"
+            . ($allowPreapply ? " (or '" . MIPRO_PREAPPLY_DB . "')" : '') . ", not '"
+            . ($name !== '' ? $name : '?') . "'. Run: powershell -File tests/run_tests.ps1\n");
         exit(2);
     }
     $baseUrl = getenv('MIPRO_TEST_BASE_URL');
