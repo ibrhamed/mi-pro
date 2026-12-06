@@ -112,12 +112,10 @@ use MiPro\TrenchCalcEngine;
                         <input class="input" type="text" name="location" value="<?= Security::e((string)($order['location'] ?? '')) ?>">
                     </div>
                     <div class="form-group">
-                        <label class="form-label">سنة قائمة الأسعار</label>
-                        <select class="select" name="price_year">
-                            <?php $curYr = \MiPro\CatalogRepository::detectPriceYear($order); ?>
-                            <option value="2026" <?= $curYr === 2026 ? 'selected' : '' ?>>العقد الموحد 2026</option>
-                            <option value="2021" <?= $curYr === 2021 ? 'selected' : '' ?>>العقد الموحد 2021 / العدادات</option>
-                        </select>
+                        <label class="form-label">قائمة الأسعار (تلقائي من عقد الأمر)</label>
+                        <?php $curYr = CatalogRepository::detectPriceYear($order); ?>
+                        <input class="input" type="text" value="العقد الموحد <?= Security::e((string)$curYr) ?><?= $curYr === 2021 ? ' / العدادات' : '' ?>" readonly title="تُشتق القائمة تلقائياً من رقم العقد — غيّر رقم العقد لتغييرها">
+                        <input type="hidden" name="price_year" value="<?= Security::e((string)$curYr) ?>">
                     </div>
                     <div class="form-group">
                         <label class="form-label">تاريخ التسليم</label>

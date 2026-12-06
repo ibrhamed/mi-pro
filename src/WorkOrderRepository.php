@@ -438,11 +438,8 @@ final class WorkOrderRepository
     public function updateMetadata(int $workOrderId, array $data): void
     {
         $cno = trim((string)($data['contract_no'] ?? ''));
-        $rawYear = (int)($data['price_year'] ?? 2026);
-        if ($cno === '4400014765' || $cno === '4400008652') {
-            $rawYear = 2021;
-        }
-        $priceYear = $rawYear === 2021 ? 2021 : 2026;
+        // سنة قائمة الأسعار تُشتق تلقائياً من رقم عقد الأمر (لا اختيار يدوي): 4400014765 / 4400008652 ← 2021، وغيرها ← 2026
+        $priceYear = CatalogRepository::detectPriceYear(['contract_no' => $cno, 'price_year' => 2026]);
         $priceRef = $priceYear === 2021 ? 'العقد الموحد 2021' : 'العقد الموحد 2026';
 
         $stmt = $this->pdo->prepare("

@@ -65,6 +65,33 @@ final class BoqRepository
         if ($v35Err !== null) {
             throw new \InvalidArgumentException($v35Err);
         }
+
+        // البنود تُستمد تلقائياً من كتالوج عقد الأمر (الكود الصحيح لسنة العقد + الوصف والوحدة الرسميين)
+        if (($data['price_source'] ?? '') !== 'external_supplier') {
+            $ordStmt = $this->pdo->prepare('SELECT contract_no, price_year FROM work_orders WHERE id = :id LIMIT 1');
+            $ordStmt->execute([':id' => $workOrderId]);
+            $ordRow = $ordStmt->fetch();
+            if (is_array($ordRow)) {
+                $yr = CatalogRepository::detectPriceYear($ordRow);
+                $catRow = (new CatalogRepository($this->pdo))->findByCodeForYear(trim((string)($data['item_code'] ?? '')), $yr);
+                if ($catRow !== null) {
+                    $data['contract_item_id'] = (int)$catRow['id'];
+                    $official = ($yr === 2021 && trim((string)($catRow['code_2021'] ?? '')) !== '')
+                        ? trim((string)$catRow['code_2021'])
+                        : trim((string)$catRow['item_code']);
+                    $data['item_code']   = $official;
+                    $data['description'] = (string)$catRow['description'];
+                    $data['unit']        = (string)$catRow['unit'];
+                    $data['price_source'] = 'contract';
+                    if (!isset($data['contractor_unit_price']) || $data['contractor_unit_price'] === null) {
+                        $data['contractor_unit_price'] = CatalogRepository::resolvePriceForOrder($catRow, ['contract_no' => $ordRow['contract_no'], 'price_year' => $yr]);
+                    }
+                    if (!isset($data['consultant_unit_price']) || $data['consultant_unit_price'] === null) {
+                        $data['consultant_unit_price'] = CatalogRepository::resolveConsultantPriceForOrder($catRow, ['contract_no' => $ordRow['contract_no'], 'price_year' => $yr]);
+                    }
+                }
+            }
+        }
         $cPrice = isset($data['contractor_unit_price']) && $data['contractor_unit_price'] !== null
             ? round((float)$data['contractor_unit_price'], 2)
             : null;
@@ -317,6 +344,51 @@ final class BoqRepository
         }
 
         return ['updated' => $updated, 'missing_price' => $missing, 'year' => $year];
+    }
+
+    /**
+     * مطابقة بنود أمر مع كتالوج عقده: ربط البند بالمصدر وتصحيح الوصف والوحدة والكود الرسمي لسنة العقد
+     * (لا تُلمس الأسعار ولا الكميات ولا بنود «مورد خارجي» غير الموجودة بالكتالوج).
+     *
+     * @param array<string, mixed> $order
+     * @return int عدد البنود التي صُحّحت
+     */
+    public function reconcileWithCatalog(int $workOrderId, array $order): int
+    {
+        $yr = CatalogRepository::detectPriceYear($order);
+        $catRepo = new CatalogRepository($this->pdo);
+        $upd = $this->pdo->prepare('
+            UPDATE wo_boq_items
+            SET contract_item_id = :cid, item_code = :code, description = :d, unit = :u, price_source = \'contract\'
+            WHERE id = :id AND work_order_id = :wo
+        ');
+        $fixed = 0;
+        foreach ($this->listByOrder($workOrderId) as $b) {
+            $cat = $catRepo->findByCodeForYear(trim((string)$b['item_code']), $yr);
+            if ($cat === null) {
+                continue;
+            }
+            $official = ($yr === 2021 && trim((string)($cat['code_2021'] ?? '')) !== '')
+                ? trim((string)$cat['code_2021'])
+                : trim((string)$cat['item_code']);
+            if ((int)($b['contract_item_id'] ?? 0) === (int)$cat['id']
+                && (string)$b['item_code'] === $official
+                && trim((string)$b['description']) === trim((string)$cat['description'])
+                && trim((string)$b['unit']) === trim((string)$cat['unit'])
+            ) {
+                continue;
+            }
+            $upd->execute([
+                ':cid'  => (int)$cat['id'],
+                ':code' => $official,
+                ':d'    => (string)$cat['description'],
+                ':u'    => (string)$cat['unit'],
+                ':id'   => (int)$b['id'],
+                ':wo'   => $workOrderId,
+            ]);
+            $fixed++;
+        }
+        return $fixed;
     }
 
     public function deleteItem(int $workOrderId, int $itemId): void

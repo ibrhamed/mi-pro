@@ -1273,10 +1273,17 @@ final class RulesEngine
         $hasEarthing = false;
         foreach (array_keys($boqQtyByCode) as $bcKey) {
             $bc = (string)$bcKey;
-            if (str_starts_with($bc, '30303') || str_starts_with($bc, '30304') || $bc === '308020101' || $bc === '309020101') {
+            // معدات أرضية حسب سنة العقد: وحدة حلقات RMU أو محطة وحدة (المصدر: كتالوج العقد)
+            $equipCodes = $priceYear === 2021
+                ? ['309020101', '309020203', '309020204']
+                : ['308020101', '308020203', '308020204'];
+            $baseCodes = $priceYear === 2021
+                ? ['308020101', '308020105', '308020106']
+                : ['307020101', '307020105', '307020106'];
+            if (in_array($bc, $equipCodes, true)) {
                 $hasStationOrRmu = true;
             }
-            if ($bc === '307020101' || $bc === '308020101' || str_starts_with($bc, '30305')) {
+            if (in_array($bc, $baseCodes, true)) {
                 $hasBase = true;
             }
             if (in_array($bc, ['309020001', '310020001', '507000001'], true)) {

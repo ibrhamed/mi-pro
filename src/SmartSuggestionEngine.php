@@ -735,11 +735,19 @@ final class SmartSuggestionEngine
             } elseif ((str_contains($desc, 'DUCT') || str_contains($desc, 'PVC') || str_contains($desc, 'CONDUIT')) && str_contains($desc, '6')) {
                 $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
-                $pillarCode = $priceYear === 2021 ? '309010515' : '308010515';
-                $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): تركيب كابينة توزيع ({$net})", 'sap', 'S-01', 'B', '?tab=materials');
+                // قاعدة خرسانية للوحة توزيع فرعية: حديدية 307010101 (2021: 308010101) / ألياف زجاجية 307010102 (2021: 308010102)
+                $isFiber = str_contains($desc, 'GLASS') || str_contains($desc, 'FIBER') || str_contains($desc, 'FIBRE') || str_contains($desc, 'GRP');
+                $pillarCode = $priceYear === 2021
+                    ? ($isFiber ? '308010102' : '308010101')
+                    : ($isFiber ? '307010102' : '307010101');
+                $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): قاعدة خرسانية لـ {$net} لوحة/كبينة توزيع فرعية", 'sap', 'S-01', 'B', '?tab=materials');
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'TRANSFORMER') || str_contains($desc, 'PACKAGE SUB') || str_contains($desc, 'محول')) {
-                $txCode  = $priceYear === 2021 ? '308020101' : '307020101';
+                // تركيب محطة وحدة: ≤1000 ك.ف.أ = 308020203 (2021: 309020203) · >1000≤1500 = 308020204 (2021: 309020204)
+                $isLargeTx = (bool)preg_match('/\b(1250|1500)\b/', $desc);
+                $txCode  = $priceYear === 2021
+                    ? ($isLargeTx ? '309020204' : '309020203')
+                    : ($isLargeTx ? '308020204' : '308020203');
                 $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
                 $addCandidate($txCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): تركيب محول/محطة ({$net})", 'sap', 'S-01', 'B', '?tab=materials');
                 $addCandidate($grdCode, $net, 'حزمة بنود متلازمة (S-03 / تأريض SEC-08)', "تأريض {$net} محطة/محول وفق نموذج SEC-08", 'rules', 'S-03', 'B', '?tab=materials');
@@ -769,7 +777,7 @@ final class SmartSuggestionEngine
         // S-03: Paired Equipment Bundles inferred directly from existing BOQ equipment (V-29 -> S-03)
         foreach ($existingCodes as $eCode => $eQty) {
             $ec = (string)$eCode;
-            if (in_array($ec, ['308020101', '309020101'], true) || str_starts_with($ec, '30303') || str_starts_with($ec, '30304')) {
+            if (in_array($ec, ['308020101', '309020101', '308020203', '309020203', '308020204', '309020204'], true) || str_starts_with($ec, '30303') || str_starts_with($ec, '30304')) {
                 $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
                 $addCandidate($grdCode, $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-03)', "البند {$ec} × {$eQty} يستلزم تأريض معدة ({$grdCode})", 'rules', 'S-03', 'B', '?tab=boq');
                 $addCandidate('102000002', $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-06)', "البند {$ec} × {$eQty} يستلزم رفع مساحي GIS", 'rules', 'S-06', 'B', '?tab=boq');
@@ -810,9 +818,11 @@ final class SmartSuggestionEngine
             $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (9X*P) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'A', '?tab=documents');
         }
         if ($uniquePermits > 0 && in_array($woType, ['402', '430', '441', '460'], true)) {
-            $permitCode = $priceYear === 2021 ? '311000001' : '310000001';
-            if ($this->catalogRepo->findByCodeAnyYear($permitCode) !== null) {
-                $addCandidate($permitCode, (float)$uniquePermits, 'تصاريح مقروءة من المرفقات (S-07)', "تم رصد {$uniquePermits} تصريح حفر فريد من مرفقات بلدي", 'ocr', 'S-07', 'A', '?tab=documents');
+            // البند التعاقدي الصحيح: «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515)
+            // تصاريح بلدي للحفر ليست بالضرورة تصاريح عمل SEC ← فئة C (تأكيد بشري عبر سؤال الموقع Q-01)
+            $permitCode = $priceYear === 2021 ? '309010515' : '308010515';
+            if ($this->catalogRepo->findByCodeForYear($permitCode, $priceYear) !== null) {
+                $addCandidate($permitCode, (float)$uniquePermits, 'تصاريح مقروءة من المرفقات (S-07)', "تم رصد {$uniquePermits} تصريح فريد في مرفقات بلدي — تأكد أنها تصاريح عمل جهد منخفض صدرت وأُغلقت", 'ocr', 'S-07', 'C', '?tab=documents');
             }
         }
         // Scanned Lab Certificate PDF direct extraction = Class B (verified document read)

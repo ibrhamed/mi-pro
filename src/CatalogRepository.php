@@ -23,7 +23,7 @@ final class CatalogRepository
         $page = max(1, $page);
         $perPage = max(10, min(200, $perPage));
 
-        $clauses = [];
+        $clauses = ['is_active = 1'];
         $params = [];
 
         if ($search !== '') {
@@ -219,7 +219,7 @@ final class CatalogRepository
         $search = trim($search);
         $category = trim($category);
 
-        $clauses = [];
+        $clauses = ['is_active = 1'];
         $params = [];
 
         if ($search !== '') {

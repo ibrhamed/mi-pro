@@ -1351,8 +1351,16 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/update$#', $routeP
     ]);
     $after = $woRepo->findById($orderId);
     $auditLogger->log($orderId, 'order.meta_updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات أمر العمل والعقد وسنة الأسعار');
+    // إعادة تسعير تلقائية حسب عقد الأمر وقائمة أسعاره عند تغيّر العقد أو السنة (لا اختيار يدوي)
+    $repricedMsg = '';
+    if ($after !== null && $before !== null && (string)$after['status'] !== 'approved'
+        && ((string)($before['contract_no'] ?? '') !== (string)($after['contract_no'] ?? '') || (int)($before['price_year'] ?? 0) !== (int)($after['price_year'] ?? 0))) {
+        $rp = $boqRepo->repriceForOrderContract($orderId, $after);
+        $auditLogger->log($orderId, 'boq.repriced', $currentUser['id'], Auth::role(), null, $rp, "إعادة تسعير تلقائية بعد تغيير العقد إلى قائمة أسعار {$rp['year']}");
+        $repricedMsg = " وأُعيد تسعير {$rp['updated']} بند تلقائياً حسب قائمة أسعار عقد الأمر ({$rp['year']}).";
+    }
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', 'تم تحديث بيانات أمر العمل والعقد وسنة الأسعار بنجاح.');
+    Security::flash('success', 'تم تحديث بيانات أمر العمل والعقد بنجاح.' . $repricedMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 
