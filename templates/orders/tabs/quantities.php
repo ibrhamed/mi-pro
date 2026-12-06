@@ -8,10 +8,18 @@ use MiPro\DocumentRepository;
 use MiPro\Helpers;
 use MiPro\LifecycleRepository;
 use MiPro\Security;
+use MiPro\SmartSuggestionEngine;
 use MiPro\TrenchCalcEngine;
+
+/** @var array<string, mixed>|null $olapJob staged أولاب job of this order (WorkOrderRepository::findOlapJob) */
+/** @var array{scenario:string, status:string, notes:string}|null $typeScenario scenario of the type in the dictionary */
+$olapJob = $olapJob ?? null;
+$typeScenario = $typeScenario ?? null;
 ?>
             <!-- Creative One-Click Smart Scenario BOQ Builder (بناء مقايسة كاملة بضغطة واحدة) -->
-            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+            <!-- 1.11 (USER_INPUT_AUDIT #8): only for an order WITHOUT attachments (with attachments the BOQ comes from them);
+                 scenario preselected from the type dictionary, no guessed length / cables -->
+            <?php if (!$isLocked && Auth::can('orders.edit') && $documents === []): ?>
                 <div class="sub-card" style="border-right:4px solid var(--brand); background:var(--brand-soft, #e4f2ee);">
                     <div class="section-toolbar" style="margin-bottom:0.65rem;">
                         <div>
@@ -23,15 +31,17 @@ use MiPro\TrenchCalcEngine;
                         <?= Security::csrfField() ?>
                         <div class="form-grid-4">
                             <div class="form-group">
-                                <label class="form-label">سيناريو أمر العمل</label>
-                                <select class="select" name="scenario">
-                                    <option value="mv_network_460">استبدال / تمديد شبكة جهد متوسط (460 / 441)</option>
-                                    <option value="lv_service_402">إيصال خدمة / عدادات جهد منخفض (402 / 804)</option>
-                                    <option value="lv_feeder_430">تعزيز مغذي جهد منخفض 300مم² (430)</option>
-                                    <option value="substation_450">ربط محطة / محول + مواسير عبور (450)</option>
-                                    <option value="fault_repair_mv">طوارئ / إصلاح عطل كابل ج.متوسط (490 / 434)</option>
-                                    <option value="fault_repair_lv">طوارئ / إصلاح عطل كابل ج.منخفض (490)</option>
+                                <?php $scPick = (string)($typeScenario['scenario'] ?? ''); ?>
+                                <label class="form-label">سيناريو أمر العمل<?= $scPick !== '' ? ' (من قاموس الأنواع)' : '' ?></label>
+                                <select class="select" name="scenario" required>
+                                    <option value="">— اختر السيناريو —</option>
+                                    <?php foreach (SmartSuggestionEngine::SCENARIO_PRESETS as $scKey => $scLabel): ?>
+                                        <option value="<?= Security::e($scKey) ?>" <?= $scPick === $scKey ? 'selected' : '' ?>><?= Security::e($scLabel) ?></option>
+                                    <?php endforeach; ?>
                                 </select>
+                                <span class="form-hint"><?= $scPick !== ''
+                                    ? 'المصدر: قاموس أنواع أوامر أولاب للنوع ' . Security::e((string)$order['wo_type']) . ' (' . Security::e($typeScenario['status'] === 'confirmed' ? 'معتمد' : 'مقترح — راجعه') . ')'
+                                    : 'لا يوجد سيناريو للنوع ' . Security::e((string)$order['wo_type']) . ' في القاموس — اختيار يدوي' ?></span>
                             </div>
                             <div class="form-group">
                                 <label class="form-label">طبقة الشارع</label>
@@ -44,14 +54,14 @@ use MiPro\TrenchCalcEngine;
                             <div class="form-group">
                                 <label class="form-label">طول المسار (م) / عدد الكابلات</label>
                                 <div style="display:flex; gap:0.4rem;">
-                                    <input class="input" type="number" step="0.5" min="1" name="length_m" value="120" placeholder="الطول (م)" dir="ltr">
-                                    <input class="input" type="number" min="1" max="16" name="cables" value="2" placeholder="الكابلات" dir="ltr" style="max-width:85px;">
+                                    <input class="input" type="text" inputmode="decimal" step="0.5" min="1" name="length_m" value="" placeholder="الطول (م)" dir="ltr" required>
+                                    <input class="input" type="text" inputmode="decimal" min="1" max="16" name="cables" value="" placeholder="الكابلات" dir="ltr" style="max-width:85px;" required>
                                 </div>
                             </div>
                             <div class="form-group">
                                 <label class="form-label">عرض الشارع المصان (إن وُجد)</label>
                                 <div style="display:flex; gap:0.4rem; align-items:center;">
-                                    <input class="input" type="number" step="0.5" min="0" name="protected_width" value="2" placeholder="2م" dir="ltr" style="max-width:80px;">
+                                    <input class="input" type="text" inputmode="decimal" step="0.5" min="0" name="protected_width" value="" placeholder="2م" dir="ltr" style="max-width:80px;">
                                     <button type="submit" class="btn btn-primary btn-sm" style="flex:1;">⚡ ابنِ المقايسة فوراً</button>
                                 </div>
                             </div>
@@ -76,20 +86,33 @@ use MiPro\TrenchCalcEngine;
                 </div>
                 <form id="meta-update-form" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/update')) ?>">
                 <?= Security::csrfField() ?>
-                <?php $olapHeader = ($order['header_source'] ?? 'manual') === 'olap'; // header from أولاب (OLAP): not entered by hand ?>
+                <?php
+                $olapHeader = ($order['header_source'] ?? 'manual') === 'olap'; // header from أولاب (OLAP): not entered by hand
+                $olapSrc = ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"';
+                // 1.11: the delivery date is OLAP's «تاريخ التسليم للمقاول» when OLAP has it; otherwise typed (marked)
+                $olapDelivery = $olapHeader && $olapJob !== null && !empty($olapJob['delivered_to_contractor_at']) && (string)($order['delivery_date'] ?? '') !== '';
+                ?>
                 <div class="form-grid-4">
                     <div class="form-group">
                         <label class="form-label">النوع<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
-                        <input class="input" type="text" name="wo_type" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr"<?= $olapHeader ? ' readonly title="رأس الأمر من أولاب (OLAP) — لا يُعدل يدوياً"' : '' ?>>
+                        <?php if ($olapHeader): // shown, never posted: the header is OLAP's ?>
+                            <input class="input" type="text" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr" readonly<?= $olapSrc ?>>
+                        <?php else: ?>
+                            <input class="input" type="text" name="wo_type" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr">
+                        <?php endif; ?>
                     </div>
                     <div class="form-group">
                         <label class="form-label">العقد وقائمة الأسعار<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
-                        <input class="input" type="text" name="contract_no" list="meta-contracts" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr"<?= $olapHeader ? ' readonly title="رأس الأمر من أولاب (OLAP) — لا يُعدل يدوياً"' : '' ?>>
-                        <datalist id="meta-contracts">
-                            <?php foreach ($contracts as $con): ?>
-                                <option value="<?= Security::e((string)$con['contract_no']) ?>"><?= Security::e((string)$con['contractor_name']) ?></option>
-                            <?php endforeach; ?>
-                        </datalist>
+                        <?php if ($olapHeader): ?>
+                            <input class="input" type="text" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr" readonly<?= $olapSrc ?>>
+                        <?php else: ?>
+                            <input class="input" type="text" name="contract_no" list="meta-contracts" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr">
+                            <datalist id="meta-contracts">
+                                <?php foreach ($contracts as $con): ?>
+                                    <option value="<?= Security::e((string)$con['contract_no']) ?>"><?= Security::e((string)$con['contractor_name']) ?></option>
+                                <?php endforeach; ?>
+                            </datalist>
+                        <?php endif; ?>
                     </div>
                     <div class="form-group">
                         <label class="form-label">إدارة الكهرباء (المنطقة)</label>
@@ -120,8 +143,12 @@ use MiPro\TrenchCalcEngine;
                         <input type="hidden" name="price_year" value="<?= Security::e((string)$curYr) ?>">
                     </div>
                     <div class="form-group">
-                        <label class="form-label">تاريخ التسليم</label>
-                        <input class="input" type="date" name="delivery_date" value="<?= Security::e((string)($order['delivery_date'] ?? '')) ?>" dir="ltr">
+                        <label class="form-label">تاريخ التسليم<?= $olapDelivery ? ' (من أولاب)' : ($olapHeader ? ' (لا يوجد في أولاب — يدوي)' : '') ?></label>
+                        <?php if ($olapDelivery): ?>
+                            <input class="input" type="text" value="<?= Security::e((string)$order['delivery_date']) ?>" dir="ltr" readonly<?= $olapSrc ?>>
+                        <?php else: ?>
+                            <input class="input" type="text" inputmode="numeric" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" maxlength="10" name="delivery_date" value="<?= Security::e((string)($order['delivery_date'] ?? '')) ?>" dir="ltr">
+                        <?php endif; ?>
                     </div>
                 </div>
                 </form>
@@ -245,28 +272,28 @@ use MiPro\TrenchCalcEngine;
                         <div class="form-group">
                             <label class="form-label">كابلات منخفض / متوسط</label>
                             <div style="display:flex; gap:0.4rem;">
-                                <input class="input" type="number" min="0" name="lv_cables" placeholder="منخفض" value="0" dir="ltr">
-                                <input class="input" type="number" min="0" name="mv_cables" placeholder="متوسط" value="1" dir="ltr">
+                                <input class="input" type="text" inputmode="decimal" min="0" name="lv_cables" placeholder="منخفض" value="0" dir="ltr">
+                                <input class="input" type="text" inputmode="decimal" min="0" name="mv_cables" placeholder="متوسط" value="1" dir="ltr">
                             </div>
                         </div>
                         <div class="form-group">
                             <label class="form-label">الطول (م) <span class="required">*</span></label>
-                            <input class="input" type="number" step="0.01" min="0.01" name="length_m" placeholder="مثال: 120" dir="ltr" required>
+                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0.01" name="length_m" placeholder="مثال: 120" dir="ltr" required>
                         </div>
                         <div class="form-group">
                             <label class="form-label">عرض الشارع المصان (م)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="protected_width" value="0" dir="ltr">
+                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="protected_width" value="0" dir="ltr">
                         </div>
                         <div class="form-group">
                             <label class="form-label">استخدام الفرادة</label>
                             <select class="select" name="use_paver">
                                 <option value="0">لا</option>
-                                <option value="1">نعم (فرادة 306010004)</option>
+                                <option value="1">نعم (فرادة 306010003 — على الأسفلت المصان بس)</option>
                             </select>
                         </div>
                         <div class="form-group">
                             <label class="form-label">عرض البلاط (م)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="tile_width" value="0" dir="ltr">
+                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="tile_width" value="0" dir="ltr">
                         </div>
                         <div class="form-group">
                             <label class="form-label">نوع البلاط</label>
@@ -341,18 +368,18 @@ use MiPro\TrenchCalcEngine;
                         <button type="submit" class="btn btn-primary btn-sm">إضافة إلى بيان الأعمال</button>
                     </div>
                     <div class="form-grid-4">
-                        <div class="form-group"><label class="form-label">حفرية دقيقة LV (301020001)</label><input class="input" type="number" step="0.01" min="0" name="extra_301020001" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">حفرية دقيقة MV (301020002)</label><input class="input" type="number" step="0.01" min="0" name="extra_301020002" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">حفر أفقي 1 ماسورة (302020001)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020001" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">حفر أفقي 2 ماسورة (302020002)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020002" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">حفر أفقي 4 ماسورة (302020003)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020003" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">حفر أفقي 6 ماسورة (302020004)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020004" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">تمديد LV 185 (304010101)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010101" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">تمديد LV 300 (304010102)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010102" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">تمديد MV 300 (304010201)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010201" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">تمديد MV 500 (304010202)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010202" placeholder="متر" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">لحامات MV 500 (305020102)</label><input class="input" type="number" step="1" min="0" name="extra_305020102" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">نهايات MV 500 (305020402)</label><input class="input" type="number" step="1" min="0" name="extra_305020402" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفرية دقيقة LV (301020001)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_301020001" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفرية دقيقة MV (301020002)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_301020002" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 1 ماسورة (302020001)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_302020001" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 2 ماسورة (302020002)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_302020002" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 4 ماسورة (302020003)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_302020003" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 6 ماسورة (302020004)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_302020004" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد LV 185 (304010101)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_304010101" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد LV 300 (304010102)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_304010102" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد MV 300 (304010201)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_304010201" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد MV 500 (304010202)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_304010202" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">لحامات MV 500 (305020102)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="extra_305020102" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">نهايات MV 500 (305020402)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="extra_305020402" placeholder="عدد" dir="ltr"></div>
                     </div>
                 </form>
 
@@ -367,15 +394,15 @@ use MiPro\TrenchCalcEngine;
                         <button type="submit" class="btn btn-primary btn-sm">إضافة بنود المختبر</button>
                     </div>
                     <div class="form-grid-4">
-                        <div class="form-group"><label class="form-label">دك التربة الحقلية (307010005)</label><input class="input" type="number" step="1" min="0" name="lab_307010005" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">تصنيف التربة (307010001)</label><input class="input" type="number" step="1" min="0" name="lab_307010001" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">بروكتر Proctor (307010002)</label><input class="input" type="number" step="1" min="0" name="lab_307010002" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">تقييم رش MC1/RC2 (307020001)</label><input class="input" type="number" step="1" min="0" name="lab_307020001" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">دك الإسفلت قوالب (307040001)</label><input class="input" type="number" step="1" min="0" name="lab_307040001" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">نسبة الإسفلت (307040002)</label><input class="input" type="number" step="1" min="0" name="lab_307040002" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">اختبار مارشال (307040003)</label><input class="input" type="number" step="1" min="0" name="lab_307040003" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">هبوط الخرسانة (307030001)</label><input class="input" type="number" step="1" min="0" name="lab_307030001" placeholder="عدد" dir="ltr"></div>
-                        <div class="form-group"><label class="form-label">قوالب وكسر الخرسانة (307030002)</label><input class="input" type="number" step="1" min="0" name="lab_307030002" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">دك التربة الحقلية (307010005)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307010005" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تصنيف التربة (307010001)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307010001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">بروكتر Proctor (307010002)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307010002" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تقييم رش MC1/RC2 (307020001)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307020001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">دك الإسفلت قوالب (307040001)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307040001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">نسبة الإسفلت (307040002)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307040002" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">اختبار مارشال (307040003)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307040003" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">هبوط الخرسانة (307030001)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307030001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">قوالب وكسر الخرسانة (307030002)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="lab_307030002" placeholder="عدد" dir="ltr"></div>
                     </div>
                 </form>
             <?php endif; ?>
@@ -407,11 +434,11 @@ use MiPro\TrenchCalcEngine;
                         </div>
                         <div class="form-group">
                             <label class="form-label">كمية الكروكي</label>
-                            <input class="input" type="number" step="0.001" min="0" name="sketch_qty" dir="ltr" value="0">
+                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="sketch_qty" dir="ltr" value="0">
                         </div>
                         <div class="form-group">
                             <label class="form-label">الكمية المحسوبة</label>
-                            <input class="input" type="number" step="0.001" min="0" name="calc_qty" dir="ltr" value="0" required>
+                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="calc_qty" dir="ltr" value="0" required>
                         </div>
                     </div>
                     <div class="form-actions" style="margin-top:0.7rem;">

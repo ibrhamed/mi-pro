@@ -414,6 +414,44 @@ final class WorkOrderRepository
     }
 
     /**
+     * Step 1.11 (USER_INPUT_AUDIT, items «أ»): the staged أولاب (OLAP) job behind an order whose header was taken from
+     * OLAP (header_source = 'olap', key number + type + contract) — the source of every field the user no longer types
+     * (certificate / extract / stage owner / delivery date). NULL for a manual-header order (not in OLAP, ambiguous).
+     *
+     * @param array<string, mixed> $order work_orders row
+     * @return array<string, mixed>|null olap_work_orders row
+     */
+    public function findOlapJob(array $order): ?array
+    {
+        if (($order['header_source'] ?? 'manual') !== 'olap') {
+            return null;
+        }
+        $jobs = array_values(array_filter(
+            (new OlapReportImporter($this->pdo))->findStaged((string)($order['wo_number'] ?? '')),
+            static fn(array $j): bool => (string)$j['wo_type_code'] === (string)($order['wo_type'] ?? '') && (string)$j['contract_no'] === (string)($order['contract_no'] ?? '')
+        ));
+        return count($jobs) === 1 ? $jobs[0] : null;
+    }
+
+    /**
+     * Step 1.11 (USER_INPUT_AUDIT #8): the BOQ scenario of a work-order type from the reviewed type dictionary
+     * (olap_wo_types). NULL when the type has no scenario there (unmapped / conflict) — the user then picks it.
+     *
+     * @return array{scenario:string, status:string, notes:string}|null
+     */
+    public function typeScenario(string $woType): ?array
+    {
+        try {
+            $stmt = $this->pdo->prepare('SELECT boq_scenario, mapping_status, notes FROM olap_wo_types WHERE type_code = :t AND boq_scenario IS NOT NULL AND boq_scenario <> \'\' LIMIT 1');
+            $stmt->execute([':t' => trim($woType)]);
+            $r = $stmt->fetch();
+        } catch (\PDOException) {
+            return null; // dictionary not created yet (migration 007 not applied)
+        }
+        return is_array($r) ? ['scenario' => (string)$r['boq_scenario'], 'status' => (string)$r['mapping_status'], 'notes' => (string)($r['notes'] ?? '')] : null;
+    }
+
+    /**
      * Creates a work order. If the key (number + type + contract) already exists as a header-only OLAP row
      * (migration 010), that row is reused: it becomes BOQ work and keeps its OLAP header (type, contract, price
      * year, office, dates) — never a second row, never a manual header over the OLAP one.
@@ -657,7 +695,8 @@ final class WorkOrderRepository
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = :id
         ");
-        $deliv = trim((string)($data['delivery_date'] ?? ''));
+        // A typed delivery date must be a real YYYY-MM-DD date (Helpers::parseUserDate → InvalidArgumentException); blank = NULL.
+        $deliv = (string)Helpers::parseUserDate($data['delivery_date'] ?? null, 'تاريخ التسليم');
         $stmt->execute([
             ':wo_type'       => Helpers::strSub(trim((string)($data['wo_type'] ?? '')), 0, 20),
             ':contract_no'   => Helpers::strSub($cno, 0, 60),

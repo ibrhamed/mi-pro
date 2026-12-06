@@ -366,7 +366,7 @@ if ($unverifiedBoqItems !== []) {
                                     <?= Security::csrfField() ?>
                                     <input type="hidden" name="question_key" value="<?= Security::e((string)$sq['q_id']) ?>">
                                     <input type="hidden" name="item_code" value="<?= Security::e((string)$sq['item_code']) ?>">
-                                    <input class="input input-compact" type="number" step="0.01" min="0" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '' ?>" placeholder="الكمية" dir="ltr" style="width:76px;">
+                                    <input class="input input-compact" type="text" inputmode="decimal" step="0.01" min="0" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '' ?>" placeholder="الكمية" dir="ltr" style="width:76px;">
                                     <span class="form-hint"><?= Security::e((string)$sq['unit']) ?></span>
                                     <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">تطبيق</button>
                                     <?php if (!empty($sq['allows_no'])): ?>
@@ -407,7 +407,7 @@ if ($unverifiedBoqItems !== []) {
                                                     <?= Security::csrfField() ?>
                                                     <input type="hidden" name="question_key" value="<?= Security::e((string)$aq['q_id']) ?>">
                                                     <input type="hidden" name="item_code" value="<?= Security::e((string)$aq['item_code']) ?>">
-                                                    <input class="input input-compact" type="number" step="0.01" min="0" name="quantity" value="<?= Security::e((string)($aq['quantity'] ?? 0)) ?>" dir="ltr" style="width:68px;">
+                                                    <input class="input input-compact" type="text" inputmode="decimal" step="0.01" min="0" name="quantity" value="<?= Security::e((string)($aq['quantity'] ?? 0)) ?>" dir="ltr" style="width:68px;">
                                                     <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">نعم</button>
                                                     <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm">لا</button>
                                                 </form>
@@ -461,7 +461,7 @@ if ($unverifiedBoqItems !== []) {
                             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/suggestions/apply')) ?>" style="margin:0; display:flex; gap:0.3rem; align-items:center;">
                                 <?= Security::csrfField() ?>
                                 <input type="hidden" name="item_code" value="<?= Security::e((string)$sg['item_code']) ?>">
-                                <input class="input input-compact" type="number" step="0.01" min="0.01" name="custom_qty" value="<?= Security::e((string)$sg['quantity']) ?>" style="width:70px;" dir="ltr" title="عدّل الكمية قبل التطبيق">
+                                <input class="input input-compact" type="text" inputmode="decimal" step="0.01" min="0.01" name="custom_qty" value="<?= Security::e((string)$sg['quantity']) ?>" style="width:70px;" dir="ltr" title="عدّل الكمية قبل التطبيق">
                                 <button type="submit" class="btn btn-primary btn-sm">تطبيق</button>
                             </form>
                             <details>
@@ -591,13 +591,13 @@ if ($unverifiedBoqItems !== []) {
             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/drawing-counts/save')) ?>" style="margin-top:0.75rem;">
                 <?= Security::csrfField() ?>
                 <div class="form-grid-4">
-                    <div class="form-group"><label class="form-label">مغذيات LV 70</label><input class="input" type="number" min="0" name="lv_70_feeders" value="<?= Security::e($drawingCounts['lv_70_feeders'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">مغذيات LV 185</label><input class="input" type="number" min="0" name="lv_185_feeders" value="<?= Security::e($drawingCounts['lv_185_feeders'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">مغذيات LV 300</label><input class="input" type="number" min="0" name="lv_300_feeders" value="<?= Security::e($drawingCounts['lv_300_feeders'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">عدد الكبائن</label><input class="input" type="number" min="0" name="pillars_count" value="<?= Security::e($drawingCounts['pillars_count'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">لحامات MV 500 SP</label><input class="input" type="number" min="0" name="mv_500_joints" value="<?= Security::e($drawingCounts['mv_500_joints'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">نهايات MV 500</label><input class="input" type="number" min="0" name="mv_500_terms" value="<?= Security::e($drawingCounts['mv_500_terms'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">اختبارات مسارات MV (K-07)</label><input class="input" type="number" min="0" name="mv_tests_count" value="<?= Security::e($drawingCounts['mv_tests_count'] ?? 0) ?>" dir="ltr"></div>
+                    <div class="form-group"><label class="form-label">مغذيات LV 70</label><input class="input" type="text" inputmode="decimal" min="0" name="lv_70_feeders" value="<?= Security::e($drawingCounts['lv_70_feeders'] ?? 0) ?>" dir="ltr"></div>
+                    <div class="form-group"><label class="form-label">مغذيات LV 185</label><input class="input" type="text" inputmode="decimal" min="0" name="lv_185_feeders" value="<?= Security::e($drawingCounts['lv_185_feeders'] ?? 0) ?>" dir="ltr"></div>
+                    <div class="form-group"><label class="form-label">مغذيات LV 300</label><input class="input" type="text" inputmode="decimal" min="0" name="lv_300_feeders" value="<?= Security::e($drawingCounts['lv_300_feeders'] ?? 0) ?>" dir="ltr"></div>
+                    <div class="form-group"><label class="form-label">عدد الكبائن</label><input class="input" type="text" inputmode="decimal" min="0" name="pillars_count" value="<?= Security::e($drawingCounts['pillars_count'] ?? 0) ?>" dir="ltr"></div>
+                    <div class="form-group"><label class="form-label">لحامات MV 500 SP</label><input class="input" type="text" inputmode="decimal" min="0" name="mv_500_joints" value="<?= Security::e($drawingCounts['mv_500_joints'] ?? 0) ?>" dir="ltr"></div>
+                    <div class="form-group"><label class="form-label">نهايات MV 500</label><input class="input" type="text" inputmode="decimal" min="0" name="mv_500_terms" value="<?= Security::e($drawingCounts['mv_500_terms'] ?? 0) ?>" dir="ltr"></div>
+                    <div class="form-group"><label class="form-label">اختبارات مسارات MV (K-07)</label><input class="input" type="text" inputmode="decimal" min="0" name="mv_tests_count" value="<?= Security::e($drawingCounts['mv_tests_count'] ?? 0) ?>" dir="ltr"></div>
                     <div class="form-group" style="justify-content:flex-end;">
                         <?php if (!$isLocked): ?><button type="submit" class="btn btn-primary btn-sm">احسب وطبّق (K-02..K-07)</button><?php endif; ?>
                     </div>
@@ -653,7 +653,7 @@ if ($unverifiedBoqItems !== []) {
             <div style="margin-top:0.75rem;">
                 <p class="form-hint" style="margin:0 0 0.65rem;">
                     <?= Security::e((string)($cableAllowances['billing_note'] ?? 'حسب تعليمات المهندس — بلا رقم بند (خارج البنود المفوترة)')) ?> ·
-                    لحام SP = <strong class="num">2م</strong> · لحام MV = <strong class="num">3م</strong> · نهاية 500 = <strong class="num">3م</strong> · مغذي LV = <strong class="num"><?= Security::e($lvAllowRate) ?>م</strong> (حتى 6م للأمر).
+                    لحام SP = <strong class="num">2م</strong> · لحام MV = <strong class="num">3م</strong> · نهاية 500 = <strong class="num">3م</strong> · مغذي LV = <strong class="num"><?= Security::e($lvAllowRate) ?>م</strong> (قاعدة المالك).
                 </p>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:0.55rem; margin-bottom:0.75rem;">
                     <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
@@ -676,18 +676,10 @@ if ($unverifiedBoqItems !== []) {
                         <strong class="num" style="color:var(--brand); font-size:1.05rem;"><?= Security::e(number_format((float)($cableAllowances['total_allowance_m'] ?? 0), 2)) ?> م</strong>
                     </div>
                 </div>
-                <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/allowances/rate')) ?>" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
-                        <?= Security::csrfField() ?>
-                        <label class="form-hint" for="lv-allow-rate">سماح مغذي LV لهذا الأمر (5م – 6م):</label>
-                        <select id="lv-allow-rate" name="lv_allowance_m" class="select" style="width:auto; min-height:38px;">
-                            <option value="5.00" <?= abs($lvAllowRate - 5.0) < 0.05 ? 'selected' : '' ?>>5.00 م (الافتراضي)</option>
-                            <option value="5.50" <?= abs($lvAllowRate - 5.5) < 0.05 ? 'selected' : '' ?>>5.50 م</option>
-                            <option value="6.00" <?= abs($lvAllowRate - 6.0) < 0.05 ? 'selected' : '' ?>>6.00 م (الحد الأعلى)</option>
-                        </select>
-                        <button type="submit" class="btn btn-secondary btn-sm">تحديث السماح</button>
-                    </form>
-                <?php endif; ?>
+                <p class="form-hint" style="margin:0;">
+                    سماح مغذي LV = <strong class="num"><?= Security::e(number_format($lvAllowRate, 2)) ?> م</strong> لكل وصلة (2.5 م لكل طرف) — بقاعدة المالك
+                    (<span class="code">docs/MASTER_PROMPT.md</span> المرحلة 4-أ، الخطوة 5)، تلقائي ولا يُدخل لكل أمر.
+                </p>
             </div>
         </details>
 

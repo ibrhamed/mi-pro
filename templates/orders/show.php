@@ -46,8 +46,7 @@ $unverifiedBoqItems = array_values(array_filter($boqItems, static fn(array $bi):
 $previewDocUrl = '';
 $previewDocName = '';
 foreach ($documents as $d) {
-    $dExt = strtolower(pathinfo((string)$d['original_name'], PATHINFO_EXTENSION));
-    if (in_array($dExt, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+    if (DocumentRepository::previewMime((string)$d['original_name']) !== null) {
         $previewDocUrl = Helpers::url('/orders/' . (int)$order['id'] . '/documents/' . (int)$d['id'] . '/view');
         $previewDocName = (string)$d['original_name'];
         break;
@@ -284,7 +283,7 @@ $nsClass = match ($nextStep['tone']) {
                 <div class="form-grid" style="margin-bottom:1rem;">
                     <div class="form-group">
                         <label class="form-label" for="gr-qty">الكمية (يمكن تعديلها مباشرة)</label>
-                        <input class="input num" id="gr-qty" type="number" step="0.001" min="0.001" dir="ltr" style="font-size:1.1rem; font-weight:700;">
+                        <input class="input num" id="gr-qty" type="text" inputmode="decimal" step="0.001" min="0.001" dir="ltr" style="font-size:1.1rem; font-weight:700;">
                     </div>
                     <div class="form-group">
                         <label class="form-label">سعر المقاول / الإجمالي (ر.س)</label>

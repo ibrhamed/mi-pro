@@ -34,7 +34,27 @@ final class DocumentRepository
         'csv'  => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
     ];
 
+    /**
+     * Types shown inline in the same-origin preview (UI_UX_AUDIT B1). The MIME comes from the extension, so a PDF
+     * stored as application/octet-stream still renders instead of downloading (X-Content-Type-Options: nosniff).
+     *
+     * @var array<string, string>
+     */
+    private const PREVIEW_MIME = [
+        'pdf'  => 'application/pdf',
+        'png'  => 'image/png',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'webp' => 'image/webp',
+    ];
+
     private readonly string $storageBase;
+
+    /** MIME for an inline preview of this file name, or NULL when the type is never shown inline (download only). */
+    public static function previewMime(string $fileName): ?string
+    {
+        return self::PREVIEW_MIME[strtolower(pathinfo($fileName, PATHINFO_EXTENSION))] ?? null;
+    }
 
     public function __construct(private readonly PDO $pdo, string $rootDir)
     {

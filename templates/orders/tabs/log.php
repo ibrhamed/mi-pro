@@ -9,6 +9,24 @@ use MiPro\Helpers;
 use MiPro\LifecycleRepository;
 use MiPro\Security;
 use MiPro\TrenchCalcEngine;
+
+/** @var array<string, mixed>|null $olapJob staged أولاب job of this order (WorkOrderRepository::findOlapJob) */
+$olapJob = $olapJob ?? null;
+// 1.11 (USER_INPUT_AUDIT #21/#22): fields OLAP has are shown read-only (never posted) with their source; the rest stay
+// typed and say «لا يوجد في أولاب».
+$lcOlap = LifecycleRepository::olapValues($olapJob);
+$lcSrc = ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"';
+$lcNoOlap = $olapJob !== null ? ' (لا يوجد في أولاب — يدوي)' : '';
+$lcField = static function (string $name, string $label, string $current, string $attrs = '') use ($lcOlap, $lcSrc, $lcNoOlap): string {
+    if (isset($lcOlap[$name])) {
+        return '<label class="form-label">' . Security::e($label) . ' (من أولاب)</label>'
+            . '<input class="input" type="text" value="' . Security::e($lcOlap[$name]) . '" dir="ltr" readonly' . $lcSrc . '>';
+    }
+    return '<label class="form-label">' . Security::e($label) . Security::e($lcNoOlap) . '</label>'
+        . '<input class="input" type="text" name="' . Security::e($name) . '" value="' . Security::e($current) . '" dir="ltr"' . $attrs . '>';
+};
+$lcDate = ' inputmode="numeric" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" maxlength="10"';
+$lcNum = ' inputmode="decimal"';
 ?>
             <!-- ========================================================= -->
             <!-- TAB 6: التسليم والسجل (Delivery + Versions + Decisions + Log) -->
@@ -72,35 +90,29 @@ use MiPro\TrenchCalcEngine;
                     <?= Security::csrfField() ?>
                     <div class="form-grid-4">
                         <div class="form-group">
-                            <label class="form-label">رقم الشهادة (Certificate)</label>
-                            <input class="input" type="text" name="certificate_no" value="<?= Security::e((string)($lifecycle['certificate_no'] ?? '')) ?>" dir="ltr">
+                            <?= $lcField('certificate_no', 'رقم الشهادة (Certificate)', (string)($lifecycle['certificate_no'] ?? '')) ?>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">تاريخ الشهادة</label>
-                            <input class="input" type="date" name="certificate_date" value="<?= Security::e((string)($lifecycle['certificate_date'] ?? '')) ?>" dir="ltr">
+                            <?= $lcField('certificate_date', 'تاريخ الشهادة', (string)($lifecycle['certificate_date'] ?? ''), $lcDate) ?>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">قيمة الشهادة (ر.س)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="certificate_amount" value="<?= Security::e(($lifecycle['certificate_amount'] ?? null) !== null ? (string)$lifecycle['certificate_amount'] : '') ?>" placeholder="<?= Security::e((string)$contractorTotal) ?>" dir="ltr">
+                            <?= $lcField('certificate_amount', 'قيمة الشهادة (ر.س)', ($lifecycle['certificate_amount'] ?? null) !== null ? (string)$lifecycle['certificate_amount'] : '', $lcNum) ?>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">رقم المستخلص (Extract)</label>
-                            <input class="input" type="text" name="extract_no" value="<?= Security::e((string)($lifecycle['extract_no'] ?? '')) ?>" dir="ltr">
+                            <?= $lcField('extract_no', 'رقم المستخلص (Extract)', (string)($lifecycle['extract_no'] ?? '')) ?>
                         </div>
 
                         <div class="form-group">
-                            <label class="form-label">تاريخ المستخلص</label>
-                            <input class="input" type="date" name="extract_date" value="<?= Security::e((string)($lifecycle['extract_date'] ?? '')) ?>" dir="ltr">
+                            <?= $lcField('extract_date', 'تاريخ المستخلص', (string)($lifecycle['extract_date'] ?? ''), $lcDate) ?>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">قيمة المستخلص قبل الضريبة</label>
-                            <input class="input" type="number" step="0.01" min="0" name="extract_amount" value="<?= Security::e(($lifecycle['extract_amount'] ?? null) !== null ? (string)$lifecycle['extract_amount'] : '') ?>" dir="ltr">
+                            <?= $lcField('extract_amount', 'قيمة المستخلص قبل الضريبة', ($lifecycle['extract_amount'] ?? null) !== null ? (string)$lifecycle['extract_amount'] : '', $lcNum) ?>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">الضريبة % / الخصم (ر.س)</label>
+                            <label class="form-label">الضريبة % (فارغ = <?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>) / الخصم (ر.س)</label>
                             <div style="display:flex; gap:0.4rem;">
-                                <input class="input" type="number" step="0.01" min="0" max="100" name="vat_rate" value="<?= Security::e((string)($lifecycle['vat_rate'] ?? ($order['vat_rate'] ?? 15))) ?>" dir="ltr" style="width:85px;">
-                                <input class="input" type="number" step="0.01" min="0" name="deduction_amount" value="<?= Security::e((string)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0))) ?>" dir="ltr" style="flex:1;">
+                                <input class="input" type="text" inputmode="decimal" name="vat_rate" value="<?= ($lifecycle['vat_rate'] ?? null) !== null ? Security::e((string)$lifecycle['vat_rate']) : '' ?>" placeholder="<?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>" dir="ltr" style="width:85px;" title="ضريبة القيمة المضافة %: اختياري — فارغ = <?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>% بالقاعدة، و0 مسموح (معفى)، من 0 لـ 100">
+                                <input class="input" type="text" inputmode="decimal" name="deduction_amount" value="<?= Security::e((string)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0))) ?>" dir="ltr" style="flex:1;" title="الخصم: لا يوجد مصدر رسمي له في أولاب — إدخال يدوي">
                             </div>
                         </div>
                         <div class="form-group">
@@ -110,11 +122,11 @@ use MiPro\TrenchCalcEngine;
 
                         <div class="form-group">
                             <label class="form-label">المبلغ المحصّل (ر.س)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="collected_amount" value="<?= Security::e(($lifecycle['collected_amount'] ?? null) !== null ? (string)$lifecycle['collected_amount'] : '') ?>" dir="ltr">
+                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="collected_amount" value="<?= Security::e(($lifecycle['collected_amount'] ?? null) !== null ? (string)$lifecycle['collected_amount'] : '') ?>" dir="ltr">
                         </div>
                         <div class="form-group">
                             <label class="form-label">تاريخ التحصيل</label>
-                            <input class="input" type="date" name="collection_date" value="<?= Security::e((string)($lifecycle['collection_date'] ?? '')) ?>" dir="ltr">
+                            <input class="input" type="text" inputmode="numeric" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" maxlength="10" name="collection_date" value="<?= Security::e((string)($lifecycle['collection_date'] ?? '')) ?>" dir="ltr">
                         </div>
                         <div class="form-group">
                             <label class="form-label">مرجع سند/حوالة SEC <span style="color:var(--danger-text);">*</span></label>
@@ -128,34 +140,9 @@ use MiPro\TrenchCalcEngine;
                     <?php if (Auth::can('lifecycle.edit')): ?>
                         <div class="form-actions" style="margin-top:0.75rem; display:flex; gap:0.5rem; flex-wrap:wrap;">
                             <button type="submit" class="btn btn-primary btn-sm">حفظ بيانات الشهادة والمستخلص والتحصيل</button>
-                            <button type="button" id="autofill-lifecycle-btn" class="btn btn-secondary btn-sm">✨ تعبئة ذكية من إجمالي المقايسة (<?= Security::e(number_format($contractorTotal, 2)) ?> ر.س)</button>
                         </div>
                     <?php endif; ?>
                 </form>
-                <script>
-                (function () {
-                    var btn = document.getElementById('autofill-lifecycle-btn');
-                    if (!btn) return;
-                    btn.addEventListener('click', function () {
-                        var form = btn.closest('form');
-                        if (!form) return;
-                        var today = new Date().toISOString().slice(0, 10);
-                        var wo = <?= json_encode((string)$order['wo_number']) ?>;
-                        var tot = <?= json_encode(number_format($contractorTotal, 2, '.', '')) ?>;
-                        var setIfEmpty = function (name, val) {
-                            var el = form.querySelector('[name="' + name + '"]');
-                            if (el && String(el.value || '').trim() === '') el.value = val;
-                        };
-                        setIfEmpty('certificate_no', 'CERT-' + today.slice(0, 4) + '-' + wo);
-                        setIfEmpty('certificate_date', today);
-                        setIfEmpty('certificate_amount', tot);
-                        setIfEmpty('extract_no', 'EXT-' + today.slice(0, 4) + '-' + wo);
-                        setIfEmpty('extract_date', today);
-                        setIfEmpty('extract_amount', tot);
-                        btn.textContent = '✓ تمت التعبئة الذكية — راجع القيم واضغط «حفظ»';
-                    });
-                })();
-                </script>
             </div>
 
             <!-- 12-Stage Operational Lifecycle Tracker (Tracking & Recording Only — SEC Planning Approves) -->
@@ -188,6 +175,13 @@ use MiPro\TrenchCalcEngine;
                     <?php endforeach; ?>
                 </div>
 
+                <p class="form-hint" style="margin:0 0 0.65rem;">
+                    <?php if ($olapJob !== null && trim((string)($olapJob['wo_status'] ?? '')) !== ''): ?>
+                        موقف أمر العمل في أولاب: <strong><?= Security::e((string)$olapJob['wo_status']) ?></strong>
+                        <?php if (!empty($olapJob['last_action'])): ?> · آخر إجراء: <?= Security::e((string)$olapJob['last_action']) ?><?php if (!empty($olapJob['last_action_at'])): ?> (<span class="num"><?= Security::e((string)$olapJob['last_action_at']) ?></span>)<?php endif; ?><?php endif; ?> ·
+                    <?php endif; ?>
+                    مرجع سند الدفع SEC (شرط «التحصيل والإغلاق») يُسجَّل في «دورة الشهادة والمستخلص والتحصيل» أعلاه.
+                </p>
                 <?php if (Auth::can('lifecycle.edit')): ?>
                     <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/stage/update')) ?>" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem; align-items:end; margin:0;">
                         <?= Security::csrfField() ?>
@@ -202,12 +196,14 @@ use MiPro\TrenchCalcEngine;
                             </select>
                         </div>
                         <div class="form-group" style="margin:0;">
-                            <label class="form-label">المسؤول / الجهة الحالية</label>
-                            <input class="input" type="text" name="stage_owner" value="<?= Security::e((string)($order['stage_owner'] ?? '')) ?>" placeholder="مثال: استشاري جدة / التخطيط SEC">
-                        </div>
-                        <div class="form-group" style="margin:0;">
-                            <label class="form-label">مرجع سند الدفع SEC (للتحصيل)</label>
-                            <input class="input" type="text" name="payment_evidence_ref" value="<?= Security::e((string)($lifecycle['payment_evidence_ref'] ?? '')) ?>" placeholder="رقم سند التحويل SEC" dir="ltr">
+                            <?php $olapParty = trim((string)($olapJob['current_party'] ?? '')); ?>
+                            <?php if ($olapParty !== ''): ?>
+                                <label class="form-label">المسؤول / الجهة الحالية (من أولاب)</label>
+                                <input class="input" type="text" value="<?= Security::e($olapParty) ?>" readonly<?= $lcSrc ?>>
+                            <?php else: ?>
+                                <label class="form-label">المسؤول / الجهة الحالية<?= Security::e($lcNoOlap) ?></label>
+                                <input class="input" type="text" name="stage_owner" value="<?= Security::e((string)($order['stage_owner'] ?? '')) ?>" placeholder="مثال: استشاري جدة / التخطيط SEC">
+                            <?php endif; ?>
                         </div>
                         <div>
                             <button type="submit" class="btn btn-primary btn-sm" style="min-height:40px; width:100%;">تحديث المرحلة</button>

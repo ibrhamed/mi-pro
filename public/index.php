@@ -65,6 +65,9 @@ date_default_timezone_set((string)($config['app']['timezone'] ?? 'Asia/Riyadh'))
 Helpers::init($config['app']);
 Security::startSession();
 Security::sendHeaders();
+// B7: Western digits (0-9) only — whatever keyboard the user typed on (passwords untouched).
+$_POST = Helpers::westernDigitsInput($_POST);
+$_GET = Helpers::westernDigitsInput($_GET);
 
 // Normalize request path relative to base path
 $rawPath = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
@@ -122,10 +125,15 @@ $learningSvc->ensureSeeded();
 $prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
 $intakeSvc   = new IntakeService($pdo, $rootDir, $woRepo, $docRepo, $excelParser, $ocrService, $prepService);
 
-$reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review' AND deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql())->fetchColumn();
-$renderPage = static function (string $tpl, array $data, string $activeNav = 'orders') use ($reviewBadgeCount): void {
+// B6: sidebar «عملي اليوم» badge = the same «تحتاج قرارك» count as the /today headline (one definition).
+$reviewBadgeCount = $dashRepo->countNeedDecision();
+// 1.11 (USER_INPUT_AUDIT #1): the intake «رقم أمر العمل» field is shown only after an intake whose files did not reveal
+// the number (the number normally comes from the file names / PDF content + the OLAP match).
+$intakeNeedsNumber = !empty($_SESSION['intake_need_wo_number']);
+$renderPage = static function (string $tpl, array $data, string $activeNav = 'orders') use ($reviewBadgeCount, $intakeNeedsNumber): void {
     $data['activeNav'] = $activeNav;
     $data['reviewBadgeCount'] = $reviewBadgeCount;
+    $data['intakeNeedsNumber'] = $intakeNeedsNumber;
     Helpers::render($tpl, $data);
 };
 
@@ -142,6 +150,61 @@ $requirePostCsrf = static function (string $fallbackRedirect): void {
         Security::flash('error', 'انتهت صلاحية رمز الحماية (CSRF). يرجى المحاولة مرة أخرى.');
         Helpers::redirect($fallbackRedirect);
     }
+};
+
+// A number the user typed in a form field (Helpers::parseUserNumber — the one server-side check): blank → $default,
+// a bad value («12abc», «1,2,3», a negative where not allowed) → flash message with the field name, nothing saved.
+$postNumber = static function (string $field, string $label, string $redirect, ?float $default = null, bool $allowNegative = false, bool $integer = false): ?float {
+    try {
+        return Helpers::parseUserNumber($_POST[$field] ?? null, $label, $allowNegative, $integer) ?? $default;
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect($redirect);
+    }
+};
+
+// 1.11 (USER_INPUT_AUDIT #12): after a catalog price change, the rows of THAT item in open 2026-priced orders that still
+// carry the old catalog price are repriced automatically (BoqRepository::repriceOrderForCatalogChanges: hand-set /
+// V-26 prices and an empty new price are kept and reported, approved orders never touched). One transaction and one
+// audit event (before / after per row) per order. The «إعادة تسعير» buttons stay (owner decision RN-017 item 3).
+// Returns [success text to append, error text or ''] — a failed order is reported, never swallowed.
+$autoRepriceForCatalog = static function (array $changes) use ($boqRepo, $rulesEngine, $auditLogger): array {
+    if ($changes === []) {
+        return ['', ''];
+    }
+    $orders = 0;
+    $rows = 0;
+    $manual = 0;
+    $noPrice = 0;
+    $failed = [];
+    foreach ($boqRepo->findOpenOrdersForCatalogChanges($changes) as $woId => $order) {
+        try {
+            $res = $boqRepo->repriceOrderForCatalogChanges($woId, $changes, static function (array $r) use ($auditLogger, $woId): void {
+                $auditLogger->log($woId, 'boq.repriced', Auth::user()['id'] ?? null, Auth::role(), $r['before'], $r['after'],
+                    "إعادة تسعير تلقائية بعد تعديل كتالوج العقد (قائمة {$r['year']}): {$r['updated']} صف للبند المعدّل فقط");
+            });
+            if ($res['updated'] > 0) {
+                $rulesEngine->evaluate($woId);
+                $orders++;
+                $rows += $res['updated'];
+            }
+            $manual += $res['skipped_manual'];
+            $noPrice += $res['skipped_no_price'];
+        } catch (Throwable $e) {
+            error_log('MI PRO catalog reprice error [order ' . $woId . ']: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+            $failed[] = (string)($order['wo_number'] ?? $woId);
+        }
+    }
+    $ok = $orders > 0 ? " وأُعيد تسعير {$rows} صف في {$orders} أمر مفتوح (صفوف البند المعدّل اللي كانت على سعر الكتالوج القديم بس)." : '';
+    if ($manual > 0) {
+        $ok .= " واتساب {$manual} صف بسعر مختلف عن الكتالوج القديم (يدوي / تصحيح) من غير تغيير.";
+    }
+    if ($noPrice > 0) {
+        $ok .= " و{$noPrice} صف ما اتغيرش لأن السعر الجديد فاضي أو صفر.";
+    }
+    $err = $failed === [] ? '' : 'اتحفظ الكتالوج، لكن إعادة تسعير الأوامر دي فشلت وما اتغيرش فيها أي سعر: ' . implode('، ', $failed)
+        . ' — استخدم زرار «إعادة تسعير» في الأمر، ولو اتكرر بلّغ مسؤول النظام (التفاصيل في سجل الأخطاء).';
+    return [$ok, $err];
 };
 
 $sendXlsxDownload = static function (string $filename, string $binary): never {
@@ -497,9 +560,11 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     }
 
     if ($woNumber === null || $woNumber === '') {
-        Security::flash('error', 'لم يتمكن النظام من التقاط رقم أمر العمل من أسماء أو محتوى الملفات المرفوعة. يمنع النظام توليد رقم وهمي — يرجى تسمية الملف برقم أمر العمل أو إنشاء الأمر يدوياً ثم رفع المرفقات داخله.');
+        $_SESSION['intake_need_wo_number'] = true;
+        Security::flash('error', 'لم يتمكن النظام من التقاط رقم أمر العمل من أسماء أو محتوى الملفات المرفوعة. يمنع النظام توليد رقم وهمي — اكتب رقم الأمر في خانة «رقم أمر العمل» وارفع الملفات مرة أخرى، أو سمِّ الملف برقم الأمر.');
         Helpers::redirect('/orders');
     }
+    unset($_SESSION['intake_need_wo_number']);
 
     $woType = $detectedType ?? '';
 
@@ -584,37 +649,50 @@ if ($routePath === '/catalog' && $method === 'GET') {
 }
 
 if ($routePath === '/catalog/save' && $method === 'POST') {
+    Auth::requirePermission('catalog.edit');
     $requirePostCsrf('/catalog');
 
     $code = trim((string)($_POST['item_code'] ?? ''));
     $desc = trim((string)($_POST['description'] ?? ''));
-    $unit = trim((string)($_POST['unit'] ?? '')) ?: 'عدد';
-    $cat  = trim((string)($_POST['category'] ?? '')) ?: 'عام';
-    $cPrice = CatalogRepository::parseNumber((string)($_POST['contractor_price'] ?? '0'));
-    $sRaw = trim((string)($_POST['consultant_price'] ?? ''));
-    $sPrice = $sRaw !== '' ? CatalogRepository::parseNumber($sRaw) : $cPrice;
-    $woTypes = trim((string)($_POST['wo_types'] ?? '')) ?: '*';
+    // Empty fields = not given: an existing item keeps its value (CatalogRepository::upsertTracked)
+    $unit = trim((string)($_POST['unit'] ?? ''));
+    $cat  = trim((string)($_POST['category'] ?? ''));
+    // An empty price field = not given: an existing item keeps its price (an empty field is never an official 0);
+    // a new item gets contractor 0 / consultant = contractor (CatalogRepository::upsertTracked).
+    $cPrice = $postNumber('contractor_price', 'سعر المقاول', '/catalog');
+    $sPrice = $postNumber('consultant_price', 'سعر الاستشاري', '/catalog');
+    $woTypes = trim((string)($_POST['wo_types'] ?? ''));
 
     if ($code === '' || $desc === '') {
         Security::flash('error', 'رقم البند والوصف حقول مطلوبة.');
         Helpers::redirect('/catalog');
     }
 
-    $action = $catalogRepo->upsert([
-        'item_code'        => Helpers::strSub($code, 0, 40),
-        'description'      => Helpers::strSub($desc, 0, 500),
-        'unit'             => Helpers::strSub($unit, 0, 40),
-        'category'         => Helpers::strSub($cat, 0, 100),
-        'contractor_price' => max(0.0, $cPrice),
-        'consultant_price' => max(0.0, $sPrice),
-        'wo_types'         => Helpers::strSub($woTypes, 0, 100),
-    ]);
+    try {
+        $tracked = $catalogRepo->upsertTracked([
+            'item_code'        => Helpers::strSub($code, 0, 40),
+            'description'      => Helpers::strSub($desc, 0, 500),
+            'unit'             => $unit !== '' ? Helpers::strSub($unit, 0, 40) : null,
+            'category'         => $cat !== '' ? Helpers::strSub($cat, 0, 100) : null,
+            'contractor_price' => $cPrice,
+            'consultant_price' => $sPrice,
+            'wo_types'         => $woTypes !== '' ? Helpers::strSub($woTypes, 0, 100) : null,
+        ]);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'catalog/save', 'ما اتحفظش البند: ');
+        Helpers::redirect('/catalog');
+    }
+    [$repriced, $repriceError] = $autoRepriceForCatalog($tracked['change'] !== null ? [$tracked['change']] : []);
 
-    Security::flash('success', $action === 'inserted' ? "تم إضافة البند ({$code}) إلى كتالوج العقد." : "تم تحديث البند ({$code}) بنجاح.");
+    Security::flash('success', ($tracked['action'] === 'inserted' ? "تم إضافة البند ({$code}) إلى كتالوج العقد." : "تم تحديث البند ({$code}) بنجاح.") . $repriced);
+    if ($repriceError !== '') {
+        Security::flash('error', $repriceError);
+    }
     Helpers::redirect('/catalog');
 }
 
 if ($routePath === '/catalog/import' && $method === 'POST') {
+    Auth::requirePermission('catalog.edit');
     $requirePostCsrf('/catalog');
 
     $file = $_FILES['catalog_file'] ?? null;
@@ -629,25 +707,43 @@ if ($routePath === '/catalog/import' && $method === 'POST') {
         Helpers::redirect('/catalog');
     }
 
+    $result = null;
     try {
         $rows = SimpleXlsx::readFile((string)$file['tmp_name'], $ext);
-        $result = $catalogRepo->importRows($rows);
-        Security::flash(
-            'success',
-            sprintf('تم استيراد كتالوج العقد بنجاح: %d جديد، %d محدث، %d متجاوز.', $result['inserted'], $result['updated'], $result['skipped'])
-        );
+        $result = $catalogRepo->importRows($rows); // one transaction: all accepted rows or none
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', 'تعذر استيراد الملف: ' . $e->getMessage());
     } catch (PDOException $e) {
-        $flashDbError($e, 'catalog/import', 'تعذر استيراد الملف: ');
+        $flashDbError($e, 'catalog/import', 'تعذر استيراد الملف (ما اتحفظش أي صف): ');
     } catch (Throwable $e) {
         Security::flash('error', 'تعذر استيراد الملف: ' . $e->getMessage());
+    }
+    if ($result !== null) {
+        [$repriced, $repriceError] = $autoRepriceForCatalog($result['changes']);
+        Security::flash(
+            'success',
+            sprintf('تم استيراد كتالوج العقد بنجاح: %d جديد، %d محدث، %d متجاوز.', $result['inserted'], $result['updated'], $result['skipped']) . $repriced
+        );
+        if ($result['rejected'] !== []) {
+            Security::flash('error', 'اترفض ' . count($result['rejected']) . ' صف وما اتحفظش (سعر غير صحيح): ' . implode(' | ', array_slice($result['rejected'], 0, 10))
+                . (count($result['rejected']) > 10 ? ' …' : ''));
+        }
+        if ($repriceError !== '') {
+            Security::flash('error', $repriceError);
+        }
     }
     Helpers::redirect('/catalog');
 }
 
 if ($method === 'POST' && preg_match('#^/catalog/([0-9]+)/delete$#', $routePath, $m)) {
+    Auth::requirePermission('catalog.edit');
     $requirePostCsrf('/catalog');
-    $catalogRepo->delete((int)$m[1]);
-    Security::flash('success', 'تم حذف البند من الكتالوج.');
+    try {
+        $catalogRepo->delete((int)$m[1]);
+        Security::flash('success', 'تم حذف البند من الكتالوج.');
+    } catch (PDOException $e) {
+        $flashDbError($e, 'catalog/delete', 'ما اتحذفش البند: ');
+    }
     Helpers::redirect('/catalog');
 }
 
@@ -762,6 +858,11 @@ if ($routePath === '/orders/create') {
         'contract_no' => '',
         'location'    => '',
     ];
+    // Step 1.11 (USER_INPUT_AUDIT #2): the user types the NUMBER only. Its header (type, contract → price year) comes
+    // from أولاب (OLAP): one OLAP job → taken as is; several → the user picks one from the list ($olapChoices);
+    // none → the number is not in OLAP and type / contract are typed by hand (the exception, $manualHeader).
+    $olapChoices = [];
+    $manualHeader = false;
 
     if ($method === 'POST') {
         $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
@@ -781,29 +882,47 @@ if ($routePath === '/orders/create') {
                 $errors['wo_number'] = 'رقم أمر العمل يجب أن يتكون من أرقام فقط (0-9).';
             } elseif (strlen($old['wo_number']) > 32) {
                 $errors['wo_number'] = 'رقم أمر العمل طويل جداً (الحد الأقصى 32 رقماً).';
-            } elseif ($woRepo->existsByKey($old['wo_number'], $old['wo_type'], $old['contract_no'])
-                && $woRepo->findHeaderOnlyIdByKey($old['wo_number'], $old['wo_type'], $old['contract_no']) === null) {
-                // Phase 1 key = number + type + contract (one number may carry several OLAP jobs). A header-only OLAP
-                // row with this key is not a duplicate: create() reuses it.
-                $errors['wo_number'] = 'أمر العمل (' . $old['wo_number'] . ' / نوع ' . $old['wo_type'] . ' / عقد ' . $old['contract_no'] . ') مسجل مسبقاً في النظام.';
             } else {
-                // A number that exists in أولاب (OLAP) takes its header from OLAP — no manual header: the type and
+                // A number that exists in أولاب (OLAP) takes its header from OLAP — no manual header: a typed type /
                 // contract must be one of its OLAP jobs.
                 $olapJobs = (new OlapReportImporter($pdo))->findStaged($old['wo_number']);
                 $olapKeys = array_map(static fn($j) => $j['wo_type_code'] . ' / ' . $j['contract_no'], $olapJobs);
-                if ($olapJobs !== [] && !in_array($old['wo_type'] . ' / ' . $old['contract_no'], $olapKeys, true)) {
-                    $errors['wo_number'] = 'أمر العمل ' . $old['wo_number'] . ' موجود في أولاب (OLAP) برأس: ' . implode('، ', $olapKeys) . ' (نوع / عقد). اختر النوع والعقد المطابقين — رأس الأمر يؤخذ من أولاب ولا يُدخل يدوياً.';
+                $picked = trim((string)($_POST['olap_job'] ?? ''));
+                if ($olapJobs === []) {
+                    $manualHeader = true;
+                } elseif ($old['wo_type'] !== '' || $old['contract_no'] !== '') {
+                    if (!in_array($old['wo_type'] . ' / ' . $old['contract_no'], $olapKeys, true)) {
+                        $errors['wo_number'] = 'أمر العمل ' . $old['wo_number'] . ' موجود في أولاب (OLAP) برأس: ' . implode('، ', $olapKeys) . ' (نوع / عقد). اختر النوع والعقد المطابقين — رأس الأمر يؤخذ من أولاب ولا يُدخل يدوياً.';
+                        $olapChoices = count($olapJobs) > 1 ? $olapJobs : [];
+                    }
+                } elseif (count($olapJobs) === 1) {
+                    $old['wo_type'] = (string)$olapJobs[0]['wo_type_code'];
+                    $old['contract_no'] = (string)$olapJobs[0]['contract_no'];
+                } elseif ($picked !== '' && in_array(str_replace('|', ' / ', $picked), $olapKeys, true)) {
+                    [$old['wo_type'], $old['contract_no']] = explode('|', $picked, 2);
+                } else {
+                    $olapChoices = $olapJobs;
+                    $errors['olap_job'] = 'رقم الأمر ' . $old['wo_number'] . ' له ' . count($olapJobs) . ' أوامر في أولاب (نوع / عقد مختلف) — اختر الأمر المقصود.';
+                }
+
+                if (!isset($errors['wo_number']) && !isset($errors['olap_job'])
+                    && $woRepo->existsByKey($old['wo_number'], $old['wo_type'], $old['contract_no'])
+                    && $woRepo->findHeaderOnlyIdByKey($old['wo_number'], $old['wo_type'], $old['contract_no']) === null) {
+                    // Phase 1 key = number + type + contract (one number may carry several OLAP jobs). A header-only
+                    // OLAP row with this key is not a duplicate: create() reuses it.
+                    $errors['wo_number'] = 'أمر العمل (' . $old['wo_number'] . ' / نوع ' . $old['wo_type'] . ' / عقد ' . $old['contract_no'] . ') مسجل مسبقاً في النظام.';
                 }
             }
 
-            if ($old['wo_type'] === '') {
-                $errors['wo_type'] = 'نوع أمر العمل مطلوب (مثل 402، 430، 450).';
-            } elseif (Helpers::strLen($old['wo_type']) > 20) {
-                $errors['wo_type'] = 'نوع أمر العمل طويل جداً (الحد الأقصى 20 حرفاً).';
-            }
-
-            if (Helpers::strLen($old['contract_no']) > 60) {
-                $errors['contract_no'] = 'رقم العقد طويل جداً (الحد الأقصى 60 حرفاً).';
+            if ($manualHeader) {
+                if ($old['wo_type'] === '') {
+                    $errors['wo_type'] = 'الرقم غير موجود في أولاب — أدخل نوع أمر العمل (مثل 402، 430، 450).';
+                } elseif (Helpers::strLen($old['wo_type']) > 20) {
+                    $errors['wo_type'] = 'نوع أمر العمل طويل جداً (الحد الأقصى 20 حرفاً).';
+                }
+                if (Helpers::strLen($old['contract_no']) > 60) {
+                    $errors['contract_no'] = 'رقم العقد طويل جداً (الحد الأقصى 60 حرفاً).';
+                }
             }
 
             if (Helpers::strLen($old['location']) > 255) {
@@ -814,7 +933,7 @@ if ($routePath === '/orders/create') {
                 try {
                     $newId = $woRepo->create($old, $currentUser['id']);
                     $rulesEngine->evaluate($newId);
-                    Security::flash('success', 'تم إنشاء أمر العمل رقم ' . $old['wo_number'] . ' بنجاح.');
+                    Security::flash('success', 'تم إنشاء أمر العمل رقم ' . $old['wo_number'] . ($manualHeader ? ' بنجاح (رأس يدوي: الرقم غير موجود في أولاب).' : ' بنجاح — النوع ' . $old['wo_type'] . ' والعقد ' . $old['contract_no'] . ' من أولاب.'));
                     Helpers::redirect('/orders/' . $newId);
                 } catch (PDOException $e) {
                     if ($e->getCode() === '23000') {
@@ -828,11 +947,13 @@ if ($routePath === '/orders/create') {
     }
 
     $renderPage('orders/create', [
-        'pageTitle' => 'أمر عمل جديد',
-        'errors'    => $errors,
-        'old'       => $old,
-        'woTypes'   => Helpers::commonWoTypes(),
-        'contracts' => $woRepo->listContracts(),
+        'pageTitle'    => 'أمر عمل جديد',
+        'errors'       => $errors,
+        'old'          => $old,
+        'woTypes'      => Helpers::commonWoTypes(),
+        'contracts'    => $woRepo->listContracts(),
+        'olapChoices'  => $olapChoices,
+        'manualHeader' => $manualHeader,
     ], 'orders');
     exit;
 }
@@ -961,7 +1082,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     }
     $onlyCode = trim((string)($_POST['item_code'] ?? ''));
     $customQtyRaw = trim((string)($_POST['custom_qty'] ?? ''));
-    $customQty = ($customQtyRaw !== '' && is_numeric($customQtyRaw) && (float)$customQtyRaw > 0) ? (float)$customQtyRaw : null;
+    $customQty = $postNumber('custom_qty', 'الكمية', '/orders/' . $orderId . '?tab=review');
+    $customQty = $customQty !== null && $customQty > 0 ? $customQty : null;
     $suggestions = $smartEngine->buildSuggestions(
         $order,
         $boqRepo->listByOrder($orderId),
@@ -1066,7 +1188,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
     }
     $qtyRaw = trim((string)($_POST['quantity'] ?? ''));
     if ($qtyRaw !== '') {
-        $newQty = CalculationEngine::parseNullableNumber($qtyRaw);
+        try {
+            $newQty = Helpers::parseUserNumber($qtyRaw, 'الكمية');
+        } catch (\InvalidArgumentException $e) {
+            http_response_code(400);
+            echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         $curItem = null;
         foreach ($boqRepo->listByOrder($orderId) as $bi) {
             if ((int)$bi['id'] === $itemId) {
@@ -1174,7 +1302,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/discrepancies/apply-cal
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     $code = trim((string)($_POST['item_code'] ?? ''));
-    $qty  = CalculationEngine::parseNullableNumber((string)($_POST['target_qty'] ?? ''));
+    $qty  = $postNumber('target_qty', 'كمية الحصر', '/orders/' . $orderId . '?tab=review');
     if ($code !== '' && $qty !== null && $qty > 0) {
         $prepService->applyCalcQtyToBoq($orderId, $code, $qty, $currentUser['id'], Auth::role());
         Security::flash('success', "تم حسم الفارق واعتماد كمية الحصر ({$qty}) للبند {$code}.");
@@ -1188,12 +1316,16 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lifecycle/save$#', $rou
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=log');
     $before = $lifecycleRp->findByOrder($orderId);
+    $lcOrder = $woRepo->findById($orderId);
     try {
-        $after = $lifecycleRp->save($orderId, $_POST, $currentUser['id'], true);
+        // 1.11: certificate / extract values that أولاب (OLAP) has are taken from it (shown read-only, not posted); VAT typed (optional: empty = rule, 0 kept)
+        $after = $lifecycleRp->save($orderId, LifecycleRepository::withSources($_POST, $lcOrder !== null ? $woRepo->findOlapJob($lcOrder) : null), $currentUser['id'], true);
         $auditLogger->log($orderId, 'lifecycle.updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات الشهادة / المستخلص / التحصيل');
         Security::flash('success', 'تم حفظ بيانات الشهادة والمستخلص والتحصيل وحساب الصافي والضريبة.');
     } catch (\InvalidArgumentException $e) {
-        Security::flash('error', $e->getMessage());
+        Security::flash('error', $e->getMessage()); // bad number / date (Helpers::parseUserNumber / parseUserDate): nothing saved
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/lifecycle/save', 'ما اتحفظتش بيانات الشهادة: ');
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=log');
 }
@@ -1205,12 +1337,20 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/stage/update$#', $route
     $requirePostCsrf('/orders/' . $orderId . '?tab=log');
     $stage = trim((string)($_POST['operational_stage'] ?? ''));
     $owner = trim((string)($_POST['stage_owner'] ?? ''));
+    // 1.11: the current party (الجهة الحالية) comes from أولاب when OLAP has it — shown read-only, not typed
+    $stOrder = $woRepo->findById($orderId);
+    $stJob = $stOrder !== null ? $woRepo->findOlapJob($stOrder) : null;
+    if (trim((string)($stJob['current_party'] ?? '')) !== '') {
+        $owner = trim((string)$stJob['current_party']);
+    }
     $payRef = trim((string)($_POST['payment_evidence_ref'] ?? ''));
     try {
         $lifecycleRp->updateOperationalStage($orderId, $stage, $owner, $payRef !== '' ? $payRef : null, $currentUser['id'], $auditLogger, Auth::role());
         Security::flash('success', 'تم تحديث مرحلة متابعة الأمر إلى: ' . LifecycleRepository::operationalStageLabel($stage));
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage());
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/stage/update', 'ما اتحدثتش مرحلة الأمر: ');
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=log');
 }
@@ -1314,7 +1454,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePath, $m)) {
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
-    $trenchCalc->addTrenchRow($orderId, $_POST);
+    try {
+        $trenchCalc->addTrenchRow($orderId, $_POST);
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage() . ' — ما اتضافش صف الحفرية.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/trench/add', 'ما اتضافش صف الحفرية: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     Security::flash('success', 'تمت إضافة صف الحفرية. اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.');
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
@@ -1355,7 +1503,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#
     $qKey = trim((string)($_POST['question_key'] ?? ''));
     $code = trim((string)($_POST['item_code'] ?? ''));
     $ans  = trim((string)($_POST['answer'] ?? 'no'));
-    $qty  = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
+    $qty  = (float)$postNumber('quantity', 'الكمية', '/orders/' . $orderId . '?tab=review', 0.0);
     $order = $woRepo->findById($orderId);
     if ($order !== null && (string)$order['status'] === 'approved') {
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
@@ -1425,16 +1573,24 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/update$#', $routeP
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
     $before = $woRepo->findById($orderId);
-    $woRepo->updateMetadata($orderId, [
-        'wo_type'       => (string)($_POST['wo_type'] ?? ''),
-        'contract_no'   => (string)($_POST['contract_no'] ?? ''),
-        'price_year'    => (string)($_POST['price_year'] ?? '2026'),
-        'location'      => (string)($_POST['location'] ?? ''),
-        'project_name'  => (string)($_POST['project_name'] ?? ''),
-        'station_no'    => (string)($_POST['station_no'] ?? ''),
-        'region'        => (string)($_POST['region'] ?? 'جدة'),
-        'delivery_date' => (string)($_POST['delivery_date'] ?? ''),
-    ]);
+    try {
+        $woRepo->updateMetadata($orderId, [
+            'wo_type'       => (string)($_POST['wo_type'] ?? ''),
+            'contract_no'   => (string)($_POST['contract_no'] ?? ''),
+            'price_year'    => (string)($_POST['price_year'] ?? '2026'),
+            'location'      => (string)($_POST['location'] ?? ''),
+            'project_name'  => (string)($_POST['project_name'] ?? ''),
+            'station_no'    => (string)($_POST['station_no'] ?? ''),
+            'region'        => (string)($_POST['region'] ?? 'جدة'),
+            'delivery_date' => (string)($_POST['delivery_date'] ?? ''),
+        ]);
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage() . ' — ما اتحفظتش بيانات الأمر.'); // invalid date (Helpers::parseUserDate)
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/meta/update', 'ما اتحفظتش بيانات الأمر: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     $after = $woRepo->findById($orderId);
     $auditLogger->log($orderId, 'order.meta_updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات أمر العمل والعقد وسنة الأسعار');
     // إعادة تسعير تلقائية حسب عقد الأمر وقائمة أسعاره عند تغيّر العقد أو السنة (لا اختيار يدوي)
@@ -1483,7 +1639,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing-counts/save$#',
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
-    $res = $trenchCalc->saveAndApplyDrawingCounts($orderId, $_POST, $currentUser['id']);
+    try {
+        $res = $trenchCalc->saveAndApplyDrawingCounts($orderId, $_POST, $currentUser['id']);
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage() . ' — ما اتحفظتش أعداد الكروكي.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     $rulesEngine->evaluate($orderId);
     Security::flash('success', "تم حفظ أعداد الكروكي وتطبيق قواعد D-02..D-07 ({$res['applied']} بند مضاف إلى بيان الأعمال).");
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -1499,7 +1660,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/extras/save$#', $routeP
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
-    $res = $trenchCalc->addQuickSecExtras($orderId, $_POST, $currentUser['id']);
+    try {
+        $res = $trenchCalc->addQuickSecExtras($orderId, $_POST, $currentUser['id']);
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage() . ' — ما اتضافش أي بند.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     $rulesEngine->evaluate($orderId);
     Security::flash('success', $res['added'] > 0 ? "تمت إضافة {$res['added']} بند تمديد/حفر أفقي إلى بيان الأعمال." : 'لم يتم إدخال أي كميات موجبة.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
@@ -1518,7 +1684,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $rou
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
-    $res = $trenchCalc->addLabTestItems($orderId, $_POST, $currentUser['id']);
+    try {
+        $res = $trenchCalc->addLabTestItems($orderId, $_POST, $currentUser['id']);
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage() . ' — ما اتضافش أي بند.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     $rulesEngine->evaluate($orderId);
     if ($res['added'] > 0) {
         $auditLogger->log($orderId, 'boq.lab_tests_added', $currentUser['id'], Auth::role(), null, $res, 'إضافة بنود شهادة اختبارات التربة والإسفلت والدك');
@@ -1618,7 +1789,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
     }
 
     $catalogId = (int)($_POST['contract_item_id'] ?? 0);
-    $qty = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
+    $qty = (float)$postNumber('quantity', 'الكمية', '/orders/' . $orderId . '?tab=boq', 0.0);
     $notes = Helpers::strSub(trim((string)($_POST['notes'] ?? '')), 0, 500);
 
     if ($qty <= 0) {
@@ -1633,8 +1804,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
             Helpers::redirect('/orders/' . $orderId . '?tab=boq');
         }
 
-        $cOverride = CalculationEngine::parseNullableNumber((string)($_POST['contractor_unit_price'] ?? ''));
-        $sOverride = CalculationEngine::parseNullableNumber((string)($_POST['consultant_unit_price'] ?? ''));
+        $cOverride = $postNumber('contractor_unit_price', 'سعر المقاول', '/orders/' . $orderId . '?tab=boq');
+        $sOverride = $postNumber('consultant_unit_price', 'سعر الاستشاري', '/orders/' . $orderId . '?tab=boq');
         $resolvedCPrice = $cOverride ?? $resolved['contractor_price'];
         $resolvedSPrice = $sOverride ?? $resolved['consultant_price'];
 
@@ -1653,9 +1824,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         $code = trim((string)($_POST['custom_code'] ?? ''));
         $desc = trim((string)($_POST['custom_description'] ?? ''));
         $unit = trim((string)($_POST['custom_unit'] ?? '')) ?: 'عدد';
-        $cPrice = CatalogRepository::parseNumber((string)($_POST['contractor_unit_price'] ?? '0'));
-        $sRaw = trim((string)($_POST['consultant_unit_price'] ?? ''));
-        $sPrice = $sRaw !== '' ? CatalogRepository::parseNumber($sRaw) : $cPrice;
+        $cPrice = (float)$postNumber('contractor_unit_price', 'سعر المقاول', '/orders/' . $orderId . '?tab=boq', 0.0);
+        $sPrice = (float)$postNumber('consultant_unit_price', 'سعر الاستشاري', '/orders/' . $orderId . '?tab=boq', $cPrice);
 
         if ($code === '' || $desc === '') {
             Security::flash('error', 'اختر بنداً من كتالوج العقد الموحد أو أدخل كود ووصف البند المخصص.');
@@ -1717,9 +1887,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#',
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
 
-    $qty = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
-    $cPrice = CatalogRepository::parseNumber((string)($_POST['contractor_unit_price'] ?? '0'));
-    $sPrice = CatalogRepository::parseNumber((string)($_POST['consultant_unit_price'] ?? '0'));
+    $qty = (float)$postNumber('quantity', 'الكمية', '/orders/' . $orderId . '?tab=boq', 0.0);
+    $cPrice = (float)$postNumber('contractor_unit_price', 'سعر المقاول', '/orders/' . $orderId . '?tab=boq', 0.0);
+    $sPrice = (float)$postNumber('consultant_unit_price', 'سعر الاستشاري', '/orders/' . $orderId . '?tab=boq', 0.0);
     $notes = Helpers::strSub(trim((string)($_POST['notes'] ?? '')), 0, 500);
 
     if ($qty <= 0) {
@@ -1823,8 +1993,16 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/(down
     }
 
     $origName = (string)$doc['original_name'];
-    $disp = $mode === 'view' ? 'inline' : 'attachment';
-    header('Content-Type: ' . (string)$doc['mime_type']);
+    // B1 (UI_UX_AUDIT): the sketch/document preview is an <iframe> on the order page. The global X-Frame-Options: DENY
+    // blocked it (blocked icon). Only previewable types (PDF / images, MIME by extension) are served inline, framable by
+    // this same origin only; every other type is a download.
+    $previewMime = $mode === 'view' ? DocumentRepository::previewMime($origName) : null;
+    $disp = $previewMime !== null ? 'inline' : 'attachment';
+    if ($previewMime !== null) {
+        header('X-Frame-Options: SAMEORIGIN');
+        header("Content-Security-Policy: frame-ancestors 'self'");
+    }
+    header('Content-Type: ' . ($previewMime ?? (string)$doc['mime_type']));
     header('Content-Disposition: ' . $disp . '; filename="' . rawurlencode($origName) . '"; filename*=UTF-8\'\'' . rawurlencode($origName));
     header('Content-Length: ' . (string)filesize($path));
     readfile($path);
@@ -1950,9 +2128,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/materials/add$#', $rout
     $code = trim((string)($_POST['material_code'] ?? ''));
     $desc = trim((string)($_POST['description'] ?? ''));
     $unit = trim((string)($_POST['unit'] ?? '')) ?: 'عدد';
-    $disbursed = CatalogRepository::parseNumber((string)($_POST['disbursed_qty'] ?? '0'));
-    $returned = CatalogRepository::parseNumber((string)($_POST['returned_qty'] ?? '0'));
-    $cost = CatalogRepository::parseNumber((string)($_POST['unit_cost'] ?? '0'));
+    $disbursed = (float)$postNumber('disbursed_qty', 'الكمية المصروفة', '/orders/' . $orderId . '?tab=materials', 0.0);
+    $returned = (float)$postNumber('returned_qty', 'الكمية المرتجعة', '/orders/' . $orderId . '?tab=materials', 0.0);
+    $cost = (float)$postNumber('unit_cost', 'تكلفة الوحدة', '/orders/' . $orderId . '?tab=materials', 0.0);
     $notes = trim((string)($_POST['notes'] ?? ''));
 
     if ($code === '' || $desc === '') {
@@ -1982,8 +2160,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/add$#', $rou
     $code = trim((string)($_POST['item_code'] ?? ''));
     $desc = trim((string)($_POST['description'] ?? ''));
     $unit = trim((string)($_POST['unit'] ?? '')) ?: 'م.ط';
-    $sketchQty = CatalogRepository::parseNumber((string)($_POST['sketch_qty'] ?? '0'));
-    $calcQty = CatalogRepository::parseNumber((string)($_POST['calc_qty'] ?? '0'));
+    $sketchQty = (float)$postNumber('sketch_qty', 'كمية الكروكي', '/orders/' . $orderId . '?tab=quantities', 0.0);
+    $calcQty = (float)$postNumber('calc_qty', 'الكمية المحسوبة', '/orders/' . $orderId . '?tab=quantities', 0.0);
     $notes = trim((string)($_POST['notes'] ?? ''));
 
     if ($code === '') {
@@ -2061,7 +2239,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/scenario/apply$#', $rou
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
-    $scenario = trim((string)($_POST['scenario'] ?? 'mv_network_460'));
+    $scenario = trim((string)($_POST['scenario'] ?? ''));
+    $scLen = $postNumber('length_m', 'طول المسار (م)', '/orders/' . $orderId . '?tab=quantities');
+    $scCables = $postNumber('cables', 'عدد الكابلات', '/orders/' . $orderId . '?tab=quantities', null, false, true);
+    $postNumber('protected_width', 'عرض الشارع المصان (م)', '/orders/' . $orderId . '?tab=quantities');
+    if (!isset(SmartSuggestionEngine::SCENARIO_PRESETS[$scenario]) || $scLen === null || $scLen <= 0 || $scCables === null || $scCables < 1) {
+        // 1.11: no guessed scenario / length / cable count — the user states them (or the type dictionary preselects the scenario)
+        Security::flash('error', 'اختر سيناريو أمر العمل وأدخل طول المسار وعدد الكابلات — لا يبني النظام مقايسة بقيم افتراضية.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     $res = $smartEngine->applyScenarioPreset($order, $scenario, $_POST, $trenchCalc, $currentUser['id'], Auth::role());
     $rulesEngine->evaluate($orderId);
     Security::flash(
@@ -2133,7 +2319,10 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $returnMatSuggestions  = SmartSuggestionEngine::buildReturnMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
     $siteQuestionsCatalog  = $siteQService->listForOrder($order, $boqItems, array_merge($materials, $sapMatched), $trenchRows, $ocrResults, $qtyRows, $drawingCounts);
     $pendingProposals      = $ruleRegistry->listPendingProposalsForOrder($orderId);
-    $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults, (float)($order['lv_allowance_m'] ?? 5.0));
+    // 1.11: LV allowance by the owner's rule (5 m per joint), not chosen per order
+    $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults, SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M);
+    $olapJob               = $woRepo->findOlapJob($order);
+    $typeScenario          = $woRepo->typeScenario((string)($order['wo_type'] ?? ''));
     $approvalAuthority     = SmartSuggestionEngine::approvalAuthority((float)($order['contractor_total'] ?? 0));
     $catalog               = $catalogRepo->searchFast('', 40);
     $readinessGate         = RulesEngine::buildReadinessGate($order, $documents, $boqItems, $qtyRows, $materials);
@@ -2176,6 +2365,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'pre155Audit'           => $pre155Audit,
         'prePrintChecks'        => $prePrintChecks,
         'packageOrder'          => $packageOrder,
+        'olapJob'               => $olapJob,
+        'typeScenario'          => $typeScenario,
         'activeTab'             => $activeTab,
     ], 'orders');
     exit;

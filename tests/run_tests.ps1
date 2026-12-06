@@ -77,14 +77,18 @@ $pendingSteps = @(
     'database\migrations\012_site_question_split.php --dry-run',
     'database\migrations\012_site_question_split.php',
     'database\migrations\013_trench_review_inheritance.php --dry-run',
-    'database\migrations\013_trench_review_inheritance.php'
+    'database\migrations\013_trench_review_inheritance.php',
+    'database\migrations\014_site_answer_trench_overlap_rule.php --dry-run',
+    'database\migrations\014_site_answer_trench_overlap_rule.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
 # Remove a step from this list once scripts\apply_phase1.ps1 has applied it to live mi_pro.
 #   RN-016 item 3 / OR-32: 013 (a trench row regenerated from the same source and rule inherits the human review,
 #   wo_boq_items.derived_from, paver on protected asphalt only) - its dry-run on the clone of live plans 8 inherited rows on 172 (on mipro_preapply 011 now carries them itself).
-$notYetLive = @('database\migrations\013_trench_review_inheritance.php')
+#   Review 2026-12-07: 014 (rule V-39 - a site answer's row and a trench-generated row on the same item are both billed:
+#   warning only; registers the rule, re-evaluates flagged open orders - 0 on the clone of live).
+$notYetLive = @('database\migrations\013_trench_review_inheritance.php', 'database\migrations\014_site_answer_trench_overlap_rule.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

@@ -38,8 +38,52 @@ final class LifecycleRepository
         'collected'         => ['num' => 12, 'label' => 'التحصيل والإغلاق (بسند SEC)', 'group' => 'finance'],
     ];
 
+    /**
+     * Step 1.11 (USER_INPUT_AUDIT #21): certificate / extract fields taken from أولاب (OLAP «موقف أوامر عمل مقاول»)
+     * instead of typed — lifecycle field => olap_work_orders column. Not here (no OLAP column): certificate number,
+     * extract amount, deduction, collection — those stay typed, marked «لا يوجد في أولاب».
+     */
+    public const OLAP_FIELDS = [
+        'certificate_date'   => 'cert_date',
+        'certificate_amount' => 'certificate_amount',
+        'extract_no'         => 'extract_no',
+        'extract_date'       => 'extract_date',
+    ];
+
     public function __construct(private readonly PDO $pdo)
     {
+    }
+
+    /**
+     * The OLAP values of OLAP_FIELDS for this job (only the ones OLAP actually has).
+     *
+     * @param array<string, mixed>|null $olapJob olap_work_orders row (WorkOrderRepository::findOlapJob)
+     * @return array<string, string>
+     */
+    public static function olapValues(?array $olapJob): array
+    {
+        $out = [];
+        foreach (self::OLAP_FIELDS as $field => $col) {
+            $v = $olapJob[$col] ?? null;
+            if ($v !== null && trim((string)$v) !== '') {
+                $out[$field] = trim((string)$v);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The values saved for the lifecycle form: what the user typed, overridden by every value OLAP has (an OLAP field
+     * is shown read-only and never posted). The VAT rate stays the user's optional input (owner 2026-12-07): empty =
+     * CalculationEngine::DEFAULT_VAT_RATE in save(), an explicit 0 is kept.
+     *
+     * @param array<string, mixed> $post
+     * @param array<string, mixed>|null $olapJob
+     * @return array<string, mixed>
+     */
+    public static function withSources(array $post, ?array $olapJob): array
+    {
+        return array_replace($post, self::olapValues($olapJob));
     }
 
     /**
@@ -65,27 +109,31 @@ final class LifecycleRepository
      */
     public function save(int $workOrderId, array $post, int $userId, bool $requirePaymentEvidence = false): array
     {
-        $cleanDate = static function (string $key) use ($post): ?string {
-            $v = trim((string)($post[$key] ?? ''));
-            return ($v !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) ? $v : null;
-        };
+        // Typed dates / amounts: the one server-side check (Helpers::parseUserDate / parseUserNumber) — a bad value is
+        // refused with a clear message (InvalidArgumentException, nothing saved), never stored as NULL / a wrong number.
+        $cleanDate = static fn(string $key, string $label): ?string => Helpers::parseUserDate($post[$key] ?? null, $label);
+        $num = static fn(string $key, string $label): ?float => Helpers::parseUserNumber($post[$key] ?? null, $label);
 
         $certNo   = trim((string)($post['certificate_no'] ?? '')) ?: null;
-        $certDate = $cleanDate('certificate_date');
-        $certAmt  = CalculationEngine::parseNullableNumber((string)($post['certificate_amount'] ?? ''));
+        $certDate = $cleanDate('certificate_date', 'تاريخ الشهادة');
+        $certAmt  = $num('certificate_amount', 'مبلغ الشهادة');
 
         $extNo    = trim((string)($post['extract_no'] ?? '')) ?: null;
-        $extDate  = $cleanDate('extract_date');
-        $extAmt   = CalculationEngine::parseNullableNumber((string)($post['extract_amount'] ?? ''));
+        $extDate  = $cleanDate('extract_date', 'تاريخ المستخلص');
+        $extAmt   = $num('extract_amount', 'مبلغ المستخلص');
 
-        $vatRate   = CalculationEngine::parseNullableNumber((string)($post['vat_rate'] ?? '')) ?? CalculationEngine::DEFAULT_VAT_RATE;
-        $deduction = CalculationEngine::parseNullableNumber((string)($post['deduction_amount'] ?? '')) ?? 0.0;
+        // VAT %: optional — empty = the rule (DEFAULT_VAT_RATE), an explicit 0 is saved as 0, outside 0–100 refused
+        $vatRate   = $num('vat_rate', 'نسبة الضريبة') ?? CalculationEngine::DEFAULT_VAT_RATE;
+        if ($vatRate > 100.0) {
+            throw new \InvalidArgumentException('قيمة «نسبة الضريبة» لازم تكون من 0 لـ 100 («' . $vatRate . '»).');
+        }
+        $deduction = $num('deduction_amount', 'الخصومات') ?? 0.0;
 
         $baseForCalc = $extAmt ?? $certAmt;
         $calc = CalculationEngine::computeExtractTotals($baseForCalc, $vatRate, $deduction);
 
-        $colAmt  = CalculationEngine::parseNullableNumber((string)($post['collected_amount'] ?? ''));
-        $colDate = $cleanDate('collection_date');
+        $colAmt  = $num('collected_amount', 'المبلغ المحصّل');
+        $colDate = $cleanDate('collection_date', 'تاريخ التحصيل');
         $payRef  = trim((string)($post['payment_evidence_ref'] ?? '')) ?: null;
         $notes   = trim((string)($post['notes'] ?? '')) ?: null;
 

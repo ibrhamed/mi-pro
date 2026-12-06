@@ -255,6 +255,107 @@ final class Helpers
         return number_format((float)($amount ?? 0), 2, '.', ',') . ' ر.س';
     }
 
+    /**
+     * B7 (UI_UX_AUDIT): one digit system in MI PRO — Western 0-9. Arabic-Indic (٠-٩) and Eastern Arabic-Indic (۰-۹)
+     * digits become 0-9, and the Arabic decimal / thousands separators become «.» / «,». Used on every request input
+     * (public/index.php) so a value typed on an Arabic keyboard is stored and computed like one typed in Western digits.
+     */
+    public static function westernDigits(string $value): string
+    {
+        static $map = [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            '٫' => '.', '٬' => ',',
+        ];
+        return strtr($value, $map);
+    }
+
+    /**
+     * Applies westernDigits() to every string of a request array (recursively). Password fields are left exactly as
+     * typed: they are secrets compared byte for byte, never numbers.
+     *
+     * @param array<array-key, mixed> $input
+     * @return array<array-key, mixed>
+     */
+    public static function westernDigitsInput(array $input): array
+    {
+        foreach ($input as $k => $v) {
+            if (is_string($k) && str_contains(strtolower($k), 'password')) {
+                continue;
+            }
+            if (is_array($v)) {
+                $input[$k] = self::westernDigitsInput($v);
+            } elseif (is_string($v)) {
+                $input[$k] = self::westernDigits($v);
+            }
+        }
+        return $input;
+    }
+
+    /**
+     * The ONE server-side check of a number the user typed (forms: quantities, prices, lengths, counts, amounts).
+     * The numeric fields are type="text" (B7), so the browser no longer rejects «12abc» / «1,2,3» / «-5»: this does.
+     * Accepted: Western or Arabic-Indic digits, one decimal point, and thousands separators only in groups of three
+     * («1,250.5»), a trailing point («5.» = 5), an optional «ر.س» / «SAR» suffix. Rejected with a clear Arabic message (InvalidArgumentException):
+     * letters or other symbols, misplaced or ambiguous separators («1,2,3», «12,34», «12،5», «1 250»), a negative value unless $allowNegative, a
+     * fraction where $integer. Blank = NULL (the caller decides whether the field is required). The conversion itself
+     * is CalculationEngine::parseNullableNumber (no second parser).
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function parseUserNumber(mixed $raw, string $label, bool $allowNegative = false, bool $integer = false): ?float
+    {
+        if ($raw === null) {
+            return null;
+        }
+        if (is_int($raw) || is_float($raw)) {
+            $raw = is_float($raw) && is_finite($raw) ? rtrim(rtrim(sprintf('%.6F', $raw), '0'), '.') : (string)$raw;
+        }
+        if (!is_string($raw)) {
+            throw new \InvalidArgumentException("قيمة «{$label}» غير صحيحة — اكتب رقماً.");
+        }
+        $s = trim(str_replace(['ر.س', 'SAR', "\u{00A0}"], ['', '', ' '], self::westernDigits($raw)));
+        if ($s === '') {
+            return null;
+        }
+        $shown = self::strSub(trim($raw), 0, 30);
+        if (preg_match('/^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)$/', $s) !== 1) {
+            throw new \InvalidArgumentException("قيمة «{$label}» غير صحيحة («{$shown}»): اكتب رقماً فقط مثل 1250.5 أو 1,250.5 — بدون حروف أو رموز، وفاصل الآلاف (,) كل 3 أرقام فقط.");
+        }
+        $n = CalculationEngine::parseNullableNumber($s);
+        if ($n === null) {
+            throw new \InvalidArgumentException("قيمة «{$label}» غير صحيحة («{$shown}») — اكتب رقماً.");
+        }
+        if ($n < 0 && !$allowNegative) {
+            throw new \InvalidArgumentException("قيمة «{$label}» لا يمكن أن تكون سالبة («{$shown}»).");
+        }
+        if ($integer && abs($n - round($n)) > 0.0000001) {
+            throw new \InvalidArgumentException("قيمة «{$label}» يجب أن تكون عدداً صحيحاً بدون كسور («{$shown}»).");
+        }
+        return $n;
+    }
+
+    /**
+     * The ONE server-side check of a date the user typed (date fields are type="text" YYYY-MM-DD since B2/B7).
+     * Blank = NULL; anything else must be a real calendar date YYYY-M-D (checkdate: «2026-02-30» is rejected), returned
+     * zero-padded («2026-1-6» → «2026-01-06»), else InvalidArgumentException with a clear Arabic message — never silently
+     * stored as NULL.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function parseUserDate(mixed $raw, string $label): ?string
+    {
+        $s = trim(self::westernDigits((string)($raw ?? '')));
+        if ($s === '') {
+            return null;
+        }
+        if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $s, $m) !== 1 || !checkdate((int)$m[2], (int)$m[3], (int)$m[1]) || (int)$m[1] < 1900 || (int)$m[1] > 2200) {
+            $shown = self::strSub(trim((string)$raw), 0, 30);
+            throw new \InvalidArgumentException("تاريخ «{$label}» غير صحيح («{$shown}»): اكتبه بالشكل YYYY-MM-DD (سنة-شهر-يوم) وتاريخاً موجوداً فعلاً، مثل 2026-12-06.");
+        }
+        return sprintf('%04d-%02d-%02d', (int)$m[1], (int)$m[2], (int)$m[3]);
+    }
+
     public static function formatDateTime(?string $dateTime): string
     {
         if ($dateTime === null || $dateTime === '') {

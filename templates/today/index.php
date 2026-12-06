@@ -9,9 +9,14 @@ use MiPro\Security;
 /** @var array<int, array<string, mixed>> $recentAuto */
 /** @var array<string, mixed> $pipeline */
 
-$needDecisionCount = count($cards);
-$blockerCount = count(array_filter($cards, static fn(array $c): bool => ($c['tone'] ?? '') === 'red'));
-$readyCount   = count(array_filter($cards, static fn(array $c): bool => ($c['tone'] ?? '') === 'teal'));
+/** @var array{total:int, red:int, amber:int, blue:int, teal:int} $decision */
+
+// B6: one definition (DashboardRepository::needDecisionWhereSql) for the headline, the KPIs and the sidebar badge —
+// counted over ALL orders needing a decision; the cards below are only the top ones by priority.
+$decision = $decision ?? ['total' => count($cards), 'red' => 0, 'amber' => 0, 'blue' => 0, 'teal' => 0];
+$needDecisionCount = (int)$decision['total'];
+$blockerCount = (int)$decision['red'];
+$readyCount   = (int)$decision['teal'];
 $totalOrders  = (int)($pipeline['total_orders'] ?? 0);
 $onTrackPct   = (int)($pipeline['on_track_pct'] ?? 0);
 ?>
@@ -172,7 +177,7 @@ $onTrackPct   = (int)($pipeline['on_track_pct'] ?? 0);
 </div>
 
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem; flex-wrap:wrap; gap:0.5rem;">
-    <h2 class="card-title" style="margin:0;">محتاج قرارك — مرتّب بالأولوية والأثر المالي</h2>
+    <h2 class="card-title" style="margin:0;">محتاج قرارك — مرتّب بالأولوية والأثر المالي<?php if (count($cards) < $needDecisionCount): ?> <span class="form-hint">(أعلى <span class="num"><?= Security::e(count($cards)) ?></span> من <span class="num"><?= Security::e($needDecisionCount) ?></span>)</span><?php endif; ?></h2>
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap; font-size:0.78rem;">
         <span class="badge badge-error">أحمر: مانع</span>
         <span class="badge badge-review">عنبر: تأكيد / اقتراح</span>
@@ -284,10 +289,12 @@ $onTrackPct   = (int)($pipeline['on_track_pct'] ?? 0);
                     <input type="file" name="intake_files[]" multiple required accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp" style="max-width:100%;">
                     <div class="form-hint" style="margin-top:0.5rem;">يدعم PDF / Excel / CSV / صور المستودع</div>
                 </div>
+                <?php if (!empty($intakeNeedsNumber)): // 1.11: only when the last intake could not read the number ?>
                 <div class="form-group" style="margin-bottom:0.85rem;">
-                    <label class="form-label" for="modal-wo-no">رقم أمر العمل (اختياري — يُلتقط تلقائياً من الملفات)</label>
-                    <input id="modal-wo-no" type="text" name="manual_wo_number" class="input num" placeholder="مثال: 252065378" dir="ltr">
+                    <label class="form-label" for="modal-wo-no">رقم أمر العمل (لم يُلتقط من الملفات السابقة)</label>
+                    <input id="modal-wo-no" type="text" inputmode="numeric" name="manual_wo_number" class="input num" placeholder="مثال: 252065378" dir="ltr">
                 </div>
+                <?php endif; ?>
                 <button type="submit" class="btn btn-primary btn-block" style="min-height:44px;">ابدأ الاستخراج وتجهيز المسودة ⚡</button>
             </form>
         </div>
