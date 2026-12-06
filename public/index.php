@@ -120,7 +120,7 @@ $learningSvc->ensureSeeded();
 $prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
 $intakeSvc   = new IntakeService($pdo, $rootDir, $woRepo, $docRepo, $excelParser, $ocrService, $prepService);
 
-$reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review'")->fetchColumn();
+$reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review' AND deleted_at IS NULL")->fetchColumn();
 $renderPage = static function (string $tpl, array $data, string $activeNav = 'orders') use ($reviewBadgeCount): void {
     $data['activeNav'] = $activeNav;
     $data['reviewBadgeCount'] = $reviewBadgeCount;
@@ -1415,10 +1415,32 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/delete$#', $routePath, 
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=log');
     $before = $woRepo->findById($orderId);
-    $auditLogger->log(null, 'order.deleted', $currentUser['id'], Auth::role(), $before, null, 'حذف أمر عمل بواسطة مدير النظام');
-    $woRepo->deleteOrder($orderId, $rootDir);
-    Security::flash('success', 'تم حذف أمر العمل وجميع مرفقاته بنجاح.');
-    Helpers::redirect('/orders');
+    $delReason = trim((string)($_POST['delete_reason'] ?? 'حذف ناعم بواسطة مدير النظام'));
+    try {
+        $woRepo->deleteOrder($orderId, $rootDir, (int)$currentUser['id'], $delReason);
+        $auditLogger->log($orderId, 'order.soft_deleted', $currentUser['id'], Auth::role(), $before, ['deleted_at' => date('Y-m-d H:i:s')], $delReason);
+        Security::flash('success', 'تم أرشفة أمر العمل (حذف ناعم محمي) بنجاح.');
+        Helpers::redirect('/orders');
+    } catch (Throwable $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=log');
+    }
+}
+
+// Rule Recalculation Proposal Decision (POST /orders/{id}/proposals/{pid}/decide)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/proposals/([0-9]+)/decide$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $propId  = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $decision = trim((string)($_POST['decision'] ?? ''));
+    $note = trim((string)($_POST['note'] ?? ''));
+    if ($ruleRegistry->decideProposal($propId, $orderId, $decision, (int)$currentUser['id'], Auth::role(), $note, $auditLogger)) {
+        Security::flash('success', $decision === 'accepted' ? 'تم قبول اقتراح إعادة الحساب وتحديث التقييم.' : 'تم رفض اقتراح إعادة الحساب وتوثيق القرار.');
+    } else {
+        Security::flash('error', 'تعذر تحديث اقتراح إعادة الحساب.');
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
 // Recorded Audit Decisions (سجّل قراراً)
@@ -1747,9 +1769,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/dele
     $docId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
 
-    $docRepo->delete($orderId, $docId);
+    $docBefore = $docRepo->findById($orderId, $docId);
+    $delReason = trim((string)($_POST['delete_reason'] ?? 'حذف ناعم من تبويب المستندات'));
+    $docRepo->delete($orderId, $docId, (int)$currentUser['id'], $delReason);
+    $auditLogger->log($orderId, 'document.soft_deleted', (int)$currentUser['id'], Auth::role(), $docBefore, ['deleted_at' => date('Y-m-d H:i:s')], $delReason);
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', 'تم حذف المستند.');
+    Security::flash('success', 'تم أرشفة المستند (حذف ناعم — محفوظ في الأرشيف والعداد يحتسب النشط فقط).');
     Helpers::redirect('/orders/' . $orderId . '?tab=documents');
 }
 

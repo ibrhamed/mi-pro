@@ -30,6 +30,7 @@ final class WorkOrderRepository
                     COALESCE(SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END), 0) AS ready_count,
                     COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0) AS approved_count
                 FROM work_orders
+                WHERE deleted_at IS NULL
             ";
             $stmt = $this->pdo->query($sql);
             $row = $stmt->fetch();
@@ -42,10 +43,11 @@ final class WorkOrderRepository
                     COALESCE(SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END), 0) AS ready_count,
                     COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0) AS approved_count
                 FROM work_orders
-                WHERE wo_number LIKE :q1
+                WHERE deleted_at IS NULL
+                  AND (wo_number LIKE :q1
                    OR wo_type LIKE :q2
                    OR location LIKE :q3
-                   OR contract_no LIKE :q4
+                   OR contract_no LIKE :q4)
             ";
             $stmt = $this->pdo->prepare($sql);
             $stmt->execute([
@@ -79,7 +81,7 @@ final class WorkOrderRepository
         $page = max(1, $page);
         $perPage = max(10, min(200, $perPage));
 
-        $clauses = [];
+        $clauses = ['wo.deleted_at IS NULL'];
         $params = [];
         if ($onlyStarred) {
             $clauses[] = 'wo.is_starred = 1';
@@ -106,9 +108,9 @@ final class WorkOrderRepository
         }
         if ($stage !== '') {
             if ($stage === 'no_docs') {
-                $clauses[] = '(SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id) = 0';
+                $clauses[] = '(SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) = 0';
             } elseif ($stage === 'prep') {
-                $clauses[] = '(SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id) > 0 AND (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) = 0';
+                $clauses[] = '(SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) > 0 AND (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) = 0';
             } elseif ($stage === 'review_boq') {
                 $clauses[] = "wo.status = 'review' AND (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) > 0";
             } elseif ($stage === 'certified') {
@@ -133,7 +135,8 @@ final class WorkOrderRepository
         $sql = "
             SELECT wo.*,
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count,
-                   (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id) AS docs_count
+                   (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS docs_count,
+                   (SELECT MAX(v.version_no) FROM wo_versions v WHERE v.work_order_id = wo.id) AS last_approved_version
             FROM work_orders wo
             {$where}
             ORDER BY wo.updated_at DESC, wo.id DESC
@@ -234,7 +237,7 @@ final class WorkOrderRepository
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count
             FROM work_orders wo
             LEFT JOIN users u ON u.id = wo.created_by
-            WHERE wo.id = :id
+            WHERE wo.id = :id AND wo.deleted_at IS NULL
             LIMIT 1
         ");
         $stmt->execute([':id' => $id]);
@@ -245,7 +248,7 @@ final class WorkOrderRepository
 
     public function existsByWoNumber(string $woNumber): bool
     {
-        $stmt = $this->pdo->prepare('SELECT 1 FROM work_orders WHERE wo_number = :wo_number LIMIT 1');
+        $stmt = $this->pdo->prepare('SELECT 1 FROM work_orders WHERE wo_number = :wo_number AND deleted_at IS NULL LIMIT 1');
         $stmt->execute([':wo_number' => $woNumber]);
 
         return $stmt->fetchColumn() !== false;
@@ -471,19 +474,41 @@ final class WorkOrderRepository
         ]);
     }
 
-    public function deleteOrder(int $workOrderId, string $rootDir): void
+    /**
+     * Soft-deletes a work order (Spec §8 & G-03):
+     * Strictly blocked if the order is approved or has ANY historical approved version in wo_versions.
+     * Never permanently destroys database rows or files.
+     */
+    public function deleteOrder(int $workOrderId, string $rootDir, ?int $actorId = null, string $reason = ''): void
     {
-        $dir = rtrim($rootDir, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'wo_' . $workOrderId;
-        $stmt = $this->pdo->prepare('DELETE FROM work_orders WHERE id = :id');
-        $stmt->execute([':id' => $workOrderId]);
-        if (is_dir($dir)) {
-            foreach (scandir($dir) ?: [] as $f) {
-                if ($f !== '.' && $f !== '..') {
-                    @unlink($dir . DIRECTORY_SEPARATOR . $f);
-                }
-            }
-            @rmdir($dir);
+        $chk = $this->pdo->prepare("
+            SELECT status,
+                   (SELECT COUNT(*) FROM wo_versions v WHERE v.work_order_id = work_orders.id) AS approved_versions
+            FROM work_orders
+            WHERE id = :id AND deleted_at IS NULL
+            LIMIT 1
+        ");
+        $chk->execute([':id' => $workOrderId]);
+        $row = $chk->fetch();
+        if (!is_array($row)) {
+            return;
         }
+        if ((string)$row['status'] === 'approved' || (int)$row['approved_versions'] > 0) {
+            throw new \RuntimeException('يُمنع حذف أمر عمل معتمد أو له إصدار معتمد سابقاً (بوابة الحوكمة G-03).');
+        }
+
+        $stmt = $this->pdo->prepare("
+            UPDATE work_orders
+            SET deleted_at = NOW(),
+                deleted_by = :uid,
+                delete_reason = :reason
+            WHERE id = :id AND deleted_at IS NULL
+        ");
+        $stmt->execute([
+            ':uid'    => $actorId,
+            ':reason' => $reason !== '' ? Helpers::strSub($reason, 0, 500) : 'حذف ناعم بواسطة مدير النظام',
+            ':id'     => $workOrderId,
+        ]);
     }
 
     /**
@@ -538,12 +563,13 @@ final class WorkOrderRepository
             SELECT
                 wo.id, wo.wo_number, wo.wo_type, wo.contract_no, wo.location, wo.status,
                 wo.contractor_total, wo.readiness_score, wo.delivery_date,
-                (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id) AS docs_cnt,
+                (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS docs_cnt,
                 (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
                 (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_cnt,
                 (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'warning') AS warn_cnt,
                 (SELECT lc.collection_status FROM wo_financial_lifecycle lc WHERE lc.work_order_id = wo.id LIMIT 1) AS coll_status
             FROM work_orders wo
+            WHERE wo.deleted_at IS NULL
             ORDER BY wo.contractor_total DESC, wo.id DESC
         ")->fetchAll();
 

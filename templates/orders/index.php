@@ -405,6 +405,11 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
                                 <span class="badge <?= Security::e($meta['class']) ?>">
                                     <?= Security::e($meta['label']) ?>
                                 </span>
+                                <?php if (!empty($order['last_approved_version'])): ?>
+                                    <span class="badge badge-approved" style="font-size:0.72rem;margin-right:0.25rem;" title="آخر إصدار معتمد محفوظ في السجل">
+                                        آخر إصدار معتمد v<?= (int)$order['last_approved_version'] ?>
+                                    </span>
+                                <?php endif; ?>
                             </td>
                             <td class="num"><?= Security::e(Helpers::formatDateTime((string)$order['updated_at'])) ?></td>
                         </tr>

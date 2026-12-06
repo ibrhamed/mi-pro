@@ -50,7 +50,7 @@ final class DocumentRepository
             SELECT d.*, u.name AS uploader_name
             FROM wo_documents d
             LEFT JOIN users u ON u.id = d.uploaded_by
-            WHERE d.work_order_id = :work_order_id
+            WHERE d.work_order_id = :work_order_id AND d.deleted_at IS NULL
             ORDER BY d.created_at DESC, d.id DESC
         ");
         $stmt->execute([':work_order_id' => $workOrderId]);
@@ -65,7 +65,7 @@ final class DocumentRepository
     {
         $stmt = $this->pdo->prepare("
             SELECT * FROM wo_documents
-            WHERE id = :id AND work_order_id = :work_order_id
+            WHERE id = :id AND work_order_id = :work_order_id AND deleted_at IS NULL
             LIMIT 1
         ");
         $stmt->execute([
@@ -190,23 +190,29 @@ final class DocumentRepository
         ]);
     }
 
-    public function delete(int $workOrderId, int $docId): void
+    /**
+     * Soft-deletes a document (Spec §8 & V-34): keeps file & row archived while excluding it from active counts.
+     */
+    public function delete(int $workOrderId, int $docId, ?int $actorId = null, string $reason = ''): void
     {
         $doc = $this->findById($workOrderId, $docId);
         if ($doc === null) {
             return;
         }
 
-        $path = $this->getFilePath($doc);
-        $stmt = $this->pdo->prepare('DELETE FROM wo_documents WHERE id = :id AND work_order_id = :work_order_id');
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_documents
+            SET deleted_at = NOW(),
+                deleted_by = :uid,
+                delete_reason = :reason
+            WHERE id = :id AND work_order_id = :work_order_id AND deleted_at IS NULL
+        ");
         $stmt->execute([
+            ':uid'           => $actorId,
+            ':reason'        => $reason !== '' ? Helpers::strSub($reason, 0, 500) : 'حذف ناعم من تبويب المستندات',
             ':id'            => $docId,
             ':work_order_id' => $workOrderId,
         ]);
-
-        if (is_file($path)) {
-            @unlink($path);
-        }
     }
 
     public static function docTypeLabel(string $type): string

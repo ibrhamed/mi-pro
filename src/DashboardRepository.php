@@ -31,6 +31,7 @@ final class DashboardRepository
                 COALESCE(SUM(deduction_amount), 0) AS deduction_total,
                 COALESCE(ROUND(AVG(readiness_score), 1), 0) AS avg_readiness
             FROM work_orders
+            WHERE deleted_at IS NULL
         ")->fetch();
 
         $fin = $this->pdo->query("
@@ -55,7 +56,7 @@ final class DashboardRepository
 
         $unverifiedItems = (int)$this->pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE verification_state = 'auto_extracted'")->fetchColumn();
         $blockingErrors  = (int)$this->pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE severity = 'error'")->fetchColumn();
-        $totalDocs       = (int)$this->pdo->query('SELECT COUNT(*) FROM wo_documents')->fetchColumn();
+        $totalDocs       = (int)$this->pdo->query('SELECT COUNT(*) FROM wo_documents WHERE deleted_at IS NULL')->fetchColumn();
 
         return [
             'total_orders'          => (int)($wo['total_orders'] ?? 0),
@@ -94,7 +95,7 @@ final class DashboardRepository
                 (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_count,
                 (SELECT w2.title FROM wo_warnings w2 WHERE w2.work_order_id = wo.id ORDER BY FIELD(w2.severity,'error','warning','info'), w2.id ASC LIMIT 1) AS top_warning
             FROM work_orders wo
-            WHERE wo.status <> 'approved'
+            WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL
             HAVING err_count > 0 OR unverified_count > 0
             ORDER BY err_count DESC, unverified_count DESC, wo.contractor_total DESC
             LIMIT {$limit}
