@@ -1,0 +1,234 @@
+<?php
+declare(strict_types=1);
+
+use MiPro\Auth;
+use MiPro\CalculationEngine;
+use MiPro\CatalogRepository;
+use MiPro\DocumentRepository;
+use MiPro\Helpers;
+use MiPro\LifecycleRepository;
+use MiPro\Security;
+use MiPro\TrenchCalcEngine;
+?>
+            <!-- ========================================================= -->
+            <!-- TAB 5: المواد (Order Material Balance + Central SAP)      -->
+            <!-- ========================================================= -->
+            <h2 class="card-title" style="margin-bottom:0.85rem;">موازنة المواد وصرفية SAP لأمر العمل</h2>
+
+            <?php if ($reverseMatSuggestions !== []): ?>
+                <div class="sub-card" style="border-right:4px solid var(--brand); margin-bottom:1rem;">
+                    <h3 class="card-title" style="margin-bottom:0.35rem;">مواد SAP مقترحة عكسياً من بنود بيان الأعمال (<?= Security::e(count($reverseMatSuggestions)) ?>)</h3>
+                    <p class="form-hint" style="margin:0 0 0.65rem;">رصد النظام بنود أعمال في المقايسة دون مواد SAP مطابقة لها في كشف المواد — اضغط «+ إضافة للمواد» لتسجيلها ومراجعة الصافي مع المستودع.</p>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>كود المادة (SAP)</th>
+                                    <th>البند المقابل</th>
+                                    <th>الوصف</th>
+                                    <th>الكمية المتوقعة</th>
+                                    <th>إجراء</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($reverseMatSuggestions as $rm): ?>
+                                    <tr>
+                                        <td><span class="code"><?= Security::e((string)$rm['material_code']) ?></span></td>
+                                        <td><span class="code"><?= Security::e((string)$rm['boq_code']) ?></span></td>
+                                        <td><?= Security::e((string)$rm['label']) ?></td>
+                                        <td class="num"><strong><?= Security::e((string)$rm['expected_qty']) ?></strong></td>
+                                        <td>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/materials/add')) ?>" style="margin:0;">
+                                                <?= Security::csrfField() ?>
+                                                <input type="hidden" name="material_code" value="<?= Security::e((string)$rm['material_code']) ?>">
+                                                <input type="hidden" name="description" value="<?= Security::e((string)$rm['label']) ?>">
+                                                <input type="hidden" name="unit" value="<?= str_starts_with((string)$rm['boq_code'], '304') ? 'M' : 'KIT' ?>">
+                                                <input type="hidden" name="disbursed_qty" value="<?= Security::e((string)$rm['expected_qty']) ?>">
+                                                <input type="hidden" name="returned_qty" value="0">
+                                                <input type="hidden" name="unit_cost" value="0">
+                                                <input type="hidden" name="notes" value="مقترح عكسي من بند <?= Security::e((string)$rm['boq_code']) ?> — راجع صافي المستودع">
+                                                <button type="submit" class="btn btn-secondary btn-sm">+ إضافة للمواد</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($returnMatSuggestions !== []): ?>
+                <div class="sub-card" style="border-right:4px solid #d97706; margin-bottom:1rem;">
+                    <h3 class="card-title" style="margin-bottom:0.35rem; color:#92400e;">مرتجعات مستودع مقترحة (S-12 / V-31 — <?= Security::e(count($returnMatSuggestions)) ?>)</h3>
+                    <p class="form-hint" style="margin:0 0 0.65rem;">الكمية المصروفة تفوق المنفذ في بيان الأعمال دون تسجيل مرتجع — راجع سند الإرجاع للمستودع قبل تسليم نموذج 155.</p>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <thead><tr><th>كود المادة</th><th>الوصف</th><th>المصروف</th><th>المنفذ</th><th>المرتجع المقترح</th><th>السبب</th></tr></thead>
+                            <tbody>
+                                <?php foreach ($returnMatSuggestions as $retS): ?>
+                                    <tr>
+                                        <td><span class="code"><?= Security::e((string)$retS['material_code']) ?></span></td>
+                                        <td><?= Security::e((string)$retS['description']) ?></td>
+                                        <td class="num"><?= Security::e((string)$retS['disbursed_qty']) ?></td>
+                                        <td class="num"><?= Security::e((string)$retS['executed_qty']) ?></td>
+                                        <td class="num"><strong><?= Security::e((string)$retS['suggested_return_qty']) ?></strong></td>
+                                        <td class="form-hint"><?= Security::e((string)$retS['reason']) ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/materials/add')) ?>">
+                <?= Security::csrfField() ?>
+                <div class="form-group" style="margin-bottom:0.75rem;">
+                    <label class="form-label" for="mat_search_box">بحث سريع في كتالوج مواد SEC (161 مادة مرجعية)</label>
+                    <input class="input" type="search" id="mat_search_box" placeholder="ابحث بكود المادة مثل 908121003 أو الوصف مثل JOINT / ARRESTER / BASE..." autocomplete="off">
+                    <select class="select" id="mat_picker" style="margin-top:0.4rem;">
+                        <option value="">— اختر مادة لتعبئة الكود والوصف والوحدة والتكلفة تلقائياً —</option>
+                    </select>
+                </div>
+                <div class="form-grid-4">
+                    <div class="form-group">
+                        <label class="form-label">رقم المادة (SAP) <span class="required">*</span></label>
+                        <input class="input" type="text" id="mat_code_in" name="material_code" dir="ltr" placeholder="908121003" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">وصف المادة <span class="required">*</span></label>
+                        <input class="input" type="text" id="mat_desc_in" name="description" placeholder="JOINT KIT / CABLE..." required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">الوحدة / المصروف</label>
+                        <div style="display:flex; gap:0.4rem;">
+                            <input class="input" type="text" id="mat_unit_in" name="unit" value="EA" style="width:80px;">
+                            <input class="input" type="number" step="0.001" min="0" name="disbursed_qty" dir="ltr" value="0" style="flex:1;">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">المرتجع / التكلفة</label>
+                        <div style="display:flex; gap:0.4rem;">
+                            <input class="input" type="number" step="0.001" min="0" name="returned_qty" dir="ltr" value="0" style="flex:1;">
+                            <input class="input" type="number" step="0.01" min="0" id="mat_cost_in" name="unit_cost" dir="ltr" value="0" style="flex:1;">
+                        </div>
+                    </div>
+                </div>
+                <div class="form-actions" style="margin-top:0.75rem;">
+                    <button type="submit" class="btn btn-primary btn-sm">+ إضافة مادة</button>
+                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/sap')) ?>">استيراد تقرير SAP مركزي</a>
+                </div>
+            </form>
+            <script>
+            (function () {
+                var sBox = document.getElementById('mat_search_box');
+                var pick = document.getElementById('mat_picker');
+                if (!sBox || !pick) return;
+                var api = <?= json_encode(Helpers::url('/api/materials/search'), JSON_UNESCAPED_SLASHES) ?>;
+                var cache = [];
+                var t = null;
+                function load(q) {
+                    fetch(api + '?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
+                        .then(function (r) { return r.json(); })
+                        .then(function (rows) {
+                            if (!Array.isArray(rows)) return;
+                            cache = rows;
+                            pick.innerHTML = '<option value="">— اختر من النتائج (' + rows.length + ') —</option>';
+                            rows.forEach(function (m, idx) {
+                                var o = document.createElement('option');
+                                o.value = String(idx);
+                                o.textContent = m.material_code + ' — ' + m.description + ' (' + m.unit + ' | ' + m.unit_price + ' ر.س)';
+                                pick.appendChild(o);
+                            });
+                        }).catch(function () {});
+                }
+                sBox.addEventListener('input', function () {
+                    clearTimeout(t);
+                    t = setTimeout(function () { load(sBox.value.trim()); }, 180);
+                });
+                pick.addEventListener('change', function () {
+                    var m = cache[Number(pick.value)];
+                    if (!m) return;
+                    document.getElementById('mat_code_in').value = m.material_code;
+                    document.getElementById('mat_desc_in').value = m.description;
+                    document.getElementById('mat_unit_in').value = m.unit;
+                    document.getElementById('mat_cost_in').value = m.unit_price;
+                });
+            })();
+            </script>
+
+            <?php if ($materials !== []): ?>
+                <div class="table-wrap" style="margin-bottom:1.25rem;">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>كود المادة</th>
+                                <th>الوصف</th>
+                                <th>الوحدة</th>
+                                <th>كمية المستودع</th>
+                                <th>المرتجع</th>
+                                <th>الصافي المنفذ</th>
+                                <th>التكلفة</th>
+                                <th>إجراء</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($materials as $mat): ?>
+                                <tr>
+                                    <td><span class="code"><?= Security::e((string)$mat['material_code']) ?></span></td>
+                                    <td><?= Security::e((string)$mat['description']) ?></td>
+                                    <td><?= Security::e((string)$mat['unit']) ?></td>
+                                    <td class="num"><?= Security::e((string)$mat['disbursed_qty']) ?></td>
+                                    <td class="num"><?= Security::e((string)$mat['returned_qty']) ?></td>
+                                    <td class="num"><strong><?= Security::e((string)$mat['net_qty']) ?></strong></td>
+                                    <td class="num"><?= Security::e(Helpers::formatMoney($mat['unit_cost'])) ?></td>
+                                    <td>
+                                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/materials/' . (int)$mat['id'] . '/delete')) ?>" style="margin:0;">
+                                            <?= Security::csrfField() ?>
+                                            <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <div class="sub-card">
+                <h3 class="card-title" style="margin-bottom:0.65rem;">حركات صرف SAP المركزية المطابقة لهذا الأمر (<?= Security::e(count($sapMatched)) ?>)</h3>
+                <?php if ($sapMatched === []): ?>
+                    <p class="form-hint" style="margin:0;">لا توجد حركات مطابقة في سجل «صرفيات SAP» المركزي لرقم الأمر <?= Security::e((string)$order['wo_number']) ?>.</p>
+                <?php else: ?>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>كود المادة</th>
+                                    <th>الوصف</th>
+                                    <th>الوحدة</th>
+                                    <th>المصروف</th>
+                                    <th>المرتجع</th>
+                                    <th>الصافي</th>
+                                    <th>التاريخ</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($sapMatched as $sm): ?>
+                                    <tr>
+                                        <td><span class="code"><?= Security::e((string)$sm['material_code']) ?></span></td>
+                                        <td><?= Security::e((string)$sm['description']) ?></td>
+                                        <td><?= Security::e((string)$sm['unit']) ?></td>
+                                        <td class="num"><?= Security::e((string)$sm['disbursed_qty']) ?></td>
+                                        <td class="num"><?= Security::e((string)$sm['returned_qty']) ?></td>
+                                        <td class="num"><strong><?= Security::e((string)$sm['net_qty']) ?></strong></td>
+                                        <td class="num"><?= Security::e((string)($sm['movement_date'] ?: '—')) ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                <?php endif; ?>
+            </div>
+

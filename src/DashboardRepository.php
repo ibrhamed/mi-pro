@@ -245,7 +245,7 @@ final class DashboardRepository
                    (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'warning') AS warn_cnt,
                    (SELECT w.rule_code FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_rule,
                    (SELECT w.title FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_title,
-                   (SELECT w.details FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_details,
+                   (SELECT w.message FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_details,
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_cnt,
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS doc_cnt
@@ -313,7 +313,7 @@ final class DashboardRepository
     public function getRecentAutoActivity(int $limit = 10): array
     {
         $stmt = $this->pdo->prepare("
-            SELECT a.id, a.work_order_id, a.event_type, a.note, a.created_at,
+            SELECT a.id, a.work_order_id, a.event_type, a.reason AS note, a.created_at,
                    wo.wo_number
             FROM audit_events a
             LEFT JOIN work_orders wo ON wo.id = a.work_order_id

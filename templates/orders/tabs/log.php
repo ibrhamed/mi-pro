@@ -1,0 +1,345 @@
+<?php
+declare(strict_types=1);
+
+use MiPro\Auth;
+use MiPro\CalculationEngine;
+use MiPro\CatalogRepository;
+use MiPro\DocumentRepository;
+use MiPro\Helpers;
+use MiPro\LifecycleRepository;
+use MiPro\Security;
+use MiPro\TrenchCalcEngine;
+?>
+            <!-- ========================================================= -->
+            <!-- TAB 6: التسليم والسجل (Delivery + Versions + Decisions + Log) -->
+            <!-- ========================================================= -->
+            <div class="sub-card">
+                <div class="section-toolbar" style="margin-bottom:0.75rem;">
+                    <div>
+                        <h2 class="card-title">
+                            <?= $isLocked ? 'ملفات التسليم — النسخة المعتمدة (v' . $versionNo . ')' : 'ملفات التسليم — مسودة (عليها علامة «غير معتمدة»)' ?>
+                        </h2>
+                        <span class="form-hint">تصدير مباشر من البيانات المعتمدة بدون حسابات منفصلة.</span>
+                    </div>
+                </div>
+                <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                    <a class="btn btn-primary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">ملف «حساب كميات عقد 2026» الرسمي (7 أوراق)</a>
+                    <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">بيان الأعمال PDF / للطباعة</a>
+                    <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">نموذج 155 + قائمة التدقيق (23) + بطاقة الموقع</a>
+                    <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/certificate')) ?>" target="_blank" rel="noopener">شهادة المقايسة والمستخلص (PDF)</a>
+                </div>
+                <?php if (is_array($approvalAuthority)): ?>
+                    <div style="margin-top:0.85rem; padding:0.65rem 0.85rem; border-radius:8px; background:var(--surface-2, #fafaf8); border:1px solid var(--border); font-size:0.86rem;">
+                        <strong>صلاحية الاعتماد (إجراء 3-2-2):</strong> <?= Security::e((string)$approvalAuthority['level']) ?>
+                        <span class="form-hint"> — <?= Security::e((string)$approvalAuthority['note']) ?></span>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <!-- Status Transition Form (Zero-Compromise: RBAC-Gated, No Unsafe Force Bypass) -->
+            <form class="status-bar" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/status')) ?>" style="margin-bottom:1.25rem;">
+                <?= Security::csrfField() ?>
+                <div class="form-group">
+                    <label class="form-label" for="to_status">تغيير الحالة</label>
+                    <select class="select" id="to_status" name="to_status">
+                        <option value="review" <?= $currentStatus === 'review' ? 'selected' : '' ?>>تحتاج مراجعة</option>
+                        <option value="ready" <?= $currentStatus === 'ready' ? 'selected' : '' ?>>جاهزة للاعتماد</option>
+                        <?php if (Auth::can('orders.approve')): ?>
+                            <option value="approved" <?= $currentStatus === 'approved' ? 'selected' : '' ?>>معتمدة (يُشترط 0 أخطاء حرجة)</option>
+                        <?php endif; ?>
+                    </select>
+                </div>
+                <div class="form-group note-group">
+                    <label class="form-label" for="note">ملاحظة التغيير / الاعتماد</label>
+                    <input class="input" type="text" id="note" name="note" maxlength="1000" placeholder="وثّق سبب التغيير أو الاعتماد...">
+                </div>
+                <button type="submit" class="btn btn-primary">تحديث الحالة</button>
+            </form>
+
+            <!-- End-to-End Financial Lifecycle: Certificate -> Extract -> Collection -->
+            <div class="sub-card" style="margin-bottom:1.25rem;">
+                <div class="section-toolbar" style="margin-bottom:0.75rem;">
+                    <div>
+                        <h3 class="card-title">دورة الشهادة والمستخلص والتحصيل</h3>
+                        <span class="form-hint">كل حدث يحتفظ بتاريخه المستقل؛ الحقول الفارغة تبقى فارغة دون تحويلها لأصفار.</span>
+                    </div>
+                    <span class="badge badge-approved">
+                        <?= Security::e(LifecycleRepository::statusLabel((string)($lifecycle['collection_status'] ?? 'pending'))) ?>
+                    </span>
+                </div>
+
+                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/lifecycle/save')) ?>">
+                    <?= Security::csrfField() ?>
+                    <div class="form-grid-4">
+                        <div class="form-group">
+                            <label class="form-label">رقم الشهادة (Certificate)</label>
+                            <input class="input" type="text" name="certificate_no" value="<?= Security::e((string)($lifecycle['certificate_no'] ?? '')) ?>" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">تاريخ الشهادة</label>
+                            <input class="input" type="date" name="certificate_date" value="<?= Security::e((string)($lifecycle['certificate_date'] ?? '')) ?>" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">قيمة الشهادة (ر.س)</label>
+                            <input class="input" type="number" step="0.01" min="0" name="certificate_amount" value="<?= Security::e($lifecycle['certificate_amount'] !== null ? (string)$lifecycle['certificate_amount'] : '') ?>" placeholder="<?= Security::e((string)$contractorTotal) ?>" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">رقم المستخلص (Extract)</label>
+                            <input class="input" type="text" name="extract_no" value="<?= Security::e((string)($lifecycle['extract_no'] ?? '')) ?>" dir="ltr">
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">تاريخ المستخلص</label>
+                            <input class="input" type="date" name="extract_date" value="<?= Security::e((string)($lifecycle['extract_date'] ?? '')) ?>" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">قيمة المستخلص قبل الضريبة</label>
+                            <input class="input" type="number" step="0.01" min="0" name="extract_amount" value="<?= Security::e($lifecycle['extract_amount'] !== null ? (string)$lifecycle['extract_amount'] : '') ?>" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">الضريبة % / الخصم (ر.س)</label>
+                            <div style="display:flex; gap:0.4rem;">
+                                <input class="input" type="number" step="0.01" min="0" max="100" name="vat_rate" value="<?= Security::e((string)($lifecycle['vat_rate'] ?? ($order['vat_rate'] ?? 15))) ?>" dir="ltr" style="width:85px;">
+                                <input class="input" type="number" step="0.01" min="0" name="deduction_amount" value="<?= Security::e((string)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0))) ?>" dir="ltr" style="flex:1;">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">صافي المستحق شامل الضريبة</label>
+                            <input class="input" type="text" value="<?= $lifecycle && $lifecycle['net_payable'] !== null ? Security::e(Helpers::formatMoney($lifecycle['net_payable'])) : '—' ?>" dir="ltr" readonly>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">المبلغ المحصّل (ر.س)</label>
+                            <input class="input" type="number" step="0.01" min="0" name="collected_amount" value="<?= Security::e($lifecycle['collected_amount'] !== null ? (string)$lifecycle['collected_amount'] : '') ?>" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">تاريخ التحصيل</label>
+                            <input class="input" type="date" name="collection_date" value="<?= Security::e((string)($lifecycle['collection_date'] ?? '')) ?>" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">مرجع سند/حوالة SEC <span style="color:var(--danger-text);">*</span></label>
+                            <input class="input" type="text" name="payment_evidence_ref" value="<?= Security::e((string)($lifecycle['payment_evidence_ref'] ?? '')) ?>" placeholder="إلزامي لتسجيل التحصيل (رقم سند الدفع SEC)" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">ملاحظات مالية / التحصيل</label>
+                            <input class="input" type="text" name="notes" value="<?= Security::e((string)($lifecycle['notes'] ?? '')) ?>" placeholder="ملاحظات المستخلص أو التحصيل...">
+                        </div>
+                    </div>
+                    <?php if (Auth::can('lifecycle.edit')): ?>
+                        <div class="form-actions" style="margin-top:0.75rem; display:flex; gap:0.5rem; flex-wrap:wrap;">
+                            <button type="submit" class="btn btn-primary btn-sm">حفظ بيانات الشهادة والمستخلص والتحصيل</button>
+                            <button type="button" id="autofill-lifecycle-btn" class="btn btn-secondary btn-sm">✨ تعبئة ذكية من إجمالي المقايسة (<?= Security::e(number_format($contractorTotal, 2)) ?> ر.س)</button>
+                        </div>
+                    <?php endif; ?>
+                </form>
+                <script>
+                (function () {
+                    var btn = document.getElementById('autofill-lifecycle-btn');
+                    if (!btn) return;
+                    btn.addEventListener('click', function () {
+                        var form = btn.closest('form');
+                        if (!form) return;
+                        var today = new Date().toISOString().slice(0, 10);
+                        var wo = <?= json_encode((string)$order['wo_number']) ?>;
+                        var tot = <?= json_encode(number_format($contractorTotal, 2, '.', '')) ?>;
+                        var setIfEmpty = function (name, val) {
+                            var el = form.querySelector('[name="' + name + '"]');
+                            if (el && String(el.value || '').trim() === '') el.value = val;
+                        };
+                        setIfEmpty('certificate_no', 'CERT-' + today.slice(0, 4) + '-' + wo);
+                        setIfEmpty('certificate_date', today);
+                        setIfEmpty('certificate_amount', tot);
+                        setIfEmpty('extract_no', 'EXT-' + today.slice(0, 4) + '-' + wo);
+                        setIfEmpty('extract_date', today);
+                        setIfEmpty('extract_amount', tot);
+                        btn.textContent = '✓ تمت التعبئة الذكية — راجع القيم واضغط «حفظ»';
+                    });
+                })();
+                </script>
+            </div>
+
+            <!-- 12-Stage Operational Lifecycle Tracker (Tracking & Recording Only — SEC Planning Approves) -->
+            <?php
+            $curOpStage = (string)($order['operational_stage'] ?? 'prep_boq');
+            $curOpNum   = LifecycleRepository::OPERATIONAL_STAGES[$curOpStage]['num'] ?? 4;
+            ?>
+            <div class="sub-card" style="border-right:4px solid var(--navy, #0B1F3A);">
+                <div class="section-toolbar" style="margin-bottom:0.65rem;">
+                    <div>
+                        <h3 class="card-title"><?= Helpers::icon('gauge') ?> مسار المتابعة التشغيلي (12 مرحلة — من الإسناد حتى التحصيل)</h3>
+                        <span class="form-hint">MI PRO يوثّق ويتابع الحالة فقط · اعتماد التخطيط يتم لدى الشركة السعودية للكهرباء (SEC) · ولا يُغلق التحصيل دون مرجع سند SEC.</span>
+                    </div>
+                    <span class="badge badge-ready"><?= Security::e(LifecycleRepository::operationalStageLabel($curOpStage)) ?> (<?= Security::e($curOpNum) ?>/12)</span>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:0.45rem; margin-bottom:0.9rem;">
+                    <?php foreach (LifecycleRepository::OPERATIONAL_STAGES as $stKey => $stMeta): ?>
+                        <?php
+                        $stDone = $stMeta['num'] < $curOpNum;
+                        $stNow  = $stKey === $curOpStage;
+                        $bg = $stNow ? 'var(--navy)' : ($stDone ? 'var(--approved-bg)' : 'var(--surface-muted)');
+                        $fg = $stNow ? '#fff' : ($stDone ? 'var(--approved-text)' : 'var(--text-soft)');
+                        $bd = $stNow ? 'var(--sem-teal)' : ($stDone ? 'var(--approved-border)' : 'var(--border)');
+                        ?>
+                        <div style="padding:0.45rem 0.6rem; border-radius:9px; border:1px solid <?= $bd ?>; background:<?= $bg ?>; color:<?= $fg ?>; font-size:0.78rem; font-weight:<?= ($stNow || $stDone) ? '700' : '500' ?>;">
+                            <span class="num"><?= $stDone ? '✓' : Security::e($stMeta['num']) ?>.</span>
+                            <?= Security::e($stMeta['label']) ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+
+                <?php if (Auth::can('lifecycle.edit')): ?>
+                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/stage/update')) ?>" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem; align-items:end; margin:0;">
+                        <?= Security::csrfField() ?>
+                        <div class="form-group" style="margin:0;">
+                            <label class="form-label">المرحلة الحالية</label>
+                            <select name="operational_stage" class="select">
+                                <?php foreach (LifecycleRepository::OPERATIONAL_STAGES as $stKey => $stMeta): ?>
+                                    <option value="<?= Security::e($stKey) ?>" <?= $curOpStage === $stKey ? 'selected' : '' ?>>
+                                        <?= Security::e($stMeta['num']) ?>. <?= Security::e($stMeta['label']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label class="form-label">المسؤول / الجهة الحالية</label>
+                            <input class="input" type="text" name="stage_owner" value="<?= Security::e((string)($order['stage_owner'] ?? '')) ?>" placeholder="مثال: استشاري جدة / التخطيط SEC">
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label class="form-label">مرجع سند الدفع SEC (للتحصيل)</label>
+                            <input class="input" type="text" name="payment_evidence_ref" value="<?= Security::e((string)($lifecycle['payment_evidence_ref'] ?? '')) ?>" placeholder="رقم سند التحويل SEC" dir="ltr">
+                        </div>
+                        <div>
+                            <button type="submit" class="btn btn-primary btn-sm" style="min-height:40px; width:100%;">تحديث المرحلة</button>
+                        </div>
+                    </form>
+                <?php endif; ?>
+            </div>
+
+            <?php if ($versions !== []): ?>
+                <div class="sub-card">
+                    <h3 class="card-title" style="margin-bottom:0.7rem;">الإصدارات المعتمدة (<?= Security::e(count($versions)) ?>)</h3>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>الإصدار</th>
+                                    <th>اعتمده</th>
+                                    <th>إجمالي المقاول</th>
+                                    <th>إجمالي الاستشاري</th>
+                                    <th>البنود</th>
+                                    <th>التاريخ</th>
+                                    <th>تنزيل</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($versions as $ver): ?>
+                                    <tr>
+                                        <td><span class="code">v<?= Security::e((int)$ver['version_no']) ?></span></td>
+                                        <td><?= Security::e((string)($ver['approver_name'] ?: '—')) ?></td>
+                                        <td class="num"><?= Security::e(Helpers::formatMoney($ver['contractor_total'])) ?></td>
+                                        <td class="num"><?= Security::e(Helpers::formatMoney($ver['consultant_total'])) ?></td>
+                                        <td class="num"><?= Security::e((int)$ver['items_count']) ?></td>
+                                        <td class="num"><?= Security::e(Helpers::formatDateTime((string)$ver['approved_at'])) ?></td>
+                                        <td>
+                                            <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
+                                            ·
+                                            <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($decisions !== []): ?>
+                <div class="sub-card">
+                    <h3 class="card-title" style="margin-bottom:0.7rem;">القرارات المسجّلة على التنبيهات (<?= Security::e(count($decisions)) ?>)</h3>
+                    <div class="log-list">
+                        <?php foreach ($decisions as $dec): ?>
+                            <div class="log-item">
+                                <div class="log-top">
+                                    <span class="code"><?= Security::e((string)$dec['rule_code']) ?></span>
+                                    <span class="log-meta">بواسطة <strong><?= Security::e((string)($dec['user_name'] ?: '—')) ?></strong> · <span class="num"><?= Security::e(Helpers::formatDateTime((string)$dec['created_at'])) ?></span></span>
+                                </div>
+                                <p class="log-note"><?= Security::e((string)$dec['decision_note']) ?></p>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <h3 class="card-title" style="margin:1.25rem 0 0.85rem;">سجل التدقيق والحالات</h3>
+            <?php if ($logs === []): ?>
+                <div class="empty-state" style="padding:1.5rem;">
+                    <h3>لا توجد سجلات بعد</h3>
+                </div>
+            <?php else: ?>
+                <div class="log-list">
+                    <?php foreach ($logs as $entry): ?>
+                        <?php
+                        $fromMeta = $entry['from_status'] !== null ? Helpers::statusMeta((string)$entry['from_status']) : null;
+                        $toMeta = Helpers::statusMeta((string)$entry['to_status']);
+                        ?>
+                        <article class="log-item">
+                            <div class="log-top">
+                                <div class="log-transition">
+                                    <?php if ($fromMeta !== null): ?>
+                                        <span class="badge <?= Security::e($fromMeta['class']) ?>"><?= Security::e($fromMeta['label']) ?></span>
+                                        <span>←</span>
+                                    <?php else: ?>
+                                        <span class="badge badge-neutral">إنشاء الأمر</span>
+                                        <span>←</span>
+                                    <?php endif; ?>
+                                    <span class="badge <?= Security::e($toMeta['class']) ?>"><?= Security::e($toMeta['label']) ?></span>
+                                </div>
+                                <div class="log-meta">
+                                    بواسطة <strong><?= Security::e((string)($entry['user_name'] ?: 'مستخدم')) ?></strong>
+                                    · <span class="num"><?= Security::e(Helpers::formatDateTime((string)$entry['created_at'])) ?></span>
+                                </div>
+                            </div>
+                            <?php if (!empty($entry['note'])): ?>
+                                <p class="log-note"><?= Security::e((string)$entry['note']) ?></p>
+                            <?php endif; ?>
+                        </article>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+            <?php if ($auditEvents !== []): ?>
+                <h3 class="card-title" style="margin:1.25rem 0 0.85rem;">سجل التدقيق غير القابل للمحو (<?= Security::e(count($auditEvents)) ?>)</h3>
+                <div class="table-wrap" style="margin-bottom:1.25rem;">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>الوقت</th>
+                                <th>المستخدم / الدور</th>
+                                <th>الحدث</th>
+                                <th>المحرك</th>
+                                <th>السبب / التفاصيل</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($auditEvents as $ae): ?>
+                                <tr>
+                                    <td class="num"><?= Security::e(Helpers::formatDateTime((string)$ae['created_at'])) ?></td>
+                                    <td><?= Security::e((string)($ae['actor_name'] ?: 'النظام')) ?> <span class="form-hint">(<?= Security::e(Auth::roleLabel((string)$ae['actor_role'])) ?>)</span></td>
+                                    <td><span class="code"><?= Security::e((string)$ae['event_type']) ?></span></td>
+                                    <td><span class="form-hint num"><?= Security::e((string)$ae['engine_version']) ?></span></td>
+                                    <td><?= Security::e((string)($ae['reason'] ?: '—')) ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <?php if (Auth::can('orders.delete')): ?>
+                <div style="margin-top:1.75rem; padding-top:1rem; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/delete')) ?>" onsubmit="return confirm('هل أنت متأكد من حذف أمر العمل رقم <?= Security::e((string)$order['wo_number']) ?> نهائياً مع كافة مرفقاته؟');" style="margin:0;">
+                        <?= Security::csrfField() ?>
+                        <button type="submit" class="btn btn-danger-outline btn-sm">حذف أمر العمل نهائياً</button>
+                    </form>
+                </div>
+            <?php endif; ?>

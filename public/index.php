@@ -234,18 +234,8 @@ if (Auth::mustChangePassword()) {
     Helpers::redirect('/account/password');
 }
 
-// Home -> /today ("عملي اليوم" mobile-first decision hub)
-if ($routePath === '/') {
-    Helpers::redirect('/today');
-}
-
-if ($routePath === '/today' && $method === 'GET') {
-    $renderPage('today/index', [
-        'pageTitle'  => 'عملي اليوم',
-        'cards'      => $dashRepo->getTodayDecisionCards(24),
-        'recentAuto' => $dashRepo->getRecentAutoActivity(12),
-        'pipeline'   => $woRepo->getExecutivePipelineSummary(),
-    ], 'today');
+// Delegated Dashboard, /today, /health & /reports/daily-brief Controller
+if (\MiPro\Http\DashboardController::handle($routePath, $method, $pdo, $dashRepo, $woRepo, $rootDir, $renderPage, $sendXlsxDownload)) {
     exit;
 }
 
@@ -262,76 +252,10 @@ if ($routePath === '/templates/qty-calc' && $method === 'GET') {
     $sendXlsxDownload('MI-PRO-QtyCalc-Template.xlsx', ExportService::buildQtyCalcTemplateXlsx());
 }
 
-// -------------------------------------------------------------------------
-// Executive Dashboard & Portfolio Export (/dashboard) + Materials Search API
-// -------------------------------------------------------------------------
-if ($routePath === '/dashboard' && $method === 'GET') {
-    $renderPage('dashboard/index', [
-        'pageTitle'  => 'لوحة التحكم التنفيذية',
-        'summary'    => $dashRepo->getPortfolioSummary(),
-        'exceptions' => $dashRepo->getExceptionQueue(15),
-        'pipeline'   => $dashRepo->getFinancialPipeline(25),
-    ], 'dashboard');
-    exit;
-}
-
-if ($routePath === '/dashboard/export.xlsx' && $method === 'GET') {
-    $sendXlsxDownload('MI-PRO-Portfolio-' . date('Ymd') . '.xlsx', $dashRepo->buildPortfolioExcel());
-}
-
 if ($routePath === '/api/materials/search' && $method === 'GET') {
     header('Content-Type: application/json; charset=UTF-8');
     $q = trim((string)($_GET['q'] ?? ''));
     echo json_encode($catalogRepo->searchMaterialsFast($q, 25), JSON_UNESCAPED_UNICODE);
-    exit;
-}
-
-// -------------------------------------------------------------------------
-// Admin Governance: Users & RBAC (/admin/users) + Backup & Restore (/admin/backup)
-// -------------------------------------------------------------------------
-// System Health JSON Endpoint (GET /health — Operations & Production Readiness Monitor)
-if ($routePath === '/health' && $method === 'GET') {
-    header('Content-Type: application/json; charset=UTF-8');
-    $t0 = microtime(true);
-    $woCnt  = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
-    $catCnt = (int)$pdo->query('SELECT COUNT(*) FROM contract_items')->fetchColumn();
-    $docCnt = (int)$pdo->query('SELECT COUNT(*) FROM wo_documents')->fetchColumn();
-    $dbMs   = round((microtime(true) - $t0) * 1000, 2);
-    $briefFile = $rootDir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'reports' . DIRECTORY_SEPARATOR . 'daily_brief_latest.json';
-    echo json_encode([
-        'ok'               => true,
-        'app'              => Helpers::appName(),
-        'php_version'      => PHP_VERSION,
-        'engine_version'   => CalculationEngine::ENGINE_VERSION,
-        'db_latency_ms'    => $dbMs,
-        'work_orders'      => $woCnt,
-        'contract_items'   => $catCnt,
-        'documents'        => $docCnt,
-        'daily_brief_at'   => is_file($briefFile) ? date('Y-m-d H:i:s', (int)filemtime($briefFile)) : null,
-        'timestamp'        => date('Y-m-d H:i:s'),
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
-}
-
-// Daily Executive Briefing Page (GET /reports/daily-brief)
-if ($routePath === '/reports/daily-brief' && $method === 'GET') {
-    $briefData = $dashRepo->getDailyBriefData();
-    $pipeline  = $briefData['pipeline'];
-    $overdue   = $briefData['overdue_orders'];
-    $critical  = $briefData['critical_orders'];
-    $briefFile = $rootDir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'reports' . DIRECTORY_SEPARATOR . 'daily_brief_latest.json';
-    $savedBrief = is_file($briefFile) ? (json_decode((string)file_get_contents($briefFile), true) ?: []) : [];
-
-    $renderPage('reports/daily_brief', [
-        'pageTitle' => 'التقرير اليومي التنفيذي — موجز MI PRO',
-        'brief'     => [
-            'generated_at'    => date('Y-m-d H:i:s'),
-            'pipeline'        => $pipeline,
-            'overdue_orders'  => $overdue,
-            'critical_orders' => $critical,
-            'watched_folders' => (array)($savedBrief['watched_folders'] ?? []),
-        ],
-    ], 'dashboard');
     exit;
 }
 
@@ -2012,29 +1936,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePa
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
-// Task 7: Export Official "حساب كميات 2026" (.xlsx & Printable view)
-if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/xlsx$#', $routePath, $m)) {
-    $orderId = (int)$m[1];
-    $order = $woRepo->findById($orderId);
-    if ($order === null) {
-        http_response_code(404);
-        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
-        exit;
-    }
-
-    $binary = ExportService::buildOfficial2026Xlsx(
-        $order,
-        $boqRepo->listByOrder($orderId),
-        $excelParser->listMaterials($orderId),
-        $rulesEngine->listWarnings($orderId),
-        $woRepo->getStatusLog($orderId),
-        $excelParser->listQtyCalcRows($orderId),
-        $docRepo->listByOrder($orderId),
-        $lifecycleRp->findByOrder($orderId),
-        $trenchCalc->listTrenchRows($orderId)
-    );
-    $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
-    $sendXlsxDownload($filename, $binary);
+// Task 7: Delegated Order Export Controller (/xlsx, /full-pack, /print, /form155, /certificate)
+if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload)) {
+    exit;
 }
 
 // One-Click Smart Scenario Preset Builder (POST /orders/{id}/scenario/apply)
@@ -2058,94 +1962,6 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/scenario/apply$#', $rou
         "تم بناء المقايسة تلقائياً بقالب السيناريو الذكي: {$res['trench_items']} بنود حفريات وإعادة + {$res['work_items']} بنود كابلات واختبارات ومختبر — راجعها وأكّدها من المراجعة السريعة."
     );
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
-}
-
-// Full Official Printable Submission Forms Pack (GET /orders/{id}/export/full-pack)
-if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/full-pack$#', $routePath, $m)) {
-    $orderId = (int)$m[1];
-    $order = $woRepo->findById($orderId);
-    if ($order === null) {
-        http_response_code(404);
-        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
-        exit;
-    }
-    $boqItems   = $boqRepo->listByOrder($orderId);
-    $documents  = $docRepo->listByOrder($orderId);
-    $trenchRows = $trenchCalc->listTrenchRows($orderId);
-    $materials  = $excelParser->listMaterials($orderId);
-
-    Helpers::render('orders/export_full_pack', [
-        'pageTitle'   => 'حزمة التسليم الرسمية الكاملة — أمر عمل #' . $order['wo_number'],
-        'order'       => $order,
-        'boqItems'    => $boqItems,
-        'materials'   => $materials,
-        'trenchRows'  => $trenchRows,
-        'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
-    ], false);
-    exit;
-}
-
-if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/print$#', $routePath, $m)) {
-    $orderId = (int)$m[1];
-    $order = $woRepo->findById($orderId);
-    if ($order === null) {
-        http_response_code(404);
-        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
-        exit;
-    }
-
-    Helpers::render('orders/export_print', [
-        'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
-        'order'     => $order,
-        'boqItems'  => $boqRepo->listByOrder($orderId),
-        'materials' => $excelParser->listMaterials($orderId),
-        'warnings'  => $rulesEngine->listWarnings($orderId),
-        'logs'      => $woRepo->getStatusLog($orderId),
-        'lifecycle' => $lifecycleRp->findByOrder($orderId),
-    ], false);
-    exit;
-}
-
-if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/form155$#', $routePath, $m)) {
-    $orderId = (int)$m[1];
-    $order = $woRepo->findById($orderId);
-    if ($order === null) {
-        http_response_code(404);
-        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
-        exit;
-    }
-
-    $boqItems   = $boqRepo->listByOrder($orderId);
-    $documents  = $docRepo->listByOrder($orderId);
-    $trenchRows = $trenchCalc->listTrenchRows($orderId);
-    $materials  = $excelParser->listMaterials($orderId);
-
-    Helpers::render('orders/export_form155', [
-        'pageTitle'    => 'نموذج 155 وبطاقة تسليم الموقع — أمر عمل #' . $order['wo_number'],
-        'order'        => $order,
-        'boqItems'     => $boqItems,
-        'documents'    => $documents,
-        'pre155Audit'  => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
-    ], false);
-    exit;
-}
-
-if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/certificate$#', $routePath, $m)) {
-    $orderId = (int)$m[1];
-    $order = $woRepo->findById($orderId);
-    if ($order === null) {
-        http_response_code(404);
-        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
-        exit;
-    }
-
-    Helpers::render('orders/export_certificate', [
-        'pageTitle' => 'شهادة المقايسة والمستخلص — أمر عمل #' . $order['wo_number'],
-        'order'     => $order,
-        'boqItems'  => $boqRepo->listByOrder($orderId),
-        'lifecycle' => $lifecycleRp->findByOrder($orderId),
-    ], false);
-    exit;
 }
 
 // Order Detail Page (GET /orders/{id})

@@ -54,7 +54,7 @@ foreach ($blockingWarnings as $bw) {
         'now'     => 'حرج (يمنع الاعتماد)',
         'target'  => 'معالجة أو قرار مهندس موثق',
         'impact'  => 'بوابة الاعتماد',
-        'why'     => (string)$bw['details'],
+        'why'     => (string)($bw['message'] ?? ''),
         'jump'    => '#box-a-warnings',
         'cta'     => 'اذهب لمعالجة المانع ↓',
     ];

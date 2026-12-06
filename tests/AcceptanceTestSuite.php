@@ -380,5 +380,100 @@ $s9Ok = $bEval['errors'] === 0 && !$bGate['blocked'] && $interactions < 40 && $e
 reportAc('SPEC-§9', $s9Ok, sprintf('WO 460 reached READY-FOR-APPROVAL: errors=%d, site_q_blocked=%s, interactions=%d (<40), elapsed=%.2fs (<600s)', $bEval['errors'], $bGate['blocked'] ? 'YES' : 'NO', $interactions, $elapsedSec));
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $bId]);
 
+// =========================================================================
+// AC-04-ALLOW (K-08 v4 Allowances): 70:11, 185:20, 300:32, SP:19, 500_ends:18 -> 126 LV ends, 407m (5m) / 470m (6m)
+// =========================================================================
+$allow5 = SmartSuggestionEngine::computeCableAllowances([], [], 5.0, ['lv_70' => 11, 'lv_185' => 20, 'lv_300' => 32, 'sp_count' => 19, 'mv_500_ends' => 18]);
+$allow6 = SmartSuggestionEngine::computeCableAllowances([], [], 6.0, ['lv_70' => 11, 'lv_185' => 20, 'lv_300' => 32, 'sp_count' => 19, 'mv_500_ends' => 18]);
+$k08Ok = (int)$allow5['lv_ends_count'] === 126
+    && abs((float)$allow5['total_allowance_m'] - 407.0) < 0.01
+    && abs((float)$allow6['total_allowance_m'] - 470.0) < 0.01
+    && str_contains((string)$allow5['billing_note'], 'بلا رقم بند');
+reportAc('AC-04-K08', $k08Ok, sprintf('Allowances v4: LV_ends=%d (exp 126) | 5m=%.1fm (exp 407.0) | 6m=%.1fm (exp 470.0) | outside billed BOQ', $allow5['lv_ends_count'], $allow5['total_allowance_m'], $allow6['total_allowance_m']));
+
+// =========================================================================
+// AC-11 (G-154 External Supplier Tagging & SEC Payment Evidence Gate)
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000911'")->execute();
+$ac11Id = $woRepo->create(['wo_number' => '990000911', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — AC-11'], $adminId);
+$boqRepo->addItem($ac11Id, [
+    'contract_item_id' => null, 'item_code' => 'EXT-9001', 'description' => 'توريد خاص خارج العقد', 'unit' => 'EA',
+    'quantity' => 2.0, 'contractor_unit_price' => 450.0, 'consultant_unit_price' => 0.0, 'source' => 'manual',
+], $adminId);
+$ac11Items = $boqRepo->listByOrder($ac11Id);
+$isExtTagged = count($ac11Items) === 1 && ($ac11Items[0]['price_source'] ?? '') === 'external_supplier';
+$lcSvc = new \MiPro\LifecycleRepository($pdo);
+$blockedNoEvidence = false;
+try {
+    $lcSvc->updateOperationalStage($ac11Id, 'collected', 'المحاسبة', null, $adminId, $auditLogger, 'admin');
+} catch (\InvalidArgumentException $e) {
+    $blockedNoEvidence = str_contains($e->getMessage(), 'SEC');
+}
+$lcSvc->updateOperationalStage($ac11Id, 'collected', 'المحاسبة', 'SEC-TRF-2026-9911', $adminId, $auditLogger, 'admin');
+$ac11Row = $woRepo->findById($ac11Id);
+$ac11Ok = $isExtTagged && $blockedNoEvidence && ($ac11Row['operational_stage'] ?? '') === 'collected';
+reportAc('AC-11', $ac11Ok, sprintf('external_supplier=%s | collected_without_SEC_evidence_blocked=%s | stage_with_evidence=%s', $isExtTagged ? 'YES' : 'NO', $blockedNoEvidence ? 'YES' : 'NO', (string)($ac11Row['operational_stage'] ?? '')));
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac11Id]);
+
+// =========================================================================
+// AC-12 (V-35 Quantity Magnitude Guard): Rejects 305010953 on material/item 8121008
+// =========================================================================
+$v35Msg = \MiPro\CalculationEngine::validateQuantityMagnitude(305010953.0, '8121008', 'EA');
+$v35Threw = false;
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000912'")->execute();
+$ac12Id = $woRepo->create(['wo_number' => '990000912', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — AC-12'], $adminId);
+try {
+    $boqRepo->addItem($ac12Id, [
+        'contract_item_id' => null, 'item_code' => '8121008', 'description' => 'اختبار شذوذ الكمية', 'unit' => 'EA',
+        'quantity' => 305010953.0, 'contractor_unit_price' => 100.0, 'consultant_unit_price' => 10.0, 'source' => 'manual',
+    ], $adminId);
+} catch (\InvalidArgumentException $e) {
+    $v35Threw = str_contains($e->getMessage(), 'V-35');
+}
+$ac12Ok = $v35Msg !== null && $v35Threw;
+reportAc('AC-12', $ac12Ok, 'V-35 strictly blocked code-as-quantity 305010953 on 8121008 in both CalculationEngine & BoqRepository');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac12Id]);
+
+// =========================================================================
+// AC-13 (5 Real Work Orders Live E2E Verification + Brand v2 + Zero Foreign Names)
+// =========================================================================
+$realWoNumbers = ['252065378', '252107706', '252113059', '262089911', '252042997'];
+$ckAdm = tempnam(sys_get_temp_dir(), 'ac13_');
+$lgAdm = httpCall($baseUrl . '/login', $ckAdm);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $lgAdm['body'], $lmAdm);
+httpCall($baseUrl . '/login', $ckAdm, ['_csrf_token' => $lmAdm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+
+$todayResp = httpCall($baseUrl . '/today', $ckAdm);
+$todayOk = $todayResp['code'] === 200
+    && str_contains($todayResp['body'], 'logo-mark.svg')
+    && str_contains($todayResp['body'], 'تحتاج قرارك')
+    && preg_match('/HORUS|حورس|Maayar|معيار|dawenli/iu', $todayResp['body']) === 0;
+
+$realPassed = 0;
+$realSummary = [];
+foreach ($realWoNumbers as $rNum) {
+    $rRow = $pdo->prepare('SELECT id, wo_number, contractor_total FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL LIMIT 1');
+    $rRow->execute([':n' => $rNum]);
+    $wo = $rRow->fetch();
+    if (!is_array($wo)) {
+        $realSummary[] = "{$rNum}:MISSING";
+        continue;
+    }
+    $wid = (int)$wo['id'];
+    $pResp = httpCall($baseUrl . '/orders/' . $wid, $ckAdm);
+    $xResp = httpCall($baseUrl . '/orders/' . $wid . '/export/xlsx', $ckAdm);
+    $hasForeign = preg_match('/HORUS|حورس|Maayar|معيار|dawenli/iu', $pResp['body']) === 1;
+    $xlsxMagic = str_contains($xResp['body'], "PK\x03\x04");
+    $okOne = $pResp['code'] === 200 && $xResp['code'] === 200 && !$hasForeign && $xlsxMagic;
+    if ($okOne) {
+        $realPassed++;
+    }
+    $realSummary[] = sprintf('%s(id=%d):%s', $rNum, $wid, $okOne ? 'OK' : 'FAIL');
+}
+@unlink($ckAdm);
+
+$ac13Ok = $todayOk && $realPassed === 5;
+reportAc('AC-13', $ac13Ok, sprintf('/today=%s | 5 Real Orders (%d/5): %s', $todayOk ? '200+BrandV2+Clean' : 'FAIL', $realPassed, implode(', ', $realSummary)));
+
 echo "\n=== ACCEPTANCE SUITE SUMMARY: {$passed} PASSED / {$failed} FAILED ===\n";
 exit($failed === 0 ? 0 : 1);

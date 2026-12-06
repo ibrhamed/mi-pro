@@ -1,0 +1,118 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro\Http;
+
+use MiPro\BoqRepository;
+use MiPro\DocumentRepository;
+use MiPro\ExcelParserService;
+use MiPro\ExportService;
+use MiPro\Helpers;
+use MiPro\LifecycleRepository;
+use MiPro\RulesEngine;
+use MiPro\TrenchCalcEngine;
+use MiPro\WorkOrderRepository;
+
+/**
+ * Cohesive HTTP controller for all Order Export endpoints
+ * (/xlsx, /full-pack, /print, /form155, /certificate).
+ */
+final class OrderExportController
+{
+    /**
+     * @param callable(string, string): never $sendXlsxDownload
+     */
+    public static function handle(
+        string $routePath,
+        string $method,
+        WorkOrderRepository $woRepo,
+        BoqRepository $boqRepo,
+        ExcelParserService $excelParser,
+        RulesEngine $rulesEngine,
+        DocumentRepository $docRepo,
+        LifecycleRepository $lifecycleRp,
+        TrenchCalcEngine $trenchCalc,
+        callable $sendXlsxDownload
+    ): bool {
+        if ($method !== 'GET' || !preg_match('#^/orders/([0-9]+)/export/(xlsx|full-pack|print|form155|certificate)$#', $routePath, $m)) {
+            return false;
+        }
+
+        $orderId = (int)$m[1];
+        $kind = (string)$m[2];
+        $order = $woRepo->findById($orderId);
+        if ($order === null) {
+            http_response_code(404);
+            Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+            return true;
+        }
+
+        if ($kind === 'xlsx') {
+            $binary = ExportService::buildOfficial2026Xlsx(
+                $order,
+                $boqRepo->listByOrder($orderId),
+                $excelParser->listMaterials($orderId),
+                $rulesEngine->listWarnings($orderId),
+                $woRepo->getStatusLog($orderId),
+                $excelParser->listQtyCalcRows($orderId),
+                $docRepo->listByOrder($orderId),
+                $lifecycleRp->findByOrder($orderId),
+                $trenchCalc->listTrenchRows($orderId)
+            );
+            $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
+            $sendXlsxDownload($filename, $binary);
+        }
+
+        if ($kind === 'full-pack') {
+            $boqItems   = $boqRepo->listByOrder($orderId);
+            $documents  = $docRepo->listByOrder($orderId);
+            $trenchRows = $trenchCalc->listTrenchRows($orderId);
+            $materials  = $excelParser->listMaterials($orderId);
+            Helpers::render('orders/export_full_pack', [
+                'pageTitle'   => 'حزمة التسليم الرسمية الكاملة — أمر عمل #' . $order['wo_number'],
+                'order'       => $order,
+                'boqItems'    => $boqItems,
+                'materials'   => $materials,
+                'trenchRows'  => $trenchRows,
+                'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+            ], false);
+            return true;
+        }
+
+        if ($kind === 'print') {
+            Helpers::render('orders/export_print', [
+                'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
+                'order'     => $order,
+                'boqItems'  => $boqRepo->listByOrder($orderId),
+                'materials' => $excelParser->listMaterials($orderId),
+                'warnings'  => $rulesEngine->listWarnings($orderId),
+                'logs'      => $woRepo->getStatusLog($orderId),
+                'lifecycle' => $lifecycleRp->findByOrder($orderId),
+            ], false);
+            return true;
+        }
+
+        if ($kind === 'form155') {
+            $boqItems   = $boqRepo->listByOrder($orderId);
+            $documents  = $docRepo->listByOrder($orderId);
+            $trenchRows = $trenchCalc->listTrenchRows($orderId);
+            $materials  = $excelParser->listMaterials($orderId);
+            Helpers::render('orders/export_form155', [
+                'pageTitle'   => 'نموذج 155 وبطاقة تسليم الموقع — أمر عمل #' . $order['wo_number'],
+                'order'       => $order,
+                'boqItems'    => $boqItems,
+                'documents'   => $documents,
+                'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+            ], false);
+            return true;
+        }
+
+        Helpers::render('orders/export_certificate', [
+            'pageTitle' => 'شهادة المقايسة والمستخلص — أمر عمل #' . $order['wo_number'],
+            'order'     => $order,
+            'boqItems'  => $boqRepo->listByOrder($orderId),
+            'lifecycle' => $lifecycleRp->findByOrder($orderId),
+        ], false);
+        return true;
+    }
+}

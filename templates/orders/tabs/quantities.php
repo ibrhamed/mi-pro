@@ -1,0 +1,461 @@
+<?php
+declare(strict_types=1);
+
+use MiPro\Auth;
+use MiPro\CalculationEngine;
+use MiPro\CatalogRepository;
+use MiPro\DocumentRepository;
+use MiPro\Helpers;
+use MiPro\LifecycleRepository;
+use MiPro\Security;
+use MiPro\TrenchCalcEngine;
+?>
+            <!-- Creative One-Click Smart Scenario BOQ Builder (بناء مقايسة كاملة بضغطة واحدة) -->
+            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                <div class="sub-card" style="border-right:4px solid var(--brand); background:var(--brand-soft, #e4f2ee);">
+                    <div class="section-toolbar" style="margin-bottom:0.65rem;">
+                        <div>
+                            <h2 class="card-title" style="color:var(--brand);">⚡ المولّد السريع للمقايسة بضغطة واحدة (قوالب السيناريوهات المتكررة)</h2>
+                            <span class="form-hint">اختر سيناريو أمر العمل وأدخل الطول وعدد الكابلات فقط — يبني النظام الحفريات والإعادات وتمديد الكابلات والوصلات والنهايات واختبارات VLF/PD والمختبر بسعر العقد المربوط تلقائياً.</span>
+                        </div>
+                    </div>
+                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/scenario/apply')) ?>">
+                        <?= Security::csrfField() ?>
+                        <div class="form-grid-4">
+                            <div class="form-group">
+                                <label class="form-label">سيناريو أمر العمل</label>
+                                <select class="select" name="scenario">
+                                    <option value="mv_network_460">استبدال / تمديد شبكة جهد متوسط (460 / 441)</option>
+                                    <option value="lv_service_402">إيصال خدمة / عدادات جهد منخفض (402 / 804)</option>
+                                    <option value="lv_feeder_430">تعزيز مغذي جهد منخفض 300مم² (430)</option>
+                                    <option value="substation_450">ربط محطة / محول + مواسير عبور (450)</option>
+                                    <option value="fault_repair_mv">طوارئ / إصلاح عطل كابل ج.متوسط (490 / 434)</option>
+                                    <option value="fault_repair_lv">طوارئ / إصلاح عطل كابل ج.منخفض (490)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">طبقة الشارع</label>
+                                <select class="select" name="street_layer">
+                                    <?php foreach (TrenchCalcEngine::STREET_LAYERS as $sl): ?>
+                                        <option value="<?= Security::e($sl) ?>"><?= Security::e($sl) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">طول المسار (م) / عدد الكابلات</label>
+                                <div style="display:flex; gap:0.4rem;">
+                                    <input class="input" type="number" step="0.5" min="1" name="length_m" value="120" placeholder="الطول (م)" dir="ltr">
+                                    <input class="input" type="number" min="1" max="16" name="cables" value="2" placeholder="الكابلات" dir="ltr" style="max-width:85px;">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">عرض الشارع المصان (إن وُجد)</label>
+                                <div style="display:flex; gap:0.4rem; align-items:center;">
+                                    <input class="input" type="number" step="0.5" min="0" name="protected_width" value="2" placeholder="2م" dir="ltr" style="max-width:80px;">
+                                    <button type="submit" class="btn btn-primary btn-sm" style="flex:1;">⚡ ابنِ المقايسة فوراً</button>
+                                </div>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            <?php endif; ?>
+
+            <!-- Order Metadata Editor (بيانات أمر العمل) -->
+            <div class="sub-card">
+                <div class="section-toolbar" style="margin-bottom:0.75rem;">
+                    <h2 class="card-title">بيانات أمر العمل والمنطقة والعقد</h2>
+                    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                        <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/autofill')) ?>" style="margin:0;">
+                                <?= Security::csrfField() ?>
+                                <button type="submit" class="btn btn-secondary btn-sm">✨ إكمال تلقائي للناقص</button>
+                            </form>
+                        <?php endif; ?>
+                        <button type="submit" form="meta-update-form" class="btn btn-primary btn-sm">حفظ البيانات</button>
+                    </div>
+                </div>
+                <form id="meta-update-form" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/update')) ?>">
+                <?= Security::csrfField() ?>
+                <div class="form-grid-4">
+                    <div class="form-group">
+                        <label class="form-label">النوع</label>
+                        <input class="input" type="text" name="wo_type" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">العقد وقائمة الأسعار</label>
+                        <input class="input" type="text" name="contract_no" list="meta-contracts" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr">
+                        <datalist id="meta-contracts">
+                            <?php foreach ($contracts as $con): ?>
+                                <option value="<?= Security::e((string)$con['contract_no']) ?>"><?= Security::e((string)$con['contractor_name']) ?></option>
+                            <?php endforeach; ?>
+                        </datalist>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">إدارة الكهرباء (المنطقة)</label>
+                        <select class="select" name="region">
+                            <?php $curReg = (string)($order['region'] ?? 'جدة'); ?>
+                            <?php foreach (TrenchCalcEngine::SEC_REGIONS as $reg): ?>
+                                <option value="<?= Security::e($reg) ?>" <?= $curReg === $reg ? 'selected' : '' ?>><?= Security::e($reg) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">رقم المحطة</label>
+                        <input class="input" type="text" name="station_no" value="<?= Security::e((string)($order['station_no'] ?? '')) ?>" dir="ltr" placeholder="مثال: 45133">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">اسم المشروع</label>
+                        <input class="input" type="text" name="project_name" value="<?= Security::e((string)($order['project_name'] ?? '')) ?>" placeholder="اسم المشروع...">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">الحي / الموقع</label>
+                        <input class="input" type="text" name="location" value="<?= Security::e((string)($order['location'] ?? '')) ?>">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">سنة قائمة الأسعار</label>
+                        <select class="select" name="price_year">
+                            <?php $curYr = \MiPro\CatalogRepository::detectPriceYear($order); ?>
+                            <option value="2026" <?= $curYr === 2026 ? 'selected' : '' ?>>العقد الموحد 2026</option>
+                            <option value="2021" <?= $curYr === 2021 ? 'selected' : '' ?>>العقد الموحد 2021 / العدادات</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">تاريخ التسليم</label>
+                        <input class="input" type="date" name="delivery_date" value="<?= Security::e((string)($order['delivery_date'] ?? '')) ?>" dir="ltr">
+                    </div>
+                </div>
+                </form>
+            </div>
+
+            <!-- Interactive As-Built Drawing Viewer (proposal_only -> D-09) -->
+            <?php if ($previewDocUrl !== '' || $ocrResults !== []): ?>
+                <?php
+                // Extract clickable As-Built drawing symbol pills from OCR JSON results
+                $drawingPills = [];
+                foreach ($ocrResults as $ocrRow) {
+                    $extItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
+                    foreach ($extItems as $ei) {
+                        $ctx = trim((string)($ei['context'] ?? ''));
+                        $eCode = strtoupper(trim((string)($ei['item_code'] ?? '')));
+                        $eQty = (float)($ei['qty'] ?? 0);
+                        if ($eQty <= 0) {
+                            continue;
+                        }
+                        if ($eCode === '' && str_starts_with($ctx, 'SP:')) {
+                            $eCode = '305020102';
+                        } elseif ($eCode === '' && (str_contains($ctx, '9X5P') || str_contains($ctx, '9X6P'))) {
+                            $eCode = '302010002';
+                        }
+                        if ($eCode !== '') {
+                            $drawingPills[] = [
+                                'code'  => $eCode,
+                                'qty'   => $eQty,
+                                'label' => $ctx !== '' ? $ctx : $eCode,
+                                'doc'   => (string)($ocrRow['original_name'] ?? 'الكروكي'),
+                            ];
+                        }
+                    }
+                }
+                $drawingPills = array_slice($drawingPills, 0, 12);
+                ?>
+                <details class="sub-card" style="margin-bottom:1rem; border-right:4px solid var(--sem-teal);" <?= $drawingPills !== [] ? 'open' : '' ?>>
+                    <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                        <span><?= Helpers::icon('scan') ?> قارئ وعارض الكروكي المنفذ (As-Built — اقتراح فقط D-09)</span>
+                        <span class="badge badge-neutral num"><?= Security::e(count($drawingPills)) ?> رمز مستخرج</span>
+                    </summary>
+                    <div style="margin-top:0.85rem; display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:0.9rem;">
+                        <div>
+                            <div class="form-hint" style="margin-bottom:0.5rem;">
+                                الرموز والكيانات المقروءة من الرسم (اضغط «+ كمقترح» لإدراجها بحالة <strong class="code">auto_extracted</strong> بانتظار تأكيدك البشري — لا يدخل شيء بصمت):
+                            </div>
+                            <?php if ($drawingPills === []): ?>
+                                <div class="alert alert-info" style="margin:0;">لم تُستخرج رموز قابلة للربط بعد — ارفع الكروكي وشغّل «قراءة/استخراج» في تبويب المستندات.</div>
+                            <?php else: ?>
+                                <div style="display:flex; flex-direction:column; gap:0.45rem;">
+                                    <?php foreach ($drawingPills as $dp): ?>
+                                        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.45rem 0.65rem; border:1px solid var(--border); border-radius:9px; background:var(--surface-muted); flex-wrap:wrap;">
+                                            <div style="font-size:0.84rem;">
+                                                <span class="code num"><?= Security::e($dp['code']) ?></span>
+                                                <strong style="margin-right:0.35rem;"><?= Security::e(Helpers::strSub($dp['label'], 0, 48)) ?></strong>
+                                                <span class="form-hint num">(× <?= Security::e($dp['qty']) ?>)</span>
+                                            </div>
+                                            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/drawing/propose')) ?>" style="margin:0;">
+                                                    <?= Security::csrfField() ?>
+                                                    <input type="hidden" name="item_code" value="<?= Security::e($dp['code']) ?>">
+                                                    <input type="hidden" name="quantity" value="<?= Security::e((string)$dp['qty']) ?>">
+                                                    <input type="hidden" name="entity_tag" value="<?= Security::e($dp['label']) ?>">
+                                                    <button type="submit" class="btn btn-secondary btn-sm">+ كمقترح (D-09)</button>
+                                                </form>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                        <?php if ($previewDocUrl !== ''): ?>
+                            <div style="border:1px solid var(--border); border-radius:10px; overflow:hidden; min-height:340px; display:flex; flex-direction:column; background:#0B1F3A;">
+                                <div style="padding:0.45rem 0.75rem; color:#F8FAFC; font-size:0.8rem; display:flex; justify-content:space-between; align-items:center;">
+                                    <span><?= Security::e($previewDocName) ?></span>
+                                    <a href="<?= Security::e($previewDocUrl) ?>" target="_blank" rel="noopener" style="color:#14B8A6;">فتح كامل ↗</a>
+                                </div>
+                                <iframe src="<?= Security::e($previewDocUrl) ?>" title="معاينة الكروكي المنفذ" style="width:100%; flex:1; min-height:300px; border:0; background:#fff;"></iframe>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                </details>
+            <?php endif; ?>
+
+            <!-- ========================================================= -->
+            <!-- TAB 3: حساب الكميات (Trench Excavation Rules R-04..R-11)  -->
+            <!-- ========================================================= -->
+            <div class="section-toolbar">
+                <div>
+                    <h2 class="card-title">طول الحفرية وعدد الكابلات (نموذج حساب الكميات 2026)</h2>
+                    <p class="form-hint" style="margin:0.2rem 0 0;">أدخل مقاطع الحفر ثم اضغط «احسب المقايسة بقواعد العقد» لتوليد بنود الحفر والإعادة (R-04 إلى R-11) تلقائياً.</p>
+                </div>
+                <?php if ($trenchRows !== [] && !$isLocked): ?>
+                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/calculate')) ?>" style="margin:0;">
+                        <?= Security::csrfField() ?>
+                        <button type="submit" class="btn btn-primary">احسب المقايسة بقواعد العقد (R-04..R-11)</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+
+            <?php if (!$isLocked): ?>
+                <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/add')) ?>">
+                    <?= Security::csrfField() ?>
+                    <div class="form-grid-4">
+                        <div class="form-group">
+                            <label class="form-label">طبقة الشارع</label>
+                            <select class="select" name="street_layer">
+                                <?php foreach (TrenchCalcEngine::STREET_LAYERS as $layer): ?>
+                                    <option value="<?= Security::e($layer) ?>"><?= Security::e($layer) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">نوع التربة</label>
+                            <select class="select" name="soil_type">
+                                <?php foreach (TrenchCalcEngine::SOIL_TYPES as $soil): ?>
+                                    <option value="<?= Security::e($soil) ?>"><?= Security::e($soil) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">كابلات منخفض / متوسط</label>
+                            <div style="display:flex; gap:0.4rem;">
+                                <input class="input" type="number" min="0" name="lv_cables" placeholder="منخفض" value="0" dir="ltr">
+                                <input class="input" type="number" min="0" name="mv_cables" placeholder="متوسط" value="1" dir="ltr">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">الطول (م) <span class="required">*</span></label>
+                            <input class="input" type="number" step="0.01" min="0.01" name="length_m" placeholder="مثال: 120" dir="ltr" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">عرض الشارع المصان (م)</label>
+                            <input class="input" type="number" step="0.01" min="0" name="protected_width" value="0" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">استخدام الفرادة</label>
+                            <select class="select" name="use_paver">
+                                <option value="0">لا</option>
+                                <option value="1">نعم (فرادة 306010004)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">عرض البلاط (م)</label>
+                            <input class="input" type="number" step="0.01" min="0" name="tile_width" value="0" dir="ltr">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">نوع البلاط</label>
+                            <select class="select" name="tile_type">
+                                <?php foreach (TrenchCalcEngine::TILE_TYPES as $tCode => $tName): ?>
+                                    <option value="<?= Security::e($tCode) ?>"><?= Security::e($tName) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-actions" style="margin-top:0.75rem;">
+                        <button type="submit" class="btn btn-primary btn-sm">+ صف حفرية</button>
+                    </div>
+                </form>
+            <?php endif; ?>
+
+            <?php if ($trenchRows !== []): ?>
+                <div class="table-wrap" style="margin-bottom:1.5rem;">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>م</th>
+                                <th>طبقة الشارع</th>
+                                <th>نوع التربة</th>
+                                <th>منخفض</th>
+                                <th>متوسط</th>
+                                <th>الطول (م)</th>
+                                <th>عرض المصان</th>
+                                <th>الفرادة</th>
+                                <th>البلاط</th>
+                                <th>إجراء</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($trenchRows as $ti => $tr): ?>
+                                <tr>
+                                    <td class="num"><?= Security::e($ti + 1) ?></td>
+                                    <td><strong><?= Security::e((string)$tr['street_layer']) ?></strong></td>
+                                    <td><?= Security::e((string)$tr['soil_type']) ?></td>
+                                    <td class="num"><?= Security::e((int)$tr['lv_cables']) ?></td>
+                                    <td class="num"><?= Security::e((int)$tr['mv_cables']) ?></td>
+                                    <td class="num"><strong><?= Security::e((string)$tr['length_m']) ?></strong></td>
+                                    <td class="num"><?= Security::e((string)$tr['protected_width']) ?></td>
+                                    <td><?= ((int)$tr['use_paver']) === 1 ? 'نعم' : '—' ?></td>
+                                    <td class="num"><?= (float)$tr['tile_width'] > 0 ? Security::e($tr['tile_width'] . 'م (' . $tr['tile_type'] . ')') : '—' ?></td>
+                                    <td>
+                                        <?php if (!$isLocked): ?>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/' . (int)$tr['id'] . '/delete')) ?>" style="margin:0;">
+                                                <?= Security::csrfField() ?>
+                                                <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <hr style="border:none; border-top:1px solid var(--border); margin:1.25rem 0;">
+
+            <!-- Quick Entry: Micro-Trenching, HDD, Cables, Joints & Terminations -->
+            <?php if (!$isLocked): ?>
+                <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/extras/save')) ?>">
+                    <?= Security::csrfField() ?>
+                    <div class="section-toolbar" style="margin-bottom:0.7rem;">
+                        <div>
+                            <h3 class="card-title">الحفريات الدقيقة · الحفر الأفقي (HDD) · التمديد واللحامات والنهايات</h3>
+                            <span class="form-hint">أدخل الكميات المنفذة فقط واضغط «إضافة إلى بيان الأعمال» ليتم تسعيرها تلقائياً من كتالوج العقد.</span>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm">إضافة إلى بيان الأعمال</button>
+                    </div>
+                    <div class="form-grid-4">
+                        <div class="form-group"><label class="form-label">حفرية دقيقة LV (301020001)</label><input class="input" type="number" step="0.01" min="0" name="extra_301020001" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفرية دقيقة MV (301020002)</label><input class="input" type="number" step="0.01" min="0" name="extra_301020002" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 1 ماسورة (302020001)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020001" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 2 ماسورة (302020002)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020002" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 4 ماسورة (302020003)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020003" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">حفر أفقي 6 ماسورة (302020004)</label><input class="input" type="number" step="0.01" min="0" name="extra_302020004" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد LV 185 (304010101)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010101" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد LV 300 (304010102)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010102" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد MV 300 (304010201)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010201" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تمديد MV 500 (304010202)</label><input class="input" type="number" step="0.01" min="0" name="extra_304010202" placeholder="متر" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">لحامات MV 500 (305020102)</label><input class="input" type="number" step="1" min="0" name="extra_305020102" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">نهايات MV 500 (305020402)</label><input class="input" type="number" step="1" min="0" name="extra_305020402" placeholder="عدد" dir="ltr"></div>
+                    </div>
+                </form>
+
+                <!-- Quick Entry: SEC Soil, Asphalt & Compaction Lab Tests Certificate -->
+                <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/lab-tests/save')) ?>">
+                    <?= Security::csrfField() ?>
+                    <div class="section-toolbar" style="margin-bottom:0.7rem;">
+                        <div>
+                            <h3 class="card-title">شهادة اختبارات التربة والإسفلت والدك (المختبر)</h3>
+                            <span class="form-hint">أدخل أعداد العينات من شهادة المختبر المعتمدة لتسعيرها تلقائياً وفق قائمة أسعار العقد (<?= Security::e(\MiPro\CatalogRepository::detectPriceYear($order)) ?>).</span>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm">إضافة بنود المختبر</button>
+                    </div>
+                    <div class="form-grid-4">
+                        <div class="form-group"><label class="form-label">دك التربة الحقلية (307010005)</label><input class="input" type="number" step="1" min="0" name="lab_307010005" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تصنيف التربة (307010001)</label><input class="input" type="number" step="1" min="0" name="lab_307010001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">بروكتر Proctor (307010002)</label><input class="input" type="number" step="1" min="0" name="lab_307010002" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">تقييم رش MC1/RC2 (307020001)</label><input class="input" type="number" step="1" min="0" name="lab_307020001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">دك الإسفلت قوالب (307040001)</label><input class="input" type="number" step="1" min="0" name="lab_307040001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">نسبة الإسفلت (307040002)</label><input class="input" type="number" step="1" min="0" name="lab_307040002" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">اختبار مارشال (307040003)</label><input class="input" type="number" step="1" min="0" name="lab_307040003" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">هبوط الخرسانة (307030001)</label><input class="input" type="number" step="1" min="0" name="lab_307030001" placeholder="عدد" dir="ltr"></div>
+                        <div class="form-group"><label class="form-label">قوالب وكسر الخرسانة (307030002)</label><input class="input" type="number" step="1" min="0" name="lab_307030002" placeholder="عدد" dir="ltr"></div>
+                    </div>
+                </form>
+            <?php endif; ?>
+
+            <div class="section-toolbar">
+                <div>
+                    <h3 class="card-title">بنود حصر الكميات المستوردة / الإضافية</h3>
+                    <span class="form-hint">السطور المستخرجة من ملف Excel «حساب الكميات» أو المدخلة مباشرة.</span>
+                </div>
+                <?php if ($qtyRows !== [] && !$isLocked): ?>
+                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/quantities/sync-boq')) ?>" style="margin:0;">
+                        <?= Security::csrfField() ?>
+                        <button type="submit" class="btn btn-secondary btn-sm">ترحيل إلى بيان الأعمال</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+
+            <?php if (!$isLocked): ?>
+                <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/quantities/add')) ?>">
+                    <?= Security::csrfField() ?>
+                    <div class="form-grid-4">
+                        <div class="form-group">
+                            <label class="form-label">رقم البند <span class="required">*</span></label>
+                            <input class="input" type="text" name="item_code" dir="ltr" placeholder="301010213" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">الوصف (تلقائي من الكتالوج)</label>
+                            <input class="input" type="text" name="description" placeholder="اختياري...">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">كمية الكروكي</label>
+                            <input class="input" type="number" step="0.001" min="0" name="sketch_qty" dir="ltr" value="0">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">الكمية المحسوبة</label>
+                            <input class="input" type="number" step="0.001" min="0" name="calc_qty" dir="ltr" value="0" required>
+                        </div>
+                    </div>
+                    <div class="form-actions" style="margin-top:0.7rem;">
+                        <button type="submit" class="btn btn-secondary btn-sm">+ إضافة سطر كميات</button>
+                    </div>
+                </form>
+            <?php endif; ?>
+
+            <?php if ($qtyRows !== []): ?>
+                <div class="table-wrap">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>رقم البند</th>
+                                <th>الوصف</th>
+                                <th>الوحدة</th>
+                                <th>كمية الكروكي</th>
+                                <th>الكمية المحسوبة</th>
+                                <th>الفرق</th>
+                                <th>إجراء</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($qtyRows as $qr): ?>
+                                <?php $qDiff = round((float)$qr['calc_qty'] - (float)$qr['sketch_qty'], 3); ?>
+                                <tr>
+                                    <td><span class="code"><?= Security::e((string)$qr['item_code']) ?></span></td>
+                                    <td><?= Security::e((string)$qr['description']) ?></td>
+                                    <td><?= Security::e((string)$qr['unit']) ?></td>
+                                    <td class="num"><?= Security::e((string)$qr['sketch_qty']) ?></td>
+                                    <td class="num"><strong><?= Security::e((string)$qr['calc_qty']) ?></strong></td>
+                                    <td class="num"><?= Security::e((string)$qDiff) ?></td>
+                                    <td>
+                                        <?php if (!$isLocked): ?>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/quantities/' . (int)$qr['id'] . '/delete')) ?>" style="margin:0;">
+                                                <?= Security::csrfField() ?>
+                                                <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
