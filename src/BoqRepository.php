@@ -242,6 +242,32 @@ final class BoqRepository
         }
     }
 
+    /**
+     * Carries a human review over to a regenerated row (calculateAndSyncBoq): the row it replaces was reviewed and the
+     * new one has the same item, quantity and prices → same verification_state / verified_by / verified_at, plus a note
+     * naming the old row. Only a 'user_reviewed' old row counts; returns true when carried.
+     *
+     * @param array<string, mixed> $oldRow the replaced (archived) row
+     */
+    public function carryReview(int $workOrderId, int $newId, array $oldRow): bool
+    {
+        if ((string)($oldRow['verification_state'] ?? '') !== 'user_reviewed') {
+            return false;
+        }
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed', verified_by = :vb, verified_at = :va,
+                notes = LEFT(CONCAT(COALESCE(notes, ''), :marker), 500)
+            WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([
+            ':vb' => $oldRow['verified_by'] ?? null, ':va' => $oldRow['verified_at'] ?? null,
+            ':marker' => " [المراجعة منقولة من الصف #{$oldRow['id']} — نفس البند والكمية والسعر]",
+            ':id' => $newId, ':wo' => $workOrderId,
+        ]);
+        return $stmt->rowCount() > 0;
+    }
+
     public function verifyItem(int $workOrderId, int $itemId, int $userId): void
     {
         $stmt = $this->pdo->prepare("

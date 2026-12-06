@@ -41,20 +41,28 @@ final class SiteQuestionService
         ['Q-03', 'كم اختبار العازلية لكابل الجهد المتوسط (Insulation / Megger)؟', '311000017', '310000021', 'EA', '430,441,450,460', 'قد لا يُسجَّل في معاملات المؤسسة إلا بوجود محضر اختبار عازلية معتمد — اختبار كابل الجهد المنخفض له السؤال Q-03B', 'mv_paths', 1, 30],
         // RN-015: LV insulation test — new item in the 2026 contract (sheet «المقارنة» r714 = new; «العقد الموحد» r587 = 120);
         // no 2021 item (2021_عقد الكهرباء.xlsx has MV only, r580) → 2021 code '' = answer recorded without a BOQ row.
-        ['Q-03B', 'كم اختبار العازلية لكابل الجهد المنخفض (Insulation / Megger)؟', '', '310000022', 'EA', '401,402,430,441,442,460,467', 'تُعرف من محضر اختبار عازلية كابل الجهد المنخفض — بند جديد في عقد 2026 (310000022)، وما لوش بند في عقد 2021', 'manual', 1, 31],
+        // Shown on every order type (no official type list); blocks approval only when SAP issues LV cable (lv_cable).
+        ['Q-03B', 'كم اختبار العازلية لكابل الجهد المنخفض (Insulation / Megger)؟', '', '310000022', 'EA', '*', 'تُعرف من محضر اختبار عازلية كابل الجهد المنخفض — بند جديد في عقد 2026 (310000022)، وما لوش بند في عقد 2021. اختياري، وبيبقى إلزامي لو صرفية SAP فيها كابل جهد منخفض', 'lv_cable', 1, 31],
         ['Q-04', 'كم اختبار «تفريغ جزئي» (Partial Discharge — PD)؟', '311000018', '310000023', 'EA', '430,441,442,450,460,467', 'تُعرف من تقارير PD المطبوعة ويجب مطابقتها مع عدد مسارات الجهد المتوسط', 'mv_paths', 1, 40],
         ['Q-05', 'هل يوجد حفر إسفلتي في شارع مصان (2م / 4م)؟', '306010004', '306010005', 'M2', '402,430,441,442,450,460,467', 'تُعرف من رموز 2M/4M في الكروكي وإثبات طلب الجهة الخدمية (بندا 22 و23)', 'protected_asphalt', 1, 50],
         ['Q-06', 'هل نُفِّذت ماسورة PVC ≤3 بوصة لحماية كابل على جدار؟', '505020002', '505020002', 'M', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير التنفيذ اليومي', 'manual', 1, 60],
         ['Q-07', 'هل نُفِّذت نهايات لكابل ثلاثي 15ك.ف ≤185 مم²؟', '305020401', '305020401', 'EA', '430,441,450,460', 'تُعرف من كشف المواد المصروفة وصور النهايات بالتاج', 'mv_le185_terms', 1, 70],
         // RN-015: one question, two options — steel (Q-08) / fiberglass (Q-08B) mini-pillar bases, shown together.
         ['Q-08', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية «حديدية»؟', '308010101', '307010101', 'EA', '430,441,450,460', 'تُعرف من عدد الكبائن الحديدية في الموازنة/صرفية SAP وصور الصبة الخرسانية — كبائن الألياف الزجاجية لها السؤال Q-08B', 'pillars', 1, 80],
-        ['Q-08B', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية من «الألياف الزجاجية» (فايبر)؟', '308010102', '307010102', 'EA', '430,441,450,460', 'تُعرف من نوع الكبينة في صرفية SAP (GLASS / FIBER / GRP) وصور الموقع — الكبائن الحديدية لها السؤال Q-08', 'pillars_fiber', 1, 81],
+        ['Q-08B', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية من «الألياف الزجاجية» (فايبر)؟', '308010102', '307010102', 'EA', '430,441,450,460', 'تُعرف من نوع الكبينة في صرفية SAP (GLASS / FIBER / GRP) وصور الموقع — الكبائن الحديدية لها السؤال Q-08. اختياري، وبيبقى إلزامي لو صرفية SAP فيها كبينة فايبر', 'pillars_fiber', 1, 81],
         ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
         ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
         ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
         ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU / كبينة) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المعدات الأرضية ونموذج قياس المقاومة SEC-08 (<5 أوم)', 'equipment_total', 1, 120],
         ['Q-14', 'هل تم تنفيذ إزاحة/تعديل صندوق عداد أو كبينة؟', '503010001', '503010001', 'EA', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير الاستشاري', 'manual', 1, 140],
     ];
+
+    /**
+     * default_source values of optional questions (RN-013 «يقلل إدخال» / RN-015): shown on every applicable order but
+     * blocking approval only when the order's own evidence points to the item — Q-08B when SAP issues a fiberglass
+     * cabinet, Q-03B when SAP issues LV cable. Without evidence they stay optional (non-blocking).
+     */
+    public const EVIDENCE_GATED_SOURCES = ['pillars_fiber', 'lv_cable'];
 
     public function seedDefaultQuestions(): int
     {
@@ -90,6 +98,19 @@ final class SiteQuestionService
     }
 
     /**
+     * The site_questions row of a question id, or NULL (dynamic Q-15 UDS questions are not in the table).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findQuestion(string $qId): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM site_questions WHERE q_id = :q LIMIT 1');
+        $stmt->execute([':q' => trim($qId)]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
      * The contract item code of a site_questions row for a price-list year (2021 → item_code_2021, else item_code_2026).
      * No fallback to the other year (RN-015): an empty code = no contract item in that year's list («بدون بند تعاقدي»,
      * P0-2) — e.g. Q-03B (LV insulation test) exists only in the 2026 contract. A 2026 code is never used on a 2021 order.
@@ -116,8 +137,12 @@ final class SiteQuestionService
      * @return list<array{
      *   q_id:string, question_text:string, item_code:string, unit:string, source_hint:string, allows_no:bool,
      *   suggested_qty:?float, suggested_tier:?string, suggested_basis:?string, already_in_boq:bool,
-     *   answered:bool, answer:?string, quantity:?float, answered_by:?string, answered_at:?string, is_uds_dynamic:bool
+     *   answered:bool, answer:?string, quantity:?float, answered_by:?string, answered_at:?string, is_uds_dynamic:bool,
+     *   has_contract_item:bool, blocking:bool, year_unknown:bool, evidence:?string, pending_year:bool
      * }> Canonical site-question shape consumed by templates (keys are q_id / suggested_basis / source_hint).
+     * The item code comes from the contract's year only (CatalogRepository::contractPriceYear): unknown contract →
+     * item_code '' and `year_unknown` (never a 2026 guess); a question with an item in either year then stays blocking,
+     * and a «yes» answer to it keeps blocking approval (`pending_year`) until the contract year is known.
      */
     public function listForOrder(
         array $order,
@@ -131,7 +156,7 @@ final class SiteQuestionService
         $this->ensureSeeded();
         $orderId = (int)$order['id'];
         $woType = trim((string)($order['wo_type'] ?? ''));
-        $priceYear = PricingService::detectPriceYear($order);
+        $priceYear = CatalogRepository::contractPriceYear($order); // NULL = unknown contract → no guessed codes
 
         // Load saved answers for this order
         $ansStmt = $this->pdo->prepare("
@@ -172,6 +197,7 @@ final class SiteQuestionService
         $rmuMat = 0.0;
         $stationMat = 0.0;
         $mvSingleM = 0.0;
+        $lvCableM = 0.0;
         foreach ($materials as $m) {
             $mc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
             $desc = strtoupper((string)($m['description'] ?? ''));
@@ -193,6 +219,9 @@ final class SiteQuestionService
             }
             if ($mc === '8113005') {
                 $mvSingleM += $net;
+            }
+            if (SmartSuggestionEngine::isLvCableMaterial($mc, $desc)) {
+                $lvCableM += $net;
             }
         }
 
@@ -223,7 +252,11 @@ final class SiteQuestionService
             }
 
             $qid = (string)$q['q_id'];
-            $itemCode = self::codeForYear($q, $priceYear);
+            $itemCode = $priceYear !== null ? self::codeForYear($q, $priceYear) : '';
+            // has an item: in the contract's year; year unknown → in either year (stays blocking, never guessed)
+            $hasItem = $priceYear !== null ? $itemCode !== ''
+                : (trim((string)$q['item_code_2021']) !== '' || trim((string)$q['item_code_2026']) !== '');
+            $evidence = null;
 
             $suggestedQty = null;
             $suggestedTier = null;
@@ -295,9 +328,20 @@ final class SiteQuestionService
                         $suggestedBasis = "مجموع المعدات الأرضية ({$equipTotal})";
                     }
                     break;
+                case 'lv_cable':
+                    // evidence only (no test count can be derived from the cable length)
+                    if ($lvCableM > 0) {
+                        $evidence = "صرفية SAP فيها كابل جهد منخفض ({$lvCableM}م)";
+                    }
+                    break;
             }
+            if ((string)$q['default_source'] === 'pillars_fiber' && $pillarsFiberMat > 0) {
+                $evidence = "صرفية SAP فيها {$pillarsFiberMat} كبينة ألياف زجاجية";
+            }
+            $gated = in_array((string)$q['default_source'], self::EVIDENCE_GATED_SOURCES, true);
 
             $saved = $savedAnswers[$qid] ?? null;
+            $blocking = $hasItem && (!$gated || $evidence !== null);
             // If item is already present in BOQ and not yet answered, treat as suggested from BOQ
             $alreadyInBoq = isset($boqCodes[$itemCode]) && $boqCodes[$itemCode] > 0;
             if ($alreadyInBoq && $suggestedQty === null) {
@@ -323,9 +367,14 @@ final class SiteQuestionService
                 'answered_by'     => $saved !== null ? (string)($saved['user_name'] ?? 'مستخدم') : null,
                 'answered_at'     => $saved !== null ? (string)($saved['answered_at'] ?? $saved['created_at'] ?? '') : null,
                 'is_uds_dynamic'  => false,
-                // P0-2: a question with no contract item («بدون بند تعاقدي») is informational and never blocks approval
-                'has_contract_item' => $itemCode !== '',
-                'blocking'        => $itemCode !== '',
+                // P0-2: a question with no contract item («بدون بند تعاقدي») is informational and never blocks approval;
+                // evidence-gated questions (Q-03B / Q-08B) block only with evidence from the order's SAP issue
+                'has_contract_item' => $hasItem,
+                'blocking'        => $blocking,
+                'year_unknown'    => $priceYear === null,
+                'evidence'        => $evidence,
+                // «yes» on a question with an item while the contract year is unknown: no BOQ row yet → still blocking
+                'pending_year'    => $priceYear === null && $hasItem && $saved !== null && (string)$saved['answer'] === 'yes' && (float)$saved['quantity'] > 0,
             ];
         }
 
@@ -362,6 +411,9 @@ final class SiteQuestionService
                 'is_uds_dynamic'  => true,
                 'has_contract_item' => true,
                 'blocking'        => true,
+                'year_unknown'    => $priceYear === null,
+                'evidence'        => null,
+                'pending_year'    => false,
             ];
         }
 
@@ -413,7 +465,8 @@ final class SiteQuestionService
     public function checkApprovalGate(int $workOrderId): array
     {
         $all = $this->listForOrderId($workOrderId);
-        $unanswered = array_values(array_filter($all, static fn(array $q): bool => !$q['answered'] && ($q['blocking'] ?? true)));
+        // unanswered blocking questions + «yes» answers waiting for the contract year (no BOQ row could be made)
+        $unanswered = array_values(array_filter($all, static fn(array $q): bool => (!$q['answered'] && ($q['blocking'] ?? true)) || !empty($q['pending_year'])));
         if ($unanswered === []) {
             return [
                 'blocked'              => false,
@@ -423,7 +476,7 @@ final class SiteQuestionService
             ];
         }
         $names = array_map(
-            static fn(array $q): string => "[{$q['q_id']}] {$q['question_text']}",
+            static fn(array $q): string => "[{$q['q_id']}] {$q['question_text']}" . (!empty($q['pending_year']) ? ' (اتجاوب «نعم» لكن سنة عقد الأمر غير معروفة — حدّد العقد)' : ''),
             array_slice($unanswered, 0, 3)
         );
         $cnt = count($unanswered);
@@ -464,7 +517,7 @@ final class SiteQuestionService
                 'boq_action' => $res['action'], 'boq_row_id' => $res['kept_id'], 'boq_row' => $res['after'], 'archived_row_ids' => array_column($res['archived'], 'id')],
             "إجابة سؤال الموقع {$qId}: " . ($answer === 'yes' ? "نعم ({$quantity})" : 'لا')
                 . ($res['code_mismatch'] ? " — الكود المرسل {$itemCode} اتجاهل، كود السؤال لسنة العقد {$res['item_code']}" : '')
-                . (in_array($res['action'], ['unknown_year', 'unresolved'], true) ? ' — ' . $res['message'] : '')
+                . (in_array($res['action'], ['unknown_year', 'unresolved', 'no_item'], true) ? ' — ' . $res['message'] : '')
         );
         return $res;
     }

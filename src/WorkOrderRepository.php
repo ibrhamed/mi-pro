@@ -338,12 +338,14 @@ final class WorkOrderRepository
 
     /**
      * Number (+ optional detected type) lookup for intake / uploads (Phase 1 regression fix: ~22k OLAP header rows made
-     * number-only lookups ambiguous). Exact type match first, then the untyped order, then any order of that number —
-     * each narrowed with pickByNumber(). `candidates` = live orders carrying the number: when > 0 and `id` is NULL the
-     * caller must NOT create a new order (ambiguous → ask the user). A chosen header-only row is returned as is; the
-     * caller activates it (activateHeaderOnly) when it starts BOQ work on it.
+     * number-only lookups ambiguous). With a detected type: the order of that type, else the untyped order — NEVER an
+     * order of another type (thousands of numbers carry several jobs, e.g. 801 + 802): none → the caller creates the
+     * typed order. Without a type: any order of that number. Each tier is narrowed with pickByNumber().
+     * `candidates` = live orders in the tiers looked at: when > 0 and `id` is NULL the caller must NOT create a new
+     * order (ambiguous → ask the user). `other_types` = live orders of the number with another type (informational).
+     * A chosen header-only row is returned as is; the caller activates it (activateHeaderOnly) when it starts BOQ work.
      *
-     * @return array{id:?int, candidates:int, header_only:bool}
+     * @return array{id:?int, candidates:int, header_only:bool, other_types:int}
      */
     public function resolveByNumber(string $woNumber, string $woType = ''): array
     {
@@ -352,22 +354,27 @@ final class WorkOrderRepository
         $rows = $stmt->fetchAll();
         $type = trim($woType);
         $tiers = [];
+        $otherTypes = 0;
         if ($type !== '' && $type !== 'غير محدد') {
-            $tiers[] = array_values(array_filter($rows, static fn(array $r): bool => (string)$r['wo_type'] === $type));
-            $tiers[] = array_values(array_filter($rows, static fn(array $r): bool => in_array((string)$r['wo_type'], ['', 'غير محدد'], true)));
+            $exact = array_values(array_filter($rows, static fn(array $r): bool => (string)$r['wo_type'] === $type));
+            $untyped = array_values(array_filter($rows, static fn(array $r): bool => in_array((string)$r['wo_type'], ['', 'غير محدد'], true)));
+            $tiers = [$exact, $untyped];
+            $otherTypes = count($rows) - count($exact) - count($untyped);
+        } else {
+            $tiers = [$rows];
         }
-        $tiers[] = $rows;
         foreach ($tiers as $set) {
             if ($set === []) {
                 continue;
             }
             $pick = self::pickByNumber($set);
             if ($pick !== null) {
-                return ['id' => (int)$pick['id'], 'candidates' => count($rows), 'header_only' => (string)$pick['operational_stage'] === self::STAGE_OLAP_HEADER];
+                return ['id' => (int)$pick['id'], 'candidates' => count($set), 'header_only' => (string)$pick['operational_stage'] === self::STAGE_OLAP_HEADER, 'other_types' => $otherTypes];
             }
-            break; // a non-empty but ambiguous tier is never widened to a looser one
+            // a non-empty but ambiguous tier is never widened to a looser one
+            return ['id' => null, 'candidates' => count($set), 'header_only' => false, 'other_types' => $otherTypes];
         }
-        return ['id' => null, 'candidates' => count($rows), 'header_only' => false];
+        return ['id' => null, 'candidates' => 0, 'header_only' => false, 'other_types' => $otherTypes];
     }
 
     /** The single live order with this number whose type is not set yet ('' / «غير محدد»), else NULL. */
@@ -410,11 +417,22 @@ final class WorkOrderRepository
      * Creates a work order. If the key (number + type + contract) already exists as a header-only OLAP row
      * (migration 010), that row is reused: it becomes BOQ work and keeps its OLAP header (type, contract, price
      * year, office, dates) — never a second row, never a manual header over the OLAP one.
+     * No contract given (intake / upload): the contract of the staged OLAP job with this number AND type when exactly
+     * one exists, else none. price_year = the contract's year (CatalogRepository::contractPriceYear) — NULL when the
+     * contract is unknown, never a 2026 guess.
      *
      * @param array{wo_number:string,wo_type:string,contract_no:string,location:string} $data
      */
     public function create(array $data, int $userId): int
     {
+        $type = trim((string)($data['wo_type'] ?? ''));
+        if (trim((string)($data['contract_no'] ?? '')) === '' && $type !== '' && $type !== 'غير محدد') {
+            $jobs = array_filter((new OlapReportImporter($this->pdo))->findStaged((string)$data['wo_number']), static fn(array $j): bool => (string)$j['wo_type_code'] === $type);
+            $contracts = array_values(array_unique(array_filter(array_map(static fn(array $j): string => trim((string)($j['contract_no'] ?? '')), $jobs))));
+            if (count($contracts) === 1) {
+                $data['contract_no'] = $contracts[0];
+            }
+        }
         $headerOnlyId = $this->findHeaderOnlyIdByKey((string)$data['wo_number'], (string)$data['wo_type'], (string)$data['contract_no']);
         $this->pdo->beginTransaction();
 
@@ -431,7 +449,7 @@ final class WorkOrderRepository
                 return $headerOnlyId;
             }
 
-            $priceYear = CatalogRepository::detectPriceYear($data);
+            $priceYear = CatalogRepository::contractPriceYear($data);
             $stmt = $this->pdo->prepare("
                 INSERT INTO work_orders (
                     wo_number,

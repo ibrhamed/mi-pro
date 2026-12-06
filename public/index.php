@@ -1318,9 +1318,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/calculate$#', $r
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
-    $res = $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']);
-    $rulesEngine->evaluate($orderId);
-    Security::flash('success', "تم حساب المقايسة بقواعد العقد الموحد (R-04..R-11) وتوليد {$res['generated']} بند مسعّر في بيان الأعمال.");
+    try {
+        $res = $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']);
+        $rulesEngine->evaluate($orderId);
+        Security::flash('success', "تم حساب المقايسة بقواعد العقد الموحد (R-04..R-11) وتوليد {$res['generated']} بند مسعّر في بيان الأعمال.");
+    } catch (RuntimeException $e) {
+        Security::flash('error', 'ما اتحسبتش المقايسة (ولا صف اتغير): ' . $e->getMessage());
+    }
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -1338,10 +1342,16 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
-    if ($qKey !== '' && $code !== '') {
-        $res = $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role());
-        $rulesEngine->evaluate($orderId);
-        Security::flash(in_array($res['action'], ['unknown_year', 'unresolved', 'kept_no_archive'], true) ? 'error' : 'success', (string)$res['message']);
+    // The code is resolved server-side from site_questions: an empty posted code is valid for a known question whose
+    // contract-year code is empty (Q-13, Q-03B on a 2021 order, any question on an unknown-year order).
+    if ($qKey !== '' && ($code !== '' || $siteQService->findQuestion($qKey) !== null)) {
+        try {
+            $res = $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role());
+            $rulesEngine->evaluate($orderId);
+            Security::flash(in_array($res['action'], ['unknown_year', 'unresolved', 'kept_no_archive'], true) ? 'error' : 'success', (string)$res['message']);
+        } catch (RuntimeException $e) {
+            Security::flash('error', $e->getMessage()); // order approved / missing (row lock check) — nothing saved
+        }
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
@@ -1355,9 +1365,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/accept-s
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
-    $accepted = $siteQService->acceptAllSuggested($orderId, (int)$currentUser['id'], Auth::role());
-    $rulesEngine->evaluate($orderId);
-    Security::flash('success', $accepted > 0 ? "تم قبول {$accepted} إجابة مقترحة من المستندات (الفئة A/B)." : 'لا توجد أسئلة مفتوحة ذات إجابات مقترحة A/B.');
+    try {
+        $accepted = $siteQService->acceptAllSuggested($orderId, (int)$currentUser['id'], Auth::role());
+        $rulesEngine->evaluate($orderId);
+        Security::flash('success', $accepted > 0 ? "تم قبول {$accepted} إجابة مقترحة من المستندات (الفئة A/B)." : 'لا توجد أسئلة مفتوحة ذات إجابات مقترحة A/B.');
+    } catch (RuntimeException $e) {
+        Security::flash('error', $e->getMessage());
+    }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
@@ -1371,9 +1385,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     $onlyNoSugg = ((string)($_POST['all_remaining'] ?? '0') !== '1');
-    $cnt = $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg);
-    $rulesEngine->evaluate($orderId);
-    Security::flash('success', "تم تسجيل «لا» لعدد {$cnt} سؤال موقع بلا كمية مقترحة.");
+    try {
+        $cnt = $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg);
+        $rulesEngine->evaluate($orderId);
+        Security::flash('success', "تم تسجيل «لا» لعدد {$cnt} سؤال موقع بلا كمية مقترحة.");
+    } catch (RuntimeException $e) {
+        Security::flash('error', $e->getMessage());
+    }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 

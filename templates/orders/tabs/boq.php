@@ -12,7 +12,11 @@ use MiPro\TrenchCalcEngine;
 
 // P1-8: price-list year of this order (from its contract), shown next to every unit price
 $boqYearInfo = CatalogRepository::priceYearInfo($order);
-$boqYearLabel = 'أسعار ' . $boqYearInfo['year'] . ($boqYearInfo['source'] === 'contract' ? '' : ' (من حقل الأمر — أكّد العقد)');
+$boqYearLabel = match ($boqYearInfo['source']) {
+    'contract' => 'أسعار ' . $boqYearInfo['year'],
+    'unknown'  => 'سنة الأسعار غير معروفة (العقد مش معروف) — الأسعار المعروضة مؤقتة على 2026، حدّد عقد الأمر',
+    default    => 'أسعار ' . $boqYearInfo['year'] . ' (من حقل الأمر — أكّد العقد)',
+};
 ?>
             <!-- ========================================================= -->
             <!-- TAB 4: بيان الأعمال (Interactive Provenance + 935 Catalog) -->

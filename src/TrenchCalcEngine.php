@@ -384,7 +384,10 @@ final class TrenchCalcEngine
      * Previously generated trench rows are archived (wo_boq_items_archive) before they are replaced; `$migration` set =
      * system run (archive rows carry the migration id, no user as archiver).
      *
-     * @return array{generated:int, duplicates_skipped?: array<int, int>, archived?: list<array<string, mixed>>}
+     * A regenerated row with the same item, quantity and prices as the reviewed row it replaces keeps that review
+     * (BoqRepository::carryReview, noted); a changed row stays unreviewed.
+     *
+     * @return array{generated:int, duplicates_skipped?: array<int, int>, archived?: list<array<string, mixed>>, review_carried?: list<array{old_id:int, new_id:int, item_code:string}>}
      */
     public function calculateAndSyncBoq(int $workOrderId, int $userId, ?string $migration = null): array
     {
@@ -569,47 +572,78 @@ final class TrenchCalcEngine
 
         // Replace ONLY the rows this engine generated (source_ref «توليد آلي بقواعد الحفريات …»), each archived first.
         // Other source='rules' rows — human-confirmed smart suggestions («مقترح ذكي مؤكد بشرياً …»), scenario templates —
-        // are never touched here.
-        $oldStmt = $this->pdo->prepare("SELECT id FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
-        $oldStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
-        $replaced = [];
-        $canArchive = (new RowArchive($this->pdo))->isReady('wo_boq_items');
-        foreach (array_map('intval', $oldStmt->fetchAll(PDO::FETCH_COLUMN)) as $oldId) {
-            if ($canArchive) {
-                $row = $this->boqRepo->archiveItem($workOrderId, $oldId, 'R-04..R-11: إعادة حساب المقايسة من صفوف الحفر — الصف القديم اتأرشف' . ($migration !== null ? " (migration {$migration})" : ''), $migration === null ? $userId : null, $migration);
-                if ($row !== null) {
-                    $replaced[] = $row;
+        // are never touched here. Archive + replace = one transaction (or the caller's), the order row locked so two
+        // runs cannot interleave.
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->pdo->prepare('SELECT id FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $workOrderId]);
+            $oldStmt = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
+            $oldStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
+            $oldRows = $oldStmt->fetchAll();
+            $replaced = [];
+            $carried = [];
+            $canArchive = (new RowArchive($this->pdo))->isReady('wo_boq_items');
+            foreach (array_map(static fn(array $r): int => (int)$r['id'], $oldRows) as $oldId) {
+                if ($canArchive) {
+                    $row = $this->boqRepo->archiveItem($workOrderId, $oldId, 'R-04..R-11: إعادة حساب المقايسة من صفوف الحفر — الصف القديم اتأرشف' . ($migration !== null ? " (migration {$migration})" : ''), $migration === null ? $userId : null, $migration);
+                    if ($row !== null) {
+                        $replaced[] = $row;
+                    }
+                } else {
+                    // before migration 011 (no archive table): generated rows only, as before
+                    $this->boqRepo->deleteItem($workOrderId, $oldId);
                 }
-            } else {
-                // before migration 011 (no archive table): generated rows only, as before
-                $this->boqRepo->deleteItem($workOrderId, $oldId);
             }
+
+            $pricing = new PricingService($this->catalogRepo);
+            $generated = 0;
+            foreach ($acc as $code => $info) {
+                $codeStr = (string)$code;
+                $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند عقد موحد {$codeStr}", 'M');
+                $formulaSummary = implode(' | ', $info['formulas']);
+                $ruleTag = implode(',', $info['rules']);
+
+                $newId = $this->boqRepo->addItem($workOrderId, [
+                    'contract_item_id'      => $resolved['catalog_id'],
+                    'item_code'             => $resolved['target_code'],
+                    'description'           => $resolved['description'] ?? "بند عقد موحد {$codeStr}",
+                    'unit'                  => $resolved['unit'] ?? 'M',
+                    'quantity'              => $info['qty'],
+                    'contractor_unit_price' => $resolved['contractor_price'],
+                    'consultant_unit_price' => $resolved['consultant_price'],
+                    'source'                => 'rules',
+                    'source_ref'            => self::TRENCH_ROWS_SOURCE_REF . ' ' . $ruleTag,
+                    'notes'                 => "[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
+                ], $userId);
+                $generated++;
+                // a reviewed row regenerated unchanged (same item, quantity, prices) keeps its human review; any change
+                // (e.g. a corrected quantity) leaves the new row unreviewed
+                $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+                foreach ($oldRows as $k => $old) {
+                    if ((string)$old['item_code'] === (string)$resolved['target_code'] && abs((float)$old['quantity'] - round($info['qty'], 3)) < 0.0005
+                        && $price($old['contractor_unit_price']) === $price($resolved['contractor_price']) && $price($old['consultant_unit_price']) === $price($resolved['consultant_price'])) {
+                        if ($this->boqRepo->carryReview($workOrderId, $newId, $old)) {
+                            $carried[] = ['old_id' => (int)$old['id'], 'new_id' => $newId, 'item_code' => (string)$old['item_code']];
+                        }
+                        unset($oldRows[$k]);
+                        break;
+                    }
+                }
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
         }
 
-        $pricing = new PricingService($this->catalogRepo);
-        $generated = 0;
-        foreach ($acc as $code => $info) {
-            $codeStr = (string)$code;
-            $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند عقد موحد {$codeStr}", 'M');
-            $formulaSummary = implode(' | ', $info['formulas']);
-            $ruleTag = implode(',', $info['rules']);
-
-            $this->boqRepo->addItem($workOrderId, [
-                'contract_item_id'      => $resolved['catalog_id'],
-                'item_code'             => $resolved['target_code'],
-                'description'           => $resolved['description'] ?? "بند عقد موحد {$codeStr}",
-                'unit'                  => $resolved['unit'] ?? 'M',
-                'quantity'              => $info['qty'],
-                'contractor_unit_price' => $resolved['contractor_price'],
-                'consultant_unit_price' => $resolved['consultant_price'],
-                'source'                => 'rules',
-                'source_ref'            => self::TRENCH_ROWS_SOURCE_REF . ' ' . $ruleTag,
-                'notes'                 => "[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
-            ], $userId);
-            $generated++;
-        }
-
-        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'archived' => $replaced];
+        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'archived' => $replaced, 'review_carried' => $carried];
     }
 
     /**
@@ -826,10 +860,14 @@ final class TrenchCalcEngine
         if ($yes && $quantity > 0 && $year === null) {
             return $out('unknown_year', "سنة أسعار عقد الأمر (" . ($order['contract_no'] ?: 'بدون عقد') . ") غير معروفة — اتسجلت الإجابة بس، من غير بند في المقايسة (من غير تخمين سنة). صحّح عقد الأمر الأول.", $code, null, $own !== [] ? $snap($own[0]) : null);
         }
-        if (!$yes || $quantity <= 0 || $code === '') {
-            $noItem = $yes && $quantity > 0;
+        if ($yes && $quantity > 0 && $code === '') {
+            // «yes» on a question with no item in the contract's year (Q-13, Q-03B on a 2021 order): the answer is
+            // recorded, the BOQ is not touched (never the «no» / archive path)
+            return $out('no_item', "السؤال {$questionKey} ما لوش بند تعاقدي في عقد الأمر ({$year}) — اتسجلت الإجابة بس، والمقايسة ما اتغيرتش.", $code, null, $own !== [] ? $snap($own[0]) : null);
+        }
+        if (!$yes || $quantity <= 0) {
             if ($own === []) {
-                return $out('none', $noItem ? 'سؤال بدون بند تعاقدي — اتسجلت الإجابة بس.' : "اتسجلت الإجابة «لا» للسؤال {$questionKey}.", $code);
+                return $out('none', "اتسجلت الإجابة «لا» للسؤال {$questionKey}.", $code);
             }
             if (!$canArchive) {
                 return $out('kept_no_archive', "اتسجلت الإجابة «لا» للسؤال {$questionKey}؛ صف المقايسة فضل مكانه (جدول الأرشيف لسه مش موجود — migration 011).", $code, null, $snap($own[0]));

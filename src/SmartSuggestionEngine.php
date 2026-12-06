@@ -83,6 +83,23 @@ final class SmartSuggestionEngine
     }
 
     /**
+     * An SAP material line that is low-voltage cable: LV cable material codes (8111005 / 8111006 / 8111007, as in
+     * RulesEngine V-20/V-21), or a CABLE description with an LV marker (1KV / 600V / 4X / 4C, as in the description
+     * fallback below) and no MV marker. Evidence for the LV insulation-test question Q-03B (RN-015).
+     *
+     * @param string $materialCode without leading zeros
+     */
+    public static function isLvCableMaterial(string $materialCode, string $descUpper): bool
+    {
+        if (in_array($materialCode, ['8111005', '8111006', '8111007'], true)) {
+            return true;
+        }
+        $isMv = str_contains($descUpper, '15KV') || str_contains($descUpper, '13.8') || str_contains($descUpper, '33KV');
+        return !$isMv && str_contains($descUpper, 'CABLE')
+            && (str_contains($descUpper, '1KV') || str_contains($descUpper, '600V') || str_contains($descUpper, '4X') || str_contains($descUpper, '4C'));
+    }
+
+    /**
      * Official SEC Handbook §13 (Page 9, Procedure 3-2-2) Approval Authority Matrix.
      *
      * @return array{level:string,tier:int,tech_report_required:bool,note:string}

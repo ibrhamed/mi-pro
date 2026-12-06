@@ -198,6 +198,9 @@ final class CatalogRepository
      * Resolves the price-list year of a work order and where it came from:
      *  - 'contract'    : the order's contract is in CONTRACT_PRICE_YEARS (authoritative, overrides the order field)
      *  - 'order_field' : unknown contract — falls back to work_orders.price_year (needs confirmation)
+     *  - 'unknown'     : unknown contract and no stored year (NULL): `year` = 2026 only as the provisional legacy
+     *                    pricing value — callers must show it as unknown (BOQ tab label, D-01) and never write a
+     *                    guessed year (site answers / migrations use contractPriceYear()).
      * `mismatch` is true when the order's stored price_year disagrees with its contract.
      *
      * @param array<string, mixed> $order
@@ -211,7 +214,10 @@ final class CatalogRepository
             $year = self::CONTRACT_PRICE_YEARS[$cno];
             return ['year' => $year, 'source' => 'contract', 'mismatch' => $field !== 0 && $field !== $year];
         }
-        return ['year' => $field === 2021 ? 2021 : 2026, 'source' => 'order_field', 'mismatch' => false];
+        if ($field !== 2021 && $field !== 2026) {
+            return ['year' => 2026, 'source' => 'unknown', 'mismatch' => false];
+        }
+        return ['year' => $field, 'source' => 'order_field', 'mismatch' => false];
     }
 
     /**

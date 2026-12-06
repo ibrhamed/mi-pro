@@ -18,6 +18,7 @@ declare(strict_types=1);
  *        (TrenchCalcEngine::syncSiteAnswerBoqRow — the same code the app now runs on every answer).
  *        wo_site_answers.item_code → the resolved code (answer time kept). Unknown year, code not in the contract's
  *        catalog, question not in site_questions, two answers on one item, approved order → exception, untouched.
+ *        «no» / zero answers get the question's code for the contract year too (no BOQ change).
  *     b. order 172 R-04 (docs/reports/order172_trench_review.md): trench rows 302 (= 237), 349/350/351 (= 303/304/305)
  *        and 352 (template mv_network_460, wrong for type 430) archived then removed — each guarded by id + order +
  *        content; content mismatch → exception, untouched. When trench rows were archived in this run, the BOQ rows the
@@ -147,8 +148,8 @@ $snapshot = static function (int $id) use ($pdo, $warnSig, $fmtQty): array {
 
 $r = [
     'answers_moved' => [], 'rows_synced' => [], 'archived_boq' => [], 'archived_trench' => [], 'trench_already' => [],
-    'trench_recalc' => ['archived' => [], 'generated' => []], 'archived_template' => [],
-    'exceptions' => [], 'totals_fixed' => [], 'rules_changed' => [], 'rules_evaluated' => 0, 'changed_orders' => [],
+    'trench_recalc' => ['archived' => [], 'generated' => [], 'review_carried' => []], 'archived_template' => [],
+    'exceptions' => [], 'totals_fixed' => [], 'rules_changed' => [], 'rules_evaluated' => 0, 'changed_orders' => [], 'unreviewed_172' => 0,
 ];
 $exception = static function (int $woId, string $woNumber, string $what, string $detail) use (&$r): void {
     $r['exceptions'][] = ['id' => $woId, 'wo_number' => $woNumber, 'what' => $what, 'detail' => $detail];
@@ -255,6 +256,32 @@ try {
         }
     }
 
+    // ---- 2a'. «no» / zero answers: the stored code follows the question's code for the contract year too (e.g. 172
+    //          Q-05 306010004 → 2026 306010005). No BOQ change (a «no» answer owns no row). Approved orders, unknown
+    //          contract years and questions not in site_questions are left as they are.
+    $noAnswers = $pdo->query("SELECT a.id, a.work_order_id, a.question_key, a.item_code, a.quantity, w.wo_number, w.contract_no, w.status
+        FROM wo_site_answers a JOIN work_orders w ON w.id = a.work_order_id
+        WHERE w.deleted_at IS NULL AND NOT (a.answer = 'yes' AND a.quantity > 0) ORDER BY a.work_order_id, a.question_key")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($noAnswers as $a) {
+        $qk = (string)$a['question_key'];
+        $q = $questions[$qk] ?? null;
+        $year = CatalogRepository::contractPriceYear($a);
+        if ($q === null || $year === null || (string)$a['status'] === 'approved') {
+            continue;
+        }
+        $code = SiteQuestionService::codeForYear($q, $year);
+        if ((string)$a['item_code'] === $code) {
+            continue;
+        }
+        $woId = (int)$a['work_order_id'];
+        $answerUpd->execute([':code' => $code, ':id' => (int)$a['id']]);
+        $r['answers_moved'][] = ['wo_id' => $woId, 'wo_number' => (string)$a['wo_number'], 'q' => $qk, 'old' => (string)$a['item_code'], 'new' => $code, 'qty' => (float)$a['quantity'], 'year' => $year, 'kept_id' => null, 'action' => 'no'];
+        $audit->log($woId, 'data.site_answer_recoded', null, 'system',
+            ['q_id' => $qk, 'item_code' => (string)$a['item_code'], 'answer' => 'no'],
+            ['q_id' => $qk, 'item_code' => $code, 'answer' => 'no', 'price_year' => $year],
+            "RN-007 / migration 011: كود إجابة «لا» للسؤال {$qk} اتنقل لكود سنة العقد {$year} (من غير تغيير في المقايسة)");
+    }
+
     // ---- 2b. order 172 R-04 trench rows (docs/reports/order172_trench_review.md)
     $trenchPlan = [
         302 => ['dup_of' => 237, 'reason' => 'R-04: مكرر من الصف 237 (نفس الكروكي والطول والطبقة — نقل الكروكي مرتين)'],
@@ -309,8 +336,8 @@ try {
     if ($r['archived_trench'] !== []) {
         $cb = $pdo->query('SELECT created_by FROM work_orders WHERE id = 172')->fetchColumn();
         $calc = $trench->calculateAndSyncBoq($tw, (int)$cb, '011');
-        $newRows = $pdo->query("SELECT id, item_code, quantity, contractor_line_total FROM wo_boq_items WHERE work_order_id = 172 AND source = 'rules' AND source_ref LIKE " . $pdo->quote(TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%') . ' ORDER BY item_code')->fetchAll(PDO::FETCH_ASSOC);
-        $r['trench_recalc'] = ['archived' => $calc['archived'] ?? [], 'generated' => $newRows];
+        $newRows = $pdo->query("SELECT id, item_code, quantity, contractor_line_total, verification_state FROM wo_boq_items WHERE work_order_id = 172 AND source = 'rules' AND source_ref LIKE " . $pdo->quote(TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%') . ' ORDER BY item_code')->fetchAll(PDO::FETCH_ASSOC);
+        $r['trench_recalc'] = ['archived' => $calc['archived'] ?? [], 'generated' => $newRows, 'review_carried' => $calc['review_carried'] ?? []];
         foreach ($calc['archived'] ?? [] as $row) {
             $audit->log($tw, 'data.boq_row_archived', null, 'system',
                 ['row_id' => (int)$row['id'], 'item_code' => $row['item_code'], 'quantity' => $row['quantity'], 'source' => $row['source'], 'source_ref' => $row['source_ref'], 'contractor_line_total' => $row['contractor_line_total']],
@@ -380,6 +407,7 @@ try {
         }
     }
 
+    $r['unreviewed_172'] = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND verification_state = 'auto_extracted'")->fetchColumn();
     $changes = count($r['answers_moved']) + count($r['rows_synced']) + count($r['archived_boq']) + count($r['archived_trench']) + count($r['totals_fixed']) + count($r['rules_changed'])
         + count($r['trench_recalc']['archived']) + count($r['archived_template']);
     if ($changes > 0) {
@@ -425,6 +453,8 @@ $L[] = '| صفوف إجابات اتصححت / اتضافت | ' . count($r['rows
 $L[] = '| صفوف مقايسة مكررة اتأرشفت واتشالت | ' . count($r['archived_boq']) . ' |';
 $L[] = '| صفوف حفر (R-04) اتأرشفت واتشالت | ' . count($r['archived_trench']) . ($r['trench_already'] !== [] ? ' (متأرشفة من قبل: ' . implode('، ', $r['trench_already']) . ')' : '') . ' |';
 $L[] = '| صفوف مقايسة من قواعد الحفر اتعاد حسابها (اتأرشف / اتولد) | ' . count($r['trench_recalc']['archived']) . ' / ' . count($r['trench_recalc']['generated']) . ' |';
+$L[] = '| صفوف اتولدت بنفس البند والكمية والسعر واتنقلت لها المراجعة البشرية | ' . count($r['trench_recalc']['review_carried']) . ' |';
+$L[] = '| صفوف أمر 172 لسه محتاجة مراجعة (auto_extracted) بعد التطبيق | ' . $r['unreviewed_172'] . ' |';
 $L[] = '| صفوف قالب mv_network_460 (أمر 172) اتأرشفت | ' . count($r['archived_template']) . ' |';
 $L[] = '| أوامر اتعاد تقييم قواعدها / اتغيرت تحذيراتها | ' . $r['rules_evaluated'] . ' / ' . count($r['rules_changed']) . ' |';
 $L[] = '| أوامر اتصحح إجماليها المخزن | ' . count($r['totals_fixed']) . ' |';
@@ -438,7 +468,8 @@ if ($r['answers_moved'] === []) {
     $L[] = '| الأمر | رقم الأمر | السؤال | الكود القديم | الكود الجديد | السنة | الكمية | صف المقايسة |';
     $L[] = '|---|---|---|---|---|---|---|---|';
     foreach ($r['answers_moved'] as $m) {
-        $L[] = "| {$m['wo_id']} | {$m['wo_number']} | {$m['q']} | {$m['old']} | **{$m['new']}** | {$m['year']} | {$fmtQty($m['qty'])} | #{$m['kept_id']} ({$m['action']}) |";
+        $L[] = "| {$m['wo_id']} | {$m['wo_number']} | {$m['q']} | {$m['old']} | **{$m['new']}** | {$m['year']} | {$fmtQty($m['qty'])} | "
+            . ($m['kept_id'] === null ? '— (إجابة «لا»: من غير صف)' : "#{$m['kept_id']} ({$m['action']})") . ' |';
     }
 }
 $L[] = '';
@@ -490,7 +521,7 @@ if ($r['trench_recalc']['archived'] === [] && $r['trench_recalc']['generated'] =
         $L[] = "| اتأرشف | {$x['id']} | {$x['item_code']} | {$fmtQty($x['quantity'])} | " . $n2($x['contractor_line_total']) . ' |';
     }
     foreach ($r['trench_recalc']['generated'] as $x) {
-        $L[] = "| اتولد (auto_extracted) | {$x['id']} | {$x['item_code']} | {$fmtQty($x['quantity'])} | " . $n2($x['contractor_line_total']) . ' |';
+        $L[] = '| اتولد (' . ($x['verification_state'] === 'user_reviewed' ? 'المراجعة البشرية اتنقلت — نفس البند والكمية والسعر' : 'auto_extracted — محتاج مراجعة') . ") | {$x['id']} | {$x['item_code']} | {$fmtQty($x['quantity'])} | " . $n2($x['contractor_line_total']) . ' |';
     }
 }
 $L[] = '';
@@ -562,5 +593,5 @@ echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 011 on DB={$d
     . ' rows_synced=' . count($r['rows_synced']) . ' boq_archived=' . count($r['archived_boq']) . ' trench_archived=' . count($r['archived_trench'])
     . ' trench_boq_recalc=' . count($r['trench_recalc']['archived']) . '/' . count($r['trench_recalc']['generated']) . ' template_archived=' . count($r['archived_template'])
     . ' totals_fixed=' . count($r['totals_fixed']) . ' rules_changed=' . count($r['rules_changed']) . '/' . $r['rules_evaluated']
-    . ' exceptions=' . count($r['exceptions']) . " ({$seconds}s)\n";
+    . ' exceptions=' . count($r['exceptions']) . ' review_carried=' . count($r['trench_recalc']['review_carried']) . ' unreviewed_172=' . $r['unreviewed_172'] . " ({$seconds}s)\n";
 echo 'report: ' . $reportFile . "\n";

@@ -245,7 +245,7 @@ $acWant = array_map(static fn($e) => $e[0], $acExpect);
 ksort($acWant);
 assertTrue($acAnsMap === $acWant && array_sum(array_column($acAns, 'quantity')) == 106, 'RN-007 / 011: order 172 answers kept (quantities untouched) and re-coded to the 2026 codes (' . json_encode($acAnsMap) . ')');
 $acRecoded = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.site_answer_recoded'")->fetchColumn();
-assertTrue($acRecoded === 7, "RN-007 / 011: every moved answer is audited old → new (data.site_answer_recoded = {$acRecoded})");
+assertTrue($acRecoded === 8, "RN-007 / 011: every moved answer (7 «yes» + the Q-05 «no») is audited old → new (data.site_answer_recoded = {$acRecoded})");
 $acTr = array_map('intval', $pdo->query('SELECT id FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
 $acTrArch = array_map('intval', $pdo->query("SELECT original_id FROM wo_trench_rows_archive WHERE work_order_id = 172 AND migration = '011' ORDER BY original_id")->fetchAll(PDO::FETCH_COLUMN));
 assertTrue($acTr === [237, 303, 304, 305] && $acTrArch === [302, 349, 350, 351, 352], 'R-04 / 011: order 172 trench duplicates 302, 349-351 and template row 352 archived; originals 237, 303-305 kept (' . json_encode([$acTr, $acTrArch]) . ')');
@@ -487,6 +487,7 @@ $adQs = array_column($pdo->query("SELECT * FROM site_questions WHERE q_id IN ('Q
 $adQok = count($adQs) === 4
     && str_contains((string)$adQs['Q-03']['question_text'], 'الجهد المتوسط') && $adQs['Q-03']['item_code_2021'] === '311000017' && $adQs['Q-03']['item_code_2026'] === '310000021'
     && str_contains((string)$adQs['Q-03B']['question_text'], 'الجهد المنخفض') && $adQs['Q-03B']['item_code_2021'] === '' && $adQs['Q-03B']['item_code_2026'] === '310000022' && (int)$adQs['Q-03B']['sort_order'] === 31
+    && $adQs['Q-03B']['wo_types'] === '*' && $adQs['Q-03B']['default_source'] === 'lv_cable'
     && str_contains((string)$adQs['Q-08']['question_text'], 'حديدية') && $adQs['Q-08']['item_code_2021'] === '308010101' && $adQs['Q-08']['item_code_2026'] === '307010101'
     && str_contains((string)$adQs['Q-08B']['question_text'], 'الألياف الزجاجية') && $adQs['Q-08B']['item_code_2021'] === '308010102' && $adQs['Q-08B']['item_code_2026'] === '307010102'
     && (int)$adQs['Q-08B']['sort_order'] === 81 && $adQs['Q-08B']['default_source'] === 'pillars_fiber';
@@ -538,8 +539,9 @@ assertTrue($adR8['action'] === 'added' && $adR8b['action'] === 'added' && $adR3b
 $adList = array_column($acSvc->listForOrderId($adWo), 'q_id');
 $adL = array_column($acSvc->listForOrderId($adWo), null, 'q_id');
 assertTrue(array_search('Q-08B', $adList, true) === array_search('Q-08', $adList, true) + 1 && array_search('Q-03B', $adList, true) === array_search('Q-03', $adList, true) + 1
-    && $adL['Q-03B']['item_code'] === '310000022' && $adL['Q-03B']['blocking'] === true && $adL['Q-08B']['item_code'] === '307010102',
-    'RN-015: each new option is listed right after its sibling (Q-03 → Q-03B, Q-08 → Q-08B) in the same site-questions box — no new screen');
+    && $adL['Q-03B']['item_code'] === '310000022' && $adL['Q-03B']['blocking'] === false && $adL['Q-08B']['item_code'] === '307010102' && $adL['Q-08B']['blocking'] === false
+    && $adL['Q-08']['blocking'] === true,
+    'RN-015 / RN-013: each new option is listed right after its sibling (Q-03 → Q-03B, Q-08 → Q-08B) in the same box; with no SAP evidence Q-03B / Q-08B are optional (non-blocking)');
 
 // 2021 order: fiberglass base = 308010102 @290; Q-03B has no 2021 item → answer recorded, no BOQ row, not blocking.
 $adWo21 = $abWoRepo->create(['wo_number' => '2026555518', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار 012 عقد 2021'], $abAdminId);
@@ -551,7 +553,7 @@ $adAns21 = $pdo->query("SELECT answer, quantity, item_code FROM wo_site_answers 
 $adGate21 = array_column($acSvc->checkApprovalGate($adWo21)['unanswered_questions'], 'q_id');
 assertTrue($adR21['action'] === 'added' && count($adRows21) === 1 && $adRows21[0]['item_code'] === '308010102' && abs((float)$adRows21[0]['contractor_unit_price'] - 290.0) < 0.001
     && $adL21['Q-03B']['item_code'] === '' && $adL21['Q-03B']['blocking'] === false && !in_array('Q-03B', $adGate21, true) && in_array('Q-08', $adGate21, true)
-    && $adR21lv['action'] === 'none' && is_array($adAns21) && $adAns21['answer'] === 'yes' && (float)$adAns21['quantity'] === 2.0,
+    && $adR21lv['action'] === 'no_item' && is_array($adAns21) && $adAns21['answer'] === 'yes' && (float)$adAns21['quantity'] === 2.0,
     'RN-015: 2021 order — Q-08B = 308010102 @290; Q-03B has no 2021 item: answer recorded, no BOQ row, never blocks approval (' . json_encode([$adR21lv['action'], $adRows21, $adAns21], JSON_UNESCAPED_UNICODE) . ')');
 
 // Suggestions: SAP fiberglass cabinets → Q-08B, the rest → Q-08; with no fiberglass in SAP the sketch count stays on steel.
@@ -562,6 +564,13 @@ $adS2 = array_column($acSvc->listForOrder($adOrd, [], [], [], [], [], ['pillars_
 assertTrue((float)$adS1['Q-08']['suggested_qty'] === 3.0 && (float)$adS1['Q-08B']['suggested_qty'] === 2.0 && (float)$adS1['Q-12']['suggested_qty'] === 5.0
     && (float)$adS2['Q-08']['suggested_qty'] === 5.0 && $adS2['Q-08B']['suggested_qty'] === null,
     'RN-015: suggestions split by cabinet type — SAP GRP/fiberglass → Q-08B (2), steel → Q-08 (3); no fiberglass in SAP → the sketch count (5) stays on steel');
+// RN-013: Q-08B blocks only when SAP issues a fiberglass cabinet; Q-03B (2026) only when SAP issues LV cable.
+$adLvMats = [['material_code' => '08111006', 'description' => 'CABLE,PWR,1KV,AL,4X185MM2', 'net_qty' => 120]];
+$adS3 = array_column($acSvc->listForOrder($adOrd, [], $adLvMats, [], [], [], []), null, 'q_id');
+$adS4 = array_column($acSvc->listForOrder($adOrd, [], [['material_code' => '8113005', 'description' => 'CABLE,PWR,15KV,CU,1X185MM2', 'net_qty' => 50]], [], [], [], []), null, 'q_id');
+assertTrue($adS1['Q-08B']['blocking'] === true && str_contains((string)$adS1['Q-08B']['evidence'], 'ألياف') && $adS2['Q-08B']['blocking'] === false && $adS2['Q-08B']['evidence'] === null
+    && $adS3['Q-03B']['blocking'] === true && str_contains((string)$adS3['Q-03B']['evidence'], 'جهد منخفض') && $adS4['Q-03B']['blocking'] === false && $adS1['Q-03B']['blocking'] === false,
+    'RN-013 / RN-015: Q-08B blocks only with a fiberglass cabinet in SAP, Q-03B only with LV cable in SAP (MV cable alone = optional)');
 
 // V-38 (RN-015 point 2): an answer stored on another item, or a question's BOQ row on another item → warning naming the
 // right code; re-saving the answer moves it to the question's code and the warning clears.
@@ -576,13 +585,134 @@ assertTrue(count($adE1) === 1 && $adE1[0]['severity'] === 'warning' && str_conta
     && str_contains($adE1[0]['message'], '310000022') && $adE2 === [] && $adFixed === '310000022',
     'RN-015 / V-38: an answer or a question row on the wrong item is flagged with the right code; re-saving the answer fixes it and the warning clears (' . ($adE1[0]['message'] ?? 'none') . ')');
 
-// The review tab shows Q-03B / Q-08B in the existing site-questions box, with no PHP warnings.
+// «yes» on a question with no item in the contract's year never takes the «no» / archive path: answer recorded, BOQ untouched.
+$adOwn = $acBoq->addItem($adWo21, ['contract_item_id' => null, 'item_code' => '310000022', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual', 'source_ref' => 'أسئلة الموقع (Q-03B)'], $abAdminId);
+$adNi = $acSvc->saveAnswer($adWo21, 'Q-03B', '', 'yes', 3.0, $abAdminId, 'admin');
+$adOwnLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$adOwn}")->fetchColumn();
+$adOwnArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id = {$adOwn}")->fetchColumn();
+assertTrue($adNi['action'] === 'no_item' && str_contains($adNi['message'], 'ما لوش بند تعاقدي') && $adOwnLeft === 1 && $adOwnArch === 0,
+    'Review 5a: «yes» with no year code records the answer and leaves the BOQ alone — the question row is not archived (' . $adNi['action'] . ')');
+$acBoq->deleteItem($adWo21, $adOwn);
+
+// Unknown contract year: no guessed code; the questions stay blocking, and a «yes» answer keeps blocking approval.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555520', '2026555521')")->execute();
+$adWoU = $abWoRepo->create(['wo_number' => '2026555520', 'wo_type' => '430', 'contract_no' => '9999999903', 'location' => 'اختبار سنة غير معروفة'], $abAdminId);
+$adOrdU = $pdo->query("SELECT * FROM work_orders WHERE id = {$adWoU}")->fetch();
+$adYiU = CatalogRepository::priceYearInfo($adOrdU);
+$adLU = array_column($acSvc->listForOrderId($adWoU), null, 'q_id');
+$adGU1 = $acSvc->checkApprovalGate($adWoU);
+$adResU = $acSvc->saveAnswer($adWoU, 'Q-02', '', 'yes', 2.0, $abAdminId, 'admin');
+$acSvc->bulkAnswerNo($adWoU, $abAdminId, 'admin', false);
+$adGU2 = $acSvc->checkApprovalGate($adWoU);
+$adLU2 = array_column($acSvc->listForOrderId($adWoU), null, 'q_id');
+assertTrue($adOrdU['price_year'] === null && $adYiU['source'] === 'unknown' && $adLU['Q-02']['item_code'] === '' && $adLU['Q-02']['year_unknown'] === true && $adLU['Q-02']['blocking'] === true
+    && $adGU1['blocked'] === true && $adResU['action'] === 'unknown_year' && $adLU2['Q-02']['pending_year'] === true
+    && $adGU2['blocked'] === true && array_column($adGU2['unanswered_questions'], 'q_id') === ['Q-02'] && str_contains($adGU2['message'], 'سنة عقد الأمر غير معروفة'),
+    'Review 2/3: unknown contract → price_year NULL (priceYearInfo «unknown»), no guessed codes, questions blocking; a «yes» answer keeps the approval gate closed until the contract year is known (' . $adGU2['message'] . ')');
+
+// Typed number lookup: a number whose only row is an OLAP 801 header is NOT reused for a detected 430 job.
+$adH801 = $abWoRepo->create(['wo_number' => '2026555521', 'wo_type' => '801', 'contract_no' => '', 'location' => ''], $abAdminId);
+$pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header' WHERE id = :id")->execute([':id' => $adH801]);
+$adRes430 = $abWoRepo->resolveByNumber('2026555521', '430');
+$adTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_ad_' . getmypid() . DIRECTORY_SEPARATOR . '2026555521_430';
+@mkdir($adTmp, 0775, true);
+$adIntake = new \MiPro\IntakeService($pdo, $root, $abWoRepo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo),
+    new BoqPreparationService($pdo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo), $acTrench, $acBoq, $acRules, new AuditLogger($pdo)));
+$adIng = $adIntake->ingestLocalFolder($adTmp, $abAdminId);
+@rmdir($adTmp);
+@rmdir(dirname($adTmp));
+$adHdr = $pdo->query("SELECT operational_stage, wo_type FROM work_orders WHERE id = {$adH801}")->fetch();
+$adNew = $pdo->query('SELECT wo_type, contract_no, price_year FROM work_orders WHERE id = ' . (int)$adIng['work_order_id'])->fetch();
+assertTrue($adRes430['id'] === null && $adRes430['candidates'] === 0 && $adRes430['other_types'] === 1 && (int)$adIng['work_order_id'] !== $adH801
+    && $adHdr['operational_stage'] === 'olap_header' && $adHdr['wo_type'] === '801' && $adNew['wo_type'] === '430' && $adNew['contract_no'] === '' && $adNew['price_year'] === null,
+    'Review 1: intake detecting 430 for a number whose only row is an OLAP 801 header creates the 430 order (no contract, year NULL) and leaves the 801 header untouched');
+// create() with no contract takes the contract of the staged OLAP job of that number AND type (→ reuses its header row)
+$adJob = $pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.deleted_at IS NULL AND w.operational_stage = 'olap_header' AND w.wo_type <> '' AND w.location = ''
+    AND (SELECT COUNT(DISTINCT o.contract_no) FROM olap_work_orders o WHERE o.wo_number = w.wo_number AND o.wo_type_code = w.wo_type) = 1
+    AND (SELECT COUNT(*) FROM work_orders x WHERE x.wo_number = w.wo_number AND x.wo_type = w.wo_type AND x.deleted_at IS NULL) = 1 ORDER BY w.id LIMIT 1")->fetch();
+$adJobId = is_array($adJob) ? $abWoRepo->create(['wo_number' => $adJob['wo_number'], 'wo_type' => $adJob['wo_type'], 'contract_no' => '', 'location' => ''], $abAdminId) : 0;
+if (is_array($adJob)) {
+    $pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header' WHERE id = :id")->execute([':id' => (int)$adJob['id']]);
+    $pdo->prepare('DELETE FROM wo_status_log WHERE work_order_id = :id AND user_id = :u ORDER BY id DESC LIMIT 1')->execute([':id' => (int)$adJob['id'], ':u' => $abAdminId]);
+}
+assertTrue(is_array($adJob) && $adJobId === (int)$adJob['id'],
+    'Review 1: create() with no contract takes the staged OLAP contract of the same number + type (' . (is_array($adJob) ? $adJob['wo_number'] . '/' . $adJob['wo_type'] . '/' . $adJob['contract_no'] : 'no sample') . ') and reuses that header');
+
+// calculateAndSyncBoq: archive + replace in one transaction that respects the caller's; an unchanged regenerated row keeps
+// its human review, a changed one does not.
+$acTrench->addTrenchRow($adWo, ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 1, 'length_m' => 40.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$adT2 = $acTrench->addTrenchRow($adWo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 25.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$adGenSql = "SELECT id, item_code, quantity, verification_state, notes FROM wo_boq_items WHERE work_order_id = {$adWo} AND source_ref LIKE 'توليد آلي بقواعد الحفريات%' ORDER BY item_code";
+$pdo->beginTransaction();
+$acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$adInTx = count($pdo->query($adGenSql)->fetchAll());
+$pdo->rollBack();
+$adAfterRb = count($pdo->query($adGenSql)->fetchAll());
+$adC1 = $acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$acBoq->verifyAllAutoItems($adWo, $abAdminId);
+$adC2 = $acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$adG2 = $pdo->query($adGenSql)->fetchAll();
+$adQty2 = array_column($adG2, 'quantity', 'item_code');
+$pdo->prepare('UPDATE wo_trench_rows SET length_m = 60 WHERE id = :id')->execute([':id' => $adT2]);
+$acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$adG3 = $pdo->query($adGenSql)->fetchAll();
+$adRuleOk = true;
+$adChanged = 0;
+foreach ($adG3 as $g) {
+    $same = isset($adQty2[$g['item_code']]) && abs((float)$adQty2[$g['item_code']] - (float)$g['quantity']) < 0.0005;
+    $adChanged += $same ? 0 : 1;
+    $adRuleOk = $adRuleOk && ($same ? $g['verification_state'] === 'user_reviewed' && str_contains((string)$g['notes'], 'المراجعة منقولة') : $g['verification_state'] === 'auto_extracted');
+}
+assertTrue($adInTx > 0 && $adAfterRb === 0 && $adC1['generated'] > 0 && count($adC2['review_carried']) === $adC1['generated']
+    && array_unique(array_column($adG2, 'verification_state')) === ['user_reviewed'] && $adRuleOk && $adChanged > 0 && $adChanged < count($adG3),
+    'Review 5d / carry-over: calculateAndSyncBoq joins the caller transaction (rollback leaves nothing); an unchanged regenerated row keeps its review (noted), a row whose quantity changed is unreviewed (' . json_encode([$adInTx, $adC1['generated'], count($adC2['review_carried']), $adChanged, count($adG3)]) . ')');
+
+// 011: «no» answers follow the contract-year code too (172 Q-05 → 2026 306010005); trench rows regenerated unchanged on
+// 172 kept the review of the row they replaced.
+$ad172Q5 = $pdo->query("SELECT item_code, answer FROM wo_site_answers WHERE work_order_id = 172 AND question_key = 'Q-05'")->fetch();
+$ad172Arch = [];
+foreach ($pdo->query("SELECT row_json FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '011'")->fetchAll(PDO::FETCH_COLUMN) as $j) {
+    $jr = json_decode((string)$j, true);
+    if (str_starts_with((string)($jr['source_ref'] ?? ''), 'توليد آلي بقواعد الحفريات') && ($jr['verification_state'] ?? '') === 'user_reviewed') {
+        $ad172Arch[$jr['item_code'] . '|' . round((float)$jr['quantity'], 3)] = true;
+    }
+}
+$ad172Carry = true;
+foreach ($pdo->query("SELECT item_code, quantity, verification_state FROM wo_boq_items WHERE work_order_id = 172 AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll() as $g) {
+    $ad172Carry = $ad172Carry && (isset($ad172Arch[$g['item_code'] . '|' . round((float)$g['quantity'], 3)]) === ($g['verification_state'] === 'user_reviewed'));
+}
+assertTrue(is_array($ad172Q5) && $ad172Q5['answer'] === 'no' && $ad172Q5['item_code'] === '306010005' && $ad172Carry,
+    'Review 5c / carry-over: 011 re-codes «no» answers (172 Q-05 → 306010005) and 172 trench rows regenerated with the same code + quantity kept their review, changed ones are unreviewed');
+
+// 012 never re-evaluates an approved (locked) order, even when V-38 flags it.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555522'")->execute();
+$adAp = $abWoRepo->create(['wo_number' => '2026555522', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار معتمد'], $abAdminId);
+$pdo->prepare("INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by) VALUES (:wo, 'Q-02', '311000016', 'yes', 1, :u)")->execute([':wo' => $adAp, ':u' => $abAdminId]);
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $adAp]);
+$adOutAp = [];
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/012_site_question_split.php') . ' 2>&1', $adOutAp, $adCode);
+file_put_contents($adApplyFile, $adApply);
+$adLineAp = implode(' ', $adOutAp);
+$adApWarn = (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = {$adAp}")->fetchColumn();
+assertTrue($adCode === 0 && str_contains($adLineAp, 'v38_flagged=1 orders_reevaluated=0') && $adApWarn === 0,
+    'Review 5f: 012 reports V-38 on an approved order but never re-evaluates it (' . $adLineAp . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b, :c)')->execute([':a' => $adAp, ':b' => $adWoU, ':c' => $adH801]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => (int)$adIng['work_order_id']]);
+
+// The review tab shows Q-03B / Q-08B in the existing site-questions box, with no PHP warnings; an empty posted code is
+// accepted for a question without a year code; a lock / missing-order error is a flash message, not a 500.
 $adCk = tempnam(sys_get_temp_dir(), 'adCk_');
 $adLg = hReq($baseUrl . '/login', $adCk);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $adLg['body'], $adMl);
 hReq($baseUrl . '/login', $adCk, ['_csrf_token' => $adMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
 $adPage = hReq($baseUrl . '/orders/' . $adWo21 . '?tab=review', $adCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $adPage['body'], $adMc);
+$adPost13 = hReq($baseUrl . '/orders/' . $adWo21 . '/site-questions/answer', $adCk, ['_csrf_token' => $adMc[1] ?? '', 'question_key' => 'Q-13', 'item_code' => '', 'answer' => 'yes', 'quantity' => '1']);
+$adA13 = $pdo->query("SELECT answer FROM wo_site_answers WHERE work_order_id = {$adWo21} AND question_key = 'Q-13'")->fetchColumn();
+$adPostMissing = hReq($baseUrl . '/orders/999999999/site-questions/answer', $adCk, ['_csrf_token' => $adMc[1] ?? '', 'question_key' => 'Q-02', 'item_code' => '310000020', 'answer' => 'yes', 'quantity' => '1']);
 @unlink($adCk);
+assertTrue($adPost13['code'] === 302 && $adA13 === 'yes' && $adPostMissing['code'] === 302,
+    'Review 5b / 5e: an empty posted code is accepted for a question without a year code (Q-13 saved); a missing / locked order on the answer route is a flash message (HTTP ' . $adPostMissing['code'] . '), not a 500');
 assertTrue($adPage['code'] === 200 && str_contains($adPage['body'], 'Q-03B') && str_contains($adPage['body'], 'Q-08B') && str_contains($adPage['body'], 'الألياف الزجاجية')
     && preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|\b(Warning|Notice|Deprecated): .* on line \d+/u', $adPage['body']) !== 1,
     'RN-015: the review tab lists Q-03B / Q-08B inside the existing «أسئلة الموقع» box, no PHP warnings (HTTP ' . $adPage['code'] . ')');

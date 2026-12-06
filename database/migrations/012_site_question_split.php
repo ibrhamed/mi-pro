@@ -5,15 +5,19 @@ declare(strict_types=1);
  * MI PRO Migration 012 — RN-015 (owner decision; Phase 1 step 9, applied right after 011): unambiguous site questions.
  *
  *  - Q-03  → MV insulation test only: text «… لكابل الجهد المتوسط», codes unchanged (2026 310000021 / 2021 311000017).
- *  - Q-03B → NEW, LV insulation test 310000022. New in the 2026 contract (2026 file sheet «المقارنة» r714 = «new»,
+ *  - Q-03B → NEW, LV insulation test 310000022, on every order type, OPTIONAL: blocks approval only when the order's SAP
+ *            issue has LV cable (default_source 'lv_cable', SiteQuestionService::EVIDENCE_GATED_SOURCES — RN-013). New in the 2026 contract (2026 file sheet «المقارنة» r714 = «new»,
  *            «العقد الموحد» r587 = 120); the 2021 contract has no such item (2021_عقد الكهرباء.xlsx: MV only, r580)
  *            → 2021 code '' = the answer is recorded without a BOQ row (like the other no-item questions).
  *  - Q-08  → steel mini-pillar base (2026 307010101 / 2021 308010101); text says «حديدية».
  *  - Q-08B → NEW, fiberglass mini-pillar base (2026 307010102 = 344, «العقد الموحد» r427 / 2021 308010102 = 290,
  *            2021_عقد الكهرباء.xlsx r446), shown right after Q-08 (sort 81) — «نفس السؤال بخيارين», no new screen.
+ *            OPTIONAL: blocks approval only when SAP issues a fiberglass cabinet (default_source 'pillars_fiber').
  *    Existing answers are not touched (order 172's Q-08 = 32 stays on steel until SAP / attachments show fiberglass).
  *  - Rule V-38 registered (RN-015 point 2: a «yes» answer or its BOQ row on an item other than the question's code for
- *    the order's contract year → warning with the right code). Orders it flags now are re-evaluated (expected 0 after 011).
+ *    the order's contract year → warning with the right code). Orders it flags now are re-evaluated (expected 0 after 011;
+ *    approved orders are never re-evaluated). The report counts the orders that get a NEW blocking question (Q-03B /
+ *    Q-08B with evidence, unanswered).
  *
  * Checked first (abort otherwise): 005 applied (Q-03 / Q-08 codes) and the catalog rows / prices match the contract files.
  * Definitions come from SiteQuestionService::DEFAULT_QUESTIONS and RuleRegistry::canonicalDefinition('V-38') (one source).
@@ -27,6 +31,8 @@ $rootDir = dirname(__DIR__, 2);
 require_once $rootDir . '/src/bootstrap.php';
 
 use MiPro\AuditLogger;
+use MiPro\BoqRepository;
+use MiPro\CatalogRepository;
 use MiPro\Database;
 use MiPro\RuleRegistry;
 use MiPro\RulesEngine;
@@ -98,7 +104,9 @@ if (count($defs) !== 4 || $ruleDef === null) {
 $audit = new AuditLogger($pdo);
 $rules = new RulesEngine($pdo);
 $t0 = microtime(true);
-$r = ['updated' => [], 'added' => [], 'rule_registered' => 0, 'flagged' => [], 'reevaluated' => [], 'q08_answers' => []];
+$r = ['updated' => [], 'added' => [], 'rule_registered' => 0, 'flagged' => [], 'reevaluated' => [], 'q08_answers' => [], 'new_blocking' => [], 'orders_checked' => 0];
+$catalogRepo = new CatalogRepository($pdo);
+$sqService = new SiteQuestionService($pdo, $catalogRepo, new BoqRepository($pdo), $audit);
 $fields = ['question_text', 'item_code_2021', 'item_code_2026', 'unit', 'wo_types', 'source_hint', 'default_source', 'allows_no', 'sort_order'];
 
 $pdo->beginTransaction();
@@ -162,9 +170,19 @@ try {
         if ($issues !== []) {
             $r['flagged'][] = ['id' => (int)$id, 'wo_number' => (string)$order['wo_number'], 'issues' => $issues];
             $hasV38 = (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = " . (int)$id . " AND rule_code = 'V-38'")->fetchColumn();
-            if ($hasV38 === 0) {
+            if ($hasV38 === 0 && (string)$order['status'] !== 'approved') { // an approved (locked) order is never re-evaluated
                 $rules->evaluate((int)$id);
                 $r['reevaluated'][] = (int)$id;
+            }
+        }
+    }
+    // RN-013: orders that get a NEW blocking question (Q-03B / Q-08B blocking on evidence, unanswered)
+    $boqOrders = $pdo->query("SELECT id, wo_number, status FROM work_orders WHERE deleted_at IS NULL AND COALESCE(operational_stage, '') <> 'olap_header' AND status <> 'approved' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($boqOrders as $o) {
+        $r['orders_checked']++;
+        foreach ($sqService->listForOrderId((int)$o['id']) as $q) {
+            if (in_array($q['q_id'], ['Q-03B', 'Q-08B'], true) && $q['blocking'] && !$q['answered']) {
+                $r['new_blocking'][] = ['id' => (int)$o['id'], 'wo_number' => (string)$o['wo_number'], 'q' => $q['q_id'], 'evidence' => (string)$q['evidence']];
             }
         }
     }
@@ -211,6 +229,7 @@ $L[] = '| أسئلة اتضافت | ' . count($r['added']) . ' |';
 $L[] = '| قاعدة V-38 اتسجلت | ' . $r['rule_registered'] . ' |';
 $L[] = '| أوامر عليها V-38 (إجابة / صف على بند غلط) | ' . count($r['flagged']) . ' |';
 $L[] = '| أوامر اتعاد تقييم قواعدها | ' . count($r['reevaluated']) . ' |';
+$L[] = '| أوامر عليها سؤال جديد مانع (Q-03B / Q-08B بدليل من SAP) | ' . count(array_unique(array_column($r['new_blocking'], 'id'))) . ' من ' . $r['orders_checked'] . ' |';
 $L[] = '';
 $L[] = '## الأسئلة بعد التطبيق';
 $L[] = '';
@@ -255,6 +274,18 @@ if ($r['flagged'] === []) {
     }
 }
 $L[] = '';
+$L[] = '## الأسئلة الجديدة المانعة (Q-03B / Q-08B بدليل) — الباقي اختياري';
+$L[] = '';
+if ($r['new_blocking'] === []) {
+    $L[] = 'لا شيء — مفيش أمر صرفيته فيها كابل جهد منخفض أو كبينة فايبر من غير إجابة؛ السؤالين اختياريين في كل الأوامر.';
+} else {
+    $L[] = '| الأمر | رقم الأمر | السؤال | الدليل |';
+    $L[] = '|---|---|---|---|';
+    foreach ($r['new_blocking'] as $b) {
+        $L[] = "| {$b['id']} | {$b['wo_number']} | {$b['q']} | {$b['evidence']} |";
+    }
+}
+$L[] = '';
 $L[] = '## إجابات Q-08 الموجودة (فضلت على الحديد)';
 $L[] = '';
 if ($r['q08_answers'] === []) {
@@ -267,7 +298,7 @@ if ($r['q08_answers'] === []) {
     }
 }
 $L[] = '';
-$L[] = '- ملاحظة: Q-03B وQ-08B أسئلة جديدة بتمنع الاعتماد لحد ما تتجاوب (بكمية أو «لا»)، زي باقي الأسئلة اللي ليها بند. Q-03B في أوامر عقد 2021 ما لوش بند، فبيظهر للمعلومة بس وما بيمنعش الاعتماد.';
+$L[] = '- ملاحظة: Q-03B وQ-08B اختياريين (بيظهروا من غير ما يمنعوا الاعتماد)، وبيبقوا إلزاميين بس لو صرفية SAP للأمر فيها كابل جهد منخفض (Q-03B) أو كبينة ألياف زجاجية (Q-08B). Q-03B في أوامر عقد 2021 ما لوش بند خالص.';
 $reportDir = $rootDir . '/docs/reports';
 if (!is_dir($reportDir)) {
     mkdir($reportDir, 0775, true);
@@ -277,5 +308,5 @@ file_put_contents($reportFile, implode("\n", $L) . "\n");
 
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 012 on DB={$dbName}: questions_updated=" . count($r['updated'])
     . ' questions_added=' . count($r['added']) . ' rule_registered=' . $r['rule_registered'] . ' v38_flagged=' . count($r['flagged'])
-    . ' orders_reevaluated=' . count($r['reevaluated']) . " ({$seconds}s)\n";
+    . ' orders_reevaluated=' . count($r['reevaluated']) . ' new_blocking_orders=' . count(array_unique(array_column($r['new_blocking'], 'id'))) . '/' . $r['orders_checked'] . " ({$seconds}s)\n";
 echo 'report: ' . $reportFile . "\n";

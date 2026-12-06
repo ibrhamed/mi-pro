@@ -37,9 +37,11 @@ $advisoryWarnings = array_values(array_filter($warnings, static fn(array $w): bo
 
 $unansweredQs = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered'])));
 $answeredQs   = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => !empty($q['answered'])));
+// RN-013: optional questions (no item / evidence-gated Q-03B, Q-08B without evidence) are shown but never counted as «المطلوب منك»
+$blockingUnansweredQs = array_values(array_filter($unansweredQs, static fn(array $q): bool => ($q['blocking'] ?? true) !== false));
 $suggestedABCount = count(array_filter($unansweredQs, static fn(array $q): bool => in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) && (float)($q['suggested_qty'] ?? 0) > 0));
 
-$remainingItemsCount = count($blockingWarnings) + count($unansweredQs) + count($unverifiedBoqItems);
+$remainingItemsCount = count($blockingWarnings) + count($blockingUnansweredQs) + count($unverifiedBoqItems);
 $topSuggestions = array_slice($smartSuggestions, 0, 12);
 $extraSuggestions = array_slice($smartSuggestions, 12);
 
@@ -59,7 +61,7 @@ foreach ($blockingWarnings as $bw) {
         'cta'     => 'اذهب لمعالجة المانع ↓',
     ];
 }
-foreach ($unansweredQs as $uq) {
+foreach ($blockingUnansweredQs as $uq) {
     $qSug = (float)($uq['suggested_qty'] ?? 0);
     $decisionQueue[] = [
         'kind'    => 'question',
@@ -344,9 +346,15 @@ if ($unverifiedBoqItems !== []) {
                                         </span>
                                     <?php endif; ?>
                                     <strong><?= Security::e((string)$sq['question_text']) ?></strong>
+                                    <?php if (empty($sq['blocking'])): ?>
+                                        <span class="badge badge-neutral">اختياري</span>
+                                    <?php endif; ?>
                                 </div>
                                 <span class="form-hint">
                                     <?= Security::e((string)$sq['source_hint']) ?>
+                                    <?php if (!empty($sq['evidence'])): ?>
+                                        · <strong><?= Security::e((string)$sq['evidence']) ?></strong>
+                                    <?php endif; ?>
                                     <?php if (!empty($sq['suggested_basis'])): ?>
                                         · <strong><?= Security::e((string)$sq['suggested_basis']) ?></strong>
                                     <?php endif; ?>

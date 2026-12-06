@@ -89,7 +89,9 @@ final class RulesEngine
         // -----------------------------------------------------------------
         $missingMeta = [];
         if (trim((string)$order['contract_no']) === '') {
-            $missingMeta[] = 'رقم العقد';
+            $missingMeta[] = 'رقم العقد (سنة الأسعار غير معروفة — الأسعار مؤقتة على 2026)';
+        } elseif (CatalogRepository::contractPriceYear($order) === null) {
+            $missingMeta[] = 'سنة أسعار العقد ' . trim((string)$order['contract_no']) . ' (عقد غير معروف — الأسعار مؤقتة على 2026، وإجابات أسئلة الموقع ما بتضيفش بنود)';
         }
         if (trim((string)$order['location']) === '') {
             $missingMeta[] = 'الموقع';
