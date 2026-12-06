@@ -405,6 +405,41 @@ final class CatalogRepository
         return 'inserted';
     }
 
+    /**
+     * upsert() that keeps what was not given and reports the price change it made (1.11: automatic repricing of
+     * open orders). A NULL field = «not given» (an empty form field / import cell, or a column the file does not
+     * have): on an UPDATE the existing value is kept — an empty cell is never an official 0 and never overwrites a
+     * catalog price; on an INSERT the defaults apply (contractor 0, consultant = contractor price as the form says,
+     * unit «عدد», category «عام», types «*»). change = NULL when neither price changed; before = the catalog row before
+     * the save (NULL for a new item), after = the row after it.
+     *
+     * @param array{item_code:string,description:string,unit:?string,category:?string,contractor_price:?float,consultant_price:?float,wo_types:?string} $data
+     * @return array{action:string, change:array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}|null}
+     */
+    public function upsertTracked(array $data): array
+    {
+        $before = $this->findByCode($data['item_code'], true);
+        $keep = static fn(string $k, mixed $default): mixed => $data[$k] ?? ($before !== null ? $before[$k] : $default);
+        $contractor = (float)$keep('contractor_price', 0.0);
+        $data = [
+            'item_code'        => $data['item_code'],
+            'description'      => $data['description'],
+            'unit'             => (string)$keep('unit', 'عدد'),
+            'category'         => (string)$keep('category', 'عام'),
+            'contractor_price' => max(0.0, $contractor),
+            'consultant_price' => max(0.0, (float)$keep('consultant_price', $contractor)),
+            'wo_types'         => (string)$keep('wo_types', '*'),
+        ];
+        $action = $this->upsert($data);
+        $after = $this->findByCode($data['item_code'], true);
+        if ($after === null) {
+            return ['action' => $action, 'change' => null];
+        }
+        $p = static fn(?array $r, string $k): ?float => $r !== null && $r[$k] !== null ? round((float)$r[$k], 2) : null;
+        $changed = $p($before, 'contractor_price') !== $p($after, 'contractor_price') || $p($before, 'consultant_price') !== $p($after, 'consultant_price');
+        return ['action' => $action, 'change' => $changed ? ['catalog_id' => (int)$after['id'], 'item_code' => (string)$after['item_code'], 'before' => $before, 'after' => $after] : null];
+    }
+
     public function delete(int $id): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM contract_items WHERE id = :id');
@@ -414,108 +449,139 @@ final class CatalogRepository
     /**
      * Imports contract items from parsed spreadsheet rows (.xlsx / .csv).
      *
+     * Review of 1.11 (H1 / H2 / M1):
+     *  - columns are taken ONLY from a recognized header row (رقم البند / الوصف / الوحدة / التصنيف / سعر المقاول /
+     *    سعر الاستشاري / أنواع الأوامر, or the English names) — never by position: a file without the price header has
+     *    no price column (an unrelated column such as «402,430» is never read as a price). No header row → error;
+     *  - an empty cell / a missing column keeps the existing value of an existing item (upsertTracked);
+     *  - a price cell is checked with Helpers::parseUserNumber: an invalid value («12,5», «abc», a negative) rejects
+     *    that whole row, reported with its row number in `rejected`;
+     *  - all accepted rows are written in ONE transaction (all or none): a database error saves nothing.
+     *
      * @param array<int, array<int, string>> $rows
-     * @return array{inserted:int,updated:int,skipped:int}
+     * @return array{inserted:int,updated:int,skipped:int,changes:array<int, array<string, mixed>>,rejected:array<int, string>}
+     * @throws \InvalidArgumentException when the file has no recognizable header row
      */
     public function importRows(array $rows): array
     {
         $inserted = 0;
         $updated = 0;
         $skipped = 0;
+        $changes = [];
+        $rejected = [];
 
         if ($rows === []) {
-            return ['inserted' => 0, 'updated' => 0, 'skipped' => 0];
+            return ['inserted' => 0, 'updated' => 0, 'skipped' => 0, 'changes' => [], 'rejected' => []];
         }
 
-        // Auto-detect header column indices
+        // Header row: the first row that names the code and the description columns (within the first 10 rows)
         $headerIdx = -1;
-        $map = [
-            'code'             => 0,
-            'description'      => 1,
-            'unit'             => 2,
-            'category'         => 3,
-            'contractor_price' => 4,
-            'consultant_price' => 5,
-            'wo_types'         => 6,
-        ];
-
-        foreach ($rows as $rIdx => $row) {
-            $joined = mb_strtolower(implode(' | ', $row), 'UTF-8');
-            if (
-                str_contains($joined, 'code')
-                || str_contains($joined, 'item')
-                || str_contains($joined, 'البند')
-                || str_contains($joined, 'الوصف')
-            ) {
-                $headerIdx = $rIdx;
-                $detected = [];
-                foreach ($row as $cIdx => $cell) {
-                    $c = mb_strtolower(trim($cell), 'UTF-8');
-                    if (str_contains($c, 'كود') || str_contains($c, 'رقم البند') || str_contains($c, 'code') || $c === 'البند') {
-                        $detected['code'] = $cIdx;
-                    } elseif (str_contains($c, 'وصف') || str_contains($c, 'بيان') || str_contains($c, 'desc')) {
-                        $detected['description'] = $cIdx;
-                    } elseif (str_contains($c, 'وحد') || str_contains($c, 'unit')) {
-                        $detected['unit'] = $cIdx;
-                    } elseif (str_contains($c, 'تصنيف') || str_contains($c, 'فئة') || str_contains($c, 'cat')) {
-                        $detected['category'] = $cIdx;
-                    } elseif (str_contains($c, 'مقاول') || str_contains($c, 'contractor') || str_contains($c, 'سعر الوحدة') || $c === 'السعر' || $c === 'price') {
-                        $detected['contractor_price'] = $cIdx;
-                    } elseif (str_contains($c, 'استشاري') || str_contains($c, 'consultant')) {
-                        $detected['consultant_price'] = $cIdx;
-                    } elseif (str_contains($c, 'نوع') || str_contains($c, 'wo_type') || str_contains($c, 'types')) {
-                        $detected['wo_types'] = $cIdx;
-                    }
+        $map = [];
+        foreach (array_slice($rows, 0, 10, true) as $rIdx => $row) {
+            $detected = [];
+            foreach ($row as $cIdx => $cell) {
+                $c = mb_strtolower(trim((string)$cell), 'UTF-8');
+                if ($c === '') {
+                    continue;
                 }
-                if (isset($detected['code'], $detected['description'])) {
-                    $map = array_merge($map, $detected);
+                if (str_contains($c, 'كود') || str_contains($c, 'رقم البند') || str_contains($c, 'code') || $c === 'البند') {
+                    $key = 'code';
+                } elseif (str_contains($c, 'وصف') || str_contains($c, 'بيان') || str_contains($c, 'desc')) {
+                    $key = 'description';
+                } elseif (str_contains($c, 'وحد') || str_contains($c, 'unit')) {
+                    $key = 'unit';
+                } elseif (str_contains($c, 'تصنيف') || str_contains($c, 'فئة') || str_contains($c, 'cat')) {
+                    $key = 'category';
+                } elseif (str_contains($c, 'مقاول') || str_contains($c, 'contractor') || str_contains($c, 'سعر الوحدة') || $c === 'السعر' || $c === 'price') {
+                    $key = 'contractor_price';
+                } elseif (str_contains($c, 'استشاري') || str_contains($c, 'consultant')) {
+                    $key = 'consultant_price';
+                } elseif (str_contains($c, 'نوع') || str_contains($c, 'أنواع') || str_contains($c, 'انواع') || str_contains($c, 'wo_type') || str_contains($c, 'types')) {
+                    $key = 'wo_types';
+                } else {
+                    continue;
                 }
+                $detected[$key] ??= (int)$cIdx;
+            }
+            if (isset($detected['code'], $detected['description'])) {
+                $headerIdx = (int)$rIdx;
+                $map = $detected;
                 break;
             }
         }
+        if ($headerIdx < 0) {
+            throw new \InvalidArgumentException('الملف مافيهوش صف عناوين معروف (رقم البند، الوصف، …) — استخدم «تحميل قالب Excel». الأعمدة بتتقرا بأسمائها بس، مش بترتيبها.');
+        }
 
-        $startRow = $headerIdx >= 0 ? $headerIdx + 1 : 0;
-
-        for ($i = $startRow; $i < count($rows); $i++) {
-            $row = $rows[$i];
-            $code = trim((string)($row[$map['code']] ?? ''));
-            $desc = trim((string)($row[$map['description']] ?? ''));
-
-            if ($code === '' || $desc === '') {
-                $skipped++;
-                continue;
+        $cell = static function (array $row, string $key) use ($map): ?string {
+            if (!isset($map[$key])) {
+                return null; // column not in the file
             }
+            $v = trim((string)($row[$map[$key]] ?? ''));
+            return $v !== '' ? $v : null;
+        };
 
-            $unit = trim((string)($row[$map['unit']] ?? '')) ?: 'عدد';
-            $category = trim((string)($row[$map['category']] ?? '')) ?: 'عام';
-            $contractorPrice = self::parseNumber((string)($row[$map['contractor_price']] ?? '0'));
-            $consultantRaw = $row[$map['consultant_price']] ?? '';
-            $consultantPrice = trim((string)$consultantRaw) !== ''
-                ? self::parseNumber((string)$consultantRaw)
-                : $contractorPrice;
-            $woTypes = trim((string)($row[$map['wo_types']] ?? '')) ?: '*';
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $count = count($rows);
+            for ($i = $headerIdx + 1; $i < $count; $i++) {
+                $row = $rows[$i];
+                $rowNo = $i + 1; // spreadsheet row number
+                $code = (string)$cell($row, 'code');
+                $desc = (string)$cell($row, 'description');
+                if ($code === '' || $desc === '') {
+                    $skipped++;
+                    continue;
+                }
+                try {
+                    $contractorPrice = Helpers::parseUserNumber($cell($row, 'contractor_price'), 'سعر المقاول');
+                    $consultantPrice = Helpers::parseUserNumber($cell($row, 'consultant_price'), 'سعر الاستشاري');
+                } catch (\InvalidArgumentException $e) {
+                    $rejected[] = 'صف ' . $rowNo . ' (' . Helpers::strSub($code, 0, 40) . '): ' . $e->getMessage();
+                    continue;
+                }
+                $unit = $cell($row, 'unit');
+                $category = $cell($row, 'category');
+                $woTypes = $cell($row, 'wo_types');
 
-            $res = $this->upsert([
-                'item_code'        => Helpers::strSub($code, 0, 40),
-                'description'      => Helpers::strSub($desc, 0, 500),
-                'unit'             => Helpers::strSub($unit, 0, 40),
-                'category'         => Helpers::strSub($category, 0, 100),
-                'contractor_price' => max(0.0, $contractorPrice),
-                'consultant_price' => max(0.0, $consultantPrice),
-                'wo_types'         => Helpers::strSub($woTypes, 0, 100),
-            ]);
+                $tracked = $this->upsertTracked([
+                    'item_code'        => Helpers::strSub($code, 0, 40),
+                    'description'      => Helpers::strSub($desc, 0, 500),
+                    'unit'             => $unit !== null ? Helpers::strSub($unit, 0, 40) : null,
+                    'category'         => $category !== null ? Helpers::strSub($category, 0, 100) : null,
+                    'contractor_price' => $contractorPrice,
+                    'consultant_price' => $consultantPrice,
+                    'wo_types'         => $woTypes !== null ? Helpers::strSub($woTypes, 0, 100) : null,
+                ]);
 
-            if ($res === 'inserted') {
-                $inserted++;
-            } else {
-                $updated++;
+                if ($tracked['action'] === 'inserted') {
+                    $inserted++;
+                } else {
+                    $updated++;
+                }
+                if ($tracked['change'] !== null) {
+                    $changes[] = $tracked['change'];
+                }
             }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
         }
 
         return [
             'inserted' => $inserted,
             'updated'  => $updated,
             'skipped'  => $skipped,
+            'changes'  => $changes, // price changes (1.11: rows of open orders still on the old price are repriced)
+            'rejected' => $rejected,
         ];
     }
 

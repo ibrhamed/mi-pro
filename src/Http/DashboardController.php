@@ -36,6 +36,7 @@ final class DashboardController
             $renderPage('today/index', [
                 'pageTitle'  => 'عملي اليوم',
                 'cards'      => $dashRepo->getTodayDecisionCards(24),
+                'decision'   => $dashRepo->getTodayDecisionSummary(), // B6: counts over ALL orders, not the 24 cards
                 'recentAuto' => $dashRepo->getRecentAutoActivity(12),
                 'pipeline'   => $woRepo->getExecutivePipelineSummary(),
             ], 'today');

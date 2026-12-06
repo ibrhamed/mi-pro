@@ -16,6 +16,25 @@ use PDO;
  */
 final class SmartSuggestionEngine
 {
+    /**
+     * Quick-generator scenarios (one list for the form and the route). Step 1.11: the order's scenario is preselected
+     * from the type dictionary (olap_wo_types.boq_scenario) — never a hard-coded default.
+     */
+    public const SCENARIO_PRESETS = [
+        'mv_network_460'  => 'استبدال / تمديد شبكة جهد متوسط (460 / 441)',
+        'lv_service_402'  => 'إيصال خدمة / عدادات جهد منخفض (402 / 804)',
+        'lv_feeder_430'   => 'تعزيز مغذي جهد منخفض 300مم² (430)',
+        'substation_450'  => 'ربط محطة / محول + مواسير عبور (450)',
+        'fault_repair_mv' => 'طوارئ / إصلاح عطل كابل ج.متوسط (490 / 434)',
+        'fault_repair_lv' => 'طوارئ / إصلاح عطل كابل ج.منخفض (490)',
+    ];
+
+    /**
+     * Step 1.11 (USER_INPUT_AUDIT #17): LV feeder allowance per joint = 2.5 m per end × 2 ends — the owner's rule
+     * (docs/MASTER_PROMPT.md, phase 4-أ step 5; docs/SMART_LINKS_REQUEST.md). Applied, not typed per order.
+     */
+    public const LV_ALLOWANCE_PER_JOINT_M = 5.0;
+
     /** Mandatory short rejection reasons (§4.2 & §7 Learning Engine) */
     public const REJECTION_REASONS = [
         'غير منفَّذ',
@@ -1132,14 +1151,16 @@ final class SmartSuggestionEngine
         $priceYear = CatalogRepository::detectPriceYear($order);
         $woType = trim((string)($order['wo_type'] ?? ''));
 
-        $lengthM = max(1.0, round((float)($input['length_m'] ?? 50.0), 2));
-        $cables  = max(1, min(16, (int)($input['cables'] ?? 1)));
+        // Typed values go through the one server-side number check (Helpers::parseUserNumber): «12abc» / «1,2,3» /
+        // a negative value is refused with a clear message instead of being cast to a wrong number.
+        $lengthM = max(1.0, round(Helpers::parseUserNumber($input['length_m'] ?? null, 'طول المسار (م)') ?? 50.0, 2));
+        $cables  = max(1, min(16, (int)(Helpers::parseUserNumber($input['cables'] ?? null, 'عدد الكابلات', false, true) ?? 1)));
         $layer   = trim((string)($input['street_layer'] ?? 'إسفلتي رئيسي / فرعي'));
         if (!in_array($layer, TrenchCalcEngine::STREET_LAYERS, true)) {
             $layer = 'إسفلتي رئيسي / فرعي';
         }
         $soil    = ($layer === 'ترابي' || $layer === 'بلاط') ? 'باستخدام نواتج الحفريه' : 'عاديه';
-        $pWidth  = ($layer === 'إسفلتي مصان') ? max(2.0, round((float)($input['protected_width'] ?? 2.0), 2)) : 0.0;
+        $pWidth  = ($layer === 'إسفلتي مصان') ? max(2.0, round(Helpers::parseUserNumber($input['protected_width'] ?? null, 'عرض الشارع المصان (م)') ?? 2.0, 2)) : 0.0;
         $paver   = ($layer === 'إسفلتي مصان' && $pWidth >= 2.0) ? 1 : 0;
 
         $isMvScenario = in_array($scenario, ['mv_network_460', 'substation_450', 'fault_repair_mv'], true);

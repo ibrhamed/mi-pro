@@ -115,6 +115,13 @@ final class TrenchCalcEngine
      */
     public function addTrenchRow(int $workOrderId, array $data): int
     {
+        // Typed values: the one server-side number check (Helpers::parseUserNumber) — a bad value is refused with a
+        // clear message (InvalidArgumentException) before anything is written, never cast to a wrong number.
+        $lv  = (int)(Helpers::parseUserNumber($data['lv_cables'] ?? null, 'عدد كابلات الجهد المنخفض', false, true) ?? 0);
+        $mv  = (int)(Helpers::parseUserNumber($data['mv_cables'] ?? null, 'عدد كابلات الجهد المتوسط', false, true) ?? 0);
+        $len = Helpers::parseUserNumber($data['length_m'] ?? null, 'الطول (م)') ?? 0.0;
+        $pw  = Helpers::parseUserNumber($data['protected_width'] ?? null, 'عرض الشارع المصان (م)') ?? 0.0;
+        $tw  = Helpers::parseUserNumber($data['tile_width'] ?? null, 'عرض البلاط (م)') ?? 0.0;
         $stmt = $this->pdo->prepare("
             INSERT INTO wo_trench_rows (
                 work_order_id, street_layer, soil_type, lv_cables, mv_cables,
@@ -128,12 +135,12 @@ final class TrenchCalcEngine
             ':wo_id'  => $workOrderId,
             ':layer'  => (string)($data['street_layer'] ?? 'إسفلتي رئيسي / فرعي'),
             ':soil'   => (string)($data['soil_type'] ?? 'عاديه'),
-            ':lv'     => max(0, (int)($data['lv_cables'] ?? 0)),
-            ':mv'     => max(0, (int)($data['mv_cables'] ?? 0)),
-            ':len'    => max(0.0, round((float)($data['length_m'] ?? 0), 2)),
-            ':pwidth' => max(0.0, round((float)($data['protected_width'] ?? 0), 2)),
+            ':lv'     => max(0, $lv),
+            ':mv'     => max(0, $mv),
+            ':len'    => max(0.0, round($len, 2)),
+            ':pwidth' => max(0.0, round($pw, 2)),
             ':paver'  => !empty($data['use_paver']) ? 1 : 0,
-            ':twidth' => max(0.0, round((float)($data['tile_width'] ?? 0), 2)),
+            ':twidth' => max(0.0, round($tw, 2)),
             ':ttype'  => (string)($data['tile_type'] ?? ''),
             ':notes'  => trim((string)($data['notes'] ?? '')) ?: null,
         ]);
@@ -1356,13 +1363,15 @@ final class TrenchCalcEngine
      */
     public function saveAndApplyDrawingCounts(int $workOrderId, array $post, int $userId): array
     {
-        $lv70   = max(0, (int)($post['lv_70_feeders'] ?? 0));
-        $lv185  = max(0, (int)($post['lv_185_feeders'] ?? 0));
-        $lv300  = max(0, (int)($post['lv_300_feeders'] ?? 0));
-        $pil    = max(0, (int)($post['pillars_count'] ?? 0));
-        $mvSp   = max(0, (int)($post['mv_500_joints'] ?? 0));
-        $mvTerm = max(0, (int)($post['mv_500_terms'] ?? 0));
-        $mvTest = max(0, (int)($post['mv_tests_count'] ?? 0));
+        // Typed counts: whole, non-negative numbers (Helpers::parseUserNumber) — a bad value refuses the whole save.
+        $cnt = static fn(string $k, string $label): int => (int)(Helpers::parseUserNumber($post[$k] ?? null, $label, false, true) ?? 0);
+        $lv70   = $cnt('lv_70_feeders', 'مغذيات LV 70');
+        $lv185  = $cnt('lv_185_feeders', 'مغذيات LV 185');
+        $lv300  = $cnt('lv_300_feeders', 'مغذيات LV 300');
+        $pil    = $cnt('pillars_count', 'عدد الكبائن');
+        $mvSp   = $cnt('mv_500_joints', 'لحامات MV 500 SP');
+        $mvTerm = $cnt('mv_500_terms', 'نهايات MV 500');
+        $mvTest = $cnt('mv_tests_count', 'اختبارات مسارات MV');
 
         $stmt = $this->pdo->prepare("
             INSERT INTO wo_drawing_counts (
@@ -1473,11 +1482,15 @@ final class TrenchCalcEngine
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
 
+        // All typed quantities are checked first (Helpers::parseUserNumber): one bad value adds nothing at all.
+        $qtys = [];
+        foreach ($map as $code => $label) {
+            $qtys[$code] = Helpers::parseUserNumber($post['extra_' . $code] ?? null, $label);
+        }
         $pricing = new PricingService($this->catalogRepo);
         $added = 0;
         foreach ($map as $code => $label) {
-            $raw = $post['extra_' . $code] ?? '';
-            $qty = CalculationEngine::parseNullableNumber((string)$raw);
+            $qty = $qtys[$code];
             if ($qty === null || $qty <= 0) {
                 continue;
             }
@@ -1525,11 +1538,15 @@ final class TrenchCalcEngine
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
 
+        // All typed counts are checked first (Helpers::parseUserNumber): one bad value adds nothing at all.
+        $qtys = [];
+        foreach ($labMap as $code => $label) {
+            $qtys[$code] = Helpers::parseUserNumber($post['lab_' . $code] ?? null, $label);
+        }
         $pricing = new PricingService($this->catalogRepo);
         $added = 0;
         foreach ($labMap as $code => $label) {
-            $raw = $post['lab_' . $code] ?? '';
-            $qty = CalculationEngine::parseNullableNumber((string)$raw);
+            $qty = $qtys[$code];
             if ($qty === null || $qty <= 0) {
                 continue;
             }

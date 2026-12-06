@@ -104,14 +104,14 @@ use MiPro\TrenchCalcEngine;
                         <label class="form-label">الوحدة / المصروف</label>
                         <div style="display:flex; gap:0.4rem;">
                             <input class="input" type="text" id="mat_unit_in" name="unit" value="EA" style="width:80px;">
-                            <input class="input" type="number" step="0.001" min="0" name="disbursed_qty" dir="ltr" value="0" style="flex:1;">
+                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="disbursed_qty" dir="ltr" value="0" style="flex:1;">
                         </div>
                     </div>
                     <div class="form-group">
                         <label class="form-label">المرتجع / التكلفة</label>
                         <div style="display:flex; gap:0.4rem;">
-                            <input class="input" type="number" step="0.001" min="0" name="returned_qty" dir="ltr" value="0" style="flex:1;">
-                            <input class="input" type="number" step="0.01" min="0" id="mat_cost_in" name="unit_cost" dir="ltr" value="0" style="flex:1;">
+                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="returned_qty" dir="ltr" value="0" style="flex:1;">
+                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" id="mat_cost_in" name="unit_cost" dir="ltr" value="0" style="flex:1;">
                         </div>
                     </div>
                 </div>

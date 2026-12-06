@@ -8,12 +8,16 @@ use MiPro\Security;
 /** @var array{wo_number:string,wo_type:string,contract_no:string,location:string} $old */
 /** @var array<string, string> $woTypes */
 /** @var array<int, array<string, mixed>> $contracts */
+/** @var array<int, array<string, mixed>> $olapChoices OLAP jobs of the number when it has several (user picks one) */
+/** @var bool $manualHeader the number is not in أولاب: type / contract typed by hand (exception) */
+$olapChoices = $olapChoices ?? [];
+$manualHeader = $manualHeader ?? false;
 ?>
 
 <div class="page-header">
     <div>
         <h1 class="page-title">إضافة أمر عمل جديد</h1>
-        <p class="page-desc">إدخال بيانات أمر العمل يدوياً في سجل MI PRO</p>
+        <p class="page-desc">أدخل رقم الأمر فقط — النوع والعقد وقائمة الأسعار تُؤخذ من أولاب تلقائياً</p>
     </div>
     <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders')) ?>">← العودة للقائمة</a>
 </div>
@@ -55,10 +59,24 @@ use MiPro\Security;
                     <?php if (!empty($errors['wo_number'])): ?>
                         <span class="field-error"><?= Security::e($errors['wo_number']) ?></span>
                     <?php else: ?>
-                        <span class="form-hint">أرقام إنجليزية فقط (0-9) وغير مكرر في النظام.</span>
+                        <span class="form-hint">النوع والعقد وقائمة الأسعار من أولاب (OLAP) — لا تُدخل يدوياً.</span>
                     <?php endif; ?>
                 </div>
 
+                <?php if ($olapChoices !== []): ?>
+                <div class="form-group">
+                    <label class="form-label" for="olap_job">الأمر في أولاب (نوع / عقد) <span class="required">*</span></label>
+                    <select class="select <?= !empty($errors['olap_job']) ? 'is-invalid' : '' ?>" id="olap_job" name="olap_job" required>
+                        <option value="">— اختر —</option>
+                        <?php foreach ($olapChoices as $oj): ?>
+                            <option value="<?= Security::e($oj['wo_type_code'] . '|' . $oj['contract_no']) ?>"><?= Security::e($oj['wo_type_code'] . ' — ' . ($oj['wo_type_name'] ?? '') . ' / عقد ' . $oj['contract_no']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <span class="<?= !empty($errors['olap_job']) ? 'field-error' : 'form-hint' ?>"><?= Security::e($errors['olap_job'] ?? 'المصدر: أولاب (موقف أوامر عمل مقاول).') ?></span>
+                </div>
+                <?php endif; ?>
+
+                <?php if ($manualHeader): ?>
                 <div class="form-group">
                     <label class="form-label" for="wo_type">
                         نوع أمر العمل <span class="required">*</span>
@@ -106,8 +124,11 @@ use MiPro\Security;
                     </datalist>
                     <?php if (!empty($errors['contract_no'])): ?>
                         <span class="field-error"><?= Security::e($errors['contract_no']) ?></span>
+                    <?php else: ?>
+                        <span class="form-hint">إدخال يدوي — الرقم غير موجود في أولاب.</span>
                     <?php endif; ?>
                 </div>
+                <?php endif; ?>
 
                 <div class="form-group">
                     <label class="form-label" for="location">الموقع / الحي / المنطقة</label>

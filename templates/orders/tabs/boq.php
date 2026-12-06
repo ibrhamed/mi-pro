@@ -71,7 +71,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
 
                         <div class="form-group">
                             <label class="form-label" for="boq_qty">الكمية <span class="required">*</span></label>
-                            <input class="input" type="number" step="0.001" min="0.001" id="boq_qty" name="quantity" dir="ltr" value="1" required>
+                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0.001" id="boq_qty" name="quantity" dir="ltr" value="1" required>
                         </div>
 
                         <div class="form-group">
@@ -81,12 +81,12 @@ $boqYearLabel = match ($boqYearInfo['source']) {
 
                         <div class="form-group">
                             <label class="form-label">سعر المقاول (اختياري للتعديل)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="contractor_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
+                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="contractor_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
                         </div>
 
                         <div class="form-group">
                             <label class="form-label">سعر الاستشاري (اختياري للتعديل)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="consultant_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
+                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="consultant_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
                         </div>
 
                         <div class="form-group">
@@ -195,14 +195,14 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                                                 <?= Security::csrfField() ?>
                                                 <input type="hidden" name="notes" value="<?= Security::e((string)($bi['notes'] ?? '')) ?>">
                                             </form>
-                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="number" step="0.001" min="0.001" name="quantity" value="<?= Security::e((string)$bi['quantity']) ?>" dir="ltr">
+                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="text" inputmode="decimal" step="0.001" min="0.001" name="quantity" value="<?= Security::e((string)$bi['quantity']) ?>" dir="ltr">
                                         <?php endif; ?>
                                     </td>
                                     <td>
                                         <?php if ($isLocked): ?>
                                             <span class="num"><?= Security::e(number_format((float)$bi['contractor_unit_price'], 2)) ?></span>
                                         <?php else: ?>
-                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="number" step="0.01" min="0" name="contractor_unit_price" value="<?= Security::e((string)$bi['contractor_unit_price']) ?>" dir="ltr">
+                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="text" inputmode="decimal" step="0.01" min="0" name="contractor_unit_price" value="<?= Security::e((string)$bi['contractor_unit_price']) ?>" dir="ltr">
                                         <?php endif; ?>
                                         <div class="muted" style="font-size:11px;" title="سنة قائمة الأسعار حسب عقد الأمر"><?= Security::e($boqYearLabel) ?></div>
                                     </td>
@@ -211,7 +211,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                                         <?php if ($isLocked): ?>
                                             <span class="num"><?= Security::e(number_format((float)$bi['consultant_unit_price'], 2)) ?></span>
                                         <?php else: ?>
-                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="number" step="0.01" min="0" name="consultant_unit_price" value="<?= Security::e((string)$bi['consultant_unit_price']) ?>" dir="ltr">
+                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="text" inputmode="decimal" step="0.01" min="0" name="consultant_unit_price" value="<?= Security::e((string)$bi['consultant_unit_price']) ?>" dir="ltr">
                                         <?php endif; ?>
                                     </td>
                                     <td class="num"><strong><?= Security::e(number_format((float)$bi['consultant_line_total'], 2)) ?></strong></td>
