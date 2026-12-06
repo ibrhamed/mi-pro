@@ -243,6 +243,14 @@ $boqRepo->addItem($ac6Id, [
     'quantity' => 2.0, 'contractor_unit_price' => $rMv26['contractor_price'], 'consultant_unit_price' => $rMv26['consultant_price'],
     'source' => 'manual', 'verification_state' => 'user_reviewed',
 ], $adminId);
+// 310000033 -> 311000031 has no price in the 2021 list (one of the rows still NULL after migration 006): must be flagged, never invented
+$rNo26 = $pricing->resolveItemForOrder('310000033', $ord6Init);
+$boqRepo->addItem($ac6Id, [
+    'contract_item_id' => $rNo26['catalog_id'], 'item_code' => '310000033',
+    'description' => $rNo26['description'] ?? 'تعريف كابل قائم', 'unit' => 'EA',
+    'quantity' => 1.0, 'contractor_unit_price' => $rNo26['contractor_price'], 'consultant_unit_price' => $rNo26['consultant_price'],
+    'source' => 'manual', 'verification_state' => 'user_reviewed',
+], $adminId);
 $woRepo->updateMetadata($ac6Id, ['wo_type' => '460', 'contract_no' => '4400014765', 'price_year' => '2021', 'location' => 'جدة — AC-06', 'project_name' => '', 'station_no' => '', 'region' => 'جدة', 'delivery_date' => '']);
 $re6 = $boqRepo->repriceForOrderContract($ac6Id, $woRepo->findById($ac6Id));
 $eval6 = $rulesEngine->evaluate($ac6Id);
@@ -253,13 +261,16 @@ foreach ($boqRepo->listByOrder($ac6Id) as $row6) {
 $trenchConverted = isset($b6ByCode['301010213'])
     && abs((float)$b6ByCode['301010213']['contractor_unit_price'] - 69.00) < 0.01
     && abs((float)$b6ByCode['301010213']['consultant_unit_price'] - 8.28) < 0.01;
+// 311000016: 2021 contractor price 2,939.00 = official 2021 list Sheet1!K579 (filled by migration 006); consultant 352.68 = 12%
 $mvCodeConvertedAndFlagged = isset($b6ByCode['311000016'])
-    && $b6ByCode['311000016']['contractor_unit_price'] === null
+    && abs((float)$b6ByCode['311000016']['contractor_unit_price'] - 2939.00) < 0.01
     && abs((float)$b6ByCode['311000016']['consultant_unit_price'] - 352.68) < 0.01
+    && isset($b6ByCode['311000031'])
+    && $b6ByCode['311000031']['contractor_unit_price'] === null
     && (int)$re6['missing_price'] === 1
     && in_array('D-03B', array_column($eval6['items'], 'rule_code'), true);
 $ac6Ok = $re6['year'] === 2021 && $trenchConverted && $mvCodeConvertedAndFlagged;
-reportAc('AC-06', $ac6Ok, sprintf('2026->2021: 301010213(99->69 / 6.20->8.28), 310000020->311000016(consultant=352.68, missing_price=%d flagged by D-03B)', (int)$re6['missing_price']));
+reportAc('AC-06', $ac6Ok, sprintf('2026->2021: 301010213(99->69 / 6.20->8.28), 310000020->311000016(2939.00 / 352.68), 310000033->311000031 unpriced (missing_price=%d flagged by D-03B)', (int)$re6['missing_price']));
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac6Id]);
 
 // =========================================================================

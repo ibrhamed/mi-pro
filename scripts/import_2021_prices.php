@@ -11,8 +11,10 @@ require_once $root . '/src/Database.php';
 require_once $root . '/src/Security.php';
 require_once $root . '/src/Helpers.php';
 require_once $root . '/src/CalculationEngine.php';
+require_once $root . '/src/CatalogRepository.php';
 
 use MiPro\CalculationEngine;
+use MiPro\CatalogRepository;
 use MiPro\Database;
 
 $config = require $root . '/config/config.php';
@@ -112,8 +114,9 @@ if (!$sh || !isset($sh->sheetData)) {
     exit("FAIL: Invalid PriceList212 XML.\n");
 }
 
-$upd = $pdo->prepare('UPDATE contract_items SET price_2021 = :p21 WHERE item_code = :code');
-$updated = 0;
+// P0-2/B root-cause fix: a 2021 price is keyed by the 2021 code (code_2021), NEVER by the 2026 item_code.
+// The keying rule lives in CatalogRepository::apply2021PriceList (covered by a regression test).
+$prices2021 = [];
 
 $pdo->beginTransaction();
 try {
@@ -140,12 +143,11 @@ try {
         $code = $cells['A'] ?? '';
         $p21 = CalculationEngine::parseNullableNumber($cells['F'] ?? null);
         if (preg_match('/^[0-9]{6,12}$/', $code) && $p21 !== null && $p21 > 0) {
-            $upd->execute([':p21' => round($p21, 2), ':code' => $code]);
-            if ($upd->rowCount() > 0) {
-                $updated++;
-            }
+            $prices2021[$code] = $p21;
         }
     }
+    // Fill-only by default: never overwrite an existing 2021 price (e.g. rows awaiting owner review); --overwrite to replace.
+    $updated = (new CatalogRepository($pdo))->apply2021PriceList($prices2021, !in_array('--overwrite', $argv ?? [], true))['updated'];
     $pdo->commit();
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {

@@ -1201,13 +1201,25 @@ assertTrue($boqRepo->listByOrder($yWo) === [], 'P0-2: answering «yes» to a no-
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $yWo]);
 $pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-99'")->execute();
 
-$yCsv = array_map('str_getcsv', file($root . '/database/migrations/data/005_price_2021_from_contract_2021.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+$yCsv = array_map('str_getcsv', file($root . '/database/migrations/data/006_price_2021_corrections.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
 $yHead = array_shift($yCsv);
-$yBad = array_filter($yCsv, static fn($r) => count($r) !== 6 || !preg_match('/^\d{9}$/', $r[2]) || !is_numeric($r[3]) || (float)$r[3] <= 0 || !ctype_digit($r[4]));
-$yByCode = array_column($yCsv, 3, 2);
-assertTrue($yHead[0] === 'catalog_id' && count($yCsv) === 153 && $yBad === [], 'P0-2: 2021 price data file has 153 well-formed rows with a source row each');
+$yBad = array_filter($yCsv, static fn($r) => count($r) !== 7 || !preg_match('/^\d{9}$/', $r[2]) || !is_numeric($r[4]) || (float)$r[4] <= 0 || !ctype_digit($r[5]) || ($r[3] !== '' && !str_starts_with($r[6], 'adjacent_row_shift')));
+$yByCode = array_column($yCsv, 4, 2);
+$yFill = array_filter($yCsv, static fn($r) => $r[3] === '');
+assertTrue($yHead === ['catalog_id', 'item_code', 'code_2021', 'old_price_2021', 'new_price_2021', 'source_row', 'reason'] && count($yFill) === 153 && count($yCsv) - count($yFill) === 35 && $yBad === [], 'P0-2/B: 2021 price data file = 153 fills + 35 adjacent-row-shift corrections, each with a source row');
 assertTrue(($yByCode['309010515'] ?? null) === '50.00' && ($yByCode['308010101'] ?? null) === '387.00' && ($yByCode['309020203'] ?? null) === '1565.00', 'P0-2: the three audited 2021 prices come from the 2021 contract list (50 / 387 / 1,565)');
-echo "PASS [Suite Y - Question Codes, Demo Items & Q-13 (P0-2)]: demo rows unpriced/unsearchable, corrected codes per year, no-item questions non-blocking, 2021 price file traceable.\n";
+
+// Regression (root cause of the shifted 2021 prices): a 2021 list price must land on the row whose code_2021
+// matches — never on the row whose 2026 item_code happens to equal that 2021 code.
+$pdo->prepare("DELETE FROM contract_items WHERE item_code IN ('T-RG-A', 'T-RG-B')")->execute();
+$pdo->prepare("INSERT INTO contract_items (item_code, code_2021, description, unit, category, contractor_price, consultant_price, price_2021, is_active) VALUES ('T-RG-A', 'T-RG-X', 'اختبار انزياح أ', 'EA', 'اختبار', 1, 1, NULL, 1), ('T-RG-B', 'T-RG-A', 'اختبار انزياح ب', 'EA', 'اختبار', 1, 1, 5.00, 1)")->execute();
+$yApply = $catRepo->apply2021PriceList(['T-RG-A' => 111.0, 'T-RG-Q' => 7.0], false);
+$yP = array_column($pdo->query("SELECT item_code, price_2021 FROM contract_items WHERE item_code IN ('T-RG-A', 'T-RG-B')")->fetchAll(PDO::FETCH_ASSOC), 'price_2021', 'item_code');
+assertTrue($yP['T-RG-A'] === null && (float)$yP['T-RG-B'] === 111.0 && $yApply['updated'] === 1 && $yApply['unmatched'] === ['T-RG-Q'], 'P0-2/B regression: 2021 price is keyed by code_2021, not by the 2026 item_code (' . json_encode([$yP, $yApply]) . ')');
+$yApply2 = $catRepo->apply2021PriceList(['T-RG-A' => 222.0], true);
+assertTrue($yApply2['updated'] === 0, 'P0-2/B: fill-only mode never overwrites an existing 2021 price');
+$pdo->prepare("DELETE FROM contract_items WHERE item_code IN ('T-RG-A', 'T-RG-B')")->execute();
+echo "PASS [Suite Y - Question Codes, Demo Items & Q-13 (P0-2)]: demo rows unpriced/unsearchable, corrected codes per year, no-item questions non-blocking, 2021 price file traceable, 2021 importer keyed by code_2021.\n";
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {

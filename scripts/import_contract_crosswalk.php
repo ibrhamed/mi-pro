@@ -47,11 +47,12 @@ foreach ($cw as $c26 => $c21) {
 
 // 3. Apply exact 2021 consultant rates (match on item_code OR code_2021)
 $c21Map = $data['consultant_2021'] ?? [];
-$updC21 = $pdo->prepare('UPDATE contract_items SET consultant_price_2021 = :p WHERE item_code = :c1 OR code_2021 = :c2');
+// P0-2/B root-cause fix: a 2021 rate is keyed by code_2021 only (matching item_code hit a different, renumbered item).
+$updC21 = $pdo->prepare('UPDATE contract_items SET consultant_price_2021 = :p WHERE code_2021 = :c2');
 $c21Updated = 0;
 foreach ($c21Map as $code => $price) {
     $sCode = (string)$code;
-    $updC21->execute([':p' => round((float)$price, 4), ':c1' => $sCode, ':c2' => $sCode]);
+    $updC21->execute([':p' => round((float)$price, 4), ':c2' => $sCode]);
     $c21Updated += $updC21->rowCount();
 }
 

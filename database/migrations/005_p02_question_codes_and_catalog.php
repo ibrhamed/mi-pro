@@ -10,9 +10,7 @@ declare(strict_types=1);
  *     question marked «بدون بند تعاقدي» (code makes it informational / non-blocking). Not deleted, not deactivated.
  *  3. Demo catalog rows D-01..D-15 (non-contract codes, invented prices): is_active = 0 and category flagged
  *     «[DEMO]». Not deleted. Inactive rows are excluded from every catalog lookup and search in code.
- *  4. Missing 2021 contractor prices (price_2021 IS NULL) filled ONLY from the official 2021 contract price
- *     list (SEC export «2021_عقد الكهرباء.xlsx», column K «سعر الشراء»); one row per item with its source row,
- *     recorded in audit_events. Data file: database/migrations/data/005_price_2021_from_contract_2021.csv
+ *  4. (moved to migration 006: 2021 contractor prices — missing + row-shift corrections, option B)
  *  5. BOQ rows still carrying the old wrong question codes are re-coded and re-priced for their order's year.
  *
  * Everything runs in ONE transaction. Idempotent: values already equal to the target are skipped.
@@ -30,8 +28,6 @@ use MiPro\Database;
 use MiPro\PricingService;
 use MiPro\SiteQuestionService;
 
-const P02_SOURCE_FILE = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_عقد الكهرباء.xlsx';
-const P02_SOURCE_SHA256 = '7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8';
 
 $config = require $rootDir . '/config/config.php';
 $pdo = Database::connect($config['db']);
@@ -71,7 +67,7 @@ $snapshot172 = static function () use ($pdo): array {
 };
 
 $before172 = $snapshot172();
-$report = ['questions' => 0, 'q13' => 0, 'demo' => 0, 'prices' => 0, 'prices_skipped' => 0, 'boq' => [], 'answers' => 0];
+$report = ['questions' => 0, 'q13' => 0, 'demo' => 0, 'boq' => [], 'answers' => 0];
 
 $pdo->beginTransaction();
 try {
@@ -120,25 +116,7 @@ try {
         $report['demo']++;
     }
 
-    // 4. Missing 2021 contractor prices from the official 2021 contract price list
-    $csv = array_map('str_getcsv', file(__DIR__ . '/data/005_price_2021_from_contract_2021.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
-    array_shift($csv);
-    $cur = $pdo->prepare('SELECT id, item_code, code_2021, price_2021 FROM contract_items WHERE id = :id');
-    $priceUpd = $pdo->prepare('UPDATE contract_items SET price_2021 = :p WHERE id = :id AND price_2021 IS NULL');
-    foreach ($csv as [$id, $itemCode, $code21, $price, $srcRow, $corr]) {
-        $cur->execute([':id' => (int)$id]);
-        $row = $cur->fetch(PDO::FETCH_ASSOC);
-        if (!$row || (string)$row['code_2021'] !== $code21 || (string)$row['item_code'] !== $itemCode || $row['price_2021'] !== null) {
-            $report['prices_skipped']++;
-            continue;
-        }
-        $priceUpd->execute([':p' => $price, ':id' => (int)$id]);
-        $audit->log(null, 'data.catalog_price_2021_filled', null, 'system',
-            ['catalog_id' => (int)$id, 'item_code' => $itemCode, 'code_2021' => $code21, 'price_2021' => null],
-            ['price_2021' => (float)$price, 'source' => P02_SOURCE_FILE, 'source_sha256' => P02_SOURCE_SHA256, 'source_cell' => "Sheet1!K{$srcRow}", 'source_code' => "21/{$code21}", 'corroboration' => $corr],
-            "P0-2: سعر مقاول 2021 من قائمة أسعار العقد الموحد 2021 (Sheet1!K{$srcRow})");
-        $report['prices']++;
-    }
+    // 4. (moved) 2021 contractor prices are handled by migration 006 (catalog-wide, approved option B).
 
     // 5. BOQ rows still carrying codes that exist in no catalog (old question mapping)
     $in = implode(',', array_map(static fn($c) => $pdo->quote((string)$c), array_keys($deadBoqCodes)));
@@ -197,7 +175,7 @@ try {
 }
 
 echo ($dryRun ? "DRY-RUN (rolled back) " : "APPLIED ") . "MIGRATION 005 on DB={$config['db']['name']}\n";
-echo "question codes corrected={$report['questions']} | Q-13 no-contract-item={$report['q13']} | demo deactivated={$report['demo']} | price_2021 filled={$report['prices']} (skipped {$report['prices_skipped']}) | answers re-coded={$report['answers']}\n";
+echo "question codes corrected={$report['questions']} | Q-13 no-contract-item={$report['q13']} | demo deactivated={$report['demo']} | answers re-coded={$report['answers']}\n";
 echo "BOQ:\n  " . implode("\n  ", $report['boq'] ?: ['(none)']) . "\n";
 echo 'ORDER 172 BEFORE: ' . json_encode($before172) . "\n";
 echo 'ORDER 172 AFTER (rule_errors re-evaluated only after apply): ' . json_encode($after172) . "\n";

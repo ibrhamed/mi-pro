@@ -487,4 +487,39 @@ final class CatalogRepository
         ]);
         return is_numeric($clean) ? round((float)$clean, 3) : 0.0;
     }
+
+    /**
+     * Writes a 2021 price list (keyed by 2021 item codes) onto the catalog.
+     *
+     * ROOT-CAUSE FIX (P0-2/B): the old importer matched the 2021 code against `item_code` (the 2026 code).
+     * Where SEC renumbered an item between the contracts (e.g. 2021 309010101 → 2026 308010101) that wrote
+     * the price of a DIFFERENT 2021 item onto the row — 102 rows looked "shifted". A 2021 price must only
+     * ever be matched on `code_2021`.
+     *
+     * @param array<string, float> $pricesByCode2021 2021 code => contractor price
+     * @param bool $onlyMissing true = fill NULL prices only; false = also overwrite differing prices
+     * @return array{updated:int, unmatched:array<int,string>}
+     */
+    public function apply2021PriceList(array $pricesByCode2021, bool $onlyMissing = true): array
+    {
+        $upd = $this->pdo->prepare('UPDATE contract_items SET price_2021 = :p WHERE code_2021 = :c'
+            . ($onlyMissing ? ' AND price_2021 IS NULL' : ' AND (price_2021 IS NULL OR price_2021 <> :p2)'));
+        $exists = $this->pdo->prepare('SELECT COUNT(*) FROM contract_items WHERE code_2021 = :c');
+        $updated = 0;
+        $unmatched = [];
+        foreach ($pricesByCode2021 as $code => $price) {
+            $code = (string)$code;
+            $params = [':p' => round((float)$price, 2), ':c' => $code];
+            if (!$onlyMissing) {
+                $params[':p2'] = round((float)$price, 2);
+            }
+            $upd->execute($params);
+            $updated += $upd->rowCount();
+            $exists->execute([':c' => $code]);
+            if ((int)$exists->fetchColumn() === 0) {
+                $unmatched[] = $code;
+            }
+        }
+        return ['updated' => $updated, 'unmatched' => $unmatched];
+    }
 }
