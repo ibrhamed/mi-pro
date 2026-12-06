@@ -39,6 +39,7 @@ use MiPro\Helpers;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\PricingService;
+use MiPro\RuleRegistry;
 use MiPro\RulesEngine;
 use MiPro\SapRepository;
 use MiPro\Security;
@@ -100,6 +101,8 @@ $docRepo     = new DocumentRepository($pdo, $rootDir);
 $excelParser = new ExcelParserService($pdo, $catalogRepo, $boqRepo);
 $ocrService  = new OcrService($pdo);
 $rulesEngine = new RulesEngine($pdo);
+$ruleRegistry = new RuleRegistry($pdo);
+$ruleRegistry->ensureSeeded();
 $trenchCalc  = new TrenchCalcEngine($pdo, $catalogRepo, $boqRepo);
 $sapRepo     = new SapRepository($pdo);
 $auditLogger = new AuditLogger($pdo);
@@ -205,7 +208,7 @@ if ($routePath === '/account/password') {
             $error = 'كلمتا المرور غير متطابقتين.';
         } else {
             Auth::updatePassword($pdo, (int)$currentUser['id'], $newPass);
-            $auditLogger->log(null, 'password_changed', (int)$currentUser['id'], (string)$currentUser['name'], null, null, ['forced' => $forced]);
+            $auditLogger->log(null, 'user.password_changed', (int)$currentUser['id'], Auth::role(), null, ['forced' => $forced], 'تحديث كلمة مرور الحساب');
             Security::flash('success', 'تم تحديث كلمة المرور بنجاح.');
             Helpers::redirect('/orders');
         }
@@ -312,6 +315,49 @@ if ($routePath === '/reports/daily-brief' && $method === 'GET') {
         ],
     ], 'dashboard');
     exit;
+}
+
+if ($routePath === '/admin/rules' && $method === 'GET') {
+    Auth::requirePermission('rules.manage');
+    $prefix = trim((string)($_GET['prefix'] ?? 'all'));
+    $recentVersions = $pdo->query("
+        SELECT rv.*, u.name AS actor_name
+        FROM rule_versions rv
+        LEFT JOIN users u ON u.id = rv.changed_by
+        ORDER BY rv.id DESC
+        LIMIT 25
+    ")->fetchAll();
+    $renderPage('admin/rules', [
+        'pageTitle'      => 'سجل القواعد الموحد (Rule Registry)',
+        'rules'          => $ruleRegistry->listAll($prefix),
+        'filterPrefix'   => $prefix,
+        'recentVersions' => $recentVersions,
+        'currentUser'    => $currentUser,
+    ], 'rules');
+    exit;
+}
+
+if ($method === 'POST' && preg_match('#^/admin/rules/([A-Za-z0-9_-]+)/update$#', $routePath, $m)) {
+    Auth::requirePermission('rules.manage');
+    $requirePostCsrf('/admin/rules');
+    $ruleId = strtoupper(trim((string)$m[1]));
+    try {
+        $res = $ruleRegistry->publishNewVersion($ruleId, [
+            'formula'     => (string)($_POST['formula'] ?? ''),
+            'severity'    => (string)($_POST['severity'] ?? 'warning'),
+            'tolerance'   => isset($_POST['tolerance']) ? trim((string)$_POST['tolerance']) : null,
+            'source_ref'  => (string)($_POST['source_ref'] ?? ''),
+            'is_active'   => isset($_POST['is_active']) ? 1 : 0,
+            'change_note' => (string)($_POST['change_note'] ?? ''),
+        ], (int)$currentUser['id'], Auth::role(), $auditLogger);
+        Security::flash(
+            'success',
+            "تم نشر الإصدار v{$res['to_version']} للقاعدة {$res['rule_id']} وإنشاء {$res['proposals_created']} اقتراح إعادة حساب للأوامر المفتوحة (مع الحفاظ على {$res['skipped_approved']} أمر معتمد دون مساس)."
+        );
+    } catch (Throwable $e) {
+        Security::flash('error', $e->getMessage());
+    }
+    Helpers::redirect('/admin/rules');
 }
 
 if ($routePath === '/admin/users' && $method === 'GET') {

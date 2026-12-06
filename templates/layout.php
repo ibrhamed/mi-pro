@@ -72,14 +72,21 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                         <span>طريقة العمل</span>
                     </a>
 
-                    <?php if (\MiPro\Auth::can('admin.users')): ?>
+                    <?php if (\MiPro\Auth::can('rules.manage') || \MiPro\Auth::can('admin.users')): ?>
                         <div style="margin:0.65rem 0.5rem 0.25rem; font-size:0.75rem; color:var(--faint); font-weight:700;">الحوكمة والإدارة</div>
-                        <a class="side-link <?= $activeNav === 'users' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/users')) ?>">
-                            <span>الصلاحيات والمستخدمون</span>
-                        </a>
-                        <a class="side-link <?= $activeNav === 'backup' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/backup')) ?>">
-                            <span>النسخ والاستعادة</span>
-                        </a>
+                        <?php if (\MiPro\Auth::can('rules.manage')): ?>
+                            <a class="side-link <?= $activeNav === 'rules' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/rules')) ?>">
+                                <span>سجل القواعد الموحد</span>
+                            </a>
+                        <?php endif; ?>
+                        <?php if (\MiPro\Auth::can('admin.users')): ?>
+                            <a class="side-link <?= $activeNav === 'users' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/users')) ?>">
+                                <span>الصلاحيات والمستخدمون</span>
+                            </a>
+                            <a class="side-link <?= $activeNav === 'backup' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/backup')) ?>">
+                                <span>النسخ والاستعادة</span>
+                            </a>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </nav>
 
