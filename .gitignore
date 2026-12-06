@@ -13,3 +13,4 @@ storage/logs/*.json
 
 # RN-036: WhatsApp export chat (phone numbers / personal data) — never commit
 docs/reviewer/wa_sahly_teams_chat.txt
+docs/reviewer/wa_sahly_teams_chat_copy.txt
