@@ -1001,9 +1001,10 @@ assertTrue(
     && is_array($hJson)
     && !empty($hJson['ok'])
     && (int)$hJson['work_orders'] >= 65
-    && (int)$hJson['contract_items'] === 952
+    && (int)$hJson['contract_items'] === (int)$pdo->query('SELECT COUNT(*) FROM contract_items')->fetchColumn()
+    && (int)$hJson['contract_items'] >= 952
     && !empty($hJson['daily_brief_at']),
-    '/health JSON monitor returns ok=true, >=65 orders, 952 catalog items & daily_brief_at'
+    '/health JSON monitor returns ok=true, >=65 orders, the real catalog count (>= 952; +51 rows of the 2021 contract after migration 008) & daily_brief_at'
 );
 
 $briefPageU = hReq($baseUrl . '/reports/daily-brief', $admCkU);
@@ -1277,9 +1278,44 @@ $zSeedBy = array_column($zSeed, null, 0);
 assertTrue(($zSeedBy['430'][2] ?? '') === 'conflict' && ($zSeedBy['430'][1] ?? 'x') === '' && !in_array('confirmed', array_column($zSeed, 2), true), 'OLAP: type 430 is a flagged conflict with no scenario; nothing is «confirmed» without the owner');
 echo "PASS [Suite Z - OLAP Importer (أولاب)]: header-name mapping, (number,type,contract) key, ambiguous jobs flagged, staging-only idempotent import.\n";
 
+// -------------------------------------------------------------------------
+// SUITE AA: Phase 1 — 2021 catalog complete from the official contract file, strict per-contract lookup
+// (run_tests.ps1 applies the pending migrations 005/007/008 to the test clone first)
+// -------------------------------------------------------------------------
+$aaCsv = array_map('str_getcsv', file($root . '/database/migrations/data/008_catalog_2021_completion.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+array_shift($aaCsv);
+$aaMissing = [];
+foreach ($aaCsv as $r) {
+    if ($r[0] === 'add_2021_only' || $r[0] === 'link_code_2021' || $r[0] === 'fix_price_2021') {
+        $hit = $catRepo->findByCodeForYear($r[3], 2021);
+        if ($hit === null || ($r[0] === 'fix_price_2021' && abs((float)$hit['price_2021'] - (float)$r[6]) > 0.005)) {
+            $aaMissing[] = $r[0] . ':' . $r[3];
+        }
+    }
+}
+assertTrue($aaMissing === [], 'Phase 1: every 2021 contract code of migration 008 resolves for 2021 orders with the file price (' . implode(', ', array_slice($aaMissing, 0, 5)) . ')');
+$aaFileCodes = (int)$pdo->query("SELECT COUNT(DISTINCT code_2021) FROM contract_items WHERE code_2021 IS NOT NULL AND code_2021 <> ''")->fetchColumn();
+assertTrue($aaFileCodes >= 866, "Phase 1: the catalog carries all 866 codes of the 2021 contract file (distinct code_2021 = {$aaFileCodes})");
+$aaSteel = $catRepo->findByCodeForYear('201040003', 2021);
+assertTrue($aaSteel !== null && $aaSteel['item_code'] === '21/201040003' && abs((float)$aaSteel['price_2021'] - 358.0) < 0.01 && str_contains((string)$aaSteel['description'], 'حديدي'), 'Phase 1: 2021 code 201040003 = steel pole 358 (Sheet1!K64), never the 2026 concrete pole with the same number');
+$aaPole = $catRepo->findByCodeForYear('201040004', 2026);
+$aaPole21 = $catRepo->findByCodeForYear('201040005', 2021);
+assertTrue($aaPole !== null && $aaPole21 !== null && (int)$aaPole['id'] === (int)$aaPole21['id'] && abs((float)$aaPole21['price_2021'] - 738.0) < 0.01, 'Phase 1: 2026 item 201040004 (pole >15 m) = 2021 code 201040005 at 738 — renumbering, not a price conflict');
+$aaPermit = $catRepo->findByCodeForYear('309010515', 2021);
+assertTrue($aaPermit !== null && $aaPermit['item_code'] === '308010515' && abs((float)$aaPermit['price_2021'] - 50.0) < 0.01, 'Phase 1: 2021 code 309010515 resolves (2026 row 308010515, 50.00)');
+assertTrue(in_array('308010515', array_column($catRepo->searchFast('309010515'), 'item_code'), true), 'Phase 1: catalog search finds an item by its 2021 code');
+assertTrue($catRepo->findByCodeForYear('301010225', 2026) === null && $catRepo->findByCodeForYear('21/301010225', 2026) === null, 'Phase 1: a 2021-only contract item is never resolved for a 2026 order');
+$aaTrench = $catRepo->findByCodeForYear('301010225', 2021);
+assertTrue($aaTrench !== null && abs((float)$aaTrench['price_2021'] - 46.0) < 0.01 && $aaTrench['consultant_price_2021'] !== null && abs((float)$aaTrench['consultant_price_2021'] - 5.52) < 0.01, 'Phase 1: added 2021 MV trench item 301010225 = 46.00 (Sheet1!K261), consultant 5.52 (12 %)');
+$aaShift = (int)$pdo->query("SELECT COUNT(*) FROM contract_items c WHERE c.code_2021 = '309010101' AND ABS(c.price_2021 - 265) < 0.01")->fetchColumn();
+assertTrue($aaShift === 1, 'Phase 1: root-cause shifted price 309010101 corrected to the file price 265 (was 387 = price of 2021 code 308010101)');
+$aaNoPrice = $catRepo->findByCodeForYear('901210000', 2021);
+assertTrue($aaNoPrice !== null && $aaNoPrice['price_2021'] === null, 'Phase 1: a code without a price in the contract file is present but unpriced (flagged, never 0)');
+echo "PASS [Suite AA - 2021 Catalog Complete & Strict Per-Contract Lookup (Phase 1)]: all 2021 file codes resolvable, shifted prices fixed, 2021-only rows never priced for 2026, search by 2021 code.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
     echo "=== ALL 26 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 26 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 27 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

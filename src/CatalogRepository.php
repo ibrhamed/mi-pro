@@ -28,10 +28,12 @@ final class CatalogRepository
 
         if ($search !== '') {
             $like = '%' . $search . '%';
-            $clauses[] = '(item_code LIKE :q1 OR description LIKE :q2 OR category LIKE :q3)';
+            // Phase 1: a 2021 contract code (code_2021) is searchable too — e.g. 309010515 lives on 2026 row 308010515
+            $clauses[] = '(item_code LIKE :q1 OR code_2021 LIKE :q4 OR description LIKE :q2 OR category LIKE :q3)';
             $params[':q1'] = $like;
             $params[':q2'] = $like;
             $params[':q3'] = $like;
+            $params[':q4'] = $like;
         }
         if ($category !== '') {
             $clauses[] = 'category = :category';
@@ -116,12 +118,15 @@ final class CatalogRepository
         if ($code === '') {
             return null;
         }
+        // Phase 1: strict per contract. A 2021 order resolves ONLY by the 2021 contract code (code_2021); a 2026 order
+        // ONLY by the 2026 code (item_code), never a «21/…» 2021-only row. The old cross-fallback priced a 2021 code
+        // with the 2026 item carrying the same number (e.g. 2021 steel pole 201040003 → 2026 concrete pole 201040003).
         if ($priceYear === 2021) {
-            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND (code_2021 = :c1 OR item_code = :c2) ORDER BY (code_2021 = :c3) DESC LIMIT 1');
+            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND code_2021 = :c1 ORDER BY id LIMIT 1');
         } else {
-            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND (item_code = :c1 OR code_2021 = :c2) ORDER BY (item_code = :c3) DESC LIMIT 1');
+            $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND item_code = :c1 AND item_code NOT LIKE '21/%' LIMIT 1");
         }
-        $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
+        $stmt->execute([':c1' => $code]);
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     }
@@ -215,23 +220,25 @@ final class CatalogRepository
         $query = trim($query);
         $limit = max(5, min(60, $limit));
         if ($query === '') {
-            $stmt = $this->pdo->query("SELECT id, item_code, description, unit, category, contractor_price, consultant_price, price_2021 FROM contract_items WHERE is_active = 1 ORDER BY item_code ASC LIMIT {$limit}");
+            $stmt = $this->pdo->query("SELECT id, item_code, code_2021, description, unit, category, contractor_price, consultant_price, price_2021 FROM contract_items WHERE is_active = 1 ORDER BY item_code ASC LIMIT {$limit}");
             return $stmt->fetchAll();
         }
         $like = '%' . $query . '%';
         $stmt = $this->pdo->prepare("
-            SELECT id, item_code, description, unit, category, contractor_price, consultant_price, price_2021
+            SELECT id, item_code, code_2021, description, unit, category, contractor_price, consultant_price, price_2021
             FROM contract_items
             WHERE is_active = 1
-              AND (item_code LIKE :q1 OR description LIKE :q2 OR category LIKE :q3)
-            ORDER BY (item_code LIKE :prefix) DESC, item_code ASC
+              AND (item_code LIKE :q1 OR code_2021 LIKE :q4 OR description LIKE :q2 OR category LIKE :q3)
+            ORDER BY (item_code LIKE :prefix OR code_2021 LIKE :prefix2) DESC, item_code ASC
             LIMIT {$limit}
         ");
         $stmt->execute([
             ':q1'     => $like,
             ':q2'     => $like,
             ':q3'     => $like,
+            ':q4'     => $like,
             ':prefix' => $query . '%',
+            ':prefix2' => $query . '%',
         ]);
         return $stmt->fetchAll();
     }
@@ -249,10 +256,12 @@ final class CatalogRepository
 
         if ($search !== '') {
             $like = '%' . $search . '%';
-            $clauses[] = '(item_code LIKE :q1 OR description LIKE :q2 OR category LIKE :q3)';
+            // Phase 1: a 2021 contract code (code_2021) is searchable too — e.g. 309010515 lives on 2026 row 308010515
+            $clauses[] = '(item_code LIKE :q1 OR code_2021 LIKE :q4 OR description LIKE :q2 OR category LIKE :q3)';
             $params[':q1'] = $like;
             $params[':q2'] = $like;
             $params[':q3'] = $like;
+            $params[':q4'] = $like;
         }
 
         if ($category !== '') {

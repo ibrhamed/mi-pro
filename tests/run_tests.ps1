@@ -34,6 +34,14 @@ $env:MIPRO_DB_NAME       = $testDb
 $env:MIPRO_TEST_BASE_URL = "http://127.0.0.1:$Port"
 $env:MIPRO_BACKUP_DIR    = Join-Path $root 'storage\test_backups'
 $env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics so tests can catch them
+
+# --- 2b. Phase 1 (master plan): apply the migrations still PENDING on live to the test clone, in step-8 order,
+#         so the suites test exactly the state the one-time live apply will produce. Live mi_pro is never touched.
+$pendingMigrations = @('005_p02_question_codes_and_catalog.php', '007_olap_staging.php', '008_catalog_2021_completion.php')
+foreach ($mig in $pendingMigrations) {
+    & $php (Join-Path $root "database\migrations\$mig")
+    if ($LASTEXITCODE -ne 0) { throw "Pending migration $mig failed on the test DB." }
+}
 New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null
 # Known failures waiting on a business decision (reported as KNOWN-FAIL, exit code 3, never hidden):
 #  - Lightning 2021 pillar/transformer codes: pending P0-2 contract code review (ROADMAP).
