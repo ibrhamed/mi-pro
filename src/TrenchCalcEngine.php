@@ -384,16 +384,27 @@ final class TrenchCalcEngine
      * Previously generated trench rows are archived (wo_boq_items_archive) before they are replaced; `$migration` set =
      * system run (archive rows carry the migration id, no user as archiver).
      *
-     * A regenerated row with the same item, quantity and prices as the reviewed row it replaces keeps that review
-     * (BoqRepository::carryReview, noted); a changed row stays unreviewed.
+     * Human review of the replaced row (RN-016 item 3, reviewer rule):
+     *  - same item, quantity and prices → kept (BoqRepository::carryReview, noted «المراجعة منقولة …»);
+     *  - otherwise inherited only when the new row comes from the SAME source and the SAME rule (reviewInheritance):
+     *    note «مؤكد بالمرجع: موروث من صف #<old id>» — e.g. the quantity dropped only because duplicate / wrong trench
+     *    rows were archived, or the SAR base changed only because the order's contract year was corrected from the
+     *    official OLAP header;
+     *  - anything else (a new or changed trench row, another rule, a changed rule result) stays auto_extracted for the user.
+     * Every generated row records the trench rows it was computed from (wo_boq_items.derived_from, migration 013) — the
+     * notes are truncated, so they are never the source of truth.
      *
-     * @return array{generated:int, duplicates_skipped?: array<int, int>, archived?: list<array<string, mixed>>, review_carried?: list<array{old_id:int, new_id:int, item_code:string}>}
+     * @return array{generated:int, duplicates_skipped?: array<int, int>, archived?: list<array<string, mixed>>, review_carried?: list<array{old_id:int, new_id:int, item_code:string, inherited:bool, reason:string}>, review_not_carried?: list<array{old_id:int, new_id:int, item_code:string, reason:string}>}
      */
     public function calculateAndSyncBoq(int $workOrderId, int $userId, ?string $migration = null): array
     {
         $rows = $this->listTrenchRows($workOrderId);
         if ($rows === []) {
             return ['generated' => 0];
+        }
+        $rowsById = [];
+        foreach ($rows as $r) {
+            $rowsById[(int)$r['id']] = $r;
         }
         // P0-1: the same sketch extraction pushed twice must not be summed twice into R-04 quantities.
         $dedup = self::dedupeAutoRows($rows);
@@ -405,25 +416,401 @@ final class TrenchCalcEngine
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
         $priceYear = CatalogRepository::detectPriceYear($order);
 
-        // Accumulate quantities per SEC item code with exact formula lines
-        /** @var array<string, array{qty:float,rules:array<int,string>,formulas:array<int,string>}> $acc */
+        // Quantities per SEC item code with exact formula lines and the trench rows each one comes from
+        $acc = self::accumulate($rows, $priceYear);
+
+        // Replace ONLY the rows this engine generated (source_ref «توليد آلي بقواعد الحفريات …»), each archived first.
+        // Other source='rules' rows — human-confirmed smart suggestions («مقترح ذكي مؤكد بشرياً …»), scenario templates —
+        // are never touched here. Archive + replace = one transaction (or the caller's), the order row locked so two
+        // runs cannot interleave.
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->pdo->prepare('SELECT id FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $workOrderId]);
+            $oldStmt = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
+            $oldStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
+            $oldRows = $oldStmt->fetchAll();
+            // where each replaced row came from (stored derived_from, else rebuilt for a legacy row) — read before archiving
+            $oldSources = [];
+            foreach ($oldRows as $old) {
+                $oldSources[(int)$old['id']] = $this->rowSource($workOrderId, $old, $order);
+            }
+            $replaced = [];
+            $carried = [];
+            $notCarried = [];
+            $canArchive = (new RowArchive($this->pdo))->isReady('wo_boq_items');
+            foreach (array_map(static fn(array $r): int => (int)$r['id'], $oldRows) as $oldId) {
+                if ($canArchive) {
+                    $row = $this->boqRepo->archiveItem($workOrderId, $oldId, 'R-04..R-11: إعادة حساب المقايسة من صفوف الحفر — الصف القديم اتأرشف' . ($migration !== null ? " (migration {$migration})" : ''), $migration === null ? $userId : null, $migration);
+                    if ($row !== null) {
+                        $replaced[] = $row;
+                    }
+                } else {
+                    // before migration 011 (no archive table): generated rows only, as before
+                    $this->boqRepo->deleteItem($workOrderId, $oldId);
+                }
+            }
+
+            $pricing = new PricingService($this->catalogRepo);
+            $generated = 0;
+            $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+            foreach ($acc as $code => $info) {
+                $codeStr = (string)$code;
+                $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند عقد موحد {$codeStr}", 'M');
+                $formulaSummary = implode(' | ', $info['formulas']);
+                $ruleTag = implode(',', $info['rules']);
+
+                $newId = $this->boqRepo->addItem($workOrderId, [
+                    'contract_item_id'      => $resolved['catalog_id'],
+                    'item_code'             => $resolved['target_code'],
+                    'description'           => $resolved['description'] ?? "بند عقد موحد {$codeStr}",
+                    'unit'                  => $resolved['unit'] ?? 'M',
+                    'quantity'              => $info['qty'],
+                    'contractor_unit_price' => $resolved['contractor_price'],
+                    'consultant_unit_price' => $resolved['consultant_price'],
+                    'source'                => 'rules',
+                    'source_ref'            => self::TRENCH_ROWS_SOURCE_REF . ' ' . $ruleTag,
+                    'notes'                 => "[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
+                ], $userId);
+                $this->boqRepo->setDerivedFrom($workOrderId, $newId, self::derivedFromJson($info, $rowsById, $priceYear));
+                $generated++;
+                // the replaced row of the same item: unchanged → its review is kept; changed → inherited only from the same
+                // source and rule (reviewInheritance), else the new row stays unreviewed
+                foreach ($oldRows as $k => $old) {
+                    if ((string)$old['item_code'] !== (string)$resolved['target_code']) {
+                        continue;
+                    }
+                    unset($oldRows[$k]);
+                    $oldId = (int)$old['id'];
+                    $item = (string)$old['item_code'];
+                    if (abs((float)$old['quantity'] - round($info['qty'], 3)) < 0.0005
+                        && $price($old['contractor_unit_price']) === $price($resolved['contractor_price']) && $price($old['consultant_unit_price']) === $price($resolved['consultant_price'])) {
+                        if ($this->boqRepo->carryReview($workOrderId, $newId, $old)) {
+                            $carried[] = ['old_id' => $oldId, 'new_id' => $newId, 'item_code' => $item, 'inherited' => false, 'reason' => 'نفس البند والكمية والسعر'];
+                        }
+                        break;
+                    }
+                    $d = $this->reviewInheritance($workOrderId, $old, $oldSources[$oldId] ?? null, $codeStr, $info, $priceYear, $order, $rowsById,
+                        $price($resolved['contractor_price']), $price($resolved['consultant_price']));
+                    if ($d['inherit'] && $this->boqRepo->inheritReview($workOrderId, $newId, $old, $d['marker'])) {
+                        $carried[] = ['old_id' => $oldId, 'new_id' => $newId, 'item_code' => $item, 'inherited' => true, 'reason' => $d['reason']];
+                        // RN-016: every inherited review is traceable (old row → new row, why) — same event as migration 013
+                        if ($migration === null) {
+                            $roleStmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+                            $roleStmt->execute([':id' => $userId]);
+                            $actorRole = (string)($roleStmt->fetchColumn() ?: 'system');
+                        } else {
+                            $actorRole = 'system';
+                        }
+                        (new AuditLogger($this->pdo))->log($workOrderId, 'data.boq_review_inherited', $migration === null ? $userId : null, $actorRole,
+                            ['row_id' => $newId, 'item_code' => $item, 'quantity' => round($info['qty'], 3), 'verification_state' => 'auto_extracted'],
+                            ['verification_state' => 'user_reviewed', 'verified_by' => $old['verified_by'] ?? null, 'verified_at' => $old['verified_at'] ?? null,
+                             'inherited_from' => $oldId, 'old_id' => $oldId, 'new_id' => $newId, 'dropped_trench_rows' => $d['dropped']],
+                            'RN-016' . ($migration !== null ? " / migration {$migration}" : '') . ' — إعادة حساب المقايسة: ' . $d['marker']);
+                    } else {
+                        $notCarried[] = ['old_id' => $oldId, 'new_id' => $newId, 'item_code' => $item, 'reason' => $d['reason']];
+                    }
+                    break;
+                }
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried];
+    }
+
+    /**
+     * The trench rows a generated row was computed from, as stored in wo_boq_items.derived_from (JSON): price year, rule
+     * tags, and per trench row id its contributed quantity + content fingerprint (fpHash).
+     *
+     * @param array{qty:float, rules:list<string>, formulas:list<string>, contributors:array<int, float>} $info one accumulate() entry
+     * @param array<int, array<string, mixed>> $rowsById the order's trench rows by id
+     */
+    public static function derivedFromJson(array $info, array $rowsById, int $priceYear): string
+    {
+        $rows = [];
+        foreach ($info['contributors'] as $tid => $q) {
+            $rows[(string)$tid] = ['q' => (float)$q, 'fp' => isset($rowsById[(int)$tid]) ? self::fpHash($rowsById[(int)$tid]) : ''];
+        }
+        return (string)json_encode(['v' => 1, 'year' => $priceYear, 'rules' => array_values($info['rules']), 'rows' => $rows], JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    /** Short content hash of a trench row (rowFingerprint): a changed row (layer, soil, cables, length, widths, tile) differs. */
+    public static function fpHash(array $r): string
+    {
+        return substr(md5(self::rowFingerprint($r)), 0, 12);
+    }
+
+    /** Rule tags of a generated row, from its source_ref («توليد آلي بقواعد الحفريات R-04,R-05»), sorted. */
+    public static function ruleTagsOf(array $row): array
+    {
+        $tags = array_values(array_filter(array_map('trim', explode(',', trim(substr((string)($row['source_ref'] ?? ''), strlen(self::TRENCH_ROWS_SOURCE_REF)))))));
+        sort($tags);
+        return $tags;
+    }
+
+    /**
+     * Where a generated row (live row or archived row_json) came from: its stored derived_from (migration 013 onward),
+     * else — legacy row, notes only — rebuilt from the trench rows as they stood when the row was created (rows created
+     * by then that are still there + rows archived after it, by id, with and without the P0-1 dedupe the engine may not
+     * have had then, «صف N» = position).
+     * The rebuild is accepted only when the CURRENT rules reproduce the row exactly from those rows (same item, rule tags
+     * and quantity, under the order's price year or else the other contract year) and every «صف N» of its notes is one
+     * of the contributing rows (all of them when the notes are not truncated). null = unknown → no inheritance.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $order
+     * @return array{year:int, rules:list<string>, rows:array<int, array{q:float, fp:string}>, via:string, positions?:list<int>}|null
+     */
+    public function rowSource(int $workOrderId, array $row, array $order): ?array
+    {
+        $stored = trim((string)($row['derived_from'] ?? ''));
+        if ($stored !== '') {
+            $d = json_decode($stored, true);
+            if (is_array($d) && isset($d['year'], $d['rules'], $d['rows']) && is_array($d['rows']) && $d['rows'] !== []) {
+                $rows = [];
+                foreach ($d['rows'] as $tid => $v) {
+                    $rows[(int)$tid] = ['q' => (float)($v['q'] ?? 0), 'fp' => (string)($v['fp'] ?? '')];
+                }
+                $rules = array_values(array_map('strval', (array)$d['rules']));
+                sort($rules);
+                return ['year' => (int)$d['year'], 'rules' => $rules, 'rows' => $rows, 'via' => 'derived_from'];
+            }
+            return null;
+        }
+        $at = (string)($row['created_at'] ?? '');
+        $item = (string)($row['item_code'] ?? '');
+        if ($at === '' || $item === '') {
+            return null;
+        }
+        $hist = [];
+        $cur = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :wo AND created_at <= :t');
+        $cur->execute([':wo' => $workOrderId, ':t' => $at]);
+        foreach ($cur->fetchAll() as $r) {
+            $hist[(int)$r['id']] = $r;
+        }
+        if ((new RowArchive($this->pdo))->isReady('wo_trench_rows')) {
+            $arc = $this->pdo->prepare('SELECT row_json FROM wo_trench_rows_archive WHERE work_order_id = :wo AND archived_at > :t ORDER BY id');
+            $arc->execute([':wo' => $workOrderId, ':t' => $at]);
+            foreach ($arc->fetchAll(PDO::FETCH_COLUMN) as $json) {
+                $r = json_decode((string)$json, true);
+                if (is_array($r) && isset($r['id']) && (string)($r['created_at'] ?? '9999') <= $at && !isset($hist[(int)$r['id']])) {
+                    $hist[(int)$r['id']] = $r;
+                }
+            }
+        }
+        if ($hist === []) {
+            return null;
+        }
+        ksort($hist);
+        $hist = array_values($hist);
+        $positionOf = [];
+        foreach ($hist as $i => $r) {
+            $positionOf[(int)$r['id']] = $i + 1;
+        }
+        // as the engine runs now (P0-1 dedupe) and as it ran before P0-1 (repeated sketch rows summed — e.g. order 172's
+        // rows generated 10:20 counted the duplicate rows 349–351); the quantity + «صف N» check picks the one that matches
+        $histById = [];
+        foreach ($hist as $h) {
+            $histById[(int)$h['id']] = $h;
+        }
+        $notes = (string)($row['notes'] ?? '');
+        preg_match_all('/صف (\d+)/u', $notes, $m);
+        $noted = array_values(array_unique(array_map('intval', $m[1])));
+        sort($noted);
+        // notes = "[tags] " + the formula summary cut at 460 chars (calculateAndSyncBoq; an inherited row also has the
+        // «مؤكد بالمرجع …» marker before it) — measure the summary only
+        $prefix = preg_match('/^.*?\[[^\]]*\] /u', $notes, $pm) === 1 ? $pm[0] : '';
+        $truncated = mb_strlen($notes) - mb_strlen($prefix) >= 460;
+        $tags = self::ruleTagsOf($row);
+        $year = CatalogRepository::detectPriceYear($order);
+        $tries = [];
+        foreach ([self::dedupeAutoRows($hist)['rows'], $hist] as $set) {
+            foreach ([$year, $year === 2021 ? 2026 : 2021] as $y) {
+                $tries[] = [$set, $y];
+            }
+        }
+        foreach ($tries as [$set, $y]) {
+            foreach (self::accumulate($set, $y) as $ecode => $info) {
+                $rules = $info['rules'];
+                sort($rules);
+                if (abs((float)$info['qty'] - (float)($row['quantity'] ?? 0)) >= 0.0005 || $rules !== $tags
+                    || ((string)$ecode !== $item && $this->targetCodeFor((string)$ecode, $order) !== $item)) {
+                    continue;
+                }
+                $positions = array_map(static fn($tid) => $positionOf[(int)$tid] ?? 0, array_keys($info['contributors']));
+                sort($positions);
+                if ($noted === [] || array_diff($noted, $positions) !== [] || (!$truncated && $noted !== $positions)) {
+                    continue;
+                }
+                $rows = [];
+                foreach ($info['contributors'] as $tid => $q) {
+                    $rows[(int)$tid] = ['q' => (float)$q, 'fp' => isset($histById[(int)$tid]) ? self::fpHash($histById[(int)$tid]) : ''];
+                }
+                return ['year' => $y, 'rules' => $rules, 'rows' => $rows, 'via' => 'notes', 'positions' => $positions];
+            }
+        }
+        return null;
+    }
+
+    /** Item code a SEC engine code takes in the order's contract year (PricingService), cached per contract. */
+    private function targetCodeFor(string $code, array $order): string
+    {
+        $key = $code . '|' . trim((string)($order['contract_no'] ?? '')) . '|' . (string)($order['price_year'] ?? '');
+        if (!isset($this->targetCodeCache[$key])) {
+            $this->targetCodeCache[$key] = (string)(new PricingService($this->catalogRepo))->resolveItemForOrder($code, $order)['target_code'];
+        }
+        return $this->targetCodeCache[$key];
+    }
+
+    /** @var array<string, string> */
+    private array $targetCodeCache = [];
+
+    /**
+     * RN-016 item 3 (reviewer rule, binding): a row regenerated from the SAME source and the SAME rule inherits the human
+     * review of the row it replaces — note «مؤكد بالمرجع: موروث من صف #<old id>». User confirmation is needed only when
+     * the source or the rule changed. Inherits when ALL hold:
+     *  - the old row is user_reviewed, same item (caller pairs by item code) and the same rule tags;
+     *  - its source is known (rowSource: stored derived_from, or a legacy row rebuilt and reproduced exactly);
+     *  - the new row's trench rows ⊆ the old row's, and every dropped one is archived (wo_trench_rows_archive) and gone —
+     *    i.e. the quantity changed only because duplicate / wrong trench rows were removed;
+     *  - every kept trench row is unchanged (fingerprint) and the current rule still gives it the old quantity under the
+     *    old price year (a different result = the rule changed → no inheritance);
+     *  - the old row was not edited by hand: its quantity = the sum of its trench rows' quantities;
+     *  - prices: same year → the same unit prices; a different year only when the order header is the official OLAP one
+     *    (work_orders.header_source = 'olap') and the old prices are catalog prices (old year, or the new year when the
+     *    year correction already repriced the row) — the price / SAR-base change then comes from the corrected contract
+     *    year, recorded in the note «(أساس الأسعار بسنة عقد الأمر <year>)».
+     *
+     * @param array<string, mixed> $old the replaced row
+     * @param array{year:int, rules:list<string>, rows:array<int, array{q:float, fp:string}>, via:string}|null $oldSrc rowSource($old)
+     * @param array{qty:float, rules:list<string>, formulas:list<string>, contributors:array<int, float>} $new accumulate() entry of the new row
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $currentById the order's current trench rows by id
+     * @return array{inherit:bool, reason:string, marker:string, dropped:list<int>}
+     */
+    public function reviewInheritance(int $workOrderId, array $old, ?array $oldSrc, string $engineCode, array $new, int $newYear, array $order, array $currentById, ?float $newContractorPrice, ?float $newConsultantPrice): array
+    {
+        $no = static fn(string $why): array => ['inherit' => false, 'reason' => $why, 'marker' => '', 'dropped' => []];
+        $oldId = (int)($old['id'] ?? 0);
+        if ((string)($old['verification_state'] ?? '') !== 'user_reviewed') {
+            return $no('الصف القديم مش مراجع من المستخدم');
+        }
+        $oldTags = self::ruleTagsOf($old);
+        $newTags = array_values($new['rules']);
+        sort($newTags);
+        if ($oldTags !== $newTags) {
+            return $no('القاعدة اتغيرت (' . implode(',', $oldTags) . ' ← ' . implode(',', $newTags) . ')');
+        }
+        if ($oldSrc === null) {
+            return $no('مصدر الصف القديم مش معروف: صفوف الحفر وقت توليده ما بتطلعش نفس الكمية بالقواعد الحالية');
+        }
+        // a stored derived_from survives a manual edit (updateItem): the old row must still carry the quantity its trench
+        // rows gave it, else the user changed it by hand and that decision is not the engine's to inherit
+        $srcSum = round(array_sum(array_map(static fn(array $r): float => (float)$r['q'], $oldSrc['rows'])), 3);
+        if (abs((float)($old['quantity'] ?? 0) - $srcSum) >= 0.0005) {
+            return $no('الصف القديم اتعدل يدوياً: كميته (' . round((float)($old['quantity'] ?? 0), 3) . ") ≠ مجموع صفوف الحفر ({$srcSum})");
+        }
+        $oldIds = array_map('intval', array_keys($oldSrc['rows']));
+        $newIds = array_map('intval', array_keys($new['contributors']));
+        $added = array_values(array_diff($newIds, $oldIds));
+        if ($added !== []) {
+            return $no('صف حفر جديد بيساهم في الكمية: #' . implode('، #', $added));
+        }
+        $dropped = array_values(array_diff($oldIds, $newIds));
+        sort($dropped);
+        $archiver = new RowArchive($this->pdo);
+        foreach ($dropped as $tid) {
+            if (isset($currentById[$tid])) {
+                return $no("صف الحفر #{$tid} لسه موجود لكن ما بقاش بيساهم في البند (القاعدة أو السنة غيّرت نتيجته)");
+            }
+            if (!$archiver->isArchived('wo_trench_rows', $tid, $workOrderId)) {
+                return $no("صف الحفر #{$tid} اتشال من غير أرشفة");
+            }
+        }
+        $oldYear = (int)$oldSrc['year'];
+        foreach ($newIds as $tid) {
+            $cur = $currentById[$tid] ?? null;
+            $was = $oldSrc['rows'][$tid];
+            if ($cur === null || self::fpHash($cur) !== (string)$was['fp']) {
+                return $no("صف الحفر #{$tid} اتغير بعد توليد الصف القديم");
+            }
+            $again = (float)(self::accumulate([$cur], $oldYear)[$engineCode]['contributors'][$tid] ?? 0.0);
+            if (abs($again - (float)$was['q']) >= 0.0005) {
+                return $no("نتيجة القاعدة لصف الحفر #{$tid} اتغيرت (" . $was['q'] . ' ← ' . $again . " بسنة {$oldYear})");
+            }
+        }
+        $yearNote = '';
+        if ($oldYear !== $newYear) {
+            if ((string)($order['header_source'] ?? '') !== 'olap') {
+                return $no("سنة الأسعار اتغيرت ({$oldYear} ← {$newYear}) من غير رأس أمر رسمي من أولاب");
+            }
+            // the old row's prices must be catalog prices — of its own (old) year, or of the corrected contract year when
+            // the year correction (migration 010) already repriced it — never a hand-entered price
+            $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+            $oldC = $p($old['contractor_unit_price'] ?? null);
+            $oldS = $p($old['consultant_unit_price'] ?? null);
+            $was = (new PricingService($this->catalogRepo))->resolveItemForOrder($engineCode, ['contract_no' => '', 'price_year' => $oldYear]);
+            $isCatalog = ($was['found'] && $oldC === $p($was['contractor_price']) && $oldS === $p($was['consultant_price']))
+                || ($oldC === $newContractorPrice && $oldS === $newConsultantPrice);
+            if (!$isCatalog) {
+                return $no("سعر الصف القديم اتعدل يدوياً: ({$oldC} / {$oldS}) مش سعر الكتالوج لسنة {$oldYear} ولا لسنة {$newYear}");
+            }
+            $yearNote = " (أساس الأسعار بسنة عقد الأمر {$newYear})";
+        } else {
+            $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+            if ($p($old['contractor_unit_price'] ?? null) !== $newContractorPrice || $p($old['consultant_unit_price'] ?? null) !== $newConsultantPrice) {
+                return $no('سعر البند اتغير في نفس سنة الأسعار');
+            }
+        }
+        $why = $dropped === [] ? 'نفس صفوف الحفر' : 'اتشالت صفوف حفر مؤرشفة #' . implode('، #', $dropped);
+        return [
+            'inherit' => true,
+            'reason'  => $why . $yearNote,
+            'marker'  => "مؤكد بالمرجع: موروث من صف #{$oldId} — نفس المصدر (صفوف الحفر) ونفس القاعدة " . implode(',', $newTags) . '؛ ' . $why . $yearNote,
+            'dropped' => $dropped,
+        ];
+    }
+
+    /**
+     * R-04..R-11 quantities per SEC item code from trench rows, with the exact formula lines and, per code, the quantity
+     * each trench row (by id) contributes. Row numbers in the formulas («صف N») = array key + 1, so pass the rows keyed
+     * by their position in the trench table (dedupeAutoRows keeps the keys). Pure (no database): used by
+     * calculateAndSyncBoq, by the review-inheritance check and by migration 013.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<string, array{qty:float, rules:list<string>, formulas:list<string>, contributors:array<int, float>}>
+     */
+    public static function accumulate(array $rows, int $priceYear): array
+    {
         $acc = [];
-        $push = static function (string $code, float $qty, string $rule, string $formula) use (&$acc): void {
+        $push = static function (int $tid, string $code, float $qty, string $rule, string $formula) use (&$acc): void {
             if ($qty <= 0) {
                 return;
             }
             if (!isset($acc[$code])) {
-                $acc[$code] = ['qty' => 0.0, 'rules' => [], 'formulas' => []];
+                $acc[$code] = ['qty' => 0.0, 'rules' => [], 'formulas' => [], 'contributors' => []];
             }
             $acc[$code]['qty'] = round($acc[$code]['qty'] + $qty, 3);
             if (!in_array($rule, $acc[$code]['rules'], true)) {
                 $acc[$code]['rules'][] = $rule;
             }
             $acc[$code]['formulas'][] = $formula;
+            $acc[$code]['contributors'][$tid] = round(($acc[$code]['contributors'][$tid] ?? 0.0) + $qty, 3);
         };
 
         foreach ($rows as $idx => $r) {
             $rowNum = $idx + 1;
+            $tid    = (int)($r['id'] ?? 0);
             $layer  = (string)$r['street_layer'];
             $soil   = (string)$r['soil_type'];
             $lv     = max(0, (int)$r['lv_cables']);
@@ -465,7 +852,7 @@ final class TrenchCalcEngine
             if ($isManual) {
                 // §9-4: Manual excavation (301030001) = 0.65 × wLv × len + 0.80 × wMv × len
                 $handVol = round((0.65 * $wLv + 0.80 * $wMv) * $len, 3);
-                $push('301030001', $handVol, 'R-09', "R-09 · صف {$rowNum}: حفر يدوي (0.65×{$wLv} + 0.80×{$wMv}) × {$len} = {$handVol} م3");
+                $push($tid, '301030001', $handVol, 'R-09', "R-09 · صف {$rowNum}: حفر يدوي (0.65×{$wLv} + 0.80×{$wMv}) × {$len} = {$handVol} م3");
             } else {
                 // §9-2: Linear trenching — BOTH LV and MV are billed when present in the same trench!
                 if ($lv > 0) {
@@ -478,14 +865,14 @@ final class TrenchCalcEngine
                     } else {
                         $lvCode = $lvIs4 ? '301010102' : '301010101';
                     }
-                    $push($lvCode, $len, 'R-04', "R-04 · صف {$rowNum}: {$layer} / {$soil} — منخفض ({$lv} كابل) × {$len} م");
+                    $push($tid, $lvCode, $len, 'R-04', "R-04 · صف {$rowNum}: {$layer} / {$soil} — منخفض ({$lv} كابل) × {$len} م");
 
                     // §9-4: Extra cubic meters for LV >= 5 cables: 0.065 × (lv - 4) × len
                     if ($lv >= 5) {
                         $extraLvM3 = round(0.065 * ($lv - 4) * $len, 3);
                         $extraM3Total = round($extraM3Total + $extraLvM3, 3);
                         $cubCode = $surfaceGroup === 'asphalt' ? '301010304' : ($surfaceGroup === 'alley' ? '301010302' : '301010301');
-                        $push($cubCode, $extraLvM3, 'R-05', "R-05 · صف {$rowNum}: حفر تكعيبي LV ({$lv}-4) × 0.065 × {$len} = {$extraLvM3} م3");
+                        $push($tid, $cubCode, $extraLvM3, 'R-05', "R-05 · صف {$rowNum}: حفر تكعيبي LV ({$lv}-4) × 0.065 × {$len} = {$extraLvM3} م3");
                     }
                 }
 
@@ -507,14 +894,14 @@ final class TrenchCalcEngine
                             1 => '301010201', 2 => '301010202', 3 => '301010203', default => '301010204'
                         };
                     }
-                    $push($mvCode, $len, 'R-04', "R-04 · صف {$rowNum}: {$layer} / {$soil} — متوسط ({$mvCapped} كابل) × {$len} م");
+                    $push($tid, $mvCode, $len, 'R-04', "R-04 · صف {$rowNum}: {$layer} / {$soil} — متوسط ({$mvCapped} كابل) × {$len} م");
 
                     // §9-4: Extra cubic meters for MV >= 5 cables: 0.24 × (mv - 4) × len
                     if ($mv >= 5) {
                         $extraMvM3 = round(0.24 * ($mv - 4) * $len, 3);
                         $extraM3Total = round($extraM3Total + $extraMvM3, 3);
                         $cubCode = $surfaceGroup === 'asphalt' ? '301010304' : ($surfaceGroup === 'alley' ? '301010302' : '301010301');
-                        $push($cubCode, $extraMvM3, 'R-05', "R-05 · صف {$rowNum}: حفر تكعيبي MV ({$mv}-4) × 0.24 × {$len} = {$extraMvM3} م3");
+                        $push($tid, $cubCode, $extraMvM3, 'R-05', "R-05 · صف {$rowNum}: حفر تكعيبي MV ({$mv}-4) × 0.24 × {$len} = {$extraMvM3} م3");
                     }
                 }
             }
@@ -522,41 +909,44 @@ final class TrenchCalcEngine
             // §9-3: Asphalt Reinstatement, Main/Protected Milling & Paver Surcharge
             if ($isMainOrProt && !$isConcrete) {
                 $asphaltArea = round($trenchWidth * $len, 2);
-                $push('306010001', $asphaltArea, 'R-06', "R-06 · صف {$rowNum}: إعادة سفلتة عرض {$trenchWidth} × طول {$len} = {$asphaltArea} م2");
+                $push($tid, '306010001', $asphaltArea, 'R-06', "R-06 · صف {$rowNum}: إعادة سفلتة عرض {$trenchWidth} × طول {$len} = {$asphaltArea} م2");
 
                 if ($isMain && $trenchWidth < 1.0) {
                     $mainMill = round((1.0 - $trenchWidth) * $len, 2);
-                    $push('306010004', $mainMill, 'R-07', "R-07 · صف {$rowNum}: كشط رئيسي/فرعي (1 − {$trenchWidth}) × {$len} = {$mainMill} م2");
+                    $push($tid, '306010004', $mainMill, 'R-07', "R-07 · صف {$rowNum}: كشط رئيسي/فرعي (1 − {$trenchWidth}) × {$len} = {$mainMill} م2");
                 } elseif ($isProtected && $pWidth > 1.0 && $pWidth > $trenchWidth) {
                     $protMill = round(($pWidth - $trenchWidth) * $len, 2);
                     $millCode = $priceYear === 2021 ? '306010004' : '306010005';
-                    $push($millCode, $protMill, 'R-07', "R-07 · صف {$rowNum}: كشط مصان ({$pWidth} − {$trenchWidth}) × {$len} = {$protMill} م2");
+                    $push($tid, $millCode, $protMill, 'R-07', "R-07 · صف {$rowNum}: كشط مصان ({$pWidth} − {$trenchWidth}) × {$len} = {$protMill} م2");
                 }
 
-                if ($paver && $trenchWidth > 1.0) {
+                // Paver (الفرادة 306010003) on protected asphalt (AS, «إسفلتي مصان») ONLY — owner decision 2026-11-23
+                // (docs/OWNER_REQUIREMENTS.md OR-32 = HORUS runtime/boq/alameen/engine.py:159-165: maintained and O=«نعم» and V>1;
+                // a concrete-slab soil is already excluded above). Main / secondary streets keep re-asphalt and milling only.
+                if ($isProtected && $paver && $trenchWidth > 1.0) {
                     $paverArea = round(($trenchWidth - 1.0) * $len, 2);
-                    $push('306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
+                    $push($tid, '306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
                 }
             } elseif ($isAlley && $priceYear === 2021) {
                 $alleyArea = round($trenchWidth * $len, 2);
-                $push('306020008', $alleyArea, 'R-06', "R-06 · صف {$rowNum}: إعادة إسفلت ممرات (عقد 2021) {$trenchWidth} × {$len} = {$alleyArea} م2");
+                $push($tid, '306020008', $alleyArea, 'R-06', "R-06 · صف {$rowNum}: إعادة إسفلت ممرات (عقد 2021) {$trenchWidth} × {$len} = {$alleyArea} م2");
             } elseif ($isConcrete) {
                 $concArea = round($trenchWidth * $len, 2);
-                $push('306020009', $concArea, 'R-06', "R-06 · صف {$rowNum}: إعادة صبة خرسانية {$trenchWidth} × {$len} = {$concArea} م2");
+                $push($tid, '306020009', $concArea, 'R-06', "R-06 · صف {$rowNum}: إعادة صبة خرسانية {$trenchWidth} × {$len} = {$concArea} م2");
             }
 
             // §9-5: Percentage Surcharge Items (quantity = SAR base amount, NOT meters!)
             if (!$isManual) {
                 $baseSar = round(($lvLinearRate + $mvLinearRate) * $len + ($extraM3Total * $rates['m3']), 2);
                 if ($isRocky && $baseSar > 0) {
-                    $push('301010307', $baseSar, 'R-09', "R-09 · صف {$rowNum}: أساس النسبة الصخرية = ({$lvLinearRate}+{$mvLinearRate})×{$len} + {$extraM3Total}×{$rates['m3']} = {$baseSar} ر.س");
+                    $push($tid, '301010307', $baseSar, 'R-09', "R-09 · صف {$rowNum}: أساس النسبة الصخرية = ({$lvLinearRate}+{$mvLinearRate})×{$len} + {$extraM3Total}×{$rates['m3']} = {$baseSar} ر.س");
                 } elseif (($isTile && $useBackfill) || $isConcrete) {
                     $earthRates = self::surchargeRates($priceYear, 'earth');
                     $eLvRate = $lv > 0 ? ($lv >= 4 ? $earthRates['lv4p'] : $earthRates['lv13']) : 0.0;
                     $eMvRate = $mv > 0 ? match (min(4, $mv)) { 1 => $earthRates['mv1'], 2 => $earthRates['mv2'], 3 => $earthRates['mv3'], default => $earthRates['mv4p'] } : 0.0;
                     $tileBaseSar = round(($eLvRate + $eMvRate) * $len + ($extraM3Total * $earthRates['m3']), 2);
                     if ($tileBaseSar > 0) {
-                        $push('301010308', $tileBaseSar, 'R-09', "R-09 · صف {$rowNum}: أساس نسبة البلاط/الصبة (أسعار ترابي {$priceYear}) = {$tileBaseSar} ر.س");
+                        $push($tid, '301010308', $tileBaseSar, 'R-09', "R-09 · صف {$rowNum}: أساس نسبة البلاط/الصبة (أسعار ترابي {$priceYear}) = {$tileBaseSar} ر.س");
                     }
                 }
             }
@@ -565,85 +955,11 @@ final class TrenchCalcEngine
             if ($tType !== '' && ($tWidth > 0 || $isTile)) {
                 $effTileW = $tWidth > 0 ? $tWidth : $trenchWidth;
                 $tileArea = round($effTileW * $len, 2);
-                $push($tType, $tileArea, 'R-11', "R-11 · صف {$rowNum}: إعادة بلاط عرض {$effTileW} × {$len} = {$tileArea} م2");
-                $push('306020012', $trenchWidth, 'R-11', "R-11 · صف {$rowNum}: بردورات أرصفة (عرض الخندق {$trenchWidth} م حسب النموذج الرسمي)");
+                $push($tid, $tType, $tileArea, 'R-11', "R-11 · صف {$rowNum}: إعادة بلاط عرض {$effTileW} × {$len} = {$tileArea} م2");
+                $push($tid, '306020012', $trenchWidth, 'R-11', "R-11 · صف {$rowNum}: بردورات أرصفة (عرض الخندق {$trenchWidth} م حسب النموذج الرسمي)");
             }
         }
-
-        // Replace ONLY the rows this engine generated (source_ref «توليد آلي بقواعد الحفريات …»), each archived first.
-        // Other source='rules' rows — human-confirmed smart suggestions («مقترح ذكي مؤكد بشرياً …»), scenario templates —
-        // are never touched here. Archive + replace = one transaction (or the caller's), the order row locked so two
-        // runs cannot interleave.
-        $ownTx = !$this->pdo->inTransaction();
-        if ($ownTx) {
-            $this->pdo->beginTransaction();
-        }
-        try {
-            $this->pdo->prepare('SELECT id FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $workOrderId]);
-            $oldStmt = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
-            $oldStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
-            $oldRows = $oldStmt->fetchAll();
-            $replaced = [];
-            $carried = [];
-            $canArchive = (new RowArchive($this->pdo))->isReady('wo_boq_items');
-            foreach (array_map(static fn(array $r): int => (int)$r['id'], $oldRows) as $oldId) {
-                if ($canArchive) {
-                    $row = $this->boqRepo->archiveItem($workOrderId, $oldId, 'R-04..R-11: إعادة حساب المقايسة من صفوف الحفر — الصف القديم اتأرشف' . ($migration !== null ? " (migration {$migration})" : ''), $migration === null ? $userId : null, $migration);
-                    if ($row !== null) {
-                        $replaced[] = $row;
-                    }
-                } else {
-                    // before migration 011 (no archive table): generated rows only, as before
-                    $this->boqRepo->deleteItem($workOrderId, $oldId);
-                }
-            }
-
-            $pricing = new PricingService($this->catalogRepo);
-            $generated = 0;
-            foreach ($acc as $code => $info) {
-                $codeStr = (string)$code;
-                $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند عقد موحد {$codeStr}", 'M');
-                $formulaSummary = implode(' | ', $info['formulas']);
-                $ruleTag = implode(',', $info['rules']);
-
-                $newId = $this->boqRepo->addItem($workOrderId, [
-                    'contract_item_id'      => $resolved['catalog_id'],
-                    'item_code'             => $resolved['target_code'],
-                    'description'           => $resolved['description'] ?? "بند عقد موحد {$codeStr}",
-                    'unit'                  => $resolved['unit'] ?? 'M',
-                    'quantity'              => $info['qty'],
-                    'contractor_unit_price' => $resolved['contractor_price'],
-                    'consultant_unit_price' => $resolved['consultant_price'],
-                    'source'                => 'rules',
-                    'source_ref'            => self::TRENCH_ROWS_SOURCE_REF . ' ' . $ruleTag,
-                    'notes'                 => "[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
-                ], $userId);
-                $generated++;
-                // a reviewed row regenerated unchanged (same item, quantity, prices) keeps its human review; any change
-                // (e.g. a corrected quantity) leaves the new row unreviewed
-                $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
-                foreach ($oldRows as $k => $old) {
-                    if ((string)$old['item_code'] === (string)$resolved['target_code'] && abs((float)$old['quantity'] - round($info['qty'], 3)) < 0.0005
-                        && $price($old['contractor_unit_price']) === $price($resolved['contractor_price']) && $price($old['consultant_unit_price']) === $price($resolved['consultant_price'])) {
-                        if ($this->boqRepo->carryReview($workOrderId, $newId, $old)) {
-                            $carried[] = ['old_id' => (int)$old['id'], 'new_id' => $newId, 'item_code' => (string)$old['item_code']];
-                        }
-                        unset($oldRows[$k]);
-                        break;
-                    }
-                }
-            }
-            if ($ownTx) {
-                $this->pdo->commit();
-            }
-        } catch (Throwable $e) {
-            if ($ownTx && $this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            throw $e;
-        }
-
-        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'archived' => $replaced, 'review_carried' => $carried];
+        return $acc;
     }
 
     /**
@@ -885,8 +1201,12 @@ final class TrenchCalcEngine
         }
         $target = (string)$resolved['target_code'];
         $otherQuestion = static fn(array $r): bool => str_starts_with((string)($r['source_ref'] ?? ''), 'أسئلة الموقع (') && (string)$r['source_ref'] !== $ref;
+        // Rows the trench rules generated (R-04..R-11, calculateAndSyncBoq) belong to the trench engine: never adopted by an
+        // answer nor archived as its duplicate — the next trench recalculation would regenerate them (mutual duplication).
+        $trenchGenerated = static fn(array $r): bool => (string)($r['source'] ?? '') === 'rules'
+            && str_starts_with((string)($r['source_ref'] ?? ''), self::TRENCH_ROWS_SOURCE_REF);
         $same = array_values(array_filter($rows, static fn(array $r): bool => (string)$r['item_code'] === $target
-            && (string)($r['source_ref'] ?? '') !== $ref && !$otherQuestion($r)));
+            && (string)($r['source_ref'] ?? '') !== $ref && !$otherQuestion($r) && !$trenchGenerated($r)));
         $keep = $own !== [] ? $own[count($own) - 1] : ($same[0] ?? null);
         $adopted = $own === [] && $keep !== null;
         $before = $snap($keep);

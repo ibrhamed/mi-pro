@@ -129,6 +129,13 @@ $renderPage = static function (string $tpl, array $data, string $activeNav = 'or
     Helpers::render($tpl, $data);
 };
 
+// A database error (PDOException — it extends RuntimeException) is never shown to the user: the SQLSTATE / SQL text goes
+// to the PHP error log, the user gets a generic Arabic message. Domain errors (RuntimeException etc.) keep their message.
+$flashDbError = static function (PDOException $e, string $context, string $prefix = ''): void {
+    error_log('MI PRO DB error [' . $context . ']: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    Security::flash('error', $prefix . 'حصل خطأ في قاعدة البيانات وما اتحفظش التغيير. حاول تاني، ولو اتكرر بلّغ مسؤول النظام (التفاصيل في سجل الأخطاء).');
+};
+
 $requirePostCsrf = static function (string $fallbackRedirect): void {
     $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($csrf)) {
@@ -298,6 +305,8 @@ if ($method === 'POST' && preg_match('#^/admin/rules/([A-Za-z0-9_-]+)/update$#',
             'success',
             "تم نشر الإصدار v{$res['to_version']} للقاعدة {$res['rule_id']} وإنشاء {$res['proposals_created']} اقتراح إعادة حساب للأوامر المفتوحة (مع الحفاظ على {$res['skipped_approved']} أمر معتمد دون مساس)."
         );
+    } catch (PDOException $e) {
+        $flashDbError($e, 'admin/rules/publish');
     } catch (Throwable $e) {
         Security::flash('error', $e->getMessage());
     }
@@ -361,6 +370,8 @@ if ($routePath === '/admin/backup/create' && $method === 'POST') {
         $run = $backupSvc->createBackup($currentUser['id']);
         $auditLogger->log(null, 'backup.created', $currentUser['id'], Auth::role(), null, $run, 'إنشاء نسخة احتياطية لقاعدة البيانات');
         Security::flash('success', "تم إنشاء النسخة الاحتياطية {$run['filename']} ({$run['tables_count']} جدولاً) بنجاح.");
+    } catch (PDOException $e) {
+        $flashDbError($e, 'admin/backup/create');
     } catch (Throwable $e) {
         Security::flash('error', $e->getMessage());
     }
@@ -374,6 +385,8 @@ if ($method === 'POST' && preg_match('#^/admin/backup/([0-9]+)/verify$#', $route
         $res = $backupSvc->verifyRestore((int)$m[1]);
         $auditLogger->log(null, 'backup.restore_tested', $currentUser['id'], Auth::role(), null, $res, $res['report']);
         Security::flash($res['ok'] ? 'success' : 'error', $res['report']);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'admin/backup/verify');
     } catch (Throwable $e) {
         Security::flash('error', $e->getMessage());
     }
@@ -415,6 +428,8 @@ if ($routePath === '/sap/import' && $method === 'POST') {
         $rows = SimpleXlsx::readFile((string)$file['tmp_name'], $ext);
         $res = $sapRepo->importBulkRows($rows);
         Security::flash('success', "تم استيراد {$res['imported']} حركة صرف SAP بنجاح (متجاوز: {$res['skipped']}).");
+    } catch (PDOException $e) {
+        $flashDbError($e, 'sap/import', 'تعذر استيراد تقرير SAP: ');
     } catch (Throwable $e) {
         Security::flash('error', 'تعذر استيراد تقرير SAP: ' . $e->getMessage());
     }
@@ -621,6 +636,8 @@ if ($routePath === '/catalog/import' && $method === 'POST') {
             'success',
             sprintf('تم استيراد كتالوج العقد بنجاح: %d جديد، %d محدث، %d متجاوز.', $result['inserted'], $result['updated'], $result['skipped'])
         );
+    } catch (PDOException $e) {
+        $flashDbError($e, 'catalog/import', 'تعذر استيراد الملف: ');
     } catch (Throwable $e) {
         Security::flash('error', 'تعذر استيراد الملف: ' . $e->getMessage());
     }
@@ -1322,6 +1339,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/calculate$#', $r
         $res = $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']);
         $rulesEngine->evaluate($orderId);
         Security::flash('success', "تم حساب المقايسة بقواعد العقد الموحد (R-04..R-11) وتوليد {$res['generated']} بند مسعّر في بيان الأعمال.");
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/trench/calculate', 'ما اتحسبتش المقايسة (ولا صف اتغير): ');
     } catch (RuntimeException $e) {
         Security::flash('error', 'ما اتحسبتش المقايسة (ولا صف اتغير): ' . $e->getMessage());
     }
@@ -1349,6 +1368,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#
             $res = $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role());
             $rulesEngine->evaluate($orderId);
             Security::flash(in_array($res['action'], ['unknown_year', 'unresolved', 'kept_no_archive'], true) ? 'error' : 'success', (string)$res['message']);
+        } catch (PDOException $e) {
+            $flashDbError($e, 'orders/site-questions/answer');
         } catch (RuntimeException $e) {
             Security::flash('error', $e->getMessage()); // order approved / missing (row lock check) — nothing saved
         }
@@ -1369,6 +1390,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/accept-s
         $accepted = $siteQService->acceptAllSuggested($orderId, (int)$currentUser['id'], Auth::role());
         $rulesEngine->evaluate($orderId);
         Security::flash('success', $accepted > 0 ? "تم قبول {$accepted} إجابة مقترحة من المستندات (الفئة A/B)." : 'لا توجد أسئلة مفتوحة ذات إجابات مقترحة A/B.');
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/site-questions/accept-suggested');
     } catch (RuntimeException $e) {
         Security::flash('error', $e->getMessage());
     }
@@ -1389,6 +1412,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$
         $cnt = $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg);
         $rulesEngine->evaluate($orderId);
         Security::flash('success', "تم تسجيل «لا» لعدد {$cnt} سؤال موقع بلا كمية مقترحة.");
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/site-questions/bulk-no');
     } catch (RuntimeException $e) {
         Security::flash('error', $e->getMessage());
     }
@@ -1516,6 +1541,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/delete$#', $routePath, 
         $auditLogger->log($orderId, 'order.soft_deleted', $currentUser['id'], Auth::role(), $before, ['deleted_at' => date('Y-m-d H:i:s')], $delReason);
         Security::flash('success', 'تم أرشفة أمر العمل (حذف ناعم محمي) بنجاح.');
         Helpers::redirect('/orders');
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/delete');
+        Helpers::redirect('/orders/' . $orderId . '?tab=log');
     } catch (Throwable $e) {
         Security::flash('error', $e->getMessage());
         Helpers::redirect('/orders/' . $orderId . '?tab=log');
@@ -1768,6 +1796,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload$#', $r
 
         $rulesEngine->evaluate($orderId);
         Security::flash('success', 'تم رفع الملف «' . $doc['original_name'] . '» بنجاح.' . $extraMsg);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/documents/upload');
     } catch (Throwable $e) {
         Security::flash('error', $e->getMessage());
     }
@@ -1836,6 +1866,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/pars
             Security::flash('info', 'نوع هذا المستند لا يدعم القراءة التلقائية.');
         }
         $rulesEngine->evaluate($orderId);
+    } catch (PDOException $e) {
+        $docRepo->updateParseStatus($docId, 'failed', 'خطأ في قاعدة البيانات (التفاصيل في سجل الأخطاء)');
+        $flashDbError($e, 'orders/documents/parse', 'تعذرت القراءة: ');
     } catch (Throwable $e) {
         $docRepo->updateParseStatus($docId, 'failed', $e->getMessage());
         Security::flash('error', 'تعذرت القراءة: ' . $e->getMessage());

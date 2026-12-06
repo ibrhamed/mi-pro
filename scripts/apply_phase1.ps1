@@ -1,6 +1,9 @@
 # MI PRO - Phase 1, step 9: the ONE-TIME runner that applies the pending Phase 1 steps to the live data.
 # Order = $pendingSteps in tests\run_tests.ps1 (read at runtime, the one shared definition), minus test-only steps
 # (tests\...) and the --dry-run duplicates.
+# Later steps (013, RN-016 item 3 / OR-32) are appended to that list: re-running this script applies them; the steps
+# already on mi_pro re-run as no-ops (tests\run_tests.ps1 proves each changes no data on the applied state; after the
+# apply remove the step from $notYetLive there).
 #
 # Dump check (both modes, G1 item 3): byte-exact `mysqldump --single-transaction --routines --triggers` of mi_pro to
 # storage\backups\mi_pro_phase1_step9_<timestamp>.sql (SHA-256 recorded), restored into the dedicated schema

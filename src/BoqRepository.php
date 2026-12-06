@@ -268,6 +268,56 @@ final class BoqRepository
         return $stmt->rowCount() > 0;
     }
 
+    /**
+     * RN-016 item 3: a regenerated row from the SAME source and rule as the reviewed row it replaces inherits that review
+     * (TrenchCalcEngine::reviewInheritance decides): verification_state / verified_by / verified_at of the old row, and
+     * the marker («مؤكد بالمرجع: موروث من صف #…») put FIRST in the notes so the 500-char limit never cuts it. Only a
+     * 'user_reviewed' old row onto an 'auto_extracted' row; returns true when inherited.
+     *
+     * @param array<string, mixed> $oldRow the replaced (archived) row
+     */
+    public function inheritReview(int $workOrderId, int $newId, array $oldRow, string $marker): bool
+    {
+        if ((string)($oldRow['verification_state'] ?? '') !== 'user_reviewed' || trim($marker) === '') {
+            return false;
+        }
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed', verified_by = :vb, verified_at = :va,
+                notes = LEFT(CONCAT(:marker, IF(COALESCE(notes, '') = '', '', CONCAT(' | ', notes))), 500)
+            WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([
+            ':vb' => $oldRow['verified_by'] ?? null, ':va' => $oldRow['verified_at'] ?? null,
+            ':marker' => trim($marker), ':id' => $newId, ':wo' => $workOrderId,
+        ]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /** Whether wo_boq_items has the derived_from column (migration 013); cached per repository. */
+    public function hasDerivedFrom(): bool
+    {
+        if ($this->derivedFromReady === null) {
+            $this->derivedFromReady = (bool)$this->pdo->query("SHOW COLUMNS FROM wo_boq_items LIKE 'derived_from'")->fetch();
+        }
+        return $this->derivedFromReady;
+    }
+
+    /**
+     * Records the trench rows a generated row was computed from (JSON, TrenchCalcEngine::derivedFromJson). No-op before
+     * migration 013 (column missing). updated_at is kept: this is provenance, not a change of the row.
+     */
+    public function setDerivedFrom(int $workOrderId, int $itemId, string $json): void
+    {
+        if (!$this->hasDerivedFrom()) {
+            return;
+        }
+        $this->pdo->prepare('UPDATE wo_boq_items SET derived_from = :d, updated_at = updated_at WHERE id = :id AND work_order_id = :wo')
+            ->execute([':d' => $json, ':id' => $itemId, ':wo' => $workOrderId]);
+    }
+
+    private ?bool $derivedFromReady = null;
+
     public function verifyItem(int $workOrderId, int $itemId, int $userId): void
     {
         $stmt = $this->pdo->prepare("

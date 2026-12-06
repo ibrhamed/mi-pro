@@ -75,8 +75,16 @@ $pendingSteps = @(
     'tests\Migration011DryRunCheck.php',
     'database\migrations\011_site_answer_rows.php',
     'database\migrations\012_site_question_split.php --dry-run',
-    'database\migrations\012_site_question_split.php'
+    'database\migrations\012_site_question_split.php',
+    'database\migrations\013_trench_review_inheritance.php --dry-run',
+    'database\migrations\013_trench_review_inheritance.php'
 )
+# Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
+# (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
+# Remove a step from this list once scripts\apply_phase1.ps1 has applied it to live mi_pro.
+#   RN-016 item 3 / OR-32: 013 (a trench row regenerated from the same source and rule inherits the human review,
+#   wo_boq_items.derived_from, paver on protected asphalt only) - its dry-run on the clone of live plans 8 inherited rows on 172 (on mipro_preapply 011 now carries them itself).
+$notYetLive = @('database\migrations\013_trench_review_inheritance.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
@@ -98,9 +106,9 @@ function Get-DataSignature([string]$db) {
     return $h
 }
 
-# --- 2c. Pre-apply checks (011 / 012 dry-runs) on the state they were written for: `mipro_preapply`, restored from the
-#         byte-exact mysqldump taken right before the live apply (SHA-256 recorded in docs\reports\phase1_step9_apply.md),
-#         then every step up to the 012 --dry-run. Suites AC / AD compare these dry-run reports with the recorded live
+# --- 2c. Pre-apply checks (the --dry-runs: 011 / 012 / 013) on the state they were written for: `mipro_preapply`,
+#         restored from the byte-exact mysqldump taken right before the live apply (SHA-256 recorded in
+#         docs\reports\phase1_step9_apply.md), then every step up to the last --dry-run of the list. Suites AC / AD compare these dry-run reports with the recorded live
 #         apply reports (docs\reports\migration011_mi_pro_apply.md, migration012_mi_pro_apply.md). Dropped afterwards.
 $preApplyDb     = 'mipro_preapply'
 $preApplyDump   = Join-Path $root 'storage\backups\mi_pro_phase1_step9_20261206_181829.sql'
@@ -119,7 +127,7 @@ try {
     Write-Log "Restored $preApplyDump (SHA-256 $preApplySha256) -> $preApplyDb"
     $env:MIPRO_DB_NAME = $preApplyDb
     for ($i = 0; $i -le $lastDryRun; $i++) { $null = Invoke-Step $pendingSteps[$i] $preApplyDb }
-    Write-Log "PRE-APPLY checks on ${preApplyDb}: steps 1-$($lastDryRun + 1) of `$pendingSteps passed (011 / 012 dry-runs)."
+    Write-Log "PRE-APPLY checks on ${preApplyDb}: steps 1-$($lastDryRun + 1) of `$pendingSteps passed (through the last --dry-run: $($pendingSteps[$lastDryRun]))."
 } finally {
     $env:MIPRO_DB_NAME = $testDb
     & "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$preApplyDb``;"
@@ -131,11 +139,31 @@ try {
 $changeCounters = @('changed', 'inserted', 'refreshed', 'corrected', 'no-contract-item', 'deactivated', 're-coded',
     'answers_moved', 'rows_synced', 'boq_archived', 'trench_archived', 'trench_boq_recalc', 'template_archived',
     'totals_fixed', 'rules_changed', 'review_carried', 'questions_updated', 'questions_added', 'rule_registered',
-    'v38_flagged', 'orders_reevaluated', 'skipped')
+    'v38_flagged', 'orders_reevaluated', 'skipped', 'inherited', 'backfilled', 'recalculated')
+$firstReports = @{}
 foreach ($step in @($pendingSteps | Where-Object { $_ -notmatch '^tests[\\/]' -and $_ -notmatch '--dry-run' })) {
+    if ($notYetLive -contains $step) {
+        $dry0 = Get-DataSignature $testDb
+        $null = Invoke-Step "$step --dry-run" $testDb
+        $dry1 = Get-DataSignature $testDb
+        $dryDiff = @(@($dry0.Keys) + @($dry1.Keys) | Sort-Object -Unique | Where-Object { $dry0[$_] -ne $dry1[$_] })
+        if ($dryDiff.Count -gt 0) { Write-Log "DRY-RUN CHANGED DATA on ${testDb}: $step ($($dryDiff -join ', '))"; throw "Phase 1 step $step --dry-run changed data." }
+        $firstLines = Invoke-Step $step $testDb
+        Write-Log "FIRST APPLY on ${testDb}: $step (not on live yet; its --dry-run changed no data)"
+        # the idempotency re-run below writes the same report file: keep the first-apply report (the real counters)
+        foreach ($rl in @($firstLines | Where-Object { $_ -match '^report:\s*(.+)$' })) {
+            $rp = ($rl -replace '^report:\s*', '').Trim()
+            if (Test-Path -LiteralPath $rp) { $firstReports[$rp] = [System.IO.File]::ReadAllBytes($rp) }
+        }
+    }
     $before = Get-DataSignature $testDb
     $lines = Invoke-Step $step $testDb
     $after = Get-DataSignature $testDb
+    foreach ($rp in @($firstReports.Keys)) {
+        [System.IO.File]::WriteAllBytes($rp, $firstReports[$rp])
+        Write-Log "KEPT first-apply report $rp (the idempotency re-run's report is in this log only)"
+    }
+    $firstReports.Clear()
     $diff = New-Object System.Collections.Generic.List[string]
     foreach ($t in (@($before.Keys) + @($after.Keys) | Sort-Object -Unique)) {
         if ($before[$t] -ne $after[$t]) { $diff.Add("${t}: $($before[$t]) -> $($after[$t])") }
