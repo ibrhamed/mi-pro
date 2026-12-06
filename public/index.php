@@ -37,6 +37,7 @@ use MiPro\ExcelParserService;
 use MiPro\ExportService;
 use MiPro\Helpers;
 use MiPro\IntakeService;
+use MiPro\LearningService;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\PricingService;
@@ -114,6 +115,8 @@ $dashRepo    = new DashboardRepository($pdo);
 $smartEngine = new SmartSuggestionEngine($pdo, $catalogRepo, $boqRepo, $auditLogger);
 $siteQService = new SiteQuestionService($pdo, $catalogRepo, $boqRepo, $auditLogger);
 $siteQService->ensureSeeded();
+$learningSvc  = new LearningService($pdo, $auditLogger);
+$learningSvc->ensureSeeded();
 $prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
 $intakeSvc   = new IntakeService($pdo, $rootDir, $woRepo, $docRepo, $excelParser, $ocrService, $prepService);
 
@@ -920,6 +923,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/status$#', $routePath, 
         if ($freshOrder !== null) {
             $trenchCalc->recordApprovedVersion($freshOrder, $currentUser['id'], $note);
         }
+        $learningSvc->onOrderApproved($orderId);
     }
     $auditLogger->log($orderId, 'status.changed', $currentUser['id'], Auth::role(), ['status' => $fromStatus], ['status' => $toStatus], $note);
     Security::flash('success', 'تم تحديث حالة أمر العمل وتسجيل التغيير في سجل التدقيق.');

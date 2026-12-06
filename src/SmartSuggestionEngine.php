@@ -537,10 +537,10 @@ final class SmartSuggestionEngine
             }
         }
 
-        // Load continuous-learning stats (type_stats) for B->C auto-downgrades and small-sample badges
+        // Load continuous-learning stats (type_stats) ordered by frequency DESC for B->C downgrades & top-N historical suggestions
         $typeStatsByCode = [];
         if ($woType !== '') {
-            $tsStmt = $this->pdo->prepare('SELECT * FROM type_stats WHERE wo_type = :wt');
+            $tsStmt = $this->pdo->prepare('SELECT * FROM type_stats WHERE wo_type = :wt ORDER BY frequency_pct DESC, occurrences DESC, id ASC');
             $tsStmt->execute([':wt' => $woType]);
             foreach ($tsStmt->fetchAll() as $tsr) {
                 $typeStatsByCode[strtoupper((string)$tsr['item_code'])] = $tsr;
