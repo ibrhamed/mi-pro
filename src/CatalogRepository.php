@@ -121,12 +121,15 @@ final class CatalogRepository
         // Phase 1: strict per contract. A 2021 order resolves ONLY by the 2021 contract code (code_2021); a 2026 order
         // ONLY by the 2026 code (item_code), never a «21/…» 2021-only row. The old cross-fallback priced a 2021 code
         // with the 2026 item carrying the same number (e.g. 2021 steel pole 201040003 → 2026 concrete pole 201040003).
+        // The only fallback kept: a row with NO 2021 code at all whose 2026 code equals the code (lab tests before
+        // migration 008 linked them) — never a row whose 2021 code is a different one.
         if ($priceYear === 2021) {
-            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND code_2021 = :c1 ORDER BY id LIMIT 1');
+            $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND (code_2021 = :c1 OR (item_code = :c2 AND (code_2021 IS NULL OR code_2021 = ''))) ORDER BY (code_2021 = :c3) DESC, id LIMIT 1");
+            $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
         } else {
             $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND item_code = :c1 AND item_code NOT LIKE '21/%' LIMIT 1");
+            $stmt->execute([':c1' => $code]);
         }
-        $stmt->execute([':c1' => $code]);
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     }

@@ -238,8 +238,12 @@ final class IntakeService
         $woNumber = $overrideWoNumber ?: ($idInfo['wo_number'] ?: (preg_replace('/\D+/', '', basename($folder)) ?: date('YmdHis')));
         $woType = $idInfo['wo_type'] ?: 'غير محدد';
 
-        $stmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE wo_number = :num AND deleted_at IS NULL LIMIT 1');
-        $stmt->execute([':num' => $woNumber]);
+        // Phase 1 key = number + type: the type detected from the file names picks the exact job.
+        $keyId = $woType === 'غير محدد'
+            ? $this->woRepo->findIdByKey($woNumber)
+            : ($this->woRepo->findIdByKey($woNumber, $woType) ?? $this->woRepo->findUntypedIdByNumber($woNumber));
+        $stmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id AND deleted_at IS NULL LIMIT 1');
+        $stmt->execute([':id' => $keyId ?? 0]);
         $order = $stmt->fetch();
         if (!is_array($order)) {
             $woId = $this->woRepo->create([

@@ -488,9 +488,10 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     $woType = $detectedType ?? '';
 
     // Find existing work order or create a new one automatically
-    $existingStmt = $pdo->prepare('SELECT id FROM work_orders WHERE wo_number = :num LIMIT 1');
-    $existingStmt->execute([':num' => $woNumber]);
-    $existingId = $existingStmt->fetchColumn();
+    // Phase 1 key = number + type (+ contract): with the detected type the exact job is used; without it the number
+    // only identifies an order when exactly one carries it.
+    $existingId = $woType !== '' ? ($woRepo->findIdByKey($woNumber, $woType) ?? $woRepo->findUntypedIdByNumber($woNumber)) : $woRepo->findIdByKey($woNumber);
+    $existingId = $existingId ?? false;
 
     if ($existingId !== false) {
         $orderId = (int)$existingId;
@@ -754,8 +755,9 @@ if ($routePath === '/orders/create') {
                 $errors['wo_number'] = 'رقم أمر العمل يجب أن يتكون من أرقام فقط (0-9).';
             } elseif (strlen($old['wo_number']) > 32) {
                 $errors['wo_number'] = 'رقم أمر العمل طويل جداً (الحد الأقصى 32 رقماً).';
-            } elseif ($woRepo->existsByWoNumber($old['wo_number'])) {
-                $errors['wo_number'] = 'رقم أمر العمل (' . $old['wo_number'] . ') مسجل مسبقاً في النظام.';
+            } elseif ($woRepo->existsByKey($old['wo_number'], $old['wo_type'], $old['contract_no'])) {
+                // Phase 1 key = number + type + contract (one number may carry several OLAP jobs)
+                $errors['wo_number'] = 'أمر العمل (' . $old['wo_number'] . ' / نوع ' . $old['wo_type'] . ' / عقد ' . $old['contract_no'] . ') مسجل مسبقاً في النظام.';
             }
 
             if ($old['wo_type'] === '') {

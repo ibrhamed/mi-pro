@@ -1311,6 +1311,23 @@ $aaShift = (int)$pdo->query("SELECT COUNT(*) FROM contract_items c WHERE c.code_
 assertTrue($aaShift === 1, 'Phase 1: root-cause shifted price 309010101 corrected to the file price 265 (was 387 = price of 2021 code 308010101)');
 $aaNoPrice = $catRepo->findByCodeForYear('901210000', 2021);
 assertTrue($aaNoPrice !== null && $aaNoPrice['price_2021'] === null, 'Phase 1: a code without a price in the contract file is present but unpriced (flagged, never 0)');
+$aaDemo = $pdo->query("SELECT COUNT(*) FROM contract_items WHERE item_code REGEXP '^D-[0-9]{2}$' AND (is_active = 1 OR wo_types <> '')")->fetchColumn();
+assertTrue((int)$aaDemo === 0, 'Phase 1: demo items D-01..D-15 inactive and unlinked from every work-order type (still present, not deleted)');
+// V-36 / V-37: BOQ total vs OLAP labor of the same job (run_tests.ps1 imports OLAP into the test staging)
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '252017451'")->execute();
+$aaWo = $woRepo->create(['wo_number' => '252017451', 'wo_type' => '444', 'contract_no' => '4400014765', 'location' => 'اختبار V-36'], $adminId);
+$pdo->prepare('UPDATE work_orders SET contractor_total = 100000 WHERE id = :id')->execute([':id' => $aaWo]);
+$aaEval = array_column((new RulesEngine($pdo))->evaluate($aaWo)['items'], 'message', 'rule_code');
+assertTrue(isset($aaEval['V-36']) && str_contains($aaEval['V-36'], 'شهادة الإنجاز'), 'Phase 1: V-36 flags a BOQ far below the OLAP certificate of the same job (252017451: 100,000 vs 1,386,336.30)');
+$pdo->prepare('UPDATE work_orders SET contractor_total = 1390000 WHERE id = :id')->execute([':id' => $aaWo]);
+$aaEval2 = array_column((new RulesEngine($pdo))->evaluate($aaWo)['items'], 'rule_code');
+assertTrue(!in_array('V-36', $aaEval2, true) && !in_array('V-37', $aaEval2, true), 'Phase 1: no V-36/V-37 when the BOQ is in range of the OLAP labor cost');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $aaWo]);
+// Composite key: the same number may carry another job (444 contractor + 915 consultant)
+$aaK1 = $woRepo->create(['wo_number' => '2026555503', 'wo_type' => '801', 'contract_no' => '4400023690', 'location' => 'اختبار المفتاح'], $adminId);
+$aaK2 = $woRepo->create(['wo_number' => '2026555503', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار المفتاح'], $adminId);
+assertTrue($aaK1 !== $aaK2 && $woRepo->findIdByKey('2026555503', '802') === $aaK2 && $woRepo->findIdByKey('2026555503') === null && $woRepo->existsByKey('2026555503', '801', '4400023690'), 'Phase 1: work-order key = number + type + contract; the number alone is ambiguous (never guessed)');
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555503'")->execute();
 echo "PASS [Suite AA - 2021 Catalog Complete & Strict Per-Contract Lookup (Phase 1)]: all 2021 file codes resolvable, shifted prices fixed, 2021-only rows never priced for 2026, search by 2021 code.\n";
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);

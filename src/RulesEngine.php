@@ -1370,6 +1370,29 @@ final class RulesEngine
             }
         }
 
+        // V-36 / V-37 (master plan Phase 1/2): BOQ contractor total vs the أولاب (OLAP) labor cost of the SAME job
+        // (key number + type + contract). For an open order the OLAP figure is an estimate → info-level warning only
+        // when far off; thresholds are configurable in the rule registry (defaults 0.5× / 3×, tuned by the Phase-2 exam).
+        // Silent until the OLAP staging tables exist (migration 007).
+        $olapJob = OlapReportImporter::pickJob($order, (new OlapReportImporter($this->pdo))->findStaged((string)($order['wo_number'] ?? '')));
+        $olapLabor = $olapJob !== null && $olapJob['labor_cost'] !== null ? (float)$olapJob['labor_cost'] : 0.0;
+        $boqTotal = (float)($order['contractor_total'] ?? 0);
+        if ($olapLabor > 0 && $boqTotal > 0) {
+            $registry = new RuleRegistry($this->pdo);
+            $lowX = $registry->getTolerance('V-36', 0.5);
+            $highX = $registry->getTolerance('V-37', 3.0);
+            $ratio = $boqTotal / $olapLabor;
+            $finished = str_contains((string)($olapJob['wo_status'] ?? ''), 'منته');
+            $basis = $finished ? 'مبلغ شهادة الإنجاز المعتمد في أولاب' : 'تكلفة العمالة التقديرية في أولاب';
+            if ($ratio < $lowX) {
+                $addFinding('V-36', 'warning', 'إجمالي المقايسة أقل بكثير من تكلفة العمالة في أولاب',
+                    sprintf('إجمالي المقايسة %s = %.2f× من %s (%s) — الحد الأدنى %.2f×. راجع البنود الناقصة.', number_format($boqTotal, 2), $ratio, $basis, number_format($olapLabor, 2), $lowX), 3);
+            } elseif ($ratio > $highX) {
+                $addFinding('V-37', 'warning', 'إجمالي المقايسة أكبر بكثير من تكلفة العمالة في أولاب',
+                    sprintf('إجمالي المقايسة %s = %.2f× من %s (%s) — الحد الأعلى %.2f×. راجع الكميات المكررة أو الشاذة.', number_format($boqTotal, 2), $ratio, $basis, number_format($olapLabor, 2), $highX), 3);
+            }
+        }
+
         // V-33: مستند أساسي مفقود (يمنع التسليم 155 ويُغذّي D-15)
         $v33Missing = [];
         if (!$hasSketch) {

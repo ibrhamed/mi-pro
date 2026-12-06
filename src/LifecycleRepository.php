@@ -280,7 +280,9 @@ final class LifecycleRepository
         $updated = 0;
         $skipped = 0;
         $conflicts = [];
-        $findWo = $this->pdo->prepare('SELECT id, wo_number, vat_rate, deduction_amount FROM work_orders WHERE wo_number = :num AND deleted_at IS NULL LIMIT 1');
+        // Phase 1 key = number + type + contract: this sheet has the number only, so two live jobs on one number
+        // are reported as a conflict instead of updating whichever comes first.
+        $findWo = $this->pdo->prepare('SELECT id, wo_number, vat_rate, deduction_amount FROM work_orders WHERE wo_number = :num AND deleted_at IS NULL LIMIT 2');
 
         foreach ($rows as $idx => $r) {
             if ($idx <= $headerIdx) {
@@ -291,7 +293,13 @@ final class LifecycleRepository
                 continue;
             }
             $findWo->execute([':num' => $rawWo]);
-            $wo = $findWo->fetch();
+            $woRows = $findWo->fetchAll();
+            if (count($woRows) > 1) {
+                $conflicts[] = "{$rawWo}: أكثر من أمر عمل بنفس الرقم (نوع/عقد مختلف) — يلزم التحديد";
+                $skipped++;
+                continue;
+            }
+            $wo = $woRows[0] ?? null;
             if (!is_array($wo)) {
                 $skipped++;
                 continue;

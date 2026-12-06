@@ -255,6 +255,46 @@ final class WorkOrderRepository
     }
 
     /**
+     * Phase 1: a work order is identified by (wo_number, wo_type, contract_no) — one number can carry several
+     * OLAP jobs (e.g. 801 meter + 802 network). Exact match on every part given; when type/contract are not
+     * known, the number alone identifies the order ONLY if exactly one live order carries it (else NULL = ambiguous,
+     * never a guess).
+     */
+    public function findIdByKey(string $woNumber, string $woType = '', string $contractNo = ''): ?int
+    {
+        $sql = 'SELECT id FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL';
+        $params = [':n' => trim($woNumber)];
+        if (trim($woType) !== '') {
+            $sql .= ' AND wo_type = :t';
+            $params[':t'] = trim($woType);
+        }
+        if (trim($contractNo) !== '') {
+            $sql .= ' AND contract_no = :c';
+            $params[':c'] = trim($contractNo);
+        }
+        $stmt = $this->pdo->prepare($sql . ' LIMIT 2');
+        $stmt->execute($params);
+        $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        return count($ids) === 1 ? (int)$ids[0] : null;
+    }
+
+    /** The single live order with this number whose type is not set yet ('' / «غير محدد»), else NULL. */
+    public function findUntypedIdByNumber(string $woNumber): ?int
+    {
+        $stmt = $this->pdo->prepare("SELECT id FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL AND (wo_type = '' OR wo_type = 'غير محدد') LIMIT 2");
+        $stmt->execute([':n' => trim($woNumber)]);
+        $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        return count($ids) === 1 ? (int)$ids[0] : null;
+    }
+
+    public function existsByKey(string $woNumber, string $woType, string $contractNo): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT 1 FROM work_orders WHERE wo_number = :n AND wo_type = :t AND contract_no = :c AND deleted_at IS NULL LIMIT 1');
+        $stmt->execute([':n' => trim($woNumber), ':t' => trim($woType), ':c' => trim($contractNo)]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
      * @param array{wo_number:string,wo_type:string,contract_no:string,location:string} $data
      */
     public function create(array $data, int $userId): int

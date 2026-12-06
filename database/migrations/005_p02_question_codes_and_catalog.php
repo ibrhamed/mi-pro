@@ -8,8 +8,8 @@ declare(strict_types=1);
  *     docs/audits/P0-2_site_question_codes.md.
  *  2. Q-13 «فصل تيار»: no outage/shutdown item exists in the 2021 or 2026 contract → codes cleared and the
  *     question marked «بدون بند تعاقدي» (code makes it informational / non-blocking). Not deleted, not deactivated.
- *  3. Demo catalog rows D-01..D-15 (non-contract codes, invented prices): is_active = 0 and category flagged
- *     «[DEMO]». Not deleted. Inactive rows are excluded from every catalog lookup and search in code.
+ *  3. Demo catalog rows D-01..D-15 (non-contract codes, invented prices): is_active = 0, category flagged
+ *     «[DEMO]» and unlinked from work-order types (wo_types = '', old value in the audit). Not deleted. Inactive rows are excluded from every catalog lookup and search in code.
  *  4. (moved to migration 006: 2021 contractor prices — missing + row-shift corrections, option B)
  *  5. BOQ rows still carrying the old wrong question codes are re-coded and re-priced for their order's year.
  *
@@ -103,16 +103,18 @@ try {
     }
 
     // 3. Demo catalog rows
-    $demo = $pdo->query("SELECT id, item_code, category, is_active, contractor_price FROM contract_items WHERE item_code REGEXP '^D-[0-9]{2}$'")->fetchAll(PDO::FETCH_ASSOC);
-    $demoUpd = $pdo->prepare("UPDATE contract_items SET is_active = 0, category = :cat WHERE id = :id");
+    // Master plan Phase 1/4: also unlink them from work-order types (D-01 was linked to 402, 410, 430). The old
+    // links are kept in the audit event (archived, not deleted).
+    $demo = $pdo->query("SELECT id, item_code, category, is_active, contractor_price, wo_types FROM contract_items WHERE item_code REGEXP '^D-[0-9]{2}$'")->fetchAll(PDO::FETCH_ASSOC);
+    $demoUpd = $pdo->prepare("UPDATE contract_items SET is_active = 0, category = :cat, wo_types = '' WHERE id = :id");
     foreach ($demo as $d) {
         $cat = str_starts_with((string)$d['category'], '[DEMO]') ? (string)$d['category'] : '[DEMO] ' . $d['category'];
-        if ((int)$d['is_active'] === 0 && $cat === (string)$d['category']) {
+        if ((int)$d['is_active'] === 0 && $cat === (string)$d['category'] && (string)$d['wo_types'] === '') {
             continue;
         }
         $demoUpd->execute([':cat' => $cat, ':id' => $d['id']]);
-        $audit->log(null, 'data.catalog_demo_deactivated', null, 'system', $d, ['is_active' => 0, 'category' => $cat],
-            'P0-2: بند تجريبي (demo) بكود غير تعاقدي وسعر غير موثق — أُوقف ولم يُحذف، ومستبعد من التسعير والبحث');
+        $audit->log(null, 'data.catalog_demo_deactivated', null, 'system', $d, ['is_active' => 0, 'category' => $cat, 'wo_types' => ''],
+            'P0-2: بند تجريبي (demo) بكود غير تعاقدي وسعر غير موثق — أُوقف ولم يُحذف، واتشال ربطه بأنواع الأوامر (القديم محفوظ هنا)، ومستبعد من التسعير والبحث');
         $report['demo']++;
     }
 
