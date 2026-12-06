@@ -1,4 +1,4 @@
-# MI PRO — HANDOFF (2026-12-06، آخر تحديث 18:55 — ultra شغال، القفل معاه)
+# MI PRO — HANDOFF (2026-12-06، آخر تحديث 19:12 — ultra شغال، القفل معاه)
 
 ## تحديث 18:55 (ultra، القفل معاه) — اقرا ده الأول
 - **الفروع:**
@@ -9,6 +9,13 @@
   - 3.0C `docs/OWNER_REQUIREMENTS.md` (`3195e63`): 456 طلب في HORUS → 59 بعد الدمج: 10 متنفذ، 38 جزئي، 11 ناقص.
   - 3.0B `docs/reports/phase3_0B_mapping.md` + `docs/audits/owner_material_links.csv` (`2f024e1`): ملفات الشهادة مفيهاش صيغة مادة→بند مباشرة؛ الربط بالجهد والمقطع. 39 مادة رسمية (34 وصلة/نهاية)، 14/16 مطابقة لـ `MATERIAL_TO_BOQ_MAP`، و11 مادة MI PRO بيديها بند غير بند المالك (مثلاً 9 وصلات انتقالية 15kV: المالك 305020201 / MI PRO 305020102)، و59 من غير مصدر.
   - RN-016 بند 1: باك أب 1.9 اتنسخ لـ `storage/backups/keep/` (SHA مطابق). الحذف التلقائي (`scripts/scheduled_backup.php:56` glob مش recursive) مش بيوصل للفولدر ده. **فاضل:** اختبار يثبت ده.
+- **✅ RN-016 بند 2 اتعمل 19:10 (`a89b1e9`): live بقى منفصل.**
+  - السيرفر 8085 شغال من **`D:\mi-pro-live`** (git worktree detached على `f2efc79` = نفس كود الاختبارات الناجحة 18:10). التطوير والاختبار على `D:\mi-pro` و8086.
+  - `D:\mi-pro-live\storage\{uploads,backups,logs,reports,test_backups}` = junctions لـ `D:\mi-pro\storage\...` (المرفقات والباك أب مكان واحد). `config/config.php` اتنسخ.
+  - **النشر:** `testsun_tests.ps1` على الـ commit في D:\mi-pro، وبعدين `scripts\Deploy-Live.ps1 -Commit <sha>` (بيرفض لو الاختبارات مش RUN EXIT 0 لنفس الـ commit). التشغيل/إعادة التشغيل: `scripts\Start-Live.ps1`. الرجوع للطوارئ: `git -C D:\mi-pro-live checkout --detach <prev>` + `Start-Live.ps1`.
+  - **⚠️ ممنوع `git clean` أو حذف recursive في `D:\mi-pro-live`** (الـ junctions توصل للتخزين الحقيقي). الفك: `rmdir` للـ 5 junctions الأول (من غير /s) وبعدين `git worktree remove`.
+  - **محتاج موافقة المالك (ما اتغيرش):** `Start-MI-PRO.bat` لسه بيشغّل من D:\mi-pro (التوصية: يستدعي `Start-Live.ps1`)؛ المهام `MI-PRO-DailyBackup`/`MI-PRO-DailyBrief` لسه على `D:\mi-pro\scripts` (التوصية: `D:\mi-pro-live\scripts`)؛ رابط Laragon `C:\laragon\www\mi-pro` لسه على D:\mi-pro (التوصية: `D:\mi-pro-live`). Google Drive بيزامن D: وممكن يرفع النسخة التانية.
+  - **جاري:** نقل سكربت الاختبارات «بعد التطبيق» من `wip-phase1-111-112` للفرع ده (من غير 1.11/1.12)، لأن الاختبارات على الفرع ده بتفشل دلوقتي (مبنية على حالة ما قبل 011) وبوابة النشر بترفض صح.
 - **الخطوة الجاية بالظبط:**
   1. **RN-016 بند 2 (قبل أي كود جديد على live):** نسخة تشغيل منفصلة `D:\mi-pro-live` من آخر commit ناجح، و8085 يشتغل منها، والتخزين (`storage/uploads`، `storage/backups`، `config/config.php`/.env) لازم يفضل واحد أو يتنقل بحذر — صمّمها الأول (مجلدات `storage` بتاعة live فيها مرفقات حقيقية). التطوير والاختبار على `D:\mi-pro` و8086.
   2. **RN-016 بند 3:** الصفوف اللي بتتولد تاني من نفس المصدر ونفس القاعدة تورث حالة المراجعة (حتى لو الكمية اتغيرت بسبب شيل المكرر)، وتتكتب «مؤكد بالمرجع: موروث من صف #303». migration صغيرة لـ 172 بعد dry-run. + ملاحظات المراجعة المفتوحة 1 (تكرار متبادل بين إجابة سؤال وصف حفر) و2 (نص SQLSTATE للمستخدم).
