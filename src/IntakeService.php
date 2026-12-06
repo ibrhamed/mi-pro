@@ -1,0 +1,292 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use Throwable;
+
+/**
+ * Unified File Intake, Auto-Classification, PDF Multi-Page Splitting & Extraction Dispatcher (Stage 7).
+ * Single source of truth replacing duplicated upload/classification code across:
+ *  - POST /orders/intake
+ *  - POST /orders/{id}/documents/upload-batch
+ *  - POST /orders/{id}/documents/upload
+ *  - scripts/import_wo_folder.php
+ */
+final class IntakeService
+{
+    public const SUPPORTED_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'xlsx', 'csv'];
+
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly string $rootDir,
+        private readonly WorkOrderRepository $woRepo,
+        private readonly DocumentRepository $docRepo,
+        private readonly ExcelParserService $excelParser,
+        private readonly OcrService $ocrService,
+        private readonly BoqPreparationService $prepService
+    ) {
+    }
+
+    /**
+     * Single canonical file classifier (eliminates DUP-1).
+     */
+    public static function classifyFile(string $filename): string
+    {
+        $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        $low = mb_strtolower($filename, 'UTF-8');
+
+        if (in_array($ext, ['xlsx', 'csv'], true)) {
+            if (str_contains($low, 'sap')
+                || str_contains($low, 'material')
+                || str_contains($low, 'uds')
+                || str_contains($low, 'صرف')
+                || str_contains($low, 'مواد')
+                || str_contains($low, 'موازنة')) {
+                return 'sap_excel';
+            }
+            return 'qty_calc_excel';
+        }
+
+        if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+            return 'sketch';
+        }
+
+        return 'other';
+    }
+
+    /**
+     * Detects work order number & WO type from a list of filenames/folder name.
+     *
+     * @param array<int, string> $names
+     * @return array{wo_number:?string,wo_type:?string}
+     */
+    public static function detectWoIdentityFromNames(array $names): array
+    {
+        $woNumber = null;
+        $woType = null;
+        foreach ($names as $raw) {
+            if ($woNumber === null && preg_match('/(?<!\d)(2[0-9]{8}|[0-9]{8,10})(?!\d)/', $raw, $wm)) {
+                $woNumber = $wm[1];
+            }
+            if ($woType === null && preg_match('/(?<!\d)(401|402|407|410|420|430|434|440|441|442|450|460|467|490|801|802|804|341)(?!\d)/', $raw, $tm)) {
+                $woType = $tm[1];
+            }
+        }
+        return ['wo_number' => $woNumber, 'wo_type' => $woType];
+    }
+
+    /**
+     * Runs PyMuPDF page-level classifier on a multi-page PDF to produce logical section ranges
+     * (e.g., «ص1-2 كروكي / أزبلت · ص3-5 تصريح حفر (بلدي) · ص6 شهادة مختبر»).
+     *
+     * @return array{ok:bool,page_count:int,sections:array<int,array<string,mixed>>,page_range_summary:string}
+     */
+    public function analyzePdfSections(string $filePath): array
+    {
+        $empty = ['ok' => false, 'page_count' => 0, 'sections' => [], 'page_range_summary' => ''];
+        if (!is_file($filePath) || strtolower(pathinfo($filePath, PATHINFO_EXTENSION)) !== 'pdf') {
+            return $empty;
+        }
+        $script = $this->rootDir . DIRECTORY_SEPARATOR . 'scripts' . DIRECTORY_SEPARATOR . 'split_pdf.py';
+        if (!is_file($script)) {
+            return $empty;
+        }
+
+        $pyBins = ['python', 'py -3', 'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python313\\python.exe', 'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python312\\python.exe'];
+        foreach ($pyBins as $bin) {
+            $cmd = $bin . ' ' . escapeshellarg($script) . ' ' . escapeshellarg($filePath) . ' 2>&1';
+            $out = [];
+            $code = 1;
+            @exec($cmd, $out, $code);
+            if ($code === 0 && $out !== []) {
+                $rawOut = trim(implode("\n", $out));
+                $jsonPos = strpos($rawOut, '{');
+                $decoded = $jsonPos !== false ? json_decode(substr($rawOut, $jsonPos), true) : null;
+                if (is_array($decoded) && !empty($decoded['ok'])) {
+                    return [
+                        'ok'                 => true,
+                        'page_count'         => (int)($decoded['page_count'] ?? 0),
+                        'sections'           => is_array($decoded['sections'] ?? null) ? $decoded['sections'] : [],
+                        'page_range_summary' => (string)($decoded['page_range_summary'] ?? ''),
+                    ];
+                }
+            }
+        }
+        return $empty;
+    }
+
+    /**
+     * Computes the user-facing «المطلوب منك» (action_required) guidance for any document (§6).
+     *
+     * @param array<string, mixed> $doc
+     * @param array<string, mixed>|null $ocrResult
+     */
+    public static function computeActionRequired(array $doc, ?array $ocrResult = null): string
+    {
+        $status = (string)($doc['parse_status'] ?? 'pending');
+        if ($status === 'parsed') {
+            return 'لا شيء — تم الاستخراج آلياً';
+        }
+        if ($status === 'ocr_done') {
+            $conf = (int)($ocrResult['confidence'] ?? 80);
+            if ($conf >= 70) {
+                return 'راجع البنود المستنتجة وأكّدها (D-09)';
+            }
+            return 'تحقق من القراءة يدوياً (ثقة منخفضة ' . $conf . '%)';
+        }
+        if ($status === 'failed') {
+            return 'أعد رفع نسخة أوضح أو أدخل البيانات يدوياً';
+        }
+        return 'شغّل التحضير التلقائي أو قراءة المستند';
+    }
+
+    /**
+     * Unified single-file ingestion (deduplicates active docs, stores file, splits PDF sections,
+     * runs Excel/UDS/OCR parser, and records page_range + action_required).
+     *
+     * @param array<string, mixed> $file $_FILES-style array (name, tmp_name, size, error, type)
+     * @return array{status:string,doc:?array<string,mixed>,summary:string}
+     */
+    public function ingestFile(int $orderId, array $file, int $userId, ?string $forcedType = null): array
+    {
+        $fname = basename((string)($file['name'] ?? ''));
+        if ($fname === '') {
+            return ['status' => 'skipped', 'doc' => null, 'summary' => 'اسم ملف فارغ'];
+        }
+
+        // Deduplicate against ACTIVE (non-soft-deleted) documents on this order (V-34)
+        $dupChk = $this->pdo->prepare('SELECT 1 FROM wo_documents WHERE work_order_id = :wo AND original_name = :n AND deleted_at IS NULL LIMIT 1');
+        $dupChk->execute([':wo' => $orderId, ':n' => $fname]);
+        if ($dupChk->fetchColumn() !== false) {
+            return ['status' => 'duplicate', 'doc' => null, 'summary' => 'مكرر'];
+        }
+
+        $ext = strtolower(pathinfo($fname, PATHINFO_EXTENSION));
+        $docType = ($forcedType !== null && array_key_exists($forcedType, DocumentRepository::DOC_TYPES))
+            ? $forcedType
+            : self::classifyFile($fname);
+
+        $doc = $this->docRepo->storeUpload($orderId, $docType, $file, $userId);
+        $docId = (int)$doc['id'];
+        $path = $this->docRepo->getFilePath($doc);
+
+        $pageRange = null;
+        $actionRequired = 'شغّل التحضير التلقائي أو قراءة المستند';
+        $parseSummary = '';
+
+        try {
+            if ($ext === 'pdf') {
+                $split = $this->analyzePdfSections($path);
+                if ($split['ok'] && $split['page_range_summary'] !== '') {
+                    $pageRange = Helpers::strSub($split['page_range_summary'], 0, 60);
+                }
+            }
+
+            if ($docType === 'sap_excel') {
+                $r = $this->excelParser->parseSapFile($orderId, $docId, $path, $ext);
+                $parseSummary = "تم استخراج {$r['imported']} سجل من ملف المواد/UDS.";
+                $this->docRepo->updateParseStatus($docId, 'parsed', $parseSummary);
+                $actionRequired = 'لا شيء — تم الاستخراج آلياً';
+            } elseif ($docType === 'qty_calc_excel') {
+                $r = $this->excelParser->parseQtyCalcFile($orderId, $docId, $path, $ext);
+                $parseSummary = "تم استخراج {$r['imported']} بند كميات.";
+                $this->docRepo->updateParseStatus($docId, 'parsed', $parseSummary);
+                $actionRequired = 'لا شيء — راجع المطابقة في تبويب المراجعة';
+            } elseif ($docType === 'sketch') {
+                $ocr = $this->ocrService->processDocument($orderId, $doc, $path);
+                $hasText = trim((string)($ocr['extracted_text'] ?? '')) !== '';
+                $status = $hasText ? 'ocr_done' : 'pending';
+                $parseSummary = $hasText
+                    ? ('OCR (' . (string)$ocr['engine'] . ') · ثقة ' . (int)$ocr['confidence'] . '%')
+                    : 'يحتاج مراجعة يدوية';
+                $this->docRepo->updateParseStatus($docId, $status, $parseSummary);
+                $actionRequired = self::computeActionRequired(['parse_status' => $status], $ocr);
+            } else {
+                $actionRequired = 'مستند مرجعي مرفق — للتحقق ضمن قائمة 155';
+            }
+        } catch (Throwable $e) {
+            $parseSummary = Helpers::strSub($e->getMessage(), 0, 240);
+            $this->docRepo->updateParseStatus($docId, 'failed', $parseSummary);
+            $actionRequired = 'أعد رفع نسخة أوضح أو أدخل البيانات يدوياً';
+        }
+
+        $this->pdo->prepare('UPDATE wo_documents SET page_range = :pr, action_required = :ar WHERE id = :id')
+            ->execute([':pr' => $pageRange, ':ar' => Helpers::strSub($actionRequired, 0, 255), ':id' => $docId]);
+
+        return ['status' => 'uploaded', 'doc' => $this->docRepo->findById($orderId, $docId), 'summary' => $parseSummary];
+    }
+
+    /**
+     * Unified local folder ingestion (used by scripts/import_wo_folder.php and AC-02 verification —
+     * ZERO ad-hoc single-order scripts!).
+     *
+     * @return array<string, mixed>
+     */
+    public function ingestLocalFolder(string $folderPath, int $userId, ?string $overrideWoNumber = null): array
+    {
+        $folder = rtrim($folderPath, "\\/");
+        if (!is_dir($folder)) {
+            throw new \RuntimeException("المجلد غير موجود: {$folder}");
+        }
+
+        $entries = array_values(array_filter(scandir($folder) ?: [], static fn(string $f): bool => $f !== '.' && $f !== '..'));
+        $idInfo = self::detectWoIdentityFromNames(array_merge([basename($folder)], $entries));
+        $woNumber = $overrideWoNumber ?: ($idInfo['wo_number'] ?: (preg_replace('/\D+/', '', basename($folder)) ?: date('YmdHis')));
+        $woType = $idInfo['wo_type'] ?: 'غير محدد';
+
+        $stmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE wo_number = :num AND deleted_at IS NULL LIMIT 1');
+        $stmt->execute([':num' => $woNumber]);
+        $order = $stmt->fetch();
+        if (!is_array($order)) {
+            $woId = $this->woRepo->create([
+                'wo_number'   => $woNumber,
+                'wo_type'     => $woType,
+                'contract_no' => '',
+                'location'    => '',
+            ], $userId);
+        } else {
+            $woId = (int)$order['id'];
+        }
+
+        $attached = 0;
+        $skipped = 0;
+        foreach ($entries as $fn) {
+            $srcPath = $folder . DIRECTORY_SEPARATOR . $fn;
+            if (!is_file($srcPath)) {
+                continue;
+            }
+            $ext = strtolower(pathinfo($fn, PATHINFO_EXTENSION));
+            if (!in_array($ext, self::SUPPORTED_EXTENSIONS, true)) {
+                continue;
+            }
+            $size = (int)filesize($srcPath);
+            if ($size <= 0 || $size > DocumentRepository::MAX_FILE_SIZE) {
+                continue;
+            }
+
+            $res = $this->ingestFile($woId, [
+                'name'     => $fn,
+                'tmp_name' => $srcPath,
+                'size'     => $size,
+                'error'    => UPLOAD_ERR_OK,
+                'type'     => '',
+            ], $userId);
+            if ($res['status'] === 'uploaded') {
+                $attached++;
+            } else {
+                $skipped++;
+            }
+        }
+
+        $prep = $this->prepService->autoPrepare($woId, $userId, 'admin');
+        return [
+            'work_order_id' => $woId,
+            'wo_number'     => $woNumber,
+            'attached'      => $attached,
+            'skipped'       => $skipped,
+            'prep'          => $prep,
+        ];
+    }
+}

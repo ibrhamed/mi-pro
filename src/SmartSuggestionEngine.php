@@ -362,13 +362,16 @@ final class SmartSuggestionEngine
     ): array {
         $orderId = (int)$order['id'];
         $updates = [];
+        $provenance = [];
 
         $combinedText = '';
         $detectedType = null;
+        $typeSourceDoc = 'ترويسة المستندات';
         foreach ($ocrResults as $o) {
             $combinedText .= "\n" . (string)($o['extracted_text'] ?? '');
             if ($detectedType === null && !empty($o['detected_wo_type'])) {
                 $detectedType = (string)$o['detected_wo_type'];
+                $typeSourceDoc = (string)($o['original_name'] ?? 'OCR');
             }
         }
 
@@ -376,6 +379,7 @@ final class SmartSuggestionEngine
         $curType = trim((string)($order['wo_type'] ?? ''));
         if (($curType === '' || $curType === 'غير محدد') && $detectedType !== null) {
             $updates['wo_type'] = $detectedType;
+            $provenance['wo_type'] = "مستخرج من {$typeSourceDoc}";
         }
 
         // 2. Contract No + Price Year (auto-binds 2021 for 4400014765/4400008652 from Balady permits / OCR)
@@ -383,12 +387,15 @@ final class SmartSuggestionEngine
         if ($curContract === '') {
             if (preg_match('/\b(4400014765|4400008652|4400023690)\b/', $combinedText, $cm)) {
                 $updates['contract_no'] = $cm[1];
+                $provenance['contract_no'] = 'تصاريح بلدي / نص المرفقات';
             } else {
                 $updates['contract_no'] = '4400023690';
+                $provenance['contract_no'] = 'العقد الافتراضي 2026';
             }
             if (in_array($updates['contract_no'], ['4400014765', '4400008652'], true)) {
                 $updates['price_year'] = '2021';
                 $updates['price_list_ref'] = 'العقد الموحد 2021';
+                $provenance['price_year'] = 'مربوط تلقائياً بالعقد ' . $updates['contract_no'];
             }
         }
 
@@ -397,10 +404,12 @@ final class SmartSuggestionEngine
         if ($curStation === '' && $combinedText !== '') {
             if (preg_match('/\bS[-\/](\d{3,6})\b/i', $combinedText, $sm)) {
                 $updates['station_no'] = 'S-' . $sm[1];
+                $provenance['station_no'] = 'ترويسة الكروكي / الأزبلت';
             } elseif (preg_match('/محط[ةه]\s*[:#\-]?\s*([A-Z0-9\-\/]{3,16})/iu', $combinedText, $sm)) {
                 $cand = trim($sm[1]);
                 if ($cand !== '0000' && $cand !== '0') {
                     $updates['station_no'] = $cand;
+                    $provenance['station_no'] = 'ترويسة الكروكي / التصاريح';
                 }
             }
         }
@@ -412,6 +421,7 @@ final class SmartSuggestionEngine
             foreach ($districts as $d) {
                 if (mb_stripos($combinedText, $d, 0, 'UTF-8') !== false) {
                     $updates['location'] = 'جدة — حي ' . $d;
+                    $provenance['location'] = 'تصاريح الحفر / نص الكروكي';
                     break;
                 }
             }
@@ -450,6 +460,7 @@ final class SmartSuggestionEngine
             }
             if ($parts !== []) {
                 $updates['project_name'] = Helpers::strSub(implode(' · ', $parts), 0, 200);
+                $provenance['project_name'] = 'صياغة تلقائية من المواد والحفريات';
             }
         }
 
@@ -464,7 +475,7 @@ final class SmartSuggestionEngine
             $this->pdo->prepare($sql)->execute($params);
         }
 
-        return ['updated_fields' => $updates];
+        return ['updated_fields' => $updates, 'provenance' => $provenance];
     }
 
     /**

@@ -36,6 +36,7 @@ use MiPro\DocumentRepository;
 use MiPro\ExcelParserService;
 use MiPro\ExportService;
 use MiPro\Helpers;
+use MiPro\IntakeService;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\PricingService;
@@ -114,6 +115,7 @@ $smartEngine = new SmartSuggestionEngine($pdo, $catalogRepo, $boqRepo, $auditLog
 $siteQService = new SiteQuestionService($pdo, $catalogRepo, $boqRepo, $auditLogger);
 $siteQService->ensureSeeded();
 $prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
+$intakeSvc   = new IntakeService($pdo, $rootDir, $woRepo, $docRepo, $excelParser, $ocrService, $prepService);
 
 $reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review'")->fetchColumn();
 $renderPage = static function (string $tpl, array $data, string $activeNav = 'orders') use ($reviewBadgeCount): void {
@@ -566,59 +568,19 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     $uploaded = 0;
     $skippedDup = 0;
     foreach ($normalized as $f) {
-        // Prevent duplicate attachment of the exact same filename on the same order
-        $dupChk = $pdo->prepare('SELECT 1 FROM wo_documents WHERE work_order_id = :wo AND original_name = :n LIMIT 1');
-        $dupChk->execute([':wo' => $orderId, ':n' => $f['name']]);
-        if ($dupChk->fetchColumn() !== false) {
-            $skippedDup++;
-            continue;
-        }
-
-        $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
-        $lower = mb_strtolower($f['name'], 'UTF-8');
-        $docType = 'other';
-        if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
-            $docType = 'sketch';
-        } elseif (in_array($ext, ['xlsx', 'csv'], true)) {
-            if (str_contains($lower, 'sap') || str_contains($lower, 'صرف') || str_contains($lower, 'مواد')) {
-                $docType = 'sap_excel';
-            } else {
-                $docType = 'qty_calc_excel';
-            }
-        }
-
         try {
-            $doc = $docRepo->storeUpload($orderId, $docType, $f, $currentUser['id']);
-            $path = $docRepo->getFilePath($doc);
-            if ($docType === 'sap_excel') {
-                $r = $excelParser->parseSapFile($orderId, (int)$doc['id'], $path, $ext);
-                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} مادة SAP.");
-            } elseif ($docType === 'qty_calc_excel') {
-                $r = $excelParser->parseQtyCalcFile($orderId, (int)$doc['id'], $path, $ext);
-                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} بند كميات.");
-            } elseif ($docType === 'sketch') {
-                $ocr = $ocrService->processDocument($orderId, $doc, $path);
-                $hasText = trim((string)$ocr['extracted_text']) !== '';
-                $ocrNote = $hasText
-                    ? ('OCR (' . $ocr['engine'] . ') — ' . ($ocr['detected_wo_number'] ? 'رقم الأمر ' . $ocr['detected_wo_number'] : 'تم استخراج النص'))
-                    : 'ملف PDF ممسوح ضوئياً (صورة) — يحتاج OCR للصور أو مراجعة يدوية للنص';
-                $docRepo->updateParseStatus((int)$doc['id'], $hasText ? 'ocr_done' : 'pending', $ocrNote);
-
-                // Auto-seed trench rows from AutoCAD sketch symbols (AS/NG/T/I/CP + 9X/6X cables + 2M/4M widths)
-                if ($trenchCalc->listTrenchRows($orderId) === [] && !empty($ocr['items'])) {
-                    $suggested = OcrService::suggestTrenchRows($ocr['items']);
-                    foreach ($suggested['rows'] as $tRow) {
-                        $trenchCalc->addTrenchRow($orderId, $tRow);
-                    }
-                }
+            $ing = $intakeSvc->ingestFile($orderId, $f, (int)$currentUser['id']);
+            if ($ing['status'] === 'uploaded') {
+                $uploaded++;
+            } elseif ($ing['status'] === 'duplicate') {
+                $skippedDup++;
             }
-            $uploaded++;
         } catch (Throwable $e) {
             // Continue processing remaining files in batch
         }
     }
 
-    // Also run auto-sync if Qty Calc Excel was uploaded
+    // Run unified auto-prepare pipeline
     $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
     $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح.";
     if ($skippedDup > 0) {
@@ -1183,49 +1145,20 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload-batch$
         if ((int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             continue;
         }
-        $fname = basename((string)$files['name'][$i]);
-        $dupChk = $pdo->prepare('SELECT 1 FROM wo_documents WHERE work_order_id = :wo AND original_name = :n LIMIT 1');
-        $dupChk->execute([':wo' => $orderId, ':n' => $fname]);
-        if ($dupChk->fetchColumn() !== false) {
-            $skippedDup++;
-            continue;
-        }
-        $ext = strtolower(pathinfo($fname, PATHINFO_EXTENSION));
-        $lower = mb_strtolower($fname, 'UTF-8');
-        $docType = 'other';
-        if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
-            $docType = 'sketch';
-        } elseif (in_array($ext, ['xlsx', 'csv'], true)) {
-            $docType = (str_contains($lower, 'sap') || str_contains($lower, 'صرف') || str_contains($lower, 'مواد')) ? 'sap_excel' : 'qty_calc_excel';
-        }
         $f = [
-            'name'     => $fname,
+            'name'     => basename((string)$files['name'][$i]),
             'type'     => (string)($files['type'][$i] ?? ''),
             'tmp_name' => (string)($files['tmp_name'][$i] ?? ''),
             'error'    => (int)$files['error'][$i],
             'size'     => (int)($files['size'][$i] ?? 0),
         ];
         try {
-            $doc = $docRepo->storeUpload($orderId, $docType, $f, $currentUser['id']);
-            $path = $docRepo->getFilePath($doc);
-            if ($docType === 'sap_excel') {
-                $r = $excelParser->parseSapFile($orderId, (int)$doc['id'], $path, $ext);
-                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} مادة SAP.");
-            } elseif ($docType === 'qty_calc_excel') {
-                $r = $excelParser->parseQtyCalcFile($orderId, (int)$doc['id'], $path, $ext);
-                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} بند كميات.");
-            } elseif ($docType === 'sketch') {
-                $ocr = $ocrService->processDocument($orderId, $doc, $path);
-                $hasText = trim((string)$ocr['extracted_text']) !== '';
-                $docRepo->updateParseStatus((int)$doc['id'], $hasText ? 'ocr_done' : 'pending', $hasText ? ('OCR (' . $ocr['engine'] . ') · ثقة ' . $ocr['confidence'] . '%') : 'يحتاج مراجعة يدوية');
-                if ($trenchCalc->listTrenchRows($orderId) === [] && !empty($ocr['items'])) {
-                    $suggested = OcrService::suggestTrenchRows($ocr['items']);
-                    foreach ($suggested['rows'] as $tRow) {
-                        $trenchCalc->addTrenchRow($orderId, $tRow);
-                    }
-                }
+            $ing = $intakeSvc->ingestFile($orderId, $f, (int)$currentUser['id']);
+            if ($ing['status'] === 'uploaded') {
+                $uploaded++;
+            } elseif ($ing['status'] === 'duplicate') {
+                $skippedDup++;
             }
-            $uploaded++;
         } catch (Throwable $e) {
             // Continue with remaining files
         }
