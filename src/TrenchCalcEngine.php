@@ -390,23 +390,22 @@ final class TrenchCalcEngine
         $del = $this->pdo->prepare("DELETE FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules'");
         $del->execute([':wo_id' => $workOrderId]);
 
+        $pricing = new PricingService($this->catalogRepo);
         $generated = 0;
         foreach ($acc as $code => $info) {
             $codeStr = (string)$code;
-            $ci = $this->catalogRepo->findByCode($codeStr);
+            $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند عقد موحد {$codeStr}", 'M');
             $formulaSummary = implode(' | ', $info['formulas']);
             $ruleTag = implode(',', $info['rules']);
-            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
-            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
 
             $this->boqRepo->addItem($workOrderId, [
-                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
-                'item_code'             => $codeStr,
-                'description'           => $ci !== null ? (string)$ci['description'] : "بند عقد موحد {$codeStr}",
-                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'M',
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'],
+                'description'           => $resolved['description'] ?? "بند عقد موحد {$codeStr}",
+                'unit'                  => $resolved['unit'] ?? 'M',
                 'quantity'              => $info['qty'],
-                'contractor_unit_price' => $cPrice,
-                'consultant_unit_price' => $sPrice,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'rules',
                 'source_ref'            => 'توليد آلي بقواعد الحفريات ' . $ruleTag,
                 'notes'                 => "[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
@@ -461,18 +460,23 @@ final class TrenchCalcEngine
             ':uid'   => $userId,
         ]);
 
-        // If answered YES with positive quantity, add/update corresponding BOQ item
+        // If answered YES with positive quantity, add/update corresponding BOQ item via unified PricingService (NULL-safe!)
         if ($answer === 'yes' && $quantity > 0) {
-            $ci = $this->catalogRepo->findByCode($itemCode);
+            $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+            $orderStmt->execute([':id' => $workOrderId]);
+            $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+            $pricing = new PricingService($this->catalogRepo);
+            $resolved = $pricing->resolveItemForOrder($itemCode, $order, "بند سؤال الموقع {$itemCode}", 'EA');
             $this->boqRepo->addItem($workOrderId, [
-                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
-                'item_code'             => $itemCode,
-                'description'           => $ci !== null ? (string)$ci['description'] : "بند سؤال الموقع {$itemCode}",
-                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'EA',
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'],
+                'description'           => $resolved['description'] ?? "بند سؤال الموقع {$itemCode}",
+                'unit'                  => $resolved['unit'] ?? 'EA',
                 'quantity'              => $quantity,
-                'contractor_unit_price' => $ci !== null ? (float)$ci['contractor_price'] : 0.0,
-                'consultant_unit_price' => $ci !== null ? (float)$ci['consultant_price'] : 0.0,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'manual',
+                'source_ref'            => 'أسئلة الموقع (' . $questionKey . ')',
                 'notes'                 => 'مضاف من أسئلة الموقع (' . $questionKey . ')',
             ], $userId);
         }
@@ -610,31 +614,31 @@ final class TrenchCalcEngine
         if ($mvTerm > 0) {
             $derived['305020402'] = [$mvTerm, "[D-04] نهايات جهد متوسط 13.8 ك.ف (500) من أطقم النهايات = {$mvTerm}"];
         }
-        // D-07: MV cable testing (Hi-Pot / Megger)
-        if ($mvTest > 0) {
-            $derived['701000001'] = [$mvTest, "[D-07] اختبارات مسارات كابلات الجهد المتوسط المتصلة على الرسم = {$mvTest}"];
-        }
-
         $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
 
+        // D-07 / K-07: MV cable testing (VLF / PD) — contract-year official code (310000020/2026 or 311000016/2021)
+        if ($mvTest > 0) {
+            $mvTestCode = PricingService::resolveMvTestCodeForOrder($order, false);
+            $derived[$mvTestCode] = [$mvTest, "[K-07/D-07] اختبارات مسارات كابلات الجهد المتوسط المتصلة على الرسم = {$mvTest}"];
+        }
+
+        $pricing = new PricingService($this->catalogRepo);
         $applied = 0;
         foreach ($derived as $code => [$qty, $note]) {
             $codeStr = (string)$code;
-            $ci = $this->catalogRepo->findByCode($codeStr);
-            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
-            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
+            $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند قاعدة كروكي {$codeStr}", 'EA');
             $this->boqRepo->addItem($workOrderId, [
-                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
-                'item_code'             => $codeStr,
-                'description'           => $ci !== null ? (string)$ci['description'] : "بند قاعدة كروكي {$codeStr}",
-                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'EA',
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'],
+                'description'           => $resolved['description'] ?? "بند قاعدة كروكي {$codeStr}",
+                'unit'                  => $resolved['unit'] ?? 'EA',
                 'quantity'              => (float)$qty,
-                'contractor_unit_price' => $cPrice,
-                'consultant_unit_price' => $sPrice,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'ocr',
-                'source_ref'            => 'أعداد الكروكي D-01..D-07',
+                'source_ref'            => 'أعداد الكروكي K-01..K-07 (D-01..D-07)',
                 'notes'                 => $note,
             ], $userId);
             $applied++;
@@ -670,6 +674,7 @@ final class TrenchCalcEngine
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
 
+        $pricing = new PricingService($this->catalogRepo);
         $added = 0;
         foreach ($map as $code => $label) {
             $raw = $post['extra_' . $code] ?? '';
@@ -678,17 +683,15 @@ final class TrenchCalcEngine
                 continue;
             }
             $codeStr = (string)$code;
-            $ci = $this->catalogRepo->findByCode($codeStr);
-            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
-            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
+            $resolved = $pricing->resolveItemForOrder($codeStr, $order, $label, 'M');
             $this->boqRepo->addItem($workOrderId, [
-                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
-                'item_code'             => $codeStr,
-                'description'           => $ci !== null ? (string)$ci['description'] : $label,
-                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'M',
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'],
+                'description'           => $resolved['description'] ?? $label,
+                'unit'                  => $resolved['unit'] ?? 'M',
                 'quantity'              => $qty,
-                'contractor_unit_price' => $cPrice,
-                'consultant_unit_price' => $sPrice,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'calc_excel',
                 'source_ref'            => 'إدخال مباشر من حساب الكميات',
                 'notes'                 => "[R-14] إدخال مباشر من نموذج حساب الكميات ({$label})",
@@ -723,6 +726,7 @@ final class TrenchCalcEngine
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
 
+        $pricing = new PricingService($this->catalogRepo);
         $added = 0;
         foreach ($labMap as $code => $label) {
             $raw = $post['lab_' . $code] ?? '';
@@ -731,18 +735,16 @@ final class TrenchCalcEngine
                 continue;
             }
             $codeStr = (string)$code;
-            $ci = $this->catalogRepo->findByCode($codeStr);
-            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
-            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
+            $resolved = $pricing->resolveItemForOrder($codeStr, $order, $label, 'EA');
 
             $this->boqRepo->addItem($workOrderId, [
-                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
-                'item_code'             => $codeStr,
-                'description'           => $ci !== null ? (string)$ci['description'] : $label,
-                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'EA',
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'],
+                'description'           => $resolved['description'] ?? $label,
+                'unit'                  => $resolved['unit'] ?? 'EA',
                 'quantity'              => $qty,
-                'contractor_unit_price' => $cPrice,
-                'consultant_unit_price' => $sPrice,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'manual',
                 'source_ref'            => 'شهادة اختبارات التربة والإسفلت والدك',
                 'notes'                 => "بند شهادة مختبر ({$label})",

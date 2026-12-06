@@ -21,31 +21,7 @@ if (PHP_SAPI === 'cli-server') {
 }
 
 $rootDir = dirname(__DIR__);
-
-require_once $rootDir . '/src/Env.php';
-\MiPro\Env::load($rootDir);
-require_once $rootDir . '/src/Database.php';
-require_once $rootDir . '/src/Security.php';
-require_once $rootDir . '/src/Helpers.php';
-require_once $rootDir . '/src/Auth.php';
-require_once $rootDir . '/src/SimpleXlsx.php';
-require_once $rootDir . '/src/WorkOrderRepository.php';
-require_once $rootDir . '/src/CatalogRepository.php';
-require_once $rootDir . '/src/BoqRepository.php';
-require_once $rootDir . '/src/DocumentRepository.php';
-require_once $rootDir . '/src/ExcelParserService.php';
-require_once $rootDir . '/src/OcrService.php';
-require_once $rootDir . '/src/RulesEngine.php';
-require_once $rootDir . '/src/ExportService.php';
-require_once $rootDir . '/src/TrenchCalcEngine.php';
-require_once $rootDir . '/src/SapRepository.php';
-require_once $rootDir . '/src/CalculationEngine.php';
-require_once $rootDir . '/src/AuditLogger.php';
-require_once $rootDir . '/src/LifecycleRepository.php';
-require_once $rootDir . '/src/BackupService.php';
-require_once $rootDir . '/src/DashboardRepository.php';
-require_once $rootDir . '/src/BoqPreparationService.php';
-require_once $rootDir . '/src/SmartSuggestionEngine.php';
+require_once $rootDir . '/src/bootstrap.php';
 
 use MiPro\AuditLogger;
 use MiPro\Auth;
@@ -62,11 +38,13 @@ use MiPro\ExportService;
 use MiPro\Helpers;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
+use MiPro\PricingService;
 use MiPro\RulesEngine;
 use MiPro\SapRepository;
 use MiPro\Security;
 use MiPro\SimpleXlsx;
 use MiPro\SmartSuggestionEngine;
+use MiPro\SubmissionPackDataBuilder;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
 
@@ -116,6 +94,7 @@ try {
 
 $woRepo      = new WorkOrderRepository($pdo);
 $catalogRepo = new CatalogRepository($pdo);
+$pricingSvc  = new PricingService($catalogRepo);
 $boqRepo     = new BoqRepository($pdo);
 $docRepo     = new DocumentRepository($pdo, $rootDir);
 $excelParser = new ExcelParserService($pdo, $catalogRepo, $boqRepo);
@@ -315,29 +294,10 @@ if ($routePath === '/health' && $method === 'GET') {
 
 // Daily Executive Briefing Page (GET /reports/daily-brief)
 if ($routePath === '/reports/daily-brief' && $method === 'GET') {
-    $pipeline = $woRepo->getExecutivePipelineSummary();
-    $overdue = $pdo->query("
-        SELECT id, wo_number, wo_type, contract_no, location, status, contractor_total, delivery_date,
-               DATEDIFF(CURDATE(), delivery_date) AS days_elapsed
-        FROM work_orders
-        WHERE delivery_date IS NOT NULL
-          AND status <> 'approved'
-          AND DATEDIFF(CURDATE(), delivery_date) > 60
-        ORDER BY days_elapsed DESC, contractor_total DESC
-        LIMIT 20
-    ")->fetchAll();
-    $critical = $pdo->query("
-        SELECT wo.id, wo.wo_number, wo.wo_type, wo.location, wo.contractor_total, wo.readiness_score,
-               COUNT(CASE WHEN w.severity = 'error' THEN 1 END) AS err_cnt,
-               COUNT(CASE WHEN w.severity = 'warning' THEN 1 END) AS warn_cnt,
-               GROUP_CONCAT(DISTINCT w.rule_code ORDER BY w.rule_code SEPARATOR ', ') AS rules_list
-        FROM work_orders wo
-        INNER JOIN wo_warnings w ON w.work_order_id = wo.id
-        WHERE wo.status <> 'approved' AND wo.contractor_total > 0
-        GROUP BY wo.id
-        ORDER BY err_cnt DESC, wo.contractor_total DESC
-        LIMIT 15
-    ")->fetchAll();
+    $briefData = $dashRepo->getDailyBriefData();
+    $pipeline  = $briefData['pipeline'];
+    $overdue   = $briefData['overdue_orders'];
+    $critical  = $briefData['critical_orders'];
     $briefFile = $rootDir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'reports' . DIRECTORY_SEPARATOR . 'daily_brief_latest.json';
     $savedBrief = is_file($briefFile) ? (json_decode((string)file_get_contents($briefFile), true) ?: []) : [];
 
@@ -1484,22 +1444,22 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
     }
 
     if ($catalogId > 0) {
-        $catItem = $catalogRepo->findById($catalogId);
-        if ($catItem === null) {
+        $resolved = $pricingSvc->resolveCatalogIdForOrder($catalogId, $order);
+        if (!$resolved['found']) {
             Security::flash('error', 'البند المختار غير موجود في الكتالوج.');
             Helpers::redirect('/orders/' . $orderId . '?tab=boq');
         }
 
         $cOverride = CalculationEngine::parseNullableNumber((string)($_POST['contractor_unit_price'] ?? ''));
         $sOverride = CalculationEngine::parseNullableNumber((string)($_POST['consultant_unit_price'] ?? ''));
-        $resolvedCPrice = $cOverride ?? CatalogRepository::resolvePriceForOrder($catItem, $order);
-        $resolvedSPrice = $sOverride ?? ($catItem['consultant_price'] !== null ? (float)$catItem['consultant_price'] : null);
+        $resolvedCPrice = $cOverride ?? $resolved['contractor_price'];
+        $resolvedSPrice = $sOverride ?? $resolved['consultant_price'];
 
         $boqRepo->addItem($orderId, [
-            'contract_item_id'      => (int)$catItem['id'],
-            'item_code'             => (string)$catItem['item_code'],
-            'description'           => (string)$catItem['description'],
-            'unit'                  => (string)$catItem['unit'],
+            'contract_item_id'      => $resolved['catalog_id'],
+            'item_code'             => $resolved['target_code'],
+            'description'           => $resolved['description'] ?? '',
+            'unit'                  => $resolved['unit'] ?? 'EA',
             'quantity'              => $qty,
             'contractor_unit_price' => $resolvedCPrice,
             'consultant_unit_price' => $resolvedSPrice,

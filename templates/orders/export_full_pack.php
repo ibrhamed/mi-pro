@@ -4,6 +4,7 @@ declare(strict_types=1);
 use MiPro\CalculationEngine;
 use MiPro\Helpers;
 use MiPro\Security;
+use MiPro\SubmissionPackDataBuilder;
 
 /** @var array<string, mixed> $order */
 /** @var array<int, array<string, mixed>> $boqItems */
@@ -210,8 +211,8 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
         <table>
             <thead><tr><th class="ctr" style="width:70px;">رقم الإجراء</th><th>الإجراء</th><th class="ctr" style="width:55px;">نعم</th><th class="ctr" style="width:55px;">لا</th><th>ملاحظة</th></tr></thead>
             <tbody>
-                <?php foreach ([['205','الانتهاء من تركيب المحطة / المحول'],['211','فحص المعدات بالموقع'],['213','ربط كابلات المشترك'],['203','تمتير حفرية'],['200','إدخال بيانات العدادات'],['206','الانتهاء من تشغيل المعدات'],['—','إطلاق التيار']] as [$c,$lbl]): ?>
-                    <tr><td class="ctr num"><strong><?= $c ?></strong></td><td><?= $lbl ?></td><td class="ctr">☐</td><td class="ctr">☐</td><td></td></tr>
+                <?php foreach (SubmissionPackDataBuilder::form155Steps($totalTrench) as $step): ?>
+                    <tr><td class="ctr num"><strong><?= Security::e($step['code']) ?></strong></td><td><?= Security::e($step['label']) ?></td><td class="ctr">☐</td><td class="ctr">☐</td><td><?= Security::e($step['note']) ?></td></tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
@@ -301,25 +302,8 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
         <table>
             <thead><tr><th class="ctr" style="width:28px;">م</th><th>الوصف</th><th class="ctr" style="width:42px;">نعم</th><th class="ctr" style="width:42px;">لا</th><th style="direction:ltr; text-align:left;">Description</th></tr></thead>
             <tbody>
-                <?php
-                $sec26 = [
-                    ['تمت الحفريات وفق المواصفات الفنية.', 'EXCAVATION DONE AS PER SPECIFICATIONS'],
-                    ['تم تسوير الموقع بحواجز الحماية حسب مواصفات الشركة.', 'WORKSITE SECURED PROPERLY'],
-                    ['توجد لوحة معدنية عليها شعار الشركة واسم المقاول.', 'CONTRACTOR SIGNBOARD WITH SEC LOGO'],
-                    ['توجد مواد الدفان المطلوبة في الموقع.', 'BACKFILL MATERIAL AVAILABLE AT SITE'],
-                    ['تم إزالة مخلفات الحفر من الموقع.', 'HAUL AND DISPOSE EXCAVATED MATERIAL'],
-                    ['جاهزية حفرية الوصلات مع وجود الخيمة.', 'JOINTBAY READY WITH TENT PROVIDED'],
-                    ['التزام عمالة المقاول بأدوات السلامة الشخصية.', 'LABORS EQUIPPED WITH SAFETY TOOLS'],
-                    ['التزام عمال المقاول بارتداء الزي الموحد.', 'CONTRACTORS STAFF WITH SIMILAR UNIFORM'],
-                    ['إحاطة الحفريات الطويلة بالإنارة المطلوبة.', 'LONG EXCAVATIONS PROPERLY ILLUMINATED'],
-                    ['وجود لوحات التحذير في المكان المطلوب.', 'DANGER SIGNS POSTED AT REQUIRED PLACES'],
-                    ['تم إغلاق باب المحطة وقفله بعد الانتهاء.', 'SUBSTATION DOOR AT WORKSITE LOCKED'],
-                    ['الالتزام بمواعيد برنامج العمل.', 'WORK SCHEDULE FOLLOWED'],
-                    ['بطاقات التعميد (اللحام) سارية المفعول.', 'JOINTER CERTIFICATES VALID'],
-                ];
-                foreach ($sec26 as $idx26 => [$ar26, $en26]):
-                ?>
-                    <tr><td class="ctr"><?= $idx26 + 1 ?></td><td><?= $ar26 ?></td><td class="ctr">☐</td><td class="ctr">☐</td><td style="direction:ltr; text-align:left; font-size:0.72rem;"><?= $en26 ?></td></tr>
+                <?php foreach (SubmissionPackDataBuilder::sec26Items() as $it26): ?>
+                    <tr><td class="ctr"><?= (int)$it26['num'] ?></td><td><?= Security::e($it26['ar']) ?></td><td class="ctr">☐</td><td class="ctr">☐</td><td style="direction:ltr; text-align:left; font-size:0.72rem;"><?= Security::e($it26['en']) ?></td></tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
@@ -327,19 +311,8 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
         <table>
             <thead><tr><th class="ctr" style="width:28px;">م</th><th>البيان</th><th class="ctr" style="width:42px;">نعم</th><th class="ctr" style="width:42px;">لا</th><th style="direction:ltr; text-align:left;">Description</th></tr></thead>
             <tbody>
-                <?php
-                $sec08 = [
-                    ['هل رأس قضيب التأريض على عمق 50 سم من سطح الأرض؟', 'Is Earthing Rod depth 50 cm from ground level?'],
-                    ['هل تم غرس قضيب التأريض بشكل جيد؟', 'Is Earth Rod properly driven?'],
-                    ['هل تم توصيل قضبان التأريض بسلك التأريض الرئيسي؟', 'Is Earth Rods interconnected properly?'],
-                    ['هل تم غرس العدد الكافي من قضبان التأريض والدك حولها؟', 'Is Compaction around earth plate done properly?'],
-                    ['هل قياس مقاومة الأرضي أقل من (5) أوم (دون غمر بالماء)؟', 'Is Earthing value less than 5 OHM (no water)?'],
-                    ['هل سلك التأريض الرئيسي سليم بدون جروح أو وصلات؟', 'Is Main Earthing Cable free of damage/joints?'],
-                    ['هل تم توصيل جميع المعدات والأبواب بالتوازي مع التأريض؟', 'Are all equipment and doors interconnected?'],
-                ];
-                foreach ($sec08 as $idx08 => [$ar08, $en08]):
-                ?>
-                    <tr><td class="ctr"><?= $idx08 + 1 ?></td><td><?= $ar08 ?></td><td class="ctr">☐</td><td class="ctr">☐</td><td style="direction:ltr; text-align:left; font-size:0.72rem;"><?= $en08 ?></td></tr>
+                <?php foreach (SubmissionPackDataBuilder::sec08Items() as $it08): ?>
+                    <tr><td class="ctr"><?= (int)$it08['num'] ?></td><td><?= Security::e($it08['ar']) ?></td><td class="ctr">☐</td><td class="ctr">☐</td><td style="direction:ltr; text-align:left; font-size:0.72rem;"><?= Security::e($it08['en']) ?></td></tr>
                 <?php endforeach; ?>
             </tbody>
         </table>

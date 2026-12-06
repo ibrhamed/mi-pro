@@ -36,13 +36,8 @@ foreach ($phpFiles as $pf) {
 }
 echo "PASS [Suite A - Lint]: All " . count($phpFiles) . " PHP files have zero syntax errors.\n";
 
-// Load MI PRO core classes
-require_once $root . '/src/Database.php';
-require_once $root . '/src/Security.php';
-require_once $root . '/src/Helpers.php';
-require_once $root . '/src/Auth.php';
-require_once $root . '/src/SimpleXlsx.php';
-require_once $root . '/src/CalculationEngine.php';
+// Load MI PRO core classes via unified autoloader
+require_once $root . '/src/bootstrap.php';
 require_once $root . '/src/AuditLogger.php';
 require_once $root . '/src/WorkOrderRepository.php';
 require_once $root . '/src/CatalogRepository.php';

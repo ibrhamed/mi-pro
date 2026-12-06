@@ -563,9 +563,10 @@ final class OcrService
      * with mathematical precision using the 17 official fixed SEC lab unit prices and extracted line totals!
      * Verified on real scanned PDF "نتائج المختبر 252065378" (6324/102=62, 756/54=14, 1666/119=14, 2043/227=9, 2826/314=9, 380/95=4 = 13,995.00 SAR).
      *
+     * @param ?array<string,float> $unitPrices Optional catalog-loaded lab unit prices from PricingService::labUnitPricesForOrder()
      * @return array{items:array<string,int>,total_sar:float}
      */
-    public static function parseLabCertificatePdf(string $text): array
+    public static function parseLabCertificatePdf(string $text, ?array $unitPrices = null): array
     {
         $norm = strtr($text, [
             '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
@@ -577,8 +578,8 @@ final class OcrService
             return ['items' => [], 'total_sar' => 0.0];
         }
 
-        // Official SEC Lab Certificate fixed unit prices (in table row order!)
-        $officialLab = [
+        // Official SEC Lab Certificate fixed unit prices (ordered per PricingService::LAB_CERTIFICATE_CODES)
+        $officialLab = ($unitPrices !== null && $unitPrices !== []) ? $unitPrices : [
             '307010005' => 102.0,
             '307010001' => 168.0,
             '307010002' => 207.0,

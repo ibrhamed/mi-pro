@@ -198,7 +198,8 @@ final class ExportService
             ];
         }
 
-        // 8. نموذج 155 (إجراء 155 — قالب HORUS / السهلي الرسمي)
+        // 8. نموذج 155 + 9. قائمة 23 بنداً + 12. SEC 26 & SEC-08 — من مصدر بيانات موحد (SubmissionPackDataBuilder)
+        $pack = SubmissionPackDataBuilder::build($order, $boqItems, $materials, $documents, $trenchRows);
         $woTypeStr = (string)$order['wo_type'];
         $s8 = [
             [['v' => 'نموذج انتهاء المقاول (إجراء 155) — الشركة السعودية للكهرباء / إدارة كهرباء جدة', 's' => 2]],
@@ -207,26 +208,21 @@ final class ExportService
             ['الإدارة', (string)($order['region'] ?: 'جدة'), 'نوع أمر العمل', $woTypeStr],
             ['رقم المحطة', (string)($order['station_no'] ?: '—'), 'تاريخ إسناد أمر العمل', (string)($order['delivery_date'] ?: '—')],
             ['الموقع / الحي', (string)($order['location'] ?: '—'), 'المقاول', 'مؤسسة السهلي للمقاولات'],
-            ['رقم العقد', (string)($order['contract_no'] ?: '—'), '190 / 200', in_array($woTypeStr, ['402', '404', '804'], true) ? 'ينطبق (إيصال/عدادات)' : 'لا ينطبق'],
+            ['رقم العقد', (string)($order['contract_no'] ?: '—'), '190 / 200', $pack['is_meter_order'] ? 'ينطبق (إيصال/عدادات)' : 'لا ينطبق'],
             [],
             ['رقم الإجراء', 'الإجراء', 'نعم', 'لا', 'ملاحظة'],
-            ['205', 'الانتهاء من تركيب المحطة / المحول', '', '', ''],
-            ['211', 'فحص المعدات بالموقع', '', '', ''],
-            ['213', 'ربط كابلات المشترك', '', '', ''],
-            ['203', 'تمتير حفرية', '', '', $totalTrenchLen > 0 ? ("إجمالي الحفر: {$totalTrenchLen} م") : ''],
-            ['200', 'إدخال بيانات العدادات', '', '', ''],
-            ['206', 'الانتهاء من تشغيل المعدات', '', '', ''],
-            ['—', 'إطلاق التيار', '', '', ''],
-            [],
-            ['اسم الاستشاري', '....................', 'التوقيع والختم', '....................'],
         ];
+        foreach ($pack['steps_155'] as $step) {
+            $s8[] = [$step['code'], $step['label'], '', '', $step['note']];
+        }
+        $s8[] = [];
+        $s8[] = ['اسم الاستشاري', '....................', 'التوقيع والختم', '....................'];
 
         // 9. قائمة تدقيق ما قبل إجراء 155 (23 مستنداً — محسوبة تلقائياً)
-        $pre155 = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials);
         $s9 = [
             ['م', 'المستند / النموذج المطلوب قبل 155', 'ينطبق', 'لا ينطبق', 'الحالة التلقائية', 'ملاحظات وتوجيه التدقيق'],
         ];
-        foreach ($pre155 as $p) {
+        foreach ($pack['pre155_audit'] as $p) {
             $s9[] = [
                 $p['num'],
                 $p['label'],
@@ -269,34 +265,20 @@ final class ExportService
             [4, '', '', 'عامل مشارك', 'فني / عامل', '', ''],
         ];
 
-        // 12. SEC 26 (مخالفات الموقع) + SEC-08 (تأريض المحطات)
+        // 12. SEC 26 (مخالفات الموقع) + SEC-08 (تأريض المحطات) — من SubmissionPackDataBuilder
         $s12 = [
             [['v' => 'نموذج متابعة مخالفات الموقع (SEC 26 — Site Infraction Form)', 's' => 2]],
             ['م', 'الوصف (عربي)', 'Description (English)', 'نعم / Yes', 'لا / No'],
-            [1, 'تمت الحفريات وفق المواصفات الفنية.', 'EXCAVATION DONE AS PER SPECIFICATIONS', '', ''],
-            [2, 'تم تسوير الموقع بحواجز الحماية حسب مواصفات الشركة.', 'WORKSITE SECURED PROPERLY', '', ''],
-            [3, 'توجد لوحة معدنية بشعار الشركة واسم المقاول.', 'CONTRACTOR SIGNBOARD WITH SEC LOGO', '', ''],
-            [4, 'توجد مواد الدفان المطلوبة في الموقع.', 'BACKFILL MATERIAL AVAILABLE AT SITE', '', ''],
-            [5, 'تم إزالة مخلفات الحفر من الموقع.', 'HAUL AND DISPOSE EXCAVATED MATERIAL', '', ''],
-            [6, 'جاهزية حفرية الوصلات مع وجود الخيمة.', 'JOINTBAY READY WITH TENT PROVIDED', '', ''],
-            [7, 'التزام عمالة المقاول بأدوات السلامة الشخصية.', 'LABORS EQUIPPED WITH SAFETY TOOLS', '', ''],
-            [8, 'التزام عمال المقاول بارتداء الزي الموحد.', 'CONTRACTORS STAFF WITH SIMILAR UNIFORM', '', ''],
-            [9, 'إحاطة الحفريات الطويلة بالإنارة المطلوبة.', 'LONG EXCAVATIONS PROPERLY ILLUMINATED', '', ''],
-            [10, 'وجود لوحات التحذير في المكان المطلوب.', 'DANGER SIGNS POSTED AT REQUIRED PLACES', '', ''],
-            [11, 'إغلاق باب المحطة وقفله بعد الانتهاء.', 'SUBSTATION DOOR AT WORKSITE LOCKED', '', ''],
-            [12, 'الالتزام بمواعيد برنامج العمل.', 'WORK SCHEDULE FOLLOWED', '', ''],
-            [13, 'بطاقات التعميد (اللحام) سارية المفعول.', 'JOINTER CERTIFICATES VALID', '', ''],
-            [],
-            [['v' => 'نموذج تأريض المحطات (SEC-08 — Substation Earthing)', 's' => 2]],
-            ['م', 'البيان (عربي)', 'Description (English)', 'نعم / Yes', 'لا / No'],
-            [1, 'هل رأس قضيب التأريض على عمق 50 سم من سطح الأرض؟', 'Is Earthing Rod depth 50 cm from ground level?', '', ''],
-            [2, 'هل تم غرس قضيب التأريض بشكل جيد؟', 'Is Earth Rod properly driven?', '', ''],
-            [3, 'هل تم توصيل قضبان التأريض بسلك التأريض الرئيسي؟', 'Is Earth Rods interconnected properly?', '', ''],
-            [4, 'هل تم غرس العدد الكافي من قضبان التأريض والدك حولها؟', 'Is Compaction around earth plate done properly?', '', ''],
-            [5, 'هل قياس مقاومة الأرضي أقل من (5) أوم بدون غمر بالماء؟', 'Is Earthing value less than 5 OHM (no water)?', '', ''],
-            [6, 'هل سلك التأريض الرئيسي سليم بدون جروح أو وصلات؟', 'Is Main Earthing Cable free of damage/joints?', '', ''],
-            [7, 'هل تم توصيل جميع المعدات والأبواب بالتوازي مع التأريض؟', 'Are all equipment and doors interconnected?', '', ''],
         ];
+        foreach ($pack['sec26_items'] as $it26) {
+            $s12[] = [$it26['num'], $it26['ar'], $it26['en'], '', ''];
+        }
+        $s12[] = [];
+        $s12[] = [['v' => 'نموذج تأريض المحطات (SEC-08 — Substation Earthing)', 's' => 2]];
+        $s12[] = ['م', 'البيان (عربي)', 'Description (English)', 'نعم / Yes', 'لا / No'];
+        foreach ($pack['sec08_items'] as $it08) {
+            $s12[] = [$it08['num'], $it08['ar'], $it08['en'], '', ''];
+        }
 
         return SimpleXlsx::buildWorkbook([
             ['name' => 'ملخص المقايسة',           'rows' => $s1,  'header_rows' => [2], 'widths' => [26, 28, 26, 28]],

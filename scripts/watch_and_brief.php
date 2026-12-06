@@ -12,19 +12,14 @@ declare(strict_types=1);
  */
 
 $rootDir = dirname(__DIR__);
-foreach ([
-    'Database.php', 'Helpers.php', 'CalculationEngine.php',
-    'WorkOrderRepository.php', 'AuditLogger.php',
-] as $f) {
-    require_once $rootDir . '/src/' . $f;
-}
+require_once $rootDir . '/src/bootstrap.php';
 
+use MiPro\DashboardRepository;
 use MiPro\Database;
-use MiPro\WorkOrderRepository;
 
 $config = require $rootDir . '/config/config.php';
 $pdo = Database::connect($config['db']);
-$woRepo = new WorkOrderRepository($pdo);
+$dashRepo = new DashboardRepository($pdo);
 
 // 1. Optional non-destructive scan of local HORUS intake directory for newly added WO folders
 $watchRoot = 'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات';
@@ -37,34 +32,11 @@ if (is_dir($watchRoot)) {
     }
 }
 
-// 2. Build live Executive Daily Briefing metrics from MySQL
-$pipeline = $woRepo->getExecutivePipelineSummary();
-
-$overdueStmt = $pdo->query("
-    SELECT id, wo_number, wo_type, contract_no, location, status, contractor_total, delivery_date,
-           DATEDIFF(CURDATE(), delivery_date) AS days_elapsed
-    FROM work_orders
-    WHERE delivery_date IS NOT NULL
-      AND status <> 'approved'
-      AND DATEDIFF(CURDATE(), delivery_date) > 60
-    ORDER BY days_elapsed DESC, contractor_total DESC
-    LIMIT 20
-");
-$overdueOrders = $overdueStmt->fetchAll();
-
-$criticalStmt = $pdo->query("
-    SELECT wo.id, wo.wo_number, wo.wo_type, wo.location, wo.contractor_total, wo.readiness_score,
-           COUNT(CASE WHEN w.severity = 'error' THEN 1 END) AS err_cnt,
-           COUNT(CASE WHEN w.severity = 'warning' THEN 1 END) AS warn_cnt,
-           GROUP_CONCAT(DISTINCT w.rule_code ORDER BY w.rule_code SEPARATOR ', ') AS rules_list
-    FROM work_orders wo
-    INNER JOIN wo_warnings w ON w.work_order_id = wo.id
-    WHERE wo.status <> 'approved' AND wo.contractor_total > 0
-    GROUP BY wo.id
-    ORDER BY err_cnt DESC, wo.contractor_total DESC
-    LIMIT 15
-");
-$criticalOrders = $criticalStmt->fetchAll();
+// 2. Build live Executive Daily Briefing metrics from unified DashboardRepository::getDailyBriefData()
+$briefData = $dashRepo->getDailyBriefData();
+$pipeline = $briefData['pipeline'];
+$overdueOrders = $briefData['overdue_orders'];
+$criticalOrders = $briefData['critical_orders'];
 
 $brief = [
     'generated_at'     => date('Y-m-d H:i:s'),

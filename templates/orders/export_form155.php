@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use MiPro\Helpers;
 use MiPro\Security;
+use MiPro\SubmissionPackDataBuilder;
 
 /** @var string $pageTitle */
 /** @var array<string, mixed> $order */
@@ -76,22 +77,14 @@ $isDraft = ((string)$order['status'] !== 'approved');
             </thead>
             <tbody>
                 <?php
-                $steps155 = [
-                    ['203', 'تمتير الحفرية ومطابقتها مع الكروكي (As-Built)'],
-                    ['205', 'الانتهاء من تركيب المحطة / المحول / الكابلات'],
-                    ['211', 'فحص المعدات واختبارات العزل والضغط العالي بالموقع'],
-                    ['213', 'ربط كابلات المشترك / التغذية'],
-                    ['190', 'انتهاء التركيبات وإيصال الخدمة الكهربائية'],
-                    ['200', 'إدخال بيانات العدادات وتحديث نظم المعلومات الجغرافية (GIS)'],
-                ];
-                foreach ($steps155 as [$code, $label]):
+                foreach (SubmissionPackDataBuilder::form155Steps() as $step):
                 ?>
                     <tr>
-                        <td style="text-align:center;"><strong><?= Security::e($code) ?></strong></td>
-                        <td><?= Security::e($label) ?></td>
+                        <td style="text-align:center;"><strong><?= Security::e($step['code']) ?></strong></td>
+                        <td><?= Security::e($step['label']) ?></td>
                         <td style="text-align:center;">☐</td>
                         <td style="text-align:center;">☐</td>
-                        <td></td>
+                        <td><?= Security::e($step['note']) ?></td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>
@@ -122,21 +115,9 @@ $isDraft = ((string)$order['status'] !== 'approved');
             </thead>
             <tbody>
                 <?php
-                $pre155Rows = $pre155Audit ?? [];
-                if ($pre155Rows === []) {
-                    $fallback23 = [
-                        'نموذج 155 (نموذج انتهاء المقاول)', 'نموذج استلام موقع العمل', 'حساب الكميات (نموذج العقد الموحد)',
-                        'بيان المواد (قائمة المواد وموازنتها)', 'بيان الأعمال المنفذة (المقايسة المسعّرة)', 'الرسم المنفذ (الأزبلت As-Built)',
-                        'رسم العدادات', 'نموذج التخريد', 'نموذج تركيب العدادات', 'نموذج 190 و200', 'نموذج الحفر وتمديد الكيبل',
-                        'نموذج تركيب الكباين', 'نموذج تركيب المحطات', 'نموذج تركيب النهايات واللحامات', 'نموذج الأصول',
-                        'نموذج التفتيش والسلامة', 'برنامج العمل اليومي للاستشاري', 'برنامج العمل اليومي للمقاول',
-                        'صور كل المراحل والبنود، واللحامات مع التاج', 'تقارير اختبارات كوابل H.T', 'شهادة الإنجاز للجودة',
-                        'نموذج الكشط والزفلتة حسب طلب الجهة الخدمية', 'إثبات طلب الجهة الخدمية للكشط والزفلتة',
-                    ];
-                    foreach ($fallback23 as $ci => $cLabel) {
-                        $pre155Rows[] = ['num' => $ci + 1, 'label' => $cLabel, 'applicable' => true, 'ready' => false, 'status' => '', 'note' => ''];
-                    }
-                }
+                $pre155Rows = ($pre155Audit ?? []) !== []
+                    ? $pre155Audit
+                    : SubmissionPackDataBuilder::build($order, $boqItems, [], $documents, [])['pre155_audit'];
                 foreach ($pre155Rows as $row):
                 ?>
                     <tr>

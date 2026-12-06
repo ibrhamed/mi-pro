@@ -492,6 +492,7 @@ final class ExcelParserService
         $this->pdo->prepare("DELETE FROM wo_boq_items WHERE work_order_id = :wo AND source = 'calc_excel' AND verification_state = 'auto_extracted'")
             ->execute([':wo' => $workOrderId]);
 
+        $pricing = new PricingService($this->catalogRepo);
         $added = 0;
         $unmatched = 0;
 
@@ -506,21 +507,19 @@ final class ExcelParserService
             }
 
             $code = (string)$row['item_code'];
-            $catalogItem = $this->catalogRepo->findByCode($code);
+            $resolved = $pricing->resolveItemForOrder($code, $order, (string)$row['description'], (string)$row['unit']);
 
-            if ($catalogItem !== null) {
-                $cPrice = CatalogRepository::resolvePriceForOrder($catalogItem, $order);
-                $sPrice = $catalogItem['consultant_price'] !== null ? (float)$catalogItem['consultant_price'] : null;
+            if ($resolved['found']) {
                 $this->boqRepo->addItem($workOrderId, [
-                    'contract_item_id'      => (int)$catalogItem['id'],
-                    'item_code'             => (string)$catalogItem['item_code'],
-                    'description'           => (string)$catalogItem['description'],
-                    'unit'                  => (string)$catalogItem['unit'],
+                    'contract_item_id'      => $resolved['catalog_id'],
+                    'item_code'             => $resolved['target_code'],
+                    'description'           => $resolved['description'] ?? (string)$row['description'],
+                    'unit'                  => $resolved['unit'] ?? (string)$row['unit'],
                     'quantity'              => $qty,
-                    'contractor_unit_price' => $cPrice,
-                    'consultant_unit_price' => $sPrice,
+                    'contractor_unit_price' => $resolved['contractor_price'],
+                    'consultant_unit_price' => $resolved['consultant_price'],
                     'source'                => 'calc_excel',
-                    'source_ref'            => 'نموذج حساب الكميات (قائمة ' . CatalogRepository::detectPriceYear($order) . ')',
+                    'source_ref'            => 'نموذج حساب الكميات (قائمة ' . $resolved['price_year'] . ')',
                     'notes'                 => 'مرحل تلقائياً من نموذج حساب الكميات — بانتظار التأكيد البشري',
                 ], $userId);
             } else {

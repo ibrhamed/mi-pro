@@ -186,4 +186,46 @@ final class DashboardRepository
             ['name' => 'الاستثناءات المفتوحة',  'rows' => $s2, 'header_rows' => [1],     'widths' => [16, 10, 26, 12, 12, 14, 46]],
         ]);
     }
+
+    /**
+     * Single source of truth for the Executive Daily Briefing (used by both /reports/daily-brief and scripts/watch_and_brief.php).
+     *
+     * @return array{pipeline:array<string,mixed>,overdue_orders:array<int,array<string,mixed>>,critical_orders:array<int,array<string,mixed>>}
+     */
+    public function getDailyBriefData(): array
+    {
+        $woRepo = new WorkOrderRepository($this->pdo);
+        $pipeline = $woRepo->getExecutivePipelineSummary();
+
+        $overdue = $this->pdo->query("
+            SELECT id, wo_number, wo_type, contract_no, location, status, contractor_total, delivery_date,
+                   DATEDIFF(CURDATE(), delivery_date) AS days_elapsed
+            FROM work_orders
+            WHERE delivery_date IS NOT NULL
+              AND status <> 'approved'
+              AND deleted_at IS NULL
+              AND DATEDIFF(CURDATE(), delivery_date) > 60
+            ORDER BY days_elapsed DESC, contractor_total DESC
+            LIMIT 20
+        ")->fetchAll();
+
+        $critical = $this->pdo->query("
+            SELECT wo.id, wo.wo_number, wo.wo_type, wo.location, wo.contractor_total, wo.readiness_score,
+                   COUNT(CASE WHEN w.severity = 'error' THEN 1 END) AS err_cnt,
+                   COUNT(CASE WHEN w.severity = 'warning' THEN 1 END) AS warn_cnt,
+                   GROUP_CONCAT(DISTINCT w.rule_code ORDER BY w.rule_code SEPARATOR ', ') AS rules_list
+            FROM work_orders wo
+            INNER JOIN wo_warnings w ON w.work_order_id = wo.id
+            WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL AND wo.contractor_total > 0
+            GROUP BY wo.id
+            ORDER BY err_cnt DESC, wo.contractor_total DESC
+            LIMIT 15
+        ")->fetchAll();
+
+        return [
+            'pipeline'        => $pipeline,
+            'overdue_orders'  => $overdue,
+            'critical_orders' => $critical,
+        ];
+    }
 }

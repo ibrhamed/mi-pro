@@ -21,15 +21,7 @@ if (!is_dir($folder)) {
 }
 
 $rootDir = dirname(__DIR__);
-foreach ([
-    'Database.php', 'Helpers.php', 'CalculationEngine.php', 'SimpleXlsx.php',
-    'CatalogRepository.php', 'WorkOrderRepository.php', 'BoqRepository.php',
-    'DocumentRepository.php', 'ExcelParserService.php', 'OcrService.php',
-    'TrenchCalcEngine.php', 'RulesEngine.php', 'AuditLogger.php',
-    'SmartSuggestionEngine.php', 'BoqPreparationService.php',
-] as $f) {
-    require_once $rootDir . '/src/' . $f;
-}
+require_once $rootDir . '/src/bootstrap.php';
 
 use MiPro\AuditLogger;
 use MiPro\BoqPreparationService;
