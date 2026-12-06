@@ -23,6 +23,7 @@ use MiPro\WorkOrderRepository;
 $label = $argv[1] ?? 'snapshot';
 $out = $argv[2] ?? $root . '/docs/reports/phase1_' . preg_replace('/\W+/', '_', $label) . '_snapshot.md';
 $config = require $root . '/config/config.php';
+date_default_timezone_set((string)($config['app']['timezone'] ?? 'Asia/Riyadh'));
 $pdo = Database::connect($config['db']);
 
 $m = Olap::merge(Olap::readFile($root . '/references/olap/موقف_أوامر_عمل_مقاول.xlsx')['records'], Olap::readFile($root . '/references/olap/مراجعة_مقايسات_التوزيع.xlsx')['records']);
