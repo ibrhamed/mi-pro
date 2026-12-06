@@ -323,7 +323,7 @@ final class ExcelParserService
      *   header_row:int,
      *   mapping:array<string,int>,
      *   missing:list<string>,
-     *   rows:list<array{code:string,group:string,description:string,unit:string,disbursed:float,returned:float,unit_cost:float,notes:string}>,
+     *   rows:list<array{code:string,group:string,description:string,unit:string,disbursed:float,returned:float,unit_cost:?float,notes:string}>,
      *   rejected:list<string>
      * }
      */
@@ -405,12 +405,13 @@ final class ExcelParserService
             }
             $disbursed = $num($cell($row, 'disbursed'));
             $returned = $num($cell($row, 'returned'));
-            $cost = $num($cell($row, 'cost'));
-            if ($disbursed === null || $returned === null || $cost === null) {
+            $costRaw = $cell($row, 'cost');
+            $cost = $costRaw === '' ? null : $num($costRaw); // no cost in source => NULL («ناقصة»), never 0.00
+            if ($disbursed === null || $returned === null || ($costRaw !== '' && $cost === null)) {
                 $result['rejected'][] = "سطر {$line}: كمية أو تكلفة غير رقمية للمادة {$code}.";
                 continue;
             }
-            if ($disbursed < 0 || $returned < 0 || $cost < 0) {
+            if ($disbursed < 0 || $returned < 0 || ($cost !== null && $cost < 0)) {
                 $result['rejected'][] = "سطر {$line}: قيمة سالبة للمادة {$code}.";
                 continue;
             }
@@ -419,8 +420,8 @@ final class ExcelParserService
             if ($group !== '') {
                 $notes[] = "group: {$group}";
             }
-            if (!isset($mapping['cost'])) {
-                $notes[] = 'لا توجد تكلفة في ملف المصدر';
+            if ($cost === null) {
+                $notes[] = 'التكلفة ناقصة في ملف المصدر';
             }
             if ($returned > $disbursed) {
                 $notes[] = 'تنبيه: المرتجع أكبر من المصروف في ملف المصدر';
@@ -432,7 +433,7 @@ final class ExcelParserService
                 'unit'        => $cell($row, 'unit') ?: 'عدد',
                 'disbursed'   => round($disbursed, 3),
                 'returned'    => round($returned, 3),
-                'unit_cost'   => round($cost, 2),
+                'unit_cost'   => $cost === null ? null : round($cost, 2),
                 'notes'       => implode(' · ', $notes),
             ];
         }

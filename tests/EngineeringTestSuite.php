@@ -1031,7 +1031,9 @@ assertTrue($mr['rows'][2]['disbursed'] === 0.0, 'SAP P0-4: blank quantity is 0, 
 $negNet = array_filter($mr['rows'], static fn(array $r): bool => $r['returned'] > $r['disbursed']);
 assertTrue($negNet === [], 'SAP P0-4: no material ends with returned > disbursed from this fixture');
 assertTrue(count($mr['rejected']) === 3 && str_contains(implode(' ', $mr['rejected']), '8202053'), 'SAP P0-4: non-numeric qty row rejected with a reason (3 rejected rows)');
-assertTrue(in_array('cost', $mr['missing'], true) && str_contains($mr['rows'][0]['notes'], 'لا توجد تكلفة'), 'SAP P0-4: missing cost column reported, not silently 0');
+assertTrue(in_array('cost', $mr['missing'], true) && $mr['rows'][0]['unit_cost'] === null && str_contains($mr['rows'][0]['notes'], 'التكلفة ناقصة'), 'SAP P0-4: missing cost is NULL («ناقصة»), never 0.00');
+$wmCol = $pdo->query("SHOW COLUMNS FROM wo_materials LIKE 'unit_cost'")->fetch();
+assertTrue(is_array($wmCol) && strtoupper((string)$wmCol['Null']) === 'YES', 'SAP P0-4: wo_materials.unit_cost accepts NULL (migration 004 applied)');
 
 $ar = ExcelParserService::mapSapRows(\MiPro\SimpleXlsx::readFile($sapFx . 'sap_issue_arabic.csv', 'csv'));
 assertTrue($ar['header_row'] === 1 && count($ar['rows']) === 2 && $ar['missing'] === [], 'SAP P0-4: Arabic SAP header found below a title line with all columns mapped');

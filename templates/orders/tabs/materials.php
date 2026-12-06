@@ -182,7 +182,7 @@ use MiPro\TrenchCalcEngine;
                                     <td class="num"><?= Security::e((string)$mat['disbursed_qty']) ?></td>
                                     <td class="num"><?= Security::e((string)$mat['returned_qty']) ?></td>
                                     <td class="num"><strong><?= Security::e((string)$mat['net_qty']) ?></strong></td>
-                                    <td class="num"><?= Security::e(Helpers::formatMoney($mat['unit_cost'])) ?></td>
+                                    <td class="num"><?php if ($mat['unit_cost'] === null): ?><span class="badge badge-review" title="لا توجد تكلفة في ملف المصدر">ناقصة</span><?php else: ?><?= Security::e(Helpers::formatMoney($mat['unit_cost'])) ?><?php endif; ?></td>
                                     <td>
                                         <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/materials/' . (int)$mat['id'] . '/delete')) ?>" style="margin:0;">
                                             <?= Security::csrfField() ?>

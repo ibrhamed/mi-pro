@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS wo_materials (
     disbursed_qty DECIMAL(14,3) NOT NULL DEFAULT 0.000,
     returned_qty  DECIMAL(14,3) NOT NULL DEFAULT 0.000,
     net_qty       DECIMAL(14,3) NOT NULL DEFAULT 0.000,
-    unit_cost     DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    unit_cost     DECIMAL(14,2) NULL DEFAULT NULL,  -- NULL = cost missing in source («ناقصة»), migration 004
     notes         VARCHAR(500)  NULL DEFAULT NULL,
     created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_wo_materials_order (work_order_id),

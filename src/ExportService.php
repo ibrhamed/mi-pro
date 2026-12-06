@@ -145,7 +145,7 @@ final class ExportService
                 (float)$m['disbursed_qty'],
                 (float)$m['returned_qty'],
                 (float)$m['net_qty'],
-                (float)$m['unit_cost'],
+                $m['unit_cost'] === null ? 'ناقصة' : (float)$m['unit_cost'],
                 (string)($m['notes'] ?? ''),
             ];
         }
