@@ -1,0 +1,441 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+
+final class CatalogRepository
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    /**
+     * Paginated catalog listing for fast rendering with 900+ SEC items.
+     *
+     * @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int,per_page:int}
+     */
+    public function listPaginated(string $search = '', string $category = '', int $page = 1, int $perPage = 50): array
+    {
+        $search = trim($search);
+        $category = trim($category);
+        $page = max(1, $page);
+        $perPage = max(10, min(200, $perPage));
+
+        $clauses = [];
+        $params = [];
+
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $clauses[] = '(item_code LIKE :q1 OR description LIKE :q2 OR category LIKE :q3)';
+            $params[':q1'] = $like;
+            $params[':q2'] = $like;
+            $params[':q3'] = $like;
+        }
+        if ($category !== '') {
+            $clauses[] = 'category = :category';
+            $params[':category'] = $category;
+        }
+
+        $where = $clauses !== [] ? (' WHERE ' . implode(' AND ', $clauses)) : '';
+
+        $countStmt = $this->pdo->prepare('SELECT COUNT(*) FROM contract_items' . $where);
+        $countStmt->execute($params);
+        $total = (int)$countStmt->fetchColumn();
+
+        $pages = max(1, (int)ceil($total / $perPage));
+        if ($page > $pages) {
+            $page = $pages;
+        }
+        $offset = ($page - 1) * $perPage;
+
+        $sql = 'SELECT * FROM contract_items' . $where . ' ORDER BY item_code ASC LIMIT ' . $perPage . ' OFFSET ' . $offset;
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return [
+            'items'    => $stmt->fetchAll(),
+            'total'    => $total,
+            'page'     => $page,
+            'pages'    => $pages,
+            'per_page' => $perPage,
+        ];
+    }
+
+    /**
+     * Resolves the authoritative contractor price for a work order based on its bound contract & price year (Principle 7).
+     * Never coerces a missing 2021/2026 price into 0 — returns NULL if missing!
+     *
+     * @param array<string, mixed> $catalogItem
+     * @param array<string, mixed> $order
+     */
+    public static function resolvePriceForOrder(array $catalogItem, array $order): ?float
+    {
+        $year = self::detectPriceYear($order);
+        if ($year === 2021) {
+            return isset($catalogItem['price_2021']) && $catalogItem['price_2021'] !== null
+                ? round((float)$catalogItem['price_2021'], 2)
+                : null;
+        }
+        $p26 = isset($catalogItem['contractor_price']) && $catalogItem['contractor_price'] !== null
+            ? (float)$catalogItem['contractor_price']
+            : null;
+        return ($p26 !== null && $p26 > 0) ? round($p26, 2) : null;
+    }
+
+    /**
+     * Resolves the authoritative consultant supervision unit price for 2021 vs 2026
+     * (backed by HORUS MASTER Cnslt21 and عقد الأستشاري tables).
+     *
+     * @param array<string, mixed> $catalogItem
+     * @param array<string, mixed> $order
+     */
+    public static function resolveConsultantPriceForOrder(array $catalogItem, array $order): ?float
+    {
+        $year = self::detectPriceYear($order);
+        if ($year === 2021 && isset($catalogItem['consultant_price_2021']) && $catalogItem['consultant_price_2021'] !== null) {
+            return round((float)$catalogItem['consultant_price_2021'], 4);
+        }
+        if (isset($catalogItem['consultant_price']) && $catalogItem['consultant_price'] !== null) {
+            return round((float)$catalogItem['consultant_price'], 4);
+        }
+        return null;
+    }
+
+    /**
+     * Looks up a catalog item by either its 2026 item_code OR its official 2021 crosswalk code_2021.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByCodeAnyYear(string $code): ?array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :c1 OR code_2021 = :c2 ORDER BY (item_code = :c3) DESC LIMIT 1');
+        $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @param array<string, mixed> $order
+     */
+    public static function detectPriceYear(array $order): int
+    {
+        $cno = trim((string)($order['contract_no'] ?? ''));
+        if ($cno === '4400014765' || $cno === '4400008652') {
+            return 2021;
+        }
+        $y = (int)($order['price_year'] ?? 2026);
+        return $y === 2021 ? 2021 : 2026;
+    }
+
+    /**
+     * Fast search over the 161 real SEC materials reference catalog.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function searchMaterialsFast(string $query, int $limit = 25): array
+    {
+        $query = trim($query);
+        $limit = max(5, min(60, $limit));
+        if ($query === '') {
+            return $this->pdo->query("SELECT material_code, description, unit, unit_price FROM sec_materials_catalog ORDER BY material_code ASC LIMIT {$limit}")->fetchAll();
+        }
+        $like = '%' . $query . '%';
+        $stmt = $this->pdo->prepare("
+            SELECT material_code, description, unit, unit_price
+            FROM sec_materials_catalog
+            WHERE material_code LIKE :q1 OR description LIKE :q2
+            ORDER BY (material_code LIKE :prefix) DESC, material_code ASC
+            LIMIT {$limit}
+        ");
+        $stmt->execute([':q1' => $like, ':q2' => $like, ':prefix' => $query . '%']);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Fast search for BOQ autocomplete (JSON API).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function searchFast(string $query, int $limit = 25): array
+    {
+        $query = trim($query);
+        $limit = max(5, min(60, $limit));
+        if ($query === '') {
+            $stmt = $this->pdo->query("SELECT id, item_code, description, unit, category, contractor_price, consultant_price, price_2021 FROM contract_items WHERE is_active = 1 ORDER BY item_code ASC LIMIT {$limit}");
+            return $stmt->fetchAll();
+        }
+        $like = '%' . $query . '%';
+        $stmt = $this->pdo->prepare("
+            SELECT id, item_code, description, unit, category, contractor_price, consultant_price, price_2021
+            FROM contract_items
+            WHERE is_active = 1
+              AND (item_code LIKE :q1 OR description LIKE :q2 OR category LIKE :q3)
+            ORDER BY (item_code LIKE :prefix) DESC, item_code ASC
+            LIMIT {$limit}
+        ");
+        $stmt->execute([
+            ':q1'     => $like,
+            ':q2'     => $like,
+            ':q3'     => $like,
+            ':prefix' => $query . '%',
+        ]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function list(string $search = '', string $category = '', bool $onlyActive = false): array
+    {
+        $search = trim($search);
+        $category = trim($category);
+
+        $clauses = [];
+        $params = [];
+
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $clauses[] = '(item_code LIKE :q1 OR description LIKE :q2 OR category LIKE :q3)';
+            $params[':q1'] = $like;
+            $params[':q2'] = $like;
+            $params[':q3'] = $like;
+        }
+
+        if ($category !== '') {
+            $clauses[] = 'category = :category';
+            $params[':category'] = $category;
+        }
+
+        if ($onlyActive) {
+            $clauses[] = 'is_active = 1';
+        }
+
+        $sql = 'SELECT * FROM contract_items';
+        if ($clauses !== []) {
+            $sql .= ' WHERE ' . implode(' AND ', $clauses);
+        }
+        $sql .= ' ORDER BY item_code ASC';
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getCategories(): array
+    {
+        $stmt = $this->pdo->query("SELECT DISTINCT category FROM contract_items WHERE category <> '' ORDER BY category ASC");
+        return $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findById(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE id = :id LIMIT 1');
+        $stmt->execute([':id' => $id]);
+        $row = $stmt->fetch();
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findByCode(string $code): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :code LIMIT 1');
+        $stmt->execute([':code' => trim($code)]);
+        $row = $stmt->fetch();
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @param array{item_code:string,description:string,unit:string,category:string,contractor_price:float,consultant_price:float,wo_types:string} $data
+     */
+    public function upsert(array $data): string
+    {
+        $existing = $this->findByCode($data['item_code']);
+
+        if ($existing !== null) {
+            $stmt = $this->pdo->prepare("
+                UPDATE contract_items
+                SET description = :description,
+                    unit = :unit,
+                    category = :category,
+                    contractor_price = :contractor_price,
+                    consultant_price = :consultant_price,
+                    wo_types = :wo_types,
+                    is_active = 1
+                WHERE id = :id
+            ");
+            $stmt->execute([
+                ':description'      => $data['description'],
+                ':unit'             => $data['unit'],
+                ':category'         => $data['category'],
+                ':contractor_price' => $data['contractor_price'],
+                ':consultant_price' => $data['consultant_price'],
+                ':wo_types'         => $data['wo_types'],
+                ':id'               => (int)$existing['id'],
+            ]);
+            return 'updated';
+        }
+
+        $stmt = $this->pdo->prepare("
+            INSERT INTO contract_items (
+                item_code, description, unit, category,
+                contractor_price, consultant_price, wo_types, is_active
+            ) VALUES (
+                :item_code, :description, :unit, :category,
+                :contractor_price, :consultant_price, :wo_types, 1
+            )
+        ");
+        $stmt->execute([
+            ':item_code'        => $data['item_code'],
+            ':description'      => $data['description'],
+            ':unit'             => $data['unit'],
+            ':category'         => $data['category'],
+            ':contractor_price' => $data['contractor_price'],
+            ':consultant_price' => $data['consultant_price'],
+            ':wo_types'         => $data['wo_types'],
+        ]);
+        return 'inserted';
+    }
+
+    public function delete(int $id): void
+    {
+        $stmt = $this->pdo->prepare('DELETE FROM contract_items WHERE id = :id');
+        $stmt->execute([':id' => $id]);
+    }
+
+    /**
+     * Imports contract items from parsed spreadsheet rows (.xlsx / .csv).
+     *
+     * @param array<int, array<int, string>> $rows
+     * @return array{inserted:int,updated:int,skipped:int}
+     */
+    public function importRows(array $rows): array
+    {
+        $inserted = 0;
+        $updated = 0;
+        $skipped = 0;
+
+        if ($rows === []) {
+            return ['inserted' => 0, 'updated' => 0, 'skipped' => 0];
+        }
+
+        // Auto-detect header column indices
+        $headerIdx = -1;
+        $map = [
+            'code'             => 0,
+            'description'      => 1,
+            'unit'             => 2,
+            'category'         => 3,
+            'contractor_price' => 4,
+            'consultant_price' => 5,
+            'wo_types'         => 6,
+        ];
+
+        foreach ($rows as $rIdx => $row) {
+            $joined = mb_strtolower(implode(' | ', $row), 'UTF-8');
+            if (
+                str_contains($joined, 'code')
+                || str_contains($joined, 'item')
+                || str_contains($joined, 'البند')
+                || str_contains($joined, 'الوصف')
+            ) {
+                $headerIdx = $rIdx;
+                $detected = [];
+                foreach ($row as $cIdx => $cell) {
+                    $c = mb_strtolower(trim($cell), 'UTF-8');
+                    if (str_contains($c, 'كود') || str_contains($c, 'رقم البند') || str_contains($c, 'code') || $c === 'البند') {
+                        $detected['code'] = $cIdx;
+                    } elseif (str_contains($c, 'وصف') || str_contains($c, 'بيان') || str_contains($c, 'desc')) {
+                        $detected['description'] = $cIdx;
+                    } elseif (str_contains($c, 'وحد') || str_contains($c, 'unit')) {
+                        $detected['unit'] = $cIdx;
+                    } elseif (str_contains($c, 'تصنيف') || str_contains($c, 'فئة') || str_contains($c, 'cat')) {
+                        $detected['category'] = $cIdx;
+                    } elseif (str_contains($c, 'مقاول') || str_contains($c, 'contractor') || str_contains($c, 'سعر الوحدة') || $c === 'السعر' || $c === 'price') {
+                        $detected['contractor_price'] = $cIdx;
+                    } elseif (str_contains($c, 'استشاري') || str_contains($c, 'consultant')) {
+                        $detected['consultant_price'] = $cIdx;
+                    } elseif (str_contains($c, 'نوع') || str_contains($c, 'wo_type') || str_contains($c, 'types')) {
+                        $detected['wo_types'] = $cIdx;
+                    }
+                }
+                if (isset($detected['code'], $detected['description'])) {
+                    $map = array_merge($map, $detected);
+                }
+                break;
+            }
+        }
+
+        $startRow = $headerIdx >= 0 ? $headerIdx + 1 : 0;
+
+        for ($i = $startRow; $i < count($rows); $i++) {
+            $row = $rows[$i];
+            $code = trim((string)($row[$map['code']] ?? ''));
+            $desc = trim((string)($row[$map['description']] ?? ''));
+
+            if ($code === '' || $desc === '') {
+                $skipped++;
+                continue;
+            }
+
+            $unit = trim((string)($row[$map['unit']] ?? '')) ?: 'عدد';
+            $category = trim((string)($row[$map['category']] ?? '')) ?: 'عام';
+            $contractorPrice = self::parseNumber((string)($row[$map['contractor_price']] ?? '0'));
+            $consultantRaw = $row[$map['consultant_price']] ?? '';
+            $consultantPrice = trim((string)$consultantRaw) !== ''
+                ? self::parseNumber((string)$consultantRaw)
+                : $contractorPrice;
+            $woTypes = trim((string)($row[$map['wo_types']] ?? '')) ?: '*';
+
+            $res = $this->upsert([
+                'item_code'        => Helpers::strSub($code, 0, 40),
+                'description'      => Helpers::strSub($desc, 0, 500),
+                'unit'             => Helpers::strSub($unit, 0, 40),
+                'category'         => Helpers::strSub($category, 0, 100),
+                'contractor_price' => max(0.0, $contractorPrice),
+                'consultant_price' => max(0.0, $consultantPrice),
+                'wo_types'         => Helpers::strSub($woTypes, 0, 100),
+            ]);
+
+            if ($res === 'inserted') {
+                $inserted++;
+            } else {
+                $updated++;
+            }
+        }
+
+        return [
+            'inserted' => $inserted,
+            'updated'  => $updated,
+            'skipped'  => $skipped,
+        ];
+    }
+
+    public static function parseNumber(string $raw): float
+    {
+        $clean = str_replace([',', '٬', ' ', 'ر.س', 'SAR'], '', trim($raw));
+        // Convert Arabic-Indic digits to ASCII
+        $clean = strtr($clean, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '٫' => '.',
+        ]);
+        return is_numeric($clean) ? round((float)$clean, 3) : 0.0;
+    }
+}

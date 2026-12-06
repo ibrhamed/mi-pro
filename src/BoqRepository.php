@@ -1,0 +1,344 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use Throwable;
+
+/**
+ * Work Order BOQ Repository (Principles 3, 4, 5, 6):
+ * - Preserves NULL prices (never coerces missing price to 0)
+ * - Separates auto_extracted vs user_reviewed vs approved_locked
+ * - Delegates all totals exclusively to CalculationEngine
+ */
+final class BoqRepository
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listByOrder(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT b.*,
+                   c.category AS catalog_category,
+                   c.unit AS catalog_unit,
+                   v.name AS verifier_name
+            FROM wo_boq_items b
+            LEFT JOIN contract_items c ON c.id = b.contract_item_id
+            LEFT JOIN users v ON v.id = b.verified_by
+            WHERE b.work_order_id = :work_order_id
+            ORDER BY b.id ASC
+        ");
+        $stmt->execute([':work_order_id' => $workOrderId]);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @param array{
+     *   contract_item_id:?int,
+     *   item_code:string,
+     *   description:string,
+     *   unit:string,
+     *   quantity:float,
+     *   contractor_unit_price:?float,
+     *   consultant_unit_price:?float,
+     *   source?:string,
+     *   source_ref?:?string,
+     *   notes?:string,
+     *   verification_state?:string
+     * } $data
+     */
+    public function addItem(int $workOrderId, array $data, int $userId): int
+    {
+        $qty = round((float)$data['quantity'], 3);
+        $cPrice = isset($data['contractor_unit_price']) && $data['contractor_unit_price'] !== null
+            ? round((float)$data['contractor_unit_price'], 2)
+            : null;
+        $sPrice = isset($data['consultant_unit_price']) && $data['consultant_unit_price'] !== null
+            ? round((float)$data['consultant_unit_price'], 2)
+            : null;
+
+        $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;
+        $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
+
+        $source = (string)($data['source'] ?? 'manual');
+        $vState = (string)($data['verification_state'] ?? ($source === 'manual' ? 'user_reviewed' : 'auto_extracted'));
+        $verifiedBy = $vState === 'user_reviewed' ? $userId : null;
+        $verifiedAt = $vState === 'user_reviewed' ? date('Y-m-d H:i:s') : null;
+
+        $this->pdo->beginTransaction();
+        try {
+            $stmt = $this->pdo->prepare("
+                INSERT INTO wo_boq_items (
+                    work_order_id, contract_item_id, item_code, description, unit,
+                    quantity, contractor_unit_price, consultant_unit_price,
+                    contractor_line_total, consultant_line_total,
+                    source, verification_state, rule_version, source_ref,
+                    verified_by, verified_at, notes, created_by
+                ) VALUES (
+                    :work_order_id, :contract_item_id, :item_code, :description, :unit,
+                    :quantity, :contractor_unit_price, :consultant_unit_price,
+                    :contractor_line_total, :consultant_line_total,
+                    :source, :v_state, :r_ver, :s_ref,
+                    :v_by, :v_at, :notes, :created_by
+                )
+            ");
+            $stmt->execute([
+                ':work_order_id'         => $workOrderId,
+                ':contract_item_id'      => $data['contract_item_id'],
+                ':item_code'             => $data['item_code'],
+                ':description'           => $data['description'],
+                ':unit'                  => $data['unit'],
+                ':quantity'              => $qty,
+                ':contractor_unit_price' => $cPrice,
+                ':consultant_unit_price' => $sPrice,
+                ':contractor_line_total' => $cTotal,
+                ':consultant_line_total' => $sTotal,
+                ':source'                => $source,
+                ':v_state'               => $vState,
+                ':r_ver'                 => CalculationEngine::ENGINE_VERSION,
+                ':s_ref'                 => $data['source_ref'] ?? null,
+                ':v_by'                  => $verifiedBy,
+                ':v_at'                  => $verifiedAt,
+                ':notes'                 => ($data['notes'] ?? '') !== '' ? $data['notes'] : null,
+                ':created_by'            => $userId,
+            ]);
+
+            $id = (int)$this->pdo->lastInsertId();
+            $this->recalculateTotalsInTx($workOrderId);
+            $this->pdo->commit();
+
+            return $id;
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    public function updateItem(
+        int $workOrderId,
+        int $itemId,
+        float $quantity,
+        ?float $contractorUnitPrice,
+        ?float $consultantUnitPrice,
+        string $notes = '',
+        ?int $userId = null
+    ): void {
+        $qty = round($quantity, 3);
+        $cPrice = $contractorUnitPrice !== null ? round($contractorUnitPrice, 2) : null;
+        $sPrice = $consultantUnitPrice !== null ? round($consultantUnitPrice, 2) : null;
+        $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;
+        $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
+
+        $this->pdo->beginTransaction();
+        try {
+            $stmt = $this->pdo->prepare("
+                UPDATE wo_boq_items
+                SET quantity = :quantity,
+                    contractor_unit_price = :c_price,
+                    consultant_unit_price = :s_price,
+                    contractor_line_total = :c_total,
+                    consultant_line_total = :s_total,
+                    verification_state = 'user_reviewed',
+                    verified_by = COALESCE(:v_by, verified_by),
+                    verified_at = CURRENT_TIMESTAMP,
+                    notes = :notes
+                WHERE id = :id AND work_order_id = :work_order_id
+            ");
+            $stmt->execute([
+                ':quantity'      => $qty,
+                ':c_price'       => $cPrice,
+                ':s_price'       => $sPrice,
+                ':c_total'       => $cTotal,
+                ':s_total'       => $sTotal,
+                ':v_by'          => $userId,
+                ':notes'         => $notes !== '' ? $notes : null,
+                ':id'            => $itemId,
+                ':work_order_id' => $workOrderId,
+            ]);
+
+            $this->recalculateTotalsInTx($workOrderId);
+            $this->pdo->commit();
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    public function verifyItem(int $workOrderId, int $itemId, int $userId): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed',
+                verified_by = :uid,
+                verified_at = CURRENT_TIMESTAMP
+            WHERE id = :id AND work_order_id = :wo_id AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([':uid' => $userId, ':id' => $itemId, ':wo_id' => $workOrderId]);
+    }
+
+    public function verifyAllAutoItems(int $workOrderId, int $userId): int
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed',
+                verified_by = :uid,
+                verified_at = CURRENT_TIMESTAMP
+            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([':uid' => $userId, ':wo_id' => $workOrderId]);
+        return $stmt->rowCount();
+    }
+
+    public function lockAllForApproval(int $workOrderId): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'approved_locked'
+            WHERE work_order_id = :wo_id
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+    }
+
+    public function unlockForNewVersion(int $workOrderId): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed'
+            WHERE work_order_id = :wo_id AND verification_state = 'approved_locked'
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+    }
+
+    /**
+     * Reprices all catalog-linked BOQ items on an order according to its bound contract price year (2026 vs 2021).
+     * Missing prices in the target year stay NULL (Principle 4 & 7).
+     *
+     * @param array<string, mixed> $order
+     * @return array{updated:int,missing_price:int,year:int}
+     */
+    public function repriceForOrderContract(int $workOrderId, array $order): array
+    {
+        $year = CatalogRepository::detectPriceYear($order);
+        $stmt = $this->pdo->prepare("
+            SELECT b.id, b.item_code, b.quantity,
+                   c.id AS resolved_catalog_id, c.item_code AS code_2026, c.code_2021,
+                   c.contractor_price, c.consultant_price, c.price_2021, c.consultant_price_2021
+            FROM wo_boq_items b
+            INNER JOIN contract_items c
+                ON c.id = b.contract_item_id
+                OR (b.contract_item_id IS NULL AND (c.item_code = b.item_code OR c.code_2021 = b.item_code))
+            WHERE b.work_order_id = :wo_id
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+        $rows = $stmt->fetchAll();
+
+        $updated = 0;
+        $missing = 0;
+
+        $this->pdo->beginTransaction();
+        try {
+            $upd = $this->pdo->prepare("
+                UPDATE wo_boq_items
+                SET contract_item_id = :ci_id,
+                    item_code = :target_code,
+                    contractor_unit_price = :c_p,
+                    consultant_unit_price = :s_p,
+                    contractor_line_total = :c_t,
+                    consultant_line_total = :s_t,
+                    rule_version = :rv
+                WHERE id = :id AND work_order_id = :wo_id
+            ");
+            foreach ($rows as $r) {
+                $qty = (float)$r['quantity'];
+                $cPrice = CatalogRepository::resolvePriceForOrder($r, $order);
+                $sPrice = CatalogRepository::resolveConsultantPriceForOrder($r, $order);
+                $targetCode = (string)$r['item_code'];
+                if ($year === 2021 && !empty($r['code_2021'])) {
+                    $targetCode = (string)$r['code_2021'];
+                } elseif ($year === 2026 && !empty($r['code_2026'])) {
+                    $targetCode = (string)$r['code_2026'];
+                }
+                if ($cPrice === null) {
+                    $missing++;
+                }
+                $upd->execute([
+                    ':ci_id'       => (int)$r['resolved_catalog_id'],
+                    ':target_code' => $targetCode,
+                    ':c_p'         => $cPrice,
+                    ':s_p'         => $sPrice,
+                    ':c_t'         => CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0,
+                    ':s_t'         => CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0,
+                    ':rv'          => CalculationEngine::ENGINE_VERSION,
+                    ':id'          => (int)$r['id'],
+                    ':wo_id'       => $workOrderId,
+                ]);
+                $updated++;
+            }
+            $this->recalculateTotalsInTx($workOrderId);
+            $this->pdo->commit();
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        return ['updated' => $updated, 'missing_price' => $missing, 'year' => $year];
+    }
+
+    public function deleteItem(int $workOrderId, int $itemId): void
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $stmt = $this->pdo->prepare('DELETE FROM wo_boq_items WHERE id = :id AND work_order_id = :work_order_id');
+            $stmt->execute([
+                ':id'            => $itemId,
+                ':work_order_id' => $workOrderId,
+            ]);
+
+            $this->recalculateTotalsInTx($workOrderId);
+            $this->pdo->commit();
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    public function recalculateTotals(int $workOrderId): void
+    {
+        $this->recalculateTotalsInTx($workOrderId);
+    }
+
+    private function recalculateTotalsInTx(int $workOrderId): void
+    {
+        $rowsStmt = $this->pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state FROM wo_boq_items WHERE work_order_id = :wo_id');
+        $rowsStmt->execute([':wo_id' => $workOrderId]);
+        $summary = CalculationEngine::summarizeBoq($rowsStmt->fetchAll());
+
+        $upd = $this->pdo->prepare("
+            UPDATE work_orders
+            SET contractor_total = :contractor_total,
+                consultant_total = :consultant_total,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = :id
+        ");
+        $upd->execute([
+            ':contractor_total' => $summary['contractor_subtotal'],
+            ':consultant_total' => $summary['consultant_subtotal'],
+            ':id'               => $workOrderId,
+        ]);
+    }
+}

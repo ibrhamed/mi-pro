@@ -1,0 +1,75 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Idempotently adds code_2021 and consultant_price_2021 to contract_items
+ * and imports the official 1,010-row 2021<->2026 crosswalk + 788 exact 2021
+ * consultant rates + 895 exact 2026 consultant rates from HORUS MASTER.
+ */
+
+$rootDir = dirname(__DIR__);
+require_once $rootDir . '/src/Database.php';
+
+use MiPro\Database;
+
+$config = require $rootDir . '/config/config.php';
+$pdo = Database::connect($config['db']);
+
+$jsonPath = $rootDir . '/storage/horus_crosswalk.json';
+if (!is_file($jsonPath)) {
+    fwrite(STDERR, "ERROR: Missing {$jsonPath}\n");
+    exit(1);
+}
+$data = json_decode((string)file_get_contents($jsonPath), true);
+if (!is_array($data)) {
+    fwrite(STDERR, "ERROR: Invalid JSON\n");
+    exit(1);
+}
+
+// 1. Additive schema columns on contract_items
+$cols = array_column($pdo->query('DESCRIBE contract_items')->fetchAll(), 'Field');
+if (!in_array('code_2021', $cols, true)) {
+    $pdo->exec('ALTER TABLE contract_items ADD COLUMN code_2021 VARCHAR(40) NULL DEFAULT NULL AFTER item_code');
+    $pdo->exec('CREATE INDEX idx_contract_items_code2021 ON contract_items (code_2021)');
+}
+if (!in_array('consultant_price_2021', $cols, true)) {
+    $pdo->exec('ALTER TABLE contract_items ADD COLUMN consultant_price_2021 DECIMAL(14,4) NULL DEFAULT NULL AFTER consultant_price');
+}
+
+// 2. Apply crosswalk (code_2026 -> code_2021)
+$cw = $data['crosswalk_26_to_21'] ?? [];
+$updCw = $pdo->prepare('UPDATE contract_items SET code_2021 = :c21 WHERE item_code = :c26');
+$cwUpdated = 0;
+foreach ($cw as $c26 => $c21) {
+    $updCw->execute([':c21' => (string)$c21, ':c26' => (string)$c26]);
+    $cwUpdated += $updCw->rowCount();
+}
+
+// 3. Apply exact 2021 consultant rates (match on item_code OR code_2021)
+$c21Map = $data['consultant_2021'] ?? [];
+$updC21 = $pdo->prepare('UPDATE contract_items SET consultant_price_2021 = :p WHERE item_code = :c1 OR code_2021 = :c2');
+$c21Updated = 0;
+foreach ($c21Map as $code => $price) {
+    $sCode = (string)$code;
+    $updC21->execute([':p' => round((float)$price, 4), ':c1' => $sCode, ':c2' => $sCode]);
+    $c21Updated += $updC21->rowCount();
+}
+
+// 4. Fill any missing 2026 consultant rates from عقد الأستشاري (non-destructive: only where NULL or 0)
+$c26Map = $data['consultant_2026'] ?? [];
+$updC26 = $pdo->prepare('UPDATE contract_items SET consultant_price = :p WHERE item_code = :c AND (consultant_price IS NULL OR consultant_price = 0)');
+$c26Updated = 0;
+foreach ($c26Map as $code => $price) {
+    $updC26->execute([':p' => round((float)$price, 2), ':c' => (string)$code]);
+    $c26Updated += $updC26->rowCount();
+}
+
+$stats = $pdo->query("
+    SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN code_2021 IS NOT NULL AND code_2021 <> '' THEN 1 ELSE 0 END) AS with_code_2021,
+        SUM(CASE WHEN consultant_price_2021 IS NOT NULL AND consultant_price_2021 > 0 THEN 1 ELSE 0 END) AS with_c21_price
+    FROM contract_items
+")->fetch();
+
+echo "HORUS CROSSWALK IMPORT OK: total={$stats['total']}, with_code_2021={$stats['with_code_2021']}, with_c21_price={$stats['with_c21_price']}, c26_backfilled={$c26Updated}\n";

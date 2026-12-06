@@ -1,0 +1,227 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use RuntimeException;
+
+final class DocumentRepository
+{
+    public const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
+
+    /** @var array<string, string> */
+    public const DOC_TYPES = [
+        'sketch'         => 'الكروكي (Sketch PDF / صورة)',
+        'sap_excel'      => 'صرفية SAP (Excel / CSV)',
+        'qty_calc_excel' => 'نموذج حساب الكميات (Excel / CSV)',
+        'materials_list' => 'قائمة المواد',
+        'other'          => 'مستند آخر',
+    ];
+
+    /** @var array<string, array<int, string>> */
+    private const ALLOWED_EXTENSIONS = [
+        'pdf'  => ['application/pdf', 'application/octet-stream'],
+        'png'  => ['image/png'],
+        'jpg'  => ['image/jpeg'],
+        'jpeg' => ['image/jpeg'],
+        'webp' => ['image/webp'],
+        'xlsx' => [
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'application/zip',
+            'application/octet-stream',
+        ],
+        'csv'  => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
+    ];
+
+    private readonly string $storageBase;
+
+    public function __construct(private readonly PDO $pdo, string $rootDir)
+    {
+        $this->storageBase = rtrim($rootDir, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'uploads';
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listByOrder(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT d.*, u.name AS uploader_name
+            FROM wo_documents d
+            LEFT JOIN users u ON u.id = d.uploaded_by
+            WHERE d.work_order_id = :work_order_id
+            ORDER BY d.created_at DESC, d.id DESC
+        ");
+        $stmt->execute([':work_order_id' => $workOrderId]);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findById(int $workOrderId, int $docId): ?array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT * FROM wo_documents
+            WHERE id = :id AND work_order_id = :work_order_id
+            LIMIT 1
+        ");
+        $stmt->execute([
+            ':id'            => $docId,
+            ':work_order_id' => $workOrderId,
+        ]);
+        $row = $stmt->fetch();
+
+        return is_array($row) ? $row : null;
+    }
+
+    public function getFilePath(array $doc): string
+    {
+        return $this->storageBase
+            . DIRECTORY_SEPARATOR . 'wo_' . (int)$doc['work_order_id']
+            . DIRECTORY_SEPARATOR . basename((string)$doc['stored_name']);
+    }
+
+    /**
+     * Handles an uploaded $_FILES entry safely and stores it under storage/uploads/wo_{id}/.
+     *
+     * @param array<string, mixed> $file
+     * @return array<string, mixed>
+     */
+    public function storeUpload(int $workOrderId, string $docType, array $file, int $userId): array
+    {
+        if (!array_key_exists($docType, self::DOC_TYPES)) {
+            $docType = 'other';
+        }
+
+        $uploadErr = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($uploadErr !== UPLOAD_ERR_OK) {
+            throw new RuntimeException('فشل رفع الملف. تأكد من اختيار ملف صالح وعدم تجاوز الحجم المسموح.');
+        }
+
+        $tmpName = (string)($file['tmp_name'] ?? '');
+        $origName = basename((string)($file['name'] ?? 'document'));
+        $size = (int)($file['size'] ?? 0);
+
+        if ($size <= 0 || $size > self::MAX_FILE_SIZE) {
+            throw new RuntimeException('حجم الملف غير صالح (الحد الأقصى 20 ميجابايت).');
+        }
+
+        $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+        if (!isset(self::ALLOWED_EXTENSIONS[$ext])) {
+            throw new RuntimeException('امتداد الملف غير مسموح. الامتدادات المسموحة: PDF, PNG, JPG, WEBP, XLSX, CSV.');
+        }
+
+        $detectedMime = 'application/octet-stream';
+        if (function_exists('finfo_open') && is_file($tmpName)) {
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+            if ($finfo !== false) {
+                $mime = finfo_file($finfo, $tmpName);
+                finfo_close($finfo);
+                if (is_string($mime) && $mime !== '') {
+                    $detectedMime = $mime;
+                }
+            }
+        }
+
+        // Verify MIME aligns with extension allowlist
+        if (!in_array($detectedMime, self::ALLOWED_EXTENSIONS[$ext], true)) {
+            // Allow generic zip/xml for xlsx and text/* for csv
+            $okFallback = ($ext === 'csv' && str_starts_with($detectedMime, 'text/'))
+                || ($ext === 'xlsx' && str_contains($detectedMime, 'zip'));
+            if (!$okFallback) {
+                throw new RuntimeException('محتوى الملف لا يطابق امتداده (' . $detectedMime . ').');
+            }
+        }
+
+        $orderDir = $this->storageBase . DIRECTORY_SEPARATOR . 'wo_' . $workOrderId;
+        if (!is_dir($orderDir) && !mkdir($orderDir, 0755, true) && !is_dir($orderDir)) {
+            throw new RuntimeException('تعذر إنشاء مجلد تخزين المستندات.');
+        }
+
+        $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+        $targetPath = $orderDir . DIRECTORY_SEPARATOR . $storedName;
+
+        $moved = is_uploaded_file($tmpName)
+            ? move_uploaded_file($tmpName, $targetPath)
+            : copy($tmpName, $targetPath);
+
+        if (!$moved) {
+            throw new RuntimeException('تعذر حفظ الملف المرفوع على القرص.');
+        }
+
+        $stmt = $this->pdo->prepare("
+            INSERT INTO wo_documents (
+                work_order_id, doc_type, original_name, stored_name,
+                mime_type, file_size, parse_status, uploaded_by
+            ) VALUES (
+                :work_order_id, :doc_type, :original_name, :stored_name,
+                :mime_type, :file_size, 'pending', :uploaded_by
+            )
+        ");
+        $stmt->execute([
+            ':work_order_id' => $workOrderId,
+            ':doc_type'      => $docType,
+            ':original_name' => Helpers::strSub($origName, 0, 255),
+            ':stored_name'   => $storedName,
+            ':mime_type'     => Helpers::strSub($detectedMime, 0, 120),
+            ':file_size'     => $size,
+            ':uploaded_by'   => $userId,
+        ]);
+
+        $docId = (int)$this->pdo->lastInsertId();
+        return $this->findById($workOrderId, $docId) ?? [];
+    }
+
+    public function updateParseStatus(int $docId, string $status, string $summary): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_documents
+            SET parse_status = :status,
+                parse_summary = :summary
+            WHERE id = :id
+        ");
+        $stmt->execute([
+            ':status'  => $status,
+            ':summary' => $summary,
+            ':id'      => $docId,
+        ]);
+    }
+
+    public function delete(int $workOrderId, int $docId): void
+    {
+        $doc = $this->findById($workOrderId, $docId);
+        if ($doc === null) {
+            return;
+        }
+
+        $path = $this->getFilePath($doc);
+        $stmt = $this->pdo->prepare('DELETE FROM wo_documents WHERE id = :id AND work_order_id = :work_order_id');
+        $stmt->execute([
+            ':id'            => $docId,
+            ':work_order_id' => $workOrderId,
+        ]);
+
+        if (is_file($path)) {
+            @unlink($path);
+        }
+    }
+
+    public static function docTypeLabel(string $type): string
+    {
+        return self::DOC_TYPES[$type] ?? 'مستند';
+    }
+
+    public static function formatBytes(int $bytes): string
+    {
+        if ($bytes >= 1048576) {
+            return number_format($bytes / 1048576, 2) . ' MB';
+        }
+        if ($bytes >= 1024) {
+            return number_format($bytes / 1024, 1) . ' KB';
+        }
+        return $bytes . ' B';
+    }
+}

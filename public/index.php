@@ -1,0 +1,2059 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MI PRO - Front Controller & Router (Tasks 1–8)
+ * Supports both Apache (.htaccess) and PHP built-in server (php -S localhost:8000 -t public public/index.php).
+ */
+
+if (PHP_SAPI === 'cli-server') {
+    $requestedPath = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
+    $publicRoot = realpath(__DIR__);
+    $requestedFile = realpath(__DIR__ . $requestedPath);
+    if (
+        $publicRoot !== false
+        && $requestedFile !== false
+        && str_starts_with($requestedFile, $publicRoot . DIRECTORY_SEPARATOR)
+        && is_file($requestedFile)
+    ) {
+        return false;
+    }
+}
+
+$rootDir = dirname(__DIR__);
+
+require_once $rootDir . '/src/Database.php';
+require_once $rootDir . '/src/Security.php';
+require_once $rootDir . '/src/Helpers.php';
+require_once $rootDir . '/src/Auth.php';
+require_once $rootDir . '/src/SimpleXlsx.php';
+require_once $rootDir . '/src/WorkOrderRepository.php';
+require_once $rootDir . '/src/CatalogRepository.php';
+require_once $rootDir . '/src/BoqRepository.php';
+require_once $rootDir . '/src/DocumentRepository.php';
+require_once $rootDir . '/src/ExcelParserService.php';
+require_once $rootDir . '/src/OcrService.php';
+require_once $rootDir . '/src/RulesEngine.php';
+require_once $rootDir . '/src/ExportService.php';
+require_once $rootDir . '/src/TrenchCalcEngine.php';
+require_once $rootDir . '/src/SapRepository.php';
+require_once $rootDir . '/src/CalculationEngine.php';
+require_once $rootDir . '/src/AuditLogger.php';
+require_once $rootDir . '/src/LifecycleRepository.php';
+require_once $rootDir . '/src/BackupService.php';
+require_once $rootDir . '/src/DashboardRepository.php';
+require_once $rootDir . '/src/BoqPreparationService.php';
+require_once $rootDir . '/src/SmartSuggestionEngine.php';
+
+use MiPro\AuditLogger;
+use MiPro\Auth;
+use MiPro\BackupService;
+use MiPro\BoqPreparationService;
+use MiPro\BoqRepository;
+use MiPro\CalculationEngine;
+use MiPro\CatalogRepository;
+use MiPro\DashboardRepository;
+use MiPro\Database;
+use MiPro\DocumentRepository;
+use MiPro\ExcelParserService;
+use MiPro\ExportService;
+use MiPro\Helpers;
+use MiPro\LifecycleRepository;
+use MiPro\OcrService;
+use MiPro\RulesEngine;
+use MiPro\SapRepository;
+use MiPro\Security;
+use MiPro\SimpleXlsx;
+use MiPro\SmartSuggestionEngine;
+use MiPro\TrenchCalcEngine;
+use MiPro\WorkOrderRepository;
+
+$configPath = is_file($rootDir . '/config/config.php')
+    ? $rootDir . '/config/config.php'
+    : $rootDir . '/config/config.example.php';
+
+/** @var array{app:array<string,mixed>,db:array<string,mixed>} $config */
+$config = require $configPath;
+
+date_default_timezone_set((string)($config['app']['timezone'] ?? 'Asia/Riyadh'));
+Helpers::init($config['app']);
+Security::startSession();
+Security::sendHeaders();
+
+// Normalize request path relative to base path
+$rawPath = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
+$basePath = Helpers::basePath();
+if ($basePath !== '' && str_starts_with($rawPath, $basePath)) {
+    $routePath = substr($rawPath, strlen($basePath));
+} else {
+    $routePath = $rawPath;
+}
+$routePath = '/' . trim($routePath, '/');
+if ($routePath !== '/') {
+    $routePath = rtrim($routePath, '/');
+}
+
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+
+// Connect to MySQL
+try {
+    $pdo = Database::connect($config['db']);
+} catch (Throwable $e) {
+    http_response_code(500);
+    echo '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        . '<title>خطأ في الاتصال — ' . Security::e(Helpers::appName()) . '</title>'
+        . '<style>body{font-family:Tahoma,Arial,sans-serif;background:#f4f6f9;color:#1e293b;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:1rem;}'
+        . '.box{background:#fff;border:1px solid #e2e8f0;border-radius:12px;max-width:520px;padding:2rem;box-shadow:0 4px 16px rgba(15,23,42,.06);}'
+        . 'h1{margin:0 0 .75rem;color:#b91c1c;font-size:1.25rem;}p{margin:0 0 .75rem;line-height:1.7;color:#475569;}code{background:#f1f5f9;padding:.15rem .4rem;border-radius:4px;}</style></head>'
+        . '<body><div class="box"><h1>تعذر الاتصال بقاعدة البيانات</h1>'
+        . '<p>' . Security::e($e->getMessage()) . '</p>'
+        . '<p>تأكد من إنشاء قاعدة البيانات واستيراد الملف <code>database/schema.sql</code> ثم ضبط الإعدادات في <code>config/config.php</code>.</p>'
+        . '</div></body></html>';
+    exit;
+}
+
+$woRepo      = new WorkOrderRepository($pdo);
+$catalogRepo = new CatalogRepository($pdo);
+$boqRepo     = new BoqRepository($pdo);
+$docRepo     = new DocumentRepository($pdo, $rootDir);
+$excelParser = new ExcelParserService($pdo, $catalogRepo, $boqRepo);
+$ocrService  = new OcrService($pdo);
+$rulesEngine = new RulesEngine($pdo);
+$trenchCalc  = new TrenchCalcEngine($pdo, $catalogRepo, $boqRepo);
+$sapRepo     = new SapRepository($pdo);
+$auditLogger = new AuditLogger($pdo);
+$lifecycleRp = new LifecycleRepository($pdo);
+$backupSvc   = new BackupService($pdo, $config['db'], $rootDir);
+$dashRepo    = new DashboardRepository($pdo);
+$smartEngine = new SmartSuggestionEngine($pdo, $catalogRepo, $boqRepo, $auditLogger);
+$prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
+
+$reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review'")->fetchColumn();
+$renderPage = static function (string $tpl, array $data, string $activeNav = 'orders') use ($reviewBadgeCount): void {
+    $data['activeNav'] = $activeNav;
+    $data['reviewBadgeCount'] = $reviewBadgeCount;
+    Helpers::render($tpl, $data);
+};
+
+$requirePostCsrf = static function (string $fallbackRedirect): void {
+    $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
+    if (!Security::verifyCsrf($csrf)) {
+        Security::flash('error', 'انتهت صلاحية رمز الحماية (CSRF). يرجى المحاولة مرة أخرى.');
+        Helpers::redirect($fallbackRedirect);
+    }
+};
+
+$sendXlsxDownload = static function (string $filename, string $binary): never {
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="' . rawurlencode($filename) . '"; filename*=UTF-8\'\'' . rawurlencode($filename));
+    header('Content-Length: ' . strlen($binary));
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    echo $binary;
+    exit;
+};
+
+// -------------------------------------------------------------------------
+// Public Route: Login (/login)
+// -------------------------------------------------------------------------
+if ($routePath === '/login') {
+    if (Auth::check()) {
+        Helpers::redirect('/orders');
+    }
+
+    $error = null;
+    $oldUsername = '';
+
+    if ($method === 'POST') {
+        $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
+        $oldUsername = trim((string)($_POST['username'] ?? ''));
+        $password = (string)($_POST['password'] ?? '');
+
+        if (!Security::verifyCsrf($csrf)) {
+            $error = 'انتهت صلاحية الجلسة (رمز الحماية غير صالح). يرجى المحاولة مرة أخرى.';
+        } elseif ($oldUsername === '' || $password === '') {
+            $error = 'يرجى إدخال اسم المستخدم وكلمة المرور.';
+        } elseif (Auth::attempt($pdo, $oldUsername, $password)) {
+            $user = Auth::user();
+            Security::flash('success', 'مرحباً بك، ' . ($user['name'] ?? '') . '.');
+            Helpers::redirect('/orders');
+        } else {
+            $error = 'اسم المستخدم أو كلمة المرور غير صحيحة.';
+        }
+    }
+
+    Helpers::render('login', [
+        'pageTitle'   => 'تسجيل الدخول',
+        'error'       => $error,
+        'oldUsername' => $oldUsername,
+        'flashes'     => Security::pullFlashes(),
+    ], false);
+    exit;
+}
+
+// -------------------------------------------------------------------------
+// Protected Routes
+// -------------------------------------------------------------------------
+Auth::requireAuth();
+$currentUser = Auth::user();
+assert($currentUser !== null);
+
+// Logout (POST /logout)
+if ($routePath === '/logout' && $method === 'POST') {
+    $requirePostCsrf('/orders');
+    Auth::logout();
+    Security::startSession();
+    Security::flash('success', 'تم تسجيل الخروج بنجاح.');
+    Helpers::redirect('/login');
+}
+
+// Home -> /orders
+if ($routePath === '/') {
+    Helpers::redirect('/orders');
+}
+
+// -------------------------------------------------------------------------
+// Sample Excel Templates Download
+// -------------------------------------------------------------------------
+if ($routePath === '/catalog/template' && $method === 'GET') {
+    $sendXlsxDownload('MI-PRO-Catalog-Template.xlsx', ExportService::buildCatalogTemplateXlsx());
+}
+if ($routePath === '/templates/sap' && $method === 'GET') {
+    $sendXlsxDownload('MI-PRO-SAP-Template.xlsx', ExportService::buildSapTemplateXlsx());
+}
+if ($routePath === '/templates/qty-calc' && $method === 'GET') {
+    $sendXlsxDownload('MI-PRO-QtyCalc-Template.xlsx', ExportService::buildQtyCalcTemplateXlsx());
+}
+
+// -------------------------------------------------------------------------
+// Executive Dashboard & Portfolio Export (/dashboard) + Materials Search API
+// -------------------------------------------------------------------------
+if ($routePath === '/dashboard' && $method === 'GET') {
+    $renderPage('dashboard/index', [
+        'pageTitle'  => 'لوحة التحكم التنفيذية',
+        'summary'    => $dashRepo->getPortfolioSummary(),
+        'exceptions' => $dashRepo->getExceptionQueue(15),
+        'pipeline'   => $dashRepo->getFinancialPipeline(25),
+    ], 'dashboard');
+    exit;
+}
+
+if ($routePath === '/dashboard/export.xlsx' && $method === 'GET') {
+    $sendXlsxDownload('MI-PRO-Portfolio-' . date('Ymd') . '.xlsx', $dashRepo->buildPortfolioExcel());
+}
+
+if ($routePath === '/api/materials/search' && $method === 'GET') {
+    header('Content-Type: application/json; charset=UTF-8');
+    $q = trim((string)($_GET['q'] ?? ''));
+    echo json_encode($catalogRepo->searchMaterialsFast($q, 25), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// -------------------------------------------------------------------------
+// Admin Governance: Users & RBAC (/admin/users) + Backup & Restore (/admin/backup)
+// -------------------------------------------------------------------------
+// System Health JSON Endpoint (GET /health — Operations & Production Readiness Monitor)
+if ($routePath === '/health' && $method === 'GET') {
+    header('Content-Type: application/json; charset=UTF-8');
+    $t0 = microtime(true);
+    $woCnt  = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
+    $catCnt = (int)$pdo->query('SELECT COUNT(*) FROM contract_items')->fetchColumn();
+    $docCnt = (int)$pdo->query('SELECT COUNT(*) FROM wo_documents')->fetchColumn();
+    $dbMs   = round((microtime(true) - $t0) * 1000, 2);
+    $briefFile = $rootDir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'reports' . DIRECTORY_SEPARATOR . 'daily_brief_latest.json';
+    echo json_encode([
+        'ok'               => true,
+        'app'              => Helpers::appName(),
+        'php_version'      => PHP_VERSION,
+        'engine_version'   => CalculationEngine::ENGINE_VERSION,
+        'db_latency_ms'    => $dbMs,
+        'work_orders'      => $woCnt,
+        'contract_items'   => $catCnt,
+        'documents'        => $docCnt,
+        'daily_brief_at'   => is_file($briefFile) ? date('Y-m-d H:i:s', (int)filemtime($briefFile)) : null,
+        'timestamp'        => date('Y-m-d H:i:s'),
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// Daily Executive Briefing Page (GET /reports/daily-brief)
+if ($routePath === '/reports/daily-brief' && $method === 'GET') {
+    $pipeline = $woRepo->getExecutivePipelineSummary();
+    $overdue = $pdo->query("
+        SELECT id, wo_number, wo_type, contract_no, location, status, contractor_total, delivery_date,
+               DATEDIFF(CURDATE(), delivery_date) AS days_elapsed
+        FROM work_orders
+        WHERE delivery_date IS NOT NULL
+          AND status <> 'approved'
+          AND DATEDIFF(CURDATE(), delivery_date) > 60
+        ORDER BY days_elapsed DESC, contractor_total DESC
+        LIMIT 20
+    ")->fetchAll();
+    $critical = $pdo->query("
+        SELECT wo.id, wo.wo_number, wo.wo_type, wo.location, wo.contractor_total, wo.readiness_score,
+               COUNT(CASE WHEN w.severity = 'error' THEN 1 END) AS err_cnt,
+               COUNT(CASE WHEN w.severity = 'warning' THEN 1 END) AS warn_cnt,
+               GROUP_CONCAT(DISTINCT w.rule_code ORDER BY w.rule_code SEPARATOR ', ') AS rules_list
+        FROM work_orders wo
+        INNER JOIN wo_warnings w ON w.work_order_id = wo.id
+        WHERE wo.status <> 'approved' AND wo.contractor_total > 0
+        GROUP BY wo.id
+        ORDER BY err_cnt DESC, wo.contractor_total DESC
+        LIMIT 15
+    ")->fetchAll();
+    $briefFile = $rootDir . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'reports' . DIRECTORY_SEPARATOR . 'daily_brief_latest.json';
+    $savedBrief = is_file($briefFile) ? (json_decode((string)file_get_contents($briefFile), true) ?: []) : [];
+
+    $renderPage('reports/daily_brief', [
+        'pageTitle' => 'التقرير اليومي التنفيذي — موجز MI PRO',
+        'brief'     => [
+            'generated_at'    => date('Y-m-d H:i:s'),
+            'pipeline'        => $pipeline,
+            'overdue_orders'  => $overdue,
+            'critical_orders' => $critical,
+            'watched_folders' => (array)($savedBrief['watched_folders'] ?? []),
+        ],
+    ], 'dashboard');
+    exit;
+}
+
+if ($routePath === '/admin/users' && $method === 'GET') {
+    Auth::requirePermission('admin.users');
+    $renderPage('admin/users', [
+        'pageTitle' => 'المستخدمون والصلاحيات',
+        'users'     => Auth::listUsers($pdo),
+    ], 'users');
+    exit;
+}
+
+if ($routePath === '/admin/users/create' && $method === 'POST') {
+    Auth::requirePermission('admin.users');
+    $requirePostCsrf('/admin/users');
+    $name = trim((string)($_POST['name'] ?? ''));
+    $uname = trim((string)($_POST['username'] ?? ''));
+    $pass = (string)($_POST['password'] ?? '');
+    $role = trim((string)($_POST['role'] ?? 'engineer'));
+    if ($name === '' || $uname === '' || strlen($pass) < 6) {
+        Security::flash('error', 'الاسم واسم المستخدم وكلمة المرور (6 أحرف على الأقل) مطلوبة.');
+        Helpers::redirect('/admin/users');
+    }
+    try {
+        $newUid = Auth::createUser($pdo, $name, $uname, $pass, $role);
+        $auditLogger->log(null, 'user.created', $currentUser['id'], Auth::role(), null, ['id' => $newUid, 'username' => $uname, 'role' => $role], 'إنشاء مستخدم جديد');
+        Security::flash('success', "تم إنشاء المستخدم ({$uname}) بنجاح.");
+    } catch (PDOException $e) {
+        Security::flash('error', 'اسم المستخدم مسجل مسبقاً.');
+    }
+    Helpers::redirect('/admin/users');
+}
+
+if ($method === 'POST' && preg_match('#^/admin/users/([0-9]+)/role$#', $routePath, $m)) {
+    Auth::requirePermission('admin.users');
+    $requirePostCsrf('/admin/users');
+    $uid = (int)$m[1];
+    $newRole = trim((string)($_POST['role'] ?? 'engineer'));
+    Auth::updateRole($pdo, $uid, $newRole);
+    $auditLogger->log(null, 'user.role_updated', $currentUser['id'], Auth::role(), null, ['user_id' => $uid, 'role' => $newRole], 'تحديث صلاحية مستخدم');
+    Security::flash('success', 'تم تحديث صلاحية المستخدم.');
+    Helpers::redirect('/admin/users');
+}
+
+if ($routePath === '/admin/backup' && $method === 'GET') {
+    Auth::requirePermission('admin.backup');
+    $renderPage('admin/backup', [
+        'pageTitle' => 'النسخ الاحتياطي والاستعادة',
+        'runs'      => $backupSvc->listRuns(),
+    ], 'backup');
+    exit;
+}
+
+if ($routePath === '/admin/backup/create' && $method === 'POST') {
+    Auth::requirePermission('admin.backup');
+    $requirePostCsrf('/admin/backup');
+    try {
+        $run = $backupSvc->createBackup($currentUser['id']);
+        $auditLogger->log(null, 'backup.created', $currentUser['id'], Auth::role(), null, $run, 'إنشاء نسخة احتياطية لقاعدة البيانات');
+        Security::flash('success', "تم إنشاء النسخة الاحتياطية {$run['filename']} ({$run['tables_count']} جدولاً) بنجاح.");
+    } catch (Throwable $e) {
+        Security::flash('error', $e->getMessage());
+    }
+    Helpers::redirect('/admin/backup');
+}
+
+if ($method === 'POST' && preg_match('#^/admin/backup/([0-9]+)/verify$#', $routePath, $m)) {
+    Auth::requirePermission('admin.backup');
+    $requirePostCsrf('/admin/backup');
+    try {
+        $res = $backupSvc->verifyRestore((int)$m[1]);
+        $auditLogger->log(null, 'backup.restore_tested', $currentUser['id'], Auth::role(), null, $res, $res['report']);
+        Security::flash($res['ok'] ? 'success' : 'error', $res['report']);
+    } catch (Throwable $e) {
+        Security::flash('error', $e->getMessage());
+    }
+    Helpers::redirect('/admin/backup');
+}
+
+// -------------------------------------------------------------------------
+// Help Guide (/help) & Central SAP Disbursements (/sap)
+// -------------------------------------------------------------------------
+if ($routePath === '/help' && $method === 'GET') {
+    $renderPage('help/index', ['pageTitle' => 'طريقة العمل'], 'help');
+    exit;
+}
+
+if ($routePath === '/sap' && $method === 'GET') {
+    $q = trim((string)($_GET['q'] ?? ''));
+    $renderPage('sap/index', [
+        'pageTitle' => 'صرفيات SAP',
+        'stats'     => $sapRepo->getStats(),
+        'movements' => $sapRepo->listRecent($q, 100),
+        'search'    => $q,
+    ], 'sap');
+    exit;
+}
+
+if ($routePath === '/sap/import' && $method === 'POST') {
+    $requirePostCsrf('/sap');
+    $file = $_FILES['sap_file'] ?? null;
+    if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        Security::flash('error', 'يرجى اختيار ملف تقرير صرف SAP (.xlsx أو .csv).');
+        Helpers::redirect('/sap');
+    }
+    $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+    if (!in_array($ext, ['xlsx', 'csv'], true)) {
+        Security::flash('error', 'صيغة الملف غير مدعومة. يرجى رفع .xlsx أو .csv.');
+        Helpers::redirect('/sap');
+    }
+    try {
+        $rows = SimpleXlsx::readFile((string)$file['tmp_name'], $ext);
+        $res = $sapRepo->importBulkRows($rows);
+        Security::flash('success', "تم استيراد {$res['imported']} حركة صرف SAP بنجاح (متجاوز: {$res['skipped']}).");
+    } catch (Throwable $e) {
+        Security::flash('error', 'تعذر استيراد تقرير SAP: ' . $e->getMessage());
+    }
+    Helpers::redirect('/sap');
+}
+
+// -------------------------------------------------------------------------
+// Unified Multi-File / Folder Intake (POST /orders/intake)
+// -------------------------------------------------------------------------
+if ($routePath === '/orders/intake' && $method === 'POST') {
+    $requirePostCsrf('/orders');
+    $files = $_FILES['intake_files'] ?? null;
+    if (!is_array($files) || empty($files['name']) || !is_array($files['name'])) {
+        Security::flash('error', 'لم يتم تحديد أي ملفات للمعالجة.');
+        Helpers::redirect('/orders');
+    }
+
+    $normalized = [];
+    $detectedWo = null;
+    $detectedType = null;
+    $count = count($files['name']);
+    for ($i = 0; $i < $count; $i++) {
+        if ((int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            continue;
+        }
+        $rawName = (string)$files['name'][$i];
+        $fname = basename($rawName);
+        // Use digit boundaries (?<!\d)...(?!\d) so underscores like recovered_252065378 or WO252065378 match reliably
+        if ($detectedWo === null && preg_match('/(?<!\d)([0-9]{7,12})(?!\d)/', $rawName, $wm)) {
+            $detectedWo = $wm[1];
+        }
+        if ($detectedType === null && preg_match('/(?<!\d)(402|407|410|420|430|434|440|441|450|460|490|804)(?!\d)/', $rawName, $tm)) {
+            $detectedType = $tm[1];
+        }
+        $normalized[] = [
+            'name'     => $fname,
+            'type'     => (string)($files['type'][$i] ?? ''),
+            'tmp_name' => (string)($files['tmp_name'][$i] ?? ''),
+            'error'    => (int)$files['error'][$i],
+            'size'     => (int)($files['size'][$i] ?? 0),
+        ];
+    }
+
+    if ($normalized === []) {
+        Security::flash('error', 'لم يتم رفع أي ملف صالح.');
+        Helpers::redirect('/orders');
+    }
+
+    // If filename did not contain WO #, peek inside uploaded PDF(s) via PyMuPDF before rejecting
+    $manualWo = preg_replace('/[^0-9]/', '', trim((string)($_POST['manual_wo_number'] ?? ''))) ?? '';
+    $woNumber = $manualWo !== '' ? $manualWo : $detectedWo;
+    if ($woNumber === null || $woNumber === '') {
+        foreach ($normalized as $nf) {
+            if (strtolower(pathinfo($nf['name'], PATHINFO_EXTENSION)) === 'pdf' && is_file($nf['tmp_name'])) {
+                $peek = $ocrService->peekPdfEntities($nf['tmp_name']);
+                if (!empty($peek['wo_number'])) {
+                    $woNumber = (string)$peek['wo_number'];
+                    if ($detectedType === null && !empty($peek['wo_type'])) {
+                        $detectedType = (string)$peek['wo_type'];
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    if ($woNumber === null || $woNumber === '') {
+        Security::flash('error', 'لم يتمكن النظام من التقاط رقم أمر العمل من أسماء أو محتوى الملفات المرفوعة. يمنع النظام توليد رقم وهمي — يرجى تسمية الملف برقم أمر العمل أو إنشاء الأمر يدوياً ثم رفع المرفقات داخله.');
+        Helpers::redirect('/orders');
+    }
+
+    $woType = $detectedType ?? '';
+
+    // Find existing work order or create a new one automatically
+    $existingStmt = $pdo->prepare('SELECT id FROM work_orders WHERE wo_number = :num LIMIT 1');
+    $existingStmt->execute([':num' => $woNumber]);
+    $existingId = $existingStmt->fetchColumn();
+
+    if ($existingId !== false) {
+        $orderId = (int)$existingId;
+    } else {
+        $orderId = $woRepo->create([
+            'wo_number'   => $woNumber,
+            'wo_type'     => $woType !== '' ? $woType : 'غير محدد',
+            'contract_no' => '4400023690',
+            'location'    => '',
+        ], $currentUser['id']);
+    }
+
+    $uploaded = 0;
+    $skippedDup = 0;
+    foreach ($normalized as $f) {
+        // Prevent duplicate attachment of the exact same filename on the same order
+        $dupChk = $pdo->prepare('SELECT 1 FROM wo_documents WHERE work_order_id = :wo AND original_name = :n LIMIT 1');
+        $dupChk->execute([':wo' => $orderId, ':n' => $f['name']]);
+        if ($dupChk->fetchColumn() !== false) {
+            $skippedDup++;
+            continue;
+        }
+
+        $ext = strtolower(pathinfo($f['name'], PATHINFO_EXTENSION));
+        $lower = mb_strtolower($f['name'], 'UTF-8');
+        $docType = 'other';
+        if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+            $docType = 'sketch';
+        } elseif (in_array($ext, ['xlsx', 'csv'], true)) {
+            if (str_contains($lower, 'sap') || str_contains($lower, 'صرف') || str_contains($lower, 'مواد')) {
+                $docType = 'sap_excel';
+            } else {
+                $docType = 'qty_calc_excel';
+            }
+        }
+
+        try {
+            $doc = $docRepo->storeUpload($orderId, $docType, $f, $currentUser['id']);
+            $path = $docRepo->getFilePath($doc);
+            if ($docType === 'sap_excel') {
+                $r = $excelParser->parseSapFile($orderId, (int)$doc['id'], $path, $ext);
+                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} مادة SAP.");
+            } elseif ($docType === 'qty_calc_excel') {
+                $r = $excelParser->parseQtyCalcFile($orderId, (int)$doc['id'], $path, $ext);
+                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} بند كميات.");
+            } elseif ($docType === 'sketch') {
+                $ocr = $ocrService->processDocument($orderId, $doc, $path);
+                $hasText = trim((string)$ocr['extracted_text']) !== '';
+                $ocrNote = $hasText
+                    ? ('OCR (' . $ocr['engine'] . ') — ' . ($ocr['detected_wo_number'] ? 'رقم الأمر ' . $ocr['detected_wo_number'] : 'تم استخراج النص'))
+                    : 'ملف PDF ممسوح ضوئياً (صورة) — يحتاج OCR للصور أو مراجعة يدوية للنص';
+                $docRepo->updateParseStatus((int)$doc['id'], $hasText ? 'ocr_done' : 'pending', $ocrNote);
+
+                // Auto-seed trench rows from AutoCAD sketch symbols (AS/NG/T/I/CP + 9X/6X cables + 2M/4M widths)
+                if ($trenchCalc->listTrenchRows($orderId) === [] && !empty($ocr['items'])) {
+                    $suggested = OcrService::suggestTrenchRows($ocr['items']);
+                    foreach ($suggested['rows'] as $tRow) {
+                        $trenchCalc->addTrenchRow($orderId, $tRow);
+                    }
+                }
+            }
+            $uploaded++;
+        } catch (Throwable $e) {
+            // Continue processing remaining files in batch
+        }
+    }
+
+    // Also run auto-sync if Qty Calc Excel was uploaded
+    $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
+    $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح.";
+    if ($skippedDup > 0) {
+        $msg .= " (تم تجاهل {$skippedDup} ملف مكرر مرفوع مسبقاً).";
+    }
+    Security::flash('success', $msg);
+    Helpers::redirect('/orders/' . $orderId);
+}
+
+// -------------------------------------------------------------------------
+// Task 2: Unified Contract Item Catalog (/catalog) + Fast Search API
+// -------------------------------------------------------------------------
+if ($routePath === '/api/catalog/search' && $method === 'GET') {
+    header('Content-Type: application/json; charset=UTF-8');
+    $q = trim((string)($_GET['q'] ?? ''));
+    echo json_encode($catalogRepo->searchFast($q, 30), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($routePath === '/catalog' && $method === 'GET') {
+    $q = trim((string)($_GET['q'] ?? ''));
+    $cat = trim((string)($_GET['category'] ?? ''));
+    $page = max(1, (int)($_GET['page'] ?? 1));
+    $paged = $catalogRepo->listPaginated($q, $cat, $page, 50);
+    $categories = $catalogRepo->getCategories();
+
+    $renderPage('catalog/index', [
+        'pageTitle'  => 'كتالوج بنود العقد الموحد',
+        'items'      => $paged['items'],
+        'total'      => $paged['total'],
+        'page'       => $paged['page'],
+        'pages'      => $paged['pages'],
+        'categories' => $categories,
+        'search'     => $q,
+        'category'   => $cat,
+    ], 'catalog');
+    exit;
+}
+
+if ($routePath === '/catalog/save' && $method === 'POST') {
+    $requirePostCsrf('/catalog');
+
+    $code = trim((string)($_POST['item_code'] ?? ''));
+    $desc = trim((string)($_POST['description'] ?? ''));
+    $unit = trim((string)($_POST['unit'] ?? '')) ?: 'عدد';
+    $cat  = trim((string)($_POST['category'] ?? '')) ?: 'عام';
+    $cPrice = CatalogRepository::parseNumber((string)($_POST['contractor_price'] ?? '0'));
+    $sRaw = trim((string)($_POST['consultant_price'] ?? ''));
+    $sPrice = $sRaw !== '' ? CatalogRepository::parseNumber($sRaw) : $cPrice;
+    $woTypes = trim((string)($_POST['wo_types'] ?? '')) ?: '*';
+
+    if ($code === '' || $desc === '') {
+        Security::flash('error', 'رقم البند والوصف حقول مطلوبة.');
+        Helpers::redirect('/catalog');
+    }
+
+    $action = $catalogRepo->upsert([
+        'item_code'        => Helpers::strSub($code, 0, 40),
+        'description'      => Helpers::strSub($desc, 0, 500),
+        'unit'             => Helpers::strSub($unit, 0, 40),
+        'category'         => Helpers::strSub($cat, 0, 100),
+        'contractor_price' => max(0.0, $cPrice),
+        'consultant_price' => max(0.0, $sPrice),
+        'wo_types'         => Helpers::strSub($woTypes, 0, 100),
+    ]);
+
+    Security::flash('success', $action === 'inserted' ? "تم إضافة البند ({$code}) إلى كتالوج العقد." : "تم تحديث البند ({$code}) بنجاح.");
+    Helpers::redirect('/catalog');
+}
+
+if ($routePath === '/catalog/import' && $method === 'POST') {
+    $requirePostCsrf('/catalog');
+
+    $file = $_FILES['catalog_file'] ?? null;
+    if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        Security::flash('error', 'يرجى اختيار ملف Excel (.xlsx) أو CSV صالح للاستيراد.');
+        Helpers::redirect('/catalog');
+    }
+
+    $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+    if (!in_array($ext, ['xlsx', 'csv'], true)) {
+        Security::flash('error', 'صيغة الملف غير مدعومة. يرجى رفع ملف .xlsx أو .csv.');
+        Helpers::redirect('/catalog');
+    }
+
+    try {
+        $rows = SimpleXlsx::readFile((string)$file['tmp_name'], $ext);
+        $result = $catalogRepo->importRows($rows);
+        Security::flash(
+            'success',
+            sprintf('تم استيراد كتالوج العقد بنجاح: %d جديد، %d محدث، %d متجاوز.', $result['inserted'], $result['updated'], $result['skipped'])
+        );
+    } catch (Throwable $e) {
+        Security::flash('error', 'تعذر استيراد الملف: ' . $e->getMessage());
+    }
+    Helpers::redirect('/catalog');
+}
+
+if ($method === 'POST' && preg_match('#^/catalog/([0-9]+)/delete$#', $routePath, $m)) {
+    $requirePostCsrf('/catalog');
+    $catalogRepo->delete((int)$m[1]);
+    Security::flash('success', 'تم حذف البند من الكتالوج.');
+    Helpers::redirect('/catalog');
+}
+
+// -------------------------------------------------------------------------
+// Task 1: Orders List (/orders) & Manual Create (/orders/create)
+// -------------------------------------------------------------------------
+// Instant CSV Export of Filtered Work Orders (GET /orders/export.csv)
+if ($routePath === '/orders/export.csv' && $method === 'GET') {
+    $search      = trim((string)($_GET['q'] ?? ''));
+    $status      = trim((string)($_GET['status'] ?? ''));
+    $priceYear   = trim((string)($_GET['price_year'] ?? ''));
+    $stage       = trim((string)($_GET['stage'] ?? ''));
+    $onlyStarred = ((string)($_GET['starred'] ?? '') === '1');
+    if (!in_array($status, Helpers::allowedStatuses(), true)) {
+        $status = '';
+    }
+    if (!in_array($priceYear, ['2026', '2021'], true)) {
+        $priceYear = '';
+    }
+    if (!in_array($stage, ['no_docs', 'prep', 'review_boq', 'certified', 'collected', 'alerts'], true)) {
+        $stage = '';
+    }
+    $paged = $woRepo->listPaginated($search, $status, 1, 200, $priceYear, $stage, $onlyStarred);
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="mi-pro-orders-' . date('Ymd-His') . '.csv"');
+    echo "\xEF\xBB\xBF";
+    $out = fopen('php://output', 'w');
+    if ($out !== false) {
+        fputcsv($out, ['رقم أمر العمل', 'النوع', 'رقم العقد', 'سنة الأسعار', 'الموقع', 'المستندات', 'البنود', 'إجمالي المقاول', 'إجمالي الاستشاري', 'الجاهزية %', 'الحالة', 'آخر تعديل']);
+        foreach ($paged['items'] as $o) {
+            fputcsv($out, [
+                (string)$o['wo_number'],
+                (string)$o['wo_type'],
+                (string)$o['contract_no'],
+                (string)($o['price_year'] ?? 2026),
+                (string)$o['location'],
+                (int)($o['docs_count'] ?? 0),
+                (int)($o['items_count'] ?? 0),
+                number_format((float)$o['contractor_total'], 2, '.', ''),
+                number_format((float)$o['consultant_total'], 2, '.', ''),
+                (int)($o['readiness_score'] ?? 0),
+                Helpers::statusMeta((string)$o['status'])['label'],
+                (string)$o['updated_at'],
+            ]);
+        }
+        fclose($out);
+    }
+    exit;
+}
+
+// AJAX Star / Favorite Order Toggle (POST /orders/{id}/star)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/star$#', $routePath, $m)) {
+    header('Content-Type: application/json; charset=UTF-8');
+    $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
+    if (!Security::verifyCsrf($csrf)) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'CSRF invalid'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $newStar = $woRepo->toggleStar((int)$m[1]);
+    echo json_encode(['ok' => true, 'is_starred' => $newStar, 'starred_count' => $woRepo->countStarred()], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($routePath === '/orders' && $method === 'GET') {
+    $search      = trim((string)($_GET['q'] ?? ''));
+    $status      = trim((string)($_GET['status'] ?? ''));
+    $priceYear   = trim((string)($_GET['price_year'] ?? ''));
+    $stage       = trim((string)($_GET['stage'] ?? ''));
+    $onlyStarred = ((string)($_GET['starred'] ?? '') === '1');
+    $page        = max(1, (int)($_GET['page'] ?? 1));
+    if (!in_array($status, Helpers::allowedStatuses(), true)) {
+        $status = '';
+    }
+    if (!in_array($priceYear, ['2026', '2021'], true)) {
+        $priceYear = '';
+    }
+    if (!in_array($stage, ['no_docs', 'prep', 'review_boq', 'certified', 'collected', 'alerts'], true)) {
+        $stage = '';
+    }
+
+    $counts       = $woRepo->getCounts($search);
+    $paged        = $woRepo->listPaginated($search, $status, $page, 50, $priceYear, $stage, $onlyStarred);
+    $pipeline     = $woRepo->getExecutivePipelineSummary();
+    $starredCount = $woRepo->countStarred();
+
+    $renderPage('orders/index', [
+        'pageTitle'    => 'سجل أوامر العمل',
+        'counts'       => $counts,
+        'orders'       => $paged['items'],
+        'total'        => $paged['total'],
+        'page'         => $paged['page'],
+        'pages'        => $paged['pages'],
+        'search'       => $search,
+        'status'       => $status,
+        'priceYear'    => $priceYear,
+        'stage'        => $stage,
+        'onlyStarred'  => $onlyStarred,
+        'starredCount' => $starredCount,
+        'pipeline'     => $pipeline,
+        'woTypes'      => Helpers::commonWoTypes(),
+        'contracts'    => $woRepo->listContracts(),
+    ], 'orders');
+    exit;
+}
+
+if ($routePath === '/orders/create') {
+    $errors = [];
+    $old = [
+        'wo_number'   => '',
+        'wo_type'     => '',
+        'contract_no' => '',
+        'location'    => '',
+    ];
+
+    if ($method === 'POST') {
+        $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
+        $old = [
+            'wo_number'   => trim((string)($_POST['wo_number'] ?? '')),
+            'wo_type'     => trim((string)($_POST['wo_type'] ?? '')),
+            'contract_no' => trim((string)($_POST['contract_no'] ?? '')),
+            'location'    => trim((string)($_POST['location'] ?? '')),
+        ];
+
+        if (!Security::verifyCsrf($csrf)) {
+            $errors['form'] = 'انتهت صلاحية رمز الحماية (CSRF). يرجى إعادة إرسال النموذج.';
+        } else {
+            if ($old['wo_number'] === '') {
+                $errors['wo_number'] = 'رقم أمر العمل مطلوب.';
+            } elseif (!preg_match('/^[0-9]+$/', $old['wo_number'])) {
+                $errors['wo_number'] = 'رقم أمر العمل يجب أن يتكون من أرقام فقط (0-9).';
+            } elseif (strlen($old['wo_number']) > 32) {
+                $errors['wo_number'] = 'رقم أمر العمل طويل جداً (الحد الأقصى 32 رقماً).';
+            } elseif ($woRepo->existsByWoNumber($old['wo_number'])) {
+                $errors['wo_number'] = 'رقم أمر العمل (' . $old['wo_number'] . ') مسجل مسبقاً في النظام.';
+            }
+
+            if ($old['wo_type'] === '') {
+                $errors['wo_type'] = 'نوع أمر العمل مطلوب (مثل 402، 430، 450).';
+            } elseif (Helpers::strLen($old['wo_type']) > 20) {
+                $errors['wo_type'] = 'نوع أمر العمل طويل جداً (الحد الأقصى 20 حرفاً).';
+            }
+
+            if (Helpers::strLen($old['contract_no']) > 60) {
+                $errors['contract_no'] = 'رقم العقد طويل جداً (الحد الأقصى 60 حرفاً).';
+            }
+
+            if (Helpers::strLen($old['location']) > 255) {
+                $errors['location'] = 'الموقع طويل جداً (الحد الأقصى 255 حرفاً).';
+            }
+
+            if ($errors === []) {
+                try {
+                    $newId = $woRepo->create($old, $currentUser['id']);
+                    $rulesEngine->evaluate($newId);
+                    Security::flash('success', 'تم إنشاء أمر العمل رقم ' . $old['wo_number'] . ' بنجاح.');
+                    Helpers::redirect('/orders/' . $newId);
+                } catch (PDOException $e) {
+                    if ($e->getCode() === '23000') {
+                        $errors['wo_number'] = 'رقم أمر العمل (' . $old['wo_number'] . ') مسجل مسبقاً في النظام.';
+                    } else {
+                        $errors['form'] = 'حدث خطأ أثناء حفظ أمر العمل. يرجى المحاولة مرة أخرى.';
+                    }
+                }
+            }
+        }
+    }
+
+    $renderPage('orders/create', [
+        'pageTitle' => 'أمر عمل جديد',
+        'errors'    => $errors,
+        'old'       => $old,
+        'woTypes'   => Helpers::commonWoTypes(),
+        'contracts' => $woRepo->listContracts(),
+    ], 'orders');
+    exit;
+}
+
+// -------------------------------------------------------------------------
+// Order-Scoped Routes (/orders/{id}/...)
+// -------------------------------------------------------------------------
+
+// Status Change (POST /orders/{id}/status)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/status$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId);
+
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    $toStatus = trim((string)($_POST['to_status'] ?? ''));
+    $note = Helpers::strSub(trim((string)($_POST['note'] ?? '')), 0, 1000);
+
+    if (!in_array($toStatus, Helpers::allowedStatuses(), true)) {
+        Security::flash('error', 'الحالة المختارة غير صالحة.');
+        Helpers::redirect('/orders/' . $orderId);
+    }
+
+    $fromStatus = (string)$order['status'];
+    if ($toStatus === $fromStatus) {
+        Security::flash('info', 'حالة أمر العمل الحالية هي نفسها الحالة المختارة.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=log');
+    }
+
+    // Strict RBAC + Zero-Bypass Governance Gate (Principles 8 & 9)
+    if ($toStatus === 'approved') {
+        Auth::requirePermission('orders.approve');
+        $eval = $rulesEngine->evaluate($orderId);
+        if ($eval['errors'] > 0) {
+            $auditLogger->log($orderId, 'approval.blocked', $currentUser['id'], Auth::role(), ['status' => $fromStatus], ['errors' => $eval['errors']], 'تم منع الاعتماد لوجود أخطاء حرجة غير محلولة');
+            Security::flash(
+                'error',
+                "مُنع الاعتماد تلقائياً (سياسة الصفر تنازل): يوجد {$eval['errors']} خطأ حرج مفتوح (مثل بنود مستخرجة آلياً غير مؤكدة D-09 أو أسعار ناقصة D-03B). عالجها أولاً من تبويب «المراجعة» و«بيان الأعمال»."
+            );
+            Helpers::redirect('/orders/' . $orderId . '?tab=review');
+        }
+    } else {
+        Auth::requirePermission('orders.ready');
+    }
+
+    $woRepo->changeStatus($orderId, $fromStatus, $toStatus, $currentUser['id'], $note);
+    if ($toStatus === 'approved') {
+        $boqRepo->lockAllForApproval($orderId);
+        $freshOrder = $woRepo->findById($orderId);
+        if ($freshOrder !== null) {
+            $trenchCalc->recordApprovedVersion($freshOrder, $currentUser['id'], $note);
+        }
+    }
+    $auditLogger->log($orderId, 'status.changed', $currentUser['id'], Auth::role(), ['status' => $fromStatus], ['status' => $toStatus], $note);
+    Security::flash('success', 'تم تحديث حالة أمر العمل وتسجيل التغيير في سجل التدقيق.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=log');
+}
+
+// One-Click Auto-Prepare BOQ Pipeline (POST /orders/{id}/auto-prepare)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId);
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التجهيز.');
+        Helpers::redirect('/orders/' . $orderId);
+    }
+    $res = $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
+    $autoMeta = $smartEngine->autoFillOrderMetadata(
+        $woRepo->findById($orderId) ?: $order,
+        $ocrService->listByOrder($orderId),
+        $excelParser->listMaterials($orderId),
+        $trenchCalc->listTrenchRows($orderId)
+    );
+    $metaSuffix = $autoMeta['updated_fields'] !== [] ? (' · تم إكمال ' . count($autoMeta['updated_fields']) . ' حقول تلقائياً') : '';
+    Security::flash(
+        'success',
+        sprintf(
+            'اكتمل التجهيز التلقائي السريع: %d مستندات مقروءة، %d صفوف حفرية من الكروكي، %d بنود حفريات، %d بنود حصر، %d بنود فنية مستنتجة من المرفقات — الجاهزية %d%%%s.',
+            $res['parsed_docs'],
+            (int)($res['ocr_trenches'] ?? 0),
+            $res['trench_items'],
+            $res['qty_items'],
+            (int)($res['smart_staged'] ?? 0),
+            $res['score'],
+            $metaSuffix
+        )
+    );
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// Apply Proactive Smart Suggestions (POST /orders/{id}/suggestions/apply)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
+    $onlyCode = trim((string)($_POST['item_code'] ?? ''));
+    $customQtyRaw = trim((string)($_POST['custom_qty'] ?? ''));
+    $customQty = ($customQtyRaw !== '' && is_numeric($customQtyRaw) && (float)$customQtyRaw > 0) ? (float)$customQtyRaw : null;
+    $suggestions = $smartEngine->buildSuggestions(
+        $order,
+        $boqRepo->listByOrder($orderId),
+        $excelParser->listMaterials($orderId),
+        $sapRepo->listByWoNumber((string)$order['wo_number']),
+        $trenchCalc->listTrenchRows($orderId),
+        $ocrService->listByOrder($orderId)
+    );
+    $res = $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty);
+    $rulesEngine->evaluate($orderId);
+    if ($res['applied'] > 0) {
+        Security::flash('success', "تم تطبيق {$res['applied']} مقترحاً ذكياً بقيمة " . number_format($res['total_value'], 2) . " ر.س وتحديث بيان الأعمال والجاهزية.");
+    } else {
+        Security::flash('info', 'كل المقترحات مطبّقة مسبقاً على بيان الأعمال.');
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=' . ($onlyCode !== '' ? 'review' : 'boq'));
+}
+
+// Smart Auto-Fill Empty Order Metadata (POST /orders/{id}/meta/autofill)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/autofill$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] !== 'approved') {
+        $res = $smartEngine->autoFillOrderMetadata(
+            $order,
+            $ocrService->listByOrder($orderId),
+            $excelParser->listMaterials($orderId),
+            $trenchCalc->listTrenchRows($orderId)
+        );
+        if ($res['updated_fields'] !== []) {
+            $auditLogger->log($orderId, 'order.meta_autofilled', $currentUser['id'], Auth::role(), null, $res['updated_fields'], 'إكمال تلقائي لبيانات أمر العمل الناقصة من المستندات');
+            $rulesEngine->evaluate($orderId);
+            Security::flash('success', 'تم الإكمال التلقائي لـ ' . count($res['updated_fields']) . ' حقل ناقص من المستندات والبيانات المتاحة.');
+        } else {
+            Security::flash('info', 'جميع الحقول القابلة للاستنتاج مكتملة بالفعل.');
+        }
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+// AJAX Guided Step-by-Step Quick Review Endpoint (POST /orders/{id}/boq/{itemId}/quick-review)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-review$#', $routePath, $m)) {
+    header('Content-Type: application/json; charset=UTF-8');
+    if (!Auth::can('orders.verify')) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'لا تملك صلاحية التأكيد والمراجعة.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
+    if (!Security::verifyCsrf($csrf)) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'رمز الحماية CSRF غير صالح.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $orderId = (int)$m[1];
+    $itemId  = (int)$m[2];
+    $order = $woRepo->findById($orderId);
+    if ($order === null || (string)$order['status'] === 'approved') {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'أمر العمل غير قابل للتعديل.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $qtyRaw = trim((string)($_POST['quantity'] ?? ''));
+    if ($qtyRaw !== '') {
+        $newQty = CalculationEngine::parseNullableNumber($qtyRaw);
+        $curItem = null;
+        foreach ($boqRepo->listByOrder($orderId) as $bi) {
+            if ((int)$bi['id'] === $itemId) {
+                $curItem = $bi;
+                break;
+            }
+        }
+        if ($curItem !== null && $newQty !== null && $newQty > 0) {
+            $boqRepo->updateItem(
+                $orderId,
+                $itemId,
+                $newQty,
+                $curItem['contractor_unit_price'] !== null ? (float)$curItem['contractor_unit_price'] : null,
+                $curItem['consultant_unit_price'] !== null ? (float)$curItem['consultant_unit_price'] : null,
+                trim((string)($_POST['notes'] ?? ($curItem['notes'] ?? ''))),
+                $currentUser['id']
+            );
+        }
+    }
+    $boqRepo->verifyItem($orderId, $itemId, $currentUser['id']);
+    $eval = $rulesEngine->evaluate($orderId);
+    $freshOrder = $woRepo->findById($orderId);
+    $remaining = 0;
+    foreach ($boqRepo->listByOrder($orderId) as $bi) {
+        if ((string)($bi['verification_state'] ?? '') === 'auto_extracted') {
+            $remaining++;
+        }
+    }
+    $auditLogger->log($orderId, 'boq.quick_reviewed', $currentUser['id'], Auth::role(), ['item_id' => $itemId], ['qty' => $qtyRaw, 'remaining' => $remaining], 'تأكيد سريع من شاشة المراجعة خطوة بخطوة');
+    echo json_encode([
+        'ok'                   => true,
+        'remaining_unverified' => $remaining,
+        'readiness_score'      => $eval['score'],
+        'errors'               => $eval['errors'],
+        'contractor_total'     => number_format((float)($freshOrder['contractor_total'] ?? 0), 2),
+        'consultant_total'     => number_format((float)($freshOrder['consultant_total'] ?? 0), 2),
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// Inline Multi-File Drag-Drop Upload Directly Inside Any Order (POST /orders/{id}/documents/upload-batch)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload-batch$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    $files = $_FILES['batch_files'] ?? null;
+    if (!is_array($files) || empty($files['name']) || !is_array($files['name'])) {
+        Security::flash('error', 'لم يتم اختيار أي ملفات للرفع.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
+    $uploaded = 0;
+    $skippedDup = 0;
+    $count = count($files['name']);
+    for ($i = 0; $i < $count; $i++) {
+        if ((int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            continue;
+        }
+        $fname = basename((string)$files['name'][$i]);
+        $dupChk = $pdo->prepare('SELECT 1 FROM wo_documents WHERE work_order_id = :wo AND original_name = :n LIMIT 1');
+        $dupChk->execute([':wo' => $orderId, ':n' => $fname]);
+        if ($dupChk->fetchColumn() !== false) {
+            $skippedDup++;
+            continue;
+        }
+        $ext = strtolower(pathinfo($fname, PATHINFO_EXTENSION));
+        $lower = mb_strtolower($fname, 'UTF-8');
+        $docType = 'other';
+        if (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+            $docType = 'sketch';
+        } elseif (in_array($ext, ['xlsx', 'csv'], true)) {
+            $docType = (str_contains($lower, 'sap') || str_contains($lower, 'صرف') || str_contains($lower, 'مواد')) ? 'sap_excel' : 'qty_calc_excel';
+        }
+        $f = [
+            'name'     => $fname,
+            'type'     => (string)($files['type'][$i] ?? ''),
+            'tmp_name' => (string)($files['tmp_name'][$i] ?? ''),
+            'error'    => (int)$files['error'][$i],
+            'size'     => (int)($files['size'][$i] ?? 0),
+        ];
+        try {
+            $doc = $docRepo->storeUpload($orderId, $docType, $f, $currentUser['id']);
+            $path = $docRepo->getFilePath($doc);
+            if ($docType === 'sap_excel') {
+                $r = $excelParser->parseSapFile($orderId, (int)$doc['id'], $path, $ext);
+                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} مادة SAP.");
+            } elseif ($docType === 'qty_calc_excel') {
+                $r = $excelParser->parseQtyCalcFile($orderId, (int)$doc['id'], $path, $ext);
+                $docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} بند كميات.");
+            } elseif ($docType === 'sketch') {
+                $ocr = $ocrService->processDocument($orderId, $doc, $path);
+                $hasText = trim((string)$ocr['extracted_text']) !== '';
+                $docRepo->updateParseStatus((int)$doc['id'], $hasText ? 'ocr_done' : 'pending', $hasText ? ('OCR (' . $ocr['engine'] . ') · ثقة ' . $ocr['confidence'] . '%') : 'يحتاج مراجعة يدوية');
+                if ($trenchCalc->listTrenchRows($orderId) === [] && !empty($ocr['items'])) {
+                    $suggested = OcrService::suggestTrenchRows($ocr['items']);
+                    foreach ($suggested['rows'] as $tRow) {
+                        $trenchCalc->addTrenchRow($orderId, $tRow);
+                    }
+                }
+            }
+            $uploaded++;
+        } catch (Throwable $e) {
+            // Continue with remaining files
+        }
+    }
+    if ((string)$order['status'] !== 'approved') {
+        $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
+        $smartEngine->autoFillOrderMetadata(
+            $woRepo->findById($orderId) ?: $order,
+            $ocrService->listByOrder($orderId),
+            $excelParser->listMaterials($orderId),
+            $trenchCalc->listTrenchRows($orderId)
+        );
+    }
+    $msg = "تم رفع وقراءة {$uploaded} ملف وتحديث المقايسة والمقترحات الذكية تلقائياً.";
+    if ($skippedDup > 0) {
+        $msg .= " (تجاهل {$skippedDup} ملف مكرر).";
+    }
+    Security::flash('success', $msg);
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// Discrepancy Resolution (POST /orders/{id}/discrepancies/apply-calc)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/discrepancies/apply-calc$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
+    $code = trim((string)($_POST['item_code'] ?? ''));
+    $qty  = CalculationEngine::parseNullableNumber((string)($_POST['target_qty'] ?? ''));
+    if ($code !== '' && $qty !== null && $qty > 0) {
+        $prepService->applyCalcQtyToBoq($orderId, $code, $qty, $currentUser['id'], Auth::role());
+        Security::flash('success', "تم حسم الفارق واعتماد كمية الحصر ({$qty}) للبند {$code}.");
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// Financial Lifecycle Save (Certificate -> Extract -> Collection)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lifecycle/save$#', $routePath, $m)) {
+    Auth::requirePermission('lifecycle.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=log');
+    $before = $lifecycleRp->findByOrder($orderId);
+    $after = $lifecycleRp->save($orderId, $_POST, $currentUser['id']);
+    $auditLogger->log($orderId, 'lifecycle.updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات الشهادة / المستخلص / التحصيل');
+    Security::flash('success', 'تم حفظ بيانات الشهادة والمستخلص والتحصيل وحساب الصافي والضريبة.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=log');
+}
+
+// Human Verification of Auto-Extracted BOQ Items (Principle 5 & Rule D-09)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/verify$#', $routePath, $m)) {
+    Auth::requirePermission('orders.verify');
+    $orderId = (int)$m[1];
+    $itemId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    $boqRepo->verifyItem($orderId, $itemId, $currentUser['id']);
+    $rulesEngine->evaluate($orderId);
+    $auditLogger->log($orderId, 'boq.item_verified', $currentUser['id'], Auth::role(), ['item_id' => $itemId, 'state' => 'auto_extracted'], ['item_id' => $itemId, 'state' => 'user_reviewed'], 'تأكيد بشري لبند مستخرج آلياً');
+    Security::flash('success', 'تم تأكيد البند البشري بنجاح وتحديث تقييم القواعد.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $routePath, $m)) {
+    Auth::requirePermission('orders.verify');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id']);
+    $rulesEngine->evaluate($orderId);
+    $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null, ['verified_count' => $cnt], 'تأكيد جماعي للبنود المستخرجة آلياً بعد المراجعة');
+    Security::flash('success', "تم تأكيد {$cnt} بند مستخرج آلياً بنجاح.");
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Trench Excavation Rows & Rules Calculation (R-04 .. R-11)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $trenchCalc->addTrenchRow($orderId, $_POST);
+    Security::flash('success', 'تمت إضافة صف الحفرية. اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/delete$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $trenchCalc->deleteTrenchRow($orderId, (int)$m[2]);
+    Security::flash('success', 'تم حذف صف الحفرية.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/calculate$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+    $res = $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', "تم حساب المقايسة بقواعد العقد الموحد (R-04..R-11) وتوليد {$res['generated']} بند مسعّر في بيان الأعمال.");
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Site Questions Answers (أسئلة الموقع)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $qKey = trim((string)($_POST['question_key'] ?? ''));
+    $code = trim((string)($_POST['item_code'] ?? ''));
+    $ans  = trim((string)($_POST['answer'] ?? 'no'));
+    $qty  = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
+    if ($qKey !== '' && $code !== '') {
+        $trenchCalc->saveSiteAnswer($orderId, $qKey, $code, $ans, $qty, $currentUser['id']);
+        $rulesEngine->evaluate($orderId);
+        Security::flash('success', $ans === 'yes' ? 'تم تسجيل الإجابة وإضافة البند إلى بيان الأعمال.' : 'تم تسجيل الإجابة «لا».');
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $existing = $trenchCalc->getSiteAnswers($orderId);
+    foreach (TrenchCalcEngine::siteQuestions() as $sq) {
+        if (!isset($existing[$sq['key']])) {
+            $trenchCalc->saveSiteAnswer($orderId, $sq['key'], $sq['item_code'], 'no', 0.0, $currentUser['id']);
+        }
+    }
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تم تسجيل «لا» لباقي أسئلة الموقع.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// Order Metadata Update (POST /orders/{id}/meta/update)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/update$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $before = $woRepo->findById($orderId);
+    $woRepo->updateMetadata($orderId, [
+        'wo_type'       => (string)($_POST['wo_type'] ?? ''),
+        'contract_no'   => (string)($_POST['contract_no'] ?? ''),
+        'price_year'    => (string)($_POST['price_year'] ?? '2026'),
+        'location'      => (string)($_POST['location'] ?? ''),
+        'project_name'  => (string)($_POST['project_name'] ?? ''),
+        'station_no'    => (string)($_POST['station_no'] ?? ''),
+        'region'        => (string)($_POST['region'] ?? 'جدة'),
+        'delivery_date' => (string)($_POST['delivery_date'] ?? ''),
+    ]);
+    $after = $woRepo->findById($orderId);
+    $auditLogger->log($orderId, 'order.meta_updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات أمر العمل والعقد وسنة الأسعار');
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تم تحديث بيانات أمر العمل والعقد وسنة الأسعار بنجاح.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+// Reprice Order BOQ according to Bound Contract Year 2026 vs 2021 (POST /orders/{id}/boq/reprice)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/reprice$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التسعير.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+    $res = $boqRepo->repriceForOrderContract($orderId, $order);
+    $rulesEngine->evaluate($orderId);
+    $auditLogger->log($orderId, 'boq.repriced', $currentUser['id'], Auth::role(), null, $res, "إعادة تسعير المقايسة حسب قائمة أسعار {$res['year']}");
+    $msg = "تمت إعادة تسعير {$res['updated']} بند حسب قائمة أسعار {$res['year']}.";
+    if ($res['missing_price'] > 0) {
+        $msg .= " (تنبيه: {$res['missing_price']} بند غير مسعّر في قائمة {$res['year']} وأُبقي فارغاً).";
+    }
+    Security::flash('success', $msg);
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Drawing Counts Rules D-01..D-07 (POST /orders/{id}/drawing-counts/save)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing-counts/save$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
+    $res = $trenchCalc->saveAndApplyDrawingCounts($orderId, $_POST, $currentUser['id']);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', "تم حفظ أعداد الكروكي وتطبيق قواعد D-02..D-07 ({$res['applied']} بند مضاف إلى بيان الأعمال).");
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// Quick SEC Extras: Micro-trenching, HDD, Cables, Joints (POST /orders/{id}/extras/save)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/extras/save$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    $res = $trenchCalc->addQuickSecExtras($orderId, $_POST, $currentUser['id']);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', $res['added'] > 0 ? "تمت إضافة {$res['added']} بند تمديد/حفر أفقي إلى بيان الأعمال." : 'لم يتم إدخال أي كميات موجبة.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Lab Test Certificate Items: Soil / Asphalt / Compaction (POST /orders/{id}/lab-tests/save)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    $res = $trenchCalc->addLabTestItems($orderId, $_POST, $currentUser['id']);
+    $rulesEngine->evaluate($orderId);
+    if ($res['added'] > 0) {
+        $auditLogger->log($orderId, 'boq.lab_tests_added', $currentUser['id'], Auth::role(), null, $res, 'إضافة بنود شهادة اختبارات التربة والإسفلت والدك');
+        Security::flash('success', "تمت إضافة {$res['added']} بند من شهادة اختبارات التربة والإسفلت إلى بيان الأعمال.");
+    } else {
+        Security::flash('info', 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Delete Work Order (POST /orders/{id}/delete — Admin only)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/delete$#', $routePath, $m)) {
+    Auth::requirePermission('orders.delete');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=log');
+    $before = $woRepo->findById($orderId);
+    $auditLogger->log(null, 'order.deleted', $currentUser['id'], Auth::role(), $before, null, 'حذف أمر عمل بواسطة مدير النظام');
+    $woRepo->deleteOrder($orderId, $rootDir);
+    Security::flash('success', 'تم حذف أمر العمل وجميع مرفقاته بنجاح.');
+    Helpers::redirect('/orders');
+}
+
+// Recorded Audit Decisions (سجّل قراراً)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/decisions/add$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $ruleCode = trim((string)($_POST['rule_code'] ?? ''));
+    $note     = trim((string)($_POST['decision_note'] ?? ''));
+    if ($ruleCode !== '' && $note !== '') {
+        $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
+        Security::flash('success', "تم توثيق قرارك على التنبيه ({$ruleCode}) في سجل التدقيق.");
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// New Version / Unlock Approved Work Order (POST /orders/{id}/new-version)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/new-version$#', $routePath, $m)) {
+    Auth::requirePermission('orders.reopen');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId);
+
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    $reason = Helpers::strSub(trim((string)($_POST['reason'] ?? '')), 0, 500);
+    $newVer = $woRepo->createNewVersion($orderId, $currentUser['id'], $reason);
+    $boqRepo->unlockForNewVersion($orderId);
+    $rulesEngine->evaluate($orderId);
+    $auditLogger->log($orderId, 'version.opened', $currentUser['id'], Auth::role(), ['version' => $order['version_no'] ?? 1], ['version' => $newVer], $reason);
+    Security::flash('success', "تم فتح الإصدار الجديد v{$newVer} وإعادة الأمر لحالة المراجعة للتعديل.");
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Task 3: BOQ Add / Update / Delete (locked when approved)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+
+    $catalogId = (int)($_POST['contract_item_id'] ?? 0);
+    $qty = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
+    $notes = Helpers::strSub(trim((string)($_POST['notes'] ?? '')), 0, 500);
+
+    if ($qty <= 0) {
+        Security::flash('error', 'يرجى إدخال كمية موجبة أكبر من صفر.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+
+    if ($catalogId > 0) {
+        $catItem = $catalogRepo->findById($catalogId);
+        if ($catItem === null) {
+            Security::flash('error', 'البند المختار غير موجود في الكتالوج.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }
+
+        $cOverride = CalculationEngine::parseNullableNumber((string)($_POST['contractor_unit_price'] ?? ''));
+        $sOverride = CalculationEngine::parseNullableNumber((string)($_POST['consultant_unit_price'] ?? ''));
+        $resolvedCPrice = $cOverride ?? CatalogRepository::resolvePriceForOrder($catItem, $order);
+        $resolvedSPrice = $sOverride ?? ($catItem['consultant_price'] !== null ? (float)$catItem['consultant_price'] : null);
+
+        $boqRepo->addItem($orderId, [
+            'contract_item_id'      => (int)$catItem['id'],
+            'item_code'             => (string)$catItem['item_code'],
+            'description'           => (string)$catItem['description'],
+            'unit'                  => (string)$catItem['unit'],
+            'quantity'              => $qty,
+            'contractor_unit_price' => $resolvedCPrice,
+            'consultant_unit_price' => $resolvedSPrice,
+            'source'                => 'manual',
+            'notes'                 => $notes,
+        ], $currentUser['id']);
+    } else {
+        $code = trim((string)($_POST['custom_code'] ?? ''));
+        $desc = trim((string)($_POST['custom_description'] ?? ''));
+        $unit = trim((string)($_POST['custom_unit'] ?? '')) ?: 'عدد';
+        $cPrice = CatalogRepository::parseNumber((string)($_POST['contractor_unit_price'] ?? '0'));
+        $sRaw = trim((string)($_POST['consultant_unit_price'] ?? ''));
+        $sPrice = $sRaw !== '' ? CatalogRepository::parseNumber($sRaw) : $cPrice;
+
+        if ($code === '' || $desc === '') {
+            Security::flash('error', 'اختر بنداً من كتالوج العقد الموحد أو أدخل كود ووصف البند المخصص.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }
+
+        $boqRepo->addItem($orderId, [
+            'contract_item_id'      => null,
+            'item_code'             => Helpers::strSub($code, 0, 40),
+            'description'           => Helpers::strSub($desc, 0, 500),
+            'unit'                  => Helpers::strSub($unit, 0, 40),
+            'quantity'              => $qty,
+            'contractor_unit_price' => max(0.0, $cPrice),
+            'consultant_unit_price' => max(0.0, $sPrice),
+            'source'                => 'manual',
+            'notes'                 => $notes,
+        ], $currentUser['id']);
+    }
+
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تمت إضافة البند إلى بيان الأعمال وتحديث الإجماليات.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $itemId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+
+    $qty = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
+    $cPrice = CatalogRepository::parseNumber((string)($_POST['contractor_unit_price'] ?? '0'));
+    $sPrice = CatalogRepository::parseNumber((string)($_POST['consultant_unit_price'] ?? '0'));
+    $notes = Helpers::strSub(trim((string)($_POST['notes'] ?? '')), 0, 500);
+
+    if ($qty <= 0) {
+        Security::flash('error', 'الكمية يجب أن تكون أكبر من صفر.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+
+    $boqRepo->updateItem($orderId, $itemId, $qty, max(0.0, $cPrice), max(0.0, $sPrice), $notes);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تم تحديث البند وإعادة حساب الإجماليات.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/delete$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $itemId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+
+    $boqRepo->deleteItem($orderId, $itemId);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تم حذف البند من بيان الأعمال.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Task 4, 5 & 8: Documents Upload, Download, Parse/OCR, Delete
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
+
+    if ($woRepo->findById($orderId) === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    $docType = trim((string)($_POST['doc_type'] ?? 'other'));
+    $file = $_FILES['document_file'] ?? [];
+
+    try {
+        $doc = $docRepo->storeUpload($orderId, $docType, is_array($file) ? $file : [], $currentUser['id']);
+        $filePath = $docRepo->getFilePath($doc);
+        $ext = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
+        $extraMsg = '';
+
+        // Auto-parse SAP or Quantity Calc Excel/CSV immediately on upload
+        if ($docType === 'sap_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
+            $res = $excelParser->parseSapFile($orderId, (int)$doc['id'], $filePath, $ext);
+            $summary = "تم استخراج {$res['imported']} مادة من صرفية SAP.";
+            $docRepo->updateParseStatus((int)$doc['id'], 'parsed', $summary);
+            $extraMsg = ' ' . $summary;
+        } elseif ($docType === 'qty_calc_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
+            $res = $excelParser->parseQtyCalcFile($orderId, (int)$doc['id'], $filePath, $ext);
+            $summary = "تم استخراج {$res['imported']} بند من نموذج حساب الكميات.";
+            $docRepo->updateParseStatus((int)$doc['id'], 'parsed', $summary);
+            $extraMsg = ' ' . $summary;
+        } elseif ($docType === 'sketch' && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+            $ocr = $ocrService->processDocument($orderId, $doc, $filePath);
+            $summary = 'OCR (' . $ocr['engine'] . '): '
+                . ($ocr['detected_wo_number'] ? 'أمر العمل ' . $ocr['detected_wo_number'] : 'لم يُلتقط رقم أمر العمل تلقائياً');
+            $docRepo->updateParseStatus((int)$doc['id'], 'ocr_done', $summary);
+            $extraMsg = ' تم تشغيل قراءة الكروكي تلقائياً.';
+        }
+
+        $rulesEngine->evaluate($orderId);
+        Security::flash('success', 'تم رفع الملف «' . $doc['original_name'] . '» بنجاح.' . $extraMsg);
+    } catch (Throwable $e) {
+        Security::flash('error', $e->getMessage());
+    }
+
+    Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+}
+
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/(download|view)$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $docId = (int)$m[2];
+    $mode = $m[3];
+    $doc = $docRepo->findById($orderId, $docId);
+    if ($doc === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'المستند غير موجود']);
+        exit;
+    }
+
+    $path = $docRepo->getFilePath($doc);
+    if (!is_file($path)) {
+        Security::flash('error', 'الملف غير موجود على القرص.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
+
+    $origName = (string)$doc['original_name'];
+    $disp = $mode === 'view' ? 'inline' : 'attachment';
+    header('Content-Type: ' . (string)$doc['mime_type']);
+    header('Content-Disposition: ' . $disp . '; filename="' . rawurlencode($origName) . '"; filename*=UTF-8\'\'' . rawurlencode($origName));
+    header('Content-Length: ' . (string)filesize($path));
+    readfile($path);
+    exit;
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/parse$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $docId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
+
+    $doc = $docRepo->findById($orderId, $docId);
+    if ($doc === null) {
+        Security::flash('error', 'المستند غير موجود.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
+
+    $path = $docRepo->getFilePath($doc);
+    $ext = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
+
+    try {
+        if ($doc['doc_type'] === 'sap_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
+            $res = $excelParser->parseSapFile($orderId, $docId, $path, $ext);
+            $summary = "تم استخراج {$res['imported']} مادة من صرفية SAP.";
+            $docRepo->updateParseStatus($docId, 'parsed', $summary);
+            Security::flash('success', $summary);
+        } elseif ($doc['doc_type'] === 'qty_calc_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
+            $res = $excelParser->parseQtyCalcFile($orderId, $docId, $path, $ext);
+            $summary = "تم استخراج {$res['imported']} بند من نموذج حساب الكميات.";
+            $docRepo->updateParseStatus($docId, 'parsed', $summary);
+            Security::flash('success', $summary);
+        } elseif (in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+            $ocr = $ocrService->processDocument($orderId, $doc, $path);
+            $summary = 'OCR (' . $ocr['engine'] . '): '
+                . ($ocr['detected_wo_number'] ? 'رقم الأمر ' . $ocr['detected_wo_number'] : 'جاهز للمراجعة اليدوية');
+            $docRepo->updateParseStatus($docId, 'ocr_done', $summary);
+            Security::flash('success', 'تم تشغيل قراءة OCR للمستند بنجاح.');
+        } else {
+            Security::flash('info', 'نوع هذا المستند لا يدعم القراءة التلقائية.');
+        }
+        $rulesEngine->evaluate($orderId);
+    } catch (Throwable $e) {
+        $docRepo->updateParseStatus($docId, 'failed', $e->getMessage());
+        Security::flash('error', 'تعذرت القراءة: ' . $e->getMessage());
+    }
+
+    Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-manual$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $docId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
+
+    $text = (string)($_POST['ocr_text'] ?? '');
+    $ocr = $ocrService->saveManualText($orderId, $docId, $text);
+    $summary = 'نص OCR مراجع يدوياً' . ($ocr['detected_wo_number'] ? ' — أمر العمل: ' . $ocr['detected_wo_number'] : '');
+    $docRepo->updateParseStatus($docId, 'ocr_done', $summary);
+    $rulesEngine->evaluate($orderId);
+
+    Security::flash('success', 'تم حفظ نص الـ OCR وإعادة تحليل البيانات المستخرجة.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-to-trench$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $docId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
+
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
+
+    $ocrStmt = $pdo->prepare('SELECT * FROM wo_ocr_results WHERE work_order_id = :wo AND document_id = :doc ORDER BY id DESC LIMIT 1');
+    $ocrStmt->execute([':wo' => $orderId, ':doc' => $docId]);
+    $ocrRow = $ocrStmt->fetch();
+    $addedRows = 0;
+
+    if (is_array($ocrRow)) {
+        $items = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
+        $suggested = OcrService::suggestTrenchRows($items);
+        foreach ($suggested['rows'] as $tRow) {
+            $trenchCalc->addTrenchRow($orderId, $tRow);
+            $addedRows++;
+        }
+        $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $addedRows, 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
+    }
+
+    Security::flash($addedRows > 0 ? 'success' : 'info', $addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/delete$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $docId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
+
+    $docRepo->delete($orderId, $docId);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تم حذف المستند.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+}
+
+// Task 5: Manual Materials & Qty Calc + Sync to BOQ
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/materials/add$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=materials');
+
+    $code = trim((string)($_POST['material_code'] ?? ''));
+    $desc = trim((string)($_POST['description'] ?? ''));
+    $unit = trim((string)($_POST['unit'] ?? '')) ?: 'عدد';
+    $disbursed = CatalogRepository::parseNumber((string)($_POST['disbursed_qty'] ?? '0'));
+    $returned = CatalogRepository::parseNumber((string)($_POST['returned_qty'] ?? '0'));
+    $cost = CatalogRepository::parseNumber((string)($_POST['unit_cost'] ?? '0'));
+    $notes = trim((string)($_POST['notes'] ?? ''));
+
+    if ($code === '' || $desc === '') {
+        Security::flash('error', 'رقم المادة والوصف حقول مطلوبة.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=materials');
+    }
+
+    $excelParser->addManualMaterial($orderId, $code, $desc, $unit, $disbursed, $returned, $cost, $notes);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تمت إضافة المادة إلى جدول صرفية SAP.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=materials');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/materials/([0-9]+)/delete$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=materials');
+    $excelParser->deleteMaterial($orderId, (int)$m[2]);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تم حذف المادة.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=materials');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/add$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+
+    $code = trim((string)($_POST['item_code'] ?? ''));
+    $desc = trim((string)($_POST['description'] ?? ''));
+    $unit = trim((string)($_POST['unit'] ?? '')) ?: 'م.ط';
+    $sketchQty = CatalogRepository::parseNumber((string)($_POST['sketch_qty'] ?? '0'));
+    $calcQty = CatalogRepository::parseNumber((string)($_POST['calc_qty'] ?? '0'));
+    $notes = trim((string)($_POST['notes'] ?? ''));
+
+    if ($code === '') {
+        Security::flash('error', 'رقم البند مطلوب.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+
+    if ($desc === '') {
+        $cat = $catalogRepo->findByCode($code);
+        $desc = $cat !== null ? (string)$cat['description'] : $code;
+        if ($cat !== null) {
+            $unit = (string)$cat['unit'];
+        }
+    }
+
+    $excelParser->addManualQtyRow($orderId, $code, $desc, $unit, $sketchQty, $calcQty, $notes);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تمت إضافة سطر حساب الكميات.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/([0-9]+)/delete$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $excelParser->deleteQtyRow($orderId, (int)$m[2]);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', 'تم حذف السطر من حساب الكميات.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/sync-boq$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+
+    $res = $excelParser->syncQtyCalcToBoq($orderId, $currentUser['id']);
+    $rulesEngine->evaluate($orderId);
+
+    if ($res['added'] === 0) {
+        Security::flash('info', 'لا توجد سطور بكميات موجبة لترحيلها إلى بيان الأعمال.');
+    } else {
+        $msg = "تم ترحيل {$res['added']} بند إلى بيان الأعمال وتسعيرها من كتالوج العقد الموحد.";
+        if ($res['unmatched'] > 0) {
+            $msg .= " (منها {$res['unmatched']} بند غير مسجل في الكتالوج ويحتاج تسعيراً يدوياً).";
+        }
+        Security::flash('success', $msg);
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Task 6: Re-run Rules Engine
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+
+    $eval = $rulesEngine->evaluate($orderId);
+    Security::flash('success', "تم إعادة فحص قواعد العقد الموحد بنجاح — نسبة الجاهزية: {$eval['score']}%.");
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// Task 7: Export Official "حساب كميات 2026" (.xlsx & Printable view)
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/xlsx$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    $binary = ExportService::buildOfficial2026Xlsx(
+        $order,
+        $boqRepo->listByOrder($orderId),
+        $excelParser->listMaterials($orderId),
+        $rulesEngine->listWarnings($orderId),
+        $woRepo->getStatusLog($orderId),
+        $excelParser->listQtyCalcRows($orderId),
+        $docRepo->listByOrder($orderId),
+        $lifecycleRp->findByOrder($orderId),
+        $trenchCalc->listTrenchRows($orderId)
+    );
+    $filename = 'حساب-كميات-وحزمة-HORUS-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
+    $sendXlsxDownload($filename, $binary);
+}
+
+// One-Click Smart Scenario Preset Builder (POST /orders/{id}/scenario/apply)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/scenario/apply$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    $scenario = trim((string)($_POST['scenario'] ?? 'mv_network_460'));
+    $res = $smartEngine->applyScenarioPreset($order, $scenario, $_POST, $trenchCalc, $currentUser['id'], Auth::role());
+    $rulesEngine->evaluate($orderId);
+    Security::flash(
+        'success',
+        "تم بناء المقايسة تلقائياً بقالب السيناريو الذكي: {$res['trench_items']} بنود حفريات وإعادة + {$res['work_items']} بنود كابلات واختبارات ومختبر — راجعها وأكّدها من المراجعة السريعة."
+    );
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// Full Official HORUS/Alsahly Printable Submission Forms Pack (GET /orders/{id}/export/full-pack)
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/full-pack$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+    $boqItems   = $boqRepo->listByOrder($orderId);
+    $documents  = $docRepo->listByOrder($orderId);
+    $trenchRows = $trenchCalc->listTrenchRows($orderId);
+    $materials  = $excelParser->listMaterials($orderId);
+
+    Helpers::render('orders/export_full_pack', [
+        'pageTitle'   => 'حزمة التسليم الرسمية الكاملة — أمر عمل #' . $order['wo_number'],
+        'order'       => $order,
+        'boqItems'    => $boqItems,
+        'materials'   => $materials,
+        'trenchRows'  => $trenchRows,
+        'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+    ], false);
+    exit;
+}
+
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/print$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    Helpers::render('orders/export_print', [
+        'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
+        'order'     => $order,
+        'boqItems'  => $boqRepo->listByOrder($orderId),
+        'materials' => $excelParser->listMaterials($orderId),
+        'warnings'  => $rulesEngine->listWarnings($orderId),
+        'logs'      => $woRepo->getStatusLog($orderId),
+        'lifecycle' => $lifecycleRp->findByOrder($orderId),
+    ], false);
+    exit;
+}
+
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/form155$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    $boqItems   = $boqRepo->listByOrder($orderId);
+    $documents  = $docRepo->listByOrder($orderId);
+    $trenchRows = $trenchCalc->listTrenchRows($orderId);
+    $materials  = $excelParser->listMaterials($orderId);
+
+    Helpers::render('orders/export_form155', [
+        'pageTitle'    => 'نموذج 155 وبطاقة تسليم الموقع — أمر عمل #' . $order['wo_number'],
+        'order'        => $order,
+        'boqItems'     => $boqItems,
+        'documents'    => $documents,
+        'pre155Audit'  => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+    ], false);
+    exit;
+}
+
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/certificate$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    Helpers::render('orders/export_certificate', [
+        'pageTitle' => 'شهادة المقايسة والمستخلص — أمر عمل #' . $order['wo_number'],
+        'order'     => $order,
+        'boqItems'  => $boqRepo->listByOrder($orderId),
+        'lifecycle' => $lifecycleRp->findByOrder($orderId),
+    ], false);
+    exit;
+}
+
+// Order Detail Page (GET /orders/{id})
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $order = $woRepo->findById($orderId);
+
+    if ($order === null) {
+        http_response_code(404);
+        Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+        exit;
+    }
+
+    $allowedTabs = ['review', 'documents', 'quantities', 'boq', 'materials', 'log'];
+    $activeTab = trim((string)($_GET['tab'] ?? 'review'));
+    if (!in_array($activeTab, $allowedTabs, true)) {
+        $activeTab = 'review';
+    }
+
+    $boqItems      = $boqRepo->listByOrder($orderId);
+    $documents     = $docRepo->listByOrder($orderId);
+    $materials     = $excelParser->listMaterials($orderId);
+    $sapMatched    = $sapRepo->listByWoNumber((string)$order['wo_number']);
+    $qtyRows       = $excelParser->listQtyCalcRows($orderId);
+    $trenchRows    = $trenchCalc->listTrenchRows($orderId);
+    $siteAnswers   = $trenchCalc->getSiteAnswers($orderId);
+    $warnings      = $rulesEngine->listWarnings($orderId);
+    $decisions     = $trenchCalc->listDecisions($orderId);
+    $ocrResults    = $ocrService->listByOrder($orderId);
+    $versions      = $trenchCalc->listVersions($orderId);
+    $drawingCounts = $trenchCalc->getDrawingCounts($orderId);
+    $contracts     = $woRepo->listContracts();
+    $logs          = $woRepo->getStatusLog($orderId);
+    $auditEvents   = $auditLogger->listByOrder($orderId);
+    $lifecycle     = $lifecycleRp->findByOrder($orderId);
+    $finSummary    = CalculationEngine::summarizeBoq(
+        $boqItems,
+        (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE),
+        (float)($order['deduction_amount'] ?? 0.0)
+    );
+    $nextStep      = CalculationEngine::recommendNextStep(
+        $order,
+        $documents,
+        $boqItems,
+        $warnings,
+        $lifecycle,
+        count($siteAnswers),
+        count(TrenchCalcEngine::siteQuestions())
+    );
+    $workflowSteps = BoqPreparationService::buildWorkflowStepper(
+        $order,
+        $documents,
+        $trenchRows,
+        $qtyRows,
+        $boqItems,
+        $warnings,
+        $lifecycle
+    );
+    $discrepancies         = BoqPreparationService::detectDiscrepancies($qtyRows, $boqItems);
+    $smartSuggestions      = $smartEngine->buildSuggestions($order, $boqItems, $materials, $sapMatched, $trenchRows, $ocrResults);
+    $reverseMatSuggestions = SmartSuggestionEngine::buildReverseMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
+    $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults);
+    $approvalAuthority     = SmartSuggestionEngine::approvalAuthority((float)($order['contractor_total'] ?? 0));
+    $catalog               = $catalogRepo->searchFast('', 40);
+    $readinessGate         = RulesEngine::buildReadinessGate($order, $documents, $boqItems, $qtyRows, $materials);
+    $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials);
+
+    $renderPage('orders/show', [
+        'pageTitle'             => 'أمر عمل #' . $order['wo_number'],
+        'order'                 => $order,
+        'boqItems'              => $boqItems,
+        'documents'             => $documents,
+        'materials'             => $materials,
+        'sapMatched'            => $sapMatched,
+        'qtyRows'               => $qtyRows,
+        'trenchRows'            => $trenchRows,
+        'siteAnswers'           => $siteAnswers,
+        'warnings'              => $warnings,
+        'decisions'             => $decisions,
+        'ocrResults'            => $ocrResults,
+        'versions'              => $versions,
+        'drawingCounts'         => $drawingCounts,
+        'contracts'             => $contracts,
+        'logs'                  => $logs,
+        'auditEvents'           => $auditEvents,
+        'lifecycle'             => $lifecycle,
+        'finSummary'            => $finSummary,
+        'nextStep'              => $nextStep,
+        'workflowSteps'         => $workflowSteps,
+        'discrepancies'         => $discrepancies,
+        'smartSuggestions'      => $smartSuggestions,
+        'reverseMatSuggestions' => $reverseMatSuggestions,
+        'cableAllowances'       => $cableAllowances,
+        'approvalAuthority'     => $approvalAuthority,
+        'catalog'               => $catalog,
+        'readinessGate'         => $readinessGate,
+        'pre155Audit'           => $pre155Audit,
+        'activeTab'             => $activeTab,
+    ], 'orders');
+    exit;
+}
+
+// Fallback 404
+http_response_code(404);
+Helpers::render('errors/404', ['pageTitle' => 'الصفحة غير موجودة']);

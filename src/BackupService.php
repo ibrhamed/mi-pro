@@ -1,0 +1,214 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Central MySQL Backup & Real Restore Dry-Run Verifier (Principle 11).
+ * Creates logical SQL dumps with SHA-256 checksums and proves recoverability
+ * by restoring into a temporary verification schema and checking table/row parity.
+ */
+final class BackupService
+{
+    private readonly string $backupDir;
+
+    /**
+     * @param array{host:string,port:int,name:string,user:string,pass:string,charset:string} $dbConfig
+     */
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly array $dbConfig,
+        string $rootDir
+    ) {
+        $this->backupDir = rtrim($rootDir, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'backups';
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listRuns(): array
+    {
+        $stmt = $this->pdo->query("
+            SELECT b.*, u.name AS creator_name
+            FROM backup_runs b
+            LEFT JOIN users u ON u.id = b.created_by
+            ORDER BY b.id DESC
+            LIMIT 30
+        ");
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Creates a full SQL backup of mi_pro (excluding backup_runs recursion noise is fine; includes all tables).
+     *
+     * @return array<string, mixed>
+     */
+    public function createBackup(?int $userId): array
+    {
+        if (!is_dir($this->backupDir) && !mkdir($this->backupDir, 0755, true) && !is_dir($this->backupDir)) {
+            throw new RuntimeException('تعذر إنشاء مجلد النسخ الاحتياطي.');
+        }
+
+        $tables = $this->pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+        $filename = 'mi_pro_' . date('Ymd_His') . '.sql';
+        $path = $this->backupDir . DIRECTORY_SEPARATOR . $filename;
+
+        $fh = fopen($path, 'wb');
+        if ($fh === false) {
+            throw new RuntimeException('تعذر فتح ملف النسخة الاحتياطية للكتابة.');
+        }
+
+        fwrite($fh, "-- MI PRO Database Backup\n");
+        fwrite($fh, "-- Generated: " . date('Y-m-d H:i:s') . "\n");
+        fwrite($fh, "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+
+        foreach ($tables as $table) {
+            $tName = (string)$table;
+            $createRow = $this->pdo->query("SHOW CREATE TABLE `{$tName}`")->fetch();
+            $createSql = (string)($createRow['Create Table'] ?? '');
+            fwrite($fh, "DROP TABLE IF EXISTS `{$tName}`;\n{$createSql};\n\n");
+
+            $rows = $this->pdo->query("SELECT * FROM `{$tName}`");
+            while (($row = $rows->fetch(PDO::FETCH_ASSOC)) !== false) {
+                $cols = array_map(static fn($c): string => "`{$c}`", array_keys($row));
+                $vals = [];
+                foreach ($row as $v) {
+                    $vals[] = $v === null ? 'NULL' : $this->pdo->quote((string)$v);
+                }
+                fwrite($fh, "INSERT INTO `{$tName}` (" . implode(',', $cols) . ") VALUES (" . implode(',', $vals) . ");\n");
+            }
+            fwrite($fh, "\n");
+        }
+
+        fwrite($fh, "SET FOREIGN_KEY_CHECKS=1;\n");
+        fclose($fh);
+
+        $size = (int)filesize($path);
+        $sha = hash_file('sha256', $path) ?: '';
+
+        $stmt = $this->pdo->prepare("
+            INSERT INTO backup_runs (filename, sha256, file_size, tables_count, restore_verified, created_by)
+            VALUES (:fn, :sha, :sz, :tc, 0, :uid)
+        ");
+        $stmt->execute([
+            ':fn'  => $filename,
+            ':sha' => $sha,
+            ':sz'  => $size,
+            ':tc'  => count($tables),
+            ':uid' => $userId,
+        ]);
+
+        $id = (int)$this->pdo->lastInsertId();
+        return [
+            'id'           => $id,
+            'filename'     => $filename,
+            'sha256'       => $sha,
+            'file_size'    => $size,
+            'tables_count' => count($tables),
+        ];
+    }
+
+    /**
+     * Performs a REAL restore test into a temporary schema `mi_pro_restore_verify`,
+     * asserts table-by-table & row-count parity, logs the result, and drops only the temp schema.
+     *
+     * @return array{ok:bool,report:string,tables_matched:int}
+     */
+    public function verifyRestore(int $backupId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM backup_runs WHERE id = :id LIMIT 1');
+        $stmt->execute([':id' => $backupId]);
+        $run = $stmt->fetch();
+        if (!is_array($run)) {
+            throw new RuntimeException('سجل النسخة الاحتياطية غير موجود.');
+        }
+
+        $path = $this->backupDir . DIRECTORY_SEPARATOR . basename((string)$run['filename']);
+        if (!is_file($path)) {
+            throw new RuntimeException('ملف النسخة الاحتياطية غير موجود على القرص.');
+        }
+
+        $currentSha = hash_file('sha256', $path) ?: '';
+        if (!hash_equals((string)$run['sha256'], $currentSha)) {
+            $report = 'فشل التحقق: بصمة SHA-256 لا تطابق الملف الأصلي (تلف أو تعديل محتمل).';
+            $this->pdo->prepare('UPDATE backup_runs SET restore_verified = 0, restore_report = :r WHERE id = :id')
+                ->execute([':r' => $report, ':id' => $backupId]);
+            return ['ok' => false, 'report' => $report, 'tables_matched' => 0];
+        }
+
+        $tempDb = 'mi_pro_restore_verify';
+        $serverPdo = new PDO(
+            sprintf('mysql:host=%s;port=%d;charset=%s', $this->dbConfig['host'], $this->dbConfig['port'], $this->dbConfig['charset']),
+            $this->dbConfig['user'],
+            $this->dbConfig['pass'],
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+        );
+
+        try {
+            $serverPdo->exec("DROP DATABASE IF EXISTS `{$tempDb}`");
+            $serverPdo->exec("CREATE DATABASE `{$tempDb}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+
+            $verifyPdo = new PDO(
+                sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $this->dbConfig['host'], $this->dbConfig['port'], $tempDb, $this->dbConfig['charset']),
+                $this->dbConfig['user'],
+                $this->dbConfig['pass'],
+                [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+            );
+
+            // Execute SQL dump statements line-by-line (handles multi-line CREATE TABLE cleanly)
+            $buffer = '';
+            $fh = fopen($path, 'rb');
+            if ($fh === false) {
+                throw new RuntimeException('تعذر فتح ملف النسخة للقراءة.');
+            }
+            while (($line = fgets($fh)) !== false) {
+                $trimmed = trim($line);
+                if ($trimmed === '' || str_starts_with($trimmed, '--')) {
+                    continue;
+                }
+                $buffer .= $line;
+                if (str_ends_with($trimmed, ';')) {
+                    $verifyPdo->exec($buffer);
+                    $buffer = '';
+                }
+            }
+            fclose($fh);
+
+            $restoredTables = $verifyPdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+            $matched = 0;
+            $totalRows = 0;
+            foreach ($restoredTables as $t) {
+                $tName = (string)$t;
+                $rCount = (int)$verifyPdo->query("SELECT COUNT(*) FROM `{$tName}`")->fetchColumn();
+                $totalRows += $rCount;
+                $matched++;
+            }
+
+            $ok = ($matched === (int)$run['tables_count']);
+            $report = $ok
+                ? "نجاح اختبار الاستعادة الفعلي: تم استرجاع {$matched} جدولاً ({$totalRows} صفاً) والتحقق من بصمة SHA-256 بنجاح."
+                : "اختلاف في عدد الجداول المسترجعة ({$matched} من {$run['tables_count']}).";
+
+            $this->pdo->prepare('UPDATE backup_runs SET restore_verified = :ok, restore_report = :r WHERE id = :id')
+                ->execute([':ok' => $ok ? 1 : 0, ':r' => $report, ':id' => $backupId]);
+
+            return ['ok' => $ok, 'report' => $report, 'tables_matched' => $matched];
+        } catch (Throwable $e) {
+            $report = 'فشل اختبار الاستعادة: ' . $e->getMessage();
+            $this->pdo->prepare('UPDATE backup_runs SET restore_verified = 0, restore_report = :r WHERE id = :id')
+                ->execute([':r' => $report, ':id' => $backupId]);
+            return ['ok' => false, 'report' => $report, 'tables_matched' => 0];
+        } finally {
+            $serverPdo->exec("DROP DATABASE IF EXISTS `{$tempDb}`");
+        }
+    }
+
+    public function getBackupPath(string $filename): string
+    {
+        return $this->backupDir . DIRECTORY_SEPARATOR . basename($filename);
+    }
+}

@@ -1,0 +1,776 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use Throwable;
+
+/**
+ * Unified Contract Trench & Reinstatement Rules Engine (R-04 .. R-11) + Site Questions.
+ * Converts trench rows from "طول الحفرية وعدد الكابلات" into priced 9-digit SEC BOQ items
+ * with explicit rule codes and calculation provenance formulas.
+ */
+final class TrenchCalcEngine
+{
+    public const STREET_LAYERS = [
+        'إسفلتي مصان',
+        'إسفلتي رئيسي / فرعي',
+        'إسفلتي ممرات',
+        'ترابي',
+        'بلاط',
+        'صبات',
+    ];
+
+    public const SOIL_TYPES = [
+        'عاديه',
+        'صخرية',
+        'يدوية',
+        'باستخدام نواتج الحفريه',
+        'صبة خرسانية',
+    ];
+
+    public const TILE_TYPES = [
+        '' => '— بدون بلاط —',
+        '306020003' => 'توريد وتركيب بلاط أرصفة خرساني (306020003)',
+        '306020005' => 'توريد وتركيب بلاط أرصفة سيراميك أو ميزايكو (306020005)',
+        '306020001' => 'خلع وإعادة تركيب بلاط انترلوك (306020001)',
+        '306020002' => 'توريد وتركيب بلاط انترلوك (306020002)',
+        '306020006' => 'توريد وتركيب بلاط رخام أو نوعية خاصة (306020006)',
+        '306020007' => 'بلاط المناطق التاريخية والمركزية (306020007)',
+    ];
+
+    public const SEC_REGIONS = [
+        'جدة', 'مكة المكرمة', 'المدينة المنورة', 'الطائف',
+        'مدينة الرياض', 'منطقة الرياض', 'القصيم', 'الخرج',
+        'حائل', 'الدوادمي', 'تبوك', 'الدمام', 'الأحساء',
+        'الشمالية', 'الجوف', 'الحدود الشمالية',
+    ];
+
+    /**
+     * Site Questions definitions (أسئلة الموقع) mapped to real SEC item codes.
+     *
+     * @return array<int, array{key:string,item_code:string,title:string,unit:string,hint:string}>
+     */
+    public static function siteQuestions(): array
+    {
+        return [
+            [
+                'key'       => 'gis_meter_survey',
+                'item_code' => '102000003',
+                'title'     => 'هل تم الرفع المساحي (GIS) للعدادات؟',
+                'unit'      => 'EA',
+                'hint'      => 'يُستخدم عادة في معاملات الإيصال والعدادات (402 / 804)',
+            ],
+            [
+                'key'       => 'gis_ug_equip',
+                'item_code' => '102000002',
+                'title'     => 'هل تم الرفع المساحي للمعدات الأرضية (كبائن / محولات / RMU)؟',
+                'unit'      => 'EA',
+                'hint'      => 'مطلوب عند تركيب أو تعديل معدات أرضية',
+            ],
+            [
+                'key'       => 'crossing_pipe_4',
+                'item_code' => '302010001',
+                'title'     => 'هل توجد مواسير تقاطعات جهد منخفض (4 بوصة)؟',
+                'unit'      => 'M',
+                'hint'      => 'أدخل الطول الإجمالي بالمتر الطولي إن وجدت تقاطعات',
+            ],
+            [
+                'key'       => 'crossing_pipe_6',
+                'item_code' => '302010002',
+                'title'     => 'هل توجد مواسير تقاطعات جهد متوسط (6 بوصة)؟',
+                'unit'      => 'M',
+                'hint'      => 'أدخل الطول الإجمالي بالمتر الطولي لتقاطعات الجهد المتوسط',
+            ],
+            [
+                'key'       => 'reinforced_concrete',
+                'item_code' => '306020010',
+                'title'     => 'هل تم تنفيذ صبة خرسانية مسلحة لحماية المسار؟',
+                'unit'      => 'M2',
+                'hint'      => 'المساحة بالمتر المربع عند الحاجة لحماية خرسانية',
+            ],
+        ];
+    }
+
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly CatalogRepository $catalogRepo,
+        private readonly BoqRepository $boqRepo
+    ) {
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listTrenchRows(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC');
+        $stmt->execute([':id' => $workOrderId]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    public function addTrenchRow(int $workOrderId, array $data): int
+    {
+        $stmt = $this->pdo->prepare("
+            INSERT INTO wo_trench_rows (
+                work_order_id, street_layer, soil_type, lv_cables, mv_cables,
+                length_m, protected_width, use_paver, tile_width, tile_type, notes
+            ) VALUES (
+                :wo_id, :layer, :soil, :lv, :mv,
+                :len, :pwidth, :paver, :twidth, :ttype, :notes
+            )
+        ");
+        $stmt->execute([
+            ':wo_id'  => $workOrderId,
+            ':layer'  => (string)($data['street_layer'] ?? 'إسفلتي رئيسي / فرعي'),
+            ':soil'   => (string)($data['soil_type'] ?? 'عاديه'),
+            ':lv'     => max(0, (int)($data['lv_cables'] ?? 0)),
+            ':mv'     => max(0, (int)($data['mv_cables'] ?? 0)),
+            ':len'    => max(0.0, round((float)($data['length_m'] ?? 0), 2)),
+            ':pwidth' => max(0.0, round((float)($data['protected_width'] ?? 0), 2)),
+            ':paver'  => !empty($data['use_paver']) ? 1 : 0,
+            ':twidth' => max(0.0, round((float)($data['tile_width'] ?? 0), 2)),
+            ':ttype'  => (string)($data['tile_type'] ?? ''),
+            ':notes'  => trim((string)($data['notes'] ?? '')) ?: null,
+        ]);
+        return (int)$this->pdo->lastInsertId();
+    }
+
+    public function deleteTrenchRow(int $workOrderId, int $rowId): void
+    {
+        $stmt = $this->pdo->prepare('DELETE FROM wo_trench_rows WHERE id = :id AND work_order_id = :wo_id');
+        $stmt->execute([':id' => $rowId, ':wo_id' => $workOrderId]);
+    }
+
+    /**
+     * Official SEC Handbook §9-1 trench width from cable count (meters).
+     */
+    public static function lvWidth(int $lv): float
+    {
+        if ($lv <= 0) {
+            return 0.0;
+        }
+        return match ($lv) {
+            1, 2, 3 => 0.40,
+            4       => 0.50,
+            5       => 0.60,
+            6       => 0.70,
+            default => round(0.70 + 0.10 * ($lv - 6), 2),
+        };
+    }
+
+    public static function mvWidth(int $mv): float
+    {
+        if ($mv <= 0) {
+            return 0.0;
+        }
+        return match ($mv) {
+            1       => 0.40,
+            2       => 0.60,
+            3       => 0.90,
+            4       => 1.20,
+            5       => 1.50,
+            6       => 1.80,
+            default => round(0.30 * $mv, 2),
+        };
+    }
+
+    /**
+     * Official SEC Handbook §9-5 percentage-surcharge base rates (Jeddah 2026 & 2021).
+     *
+     * @return array{lv13:float,lv4p:float,mv1:float,mv2:float,mv3:float,mv4p:float,m3:float}
+     */
+    private static function surchargeRates(int $year, string $surfaceGroup): array
+    {
+        $table = [
+            2021 => [
+                'asphalt' => ['lv13' => 72.0,  'lv4p' => 87.0,  'mv1' => 69.0, 'mv2' => 86.0,  'mv3' => 110.0, 'mv4p' => 133.0, 'm3' => 158.0],
+                'earth'   => ['lv13' => 45.0,  'lv4p' => 58.0,  'mv1' => 46.0, 'mv2' => 59.0,  'mv3' => 75.0,  'mv4p' => 93.0,  'm3' => 114.0],
+                'alley'   => ['lv13' => 51.0,  'lv4p' => 65.0,  'mv1' => 52.0, 'mv2' => 69.0,  'mv3' => 85.0,  'mv4p' => 103.0, 'm3' => 126.0],
+            ],
+            2026 => [
+                'asphalt' => ['lv13' => 103.0, 'lv4p' => 125.0, 'mv1' => 99.0, 'mv2' => 123.0, 'mv3' => 158.0, 'mv4p' => 191.0, 'm3' => 227.0],
+                'earth'   => ['lv13' => 65.0,  'lv4p' => 83.0,  'mv1' => 66.0, 'mv2' => 85.0,  'mv3' => 108.0, 'mv4p' => 134.0, 'm3' => 164.0],
+                'alley'   => ['lv13' => 73.0,  'lv4p' => 93.0,  'mv1' => 75.0, 'mv2' => 99.0,  'mv3' => 122.0, 'mv4p' => 148.0, 'm3' => 181.0],
+            ],
+        ];
+        $y = $year === 2021 ? 2021 : 2026;
+        return $table[$y][$surfaceGroup] ?? $table[$y]['asphalt'];
+    }
+
+    /**
+     * Applies Official SEC Unified Contract Rules (§9-1..§9-6 / R-04..R-11) on all trench rows,
+     * replacing previous rule-generated ('rules') BOQ items and recalculating totals.
+     * Verified against the Official SEC Handbook Page 8 Solved Example (74,302.00 / 5,131.20 SAR).
+     *
+     * @return array{generated:int}
+     */
+    public function calculateAndSyncBoq(int $workOrderId, int $userId): array
+    {
+        $rows = $this->listTrenchRows($workOrderId);
+        if ($rows === []) {
+            return ['generated' => 0];
+        }
+
+        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $orderStmt->execute([':id' => $workOrderId]);
+        $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+        $priceYear = CatalogRepository::detectPriceYear($order);
+
+        // Accumulate quantities per SEC item code with exact formula lines
+        /** @var array<string, array{qty:float,rules:array<int,string>,formulas:array<int,string>}> $acc */
+        $acc = [];
+        $push = static function (string $code, float $qty, string $rule, string $formula) use (&$acc): void {
+            if ($qty <= 0) {
+                return;
+            }
+            if (!isset($acc[$code])) {
+                $acc[$code] = ['qty' => 0.0, 'rules' => [], 'formulas' => []];
+            }
+            $acc[$code]['qty'] = round($acc[$code]['qty'] + $qty, 3);
+            if (!in_array($rule, $acc[$code]['rules'], true)) {
+                $acc[$code]['rules'][] = $rule;
+            }
+            $acc[$code]['formulas'][] = $formula;
+        };
+
+        foreach ($rows as $idx => $r) {
+            $rowNum = $idx + 1;
+            $layer  = (string)$r['street_layer'];
+            $soil   = (string)$r['soil_type'];
+            $lv     = max(0, (int)$r['lv_cables']);
+            $mv     = max(0, (int)$r['mv_cables']);
+            $len    = (float)$r['length_m'];
+            $pWidth = (float)$r['protected_width'];
+            $paver  = ((int)$r['use_paver']) === 1;
+            $tWidth = (float)$r['tile_width'];
+            $tType  = (string)$r['tile_type'];
+
+            if ($len <= 0 || ($lv === 0 && $mv === 0)) {
+                continue;
+            }
+
+            $isMainOrProt = in_array($layer, ['إسفلتي مصان', 'إسفلتي رئيسي / فرعي'], true);
+            $isProtected  = ($layer === 'إسفلتي مصان');
+            $isMain       = ($layer === 'إسفلتي رئيسي / فرعي');
+            $isAlley      = ($layer === 'إسفلتي ممرات');
+            $isTile       = ($layer === 'بلاط');
+            $isConcrete   = ($layer === 'صبات' || $soil === 'صبة خرسانية');
+            $useBackfill  = ($soil === 'باستخدام نواتج الحفريه');
+            $isManual     = ($soil === 'يدوية');
+            $isRocky      = ($soil === 'صخرية');
+
+            // §9-1: Exact trench width = LV width + MV width (supports combined LV+MV trenches!)
+            $wLv = self::lvWidth($lv);
+            $wMv = self::mvWidth($mv);
+            $trenchWidth = round($wLv + $wMv, 2);
+
+            // Surface group for linear trenching & surcharge rates
+            $surfaceGroup = ($isMainOrProt && !$useBackfill && !$isConcrete)
+                ? 'asphalt'
+                : ($isAlley ? 'alley' : 'earth');
+            $rates = self::surchargeRates($priceYear, $surfaceGroup);
+            $lvLinearRate = 0.0;
+            $mvLinearRate = 0.0;
+            $extraM3Total = 0.0;
+
+            if ($isManual) {
+                // §9-4: Manual excavation (301030001) = 0.65 × wLv × len + 0.80 × wMv × len
+                $handVol = round((0.65 * $wLv + 0.80 * $wMv) * $len, 3);
+                $push('301030001', $handVol, 'R-09', "R-09 · صف {$rowNum}: حفر يدوي (0.65×{$wLv} + 0.80×{$wMv}) × {$len} = {$handVol} م3");
+            } else {
+                // §9-2: Linear trenching — BOTH LV and MV are billed when present in the same trench!
+                if ($lv > 0) {
+                    $lvIs4 = ($lv >= 4);
+                    $lvLinearRate = $lvIs4 ? $rates['lv4p'] : $rates['lv13'];
+                    if ($surfaceGroup === 'asphalt') {
+                        $lvCode = $lvIs4 ? '301010108' : '301010107';
+                    } elseif ($surfaceGroup === 'alley') {
+                        $lvCode = $lvIs4 ? '301010104' : '301010103';
+                    } else {
+                        $lvCode = $lvIs4 ? '301010102' : '301010101';
+                    }
+                    $push($lvCode, $len, 'R-04', "R-04 · صف {$rowNum}: {$layer} / {$soil} — منخفض ({$lv} كابل) × {$len} م");
+
+                    // §9-4: Extra cubic meters for LV >= 5 cables: 0.065 × (lv - 4) × len
+                    if ($lv >= 5) {
+                        $extraLvM3 = round(0.065 * ($lv - 4) * $len, 3);
+                        $extraM3Total = round($extraM3Total + $extraLvM3, 3);
+                        $cubCode = $surfaceGroup === 'asphalt' ? '301010304' : ($surfaceGroup === 'alley' ? '301010302' : '301010301');
+                        $push($cubCode, $extraLvM3, 'R-05', "R-05 · صف {$rowNum}: حفر تكعيبي LV ({$lv}-4) × 0.065 × {$len} = {$extraLvM3} م3");
+                    }
+                }
+
+                if ($mv > 0) {
+                    $mvCapped = min(4, $mv);
+                    $mvLinearRate = match ($mvCapped) {
+                        1 => $rates['mv1'], 2 => $rates['mv2'], 3 => $rates['mv3'], default => $rates['mv4p']
+                    };
+                    if ($surfaceGroup === 'asphalt') {
+                        $mvCode = match ($mvCapped) {
+                            1 => '301010213', 2 => '301010214', 3 => '301010215', default => '301010216'
+                        };
+                    } elseif ($surfaceGroup === 'alley') {
+                        $mvCode = match ($mvCapped) {
+                            1 => '301010205', 2 => '301010206', 3 => '301010207', default => '301010208'
+                        };
+                    } else {
+                        $mvCode = match ($mvCapped) {
+                            1 => '301010201', 2 => '301010202', 3 => '301010203', default => '301010204'
+                        };
+                    }
+                    $push($mvCode, $len, 'R-04', "R-04 · صف {$rowNum}: {$layer} / {$soil} — متوسط ({$mvCapped} كابل) × {$len} م");
+
+                    // §9-4: Extra cubic meters for MV >= 5 cables: 0.24 × (mv - 4) × len
+                    if ($mv >= 5) {
+                        $extraMvM3 = round(0.24 * ($mv - 4) * $len, 3);
+                        $extraM3Total = round($extraM3Total + $extraMvM3, 3);
+                        $cubCode = $surfaceGroup === 'asphalt' ? '301010304' : ($surfaceGroup === 'alley' ? '301010302' : '301010301');
+                        $push($cubCode, $extraMvM3, 'R-05', "R-05 · صف {$rowNum}: حفر تكعيبي MV ({$mv}-4) × 0.24 × {$len} = {$extraMvM3} م3");
+                    }
+                }
+            }
+
+            // §9-3: Asphalt Reinstatement, Main/Protected Milling & Paver Surcharge
+            if ($isMainOrProt && !$isConcrete) {
+                $asphaltArea = round($trenchWidth * $len, 2);
+                $push('306010001', $asphaltArea, 'R-06', "R-06 · صف {$rowNum}: إعادة سفلتة عرض {$trenchWidth} × طول {$len} = {$asphaltArea} م2");
+
+                if ($isMain && $trenchWidth < 1.0) {
+                    $mainMill = round((1.0 - $trenchWidth) * $len, 2);
+                    $push('306010004', $mainMill, 'R-07', "R-07 · صف {$rowNum}: كشط رئيسي/فرعي (1 − {$trenchWidth}) × {$len} = {$mainMill} م2");
+                } elseif ($isProtected && $pWidth > 1.0 && $pWidth > $trenchWidth) {
+                    $protMill = round(($pWidth - $trenchWidth) * $len, 2);
+                    $millCode = $priceYear === 2021 ? '306010004' : '306010005';
+                    $push($millCode, $protMill, 'R-07', "R-07 · صف {$rowNum}: كشط مصان ({$pWidth} − {$trenchWidth}) × {$len} = {$protMill} م2");
+                }
+
+                if ($paver && $trenchWidth > 1.0) {
+                    $paverArea = round(($trenchWidth - 1.0) * $len, 2);
+                    $push('306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
+                }
+            } elseif ($isAlley && $priceYear === 2021) {
+                $alleyArea = round($trenchWidth * $len, 2);
+                $push('306020008', $alleyArea, 'R-06', "R-06 · صف {$rowNum}: إعادة إسفلت ممرات (عقد 2021) {$trenchWidth} × {$len} = {$alleyArea} م2");
+            } elseif ($isConcrete) {
+                $concArea = round($trenchWidth * $len, 2);
+                $push('306020009', $concArea, 'R-06', "R-06 · صف {$rowNum}: إعادة صبة خرسانية {$trenchWidth} × {$len} = {$concArea} م2");
+            }
+
+            // §9-5: Percentage Surcharge Items (quantity = SAR base amount, NOT meters!)
+            if (!$isManual) {
+                $baseSar = round(($lvLinearRate + $mvLinearRate) * $len + ($extraM3Total * $rates['m3']), 2);
+                if ($isRocky && $baseSar > 0) {
+                    $push('301010307', $baseSar, 'R-09', "R-09 · صف {$rowNum}: أساس النسبة الصخرية = ({$lvLinearRate}+{$mvLinearRate})×{$len} + {$extraM3Total}×{$rates['m3']} = {$baseSar} ر.س");
+                } elseif (($isTile && $useBackfill) || $isConcrete) {
+                    $earthRates = self::surchargeRates($priceYear, 'earth');
+                    $eLvRate = $lv > 0 ? ($lv >= 4 ? $earthRates['lv4p'] : $earthRates['lv13']) : 0.0;
+                    $eMvRate = $mv > 0 ? match (min(4, $mv)) { 1 => $earthRates['mv1'], 2 => $earthRates['mv2'], 3 => $earthRates['mv3'], default => $earthRates['mv4p'] } : 0.0;
+                    $tileBaseSar = round(($eLvRate + $eMvRate) * $len + ($extraM3Total * $earthRates['m3']), 2);
+                    if ($tileBaseSar > 0) {
+                        $push('301010308', $tileBaseSar, 'R-09', "R-09 · صف {$rowNum}: أساس نسبة البلاط/الصبة (أسعار ترابي {$priceYear}) = {$tileBaseSar} ر.س");
+                    }
+                }
+            }
+
+            // §9-6: Tile Reinstatement + Curbs (306020012 = trenchWidth per official model)
+            if ($tType !== '' && ($tWidth > 0 || $isTile)) {
+                $effTileW = $tWidth > 0 ? $tWidth : $trenchWidth;
+                $tileArea = round($effTileW * $len, 2);
+                $push($tType, $tileArea, 'R-11', "R-11 · صف {$rowNum}: إعادة بلاط عرض {$effTileW} × {$len} = {$tileArea} م2");
+                $push('306020012', $trenchWidth, 'R-11', "R-11 · صف {$rowNum}: بردورات أرصفة (عرض الخندق {$trenchWidth} م حسب النموذج الرسمي)");
+            }
+        }
+
+        // Remove previous rule-generated rows and insert fresh calculated rows
+        $del = $this->pdo->prepare("DELETE FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules'");
+        $del->execute([':wo_id' => $workOrderId]);
+
+        $generated = 0;
+        foreach ($acc as $code => $info) {
+            $codeStr = (string)$code;
+            $ci = $this->catalogRepo->findByCode($codeStr);
+            $formulaSummary = implode(' | ', $info['formulas']);
+            $ruleTag = implode(',', $info['rules']);
+            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
+            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
+
+            $this->boqRepo->addItem($workOrderId, [
+                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
+                'item_code'             => $codeStr,
+                'description'           => $ci !== null ? (string)$ci['description'] : "بند عقد موحد {$codeStr}",
+                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'M',
+                'quantity'              => $info['qty'],
+                'contractor_unit_price' => $cPrice,
+                'consultant_unit_price' => $sPrice,
+                'source'                => 'rules',
+                'source_ref'            => 'توليد آلي بقواعد الحفريات ' . $ruleTag,
+                'notes'                 => "[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
+            ], $userId);
+            $generated++;
+        }
+
+        return ['generated' => $generated];
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public function getSiteAnswers(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT a.*, u.name AS user_name
+            FROM wo_site_answers a
+            LEFT JOIN users u ON u.id = a.answered_by
+            WHERE a.work_order_id = :wo_id
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+        $map = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $map[(string)$row['question_key']] = $row;
+        }
+        return $map;
+    }
+
+    public function saveSiteAnswer(
+        int $workOrderId,
+        string $questionKey,
+        string $itemCode,
+        string $answer,
+        float $quantity,
+        int $userId
+    ): void {
+        $stmt = $this->pdo->prepare("
+            INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by)
+            VALUES (:wo_id, :qkey, :code, :ans, :qty, :uid)
+            ON DUPLICATE KEY UPDATE
+                answer = VALUES(answer),
+                quantity = VALUES(quantity),
+                answered_by = VALUES(answered_by)
+        ");
+        $stmt->execute([
+            ':wo_id' => $workOrderId,
+            ':qkey'  => $questionKey,
+            ':code'  => $itemCode,
+            ':ans'   => $answer === 'yes' ? 'yes' : 'no',
+            ':qty'   => $answer === 'yes' ? max(0.0, round($quantity, 3)) : 0.0,
+            ':uid'   => $userId,
+        ]);
+
+        // If answered YES with positive quantity, add/update corresponding BOQ item
+        if ($answer === 'yes' && $quantity > 0) {
+            $ci = $this->catalogRepo->findByCode($itemCode);
+            $this->boqRepo->addItem($workOrderId, [
+                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
+                'item_code'             => $itemCode,
+                'description'           => $ci !== null ? (string)$ci['description'] : "بند سؤال الموقع {$itemCode}",
+                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'EA',
+                'quantity'              => $quantity,
+                'contractor_unit_price' => $ci !== null ? (float)$ci['contractor_price'] : 0.0,
+                'consultant_unit_price' => $ci !== null ? (float)$ci['consultant_price'] : 0.0,
+                'source'                => 'manual',
+                'notes'                 => 'مضاف من أسئلة الموقع (' . $questionKey . ')',
+            ], $userId);
+        }
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listDecisions(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT d.*, u.name AS user_name
+            FROM wo_decisions d
+            LEFT JOIN users u ON u.id = d.user_id
+            WHERE d.work_order_id = :wo_id
+            ORDER BY d.created_at DESC
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+        return $stmt->fetchAll();
+    }
+
+    public function recordDecision(int $workOrderId, string $ruleCode, string $note, int $userId): void
+    {
+        $stmt = $this->pdo->prepare("
+            INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id)
+            VALUES (:wo_id, :code, :note, :uid)
+        ");
+        $stmt->execute([
+            ':wo_id' => $workOrderId,
+            ':code'  => Helpers::strSub($ruleCode, 0, 20),
+            ':note'  => Helpers::strSub($note, 0, 1000),
+            ':uid'   => $userId,
+        ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listVersions(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT v.*, u.name AS approver_name
+            FROM wo_versions v
+            LEFT JOIN users u ON u.id = v.approved_by
+            WHERE v.work_order_id = :wo_id
+            ORDER BY v.version_no DESC, v.id DESC
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Gets saved drawing counts (D-01..D-07) for a work order.
+     *
+     * @return array<string, int>
+     */
+    public function getDrawingCounts(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM wo_drawing_counts WHERE work_order_id = :id LIMIT 1');
+        $stmt->execute([':id' => $workOrderId]);
+        $row = $stmt->fetch();
+        return [
+            'lv_70_feeders'  => (int)($row['lv_70_feeders'] ?? 0),
+            'lv_185_feeders' => (int)($row['lv_185_feeders'] ?? 0),
+            'lv_300_feeders' => (int)($row['lv_300_feeders'] ?? 0),
+            'pillars_count'  => (int)($row['pillars_count'] ?? 0),
+            'mv_500_joints'  => (int)($row['mv_500_joints'] ?? 0),
+            'mv_500_terms'   => (int)($row['mv_500_terms'] ?? 0),
+            'mv_tests_count' => (int)($row['mv_tests_count'] ?? 0),
+        ];
+    }
+
+    /**
+     * Saves drawing counts and applies rules D-02, D-03, D-04, D-07 into BOQ items.
+     *
+     * @param array<string, mixed> $post
+     * @return array{applied:int}
+     */
+    public function saveAndApplyDrawingCounts(int $workOrderId, array $post, int $userId): array
+    {
+        $lv70   = max(0, (int)($post['lv_70_feeders'] ?? 0));
+        $lv185  = max(0, (int)($post['lv_185_feeders'] ?? 0));
+        $lv300  = max(0, (int)($post['lv_300_feeders'] ?? 0));
+        $pil    = max(0, (int)($post['pillars_count'] ?? 0));
+        $mvSp   = max(0, (int)($post['mv_500_joints'] ?? 0));
+        $mvTerm = max(0, (int)($post['mv_500_terms'] ?? 0));
+        $mvTest = max(0, (int)($post['mv_tests_count'] ?? 0));
+
+        $stmt = $this->pdo->prepare("
+            INSERT INTO wo_drawing_counts (
+                work_order_id, lv_70_feeders, lv_185_feeders, lv_300_feeders,
+                pillars_count, mv_500_joints, mv_500_terms, mv_tests_count
+            ) VALUES (
+                :wo, :l70, :l185, :l300, :pil, :sp, :tm, :tst
+            )
+            ON DUPLICATE KEY UPDATE
+                lv_70_feeders = VALUES(lv_70_feeders),
+                lv_185_feeders = VALUES(lv_185_feeders),
+                lv_300_feeders = VALUES(lv_300_feeders),
+                pillars_count = VALUES(pillars_count),
+                mv_500_joints = VALUES(mv_500_joints),
+                mv_500_terms = VALUES(mv_500_terms),
+                mv_tests_count = VALUES(mv_tests_count)
+        ");
+        $stmt->execute([
+            ':wo'   => $workOrderId,
+            ':l70'  => $lv70,
+            ':l185' => $lv185,
+            ':l300' => $lv300,
+            ':pil'  => $pil,
+            ':sp'   => $mvSp,
+            ':tm'   => $mvTerm,
+            ':tst'  => $mvTest,
+        ]);
+
+        // Replace previous drawing-rule ('ocr') BOQ items cleanly
+        $this->pdo->prepare("DELETE FROM wo_boq_items WHERE work_order_id = :wo AND source = 'ocr'")
+            ->execute([':wo' => $workOrderId]);
+
+        $derived = [];
+        // D-02: LV terminations = count × 2
+        if ($lv70 + $lv185 > 0) {
+            $q = ($lv70 + $lv185) * 2;
+            $derived['305010301'] = [$q, "[D-02] نهايات جهد منخفض (70/185): (" . ($lv70 + $lv185) . ") × 2 نهاية = {$q}"];
+        }
+        if ($lv300 + $pil > 0) {
+            $q = ($lv300 + $pil) * 2;
+            $derived['305010302'] = [$q, "[D-02] نهايات جهد منخفض (300/كبائن): (" . ($lv300 + $pil) . ") × 2 نهاية = {$q}"];
+        }
+        // D-03: MV 13.8kV 500 joints
+        if ($mvSp > 0) {
+            $derived['305020102'] = [$mvSp, "[D-03] لحامات جهد متوسط 13.8 ك.ف (500) من خانة SP بالرسم = {$mvSp}"];
+        }
+        // D-04: MV 13.8kV 500 terminations
+        if ($mvTerm > 0) {
+            $derived['305020402'] = [$mvTerm, "[D-04] نهايات جهد متوسط 13.8 ك.ف (500) من أطقم النهايات = {$mvTerm}"];
+        }
+        // D-07: MV cable testing (Hi-Pot / Megger)
+        if ($mvTest > 0) {
+            $derived['701000001'] = [$mvTest, "[D-07] اختبارات مسارات كابلات الجهد المتوسط المتصلة على الرسم = {$mvTest}"];
+        }
+
+        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $orderStmt->execute([':id' => $workOrderId]);
+        $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+
+        $applied = 0;
+        foreach ($derived as $code => [$qty, $note]) {
+            $codeStr = (string)$code;
+            $ci = $this->catalogRepo->findByCode($codeStr);
+            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
+            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
+            $this->boqRepo->addItem($workOrderId, [
+                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
+                'item_code'             => $codeStr,
+                'description'           => $ci !== null ? (string)$ci['description'] : "بند قاعدة كروكي {$codeStr}",
+                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'EA',
+                'quantity'              => (float)$qty,
+                'contractor_unit_price' => $cPrice,
+                'consultant_unit_price' => $sPrice,
+                'source'                => 'ocr',
+                'source_ref'            => 'أعداد الكروكي D-01..D-07',
+                'notes'                 => $note,
+            ], $userId);
+            $applied++;
+        }
+
+        return ['applied' => $applied];
+    }
+
+    /**
+     * Quick-entry for cables, HDD horizontal drilling, micro-trenching, joints & terminations (Tab 3).
+     *
+     * @param array<string, mixed> $post
+     * @return array{added:int}
+     */
+    public function addQuickSecExtras(int $workOrderId, array $post, int $userId): array
+    {
+        $map = [
+            '301020001' => 'حفرية دقيقة جهد منخفض (م)',
+            '301020002' => 'حفرية دقيقة جهد متوسط (م)',
+            '302020001' => 'حفر أفقي HDD — 1 ماسورة',
+            '302020002' => 'حفر أفقي HDD — 2 ماسورة',
+            '302020003' => 'حفر أفقي HDD — 4 ماسورة',
+            '302020004' => 'حفر أفقي HDD — 6 ماسورة',
+            '304010101' => 'تمديد كابل جهد منخفض 185 مم2',
+            '304010102' => 'تمديد كابل جهد منخفض 300 مم2',
+            '304010201' => 'تمديد كابل جهد متوسط 185/300 مم2',
+            '304010202' => 'تمديد كابل جهد متوسط 500 مم2',
+            '305020102' => 'لحامات جهد متوسط 500 مم2 (13.8 ك.ف)',
+            '305020402' => 'نهايات جهد متوسط 500 مم2 (13.8 ك.ف)',
+        ];
+
+        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $orderStmt->execute([':id' => $workOrderId]);
+        $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+
+        $added = 0;
+        foreach ($map as $code => $label) {
+            $raw = $post['extra_' . $code] ?? '';
+            $qty = CalculationEngine::parseNullableNumber((string)$raw);
+            if ($qty === null || $qty <= 0) {
+                continue;
+            }
+            $codeStr = (string)$code;
+            $ci = $this->catalogRepo->findByCode($codeStr);
+            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
+            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
+            $this->boqRepo->addItem($workOrderId, [
+                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
+                'item_code'             => $codeStr,
+                'description'           => $ci !== null ? (string)$ci['description'] : $label,
+                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'M',
+                'quantity'              => $qty,
+                'contractor_unit_price' => $cPrice,
+                'consultant_unit_price' => $sPrice,
+                'source'                => 'calc_excel',
+                'source_ref'            => 'إدخال مباشر من حساب الكميات',
+                'notes'                 => "[R-14] إدخال مباشر من نموذج حساب الكميات ({$label})",
+            ], $userId);
+            $added++;
+        }
+
+        return ['added' => $added];
+    }
+
+    /**
+     * Quick-entry for SEC Soil, Asphalt & Compaction Lab Tests Certificate (شهادة اختبارات التربة والإسفلت).
+     *
+     * @param array<string, mixed> $post
+     * @return array{added:int}
+     */
+    public function addLabTestItems(int $workOrderId, array $post, int $userId): array
+    {
+        $labMap = [
+            '307010005' => 'اختبار دك التربة للكثافة الحقلية',
+            '307010001' => 'تصنيف التربة (التدريج الحبيبي - حدود أتربرج)',
+            '307010002' => 'الكثافة القصوى للتربة (بروكتر Proctor)',
+            '307020001' => 'تقييم الرش لمادتي MC1 / RC2',
+            '307040001' => 'اختبار دك الإسفلت بأخذ قوالب إسفلتية / الجهاز النووي',
+            '307040002' => 'تعيين نسبة الإسفلت والتدرج الحبيبي',
+            '307040003' => 'اختبار مارشال (الثبات - الانسياب - الكثافة القصوى Gmm)',
+            '307030001' => 'اختبار هبوط الخرسانة مع قياس درجة الحرارة',
+            '307030002' => 'إعداد القوالب الخرسانية وصبها مع الكسر',
+        ];
+
+        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $orderStmt->execute([':id' => $workOrderId]);
+        $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+
+        $added = 0;
+        foreach ($labMap as $code => $label) {
+            $raw = $post['lab_' . $code] ?? '';
+            $qty = CalculationEngine::parseNullableNumber((string)$raw);
+            if ($qty === null || $qty <= 0) {
+                continue;
+            }
+            $codeStr = (string)$code;
+            $ci = $this->catalogRepo->findByCode($codeStr);
+            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
+            $sPrice = ($ci !== null && $ci['consultant_price'] !== null) ? (float)$ci['consultant_price'] : null;
+
+            $this->boqRepo->addItem($workOrderId, [
+                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
+                'item_code'             => $codeStr,
+                'description'           => $ci !== null ? (string)$ci['description'] : $label,
+                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'EA',
+                'quantity'              => $qty,
+                'contractor_unit_price' => $cPrice,
+                'consultant_unit_price' => $sPrice,
+                'source'                => 'manual',
+                'source_ref'            => 'شهادة اختبارات التربة والإسفلت والدك',
+                'notes'                 => "بند شهادة مختبر ({$label})",
+            ], $userId);
+            $added++;
+        }
+
+        return ['added' => $added];
+    }
+
+    public function recordApprovedVersion(array $order, int $userId, string $note = ''): void
+    {
+        $stmt = $this->pdo->prepare("
+            INSERT INTO wo_versions (
+                work_order_id, version_no, contractor_total, consultant_total,
+                items_count, approved_by, note
+            ) VALUES (
+                :wo_id, :ver, :c_tot, :s_tot, :cnt, :uid, :note
+            )
+        ");
+        $stmt->execute([
+            ':wo_id' => (int)$order['id'],
+            ':ver'   => (int)($order['version_no'] ?? 1),
+            ':c_tot' => (float)($order['contractor_total'] ?? 0),
+            ':s_tot' => (float)($order['consultant_total'] ?? 0),
+            ':cnt'   => (int)($order['items_count'] ?? 0),
+            ':uid'   => $userId,
+            ':note'  => $note !== '' ? $note : null,
+        ]);
+    }
+}

@@ -1,0 +1,10 @@
+# MI PRO — Git Ignore (No secrets, uploads, or backups in git)
+.env
+config/config.php
+storage/uploads/
+storage/backups/
+storage/reports/daily_brief_*.json
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1036 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+
+/**
+ * Task 8: OCR & Sketch PDF/Image Reader.
+ * - Uses Tesseract OCR (ara+eng) if installed on the host for scanned images.
+ * - Uses pdftotext if installed, plus a built-in pure-PHP PDF stream text extractor (FlateDecode) for digital PDFs.
+ * - Detects WO number, WO type (402/430/450...), contract item codes (D-01...), and lengths/quantities.
+ * - Supports manual review/correction of extracted OCR text.
+ */
+final class OcrService
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listByOrder(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT o.*, d.original_name, d.doc_type
+            FROM wo_ocr_results o
+            INNER JOIN wo_documents d ON d.id = o.document_id
+            WHERE o.work_order_id = :wo_id
+            ORDER BY o.created_at DESC, o.id DESC
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Quick read-only PDF entity peek before creating a work order (used by /orders/intake).
+     *
+     * @return array{wo_number:?string,wo_type:?string,items:array<int,array<string,string>>}
+     */
+    public function peekPdfEntities(string $filePath): array
+    {
+        $pyRes = $this->extractWithPyMuPdf($filePath);
+        $text = is_array($pyRes) ? trim((string)($pyRes['text'] ?? '')) : '';
+        if ($text === '') {
+            $text = $this->extractTextFromPdfNative($filePath);
+        }
+        return $this->detectEntities($text);
+    }
+
+    /**
+     * Runs OCR / text extraction on a stored document and saves the result.
+     *
+     * @param array<string, mixed> $doc
+     * @return array<string, mixed>
+     */
+    public function processDocument(int $workOrderId, array $doc, string $filePath): array
+    {
+        $ext = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
+        $engine = 'native';
+        $text = '';
+        $confidence = 0;
+
+        if ($ext === 'pdf') {
+            // 1. Best engine: PyMuPDF (Vector AutoCAD ToUnicode CMaps + automatic Scanned PDF page OCR via Tesseract/WinRT)
+            $pyRes = $this->extractWithPyMuPdf($filePath);
+            if ($pyRes !== null && trim((string)($pyRes['text'] ?? '')) !== '') {
+                $vPages = (int)($pyRes['vector_pages'] ?? 0);
+                $sPages = (int)($pyRes['scanned_pages'] ?? 0);
+                $oPages = (int)($pyRes['ocr_pages'] ?? 0);
+                $ocrEng = trim((string)($pyRes['ocr_engine'] ?? ''));
+
+                if ($vPages > 0 && $oPages > 0) {
+                    $engine = 'pymupdf+' . ($ocrEng !== '' ? $ocrEng : 'ocr');
+                    $confidence = 88;
+                } elseif ($vPages > 0) {
+                    $engine = 'pymupdf';
+                    $confidence = $sPages === 0 ? 95 : 82;
+                } elseif ($oPages > 0) {
+                    $engine = 'scanned-' . ($ocrEng !== '' ? $ocrEng : 'ocr');
+                    $confidence = 84;
+                } else {
+                    $engine = 'pymupdf';
+                    $confidence = 30;
+                }
+                $text = trim((string)$pyRes['text']);
+            }
+
+            if ($text === '') {
+                $pdfToText = $this->findBinary(['pdftotext', 'pdftotext.exe']);
+                if ($pdfToText !== null) {
+                    $out = $this->runCli([$pdfToText, '-enc', 'UTF-8', $filePath, '-']);
+                    if (trim($out) !== '') {
+                        $engine = 'pdftotext';
+                        $text = trim($out);
+                        $confidence = 90;
+                    }
+                }
+            }
+
+            if ($text === '') {
+                $nativeText = $this->extractTextFromPdfNative($filePath);
+                $engine = 'native-pdf';
+                $text = $nativeText;
+                $confidence = $nativeText !== '' ? 72 : 15;
+            }
+        } elseif (in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true)) {
+            // Unified image OCR: Tesseract (ara+eng) + Windows WinRT Arabic (ar-SA) fallback
+            $pyRes = $this->extractWithPyMuPdf($filePath);
+            if ($pyRes !== null && trim((string)($pyRes['text'] ?? '')) !== '') {
+                $ocrEng = trim((string)($pyRes['ocr_engine'] ?? 'ocr'));
+                $engine = 'image-' . $ocrEng;
+                $text = trim((string)$pyRes['text']);
+                $confidence = 85;
+            } else {
+                $tesseract = $this->findBinary([
+                    'tesseract',
+                    'tesseract.exe',
+                    'C:\\Program Files\\Tesseract-OCR\\tesseract.exe',
+                ]);
+
+                if ($tesseract !== null) {
+                    $out = $this->runCli([$tesseract, $filePath, 'stdout', '-l', 'ara+eng']);
+                    if (trim($out) === '') {
+                        $out = $this->runCli([$tesseract, $filePath, 'stdout', '-l', 'eng']);
+                    }
+                    $engine = 'tesseract-ocr';
+                    $text = trim($out);
+                    $confidence = $text !== '' ? 82 : 20;
+                } else {
+                    $engine = 'manual-review-needed';
+                    $text = '';
+                    $confidence = 0;
+                }
+            }
+        }
+
+        return $this->saveResult($workOrderId, (int)$doc['id'], $engine, $text, $confidence);
+    }
+
+    /**
+     * Saves manually edited/verified OCR text and re-runs entity detection.
+     *
+     * @return array<string, mixed>
+     */
+    public function saveManualText(int $workOrderId, int $docId, string $text): array
+    {
+        return $this->saveResult($workOrderId, $docId, 'manual-verified', trim($text), 100);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function saveResult(int $workOrderId, int $docId, string $engine, string $text, int $confidence): array
+    {
+        $entities = $this->detectEntities($text);
+
+        $del = $this->pdo->prepare('DELETE FROM wo_ocr_results WHERE work_order_id = :wo_id AND document_id = :doc_id');
+        $del->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
+
+        $ins = $this->pdo->prepare("
+            INSERT INTO wo_ocr_results (
+                work_order_id, document_id, engine, extracted_text,
+                detected_wo_number, detected_wo_type, extracted_items_json, confidence
+            ) VALUES (
+                :wo_id, :doc_id, :engine, :text,
+                :wo_num, :wo_type, :items_json, :confidence
+            )
+        ");
+        $ins->execute([
+            ':wo_id'      => $workOrderId,
+            ':doc_id'     => $docId,
+            ':engine'     => $engine,
+            ':text'       => $text,
+            ':wo_num'     => $entities['wo_number'],
+            ':wo_type'    => $entities['wo_type'],
+            ':items_json' => json_encode($entities['items'], JSON_UNESCAPED_UNICODE),
+            ':confidence' => $confidence,
+        ]);
+
+        return [
+            'engine'             => $engine,
+            'extracted_text'     => $text,
+            'detected_wo_number' => $entities['wo_number'],
+            'detected_wo_type'   => $entities['wo_type'],
+            'items'              => $entities['items'],
+            'confidence'         => $confidence,
+        ];
+    }
+
+    /**
+     * Detects SEC WO number, WO type, contract item codes (D-01..), and measurements.
+     *
+     * @return array{wo_number:?string,wo_type:?string,items:array<int, array{code:string,qty:string,context:string}>}
+     */
+    public function detectEntities(string $text): array
+    {
+        // Normalize Arabic-Indic digits for reliable regex matching
+        $norm = strtr($text, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]);
+
+        $woNumber = null;
+        if (preg_match('/(?:أمر\s*العمل|رقم\s*الأمر|WO\s*(?:NO|#|NUMBER)?)\s*[:#\-]?\s*([0-9]{6,14})/iu', $norm, $m)) {
+            $woNumber = $m[1];
+        } elseif (preg_match('/(?<!\d)(2[0-9]{7,11})(?!\d)/', $norm, $m)) {
+            $woNumber = $m[1];
+        }
+
+        $woType = null;
+        if (preg_match('/(?:نوع\s*الأمر|WO\s*TYPE|TYPE)\s*[:#\-]?\s*(402|407|410|420|430|434|440|441|450|460|490|804)\b/iu', $norm, $m)) {
+            $woType = $m[1];
+        } elseif (preg_match('/(?<!\d)(402|407|410|420|430|434|440|441|450|460|490|804)(?!\d)/', $norm, $m)) {
+            $woType = $m[1];
+        }
+
+        $items = [];
+
+        // AutoCAD SEC Sketch surface segment aggregation (Official As-Built Legend):
+        // Handles 3+1AS (= 3m trench + 1m splice allowance), 45.0AS, 18.0NG, 5.0T, 1.5I, 12CP (existing duct, NO trench!), CONC
+        $surfaceTotals = ['AS' => 0.0, 'NG' => 0.0, 'T' => 0.0, 'I' => 0.0, 'CP' => 0.0, 'CONC' => 0.0];
+        $surfaceCounts = ['AS' => 0, 'NG' => 0, 'T' => 0, 'I' => 0, 'CP' => 0, 'CONC' => 0];
+        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $norm, $sm, PREG_SET_ORDER)) {
+            foreach ($sm as $seg) {
+                $len = (float)$seg[1];
+                $surf = strtoupper($seg[2]);
+                if ($len > 0 && $len < 5000 && isset($surfaceTotals[$surf])) {
+                    $surfaceTotals[$surf] = round($surfaceTotals[$surf] + $len, 2);
+                    $surfaceCounts[$surf]++;
+                }
+            }
+        }
+        $surfLabels = [
+            'AS'   => 'إسفلت كروكي (AS)',
+            'NG'   => 'ترابي كروكي (NG)',
+            'T'    => 'بلاط كروكي (T)',
+            'I'    => 'انترلوك كروكي (I)',
+            'CP'   => 'سحب بماسورة قائمة بدون حفر (CP)',
+            'CONC' => 'صبة خرسانية كروكي (CONC)',
+        ];
+        foreach ($surfaceTotals as $k => $tot) {
+            if ($tot > 0) {
+                $extraNote = ($k === 'CP' && $tot >= 100.0) ? ' — راجع: سحب بماسورة قائمة أم ثقب أفقي HDD؟' : '';
+                $items[] = [
+                    'code'    => $surfLabels[$k],
+                    'qty'     => $tot . ' م (' . $surfaceCounts[$k] . ' مقطع)' . $extraNote,
+                    'context' => "{$k}: {$tot}m",
+                ];
+            }
+        }
+
+        // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp)
+        if (preg_match_all('/(?:(\d+)\s*-\s*SP\b|\bSP(?:-(\d+))?\b)/i', $norm, $spMatches, PREG_SET_ORDER)) {
+            $spCount = 0;
+            foreach ($spMatches as $spm) {
+                if (!empty($spm[1]) && (int)$spm[1] > 0 && (int)$spm[1] <= 20) {
+                    $spCount += (int)$spm[1];
+                } else {
+                    $spCount++;
+                }
+            }
+            if ($spCount > 0) {
+                $items[] = [
+                    'code'    => 'نقاط لحام SP بالكروكي',
+                    'qty'     => (string)$spCount,
+                    'context' => "SP: count={$spCount}",
+                ];
+            }
+        }
+
+        // Official As-Built Crossing Pipes & Cable/Duct annotations:
+        // e.g. "9X5P" = 9m crossing with 5 pipes (total 45m pipe); "12X2P" = 12m crossing with 2 pipes (24m)
+        $crossingTotalPipeM = 0.0;
+        $crossingCount = 0;
+        $mvFreq = [];
+        $lvFreq = [];
+        if (preg_match_all('/\b(\d+(?:\.\d+)?)\s*[xX×]\s*(\d{1,2})\s*P\b/u', $norm, $cm, PREG_SET_ORDER)) {
+            foreach ($cm as $cRow) {
+                $crossLen = (float)$cRow[1];
+                $pipes = (int)$cRow[2];
+                if ($crossLen <= 0 || $crossLen > 200 || $pipes <= 0 || $pipes > 16) {
+                    continue;
+                }
+                $crossingTotalPipeM = round($crossingTotalPipeM + ($crossLen * $pipes), 2);
+                $crossingCount++;
+                // Also track cable-count distribution for smart review suggestions (9=MV typical crossing, 6=LV typical crossing)
+                if ((int)round($crossLen) === 9) {
+                    $mvFreq[$pipes] = ($mvFreq[$pipes] ?? 0) + 1;
+                } elseif ((int)round($crossLen) === 6) {
+                    $lvFreq[$pipes] = ($lvFreq[$pipes] ?? 0) + 1;
+                }
+            }
+        }
+        if ($crossingTotalPipeM > 0) {
+            $items[] = [
+                'code'    => 'عبور مواسير بالكروكي (LxPP)',
+                'qty'     => "{$crossingTotalPipeM} م ({$crossingCount} عبور)",
+                'context' => "CROSSING: total_pipe_m={$crossingTotalPipeM}, count={$crossingCount}",
+            ];
+        }
+        if ($mvFreq !== [] || $lvFreq !== []) {
+            arsort($mvFreq);
+            arsort($lvFreq);
+            $domMv = $mvFreq !== [] ? (int)array_key_first($mvFreq) : 0;
+            $maxMv = $mvFreq !== [] ? max(array_keys($mvFreq)) : 0;
+            $domLv = $lvFreq !== [] ? (int)array_key_first($lvFreq) : 0;
+            $maxLv = $lvFreq !== [] ? max(array_keys($lvFreq)) : 0;
+            $parts = [];
+            if ($domMv > 0) {
+                $parts[] = "متوسط مقترح={$domMv} (حتى {$maxMv})";
+            }
+            if ($domLv > 0) {
+                $parts[] = "منخفض مقترح={$domLv} (حتى {$maxLv})";
+            }
+            $items[] = [
+                'code'    => 'رموز الكابلات/المواسير (9X/6X)',
+                'qty'     => implode(' · ', $parts),
+                'context' => "CABLES: mv={$domMv}, lv={$domLv}, max_mv={$maxMv}, max_lv={$maxLv}",
+            ];
+        }
+
+        // Deep AutoCAD protected street widths: e.g. "2 M", "4 M", "1.3M", "3 M", "6 M"
+        $widthFreq = [];
+        if (preg_match_all('/(?<!\d)(1\.3|1\.5|2|2\.5|3|4|5|6)\s*M\b/i', $norm, $wm, PREG_SET_ORDER)) {
+            foreach ($wm as $wRow) {
+                $wKey = (string)((float)$wRow[1]);
+                $widthFreq[$wKey] = ($widthFreq[$wKey] ?? 0) + 1;
+            }
+        }
+        if ($widthFreq !== []) {
+            arsort($widthFreq);
+            $domW = (float)array_key_first($widthFreq);
+            $topPairs = [];
+            foreach (array_slice($widthFreq, 0, 3, true) as $wk => $wc) {
+                $topPairs[] = "{$wk}م ({$wc}×)";
+            }
+            $items[] = [
+                'code'    => 'عروض الشوارع المصانة بالكروكي',
+                'qty'     => implode(' · ', $topPairs),
+                'context' => "WIDTHS: dominant={$domW}",
+            ];
+        }
+
+        // Balady Excavation Permit Auto-Parser (تصريح أعمال حفر بلدي):
+        // Extracts unique permit numbers, detects duplicates, sums permitted lengths, detects milling width & bound contract no.
+        $balady = self::parseBaladyPermits($norm);
+        if ($balady['contract_no'] !== null) {
+            $items[] = [
+                'code'    => 'رقم العقد بالمرفق / التصريح',
+                'qty'     => $balady['contract_no'] . (in_array($balady['contract_no'], ['4400014765', '4400008652'], true) ? ' (العقد الموحد 2021)' : ' (العقد الموحد 2026)'),
+                'context' => 'CONTRACT: ' . $balady['contract_no'],
+            ];
+        }
+        if ($balady['unique_count'] > 0) {
+            $dupSuffix = $balady['duplicates'] !== []
+                ? (' · مكرر: ' . implode('، ', $balady['duplicates']))
+                : '';
+            $millText = $balady['max_milling_m'] !== null ? (' · كشط التصريح=' . $balady['max_milling_m'] . 'م') : '';
+            $items[] = [
+                'code'    => 'تصاريح بلدي للحفر',
+                'qty'     => "{$balady['unique_count']} تصريح · {$balady['total_length_m']} م{$millText}{$dupSuffix}",
+                'context' => sprintf(
+                    'PERMITS: unique=%d, total_m=%.2f, max_mill=%s, dups=%s',
+                    $balady['unique_count'],
+                    $balady['total_length_m'],
+                    $balady['max_milling_m'] !== null ? (string)$balady['max_milling_m'] : 'none',
+                    implode('|', $balady['duplicates'])
+                ),
+            ];
+        }
+
+        // Scanned SEC Lab Certificate Auto-Parser (شهادة إنجاز اختبارات المختبر):
+        $labCert = self::parseLabCertificatePdf($norm);
+        if ($labCert['items'] !== []) {
+            foreach ($labCert['items'] as $lcCode => $lcQty) {
+                $items[] = [
+                    'code'    => 'مختبر (شهادة PDF) ' . $lcCode,
+                    'qty'     => (string)$lcQty,
+                    'context' => "LAB_CERT: {$lcCode}={$lcQty}",
+                ];
+            }
+        }
+
+        // Scanned YSMS0H9 Material Balance Screenshot Auto-Parser:
+        $ysms = self::parseYsms0h9Screen($norm);
+        if ($ysms !== []) {
+            foreach ($ysms as $ym) {
+                $items[] = [
+                    'code'    => 'YSMS0H9 مادة ' . $ym['material_code'],
+                    'qty'     => $ym['qty'] . ($ym['mat_group'] !== '' ? (' · مجموعة ' . $ym['mat_group']) : ''),
+                    'context' => "YSMS0H9: {$ym['material_code']}|{$ym['mat_group']}|{$ym['qty']}",
+                ];
+            }
+        }
+
+        // Contractor Warehouse Material Balance Report Screenshot Auto-Parser (تقرير موازنة مواد أمر عمل):
+        $whRows = self::parseWarehouseReportScreen($norm);
+        if ($whRows !== []) {
+            foreach ($whRows as $wh) {
+                $items[] = [
+                    'code'    => 'تقرير المستودع ' . $wh['material_code'],
+                    'qty'     => "مستخدم={$wh['used_qty']} · مصروف={$wh['issued_qty']}",
+                    'context' => "WAREHOUSE: {$wh['material_code']}|{$wh['used_qty']}|{$wh['issued_qty']}",
+                ];
+            }
+        }
+
+        if (preg_match_all('/\b((?:D-\d{2})|(?:(?:10|20|30|40|50|60|70)\d{7}))\b[^\n\r]{0,60}/i', $norm, $matches, PREG_SET_ORDER)) {
+            $seenCodes = [];
+            foreach (array_slice($matches, 0, 20) as $match) {
+                $code = strtoupper($match[1]);
+                if ($code === $woNumber || isset($seenCodes[$code])) {
+                    continue;
+                }
+                $seenCodes[$code] = true;
+                $snippet = trim($match[0]);
+                $qty = '';
+                if (preg_match('/(\d+(?:\.\d+)?)\s*(?:م\.ط|متر|م2|عدد|m\b|pcs\b)?/u', substr($snippet, strlen($code)), $qm)) {
+                    $qty = $qm[1];
+                }
+                $items[] = [
+                    'code'    => $code,
+                    'qty'     => $qty,
+                    'context' => $snippet,
+                ];
+            }
+        }
+
+        // Also detect cable/trench lengths if no explicit D-xx codes found
+        if ($items === [] && preg_match_all('/(\d+(?:\.\d+)?)\s*(م\.ط|متر|م2|m\b)/iu', $norm, $lm, PREG_SET_ORDER)) {
+            foreach (array_slice($lm, 0, 8) as $m) {
+                $items[] = [
+                    'code'    => 'قياس كروكي',
+                    'qty'     => $m[1] . ' ' . $m[2],
+                    'context' => trim($m[0]),
+                ];
+            }
+        }
+
+        return [
+            'wo_number' => $woNumber,
+            'wo_type'   => $woType,
+            'items'     => $items,
+        ];
+    }
+
+    /**
+     * Parses Balady Excavation Permits (تصاريح أعمال الحفر) from extracted text:
+     * - Unique permit numbers & duplicate permit detection
+     * - Bound SEC contract number (e.g. 4400014765 -> 2021 vs 4400023690 -> 2026)
+     * - Total permitted trench length (deduplicating repeated permit pages!)
+     * - Authorized asphalt milling width (e.g. كشط الأسفلت = 1.0م vs 2.0م / 4.0م)
+     *
+     * @return array{
+     *   permits:array<int,string>,
+     *   unique_count:int,
+     *   duplicates:array<int,string>,
+     *   total_length_m:float,
+     *   max_milling_m:?float,
+     *   contract_no:?string
+     * }
+     */
+    public static function parseBaladyPermits(string $text): array
+    {
+        $norm = strtr($text, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]);
+
+        // Contract number (SEC Unified Contracts start with 4400 + 6 digits)
+        $contractNo = null;
+        if (preg_match('/\b(4400\d{6})\b/', $norm, $cm)) {
+            $contractNo = $cm[1];
+        }
+
+        // Split by permit occurrence or page breaks if multiple permits exist in one PDF
+        $permitOrder = [];
+        $permitCounts = [];
+        $permitLength = [];
+        $maxMill = null;
+
+        // Match permit numbers (Balady permits are typically 12 digits starting with 47/48/49 or explicitly labeled)
+        if (preg_match_all('/(?:رقم\s*التصريح\s*[:#\-]?\s*(\d{10,14})|(?<!\d)((?:47|48|49)\d{10})(?!\d))/iu', $norm, $pm, PREG_OFFSET_CAPTURE)) {
+            $matchCount = count($pm[0]);
+            foreach ($pm[0] as $idx => $fullMatch) {
+                $pNo = $pm[1][$idx][0] !== '' ? $pm[1][$idx][0] : $pm[2][$idx][0];
+                $offset = (int)$fullMatch[1];
+                if ($pNo === '') {
+                    continue;
+                }
+                if (!isset($permitCounts[$pNo])) {
+                    $permitOrder[] = $pNo;
+                    $permitCounts[$pNo] = 0;
+                }
+                $permitCounts[$pNo]++;
+
+                // Slice strictly from THIS permit up to the next permit occurrence (prevents bleeding across permits!)
+                $nextOffset = ($idx + 1 < $matchCount) ? (int)$pm[0][$idx + 1][1] : strlen($norm);
+                $forwardLen = max(0, min(2200, $nextOffset - $offset));
+                $window = substr($norm, $offset, $forwardLen);
+                if (!isset($permitLength[$pNo])) {
+                    if (preg_match('/(?:إجمالي\s*الطول|اجمالي\s*الطول|الطول\s*الإجمالي|الطول\s*الاجمالي|طول\s*الحفر)\s*[:\-]?\s*(\d+(?:\.\d+)?)/iu', $window, $lm)) {
+                        $lenVal = (float)$lm[1];
+                        if ($lenVal > 0 && $lenVal < 50000) {
+                            $permitLength[$pNo] = $lenVal;
+                        }
+                    } elseif ($idx === 0 || ($offset - (int)$pm[0][$idx - 1][1]) > 200) {
+                        // Fallback: check immediately preceding text (only since previous permit) for header-below-length layouts
+                        $prevEnd = $idx > 0 ? (int)$pm[0][$idx - 1][1] + strlen($pm[0][$idx - 1][0]) : 0;
+                        $backStart = max($prevEnd, $offset - 600);
+                        $backWin = substr($norm, $backStart, max(0, $offset - $backStart));
+                        if (preg_match('/(?:إجمالي\s*الطول|اجمالي\s*الطول|الطول\s*الإجمالي|الطول\s*الاجمالي|طول\s*الحفر)\s*[:\-]?\s*(\d+(?:\.\d+)?)/iu', $backWin, $lm)) {
+                            $lenVal = (float)$lm[1];
+                            if ($lenVal > 0 && $lenVal < 50000) {
+                                $permitLength[$pNo] = $lenVal;
+                            }
+                        }
+                    }
+                }
+                if (preg_match('/(?:كشط\s*الأسفلت|كشط\s*الاسفلت|عرض\s*الكشط)\s*[:\-]?\s*(\d+(?:\.\d+)?)/iu', $window, $mm)) {
+                    $millVal = (float)$mm[1];
+                    if ($millVal > 0 && $millVal <= 20) {
+                        $maxMill = $maxMill === null ? $millVal : max($maxMill, $millVal);
+                    }
+                }
+            }
+        }
+
+        // Fallback milling check anywhere in permit text
+        if ($maxMill === null && preg_match('/(?:كشط\s*الأسفلت|كشط\s*الاسفلت)\s*[:\-]?\s*(\d+(?:\.\d+)?)/iu', $norm, $mm)) {
+            $millVal = (float)$mm[1];
+            if ($millVal > 0 && $millVal <= 20) {
+                $maxMill = $millVal;
+            }
+        }
+
+        $duplicates = [];
+        foreach ($permitCounts as $pNo => $cnt) {
+            if ($cnt > 1) {
+                $duplicates[] = (string)$pNo . " (×{$cnt})";
+            }
+        }
+
+        $totalLength = 0.0;
+        foreach ($permitLength as $len) {
+            $totalLength = round($totalLength + $len, 2);
+        }
+
+        return [
+            'permits'        => $permitOrder,
+            'unique_count'   => count($permitOrder),
+            'duplicates'     => $duplicates,
+            'total_length_m' => $totalLength,
+            'max_milling_m'  => $maxMill,
+            'contract_no'    => $contractNo,
+        ];
+    }
+
+    /**
+     * Decodes a scanned SEC Soil/Asphalt/Concrete Lab Certificate PDF (شهادة إنجاز اختبارات المختبر)
+     * with mathematical precision using the 17 official fixed SEC lab unit prices and extracted line totals!
+     * Verified on real scanned PDF "نتائج المختبر 252065378" (6324/102=62, 756/54=14, 1666/119=14, 2043/227=9, 2826/314=9, 380/95=4 = 13,995.00 SAR).
+     *
+     * @return array{items:array<string,int>,total_sar:float}
+     */
+    public static function parseLabCertificatePdf(string $text): array
+    {
+        $norm = strtr($text, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]);
+
+        // Must look like a SEC Lab Certificate (contains at least 3 of the 3070xxxxx lab codes)
+        if (!preg_match_all('/\b3070[1-5]\d{4}\b/', $norm, $labHits) || count(array_unique($labHits[0])) < 3) {
+            return ['items' => [], 'total_sar' => 0.0];
+        }
+
+        // Official SEC Lab Certificate fixed unit prices (in table row order!)
+        $officialLab = [
+            '307010005' => 102.0,
+            '307010001' => 168.0,
+            '307010002' => 207.0,
+            '307010003' => 401.0,
+            '307010004' => 165.0,
+            '307020001' => 54.0,
+            '307020002' => 52.0,
+            '307020003' => 58.0,
+            '307020004' => 69.0,
+            '307040001' => 119.0,
+            '307040002' => 227.0,
+            '307040003' => 314.0,
+            '307050001' => 327.0,
+            '307050002' => 235.0,
+            '307050003' => 329.0,
+            '307030001' => 95.0,
+            '307030002' => 177.0,
+        ];
+        $unitPriceSet = array_flip(array_map(static fn(float $p): string => number_format($p, 2, '.', ''), $officialLab));
+
+        // Extract standalone decimal currency totals (e.g. 6324.00, 756.00, 1666.00, 2043.00, 2826.00, 380.00, 13995.00)
+        $lineTotals = [];
+        $standaloneInts = [];
+        foreach (preg_split('/\r?\n/', $norm) ?: [] as $rawLine) {
+            $ln = trim($rawLine);
+            if (preg_match('/^(\d{2,7}\.\d{2})$/', $ln, $dm)) {
+                $val = (float)$dm[1];
+                $key = number_format($val, 2, '.', '');
+                if ($val >= 50.0 && !isset($unitPriceSet[$key])) {
+                    $lineTotals[] = $val;
+                }
+            } elseif (preg_match('/^(\d{1,3})$/', $ln, $im)) {
+                $iv = (int)$im[1];
+                if ($iv >= 1 && $iv <= 500) {
+                    $standaloneInts[$iv] = true;
+                }
+            }
+        }
+        if ($lineTotals === []) {
+            return ['items' => [], 'total_sar' => 0.0];
+        }
+
+        // If the last (largest) value equals the sum of the preceding values, separate it as the grand total!
+        $grandTotal = 0.0;
+        if (count($lineTotals) >= 2) {
+            $last = end($lineTotals);
+            $precedingSum = round(array_sum(array_slice($lineTotals, 0, -1)), 2);
+            if (abs($last - $precedingSum) < 0.05) {
+                $grandTotal = $last;
+                array_pop($lineTotals);
+            }
+        }
+
+        // Match each extracted line total in order to its exact lab code (using table order + standalone sample counts!)
+        $matched = [];
+        $codeOrder = array_keys($officialLab);
+        $cursor = 0;
+        $computedSum = 0.0;
+
+        foreach ($lineTotals as $lt) {
+            $bestCode = null;
+            $bestQty = 0;
+            $bestScore = -1;
+            $bestPos = $cursor;
+
+            for ($i = $cursor; $i < count($codeOrder); $i++) {
+                $code = $codeOrder[$i];
+                $up = $officialLab[$code];
+                $ratio = $lt / $up;
+                $qInt = (int)round($ratio);
+                if ($qInt >= 1 && $qInt <= 500 && abs($lt - ($qInt * $up)) < 0.05) {
+                    $score = 10;
+                    if (isset($standaloneInts[$qInt])) {
+                        $score += 20; // Matches an explicit OCR-read sample count!
+                    }
+                    // Prefer earlier table position matching natural top-to-bottom scan order
+                    $score -= ($i - $cursor) * 0.2;
+                    if ($score > $bestScore) {
+                        $bestScore = $score;
+                        $bestCode = $code;
+                        $bestQty = $qInt;
+                        $bestPos = $i;
+                    }
+                }
+            }
+            if ($bestCode !== null) {
+                $matched[$bestCode] = $bestQty;
+                $computedSum = round($computedSum + $lt, 2);
+                $cursor = $bestPos + 1;
+            }
+        }
+
+        return [
+            'items'     => $matched,
+            'total_sar' => $grandTotal > 0 ? $grandTotal : $computedSum,
+        ];
+    }
+
+    /**
+     * Decodes a scanned SEC YSMS0H9 Material Balance screenshot (عرض موازنة المواد YSMS0H9):
+     * extracts ordered 8-digit material codes (08xxxxxx), 10-digit MAT GROUP codes (10xxxxxxxx),
+     * and disbursed/planned quantities (handling comma decimals like 11932,0 or ,11).
+     *
+     * @return array<int, array{material_code:string,mat_group:string,qty:float}>
+     */
+    public static function parseYsms0h9Screen(string $text): array
+    {
+        $norm = strtr($text, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]);
+
+        if (!preg_match('/(?:YSMS[0O]H9|موازنة\s*المواد|Update\s*Group)/iu', $norm)) {
+            return [];
+        }
+
+        // If hybrid OCR (WinRT-AR + Tesseract) concatenated two passes of the same YSMS0H9 screen,
+        // keep only the clean primary pass before the second YSMS0H9 header!
+        if (preg_match_all('/YSMS[0O]H9/i', $norm, $hdrPos, PREG_OFFSET_CAPTURE) && count($hdrPos[0]) >= 2) {
+            $secondOffset = (int)$hdrPos[0][1][1];
+            if ($secondOffset > 80) {
+                $norm = substr($norm, 0, $secondOffset);
+            }
+        }
+
+        // Extract unique 8-digit SEC material codes (08xxxxxx) in visual order
+        $matCodes = [];
+        if (preg_match_all('/(?<!\d)(08\d{6})(?!\d)/', $norm, $mcMatches)) {
+            foreach ($mcMatches[1] as $mc) {
+                if (!in_array($mc, $matCodes, true)) {
+                    $matCodes[] = $mc;
+                }
+            }
+        }
+        if ($matCodes === []) {
+            return [];
+        }
+
+        // Extract unique 10-digit MAT GROUP codes (10xxxxxxxx) in visual order
+        $matGroups = [];
+        if (preg_match_all('/(?<!\d)(10\d{8})(?!\d)/', $norm, $mgMatches)) {
+            foreach ($mgMatches[1] as $mg) {
+                if (!in_array($mg, $matGroups, true)) {
+                    $matGroups[] = $mg;
+                }
+            }
+        }
+
+        // Extract quantities from the first clean numeric column after الكمية المصروفة / التقديرية (e.g., 11932,0 / 53,0 / ,11)
+        $qtys = [];
+        if (preg_match('/(?:المصروفة\s*الكمية|التقديرية\s*الكمية|الكمية\s*المصروفة|الكمية\s*التقديرية)(.*?)(?:الفعطية|الفعلية|Update|MAT\s*GROUP|الالشاعات)/su', $norm, $qBlock)) {
+            foreach (preg_split('/\r?\n/', trim($qBlock[1])) ?: [] as $ql) {
+                $ql = trim($ql);
+                if (preg_match('/^,(\d{1,6})$/', $ql, $qm)) {
+                    $qtys[] = (float)$qm[1];
+                } elseif (preg_match('/^(\d{1,6}),(\d{1,2})$/', $ql, $qm)) {
+                    $qtys[] = (float)($qm[1] . '.' . $qm[2]);
+                } elseif (preg_match('/^(\d{1,6}(?:\.\d{1,2})?)$/', $ql, $qm)) {
+                    $qtys[] = (float)$qm[1];
+                }
+            }
+        }
+
+        $out = [];
+        foreach ($matCodes as $idx => $mc) {
+            $out[] = [
+                'material_code' => $mc,
+                'mat_group'     => $matGroups[$idx] ?? '',
+                'qty'           => isset($qtys[$idx]) ? round($qtys[$idx], 3) : 0.0,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Decodes a scanned Contractor Warehouse Material Balance Report screenshot
+     * ("تقرير موازنة مواد أمر عمل - جدة", e.g. 252065378.jpeg / 262089911 المستودع.jpeg).
+     * Captures exact material codes (fixing common OCR 912xxxx -> 812xxxx slips),
+     * Site Used qty (المستخدم بالموقع), and SEC Issued qty (المصروف من الكهرباء).
+     *
+     * @return array<int, array{material_code:string,used_qty:float,issued_qty:float,desc_hint:string}>
+     */
+    public static function parseWarehouseReportScreen(string $text): array
+    {
+        $norm = strtr($text, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]);
+
+        // Must look like a Contractor Warehouse Balance Report (NOT YSMS0H9)
+        if (!preg_match('/(?:موازن[ةه]|المصروف|المسنحدم|المستخدم|TOTAL\s+[89]\d{6})/iu', $norm)) {
+            return [];
+        }
+        if (preg_match('/YSMS[0O]H9/i', $norm)) {
+            return [];
+        }
+
+        $out = [];
+        $seen = [];
+        foreach (preg_split('/\r?\n/', $norm) ?: [] as $rawLine) {
+            $line = trim($rawLine);
+            if ($line === '') {
+                continue;
+            }
+            if (!preg_match('/(?:TOTAL|\b2\d{8}\b)\s+([89]\d{6})\b/i', $line, $cm)) {
+                continue;
+            }
+            $code = $cm[1];
+            // Correct common Tesseract 8->9 slip on SEC 81xxxx cable/joint/term codes
+            if (str_starts_with($code, '911') || str_starts_with($code, '912')) {
+                $code = '8' . substr($code, 1);
+            }
+            if (isset($seen[$code])) {
+                continue;
+            }
+
+            // Extract leading numeric columns before the English material description: [balance] [used] [issued]
+            $prefix = preg_replace('/(?:TOTAL|\b2\d{8}\b)\s+[89]\d{6}.*$/i', '', $line) ?? $line;
+            $used = 0.0;
+            $issued = 0.0;
+            $desc = '';
+
+            if (preg_match('/^[^0-9A-Za-z]*[\-“"”]?(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(.+)$/u', $prefix, $nm)) {
+                // 3 numeric columns: balance, used, issued
+                $used   = (float)$nm[2];
+                $issued = (float)$nm[3];
+                $desc   = trim($nm[4]);
+            } elseif (preg_match('/^[^0-9A-Za-z]*[\-“"”]?(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(?:[A-Za-z]{2,4}\s+)?(.+)$/u', $prefix, $nm)) {
+                // 2 numeric columns (e.g., issued column OCR'd as token): balance, used
+                $used = (float)$nm[2];
+                $desc = trim($nm[3]);
+            } elseif (preg_match('/\b(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm)) {
+                // Single-row item like "CABLE slo ZH 1 joint kt 185/500 252065378 8121156"
+                $used = (float)$nm[1];
+                $desc = trim(substr($prefix, (int)strpos($prefix, $nm[2])));
+            }
+
+            if ($used > 0 || $issued > 0) {
+                $seen[$code] = true;
+                $out[] = [
+                    'material_code' => $code,
+                    'used_qty'      => round($used, 3),
+                    'issued_qty'    => round($issued, 3),
+                    'desc_hint'     => Helpers::strSub($desc, 0, 120),
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Converts extracted AutoCAD sketch symbols (AS/NG/T/I/CP + 9X/6X cables + 2M/4M widths)
+     * into structured trench row suggestions clearly marked for human review.
+     *
+     * @param array<int, array<string, mixed>> $items
+     * @return array{rows:array<int,array<string,mixed>>,sp_count:int}
+     */
+    public static function suggestTrenchRows(array $items): array
+    {
+        $domMv = 1;
+        $domLv = 0;
+        $domWidth = 0.0;
+        $spCount = 0;
+        $hasCableTag = false;
+
+        foreach ($items as $it) {
+            $ctx = (string)($it['context'] ?? '');
+            if (preg_match('/^CABLES:\s*mv=(\d+),\s*lv=(\d+)/', $ctx, $cm)) {
+                $mv = (int)$cm[1];
+                $lv = (int)$cm[2];
+                if ($mv > 0 || $lv > 0) {
+                    $domMv = $mv;
+                    $domLv = $lv;
+                    $hasCableTag = true;
+                }
+            } elseif (preg_match('/^WIDTHS:\s*dominant=(\d+(?:\.\d+)?)/', $ctx, $wm)) {
+                $domWidth = (float)$wm[1];
+            } elseif (preg_match('/^SP:\s*count=(\d+)/', $ctx, $spm)) {
+                $spCount = (int)$spm[1];
+            }
+        }
+
+        // Official As-Built Rule: CP = cable pulled in EXISTING conduit (NO new trenching!). Only AS/NG/T/I/CONC create trench rows.
+        $layerMap = [
+            'AS'   => [$domWidth > 0 ? 'إسفلتي مصان' : 'إسفلتي رئيسي / فرعي', 'عاديه'],
+            'NG'   => ['ترابي', 'باستخدام نواتج الحفريه'],
+            'T'    => ['بلاط', 'باستخدام نواتج الحفريه'],
+            'I'    => ['بلاط', 'باستخدام نواتج الحفريه'],
+            'CONC' => ['صبات', 'صبة خرسانية'],
+        ];
+
+        $rows = [];
+        foreach ($items as $it) {
+            $ctx = (string)($it['context'] ?? '');
+            if (!preg_match('/^(AS|NG|T|I|CONC):\s*(\d+(?:\.\d+)?)m$/', $ctx, $sm)) {
+                continue;
+            }
+            $surf = $sm[1];
+            $len  = (float)$sm[2];
+            if ($len <= 0 || !isset($layerMap[$surf])) {
+                continue;
+            }
+            $isAsphalt = ($surf === 'AS');
+            $protWidth = ($isAsphalt && $domWidth > 0) ? $domWidth : 0.0;
+            $usePaver  = ($isAsphalt && $domWidth >= 2.0) ? 1 : 0;
+            $cableNote = $hasCableTag
+                ? "رموز 9X/6X: MV={$domMv}, LV={$domLv}"
+                : 'افتراضي MV=1 (لم تُرصد رموز 9X/6X)';
+            $widthNote = $protWidth > 0 ? " · عرض مصان {$protWidth}م" : '';
+
+            $rows[] = [
+                'street_layer'    => $layerMap[$surf][0],
+                'soil_type'       => $layerMap[$surf][1],
+                'lv_cables'       => $domLv,
+                'mv_cables'       => $domMv,
+                'length_m'        => $len,
+                'protected_width' => $protWidth,
+                'use_paver'       => $usePaver,
+                'tile_width'      => ($surf === 'T' || $surf === 'I') ? 0.6 : 0.0,
+                'tile_type'       => $surf === 'I' ? '306020002' : '306020003',
+                'notes'           => "مستخرج آلياً من الكروكي ({$surf}) — {$cableNote}{$widthNote} — يرجى المراجعة البشرية",
+            ];
+        }
+
+        return ['rows' => $rows, 'sp_count' => $spCount];
+    }
+
+    /**
+     * Runs PyMuPDF helper script (scripts/extract_pdf.py) if Python + PyMuPDF are installed.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function extractWithPyMuPdf(string $filePath): ?array
+    {
+        $script = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'scripts' . DIRECTORY_SEPARATOR . 'extract_pdf.py';
+        if (!is_file($script)) {
+            return null;
+        }
+        $py = $this->findBinary([
+            'python',
+            'python.exe',
+            'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python312\\python.exe',
+        ]);
+        if ($py === null) {
+            return null;
+        }
+        $raw = $this->runCli([$py, $script, $filePath]);
+        $decoded = json_decode(trim($raw), true);
+        if (!is_array($decoded) || empty($decoded['ok'])) {
+            return null;
+        }
+        return $decoded;
+    }
+
+    /**
+     * Pure-PHP PDF text extractor (handles uncompressed & FlateDecode streams).
+     */
+    private function extractTextFromPdfNative(string $filePath): string
+    {
+        $raw = @file_get_contents($filePath);
+        if ($raw === false || $raw === '') {
+            return '';
+        }
+
+        $chunks = [];
+        if (preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $raw, $streams)) {
+            foreach ($streams[1] as $streamData) {
+                $decoded = @gzuncompress($streamData);
+                if ($decoded === false) {
+                    $decoded = @gzinflate($streamData);
+                }
+                $content = $decoded !== false ? $decoded : $streamData;
+
+                // Extract PDF literal text operators: (text) Tj and [(text) ...] TJ
+                if (preg_match_all('/\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\)\s*Tj/s', $content, $tjs)) {
+                    foreach ($tjs[1] as $t) {
+                        $chunks[] = $this->unescapePdfLiteral($t);
+                    }
+                }
+                if (preg_match_all('/\[(.*?)\]\s*TJ/s', $content, $tja)) {
+                    foreach ($tja[1] as $arrBody) {
+                        if (preg_match_all('/\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\)/s', $arrBody, $parts)) {
+                            $chunks[] = implode('', array_map([$this, 'unescapePdfLiteral'], $parts[1]));
+                        }
+                    }
+                }
+            }
+        }
+
+        $joined = trim(preg_replace('/[ \t]+/', ' ', implode("\n", array_filter($chunks))) ?? '');
+        return $joined;
+    }
+
+    private function unescapePdfLiteral(string $s): string
+    {
+        $s = str_replace(['\\n', '\\r', '\\t', '\\(', '\\)', '\\\\'], ["\n", "\r", "\t", '(', ')', '\\'], $s);
+        // Strip non-printable binary noise
+        $clean = preg_replace('/[^\P{C}\n\r\t]/u', '', $s);
+        return $clean !== null ? trim($clean) : '';
+    }
+
+    /**
+     * @param array<int, string> $candidates
+     */
+    private function findBinary(array $candidates): ?string
+    {
+        foreach ($candidates as $bin) {
+            if (str_contains($bin, '\\') || str_contains($bin, '/')) {
+                if (is_file($bin)) {
+                    return $bin;
+                }
+                continue;
+            }
+            $cmd = PHP_OS_FAMILY === 'Windows' ? 'where ' . escapeshellarg($bin) . ' 2>NUL' : 'which ' . escapeshellarg($bin) . ' 2>/dev/null';
+            $found = @shell_exec($cmd);
+            if (is_string($found) && trim($found) !== '') {
+                $firstLine = trim(strtok($found, "\r\n") ?: '');
+                if ($firstLine !== '' && is_file($firstLine)) {
+                    return $firstLine;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param array<int, string> $args
+     */
+    private function runCli(array $args): string
+    {
+        if (!function_exists('proc_open')) {
+            return '';
+        }
+
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+
+        $proc = @proc_open($args, $descriptors, $pipes);
+        if (!is_resource($proc)) {
+            return '';
+        }
+
+        fclose($pipes[0]);
+        $stdout = (string)stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+
+        return $stdout;
+    }
+}
