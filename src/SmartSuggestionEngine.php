@@ -108,15 +108,28 @@ final class SmartSuggestionEngine
     }
 
     /**
-     * Engineer-instruction Cable Allowances Calculator (كشف النهايات والسماحات v4).
-     * Clearly separated from billed cable pulling (which equals As-Built net without allowance).
+     * Engineer-instruction Cable Allowances Calculator (K-08 — كشف النهايات والسماحات v4).
+     * Clearly separated from billed cable pulling ("حسب تعليمات المهندس — بلا رقم بند").
+     *
+     * Rules (4–5 Dec 2026):
+     *  - Weld point (SP): 2.0m/point (1m per side)
+     *  - MV splice: 3.0m
+     *  - LV feeder splice: 5.0m default (configurable per order up to 6.0m)
+     *  - LV ends count = LV joints × 2 (across 70 / 185 / 300 mm²)
+     *  - MV 500 feeder end: 3.0m
      *
      * @param array<int, array<string, mixed>> $boqItems
      * @param array<int, array<string, mixed>> $ocrResults
-     * @return array{lv_ends_m:float,mv_ends_m:float,sp_m:float,total_allowance_m:float,sp_count:int,mv_500_ends:float,lv_joints:float}
+     * @param array{lv_70?:float,lv_185?:float,lv_300?:float,sp_count?:int,mv_500_ends?:float,mv_splices?:float} $overrides
+     * @return array<string, mixed>
      */
-    public static function computeCableAllowances(array $boqItems, array $ocrResults): array
-    {
+    public static function computeCableAllowances(
+        array $boqItems,
+        array $ocrResults,
+        float $lvAllowanceM = 5.0,
+        array $overrides = []
+    ): array {
+        $lvRate = max(5.0, min(6.0, round($lvAllowanceM, 2)));
         $lvJoints = 0.0;
         $mv500Ends = 0.0;
         $spFromBoq = 0.0;
@@ -140,18 +153,47 @@ final class SmartSuggestionEngine
                 }
             }
         }
-        $spCount = max((int)round($spFromBoq), $spFromOcr);
-        $lvEndsM = round($lvJoints * 5.0, 2);      // 2.5m per side = 5m per LV feeder joint
-        $mvEndsM = round($mv500Ends * 3.0, 2);     // 3m per MV 500 termination
-        $spM     = round($spCount * 2.0, 2);       // 1m per side = 2m per SP splice point
+
+        $lv70  = isset($overrides['lv_70']) ? max(0.0, (float)$overrides['lv_70']) : 0.0;
+        $lv185 = isset($overrides['lv_185']) ? max(0.0, (float)$overrides['lv_185']) : 0.0;
+        $lv300 = isset($overrides['lv_300']) ? max(0.0, (float)$overrides['lv_300']) : 0.0;
+        if (($lv70 + $lv185 + $lv300) > 0) {
+            $lvJoints = round($lv70 + $lv185 + $lv300, 2);
+        }
+        if (isset($overrides['mv_500_ends'])) {
+            $mv500Ends = max(0.0, (float)$overrides['mv_500_ends']);
+        }
+        $spCount = isset($overrides['sp_count'])
+            ? max(0, (int)$overrides['sp_count'])
+            : max((int)round($spFromBoq), $spFromOcr);
+        $mvSplices = isset($overrides['mv_splices']) ? max(0.0, (float)$overrides['mv_splices']) : 0.0;
+
+        $lvEndsCount = (int)round($lvJoints * 2.0);
+        $lvEndsM = round($lvJoints * $lvRate, 2);   // 5m default (up to 6m per order) per LV feeder joint
+        $mvEndsM = round($mv500Ends * 3.0, 2);      // 3m per MV 500 termination
+        $mvSplM  = round($mvSplices * 3.0, 2);      // 3m per MV splice
+        $spM     = round($spCount * 2.0, 2);        // 1m per side = 2m per SP weld point
+        $totalM  = round($lvEndsM + $mvEndsM + $mvSplM + $spM, 2);
+
         return [
             'lv_ends_m'         => $lvEndsM,
             'mv_ends_m'         => $mvEndsM,
+            'mv_splice_m'       => $mvSplM,
             'sp_m'              => $spM,
-            'total_allowance_m' => round($lvEndsM + $mvEndsM + $spM, 2),
+            'total_allowance_m' => $totalM,
             'sp_count'          => $spCount,
             'mv_500_ends'       => $mv500Ends,
+            'mv_splices'        => $mvSplices,
             'lv_joints'         => $lvJoints,
+            'lv_ends_count'     => $lvEndsCount,
+            'lv_breakdown'      => ['70' => $lv70, '185' => $lv185, '300' => $lv300],
+            'rates'             => [
+                'lv_feeder_m' => $lvRate,
+                'mv_splice_m' => 3.0,
+                'mv_500_end_m' => 3.0,
+                'weld_sp_m'   => 2.0,
+            ],
+            'billing_note'      => 'حسب تعليمات المهندس — بلا رقم بند (خارج البنود المفوترة)',
         ];
     }
 
@@ -863,7 +905,7 @@ final class SmartSuggestionEngine
             $hCode = (string)$hi['item_code'];
             $hPct  = (float)$hi['frequency_pct'];
             $hSamp = (int)$hi['samples'];
-            if ($hCode === '' || $hPct < 70.0) {
+            if ($hCode === '' || $hPct < 70.0 || $hSamp < 5) {
                 continue;
             }
             if (in_array($woType, ['401', '801'], true) && $hCode === '304010101') {

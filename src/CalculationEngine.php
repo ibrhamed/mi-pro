@@ -48,6 +48,44 @@ final class CalculationEngine
     }
 
     /**
+     * V-35 Quantity Magnitude Guard (AC-12):
+     * Prevents item/material codes (e.g. 305010953 or 8121008) or physically impossible
+     * numbers from ever entering BOQ quantities or materials.
+     *
+     * Returns NULL when valid, or an Arabic blocking explanation when invalid.
+     */
+    public static function validateQuantityMagnitude(float $qty, string $code = '', string $unit = ''): ?string
+    {
+        if (!is_finite($qty) || $qty <= 0.0) {
+            return 'قاعدة V-35: يجب أن تكون الكمية رقماً موجباً أكبر من صفر.';
+        }
+
+        $intVal = (int)round($qty);
+        $isNearInt = abs($qty - (float)$intVal) < 0.0001;
+        $strInt = (string)$intVal;
+
+        // Pattern check: 7-digit SEC material code (8xxxxxx) or 9-digit SEC item/WO code
+        if ($qty >= 1000000.0 || ($isNearInt && preg_match('/^(?:8\d{6}|[1-7]\d{8}|9\d{8})$/', $strInt) === 1)) {
+            $ctx = $code !== '' ? " للبند/المادة {$code}" : '';
+            return "قاعدة V-35 (حماية الشذوذ): الكمية المدخلة ({$qty}){$ctx} تبدو كرقم كود مادة أو بند وليست كمية حقيقية — تم رفض الإدخال تلقائياً.";
+        }
+
+        $u = strtoupper(trim($unit));
+        $countUnits = ['EA', 'KIT', 'NO', 'SET', 'LOT', 'عدد', 'قطعة', 'طقم'];
+        if ($u !== '' && in_array($u, $countUnits, true) && $qty > 10000.0) {
+            $ctx = $code !== '' ? " للبند {$code}" : '';
+            return "قاعدة V-35: الكمية ({$qty} {$unit}){$ctx} تتجاوز الحد الأقصى المعقول للوحدات العددية (10,000) — راجع القراءة.";
+        }
+
+        if ($qty > 100000.0) {
+            $ctx = $code !== '' ? " للبند {$code}" : '';
+            return "قاعدة V-35: الكمية ({$qty}){$ctx} تتجاوز الحد الهندسي المعقول (100,000) — يُرجى التحقق من الرقم.";
+        }
+
+        return null;
+    }
+
+    /**
      * Single unified financial aggregation used identically by Web UI, Excel, and PDF.
      *
      * @param array<int, array<string, mixed>> $boqItems

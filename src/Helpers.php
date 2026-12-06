@@ -236,6 +236,9 @@ final class Helpers
         if ($cPrice <= 0) {
             return ['label' => 'سعر غير موجود', 'class' => 'badge-error'];
         }
+        if (($item['price_source'] ?? 'contract') === 'external_supplier') {
+            return ['label' => 'مورد خارجي', 'class' => 'badge-review'];
+        }
         if (empty($item['contract_item_id'])) {
             return ['label' => 'خارج الكتالوج', 'class' => 'badge-review'];
         }

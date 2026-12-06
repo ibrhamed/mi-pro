@@ -500,6 +500,78 @@ $extraSuggestions = array_slice($smartSuggestions, 12);
                 </div>
             </details>
         <?php endif; ?>
+
+        <!-- K-08: كشف النهايات والسماحات القابل للتعديل (حسب تعليمات المهندس — بلا رقم بند) -->
+        <?php
+        $lvAllowRate = (float)($cableAllowances['rates']['lv_feeder_m'] ?? ($order['lv_allowance_m'] ?? 5.0));
+        ?>
+        <details class="sub-card" style="margin-bottom:1rem; border-right:4px solid var(--sem-blue, #3B82F6);" <?= ($cableAllowances['total_allowance_m'] ?? 0) > 0 ? 'open' : '' ?>>
+            <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+                <span><?= Helpers::icon('reel') ?> كشف النهايات والسماحات (K-08) — <span class="num"><?= Security::e(number_format((float)($cableAllowances['total_allowance_m'] ?? 0), 2)) ?> م</span></span>
+                <span class="badge badge-neutral">حسب تعليمات المهندس — بلا رقم بند</span>
+            </summary>
+            <div style="margin-top:0.75rem;">
+                <p class="form-hint" style="margin:0 0 0.65rem;">
+                    <?= Security::e((string)($cableAllowances['billing_note'] ?? 'حسب تعليمات المهندس — بلا رقم بند (خارج البنود المفوترة)')) ?> ·
+                    لحام SP = <strong class="num">2م</strong> · لحام MV = <strong class="num">3م</strong> · نهاية 500 = <strong class="num">3م</strong> · مغذي LV = <strong class="num"><?= Security::e($lvAllowRate) ?>م</strong> (حتى 6م للأمر).
+                </p>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:0.55rem; margin-bottom:0.75rem;">
+                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
+                        <div class="form-hint">نهايات LV (= وصلات×2)</div>
+                        <strong class="num"><?= Security::e((int)($cableAllowances['lv_ends_count'] ?? 0)) ?> نهاية</strong>
+                        <div class="form-hint num"><?= Security::e(number_format((float)($cableAllowances['lv_ends_m'] ?? 0), 2)) ?> م</div>
+                    </div>
+                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
+                        <div class="form-hint">نهايات 500 (×3م)</div>
+                        <strong class="num"><?= Security::e((float)($cableAllowances['mv_500_ends'] ?? 0)) ?></strong>
+                        <div class="form-hint num"><?= Security::e(number_format((float)($cableAllowances['mv_ends_m'] ?? 0), 2)) ?> م</div>
+                    </div>
+                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
+                        <div class="form-hint">نقاط لحام SP (×2م)</div>
+                        <strong class="num"><?= Security::e((int)($cableAllowances['sp_count'] ?? 0)) ?></strong>
+                        <div class="form-hint num"><?= Security::e(number_format((float)($cableAllowances['sp_m'] ?? 0), 2)) ?> م</div>
+                    </div>
+                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--brand-line); background:var(--brand-soft); border-radius:var(--radius-sm);">
+                        <div class="form-hint">إجمالي السماحات</div>
+                        <strong class="num" style="color:var(--brand); font-size:1.05rem;"><?= Security::e(number_format((float)($cableAllowances['total_allowance_m'] ?? 0), 2)) ?> م</strong>
+                    </div>
+                </div>
+                <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/allowances/rate')) ?>" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin:0;">
+                        <?= Security::csrfField() ?>
+                        <label class="form-hint" for="lv-allow-rate">سماح مغذي LV لهذا الأمر (5م – 6م):</label>
+                        <select id="lv-allow-rate" name="lv_allowance_m" class="select" style="width:auto; min-height:38px;">
+                            <option value="5.00" <?= abs($lvAllowRate - 5.0) < 0.05 ? 'selected' : '' ?>>5.00 م (الافتراضي)</option>
+                            <option value="5.50" <?= abs($lvAllowRate - 5.5) < 0.05 ? 'selected' : '' ?>>5.50 م</option>
+                            <option value="6.00" <?= abs($lvAllowRate - 6.0) < 0.05 ? 'selected' : '' ?>>6.00 م (الحد الأعلى)</option>
+                        </select>
+                        <button type="submit" class="btn btn-secondary btn-sm">تحديث السماح</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+        </details>
+
+        <!-- مراجعة ما قبل الطباعة (6 بنود — §13) -->
+        <?php if (!empty($prePrintChecks)): ?>
+            <?php $ppPassed = count(array_filter($prePrintChecks, static fn(array $c): bool => !empty($c['ok']))); ?>
+            <details class="sub-card" style="margin-bottom:1rem;">
+                <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center;">
+                    <span><?= Helpers::icon('audit') ?> مراجعة ما قبل الطباعة (6 بنود إلزامية — §13)</span>
+                    <span class="badge <?= $ppPassed === 6 ? 'badge-approved' : 'badge-review' ?> num"><?= Security::e($ppPassed) ?> / 6</span>
+                </summary>
+                <div style="margin-top:0.65rem; display:flex; flex-direction:column; gap:0.4rem;">
+                    <?php foreach ($prePrintChecks as $pp): ?>
+                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.6rem; padding:0.45rem 0.6rem; border-radius:8px; border:1px solid var(--border); background:var(--surface-muted);">
+                            <div>
+                                <strong><?= Security::e($pp['num']) ?>. <?= Security::e($pp['title']) ?></strong>
+                                <div class="form-hint"><?= Security::e($pp['detail']) ?></div>
+                            </div>
+                            <span class="badge <?= !empty($pp['ok']) ? 'badge-approved' : 'badge-error' ?>"><?= !empty($pp['ok']) ? '✓ سليم' : 'يحتاج مراجعة' ?></span>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </details>
+        <?php endif; ?>
     </div>
 
     <!-- Sticky Side Card: Live «متبقٍّ N عناصر» Readiness Counter + Exports -->

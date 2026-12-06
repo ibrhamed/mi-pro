@@ -1539,22 +1539,48 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
             Helpers::redirect('/orders/' . $orderId . '?tab=boq');
         }
 
-        $boqRepo->addItem($orderId, [
-            'contract_item_id'      => null,
-            'item_code'             => Helpers::strSub($code, 0, 40),
-            'description'           => Helpers::strSub($desc, 0, 500),
-            'unit'                  => Helpers::strSub($unit, 0, 40),
-            'quantity'              => $qty,
-            'contractor_unit_price' => max(0.0, $cPrice),
-            'consultant_unit_price' => max(0.0, $sPrice),
-            'source'                => 'manual',
-            'notes'                 => $notes,
-        ], $currentUser['id']);
+        try {
+            $boqRepo->addItem($orderId, [
+                'contract_item_id'      => null,
+                'item_code'             => Helpers::strSub($code, 0, 40),
+                'description'           => Helpers::strSub($desc, 0, 500),
+                'unit'                  => Helpers::strSub($unit, 0, 40),
+                'quantity'              => $qty,
+                'contractor_unit_price' => max(0.0, $cPrice),
+                'consultant_unit_price' => max(0.0, $sPrice),
+                'source'                => 'manual',
+                'price_source'          => 'external_supplier',
+                'notes'                 => $notes,
+            ], $currentUser['id']);
+        } catch (\InvalidArgumentException $e) {
+            Security::flash('error', $e->getMessage());
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }
     }
 
     $rulesEngine->evaluate($orderId);
     Security::flash('success', 'تمت إضافة البند إلى بيان الأعمال وتحديث الإجماليات.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/allowances/rate$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لتعديل السماح.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
+    $rate = max(5.0, min(6.0, round((float)($_POST['lv_allowance_m'] ?? 5.0), 2)));
+    $stmt = $pdo->prepare('UPDATE work_orders SET lv_allowance_m = :r WHERE id = :id');
+    $stmt->execute([':r' => $rate, ':id' => $orderId]);
+    $auditLogger->log($orderId, 'order.lv_allowance_updated', $currentUser['id'], Auth::role(), ['lv_allowance_m' => (float)($order['lv_allowance_m'] ?? 5.0)], ['lv_allowance_m' => $rate], "تحديث سماح مغذي LV إلى {$rate} م (قاعدة K-08)");
+    Security::flash('success', "تم تحديث سماح مغذي الجهد المنخفض لهذا الأمر إلى {$rate} م (قاعدة K-08).");
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#', $routePath, $m)) {
@@ -1578,7 +1604,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#',
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
 
-    $boqRepo->updateItem($orderId, $itemId, $qty, max(0.0, $cPrice), max(0.0, $sPrice), $notes);
+    try {
+        $boqRepo->updateItem($orderId, $itemId, $qty, max(0.0, $cPrice), max(0.0, $sPrice), $notes, $currentUser['id']);
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
     $rulesEngine->evaluate($orderId);
     Security::flash('success', 'تم تحديث البند وإعادة حساب الإجماليات.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
@@ -2077,11 +2108,13 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $returnMatSuggestions  = SmartSuggestionEngine::buildReturnMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
     $siteQuestionsCatalog  = $siteQService->listForOrder($order, $boqItems, array_merge($materials, $sapMatched), $trenchRows, $ocrResults, $qtyRows, $drawingCounts);
     $pendingProposals      = $ruleRegistry->listPendingProposalsForOrder($orderId);
-    $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults);
+    $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults, (float)($order['lv_allowance_m'] ?? 5.0));
     $approvalAuthority     = SmartSuggestionEngine::approvalAuthority((float)($order['contractor_total'] ?? 0));
     $catalog               = $catalogRepo->searchFast('', 40);
     $readinessGate         = RulesEngine::buildReadinessGate($order, $documents, $boqItems, $qtyRows, $materials);
     $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials);
+    $prePrintChecks        = SubmissionPackDataBuilder::prePrintChecklist($order, $boqItems, array_merge($materials, $sapMatched), $trenchRows, $warnings);
+    $packageOrder          = SubmissionPackDataBuilder::packageOrderForType((string)($order['wo_type'] ?? ''));
 
     $renderPage('orders/show', [
         'pageTitle'             => 'أمر عمل #' . $order['wo_number'],
@@ -2116,6 +2149,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'catalog'               => $catalog,
         'readinessGate'         => $readinessGate,
         'pre155Audit'           => $pre155Audit,
+        'prePrintChecks'        => $prePrintChecks,
+        'packageOrder'          => $packageOrder,
         'activeTab'             => $activeTab,
     ], 'orders');
     exit;

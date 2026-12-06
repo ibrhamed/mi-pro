@@ -82,6 +82,113 @@ final class SubmissionPackDataBuilder
     }
 
     /**
+     * 6-Item Pre-Print Verification Checklist (طريقة إعداد المقايسة وحصر الكميات §13).
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $trenchRows
+     * @param array<int, array<string, mixed>> $warnings
+     * @return array<int, array{num:int,title:string,ok:bool,detail:string}>
+     */
+    public static function prePrintChecklist(
+        array $order,
+        array $boqItems,
+        array $materials,
+        array $trenchRows,
+        array $warnings
+    ): array {
+        $warnByCode = [];
+        foreach ($warnings as $w) {
+            $warnByCode[(string)($w['rule_code'] ?? '')] = (string)($w['severity'] ?? '');
+        }
+        $fin = CalculationEngine::summarizeBoq($boqItems);
+        $priceYear = CatalogRepository::detectPriceYear($order);
+        $hasAsphalt = false;
+        foreach ($trenchRows as $tr) {
+            if (str_contains((string)($tr['street_layer'] ?? ''), 'إسفلتي')) {
+                $hasAsphalt = true;
+                break;
+            }
+        }
+        $extSupplierCount = 0;
+        foreach ($boqItems as $bi) {
+            if (($bi['price_source'] ?? 'contract') === 'external_supplier') {
+                $extSupplierCount++;
+            }
+        }
+
+        return [
+            [
+                'num'    => 1,
+                'title'  => 'أطوال الكابلات تطابق جدول الكروكي (K-06)',
+                'ok'     => !isset($warnByCode['V-23']) && !isset($warnByCode['K-06']),
+                'detail' => isset($warnByCode['V-23']) ? 'يوجد فارق خارج السماح (3%) يحتاج قرار مهندس.' : 'أطوال التمديد متسقة مع جدول الرسم.',
+            ],
+            [
+                'num'    => 2,
+                'title'  => 'الوصلات والنهايات تطابق صرفية المستودع (V-22 / V-24)',
+                'ok'     => !isset($warnByCode['V-22']) && !isset($warnByCode['V-24']) && ($materials !== [] || $boqItems !== []),
+                'detail' => isset($warnByCode['V-22']) ? 'فارق بين SP بالرسم وأطقم اللحام بالمستودع.' : 'موازنة الوصلات والنهايات سليمة.',
+            ],
+            [
+                'num'    => 3,
+                'title'  => 'نوع الشارع الإسفلتي وعرض الكشط يطابق تصاريح بلدي (V-11)',
+                'ok'     => !isset($warnByCode['D-11']) && !isset($warnByCode['D-11B']) && !isset($warnByCode['V-11']),
+                'detail' => $hasAsphalt ? 'تم التحقق من طبقة الشارع وعرض الكشط مقابل التصاريح.' : 'لا توجد حفريات إسفلتية في هذا الأمر.',
+            ],
+            [
+                'num'    => 4,
+                'title'  => "أكواد البنود والأسعار تطابق سنة العقد ({$priceYear}) (V-26 / V-30)",
+                'ok'     => !isset($warnByCode['V-26']) && !isset($warnByCode['V-27']) && !isset($warnByCode['V-30']),
+                'detail' => $extSupplierCount > 0
+                    ? "يوجد {$extSupplierCount} بند مسعّر كـ «مورد خارجي» — تأكد من وضوح التسمية."
+                    : "جميع البنود مربوطة بقائمة أسعار عقد {$priceYear}.",
+            ],
+            [
+                'num'    => 5,
+                'title'  => 'رقم أمر العمل والعقد موحّد عبر كل الأوراق والمستندات (V-08B)',
+                'ok'     => trim((string)($order['wo_number'] ?? '')) !== '' && trim((string)($order['contract_no'] ?? '')) !== '' && !isset($warnByCode['D-08B']),
+                'detail' => 'أمر العمل ' . (string)($order['wo_number'] ?? '—') . ' · العقد ' . (string)($order['contract_no'] ?: 'غير محدد'),
+            ],
+            [
+                'num'    => 6,
+                'title'  => 'لكل رقم مصدر ومؤكد بشرياً ولا أسعار مفقودة أو كميات شاذة (D-09 / V-35)',
+                'ok'     => $fin['unpriced_count'] === 0 && $fin['unverified_count'] === 0 && !isset($warnByCode['V-35']),
+                'detail' => ($fin['unpriced_count'] > 0 ? "غير مسعّر: {$fin['unpriced_count']} · " : '')
+                    . ($fin['unverified_count'] > 0 ? "غير مؤكد: {$fin['unverified_count']}" : 'كل البنود مؤكدة ومسعّرة وسليمة.'),
+            ],
+        ];
+    }
+
+    /**
+     * Package ordering sequence by WO Type (طريقة إعداد المقايسة §11).
+     *
+     * @return array<int, string>
+     */
+    public static function packageOrderForType(string $woType): array
+    {
+        if (in_array(trim($woType), ['401', '801'], true)) {
+            return [
+                '1. بيان الأعمال المنفذة (مقايسة العدادات)',
+                '2. قائمة المواد وموازنة المستودع (SAP)',
+                '3. نموذج 190 / 200 (تركيب وإدخال بيانات العدادات)',
+                '4. الكروكي / الرفع المساحي GIS (إجراء 222)',
+                '5. نموذج انتهاء المقاول (إجراء 155)',
+            ];
+        }
+        return [
+            '1. بيان الأعمال المنفذة (عقد المقاول والاستشاري)',
+            '2. جدول حساب الكميات والحفريات (As-Built Take-Off)',
+            '3. قائمة المواد وموازنة المستودع + كشف النهايات والسماحات',
+            '4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)',
+            '5. شهادات الاختبارات (VLF / PD / المختبر / SEC-08)',
+            '6. بطاقة تسليم الموقع + برنامج العمل + SEC-26',
+            '7. نموذج انتهاء المقاول (إجراء 155) وقائمة الـ 23 مستنداً',
+        ];
+    }
+
+    /**
      * Builds the unified data bundle used across Excel, Printable Form 155, and 7-Form Full Pack.
      *
      * @param array<string, mixed> $order
@@ -89,6 +196,7 @@ final class SubmissionPackDataBuilder
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $documents
      * @param array<int, array<string, mixed>> $trenchRows
+     * @param array<int, array<string, mixed>> $warnings
      * @return array<string, mixed>
      */
     public static function build(
@@ -96,7 +204,8 @@ final class SubmissionPackDataBuilder
         array $boqItems,
         array $materials,
         array $documents,
-        array $trenchRows
+        array $trenchRows,
+        array $warnings = []
     ): array {
         $totalTrenchLen = 0.0;
         foreach ($trenchRows as $tr) {
@@ -115,6 +224,8 @@ final class SubmissionPackDataBuilder
             'is_meter_order'   => $isMeter,
             'steps_155'        => self::form155Steps($totalTrenchLen),
             'pre155_audit'     => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+            'pre_print_checks' => self::prePrintChecklist($order, $boqItems, $materials, $trenchRows, $warnings),
+            'package_order'    => self::packageOrderForType($woType),
             'sec26_items'      => self::sec26Items(),
             'sec08_items'      => self::sec08Items(),
         ];

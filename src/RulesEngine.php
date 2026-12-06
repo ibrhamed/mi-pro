@@ -1380,5 +1380,38 @@ final class RulesEngine
                 4
             );
         }
+
+        // V-35: حماية شذوذ الكميات (منع كود مادة/بند داخل حقل الكمية — AC-12)
+        $v35Issues = [];
+        foreach ($boqItems as $bi) {
+            $err = CalculationEngine::validateQuantityMagnitude(
+                (float)($bi['quantity'] ?? 0),
+                (string)($bi['item_code'] ?? ''),
+                (string)($bi['unit'] ?? '')
+            );
+            if ($err !== null) {
+                $v35Issues[] = $err;
+            }
+        }
+        foreach ($materials as $m) {
+            $mCode = (string)($m['material_code'] ?? '');
+            $mUnit = (string)($m['unit'] ?? '');
+            $mDisb = (float)($m['disbursed_qty'] ?? 0);
+            if ($mDisb > 0) {
+                $err = CalculationEngine::validateQuantityMagnitude($mDisb, $mCode, $mUnit);
+                if ($err !== null) {
+                    $v35Issues[] = $err;
+                }
+            }
+        }
+        if ($v35Issues !== []) {
+            $addFinding(
+                'V-35',
+                'error',
+                'شذوذ كميات حرج — كود مادة/بند متسرّب في حقل الكمية (يمنع الاعتماد)',
+                implode(' · ', array_slice($v35Issues, 0, 4)),
+                25
+            );
+        }
     }
 }

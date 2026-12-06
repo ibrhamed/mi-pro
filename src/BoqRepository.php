@@ -57,6 +57,14 @@ final class BoqRepository
     public function addItem(int $workOrderId, array $data, int $userId): int
     {
         $qty = round((float)$data['quantity'], 3);
+        $v35Err = CalculationEngine::validateQuantityMagnitude(
+            $qty,
+            (string)($data['item_code'] ?? ''),
+            (string)($data['unit'] ?? '')
+        );
+        if ($v35Err !== null) {
+            throw new \InvalidArgumentException($v35Err);
+        }
         $cPrice = isset($data['contractor_unit_price']) && $data['contractor_unit_price'] !== null
             ? round((float)$data['contractor_unit_price'], 2)
             : null;
@@ -68,6 +76,10 @@ final class BoqRepository
         $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
 
         $source = (string)($data['source'] ?? 'manual');
+        $priceSource = (string)($data['price_source'] ?? (($data['contract_item_id'] === null && $cPrice !== null && $cPrice > 0) ? 'external_supplier' : 'contract'));
+        if (!in_array($priceSource, ['contract', 'external_supplier'], true)) {
+            $priceSource = 'contract';
+        }
         $tier = (string)($data['confidence_tier'] ?? ($source === 'manual' ? 'A' : ($source === 'rules' ? 'A' : 'B')));
         if (!in_array($tier, ['A', 'B', 'C', 'D'], true)) {
             $tier = 'A';
@@ -83,13 +95,13 @@ final class BoqRepository
                     work_order_id, contract_item_id, item_code, description, unit,
                     quantity, contractor_unit_price, consultant_unit_price,
                     contractor_line_total, consultant_line_total,
-                    source, confidence_tier, verification_state, rule_version, source_ref,
+                    source, price_source, confidence_tier, verification_state, rule_version, source_ref,
                     verified_by, verified_at, notes, created_by
                 ) VALUES (
                     :work_order_id, :contract_item_id, :item_code, :description, :unit,
                     :quantity, :contractor_unit_price, :consultant_unit_price,
                     :contractor_line_total, :consultant_line_total,
-                    :source, :c_tier, :v_state, :r_ver, :s_ref,
+                    :source, :price_source, :c_tier, :v_state, :r_ver, :s_ref,
                     :v_by, :v_at, :notes, :created_by
                 )
             ");
@@ -105,6 +117,7 @@ final class BoqRepository
                 ':contractor_line_total' => $cTotal,
                 ':consultant_line_total' => $sTotal,
                 ':source'                => $source,
+                ':price_source'          => $priceSource,
                 ':c_tier'                => $tier,
                 ':v_state'               => $vState,
                 ':r_ver'                 => CalculationEngine::ENGINE_VERSION,
@@ -138,6 +151,10 @@ final class BoqRepository
         ?int $userId = null
     ): void {
         $qty = round($quantity, 3);
+        $v35Err = CalculationEngine::validateQuantityMagnitude($qty);
+        if ($v35Err !== null) {
+            throw new \InvalidArgumentException($v35Err);
+        }
         $cPrice = $contractorUnitPrice !== null ? round($contractorUnitPrice, 2) : null;
         $sPrice = $consultantUnitPrice !== null ? round($consultantUnitPrice, 2) : null;
         $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;

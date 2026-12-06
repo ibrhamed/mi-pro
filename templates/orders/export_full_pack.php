@@ -113,7 +113,12 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
                     <tr>
                         <td class="ctr"><?= $i++ ?></td>
                         <td class="num"><?= Security::e((string)$bi['item_code']) ?></td>
-                        <td><?= Security::e((string)$bi['description']) ?></td>
+                        <td>
+                            <?= Security::e((string)$bi['description']) ?>
+                            <?php if (($bi['price_source'] ?? 'contract') === 'external_supplier'): ?>
+                                <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; border-radius:4px; padding:0 4px; font-size:0.68rem; font-weight:700; margin-right:4px;">مورد خارجي</span>
+                            <?php endif; ?>
+                        </td>
                         <td class="num"><?= Security::e(number_format((float)$bi['quantity'], 2)) ?></td>
                         <td class="ctr"><?= Security::e((string)$bi['unit']) ?></td>
                         <td class="num"><?= $bi['contractor_unit_price'] !== null ? Security::e(number_format((float)$bi['contractor_unit_price'], 2)) : '—' ?></td>
