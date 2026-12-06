@@ -29,7 +29,10 @@ Write-Output "WROTE APACHE VHOST: $vhost"
 # Validate Apache config syntax
 $httpd = 'C:\laragon\bin\apache\httpd-2.4.71-261112-Win64-VS18\bin\httpd.exe'
 if (Test-Path $httpd) {
-    $out = & $httpd -t 2>&1
+    # httpd prints "Syntax OK" on stderr; under 'Stop' PowerShell 5.1 would treat that as a terminating error.
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $out = & $httpd -t 2>&1 | ForEach-Object { "$_" }
+    $ErrorActionPreference = $prevEap
     Write-Output ("APACHE SYNTAX CHECK: " + ($out -join ' '))
 }
 
