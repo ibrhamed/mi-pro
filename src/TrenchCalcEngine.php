@@ -233,16 +233,33 @@ final class TrenchCalcEngine
     }
 
     /**
-     * Cable pull totals in the order's BOQ (LV 304010101/102, MV 304010201/202/203).
+     * Cable lengths an extracted trench length is judged against (P0-1, master plan Phase 1):
+     * the SAP disbursement (net issued cable per voltage, via SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP) is the
+     * reference; only when the order has no SAP cable rows does it fall back to the BOQ pull lines
+     * (LV 304010101/102, MV 304010201/202/203). Never a template route length.
      *
-     * @return array{lv: float, mv: float}
+     * @return array{lv: float, mv: float, source: string}
      */
     public function cablePullTotals(int $workOrderId): array
     {
-        $stmt = $this->pdo->prepare("SELECT item_code, SUM(quantity) q FROM wo_boq_items WHERE work_order_id = :id AND item_code IN ('304010101','304010102','304010201','304010202','304010203') GROUP BY item_code");
-        $stmt->execute([':id' => $workOrderId]);
         $lv = 0.0;
         $mv = 0.0;
+        $stmt = $this->pdo->prepare('SELECT material_code, SUM(net_qty) q FROM wo_materials WHERE work_order_id = :id GROUP BY material_code');
+        $stmt->execute([':id' => $workOrderId]);
+        foreach ($stmt->fetchAll() as $r) {
+            $mc = ltrim(strtoupper(trim((string)$r['material_code'])), '0');
+            $boq = SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP[$mc]['boq_code'] ?? '';
+            if (str_starts_with($boq, '3040101')) {
+                $lv += max(0.0, (float)$r['q']);
+            } elseif (str_starts_with($boq, '3040102')) {
+                $mv += max(0.0, (float)$r['q']);
+            }
+        }
+        if ($lv > 0 || $mv > 0) {
+            return ['lv' => $lv, 'mv' => $mv, 'source' => 'sap'];
+        }
+        $stmt = $this->pdo->prepare("SELECT item_code, SUM(quantity) q FROM wo_boq_items WHERE work_order_id = :id AND item_code IN ('304010101','304010102','304010201','304010202','304010203') GROUP BY item_code");
+        $stmt->execute([':id' => $workOrderId]);
         foreach ($stmt->fetchAll() as $r) {
             if (str_starts_with((string)$r['item_code'], '3040101')) {
                 $lv += (float)$r['q'];
@@ -250,7 +267,7 @@ final class TrenchCalcEngine
                 $mv += (float)$r['q'];
             }
         }
-        return ['lv' => $lv, 'mv' => $mv];
+        return ['lv' => $lv, 'mv' => $mv, 'source' => 'boq'];
     }
 
     /**
@@ -283,7 +300,7 @@ final class TrenchCalcEngine
                 continue;
             }
             if (!self::isPlausibleExtractedLength($row, $pull)) {
-                $implausible[] = sprintf('%s %sم (التمديد الفعلي: منخفض %.0fم / متوسط %.0fم)', $surface, rtrim(rtrim(number_format((float)$row['length_m'], 2, '.', ''), '0'), '.'), $pull['lv'], $pull['mv']);
+                $implausible[] = sprintf('%s %sم (الكابل %s: منخفض %.0fم / متوسط %.0fم)', $surface, rtrim(rtrim(number_format((float)$row['length_m'], 2, '.', ''), '0'), '.'), $pull['source'] === 'sap' ? 'المصروف في SAP' : 'المسحوب في المقايسة', $pull['lv'], $pull['mv']);
                 continue;
             }
             $row['notes'] = trim((string)($row['notes'] ?? '')) . ' ' . $tag;

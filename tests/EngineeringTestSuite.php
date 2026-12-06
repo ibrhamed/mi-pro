@@ -797,7 +797,8 @@ $ocrL->saveManualText(
     $qDocId,
     "أمر العمل: 2026222222\nالنوع: 460\nرقم العقد: 4400014765\nحي النزلة\nS-8821\n250.0AS\n25.0T\n9X5P\n2 M\nSP-1\n"
 );
-$excelP->addManualMaterial($qWoId, '08114004', 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE', 'M', 500.0, 0.0, 120.0, 'SAP');
+// SAP MV cable must cover the sketch: 250 m trench × 5 cables (9X5P) = 1,250 m (the P0-1 guard now checks the sketch against SAP).
+$excelP->addManualMaterial($qWoId, '08114004', 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE', 'M', 1500.0, 0.0, 120.0, 'SAP');
 $excelP->addManualMaterial($qWoId, '08121144', 'TERM KIT,15KV,3X500MM2', 'KIT', 4.0, 0.0, 400.0, 'SAP');
 $excelP->addManualMaterial($qWoId, '08312002', 'DISTRIBUTION PILLAR 8-WAY', 'EA', 1.0, 0.0, 9000.0, 'SAP');
 $excelP->addManualMaterial($qWoId, '08410001', 'PACKAGE SUB TRANSFORMER 1000KVA', 'EA', 1.0, 0.0, 95000.0, 'SAP');
@@ -1165,6 +1166,12 @@ $trench->addTrenchRow($xWoId, ['street_layer' => 'ترابي', 'soil_type' => '�
 $xEval = (new RulesEngine($pdo))->evaluate($xWoId);
 $xV25 = array_values(array_filter($xEval['items'], fn($f) => $f['rule_code'] === 'V-25'));
 assertTrue($xV25 !== [] && $xV25[0]['severity'] === 'error', 'P0-1: V-25 becomes a blocking error when trench×cables is far above the pulled cable (got ' . json_encode($xV25, JSON_UNESCAPED_UNICODE) . ')');
+// Master plan Phase 1: the guard compares against the SAP issued cable, not the BOQ/template route (order 172 shape)
+$pdo->prepare("INSERT INTO wo_materials (work_order_id, material_code, description, unit, disbursed_qty, returned_qty, net_qty) VALUES (:id, '8114004', 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE', 'M', 6779, 0, 6779), (:id2, '8111007', 'CABLE,PWR,600V/1KV,AL,4C,300MM2,XLPE', 'M', 7737, 0, 7737)")->execute([':id' => $xWoId, ':id2' => $xWoId]);
+$xPull = $trench->cablePullTotals($xWoId);
+assertTrue($xPull['source'] === 'sap' && abs($xPull['mv'] - 6779) < 0.01 && abs($xPull['lv'] - 7737) < 0.01, 'P0-1: cable reference = SAP issued (MV 6779 / LV 7737), not the 240 m BOQ pull (' . json_encode($xPull) . ')');
+assertTrue(TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'mv_cables' => 1], $xPull), 'P0-1: order-172 NG 7,971 m is plausible against 6,779 m MV issued in SAP (+20%)');
+assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 15968, 'mv_cables' => 1], $xPull), 'P0-1: a doubled 15,968 m is still rejected against SAP');
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $xWoId]);
 echo "PASS [Suite X - Trench Row Dedup & Extracted-Length Sanity (P0-1)]: duplicate sketch rows ignored, manual rows kept, 7971 m rejected, re-push idempotent, V-25 blocks.\n";
 
