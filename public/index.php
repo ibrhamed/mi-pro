@@ -44,6 +44,7 @@ use MiPro\RulesEngine;
 use MiPro\SapRepository;
 use MiPro\Security;
 use MiPro\SimpleXlsx;
+use MiPro\SiteQuestionService;
 use MiPro\SmartSuggestionEngine;
 use MiPro\SubmissionPackDataBuilder;
 use MiPro\TrenchCalcEngine;
@@ -110,6 +111,8 @@ $lifecycleRp = new LifecycleRepository($pdo);
 $backupSvc   = new BackupService($pdo, $config['db'], $rootDir);
 $dashRepo    = new DashboardRepository($pdo);
 $smartEngine = new SmartSuggestionEngine($pdo, $catalogRepo, $boqRepo, $auditLogger);
+$siteQService = new SiteQuestionService($pdo, $catalogRepo, $boqRepo, $auditLogger);
+$siteQService->ensureSeeded();
 $prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
 
 $reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review'")->fetchColumn();
@@ -926,7 +929,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/status$#', $routePath, 
         Helpers::redirect('/orders/' . $orderId . '?tab=log');
     }
 
-    // Strict RBAC + Zero-Bypass Governance Gate (Principles 8 & 9)
+    // Strict RBAC + Zero-Bypass Governance Gate (Principles 8 & 9 + AC-09 Site Questions Gate)
     if ($toStatus === 'approved') {
         Auth::requirePermission('orders.approve');
         $eval = $rulesEngine->evaluate($orderId);
@@ -936,6 +939,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/status$#', $routePath, 
                 'error',
                 "مُنع الاعتماد تلقائياً (سياسة الصفر تنازل): يوجد {$eval['errors']} خطأ حرج مفتوح (مثل بنود مستخرجة آلياً غير مؤكدة D-09 أو أسعار ناقصة D-03B). عالجها أولاً من تبويب «المراجعة» و«بيان الأعمال»."
             );
+            Helpers::redirect('/orders/' . $orderId . '?tab=review');
+        }
+        $qGate = $siteQService->checkApprovalGate($orderId);
+        if ($qGate['blocked']) {
+            $auditLogger->log($orderId, 'approval.blocked_site_questions', $currentUser['id'], Auth::role(), ['status' => $fromStatus], ['unanswered' => $qGate['unanswered_count']], $qGate['message']);
+            Security::flash('error', $qGate['message']);
             Helpers::redirect('/orders/' . $orderId . '?tab=review');
         }
     } else {
@@ -1324,8 +1333,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/calculate$#', $r
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
-// Site Questions Answers (أسئلة الموقع)
+// Site Questions Answers (أسئلة الموقع Q-01..Q-15)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
     $qKey = trim((string)($_POST['question_key'] ?? ''));
@@ -1333,24 +1343,31 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#
     $ans  = trim((string)($_POST['answer'] ?? 'no'));
     $qty  = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
     if ($qKey !== '' && $code !== '') {
-        $trenchCalc->saveSiteAnswer($orderId, $qKey, $code, $ans, $qty, $currentUser['id']);
+        $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role());
         $rulesEngine->evaluate($orderId);
-        Security::flash('success', $ans === 'yes' ? 'تم تسجيل الإجابة وإضافة البند إلى بيان الأعمال.' : 'تم تسجيل الإجابة «لا».');
+        Security::flash('success', $ans === 'yes' ? "تم تسجيل الإجابة للسؤال {$qKey} وإضافة البند إلى بيان الأعمال." : "تم تسجيل الإجابة «لا» للسؤال {$qKey}.");
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
-if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$#', $routePath, $m)) {
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/accept-suggested$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
-    $existing = $trenchCalc->getSiteAnswers($orderId);
-    foreach (TrenchCalcEngine::siteQuestions() as $sq) {
-        if (!isset($existing[$sq['key']])) {
-            $trenchCalc->saveSiteAnswer($orderId, $sq['key'], $sq['item_code'], 'no', 0.0, $currentUser['id']);
-        }
-    }
+    $accepted = $siteQService->acceptAllSuggested($orderId, (int)$currentUser['id'], Auth::role());
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', 'تم تسجيل «لا» لباقي أسئلة الموقع.');
+    Security::flash('success', $accepted > 0 ? "تم قبول {$accepted} إجابة مقترحة من المستندات (الفئة A/B)." : 'لا توجد أسئلة مفتوحة ذات إجابات مقترحة A/B.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $onlyNoSugg = ((string)($_POST['all_remaining'] ?? '0') !== '1');
+    $cnt = $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg);
+    $rulesEngine->evaluate($orderId);
+    Security::flash('success', "تم تسجيل «لا» لعدد {$cnt} سؤال موقع بلا كمية مقترحة.");
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
@@ -2095,6 +2112,9 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $discrepancies         = BoqPreparationService::detectDiscrepancies($qtyRows, $boqItems);
     $smartSuggestions      = $smartEngine->buildSuggestions($order, $boqItems, $materials, $sapMatched, $trenchRows, $ocrResults);
     $reverseMatSuggestions = SmartSuggestionEngine::buildReverseMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
+    $returnMatSuggestions  = SmartSuggestionEngine::buildReturnMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
+    $siteQuestionsCatalog  = $siteQService->listForOrder($order, $boqItems, array_merge($materials, $sapMatched), $trenchRows, $ocrResults, $qtyRows, $drawingCounts);
+    $pendingProposals      = $ruleRegistry->listPendingProposalsForOrder($orderId);
     $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults);
     $approvalAuthority     = SmartSuggestionEngine::approvalAuthority((float)($order['contractor_total'] ?? 0));
     $catalog               = $catalogRepo->searchFast('', 40);
@@ -2111,6 +2131,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'qtyRows'               => $qtyRows,
         'trenchRows'            => $trenchRows,
         'siteAnswers'           => $siteAnswers,
+        'siteQuestionsCatalog'  => $siteQuestionsCatalog,
+        'pendingProposals'      => $pendingProposals,
         'warnings'              => $warnings,
         'decisions'             => $decisions,
         'ocrResults'            => $ocrResults,
@@ -2126,6 +2148,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'discrepancies'         => $discrepancies,
         'smartSuggestions'      => $smartSuggestions,
         'reverseMatSuggestions' => $reverseMatSuggestions,
+        'returnMatSuggestions'  => $returnMatSuggestions,
         'cableAllowances'       => $cableAllowances,
         'approvalAuthority'     => $approvalAuthority,
         'catalog'               => $catalog,
