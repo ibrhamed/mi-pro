@@ -170,6 +170,18 @@ final class CatalogRepository
     ];
 
     /**
+     * Price-list year of the order's contract from CONTRACT_PRICE_YEARS only; NULL = contract unknown → year unknown.
+     * For writes that must never guess (site-answer BOQ rows, migration 011) — detectPriceYear() keeps its 2026 fallback
+     * for display / legacy callers.
+     *
+     * @param array<string, mixed> $order
+     */
+    public static function contractPriceYear(array $order): ?int
+    {
+        return self::CONTRACT_PRICE_YEARS[trim((string)($order['contract_no'] ?? ''))] ?? null;
+    }
+
+    /**
      * work_orders.price_list_ref label of a price-list year (same labels as WorkOrderRepository::updateMetadata);
      * '' when the year is unknown (contract not in CONTRACT_PRICE_YEARS — never guessed).
      */

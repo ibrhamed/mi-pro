@@ -410,7 +410,11 @@ final class SiteQuestionService
     }
 
     /**
-     * Records or updates an answer to a site question (logging every change in audit_events).
+     * Records or updates an answer to a site question (logging every change in audit_events, with the BOQ row before /
+     * after). Throws RuntimeException on an approved order (nothing saved). Returns TrenchCalcEngine::saveSiteAnswer's
+     * result (action + user message).
+     *
+     * @return array<string, mixed>
      */
     public function saveAnswer(
         int $workOrderId,
@@ -420,7 +424,7 @@ final class SiteQuestionService
         float $quantity,
         int $userId,
         string $actorRole
-    ): void {
+    ): array {
         $trenchCalc = new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo);
         $res = $trenchCalc->saveSiteAnswer($workOrderId, $qId, $itemCode, $answer, $quantity, $userId);
         $this->auditLogger->log(
@@ -428,12 +432,14 @@ final class SiteQuestionService
             'site_question.answered',
             $userId,
             $actorRole,
-            ['q_id' => $qId, 'item_code' => $itemCode],
+            ['q_id' => $qId, 'item_code' => $itemCode, 'boq_row' => $res['before']],
             ['answer' => $answer, 'quantity' => $answer === 'yes' ? $quantity : 0.0, 'item_code' => $res['item_code'],
-                'boq_action' => $res['action'], 'boq_row_id' => $res['kept_id'], 'archived_row_ids' => array_column($res['archived'], 'id')],
+                'boq_action' => $res['action'], 'boq_row_id' => $res['kept_id'], 'boq_row' => $res['after'], 'archived_row_ids' => array_column($res['archived'], 'id')],
             "إجابة سؤال الموقع {$qId}: " . ($answer === 'yes' ? "نعم ({$quantity})" : 'لا')
                 . ($res['code_mismatch'] ? " — الكود المرسل {$itemCode} اتجاهل، كود السؤال لسنة العقد {$res['item_code']}" : '')
+                . (in_array($res['action'], ['unknown_year', 'unresolved'], true) ? ' — ' . $res['message'] : '')
         );
+        return $res;
     }
 
     /**

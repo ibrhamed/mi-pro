@@ -491,16 +491,24 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     // Find existing work order or create a new one automatically
     // Phase 1 key = number + type (+ contract): with the detected type the exact job is used; without it the number
     // only identifies an order when exactly one carries it.
-    $existingId = $woType !== '' ? ($woRepo->findIdByKey($woNumber, $woType) ?? $woRepo->findUntypedIdByNumber($woNumber)) : $woRepo->findIdByKey($woNumber);
-    $existingId = $existingId ?? false;
+    // An order with BOQ work wins over its OLAP header-only twins; a number already carried by any order is never
+    // duplicated (ambiguous → the user picks the order); a new order gets no guessed contract.
+    $found = $woRepo->resolveByNumber($woNumber, $woType);
+    if ($found['id'] === null && $found['candidates'] > 0) {
+        Security::flash('error', "رقم أمر العمل {$woNumber} موجود في أكثر من أمر (نوع/عقد مختلف). افتح الأمر الصحيح وارفع المرفقات من داخله.");
+        Helpers::redirect('/orders?q=' . urlencode($woNumber));
+    }
 
-    if ($existingId !== false) {
-        $orderId = (int)$existingId;
+    if ($found['id'] !== null) {
+        $orderId = $found['id'];
+        if ($found['header_only']) {
+            $woRepo->activateHeaderOnly($orderId);
+        }
     } else {
         $orderId = $woRepo->create([
             'wo_number'   => $woNumber,
             'wo_type'     => $woType !== '' ? $woType : 'غير محدد',
-            'contract_no' => '4400023690',
+            'contract_no' => '',
             'location'    => '',
         ], $currentUser['id']);
     }
@@ -1325,10 +1333,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#
     $code = trim((string)($_POST['item_code'] ?? ''));
     $ans  = trim((string)($_POST['answer'] ?? 'no'));
     $qty  = CatalogRepository::parseNumber((string)($_POST['quantity'] ?? '0'));
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if ($qKey !== '' && $code !== '') {
-        $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role());
+        $res = $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role());
         $rulesEngine->evaluate($orderId);
-        Security::flash('success', $ans === 'yes' ? "تم تسجيل الإجابة للسؤال {$qKey} وإضافة البند إلى بيان الأعمال." : "تم تسجيل الإجابة «لا» للسؤال {$qKey}.");
+        Security::flash(in_array($res['action'], ['unknown_year', 'unresolved', 'kept_no_archive'], true) ? 'error' : 'success', (string)$res['message']);
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
@@ -1337,6 +1350,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/accept-s
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $lockedOrder = $woRepo->findById($orderId);
+    if ($lockedOrder !== null && (string)$lockedOrder['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     $accepted = $siteQService->acceptAllSuggested($orderId, (int)$currentUser['id'], Auth::role());
     $rulesEngine->evaluate($orderId);
     Security::flash('success', $accepted > 0 ? "تم قبول {$accepted} إجابة مقترحة من المستندات (الفئة A/B)." : 'لا توجد أسئلة مفتوحة ذات إجابات مقترحة A/B.');
@@ -1347,6 +1365,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $lockedOrder = $woRepo->findById($orderId);
+    if ($lockedOrder !== null && (string)$lockedOrder['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     $onlyNoSugg = ((string)($_POST['all_remaining'] ?? '0') !== '1');
     $cnt = $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg);
     $rulesEngine->evaluate($orderId);

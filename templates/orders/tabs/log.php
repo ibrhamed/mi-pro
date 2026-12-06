@@ -81,7 +81,7 @@ use MiPro\TrenchCalcEngine;
                         </div>
                         <div class="form-group">
                             <label class="form-label">قيمة الشهادة (ر.س)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="certificate_amount" value="<?= Security::e($lifecycle['certificate_amount'] !== null ? (string)$lifecycle['certificate_amount'] : '') ?>" placeholder="<?= Security::e((string)$contractorTotal) ?>" dir="ltr">
+                            <input class="input" type="number" step="0.01" min="0" name="certificate_amount" value="<?= Security::e(($lifecycle['certificate_amount'] ?? null) !== null ? (string)$lifecycle['certificate_amount'] : '') ?>" placeholder="<?= Security::e((string)$contractorTotal) ?>" dir="ltr">
                         </div>
                         <div class="form-group">
                             <label class="form-label">رقم المستخلص (Extract)</label>
@@ -94,7 +94,7 @@ use MiPro\TrenchCalcEngine;
                         </div>
                         <div class="form-group">
                             <label class="form-label">قيمة المستخلص قبل الضريبة</label>
-                            <input class="input" type="number" step="0.01" min="0" name="extract_amount" value="<?= Security::e($lifecycle['extract_amount'] !== null ? (string)$lifecycle['extract_amount'] : '') ?>" dir="ltr">
+                            <input class="input" type="number" step="0.01" min="0" name="extract_amount" value="<?= Security::e(($lifecycle['extract_amount'] ?? null) !== null ? (string)$lifecycle['extract_amount'] : '') ?>" dir="ltr">
                         </div>
                         <div class="form-group">
                             <label class="form-label">الضريبة % / الخصم (ر.س)</label>
@@ -105,12 +105,12 @@ use MiPro\TrenchCalcEngine;
                         </div>
                         <div class="form-group">
                             <label class="form-label">صافي المستحق شامل الضريبة</label>
-                            <input class="input" type="text" value="<?= $lifecycle && $lifecycle['net_payable'] !== null ? Security::e(Helpers::formatMoney($lifecycle['net_payable'])) : '—' ?>" dir="ltr" readonly>
+                            <input class="input" type="text" value="<?= ($lifecycle['net_payable'] ?? null) !== null ? Security::e(Helpers::formatMoney($lifecycle['net_payable'])) : '—' ?>" dir="ltr" readonly>
                         </div>
 
                         <div class="form-group">
                             <label class="form-label">المبلغ المحصّل (ر.س)</label>
-                            <input class="input" type="number" step="0.01" min="0" name="collected_amount" value="<?= Security::e($lifecycle['collected_amount'] !== null ? (string)$lifecycle['collected_amount'] : '') ?>" dir="ltr">
+                            <input class="input" type="number" step="0.01" min="0" name="collected_amount" value="<?= Security::e(($lifecycle['collected_amount'] ?? null) !== null ? (string)$lifecycle['collected_amount'] : '') ?>" dir="ltr">
                         </div>
                         <div class="form-group">
                             <label class="form-label">تاريخ التحصيل</label>

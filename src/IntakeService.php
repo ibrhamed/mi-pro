@@ -238,12 +238,17 @@ final class IntakeService
         $woNumber = $overrideWoNumber ?: ($idInfo['wo_number'] ?: (preg_replace('/\D+/', '', basename($folder)) ?: date('YmdHis')));
         $woType = $idInfo['wo_type'] ?: 'غير محدد';
 
-        // Phase 1 key = number + type: the type detected from the file names picks the exact job.
-        $keyId = $woType === 'غير محدد'
-            ? $this->woRepo->findIdByKey($woNumber)
-            : ($this->woRepo->findIdByKey($woNumber, $woType) ?? $this->woRepo->findUntypedIdByNumber($woNumber));
+        // Phase 1 key = number + type: the type detected from the file names picks the exact job; an order with BOQ
+        // work wins over its OLAP header-only twins; a number already carried by any order never gets a duplicate.
+        $found = $this->woRepo->resolveByNumber($woNumber, $woType);
+        if ($found['id'] === null && $found['candidates'] > 0) {
+            throw new \RuntimeException("رقم أمر العمل {$woNumber} موجود في أكثر من أمر (نوع/عقد مختلف) — حدد الأمر من صفحته وارفع المرفقات داخله.");
+        }
+        if ($found['id'] !== null && $found['header_only']) {
+            $this->woRepo->activateHeaderOnly($found['id']);
+        }
         $stmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id AND deleted_at IS NULL LIMIT 1');
-        $stmt->execute([':id' => $keyId ?? 0]);
+        $stmt->execute([':id' => $found['id'] ?? 0]);
         $order = $stmt->fetch();
         if (!is_array($order)) {
             $woId = $this->woRepo->create([

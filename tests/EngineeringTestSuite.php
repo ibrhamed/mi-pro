@@ -255,6 +255,35 @@ $acTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders
 assertTrue(abs((float)$acTot['contractor_total'] - $acSum['contractor_subtotal']) < 0.01 && abs((float)$acTot['consultant_total'] - $acSum['consultant_subtotal']) < 0.01, 'RN-008 / 011: order 172 stored totals = its BOQ after the archive (' . json_encode([$acTot, $acSum['contractor_subtotal']]) . ')');
 assertTrue(is_file($root . '/docs/reports/migration011_mipro_test_apply.md'), 'RN-008 / 011: apply report written (docs/reports/migration011_mipro_test_apply.md)');
 
+// 011 recomputed the BOQ rows the trench rules had generated from the duplicate / template trench rows (archived,
+// regenerated auto_extracted), archived the mv_network_460 template rows, and kept every human-confirmed suggestion.
+$acArchIds = static function (array $ids) use ($pdo): array {
+    return array_map('intval', $pdo->query("SELECT original_id FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '011' AND original_id IN (" . implode(',', $ids) . ') ORDER BY original_id')->fetchAll(PDO::FETCH_COLUMN));
+};
+$acOldGen = [2359, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367];
+$acTplIds = [2368, 2369, 2372, 2373];
+$acGen = $pdo->query("SELECT item_code, quantity, verification_state FROM wo_boq_items WHERE work_order_id = 172 AND source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll();
+$acGenEarth = array_values(array_filter($acGen, static fn($r) => $r['item_code'] === '301010201'));
+$acKept = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND id IN (3224, 3226, 2374, 2375, 2376)')->fetchColumn();
+$acTplLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND source_ref = 'توليد ذكي بضغطة واحدة — قالب سيناريو mv_network_460'")->fetchColumn();
+assertTrue($acArchIds($acOldGen) === $acOldGen && $acArchIds($acTplIds) === $acTplIds && $acTplLeft === 0 && $acGen !== []
+    && array_unique(array_column($acGen, 'verification_state')) === ['auto_extracted'] && count($acGenEarth) === 1 && (float)$acGenEarth[0]['quantity'] < 15968.0 && $acKept === 5,
+    'R-04 / 011: order 172 trench-derived rows 2359-2367 archived and regenerated from the corrected trench rows (auto_extracted, 301010201 no longer 15,968), template rows 2368/2369/2372/2373 archived, confirmed suggestions 3224/3226/2374-2376 kept (' . json_encode([$acGen, $acKept, $acTplLeft]) . ')');
+
+// The dry-run on the pre-011 state (pipeline step tests/Migration011DryRunCheck.php) changed nothing persistent and
+// planned exactly what the apply did (same summary table).
+$acDry = json_decode((string)@file_get_contents($root . '/storage/logs/m011_dryrun_check.json'), true);
+$acSection = static function (string $file): string {
+    $t = (string)@file_get_contents($file);
+    $a = strpos($t, '## الملخص');
+    $b = $a === false ? false : strpos($t, "\n## ", $a + 5);
+    return $a === false ? '' : substr($t, $a, ($b === false ? strlen($t) : $b) - $a);
+};
+$acDrySum = $acSection($root . '/docs/reports/migration011_mipro_test_dryrun.md');
+$acAppSum = $acSection($root . '/docs/reports/migration011_mipro_test_apply.md');
+assertTrue(is_array($acDry) && $acDry['pass'] === true && $acDry['changed_tables'] === [] && $acDrySum !== '' && $acDrySum === $acAppSum,
+    'RN-008 / 011: --dry-run on the pre-011 state changed nothing persistent (no archive table left) and its report plans exactly the applied changes (' . json_encode($acDry['checks'] ?? null) . ')');
+
 // Idempotent: a real second run changes 0 rows (the apply report of the pipeline run is restored afterwards)
 $acSig = static fn(): string => (string)json_encode([
     $pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, work_order_id, COALESCE(contract_item_id, 'N'), item_code, description, unit, quantity, COALESCE(contractor_unit_price, 'N'), COALESCE(consultant_unit_price, 'N'), contractor_line_total, source, COALESCE(source_ref, 'N'), verification_state, updated_at))) FROM wo_boq_items")->fetch(PDO::FETCH_NUM),
@@ -274,8 +303,33 @@ $acCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/011_site_answer_rows.php') . ' 2>&1', $acOut, $acCode);
 file_put_contents($acReport, $acReportText);
 $acLine = implode(' ', $acOut);
-assertTrue($acCode === 0 && str_contains($acLine, 'answers_moved=0 rows_synced=0 boq_archived=0 trench_archived=0 totals_fixed=0 rules_changed=0/') && $acSig() === $acBefore,
-    'RN-008 / 011: re-run is idempotent — 0 answers moved, 0 rows synced / archived, 0 totals or warnings changed, DB signature unchanged (' . $acLine . ')');
+assertTrue($acCode === 0 && str_contains($acLine, 'answers_moved=0 rows_synced=0 boq_archived=0 trench_archived=0 trench_boq_recalc=0/0 template_archived=0 totals_fixed=0 rules_changed=0/') && $acSig() === $acBefore,
+    'RN-008 / 011: re-run is idempotent — 0 answers moved, 0 rows synced / archived / recomputed, 0 totals or warnings changed, DB signature unchanged (' . $acLine . ')');
+
+// 011 exceptions: two answered questions on one item, and an order whose contract year is unknown → untouched.
+$acRules = new RulesEngine($pdo);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555512', '2026555516')")->execute();
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-98'")->execute();
+$pdo->prepare("INSERT INTO site_questions (q_id, question_text, item_code_2021, item_code_2026, unit, wo_types, source_hint, default_source, allows_no, sort_order, is_active) VALUES ('Q-98', 'سؤال اختبار على نفس بند Q-02', '311000016', '310000020', 'EA', '*', 'اختبار', 'manual', 1, 998, 1)")->execute();
+$acXo = $abWoRepo->create(['wo_number' => '2026555512', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار 011 استثناء'], $abAdminId);
+$acUo = $abWoRepo->create(['wo_number' => '2026555516', 'wo_type' => '430', 'contract_no' => '9999999901', 'location' => 'اختبار 011 سنة غير معروفة'], $abAdminId);
+$acIns = $pdo->prepare("INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by) VALUES (:wo, :q, :c, 'yes', :qty, :u)");
+$acIns->execute([':wo' => $acXo, ':q' => 'Q-02', ':c' => '310000020', ':qty' => 2, ':u' => $abAdminId]);
+$acIns->execute([':wo' => $acXo, ':q' => 'Q-98', ':c' => '310000020', ':qty' => 3, ':u' => $abAdminId]);
+$acIns->execute([':wo' => $acUo, ':q' => 'Q-01', ':c' => '311000001', ':qty' => 4, ':u' => $abAdminId]);
+$acRules->evaluate($acXo);
+$acRules->evaluate($acUo);
+$acBefore2 = $acSig();
+$acOut2 = [];
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/011_site_answer_rows.php') . ' 2>&1', $acOut2, $acCode);
+$acExcReport = (string)file_get_contents($acReport);
+file_put_contents($acReport, $acReportText);
+$acLine2 = implode(' ', $acOut2);
+assertTrue($acCode === 0 && str_contains($acLine2, 'answers_moved=0 rows_synced=0 boq_archived=0') && str_contains($acLine2, 'exceptions=3') && $acSig() === $acBefore2
+    && str_contains($acExcReport, 'سؤالين على نفس البند 310000020') && str_contains($acExcReport, '9999999901'),
+    'RN-008 / 011: two answers on one item (Q-02 + Q-98 → 310000020) and an unknown-contract order are exceptions — nothing changed (' . $acLine2 . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $acXo, ':b' => $acUo]);
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-98'")->execute();
 
 // saveSiteAnswer: the same question answered twice = ONE row with the latest quantity; a stale posted code is
 // ignored (site_questions code for the contract year); an existing row of the item is reused; «no» archives the row.
@@ -323,9 +377,107 @@ $acTotT = $pdo->prepare('SELECT contractor_total FROM work_orders WHERE id = :id
 $acTotT->execute([':id' => $acWo]);
 assertTrue($acQ('310000020') === [] && (int)$acNoArch->fetchColumn() === 1 && $acAnsNo['answer'] === 'no' && (float)$acAnsNo['quantity'] === 0.0 && abs((float)$acTotT->fetchColumn() - 800.0) < 0.01,
     'RN-008 / saveSiteAnswer: changing Q-02 to «no» archives its row and removes it; totals = the remaining Q-03 row (4 × 200)');
-$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $acWo]);
+$acAdoptCopy = $pdo->prepare('SELECT row_json FROM wo_boq_items_archive WHERE work_order_id = :wo AND original_id = :id');
+$acAdoptCopy->execute([':wo' => $acWo, ':id' => (int)$acPre[0]['id']]);
+$acCopyRow = json_decode((string)$acAdoptCopy->fetchColumn(), true);
+$acEv3 = $pdo->prepare("SELECT before_json FROM audit_events WHERE work_order_id = :wo AND event_type = 'site_question.answered' AND before_json LIKE '%Q-03%' ORDER BY id DESC LIMIT 1");
+$acEv3->execute([':wo' => $acWo]);
+$acEv3Before = json_decode((string)$acEv3->fetchColumn(), true);
+assertTrue(is_array($acCopyRow) && $acCopyRow['source'] === 'rules' && (float)$acCopyRow['quantity'] === 2.0 && ($acEv3Before['boq_row']['source'] ?? '') === 'rules' && (float)($acEv3Before['boq_row']['quantity'] ?? 0) === 2.0,
+    'RN-008 / saveSiteAnswer: an adopted row of another source is archived as it was (rules × 2) before the answer takes it over, and its «before» is in the answer audit event');
+
+// Approved order: the answer is refused (service and HTTP route), nothing saved.
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $acWo]);
+$acRefused = '';
+try {
+    $acSvc->saveAnswer($acWo, 'Q-03', '310000021', 'yes', 9.0, $abAdminId, 'admin');
+} catch (\RuntimeException $e) {
+    $acRefused = $e->getMessage();
+}
+$acCk = tempnam(sys_get_temp_dir(), 'acCk_');
+$acLg = hReq($baseUrl . '/login', $acCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $acLg['body'], $acMl);
+hReq($baseUrl . '/login', $acCk, ['_csrf_token' => $acMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$acPage = hReq($baseUrl . '/orders/' . $acWo . '?tab=review', $acCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $acPage['body'], $acMc);
+$acPost = hReq($baseUrl . '/orders/' . $acWo . '/site-questions/answer', $acCk, ['_csrf_token' => $acMc[1] ?? '', 'question_key' => 'Q-03', 'item_code' => '310000021', 'answer' => 'yes', 'quantity' => '9']);
+$acAfterRedirect = hReq($baseUrl . '/orders/' . $acWo . '?tab=review', $acCk);
+$acR3b = $acQ('310000021');
+$acA3 = $pdo->prepare("SELECT quantity FROM wo_site_answers WHERE work_order_id = :wo AND question_key = 'Q-03'");
+$acA3->execute([':wo' => $acWo]);
+assertTrue($acRefused === TrenchCalcEngine::APPROVED_LOCK_MESSAGE && $acPost['code'] === 302 && str_contains($acAfterRedirect['body'], TrenchCalcEngine::APPROVED_LOCK_MESSAGE)
+    && count($acR3b) === 1 && (float)$acR3b[0]['quantity'] === 4.0 && (float)$acA3->fetchColumn() === 4.0,
+    'RN-008: answering a site question on an APPROVED order is refused (service exception + HTTP flash), BOQ and answer unchanged (' . $acRefused . ')');
+$pdo->prepare("UPDATE work_orders SET status = 'review' WHERE id = :id")->execute([':id' => $acWo]);
+// The order log tab renders with no lifecycle row (null-safe template, no PHP warnings)
+$acLog = hReq($baseUrl . '/orders/' . $acWo . '?tab=log', $acCk);
+$acLc = (int)$pdo->query('SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = ' . $acWo)->fetchColumn();
+assertTrue($acLog['code'] === 200 && $acLc === 0 && preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|\b(Warning|Notice|Deprecated): .* on line \d+/u', $acLog['body']) !== 1,
+    'P1-7: the log tab of an order without a lifecycle row renders with no PHP warnings (HTTP ' . $acLog['code'] . ')');
+
+// calculateAndSyncBoq: replaces only its own trench-generated rows (archived first); confirmed suggestions stay.
+$acTrench = new TrenchCalcEngine($pdo, $acCat, $acBoq);
+$acTrench->addTrenchRow($acWo, ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 50.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$acC1 = $acTrench->calculateAndSyncBoq($acWo, $abAdminId);
+$acGenIds = array_map('intval', $pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$acWo} AND source_ref LIKE 'توليد آلي بقواعد الحفريات%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
+$acConf = $acBoq->addItem($acWo, ['contract_item_id' => null, 'item_code' => '102000002', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'rules', 'source_ref' => 'مقترح ذكي مؤكد بشرياً (اختبار)'], $abAdminId);
+$acC2 = $acTrench->calculateAndSyncBoq($acWo, $abAdminId);
+$acArchGen = array_map('intval', $pdo->query("SELECT original_id FROM wo_boq_items_archive WHERE work_order_id = {$acWo} AND migration IS NULL AND original_id IN (" . implode(',', $acGenIds ?: [0]) . ') ORDER BY original_id')->fetchAll(PDO::FETCH_COLUMN));
+$acConfLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$acConf}")->fetchColumn();
+$acQ3Left = count($acQ('310000021'));
+assertTrue($acC1['generated'] > 0 && $acC2['generated'] === $acC1['generated'] && count($acC2['archived']) === count($acGenIds) && $acArchGen === $acGenIds && $acConfLeft === 1 && $acQ3Left === 1,
+    'RN-008: calculateAndSyncBoq archives the trench rows it replaces and never removes a confirmed suggestion or an answer row (' . json_encode([$acC1['generated'], count($acC2['archived']), $acConfLeft]) . ')');
+
+// 2021 contract: the answer gets the 2021 code of the question (a posted 2026 code is ignored), priced from 2021.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555513', '2026555514')")->execute();
+$acWo21 = $abWoRepo->create(['wo_number' => '2026555513', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار 011 عقد 2021'], $abAdminId);
+$acRes21 = $acSvc->saveAnswer($acWo21, 'Q-01', '308010515', 'yes', 3.0, $abAdminId, 'admin');
+$acRow21 = $pdo->query("SELECT item_code, quantity, contractor_unit_price FROM wo_boq_items WHERE work_order_id = {$acWo21}")->fetchAll();
+$acAns21 = $pdo->query("SELECT item_code FROM wo_site_answers WHERE work_order_id = {$acWo21} AND question_key = 'Q-01'")->fetchColumn();
+assertTrue($acRes21['action'] === 'added' && count($acRow21) === 1 && $acRow21[0]['item_code'] === '309010515' && (float)$acRow21[0]['quantity'] === 3.0 && abs((float)$acRow21[0]['contractor_unit_price'] - 50.0) < 0.001 && $acAns21 === '309010515',
+    'RN-007: on a 2021-contract order Q-01 = the 2021 code 309010515 at the 2021 price 50.00 (posted 2026 code ignored) (' . json_encode([$acRes21['action'], $acRow21, $acAns21]) . ')');
+// Unknown contract year: the answer is recorded, no BOQ row, a clear message (never a 2026 guess)
+$acWoU = $abWoRepo->create(['wo_number' => '2026555514', 'wo_type' => '430', 'contract_no' => '9999999902', 'location' => 'اختبار 011 سنة غير معروفة'], $abAdminId);
+$acResU = $acSvc->saveAnswer($acWoU, 'Q-02', '310000020', 'yes', 2.0, $abAdminId, 'admin');
+$acRowsU = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$acWoU}")->fetchColumn();
+$acAnsU = $pdo->query("SELECT answer, quantity FROM wo_site_answers WHERE work_order_id = {$acWoU} AND question_key = 'Q-02'")->fetch();
+assertTrue($acResU['action'] === 'unknown_year' && str_contains($acResU['message'], 'غير معروفة') && $acRowsU === 0 && is_array($acAnsU) && $acAnsU['answer'] === 'yes' && (float)$acAnsU['quantity'] === 2.0,
+    'RN-007: an order whose contract year is unknown records the answer but adds NO BOQ row (no guessed 2026) (' . json_encode([$acResU['action'], $acRowsU]) . ')');
+
+// Lookup by number: an order with BOQ work wins over its OLAP header-only twin; a lone header row is reused; two real
+// orders on one number are refused by the intake (no duplicate order created).
+$acTwin = $pdo->query("SELECT wo_number FROM work_orders WHERE deleted_at IS NULL GROUP BY wo_number HAVING SUM(operational_stage <> 'olap_header') = 1 AND SUM(operational_stage = 'olap_header') >= 1 ORDER BY wo_number LIMIT 1")->fetchColumn();
+$acTwinOp = $acTwin === false ? null : (int)$pdo->query("SELECT id FROM work_orders WHERE deleted_at IS NULL AND wo_number = " . $pdo->quote((string)$acTwin) . " AND operational_stage <> 'olap_header'")->fetchColumn();
+$acTwinRes = $acTwin === false ? null : $abWoRepo->resolveByNumber((string)$acTwin);
+$acLone = $pdo->query("SELECT MIN(id) AS id, wo_number FROM work_orders WHERE deleted_at IS NULL GROUP BY wo_number HAVING COUNT(*) = 1 AND SUM(operational_stage = 'olap_header') = 1 LIMIT 1")->fetch();
+$acLoneRes = $abWoRepo->resolveByNumber((string)$acLone['wo_number']);
+$acTwinRows = $acTwin === false ? [] : $pdo->query("SELECT id, operational_stage FROM work_orders WHERE deleted_at IS NULL AND wo_number = " . $pdo->quote((string)$acTwin))->fetchAll();
+assertTrue($acTwin !== false && $acTwinRes['id'] === $acTwinOp && $acTwinRes['header_only'] === false && $acTwinRes['candidates'] >= 2 && $abWoRepo->findIdByKey((string)$acTwin) === null
+    && (int)(\MiPro\WorkOrderRepository::pickByNumber($acTwinRows)['id'] ?? 0) === $acTwinOp && $acLoneRes['id'] === (int)$acLone['id'] && $acLoneRes['header_only'] === true,
+    'Phase 1 / 010 regression: number ' . $acTwin . ' resolves to its BOQ order #' . $acTwinOp . ' over the OLAP header twin (intake, uploads, collections import); a lone header-only row is reused');
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555515'")->execute();
+$acAmb1 = $abWoRepo->create(['wo_number' => '2026555515', 'wo_type' => '801', 'contract_no' => '4400023690', 'location' => 'اختبار'], $abAdminId);
+$acAmb2 = $abWoRepo->create(['wo_number' => '2026555515', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار'], $abAdminId);
+$acTmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_ac_' . getmypid() . DIRECTORY_SEPARATOR . '2026555515';
+@mkdir($acTmpDir, 0775, true);
+$acIntake = new \MiPro\IntakeService($pdo, $root, $abWoRepo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo),
+    new BoqPreparationService($pdo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo), $acTrench, $acBoq, $acRules, new AuditLogger($pdo)));
+$acAmbMsg = '';
+try {
+    $acIntake->ingestLocalFolder($acTmpDir, $abAdminId);
+} catch (\RuntimeException $e) {
+    $acAmbMsg = $e->getMessage();
+}
+@rmdir($acTmpDir);
+@rmdir(dirname($acTmpDir));
+$acAmbCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '2026555515'")->fetchColumn();
+assertTrue($acAmbMsg !== '' && $acAmbCount === 2, 'Phase 1 / 010 regression: intake of a number carried by two real orders is refused — no third «غير محدد» order (' . $acAmbMsg . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b, :c, :d)')->execute([':a' => $acAmb1, ':b' => $acAmb2, ':c' => $acWo21, ':d' => $acWoU]);
+@unlink($acCk);
+
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b)')->execute([':a' => $acWo, ':b' => $acWo21]);
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $acWo]);
-echo "PASS [Suite AC - One BOQ Row per Site Answer (migration 011, RN-007/RN-008)]: 172 = one row each for 7 answered questions (2026 codes, user qty), 4 duplicates + 5 R-04 trench rows archived, answers re-coded, idempotent; saveSiteAnswer updates / reuses / archives instead of adding.\n";
+echo "PASS [Suite AC - One BOQ Row per Site Answer (migration 011, RN-007/RN-008)]: 172 = one row each for 7 answered questions (2026 codes, user qty), 4 duplicates + 5 R-04 trench rows + 4 template rows archived, trench rows recomputed, answers re-coded, dry-run clean, idempotent, exceptions untouched; saveSiteAnswer updates / adopts (archived copy) / archives, refuses approved orders and unknown years, 2021 codes; calculateAndSyncBoq archive-safe; number lookup prefers the BOQ order; log tab null-safe.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)

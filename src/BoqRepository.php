@@ -173,6 +173,10 @@ final class BoqRepository
         }
     }
 
+    /**
+     * Quantity / prices of one row (totals recalculated). `$markReviewed` = false for system corrections (migrations):
+     * verification_state / verified_by / verified_at stay as they were — a migration never poses as a human review.
+     */
     public function updateItem(
         int $workOrderId,
         int $itemId,
@@ -180,7 +184,8 @@ final class BoqRepository
         ?float $contractorUnitPrice,
         ?float $consultantUnitPrice,
         string $notes = '',
-        ?int $userId = null
+        ?int $userId = null,
+        bool $markReviewed = true
     ): void {
         $qty = round($quantity, 3);
         $v35Err = CalculationEngine::validateQuantityMagnitude($qty);
@@ -204,9 +209,9 @@ final class BoqRepository
                     consultant_unit_price = :s_price,
                     contractor_line_total = :c_total,
                     consultant_line_total = :s_total,
-                    verification_state = 'user_reviewed',
-                    verified_by = COALESCE(:v_by, verified_by),
-                    verified_at = CURRENT_TIMESTAMP,
+                    verification_state = IF(:mark = 1, 'user_reviewed', verification_state),
+                    verified_by = IF(:mark2 = 1, COALESCE(:v_by, verified_by), verified_by),
+                    verified_at = IF(:mark3 = 1, CURRENT_TIMESTAMP, verified_at),
                     notes = :notes
                 WHERE id = :id AND work_order_id = :work_order_id
             ");
@@ -217,6 +222,9 @@ final class BoqRepository
                 ':c_total'       => $cTotal,
                 ':s_total'       => $sTotal,
                 ':v_by'          => $userId,
+                ':mark'          => $markReviewed ? 1 : 0,
+                ':mark2'         => $markReviewed ? 1 : 0,
+                ':mark3'         => $markReviewed ? 1 : 0,
                 ':notes'         => $notes !== '' ? $notes : null,
                 ':id'            => $itemId,
                 ':work_order_id' => $workOrderId,
@@ -488,6 +496,15 @@ final class BoqRepository
             ':wo'   => $workOrderId,
         ]);
         return $stmt->rowCount() > 0;
+    }
+
+    /** Appends a system marker to a row's notes once (migrations: the trace of a system change, like migration 005). */
+    public function appendNote(int $workOrderId, int $itemId, string $marker): void
+    {
+        $this->pdo->prepare("
+            UPDATE wo_boq_items SET notes = LEFT(CONCAT(COALESCE(notes, ''), :m), 500)
+            WHERE id = :id AND work_order_id = :wo AND (notes IS NULL OR LOCATE(:m2, notes) = 0)
+        ")->execute([':m' => $marker, ':m2' => trim($marker), ':id' => $itemId, ':wo' => $workOrderId]);
     }
 
     public function recalculateTotals(int $workOrderId): void

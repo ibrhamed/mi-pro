@@ -315,6 +315,61 @@ final class WorkOrderRepository
         return count($ids) === 1 ? (int)$ids[0] : null;
     }
 
+    /**
+     * Picks THE order among live rows sharing one number (each row needs id + operational_stage): the single order with
+     * BOQ / operational data (operational_stage <> 'olap_header') wins over its OLAP header-only twins (migration 010);
+     * with no such order, the single header-only row. NULL = really ambiguous (two operational orders, or several
+     * header-only rows) — never a guess.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<string, mixed>|null
+     */
+    public static function pickByNumber(array $rows): ?array
+    {
+        $ops = array_values(array_filter($rows, static fn(array $r): bool => (string)($r['operational_stage'] ?? '') !== self::STAGE_OLAP_HEADER));
+        if (count($ops) === 1) {
+            return $ops[0];
+        }
+        if ($ops === [] && count($rows) === 1) {
+            return $rows[0];
+        }
+        return null;
+    }
+
+    /**
+     * Number (+ optional detected type) lookup for intake / uploads (Phase 1 regression fix: ~22k OLAP header rows made
+     * number-only lookups ambiguous). Exact type match first, then the untyped order, then any order of that number —
+     * each narrowed with pickByNumber(). `candidates` = live orders carrying the number: when > 0 and `id` is NULL the
+     * caller must NOT create a new order (ambiguous → ask the user). A chosen header-only row is returned as is; the
+     * caller activates it (activateHeaderOnly) when it starts BOQ work on it.
+     *
+     * @return array{id:?int, candidates:int, header_only:bool}
+     */
+    public function resolveByNumber(string $woNumber, string $woType = ''): array
+    {
+        $stmt = $this->pdo->prepare('SELECT id, wo_type, operational_stage FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL ORDER BY id');
+        $stmt->execute([':n' => trim($woNumber)]);
+        $rows = $stmt->fetchAll();
+        $type = trim($woType);
+        $tiers = [];
+        if ($type !== '' && $type !== 'غير محدد') {
+            $tiers[] = array_values(array_filter($rows, static fn(array $r): bool => (string)$r['wo_type'] === $type));
+            $tiers[] = array_values(array_filter($rows, static fn(array $r): bool => in_array((string)$r['wo_type'], ['', 'غير محدد'], true)));
+        }
+        $tiers[] = $rows;
+        foreach ($tiers as $set) {
+            if ($set === []) {
+                continue;
+            }
+            $pick = self::pickByNumber($set);
+            if ($pick !== null) {
+                return ['id' => (int)$pick['id'], 'candidates' => count($rows), 'header_only' => (string)$pick['operational_stage'] === self::STAGE_OLAP_HEADER];
+            }
+            break; // a non-empty but ambiguous tier is never widened to a looser one
+        }
+        return ['id' => null, 'candidates' => count($rows), 'header_only' => false];
+    }
+
     /** The single live order with this number whose type is not set yet ('' / «غير محدد»), else NULL. */
     public function findUntypedIdByNumber(string $woNumber): ?int
     {

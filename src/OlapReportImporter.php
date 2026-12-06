@@ -431,8 +431,9 @@ final class OlapReportImporter
         if (!isset($cols['office_name'])) {
             $alter[] = 'ADD COLUMN office_name VARCHAR(200) NULL AFTER region';
         }
-        if (isset($cols['price_year']) && strtoupper((string)$cols['price_year']['Null']) !== 'YES') {
-            $alter[] = 'MODIFY COLUMN price_year SMALLINT UNSIGNED NULL DEFAULT 2026';
+        // NULL-able with NO default: unknown year = NULL, never a silent 2026 (both INSERTs set price_year explicitly).
+        if (isset($cols['price_year']) && (strtoupper((string)$cols['price_year']['Null']) !== 'YES' || $cols['price_year']['Default'] !== null)) {
+            $alter[] = 'MODIFY COLUMN price_year SMALLINT UNSIGNED NULL DEFAULT NULL';
         }
         // ~22k header-only rows: BOQ counts / queues filter on operational_stage (WorkOrderRepository::boqScopeSql)
         // and the list pages the header-only rows by date — both served by this index instead of a table scan.
