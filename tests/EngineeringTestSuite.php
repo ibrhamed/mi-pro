@@ -480,6 +480,117 @@ $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $acWo
 echo "PASS [Suite AC - One BOQ Row per Site Answer (migration 011, RN-007/RN-008)]: 172 = one row each for 7 answered questions (2026 codes, user qty), 4 duplicates + 5 R-04 trench rows + 4 template rows archived, trench rows recomputed, answers re-coded, dry-run clean, idempotent, exceptions untouched; saveSiteAnswer updates / adopts (archived copy) / archives, refuses approved orders and unknown years, 2021 codes; calculateAndSyncBoq archive-safe; number lookup prefers the BOQ order; log tab null-safe.\n";
 
 // -------------------------------------------------------------------------
+// SUITE AD: RN-015 — Q-03 = MV insulation + Q-03B LV insulation (310000022, 2026 only); Q-08 = steel bases +
+//           Q-08B fiberglass bases (307010102 / 2021 308010102), migration 012 (after 011); rule V-38.
+// -------------------------------------------------------------------------
+$adQs = array_column($pdo->query("SELECT * FROM site_questions WHERE q_id IN ('Q-03', 'Q-03B', 'Q-08', 'Q-08B')")->fetchAll(), null, 'q_id');
+$adQok = count($adQs) === 4
+    && str_contains((string)$adQs['Q-03']['question_text'], 'الجهد المتوسط') && $adQs['Q-03']['item_code_2021'] === '311000017' && $adQs['Q-03']['item_code_2026'] === '310000021'
+    && str_contains((string)$adQs['Q-03B']['question_text'], 'الجهد المنخفض') && $adQs['Q-03B']['item_code_2021'] === '' && $adQs['Q-03B']['item_code_2026'] === '310000022' && (int)$adQs['Q-03B']['sort_order'] === 31
+    && str_contains((string)$adQs['Q-08']['question_text'], 'حديدية') && $adQs['Q-08']['item_code_2021'] === '308010101' && $adQs['Q-08']['item_code_2026'] === '307010101'
+    && str_contains((string)$adQs['Q-08B']['question_text'], 'الألياف الزجاجية') && $adQs['Q-08B']['item_code_2021'] === '308010102' && $adQs['Q-08B']['item_code_2026'] === '307010102'
+    && (int)$adQs['Q-08B']['sort_order'] === 81 && $adQs['Q-08B']['default_source'] === 'pillars_fiber';
+$adRule = $pdo->query("SELECT r.severity, (SELECT COUNT(*) FROM rule_versions v WHERE v.rule_id = 'V-38') AS versions FROM rules r WHERE r.rule_id = 'V-38'")->fetch();
+assertTrue($adQok && is_array($adRule) && $adRule['severity'] === 'warning' && (int)$adRule['versions'] === 1,
+    'RN-015 / 012: Q-03 = MV insulation (310000021 / 311000017), Q-03B = LV insulation (310000022, no 2021 item), Q-08 = steel (307010101 / 308010101), Q-08B = fiberglass (307010102 / 308010102) right after Q-08; rule V-38 registered');
+// Catalog = the contract files (2026 «العقد الموحد» r427 = 344, r587 = 120; 2021 r446 = 290; «المقارنة» r714: 310000022 new)
+$adCat = array_column($pdo->query("SELECT item_code, code_2021, contractor_price, price_2021 FROM contract_items WHERE item_code IN ('307010102', '310000022')")->fetchAll(), null, 'item_code');
+assertTrue(count($adCat) === 2 && $adCat['307010102']['code_2021'] === '308010102' && (float)$adCat['307010102']['contractor_price'] === 344.0 && (float)$adCat['307010102']['price_2021'] === 290.0
+    && (float)$adCat['310000022']['contractor_price'] === 120.0 && ($adCat['310000022']['code_2021'] ?? '') === '' && $adCat['310000022']['price_2021'] === null,
+    'RN-015: catalog 307010102 = 344 (2021 308010102 = 290), 310000022 = 120 with no 2021 item — as in the contract files');
+// 012 dry-run (pipeline, pre-012 state) planned exactly what the apply did; a re-run changes nothing.
+$adDry = (string)@file_get_contents($root . '/docs/reports/migration012_mipro_test_dryrun.md');
+$adApplyFile = $root . '/docs/reports/migration012_mipro_test_apply.md';
+$adApply = (string)@file_get_contents($adApplyFile);
+$adSum = static fn(string $t): string => preg_match('/## الملخص\n(.*?)\n## /su', $t, $m) ? $m[1] : '';
+$adOut = [];
+$adCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/012_site_question_split.php') . ' 2>&1', $adOut, $adCode);
+file_put_contents($adApplyFile, $adApply);
+$adLine = implode(' ', $adOut);
+assertTrue($adSum($adDry) !== '' && $adSum($adDry) === $adSum($adApply) && str_contains($adSum($adApply), '| أسئلة اتعدلت | 2 |') && str_contains($adSum($adApply), '| أسئلة اتضافت | 2 |')
+    && $adCode === 0 && str_contains($adLine, 'questions_updated=0 questions_added=0 rule_registered=0 v38_flagged=0 orders_reevaluated=0'),
+    'RN-015 / 012: the dry-run planned exactly the applied changes (2 updated, 2 added); the re-run is idempotent and flags no answer (' . $adLine . ')');
+// Order 172: the Q-08 answer (32) stays on steel; no fiberglass row; Q-08B is a separate (unanswered) question.
+$ad172 = $pdo->query("SELECT question_key, item_code, quantity FROM wo_site_answers WHERE work_order_id = 172 AND question_key IN ('Q-08', 'Q-08B')")->fetchAll();
+$ad172Rows = $pdo->query("SELECT item_code, quantity, source_ref FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('307010101', '307010102')")->fetchAll();
+assertTrue(count($ad172) === 1 && $ad172[0]['question_key'] === 'Q-08' && $ad172[0]['item_code'] === '307010101' && (float)$ad172[0]['quantity'] === 32.0
+    && count($ad172Rows) === 1 && $ad172Rows[0]['item_code'] === '307010101' && (float)$ad172Rows[0]['quantity'] === 32.0 && $ad172Rows[0]['source_ref'] === 'أسئلة الموقع (Q-08)',
+    'RN-015: order 172 keeps its Q-08 answer 32 on the steel base 307010101 (no fiberglass row until SAP / attachments show one)');
+// No fallback between years: an empty 2021 code means no 2021 item (never the 2026 code on a 2021 order).
+assertTrue(SiteQuestionService::codeForYear(['item_code_2021' => '', 'item_code_2026' => '310000022'], 2021) === ''
+    && SiteQuestionService::codeForYear(['item_code_2021' => '', 'item_code_2026' => '310000022'], 2026) === '310000022'
+    && SiteQuestionService::codeForYear(['item_code_2021' => '308010102', 'item_code_2026' => '307010102'], 2021) === '308010102',
+    'RN-015: codeForYear never falls back to the other year (Q-03B on a 2021 order = no item)');
+
+// 2026 order: steel and fiberglass bases are two rows (one per option), each owned by its question; LV insulation 310000022.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555517', '2026555518')")->execute();
+$adWo = $abWoRepo->create(['wo_number' => '2026555517', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار 012 عقد 2026'], $abAdminId);
+$adR8 = $acSvc->saveAnswer($adWo, 'Q-08', '307010101', 'yes', 3.0, $abAdminId, 'admin');
+$adR8b = $acSvc->saveAnswer($adWo, 'Q-08B', '307010102', 'yes', 2.0, $abAdminId, 'admin');
+$adR3b = $acSvc->saveAnswer($adWo, 'Q-03B', '310000022', 'yes', 4.0, $abAdminId, 'admin');
+$adRows = array_column($pdo->query("SELECT item_code, quantity, contractor_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = {$adWo}")->fetchAll(), null, 'source_ref');
+assertTrue($adR8['action'] === 'added' && $adR8b['action'] === 'added' && $adR3b['action'] === 'added' && count($adRows) === 3
+    && $adRows['أسئلة الموقع (Q-08)']['item_code'] === '307010101' && (float)$adRows['أسئلة الموقع (Q-08)']['contractor_unit_price'] === 477.0 && (float)$adRows['أسئلة الموقع (Q-08)']['quantity'] === 3.0
+    && $adRows['أسئلة الموقع (Q-08B)']['item_code'] === '307010102' && (float)$adRows['أسئلة الموقع (Q-08B)']['contractor_unit_price'] === 344.0 && (float)$adRows['أسئلة الموقع (Q-08B)']['quantity'] === 2.0
+    && $adRows['أسئلة الموقع (Q-03B)']['item_code'] === '310000022' && (float)$adRows['أسئلة الموقع (Q-03B)']['contractor_unit_price'] === 120.0,
+    'RN-015: 2026 order — Q-08 steel 307010101 @477 × 3 and Q-08B fiberglass 307010102 @344 × 2 side by side; Q-03B LV insulation 310000022 @120 (' . json_encode($adRows, JSON_UNESCAPED_UNICODE) . ')');
+$adList = array_column($acSvc->listForOrderId($adWo), 'q_id');
+$adL = array_column($acSvc->listForOrderId($adWo), null, 'q_id');
+assertTrue(array_search('Q-08B', $adList, true) === array_search('Q-08', $adList, true) + 1 && array_search('Q-03B', $adList, true) === array_search('Q-03', $adList, true) + 1
+    && $adL['Q-03B']['item_code'] === '310000022' && $adL['Q-03B']['blocking'] === true && $adL['Q-08B']['item_code'] === '307010102',
+    'RN-015: each new option is listed right after its sibling (Q-03 → Q-03B, Q-08 → Q-08B) in the same site-questions box — no new screen');
+
+// 2021 order: fiberglass base = 308010102 @290; Q-03B has no 2021 item → answer recorded, no BOQ row, not blocking.
+$adWo21 = $abWoRepo->create(['wo_number' => '2026555518', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار 012 عقد 2021'], $abAdminId);
+$adR21 = $acSvc->saveAnswer($adWo21, 'Q-08B', '308010102', 'yes', 1.0, $abAdminId, 'admin');
+$adL21 = array_column($acSvc->listForOrderId($adWo21), null, 'q_id');
+$adR21lv = $acSvc->saveAnswer($adWo21, 'Q-03B', '', 'yes', 2.0, $abAdminId, 'admin');
+$adRows21 = $pdo->query("SELECT item_code, quantity, contractor_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = {$adWo21}")->fetchAll();
+$adAns21 = $pdo->query("SELECT answer, quantity, item_code FROM wo_site_answers WHERE work_order_id = {$adWo21} AND question_key = 'Q-03B'")->fetch();
+$adGate21 = array_column($acSvc->checkApprovalGate($adWo21)['unanswered_questions'], 'q_id');
+assertTrue($adR21['action'] === 'added' && count($adRows21) === 1 && $adRows21[0]['item_code'] === '308010102' && abs((float)$adRows21[0]['contractor_unit_price'] - 290.0) < 0.001
+    && $adL21['Q-03B']['item_code'] === '' && $adL21['Q-03B']['blocking'] === false && !in_array('Q-03B', $adGate21, true) && in_array('Q-08', $adGate21, true)
+    && $adR21lv['action'] === 'none' && is_array($adAns21) && $adAns21['answer'] === 'yes' && (float)$adAns21['quantity'] === 2.0,
+    'RN-015: 2021 order — Q-08B = 308010102 @290; Q-03B has no 2021 item: answer recorded, no BOQ row, never blocks approval (' . json_encode([$adR21lv['action'], $adRows21, $adAns21], JSON_UNESCAPED_UNICODE) . ')');
+
+// Suggestions: SAP fiberglass cabinets → Q-08B, the rest → Q-08; with no fiberglass in SAP the sketch count stays on steel.
+$adOrd = ['id' => $adWo, 'wo_type' => '430', 'contract_no' => '4400023690', 'price_year' => 2026];
+$adMats = [['material_code' => '8140001', 'description' => 'MINI PILLAR,STEEL,400A', 'net_qty' => 3], ['material_code' => '8140002', 'description' => 'MINI PILLAR,GRP FIBERGLASS,400A', 'net_qty' => 2]];
+$adS1 = array_column($acSvc->listForOrder($adOrd, [], $adMats, [], [], [], ['pillars_count' => 5]), null, 'q_id');
+$adS2 = array_column($acSvc->listForOrder($adOrd, [], [], [], [], [], ['pillars_count' => 5]), null, 'q_id');
+assertTrue((float)$adS1['Q-08']['suggested_qty'] === 3.0 && (float)$adS1['Q-08B']['suggested_qty'] === 2.0 && (float)$adS1['Q-12']['suggested_qty'] === 5.0
+    && (float)$adS2['Q-08']['suggested_qty'] === 5.0 && $adS2['Q-08B']['suggested_qty'] === null,
+    'RN-015: suggestions split by cabinet type — SAP GRP/fiberglass → Q-08B (2), steel → Q-08 (3); no fiberglass in SAP → the sketch count (5) stays on steel');
+
+// V-38 (RN-015 point 2): an answer stored on another item, or a question's BOQ row on another item → warning naming the
+// right code; re-saving the answer moves it to the question's code and the warning clears.
+$pdo->prepare("UPDATE wo_site_answers SET item_code = '309010515' WHERE work_order_id = :wo AND question_key = 'Q-08B'")->execute([':wo' => $adWo]);
+$pdo->prepare("UPDATE wo_boq_items SET item_code = '310000021' WHERE work_order_id = :wo AND source_ref = 'أسئلة الموقع (Q-03B)'")->execute([':wo' => $adWo]);
+$adE1 = array_values(array_filter($acRules->evaluate($adWo)['items'], static fn($w) => $w['rule_code'] === 'V-38'));
+$acSvc->saveAnswer($adWo, 'Q-08B', '307010102', 'yes', 2.0, $abAdminId, 'admin');
+$acSvc->saveAnswer($adWo, 'Q-03B', '310000022', 'yes', 4.0, $abAdminId, 'admin');
+$adE2 = array_values(array_filter($acRules->evaluate($adWo)['items'], static fn($w) => $w['rule_code'] === 'V-38'));
+$adFixed = $pdo->query("SELECT item_code FROM wo_boq_items WHERE work_order_id = {$adWo} AND source_ref = 'أسئلة الموقع (Q-03B)'")->fetchColumn();
+assertTrue(count($adE1) === 1 && $adE1[0]['severity'] === 'warning' && str_contains($adE1[0]['message'], '[Q-08B] الإجابة على 309010515') && str_contains($adE1[0]['message'], '307010102')
+    && str_contains($adE1[0]['message'], '310000022') && $adE2 === [] && $adFixed === '310000022',
+    'RN-015 / V-38: an answer or a question row on the wrong item is flagged with the right code; re-saving the answer fixes it and the warning clears (' . ($adE1[0]['message'] ?? 'none') . ')');
+
+// The review tab shows Q-03B / Q-08B in the existing site-questions box, with no PHP warnings.
+$adCk = tempnam(sys_get_temp_dir(), 'adCk_');
+$adLg = hReq($baseUrl . '/login', $adCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $adLg['body'], $adMl);
+hReq($baseUrl . '/login', $adCk, ['_csrf_token' => $adMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$adPage = hReq($baseUrl . '/orders/' . $adWo21 . '?tab=review', $adCk);
+@unlink($adCk);
+assertTrue($adPage['code'] === 200 && str_contains($adPage['body'], 'Q-03B') && str_contains($adPage['body'], 'Q-08B') && str_contains($adPage['body'], 'الألياف الزجاجية')
+    && preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|\b(Warning|Notice|Deprecated): .* on line \d+/u', $adPage['body']) !== 1,
+    'RN-015: the review tab lists Q-03B / Q-08B inside the existing «أسئلة الموقع» box, no PHP warnings (HTTP ' . $adPage['code'] . ')');
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b)')->execute([':a' => $adWo, ':b' => $adWo21]);
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $adWo, ':b' => $adWo21]);
+echo "PASS [Suite AD - Q-03 / Q-08 two options (migration 012, RN-015)]: Q-03 MV + Q-03B LV (310000022, 2026 only), Q-08 steel + Q-08B fiberglass (307010102 / 308010102) shown together, catalog = contract files, 172 stays on steel, dry-run = apply, idempotent, suggestions split by cabinet type, V-38 flags and clears wrong-item answers.\n";
+
+// -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------
 assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');

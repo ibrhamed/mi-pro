@@ -1461,5 +1461,62 @@ final class RulesEngine
                 25
             );
         }
+
+        // V-38 (RN-015 point 2 — the system catches user mistakes): a site answer or its BOQ row on an item other than
+        // the question's code for the order's contract year (e.g. a Q-08 answer stored on the permit code). Source =
+        // site_questions × contract year (CatalogRepository::contractPriceYear; unknown year → not checked).
+        $v38Issues = $this->siteAnswerCodeIssues($order, $boqItems);
+        if ($v38Issues !== []) {
+            $addFinding(
+                'V-38',
+                'warning',
+                'إجابة سؤال موقع مسجلة على بند غير بند السؤال لسنة العقد',
+                implode(' · ', array_slice($v38Issues, 0, 5)) . '. التصحيح: أعد حفظ الإجابة من «أسئلة الموقع» — الصف بيتنقل لبند السؤال الصحيح تلقائياً (المصدر: جدول أسئلة الموقع + سنة عقد الأمر).',
+                3
+            );
+        }
+    }
+
+    /**
+     * V-38 issues: «yes» answers whose stored item_code differs from the question's code for the order's contract year,
+     * and BOQ rows owned by a question (source_ref «أسئلة الموقع (Q-xx)») on another item. Questions not in
+     * site_questions (dynamic Q-15) and orders with an unknown contract year are skipped.
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return list<string>
+     */
+    public function siteAnswerCodeIssues(array $order, array $boqItems): array
+    {
+        $year = CatalogRepository::contractPriceYear($order);
+        if ($year === null) {
+            return [];
+        }
+        $expected = [];
+        foreach ($this->pdo->query('SELECT * FROM site_questions')->fetchAll() as $q) {
+            $expected[(string)$q['q_id']] = SiteQuestionService::codeForYear($q, $year);
+        }
+        $issues = [];
+        $ansStmt = $this->pdo->prepare("SELECT question_key, item_code FROM wo_site_answers WHERE work_order_id = :wo AND answer = 'yes' AND quantity > 0 ORDER BY question_key");
+        $ansStmt->execute([':wo' => (int)$order['id']]);
+        foreach ($ansStmt->fetchAll() as $a) {
+            $qk = (string)$a['question_key'];
+            $want = $expected[$qk] ?? null;
+            $got = trim((string)$a['item_code']);
+            if ($want !== null && $want !== '' && $got !== $want) {
+                $issues[] = "[{$qk}] الإجابة على {$got} — بند السؤال لعقد {$year} = {$want}";
+            }
+        }
+        foreach ($boqItems as $b) {
+            if (!preg_match('/^أسئلة الموقع \(([^)]+)\)$/u', (string)($b['source_ref'] ?? ''), $m)) {
+                continue;
+            }
+            $want = $expected[$m[1]] ?? null;
+            $got = trim((string)$b['item_code']);
+            if ($want !== null && $got !== $want) {
+                $issues[] = "[{$m[1]}] صف المقايسة #{$b['id']} على {$got} — " . ($want === '' ? "السؤال ما لوش بند في عقد {$year}" : "بند السؤال لعقد {$year} = {$want}");
+            }
+        }
+        return $issues;
     }
 }

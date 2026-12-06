@@ -388,6 +388,21 @@ final class RuleRegistry
     }
 
     /**
+     * One canonical rule definition by id (used by migrations that register a new rule on an existing DB).
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function canonicalDefinition(string $ruleId): ?array
+    {
+        foreach (self::canonicalDefinitions() as $d) {
+            if ($d['rule_id'] === $ruleId) {
+                return $d;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Canonical MI PRO + SEC Unified Contract Rule Definitions (K/T/V/S/Q/G).
      *
      * @return array<int, array<string, mixed>>
@@ -440,6 +455,7 @@ final class RuleRegistry
             ['rule_id' => 'V-33', 'aliases' => '', 'kind' => 'validation', 'title' => 'اكتمال المستندات الأساسية الإلزامية قبل التسليم 155', 'formula' => 'وجود أزبلت + صرفية SAP + تصاريح حفر عند وجود حفر إسفلتي', 'severity' => 'block_155', 'tier' => 'A', 'source_ref' => 'قائمة تدقيق ما قبل 155 (V-33 → D-15)'],
             ['rule_id' => 'V-34', 'aliases' => '', 'kind' => 'validation', 'title' => 'اتساق عداد المستندات النشطة مع الحذف الناعم', 'formula' => 'المستند المحذوف يُحفظ في الأرشيف (deleted_at) والعدادات تحتسب المستندات النشطة فقط', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'حوكمة الحذف الناعم وسجل الأرشيف (V-34)'],
             ['rule_id' => 'V-35', 'aliases' => '', 'kind' => 'validation', 'title' => 'حماية شذوذ الكميات (منع تسرّب كود بند/مادة ككمية)', 'formula' => 'رفض تلقائي لأي كمية ≥ 1,000,000 أو تطابق نمط كود 7–9 أرقام (مثل 305010953 / 8121008) أو تتجاوز الحدود الهندسية', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'مواصفات MI PRO — قاعدة حماية الكميات V-35 (AC-12)'],
+            ['rule_id' => 'V-38', 'aliases' => '', 'kind' => 'validation', 'title' => 'إجابة سؤال موقع على بند غير بند السؤال لسنة العقد', 'formula' => 'لكل إجابة «نعم» ولكل صف مقايسة مملوك لسؤال: الكود = كود السؤال في site_questions لسنة عقد الأمر، وإلا تنبيه ومعاه الكود الصحيح', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'جدول أسئلة الموقع (site_questions) + سنة عقد الأمر — قرار المالك RN-015 (النظام يمسك أخطاء المستخدم)'],
 
             // --- S-01..S-12: مصادر محرك الاقتراحات الذكية (§4.3) ---
             ['rule_id' => 'S-01', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'اقتراح بنود الأعمال من مواد SAP (الجدول الرسمي + MAT_GROUP)', 'formula' => 'ربط أكواد مواد SAP ومجموعات MAT_GROUP ببنود العقد الموحد المقابلة', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'جدول ربط مواد SAP ببنود العقد الموحد (S-01)'],

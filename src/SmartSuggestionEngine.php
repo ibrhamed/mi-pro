@@ -73,6 +73,16 @@ final class SmartSuggestionEngine
     ];
 
     /**
+     * A distribution cabinet (mini-pillar) material description (upper-case) of the fiberglass type — base item
+     * 307010102 (2021: 308010102) instead of the steel 307010101 (2021: 308010101). Shared by the suggestion engine and
+     * the site questions Q-08 / Q-08B (RN-015).
+     */
+    public static function isFiberPillar(string $descUpper): bool
+    {
+        return str_contains($descUpper, 'GLASS') || str_contains($descUpper, 'FIBER') || str_contains($descUpper, 'FIBRE') || str_contains($descUpper, 'GRP');
+    }
+
+    /**
      * Official SEC Handbook §13 (Page 9, Procedure 3-2-2) Approval Authority Matrix.
      *
      * @return array{level:string,tier:int,tech_report_required:bool,note:string}
@@ -736,7 +746,7 @@ final class SmartSuggestionEngine
                 $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
                 // قاعدة خرسانية للوحة توزيع فرعية: حديدية 307010101 (2021: 308010101) / ألياف زجاجية 307010102 (2021: 308010102)
-                $isFiber = str_contains($desc, 'GLASS') || str_contains($desc, 'FIBER') || str_contains($desc, 'FIBRE') || str_contains($desc, 'GRP');
+                $isFiber = self::isFiberPillar($desc);
                 $pillarCode = $priceYear === 2021
                     ? ($isFiber ? '308010102' : '308010101')
                     : ($isFiber ? '307010102' : '307010101');

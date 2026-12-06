@@ -278,6 +278,8 @@ if ($unverifiedBoqItems !== []) {
                                             <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=documents')) ?>">فتح المرفقات ←</a>
                                         <?php elseif (in_array($wCode, ['D-12A', 'D-12B', 'V-21', 'V-31'], true)): ?>
                                             <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=materials')) ?>">فتح موازنة المواد ←</a>
+                                        <?php elseif ($wCode === 'V-38'): ?>
+                                            <a class="btn btn-secondary btn-sm" href="#box-b-questions">أسئلة الموقع ↓</a>
                                         <?php endif; ?>
                                     </div>
                                 <?php endif; ?>

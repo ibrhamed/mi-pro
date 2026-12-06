@@ -59,6 +59,8 @@ $env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics 
 #         RN-007/RN-008: 011 (one BOQ row per answered site question, R-04 archive, rules re-evaluated) runs LAST —
 #         first as --dry-run on the pre-011 state (tests\Migration011DryRunCheck.php: nothing persistent changes, the
 #         dry-run report shows the real planned changes), then applied.
+#         RN-015: 012 (Q-03 MV / Q-03B LV insulation, Q-08 steel / Q-08B fiberglass bases, rule V-38) runs after 011:
+#         dry-run first (its report = the changes planned on the pre-012 state), then applied.
 $pendingSteps = @(
     'database\migrations\007_olap_staging.php',
     'scripts\import_olap.php',
@@ -67,10 +69,13 @@ $pendingSteps = @(
     'database\migrations\005_p02_question_codes_and_catalog.php',
     'database\migrations\008_catalog_2021_completion.php',
     'tests\Migration011DryRunCheck.php',
-    'database\migrations\011_site_answer_rows.php'
+    'database\migrations\011_site_answer_rows.php',
+    'database\migrations\012_site_question_split.php --dry-run',
+    'database\migrations\012_site_question_split.php'
 )
 foreach ($step in $pendingSteps) {
-    $code = Invoke-Logged $php @((Join-Path $root $step))
+    $parts = $step -split ' '
+    $code = Invoke-Logged $php (@((Join-Path $root $parts[0])) + @($parts | Select-Object -Skip 1))
     if ($code -ne 0) { Write-Log "Pending step $step failed on the test DB (exit $code)."; throw "Pending step $step failed on the test DB." }
 }
 New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null

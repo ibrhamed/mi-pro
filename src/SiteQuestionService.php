@@ -30,23 +30,35 @@ final class SiteQuestionService
         $this->seedDefaultQuestions();
     }
 
+    /**
+     * Default site questions: [q_id, question_text, item_code_2021, item_code_2026, unit, wo_types, source_hint,
+     * default_source, allows_no, sort_order]. An empty code for a year = no contract item in that year's list (the answer
+     * is recorded without a BOQ row). Seeded on an empty table; later changes reach existing DBs through migrations (012).
+     */
+    public const DEFAULT_QUESTIONS = [
+        ['Q-01', 'كم تصريح عمل جهد منخفض صدر وأُغلق؟', '309010515', '308010515', 'EA', '401,402,430,441,442,460,467', 'تُعرف من تصاريح العمل المغلقة ومرفقات بلدي', 'permits', 1, 10],
+        ['Q-02', 'كم اختبار «موجات» (VLF) لكابل الجهد المتوسط؟', '311000016', '310000020', 'EA', '430,441,442,450,460,467', 'تُعرف من محاضر الاختبار لا من الكروكي وحده (حسب تعريف المسارات المعتمد)', 'mv_paths', 1, 20],
+        ['Q-03', 'كم اختبار العازلية لكابل الجهد المتوسط (Insulation / Megger)؟', '311000017', '310000021', 'EA', '430,441,450,460', 'قد لا يُسجَّل في معاملات المؤسسة إلا بوجود محضر اختبار عازلية معتمد — اختبار كابل الجهد المنخفض له السؤال Q-03B', 'mv_paths', 1, 30],
+        // RN-015: LV insulation test — new item in the 2026 contract (sheet «المقارنة» r714 = new; «العقد الموحد» r587 = 120);
+        // no 2021 item (2021_عقد الكهرباء.xlsx has MV only, r580) → 2021 code '' = answer recorded without a BOQ row.
+        ['Q-03B', 'كم اختبار العازلية لكابل الجهد المنخفض (Insulation / Megger)؟', '', '310000022', 'EA', '401,402,430,441,442,460,467', 'تُعرف من محضر اختبار عازلية كابل الجهد المنخفض — بند جديد في عقد 2026 (310000022)، وما لوش بند في عقد 2021', 'manual', 1, 31],
+        ['Q-04', 'كم اختبار «تفريغ جزئي» (Partial Discharge — PD)؟', '311000018', '310000023', 'EA', '430,441,442,450,460,467', 'تُعرف من تقارير PD المطبوعة ويجب مطابقتها مع عدد مسارات الجهد المتوسط', 'mv_paths', 1, 40],
+        ['Q-05', 'هل يوجد حفر إسفلتي في شارع مصان (2م / 4م)؟', '306010004', '306010005', 'M2', '402,430,441,442,450,460,467', 'تُعرف من رموز 2M/4M في الكروكي وإثبات طلب الجهة الخدمية (بندا 22 و23)', 'protected_asphalt', 1, 50],
+        ['Q-06', 'هل نُفِّذت ماسورة PVC ≤3 بوصة لحماية كابل على جدار؟', '505020002', '505020002', 'M', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير التنفيذ اليومي', 'manual', 1, 60],
+        ['Q-07', 'هل نُفِّذت نهايات لكابل ثلاثي 15ك.ف ≤185 مم²؟', '305020401', '305020401', 'EA', '430,441,450,460', 'تُعرف من كشف المواد المصروفة وصور النهايات بالتاج', 'mv_le185_terms', 1, 70],
+        // RN-015: one question, two options — steel (Q-08) / fiberglass (Q-08B) mini-pillar bases, shown together.
+        ['Q-08', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية «حديدية»؟', '308010101', '307010101', 'EA', '430,441,450,460', 'تُعرف من عدد الكبائن الحديدية في الموازنة/صرفية SAP وصور الصبة الخرسانية — كبائن الألياف الزجاجية لها السؤال Q-08B', 'pillars', 1, 80],
+        ['Q-08B', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية من «الألياف الزجاجية» (فايبر)؟', '308010102', '307010102', 'EA', '430,441,450,460', 'تُعرف من نوع الكبينة في صرفية SAP (GLASS / FIBER / GRP) وصور الموقع — الكبائن الحديدية لها السؤال Q-08', 'pillars_fiber', 1, 81],
+        ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
+        ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
+        ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
+        ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU / كبينة) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المعدات الأرضية ونموذج قياس المقاومة SEC-08 (<5 أوم)', 'equipment_total', 1, 120],
+        ['Q-14', 'هل تم تنفيذ إزاحة/تعديل صندوق عداد أو كبينة؟', '503010001', '503010001', 'EA', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير الاستشاري', 'manual', 1, 140],
+    ];
+
     public function seedDefaultQuestions(): int
     {
-        $defs = [
-            ['Q-01', 'كم تصريح عمل جهد منخفض صدر وأُغلق؟', '309010515', '308010515', 'EA', '401,402,430,441,442,460,467', 'تُعرف من تصاريح العمل المغلقة ومرفقات بلدي', 'permits', 1, 10],
-            ['Q-02', 'كم اختبار «موجات» (VLF) لكابل الجهد المتوسط؟', '311000016', '310000020', 'EA', '430,441,442,450,460,467', 'تُعرف من محاضر الاختبار لا من الكروكي وحده (حسب تعريف المسارات المعتمد)', 'mv_paths', 1, 20],
-            ['Q-03', 'كم اختبار «عازلية» (Insulation / Megger)؟', '311000017', '310000021', 'EA', '430,441,450,460', 'قد لا يُسجَّل في معاملات المؤسسة إلا بوجود محضر اختبار عازلية معتمد', 'mv_paths', 1, 30],
-            ['Q-04', 'كم اختبار «تفريغ جزئي» (Partial Discharge — PD)؟', '311000018', '310000023', 'EA', '430,441,442,450,460,467', 'تُعرف من تقارير PD المطبوعة ويجب مطابقتها مع عدد مسارات الجهد المتوسط', 'mv_paths', 1, 40],
-            ['Q-05', 'هل يوجد حفر إسفلتي في شارع مصان (2م / 4م)؟', '306010004', '306010005', 'M2', '402,430,441,442,450,460,467', 'تُعرف من رموز 2M/4M في الكروكي وإثبات طلب الجهة الخدمية (بندا 22 و23)', 'protected_asphalt', 1, 50],
-            ['Q-06', 'هل نُفِّذت ماسورة PVC ≤3 بوصة لحماية كابل على جدار؟', '505020002', '505020002', 'M', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير التنفيذ اليومي', 'manual', 1, 60],
-            ['Q-07', 'هل نُفِّذت نهايات لكابل ثلاثي 15ك.ف ≤185 مم²؟', '305020401', '305020401', 'EA', '430,441,450,460', 'تُعرف من كشف المواد المصروفة وصور النهايات بالتاج', 'mv_le185_terms', 1, 70],
-            ['Q-08', 'هل نُفِّذت قواعد خرسانية للوحات/كبائن التوزيع الفرعية؟', '308010101', '307010101', 'EA', '430,441,450,460', 'تُعرف من عدد الكبائن في الموازنة وصور الصبة الخرسانية', 'pillars', 1, 80],
-            ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
-            ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
-            ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
-            ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU / كبينة) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المعدات الأرضية ونموذج قياس المقاومة SEC-08 (<5 أوم)', 'equipment_total', 1, 120],
-            ['Q-14', 'هل تم تنفيذ إزاحة/تعديل صندوق عداد أو كبينة؟', '503010001', '503010001', 'EA', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير الاستشاري', 'manual', 1, 140],
-        ];
+        $defs = self::DEFAULT_QUESTIONS;
 
         $ins = $this->pdo->prepare("
             INSERT IGNORE INTO site_questions (
@@ -78,16 +90,15 @@ final class SiteQuestionService
     }
 
     /**
-     * The contract item code of a site_questions row for a price-list year (2021 → item_code_2021, else item_code_2026,
-     * each falling back to the other). '' = question without a contract item («بدون بند تعاقدي», P0-2).
+     * The contract item code of a site_questions row for a price-list year (2021 → item_code_2021, else item_code_2026).
+     * No fallback to the other year (RN-015): an empty code = no contract item in that year's list («بدون بند تعاقدي»,
+     * P0-2) — e.g. Q-03B (LV insulation test) exists only in the 2026 contract. A 2026 code is never used on a 2021 order.
      *
      * @param array<string, mixed> $question site_questions row
      */
     public static function codeForYear(array $question, int $priceYear): string
     {
-        $c21 = trim((string)($question['item_code_2021'] ?? ''));
-        $c26 = trim((string)($question['item_code_2026'] ?? ''));
-        return $priceYear === 2021 ? ($c21 !== '' ? $c21 : $c26) : ($c26 !== '' ? $c26 : $c21);
+        return trim((string)($question[$priceYear === 2021 ? 'item_code_2021' : 'item_code_2026'] ?? ''));
     }
 
     /**
@@ -157,6 +168,7 @@ final class SiteQuestionService
         }
 
         $pillarsMat = 0.0;
+        $pillarsFiberMat = 0.0;
         $rmuMat = 0.0;
         $stationMat = 0.0;
         $mvSingleM = 0.0;
@@ -169,6 +181,9 @@ final class SiteQuestionService
             }
             if (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
                 $pillarsMat += $net;
+                if (SmartSuggestionEngine::isFiberPillar($desc)) {
+                    $pillarsFiberMat += $net;
+                }
             }
             if (str_contains($desc, 'RMU') || str_contains($desc, 'RING MAIN')) {
                 $rmuMat += $net;
@@ -190,6 +205,9 @@ final class SiteQuestionService
 
         $mvPaths = max((int)($drawingCounts['mv_tests_count'] ?? 0), (int)floor($mvTermsQty / 2));
         $pillarsTotal = max((float)($drawingCounts['pillars_count'] ?? 0), $pillarsMat);
+        // RN-015 (Q-08 steel / Q-08B fiberglass): the sketch count does not tell the cabinet type → it goes to steel
+        // (the owner's default) only while SAP shows no fiberglass cabinet; SAP fiberglass cabinets go to Q-08B.
+        $pillarsSteel = $pillarsFiberMat > 0 ? $pillarsMat - $pillarsFiberMat : $pillarsTotal;
         $equipTotal = $pillarsTotal + $rmuMat + $stationMat;
 
         $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
@@ -234,10 +252,19 @@ final class SiteQuestionService
                     }
                     break;
                 case 'pillars':
-                    if ($pillarsTotal > 0) {
-                        $suggestedQty = $pillarsTotal;
+                    if ($pillarsSteel > 0) {
+                        $suggestedQty = $pillarsSteel;
                         $suggestedTier = 'B';
-                        $suggestedBasis = "من عدد الكبائن بالكروكي/الموازنة ({$pillarsTotal})";
+                        $suggestedBasis = $pillarsFiberMat > 0
+                            ? "من الكبائن غير الفايبر في صرفية SAP ({$pillarsSteel})"
+                            : "من عدد الكبائن بالكروكي/الموازنة ({$pillarsSteel})";
+                    }
+                    break;
+                case 'pillars_fiber':
+                    if ($pillarsFiberMat > 0) {
+                        $suggestedQty = $pillarsFiberMat;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "من كبائن الألياف الزجاجية في صرفية SAP ({$pillarsFiberMat})";
                     }
                     break;
                 case 'rmu':
