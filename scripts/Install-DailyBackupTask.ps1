@@ -1,9 +1,10 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $taskName = 'MI-PRO-DailyBackup'
 $phpExe   = 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe'
-$script   = 'G:\ملفاتي\mi-pro\scripts\scheduled_backup.php'
+$root     = Split-Path -Parent $PSScriptRoot   # project folder = parent of scripts\ (no hard-coded drive)
+$script   = Join-Path $root 'scripts\scheduled_backup.php'
 
-$action  = New-ScheduledTaskAction -Execute $phpExe -Argument "`"$script`"" -WorkingDirectory 'G:\ملفاتي\mi-pro'
+$action  = New-ScheduledTaskAction -Execute $phpExe -Argument "`"$script`"" -WorkingDirectory $root
 $trigger = New-ScheduledTaskTrigger -Daily -At 2:00AM
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 

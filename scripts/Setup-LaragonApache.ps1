@@ -1,13 +1,15 @@
 ﻿$ErrorActionPreference = 'Stop'
 $junction = 'C:\laragon\www\mi-pro'
-$target   = 'G:\ملفاتي\mi-pro'
+$target   = Split-Path -Parent $PSScriptRoot   # project folder = parent of scripts\ (no hard-coded drive)
 $vhost    = 'C:\laragon\etc\apache2\sites-enabled\mi-pro.test.conf'
 
 if (-not (Test-Path $junction)) {
     New-Item -ItemType Junction -Path $junction -Target $target | Out-Null
     Write-Output "CREATED JUNCTION: $junction -> $target"
 } else {
-    Write-Output "JUNCTION ALREADY EXISTS: $junction"
+    $current = (Get-Item $junction).Target
+    Write-Output "JUNCTION ALREADY EXISTS: $junction -> $current"
+    if ("$current" -ne $target) { Write-Warning "Junction points to $current, not $target. Re-create it to serve this copy." }
 }
 
 $conf = @"
