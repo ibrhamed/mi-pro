@@ -1175,25 +1175,38 @@ final class RulesEngine
         }
 
         // V-25: اتساق الخندق × عدد الكابلات مع إجمالي التمديد
+        // P0-1: repeated copies of the same sketch extraction are ignored (same as the BOQ calculation),
+        // and a gap above 20% is a blocking error instead of a warning.
         if ($trenchRows !== [] && $boqItems !== []) {
             $trenchLvCableM = 0.0;
             $trenchMvCableM = 0.0;
-            foreach ($trenchRows as $tr) {
+            foreach (TrenchCalcEngine::dedupeAutoRows($trenchRows)['rows'] as $tr) {
                 $ln = (float)($tr['length_m'] ?? 0);
                 $trenchLvCableM += $ln * (int)($tr['lv_cables'] ?? 0);
                 $trenchMvCableM += $ln * (int)($tr['mv_cables'] ?? 0);
             }
             $boqLvPull = ($boqQtyByCode['304010101'] ?? 0.0) + ($boqQtyByCode['304010102'] ?? 0.0);
             $boqMvPull = ($boqQtyByCode['304010201'] ?? 0.0) + ($boqQtyByCode['304010202'] ?? 0.0) + ($boqQtyByCode['304010203'] ?? 0.0);
-            $v25Notes = [];
-            if ($trenchMvCableM > 20 && $boqMvPull > 0 && abs($boqMvPull - $trenchMvCableM) / $trenchMvCableM > 0.25 && abs($boqMvPull - $trenchMvCableM) > 15) {
-                $v25Notes[] = sprintf('متوسط: خنادق×كابلات=%.1fم مقابل تمديد=%.1fم', $trenchMvCableM, $boqMvPull);
+            $v25WarnTol = (new RuleRegistry($this->pdo))->getTolerance('V-25', 0.15);
+            $v25BlockTol = 0.20;
+            $v25Block = [];
+            $v25Warn = [];
+            foreach ([['متوسط', $trenchMvCableM, $boqMvPull], ['منخفض', $trenchLvCableM, $boqLvPull]] as [$v25Lbl, $v25Trench, $v25Pull]) {
+                if ($v25Trench <= 20 || $v25Pull <= 0 || abs($v25Pull - $v25Trench) <= 15) {
+                    continue;
+                }
+                $v25Gap = abs($v25Pull - $v25Trench) / $v25Trench;
+                $v25Note = sprintf('%s: خنادق×كابلات=%.1fم مقابل تمديد=%.1fم (فرق %.0f%%)', $v25Lbl, $v25Trench, $v25Pull, $v25Gap * 100);
+                if ($v25Gap > $v25BlockTol) {
+                    $v25Block[] = $v25Note;
+                } elseif ($v25Gap > $v25WarnTol) {
+                    $v25Warn[] = $v25Note;
+                }
             }
-            if ($trenchLvCableM > 20 && $boqLvPull > 0 && abs($boqLvPull - $trenchLvCableM) / $trenchLvCableM > 0.25 && abs($boqLvPull - $trenchLvCableM) > 15) {
-                $v25Notes[] = sprintf('منخفض: خنادق×كابلات=%.1fم مقابل تمديد=%.1fم', $trenchLvCableM, $boqLvPull);
-            }
-            if ($v25Notes !== []) {
-                $addFinding('V-25', 'warning', 'فارق بين Σ(طول الخندق × عدد الكابلات) وإجمالي التمديد', implode(' · ', $v25Notes) . '. تحقق من مسارات التمديد والسماحات.', 4);
+            if ($v25Block !== []) {
+                $addFinding('V-25', 'error', 'أطوال الخنادق لا تتسق مع إجمالي التمديد (فرق أكبر من 20%) — يمنع الاعتماد', implode(' · ', $v25Block) . '. راجع أطوال الحفر من الكروكي/المستند الأصلي واعتمد الرقم الصحيح.', 10);
+            } elseif ($v25Warn !== []) {
+                $addFinding('V-25', 'warning', 'فارق بين Σ(طول الخندق × عدد الكابلات) وإجمالي التمديد', implode(' · ', $v25Warn) . '. تحقق من مسارات التمديد والسماحات.', 4);
             }
         }
 

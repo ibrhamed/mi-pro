@@ -140,6 +140,160 @@ final class TrenchCalcEngine
         return (int)$this->pdo->lastInsertId();
     }
 
+    /** Notes prefix written on every trench row auto-extracted from a sketch (OcrService::suggestTrenchRows). */
+    public const AUTO_NOTE_PREFIX = 'مستخرج آلياً من الكروكي';
+
+    /** P0-1: an extracted length is accepted only if length × cables ≤ cable pull × (1 + this tolerance). */
+    public const EXTRACTED_LENGTH_TOLERANCE = 0.20;
+
+    public static function isAutoExtracted(array $row): bool
+    {
+        return str_starts_with(trim((string)($row['notes'] ?? '')), self::AUTO_NOTE_PREFIX);
+    }
+
+    /** Stable source key of one sketch segment row: document + segment position (P0-1 unique key). */
+    public static function sourceTag(?int $docId, int $segmentIndex, string $surface): string
+    {
+        return '[sketch:doc' . ($docId ?? 0) . '#' . $segmentIndex . ':' . $surface . ']';
+    }
+
+    /** Geometry/cable fingerprint of a trench row (used for legacy auto rows that carry no source tag). */
+    public static function rowFingerprint(array $r): string
+    {
+        return implode('|', [
+            trim((string)($r['street_layer'] ?? '')),
+            trim((string)($r['soil_type'] ?? '')),
+            (int)($r['lv_cables'] ?? 0),
+            (int)($r['mv_cables'] ?? 0),
+            number_format((float)($r['length_m'] ?? 0), 2, '.', ''),
+            number_format((float)($r['protected_width'] ?? 0), 2, '.', ''),
+            (int)!empty($r['use_paver']),
+            number_format((float)($r['tile_width'] ?? 0), 2, '.', ''),
+            trim((string)($r['tile_type'] ?? '')),
+        ]);
+    }
+
+    /** Dedup key: the source tag when present, else the fingerprint. Only meaningful for auto-extracted rows. */
+    public static function autoRowKey(array $r): string
+    {
+        if (preg_match('/\[sketch:[^\]]+\]/u', (string)($r['notes'] ?? ''), $m)) {
+            return $m[0];
+        }
+        return 'fp:' . self::rowFingerprint($r);
+    }
+
+    /**
+     * P0-1: drop repeated copies of the same auto-extracted sketch row (the same extraction pushed twice).
+     * Manually entered rows are never touched.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array{rows: array<int, array<string, mixed>>, duplicate_ids: array<int, int>}
+     */
+    public static function dedupeAutoRows(array $rows): array
+    {
+        $seen = [];
+        $kept = [];
+        $dups = [];
+        foreach ($rows as $idx => $r) {
+            if (self::isAutoExtracted($r)) {
+                // Tagged rows: same source tag = same segment (different tags are always kept).
+                // Untagged legacy rows: same geometry as an earlier auto row. Safe because one sketch push
+                // (OcrService::suggestTrenchRows) aggregates per surface and yields at most ONE row per
+                // layer/soil/tile type, so two identical untagged auto rows can only come from a repeated push.
+                $key = self::autoRowKey($r);
+                $fp = 'fp:' . self::rowFingerprint($r);
+                if (isset($seen[$key]) || (str_starts_with($key, 'fp:') && isset($seen[$fp]))) {
+                    $dups[] = (int)($r['id'] ?? 0);
+                    continue;
+                }
+                $seen[$key] = true;
+                $seen[$fp] = true;
+            }
+            $kept[$idx] = $r; // keep original position so formula row numbers match the trench table
+        }
+        return ['rows' => $kept, 'duplicate_ids' => $dups];
+    }
+
+    /**
+     * P0-1 sanity check: a trench length read from a sketch cannot exceed the cable actually pulled
+     * (per cable) plus a tolerance. Unknown pull (0) → cannot judge → accepted, V-25 checks later.
+     *
+     * @param array{lv: float, mv: float} $pull
+     */
+    public static function isPlausibleExtractedLength(array $row, array $pull, float $tolerance = self::EXTRACTED_LENGTH_TOLERANCE): bool
+    {
+        $len = (float)($row['length_m'] ?? 0);
+        foreach (['lv' => 'lv_cables', 'mv' => 'mv_cables'] as $k => $col) {
+            $cables = (int)($row[$col] ?? 0);
+            if ($cables > 0 && ($pull[$k] ?? 0.0) > 0 && $len * $cables > $pull[$k] * (1 + $tolerance)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Cable pull totals in the order's BOQ (LV 304010101/102, MV 304010201/202/203).
+     *
+     * @return array{lv: float, mv: float}
+     */
+    public function cablePullTotals(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("SELECT item_code, SUM(quantity) q FROM wo_boq_items WHERE work_order_id = :id AND item_code IN ('304010101','304010102','304010201','304010202','304010203') GROUP BY item_code");
+        $stmt->execute([':id' => $workOrderId]);
+        $lv = 0.0;
+        $mv = 0.0;
+        foreach ($stmt->fetchAll() as $r) {
+            if (str_starts_with((string)$r['item_code'], '3040101')) {
+                $lv += (float)$r['q'];
+            } else {
+                $mv += (float)$r['q'];
+            }
+        }
+        return ['lv' => $lv, 'mv' => $mv];
+    }
+
+    /**
+     * P0-1: the single entry point for pushing sketch-extracted rows into the trench table.
+     * Idempotent: a segment already present (same source tag, or an identical legacy auto row) is skipped.
+     * Implausible lengths (longer than the cable pulled) are NOT inserted; they are returned for human review.
+     *
+     * @param array<int, array<string, mixed>> $rows rows from OcrService::suggestTrenchRows()
+     * @return array{added: int, duplicates: int, implausible: array<int, string>}
+     */
+    public function addExtractedRows(int $workOrderId, array $rows, ?int $docId): array
+    {
+        // Tags of already-inserted segments, plus (only) the fingerprints of untagged legacy auto rows,
+        // so a sketch pushed before P0-1 is not pushed a second time. Rows of this batch are matched by tag only.
+        $existingKeys = [];
+        foreach ($this->listTrenchRows($workOrderId) as $ex) {
+            if (self::isAutoExtracted($ex)) {
+                $existingKeys[self::autoRowKey($ex)] = true;
+            }
+        }
+        $pull = $this->cablePullTotals($workOrderId);
+        $added = 0;
+        $dups = 0;
+        $implausible = [];
+        foreach (array_values($rows) as $i => $row) {
+            $surface = preg_match('/\((AS|NG|T|I|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
+            $tag = self::sourceTag($docId, $i + 1, $surface);
+            if (isset($existingKeys[$tag]) || isset($existingKeys['fp:' . self::rowFingerprint($row)])) {
+                $dups++;
+                continue;
+            }
+            if (!self::isPlausibleExtractedLength($row, $pull)) {
+                $implausible[] = sprintf('%s %sم (التمديد الفعلي: منخفض %.0fم / متوسط %.0fم)', $surface, rtrim(rtrim(number_format((float)$row['length_m'], 2, '.', ''), '0'), '.'), $pull['lv'], $pull['mv']);
+                continue;
+            }
+            $row['notes'] = trim((string)($row['notes'] ?? '')) . ' ' . $tag;
+            $this->addTrenchRow($workOrderId, $row);
+            $existingKeys[$tag] = true;
+            $added++;
+        }
+        return ['added' => $added, 'duplicates' => $dups, 'implausible' => $implausible];
+    }
+
     public function deleteTrenchRow(int $workOrderId, int $rowId): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM wo_trench_rows WHERE id = :id AND work_order_id = :wo_id');
@@ -207,7 +361,7 @@ final class TrenchCalcEngine
      * replacing previous rule-generated ('rules') BOQ items and recalculating totals.
      * Verified against the Official SEC Handbook Page 8 Solved Example (74,302.00 / 5,131.20 SAR).
      *
-     * @return array{generated:int}
+     * @return array{generated:int, duplicates_skipped?: array<int, int>}
      */
     public function calculateAndSyncBoq(int $workOrderId, int $userId): array
     {
@@ -215,6 +369,10 @@ final class TrenchCalcEngine
         if ($rows === []) {
             return ['generated' => 0];
         }
+        // P0-1: the same sketch extraction pushed twice must not be summed twice into R-04 quantities.
+        $dedup = self::dedupeAutoRows($rows);
+        $rows = $dedup['rows'];
+        $duplicateRowIds = $dedup['duplicate_ids'];
 
         $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
         $orderStmt->execute([':id' => $workOrderId]);
@@ -413,7 +571,7 @@ final class TrenchCalcEngine
             $generated++;
         }
 
-        return ['generated' => $generated];
+        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds];
     }
 
     /**

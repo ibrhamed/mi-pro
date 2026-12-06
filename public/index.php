@@ -886,6 +886,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
         $trenchCalc->listTrenchRows($orderId)
     );
     $metaSuffix = $autoMeta['updated_fields'] !== [] ? (' · تم إكمال ' . count($autoMeta['updated_fields']) . ' حقول تلقائياً') : '';
+    if (!empty($res['ocr_trenches_rejected'])) {
+        $metaSuffix .= ' · ⚠ أطوال كروكي مرفوضة لأنها أطول من الكابل المسحوب (راجعها من المستند وأدخلها يدوياً): ' . implode('، ', $res['ocr_trenches_rejected']);
+    }
+    if (!empty($res['trench_duplicates_skipped'])) {
+        $metaSuffix .= ' · تم تجاهل ' . (int)$res['trench_duplicates_skipped'] . ' صف حفرية مكرر من نفس الكروكي';
+    }
     Security::flash(
         'success',
         sprintf(
@@ -1815,18 +1821,23 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     $ocrStmt->execute([':wo' => $orderId, ':doc' => $docId]);
     $ocrRow = $ocrStmt->fetch();
     $addedRows = 0;
+    $skippedDup = 0;
+    $rejectedLen = [];
 
     if (is_array($ocrRow)) {
         $items = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
         $suggested = OcrService::suggestTrenchRows($items);
-        foreach ($suggested['rows'] as $tRow) {
-            $trenchCalc->addTrenchRow($orderId, $tRow);
-            $addedRows++;
-        }
-        $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $addedRows, 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
+        // P0-1: idempotent (pushing the same sketch twice adds nothing) + plausibility check against the cable pulled
+        $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId);
+        $addedRows = $ext['added'];
+        $skippedDup = $ext['duplicates'];
+        $rejectedLen = $ext['implausible'];
+        $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $addedRows, 'duplicates_skipped' => $skippedDup, 'rejected_lengths' => $rejectedLen, 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
     }
 
-    Security::flash($addedRows > 0 ? 'success' : 'info', $addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.');
+    $extraMsg = ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
+        . ($rejectedLen !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rejectedLen) : '');
+    Security::flash($addedRows > 0 ? 'success' : ($rejectedLen !== [] ? 'error' : 'info'), ($addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : ($skippedDup > 0 || $rejectedLen !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')) . $extraMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 

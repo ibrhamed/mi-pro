@@ -224,15 +224,16 @@ final class BoqPreparationService
 
         // Lightning Step 3: If no trench rows exist yet, auto-populate from OCR AutoCAD sketch lengths (AS/NG/T/I/CONC)
         $ocrTrenchesAdded = 0;
+        $ocrTrenchesImplausible = [];
         if ($trenchRows === [] && $ocrResults !== []) {
             foreach ($ocrResults as $ocrRow) {
                 $oItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
                 $suggT = OcrService::suggestTrenchRows($oItems);
                 if ($suggT['rows'] !== []) {
-                    foreach ($suggT['rows'] as $tr) {
-                        $this->trenchCalc->addTrenchRow($workOrderId, $tr);
-                        $ocrTrenchesAdded++;
-                    }
+                    // P0-1: idempotent + plausibility-checked insert (no duplicate sketch rows, no lengths longer than the cable pulled)
+                    $ext = $this->trenchCalc->addExtractedRows($workOrderId, $suggT['rows'], isset($ocrRow['document_id']) ? (int)$ocrRow['document_id'] : null);
+                    $ocrTrenchesAdded += $ext['added'];
+                    $ocrTrenchesImplausible = $ext['implausible'];
                     break;
                 }
             }
@@ -282,6 +283,8 @@ final class BoqPreparationService
         $summary = [
             'parsed_docs'    => $parsedDocs,
             'ocr_trenches'   => $ocrTrenchesAdded,
+            'ocr_trenches_rejected' => $ocrTrenchesImplausible,
+            'trench_duplicates_skipped' => count($trenchRes['duplicates_skipped'] ?? []),
             'trench_items'   => $trenchRes['generated'],
             'qty_items'      => $qtyRes['added'],
             'drawing_items'  => $drawingApplied,

@@ -1096,9 +1096,77 @@ foreach ($pdo->query('SELECT contract_no, price_year FROM work_orders WHERE dele
 assertTrue($wMismatch === 0, "P1-8: no work order's stored price_year contradicts its contract ({$wMismatch} found)");
 echo "PASS [Suite W - Price Year by Contract (P1-8)]: contract decides 2021/2026, unknown contracts flagged, 46.00 vs 66.00, year-aware code collisions, 0 mismatched orders.\n";
 
+// -------------------------------------------------------------------------
+// SUITE X: P0-1 — duplicate sketch trench rows, implausible extracted lengths, V-25 blocker
+// -------------------------------------------------------------------------
+$autoNote = fn(string $s) => TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$s}) — افتراضي MV=1 (لم تُرصد رموز 9X/6X) — يرجى المراجعة البشرية";
+$legacy = [
+    ['id' => 1, 'street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 50, 'tile_type' => '306020003', 'notes' => $autoNote('NG')],
+    ['id' => 2, 'street_layer' => 'بلاط', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 4, 'tile_width' => 0.6, 'tile_type' => '306020003', 'notes' => $autoNote('T')],
+    ['id' => 3, 'street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 50, 'tile_type' => '306020003', 'notes' => $autoNote('NG')],
+    ['id' => 4, 'street_layer' => 'بلاط', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 4, 'tile_width' => 0.6, 'tile_type' => '306020003', 'notes' => $autoNote('T')],
+    ['id' => 5, 'street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 20, 'notes' => 'يدوي'],
+    ['id' => 6, 'street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 20, 'notes' => 'يدوي'],
+];
+$dd = TrenchCalcEngine::dedupeAutoRows($legacy);
+assertTrue($dd['duplicate_ids'] === [3, 4], 'P0-1: repeated auto-extracted sketch rows (order 172 pattern) are detected as duplicates (got ' . json_encode($dd['duplicate_ids']) . ')');
+assertTrue(count($dd['rows']) === 4 && isset($dd['rows'][4], $dd['rows'][5]), 'P0-1: identical MANUAL rows are never collapsed, and original row positions are kept');
+$tagA = ['notes' => $autoNote('NG') . ' ' . TrenchCalcEngine::sourceTag(9, 1, 'NG')] + $legacy[0];
+$tagB = ['notes' => $autoNote('NG') . ' ' . TrenchCalcEngine::sourceTag(9, 2, 'NG')] + $legacy[0];
+assertTrue(TrenchCalcEngine::dedupeAutoRows([$tagA, $tagB])['duplicate_ids'] === [], 'P0-1: two distinct tagged segments with the same length are both kept');
+assertTrue(TrenchCalcEngine::dedupeAutoRows([$tagA, $tagA])['duplicate_ids'] !== [], 'P0-1: the same tagged segment twice is a duplicate');
+
+assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'mv_cables' => 1], ['lv' => 0.0, 'mv' => 240.0]), 'P0-1: NG 7971 m is rejected when only 240 m of MV cable is pulled');
+assertTrue(TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 120, 'mv_cables' => 2], ['lv' => 0.0, 'mv' => 240.0]), 'P0-1: 120 m × 2 cables = 240 m pulled is plausible');
+assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 145, 'mv_cables' => 2], ['lv' => 0.0, 'mv' => 240.0]), 'P0-1: 145 m × 2 = 290 m > 240 × 1.2 is rejected');
+assertTrue(TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'mv_cables' => 1], ['lv' => 0.0, 'mv' => 0.0]), 'P0-1: unknown pull cannot judge (left to V-25)');
+
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555501'")->execute();
+$xWoId = $woRepo->create(['wo_number' => '2026555501', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار P0-1'], $adminId);
+$boqRepo->addItem($xWoId, [
+    'contract_item_id' => null, 'item_code' => '304010201', 'description' => 'سحب كابل ج.متوسط', 'unit' => 'M',
+    'quantity' => 240.0, 'contractor_unit_price' => 10.0, 'consultant_unit_price' => 1.0,
+    'source' => 'manual', 'verification_state' => 'user_reviewed', 'notes' => 'اختبار P0-1',
+], $adminId);
+$xSugg = OcrService::suggestTrenchRows([
+    ['code' => 'NG', 'qty' => '7971', 'context' => 'NG: 7971m'],
+    ['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'],
+    ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m'],
+]);
+$x1 = $trench->addExtractedRows($xWoId, $xSugg['rows'], 9001);
+assertTrue($x1['added'] === 2 && count($x1['implausible']) === 1 && str_starts_with($x1['implausible'][0], 'NG 7971'), 'P0-1: first push adds T and I, rejects NG 7971 for review (' . json_encode($x1, JSON_UNESCAPED_UNICODE) . ')');
+$x2 = $trench->addExtractedRows($xWoId, $xSugg['rows'], 9001);
+assertTrue($x2['added'] === 0 && $x2['duplicates'] === 2, 'P0-1: pushing the same sketch again adds nothing (' . json_encode($x2, JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(count($trench->listTrenchRows($xWoId)) === 2, 'P0-1: exactly 2 trench rows after two pushes');
+$x3 = $trench->addExtractedRows($xWoId, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m']])['rows'], 9002);
+assertTrue($x3['added'] === 1 && $x3['duplicates'] === 0, 'P0-1: a DIFFERENT sketch with the same T 4 m is a new segment, not a duplicate');
+$trench->deleteTrenchRow($xWoId, (int)max(array_column($trench->listTrenchRows($xWoId), 'id')));
+$xAgg = (new OcrService($pdo))->detectEntities("12.0AS\n12.0AS\n5.0NG");
+$xAggRows = OcrService::suggestTrenchRows($xAgg['items'])['rows'];
+$xAs = array_values(array_filter($xAggRows, fn($r) => str_contains((string)$r['notes'], '(AS)')));
+assertTrue(count($xAs) === 1 && abs((float)$xAs[0]['length_m'] - 24.0) < 0.01, 'P0-1: two identical AS segments in one sketch are summed into ONE row (24 m), so dedup can never drop a real segment');
+
+$xCalc1 = $trench->calculateAndSyncBoq($xWoId, $adminId);
+$xTotal1 = (float)$woRepo->findById($xWoId)['contractor_total'];
+foreach ($trench->listTrenchRows($xWoId) as $xr) { // simulate the legacy double-push (untagged copies, as in order 172)
+    $copy = $xr;
+    $copy['notes'] = preg_replace('/\s*\[sketch:[^\]]+\]/u', '', (string)$xr['notes']);
+    $trench->addTrenchRow($xWoId, $copy);
+}
+$xCalc2 = $trench->calculateAndSyncBoq($xWoId, $adminId);
+$xTotal2 = (float)$woRepo->findById($xWoId)['contractor_total'];
+assertTrue(count($xCalc2['duplicates_skipped'] ?? []) === 2 && abs($xTotal1 - $xTotal2) < 0.01, "P0-1: legacy duplicate rows are not summed twice into R-04 (total {$xTotal1} vs {$xTotal2})");
+
+$trench->addTrenchRow($xWoId, ['street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 7971, 'notes' => $autoNote('NG')]);
+$xEval = (new RulesEngine($pdo))->evaluate($xWoId);
+$xV25 = array_values(array_filter($xEval['items'], fn($f) => $f['rule_code'] === 'V-25'));
+assertTrue($xV25 !== [] && $xV25[0]['severity'] === 'error', 'P0-1: V-25 becomes a blocking error when trench×cables is far above the pulled cable (got ' . json_encode($xV25, JSON_UNESCAPED_UNICODE) . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $xWoId]);
+echo "PASS [Suite X - Trench Row Dedup & Extracted-Length Sanity (P0-1)]: duplicate sketch rows ignored, manual rows kept, 7971 m rejected, re-push idempotent, V-25 blocks.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 23 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 24 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 23 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 24 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
