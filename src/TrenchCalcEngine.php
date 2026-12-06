@@ -619,7 +619,8 @@ final class TrenchCalcEngine
         ]);
 
         // If answered YES with positive quantity, add/update corresponding BOQ item via unified PricingService (NULL-safe!)
-        if ($answer === 'yes' && $quantity > 0) {
+        // P0-2: questions without a contract item («بدون بند تعاقدي») record the answer only, never a BOQ line
+        if ($answer === 'yes' && $quantity > 0 && trim($itemCode) !== '') {
             $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
             $orderStmt->execute([':id' => $workOrderId]);
             $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];

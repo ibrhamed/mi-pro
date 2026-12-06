@@ -285,6 +285,9 @@ final class SiteQuestionService
                 'answered_by'     => $saved !== null ? (string)($saved['user_name'] ?? 'مستخدم') : null,
                 'answered_at'     => $saved !== null ? (string)($saved['answered_at'] ?? $saved['created_at'] ?? '') : null,
                 'is_uds_dynamic'  => false,
+                // P0-2: a question with no contract item («بدون بند تعاقدي») is informational and never blocks approval
+                'has_contract_item' => $itemCode !== '',
+                'blocking'        => $itemCode !== '',
             ];
         }
 
@@ -319,6 +322,8 @@ final class SiteQuestionService
                 'answered_by'     => $saved !== null ? (string)($saved['user_name'] ?? 'مستخدم') : null,
                 'answered_at'     => $saved !== null ? (string)($saved['answered_at'] ?? $saved['created_at'] ?? '') : null,
                 'is_uds_dynamic'  => true,
+                'has_contract_item' => true,
+                'blocking'        => true,
             ];
         }
 
@@ -370,7 +375,7 @@ final class SiteQuestionService
     public function checkApprovalGate(int $workOrderId): array
     {
         $all = $this->listForOrderId($workOrderId);
-        $unanswered = array_values(array_filter($all, static fn(array $q): bool => !$q['answered']));
+        $unanswered = array_values(array_filter($all, static fn(array $q): bool => !$q['answered'] && ($q['blocking'] ?? true)));
         if ($unanswered === []) {
             return [
                 'blocked'              => false,

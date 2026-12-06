@@ -117,9 +117,9 @@ final class CatalogRepository
             return null;
         }
         if ($priceYear === 2021) {
-            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE code_2021 = :c1 OR item_code = :c2 ORDER BY (code_2021 = :c3) DESC LIMIT 1');
+            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND (code_2021 = :c1 OR item_code = :c2) ORDER BY (code_2021 = :c3) DESC LIMIT 1');
         } else {
-            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :c1 OR code_2021 = :c2 ORDER BY (item_code = :c3) DESC LIMIT 1');
+            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND (item_code = :c1 OR code_2021 = :c2) ORDER BY (item_code = :c3) DESC LIMIT 1');
         }
         $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
         $row = $stmt->fetch();
@@ -137,7 +137,7 @@ final class CatalogRepository
         if ($code === '') {
             return null;
         }
-        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :c1 OR code_2021 = :c2 ORDER BY (item_code = :c3) DESC LIMIT 1');
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND (item_code = :c1 OR code_2021 = :c2) ORDER BY (item_code = :c3) DESC LIMIT 1');
         $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
@@ -300,9 +300,10 @@ final class CatalogRepository
     /**
      * @return array<string, mixed>|null
      */
-    public function findByCode(string $code): ?array
+    public function findByCode(string $code, bool $includeInactive = false): ?array
     {
-        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :code LIMIT 1');
+        // P0-2: inactive items (e.g. the D-01..D-15 demo rows) are never resolved for pricing or lookup
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :code' . ($includeInactive ? '' : ' AND is_active = 1') . ' LIMIT 1');
         $stmt->execute([':code' => trim($code)]);
         $row = $stmt->fetch();
 
@@ -314,7 +315,7 @@ final class CatalogRepository
      */
     public function upsert(array $data): string
     {
-        $existing = $this->findByCode($data['item_code']);
+        $existing = $this->findByCode($data['item_code'], true);
 
         if ($existing !== null) {
             $stmt = $this->pdo->prepare("

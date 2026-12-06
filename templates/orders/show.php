@@ -90,7 +90,7 @@ $tabs = [
     'materials'  => ['title' => 'المواد', 'count' => count($materials) + count($sapMatched)],
     'log'        => ['title' => 'التسليم والسجل', 'count' => count($logs)],
 ];
-$unansweredSiteCount = count(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered'])));
+$unansweredSiteCount = count(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered']) && ($q['blocking'] ?? true)));
 $approveBlockers = $errorCount + count($unverifiedBoqItems) + $unansweredSiteCount;
 $packageOrder = $packageOrder ?? [];
 $prePrintChecks = $prePrintChecks ?? [];

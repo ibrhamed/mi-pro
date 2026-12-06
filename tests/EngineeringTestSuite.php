@@ -77,6 +77,7 @@ use MiPro\ExportService;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\RulesEngine;
+use MiPro\SiteQuestionService;
 use MiPro\SmartSuggestionEngine;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
@@ -814,8 +815,10 @@ assertTrue(
     && in_array('304010202', $qCodes, true)
     && in_array('311000016', $qCodes, true)
     && in_array('311000018', $qCodes, true)
-    && in_array('309010515', $qCodes, true)
-    && in_array('308020101', $qCodes, true)
+    // P0-2 (approved): 2021 pillar concrete base = 308010101, 2021 unit substation <=1000kVA = 309020203
+    // (the old 309010515 = LV work permit and 308020101 = RMU base were wrong mappings)
+    && in_array('308010101', $qCodes, true)
+    && in_array('309020203', $qCodes, true)
     && in_array('102000002', $qCodes, true)
     && in_array('307040003', $qCodes, true),
     'Lightning pipeline inferred crossing pipes (9X5P), MV cable, 2021 VLF/PD, 2021 Pillar/Transformer, GIS & Marshall Lab!'
@@ -1164,9 +1167,51 @@ assertTrue($xV25 !== [] && $xV25[0]['severity'] === 'error', 'P0-1: V-25 becomes
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $xWoId]);
 echo "PASS [Suite X - Trench Row Dedup & Extracted-Length Sanity (P0-1)]: duplicate sketch rows ignored, manual rows kept, 7971 m rejected, re-push idempotent, V-25 blocks.\n";
 
+// -------------------------------------------------------------------------
+// SUITE Y: P0-2 — inactive/demo catalog rows never priced, questions without a contract item never block,
+//          corrected question codes resolve per price-list year, migration 005 data file traceable to its source
+// -------------------------------------------------------------------------
+$pdo->prepare("DELETE FROM contract_items WHERE item_code = 'D-99'")->execute();
+$pdo->prepare("INSERT INTO contract_items (item_code, code_2021, description, unit, category, contractor_price, consultant_price, is_active) VALUES ('D-99', NULL, 'بند تجريبي للاختبار', 'EA', '[DEMO] اختبار', 999.00, 99.00, 0)")->execute();
+$yPricing = new PricingService($catRepo);
+$yDemo = $yPricing->resolveItemForOrder('D-99', ['contract_no' => '4400023690', 'price_year' => 2026]);
+assertTrue(!$yDemo['found'] && $yDemo['contractor_price'] === null, 'P0-2: an inactive demo catalog row is never resolved/priced');
+assertTrue($catRepo->findByCode('D-99') === null && $catRepo->findByCode('D-99', true) !== null, 'P0-2: findByCode hides inactive rows (upsert can still see them)');
+assertTrue(!in_array('D-99', array_column($catRepo->searchFast('D-99'), 'item_code'), true), 'P0-2: inactive demo rows are excluded from catalog search');
+$pdo->prepare("DELETE FROM contract_items WHERE item_code = 'D-99'")->execute();
+
+$y21 = ['contract_no' => '4400014765', 'price_year' => 2021];
+$y26 = ['contract_no' => '4400023690', 'price_year' => 2026];
+foreach ([['309010515', $y21, 'تصريح'], ['308010515', $y26, 'تصريح'], ['308010101', $y21, 'قاعدة'], ['307010101', $y26, 'قاعدة'], ['309020203', $y21, 'محطة وحدة'], ['308020203', $y26, 'محطة وحدة'], ['503010001', $y21, 'صندوق'], ['505020002', $y26, 'ماسورة']] as [$yc, $yo, $yWord]) {
+    $yr = $yPricing->resolveItemForOrder($yc, $yo);
+    assertTrue($yr['found'] && str_contains((string)$yr['description'], $yWord), "P0-2: corrected question code {$yc} ({$yo['price_year']}) resolves to «{$yWord}» (got " . ($yr['description'] ?? 'none') . ')');
+}
+
+$ySvc = new SiteQuestionService($pdo, $catRepo, $boqRepo, $audit);
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-99'")->execute();
+$pdo->prepare("INSERT INTO site_questions (q_id, question_text, item_code_2021, item_code_2026, unit, wo_types, source_hint, default_source, allows_no, sort_order, is_active) VALUES ('Q-99', 'سؤال بدون بند تعاقدي (اختبار)', '', '', 'EA', '*', 'بدون بند تعاقدي', 'manual', 1, 999, 1)")->execute();
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555502'")->execute();
+$yWo = $woRepo->create(['wo_number' => '2026555502', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار P0-2'], $adminId);
+$yQs = array_column($ySvc->listForOrderId($yWo), null, 'q_id');
+assertTrue(isset($yQs['Q-99']) && $yQs['Q-99']['blocking'] === false && $yQs['Q-99']['has_contract_item'] === false, 'P0-2: a question with no contract item is listed but marked non-blocking');
+$yGate = $ySvc->checkApprovalGate($yWo);
+assertTrue(!in_array('Q-99', array_column($yGate['unanswered_questions'], 'q_id'), true), 'P0-2: approval gate ignores unanswered non-blocking questions');
+$ySvc->saveAnswer($yWo, 'Q-99', '', 'yes', 2.0, $adminId, 'admin');
+assertTrue($boqRepo->listByOrder($yWo) === [], 'P0-2: answering «yes» to a no-contract-item question adds no BOQ line');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $yWo]);
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-99'")->execute();
+
+$yCsv = array_map('str_getcsv', file($root . '/database/migrations/data/005_price_2021_from_contract_2021.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+$yHead = array_shift($yCsv);
+$yBad = array_filter($yCsv, static fn($r) => count($r) !== 6 || !preg_match('/^\d{9}$/', $r[2]) || !is_numeric($r[3]) || (float)$r[3] <= 0 || !ctype_digit($r[4]));
+$yByCode = array_column($yCsv, 3, 2);
+assertTrue($yHead[0] === 'catalog_id' && count($yCsv) === 153 && $yBad === [], 'P0-2: 2021 price data file has 153 well-formed rows with a source row each');
+assertTrue(($yByCode['309010515'] ?? null) === '50.00' && ($yByCode['308010101'] ?? null) === '387.00' && ($yByCode['309020203'] ?? null) === '1565.00', 'P0-2: the three audited 2021 prices come from the 2021 contract list (50 / 387 / 1,565)');
+echo "PASS [Suite Y - Question Codes, Demo Items & Q-13 (P0-2)]: demo rows unpriced/unsearchable, corrected codes per year, no-item questions non-blocking, 2021 price file traceable.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 24 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 25 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 24 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 25 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

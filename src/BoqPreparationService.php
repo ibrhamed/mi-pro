@@ -376,7 +376,7 @@ final class BoqPreparationService
             $orderStmt->execute([':id' => $workOrderId]);
             $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
 
-            $catStmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :code LIMIT 1');
+            $catStmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :code AND is_active = 1 LIMIT 1');
             $catStmt->execute([':code' => $itemCode]);
             $ci = $catStmt->fetch();
 
