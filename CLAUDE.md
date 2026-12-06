@@ -75,9 +75,15 @@ MI PRO مساعد خبير ذكي لإدارة وتشغيل وإعداد مقا�
 
 ## أوامر التشغيل
 <!-- تتملي من HANDOFF.md أول جلسة -->
-- السيرفر المحلي: `php -S 127.0.0.1:8085 -t public`  (راجع وصحح)
-- الاختبارات: (اكتب الأمر هنا)
-- قاعدة البيانات: (اكتب الاتصال هنا)
+- السيرفر المحلي (الحقيقي، قاعدة mi_pro) على http://127.0.0.1:8085. MySQL من Laragon لازم يكون شغال على 3306.
+  - تشغيل في الخلفية (بيفضل شغال بعد ما الأمر يخلص)، من جذر المشروع في PowerShell:
+    `Start-Process -FilePath 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe' -ArgumentList '-S','127.0.0.1:8085','-t','public','public\index.php' -WorkingDirectory (Get-Location) -WindowStyle Hidden -RedirectStandardError storage\logs\server_8085.log -RedirectStandardOutput storage\logs\server_8085.out.log`
+  - أو بنافذة ظاهرة: `Start-MI-PRO.bat` (بيقفل لما النافذة تتقفل).
+  - التأكد: `(Invoke-WebRequest http://127.0.0.1:8085/login -UseBasicParsing).StatusCode` لازم يطلع 200.
+  - الإيقاف: `Stop-Process -Id (Get-NetTCPConnection -LocalPort 8085 -State Listen).OwningProcess`
+  - مهم: الـ router `public\index.php` لازم يتبعت، وإلا روابط زي `/dashboard/export.xlsx` تطلع 404.
+- الاختبارات (معزولة على نسخة mipro_test وسيرفر 8086، ما بتلمسش mi_pro): `powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 -Suite all` (أو engineering / acceptance). Engineering بيطلع exit 3 لما الفشل الوحيد هو فشل معروف مستني قرار.
+- قاعدة البيانات: MySQL 8.4 (Laragon)، 127.0.0.1:3306، القاعدة mi_pro، المستخدم root. الإعدادات في `config/config.php` وتقدر تغيّرها بمتغيرات MIPRO_DB_*.
 
 ## التواصل مع المستخدم
 - الرد بالعربي المصري، مختصر وواضح.

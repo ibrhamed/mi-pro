@@ -1,42 +1,36 @@
-# MI PRO — HANDOFF (2026-12-06)
+# MI PRO — HANDOFF (2026-12-06، آخر تحديث 13:30)
 
 ## الحالة الحالية
-- الفرع: `wip-stage5`، متفرّع من `refactor/v2-unified-engine` عند `9c54006` (v3-stage-5). ما فيش tags في المستودع.
-- الـ commits على `wip-stage5`:
-  - `61cc31a`: شغل stage-5 اللي ما كانش متحفظ. فيه تصحيحات أكواد Q-01/Q-08/Q-10 والمحطة والقواعد الخرسانية في SiteQuestionService وSmartSuggestionEngine وRulesEngine، ومعاها `BoqRepository::reconcileWithCatalog` وmigration 003 (**ما اتشغلتش**) وCLAUDE.md.
-  - `bc57b05`: FIX_PLAN.md وملفات `.claude/` (agents + commands) من كيت MI-PRO.
-- ملفات متسابة برا git عن قصد: `MI-PRO-Claude-Kit (1).zip` والفولدر اللي اتفك منه.
-- البيئة: PHP 8.3 (`C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe`)، وMySQL 8.4 (DB `mi_pro`)، والسيرفر على `php -S 127.0.0.1:8085 -t public`.
+- الفرع: `fix/fix-plan` متفرّع من `wip-stage5`. ما فيش push ولا tags.
+- آخر commits:
+  - `eb3f0b5` P0-1 (كود بس): صفوف الحفر من الكروكي بقت idempotent، والأطوال اللي مش منطقية بتترفض، وV-25 بقت مانع حرج فوق 20%.
+  - `5fbdd0d` / `f568c5b`: جداول dry-run لـ P0-2، وP1-8 (سنة الأسعار بتتحدد من العقد).
+  - `9b5cd22` / `08d3476`: إعادة استيراد SAP لأمر 172 (بموافقة)، وتكلفة المواد الناقصة بقت NULL («ناقصة»).
+  - قبلهم: P0-T (الاختبارات معزولة على mipro_test)، وP0-4 (استيراد SAP بأسماء الأعمدة)، وP1-7 (تحذيرات PHP).
+- migration 003 اتلغت بقرار المستخدم، وفضلت على `wip-stage5` من غير ما تتشغل.
 
-## Migration 003 (data integrity): ما اتطبقش منها أي خطوة
-اتفحصت قاعدة البيانات الحية قراءة بس، واتقارنت بالباك أب `storage/backups/mi_pro_20261206_113119.sql`:
-| الخطوة | الدليل | الحالة |
-|---|---|---|
-| 1. أكواد الأسئلة Q-01/06/08/10/14 + إيقاف Q-13 | القيم في DB = القيم القديمة = الباك أب، وQ-13 لسه active | ❌ ما اتطبقتش |
-| 2. إيقاف 15 بند demo في الكتالوج (كودها مش 9 أرقام) | 15 بند لسه `is_active=1` | ❌ |
-| 3. تصحيح صفوف تصريح بلدي (310000001/311000001) | صف واحد غلط لسه موجود، وما فيش صفوف «تصحيح كود» | ❌ |
-| 4. مطابقة البنود بالكتالوج | ما فيش أي `data.boq_reconciled` / `data.boq_code_corrected` في audit_events | ❌ |
+## أوامر التشغيل
+- البيئة: PHP 8.3 (`C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe`)، وMySQL 8.4 من Laragon على 127.0.0.1:3306، والقاعدة `mi_pro`.
+- **السيرفر الحقيقي** على http://127.0.0.1:8085. ده بيشغّله في الخلفية، من جذر المشروع في PowerShell:
+  ```powershell
+  Start-Process -FilePath 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe' -ArgumentList '-S','127.0.0.1:8085','-t','public','public\index.php' -WorkingDirectory (Get-Location) -WindowStyle Hidden -RedirectStandardError storage\logs\server_8085.log -RedirectStandardOutput storage\logs\server_8085.out.log
+  ```
+  - التأكد: `(Invoke-WebRequest http://127.0.0.1:8085/login -UseBasicParsing).StatusCode` لازم يرجع 200.
+  - الإيقاف: `Stop-Process -Id (Get-NetTCPConnection -LocalPort 8085 -State Listen).OwningProcess`
+  - بديل بنافذة ظاهرة: `Start-MI-PRO.bat`.
+  - لازم تبعت الـ router `public\index.php`.
+- **الاختبارات**: `powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 -Suite all`. بتنسخ mi_pro لـ mipro_test وبتشغّل سيرفر اختبار على 8086، وما بتلمسش الداتا الحقيقية.
 
-- عدد الصفوف في DB قبل الاختبارات كان مطابق للباك أب: work_orders=65 وwo_boq_items=156 وcontract_items=952 وsite_questions=14. الفرق الوحيد كان audit_events (768 مقابل 766)، وده بسبب حدثين اتسجلوا بعد الباك أب: `backup.scheduled_run` الساعة 11:31:36، و`order.lv_allowance_updated` الساعة 11:35:14.
-- الـ migration مكتوبة من غير transaction، والخطوة 1 بتتنفذ الأول بـ autocommit. فلو كانت اشتغلت ولو جزئياً، كانت الخطوة 1 هتظهر في DB. معنى كده إنها ما اتشغلتش خالص، أو وقفت قبل أول UPDATE.
+## الاختبارات (آخر تشغيل)
+- Engineering: الـ 24 suite اشتغلوا كلهم. فيه فشل واحد معروف بيستنى قرار، وهو Lightning (أكواد P0-2)، والـ exit = 3.
+- Acceptance: 16/16.
 
-## الاختبارات (على wip-stage5)
-- AcceptanceTestSuite: **15/15 PASS**.
-- EngineeringTestSuite: **16 PASS ثم FAIL** في اختبار Lightning pipeline. الاختبار متوقع الكودين `309010515` و`308020101`، لكن كود WIP بقى يطلّع `308010101` (قاعدة خرسانية) و`309020203` (محطة ≤1000) بدلهم. الفشل ده سببه تصحيحات الأكواد في `61cc31a`، يعني قرار في البنود (P0-2) وتعديل الاختبار مستني نتيجته، مش bug.
-- ⚠️ الاختبارات بتكتب في قاعدة البيانات الحية. EngineeringTestSuite وقف عند الفشل قبل ما ينضّف وراه، فساب أمر اختبار `2026222222` (id=414، و27 بند). الأعداد الحالية: work_orders=66 وwo_boq_items=183 وaudit_events=822. الـ suite نفسها بتمسح الأمر ده بالرقم في أول القسم ده لما تشتغل تاني، بس ما اتمسحش يدوي.
-
-## مشاكل مفتوحة
-1. قرار migration 003: نكمّلها ولا نرجّعها ولا نلغيها (شوف التوصية تحت).
-2. تصحيحات الأكواد في `61cc31a` محتاجة مراجعة contracts-auditor (P0-2) قبل ما تتعتمد أو يتعدل الاختبار.
-3. الاختبارات شغالة على DB الإنتاج. محتاجين DB اختبار منفصلة (مؤجل في ROADMAP).
-4. أمر الاختبار 2026222222 لسه في DB.
-
-## التوصية
-**نلغي migration 003 بشكلها الحالي، وما نرجعش للباك أب.** الأسباب:
-- ما فيش حاجة اتطبقت، فما فيش حاجة محتاجة rollback. والرجوع للباك أب هيضيّع حدث `lv_allowance_updated` (11:35) وأي شغل اتعمل بعد الباك أب.
-- الخطوتين 1 و3 بيغيروا أكواد بنود، وده نقطة قرار في CLAUDE.md. لازم يعدّوا على contracts-auditor (P0-2/P0-3) الأول.
-- الخطوتين 2 و4 ينفع يرجعوا كـ migration جديدة بعد تقرير P0-2، تكون جوه transaction ومعاها dry-run.
+## مشاكل مفتوحة / قرارات
+1. P0-2: المستخدم وافق على (A) حسب رسالة الـ coordinator. المطلوب: باك أب، ثم dry-run، ثم migration لتصحيح الأكواد، ثم تحديث اختبار Lightning. وكمان إيقاف D-01..D-15 من غير ما نمسحها، وQ-13 يتربط ببند أو يتعلم «بدون بند تعاقدي»، وأسعار 2021 الناقصة (191 بند) ندوّر عليها في `D:\Deskt` و`C:\Users\ibrha\OneDrive\Alsahly` قراءة بس.
+2. P0-1: أمر 172 لسه فيه صفوف مكررة وصف NG 7971 م. الرقم 7971 هو مجموع 207 علامة «xx.0NG» على كروكي الشبكة كلها (المستند 66، محطات S/45141..45145)، يعني مش خطأ قراءة. إعادة حساب 172 تعديل داتا محتاج موافقة، والرقم النهائي المستخدم بيعتمده من المستند.
+3. مصدر تكلفة المواد (قائمة أسعار مواد / SAP material master): مستني ملف من المستخدم.
 
 ## الخطوة التالية بالظبط
-1. المستخدم يقرر في migration 003 وفي أمر الاختبار 2026222222.
-2. بعد الموافقة نبدأ FIX_PLAN بالترتيب: P0-4 (SAP) ثم P1-7 (Warnings). كل بند: implementer ثم tester ثم reviewer ثم commit.
+1. P0-2 apply: البحث عن أسعار 2021 (قراءة بس)، ثم باك أب + dry-run، ثم migration 005، ثم تقرير أمر 172 قبل وبعد.
+2. P0-1: إعادة حساب 172 بعد الموافقة، ثم «صائد المراجع».
+3. P0-3 ← P0-6 ← P0-5 ← P1-9 ← P2-10 ← tag v1.1-stable.
