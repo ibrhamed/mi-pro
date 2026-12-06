@@ -22,6 +22,7 @@ if (PHP_SAPI === 'cli-server') {
 
 $rootDir = dirname(__DIR__);
 require_once $rootDir . '/src/bootstrap.php';
+\MiPro\ErrorHandling::configure($rootDir); // P1-7: no PHP errors printed into pages in production; logged instead
 
 use MiPro\AuditLogger;
 use MiPro\Auth;

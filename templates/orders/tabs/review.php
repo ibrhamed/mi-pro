@@ -64,12 +64,12 @@ foreach ($unansweredQs as $uq) {
     $decisionQueue[] = [
         'kind'    => 'question',
         'tone'    => 'blue',
-        'badge'   => 'سؤال موقع · ' . (string)$uq['q_code'],
+        'badge'   => 'سؤال موقع · ' . (string)$uq['q_id'],
         'title'   => (string)$uq['question_text'],
         'now'     => 'بلا إجابة',
         'target'  => $qSug > 0 ? ('مقترح: ' . $qSug . ' ' . (string)($uq['unit'] ?? '')) : 'نعم / لا (بناءً على الواقع)',
         'impact'  => (string)($uq['item_code'] ?: 'تدقيق موقع'),
-        'why'     => (string)($uq['evidence_note'] ?: 'سؤال ميداني إلزامي قبل الاعتماد للتأكد من عدم نسيان بنود منفذة.'),
+        'why'     => (string)(($uq['suggested_basis'] ?? '') ?: (($uq['source_hint'] ?? '') ?: 'سؤال ميداني إلزامي قبل الاعتماد للتأكد من عدم نسيان بنود منفذة.')),
         'jump'    => '#box-b-questions',
         'cta'     => 'أجب على السؤال ↓',
     ];

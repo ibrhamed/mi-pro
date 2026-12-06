@@ -476,5 +476,39 @@ foreach ($realWoNumbers as $rNum) {
 $ac13Ok = $todayOk && $realPassed === 5;
 reportAc('AC-13', $ac13Ok, sprintf('/today=%s | 5 Real Orders (%d/5): %s', $todayOk ? '200+BrandV2+Clean' : 'FAIL', $realPassed, implode(', ', $realSummary)));
 
+// =========================================================================
+// AC-14 (FIX_PLAN P1-7): review tab renders with zero PHP warnings/notices on the orders where they appeared.
+// The test server runs with MIPRO_ENV=development, so any PHP diagnostic would be printed into the page.
+// =========================================================================
+$ckRv = tempnam(sys_get_temp_dir(), 'ac14_');
+$lgRv = httpCall($baseUrl . '/login', $ckRv);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $lgRv['body'], $lmRv);
+httpCall($baseUrl . '/login', $ckRv, ['_csrf_token' => $lmRv[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$rvChecked = [];
+$rvDirty = [];
+foreach ([4, 16, 55, 56, 57, 172] as $rvId) {
+    if ((int)$pdo->query('SELECT COUNT(*) FROM work_orders WHERE id = ' . $rvId . ' AND deleted_at IS NULL')->fetchColumn() === 0) {
+        continue;
+    }
+    $rv = httpCall($baseUrl . '/orders/' . $rvId . '?tab=review', $ckRv);
+    $rvChecked[] = $rvId;
+    if ($rv['code'] !== 200 || preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|\b(Warning|Notice|Deprecated): .* on line \d+/u', $rv['body']) === 1) {
+        $rvDirty[] = $rvId . '(HTTP ' . $rv['code'] . ')';
+    }
+}
+@unlink($ckRv);
+$prevEnv = getenv('MIPRO_ENV');
+putenv('MIPRO_ENV=production');
+$prodHidden = !\MiPro\ErrorHandling::isDevelopment();
+putenv('MIPRO_ENV=development');
+$devShown = \MiPro\ErrorHandling::isDevelopment();
+putenv($prevEnv === false ? 'MIPRO_ENV' : 'MIPRO_ENV=' . $prevEnv);
+reportAc(
+    'AC-14',
+    $rvChecked !== [] && $rvDirty === [] && $prodHidden && $devShown,
+    sprintf('review tab clean on %d orders [%s]%s | display_errors prod=off dev=on: %s',
+        count($rvChecked), implode(',', $rvChecked), $rvDirty !== [] ? ' DIRTY: ' . implode(',', $rvDirty) : '', $prodHidden && $devShown ? 'YES' : 'NO')
+);
+
 echo "\n=== ACCEPTANCE SUITE SUMMARY: {$passed} PASSED / {$failed} FAILED ===\n";
 exit($failed === 0 ? 0 : 1);

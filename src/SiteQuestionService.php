@@ -89,7 +89,11 @@ final class SiteQuestionService
      * @param array<int, array<string, mixed>> $ocrResults
      * @param array<int, array<string, mixed>> $qtyRows
      * @param array<string, int> $drawingCounts
-     * @return array<int, array<string, mixed>>
+     * @return list<array{
+     *   q_id:string, question_text:string, item_code:string, unit:string, source_hint:string, allows_no:bool,
+     *   suggested_qty:?float, suggested_tier:?string, suggested_basis:?string, already_in_boq:bool,
+     *   answered:bool, answer:?string, quantity:?float, answered_by:?string, answered_at:?string, is_uds_dynamic:bool
+     * }> Canonical site-question shape consumed by templates (keys are q_id / suggested_basis / source_hint).
      */
     public function listForOrder(
         array $order,

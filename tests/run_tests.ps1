@@ -33,6 +33,7 @@ Write-Host "Cloned $liveDb -> $testDb"
 $env:MIPRO_DB_NAME       = $testDb
 $env:MIPRO_TEST_BASE_URL = "http://127.0.0.1:$Port"
 $env:MIPRO_BACKUP_DIR    = Join-Path $root 'storage\test_backups'
+$env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics so tests can catch them
 New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null
 # Known failures waiting on a business decision (reported as KNOWN-FAIL, exit code 3, never hidden):
 #  - Lightning 2021 pillar/transformer codes: pending P0-2 contract code review (ROADMAP).
@@ -58,6 +59,6 @@ try {
     }
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL -ErrorAction SilentlyContinue
+    Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL, Env:MIPRO_ENV -ErrorAction SilentlyContinue
 }
 exit $failed
