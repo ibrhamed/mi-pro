@@ -104,11 +104,20 @@ final class LifecycleRepository
     }
 
     /**
+     * RN-020 #3: with an AuditLogger, a saved VAT rate that differs from the previous one (the stored lifecycle rate,
+     * else the order's rate, else DEFAULT_VAT_RATE on a first save) is logged as «lifecycle.vat_rate_changed».
+     *
      * @param array<string, mixed> $post
      * @return array<string, mixed>
      */
-    public function save(int $workOrderId, array $post, int $userId, bool $requirePaymentEvidence = false): array
-    {
+    public function save(
+        int $workOrderId,
+        array $post,
+        int $userId,
+        bool $requirePaymentEvidence = false,
+        ?AuditLogger $audit = null,
+        string $actorRole = ''
+    ): array {
         // Typed dates / amounts: the one server-side check (Helpers::parseUserDate / parseUserNumber) — a bad value is
         // refused with a clear message (InvalidArgumentException, nothing saved), never stored as NULL / a wrong number.
         $cleanDate = static fn(string $key, string $label): ?string => Helpers::parseUserDate($post[$key] ?? null, $label);
@@ -122,10 +131,36 @@ final class LifecycleRepository
         $extDate  = $cleanDate('extract_date', 'تاريخ المستخلص');
         $extAmt   = $num('extract_amount', 'مبلغ المستخلص');
 
-        // VAT %: optional — empty = the rule (DEFAULT_VAT_RATE), an explicit 0 is saved as 0, outside 0–100 refused
-        $vatRate   = $num('vat_rate', 'نسبة الضريبة') ?? CalculationEngine::DEFAULT_VAT_RATE;
-        if ($vatRate > 100.0) {
-            throw new \InvalidArgumentException('قيمة «نسبة الضريبة» لازم تكون من 0 لـ 100 («' . $vatRate . '»).');
+        // Previous VAT rate (stored lifecycle rate, else the order's, else the rule) and the order status, read before the
+        // write — for the RN-020 audit event and the approved-order lock below
+        $prevVatStmt = $this->pdo->prepare('
+            SELECT l.vat_rate AS lc_rate, w.vat_rate AS wo_rate, w.status AS wo_status
+            FROM work_orders w
+            LEFT JOIN wo_financial_lifecycle l ON l.work_order_id = w.id
+            WHERE w.id = :id
+            LIMIT 1
+        ');
+        $prevVatStmt->execute([':id' => $workOrderId]);
+        $prevVatRow = $prevVatStmt->fetch() ?: [];
+        $prevVat = round((float)($prevVatRow['lc_rate'] ?? ($prevVatRow['wo_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE)), 2);
+        $orderApproved = (string)($prevVatRow['wo_status'] ?? '') === 'approved';
+
+        // VAT %: optional — empty = the rule (DEFAULT_VAT_RATE), an explicit 0 is saved as 0, outside 0–100 refused; a
+        // trailing «%» / «٪» is accepted («15%», «١٥٪»); rounded to 2 decimals so the stored rate is the one used.
+        // Approved order (review of 13e6c32 M1): the rate is locked — the posted value is ignored and the previous kept,
+        // so the printed approved totals never change.
+        if ($orderApproved) {
+            $vatRate = $prevVat;
+        } else {
+            $vatRaw = $post['vat_rate'] ?? null;
+            if (is_string($vatRaw)) {
+                $vatRaw = preg_replace('/\s*[%٪]\s*$/u', '', trim($vatRaw));
+            }
+            $vatRate = Helpers::parseUserNumber($vatRaw, 'نسبة الضريبة') ?? CalculationEngine::DEFAULT_VAT_RATE;
+            if ($vatRate > 100.0) {
+                throw new \InvalidArgumentException('قيمة «نسبة الضريبة» لازم تكون من 0 لـ 100 («' . $vatRate . '»).');
+            }
+            $vatRate = round(max(0.0, min(100.0, $vatRate)), 2);
         }
         $deduction = $num('deduction_amount', 'الخصومات') ?? 0.0;
 
@@ -192,7 +227,7 @@ final class LifecycleRepository
             ':eno'     => $extNo !== null ? Helpers::strSub($extNo, 0, 80) : null,
             ':edate'   => $extDate,
             ':eamt'    => $extAmt !== null ? round($extAmt, 2) : null,
-            ':vat_r'   => round(max(0.0, min(100.0, $vatRate)), 2),
+            ':vat_r'   => $vatRate,
             ':ded'     => round(max(0.0, $deduction), 2),
             ':vat_a'   => $calc['vat_amount'],
             ':net'     => $calc['net_payable'],
@@ -204,13 +239,33 @@ final class LifecycleRepository
             ':uid'     => $userId,
         ]);
 
-        // Also sync VAT rate & deduction on work_orders so web/Excel/PDF stay in sync
-        $this->pdo->prepare('UPDATE work_orders SET vat_rate = :vr, deduction_amount = :da WHERE id = :id')
-            ->execute([
-                ':vr' => round(max(0.0, min(100.0, $vatRate)), 2),
-                ':da' => round(max(0.0, $deduction), 2),
-                ':id' => $workOrderId,
-            ]);
+        // Also sync VAT rate & deduction on work_orders so web/Excel/PDF stay in sync — except the VAT rate of an approved
+        // order (review of 13e6c32 M1: its printed approved totals use work_orders.vat_rate and must not change)
+        if ($orderApproved) {
+            $this->pdo->prepare('UPDATE work_orders SET deduction_amount = :da WHERE id = :id')
+                ->execute([':da' => round(max(0.0, $deduction), 2), ':id' => $workOrderId]);
+        } else {
+            $this->pdo->prepare('UPDATE work_orders SET vat_rate = :vr, deduction_amount = :da WHERE id = :id')
+                ->execute([
+                    ':vr' => $vatRate,
+                    ':da' => round(max(0.0, $deduction), 2),
+                    ':id' => $workOrderId,
+                ]);
+        }
+
+        // RN-020 #3: the VAT rate is the user's optional input — every change of it is in the audit trail
+        $newVat = $vatRate;
+        if ($audit !== null && abs($newVat - $prevVat) >= 0.005) {
+            $audit->log(
+                $workOrderId,
+                'lifecycle.vat_rate_changed',
+                $userId,
+                $actorRole,
+                ['vat_rate' => $prevVat],
+                ['vat_rate' => $newVat],
+                "تعديل نسبة الضريبة من {$prevVat}% إلى {$newVat}%"
+            );
+        }
 
         return $this->findByOrder($workOrderId) ?? [];
     }

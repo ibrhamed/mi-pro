@@ -1266,10 +1266,14 @@ final class RulesEngine
             );
         }
 
+        // Review of 13e6c32 (H1): exactly one site-answer row + one trench-generated row on the same code is V-39's case
+        // (warning, owner decision RN-020) — not a V-27 duplicate. Any other duplicate (two answer rows, two trench rows,
+        // a third row of another source) still fires V-27.
+        $v39PairCodes = self::siteAnswerTrenchPairCodes($boqItems);
         $dupList = [];
         foreach ($codeOccurrences as $c => $cnt) {
             $cStr = (string)$c;
-            if ($cnt > 1) {
+            if ($cnt > 1 && !isset($v39PairCodes[$cStr])) {
                 $dupList[] = "{$cStr} (مكرر {$cnt} مرات)";
             }
         }
@@ -1481,7 +1485,7 @@ final class RulesEngine
         // V-39 (review 2026-12-07, warning only): a site answer's BOQ row and a trench-generated row on the same item of
         // the same order — syncSiteAnswerBoqRow never adopts / archives the trench row, so the two quantities are added.
         $v39Issues = self::siteAnswerTrenchOverlapIssues($boqItems);
-        if ($v39Issues !== []) {
+        if ($v39Issues !== [] && !isset($decidedRules['V-39'])) {
             $addFinding(
                 'V-39',
                 'warning',
@@ -1490,6 +1494,34 @@ final class RulesEngine
                 3
             );
         }
+    }
+
+    /**
+     * Codes (upper-cased like V-27's count) whose rows are exactly one site-answer row (source_ref «أسئلة الموقع (Q-xx)»)
+     * and one trench-generated row (source_ref starting with TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF) — V-39's case,
+     * left out of V-27.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<string, true>
+     */
+    public static function siteAnswerTrenchPairCodes(array $boqItems): array
+    {
+        $byCode = [];
+        foreach ($boqItems as $b) {
+            $code = strtoupper(trim((string)($b['item_code'] ?? '')));
+            $ref = (string)($b['source_ref'] ?? '');
+            $kind = preg_match('/^أسئلة الموقع \(([^)]+)\)$/u', $ref) === 1 ? 'answer'
+                : (str_starts_with($ref, TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF) ? 'trench' : 'other');
+            $byCode[$code][] = $kind;
+        }
+        $out = [];
+        foreach ($byCode as $code => $kinds) {
+            sort($kinds);
+            if ($kinds === ['answer', 'trench']) {
+                $out[(string)$code] = true;
+            }
+        }
+        return $out;
     }
 
     /**

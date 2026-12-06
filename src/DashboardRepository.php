@@ -29,6 +29,8 @@ final class DashboardRepository
                 COALESCE(SUM(contractor_total), 0) AS contractor_subtotal,
                 COALESCE(SUM(consultant_total), 0) AS consultant_subtotal,
                 COALESCE(SUM(deduction_amount), 0) AS deduction_total,
+                COALESCE(SUM(GREATEST(contractor_total - deduction_amount, 0)), 0) AS net_before_vat_total,
+                COALESCE(SUM(ROUND(GREATEST(contractor_total - deduction_amount, 0) * vat_rate / 100, 2)), 0) AS vat_total,
                 COALESCE(ROUND(AVG(readiness_score), 1), 0) AS avg_readiness
             FROM work_orders
             WHERE deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql() . "
@@ -46,9 +48,9 @@ final class DashboardRepository
         ")->fetch();
 
         $cSub = (float)($wo['contractor_subtotal'] ?? 0);
-        $ded  = (float)($wo['deduction_total'] ?? 0);
-        $vat  = round(max(0.0, $cSub - $ded) * (CalculationEngine::DEFAULT_VAT_RATE / 100.0), 2);
-        $grand = round(max(0.0, $cSub - $ded) + $vat, 2);
+        // Review of 13e6c32 M2: each order's own VAT rate (work_orders.vat_rate, 0 allowed), not DEFAULT_VAT_RATE on the sum
+        $vat  = round((float)($wo['vat_total'] ?? 0), 2);
+        $grand = round((float)($wo['net_before_vat_total'] ?? 0) + $vat, 2);
 
         $netPayable = (float)($fin['net_payable_total'] ?? 0);
         $collected  = (float)($fin['collected_total'] ?? 0);
@@ -143,7 +145,7 @@ final class DashboardRepository
             ['إجمالي أوامر العمل', $s['total_orders'], 'متوسط نسبة الجاهزية', $s['avg_readiness'] . '%'],
             ['تحتاج مراجعة', $s['review_count'], 'جاهزة للاعتماد', $s['ready_count']],
             ['معتمدة', $s['approved_count'], 'الأخطاء الحرجة المفتوحة', $s['blocking_errors']],
-            ['إجمالي المقايسات — مقاول (قبل الضريبة)', $s['contractor_subtotal'], 'إجمالي المقايسات شامل 15%', $s['contractor_grand_vat']],
+            ['إجمالي المقايسات — مقاول (قبل الضريبة)', $s['contractor_subtotal'], 'إجمالي المقايسات شامل الضريبة (بنسبة كل أمر)', $s['contractor_grand_vat']],
             ['إجمالي إشراف الاستشاري', $s['consultant_subtotal'], 'إجمالي الشهادات', $s['certified_total']],
             ['صافي المستخلصات المستحقة', $s['net_payable_total'], 'إجمالي المحصّل فعلياً', $s['collected_total']],
             ['المتبقي قيد التحصيل', $s['outstanding_total'], 'إصدار محرك الحساب', CalculationEngine::ENGINE_VERSION],

@@ -1319,7 +1319,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lifecycle/save$#', $rou
     $lcOrder = $woRepo->findById($orderId);
     try {
         // 1.11: certificate / extract values that أولاب (OLAP) has are taken from it (shown read-only, not posted); VAT typed (optional: empty = rule, 0 kept)
-        $after = $lifecycleRp->save($orderId, LifecycleRepository::withSources($_POST, $lcOrder !== null ? $woRepo->findOlapJob($lcOrder) : null), $currentUser['id'], true);
+        $after = $lifecycleRp->save($orderId, LifecycleRepository::withSources($_POST, $lcOrder !== null ? $woRepo->findOlapJob($lcOrder) : null), $currentUser['id'], true, $auditLogger, Auth::role());
         $auditLogger->log($orderId, 'lifecycle.updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات الشهادة / المستخلص / التحصيل');
         Security::flash('success', 'تم حفظ بيانات الشهادة والمستخلص والتحصيل وحساب الصافي والضريبة.');
     } catch (\InvalidArgumentException $e) {
@@ -1856,23 +1856,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
+// RN-020 #2: the LV allowance is a fixed owner rule (5 m per joint = 2.5 m per end, K-08) — no per-order rate any more.
+// The route stays (old forms / bookmarks) but changes nothing: it only redirects to the review tab with the rule.
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/allowances/rate$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
-    $order = $woRepo->findById($orderId);
-    if ($order === null) {
-        Helpers::redirect('/orders');
-    }
-    if ((string)$order['status'] === 'approved') {
-        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لتعديل السماح.');
-        Helpers::redirect('/orders/' . $orderId . '?tab=review');
-    }
-    $rate = max(5.0, min(6.0, round((float)($_POST['lv_allowance_m'] ?? 5.0), 2)));
-    $stmt = $pdo->prepare('UPDATE work_orders SET lv_allowance_m = :r WHERE id = :id');
-    $stmt->execute([':r' => $rate, ':id' => $orderId]);
-    $auditLogger->log($orderId, 'order.lv_allowance_updated', $currentUser['id'], Auth::role(), ['lv_allowance_m' => (float)($order['lv_allowance_m'] ?? 5.0)], ['lv_allowance_m' => $rate], "تحديث سماح مغذي LV إلى {$rate} م (قاعدة K-08)");
-    Security::flash('success', "تم تحديث سماح مغذي الجهد المنخفض لهذا الأمر إلى {$rate} م (قاعدة K-08).");
+    Security::flash('info', 'السماح بقى قاعدة ثابتة 5 م (2.5 م لكل طرف) — K-08');
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 

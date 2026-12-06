@@ -32,7 +32,7 @@ use MiPro\Security;
     <div class="stat-card">
         <span class="stat-label">إجمالي المقايسات — مقاول (ر.س)</span>
         <span class="stat-value num"><?= Security::e(number_format((float)$summary['contractor_subtotal'], 2)) ?></span>
-        <span class="form-hint">شامل الضريبة 15%: <strong class="num"><?= Security::e(number_format((float)$summary['contractor_grand_vat'], 2)) ?></strong></span>
+        <span class="form-hint">شامل الضريبة (بنسبة كل أمر): <strong class="num"><?= Security::e(number_format((float)$summary['contractor_grand_vat'], 2)) ?></strong></span>
     </div>
     <div class="stat-card">
         <span class="stat-label">إجمالي المحصّل فعلياً (ر.س)</span>

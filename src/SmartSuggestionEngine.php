@@ -160,7 +160,8 @@ final class SmartSuggestionEngine
      * Rules (4–5 Dec 2026):
      *  - Weld point (SP): 2.0m/point (1m per side)
      *  - MV splice: 3.0m
-     *  - LV feeder splice: 5.0m default (configurable per order up to 6.0m)
+     *  - LV feeder splice: fixed owner rule 5.0m per joint = 2.5m per end (RN-020, K-08 — no per-order rate;
+     *    $lvAllowanceM is kept for the signature and ignored: the rate is always LV_ALLOWANCE_PER_JOINT_M)
      *  - LV ends count = LV joints × 2 (across 70 / 185 / 300 mm²)
      *  - MV 500 feeder end: 3.0m
      *
@@ -175,7 +176,7 @@ final class SmartSuggestionEngine
         float $lvAllowanceM = 5.0,
         array $overrides = []
     ): array {
-        $lvRate = max(5.0, min(6.0, round($lvAllowanceM, 2)));
+        $lvRate = self::LV_ALLOWANCE_PER_JOINT_M; // fixed 5 m rule (RN-020); every caller passes this constant
         $lvJoints = 0.0;
         $mv500Ends = 0.0;
         $spFromBoq = 0.0;
@@ -215,7 +216,7 @@ final class SmartSuggestionEngine
         $mvSplices = isset($overrides['mv_splices']) ? max(0.0, (float)$overrides['mv_splices']) : 0.0;
 
         $lvEndsCount = (int)round($lvJoints * 2.0);
-        $lvEndsM = round($lvJoints * $lvRate, 2);   // 5m default (up to 6m per order) per LV feeder joint
+        $lvEndsM = round($lvJoints * $lvRate, 2);   // fixed 5m per LV feeder joint (2.5m per end, RN-020)
         $mvEndsM = round($mv500Ends * 3.0, 2);      // 3m per MV 500 termination
         $mvSplM  = round($mvSplices * 3.0, 2);      // 3m per MV splice
         $spM     = round($spCount * 2.0, 2);        // 1m per side = 2m per SP weld point

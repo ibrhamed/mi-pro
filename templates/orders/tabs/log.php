@@ -111,7 +111,13 @@ $lcNum = ' inputmode="decimal"';
                         <div class="form-group">
                             <label class="form-label">الضريبة % (فارغ = <?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>) / الخصم (ر.س)</label>
                             <div style="display:flex; gap:0.4rem;">
-                                <input class="input" type="text" inputmode="decimal" name="vat_rate" value="<?= ($lifecycle['vat_rate'] ?? null) !== null ? Security::e((string)$lifecycle['vat_rate']) : '' ?>" placeholder="<?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>" dir="ltr" style="width:85px;" title="ضريبة القيمة المضافة %: اختياري — فارغ = <?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>% بالقاعدة، و0 مسموح (معفى)، من 0 لـ 100">
+                                <?php
+                                // L3: no lifecycle row yet → the order's stored rate (work_orders.vat_rate), not an empty box.
+                                // M1: an approved order's rate is locked (read-only here; the server ignores a posted value).
+                                $lcVatShown = $lifecycle['vat_rate'] ?? ($order['vat_rate'] ?? null);
+                                $lcVatLocked = (string)($order['status'] ?? '') === 'approved';
+                                ?>
+                                <input class="input" type="text" inputmode="decimal" name="vat_rate" value="<?= $lcVatShown !== null ? Security::e((string)$lcVatShown) : '' ?>" placeholder="<?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>" dir="ltr" style="width:85px;"<?= $lcVatLocked ? ' readonly title="الأمر معتمد — نسبة الضريبة مقفلة (إجماليات النسخة المعتمدة ما بتتغيرش)"' : ' title="ضريبة القيمة المضافة %: اختياري — فارغ = ' . Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) . '% بالقاعدة، و0 مسموح (معفى)، من 0 لـ 100 — أي تعديل بيتسجل في سجل التدقيق"' ?>>
                                 <input class="input" type="text" inputmode="decimal" name="deduction_amount" value="<?= Security::e((string)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0))) ?>" dir="ltr" style="flex:1;" title="الخصم: لا يوجد مصدر رسمي له في أولاب — إدخال يدوي">
                             </div>
                         </div>

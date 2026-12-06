@@ -393,15 +393,34 @@ reportAc('SPEC-§9', $s9Ok, sprintf('WO 460 reached READY-FOR-APPROVAL: errors=%
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $bId]);
 
 // =========================================================================
-// AC-04-ALLOW (K-08 v4 Allowances): 70:11, 185:20, 300:32, SP:19, 500_ends:18 -> 126 LV ends, 407m (5m) / 470m (6m)
+// AC-04-ALLOW (K-08 v4 Allowances): 70:11, 185:20, 300:32, SP:19, 500_ends:18 -> 126 LV ends, 407m at the fixed 5m rule.
+// RN-020: the allowance is a fixed owner rule (5 m) — POST /orders/{id}/allowances/rate (6 m) changes nothing, only
+// redirects to the review tab with the rule flash.
 // =========================================================================
-$allow5 = SmartSuggestionEngine::computeCableAllowances([], [], 5.0, ['lv_70' => 11, 'lv_185' => 20, 'lv_300' => 32, 'sp_count' => 19, 'mv_500_ends' => 18]);
-$allow6 = SmartSuggestionEngine::computeCableAllowances([], [], 6.0, ['lv_70' => 11, 'lv_185' => 20, 'lv_300' => 32, 'sp_count' => 19, 'mv_500_ends' => 18]);
+$allow5 = SmartSuggestionEngine::computeCableAllowances([], [], SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M, ['lv_70' => 11, 'lv_185' => 20, 'lv_300' => 32, 'sp_count' => 19, 'mv_500_ends' => 18]);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000408'")->execute();
+$k08Id = $woRepo->create(['wo_number' => '990000408', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — AC-04-ALLOW'], $adminId);
+$k08Ck = tempnam(sys_get_temp_dir(), 'ac04_');
+$k08Lg = httpCall($baseUrl . '/login', $k08Ck);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $k08Lg['body'], $k08Lm);
+httpCall($baseUrl . '/login', $k08Ck, ['_csrf_token' => $k08Lm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$k08Rv = httpCall($baseUrl . '/orders/' . $k08Id . '?tab=review', $k08Ck);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $k08Rv['body'], $k08Cm);
+$k08Post = httpCall($baseUrl . '/orders/' . $k08Id . '/allowances/rate', $k08Ck, ['_csrf_token' => $k08Cm[1] ?? '', 'lv_allowance_m' => '6']);
+$k08After = httpCall($baseUrl . '/orders/' . $k08Id . '?tab=review', $k08Ck);
+$k08Rate = (float)$pdo->query('SELECT lv_allowance_m FROM work_orders WHERE id = ' . $k08Id)->fetchColumn();
+$k08Audit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$k08Id} AND event_type = 'order.lv_allowance_updated'")->fetchColumn();
+@unlink($k08Ck);
 $k08Ok = (int)$allow5['lv_ends_count'] === 126
     && abs((float)$allow5['total_allowance_m'] - 407.0) < 0.01
-    && abs((float)$allow6['total_allowance_m'] - 470.0) < 0.01
-    && str_contains((string)$allow5['billing_note'], 'بلا رقم بند');
-reportAc('AC-04-K08', $k08Ok, sprintf('Allowances v4: LV_ends=%d (exp 126) | 5m=%.1fm (exp 407.0) | 6m=%.1fm (exp 470.0) | outside billed BOQ', $allow5['lv_ends_count'], $allow5['total_allowance_m'], $allow6['total_allowance_m']));
+    && str_contains((string)$allow5['billing_note'], 'بلا رقم بند')
+    && $k08Post['code'] === 302 && str_contains($k08Post['headers'], '/orders/' . $k08Id . '?tab=review')
+    && abs($k08Rate - 5.0) < 0.001 && $k08Audit === 0
+    && str_contains($k08After['body'], 'السماح بقى قاعدة ثابتة 5 م (2.5 م لكل طرف) — K-08');
+reportAc('AC-04-K08', $k08Ok, sprintf('Allowances v4: LV_ends=%d (exp 126) | 5m=%.1fm (exp 407.0) | outside billed BOQ | POST rate 6m -> HTTP %d, lv_allowance_m=%.2f (exp 5.00), audit=%d (exp 0), rule flash=%s',
+    $allow5['lv_ends_count'], $allow5['total_allowance_m'], $k08Post['code'], $k08Rate, $k08Audit,
+    str_contains($k08After['body'], 'السماح بقى قاعدة ثابتة 5 م') ? 'YES' : 'NO'));
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $k08Id]);
 
 // =========================================================================
 // AC-11 (G-154 External Supplier Tagging & SEC Payment Evidence Gate)

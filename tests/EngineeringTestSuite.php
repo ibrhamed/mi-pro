@@ -913,6 +913,22 @@ $aeW1 = $aeV39();
 $aeW1Msg = (string)($aeW1[0]['message'] ?? '');
 $aeW1Db = $pdo->query("SELECT severity, message FROM wo_warnings WHERE work_order_id = {$aeWo2} AND rule_code = 'V-39'")->fetchAll();
 $aeV39Reg = $pdo->query("SELECT r.severity, r.current_version, (SELECT COUNT(*) FROM rule_versions v WHERE v.rule_id = 'V-39') AS versions FROM rules r WHERE r.rule_id = 'V-39'")->fetch();
+// Review of 13e6c32 H1: the answer + trench pair is V-39 only (no V-27 block); a third (manual) row on the same code → V-27 again.
+// M3: a recorded V-39 decision silences V-39 (like V-22 / V-23 / V-26).
+$aeRule = static fn(string $rc): array => array_values(array_filter((new RulesEngine($pdo))->evaluate($aeWo2)['items'], static fn($w) => $w['rule_code'] === $rc));
+$aeV27Pair = $aeRule('V-27');
+$pdo->prepare("INSERT INTO wo_boq_items (work_order_id, contract_item_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price, source, notes, created_by)
+    SELECT work_order_id, contract_item_id, item_code, description, unit, 1.000, contractor_unit_price, consultant_unit_price, 'manual', 'H1 test', created_by FROM wo_boq_items WHERE id = :id")->execute([':id' => $aeGenM[0]['id']]);
+$aeManualId = (int)$pdo->lastInsertId();
+$aeV27Third = $aeRule('V-27');
+$pdo->prepare('DELETE FROM wo_boq_items WHERE id = :id')->execute([':id' => $aeManualId]);
+$aeTrench->recordDecision($aeWo2, 'V-39', 'اختبار M3: الكميتين مختلفتين بالمرجع', $abAdminId);
+$aeV39Decided = $aeRule('V-39');
+$pdo->prepare("DELETE FROM wo_decisions WHERE work_order_id = :wo AND rule_code = 'V-39'")->execute([':wo' => $aeWo2]);
+$aeV39Back = $aeRule('V-39');
+assertTrue($aeV27Pair === [] && count($aeV27Third) === 1 && $aeV27Third[0]['severity'] === 'error' && str_contains((string)$aeV27Third[0]['message'], '306010005')
+    && $aeV39Decided === [] && count($aeV39Back) === 1,
+    'Review 13e6c32 H1/M3: answer row + trench row on 306010005 → V-39 warning only, no V-27; a third manual row → V-27 error (' . (string)($aeV27Third[0]['message'] ?? '') . '); a recorded V-39 decision silences V-39, removing it brings it back');
 $aeTrench->syncSiteAnswerBoqRow($aeWo2, 'Q-05', '306010005', false, 0.0, $abAdminId);
 $aeW2 = $aeV39();
 assertTrue(count($aeW1) === 1 && $aeW1[0]['severity'] === 'warning' && str_contains($aeW1Msg, 'البند 306010005')
@@ -1174,6 +1190,7 @@ $oiVat = static function (string $typed) use ($baseUrl, $oiLcId, $oiCk, $oiCsrf,
     $after = hReq($baseUrl . '/orders/' . $oiLcId . '?tab=log', $oiCk);
     return [$r['code'], (float)$pdo->query('SELECT vat_rate FROM wo_financial_lifecycle WHERE work_order_id = ' . $oiLcId)->fetchColumn(), $after['body']];
 };
+$oiVatAudit0 = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM audit_events')->fetchColumn();
 [$oiV1c, $oiV1] = $oiVat('');
 [$oiV2c, $oiV2] = $oiVat('0');
 [$oiV3c, $oiV3] = $oiVat('15');
@@ -1184,6 +1201,50 @@ assertTrue($oiV1c === 302 && abs($oiV1 - CalculationEngine::DEFAULT_VAT_RATE) < 
     && $oiV4c === 302 && abs($oiV4 - 15.0) < 0.001 && str_contains($oiV4b, 'قيمة «نسبة الضريبة» غير صحيحة')
     && $oiV5c === 302 && abs($oiV5 - 15.0) < 0.001 && str_contains($oiV5b, 'لازم تكون من 0 لـ 100'),
     'VAT optional: empty → ' . $oiV1 . ' (rule), 0 → ' . $oiV2 . ', 15 → ' . $oiV3 . ', «abc» refused (kept ' . $oiV4 . '), 150 refused (kept ' . $oiV5 . ')');
+// RN-020 #3: every VAT change is audited (lifecycle.vat_rate_changed, before / after, actor); refused values and a same-rate save log nothing
+$oiVatEv = $pdo->prepare("SELECT before_json, after_json, actor_id, actor_role FROM audit_events WHERE id > :a0 AND work_order_id = :wo AND event_type = 'lifecycle.vat_rate_changed' ORDER BY id");
+$oiVatEv->execute([':a0' => $oiVatAudit0, ':wo' => $oiLcId]);
+$oiVatEvs = array_map(static fn(array $e): string => (float)(json_decode((string)$e['before_json'], true)['vat_rate'] ?? -1) . '→' . (float)(json_decode((string)$e['after_json'], true)['vat_rate'] ?? -1) . ($e['actor_id'] !== null && (string)$e['actor_role'] !== '' ? '' : '(no actor)'), $oiVatEv->fetchAll());
+[$oiV6c] = $oiVat('15');
+$oiVatEv->execute([':a0' => $oiVatAudit0, ':wo' => $oiLcId]);
+$oiVatN = count($oiVatEv->fetchAll());
+assertTrue($oiVatEvs === ['5→15', '15→0', '0→15'] && $oiV6c === 302 && $oiVatN === 3,
+    'RN-020 VAT audit: lifecycle.vat_rate_changed for each change [' . implode(', ', $oiVatEvs) . '] (exp 5→15, 15→0, 0→15), none for «abc» / 150 / same 15 (total ' . $oiVatN . ')');
+// Review of 13e6c32 L2: a trailing «%» / «٪» is accepted («5%» → 5, «١٥٪» → 15)
+[$oiV7c, $oiV7] = $oiVat('5%');
+[$oiV8c, $oiV8] = $oiVat('١٥٪');
+assertTrue($oiV7c === 302 && abs($oiV7 - 5.0) < 0.001 && $oiV8c === 302 && abs($oiV8 - 15.0) < 0.001,
+    'Review 13e6c32 L2: VAT «5%» → ' . $oiV7 . ', «١٥٪» → ' . $oiV8);
+// L1 / L3 / M1 on a fresh order: L3 the log tab shows the order's rate when there is no lifecycle row; L1 the rate is
+// rounded to 2 decimals before the totals (12.345 → 12.35, VAT on 1000 = 123.50); M1 an approved order's rate is locked
+// (read-only field, posted value ignored, work_orders.vat_rate and the lifecycle rate unchanged, no VAT audit event)
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026777804'")->execute();
+$oiVo = $woRepo->create(['wo_number' => '2026777804', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار مراجعة 13e6c32 الضريبة'], $adminId);
+$pdo->prepare('UPDATE work_orders SET vat_rate = 7.5 WHERE id = :id')->execute([':id' => $oiVo]);
+$oiVoLog = hReq($baseUrl . '/orders/' . $oiVo . '?tab=log', $oiCk);
+$oiL3 = preg_match('/name="vat_rate" value="7\.50?"/', $oiVoLog['body']) === 1 && !str_contains($oiVoLog['body'], 'نسبة الضريبة مقفلة');
+$oiLcR = new LifecycleRepository($pdo);
+$oiL1 = $oiLcR->save($oiVo, ['extract_amount' => '1000', 'vat_rate' => '12.345'], $adminId, false, new AuditLogger($pdo), 'admin');
+$oiL1Wo = (float)$pdo->query('SELECT vat_rate FROM work_orders WHERE id = ' . $oiVo)->fetchColumn();
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $oiVo]);
+$oiM1Ev0 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$oiVo} AND event_type = 'lifecycle.vat_rate_changed'")->fetchColumn();
+$oiM1 = $oiLcR->save($oiVo, ['extract_amount' => '1000', 'vat_rate' => '5'], $adminId, false, new AuditLogger($pdo), 'admin');
+$oiM1Wo = (float)$pdo->query('SELECT vat_rate FROM work_orders WHERE id = ' . $oiVo)->fetchColumn();
+$oiM1Ev1 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$oiVo} AND event_type = 'lifecycle.vat_rate_changed'")->fetchColumn();
+$oiM1Log = hReq($baseUrl . '/orders/' . $oiVo . '?tab=log', $oiCk);
+assertTrue($oiL3 && abs((float)$oiL1['vat_rate'] - 12.35) < 0.001 && abs((float)$oiL1['vat_amount'] - 123.50) < 0.001 && abs($oiL1Wo - 12.35) < 0.001 && $oiM1Ev0 === 1
+    && abs((float)$oiM1['vat_rate'] - 12.35) < 0.001 && abs((float)$oiM1['vat_amount'] - 123.50) < 0.001 && abs($oiM1Wo - 12.35) < 0.001 && $oiM1Ev1 === 1
+    && preg_match('/name="vat_rate" value="12\.35"[^>]*readonly title="الأمر معتمد — نسبة الضريبة مقفلة/u', $oiM1Log['body']) === 1,
+    'Review 13e6c32 L3/L1/M1: log tab prefilled with the order rate 7.5 (no lifecycle row); 12.345 → stored & used 12.35 (VAT ' . $oiL1['vat_amount'] . ' on 1000); approved order: posted 5 ignored (lifecycle ' . $oiM1['vat_rate'] . ', work_orders ' . $oiM1Wo . '), field read-only, no extra audit event');
+// M2: the dashboard «شامل الضريبة» total applies each order's own rate (0 allowed), not DEFAULT_VAT_RATE on the sum
+$oiDashExp = 0.0;
+foreach ($pdo->query('SELECT contractor_total, deduction_amount, vat_rate FROM work_orders WHERE deleted_at IS NULL AND ' . WorkOrderRepository::boqScopeSql())->fetchAll() as $oiDo) {
+    $oiDashExp += (float)CalculationEngine::computeExtractTotals((float)$oiDo['contractor_total'], (float)$oiDo['vat_rate'], (float)$oiDo['deduction_amount'])['net_payable'];
+}
+$oiDash = (new \MiPro\DashboardRepository($pdo))->getPortfolioSummary();
+assertTrue(abs((float)$oiDash['contractor_grand_vat'] - round($oiDashExp, 2)) < 0.05,
+    'Review 13e6c32 M2: dashboard grand incl. VAT = Σ per-order (own vat_rate) = ' . round($oiDashExp, 2) . ' (got ' . $oiDash['contractor_grand_vat'] . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $oiVo]);
 // #22 stage owner = OLAP current party
 $oiSt = $pdo->query('SELECT operational_stage, stage_owner, stage_updated_at FROM work_orders WHERE id = ' . $oiLcId)->fetch();
 $oiStPost = hReq($baseUrl . '/orders/' . $oiLcId . '/stage/update', $oiCk, ['_csrf_token' => $oiCsrf($oiLog['body']), 'operational_stage' => (string)$oiSt['operational_stage'], 'stage_owner' => 'مكتوب يدوياً']);
