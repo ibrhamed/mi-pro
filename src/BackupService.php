@@ -24,7 +24,11 @@ final class BackupService
         private readonly array $dbConfig,
         string $rootDir
     ) {
-        $this->backupDir = rtrim($rootDir, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'backups';
+        // MIPRO_BACKUP_DIR lets the isolated test run keep its dumps away from the live backups (and their retention).
+        $override = getenv('MIPRO_BACKUP_DIR');
+        $this->backupDir = ($override !== false && trim($override) !== '')
+            ? rtrim(trim($override), '\\/')
+            : rtrim($rootDir, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'backups';
     }
 
     /**

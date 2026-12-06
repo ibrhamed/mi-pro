@@ -7,7 +7,7 @@ declare(strict_types=1);
  */
 
 $root = dirname(__DIR__);
-$baseUrl = 'http://127.0.0.1:8085';
+require_once __DIR__ . '/TestEnv.php';
 require_once $root . '/src/bootstrap.php';
 
 use MiPro\AuditLogger;
@@ -30,6 +30,7 @@ use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
 
 $config = require $root . '/config/config.php';
+$baseUrl = mipro_test_guard($config['db']); // never touch the live DB
 $pdo = Database::connect($config['db']);
 
 $woRepo      = new WorkOrderRepository($pdo);

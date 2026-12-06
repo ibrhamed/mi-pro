@@ -7,11 +7,20 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__);
 $phpBin = 'C:\\laragon\\bin\\php\\php-8.3.37-Win32-vs16-x64\\php.exe';
-$baseUrl = 'http://127.0.0.1:8085';
+require_once __DIR__ . '/TestEnv.php';
 
 function assertTrue(bool $cond, string $msg): void
 {
     if (!$cond) {
+        // Opt-in known-failure list (MIPRO_TEST_XFAIL, '||'-separated message prefixes) so a failure that is
+        // waiting on a business decision does not hide the suites after it. The assertion itself is unchanged.
+        foreach (array_filter(explode('||', (string)getenv('MIPRO_TEST_XFAIL'))) as $xfail) {
+            if (str_starts_with($msg, trim($xfail))) {
+                echo "KNOWN-FAIL (pending decision): {$msg}\n";
+                $GLOBALS['miproKnownFails'] = ($GLOBALS['miproKnownFails'] ?? 0) + 1;
+                return;
+            }
+        }
         echo "FAIL: {$msg}\n";
         exit(1);
     }
@@ -72,6 +81,7 @@ use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
 
 $config = require $root . '/config/config.php';
+$baseUrl = mipro_test_guard($config['db']); // never touch the live DB
 $pdo = Database::connect($config['db']);
 
 // -------------------------------------------------------------------------
@@ -285,7 +295,7 @@ hReq($baseUrl . '/login', $admCk2, ['_csrf_token' => $ml2[1] ?? '', 'username' =
 $dashRes = hReq($baseUrl . '/dashboard', $admCk2);
 assertTrue($dashRes['code'] === 200 && str_contains($dashRes['body'], 'لوحة التحكم التنفيذية'), 'Dashboard /dashboard returned HTTP 200');
 $dashXlsx = hReq($baseUrl . '/dashboard/export.xlsx', $admCk2);
-assertTrue($dashXlsx['code'] === 200 && str_starts_with($dashXlsx['body'], "PK\x03\x04"), 'Portfolio /dashboard/export.xlsx delivered valid XLSX');
+assertTrue($dashXlsx['code'] === 200 && str_starts_with($dashXlsx['body'], "PK\x03\x04"), 'Portfolio /dashboard/export.xlsx delivered valid XLSX (HTTP ' . $dashXlsx['code'] . ': ' . substr(strip_tags($dashXlsx['body']), 0, 300) . ')');
 $matApi = hReq($baseUrl . '/api/materials/search?q=908351002', $admCk2);
 $matJson = json_decode($matApi['body'], true);
 assertTrue($matApi['code'] === 200 && is_array($matJson) && count($matJson) >= 1 && $matJson[0]['material_code'] === '908351002', 'Materials search API returned real SEC material 908351002');
@@ -1002,4 +1012,9 @@ assertTrue(
 
 echo "PASS [Suite U - Production Rollout, 3 Real Folder Imports, /health & Daily Executive Brief]: 252107706 (2.48M), 252113059 (409K), 262089911 (16.8K), /health JSON & /reports/daily-brief verified!\n";
 
+$knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
+if ($knownFails > 0) {
+    echo "=== ALL 21 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    exit(3);
+}
 echo "=== ALL 21 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

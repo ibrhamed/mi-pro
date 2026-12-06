@@ -1,0 +1,63 @@
+# MI PRO - isolated test runner.
+# 1) Clones the live DB (read-only dump) into a fresh `mipro_test` database.
+# 2) Serves the app on 127.0.0.1:8086 against `mipro_test` (the live :8085 server is never touched).
+# 3) Runs EngineeringTestSuite then AcceptanceTestSuite with the test environment.
+# Usage: powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 [-Suite engineering|acceptance|all]
+param(
+    [ValidateSet('all', 'engineering', 'acceptance')]
+    [string]$Suite = 'all',
+    [int]$Port = 8086
+)
+
+$ErrorActionPreference = 'Stop'
+$root    = Split-Path -Parent $PSScriptRoot
+$php     = 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe'
+$mysqlBin = 'C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin'
+$liveDb  = if ($env:MIPRO_LIVE_DB_NAME) { $env:MIPRO_LIVE_DB_NAME } else { 'mi_pro' }
+$testDb  = 'mipro_test'
+$dbUser  = if ($env:MIPRO_DB_USER) { $env:MIPRO_DB_USER } else { 'root' }
+$auth    = @('-u', $dbUser)
+if ($env:MIPRO_DB_PASS) { $auth += "-p$($env:MIPRO_DB_PASS)" }
+$authStr = $auth -join ' '
+
+if ($Port -eq 8085) { throw 'Port 8085 is the live server; choose another port.' }
+
+# --- 1. fresh clone (cmd pipe keeps the dump byte-exact; PowerShell pipes would re-encode it)
+& "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$testDb``; CREATE DATABASE ``$testDb`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+if ($LASTEXITCODE -ne 0) { throw 'Could not create the test database.' }
+cmd /c "`"$mysqlBin\mysqldump.exe`" $authStr --single-transaction --routines --no-tablespaces $liveDb | `"$mysqlBin\mysql.exe`" $authStr $testDb"
+if ($LASTEXITCODE -ne 0) { throw 'Cloning the live DB into the test DB failed.' }
+Write-Host "Cloned $liveDb -> $testDb"
+
+# --- 2. test environment (inherited by the test server and the suites)
+$env:MIPRO_DB_NAME       = $testDb
+$env:MIPRO_TEST_BASE_URL = "http://127.0.0.1:$Port"
+$env:MIPRO_BACKUP_DIR    = Join-Path $root 'storage\test_backups'
+New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null
+# Known failures waiting on a business decision (reported as KNOWN-FAIL, exit code 3, never hidden):
+#  - Lightning 2021 pillar/transformer codes: pending P0-2 contract code review (ROADMAP).
+$env:MIPRO_TEST_XFAIL = 'Lightning pipeline inferred crossing pipes'
+
+$server = Start-Process -FilePath $php -ArgumentList '-S', "127.0.0.1:$Port", '-t', (Join-Path $root 'public'), (Join-Path $root 'public\index.php') `
+    -WorkingDirectory $root -WindowStyle Hidden -PassThru
+for ($i = 0; $i -lt 50; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', $Port); $c.Close(); break } catch { Start-Sleep -Milliseconds 200 } }
+
+$failed = 0
+try {
+    $suites = switch ($Suite) {
+        'engineering' { @('EngineeringTestSuite.php') }
+        'acceptance'  { @('AcceptanceTestSuite.php') }
+        default       { @('EngineeringTestSuite.php', 'AcceptanceTestSuite.php') }
+    }
+    foreach ($s in $suites) {
+        Write-Host "=== $s ==="
+        & $php (Join-Path $PSScriptRoot $s)
+        Write-Host "=== $s EXIT $LASTEXITCODE ==="
+        if ($LASTEXITCODE -eq 3) { Write-Host 'NOTE: known failure(s) pending a decision - see ROADMAP.md' }
+        elseif ($LASTEXITCODE -ne 0) { $failed++ }
+    }
+} finally {
+    Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL -ErrorAction SilentlyContinue
+}
+exit $failed

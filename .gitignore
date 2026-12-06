@@ -8,3 +8,4 @@ storage/reports/daily_brief_*.json
 *.tmp
 .DS_Store
 Thumbs.db
+storage/test_backups/
