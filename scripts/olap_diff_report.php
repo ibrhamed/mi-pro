@@ -12,6 +12,7 @@ ini_set('memory_limit', '1G');
 
 use MiPro\Database;
 use MiPro\OlapReportImporter as Olap;
+use MiPro\WorkOrderRepository;
 
 $out = $argv[1] ?? $root . '/docs/reports/olap_diff.md';
 $config = require $root . '/config/config.php';
@@ -28,7 +29,8 @@ foreach (array_slice(array_map('str_getcsv', file($root . '/database/migrations/
 }
 $fmt = static fn($v) => $v === null ? '—' : (is_float($v) || is_int($v) ? number_format((float)$v, 0) : (string)$v);
 
-$orders = $pdo->query('SELECT id, wo_number, wo_type, contract_no, price_year, delivery_date, contractor_total FROM work_orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+// BOQ orders only: header-only OLAP rows (migration 010) ARE the OLAP header, nothing to diff
+$orders = $pdo->query('SELECT id, wo_number, wo_type, contract_no, price_year, delivery_date, contractor_total FROM work_orders WHERE ' . WorkOrderRepository::boqScopeSql() . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $rows = [];
 $count = ['match' => 0, 'diff' => 0, 'ambiguous' => 0, 'not_in_olap' => 0];
 $fieldCount = [];

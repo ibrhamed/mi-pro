@@ -172,6 +172,8 @@ final class DocumentRepository
         ]);
 
         $docId = (int)$this->pdo->lastInsertId();
+        // An attachment means BOQ work has started: a header-only OLAP row (migration 010) joins the BOQ queues.
+        (new WorkOrderRepository($this->pdo))->activateHeaderOnly($workOrderId);
         return $this->findById($workOrderId, $docId) ?? [];
     }
 

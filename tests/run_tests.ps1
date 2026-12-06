@@ -35,15 +35,22 @@ $env:MIPRO_TEST_BASE_URL = "http://127.0.0.1:$Port"
 $env:MIPRO_BACKUP_DIR    = Join-Path $root 'storage\test_backups'
 $env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics so tests can catch them
 
-# --- 2b. Phase 1 (master plan): apply the migrations still PENDING on live to the test clone, in step-8 order,
+# --- 2b. Phase 1 (master plan): apply the steps still PENDING on live to the test clone, in the step-9 order,
 #         so the suites test exactly the state the one-time live apply will produce. Live mi_pro is never touched.
-$pendingMigrations = @('005_p02_question_codes_and_catalog.php', '007_olap_staging.php', '008_catalog_2021_completion.php', '009_work_order_composite_key.php')
-foreach ($mig in $pendingMigrations) {
-    & $php (Join-Path $root "database\migrations\$mig")
-    if ($LASTEXITCODE -ne 0) { throw "Pending migration $mig failed on the test DB." }
+#         RN-001: 010 (OLAP headers: contract, type, year) runs BEFORE 005/008, so their code and price corrections
+#         are made on the order's corrected contract. 010 needs the staged OLAP data (007 + import) and the 009 key.
+$pendingSteps = @(
+    'database\migrations\007_olap_staging.php',
+    'scripts\import_olap.php',
+    'database\migrations\009_work_order_composite_key.php',
+    'database\migrations\010_olap_work_order_headers.php',
+    'database\migrations\005_p02_question_codes_and_catalog.php',
+    'database\migrations\008_catalog_2021_completion.php'
+)
+foreach ($step in $pendingSteps) {
+    & $php (Join-Path $root $step)
+    if ($LASTEXITCODE -ne 0) { throw "Pending step $step failed on the test DB." }
 }
-& $php (Join-Path $root 'scripts\import_olap.php')   # OLAP staging import (step 9 runs it right after migration 007)
-if ($LASTEXITCODE -ne 0) { throw 'OLAP staging import failed on the test DB.' }
 New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null
 # Known failures waiting on a business decision (reported as KNOWN-FAIL, exit code 3, never hidden):
 #  - Lightning 2021 pillar/transformer codes: pending P0-2 contract code review (ROADMAP).

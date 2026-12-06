@@ -18,6 +18,7 @@ use MiPro\CatalogRepository;
 use MiPro\Database;
 use MiPro\OlapReportImporter as Olap;
 use MiPro\SiteQuestionService;
+use MiPro\WorkOrderRepository;
 
 $label = $argv[1] ?? 'snapshot';
 $out = $argv[2] ?? $root . '/docs/reports/phase1_' . preg_replace('/\W+/', '_', $label) . '_snapshot.md';
@@ -35,7 +36,8 @@ $L = ['# لقطة الموقع الحي — ' . $label, '', '- الوقت: ' . d
 $L[] = '| # | رقم الأمر | النظام: نوع / عقد / سنة | أولاب | إجمالي المقاول | أخطاء قواعد | غير مراجع | أسئلة مانعة | **الموانع** | D-12B / V-31 |';
 $L[] = '|---|---|---|---|---|---|---|---|---|---|';
 $sum = ['orders' => 0, 'blockers' => 0, 'd12b' => 0, 'v31' => 0, 'olap_mismatch' => 0];
-foreach ($pdo->query('SELECT id, wo_number, wo_type, contract_no, price_year, delivery_date, contractor_total FROM work_orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $o) {
+// BOQ orders only: header-only OLAP rows (migration 010, operational_stage 'olap_header') have no BOQ to snapshot
+foreach ($pdo->query('SELECT id, wo_number, wo_type, contract_no, price_year, delivery_date, contractor_total FROM work_orders WHERE ' . WorkOrderRepository::boqScopeSql() . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $o) {
     $id = (int)$o['id'];
     $err->execute([':id' => $id]);
     $errors = $err->fetchAll(PDO::FETCH_COLUMN);

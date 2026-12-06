@@ -255,6 +255,9 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
     <a href="<?= Security::e($buildFilterUrl('')) ?>" class="stat-card <?= $status === '' ? 'is-active' : '' ?>">
         <span class="stat-label">كل الأوامر</span>
         <span class="stat-value num"><?= Security::e($counts['all']) ?></span>
+        <?php if ((int)($counts['olap_header'] ?? 0) > 0): ?>
+            <span class="form-hint">منها <?= Security::e(number_format((int)$counts['olap_header'])) ?> رأس من أولاب (OLAP) بلا مقايسة بعد</span>
+        <?php endif; ?>
     </a>
 
     <a href="<?= Security::e($buildFilterUrl('review')) ?>" class="stat-card <?= $status === 'review' ? 'is-active' : '' ?>">

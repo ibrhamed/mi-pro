@@ -272,6 +272,8 @@ final class BoqRepository
     /**
      * Reprices all catalog-linked BOQ items on an order according to its bound contract price year (2026 vs 2021).
      * Missing prices in the target year stay NULL (Principle 4 & 7).
+     * Runs in its own transaction, or inside the caller's when one is already open (e.g. migration 010) — then the
+     * caller commits / rolls back.
      *
      * @param array<string, mixed> $order
      * @return array{updated:int,missing_price:int,year:int}
@@ -295,7 +297,10 @@ final class BoqRepository
         $updated = 0;
         $missing = 0;
 
-        $this->pdo->beginTransaction();
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
         try {
             $upd = $this->pdo->prepare("
                 UPDATE wo_boq_items
@@ -335,9 +340,11 @@ final class BoqRepository
                 $updated++;
             }
             $this->recalculateTotalsInTx($workOrderId);
-            $this->pdo->commit();
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;

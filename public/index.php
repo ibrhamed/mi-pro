@@ -41,6 +41,7 @@ use MiPro\IntakeService;
 use MiPro\LearningService;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
+use MiPro\OlapReportImporter;
 use MiPro\PricingService;
 use MiPro\RuleRegistry;
 use MiPro\RulesEngine;
@@ -121,7 +122,7 @@ $learningSvc->ensureSeeded();
 $prepService = new BoqPreparationService($pdo, $docRepo, $excelParser, $ocrService, $trenchCalc, $boqRepo, $rulesEngine, $auditLogger, $smartEngine);
 $intakeSvc   = new IntakeService($pdo, $rootDir, $woRepo, $docRepo, $excelParser, $ocrService, $prepService);
 
-$reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review' AND deleted_at IS NULL")->fetchColumn();
+$reviewBadgeCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'review' AND deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql())->fetchColumn();
 $renderPage = static function (string $tpl, array $data, string $activeNav = 'orders') use ($reviewBadgeCount): void {
     $data['activeNav'] = $activeNav;
     $data['reviewBadgeCount'] = $reviewBadgeCount;
@@ -656,7 +657,7 @@ if ($routePath === '/orders/export.csv' && $method === 'GET') {
                 (string)$o['wo_number'],
                 (string)$o['wo_type'],
                 (string)$o['contract_no'],
-                (string)($o['price_year'] ?? 2026),
+                $o['price_year'] !== null ? (string)$o['price_year'] : 'غير محددة',
                 (string)$o['location'],
                 (int)($o['docs_count'] ?? 0),
                 (int)($o['items_count'] ?? 0),
@@ -755,9 +756,19 @@ if ($routePath === '/orders/create') {
                 $errors['wo_number'] = 'رقم أمر العمل يجب أن يتكون من أرقام فقط (0-9).';
             } elseif (strlen($old['wo_number']) > 32) {
                 $errors['wo_number'] = 'رقم أمر العمل طويل جداً (الحد الأقصى 32 رقماً).';
-            } elseif ($woRepo->existsByKey($old['wo_number'], $old['wo_type'], $old['contract_no'])) {
-                // Phase 1 key = number + type + contract (one number may carry several OLAP jobs)
+            } elseif ($woRepo->existsByKey($old['wo_number'], $old['wo_type'], $old['contract_no'])
+                && $woRepo->findHeaderOnlyIdByKey($old['wo_number'], $old['wo_type'], $old['contract_no']) === null) {
+                // Phase 1 key = number + type + contract (one number may carry several OLAP jobs). A header-only OLAP
+                // row with this key is not a duplicate: create() reuses it.
                 $errors['wo_number'] = 'أمر العمل (' . $old['wo_number'] . ' / نوع ' . $old['wo_type'] . ' / عقد ' . $old['contract_no'] . ') مسجل مسبقاً في النظام.';
+            } else {
+                // A number that exists in أولاب (OLAP) takes its header from OLAP — no manual header: the type and
+                // contract must be one of its OLAP jobs.
+                $olapJobs = (new OlapReportImporter($pdo))->findStaged($old['wo_number']);
+                $olapKeys = array_map(static fn($j) => $j['wo_type_code'] . ' / ' . $j['contract_no'], $olapJobs);
+                if ($olapJobs !== [] && !in_array($old['wo_type'] . ' / ' . $old['contract_no'], $olapKeys, true)) {
+                    $errors['wo_number'] = 'أمر العمل ' . $old['wo_number'] . ' موجود في أولاب (OLAP) برأس: ' . implode('، ', $olapKeys) . ' (نوع / عقد). اختر النوع والعقد المطابقين — رأس الأمر يؤخذ من أولاب ولا يُدخل يدوياً.';
+                }
             }
 
             if ($old['wo_type'] === '') {

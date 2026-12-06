@@ -80,7 +80,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             <div class="ar">القطاع: الغربي<br>الإدارة: <?= Security::e((string)($order['region'] ?: 'جدة')) ?><br>دائرة المشاريع والإنشاءات</div>
             <div class="mid">
                 <h1>بيان بالأعمال المنفذة</h1>
-                <div class="sub">Statement of Executed Works — العقد الموحد <?= Security::e((string)($order['price_year'] ?? 2026)) ?></div>
+                <div class="sub">Statement of Executed Works — العقد الموحد <?= Security::e($order['price_year'] !== null ? (string)$order['price_year'] : '(سنة الأسعار غير محددة)') ?></div>
             </div>
             <div class="en">Western Operation Area<br>Jeddah Electricity Administration<br>Projects Department</div>
         </div>

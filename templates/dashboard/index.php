@@ -98,7 +98,7 @@ use MiPro\Security;
                                     <?= Security::e((string)$row['wo_number']) ?>
                                 </a>
                             </td>
-                            <td class="num"><?= Security::e((string)($row['contract_no'] ?: '—')) ?> · <span class="code"><?= Security::e((int)($row['price_year'] ?? 2026)) ?></span></td>
+                            <td class="num"><?= Security::e((string)($row['contract_no'] ?: '—')) ?> · <span class="code"><?= Security::e($row['price_year'] !== null ? (string)(int)$row['price_year'] : 'غير محددة') ?></span></td>
                             <td><span class="badge <?= Security::e($sMeta['class']) ?>"><?= Security::e($sMeta['label']) ?></span></td>
                             <td class="num"><strong><?= Security::e(number_format((float)$row['contractor_total'], 2)) ?></strong></td>
                             <td class="num"><?= Security::e((string)($row['certificate_no'] ?: '—')) ?></td>

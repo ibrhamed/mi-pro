@@ -266,9 +266,10 @@ final class RuleRegistry
             ]);
 
             // Generate recalculation proposals for OPEN orders only (never silent recalculation, never touch approved orders!)
+            // (BOQ work only: header-only OLAP rows have no BOQ to recalculate)
             $openOrders = $this->pdo->query("
                 SELECT id FROM work_orders
-                WHERE status <> 'approved' AND deleted_at IS NULL
+                WHERE status <> 'approved' AND deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql() . "
                 ORDER BY id DESC
             ")->fetchAll(PDO::FETCH_COLUMN);
 

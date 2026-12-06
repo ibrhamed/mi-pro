@@ -58,7 +58,7 @@ final class ExportService
             ['الحقل', 'القيمة', 'الحقل', 'القيمة'],
             ['رقم أمر العمل', (string)$order['wo_number'], 'نوع أمر العمل', (string)$order['wo_type']],
             ['رقم العقد', (string)($order['contract_no'] ?: '—'), 'الإدارة / المنطقة', (string)($order['region'] ?: '—')],
-            ['الموقع', (string)($order['location'] ?: '—'), 'سنة قائمة الأسعار', (string)($order['price_year'] ?? 2026)],
+            ['الموقع', (string)($order['location'] ?: '—'), 'سنة قائمة الأسعار', $order['price_year'] !== null ? (string)$order['price_year'] : 'غير محددة'],
             ['الحالة', $statusMeta['label'], 'رقم الإصدار', 'v' . $versionNo],
             ['نسبة الجاهزية', (int)($order['readiness_score'] ?? 0) . '%', 'إصدار محرك الحساب', CalculationEngine::ENGINE_VERSION],
             ['إجمالي المقاول قبل الضريبة (ر.س)', $cTotal, 'إجمالي إشراف الاستشاري (ر.س)', $sTotal],

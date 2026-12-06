@@ -88,6 +88,136 @@ $baseUrl = mipro_test_guard($config['db']); // never touch the live DB
 $pdo = Database::connect($config['db']);
 
 // -------------------------------------------------------------------------
+// SUITE AB: Phase 1 step 2 — the header of EVERY contractor work order comes from أولاب (OLAP) (migration 010)
+// run_tests.ps1 applies the pending steps in the step-9 order (RN-001): 007 → import_olap → 009 → 010 → 005 → 008.
+// Runs first: it checks the untouched post-pipeline state (later suites create orders and re-stage OLAP fixtures).
+// -------------------------------------------------------------------------
+$abAdminId = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$abWoRepo = new WorkOrderRepository($pdo);
+$ab172 = $pdo->query('SELECT * FROM work_orders WHERE id = 172')->fetch();
+assertTrue(
+    is_array($ab172) && $ab172['wo_number'] === '262089911' && $ab172['wo_type'] === '430' && $ab172['contract_no'] === '4400023690'
+    && (int)$ab172['price_year'] === 2026 && $ab172['price_list_ref'] === 'العقد الموحد 2026' && $ab172['header_source'] === 'olap'
+    && $ab172['operational_stage'] !== WorkOrderRepository::STAGE_OLAP_HEADER,
+    'Phase 1 / 010: order 172 (262089911) header from OLAP = type 430, contract 4400023690, price year 2026 (got ' . json_encode(is_array($ab172) ? [$ab172['wo_type'], $ab172['contract_no'], $ab172['price_year'], $ab172['header_source']] : null) . ')'
+);
+$abRows = $pdo->query("SELECT item_code, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('311000001', '310000001', '309010515', '308010515')")->fetchAll();
+$abOld = array_filter($abRows, static fn($r) => $r['item_code'] !== '308010515');
+$abNew = array_filter($abRows, static fn($r) => $r['item_code'] === '308010515');
+$abPriced = array_filter($abNew, static fn($r) => abs((float)$r['contractor_unit_price'] - 50.0) < 0.001 && abs((float)$r['consultant_unit_price'] - 4.0) < 0.001
+    && abs((float)$r['contractor_line_total'] - round((float)$r['quantity'] * 50.0, 2)) < 0.01);
+assertTrue($abOld === [] && $abNew !== [] && count($abPriced) === count($abNew), 'RN-001: order 172 Q-01 row 311000001 is now the 2026 code 308010515 at 50.00 / consultant 4.00 — never the 2021 code 309010515 (' . json_encode(array_values($abRows)) . ')');
+$abCat = $pdo->query("SELECT code_2021, contractor_price, consultant_price FROM contract_items WHERE item_code = '308010515' AND is_active = 1 LIMIT 1")->fetch();
+assertTrue(is_array($abCat) && $abCat['code_2021'] === '309010515' && abs((float)$abCat['contractor_price'] - 50.0) < 0.001 && abs((float)$abCat['consultant_price'] - 4.0) < 0.001, 'RN-001: catalog row 308010515 / code_2021 309010515 = 50.00 / 4.00');
+$abSeq = $pdo->query("SELECT event_type, after_json FROM audit_events WHERE work_order_id = 172 AND event_type IN ('data.wo_header_from_olap', 'data.boq_code_corrected') ORDER BY id")->fetchAll();
+$abTypes = array_column($abSeq, 'event_type');
+$abFixYear = null;
+foreach ($abSeq as $e) {
+    if ($e['event_type'] === 'data.boq_code_corrected') {
+        $abFixYear = json_decode((string)$e['after_json'], true)['price_year'] ?? null;
+    }
+}
+assertTrue(($abTypes[0] ?? '') === 'data.wo_header_from_olap' && in_array('data.boq_code_corrected', $abTypes, true) && (int)$abFixYear === 2026, 'RN-001: 010 corrected the header BEFORE 005 re-coded the BOQ, and 005 used the corrected year 2026 (' . json_encode($abTypes) . ', year ' . json_encode($abFixYear) . ')');
+
+// Every BOQ order that is match/diff in OLAP now carries the OLAP type + contract; ambiguous / not_in_olap untouched.
+$abOlap = new OlapReportImporter($pdo);
+$abJobs = $pdo->query('SELECT wo_number, wo_type_code, wo_type_name, contract_no, office_name, delivered_to_contractor_at, wo_status, labor_cost, materials_issued_cost FROM olap_work_orders')->fetchAll();
+$abByNum = OlapReportImporter::groupByWoNumber($abJobs);
+$abAudited = array_flip(array_map('intval', $pdo->query("SELECT DISTINCT work_order_id FROM audit_events WHERE event_type = 'data.wo_header_from_olap' AND work_order_id IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN)));
+$abBad = [];
+$abSynced = 0;
+$abExceptionNumbers = [];
+foreach ($pdo->query("SELECT * FROM work_orders WHERE deleted_at IS NULL AND operational_stage <> 'olap_header'")->fetchAll() as $o) {
+    $d = OlapReportImporter::diffOrder($o, $abByNum[$o['wo_number']] ?? []);
+    if ($o['header_source'] === 'olap') {
+        $abSynced++;
+        if (!in_array($d['status'], ['match', 'diff'], true) || isset($d['diffs']['wo_type']) || isset($d['diffs']['contract_no'])
+            || (int)($o['price_year'] ?? 0) !== (int)(CatalogRepository::CONTRACT_PRICE_YEARS[$o['contract_no']] ?? 0)) {
+            $abBad[] = $o['id'] . ':' . $d['status'] . json_encode($d['diffs']);
+        }
+    } else {
+        $abExceptionNumbers[$o['wo_number']] = true;
+        if (!in_array($d['status'], ['ambiguous', 'not_in_olap'], true) || isset($abAudited[(int)$o['id']])) {
+            $abBad[] = $o['id'] . ':manual/' . $d['status'];
+        }
+    }
+}
+assertTrue($abSynced > 0 && $abBad === [], "Phase 1 / 010: every BOQ order matched in OLAP equals OLAP type + contract + year ({$abSynced} synced); ambiguous / not_in_olap left untouched (" . implode(', ', array_slice($abBad, 0, 5)) . ')');
+
+// header_source='olap' rows = OLAP jobs matched or inserted; the only jobs without a row are those of an unresolved order's number
+$abKey = static fn(string $n, string $t, string $c): string => mb_strtolower($n . '|' . $t . '|' . $c);
+$abPresent = [];
+foreach ($pdo->query("SELECT wo_number, wo_type, contract_no, header_source FROM work_orders WHERE deleted_at IS NULL")->fetchAll() as $r) {
+    $abPresent[$abKey($r['wo_number'], $r['wo_type'], $r['contract_no'])] = $r['header_source'];
+}
+$abHeld = 0;
+$abMissing = [];
+foreach ($abJobs as $j) {
+    $k = $abKey($j['wo_number'], $j['wo_type_code'], $j['contract_no']);
+    if (($abPresent[$k] ?? null) === 'olap') {
+        continue;
+    }
+    if (isset($abExceptionNumbers[$j['wo_number']])) {
+        $abHeld++;
+    } else {
+        $abMissing[] = $k;
+    }
+}
+$abOlapRows = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND header_source = 'olap'")->fetchColumn();
+assertTrue($abMissing === [] && $abOlapRows === count($abJobs) - $abHeld, 'Phase 1 / 010: header_source=olap rows (' . $abOlapRows . ') = OLAP jobs matched or inserted (' . count($abJobs) . ' jobs − ' . $abHeld . ' held back on unresolved orders); missing: ' . implode(', ', array_slice($abMissing, 0, 5)));
+$abDup = (int)$pdo->query('SELECT COUNT(*) FROM (SELECT 1 FROM work_orders GROUP BY wo_number, wo_type, contract_no HAVING COUNT(*) > 1) d')->fetchColumn();
+$abHdr = $pdo->query("SELECT COUNT(*) AS n, SUM(status <> 'review') AS bad_status, SUM(header_source <> 'olap') AS bad_src, SUM(contractor_total <> 0) AS bad_total,
+    SUM(price_year IS NULL) AS unknown_year, SUM(price_year IS NULL AND price_list_ref <> '') AS bad_ref FROM work_orders WHERE operational_stage = 'olap_header'")->fetch();
+$abHdrBoq = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.operational_stage = 'olap_header'")->fetchColumn();
+assertTrue($abDup === 0 && (int)$abHdr['n'] > 0 && (int)$abHdr['bad_status'] === 0 && (int)$abHdr['bad_src'] === 0 && (int)$abHdr['bad_total'] === 0 && (int)$abHdr['bad_ref'] === 0 && $abHdrBoq === 0,
+    'Phase 1 / 010: no duplicate (number, type, contract); ' . $abHdr['n'] . ' header-only rows = status review, no BOQ, total 0; ' . $abHdr['unknown_year'] . ' on contracts with unknown year keep price_year NULL (never guessed)');
+
+// Header-only rows never flood the BOQ work: review badge / counts / pipeline = BOQ orders only
+$abBoqReview = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND status = 'review' AND operational_stage <> 'olap_header'")->fetchColumn();
+$abBoqAll = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND operational_stage <> 'olap_header'")->fetchColumn();
+$abCounts = $abWoRepo->getCounts();
+$abPipe = $abWoRepo->getExecutivePipelineSummary();
+$abCk = tempnam(sys_get_temp_dir(), 'abCk_');
+$abLg = hReq($baseUrl . '/login', $abCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $abLg['body'], $abMl);
+hReq($baseUrl . '/login', $abCk, ['_csrf_token' => $abMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$abPage = hReq($baseUrl . '/orders', $abCk);
+preg_match('/<span class="side-badge num"[^>]*>(\d+)<\/span>/', $abPage['body'], $abBadge);
+assertTrue(
+    $abCounts['review'] === $abBoqReview && $abCounts['olap_header'] === (int)$abHdr['n'] && $abCounts['all'] === $abBoqAll + (int)$abHdr['n']
+    && (int)$abPipe['total_orders'] === $abBoqAll && $abPage['code'] === 200 && (int)($abBadge[1] ?? -1) === $abBoqReview,
+    "Phase 1 / 010: review badge / getCounts review = BOQ orders only ({$abBoqReview}), header-only rows counted apart ({$abCounts['olap_header']}), pipeline = {$abBoqAll} BOQ orders (badge " . ($abBadge[1] ?? 'none') . ')'
+);
+$abFind = hReq($baseUrl . '/orders?q=' . urlencode((string)$abJobs[0]['wo_number']), $abCk);
+assertTrue($abFind['code'] === 200 && str_contains($abFind['body'], (string)$abJobs[0]['wo_number']), 'Phase 1 / 010: a header-only OLAP order is found by the work-order search');
+
+// Idempotent: a second run changes 0 rows
+$abSig = static fn(): string => (string)json_encode($pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, wo_number, wo_type, contract_no, COALESCE(price_year, 'N'), price_list_ref, COALESCE(delivery_date, 'N'), COALESCE(office_name, 'N'), header_source, COALESCE(olap_synced_at, 'N'), operational_stage, contractor_total, consultant_total))) FROM work_orders")->fetch(PDO::FETCH_NUM));
+$abBefore = $abSig();
+$abAgain = $abOlap->syncWorkOrderHeaders(false);
+assertTrue($abAgain['changed'] === [] && $abAgain['inserted'] === 0 && $abAgain['header_only_refreshed'] === 0 && $abSig() === $abBefore, 'Phase 1 / 010: re-run is idempotent — 0 orders changed, 0 inserted, 0 refreshed (' . json_encode([count($abAgain['changed']), $abAgain['inserted'], $abAgain['header_only_refreshed']]) . ')');
+assertTrue(is_file($root . '/docs/reports/migration010_mipro_test_apply.md'), 'Phase 1 / 010: apply report written (docs/reports/migration010_mipro_test_apply.md)');
+
+// Creating an order whose key exists as a header-only row reuses that row (keeps the OLAP header, joins the BOQ work)
+$abH = $pdo->query("SELECT * FROM work_orders WHERE operational_stage = 'olap_header' AND contract_no = '4400023690' ORDER BY id LIMIT 1")->fetch();
+$abRowsBefore = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
+$abReuse = $abWoRepo->create(['wo_number' => $abH['wo_number'], 'wo_type' => $abH['wo_type'], 'contract_no' => $abH['contract_no'], 'location' => 'اختبار 010'], $abAdminId);
+$abR = $abWoRepo->findById($abReuse);
+assertTrue($abReuse === (int)$abH['id'] && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $abRowsBefore
+    && $abR['operational_stage'] === 'prep_boq' && $abR['header_source'] === 'olap' && (int)$abR['price_year'] === 2026 && $abR['office_name'] === $abH['office_name'] && $abR['location'] === 'اختبار 010',
+    'Phase 1 / 010: creating an order on a header-only OLAP key reuses that row (no duplicate, OLAP header kept, stage prep_boq)');
+$abWoRepo->updateMetadata($abReuse, ['wo_type' => '999', 'contract_no' => '4400014765', 'location' => 'اختبار 010', 'project_name' => '', 'station_no' => '', 'region' => 'جدة', 'delivery_date' => '']);
+$abR2 = $abWoRepo->findById($abReuse);
+assertTrue($abR2['wo_type'] === $abH['wo_type'] && $abR2['contract_no'] === '4400023690' && (int)$abR2['price_year'] === 2026, 'Phase 1 / 010: no manual header over an OLAP header (type / contract / year kept on metadata update)');
+$abHttpBad = hReq($baseUrl . '/orders/create', $abCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $abHttpBad['body'], $abMc);
+$abHttpBad = hReq($baseUrl . '/orders/create', $abCk, ['_csrf_token' => $abMc[1] ?? '', 'wo_number' => '262089911', 'wo_type' => '402', 'contract_no' => '4400014765', 'location' => '']);
+assertTrue($abHttpBad['code'] === 200 && str_contains($abHttpBad['body'], 'موجود في أولاب') && (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '262089911'")->fetchColumn() === 1, 'Phase 1 / 010: /orders/create refuses a manual header for a number that exists in OLAP (lists its OLAP type / contract)');
+$pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header', location = '' WHERE id = :id")->execute([':id' => $abReuse]);
+@unlink($abCk);
+echo "PASS [Suite AB - OLAP Work-Order Headers (migration 010, RN-001)]: 172 = 430 / 4400023690 / 2026 with 308010515 at 50/4, every matched order = OLAP, {$abHdr['n']} header-only rows outside the BOQ queues, idempotent, create reuses the OLAP row.\n";
+
+// -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------
 assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');
@@ -1332,7 +1462,7 @@ echo "PASS [Suite AA - 2021 Catalog Complete & Strict Per-Contract Lookup (Phase
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 26 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 27 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 27 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 28 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

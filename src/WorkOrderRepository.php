@@ -8,40 +8,57 @@ use Throwable;
 
 final class WorkOrderRepository
 {
+    /**
+     * operational_stage of a header-only order taken from أولاب (OLAP) by migration 010 (no BOQ work yet).
+     * Such rows exist so every OLAP job has its header in MI PRO; they are excluded from every BOQ count/queue
+     * (boqScopeSql) until work starts on them (create() / an attached document → back to 'prep_boq').
+     */
+    public const STAGE_OLAP_HEADER = 'olap_header';
+
     public function __construct(private readonly PDO $pdo)
     {
+    }
+
+    /** SQL predicate «this order is BOQ work» (not a header-only OLAP row). $alias = table alias, '' for none. */
+    public static function boqScopeSql(string $alias = ''): string
+    {
+        return ($alias !== '' ? $alias . '.' : '') . "operational_stage <> '" . self::STAGE_OLAP_HEADER . "'";
     }
 
     /**
      * Returns counter card totals. When a search query is active, counts
      * reflect matching work orders so the cards always match the table.
+     * review/ready/approved count BOQ work only; header-only OLAP rows are in `all` and counted apart in `olap_header`.
      *
-     * @return array{all:int,review:int,ready:int,approved:int}
+     * @return array{all:int,review:int,ready:int,approved:int,olap_header:int}
      */
     public function getCounts(string $search = ''): array
     {
         $search = trim($search);
+        $boq = self::boqScopeSql();
 
         if ($search === '') {
-            $sql = "
+            // served by idx_work_orders_scope: the BOQ buckets over the BOQ rows only, the header-only rows counted apart
+            $row = $this->pdo->query("
                 SELECT
-                    COUNT(*) AS all_count,
+                    COUNT(*) AS boq_count,
                     COALESCE(SUM(CASE WHEN status = 'review' THEN 1 ELSE 0 END), 0) AS review_count,
                     COALESCE(SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END), 0) AS ready_count,
                     COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0) AS approved_count
                 FROM work_orders
-                WHERE deleted_at IS NULL
-            ";
-            $stmt = $this->pdo->query($sql);
-            $row = $stmt->fetch();
+                WHERE deleted_at IS NULL AND {$boq}
+            ")->fetch();
+            $row['olap_header_count'] = (int)$this->pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND operational_stage = '" . self::STAGE_OLAP_HEADER . "'")->fetchColumn();
+            $row['all_count'] = (int)$row['boq_count'] + $row['olap_header_count'];
         } else {
             $like = '%' . $search . '%';
             $sql = "
                 SELECT
                     COUNT(*) AS all_count,
-                    COALESCE(SUM(CASE WHEN status = 'review' THEN 1 ELSE 0 END), 0) AS review_count,
-                    COALESCE(SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END), 0) AS ready_count,
-                    COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0) AS approved_count
+                    COALESCE(SUM(CASE WHEN status = 'review' AND {$boq} THEN 1 ELSE 0 END), 0) AS review_count,
+                    COALESCE(SUM(CASE WHEN status = 'ready' AND {$boq} THEN 1 ELSE 0 END), 0) AS ready_count,
+                    COALESCE(SUM(CASE WHEN status = 'approved' AND {$boq} THEN 1 ELSE 0 END), 0) AS approved_count,
+                    COALESCE(SUM(CASE WHEN {$boq} THEN 0 ELSE 1 END), 0) AS olap_header_count
                 FROM work_orders
                 WHERE deleted_at IS NULL
                   AND (wo_number LIKE :q1
@@ -64,6 +81,7 @@ final class WorkOrderRepository
             'review'   => (int)($row['review_count'] ?? 0),
             'ready'    => (int)($row['ready_count'] ?? 0),
             'approved' => (int)($row['approved_count'] ?? 0),
+            'olap_header' => (int)($row['olap_header_count'] ?? 0),
         ];
     }
 
@@ -96,7 +114,8 @@ final class WorkOrderRepository
             $params[':q5'] = $like;
         }
         if ($hasStatus) {
-            $clauses[] = 'wo.status = :status';
+            // status cards count BOQ work only (header-only OLAP rows carry the default 'review')
+            $clauses[] = 'wo.status = :status AND ' . self::boqScopeSql('wo');
             $params[':status'] = $status;
         }
         if ($hasPriceYear) {
@@ -107,6 +126,8 @@ final class WorkOrderRepository
             }
         }
         if ($stage !== '') {
+            // every pipeline stage (incl. the late «alerts») is BOQ work: header-only OLAP rows never flood it
+            $clauses[] = self::boqScopeSql('wo');
             if ($stage === 'no_docs') {
                 $clauses[] = '(SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) = 0';
             } elseif ($stage === 'prep') {
@@ -123,30 +144,46 @@ final class WorkOrderRepository
         }
         $where = $clauses !== [] ? (' WHERE ' . implode(' AND ', $clauses)) : '';
 
-        $cStmt = $this->pdo->prepare('SELECT COUNT(*) FROM work_orders wo' . $where);
+        // BOQ work first, then the header-only OLAP rows (migration 010, ~22k) — each part paged on its own so the
+        // per-row subqueries run on the page rows only and the header-only part is read in index order
+        // (idx_work_orders_scope), never sorted in full.
+        $boqWhere = $where . ' AND ' . self::boqScopeSql('wo');
+        $hdrWhere = $where . " AND wo.operational_stage = '" . self::STAGE_OLAP_HEADER . "'";
+        $cStmt = $this->pdo->prepare('SELECT COUNT(*) FROM work_orders wo' . $boqWhere);
         $cStmt->execute($params);
-        $total = (int)$cStmt->fetchColumn();
+        $boqTotal = (int)$cStmt->fetchColumn();
+        $cStmt = $this->pdo->prepare('SELECT COUNT(*) FROM work_orders wo' . $hdrWhere);
+        $cStmt->execute($params);
+        $total = $boqTotal + (int)$cStmt->fetchColumn();
         $pages = max(1, (int)ceil($total / $perPage));
         if ($page > $pages) {
             $page = $pages;
         }
         $offset = ($page - 1) * $perPage;
 
-        $sql = "
+        $select = "
             SELECT wo.*,
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS docs_count,
                    (SELECT MAX(v.version_no) FROM wo_versions v WHERE v.work_order_id = wo.id) AS last_approved_version
             FROM work_orders wo
-            {$where}
-            ORDER BY wo.updated_at DESC, wo.id DESC
-            LIMIT {$perPage} OFFSET {$offset}
         ";
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
+        $items = [];
+        if ($offset < $boqTotal) {
+            $stmt = $this->pdo->prepare($select . $boqWhere . " ORDER BY wo.updated_at DESC, wo.id DESC LIMIT {$perPage} OFFSET {$offset}");
+            $stmt->execute($params);
+            $items = $stmt->fetchAll();
+        }
+        $rest = $perPage - count($items);
+        if ($rest > 0 && $total > $boqTotal) {
+            $hdrOffset = max(0, $offset - $boqTotal);
+            $stmt = $this->pdo->prepare($select . $hdrWhere . " ORDER BY wo.updated_at DESC, wo.id DESC LIMIT {$rest} OFFSET {$hdrOffset}");
+            $stmt->execute($params);
+            $items = array_merge($items, $stmt->fetchAll());
+        }
 
         return [
-            'items'    => $stmt->fetchAll(),
+            'items'    => $items,
             'total'    => $total,
             'page'     => $page,
             'pages'    => $pages,
@@ -294,14 +331,51 @@ final class WorkOrderRepository
         return $stmt->fetchColumn() !== false;
     }
 
+    /** Id of the live header-only OLAP row (migration 010) with exactly this key, else NULL. */
+    public function findHeaderOnlyIdByKey(string $woNumber, string $woType, string $contractNo): ?int
+    {
+        $stmt = $this->pdo->prepare('SELECT id FROM work_orders WHERE wo_number = :n AND wo_type = :t AND contract_no = :c AND deleted_at IS NULL AND operational_stage = :st LIMIT 1');
+        $stmt->execute([':n' => trim($woNumber), ':t' => trim($woType), ':c' => trim($contractNo), ':st' => self::STAGE_OLAP_HEADER]);
+        $id = $stmt->fetchColumn();
+        return $id !== false ? (int)$id : null;
+    }
+
     /**
+     * Work starts on a header-only OLAP row: it becomes ordinary BOQ work ('prep_boq'), keeping its OLAP header.
+     * No-op (false) for any other order.
+     */
+    public function activateHeaderOnly(int $workOrderId): bool
+    {
+        $stmt = $this->pdo->prepare("UPDATE work_orders SET operational_stage = 'prep_boq', stage_updated_at = CURRENT_TIMESTAMP WHERE id = :id AND operational_stage = :st");
+        $stmt->execute([':id' => $workOrderId, ':st' => self::STAGE_OLAP_HEADER]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Creates a work order. If the key (number + type + contract) already exists as a header-only OLAP row
+     * (migration 010), that row is reused: it becomes BOQ work and keeps its OLAP header (type, contract, price
+     * year, office, dates) — never a second row, never a manual header over the OLAP one.
+     *
      * @param array{wo_number:string,wo_type:string,contract_no:string,location:string} $data
      */
     public function create(array $data, int $userId): int
     {
+        $headerOnlyId = $this->findHeaderOnlyIdByKey((string)$data['wo_number'], (string)$data['wo_type'], (string)$data['contract_no']);
         $this->pdo->beginTransaction();
 
         try {
+            if ($headerOnlyId !== null) {
+                $this->activateHeaderOnly($headerOnlyId);
+                if (trim((string)($data['location'] ?? '')) !== '') {
+                    $this->pdo->prepare("UPDATE work_orders SET location = :loc WHERE id = :id AND location = ''")
+                        ->execute([':loc' => Helpers::strSub(trim((string)$data['location']), 0, 255), ':id' => $headerOnlyId]);
+                }
+                $this->pdo->prepare("INSERT INTO wo_status_log (work_order_id, from_status, to_status, user_id, note) VALUES (:wo, NULL, 'review', :uid, :note)")
+                    ->execute([':wo' => $headerOnlyId, ':uid' => $userId, ':note' => 'بدء إعداد المقايسة لأمر عمل رأسه من أولاب (OLAP)']);
+                $this->pdo->commit();
+                return $headerOnlyId;
+            }
+
             $priceYear = CatalogRepository::detectPriceYear($data);
             $stmt = $this->pdo->prepare("
                 INSERT INTO work_orders (
@@ -480,7 +554,21 @@ final class WorkOrderRepository
         $cno = trim((string)($data['contract_no'] ?? ''));
         // سنة قائمة الأسعار تُشتق تلقائياً من رقم عقد الأمر (لا اختيار يدوي): 4400014765 / 4400008652 ← 2021، وغيرها ← 2026
         $priceYear = CatalogRepository::detectPriceYear(['contract_no' => $cno, 'price_year' => 2026]);
-        $priceRef = $priceYear === 2021 ? 'العقد الموحد 2021' : 'العقد الموحد 2026';
+        $priceRef = CatalogRepository::priceListRef($priceYear);
+        // Phase 1: a header taken from أولاب (OLAP) is not entered by hand — type, contract, price year and the OLAP
+        // delivery date stay as synced (migration 010 / OlapReportImporter::syncWorkOrderHeaders).
+        $curStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $curStmt->execute([':id' => $workOrderId]);
+        $cur = $curStmt->fetch();
+        if (is_array($cur) && ($cur['header_source'] ?? 'manual') === 'olap') {
+            $data['wo_type'] = (string)$cur['wo_type'];
+            $cno = (string)$cur['contract_no'];
+            $priceYear = $cur['price_year'] !== null ? (int)$cur['price_year'] : null;
+            $priceRef = (string)$cur['price_list_ref'];
+            if ($cur['delivery_date'] !== null) {
+                $data['delivery_date'] = (string)$cur['delivery_date'];
+            }
+        }
 
         $stmt = $this->pdo->prepare("
             UPDATE work_orders
@@ -606,7 +694,7 @@ final class WorkOrderRepository
                 (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'warning') AS warn_cnt,
                 (SELECT lc.collection_status FROM wo_financial_lifecycle lc WHERE lc.work_order_id = wo.id LIMIT 1) AS coll_status
             FROM work_orders wo
-            WHERE wo.deleted_at IS NULL
+            WHERE wo.deleted_at IS NULL AND " . self::boqScopeSql('wo') . "
             ORDER BY wo.contractor_total DESC, wo.id DESC
         ")->fetchAll();
 

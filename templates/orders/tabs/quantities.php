@@ -76,14 +76,15 @@ use MiPro\TrenchCalcEngine;
                 </div>
                 <form id="meta-update-form" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/update')) ?>">
                 <?= Security::csrfField() ?>
+                <?php $olapHeader = ($order['header_source'] ?? 'manual') === 'olap'; // header from أولاب (OLAP): not entered by hand ?>
                 <div class="form-grid-4">
                     <div class="form-group">
-                        <label class="form-label">النوع</label>
-                        <input class="input" type="text" name="wo_type" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr">
+                        <label class="form-label">النوع<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
+                        <input class="input" type="text" name="wo_type" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr"<?= $olapHeader ? ' readonly title="رأس الأمر من أولاب (OLAP) — لا يُعدل يدوياً"' : '' ?>>
                     </div>
                     <div class="form-group">
-                        <label class="form-label">العقد وقائمة الأسعار</label>
-                        <input class="input" type="text" name="contract_no" list="meta-contracts" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr">
+                        <label class="form-label">العقد وقائمة الأسعار<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
+                        <input class="input" type="text" name="contract_no" list="meta-contracts" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr"<?= $olapHeader ? ' readonly title="رأس الأمر من أولاب (OLAP) — لا يُعدل يدوياً"' : '' ?>>
                         <datalist id="meta-contracts">
                             <?php foreach ($contracts as $con): ?>
                                 <option value="<?= Security::e((string)$con['contract_no']) ?>"><?= Security::e((string)$con['contractor_name']) ?></option>
@@ -114,7 +115,8 @@ use MiPro\TrenchCalcEngine;
                     <div class="form-group">
                         <label class="form-label">قائمة الأسعار (تلقائي من عقد الأمر)</label>
                         <?php $curYr = CatalogRepository::detectPriceYear($order); ?>
-                        <input class="input" type="text" value="العقد الموحد <?= Security::e((string)$curYr) ?><?= $curYr === 2021 ? ' / العدادات' : '' ?>" readonly title="تُشتق القائمة تلقائياً من رقم العقد — غيّر رقم العقد لتغييرها">
+                        <?php $yrUnknown = $olapHeader && ($order['price_year'] ?? null) === null; // contract outside the known price lists ?>
+                        <input class="input" type="text" value="<?= $yrUnknown ? 'غير محددة — العقد خارج قوائم الأسعار المعروفة' : 'العقد الموحد ' . Security::e((string)$curYr) . ($curYr === 2021 ? ' / العدادات' : '') ?>" readonly title="تُشتق القائمة تلقائياً من رقم العقد — غيّر رقم العقد لتغييرها">
                         <input type="hidden" name="price_year" value="<?= Security::e((string)$curYr) ?>">
                     </div>
                     <div class="form-group">

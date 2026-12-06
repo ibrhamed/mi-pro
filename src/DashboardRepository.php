@@ -31,7 +31,7 @@ final class DashboardRepository
                 COALESCE(SUM(deduction_amount), 0) AS deduction_total,
                 COALESCE(ROUND(AVG(readiness_score), 1), 0) AS avg_readiness
             FROM work_orders
-            WHERE deleted_at IS NULL
+            WHERE deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql() . "
         ")->fetch();
 
         $fin = $this->pdo->query("
@@ -95,7 +95,7 @@ final class DashboardRepository
                 (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_count,
                 (SELECT w2.title FROM wo_warnings w2 WHERE w2.work_order_id = wo.id ORDER BY FIELD(w2.severity,'error','warning','info'), w2.id ASC LIMIT 1) AS top_warning
             FROM work_orders wo
-            WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL
+            WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql('wo') . "
             HAVING err_count > 0 OR unverified_count > 0
             ORDER BY err_count DESC, unverified_count DESC, wo.contractor_total DESC
             LIMIT {$limit}
@@ -156,7 +156,7 @@ final class DashboardRepository
                 (string)$p['wo_number'],
                 (string)$p['wo_type'],
                 (string)($p['contract_no'] ?: '—'),
-                (int)($p['price_year'] ?? 2026),
+                $p['price_year'] !== null ? (int)$p['price_year'] : 'غير محددة',
                 Helpers::statusMeta((string)$p['status'])['label'],
                 (float)$p['contractor_total'],
                 (string)($p['certificate_no'] ?? '—'),
@@ -205,6 +205,7 @@ final class DashboardRepository
             WHERE delivery_date IS NOT NULL
               AND status <> 'approved'
               AND deleted_at IS NULL
+              AND " . WorkOrderRepository::boqScopeSql() . "
               AND DATEDIFF(CURDATE(), delivery_date) > 60
             ORDER BY days_elapsed DESC, contractor_total DESC
             LIMIT 20
@@ -217,7 +218,7 @@ final class DashboardRepository
                    GROUP_CONCAT(DISTINCT w.rule_code ORDER BY w.rule_code SEPARATOR ', ') AS rules_list
             FROM work_orders wo
             INNER JOIN wo_warnings w ON w.work_order_id = wo.id
-            WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL AND wo.contractor_total > 0
+            WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL AND wo.contractor_total > 0 AND " . WorkOrderRepository::boqScopeSql('wo') . "
             GROUP BY wo.id
             ORDER BY err_cnt DESC, wo.contractor_total DESC
             LIMIT 15
@@ -250,7 +251,7 @@ final class DashboardRepository
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS doc_cnt
             FROM work_orders wo
-            WHERE wo.deleted_at IS NULL AND wo.status <> 'approved'
+            WHERE wo.deleted_at IS NULL AND wo.status <> 'approved' AND " . WorkOrderRepository::boqScopeSql('wo') . "
             ORDER BY err_cnt DESC, unverified_cnt DESC, wo.contractor_total DESC, wo.updated_at DESC
             LIMIT :lim
         ");

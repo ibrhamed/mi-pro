@@ -170,6 +170,19 @@ final class CatalogRepository
     ];
 
     /**
+     * work_orders.price_list_ref label of a price-list year (same labels as WorkOrderRepository::updateMetadata);
+     * '' when the year is unknown (contract not in CONTRACT_PRICE_YEARS — never guessed).
+     */
+    public static function priceListRef(?int $year): string
+    {
+        return match ($year) {
+            2021 => 'العقد الموحد 2021',
+            2026 => 'العقد الموحد 2026',
+            default => '',
+        };
+    }
+
+    /**
      * Resolves the price-list year of a work order and where it came from:
      *  - 'contract'    : the order's contract is in CONTRACT_PRICE_YEARS (authoritative, overrides the order field)
      *  - 'order_field' : unknown contract — falls back to work_orders.price_year (needs confirmation)
