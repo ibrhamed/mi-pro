@@ -91,7 +91,7 @@ $isDraft = ((string)$order['status'] !== 'approved');
         </table>
 
         <div class="sigs">
-            <div class="sig"><strong>ممثل المقاول (مؤسسة السهلي)</strong><div style="margin-top:2rem; color:#74726b;">الاسم والتوقيع والتاريخ</div></div>
+            <div class="sig"><strong>ممثل المقاول (<?= Security::e(Helpers::contractorName()) ?>)</strong><div style="margin-top:2rem; color:#74726b;">الاسم والتوقيع والتاريخ</div></div>
             <div class="sig"><strong>مراقب / مهندس الاستشاري</strong><div style="margin-top:2rem; color:#74726b;">الاسم والتوقيع والتاريخ</div></div>
             <div class="sig"><strong>ممثل الشركة السعودية للكهرباء</strong><div style="margin-top:2rem; color:#74726b;">الاعتماد والختم</div></div>
         </div>

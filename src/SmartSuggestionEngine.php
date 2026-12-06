@@ -7,7 +7,7 @@ use PDO;
 
 /**
  * MI PRO — Proactive Intelligence & Smart Auto-Completion Engine
- * Surpasses Maayar by automatically inferring missing works, quantities, and order metadata
+ * Automatically infers missing works, quantities, and order metadata
  * from SAP materials, AutoCAD sketch symbols (AS/NG/T/I/CP + 9X/6X + 2M/4M + SP),
  * trench lengths, and SEC engineering standards — while strictly honoring Principles 3, 4 & 5:
  *  - Every suggestion carries an explicit engineering formula & source provenance.

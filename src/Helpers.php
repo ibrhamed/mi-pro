@@ -35,6 +35,29 @@ final class Helpers
         return self::$appSubtitle;
     }
 
+    public static function contractorName(): string
+    {
+        return Env::get('MIPRO_CONTRACTOR_NAME', 'مؤسسة السهلي للمقاولات') ?? 'مؤسسة السهلي للمقاولات';
+    }
+
+    public static function contractorNameEn(): string
+    {
+        return Env::get('MIPRO_CONTRACTOR_NAME_EN', 'Alsahly Contracting Est.') ?? 'Alsahly Contracting Est.';
+    }
+
+    /**
+     * Renders one of the 12 official MI PRO Brand v2 SVG icons.
+     */
+    public static function icon(string $name, string $class = 'ui-icon'): string
+    {
+        $safe = preg_replace('/[^a-z0-9_-]/i', '', $name) ?? '';
+        if ($safe === '') {
+            return '';
+        }
+        $src = self::asset('svg/icons/' . $safe . '.svg');
+        return '<img class="' . Security::e($class) . '" src="' . Security::e($src) . '" alt="" aria-hidden="true" width="18" height="18">';
+    }
+
     public static function basePath(): string
     {
         if (self::$configuredBaseUrl !== '') {

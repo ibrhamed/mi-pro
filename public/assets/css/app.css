@@ -1,84 +1,102 @@
 /* ============================================================================
-   MI PRO — Warm Minimalist Arabic RTL Design System (Light + Dark Theme)
+   MI PRO — Official Brand v2 Design System (Node M · Cairo + Manrope · RTL)
+   Semantic Colors Only:
+   - Navy  #0B1F3A (Brand Identity)
+   - Teal  #14B8A6 (Approved / Valid)
+   - Amber #F5A623 (Smart Suggestion)
+   - Red   #E5484D (Blocker / Error)
+   - Blue  #3B82F6 (Needs Review)
    ============================================================================ */
 
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap');
 
 :root {
-    --bg: #f6f6f3;
-    --surface: #ffffff;
-    --surface-muted: #fafaf8;
-    --border: #e7e5df;
-    --border-strong: #d9d6cf;
+    --navy: #0B1F3A;
+    --navy-soft: #132C50;
+    --bg: #F5F7FA;
+    --surface: #FFFFFF;
+    --surface-muted: #F8FAFC;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
 
-    --text: #171716;
-    --text-muted: #45443f;
-    --text-soft: #74726b;
-    --faint: #a3a199;
+    --text: #0B1F3A;
+    --text-muted: #334155;
+    --text-soft: #64748B;
+    --faint: #94A3B8;
 
-    --brand: #0c6b58;
-    --brand-hover: #095344;
-    --brand-soft: #e4f2ee;
-    --brand-line: #b9ddd3;
+    --brand: #0F766E;
+    --brand-accent: #14B8A6;
+    --brand-hover: #0D5F59;
+    --brand-soft: #E6F8F5;
+    --brand-line: #99E2D7;
 
-    --review-bg: #fbf1dc;
-    --review-text: #9a5b06;
-    --review-border: #efd9a8;
+    /* Semantic 4-Color System */
+    --sem-teal: #14B8A6;
+    --sem-amber: #F5A623;
+    --sem-red: #E5484D;
+    --sem-blue: #3B82F6;
 
-    --ready-bg: #e8effc;
-    --ready-text: #1f4fb8;
-    --ready-border: #c7d8fa;
+    --review-bg: #FEF6E6;
+    --review-text: #9A5B06;
+    --review-border: #F5D08A;
 
-    --approved-bg: #e4f2ee;
-    --approved-text: #0c6b58;
-    --approved-border: #b9ddd3;
+    --ready-bg: #EFF6FF;
+    --ready-text: #1D4ED8;
+    --ready-border: #BFDBFE;
 
-    --danger-bg: #fbe9e7;
-    --danger-text: #b3261e;
-    --danger-border: #f1c4bf;
+    --approved-bg: #E6F8F5;
+    --approved-text: #0F766E;
+    --approved-border: #99E2D7;
 
-    --side: 252px;
+    --danger-bg: #FEF2F2;
+    --danger-text: #C81E24;
+    --danger-border: #FECACA;
+
+    --side: 256px;
     --radius: 14px;
-    --radius-sm: 9px;
-    --shadow-sm: 0 1px 2px rgba(23, 23, 22, 0.04);
-    --shadow: 0 6px 20px rgba(23, 23, 22, 0.06);
+    --radius-sm: 10px;
+    --shadow-sm: 0 1px 2px rgba(11, 31, 58, 0.05);
+    --shadow: 0 8px 24px rgba(11, 31, 58, 0.08);
 }
 
 :root[data-theme="dark"] {
-    --bg: #0e100f;
-    --surface: #161918;
-    --surface-muted: #1b1f1d;
-    --border: #272b29;
-    --border-strong: #353b38;
+    --navy: #071426;
+    --navy-soft: #0F2340;
+    --bg: #0A111D;
+    --surface: #111B2E;
+    --surface-muted: #17233B;
+    --border: #23334F;
+    --border-strong: #32476B;
 
-    --text: #f2f2ee;
-    --text-muted: #c2c0b8;
-    --text-soft: #96948c;
-    --faint: #6c6a64;
+    --text: #F1F5F9;
+    --text-muted: #CBD5E1;
+    --text-soft: #94A3B8;
+    --faint: #64748B;
 
-    --brand: #3ecfae;
-    --brand-hover: #2eb698;
-    --brand-soft: rgba(62, 207, 174, 0.14);
-    --brand-line: rgba(62, 207, 174, 0.35);
+    --brand: #14B8A6;
+    --brand-accent: #14B8A6;
+    --brand-hover: #0D9488;
+    --brand-soft: rgba(20, 184, 166, 0.16);
+    --brand-line: rgba(20, 184, 166, 0.4);
 
-    --review-bg: rgba(240, 185, 85, 0.14);
-    --review-text: #f0b955;
-    --review-border: rgba(240, 185, 85, 0.35);
+    --review-bg: rgba(245, 166, 35, 0.15);
+    --review-text: #F5A623;
+    --review-border: rgba(245, 166, 35, 0.4);
 
-    --ready-bg: rgba(143, 180, 255, 0.14);
-    --ready-text: #8fb4ff;
-    --ready-border: rgba(143, 180, 255, 0.35);
+    --ready-bg: rgba(59, 130, 246, 0.15);
+    --ready-text: #60A5FA;
+    --ready-border: rgba(59, 130, 246, 0.4);
 
-    --approved-bg: rgba(62, 207, 174, 0.14);
-    --approved-text: #3ecfae;
-    --approved-border: rgba(62, 207, 174, 0.35);
+    --approved-bg: rgba(20, 184, 166, 0.16);
+    --approved-text: #2DD4BF;
+    --approved-border: rgba(20, 184, 166, 0.4);
 
-    --danger-bg: rgba(255, 138, 128, 0.14);
-    --danger-text: #ff8a80;
-    --danger-border: rgba(255, 138, 128, 0.35);
+    --danger-bg: rgba(229, 72, 77, 0.16);
+    --danger-text: #F87171;
+    --danger-border: rgba(229, 72, 77, 0.4);
 
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-    --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
 }
 
 *,
@@ -93,10 +111,10 @@ html {
 
 body {
     margin: 0;
-    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
+    font-family: "Cairo", system-ui, -apple-system, "Segoe UI", Tahoma, Arial, sans-serif;
     background: var(--bg);
     color: var(--text);
-    line-height: 1.6;
+    line-height: 1.65;
     min-height: 100vh;
 }
 
@@ -111,6 +129,7 @@ a:hover {
 
 .num,
 .code {
+    font-family: "Manrope", "Cairo", ui-sans-serif, system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     direction: ltr;
     unicode-bidi: plaintext;
@@ -165,23 +184,58 @@ a:hover {
 }
 
 .brand-mark {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    background: #171716;
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    background: var(--navy);
     color: #fff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-weight: 700;
+    font-weight: 800;
     font-size: 0.95rem;
     letter-spacing: 0.5px;
     flex-shrink: 0;
+    box-shadow: 0 2px 8px rgba(11, 31, 58, 0.25);
+}
+
+.brand-mark--svg img,
+.auth-logo--svg img {
+    display: block;
+}
+
+.auth-logo--svg {
+    background: var(--navy) !important;
+    box-shadow: 0 6px 18px rgba(11, 31, 58, 0.28);
+}
+
+.side-link-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+}
+
+.ui-icon {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    display: inline-block;
+    vertical-align: middle;
+}
+
+.side-section-label {
+    margin: 0.7rem 0.6rem 0.25rem;
+    font-size: 0.74rem;
+    color: var(--faint);
+    font-weight: 700;
+    letter-spacing: 0.02em;
 }
 
 :root[data-theme="dark"] .brand-mark {
-    background: var(--brand);
-    color: #0e100f;
+    background: var(--navy);
+    border: 1px solid rgba(20, 184, 166, 0.35);
+    color: #fff;
 }
 
 .brand-title {

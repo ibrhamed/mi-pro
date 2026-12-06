@@ -125,7 +125,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
                 <div class="ep-headline">
                     <span class="ep-alert-num num"><?= Security::e($pAlerts) ?></span>
                     <strong>أمر يحتاج متابعة / حرج من <span class="num"><?= Security::e($pTotalOrd) ?></span></strong>
-                    <span class="ep-pill">● متزامن لحظياً مع قاعدة MI PRO</span>
+                    <span class="ep-pill">● بيانات حية — MI PRO</span>
                 </div>
                 <div class="ep-sub">
                     المراجعة والتأكيد (D-09..D-16B) هي البوابة الحاسمة قبل الاعتماد — افتح <strong>«✨ موجز MI PRO»</strong> لأعلى 5 أولويات مالية فورية.
@@ -170,7 +170,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
         </div>
 
         <div id="ep-brief-drawer" class="ep-brief-drawer">
-            <div style="font-weight:700; color:#6ee7b7; margin-bottom:0.45rem; font-size:0.86rem;">أعلى 5 أولويات فورية مرتّبة حسب الأثر المالي والتنبيهات الحرجة (قرار ذكي مقترح):</div>
+            <div style="font-weight:700; color:#6ee7b7; margin-bottom:0.45rem; font-size:0.86rem;">أعلى 5 أولويات فورية مرتّبة حسب الأثر المالي والتنبيهات الحرجة:</div>
             <?php if ($pBriefs === []): ?>
                 <div class="ep-sub">ممتاز! لا توجد أوامر مسعّرة متعثرة بأخطاء حرجة حالياً.</div>
             <?php else: ?>

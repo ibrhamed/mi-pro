@@ -250,7 +250,7 @@ final class ExcelParserService
     /**
      * Parses a Quantity Calculation Excel/CSV sheet into wo_qty_calc_rows.
      * Supports BOTH:
-     *  (A) Official SEC multi-block "حساب كميات العقد الموحد" workbooks (e.g. horus_master.csv / عقد 2026)
+     *  (A) Official SEC multi-block "حساب كميات العقد الموحد" workbooks (عقد 2021 / عقد 2026)
      *  (B) Standard tabular Qty Calc Excel/CSV templates
      *
      * @return array{imported:int,skipped:int}
@@ -382,7 +382,7 @@ final class ExcelParserService
 
     /**
      * Extracts real 9-digit SEC item codes and their calculated quantities from
-     * official multi-block "حساب كميات العقد الموحد" spreadsheets (like horus_master.csv).
+     * official multi-block "حساب كميات العقد الموحد" spreadsheets.
      *
      * @param array<int, array<int, string>> $rows
      * @return array{imported:int,skipped:int}

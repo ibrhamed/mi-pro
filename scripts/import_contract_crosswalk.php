@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * Idempotently adds code_2021 and consultant_price_2021 to contract_items
  * and imports the official 1,010-row 2021<->2026 crosswalk + 788 exact 2021
- * consultant rates + 895 exact 2026 consultant rates from HORUS MASTER.
+ * consultant rates + 895 exact 2026 consultant rates from official contract tables.
  */
 
 $rootDir = dirname(__DIR__);
@@ -15,7 +15,7 @@ use MiPro\Database;
 $config = require $rootDir . '/config/config.php';
 $pdo = Database::connect($config['db']);
 
-$jsonPath = $rootDir . '/storage/horus_crosswalk.json';
+$jsonPath = $rootDir . '/storage/contract_crosswalk.json';
 if (!is_file($jsonPath)) {
     fwrite(STDERR, "ERROR: Missing {$jsonPath}\n");
     exit(1);
@@ -72,4 +72,4 @@ $stats = $pdo->query("
     FROM contract_items
 ")->fetch();
 
-echo "HORUS CROSSWALK IMPORT OK: total={$stats['total']}, with_code_2021={$stats['with_code_2021']}, with_c21_price={$stats['with_c21_price']}, c26_backfilled={$c26Updated}\n";
+echo "CONTRACT CROSSWALK IMPORT OK: total={$stats['total']}, with_code_2021={$stats['with_code_2021']}, with_c21_price={$stats['with_c21_price']}, c26_backfilled={$c26Updated}\n";

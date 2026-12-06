@@ -552,7 +552,7 @@ final class WorkOrderRepository
     }
 
     /**
-     * Computes the live Executive Pipeline Strip metrics (HORUS ACOS-style 8-stage radial ring bar)
+     * Computes the live Executive Pipeline Strip metrics (8-stage radial ring bar)
      * + Smart Executive Brief ("موجز MI PRO") ranking the top 5 highest-impact orders needing action.
      *
      * @return array<string, mixed>

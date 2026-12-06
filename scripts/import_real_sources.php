@@ -415,7 +415,7 @@ if ($opsReportPath !== '') {
 }
 
 // -------------------------------------------------------------------------
-// 5. Populate Real BOQ for WO 252042997 (from HORUS MASTER Google Sheet!)
+// 5. Populate Real BOQ for WO 252042997 (from Official SEC Master Sheet)
 // -------------------------------------------------------------------------
 $wo252 = $pdo->query("SELECT id FROM work_orders WHERE wo_number = '252042997' LIMIT 1")->fetchColumn();
 if ($wo252) {
@@ -423,7 +423,7 @@ if ($wo252) {
     $existingBoq = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$wo252Id}")->fetchColumn();
     if ($existingBoq === 0) {
         $realItems = [
-            ['301010213', 6118.50, 'حفرية اسفلتية كابل جهد متوسط (1) — HORUS MASTER'],
+            ['301010213', 6118.50, 'حفرية اسفلتية كابل جهد متوسط (1)'],
             ['301010101', 1.00,    'حفرية ترابية (1-3) كابل جهد منخفض'],
             ['301010204', 1.00,    'حفرية ترابية لعدد (4) كابل جهد متوسط'],
             ['301010301', 0.48,    'حفرية ترابية إضافية بالمتر المكعب'],

@@ -15,6 +15,7 @@ use MiPro\Security;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= Security::e($pageTitle) ?> — <?= Security::e(Helpers::appName()) ?></title>
+    <link rel="icon" type="image/svg+xml" href="<?= Security::e(Helpers::asset('svg/app-icon.svg')) ?>">
     <script>
         if (localStorage.getItem('mipro_theme') === 'dark') {
             document.documentElement.setAttribute('data-theme', 'dark');
@@ -25,7 +26,9 @@ use MiPro\Security;
 <body class="auth-body">
     <main class="auth-card">
         <div class="auth-header">
-            <div class="auth-logo">MI</div>
+            <div class="auth-logo auth-logo--svg">
+                <img src="<?= Security::e(Helpers::asset('svg/logo-mark.svg')) ?>" alt="MI PRO" width="44" height="44">
+            </div>
             <h1><?= Security::e(Helpers::appName()) ?></h1>
             <p><?= Security::e(Helpers::appSubtitle()) ?></p>
         </div>

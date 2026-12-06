@@ -28,7 +28,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="utf-8">
-    <title>حزمة التسليم الرسمية الكاملة (HORUS / السهلي) — أمر عمل <?= Security::e((string)$order['wo_number']) ?></title>
+    <title>حزمة التسليم الرسمية الكاملة — <?= Security::e(Helpers::appName()) ?> — أمر عمل <?= Security::e((string)$order['wo_number']) ?></title>
     <style>
         @page { size: A4 portrait; margin: 12mm; }
         body { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; color: #1a1917; background: #f3f2ee; margin: 0; padding: 1.2rem; }
@@ -65,7 +65,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
 <body>
     <div class="toolbar">
         <div>
-            <strong>حزمة التسليم الرسمية الكاملة (7 نماذج — قالب HORUS / السهلي)</strong>
+            <strong>حزمة التسليم الرسمية الكاملة (7 نماذج — العقد الموحد)</strong>
             <span style="color:#5b5954; font-size:0.85rem;"> · أمر عمل <span class="num"><?= Security::e((string)$order['wo_number']) ?></span> · عقد <span class="num"><?= Security::e((string)($order['contract_no'] ?: '—')) ?></span></span>
         </div>
         <div style="display:flex; gap:0.5rem;">
@@ -74,7 +74,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
         </div>
     </div>
 
-    <!-- PAGE 1: بيان بالأعمال المنفذة (Exact HORUS بنود الأستشاري Frame) -->
+    <!-- PAGE 1: بيان بالأعمال المنفذة -->
     <section class="sheet">
         <div class="sec-hdr">
             <div class="ar">القطاع: الغربي<br>الإدارة: <?= Security::e((string)($order['region'] ?: 'جدة')) ?><br>دائرة المشاريع والإنشاءات</div>
@@ -89,7 +89,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             <div class="meta-cell"><strong>نوع الأمر / WO Type</strong><span class="num"><?= Security::e($woType) ?></span></div>
             <div class="meta-cell"><strong>رقم العقد / Contract No</strong><span class="num"><?= Security::e((string)($order['contract_no'] ?: '—')) ?></span></div>
             <div class="meta-cell"><strong>الموقع / Location</strong><?= Security::e((string)($order['location'] ?: '—')) ?></div>
-            <div class="meta-cell"><strong>المقاول / Contractor</strong>مؤسسة السهلي للمقاولات</div>
+            <div class="meta-cell"><strong>المقاول / Contractor</strong><?= Security::e(Helpers::contractorName()) ?></div>
             <div class="meta-cell"><strong>المحطة / المغذي</strong><span class="num"><?= Security::e((string)($order['station_no'] ?: '—')) ?></span></div>
             <div class="meta-cell"><strong>تاريخ الإسناد / التسليم</strong><span class="num"><?= Security::e((string)($order['delivery_date'] ?: '—')) ?></span></div>
             <div class="meta-cell"><strong>اسم المشروع / Project</strong><?= Security::e((string)($order['project_name'] ?: '—')) ?></div>
@@ -135,13 +135,13 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             </tbody>
         </table>
         <div class="sigs">
-            <div class="sig"><strong>اسم المقاول وتوقيعه وختمه</strong><div class="sig-line">مؤسسة السهلي للمقاولات</div></div>
+            <div class="sig"><strong>اسم المقاول وتوقيعه وختمه</strong><div class="sig-line"><?= Security::e(Helpers::contractorName()) ?></div></div>
             <div class="sig"><strong>اسم الاستشاري وتوقيعه وختمه</strong><div class="sig-line">التوقيع والختم الرسمي</div></div>
             <div class="sig"><strong>اعتماد الشركة السعودية للكهرباء</strong><div class="sig-line">المهندس المشرف / المدير</div></div>
         </div>
     </section>
 
-    <!-- PAGE 2: قائمة المواد (Exact HORUS المواد Frame) -->
+    <!-- PAGE 2: قائمة المواد -->
     <section class="sheet">
         <div class="sec-hdr">
             <div class="ar">القطاع: الغربي<br>الإدارة: <?= Security::e((string)($order['region'] ?: 'جدة')) ?></div>
@@ -205,7 +205,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             <div class="meta-cell"><strong>رقم المحطة</strong><span class="num"><?= Security::e((string)($order['station_no'] ?: '—')) ?></span></div>
             <div class="meta-cell"><strong>190 / انتهاء تركيبات وإيصال</strong><?= $isMeter ? 'ينطبق' : 'لا ينطبق' ?></div>
             <div class="meta-cell"><strong>200 / إدخال بيانات العدادات</strong><?= $isMeter ? 'ينطبق' : 'لا ينطبق' ?></div>
-            <div class="meta-cell"><strong>المقاول</strong>مؤسسة السهلي للمقاولات</div>
+            <div class="meta-cell"><strong>المقاول</strong><?= Security::e(Helpers::contractorName()) ?></div>
             <div class="meta-cell"><strong>إجمالي الحفر المسجل</strong><span class="num"><?= Security::e(number_format($totalTrench, 2)) ?> م</span></div>
         </div>
         <table>
@@ -244,7 +244,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             <div class="en">Construction Div.<br>Jeddah Electricity</div>
         </div>
         <div class="meta-grid">
-            <div class="meta-cell"><strong>المقاول / Contractor</strong>مؤسسة السهلي للمقاولات</div>
+            <div class="meta-cell"><strong>المقاول / Contractor</strong><?= Security::e(Helpers::contractorName()) ?></div>
             <div class="meta-cell"><strong>أمر العمل / Work Order</strong><span class="num"><?= Security::e((string)$order['wo_number']) ?></span></div>
             <div class="meta-cell"><strong>الموقع / Location</strong><?= Security::e((string)($order['location'] ?: '—')) ?></div>
             <div class="meta-cell"><strong>رقم المغذي / Feeder No</strong><span class="num"><?= Security::e((string)($order['station_no'] ?: '—')) ?></span></div>

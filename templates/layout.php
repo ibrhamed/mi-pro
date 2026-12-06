@@ -20,6 +20,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= Security::e($pageTitle) ?> — <?= Security::e(Helpers::appName()) ?></title>
+    <link rel="icon" type="image/svg+xml" href="<?= Security::e(Helpers::asset('svg/app-icon.svg')) ?>">
     <script>
         (function () {
             var saved = localStorage.getItem('mipro_theme');
@@ -32,16 +33,20 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
     <div class="shell">
         <?php if ($currentUser !== null): ?>
             <header class="mobile-topbar">
-                <a class="side-brand" href="<?= Security::e(Helpers::url('/orders')) ?>" style="padding:0; border:none; margin:0;">
-                    <span class="brand-mark">MI</span>
+                <a class="side-brand" href="<?= Security::e(Helpers::url('/')) ?>" style="padding:0; border:none; margin:0;">
+                    <span class="brand-mark brand-mark--svg">
+                        <img src="<?= Security::e(Helpers::asset('svg/logo-mark.svg')) ?>" alt="MI PRO" width="28" height="28">
+                    </span>
                     <span class="brand-title"><?= Security::e(Helpers::appName()) ?></span>
                 </a>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('mipro-sidebar').classList.toggle('is-open')">القائمة</button>
             </header>
 
             <aside id="mipro-sidebar" class="sidebar" aria-label="القائمة الجانبية">
-                <a class="side-brand" href="<?= Security::e(Helpers::url('/orders')) ?>">
-                    <span class="brand-mark">MI</span>
+                <a class="side-brand" href="<?= Security::e(Helpers::url('/')) ?>">
+                    <span class="brand-mark brand-mark--svg">
+                        <img src="<?= Security::e(Helpers::asset('svg/logo-mark.svg')) ?>" alt="MI PRO" width="28" height="28">
+                    </span>
                     <span>
                         <span class="brand-title"><?= Security::e(Helpers::appName()) ?></span>
                         <span class="brand-subtitle">مقايسات العقد الموحد</span>
@@ -49,44 +54,52 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                 </a>
 
                 <nav class="side-nav" aria-label="التنقل الرئيسي">
-                    <a class="side-link <?= $activeNav === 'dashboard' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/dashboard')) ?>">
-                        <span>لوحة التحكم والمدفوعات</span>
+                    <a class="side-link <?= $activeNav === 'today' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/today')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('dash') ?><span>عملي اليوم</span></span>
+                        <?php if ($reviewBadgeCount > 0): ?>
+                            <span class="side-badge num" title="تحتاج قرارك"><?= Security::e($reviewBadgeCount) ?></span>
+                        <?php endif; ?>
                     </a>
 
                     <a class="side-link <?= $activeNav === 'orders' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/orders')) ?>">
-                        <span>أوامر العمل</span>
-                        <?php if ($reviewBadgeCount > 0): ?>
-                            <span class="side-badge num" title="تحتاج مراجعة"><?= Security::e($reviewBadgeCount) ?></span>
-                        <?php endif; ?>
+                        <span class="side-link-label"><?= Helpers::icon('boq') ?><span>أوامر العمل</span></span>
+                    </a>
+
+                    <a class="side-link <?= $activeNav === 'intake' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/orders?intake=1')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('intake') ?><span>استقبال الملفات</span></span>
+                    </a>
+
+                    <a class="side-link <?= $activeNav === 'dashboard' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/dashboard')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('gauge') ?><span>التحصيل والمدفوعات</span></span>
+                    </a>
+
+                    <div class="side-section-label">المكتبة والقواعد</div>
+                    <a class="side-link <?= $activeNav === 'catalog' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/catalog')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('compare') ?><span>كتالوج العقد</span></span>
                     </a>
 
                     <a class="side-link <?= $activeNav === 'sap' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/sap')) ?>">
-                        <span>صرفيات SAP</span>
+                        <span class="side-link-label"><?= Helpers::icon('reel') ?><span>صرفيات SAP</span></span>
                     </a>
 
-                    <a class="side-link <?= $activeNav === 'catalog' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/catalog')) ?>">
-                        <span>كتالوج العقد</span>
-                    </a>
+                    <?php if (\MiPro\Auth::can('rules.manage')): ?>
+                        <a class="side-link <?= $activeNav === 'rules' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/rules')) ?>">
+                            <span class="side-link-label"><?= Helpers::icon('rules') ?><span>سجل القواعد الموحد</span></span>
+                        </a>
+                    <?php endif; ?>
 
                     <a class="side-link <?= $activeNav === 'help' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/help')) ?>">
-                        <span>طريقة العمل</span>
+                        <span class="side-link-label"><?= Helpers::icon('audit') ?><span>طريقة العمل</span></span>
                     </a>
 
-                    <?php if (\MiPro\Auth::can('rules.manage') || \MiPro\Auth::can('admin.users')): ?>
-                        <div style="margin:0.65rem 0.5rem 0.25rem; font-size:0.75rem; color:var(--faint); font-weight:700;">الحوكمة والإدارة</div>
-                        <?php if (\MiPro\Auth::can('rules.manage')): ?>
-                            <a class="side-link <?= $activeNav === 'rules' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/rules')) ?>">
-                                <span>سجل القواعد الموحد</span>
-                            </a>
-                        <?php endif; ?>
-                        <?php if (\MiPro\Auth::can('admin.users')): ?>
-                            <a class="side-link <?= $activeNav === 'users' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/users')) ?>">
-                                <span>الصلاحيات والمستخدمون</span>
-                            </a>
-                            <a class="side-link <?= $activeNav === 'backup' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/backup')) ?>">
-                                <span>النسخ والاستعادة</span>
-                            </a>
-                        <?php endif; ?>
+                    <?php if (\MiPro\Auth::can('admin.users')): ?>
+                        <div class="side-section-label">الإدارة</div>
+                        <a class="side-link <?= $activeNav === 'users' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/users')) ?>">
+                            <span class="side-link-label"><?= Helpers::icon('approve') ?><span>المستخدمون والصلاحيات</span></span>
+                        </a>
+                        <a class="side-link <?= $activeNav === 'backup' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/backup')) ?>">
+                            <span class="side-link-label"><?= Helpers::icon('export') ?><span>النسخ والاستعادة</span></span>
+                        </a>
                     <?php endif; ?>
                 </nav>
 

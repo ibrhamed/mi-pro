@@ -1900,7 +1900,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/xlsx$#', $routePa
         $lifecycleRp->findByOrder($orderId),
         $trenchCalc->listTrenchRows($orderId)
     );
-    $filename = 'حساب-كميات-وحزمة-HORUS-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
+    $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
     $sendXlsxDownload($filename, $binary);
 }
 
@@ -1927,7 +1927,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/scenario/apply$#', $rou
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
-// Full Official HORUS/Alsahly Printable Submission Forms Pack (GET /orders/{id}/export/full-pack)
+// Full Official Printable Submission Forms Pack (GET /orders/{id}/export/full-pack)
 if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/export/full-pack$#', $routePath, $m)) {
     $orderId = (int)$m[1];
     $order = $woRepo->findById($orderId);

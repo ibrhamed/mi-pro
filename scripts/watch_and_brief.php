@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /**
  * MI PRO — Scheduled Automated Folder Watcher & Daily Executive Briefing Generator
- * - Safely scans the local Alsahly/HORUS work-orders folder for any new 9-digit WO subfolders
+ * - Safely scans the configured work-orders intake folder (MIPRO_WATCH_DIR) for any new 9-digit WO subfolders
  *   or newly added files (never modifies approved/locked orders, never duplicates files).
  * - Generates an updated Daily Executive Briefing JSON snapshot under storage/reports/daily_brief_latest.json
  *   and timestamped archive under storage/reports/daily_brief_YYYY-MM-DD.json.
@@ -16,15 +16,16 @@ require_once $rootDir . '/src/bootstrap.php';
 
 use MiPro\DashboardRepository;
 use MiPro\Database;
+use MiPro\Env;
 
 $config = require $rootDir . '/config/config.php';
 $pdo = Database::connect($config['db']);
 $dashRepo = new DashboardRepository($pdo);
 
-// 1. Optional non-destructive scan of local HORUS intake directory for newly added WO folders
-$watchRoot = 'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات';
+// 1. Optional non-destructive scan of configured intake directory (set MIPRO_WATCH_DIR in .env)
+$watchRoot = Env::get('MIPRO_WATCH_DIR', '') ?? '';
 $watchedFolders = [];
-if (is_dir($watchRoot)) {
+if ($watchRoot !== '' && is_dir($watchRoot)) {
     foreach (scandir($watchRoot) ?: [] as $entry) {
         if (preg_match('/^\d{8,10}$/', $entry) && is_dir($watchRoot . DIRECTORY_SEPARATOR . $entry)) {
             $watchedFolders[] = $entry;

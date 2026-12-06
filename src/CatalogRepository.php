@@ -86,7 +86,7 @@ final class CatalogRepository
 
     /**
      * Resolves the authoritative consultant supervision unit price for 2021 vs 2026
-     * (backed by HORUS MASTER Cnslt21 and عقد الأستشاري tables).
+     * (backed by official contract consultant rate tables).
      *
      * @param array<string, mixed> $catalogItem
      * @param array<string, mixed> $order

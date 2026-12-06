@@ -207,7 +207,7 @@ final class ExportService
             ['القطاع', 'الغربي', 'رقم أمر العمل', (string)$order['wo_number']],
             ['الإدارة', (string)($order['region'] ?: 'جدة'), 'نوع أمر العمل', $woTypeStr],
             ['رقم المحطة', (string)($order['station_no'] ?: '—'), 'تاريخ إسناد أمر العمل', (string)($order['delivery_date'] ?: '—')],
-            ['الموقع / الحي', (string)($order['location'] ?: '—'), 'المقاول', 'مؤسسة السهلي للمقاولات'],
+            ['الموقع / الحي', (string)($order['location'] ?: '—'), 'المقاول', Helpers::contractorName()],
             ['رقم العقد', (string)($order['contract_no'] ?: '—'), '190 / 200', $pack['is_meter_order'] ? 'ينطبق (إيصال/عدادات)' : 'لا ينطبق'],
             [],
             ['رقم الإجراء', 'الإجراء', 'نعم', 'لا', 'ملاحظة'],
@@ -237,7 +237,7 @@ final class ExportService
         $s10 = [
             [['v' => 'بطاقة تسليم الموقع للمقاول (SITE INSPECTION CARD) — إدارة كهرباء جدة', 's' => 2]],
             ['البيان', 'القيمة', 'Field', 'Value'],
-            ['المقاول', 'مؤسسة السهلي للمقاولات', 'Contractor', 'Alsahly Contracting Est.'],
+            ['المقاول', Helpers::contractorName(), 'Contractor', Helpers::contractorNameEn()],
             ['رقم أمر العمل', (string)$order['wo_number'], 'Work Order No.', (string)$order['wo_number']],
             ['الموقع / الحي', (string)($order['location'] ?: '—'), 'Location', (string)($order['location'] ?: '—')],
             ['رقم المغذي / المحطة', (string)($order['station_no'] ?: '—'), 'Feeder / S/S No.', (string)($order['station_no'] ?: '—')],
