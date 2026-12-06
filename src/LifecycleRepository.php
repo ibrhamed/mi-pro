@@ -38,8 +38,53 @@ final class LifecycleRepository
         'collected'         => ['num' => 12, 'label' => 'التحصيل والإغلاق (بسند SEC)', 'group' => 'finance'],
     ];
 
+    /**
+     * Step 1.11 (USER_INPUT_AUDIT #21): certificate / extract fields taken from أولاب (OLAP «موقف أوامر عمل مقاول»)
+     * instead of typed — lifecycle field => olap_work_orders column. Not here (no OLAP column): certificate number,
+     * extract amount, deduction, collection — those stay typed, marked «لا يوجد في أولاب».
+     */
+    public const OLAP_FIELDS = [
+        'certificate_date'   => 'cert_date',
+        'certificate_amount' => 'certificate_amount',
+        'extract_no'         => 'extract_no',
+        'extract_date'       => 'extract_date',
+    ];
+
     public function __construct(private readonly PDO $pdo)
     {
+    }
+
+    /**
+     * The OLAP values of OLAP_FIELDS for this job (only the ones OLAP actually has).
+     *
+     * @param array<string, mixed>|null $olapJob olap_work_orders row (WorkOrderRepository::findOlapJob)
+     * @return array<string, string>
+     */
+    public static function olapValues(?array $olapJob): array
+    {
+        $out = [];
+        foreach (self::OLAP_FIELDS as $field => $col) {
+            $v = $olapJob[$col] ?? null;
+            if ($v !== null && trim((string)$v) !== '') {
+                $out[$field] = trim((string)$v);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The values saved for the lifecycle form: what the user typed, overridden by every value OLAP has (an OLAP field
+     * is shown read-only and never posted) and by the VAT rule (CalculationEngine::DEFAULT_VAT_RATE).
+     *
+     * @param array<string, mixed> $post
+     * @param array<string, mixed>|null $olapJob
+     * @return array<string, mixed>
+     */
+    public static function withSources(array $post, ?array $olapJob): array
+    {
+        $post = array_replace($post, self::olapValues($olapJob));
+        $post['vat_rate'] = (string)CalculationEngine::DEFAULT_VAT_RATE;
+        return $post;
     }
 
     /**

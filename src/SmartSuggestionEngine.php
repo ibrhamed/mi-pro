@@ -17,6 +17,25 @@ use PDO;
 final class SmartSuggestionEngine
 {
     /** Mandatory short rejection reasons (§4.2 & §7 Learning Engine) */
+    /**
+     * Quick-generator scenarios (one list for the form and the route). Step 1.11: the order's scenario is preselected
+     * from the type dictionary (olap_wo_types.boq_scenario) — never a hard-coded default.
+     */
+    public const SCENARIO_PRESETS = [
+        'mv_network_460'  => 'استبدال / تمديد شبكة جهد متوسط (460 / 441)',
+        'lv_service_402'  => 'إيصال خدمة / عدادات جهد منخفض (402 / 804)',
+        'lv_feeder_430'   => 'تعزيز مغذي جهد منخفض 300مم² (430)',
+        'substation_450'  => 'ربط محطة / محول + مواسير عبور (450)',
+        'fault_repair_mv' => 'طوارئ / إصلاح عطل كابل ج.متوسط (490 / 434)',
+        'fault_repair_lv' => 'طوارئ / إصلاح عطل كابل ج.منخفض (490)',
+    ];
+
+    /**
+     * Step 1.11 (USER_INPUT_AUDIT #17): LV feeder allowance per joint = 2.5 m per end × 2 ends — the owner's rule
+     * (docs/MASTER_PROMPT.md, phase 4-أ step 5; docs/SMART_LINKS_REQUEST.md). Applied, not typed per order.
+     */
+    public const LV_ALLOWANCE_PER_JOINT_M = 5.0;
+
     public const REJECTION_REASONS = [
         'غير منفَّذ',
         'مكرر',

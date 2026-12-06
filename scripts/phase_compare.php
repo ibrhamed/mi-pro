@@ -9,12 +9,15 @@ declare(strict_types=1);
  *             restore test passed, 2 if it failed, 1 on error.
  *  rowcounts <db> — exact COUNT(*) per base table of <db>, one sorted JSON object (read-only; used by the runner's
  *             byte-exact mysqldump + restore check).
+ *  checksums <db> — "rows:CHECKSUM TABLE EXTENDED" per base table of <db>, same JSON shape (read-only; used by
+ *             tests/run_tests.ps1 to prove every Phase 1 migration re-run changes no data on the applied state).
  *  compare  — reads two scripts/phase_snapshot.php markdown files (BEFORE / AFTER) and the runner's steps JSON, and
  *             writes the before/after report: every order that changed, summary totals, order 172, each step's exit
  *             code and its own report. Reads files only (no DB).
  *
  * Usage: php scripts/phase_compare.php backup
  *        php scripts/phase_compare.php rowcounts <db>
+ *        php scripts/phase_compare.php checksums <db>
  *        php scripts/phase_compare.php compare <before.md> <after.md> <steps.json> <out.md>
  */
 
@@ -51,11 +54,13 @@ if ($cmd === 'backup') {
     }
 }
 
-if ($cmd === 'rowcounts') {
-    // exact COUNT(*) of every base table of <db> (read-only), as one JSON object sorted by table name
+if ($cmd === 'rowcounts' || $cmd === 'checksums') {
+    // rowcounts: exact COUNT(*) of every base table of <db> (read-only), as one JSON object sorted by table name.
+    // checksums: "rows:CHECKSUM TABLE … EXTENDED" of every base table (read-only) — any data difference changes it
+    //            (tests/run_tests.ps1 uses it to prove each Phase 1 migration changes nothing on the applied state).
     $db = (string)($argv[2] ?? '');
     if (!preg_match('/^[A-Za-z0-9_]+$/', $db)) {
-        fwrite(STDERR, "Usage: php scripts/phase_compare.php rowcounts <db>\n");
+        fwrite(STDERR, "Usage: php scripts/phase_compare.php {$cmd} <db>\n");
         exit(1);
     }
     $config = require $root . '/config/config.php';
@@ -65,19 +70,21 @@ if ($cmd === 'rowcounts') {
         $tables = $pdo->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")->fetchAll(PDO::FETCH_COLUMN);
         $counts = [];
         foreach ($tables as $t) {
-            $counts[(string)$t] = (int)$pdo->query('SELECT COUNT(*) FROM `' . str_replace('`', '``', (string)$t) . '`')->fetchColumn();
+            $q = '`' . str_replace('`', '``', (string)$t) . '`';
+            $n = (int)$pdo->query('SELECT COUNT(*) FROM ' . $q)->fetchColumn();
+            $counts[(string)$t] = $cmd === 'rowcounts' ? $n : $n . ':' . (string)$pdo->query('CHECKSUM TABLE ' . $q . ' EXTENDED')->fetch(PDO::FETCH_NUM)[1];
         }
         ksort($counts, SORT_STRING);
         echo json_encode((object)$counts, JSON_UNESCAPED_UNICODE) . "\n";
         exit(0);
     } catch (Throwable $e) {
-        fwrite(STDERR, 'ROWCOUNTS ERROR: ' . $e->getMessage() . "\n");
+        fwrite(STDERR, strtoupper($cmd) . ' ERROR: ' . $e->getMessage() . "\n");
         exit(1);
     }
 }
 
 if ($cmd !== 'compare' || count($argv) < 6) {
-    fwrite(STDERR, "Usage: php scripts/phase_compare.php backup\n       php scripts/phase_compare.php rowcounts <db>\n       php scripts/phase_compare.php compare <before.md> <after.md> <steps.json> <out.md>\n");
+    fwrite(STDERR, "Usage: php scripts/phase_compare.php backup\n       php scripts/phase_compare.php rowcounts <db>\n       php scripts/phase_compare.php checksums <db>\n       php scripts/phase_compare.php compare <before.md> <after.md> <steps.json> <out.md>\n");
     exit(1);
 }
 [, , $beforeFile, $afterFile, $stepsFile, $outFile] = $argv;

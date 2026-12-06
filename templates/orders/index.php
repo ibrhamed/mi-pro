@@ -241,6 +241,12 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
         <button id="intake-submit" type="submit" class="btn btn-secondary" style="display:none;">بدء المعالجة</button>
     </div>
 
+    <?php if (!empty($intakeNeedsNumber)): // 1.11: only when the last intake could not read the number from the files ?>
+        <div class="form-group" style="max-width:280px; margin:0.65rem auto 0;">
+            <label class="form-label" for="intake-wo-no">رقم أمر العمل (لم يُلتقط من الملفات السابقة)</label>
+            <input id="intake-wo-no" type="text" inputmode="numeric" name="manual_wo_number" class="input num" placeholder="مثال: 252065378" dir="ltr">
+        </div>
+    <?php endif; ?>
     <div id="intake-status" class="form-hint" style="margin-top:0.65rem;"></div>
 
     <div class="format-pills">
@@ -496,7 +502,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; border-bottom:1px solid var(--border); padding-bottom:0.75rem;">
             <div>
                 <h2 style="margin:0; font-size:1.1rem; color:var(--brand);">إنشاء أمر عمل جديد</h2>
-                <span class="form-hint">اختر العقد ليتم ربط قائمة الأسعار (2026 أو 2021) تلقائياً</span>
+                <span class="form-hint">رقم الأمر فقط — النوع والعقد وقائمة الأسعار من أولاب تلقائياً (لو الرقم مش في أولاب يُطلب النوع)</span>
             </div>
             <button type="button" id="close-quick-create" class="btn btn-secondary btn-sm">✕</button>
         </div>
@@ -504,27 +510,6 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
             <div class="form-group">
                 <label class="form-label" for="qc_wo_number">رقم أمر العمل <span class="required">*</span></label>
                 <input class="input" id="qc_wo_number" name="wo_number" type="text" inputmode="numeric" pattern="[0-9]+" dir="ltr" placeholder="مثال: 252065378" required>
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="qc_wo_type">نوع أمر العمل <span class="required">*</span></label>
-                <input class="input" id="qc_wo_type" name="wo_type" type="text" list="qc-wo-types" dir="ltr" placeholder="402 / 460 / 430" required>
-                <datalist id="qc-wo-types">
-                    <?php foreach ($woTypes as $wtCode => $wtName): ?>
-                        <option value="<?= Security::e((string)$wtCode) ?>"><?= Security::e((string)$wtName) ?></option>
-                    <?php endforeach; ?>
-                </datalist>
-            </div>
-            <div class="form-group full">
-                <label class="form-label" for="qc_contract_no">رقم العقد الموحد</label>
-                <input class="input" id="qc_contract_no" name="contract_no" type="text" list="qc-contracts" dir="ltr" value="4400023690" placeholder="4400023690 (2026) أو 4400014765 (2021)">
-                <datalist id="qc-contracts">
-                    <option value="4400023690">العقد الموحد 2026 — قائمة أسعار 2026</option>
-                    <option value="4400014765">العقد الموحد 2021 — قائمة أسعار 2021</option>
-                    <option value="4400008652">عقد العدادات 2021 — قائمة أسعار 2021</option>
-                    <?php foreach ($contracts as $con): ?>
-                        <option value="<?= Security::e((string)$con['contract_no']) ?>"><?= Security::e((string)$con['contractor_name']) ?></option>
-                    <?php endforeach; ?>
-                </datalist>
             </div>
             <div class="form-group full">
                 <label class="form-label" for="qc_location">الموقع / الحي</label>

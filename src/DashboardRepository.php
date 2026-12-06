@@ -232,7 +232,58 @@ final class DashboardRepository
     }
 
     /**
-     * Builds prioritized semantic decision cards for the /today ("عملي اليوم") mobile-first hub.
+     * B6 (UI_UX_AUDIT): the ONE definition of «تحتاج قرارك» — every live BOQ work order that is not approved yet.
+     * Each such order waits on exactly one user action (resolve a blocker, confirm D-09 rows, upload / prepare, or
+     * approve: the four card tones below), and an approved order waits on none. Used by the sidebar badge, the /today
+     * headline and the /today cards, so the three can never disagree.
+     */
+    public static function needDecisionWhereSql(string $alias = ''): string
+    {
+        $p = $alias !== '' ? $alias . '.' : '';
+        return "{$p}deleted_at IS NULL AND {$p}status <> 'approved' AND " . WorkOrderRepository::boqScopeSql($alias);
+    }
+
+    /** Number of orders that need the user's decision (needDecisionWhereSql) — sidebar badge and /today headline. */
+    public function countNeedDecision(): int
+    {
+        return (int)$this->pdo->query('SELECT COUNT(*) FROM work_orders WHERE ' . self::needDecisionWhereSql())->fetchColumn();
+    }
+
+    /**
+     * Counts of ALL orders needing a decision by card tone (same rules as getTodayDecisionCards, not only the cards
+     * shown): red = blocking errors, amber = auto-extracted rows awaiting D-09 confirmation, blue = no BOQ yet,
+     * teal = ready for approval. total = countNeedDecision().
+     *
+     * @return array{total:int, red:int, amber:int, blue:int, teal:int}
+     */
+    public function getTodayDecisionSummary(): array
+    {
+        $r = $this->pdo->query("
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(t.err_cnt > 0), 0) AS red,
+                   COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt > 0), 0) AS amber,
+                   COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt = 0 AND t.boq_cnt = 0), 0) AS blue,
+                   COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt = 0 AND t.boq_cnt > 0), 0) AS teal
+            FROM (
+                SELECT (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_cnt,
+                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_cnt,
+                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt
+                FROM work_orders wo
+                WHERE " . self::needDecisionWhereSql('wo') . "
+            ) t
+        ")->fetch();
+        return [
+            'total' => (int)($r['total'] ?? 0),
+            'red'   => (int)($r['red'] ?? 0),
+            'amber' => (int)($r['amber'] ?? 0),
+            'blue'  => (int)($r['blue'] ?? 0),
+            'teal'  => (int)($r['teal'] ?? 0),
+        ];
+    }
+
+    /**
+     * Builds prioritized semantic decision cards for the /today ("عملي اليوم") mobile-first hub:
+     * the top $limit orders of needDecisionWhereSql() by priority.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -251,7 +302,7 @@ final class DashboardRepository
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS doc_cnt
             FROM work_orders wo
-            WHERE wo.deleted_at IS NULL AND wo.status <> 'approved' AND " . WorkOrderRepository::boqScopeSql('wo') . "
+            WHERE " . self::needDecisionWhereSql('wo') . "
             ORDER BY err_cnt DESC, unverified_cnt DESC, wo.contractor_total DESC, wo.updated_at DESC
             LIMIT :lim
         ");

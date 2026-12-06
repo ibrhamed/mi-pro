@@ -1,7 +1,10 @@
 # MI PRO - isolated test runner.
 # 1) Clones the live DB (read-only dump) into a fresh `mipro_test` database.
-# 2) Serves the app on 127.0.0.1:8086 against `mipro_test` (the live :8085 server is never touched).
-# 3) Runs EngineeringTestSuite then AcceptanceTestSuite with the test environment.
+# 2) Phase 1 (applied on live 2026-12-06): the 011 / 012 pre-apply dry-run checks run on `mipro_preapply` (restored
+#    from the byte-exact pre-apply dump, dropped afterwards); every Phase 1 migration re-runs on `mipro_test` and must
+#    change no data (idempotent on the applied state).
+# 3) Serves the app on 127.0.0.1:8086 against `mipro_test` (the live :8085 server is never touched).
+# 4) Runs EngineeringTestSuite then AcceptanceTestSuite with the test environment.
 # Usage: powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 [-Suite engineering|acceptance|all]
 param(
     [ValidateSet('all', 'engineering', 'acceptance')]
@@ -52,11 +55,12 @@ $env:MIPRO_TEST_BASE_URL = "http://127.0.0.1:$Port"
 $env:MIPRO_BACKUP_DIR    = Join-Path $root 'storage\test_backups'
 $env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics so tests can catch them
 
-# --- 2b. Phase 1 (master plan): apply the steps still PENDING on live to the test clone, in the step-9 order,
-#         so the suites test exactly the state the one-time live apply will produce. Live mi_pro is never touched.
+# --- 2b. Phase 1 (master plan) step list, in the step-9 order. It was APPLIED to live mi_pro on 2026-12-06 18:19
+#         (docs\reports\phase1_step9_apply.md), so the clone already carries it. scripts\apply_phase1.ps1 still parses
+#         this array by name ($pendingSteps; it skips the tests\ and --dry-run entries) - keep the name.
 #         RN-001: 010 (OLAP headers: contract, type, year) runs BEFORE 005/008, so their code and price corrections
 #         are made on the order's corrected contract. 010 needs the staged OLAP data (007 + import) and the 009 key.
-#         RN-007/RN-008: 011 (one BOQ row per answered site question, R-04 archive, rules re-evaluated) runs LAST —
+#         RN-007/RN-008: 011 (one BOQ row per answered site question, R-04 archive, rules re-evaluated) runs LAST -
 #         first as --dry-run on the pre-011 state (tests\Migration011DryRunCheck.php: nothing persistent changes, the
 #         dry-run report shows the real planned changes), then applied.
 #         RN-015: 012 (Q-03 MV / Q-03B LV insulation, Q-08 steel / Q-08B fiberglass bases, rule V-38) runs after 011:
@@ -73,10 +77,86 @@ $pendingSteps = @(
     'database\migrations\012_site_question_split.php --dry-run',
     'database\migrations\012_site_question_split.php'
 )
-foreach ($step in $pendingSteps) {
+function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
-    $code = Invoke-Logged $php (@((Join-Path $root $parts[0])) + @($parts | Select-Object -Skip 1))
-    if ($code -ne 0) { Write-Log "Pending step $step failed on the test DB (exit $code)."; throw "Pending step $step failed on the test DB." }
+    $ErrorActionPreference = 'Continue'
+    $lines = New-Object System.Collections.Generic.List[string]
+    & $php @(@((Join-Path $root $parts[0])) + @($parts | Select-Object -Skip 1)) 2>&1 | ForEach-Object { $s = "$_"; Write-Log $s; $lines.Add($s) }
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { Write-Log "Phase 1 step $step failed on $db (exit $code)."; throw "Phase 1 step $step failed on $db." }
+    return , $lines
+}
+# "rows:CHECKSUM TABLE EXTENDED" of every base table (scripts\phase_compare.php checksums, read-only) -> hashtable.
+function Get-DataSignature([string]$db) {
+    $ErrorActionPreference = 'Continue'
+    $out = @(& $php (Join-Path $root 'scripts\phase_compare.php') checksums $db 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw "Checksums of $db failed: $($out -join ' ')" }
+    $json = $out | Where-Object { $_ -like '{*' } | Select-Object -Last 1
+    if (-not $json) { throw "Checksums of $db returned nothing." }
+    $h = @{}
+    foreach ($p in (ConvertFrom-Json $json).PSObject.Properties) { $h[$p.Name] = "$($p.Value)" }
+    return $h
+}
+
+# --- 2c. Pre-apply checks (011 / 012 dry-runs) on the state they were written for: `mipro_preapply`, restored from the
+#         byte-exact mysqldump taken right before the live apply (SHA-256 recorded in docs\reports\phase1_step9_apply.md),
+#         then every step up to the 012 --dry-run. Suites AC / AD compare these dry-run reports with the recorded live
+#         apply reports (docs\reports\migration011_mi_pro_apply.md, migration012_mi_pro_apply.md). Dropped afterwards.
+$preApplyDb     = 'mipro_preapply'
+$preApplyDump   = Join-Path $root 'storage\backups\mi_pro_phase1_step9_20261206_181829.sql'
+$preApplySha256 = '5fc5f7c2aad6c2742c2e63122d9a3b57c968390388c31509d8e86121c89bf4a3'
+if ($preApplyDb -eq $liveDb -or $preApplyDb -eq $testDb) { throw 'The pre-apply DB must be its own schema.' }
+if (-not (Test-Path $preApplyDump)) { throw "Pre-apply dump missing: $preApplyDump" }
+if ((Get-FileHash -Algorithm SHA256 $preApplyDump).Hash.ToLower() -ne $preApplySha256) { throw "Pre-apply dump SHA-256 differs from the recorded one: $preApplyDump" }
+$lastDryRun = -1
+for ($i = 0; $i -lt $pendingSteps.Count; $i++) { if ($pendingSteps[$i] -match '--dry-run') { $lastDryRun = $i } }
+try {
+    & "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$preApplyDb``; CREATE DATABASE ``$preApplyDb`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the pre-apply database.' }
+    # cmd redirection feeds the dump byte-exact (PowerShell pipes would re-encode it) - same as scripts\apply_phase1.ps1
+    cmd /c "`"$mysqlBin\mysql.exe`" $authStr --default-character-set=utf8mb4 $preApplyDb < `"$preApplyDump`""
+    if ($LASTEXITCODE -ne 0) { throw 'Restoring the pre-apply dump failed.' }
+    Write-Log "Restored $preApplyDump (SHA-256 $preApplySha256) -> $preApplyDb"
+    $env:MIPRO_DB_NAME = $preApplyDb
+    for ($i = 0; $i -le $lastDryRun; $i++) { $null = Invoke-Step $pendingSteps[$i] $preApplyDb }
+    Write-Log "PRE-APPLY checks on ${preApplyDb}: steps 1-$($lastDryRun + 1) of `$pendingSteps passed (011 / 012 dry-runs)."
+} finally {
+    $env:MIPRO_DB_NAME = $testDb
+    & "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$preApplyDb``;"
+}
+
+# --- 2d. Applied state: every migration of the list re-runs on the clone of live and must change NO data
+#         (per-table checksum before/after, and every change counter in its summary line = 0). import_olap upserts the
+#         same rows, so only the checksum applies to it.
+$changeCounters = @('changed', 'inserted', 'refreshed', 'corrected', 'no-contract-item', 'deactivated', 're-coded',
+    'answers_moved', 'rows_synced', 'boq_archived', 'trench_archived', 'trench_boq_recalc', 'template_archived',
+    'totals_fixed', 'rules_changed', 'review_carried', 'questions_updated', 'questions_added', 'rule_registered',
+    'v38_flagged', 'orders_reevaluated', 'skipped')
+foreach ($step in @($pendingSteps | Where-Object { $_ -notmatch '^tests[\\/]' -and $_ -notmatch '--dry-run' })) {
+    $before = Get-DataSignature $testDb
+    $lines = Invoke-Step $step $testDb
+    $after = Get-DataSignature $testDb
+    $diff = New-Object System.Collections.Generic.List[string]
+    foreach ($t in (@($before.Keys) + @($after.Keys) | Sort-Object -Unique)) {
+        if ($before[$t] -ne $after[$t]) { $diff.Add("${t}: $($before[$t]) -> $($after[$t])") }
+    }
+    # summary lines only (005 also prints order-172 totals as JSON, which are not change counters)
+    foreach ($l in @($lines | Where-Object { $_ -match '^(APPLIED|IMPORTED|question codes)' })) {
+        foreach ($m in [regex]::Matches($l, '(?<![A-Za-z0-9_\-])([A-Za-z][A-Za-z0-9_\-]*)=(\d+)')) {
+            if ($changeCounters -contains $m.Groups[1].Value -and [long]$m.Groups[2].Value -ne 0) { $diff.Add("summary $($m.Value)") }
+        }
+        if ($l -match '^APPLIED') {
+            foreach ($m in [regex]::Matches($l, '"([A-Za-z0-9_]+)":(\d+)')) {   # 008: {"already":N} is the only allowed key
+                if ($m.Groups[1].Value -ne 'already' -and [long]$m.Groups[2].Value -ne 0) { $diff.Add("summary $($m.Value)") }
+            }
+        }
+    }
+    if (@($lines | Where-Object { $_ -match '^(APPLIED|IMPORTED)' }).Count -eq 0) { $diff.Add('no APPLIED / IMPORTED summary line') }
+    if ($diff.Count -gt 0) {
+        Write-Log "NOT IDEMPOTENT on ${testDb}: $step would change data: $($diff -join '; ')"
+        throw "Phase 1 step $step is not idempotent on the applied state."
+    }
+    Write-Log "IDEMPOTENT on ${testDb}: $step changed no data ($($after.Count) tables checksummed, change counters 0)"
 }
 New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null
 # Known failures waiting on a business decision (reported as KNOWN-FAIL, exit code 3, never hidden):

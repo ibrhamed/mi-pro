@@ -255,6 +255,43 @@ final class Helpers
         return number_format((float)($amount ?? 0), 2, '.', ',') . ' ر.س';
     }
 
+    /**
+     * B7 (UI_UX_AUDIT): one digit system in MI PRO — Western 0-9. Arabic-Indic (٠-٩) and Eastern Arabic-Indic (۰-۹)
+     * digits become 0-9, and the Arabic decimal / thousands separators become «.» / «,». Used on every request input
+     * (public/index.php) so a value typed on an Arabic keyboard is stored and computed like one typed in Western digits.
+     */
+    public static function westernDigits(string $value): string
+    {
+        static $map = [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            '٫' => '.', '٬' => ',',
+        ];
+        return strtr($value, $map);
+    }
+
+    /**
+     * Applies westernDigits() to every string of a request array (recursively). Password fields are left exactly as
+     * typed: they are secrets compared byte for byte, never numbers.
+     *
+     * @param array<array-key, mixed> $input
+     * @return array<array-key, mixed>
+     */
+    public static function westernDigitsInput(array $input): array
+    {
+        foreach ($input as $k => $v) {
+            if (is_string($k) && str_contains(strtolower($k), 'password')) {
+                continue;
+            }
+            if (is_array($v)) {
+                $input[$k] = self::westernDigitsInput($v);
+            } elseif (is_string($v)) {
+                $input[$k] = self::westernDigits($v);
+            }
+        }
+        return $input;
+    }
+
     public static function formatDateTime(?string $dateTime): string
     {
         if ($dateTime === null || $dateTime === '') {

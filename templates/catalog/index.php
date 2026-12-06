@@ -85,11 +85,11 @@ $pageUrl = static function (int $p) use ($search, $category): string {
                     </div>
                     <div class="form-group">
                         <label class="form-label" for="contractor_price">سعر المقاول (ر.س)</label>
-                        <input class="input" type="number" step="0.01" min="0" id="contractor_price" name="contractor_price" dir="ltr" value="0">
+                        <input class="input" type="text" inputmode="decimal" step="0.01" min="0" id="contractor_price" name="contractor_price" dir="ltr" value="0">
                     </div>
                     <div class="form-group">
                         <label class="form-label" for="consultant_price">سعر الاستشاري (ر.س)</label>
-                        <input class="input" type="number" step="0.01" min="0" id="consultant_price" name="consultant_price" dir="ltr" placeholder="اتركه فارغاً لمطابقة المقاول">
+                        <input class="input" type="text" inputmode="decimal" step="0.01" min="0" id="consultant_price" name="consultant_price" dir="ltr" placeholder="اتركه فارغاً لمطابقة المقاول">
                     </div>
                 </div>
                 <div class="form-actions">

@@ -422,9 +422,10 @@ final class CatalogRepository
         $inserted = 0;
         $updated = 0;
         $skipped = 0;
+        $codes = [];
 
         if ($rows === []) {
-            return ['inserted' => 0, 'updated' => 0, 'skipped' => 0];
+            return ['inserted' => 0, 'updated' => 0, 'skipped' => 0, 'codes' => []];
         }
 
         // Auto-detect header column indices
@@ -510,12 +511,14 @@ final class CatalogRepository
             } else {
                 $updated++;
             }
+            $codes[] = Helpers::strSub($code, 0, 40);
         }
 
         return [
             'inserted' => $inserted,
             'updated'  => $updated,
             'skipped'  => $skipped,
+            'codes'    => $codes, // imported codes (1.11: open orders using them are repriced automatically)
         ];
     }
 

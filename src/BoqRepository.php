@@ -398,6 +398,38 @@ final class BoqRepository
     }
 
     /**
+     * Step 1.11 (USER_INPUT_AUDIT #12): repricing is automatic — after a catalog change every open (not approved) BOQ
+     * order that uses one of the changed codes (2026 code or 2021 code) is repriced on its own contract year with
+     * repriceForOrderContract. Approved orders are never touched (their version is locked).
+     *
+     * @param array<int, string> $codes changed catalog codes
+     * @return array<int, array{updated:int, missing_price:int, year:int}> work_order_id => reprice result
+     */
+    public function repriceOrdersUsingCodes(array $codes): array
+    {
+        $codes = array_values(array_unique(array_filter(array_map(static fn($c): string => trim((string)$c), $codes), static fn(string $c): bool => $c !== '')));
+        if ($codes === []) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($codes), '?'));
+        $stmt = $this->pdo->prepare("
+            SELECT DISTINCT wo.*
+            FROM work_orders wo
+            INNER JOIN wo_boq_items b ON b.work_order_id = wo.id
+            LEFT JOIN contract_items c ON c.id = b.contract_item_id
+            WHERE wo.deleted_at IS NULL AND wo.status <> 'approved' AND " . WorkOrderRepository::boqScopeSql('wo') . "
+              AND (b.item_code IN ({$in}) OR c.item_code IN ({$in}) OR c.code_2021 IN ({$in}))
+            ORDER BY wo.id
+        ");
+        $stmt->execute(array_merge($codes, $codes, $codes));
+        $out = [];
+        foreach ($stmt->fetchAll() as $order) {
+            $out[(int)$order['id']] = $this->repriceForOrderContract((int)$order['id'], $order);
+        }
+        return $out;
+    }
+
+    /**
      * مطابقة بنود أمر مع كتالوج عقده: ربط البند بالمصدر وتصحيح الوصف والوحدة والكود الرسمي لسنة العقد
      * (لا تُلمس الأسعار ولا الكميات ولا بنود «مورد خارجي» غير الموجودة بالكتالوج).
      *
