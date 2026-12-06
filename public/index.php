@@ -1318,7 +1318,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lifecycle/save$#', $rou
     $before = $lifecycleRp->findByOrder($orderId);
     $lcOrder = $woRepo->findById($orderId);
     try {
-        // 1.11: certificate / extract values that أولاب (OLAP) has are taken from it (shown read-only, not posted); VAT by rule
+        // 1.11: certificate / extract values that أولاب (OLAP) has are taken from it (shown read-only, not posted); VAT typed (optional: empty = rule, 0 kept)
         $after = $lifecycleRp->save($orderId, LifecycleRepository::withSources($_POST, $lcOrder !== null ? $woRepo->findOlapJob($lcOrder) : null), $currentUser['id'], true);
         $auditLogger->log($orderId, 'lifecycle.updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات الشهادة / المستخلص / التحصيل');
         Security::flash('success', 'تم حفظ بيانات الشهادة والمستخلص والتحصيل وحساب الصافي والضريبة.');

@@ -74,7 +74,8 @@ final class LifecycleRepository
 
     /**
      * The values saved for the lifecycle form: what the user typed, overridden by every value OLAP has (an OLAP field
-     * is shown read-only and never posted) and by the VAT rule (CalculationEngine::DEFAULT_VAT_RATE).
+     * is shown read-only and never posted). The VAT rate stays the user's optional input (owner 2026-12-07): empty =
+     * CalculationEngine::DEFAULT_VAT_RATE in save(), an explicit 0 is kept.
      *
      * @param array<string, mixed> $post
      * @param array<string, mixed>|null $olapJob
@@ -82,9 +83,7 @@ final class LifecycleRepository
      */
     public static function withSources(array $post, ?array $olapJob): array
     {
-        $post = array_replace($post, self::olapValues($olapJob));
-        $post['vat_rate'] = (string)CalculationEngine::DEFAULT_VAT_RATE;
-        return $post;
+        return array_replace($post, self::olapValues($olapJob));
     }
 
     /**
@@ -123,7 +122,11 @@ final class LifecycleRepository
         $extDate  = $cleanDate('extract_date', 'تاريخ المستخلص');
         $extAmt   = $num('extract_amount', 'مبلغ المستخلص');
 
+        // VAT %: optional — empty = the rule (DEFAULT_VAT_RATE), an explicit 0 is saved as 0, outside 0–100 refused
         $vatRate   = $num('vat_rate', 'نسبة الضريبة') ?? CalculationEngine::DEFAULT_VAT_RATE;
+        if ($vatRate > 100.0) {
+            throw new \InvalidArgumentException('قيمة «نسبة الضريبة» لازم تكون من 0 لـ 100 («' . $vatRate . '»).');
+        }
         $deduction = $num('deduction_amount', 'الخصومات') ?? 0.0;
 
         $baseForCalc = $extAmt ?? $certAmt;

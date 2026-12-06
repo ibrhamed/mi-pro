@@ -109,9 +109,9 @@ $lcNum = ' inputmode="decimal"';
                             <?= $lcField('extract_amount', 'قيمة المستخلص قبل الضريبة', ($lifecycle['extract_amount'] ?? null) !== null ? (string)$lifecycle['extract_amount'] : '', $lcNum) ?>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">الضريبة % (بالقاعدة) / الخصم (ر.س)</label>
+                            <label class="form-label">الضريبة % (فارغ = <?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>) / الخصم (ر.س)</label>
                             <div style="display:flex; gap:0.4rem;">
-                                <input class="input" type="text" value="<?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 2)) ?>" dir="ltr" style="width:85px;" readonly title="ضريبة القيمة المضافة بالقاعدة (CalculationEngine::DEFAULT_VAT_RATE) — لا تُعدل يدوياً">
+                                <input class="input" type="text" inputmode="decimal" name="vat_rate" value="<?= ($lifecycle['vat_rate'] ?? null) !== null ? Security::e((string)$lifecycle['vat_rate']) : '' ?>" placeholder="<?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>" dir="ltr" style="width:85px;" title="ضريبة القيمة المضافة %: اختياري — فارغ = <?= Security::e(number_format(CalculationEngine::DEFAULT_VAT_RATE, 0)) ?>% بالقاعدة، و0 مسموح (معفى)، من 0 لـ 100">
                                 <input class="input" type="text" inputmode="decimal" name="deduction_amount" value="<?= Security::e((string)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0))) ?>" dir="ltr" style="flex:1;" title="الخصم: لا يوجد مصدر رسمي له في أولاب — إدخال يدوي">
                             </div>
                         </div>

@@ -1477,6 +1477,61 @@ final class RulesEngine
                 3
             );
         }
+
+        // V-39 (review 2026-12-07, warning only): a site answer's BOQ row and a trench-generated row on the same item of
+        // the same order — syncSiteAnswerBoqRow never adopts / archives the trench row, so the two quantities are added.
+        $v39Issues = self::siteAnswerTrenchOverlapIssues($boqItems);
+        if ($v39Issues !== []) {
+            $addFinding(
+                'V-39',
+                'warning',
+                'إجابة سؤال موقع وصف حفر آلي على نفس البند — الكميتين بيتجمعوا',
+                implode(' · ', array_slice($v39Issues, 0, 5)) . '. الكميتين بيتجمعوا في المقايسة (احتمال فوترة مزدوجة). راجع إن الإجابة مش بتعد نفس الكمية اللي في صفوف الحفر.',
+                3
+            );
+        }
+    }
+
+    /**
+     * V-39 issues: per item code, the BOQ rows owned by a site answer (source_ref «أسئلة الموقع (Q-xx)») next to rows the
+     * trench rules generated (source_ref starting with TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF) — both are billed.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return list<string>
+     */
+    public static function siteAnswerTrenchOverlapIssues(array $boqItems): array
+    {
+        $answers = [];
+        $trench = [];
+        foreach ($boqItems as $b) {
+            $code = trim((string)($b['item_code'] ?? ''));
+            $ref = (string)($b['source_ref'] ?? '');
+            if ($code === '') {
+                continue;
+            }
+            if (preg_match('/^أسئلة الموقع \(([^)]+)\)$/u', $ref, $m)) {
+                $answers[$code][] = [$m[1], $b];
+            } elseif (str_starts_with($ref, TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF)) {
+                $trench[$code][] = $b;
+            }
+        }
+        $qty = static fn(mixed $v): string => rtrim(rtrim(number_format((float)$v, 3, '.', ''), '0'), '.');
+        $issues = [];
+        ksort($answers, SORT_STRING);
+        foreach ($answers as $code => $ansRows) {
+            if (!isset($trench[$code])) {
+                continue;
+            }
+            $parts = [];
+            foreach ($ansRows as [$qk, $a]) {
+                $parts[] = "صف إجابة {$qk} #{$a['id']} = " . $qty($a['quantity'] ?? 0);
+            }
+            foreach ($trench[$code] as $t) {
+                $parts[] = "صف الحفر الآلي #{$t['id']} = " . $qty($t['quantity'] ?? 0);
+            }
+            $issues[] = "البند {$code}: " . implode(' + ', $parts);
+        }
+        return $issues;
     }
 
     /**

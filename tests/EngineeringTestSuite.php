@@ -906,6 +906,20 @@ assertTrue(count($aeM0) === 1 && $aeAns['action'] === 'added' && $aeAns['archive
     && $aeAns2['action'] === 'updated' && $aeAns2['archived'] === [] && count($aeM2) === 2 && count($aeGenM) === 1 && abs((float)$aeGenM[0]['quantity'] - 36.0) < 0.001
     && count($aeAnsM) === 1 && (int)$aeAnsM[0]['id'] === (int)$aeAns['kept_id'] && abs((float)$aeAnsM[0]['quantity'] - 9.0) < 0.001,
     'Review note 1: the Q-05 answer adds its own row and never adopts / archives the trench-generated 306010005; recalculation and a second answer keep exactly one of each (' . json_encode([$aeAns['action'], $aeAns2['action'], $aeM2], JSON_UNESCAPED_UNICODE) . ')');
+// V-39 (review 2026-12-07, migration 014): that same 306010005 = 36 (trench) + 9 (Q-05 answer) is billed twice → a warning
+// (not a block) naming the code, both row ids and both quantities; registered with v1; gone once the answer is «لا».
+$aeV39 = static fn(): array => array_values(array_filter((new RulesEngine($pdo))->evaluate($aeWo2)['items'], static fn($w) => $w['rule_code'] === 'V-39'));
+$aeW1 = $aeV39();
+$aeW1Msg = (string)($aeW1[0]['message'] ?? '');
+$aeW1Db = $pdo->query("SELECT severity, message FROM wo_warnings WHERE work_order_id = {$aeWo2} AND rule_code = 'V-39'")->fetchAll();
+$aeV39Reg = $pdo->query("SELECT r.severity, r.current_version, (SELECT COUNT(*) FROM rule_versions v WHERE v.rule_id = 'V-39') AS versions FROM rules r WHERE r.rule_id = 'V-39'")->fetch();
+$aeTrench->syncSiteAnswerBoqRow($aeWo2, 'Q-05', '306010005', false, 0.0, $abAdminId);
+$aeW2 = $aeV39();
+assertTrue(count($aeW1) === 1 && $aeW1[0]['severity'] === 'warning' && str_contains($aeW1Msg, 'البند 306010005')
+    && str_contains($aeW1Msg, 'صف إجابة Q-05 #' . $aeAnsM[0]['id'] . ' = 9') && str_contains($aeW1Msg, 'صف الحفر الآلي #' . $aeGenM[0]['id'] . ' = 36')
+    && str_contains($aeW1Msg, 'راجع إن الإجابة مش بتعد نفس الكمية اللي في صفوف الحفر') && count($aeW1Db) === 1 && $aeW1Db[0]['severity'] === 'warning'
+    && is_array($aeV39Reg) && $aeV39Reg['severity'] === 'warning' && (int)$aeV39Reg['current_version'] === 1 && (int)$aeV39Reg['versions'] === 1 && $aeW2 === [],
+    'V-39: an answer row and a trench-generated row on 306010005 (9 + 36) raise one warning (not a block) with the code, both row ids and quantities; rule registered v1 (014); cleared once the answer is «لا» (' . $aeW1Msg . ')');
 
 $aeAll = [':a' => $aeWo, ':b' => $aeWo2, ':c' => $aeWoY1, ':d' => $aeWoY2];
 $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b, :c, :d)')->execute($aeAll);
@@ -1131,7 +1145,7 @@ assertTrue($oiImpCode3 === 302 && abs((float)$oiC5['contractor_price'] - ($oiOld
 $pdo->prepare('UPDATE contract_items SET contractor_price = :c, consultant_price = :s, description = :d, unit = :u, category = :g, wo_types = :w WHERE id = :id')
     ->execute([':c' => $oiCat['contractor_price'], ':s' => $oiCat['consultant_price'], ':d' => $oiCat['description'], ':u' => $oiCat['unit'], ':g' => $oiCat['category'], ':w' => $oiCat['wo_types'], ':id' => $oiCat['id']]);
 $pdo->exec("DELETE FROM audit_events WHERE id > {$oiAudit0} AND event_type = 'boq.repriced' AND work_order_id = {$oiWo}");
-// #21 certificate / extract: OLAP values read-only + forced on save; VAT by rule; the fabricated «تعبئة ذكية» is gone
+// #21 certificate / extract: OLAP values read-only + forced on save; VAT optional (owner 2026-12-07: empty = rule, 0 kept); the fabricated «تعبئة ذكية» is gone
 $oiLcJob = $pdo->query("SELECT w.id FROM work_orders w JOIN olap_work_orders o ON o.wo_number = w.wo_number AND o.wo_type_code = w.wo_type AND o.contract_no = w.contract_no
     WHERE w.header_source = 'olap' AND w.operational_stage <> 'olap_header' AND w.deleted_at IS NULL AND w.status <> 'approved' AND o.extract_no IS NOT NULL AND o.current_party IS NOT NULL ORDER BY w.id LIMIT 1")->fetchColumn();
 assertTrue($oiLcJob !== false, '1.11 #21: an order with an OLAP extract exists in the test clone');
@@ -1140,19 +1154,36 @@ $oiLcOrder = $woRepo->findById($oiLcId);
 $oiLcOlap = $woRepo->findOlapJob($oiLcOrder);
 $oiLcBefore = $pdo->query('SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = ' . $oiLcId)->fetchColumn();
 $oiLog = hReq($baseUrl . '/orders/' . $oiLcId . '?tab=log', $oiCk);
-assertTrue($oiLcOlap !== null && !str_contains($oiLog['body'], 'name="extract_no"') && !str_contains($oiLog['body'], 'name="vat_rate"') && !str_contains($oiLog['body'], 'autofill-lifecycle-btn')
+assertTrue($oiLcOlap !== null && !str_contains($oiLog['body'], 'name="extract_no"') && str_contains($oiLog['body'], 'name="vat_rate"') && !str_contains($oiLog['body'], 'autofill-lifecycle-btn')
     && str_contains($oiLog['body'], 'value="' . htmlspecialchars((string)$oiLcOlap['extract_no'], ENT_QUOTES) . '"') && str_contains($oiLog['body'], 'رقم المستخلص (Extract) (من أولاب)')
     && str_contains($oiLog['body'], 'name="certificate_no"') && str_contains($oiLog['body'], '(لا يوجد في أولاب — يدوي)')
     && !str_contains($oiLog['body'], 'name="stage_owner"') && substr_count($oiLog['body'], 'name="payment_evidence_ref"') === 1,
-    '1.11 #21/#22: log tab — OLAP extract read-only, VAT by rule, certificate number typed (marked), stage owner from OLAP, one payment-reference field, no fabricated auto-fill');
+    '1.11 #21/#22: log tab — OLAP extract read-only, VAT an optional typed field, certificate number typed (marked), stage owner from OLAP, one payment-reference field, no fabricated auto-fill');
 $oiSave = hReq($baseUrl . '/orders/' . $oiLcId . '/lifecycle/save', $oiCk, ['_csrf_token' => $oiCsrf($oiLog['body']), 'extract_no' => 'X-999', 'extract_date' => '2020-01-01', 'vat_rate' => '5', 'certificate_no' => 'C-1']);
 $oiLcRow = $pdo->query('SELECT extract_no, extract_date, vat_rate, certificate_no FROM wo_financial_lifecycle WHERE work_order_id = ' . $oiLcId)->fetch();
 assertTrue($oiSave['code'] === 302 && is_array($oiLcRow) && (string)$oiLcRow['extract_no'] === (string)$oiLcOlap['extract_no']
-    && (string)$oiLcRow['extract_date'] === (string)($oiLcOlap['extract_date'] ?? '') && abs((float)$oiLcRow['vat_rate'] - CalculationEngine::DEFAULT_VAT_RATE) < 0.001 && $oiLcRow['certificate_no'] === 'C-1',
-    '1.11 #21: saving keeps the OLAP extract (' . $oiLcOlap['extract_no'] . ') over a posted value, VAT = rule, typed certificate number kept (' . json_encode($oiLcRow) . ')');
+    && (string)$oiLcRow['extract_date'] === (string)($oiLcOlap['extract_date'] ?? '') && abs((float)$oiLcRow['vat_rate'] - 5.0) < 0.001 && $oiLcRow['certificate_no'] === 'C-1',
+    '1.11 #21: saving keeps the OLAP extract (' . $oiLcOlap['extract_no'] . ') over a posted value, the typed VAT (5) saved, typed certificate number kept (' . json_encode($oiLcRow) . ')');
 $oiW = LifecycleRepository::withSources(['certificate_amount' => '1', 'vat_rate' => '5', 'notes' => 'n'], ['cert_date' => '2026-11-19', 'certificate_amount' => '1386336.30', 'extract_no' => null, 'extract_date' => '']);
-assertTrue($oiW['certificate_amount'] === '1386336.30' && $oiW['certificate_date'] === '2026-11-19' && !isset($oiW['extract_no']) && $oiW['notes'] === 'n' && (float)$oiW['vat_rate'] === CalculationEngine::DEFAULT_VAT_RATE,
-    '1.11 #21: withSources — OLAP values win, empty OLAP values do not, VAT by rule');
+assertTrue($oiW['certificate_amount'] === '1386336.30' && $oiW['certificate_date'] === '2026-11-19' && !isset($oiW['extract_no']) && $oiW['notes'] === 'n' && $oiW['vat_rate'] === '5',
+    '1.11 #21: withSources — OLAP values win, empty OLAP values do not, the typed VAT passes through');
+// VAT optional (owner 2026-12-07): empty → DEFAULT_VAT_RATE, explicit 0 → 0, 15 → 15, «abc» / 150 refused (nothing saved)
+$oiVat = static function (string $typed) use ($baseUrl, $oiLcId, $oiCk, $oiCsrf, $pdo): array {
+    $page = hReq($baseUrl . '/orders/' . $oiLcId . '?tab=log', $oiCk);
+    $r = hReq($baseUrl . '/orders/' . $oiLcId . '/lifecycle/save', $oiCk, ['_csrf_token' => $oiCsrf($page['body']), 'vat_rate' => $typed, 'certificate_no' => 'C-1']);
+    $after = hReq($baseUrl . '/orders/' . $oiLcId . '?tab=log', $oiCk);
+    return [$r['code'], (float)$pdo->query('SELECT vat_rate FROM wo_financial_lifecycle WHERE work_order_id = ' . $oiLcId)->fetchColumn(), $after['body']];
+};
+[$oiV1c, $oiV1] = $oiVat('');
+[$oiV2c, $oiV2] = $oiVat('0');
+[$oiV3c, $oiV3] = $oiVat('15');
+[$oiV4c, $oiV4, $oiV4b] = $oiVat('abc');
+[$oiV5c, $oiV5, $oiV5b] = $oiVat('150');
+assertTrue($oiV1c === 302 && abs($oiV1 - CalculationEngine::DEFAULT_VAT_RATE) < 0.001 && $oiV2c === 302 && abs($oiV2) < 0.001
+    && $oiV3c === 302 && abs($oiV3 - 15.0) < 0.001
+    && $oiV4c === 302 && abs($oiV4 - 15.0) < 0.001 && str_contains($oiV4b, 'قيمة «نسبة الضريبة» غير صحيحة')
+    && $oiV5c === 302 && abs($oiV5 - 15.0) < 0.001 && str_contains($oiV5b, 'لازم تكون من 0 لـ 100'),
+    'VAT optional: empty → ' . $oiV1 . ' (rule), 0 → ' . $oiV2 . ', 15 → ' . $oiV3 . ', «abc» refused (kept ' . $oiV4 . '), 150 refused (kept ' . $oiV5 . ')');
 // #22 stage owner = OLAP current party
 $oiSt = $pdo->query('SELECT operational_stage, stage_owner, stage_updated_at FROM work_orders WHERE id = ' . $oiLcId)->fetch();
 $oiStPost = hReq($baseUrl . '/orders/' . $oiLcId . '/stage/update', $oiCk, ['_csrf_token' => $oiCsrf($oiLog['body']), 'operational_stage' => (string)$oiSt['operational_stage'], 'stage_owner' => 'مكتوب يدوياً']);
@@ -1204,7 +1235,7 @@ assertTrue(!str_contains($oiT1['body'], 'name="manual_wo_number"') && $oiIntakeC
     '1.11 #1: the intake number field is hidden until an intake cannot read the number from the files (then shown on /today and /orders; nothing created)');
 $pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $oiWo, ':b' => $oiWoAp]);
 @unlink($oiCk);
-echo "PASS [Suite AG - Step 1.11 OLAP-sourced inputs (USER_INPUT_AUDIT «أ»)]: header / certificate / extract / stage owner from OLAP read-only, VAT & allowance by rule, scenario from the type dictionary, automatic repricing, number-only order creation, intake number on demand.\n";
+echo "PASS [Suite AG - Step 1.11 OLAP-sourced inputs (USER_INPUT_AUDIT «أ»)]: header / certificate / extract / stage owner from OLAP read-only, VAT optional (empty = rule, 0 kept), allowance by rule, scenario from the type dictionary, automatic repricing, number-only order creation, intake number on demand.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AH: Review of 1.11 / 1.12 (06bc5e0) — catalog writes need catalog.edit (defect 2), one server-side number
