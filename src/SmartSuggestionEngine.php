@@ -16,6 +16,22 @@ use PDO;
  */
 final class SmartSuggestionEngine
 {
+    /** Mandatory short rejection reasons (§4.2 & §7 Learning Engine) */
+    public const REJECTION_REASONS = [
+        'غير منفَّذ',
+        'مكرر',
+        'خارج نطاق الأمر',
+        'الكمية خطأ',
+    ];
+
+    /** Confidence tier numeric weights (§4.1 & §4.4 sorting) */
+    public const TIER_SCORES = [
+        'A' => 0.95,
+        'B' => 0.80,
+        'C' => 0.55,
+        'D' => 0.30,
+    ];
+
     /**
      * Official SEC Handbook §6 (Page 4) Exact Material Code <-> Work Item Mapping.
      * Supports both 7-digit (8114004) and leading-zero 8-digit (08114004) SAP codes.
@@ -199,6 +215,127 @@ final class SmartSuggestionEngine
         return $out;
     }
 
+    /**
+     * S-12: Warehouse Return Suggestions (المخطط/المصروف − المنفذ > 0 ← سطر مرتجع مقترح لتبويب المواد).
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $materials
+     * @return array<int, array{material_code:string,description:string,boq_code:string,disbursed_qty:float,executed_qty:float,suggested_return_qty:float,confidence_tier:string,source_id:string,reason:string}>
+     */
+    public static function buildReturnMaterialSuggestions(array $boqItems, array $materials): array
+    {
+        $boqByCode = [];
+        foreach ($boqItems as $b) {
+            $c = strtoupper(trim((string)$b['item_code']));
+            $boqByCode[$c] = round(($boqByCode[$c] ?? 0.0) + (float)$b['quantity'], 3);
+        }
+        $out = [];
+        foreach ($materials as $m) {
+            $mc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+            $disb = (float)($m['disbursed_qty'] ?? 0);
+            $ret = (float)($m['returned_qty'] ?? 0);
+            if ($mc === '' || $disb <= 0 || $ret > 0 || !isset(self::MATERIAL_TO_BOQ_MAP[$mc])) {
+                continue;
+            }
+            $boqCode = self::MATERIAL_TO_BOQ_MAP[$mc]['boq_code'];
+            $exec = $boqByCode[$boqCode] ?? 0.0;
+            if ($exec <= 0) {
+                continue;
+            }
+            $diff = round($disb - $exec, 3);
+            $isCable = str_starts_with($boqCode, '3040');
+            if ($diff > ($isCable ? 10.0 : 0.5)) {
+                $out[] = [
+                    'material_code'        => (string)$m['material_code'],
+                    'description'          => (string)($m['description'] ?? ''),
+                    'boq_code'             => $boqCode,
+                    'disbursed_qty'        => $disb,
+                    'executed_qty'         => $exec,
+                    'suggested_return_qty' => $diff,
+                    'confidence_tier'      => 'B',
+                    'source_id'            => 'S-12',
+                    'reason'               => "المصروف ({$disb}) − المنفذ بالبند {$boqCode} ({$exec}) = مرتجع مقترح ({$diff})",
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Records engineer feedback (applied / edited / rejected with mandatory short reason)
+     * into wo_suggestion_feedback + audit_events, and notifies LearningService if available.
+     */
+    public function recordFeedback(
+        int $workOrderId,
+        string $woType,
+        string $itemCode,
+        string $sourceId,
+        string $confidenceTier,
+        string $action,
+        ?string $rejectionReason,
+        float $suggestedQty,
+        ?float $finalQty,
+        string $sourceHash,
+        int $actorId,
+        string $actorRole
+    ): void {
+        if (!in_array($action, ['applied', 'edited', 'rejected'], true)) {
+            return;
+        }
+        if (!in_array($confidenceTier, ['A', 'B', 'C', 'D'], true)) {
+            $confidenceTier = 'B';
+        }
+        $cleanReason = $rejectionReason !== null ? trim($rejectionReason) : null;
+        if ($action === 'rejected' && ($cleanReason === null || $cleanReason === '')) {
+            throw new \InvalidArgumentException('يجب اختيار سبب الرفض من القائمة (غير منفَّذ، مكرر، خارج نطاق الأمر، الكمية خطأ).');
+        }
+
+        $stmt = $this->pdo->prepare("
+            INSERT INTO wo_suggestion_feedback (
+                work_order_id, wo_type, item_code, source_id, confidence_tier,
+                action, rejection_reason, suggested_qty, final_qty, source_hash, actor_id
+            ) VALUES (
+                :wo, :wt, :code, :sid, :tier,
+                :act, :reason, :sqty, :fqty, :shash, :uid
+            )
+        ");
+        $stmt->execute([
+            ':wo'     => $workOrderId,
+            ':wt'     => Helpers::strSub($woType, 0, 20),
+            ':code'   => Helpers::strSub(strtoupper(trim($itemCode)), 0, 40),
+            ':sid'    => Helpers::strSub($sourceId, 0, 30),
+            ':tier'   => $confidenceTier,
+            ':act'    => $action,
+            ':reason' => $cleanReason !== null ? Helpers::strSub($cleanReason, 0, 120) : null,
+            ':sqty'   => round($suggestedQty, 3),
+            ':fqty'   => $finalQty !== null ? round($finalQty, 3) : null,
+            ':shash'  => Helpers::strSub($sourceHash, 0, 64),
+            ':uid'    => $actorId,
+        ]);
+
+        $this->auditLogger->log(
+            $workOrderId,
+            'suggestion.' . $action,
+            $actorId,
+            $actorRole,
+            ['item_code' => $itemCode, 'source_id' => $sourceId, 'tier' => $confidenceTier, 'suggested_qty' => $suggestedQty],
+            ['final_qty' => $finalQty, 'rejection_reason' => $cleanReason],
+            $action === 'rejected'
+                ? "رفض المقترح {$itemCode} ({$sourceId}) — السبب: {$cleanReason}"
+                : "تطبيق/تعديل المقترح {$itemCode} ({$sourceId})"
+        );
+
+        // Hook into Continuous Learning Engine (Stage 8) whenever present
+        if (class_exists(LearningService::class)) {
+            $learner = new LearningService($this->pdo, $this->auditLogger);
+            if ($action === 'rejected' && $cleanReason !== null) {
+                $learner->onSuggestionRejected($woType, strtoupper(trim($itemCode)), $cleanReason, $actorId, $actorRole);
+            } elseif ($action === 'edited' && $finalQty !== null) {
+                $learner->onSuggestionEdited($woType, strtoupper(trim($itemCode)), $suggestedQty, $finalQty, $actorId, $actorRole);
+            }
+        }
+    }
+
     public function __construct(
         private readonly PDO $pdo,
         private readonly CatalogRepository $catalogRepo,
@@ -371,23 +508,84 @@ final class SmartSuggestionEngine
             $existingCodes[strtoupper(trim((string)$b['item_code']))] = (float)$b['quantity'];
         }
 
-        $candidates = []; // keyed by item_code to merge duplicates cleanly
-        $addCandidate = static function (string $code, float $qty, string $category, string $reason, string $sourceTag) use (&$candidates, $existingCodes): void {
+        $orderId = (int)($order['id'] ?? 0);
+        $woType = trim((string)($order['wo_type'] ?? ''));
+        $priceYear = PricingService::detectPriceYear($order);
+        $pricing = new PricingService($this->catalogRepo);
+
+        // Load previously rejected suggestions for this order (suppressed unless source_hash changed)
+        $rejectedHashes = [];
+        if ($orderId > 0) {
+            $rejStmt = $this->pdo->prepare("
+                SELECT item_code, source_hash FROM wo_suggestion_feedback
+                WHERE work_order_id = :wo AND action = 'rejected'
+            ");
+            $rejStmt->execute([':wo' => $orderId]);
+            foreach ($rejStmt->fetchAll() as $rj) {
+                $rejectedHashes[strtoupper((string)$rj['item_code']) . '|' . (string)$rj['source_hash']] = true;
+            }
+        }
+
+        // Load continuous-learning stats (type_stats) for B->C auto-downgrades and small-sample badges
+        $typeStatsByCode = [];
+        if ($woType !== '') {
+            $tsStmt = $this->pdo->prepare('SELECT * FROM type_stats WHERE wo_type = :wt');
+            $tsStmt->execute([':wt' => $woType]);
+            foreach ($tsStmt->fetchAll() as $tsr) {
+                $typeStatsByCode[strtoupper((string)$tsr['item_code'])] = $tsr;
+            }
+        }
+
+        $candidates = []; // keyed by resolved target item_code to merge duplicates cleanly
+        $addCandidate = static function (
+            string $code,
+            float $qty,
+            string $category,
+            string $reason,
+            string $sourceTag,
+            string $sourceId = 'S-01',
+            string $tier = 'B',
+            string $sourceRefLink = ''
+        ) use (&$candidates, $existingCodes, $typeStatsByCode): void {
             $code = strtoupper(trim($code));
             if ($qty <= 0 || isset($existingCodes[$code])) {
                 return;
             }
+            // Apply Learning Engine B->C auto-downgrade if flagged in type_stats (§7 #2)
+            $effectiveTier = $tier;
+            if ($effectiveTier === 'B' && !empty($typeStatsByCode[$code]['downgraded_to_c'])) {
+                $effectiveTier = 'C';
+                $reason .= ' · [تم خفض الفئة B←C تلقائياً بعد 3 رفضات متتالية]';
+            }
+
             if (!isset($candidates[$code])) {
                 $candidates[$code] = [
-                    'code'       => $code,
-                    'qty'        => round($qty, 3),
-                    'category'   => $category,
-                    'reason'     => $reason,
-                    'source_tag' => $sourceTag,
+                    'code'            => $code,
+                    'qty'             => round($qty, 3),
+                    'category'        => $category,
+                    'reason'          => $reason,
+                    'source_tag'      => $sourceTag,
+                    'source_id'       => $sourceId,
+                    'merged_sources'  => [$sourceId],
+                    'confidence_tier' => $effectiveTier,
+                    'source_ref_link' => $sourceRefLink !== '' ? $sourceRefLink : ('?tab=' . ($sourceTag === 'sap' ? 'materials' : ($sourceTag === 'ocr' ? 'documents' : 'quantities'))),
                 ];
             } else {
-                // Keep the higher-confidence or summed quantity cleanly without double-counting identical sources
-                if ($candidates[$code]['source_tag'] === $sourceTag) {
+                if (!in_array($sourceId, $candidates[$code]['merged_sources'], true)) {
+                    // Merge from two distinct sources into 1 card & upgrade confidence tier by 1 (§4.4)
+                    // Never upgrade to A unless one of the sources is already A (vector+formula)
+                    $candidates[$code]['merged_sources'][] = $sourceId;
+                    $candidates[$code]['reason'] .= ' + ' . $reason;
+                    $curT = $candidates[$code]['confidence_tier'];
+                    if ($curT === 'C' || $effectiveTier === 'C') {
+                        $candidates[$code]['confidence_tier'] = 'B';
+                    } elseif ($curT === 'A' || $effectiveTier === 'A') {
+                        $candidates[$code]['confidence_tier'] = 'A';
+                    }
+                    if ($qty > $candidates[$code]['qty']) {
+                        $candidates[$code]['qty'] = round($qty, 3);
+                    }
+                } elseif ($candidates[$code]['source_tag'] === $sourceTag) {
                     $candidates[$code]['qty'] = round($candidates[$code]['qty'] + $qty, 3);
                     $candidates[$code]['reason'] .= ' + ' . $reason;
                 }
@@ -410,12 +608,11 @@ final class SmartSuggestionEngine
         }
 
         // -----------------------------------------------------------------
-        // 1. SAP Materials -> Direct SEC Execution Works (§6 Exact Table + Semantic Fallback)
+        // 1. S-01 / S-11: SAP Materials -> Direct SEC Execution Works (§6 Exact Table + MAT GROUP + Semantic)
         // -----------------------------------------------------------------
-        $woType = trim((string)($order['wo_type'] ?? ''));
-        $priceYear = CatalogRepository::detectPriceYear($order);
         $mvTermCountFromSap = 0.0;
         $hasMvCable = false;
+        $detectedMvSizes = [];
 
         foreach ($allMats as $mc => $m) {
             $mcStr = (string)$mc;
@@ -425,88 +622,119 @@ final class SmartSuggestionEngine
             if ($net <= 0) {
                 continue;
             }
+            if (str_contains($desc, '15KV') || str_contains($desc, '13.8') || $normCode === '8114004' || $normCode === '8113005') {
+                if (str_contains($desc, '500') || $normCode === '8114004') {
+                    $detectedMvSizes['500'] = true;
+                }
+                if (str_contains($desc, '300')) {
+                    $detectedMvSizes['300'] = true;
+                }
+                if (str_contains($desc, '185') || $normCode === '8113005') {
+                    $detectedMvSizes['185'] = true;
+                }
+            }
 
-            // 1A. Official SEC Handbook §6 Exact Material-Code Mapping
+            // 1A. Official SEC Handbook §6 Exact Material-Code Mapping (S-01 / S-11)
             if (isset(self::MATERIAL_TO_BOQ_MAP[$normCode])) {
                 $mapEntry = self::MATERIAL_TO_BOQ_MAP[$normCode];
                 $excludedTypes = $mapEntry['exclude_wo_types'] ?? [];
                 if (in_array($woType, $excludedTypes, true)) {
-                    // Per SEC Handbook §6: Meter orders 401 & 801 do NOT bill LV cable pulling!
                     continue;
                 }
                 $boqCode = $mapEntry['boq_code'];
+                $srcId = ($normCode === '8121156') ? 'S-11' : 'S-01';
                 if ($boqCode === '304010202' || $boqCode === '304010203') {
                     $hasMvCable = true;
                 }
                 if ($boqCode === '305020402' || $boqCode === '305020405') {
                     $mvTermCountFromSap += $net;
                 }
-                $addCandidate($boqCode, $net, 'ربط رسمي من كشف المواد (SAP)', "مادة {$mc} ← {$mapEntry['label']} (صافي {$net})", 'sap');
+                $addCandidate($boqCode, $net, 'ربط رسمي من كشف المواد (SAP)', "مادة {$mcStr} × {$net} ← {$mapEntry['label']} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials');
                 continue;
             }
 
-            // 1A-2. SEC YSMS0H9 MAT GROUP Fallback (maps unseen material codes via 7-digit MAT GROUP prefix)
+            // 1A-2. SEC YSMS0H9 MAT GROUP Fallback (S-01)
             $matNoteStr = (string)($m['notes'] ?? '') . ' ' . $desc;
             if (preg_match('/(1010[1-3]0[12])\d{3}/', $matNoteStr, $mgm) && isset(self::MAT_GROUP_TO_BOQ_MAP[$mgm[1]])) {
                 $mgEntry = self::MAT_GROUP_TO_BOQ_MAP[$mgm[1]];
-                $addCandidate($mgEntry['boq_code'], $net, 'ربط تلقائي عبر كود المجموعة (MAT GROUP)', "مادة {$mc} · مجموعة {$mgm[0]} ← {$mgEntry['label']} (صافي {$net})", 'sap');
+                if (!(in_array($woType, ['401', '801'], true) && $mgEntry['boq_code'] === '304010101')) {
+                    $addCandidate($mgEntry['boq_code'], $net, 'ربط تلقائي عبر كود المجموعة (MAT GROUP)', "مادة {$mcStr} · مجموعة {$mgm[0]} ← {$mgEntry['label']} (صافي {$net})", 'sap', 'S-01', 'B', '?tab=materials');
+                }
                 continue;
             }
 
-            // 1B. Semantic Description Fallback (for unlisted SAP material codes)
+            // 1B. Semantic Description Fallback (S-01 + S-03 equipment bundles)
             if (str_contains($desc, 'CABLE') && (str_contains($desc, '15KV') || str_contains($desc, '13.8') || str_contains($desc, '33KV'))) {
                 $hasMvCable = true;
                 $cCode = (str_contains($desc, '500') || str_contains($desc, '300')) ? '304010202' : '304010201';
-                $addCandidate($cCode, $net, 'مقترح بالوصف من المواد (يحتاج تأكيد)', "مادة SAP ({$mc}): كابل ج.متوسط بصافي {$net}م", 'sap');
+                $addCandidate($cCode, $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): كابل ج.متوسط بصافي {$net}م", 'sap', 'S-01', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'CABLE') && (str_contains($desc, '1KV') || str_contains($desc, '600V') || str_contains($desc, '4X') || str_contains($desc, '4C'))) {
                 if (!in_array($woType, ['401', '801'], true)) {
                     $cCode = str_contains($desc, '300') ? '304010102' : '304010101';
-                    $addCandidate($cCode, $net, 'مقترح بالوصف من المواد (يحتاج تأكيد)', "مادة SAP ({$mc}): كابل ج.منخفض بصافي {$net}م", 'sap');
+                    $addCandidate($cCode, $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): كابل ج.منخفض بصافي {$net}م", 'sap', 'S-01', 'B', '?tab=materials');
                 }
             } elseif ((str_contains($desc, 'JOINT') || str_contains($desc, 'SPLICE')) && (str_contains($desc, '15KV') || str_contains($desc, '500') || str_contains($desc, '300'))) {
-                $addCandidate('305020102', $net, 'مقترح بالوصف من المواد (يحتاج تأكيد)', "مادة SAP ({$mc}): وصلة ج.متوسط بصافي {$net}", 'sap');
+                $isTrans = str_contains($desc, 'TRANS') || str_contains($desc, 'انتقال');
+                $addCandidate($isTrans ? '305020201' : '305020102', $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): وصلة ج.متوسط بصافي {$net}", 'sap', $isTrans ? 'S-11' : 'S-01', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'TERM KIT') || (str_contains($desc, 'TERMINATION') && str_contains($desc, '15KV'))) {
                 $mvTermCountFromSap += $net;
-                $addCandidate('305020402', $net, 'مقترح بالوصف من المواد (يحتاج تأكيد)', "مادة SAP ({$mc}): نهاية ج.متوسط بصافي {$net}", 'sap');
+                $addCandidate('305020402', $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): نهاية ج.متوسط بصافي {$net}", 'sap', 'S-01', 'B', '?tab=materials');
             } elseif ((str_contains($desc, 'DUCT') || str_contains($desc, 'PVC') || str_contains($desc, 'CONDUIT')) && str_contains($desc, '6')) {
-                $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mc}): مواسير 6 بوصة بصافي {$net}", 'sap');
+                $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
                 $pillarCode = $priceYear === 2021 ? '309010515' : '308010515';
-                $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mc}): تركيب كابينة توزيع ({$net})", 'sap');
-                $addCandidate('102000002', $net, 'بند فني إضافي ملازم (GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules');
+                $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): تركيب كابينة توزيع ({$net})", 'sap', 'S-01', 'B', '?tab=materials');
+                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'TRANSFORMER') || str_contains($desc, 'PACKAGE SUB') || str_contains($desc, 'محول')) {
                 $txCode  = $priceYear === 2021 ? '308020101' : '307020101';
                 $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
-                $addCandidate($txCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mc}): تركيب محول/محطة ({$net})", 'sap');
-                $addCandidate($grdCode, $net, 'بند فني إضافي ملازم (تأريض SEC-08)', "تأريض {$net} محطة/محول وفق نموذج SEC-08", 'rules');
-                $addCandidate('102000002', $net, 'بند فني إضافي ملازم (GIS)', "رفع مساحي GIS لـ {$net} محطة/محول أرضي", 'rules');
+                $addCandidate($txCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): تركيب محول/محطة ({$net})", 'sap', 'S-01', 'B', '?tab=materials');
+                $addCandidate($grdCode, $net, 'حزمة بنود متلازمة (S-03 / تأريض SEC-08)', "تأريض {$net} محطة/محول وفق نموذج SEC-08", 'rules', 'S-03', 'B', '?tab=materials');
+                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} محطة/محول أرضي", 'rules', 'S-06', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'RMU') || str_contains($desc, 'RING MAIN')) {
                 $rmuCode = $priceYear === 2021 ? '309020101' : '308020101';
                 $baseCode = $priceYear === 2021 ? '308020101' : '307020101';
                 $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
-                $addCandidate($rmuCode, $net, 'بنود من المواد (SAP)', "مادة SAP ({$mc}): تركيب RMU ({$net}) — قائمة {$priceYear}", 'sap');
-                $addCandidate($baseCode, $net, 'مقترح مرتبط بمعدة (يحتاج تأكيد)', "قاعدة خرسانية لـ {$net} وحدة RMU (قائمة {$priceYear})", 'rules');
-                $addCandidate($grdCode, $net, 'مقترح مرتبط بمعدة (يحتاج تأكيد)', "تأريض {$net} وحدة RMU (قائمة {$priceYear})", 'rules');
-                $addCandidate('102000002', $net, 'بند فني إضافي ملازم (GIS)', "رفع مساحي GIS لـ {$net} وحدة RMU", 'rules');
+                $addCandidate($rmuCode, $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): تركيب RMU ({$net}) — قائمة {$priceYear}", 'sap', 'S-01', 'B', '?tab=materials');
+                $addCandidate($baseCode, $net, 'حزمة بنود متلازمة (S-03)', "قاعدة خرسانية لـ {$net} وحدة RMU (قائمة {$priceYear})", 'rules', 'S-03', 'B', '?tab=materials');
+                $addCandidate($grdCode, $net, 'حزمة بنود متلازمة (S-03)', "تأريض {$net} وحدة RMU (قائمة {$priceYear})", 'rules', 'S-03', 'B', '?tab=materials');
+                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} وحدة RMU", 'rules', 'S-06', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'METER BOX') || str_contains($desc, 'صندوق عداد')) {
                 if ($priceYear === 2026) {
-                    $addCandidate('507000001', $net, 'قاعدة العدادات (4400023690)', "تأريض صناديق العدادات = عدد الصناديق ({$net}) — راجع إذا كانت التربة صخرية", 'rules');
+                    $addCandidate('507000001', $net, 'قاعدة العدادات (4400023690)', "تأريض صناديق العدادات = عدد الصناديق ({$net})", 'rules', 'S-03', 'B', '?tab=materials');
                 }
-                $addCandidate('102000003', $net, 'بند فني إضافي ملازم (GIS)', "رفع مساحي GIS لـ {$net} عداد", 'rules');
+                $addCandidate('102000003', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} عداد", 'rules', 'S-06', 'B', '?tab=materials');
             }
         }
 
-        // Meter WO Type GIS auto-suggestion
+        // S-11: Transitional Joint (305020201) when two distinct MV cable sizes exist on the same order
+        if (count($detectedMvSizes) >= 2 && !isset($candidates['305020201']) && !isset($existingCodes['305020201'])) {
+            $sizesList = implode(' و ', array_keys($detectedMvSizes));
+            $addCandidate('305020201', 1.0, 'وصلة انتقالية (S-11)', "وجود مقاسي كابل جهد متوسط ({$sizesList} مم²) على نفس الأمر ← مراجعة الوصلة الانتقالية 305020201", 'sap', 'S-11', 'B', '?tab=materials');
+        }
+
+        // S-03: Paired Equipment Bundles inferred directly from existing BOQ equipment (V-29 -> S-03)
+        foreach ($existingCodes as $eCode => $eQty) {
+            $ec = (string)$eCode;
+            if (in_array($ec, ['308020101', '309020101'], true) || str_starts_with($ec, '30303') || str_starts_with($ec, '30304')) {
+                $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
+                $addCandidate($grdCode, $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-03)', "البند {$ec} × {$eQty} يستلزم تأريض معدة ({$grdCode})", 'rules', 'S-03', 'B', '?tab=boq');
+                $addCandidate('102000002', $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-06)', "البند {$ec} × {$eQty} يستلزم رفع مساحي GIS", 'rules', 'S-06', 'B', '?tab=boq');
+            }
+        }
+
+        // Meter WO Type GIS auto-suggestion (S-06)
         if (in_array($woType, ['401', '402', '801', '804'], true) && !isset($candidates['102000003'])) {
-            $addCandidate('102000003', 1.0, 'بند فني إضافي ملازم (أمر عداد)', "رفع مساحي GIS للعداد لأمر النوع {$woType} (أكّد عدد العدادات)", 'rules');
+            $addCandidate('102000003', 1.0, 'بند فني إضافي ملازم (S-06)', "رفع مساحي GIS للعداد لأمر النوع {$woType} (أكّد عدد العدادات)", 'rules', 'S-06', 'B', '?tab=boq');
         }
 
         // -----------------------------------------------------------------
-        // 2. AutoCAD Sketch OCR -> SP Joints, 9X5P Crossing Ducts & Scanned Lab Certificate PDFs
+        // 2. AutoCAD Sketch OCR -> SP Joints, 9X5P Crossing Ducts (S-10: Class A), Balady Permits (S-07: Class A) & Lab Cert PDF (Class B)
         // -----------------------------------------------------------------
         $spFromOcr = 0;
         $crossingPipeM = 0.0;
         $labCertItems = [];
+        $uniquePermits = 0;
         foreach ($ocrResults as $o) {
             $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
             foreach ($items as $it) {
@@ -517,35 +745,43 @@ final class SmartSuggestionEngine
                     $crossingPipeM += (float)$m[1];
                 } elseif (preg_match('/^LAB_CERT:\s*(3070\d{5})=(\d+)/', $ctx, $m)) {
                     $labCertItems[$m[1]] = (float)$m[2];
+                } elseif (preg_match('/^PERMITS:\s*unique=(\d+)/', $ctx, $m)) {
+                    $uniquePermits += (int)$m[1];
                 }
             }
         }
-        if ($spFromOcr > 0 && !isset($candidates['305020102'])) {
-            $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (يحتاج تأكيد)', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي", 'ocr');
+        if ($spFromOcr > 0) {
+            $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (K-03)', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي المتجه", 'ocr', 'S-01', 'A', '?tab=documents');
         }
         if ($crossingPipeM > 0) {
-            $addCandidate('302010002', round($crossingPipeM, 2), 'مشتق من رموز العبور (9X*P)', "مجموع أطوال مواسير العبور بالكروكي = {$crossingPipeM}م — راجع المقاس 6\"/4\"", 'ocr');
+            $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (9X*P) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'A', '?tab=documents');
         }
-        // Highest-priority exact lab test items extracted directly from a scanned Lab Certificate PDF!
+        if ($uniquePermits > 0 && in_array($woType, ['402', '430', '441', '460'], true)) {
+            $permitCode = $priceYear === 2021 ? '311000001' : '310000001';
+            if ($this->catalogRepo->findByCodeAnyYear($permitCode) !== null) {
+                $addCandidate($permitCode, (float)$uniquePermits, 'تصاريح مقروءة من المرفقات (S-07)', "تم رصد {$uniquePermits} تصريح حفر فريد من مرفقات بلدي", 'ocr', 'S-07', 'A', '?tab=documents');
+            }
+        }
+        // Scanned Lab Certificate PDF direct extraction = Class B (verified document read)
         foreach ($labCertItems as $lcCode => $lcQty) {
-            $addCandidate((string)$lcCode, $lcQty, 'مستخرج مباشرة من شهادة المختبر PDF', "قراءة دقيقة من شهادة المختبر المرفقة: {$lcQty} عينة/اختبار", 'ocr');
+            $addCandidate((string)$lcCode, $lcQty, 'شهادة المختبر المرفقة PDF (B)', "قراءة مباشرة من شهادة المختبر المرفقة: {$lcQty} عينة/اختبار", 'ocr', 'S-05', 'B', '?tab=documents');
         }
 
         // -----------------------------------------------------------------
-        // 3. Contract-Year Specific MV Cable Tests (§9-9: 2026=310000020/23 vs 2021=311000016/18)
+        // 3. Contract-Year Specific MV Cable Tests (K-07 / S-03: 2026=310000020/23 vs 2021=311000016/18)
         // -----------------------------------------------------------------
-        $mvTermsInBoq = $existingCodes['305020402'] ?? ($existingCodes['305020401'] ?? 0.0);
+        $mvTermsInBoq = ($existingCodes['305020402'] ?? 0.0) + ($existingCodes['305020401'] ?? 0.0) + ($existingCodes['305020405'] ?? 0.0);
         $effectiveTerms = $mvTermsInBoq > 0 ? $mvTermsInBoq : $mvTermCountFromSap;
         $mvTestQty = $effectiveTerms >= 2 ? (float)max(1, (int)floor($effectiveTerms / 2)) : ($hasMvCable ? 1.0 : 0.0);
         if ($mvTestQty > 0) {
-            $vlfCode = $priceYear === 2021 ? '311000016' : '310000020';
-            $pdCode  = $priceYear === 2021 ? '311000018' : '310000023';
-            $addCandidate($vlfCode, $mvTestQty, "اختبارات تشغيلية ({$priceYear} — يحتاج تأكيد)", "اختبار كابل ضغط متوسط VLF/موجات: {$mvTestQty} مسار (بلا مستند اختبار — أكّد العدد أو ألغِ)", 'rules');
-            $addCandidate($pdCode, $mvTestQty, "اختبارات تشغيلية ({$priceYear} — يحتاج تأكيد)", "اختبار التفريغ الجزئي PD لكابل الجهد المتوسط: {$mvTestQty} مسار (يحتاج تأكيد من تقرير الاختبار)", 'rules');
+            $vlfCode = PricingService::resolveMvTestCodeForOrder($order, false);
+            $pdCode  = PricingService::resolveMvTestCodeForOrder($order, true);
+            $addCandidate($vlfCode, $mvTestQty, "اختبارات تشغيلية (S-03 · عقد {$priceYear})", "اختبار كابل ضغط متوسط VLF/موجات: {$mvTestQty} مسار (تأكد من محاضر الاختبار)", 'rules', 'S-03', 'B', '?tab=quantities');
+            $addCandidate($pdCode, $mvTestQty, "اختبارات تشغيلية (S-03 · عقد {$priceYear})", "اختبار التفريغ الجزئي PD لكابل الجهد المتوسط: {$mvTestQty} مسار (تأكد من التقرير)", 'rules', 'S-03', 'B', '?tab=quantities');
         }
 
         // -----------------------------------------------------------------
-        // 4. Soil & Asphalt Lab Tests (suggested with explicit review tag — never silent!)
+        // 4. S-05: Unreferenced Soil & Asphalt Lab Ratios -> Strictly Class C (Phase 0 Decision #4)
         // -----------------------------------------------------------------
         $asphaltM = 0.0;
         $tileM = 0.0;
@@ -562,83 +798,137 @@ final class SmartSuggestionEngine
         }
         if ($totalTrenchM >= 50.0) {
             $soilTests = (float)max(1, (int)ceil($totalTrenchM / 100.0));
-            $addCandidate('307010005', $soilTests, 'مختبر مقترح (يُؤكّد من شهادة المختبر)', "تقدير أولي دك تربة (1/100م × " . round($totalTrenchM, 1) . "م = {$soilTests}) — طابق مع شهادة المختبر", 'rules');
+            $addCandidate('307010005', $soilTests, 'تقدير مختبر من طول الحفر (S-05 · فئة C بلا مرجع)', "تقدير أولي دك تربة (1/100م × " . round($totalTrenchM, 1) . "م = {$soilTests}) — بلا مرجع موثق؛ طابق مع شهادة المختبر", 'rules', 'S-05', 'C', '?tab=quantities');
         }
         if ($asphaltM >= 50.0) {
             $asphaltTests = (float)max(1, (int)ceil($asphaltM / 400.0));
-            $addCandidate('307040001', $asphaltTests, 'مختبر مقترح (يُؤكّد من شهادة المختبر)', "تقدير أولي قوالب إسفلت (1/400م × " . round($asphaltM, 1) . "م = {$asphaltTests}) — طابق مع شهادة المختبر", 'rules');
-            $addCandidate('307020001', $asphaltTests, 'مختبر مقترح (يُؤكّد من شهادة المختبر)', "تقييم رش MC1/RC2 ({$asphaltTests} موقع) — طابق مع شهادة المختبر", 'rules');
+            $addCandidate('307040001', $asphaltTests, 'تقدير مختبر من طول الحفر (S-05 · فئة C بلا مرجع)', "تقدير أولي قوالب إسفلت (1/400م × " . round($asphaltM, 1) . "م = {$asphaltTests}) — طابق مع شهادة المختبر", 'rules', 'S-05', 'C', '?tab=quantities');
+            $addCandidate('307020001', $asphaltTests, 'تقدير مختبر من طول الحفر (S-05 · فئة C بلا مرجع)', "تقييم رش MC1/RC2 ({$asphaltTests} موقع) — طابق مع شهادة المختبر", 'rules', 'S-05', 'C', '?tab=quantities');
             if ($asphaltM >= 200.0) {
                 $marshallQty = (float)max(1, (int)ceil($asphaltM / 650.0));
-                $addCandidate('307040002', $marshallQty, 'مختبر فني إضافي (يُؤكّد من شهادة المختبر)', "تعيين نسبة الإسفلت والتدرج الحبيبي ({$marshallQty} عينة)", 'rules');
-                $addCandidate('307040003', $marshallQty, 'مختبر فني إضافي (يُؤكّد من شهادة المختبر)', "اختبار مارشال للخلطة الإسفلتية ({$marshallQty} عينة)", 'rules');
+                $addCandidate('307040002', $marshallQty, 'تقدير مختبر فني إضافي (S-05 · فئة C)', "تعيين نسبة الإسفلت والتدرج الحبيبي ({$marshallQty} عينة)", 'rules', 'S-05', 'C', '?tab=quantities');
+                $addCandidate('307040003', $marshallQty, 'تقدير مختبر فني إضافي (S-05 · فئة C)', "اختبار مارشال للخلطة الإسفلتية ({$marshallQty} عينة)", 'rules', 'S-05', 'C', '?tab=quantities');
             }
         }
         if ($tileM >= 10.0) {
-            $addCandidate('307020002', 1.0, 'مختبر فني إضافي (بلاط وبردورات)', 'تقييم بلاط الأرصفة والبردورات (طابق مع شهادة المختبر)', 'rules');
-            $addCandidate('307030001', 1.0, 'مختبر فني إضافي (خرسانة)', 'اختبار هبوط الخرسانة لأعمال البلاط/الصبات', 'rules');
+            $addCandidate('307020002', 1.0, 'تقدير مختبر فني إضافي (S-05 · فئة C)', 'تقييم بلاط الأرصفة والبردورات (طابق مع شهادة المختبر)', 'rules', 'S-05', 'C', '?tab=quantities');
+            $addCandidate('307030001', 1.0, 'تقدير مختبر فني إضافي (S-05 · فئة C)', 'اختبار هبوط الخرسانة لأعمال البلاط/الصبات', 'rules', 'S-05', 'C', '?tab=quantities');
         }
 
         // -----------------------------------------------------------------
-        // 4B. Empirical Historical Co-Occurrence Rules (mined from 60 real SEC completion certificates!)
-        //     Boosts accuracy for 401, 402, 441, 442, 467, 801, 802 orders cleanly!
+        // 4B. S-04: Empirical Historical Co-Occurrence Rules (type_stats DB + 60-certificate JSON, Class C)
         // -----------------------------------------------------------------
-        $histRule = self::historicalRulesForType($woType);
-        if ($histRule !== null) {
-            $sampleCnt = (int)($histRule['sample_orders'] ?? 0);
-            $histAdded = 0;
-            foreach ((array)($histRule['recommended_items'] ?? []) as $hi) {
-                $hCode = (string)($hi['item_code'] ?? '');
-                $hPct  = (float)($hi['frequency_pct'] ?? 0);
-                if ($hCode === '' || $hPct < 70.0) {
-                    continue;
+        $histItems = [];
+        $sampleCnt = 0;
+        if ($typeStatsByCode !== []) {
+            foreach ($typeStatsByCode as $tsCode => $tsRow) {
+                $sampleCnt = max($sampleCnt, (int)$tsRow['sample_orders']);
+                if ((float)$tsRow['frequency_pct'] >= 70.0) {
+                    $histItems[] = [
+                        'item_code'     => (string)$tsCode,
+                        'frequency_pct' => (float)$tsRow['frequency_pct'],
+                        'avg_qty'       => max(1.0, round((float)$tsRow['avg_qty'], 2)),
+                        'samples'       => (int)$tsRow['sample_orders'],
+                    ];
                 }
-                // Respect SEC Handbook §6: NEVER suggest LV cable pulling 304010101 on Meter WO 401/801
-                if (in_array($woType, ['401', '801'], true) && $hCode === '304010101') {
-                    continue;
+            }
+        }
+        if ($histItems === []) {
+            $histRule = self::historicalRulesForType($woType);
+            if ($histRule !== null) {
+                $sampleCnt = (int)($histRule['sample_orders'] ?? 0);
+                foreach ((array)($histRule['recommended_items'] ?? []) as $hi) {
+                    $histItems[] = [
+                        'item_code'     => (string)($hi['item_code'] ?? ''),
+                        'frequency_pct' => (float)($hi['frequency_pct'] ?? 0),
+                        'avg_qty'       => 1.0,
+                        'samples'       => $sampleCnt,
+                    ];
                 }
-                if (isset($existingCodes[$hCode]) || isset($candidates[$hCode])) {
-                    continue;
-                }
-                $addCandidate(
-                    $hCode,
-                    1.0,
-                    "تعلم تاريخي ({$sampleCnt} معاملة نوع {$woType})",
-                    "بند متكرر بنسبة {$hPct}% في {$sampleCnt} معاملة مكتملة سابقة للنوع {$woType} — أكّد الكمية أو تجاهل",
-                    'rules'
-                );
-                $histAdded++;
-                if ($histAdded >= 4) {
-                    break;
-                }
+            }
+        }
+        $histAdded = 0;
+        foreach ($histItems as $hi) {
+            $hCode = (string)$hi['item_code'];
+            $hPct  = (float)$hi['frequency_pct'];
+            $hSamp = (int)$hi['samples'];
+            if ($hCode === '' || $hPct < 70.0) {
+                continue;
+            }
+            if (in_array($woType, ['401', '801'], true) && $hCode === '304010101') {
+                continue;
+            }
+            if (isset($existingCodes[$hCode]) || isset($candidates[$hCode])) {
+                continue;
+            }
+            $smallSampleTxt = $hSamp < 5 ? ' · [عينة صغيرة]' : '';
+            $addCandidate(
+                $hCode,
+                (float)$hi['avg_qty'],
+                "تعلم تاريخي (S-04 · {$hSamp} معاملة نوع {$woType})" . $smallSampleTxt,
+                "بند متكرر بنسبة {$hPct}% في {$hSamp} معاملة مكتملة سابقة للنوع {$woType}{$smallSampleTxt}",
+                'rules',
+                'S-04',
+                'C',
+                '?tab=review'
+            );
+            $histAdded++;
+            if ($histAdded >= 4) {
+                break;
             }
         }
 
         // -----------------------------------------------------------------
-        // 5. Enrich with real SEC catalog prices (bound to order's contract year 2026 vs 2021)
+        // 5. Enrich via unified PricingService + Rejection Suppression + §4.4 Priority Sorting
         // -----------------------------------------------------------------
         $results = [];
         foreach ($candidates as $code => $cand) {
             $codeStr = (string)$code;
-            $ci = $this->catalogRepo->findByCodeAnyYear($codeStr);
-            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
-            $sPrice = $ci !== null ? CatalogRepository::resolveConsultantPriceForOrder($ci, $order) : null;
-            $estTot = $cPrice !== null ? round($cand['qty'] * $cPrice, 2) : 0.0;
+            $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند مقترح {$codeStr}", 'EA');
+            $targetCode = $resolved['target_code'] !== '' ? $resolved['target_code'] : $codeStr;
+            if (isset($existingCodes[$targetCode])) {
+                continue;
+            }
+            $sourceHash = sha1((string)$cand['source_id'] . '|' . $targetCode . '|' . number_format((float)$cand['qty'], 2, '.', ''));
+            if (isset($rejectedHashes[$targetCode . '|' . $sourceHash]) || isset($rejectedHashes[$codeStr . '|' . $sourceHash])) {
+                continue;
+            }
+
+            $cPrice = $resolved['contractor_price'];
+            $sPrice = $resolved['consultant_price'];
+            $estTot = $cPrice !== null ? round((float)$cand['qty'] * $cPrice, 2) : 0.0;
+            $tier = (string)$cand['confidence_tier'];
+            $score = self::TIER_SCORES[$tier] ?? 0.55;
+            // §4.4 Sorting formula: financial_impact * (1 - confidence)
+            $priorityScore = round($estTot * (1.0 - $score), 2);
 
             $results[] = [
-                'key'                   => $codeStr,
+                'key'                   => $targetCode,
                 'category'              => $cand['category'],
-                'item_code'             => $codeStr,
-                'description'           => $ci !== null ? (string)$ci['description'] : "بند مقترح {$codeStr}",
-                'unit'                  => $ci !== null ? (string)$ci['unit'] : 'EA',
+                'item_code'             => $targetCode,
+                'description'           => $resolved['description'] ?? "بند مقترح {$targetCode}",
+                'unit'                  => $resolved['unit'] ?? 'EA',
                 'quantity'              => $cand['qty'],
                 'contractor_unit_price' => $cPrice,
                 'consultant_unit_price' => $sPrice,
                 'estimated_total'       => $estTot,
                 'reason'                => $cand['reason'],
                 'source_tag'            => $cand['source_tag'],
+                'source_id'             => $cand['source_id'],
+                'merged_sources'        => $cand['merged_sources'],
+                'confidence_tier'       => $tier,
+                'confidence_score'      => $score,
+                'priority_score'        => $priorityScore,
+                'source_ref_link'       => $cand['source_ref_link'],
+                'source_hash'           => $sourceHash,
+                'small_sample_badge'    => str_contains((string)$cand['category'], 'عينة صغيرة'),
             ];
         }
+
+        usort($results, static function (array $a, array $b): int {
+            $cmp = ($b['priority_score'] <=> $a['priority_score']);
+            return $cmp !== 0 ? $cmp : ($b['estimated_total'] <=> $a['estimated_total']);
+        });
 
         return $results;
     }
@@ -663,31 +953,53 @@ final class SmartSuggestionEngine
         $applied = 0;
         $totalVal = 0.0;
 
+        $pricing = new PricingService($this->catalogRepo);
         foreach ($suggestions as $s) {
             if ($onlyCode !== null && strtoupper($onlyCode) !== strtoupper((string)$s['item_code'])) {
                 continue;
             }
             $code = (string)$s['item_code'];
-            $qty = ($onlyCode !== null && $customQty !== null && $customQty > 0) ? round($customQty, 3) : (float)$s['quantity'];
-            $ci = $this->catalogRepo->findByCodeAnyYear($code);
-            $cPrice = $ci !== null ? CatalogRepository::resolvePriceForOrder($ci, $order) : null;
-            $sPrice = $ci !== null ? CatalogRepository::resolveConsultantPriceForOrder($ci, $order) : null;
+            $suggestedQty = (float)$s['quantity'];
+            $isEdited = ($onlyCode !== null && $customQty !== null && $customQty > 0 && abs($customQty - $suggestedQty) > 0.001);
+            $qty = ($onlyCode !== null && $customQty !== null && $customQty > 0) ? round($customQty, 3) : $suggestedQty;
+            $resolved = $pricing->resolveItemForOrder($code, $order, (string)$s['description'], (string)$s['unit']);
+            $cPrice = $resolved['contractor_price'];
+            $sPrice = $resolved['consultant_price'];
+            $tier = (string)($s['confidence_tier'] ?? 'B');
 
             $this->boqRepo->addItem($orderId, [
-                'contract_item_id'      => $ci !== null ? (int)$ci['id'] : null,
-                'item_code'             => $code,
-                'description'           => (string)$s['description'],
-                'unit'                  => (string)$s['unit'],
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'] !== '' ? $resolved['target_code'] : $code,
+                'description'           => $resolved['description'] ?? (string)$s['description'],
+                'unit'                  => $resolved['unit'] ?? (string)$s['unit'],
                 'quantity'              => $qty,
                 'contractor_unit_price' => $cPrice,
                 'consultant_unit_price' => $sPrice,
                 'source'                => in_array((string)$s['source_tag'], ['sap', 'ocr', 'rules'], true) ? (string)$s['source_tag'] : 'rules',
+                'confidence_tier'       => $tier,
                 'verification_state'    => $verificationState === 'auto_extracted' ? 'auto_extracted' : 'user_reviewed',
                 'source_ref'            => $verificationState === 'auto_extracted'
                     ? 'استنتاج تلقائي من المرفقات (' . (string)$s['category'] . ')'
                     : 'مقترح ذكي مؤكد بشرياً (' . (string)$s['category'] . ')',
                 'notes'                 => (string)$s['reason'],
             ], $userId);
+
+            if ($verificationState !== 'auto_extracted') {
+                $this->recordFeedback(
+                    $orderId,
+                    (string)($order['wo_type'] ?? ''),
+                    $resolved['target_code'] !== '' ? $resolved['target_code'] : $code,
+                    (string)($s['source_id'] ?? 'S-01'),
+                    $tier,
+                    $isEdited ? 'edited' : 'applied',
+                    null,
+                    $suggestedQty,
+                    $qty,
+                    (string)($s['source_hash'] ?? ''),
+                    $userId,
+                    $actorRole
+                );
+            }
 
             $applied++;
             $totalVal = round($totalVal + ($cPrice !== null ? $qty * $cPrice : 0.0), 2);

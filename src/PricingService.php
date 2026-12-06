@@ -55,7 +55,7 @@ final class PricingService
     {
         $cleanCode = trim($code);
         $year = self::detectPriceYear($order);
-        $ci = $cleanCode !== '' ? $this->catalogRepo->findByCodeAnyYear($cleanCode) : null;
+        $ci = $cleanCode !== '' ? $this->catalogRepo->findByCodeForYear($cleanCode, $year) : null;
 
         if ($ci === null) {
             return [

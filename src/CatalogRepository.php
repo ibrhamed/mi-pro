@@ -104,6 +104,29 @@ final class CatalogRepository
     }
 
     /**
+     * Year-aware lookup: on 2021 contracts prefers matching code_2021 first (avoiding
+     * 2021/2026 code collisions such as 308020101 = Transformer in 2021 vs RMU in 2026);
+     * on 2026 contracts prefers matching item_code first.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByCodeForYear(string $code, int $priceYear): ?array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+        if ($priceYear === 2021) {
+            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE code_2021 = :c1 OR item_code = :c2 ORDER BY (code_2021 = :c3) DESC LIMIT 1');
+        } else {
+            $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :c1 OR code_2021 = :c2 ORDER BY (item_code = :c3) DESC LIMIT 1');
+        }
+        $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
      * Looks up a catalog item by either its 2026 item_code OR its official 2021 crosswalk code_2021.
      *
      * @return array<string, mixed>|null

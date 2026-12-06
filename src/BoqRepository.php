@@ -68,6 +68,10 @@ final class BoqRepository
         $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
 
         $source = (string)($data['source'] ?? 'manual');
+        $tier = (string)($data['confidence_tier'] ?? ($source === 'manual' ? 'A' : ($source === 'rules' ? 'A' : 'B')));
+        if (!in_array($tier, ['A', 'B', 'C', 'D'], true)) {
+            $tier = 'A';
+        }
         $vState = (string)($data['verification_state'] ?? ($source === 'manual' ? 'user_reviewed' : 'auto_extracted'));
         $verifiedBy = $vState === 'user_reviewed' ? $userId : null;
         $verifiedAt = $vState === 'user_reviewed' ? date('Y-m-d H:i:s') : null;
@@ -79,13 +83,13 @@ final class BoqRepository
                     work_order_id, contract_item_id, item_code, description, unit,
                     quantity, contractor_unit_price, consultant_unit_price,
                     contractor_line_total, consultant_line_total,
-                    source, verification_state, rule_version, source_ref,
+                    source, confidence_tier, verification_state, rule_version, source_ref,
                     verified_by, verified_at, notes, created_by
                 ) VALUES (
                     :work_order_id, :contract_item_id, :item_code, :description, :unit,
                     :quantity, :contractor_unit_price, :consultant_unit_price,
                     :contractor_line_total, :consultant_line_total,
-                    :source, :v_state, :r_ver, :s_ref,
+                    :source, :c_tier, :v_state, :r_ver, :s_ref,
                     :v_by, :v_at, :notes, :created_by
                 )
             ");
@@ -101,6 +105,7 @@ final class BoqRepository
                 ':contractor_line_total' => $cTotal,
                 ':consultant_line_total' => $sTotal,
                 ':source'                => $source,
+                ':c_tier'                => $tier,
                 ':v_state'               => $vState,
                 ':r_ver'                 => CalculationEngine::ENGINE_VERSION,
                 ':s_ref'                 => $data['source_ref'] ?? null,

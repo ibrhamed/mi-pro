@@ -1026,6 +1026,44 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     Helpers::redirect('/orders/' . $orderId . '?tab=' . ($onlyCode !== '' ? 'review' : 'boq'));
 }
 
+// Reject Smart Suggestion with Mandatory Short Reason (POST /orders/{id}/suggestions/reject)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/reject$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    $itemCode = strtoupper(trim((string)($_POST['item_code'] ?? '')));
+    $reason = trim((string)($_POST['rejection_reason'] ?? ''));
+    $sourceId = trim((string)($_POST['source_id'] ?? 'S-01'));
+    $tier = trim((string)($_POST['confidence_tier'] ?? 'B'));
+    $suggQty = (float)($_POST['suggested_qty'] ?? 0);
+    $sourceHash = trim((string)($_POST['source_hash'] ?? ''));
+
+    if ($itemCode === '' || $reason === '') {
+        Security::flash('error', 'يرجى اختيار سبب الرفض من القائمة قبل رفض المقترح.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
+    $smartEngine->recordFeedback(
+        $orderId,
+        (string)($order['wo_type'] ?? ''),
+        $itemCode,
+        $sourceId,
+        $tier,
+        'rejected',
+        $reason,
+        $suggQty,
+        null,
+        $sourceHash,
+        (int)$currentUser['id'],
+        Auth::role()
+    );
+    Security::flash('success', "تم رفض المقترح {$itemCode} (السبب: {$reason}) ولن يتكرر ما لم يتغير مصدره.");
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
 // Smart Auto-Fill Empty Order Metadata (POST /orders/{id}/meta/autofill)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/autofill$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
