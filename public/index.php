@@ -1213,16 +1213,108 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/discrepancies/apply-cal
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 
-// Financial Lifecycle Save (Certificate -> Extract -> Collection)
+// Financial Lifecycle Save (Certificate -> Extract -> Collection with SEC payment-evidence gate)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lifecycle/save$#', $routePath, $m)) {
     Auth::requirePermission('lifecycle.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=log');
     $before = $lifecycleRp->findByOrder($orderId);
-    $after = $lifecycleRp->save($orderId, $_POST, $currentUser['id']);
-    $auditLogger->log($orderId, 'lifecycle.updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات الشهادة / المستخلص / التحصيل');
-    Security::flash('success', 'تم حفظ بيانات الشهادة والمستخلص والتحصيل وحساب الصافي والضريبة.');
+    try {
+        $after = $lifecycleRp->save($orderId, $_POST, $currentUser['id'], true);
+        $auditLogger->log($orderId, 'lifecycle.updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات الشهادة / المستخلص / التحصيل');
+        Security::flash('success', 'تم حفظ بيانات الشهادة والمستخلص والتحصيل وحساب الصافي والضريبة.');
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage());
+    }
     Helpers::redirect('/orders/' . $orderId . '?tab=log');
+}
+
+// 12-Stage Post-Approval Operational Tracker Update (POST /orders/{id}/stage/update)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/stage/update$#', $routePath, $m)) {
+    Auth::requirePermission('lifecycle.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=log');
+    $stage = trim((string)($_POST['operational_stage'] ?? ''));
+    $owner = trim((string)($_POST['stage_owner'] ?? ''));
+    $payRef = trim((string)($_POST['payment_evidence_ref'] ?? ''));
+    try {
+        $lifecycleRp->updateOperationalStage($orderId, $stage, $owner, $payRef !== '' ? $payRef : null, $currentUser['id'], $auditLogger, Auth::role());
+        Security::flash('success', 'تم تحديث مرحلة متابعة الأمر إلى: ' . LifecycleRepository::operationalStageLabel($stage));
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage());
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=log');
+}
+
+// SEC Collections Excel/CSV Importer (POST /collections/import)
+if ($method === 'POST' && $routePath === '/collections/import') {
+    Auth::requirePermission('lifecycle.edit');
+    $requirePostCsrf('/dashboard');
+    $file = $_FILES['collections_file'] ?? null;
+    if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        Security::flash('error', 'يرجى اختيار ملف Excel أو CSV صالح للتحصيل.');
+        Helpers::redirect('/dashboard');
+    }
+    $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+    if (!in_array($ext, ['xlsx', 'csv'], true)) {
+        Security::flash('error', 'الصيغ المدعومة لاستيراد التحصيل هي .xlsx و .csv فقط.');
+        Helpers::redirect('/dashboard');
+    }
+    $res = $lifecycleRp->importCollectionsFile((string)$file['tmp_name'], $ext, $currentUser['id'], $auditLogger, Auth::role());
+    $msg = "تم استيراد ملف التحصيل: تحديث {$res['updated']} أمر، تخطي {$res['skipped']} صف غير مطابق.";
+    if ($res['conflicts'] !== []) {
+        $msg .= ' تنبيه تعارضات/نقص سند SEC (' . count($res['conflicts']) . '): ' . implode(' · ', array_slice($res['conflicts'], 0, 3));
+        Security::flash('error', $msg);
+    } else {
+        Security::flash('success', $msg);
+    }
+    Helpers::redirect('/dashboard');
+}
+
+// Interactive As-Built Drawing Viewer — Proposal-Only Item Insertion (POST /orders/{id}/drawing/propose)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/propose$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإضافة مقترحات.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    $itemCode = strtoupper(trim((string)($_POST['item_code'] ?? '')));
+    $qty = (float)($_POST['quantity'] ?? 0);
+    $entityTag = Helpers::strSub(trim((string)($_POST['entity_tag'] ?? 'رسم أزبلت')), 0, 120);
+    if ($itemCode === '' || $qty <= 0) {
+        Security::flash('error', 'كود البند أو الكمية غير صالحة.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    $pricingSvc = new PricingService($catalogRepo);
+    $resolved = $pricingSvc->resolveItemForOrder($itemCode, $order, "مقترح من قارئ الرسم ({$entityTag})", 'EA');
+    try {
+        $boqRepo->addItem($orderId, [
+            'contract_item_id'      => $resolved['catalog_id'],
+            'item_code'             => $resolved['target_code'] !== '' ? $resolved['target_code'] : $itemCode,
+            'description'           => $resolved['description'] ?? "بند مقترح {$itemCode}",
+            'unit'                  => $resolved['unit'] ?? 'EA',
+            'quantity'              => $qty,
+            'contractor_unit_price' => $resolved['contractor_price'],
+            'consultant_unit_price' => $resolved['consultant_price'],
+            'source'                => 'ocr',
+            'confidence_tier'       => 'B',
+            'verification_state'    => 'auto_extracted',
+            'source_ref'            => 'قارئ الرسم التفاعلي (proposal_only) — ' . $entityTag,
+            'notes'                 => "مقترح من رمز الكروكي [{$entityTag}] بانتظار تأكيدك البشري (D-09)",
+        ], $currentUser['id']);
+        $rulesEngine->evaluate($orderId);
+        $auditLogger->log($orderId, 'drawing.proposal_added', $currentUser['id'], Auth::role(), null, ['item_code' => $itemCode, 'qty' => $qty, 'entity' => $entityTag], "إضافة مقترح من قارئ الرسم ({$entityTag}) تحت بوابة D-09");
+        Security::flash('success', "تمت إضافة المقترح {$itemCode} (كمية {$qty}) من رمز الكروكي [{$entityTag}] بحالة «مستخرج آلياً» بانتظار تأكيدك البشري (D-09).");
+    } catch (\InvalidArgumentException $e) {
+        Security::flash('error', $e->getMessage());
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 
 // Human Verification of Auto-Extracted BOQ Items (Principle 5 & Rule D-09)

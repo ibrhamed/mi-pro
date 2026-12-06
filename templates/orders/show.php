@@ -555,6 +555,85 @@ $nsClass = match ($nextStep['tone']) {
                 </form>
             </div>
 
+            <!-- Interactive As-Built Drawing Viewer (proposal_only -> D-09) -->
+            <?php if ($previewDocUrl !== '' || $ocrResults !== []): ?>
+                <?php
+                // Extract clickable As-Built drawing symbol pills from OCR JSON results
+                $drawingPills = [];
+                foreach ($ocrResults as $ocrRow) {
+                    $extItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
+                    foreach ($extItems as $ei) {
+                        $ctx = trim((string)($ei['context'] ?? ''));
+                        $eCode = strtoupper(trim((string)($ei['item_code'] ?? '')));
+                        $eQty = (float)($ei['qty'] ?? 0);
+                        if ($eQty <= 0) {
+                            continue;
+                        }
+                        if ($eCode === '' && str_starts_with($ctx, 'SP:')) {
+                            $eCode = '305020102';
+                        } elseif ($eCode === '' && (str_contains($ctx, '9X5P') || str_contains($ctx, '9X6P'))) {
+                            $eCode = '302010002';
+                        }
+                        if ($eCode !== '') {
+                            $drawingPills[] = [
+                                'code'  => $eCode,
+                                'qty'   => $eQty,
+                                'label' => $ctx !== '' ? $ctx : $eCode,
+                                'doc'   => (string)($ocrRow['original_name'] ?? 'الكروكي'),
+                            ];
+                        }
+                    }
+                }
+                $drawingPills = array_slice($drawingPills, 0, 12);
+                ?>
+                <details class="sub-card" style="margin-bottom:1rem; border-right:4px solid var(--sem-teal);" <?= $drawingPills !== [] ? 'open' : '' ?>>
+                    <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                        <span><?= Helpers::icon('scan') ?> قارئ وعارض الكروكي المنفذ (As-Built — اقتراح فقط D-09)</span>
+                        <span class="badge badge-neutral num"><?= Security::e(count($drawingPills)) ?> رمز مستخرج</span>
+                    </summary>
+                    <div style="margin-top:0.85rem; display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:0.9rem;">
+                        <div>
+                            <div class="form-hint" style="margin-bottom:0.5rem;">
+                                الرموز والكيانات المقروءة من الرسم (اضغط «+ كمقترح» لإدراجها بحالة <strong class="code">auto_extracted</strong> بانتظار تأكيدك البشري — لا يدخل شيء بصمت):
+                            </div>
+                            <?php if ($drawingPills === []): ?>
+                                <div class="alert alert-info" style="margin:0;">لم تُستخرج رموز قابلة للربط بعد — ارفع الكروكي وشغّل «قراءة/استخراج» في تبويب المستندات.</div>
+                            <?php else: ?>
+                                <div style="display:flex; flex-direction:column; gap:0.45rem;">
+                                    <?php foreach ($drawingPills as $dp): ?>
+                                        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.45rem 0.65rem; border:1px solid var(--border); border-radius:9px; background:var(--surface-muted); flex-wrap:wrap;">
+                                            <div style="font-size:0.84rem;">
+                                                <span class="code num"><?= Security::e($dp['code']) ?></span>
+                                                <strong style="margin-right:0.35rem;"><?= Security::e(Helpers::strSub($dp['label'], 0, 48)) ?></strong>
+                                                <span class="form-hint num">(× <?= Security::e($dp['qty']) ?>)</span>
+                                            </div>
+                                            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/drawing/propose')) ?>" style="margin:0;">
+                                                    <?= Security::csrfField() ?>
+                                                    <input type="hidden" name="item_code" value="<?= Security::e($dp['code']) ?>">
+                                                    <input type="hidden" name="quantity" value="<?= Security::e((string)$dp['qty']) ?>">
+                                                    <input type="hidden" name="entity_tag" value="<?= Security::e($dp['label']) ?>">
+                                                    <button type="submit" class="btn btn-secondary btn-sm">+ كمقترح (D-09)</button>
+                                                </form>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                        <?php if ($previewDocUrl !== ''): ?>
+                            <div style="border:1px solid var(--border); border-radius:10px; overflow:hidden; min-height:340px; display:flex; flex-direction:column; background:#0B1F3A;">
+                                <div style="padding:0.45rem 0.75rem; color:#F8FAFC; font-size:0.8rem; display:flex; justify-content:space-between; align-items:center;">
+                                    <span><?= Security::e($previewDocName) ?></span>
+                                    <a href="<?= Security::e($previewDocUrl) ?>" target="_blank" rel="noopener" style="color:#14B8A6;">فتح كامل ↗</a>
+                                </div>
+                                <iframe src="<?= Security::e($previewDocUrl) ?>" title="معاينة الكروكي المنفذ" style="width:100%; flex:1; min-height:300px; border:0; background:#fff;"></iframe>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                </details>
+            <?php endif; ?>
+
             <!-- ========================================================= -->
             <!-- TAB 3: حساب الكميات (Trench Excavation Rules R-04..R-11)  -->
             <!-- ========================================================= -->
@@ -1438,9 +1517,13 @@ $nsClass = match ($nextStep['tone']) {
                             <label class="form-label">تاريخ التحصيل</label>
                             <input class="input" type="date" name="collection_date" value="<?= Security::e((string)($lifecycle['collection_date'] ?? '')) ?>" dir="ltr">
                         </div>
-                        <div class="form-group" style="grid-column: span 2;">
+                        <div class="form-group">
+                            <label class="form-label">مرجع سند/حوالة SEC <span style="color:var(--danger-text);">*</span></label>
+                            <input class="input" type="text" name="payment_evidence_ref" value="<?= Security::e((string)($lifecycle['payment_evidence_ref'] ?? '')) ?>" placeholder="إلزامي لتسجيل التحصيل (رقم سند الدفع SEC)" dir="ltr">
+                        </div>
+                        <div class="form-group">
                             <label class="form-label">ملاحظات مالية / التحصيل</label>
-                            <input class="input" type="text" name="notes" value="<?= Security::e((string)($lifecycle['notes'] ?? '')) ?>" placeholder="مرجع الحوالة أو ملاحظات المستخلص...">
+                            <input class="input" type="text" name="notes" value="<?= Security::e((string)($lifecycle['notes'] ?? '')) ?>" placeholder="ملاحظات المستخلص أو التحصيل...">
                         </div>
                     </div>
                     <?php if (Auth::can('lifecycle.edit')): ?>
@@ -1474,6 +1557,64 @@ $nsClass = match ($nextStep['tone']) {
                     });
                 })();
                 </script>
+            </div>
+
+            <!-- 12-Stage Operational Lifecycle Tracker (Tracking & Recording Only — SEC Planning Approves) -->
+            <?php
+            $curOpStage = (string)($order['operational_stage'] ?? 'prep_boq');
+            $curOpNum   = LifecycleRepository::OPERATIONAL_STAGES[$curOpStage]['num'] ?? 4;
+            ?>
+            <div class="sub-card" style="border-right:4px solid var(--navy, #0B1F3A);">
+                <div class="section-toolbar" style="margin-bottom:0.65rem;">
+                    <div>
+                        <h3 class="card-title"><?= Helpers::icon('gauge') ?> مسار المتابعة التشغيلي (12 مرحلة — من الإسناد حتى التحصيل)</h3>
+                        <span class="form-hint">MI PRO يوثّق ويتابع الحالة فقط · اعتماد التخطيط يتم لدى الشركة السعودية للكهرباء (SEC) · ولا يُغلق التحصيل دون مرجع سند SEC.</span>
+                    </div>
+                    <span class="badge badge-ready"><?= Security::e(LifecycleRepository::operationalStageLabel($curOpStage)) ?> (<?= Security::e($curOpNum) ?>/12)</span>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:0.45rem; margin-bottom:0.9rem;">
+                    <?php foreach (LifecycleRepository::OPERATIONAL_STAGES as $stKey => $stMeta): ?>
+                        <?php
+                        $stDone = $stMeta['num'] < $curOpNum;
+                        $stNow  = $stKey === $curOpStage;
+                        $bg = $stNow ? 'var(--navy)' : ($stDone ? 'var(--approved-bg)' : 'var(--surface-muted)');
+                        $fg = $stNow ? '#fff' : ($stDone ? 'var(--approved-text)' : 'var(--text-soft)');
+                        $bd = $stNow ? 'var(--sem-teal)' : ($stDone ? 'var(--approved-border)' : 'var(--border)');
+                        ?>
+                        <div style="padding:0.45rem 0.6rem; border-radius:9px; border:1px solid <?= $bd ?>; background:<?= $bg ?>; color:<?= $fg ?>; font-size:0.78rem; font-weight:<?= ($stNow || $stDone) ? '700' : '500' ?>;">
+                            <span class="num"><?= $stDone ? '✓' : Security::e($stMeta['num']) ?>.</span>
+                            <?= Security::e($stMeta['label']) ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+
+                <?php if (Auth::can('lifecycle.edit')): ?>
+                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/stage/update')) ?>" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem; align-items:end; margin:0;">
+                        <?= Security::csrfField() ?>
+                        <div class="form-group" style="margin:0;">
+                            <label class="form-label">المرحلة الحالية</label>
+                            <select name="operational_stage" class="select">
+                                <?php foreach (LifecycleRepository::OPERATIONAL_STAGES as $stKey => $stMeta): ?>
+                                    <option value="<?= Security::e($stKey) ?>" <?= $curOpStage === $stKey ? 'selected' : '' ?>>
+                                        <?= Security::e($stMeta['num']) ?>. <?= Security::e($stMeta['label']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label class="form-label">المسؤول / الجهة الحالية</label>
+                            <input class="input" type="text" name="stage_owner" value="<?= Security::e((string)($order['stage_owner'] ?? '')) ?>" placeholder="مثال: استشاري جدة / التخطيط SEC">
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                            <label class="form-label">مرجع سند الدفع SEC (للتحصيل)</label>
+                            <input class="input" type="text" name="payment_evidence_ref" value="<?= Security::e((string)($lifecycle['payment_evidence_ref'] ?? '')) ?>" placeholder="رقم سند التحويل SEC" dir="ltr">
+                        </div>
+                        <div>
+                            <button type="submit" class="btn btn-primary btn-sm" style="min-height:40px; width:100%;">تحديث المرحلة</button>
+                        </div>
+                    </form>
+                <?php endif; ?>
             </div>
 
             <?php if ($versions !== []): ?>

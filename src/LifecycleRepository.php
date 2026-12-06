@@ -20,6 +20,24 @@ final class LifecycleRepository
         'collected'           => 'محصّل بالكامل',
     ];
 
+    /**
+     * 12 Operational Lifecycle Stages (MI PRO tracks & records only — SEC Planning approves).
+     */
+    public const OPERATIONAL_STAGES = [
+        'assigned'          => ['num' => 1,  'label' => 'الإسناد',                   'group' => 'field'],
+        'executing'         => ['num' => 2,  'label' => 'التنفيذ بالموقع',           'group' => 'field'],
+        'commissioning'     => ['num' => 3,  'label' => 'التشغيل وإطلاق التيار',     'group' => 'field'],
+        'prep_boq'          => ['num' => 4,  'label' => 'إعداد المقايسة والحصر',     'group' => 'boq'],
+        'approved_draft'    => ['num' => 5,  'label' => 'مسودة معتمدة للاستشاري',    'group' => 'boq'],
+        'consultant_review' => ['num' => 6,  'label' => 'قيد مراجعة الاستشاري',      'group' => 'sec'],
+        'uds_revision'      => ['num' => 7,  'label' => 'تعديل ومطابقة UDS',         'group' => 'sec'],
+        'planning_approval' => ['num' => 8,  'label' => 'اعتماد التخطيط (SEC)',      'group' => 'sec'],
+        'tech_forms'        => ['num' => 9,  'label' => 'النماذج الفنية (222/155)',  'group' => 'sec'],
+        'cert_300'          => ['num' => 10, 'label' => 'الشهادة وإغلاق المواد 300', 'group' => 'finance'],
+        'extract_invoiced'  => ['num' => 11, 'label' => 'المستخلص والفوترة',         'group' => 'finance'],
+        'collected'         => ['num' => 12, 'label' => 'التحصيل والإغلاق (بسند SEC)', 'group' => 'finance'],
+    ];
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -45,7 +63,7 @@ final class LifecycleRepository
      * @param array<string, mixed> $post
      * @return array<string, mixed>
      */
-    public function save(int $workOrderId, array $post, int $userId): array
+    public function save(int $workOrderId, array $post, int $userId, bool $requirePaymentEvidence = false): array
     {
         $cleanDate = static function (string $key) use ($post): ?string {
             $v = trim((string)($post[$key] ?? ''));
@@ -68,11 +86,15 @@ final class LifecycleRepository
 
         $colAmt  = CalculationEngine::parseNullableNumber((string)($post['collected_amount'] ?? ''));
         $colDate = $cleanDate('collection_date');
+        $payRef  = trim((string)($post['payment_evidence_ref'] ?? '')) ?: null;
         $notes   = trim((string)($post['notes'] ?? '')) ?: null;
 
         // Derive collection status strictly from real recorded facts
         $status = 'pending';
         if ($colAmt !== null && $colAmt > 0) {
+            if ($requirePaymentEvidence && $payRef === null) {
+                throw new \InvalidArgumentException('قاعدة الحوكمة: لا يُسجَّل أي أمر كـ «محصّل» دون إدخال مرجع سند الدفع أو التحويل الرسمي من الشركة السعودية للكهرباء (SEC).');
+            }
             if ($calc['net_payable'] !== null && $colAmt + 0.01 >= $calc['net_payable']) {
                 $status = 'collected';
             } else {
@@ -89,12 +111,12 @@ final class LifecycleRepository
                 work_order_id, certificate_no, certificate_date, certificate_amount,
                 extract_no, extract_date, extract_amount,
                 vat_rate, deduction_amount, vat_amount, net_payable,
-                collected_amount, collection_date, collection_status, notes, updated_by
+                collected_amount, collection_date, payment_evidence_ref, collection_status, notes, updated_by
             ) VALUES (
                 :wo_id, :cno, :cdate, :camt,
                 :eno, :edate, :eamt,
                 :vat_r, :ded, :vat_a, :net,
-                :col_a, :col_d, :cst, :notes, :uid
+                :col_a, :col_d, :pay_ref, :cst, :notes, :uid
             )
             ON DUPLICATE KEY UPDATE
                 certificate_no = VALUES(certificate_no),
@@ -109,27 +131,29 @@ final class LifecycleRepository
                 net_payable = VALUES(net_payable),
                 collected_amount = VALUES(collected_amount),
                 collection_date = VALUES(collection_date),
+                payment_evidence_ref = VALUES(payment_evidence_ref),
                 collection_status = VALUES(collection_status),
                 notes = VALUES(notes),
                 updated_by = VALUES(updated_by)
         ");
         $stmt->execute([
-            ':wo_id' => $workOrderId,
-            ':cno'   => $certNo !== null ? Helpers::strSub($certNo, 0, 80) : null,
-            ':cdate' => $certDate,
-            ':camt'  => $certAmt !== null ? round($certAmt, 2) : null,
-            ':eno'   => $extNo !== null ? Helpers::strSub($extNo, 0, 80) : null,
-            ':edate' => $extDate,
-            ':eamt'  => $extAmt !== null ? round($extAmt, 2) : null,
-            ':vat_r' => round(max(0.0, min(100.0, $vatRate)), 2),
-            ':ded'   => round(max(0.0, $deduction), 2),
-            ':vat_a' => $calc['vat_amount'],
-            ':net'   => $calc['net_payable'],
-            ':col_a' => $colAmt !== null ? round($colAmt, 2) : null,
-            ':col_d' => $colDate,
-            ':cst'   => $status,
-            ':notes' => $notes !== null ? Helpers::strSub($notes, 0, 1000) : null,
-            ':uid'   => $userId,
+            ':wo_id'   => $workOrderId,
+            ':cno'     => $certNo !== null ? Helpers::strSub($certNo, 0, 80) : null,
+            ':cdate'   => $certDate,
+            ':camt'    => $certAmt !== null ? round($certAmt, 2) : null,
+            ':eno'     => $extNo !== null ? Helpers::strSub($extNo, 0, 80) : null,
+            ':edate'   => $extDate,
+            ':eamt'    => $extAmt !== null ? round($extAmt, 2) : null,
+            ':vat_r'   => round(max(0.0, min(100.0, $vatRate)), 2),
+            ':ded'     => round(max(0.0, $deduction), 2),
+            ':vat_a'   => $calc['vat_amount'],
+            ':net'     => $calc['net_payable'],
+            ':col_a'   => $colAmt !== null ? round($colAmt, 2) : null,
+            ':col_d'   => $colDate,
+            ':pay_ref' => $payRef !== null ? Helpers::strSub($payRef, 0, 255) : null,
+            ':cst'     => $status,
+            ':notes'   => $notes !== null ? Helpers::strSub($notes, 0, 1000) : null,
+            ':uid'     => $userId,
         ]);
 
         // Also sync VAT rate & deduction on work_orders so web/Excel/PDF stay in sync
@@ -141,6 +165,185 @@ final class LifecycleRepository
             ]);
 
         return $this->findByOrder($workOrderId) ?? [];
+    }
+
+    /**
+     * Updates the 12-stage operational tracker on a work order (tracks & records only — SEC Planning approves).
+     * Strictly forbids marking 'collected' without an official SEC payment evidence reference.
+     */
+    public function updateOperationalStage(
+        int $workOrderId,
+        string $stage,
+        string $owner,
+        ?string $paymentEvidenceRef,
+        int $userId,
+        AuditLogger $audit,
+        string $actorRole
+    ): void {
+        if (!isset(self::OPERATIONAL_STAGES[$stage])) {
+            throw new \InvalidArgumentException('مرحلة المتابعة المختارة غير صالحة.');
+        }
+
+        $existingLc = $this->findByOrder($workOrderId);
+        $cleanRef = $paymentEvidenceRef !== null ? trim($paymentEvidenceRef) : '';
+        $effectiveRef = $cleanRef !== '' ? $cleanRef : trim((string)($existingLc['payment_evidence_ref'] ?? ''));
+
+        if ($stage === 'collected' && $effectiveRef === '') {
+            throw new \InvalidArgumentException('لا يمكن تحويل المرحلة إلى «التحصيل والإغلاق» بدون إدخال مرجع سند الدفع أو التحويل الرسمي من الشركة السعودية للكهرباء (SEC).');
+        }
+
+        $prevStmt = $this->pdo->prepare('SELECT operational_stage, stage_owner FROM work_orders WHERE id = :id LIMIT 1');
+        $prevStmt->execute([':id' => $workOrderId]);
+        $prev = $prevStmt->fetch() ?: [];
+
+        $cleanOwner = Helpers::strSub(trim($owner), 0, 120);
+        $stmt = $this->pdo->prepare('UPDATE work_orders SET operational_stage = :st, stage_updated_at = CURRENT_TIMESTAMP, stage_owner = :own WHERE id = :id');
+        $stmt->execute([
+            ':st'  => $stage,
+            ':own' => $cleanOwner !== '' ? $cleanOwner : null,
+            ':id'  => $workOrderId,
+        ]);
+
+        if ($cleanRef !== '') {
+            $this->pdo->prepare("
+                INSERT INTO wo_financial_lifecycle (work_order_id, payment_evidence_ref, updated_by)
+                VALUES (:wo, :ref, :uid)
+                ON DUPLICATE KEY UPDATE payment_evidence_ref = VALUES(payment_evidence_ref), updated_by = VALUES(updated_by)
+            ")->execute([
+                ':wo'  => $workOrderId,
+                ':ref' => Helpers::strSub($cleanRef, 0, 255),
+                ':uid' => $userId,
+            ]);
+        }
+
+        $stageLbl = self::OPERATIONAL_STAGES[$stage]['label'];
+        $audit->log(
+            $workOrderId,
+            'order.operational_stage_updated',
+            $userId,
+            $actorRole,
+            ['operational_stage' => $prev['operational_stage'] ?? null, 'stage_owner' => $prev['stage_owner'] ?? null],
+            ['operational_stage' => $stage, 'stage_owner' => $cleanOwner, 'payment_evidence_ref' => $effectiveRef ?: null],
+            "تحديث مرحلة المتابعة إلى: {$stageLbl}" . ($cleanOwner !== '' ? " (المسؤول: {$cleanOwner})" : '')
+        );
+    }
+
+    /**
+     * Imports a SEC Excel/CSV collections sheet by wo_number, flagging any conflicting amounts
+     * before overwriting and requiring an evidence reference for collected rows.
+     *
+     * @return array{updated:int,skipped:int,conflicts:array<int,string>}
+     */
+    public function importCollectionsFile(
+        string $filePath,
+        string $extension,
+        int $userId,
+        AuditLogger $audit,
+        string $actorRole
+    ): array {
+        $rows = SimpleXlsx::readFile($filePath, $extension);
+        if ($rows === []) {
+            return ['updated' => 0, 'skipped' => 0, 'conflicts' => []];
+        }
+
+        $colWo = $colCert = $colExt = $colColAmt = $colColDate = $colRef = null;
+        $headerIdx = -1;
+        foreach ($rows as $idx => $r) {
+            $joined = mb_strtolower(implode(' ', array_map('strval', $r)), 'UTF-8');
+            if (str_contains($joined, 'أمر') || str_contains($joined, 'work order') || str_contains($joined, 'wo_number') || str_contains($joined, 'رقم الأمر')) {
+                $headerIdx = $idx;
+                foreach ($r as $ci => $cell) {
+                    $h = mb_strtolower(trim((string)$cell), 'UTF-8');
+                    if ($colWo === null && (str_contains($h, 'أمر') || str_contains($h, 'wo') || str_contains($h, 'order'))) {
+                        $colWo = $ci;
+                    } elseif ($colCert === null && (str_contains($h, 'شهاد') || str_contains($h, 'cert'))) {
+                        $colCert = $ci;
+                    } elseif ($colExt === null && (str_contains($h, 'مستخلص') || str_contains($h, 'extract') || str_contains($h, 'invoice'))) {
+                        $colExt = $ci;
+                    } elseif ($colColAmt === null && (str_contains($h, 'محص') || str_contains($h, 'مدفوع') || str_contains($h, 'paid') || str_contains($h, 'collect'))) {
+                        $colColAmt = $ci;
+                    } elseif ($colColDate === null && (str_contains($h, 'تاريخ') || str_contains($h, 'date'))) {
+                        $colColDate = $ci;
+                    } elseif ($colRef === null && (str_contains($h, 'سند') || str_contains($h, 'حوال') || str_contains($h, 'مرجع') || str_contains($h, 'ref') || str_contains($h, 'evidence'))) {
+                        $colRef = $ci;
+                    }
+                }
+                break;
+            }
+        }
+        if ($colWo === null) {
+            $colWo = 0;
+            $colColAmt = $colColAmt ?? 1;
+            $colRef = $colRef ?? 2;
+        }
+
+        $updated = 0;
+        $skipped = 0;
+        $conflicts = [];
+        $findWo = $this->pdo->prepare('SELECT id, wo_number, vat_rate, deduction_amount FROM work_orders WHERE wo_number = :num AND deleted_at IS NULL LIMIT 1');
+
+        foreach ($rows as $idx => $r) {
+            if ($idx <= $headerIdx) {
+                continue;
+            }
+            $rawWo = preg_replace('/[^0-9]/', '', (string)($r[$colWo] ?? '')) ?? '';
+            if (strlen($rawWo) < 7) {
+                continue;
+            }
+            $findWo->execute([':num' => $rawWo]);
+            $wo = $findWo->fetch();
+            if (!is_array($wo)) {
+                $skipped++;
+                continue;
+            }
+            $woId = (int)$wo['id'];
+            $existing = $this->findByOrder($woId);
+
+            $certNo = $colCert !== null ? trim((string)($r[$colCert] ?? '')) : '';
+            $extNo  = $colExt !== null ? trim((string)($r[$colExt] ?? '')) : '';
+            $colAmt = $colColAmt !== null ? CalculationEngine::parseNullableNumber((string)($r[$colColAmt] ?? '')) : null;
+            $colDt  = $colColDate !== null ? trim((string)($r[$colColDate] ?? '')) : '';
+            $refStr = $colRef !== null ? trim((string)($r[$colRef] ?? '')) : '';
+
+            // Detect conflicting collected amount before overwriting
+            if ($existing !== null && $colAmt !== null && $existing['collected_amount'] !== null) {
+                $prevAmt = (float)$existing['collected_amount'];
+                if ($prevAmt > 0 && abs($prevAmt - $colAmt) > 1.0) {
+                    $conflicts[] = "أمر {$rawWo}: مسجّل مسبقاً ({$prevAmt}) مقابل الملف ({$colAmt}) — لم يُستبدل تلقائياً";
+                    continue;
+                }
+            }
+
+            if ($colAmt !== null && $colAmt > 0 && $refStr === '') {
+                $conflicts[] = "أمر {$rawWo}: مبلغ تحصيل ({$colAmt}) بلا مرجع سند SEC — تم التخطي التزاماً بضوابط التحصيل";
+                continue;
+            }
+
+            $payload = [
+                'certificate_no'       => $certNo !== '' ? $certNo : (string)($existing['certificate_no'] ?? ''),
+                'certificate_date'     => (string)($existing['certificate_date'] ?? ''),
+                'certificate_amount'   => $existing['certificate_amount'] ?? '',
+                'extract_no'           => $extNo !== '' ? $extNo : (string)($existing['extract_no'] ?? ''),
+                'extract_date'         => (string)($existing['extract_date'] ?? ''),
+                'extract_amount'       => $existing['extract_amount'] ?? '',
+                'vat_rate'             => (string)($existing['vat_rate'] ?? ($wo['vat_rate'] ?? 15)),
+                'deduction_amount'     => (string)($existing['deduction_amount'] ?? ($wo['deduction_amount'] ?? 0)),
+                'collected_amount'     => $colAmt !== null ? (string)$colAmt : (string)($existing['collected_amount'] ?? ''),
+                'collection_date'      => preg_match('/^\d{4}-\d{2}-\d{2}$/', $colDt) ? $colDt : (string)($existing['collection_date'] ?? ''),
+                'payment_evidence_ref' => $refStr !== '' ? $refStr : (string)($existing['payment_evidence_ref'] ?? ''),
+                'notes'                => (string)($existing['notes'] ?? ''),
+            ];
+            $this->save($woId, $payload, $userId, true);
+            $audit->log($woId, 'lifecycle.collections_imported', $userId, $actorRole, null, ['collected_amount' => $colAmt, 'payment_evidence_ref' => $refStr], "استيراد ملف التحصيل للأمر {$rawWo}");
+            $updated++;
+        }
+
+        return ['updated' => $updated, 'skipped' => $skipped, 'conflicts' => $conflicts];
+    }
+
+    public static function operationalStageLabel(string $stage): string
+    {
+        return self::OPERATIONAL_STAGES[$stage]['label'] ?? 'إعداد المقايسة والحصر';
     }
 
     public static function statusLabel(string $status): string

@@ -50,9 +50,22 @@ use MiPro\Security;
 
 <!-- Financial Pipeline: Certificates -> Extracts -> Collection -->
 <section class="card">
-    <div class="card-header">
-        <h2 class="card-title">متابعة الشهادات والمستخلصات والتحصيل (<?= Security::e(count($pipeline)) ?>)</h2>
-        <span class="form-hint">إجمالي الشهادات: <strong class="num"><?= Security::e(Helpers::formatMoney($summary['certified_total'])) ?></strong> · إجمالي الاستشاري: <strong class="num"><?= Security::e(Helpers::formatMoney($summary['consultant_subtotal'])) ?></strong></span>
+    <div class="card-header" style="flex-wrap:wrap; gap:0.65rem;">
+        <div>
+            <h2 class="card-title">متابعة الشهادات والمستخلصات والتحصيل (<?= Security::e(count($pipeline)) ?>)</h2>
+            <span class="form-hint">إجمالي الشهادات: <strong class="num"><?= Security::e(Helpers::formatMoney($summary['certified_total'])) ?></strong> · إجمالي الاستشاري: <strong class="num"><?= Security::e(Helpers::formatMoney($summary['consultant_subtotal'])) ?></strong></span>
+        </div>
+        <?php if (\MiPro\Auth::can('lifecycle.edit')): ?>
+            <details>
+                <summary class="btn btn-secondary btn-sm" style="cursor:pointer; list-style:none;"><?= Helpers::icon('intake') ?> <span>استيراد ملف التحصيل (SEC Excel/CSV)</span></summary>
+                <form method="post" action="<?= Security::e(Helpers::url('/collections/import')) ?>" enctype="multipart/form-data" style="margin-top:0.55rem; padding:0.7rem; border:1px solid var(--border); border-radius:10px; background:var(--surface-muted); display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                    <?= Security::csrfField() ?>
+                    <input type="file" name="collections_file" accept=".xlsx,.csv" required>
+                    <button type="submit" class="btn btn-primary btn-sm">استيراد ومطابقة الأوامر</button>
+                    <span class="form-hint" style="width:100%;">يكشف تعارضات المبالغ قبل الاستبدال، ويشترط وجود عمود مرجع سند الدفع الرسمي من SEC لتسجيل التحصيل.</span>
+                </form>
+            </details>
+        <?php endif; ?>
     </div>
 
     <?php if ($pipeline === []): ?>
