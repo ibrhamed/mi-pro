@@ -11,16 +11,17 @@ use PDO;
 final class Auth
 {
     public const ROLES = [
-        'admin'    => 'مدير النظام',
-        'engineer' => 'مهندس إعداد المقايسات',
-        'reviewer' => 'مراجع فني',
-        'approver' => 'صاحب صلاحية الاعتماد',
-        'finance'  => 'المالية والمستخلصات والتحصيل',
+        'admin'      => 'مدير النظام',
+        'rule_owner' => 'مالك سجل القواعد',
+        'engineer'   => 'مهندس إعداد المقايسات',
+        'reviewer'   => 'مراجع فني',
+        'approver'   => 'صاحب صلاحية الاعتماد',
+        'finance'    => 'المالية والمستخلصات والتحصيل',
     ];
 
     /** @var array<string, array<int, string>> */
     private const PERMISSIONS = [
-        'orders.view'      => ['admin', 'engineer', 'reviewer', 'approver', 'finance'],
+        'orders.view'      => ['admin', 'rule_owner', 'engineer', 'reviewer', 'approver', 'finance'],
         'orders.create'    => ['admin', 'engineer', 'reviewer', 'approver'],
         'orders.edit'      => ['admin', 'engineer', 'reviewer', 'approver'],
         'orders.verify'    => ['admin', 'engineer', 'reviewer', 'approver'],
@@ -28,7 +29,8 @@ final class Auth
         'orders.approve'   => ['admin', 'approver'],
         'orders.reopen'    => ['admin', 'approver'],
         'orders.delete'    => ['admin'],
-        'catalog.edit'     => ['admin', 'approver'],
+        'catalog.edit'     => ['admin', 'approver', 'rule_owner'],
+        'rules.manage'     => ['admin', 'rule_owner'],
         'lifecycle.edit'   => ['admin', 'approver', 'finance'],
         'admin.users'      => ['admin'],
         'admin.backup'     => ['admin'],
@@ -45,11 +47,17 @@ final class Auth
         }
 
         return [
-            'id'       => (int)$user['id'],
-            'name'     => (string)$user['name'],
-            'username' => (string)$user['username'],
-            'role'     => (string)($user['role'] ?? 'admin'),
+            'id'                   => (int)$user['id'],
+            'name'                 => (string)$user['name'],
+            'username'             => (string)$user['username'],
+            'role'                 => (string)($user['role'] ?? 'admin'),
+            'must_change_password' => (bool)($user['must_change_password'] ?? false),
         ];
+    }
+
+    public static function mustChangePassword(): bool
+    {
+        return (bool)(self::user()['must_change_password'] ?? false);
     }
 
     public static function check(): bool
@@ -94,7 +102,7 @@ final class Auth
     public static function attempt(PDO $pdo, string $username, string $password): bool
     {
         $stmt = $pdo->prepare(
-            'SELECT id, name, username, password_hash, role FROM users WHERE username = :username LIMIT 1'
+            'SELECT id, name, username, password_hash, role, must_change_password FROM users WHERE username = :username LIMIT 1'
         );
         $stmt->execute([':username' => $username]);
         $row = $stmt->fetch();
@@ -116,15 +124,28 @@ final class Auth
 
         session_regenerate_id(true);
         $_SESSION['user'] = [
-            'id'       => (int)$row['id'],
-            'name'     => (string)$row['name'],
-            'username' => (string)$row['username'],
-            'role'     => (string)($row['role'] ?? 'engineer'),
+            'id'                   => (int)$row['id'],
+            'name'                 => (string)$row['name'],
+            'username'             => (string)$row['username'],
+            'role'                 => (string)($row['role'] ?? 'engineer'),
+            'must_change_password' => (int)($row['must_change_password'] ?? 0) === 1,
         ];
 
         $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
 
         return true;
+    }
+
+    public static function updatePassword(PDO $pdo, int $userId, string $newPassword): void
+    {
+        $stmt = $pdo->prepare('UPDATE users SET password_hash = :hash, must_change_password = 0 WHERE id = :id');
+        $stmt->execute([
+            ':hash' => password_hash($newPassword, PASSWORD_BCRYPT),
+            ':id'   => $userId,
+        ]);
+        if (isset($_SESSION['user']) && (int)($_SESSION['user']['id'] ?? 0) === $userId) {
+            $_SESSION['user']['must_change_password'] = false;
+        }
     }
 
     public static function logout(): void

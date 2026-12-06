@@ -22,6 +22,8 @@ if (PHP_SAPI === 'cli-server') {
 
 $rootDir = dirname(__DIR__);
 
+require_once $rootDir . '/src/Env.php';
+\MiPro\Env::load($rootDir);
 require_once $rootDir . '/src/Database.php';
 require_once $rootDir . '/src/Security.php';
 require_once $rootDir . '/src/Helpers.php';
@@ -174,6 +176,10 @@ if ($routePath === '/login') {
             $error = 'يرجى إدخال اسم المستخدم وكلمة المرور.';
         } elseif (Auth::attempt($pdo, $oldUsername, $password)) {
             $user = Auth::user();
+            if (Auth::mustChangePassword()) {
+                Security::flash('warning', 'يرجى تغيير كلمة المرور الافتراضية قبل المتابعة.');
+                Helpers::redirect('/account/password');
+            }
             Security::flash('success', 'مرحباً بك، ' . ($user['name'] ?? '') . '.');
             Helpers::redirect('/orders');
         } else {
@@ -204,6 +210,38 @@ if ($routePath === '/logout' && $method === 'POST') {
     Security::startSession();
     Security::flash('success', 'تم تسجيل الخروج بنجاح.');
     Helpers::redirect('/login');
+}
+
+// Change Password (GET/POST /account/password)
+if ($routePath === '/account/password') {
+    $forced = Auth::mustChangePassword();
+    $error = null;
+    if ($method === 'POST') {
+        $requirePostCsrf('/account/password');
+        $newPass = (string)($_POST['new_password'] ?? '');
+        $confirm = (string)($_POST['confirm_password'] ?? '');
+        if (strlen($newPass) < 8) {
+            $error = 'يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل.';
+        } elseif ($newPass !== $confirm) {
+            $error = 'كلمتا المرور غير متطابقتين.';
+        } else {
+            Auth::updatePassword($pdo, (int)$currentUser['id'], $newPass);
+            $auditLogger->log(null, 'password_changed', (int)$currentUser['id'], (string)$currentUser['name'], null, null, ['forced' => $forced]);
+            Security::flash('success', 'تم تحديث كلمة المرور بنجاح.');
+            Helpers::redirect('/orders');
+        }
+    }
+    $renderPage('account/password', [
+        'pageTitle'   => 'تغيير كلمة المرور',
+        'currentUser' => $currentUser,
+        'forced'      => $forced,
+        'error'       => $error,
+    ], 'orders');
+    exit;
+}
+
+if (Auth::mustChangePassword()) {
+    Helpers::redirect('/account/password');
 }
 
 // Home -> /orders
