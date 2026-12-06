@@ -78,6 +78,7 @@ use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\RulesEngine;
 use MiPro\SiteQuestionService;
+use MiPro\OlapReportImporter;
 use MiPro\SmartSuggestionEngine;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
@@ -1221,9 +1222,57 @@ assertTrue($yApply2['updated'] === 0, 'P0-2/B: fill-only mode never overwrites a
 $pdo->prepare("DELETE FROM contract_items WHERE item_code IN ('T-RG-A', 'T-RG-B')")->execute();
 echo "PASS [Suite Y - Question Codes, Demo Items & Q-13 (P0-2)]: demo rows unpriced/unsearchable, corrected codes per year, no-item questions non-blocking, 2021 price file traceable, 2021 importer keyed by code_2021.\n";
 
+// -------------------------------------------------------------------------
+// SUITE Z: أولاب (OLAP) importer — header-name mapping, composite job key, ambiguity never guessed, staging only
+// -------------------------------------------------------------------------
+$zRows = [
+    ['تقرير موقف أوامر العمل', null, null, null, null, null],
+    [],
+    ["\u{200B}رقم العقد ", 'تكلفة العمالة', 'رقم أمر العمل', 'نوع امر العمل', 'رمز نوع أمر العمل', 'تاريخ التسليم للمقاول'],
+    ['0020841015', '1,250.50', '262000001', 'تركيب عداد ايصال سريع', '801', '2026/08/26'],
+    ['4400023690', '935272', '262089911', 'مخططات منح وزارة البلدية', '430', '2026/08/26'],
+    ['4400023690', '500', '262000002', 'تركيب عداد ايصال سريع', '801', ''],
+    ['4400023690', '700', '262000002', 'تمديد شبكة ارضية VL ايصال سريع', '802', ''],
+    ['4400023690', '700', '262000002', 'تمديد شبكة ارضية VL ايصال سريع', '802', ''],
+    ['الإجمالي', '', '', '', '', ''],
+];
+$zMap = OlapReportImporter::mapRows($zRows);
+assertTrue($zMap['header_row'] === 2 && $zMap['missing'] === [], 'OLAP: header found by NAME after title rows, zero-width/padded header normalized');
+assertTrue(count($zMap['records']) === 4 && count($zMap['duplicates']) === 1 && $zMap['rejected'] === 1, 'OLAP: one record per (number, type, contract); exact duplicate dropped; total row rejected (' . json_encode([count($zMap['records']), $zMap['duplicates'], $zMap['rejected']]) . ')');
+$zA = $zMap['records']['262000001|801|0020841015'] ?? null;
+assertTrue($zA !== null && $zA['contract_no'] === '0020841015' && $zA['labor_cost'] === 1250.5 && $zA['delivered_to_contractor_at'] === '2026-08-26', 'OLAP: contract kept as text with leading zeros, amount parsed, date normalized');
+assertTrue(array_key_exists('delivered_to_contractor_at', $zMap['records']['262000002|801|4400023690'] ?? []) && $zMap['records']['262000002|801|4400023690']['delivered_to_contractor_at'] === null, 'OLAP: empty date stays NULL (never a fake value)');
+$zBy = OlapReportImporter::groupByWoNumber($zMap['records']);
+$z172 = OlapReportImporter::diffOrder(['wo_number' => '262089911', 'wo_type' => '430', 'contract_no' => '4400014765', 'price_year' => 2021, 'contractor_total' => 792119.32], $zBy['262089911']);
+assertTrue($z172['status'] === 'diff' && isset($z172['diffs']['contract_no'], $z172['diffs']['price_year']) && $z172['olap_header']['price_year'] === 2026 && !isset($z172['diffs']['wo_type']), 'OLAP: order 172 shape — contract 2021→2026 and price year flagged from the OLAP contract');
+$zAmb = OlapReportImporter::diffOrder(['wo_number' => '262000002', 'wo_type' => '402', 'contract_no' => '4400023690', 'price_year' => 2026], $zBy['262000002']);
+assertTrue($zAmb['status'] === 'ambiguous' && count($zAmb['candidates']) === 2 && $zAmb['olap_header'] === null, 'OLAP: two jobs on one number and none of the order type → ambiguous with candidates, never guessed');
+$zPick = OlapReportImporter::diffOrder(['wo_number' => '262000002', 'wo_type' => '802', 'contract_no' => '4400023690', 'price_year' => 2026], $zBy['262000002']);
+assertTrue($zPick['status'] === 'match' && count($zPick['candidates']) === 2, 'OLAP: the job with the order type is picked; the sibling job is still shown');
+assertTrue(OlapReportImporter::diffOrder(['wo_number' => '1'], [])['status'] === 'not_in_olap', 'OLAP: unknown order → not_in_olap');
+$zMerge = OlapReportImporter::merge($zMap['records'], ['262089911|430|4400023690' => ['wo_number' => '262089911', 'wo_type_code' => '430', 'contract_no' => '4400023690', 'labor_cost' => 1.0, 'cost_center' => 'CC1']]);
+assertTrue(count($zMerge['conflicts']) === 1 && $zMerge['records']['262089911|430|4400023690']['cost_center'] === 'CC1' && $zMerge['records']['262089911|430|4400023690']['labor_cost'] === 935272.0, 'OLAP: merge fills blanks from the review report and reports (not overwrites) a labor-cost conflict');
+$zTypes = OlapReportImporter::typeDictionary($zMap['records']);
+assertTrue(array_map('strval', array_keys($zTypes)) === ['430', '801', '802'] && $zTypes['801']['olap_count'] === 2, 'OLAP: type dictionary counts jobs per type');
+
+$zOlap = new OlapReportImporter($pdo);
+$zOlap->ensureSchema();
+$pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
+$zWoBefore = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
+assertTrue($zOlap->importToStaging($zMap['records'], 'fixture', true) === 4 && $zOlap->findStaged('262000002') === [], 'OLAP: dry-run staging import rolls back');
+$zOlap->importToStaging($zMap['records'], 'fixture');
+$zOlap->importToStaging($zMap['records'], 'fixture');
+assertTrue(count($zOlap->findStaged('262000002')) === 2 && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $zWoBefore, 'OLAP: staging import is idempotent, keeps both jobs of one number, never touches work_orders');
+$pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
+$zSeed = array_map('str_getcsv', file($root . '/database/migrations/data/007_olap_wo_types_mapping.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+array_shift($zSeed);
+$zSeedBy = array_column($zSeed, null, 0);
+assertTrue(($zSeedBy['430'][2] ?? '') === 'conflict' && ($zSeedBy['430'][1] ?? 'x') === '' && !in_array('confirmed', array_column($zSeed, 2), true), 'OLAP: type 430 is a flagged conflict with no scenario; nothing is «confirmed» without the owner');
+echo "PASS [Suite Z - OLAP Importer (أولاب)]: header-name mapping, (number,type,contract) key, ambiguous jobs flagged, staging-only idempotent import.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 25 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 26 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 25 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 26 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
