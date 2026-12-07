@@ -3187,6 +3187,28 @@ assertTrue(abs((float)$pdo->query("SELECT quantity FROM wo_boq_items WHERE id = 
 echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,099,961.74 / 74,293.66 kept by every recalculation.\n";
 
 // -------------------------------------------------------------------------
+// SUITE AN: excavation form rows grouped (owner 2026-12-07) - display only
+// -------------------------------------------------------------------------
+$anRow = static fn(string $layer, int $lv, int $mv, float $len, array $more = []): array => $more + [
+    'street_layer' => $layer, 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => $lv, 'mv_cables' => $mv,
+    'length_m' => $len, 'protected_width' => 0, 'use_paver' => 0, 'tile_width' => 0, 'tile_type' => '306020003', 'calc_excluded' => 0];
+$anOut = TrenchCalcEngine::formRows([
+    $anRow('ترابي', 2, 1, 5), $anRow('ترابي', 0, 1, 3.5), $anRow('ترابي', 1, 0, 10), $anRow('ترابي', 1, 0, 2.5),
+    $anRow('ترابي', 1, 2, 4), $anRow('ترابي', 3, 0, 1), $anRow('ترابي', 0, 2, 6), $anRow('ترابي', 1, 0, 99, ['calc_excluded' => 1]),
+    $anRow('بلاط', 1, 0, 7, ['tile_width' => 1.5]), $anRow('بلاط', 1, 0, 1, ['tile_width' => 2.0]),
+]);
+$anKeys = array_map(static fn(array $r): string => $r['lv'] . ',' . $r['mv'] . ',' . $r['street_layer'] . '=' . $r['length_m'] . ':' . $r['tile_type'] . ':' . ($r['tile_width'] ?? ''), $anOut);
+assertTrue($anKeys === ['1,0,ترابي=12.5::', '1,0,بلاط=7:306020003:1.5', '1,0,بلاط=1:306020003:2', '0,1,ترابي=3.5::', '0,2,ترابي=6::',
+    '3,0,ترابي=1::', '1,2,ترابي=4::', '2,1,ترابي=5::'],
+    'excavation form: grouped by layer / soil / LV / MV with summed length, excluded rows out, no tile cells on «ترابي», 306020003 on «بلاط» only, different widths stay apart, single-voltage rows first (LV before MV) then mixed (' . json_encode($anKeys, JSON_UNESCAPED_UNICODE) . ')');
+$an172Rows = $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$an172 = array_map(static fn(array $r): string => $r['lv'] . ',' . $r['mv'] . '=' . number_format($r['length_m'], 1, '.', ''), TrenchCalcEngine::formRows($an172Rows));
+assertTrue($an172 === explode(' ', '1,0=2090.0 0,1=1968.0 2,0=807.0 0,2=807.0 3,0=142.0 4,0=101.0 5,0=9.0 7,0=14.0 1,1=313.0 1,2=658.0 2,1=139.0 2,2=264.0 3,1=122.0 3,2=112.0 4,1=62.0 4,2=258.0 5,2=88.0')
+    && abs(array_sum(array_column(TrenchCalcEngine::formRows($an172Rows), 'length_m')) - 7954.0) < 0.001,
+    'excavation form on 262089911: the 17 owner rows in the owner order, total 7,954.0 (' . implode(' | ', $an172) . ')');
+echo "PASS [Suite AN - Excavation form grouping]: 17 rows / 7,954.0 m on order 172, no data or BOQ written.\n";
+
+// -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------
 assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');

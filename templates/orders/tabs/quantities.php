@@ -74,39 +74,37 @@ if ($woNoForCache !== '') {
                     </thead>
                     <tbody>
                         <?php
+                        // grouped for the form (TrenchCalcEngine::formRows); the per-segment table below keeps every row
                         $excavSumLen = 0.0;
-                        $excavRowShown = 0;
-                        foreach ($trenchRows as $tr):
-                            if ((int)($tr['calc_excluded'] ?? 0) === 1) continue;
-                            $excavRowShown++;
-                            $excavSumLen += (float)($tr['length_m'] ?? 0);
-                            $lvCnt = (int)($tr['lv_cables'] ?? 0);
-                            $mvCnt = (int)($tr['mv_cables'] ?? 0);
-                            $pWidth = (float)($tr['protected_width'] ?? 0);
-                            $tWidth = (float)($tr['tile_width'] ?? 0);
+                        $excavSegments = 0;
+                        $excavFormRows = TrenchCalcEngine::formRows($trenchRows);
+                        foreach ($excavFormRows as $fr):
+                            $excavSumLen += $fr['length_m'];
+                            $excavSegments += $fr['segments'];
+                            $earthRow = $fr['street_layer'] === 'ترابي';
                         ?>
-                            <tr>
-                                <td><?= Security::e((string)($tr['street_layer'] ?? '—')) ?></td>
-                                <td><?= Security::e((string)($tr['soil_type'] ?? '—')) ?></td>
-                                <td class="num"><?= $lvCnt > 0 ? '0.65' : '—' ?></td>
-                                <td class="num"><?= $lvCnt > 0 ? Security::e((string)$lvCnt) : '—' ?></td>
-                                <td class="num"><?= $mvCnt > 0 ? '0.80' : '—' ?></td>
-                                <td class="num"><?= $mvCnt > 0 ? Security::e((string)$mvCnt) : '—' ?></td>
-                                <td class="num"><strong><?= Security::e(number_format((float)($tr['length_m'] ?? 0), 1)) ?></strong></td>
-                                <td class="num"><?= $tWidth > 0 ? Security::e(number_format($tWidth, 2)) : '—' ?></td>
-                                <td><?= trim((string)($tr['tile_type'] ?? '')) !== '' ? Security::e((string)$tr['tile_type']) : '—' ?></td>
-                                <td><?= isset($tr['curb_qty']) && $tr['curb_qty'] !== null && $tr['curb_qty'] !== '' ? Security::e((string)$tr['curb_qty']) : '—' ?></td>
-                                <td><?= !empty($tr['use_paver']) ? 'نعم' : '—' ?></td>
-                                <td class="num"><?= $pWidth > 0 ? Security::e(number_format($pWidth, 1)) : '—' ?></td>
+                            <tr class="rn061-excav-row">
+                                <td><?= Security::e($fr['street_layer'] !== '' ? $fr['street_layer'] : '—') ?></td>
+                                <td><?= Security::e($fr['soil_type'] !== '' ? $fr['soil_type'] : '—') ?></td>
+                                <td class="num">0.65</td>
+                                <td class="num"><?= $fr['lv'] > 0 ? Security::e((string)$fr['lv']) : '' ?></td>
+                                <td class="num">0.80</td>
+                                <td class="num"><?= $fr['mv'] > 0 ? Security::e((string)$fr['mv']) : '' ?></td>
+                                <td class="num"><strong><?= Security::e(number_format($fr['length_m'], 1)) ?></strong></td>
+                                <td class="num"><?= $fr['tile_width'] !== null ? Security::e(number_format($fr['tile_width'], 2)) : ($earthRow ? '' : '—') ?></td>
+                                <td><?= $fr['tile_type'] !== '' ? Security::e($fr['tile_type']) : ($earthRow ? '' : '—') ?></td>
+                                <td><?= $fr['curb_qty'] !== '' ? Security::e($fr['curb_qty']) : '—' ?></td>
+                                <td><?= $fr['use_paver'] ? 'نعم' : '—' ?></td>
+                                <td class="num"><?= $fr['protected_width'] > 0 ? Security::e(number_format($fr['protected_width'], 1)) : '—' ?></td>
                             </tr>
                         <?php endforeach; ?>
-                        <?php if ($excavRowShown === 0): ?>
+                        <?php if ($excavFormRows === []): ?>
                             <tr>
                                 <td colspan="12" style="padding:1rem; color:#64748B;">لا توجد صفوف حفر مسجّلة لهذا الأمر بعد.</td>
                             </tr>
                         <?php else: ?>
                             <tr class="rn061-excav-subhead">
-                                <td colspan="6">إجمالي أطوال الحفرية (<?= Security::e((string)$excavRowShown) ?> صف)</td>
+                                <td colspan="6">إجمالي أطوال الحفرية (<?= Security::e((string)count($excavFormRows)) ?> صف مجمّع من <?= Security::e((string)$excavSegments) ?> مقطع)</td>
                                 <td class="num"><strong><?= Security::e(number_format($excavSumLen, 1)) ?></strong></td>
                                 <td colspan="5"></td>
                             </tr>

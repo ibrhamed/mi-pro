@@ -187,6 +187,66 @@ final class TrenchCalcEngine
         return array_filter($rows, static fn(array $r): bool => !self::isCalcExcluded($r));
     }
 
+    /**
+     * Rows of the on-screen excavation form «نموذج أعمال الحفريات» (owner 2026-12-07): one per (طبقة الشارع، نوع التربة،
+     * عدد كابلات المنخفض، عدد كابلات المتوسط) with the summed length. Display only: nothing is written and no BOQ figure
+     * comes from it; excluded rows are left out.
+     *
+     * Tile cells: a «ترابي» surface has no tile width / type, and 306020003 is shown on «بلاط» rows only. Whatever else
+     * the form prints (tile width / type, curb, paver, protected width) is part of the grouping key, so two rows that
+     * differ there stay apart instead of one value standing for both.
+     *
+     * Order: single-voltage rows by cable count (LV before MV at the same count), then mixed rows by LV then MV count.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return list<array{street_layer:string, soil_type:string, lv:int, mv:int, length_m:float, tile_width:?float,
+     *                    tile_type:string, curb_qty:string, use_paver:bool, protected_width:float, segments:int}>
+     */
+    public static function formRows(array $rows): array
+    {
+        $groups = [];
+        foreach (self::calcRows($rows) as $r) {
+            $layer = (string)($r['street_layer'] ?? '');
+            $earth = $layer === 'ترابي';
+            $tileType = trim((string)($r['tile_type'] ?? ''));
+            if ($earth || ($tileType === '306020003' && $layer !== 'بلاط')) {
+                $tileType = '';
+            }
+            $tileWidth = (float)($r['tile_width'] ?? 0);
+            $cells = [
+                'street_layer'    => $layer,
+                'soil_type'       => (string)($r['soil_type'] ?? ''),
+                'lv'              => max(0, (int)($r['lv_cables'] ?? 0)),
+                'mv'              => max(0, (int)($r['mv_cables'] ?? 0)),
+                'tile_width'      => $earth || $tileWidth <= 0 ? null : $tileWidth,
+                'tile_type'       => $tileType,
+                'curb_qty'        => (string)($r['curb_qty'] ?? ''),
+                'use_paver'       => !empty($r['use_paver']),
+                'protected_width' => (float)($r['protected_width'] ?? 0),
+            ];
+            $key = (string)json_encode(array_values($cells), JSON_UNESCAPED_UNICODE);
+            $groups[$key] ??= $cells + ['length_m' => 0.0, 'segments' => 0];
+            $groups[$key]['length_m'] = round($groups[$key]['length_m'] + (float)($r['length_m'] ?? 0), 3);
+            $groups[$key]['segments']++;
+        }
+
+        $layers = array_flip(self::STREET_LAYERS);
+        $soils = array_flip(self::SOIL_TYPES);
+        $rank = static function (array $g) use ($layers, $soils): array {
+            $lv = $g['lv'];
+            $mv = $g['mv'];
+            $cables = match (true) {
+                $lv > 0 && $mv > 0 => [1, $lv, $mv],
+                $lv > 0 || $mv > 0 => [0, max($lv, $mv), $lv > 0 ? 0 : 1],
+                default            => [2, 0, 0],
+            };
+            return [...$cables, $layers[$g['street_layer']] ?? 99, $soils[$g['soil_type']] ?? 99];
+        };
+        $out = array_values($groups);
+        usort($out, static fn(array $a, array $b): int => $rank($a) <=> $rank($b));
+        return $out;
+    }
+
     /** Whether wo_trench_rows has the source columns (migration 015); cached per engine. */
     public function hasSourceColumns(): bool
     {
