@@ -176,6 +176,8 @@ final class BoqRepository
     /**
      * Quantity / prices of one row (totals recalculated). `$markReviewed` = false for system corrections (migrations):
      * verification_state / verified_by / verified_at stay as they were — a migration never poses as a human review.
+     * `$auditReason` = the reason written on the edit event (default: the generic «تعديل يدوي …» text) — e.g. migration
+     * 017 records the owner's decision with its source on the boq.item_edited event itself.
      */
     public function updateItem(
         int $workOrderId,
@@ -186,7 +188,8 @@ final class BoqRepository
         string $notes = '',
         ?int $userId = null,
         bool $markReviewed = true,
-        string $editEvent = self::MANUAL_EDIT_EVENT
+        string $editEvent = self::MANUAL_EDIT_EVENT,
+        string $auditReason = ''
     ): void {
         $qty = round($quantity, 3);
         $v35Err = CalculationEngine::validateQuantityMagnitude($qty);
@@ -207,7 +210,7 @@ final class BoqRepository
             // (boq.item_edited, the row id) — calculateAndSyncBoq keeps such a generated row as it is
             $beforeRow = null;
             if ($markReviewed && $userId !== null && $userId > 0) {
-                $bStmt = $this->pdo->prepare('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price FROM wo_boq_items WHERE id = :id AND work_order_id = :wo FOR UPDATE');
+                $bStmt = $this->pdo->prepare('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE id = :id AND work_order_id = :wo FOR UPDATE');
                 $bStmt->execute([':id' => $itemId, ':wo' => $workOrderId]);
                 $beforeRow = $bStmt->fetch(PDO::FETCH_ASSOC) ?: null;
             }
@@ -247,11 +250,12 @@ final class BoqRepository
                 $roleStmt->execute([':id' => $userId]);
                 (new AuditLogger($this->pdo))->log($workOrderId, $editEvent, $userId, (string)($roleStmt->fetchColumn() ?: 'system'),
                     ['row_id' => $itemId, 'item_code' => (string)$beforeRow['item_code'], 'quantity' => round((float)$beforeRow['quantity'], 3),
-                     'contractor_unit_price' => $p2($beforeRow['contractor_unit_price']), 'consultant_unit_price' => $p2($beforeRow['consultant_unit_price'])],
+                     'contractor_unit_price' => $p2($beforeRow['contractor_unit_price']), 'consultant_unit_price' => $p2($beforeRow['consultant_unit_price']),
+                     'source_ref' => $beforeRow['source_ref'] === null ? null : (string)$beforeRow['source_ref']], // review M-4: the provenance before the edit is kept
                     ['row_id' => $itemId, 'item_code' => (string)$beforeRow['item_code'], 'quantity' => $qty, 'contractor_unit_price' => $cPrice, 'consultant_unit_price' => $sPrice],
-                    $editEvent === self::MANUAL_EDIT_EVENT
+                    $auditReason !== '' ? $auditReason : ($editEvent === self::MANUAL_EDIT_EVENT
                         ? 'تعديل يدوي على بند المقايسة (الكمية / السعر) — اليدوي يحكم في إعادة الحساب'
-                        : 'اعتماد كمية الحصر على بند المقايسة — مش تعديل يدوي (إعادة الحساب بتحسبه عادي)');
+                        : 'اعتماد كمية الحصر على بند المقايسة — مش تعديل يدوي (إعادة الحساب بتحسبه عادي)'));
             }
             if ($ownTx) {
                 $this->pdo->commit();

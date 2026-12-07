@@ -1698,7 +1698,8 @@ final class TrenchCalcEngine
         return $stmt->fetchAll();
     }
 
-    public function recordDecision(int $workOrderId, string $ruleCode, string $note, int $userId): void
+    /** @return int the wo_decisions id (frame decisions bind their audit event to it — OrderFrameChecks, review H-1) */
+    public function recordDecision(int $workOrderId, string $ruleCode, string $note, int $userId): int
     {
         $stmt = $this->pdo->prepare("
             INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id)
@@ -1710,6 +1711,7 @@ final class TrenchCalcEngine
             ':note'  => Helpers::strSub($note, 0, 1000),
             ':uid'   => $userId,
         ]);
+        return (int)$this->pdo->lastInsertId();
     }
 
     /**

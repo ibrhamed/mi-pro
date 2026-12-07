@@ -16,6 +16,20 @@
 #   8. report docs\reports\batch1_<db>_<mode>.md (before / after, orders 172 and 74, each step, recalc gates, the stored
 #      findings of 172 and 74 after the run)
 #
+# Batch 2 (RN-061 + the owner's decisions on order 172 only - owner scope 2026-12-07), same frame (1, 2, 7, 8 and every
+# guard below: -Confirm, -BatchCommit = HEAD with clean code folders, live stopped, pre-flight dry run, PROCESSLIST /
+# :8087, exit 7, the full rollback); its steps:
+#   3. migration 011 re-run (site-answer rows, RN-007 / RN-008): the one answer stored on live without its BOQ row sync
+#      (order 252042997 #4, Q-05, 2026-12-07 12:11 - «accept all suggested» stores the answer only; kept as is by review
+#      H-2, now audited) gets its row adopted (source calc_excel -> manual, a copy archived; the 011 report lists the
+#      row before / after). Money-neutral: GATE - order #4 contractor total must be 4,573,617.02 before the steps and
+#      after every step (else exit 1: nothing applied before the steps / FAILED after one - full rollback on live).
+#   4. migration 017 (wo_materials_archive / wo_qty_calc_rows_archive for review M12 + order 262089911 per
+#      docs\reports\order172_owner_decisions_batch2_spec.md §1 - every step checks the «before» value, else nothing is
+#      written; 172 must end at 1,099,961.74 / 74,293.66)
+#   5. scripts\recalc_all.php --apply (same gates; a gate on 172 needs -Reasons with expected_before / expected_after)
+#   -HorusFile is a batch-1 parameter only (batch 2 reads no review file).
+#
 #   dryrun : the target is mipro_preapply = a FRESH copy of mi_pro: byte-exact mysqldump of mi_pro (read only) restored
 #            into the check schema and compared table by table, then mipro_preapply loaded from that same verified file.
 #            Every step runs on mipro_preapply (never on mi_pro). Backups of the copy go to storage\backups\batch_dryrun
@@ -43,13 +57,14 @@
 #                «live واقف عمداً. الجاي: scripts\Deploy-Live.ps1 -Commit <sha>» (Deploy-Live starts it, /login 200).
 #            Do not run it while the test suite runs (both use the mi_pro_restore_verify / check / mipro_preapply schemas).
 #
-# Usage: powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1 -Mode dryrun [-Reasons <json file>]
-#        powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1 -Mode apply -Confirm "APPLY-MI_PRO" -BatchCommit <sha> [-Reasons <json file>]
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode dryrun [-Reasons <json file>]
+#        powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode apply -Confirm "APPLY-MI_PRO" -BatchCommit <sha> [-Reasons <json file>]
+#        (-HorusFile <review json>: batch 1 only)
 # Output also goes to storage\logs\batch<N>_<mode>.log (UTF-8). Exit 0 = every step and gate passed; 3 / 4 = a recalc
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1')]
+    [ValidateSet('1', '2')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -77,7 +92,8 @@ $confirmText = 'APPLY-MI_PRO'
 $horusWo  = '262089911'
 $horusSha = '7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d'
 
-if (-not $Batch) { throw 'Choose -Batch 1.' }
+if (-not $Batch) { throw 'Choose -Batch 1 or -Batch 2.' }
+$usesHorusFile = ($Batch -eq '1')   # batch 2 reads no review file (the -HorusFile parameter is ignored)
 if (-not $Mode) { throw 'Choose -Mode dryrun or -Mode apply.' }
 if ($Mode -eq 'apply' -and $Confirm -cne $confirmText) {
     throw "Refused: apply mode changes the LIVE database $liveDb. Re-run with -Confirm `"$confirmText`" (exact text)."
@@ -120,8 +136,8 @@ $dbTag = $targetDb.ToLower()
 $state = [ordered]@{
     mode = $Mode; db = $targetDb; source_db = $liveDb; cloned_at = $null
     title = $(if ($Mode -eq 'apply') { "Batch $Batch - apply on the live DB" } else { "Batch $Batch - dry run on a fresh copy of the live DB ($copyDb)" })
-    steps_source = "Batch $Batch steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all."
-    focus_orders = @(172, 74)
+    steps_source = $(if ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), recalc_all.' })
+    focus_orders = $(if ($Batch -eq '1') { @(172, 74) } else { @(172, 74, 173, 4) })
     started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
     log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
 }
@@ -190,11 +206,13 @@ function Get-OtherDbClients {
     return , $problems
 }
 try {
-    # --- the reader's review file: read only, its content must be the reviewed one
-    if (-not (Test-Path -LiteralPath $HorusFile)) { throw "Review file not found: $HorusFile" }
-    $fileSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $HorusFile).Hash.ToLower()
-    if ($fileSha -ne $horusSha) { throw "Review file SHA-256 $fileSha is not the reviewed $horusSha - nothing was run." }
-    Write-Log "Review file OK (read only): $HorusFile sha256=$fileSha"
+    # --- batch 1: the reader's review file: read only, its content must be the reviewed one
+    if ($usesHorusFile) {
+        if (-not (Test-Path -LiteralPath $HorusFile)) { throw "Review file not found: $HorusFile" }
+        $fileSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $HorusFile).Hash.ToLower()
+        if ($fileSha -ne $horusSha) { throw "Review file SHA-256 $fileSha is not the reviewed $horusSha - nothing was run." }
+        Write-Log "Review file OK (read only): $HorusFile sha256=$fileSha"
+    }
 
     if ($Mode -eq 'apply') {
         # --- (M6) stop the live server first: nothing writes to mi_pro from here until the end
@@ -205,7 +223,8 @@ try {
         $liveStopped = $true
         # --- (M1) pre-flight: the whole batch as a dry run on a fresh copy, same reasons - must exit 0
         Write-Log '=== pre-flight: the same batch in -Mode dryrun on a fresh copy of mi_pro (must exit 0) ==='
-        $pre = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Batch', $Batch, '-Mode', 'dryrun', '-HorusFile', $HorusFile)
+        $pre = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Batch', $Batch, '-Mode', 'dryrun')
+        if ($usesHorusFile) { $pre += @('-HorusFile', $HorusFile) }
         if ($Reasons -ne '') { $pre += @('-Reasons', $Reasons) }
         $r = Invoke-Logged 'powershell' $pre
         $state.notes += "- pre-flight (dry run on a fresh copy, same reasons): exit $($r.Code)"
@@ -268,12 +287,39 @@ try {
     $recalcLabel = "batch${Batch}_${dbTag}_${Mode}"
     $recalcArgs = @('--apply', "--db=$targetDb", "--confirm=$confirmText", "--backup-verified=$backupFile", "--label=$recalcLabel")
     if ($Reasons -ne '') { $recalcArgs += "--reasons=$Reasons" }
-    $steps = @(
-        @{ name = 'migration 015'; file = 'database\migrations\015_trench_row_source.php'; args = @() },
-        @{ name = 'migration 016'; file = 'database\migrations\016_rn037_link_external_rows.php'; args = @() },
-        @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
-        @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
-    )
+    if ($Batch -eq '1') {
+        $steps = @(
+            @{ name = 'migration 015'; file = 'database\migrations\015_trench_row_source.php'; args = @() },
+            @{ name = 'migration 016'; file = 'database\migrations\016_rn037_link_external_rows.php'; args = @() },
+            @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+    } else {
+        $steps = @(
+            @{ name = 'migration 011 (re-run)'; file = 'database\migrations\011_site_answer_rows.php'; args = @() },
+            @{ name = 'migration 017'; file = 'database\migrations\017_batch2_archive_tables_order172.php'; args = @() },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+    }
+    # Money-neutral orders of this batch (batch 2: #4 252042997, synced by the 011 re-run only): the contractor total
+    # must equal the expected figure before the steps (else nothing is applied) and after every step (else the batch
+    # stops there - FAILED, full rollback on live). Read straight from the target DB.
+    $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; contractor = '4573617.02' }) } else { @() })
+    $readTotal = {
+        param([int]$oid)
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT contractor_total FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        if ($LASTEXITCODE -ne 0 -or $v.Count -ne 1) { return "ERROR($($v -join ' '))" }
+        return ([decimal]$v[0]).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    foreach ($mn in $moneyNeutral) {
+        $got = & $readTotal $mn.id
+        Write-Log "GATE money-neutral #$($mn.id) $($mn.wo) before the steps: contractor_total=$got (expected $($mn.contractor))"
+        if ($got -ne $mn.contractor) {
+            $state.result = "ABORTED: order #$($mn.id) $($mn.wo) contractor total $got is not the expected $($mn.contractor) - nothing was applied"
+            throw "Money-neutral gate: order #$($mn.id) total $got <> expected $($mn.contractor). Nothing was applied."
+        }
+        $state.notes += "- gate money-neutral #$($mn.id) ($($mn.wo)): before the steps $got = expected $($mn.contractor)"
+    }
     Write-Log "=== (3..6) steps on $targetDb ==="
     $failedStep = $null
     $gateCode = 0
@@ -303,6 +349,16 @@ try {
             }
         }
         if ($r.Code -ne 0) { $failedStep = $step.name; break }
+        $mnFail = $null
+        foreach ($mn in $moneyNeutral) {
+            $got = & $readTotal $mn.id
+            Write-Log "GATE money-neutral #$($mn.id) $($mn.wo) after $($step.name): contractor_total=$got (expected $($mn.contractor))"
+            if ($got -ne $mn.contractor) { $mnFail = "$($step.name): order #$($mn.id) $($mn.wo) contractor total $got <> expected $($mn.contractor) (money-neutral gate)" }
+        }
+        if ($mnFail) { $failedStep = $mnFail; $state.notes += "- **gate money-neutral FAILED** after $mnFail"; break }
+    }
+    if (-not $failedStep) {
+        foreach ($mn in $moneyNeutral) { $state.notes += "- gate money-neutral #$($mn.id) ($($mn.wo)): after every step = $($mn.contractor) (OK)" }
     }
     foreach ($s in ($steps | Select-Object -Skip $state.steps.Count)) { $state.steps += [ordered]@{ step = $s.name; exit = 'not run'; seconds = ''; summary = ''; report = '' } }
 

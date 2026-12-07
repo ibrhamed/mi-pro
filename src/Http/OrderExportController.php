@@ -9,6 +9,7 @@ use MiPro\ExcelParserService;
 use MiPro\ExportService;
 use MiPro\Helpers;
 use MiPro\LifecycleRepository;
+use MiPro\OrderFrameChecks;
 use MiPro\RulesEngine;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
@@ -21,6 +22,8 @@ final class OrderExportController
 {
     /**
      * @param callable(string, string): never $sendXlsxDownload
+     * @param OrderFrameChecks|null $frameChecks RN-061 §5: the frame markers / approval blockers for the printout
+     *                                           (the same service as the order screen and the approval gate)
      */
     public static function handle(
         string $routePath,
@@ -32,7 +35,8 @@ final class OrderExportController
         DocumentRepository $docRepo,
         LifecycleRepository $lifecycleRp,
         TrenchCalcEngine $trenchCalc,
-        callable $sendXlsxDownload
+        callable $sendXlsxDownload,
+        ?OrderFrameChecks $frameChecks = null
     ): bool {
         if ($method !== 'GET' || !preg_match('#^/orders/([0-9]+)/export/(xlsx|full-pack|print|form155|certificate)$#', $routePath, $m)) {
             return false;
@@ -91,6 +95,8 @@ final class OrderExportController
                 'warnings'  => $rulesEngine->listWarnings($orderId),
                 'logs'      => $woRepo->getStatusLog($orderId),
                 'lifecycle' => $lifecycleRp->findByOrder($orderId),
+                // RN-061 §5/§6 (review H2): the approval blockers come from the service, never a constant in the template
+                'frameChecks' => $frameChecks?->evaluate($orderId),
             ], false);
             return true;
         }

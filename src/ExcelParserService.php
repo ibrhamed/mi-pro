@@ -78,10 +78,16 @@ final class ExcelParserService
         ]);
     }
 
-    public function deleteMaterial(int $workOrderId, int $materialId): void
+    /**
+     * Review of track-ui M12 (batch 2, migration 017): removing a material row from the UI is an ARCHIVE — the full row
+     * goes to wo_materials_archive (RowArchive, reason + who), then it is removed; one transaction (or the caller's).
+     * No archive table → RuntimeException, nothing removed. Returns the archived row, or null when it is not on that order.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function archiveMaterial(int $workOrderId, int $materialId, string $reason, ?int $userId = null): ?array
     {
-        $stmt = $this->pdo->prepare('DELETE FROM wo_materials WHERE id = :id AND work_order_id = :wo_id');
-        $stmt->execute([':id' => $materialId, ':wo_id' => $workOrderId]);
+        return $this->archiveRow('wo_materials', $workOrderId, $materialId, $reason, $userId);
     }
 
     public function addManualQtyRow(
@@ -113,10 +119,50 @@ final class ExcelParserService
         ]);
     }
 
-    public function deleteQtyRow(int $workOrderId, int $rowId): void
+    /**
+     * Review of track-ui M12 (batch 2, migration 017): removing a quantity-calc row from the UI is an ARCHIVE
+     * (wo_qty_calc_rows_archive), same as archiveMaterial.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function archiveQtyRow(int $workOrderId, int $rowId, string $reason, ?int $userId = null): ?array
     {
-        $stmt = $this->pdo->prepare('DELETE FROM wo_qty_calc_rows WHERE id = :id AND work_order_id = :wo_id');
-        $stmt->execute([':id' => $rowId, ':wo_id' => $workOrderId]);
+        return $this->archiveRow('wo_qty_calc_rows', $workOrderId, $rowId, $reason, $userId);
+    }
+
+    /**
+     * Archive copy first (RowArchive::MANUAL_INPUT_TABLES), then the private raw removal — the only DELETE of a single
+     * materials / quantity-calc row.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function archiveRow(string $table, int $workOrderId, int $rowId, string $reason, ?int $userId): ?array
+    {
+        if (!isset(RowArchive::MANUAL_INPUT_TABLES[$table])) {
+            throw new \RuntimeException("ExcelParserService: {$table} is not archivable here.");
+        }
+        $archiver = new RowArchive($this->pdo);
+        $archiver->requireReady($table);
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $row = $archiver->archive($table, $rowId, $workOrderId, $reason, $userId);
+            if ($row !== null) {
+                $this->pdo->prepare("DELETE FROM {$table} WHERE id = :id AND work_order_id = :wo_id")
+                    ->execute([':id' => $rowId, ':wo_id' => $workOrderId]);
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $row;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /**

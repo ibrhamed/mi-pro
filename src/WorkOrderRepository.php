@@ -556,6 +556,13 @@ final class WorkOrderRepository
         }
     }
 
+    /**
+     * The ONE status write. Review of track-ui H2 (RN-061 §6): a move to «approved» is refused here too — on every path
+     * (route, script) — while a red frame marker or an amber one without a recorded decision remains
+     * (OrderFrameChecks::approvalGate, checked inside the transaction with the order row locked).
+     *
+     * @throws \DomainException when the approval is blocked by the frame markers (nothing written)
+     */
     public function changeStatus(
         int $workOrderId,
         string $fromStatus,
@@ -564,8 +571,17 @@ final class WorkOrderRepository
         string $note = ''
     ): void {
         $this->pdo->beginTransaction();
+        $blockedGate = null;
 
         try {
+            if ($toStatus === 'approved') {
+                $this->pdo->prepare('SELECT id FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $workOrderId]);
+                $gate = (new OrderFrameChecks($this->pdo))->approvalGate($workOrderId);
+                if ($gate['blocked']) {
+                    $blockedGate = $gate;
+                    throw new \DomainException($gate['message']);
+                }
+            }
             $update = $this->pdo->prepare("
                 UPDATE work_orders
                 SET status = :to_status,
@@ -604,6 +620,15 @@ final class WorkOrderRepository
         } catch (Throwable $e) {
             if ($this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
+            }
+            if ($blockedGate !== null) {
+                // review of batch 2 (LOW): the refusal itself is on record (after the rollback, so it is kept) — on every
+                // path that reaches changeStatus (the /status route refuses earlier with the same event)
+                $roleStmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+                $roleStmt->execute([':id' => $userId]);
+                (new AuditLogger($this->pdo))->log($workOrderId, 'approval.blocked_frame_checks', $userId, (string)($roleStmt->fetchColumn() ?: 'system'),
+                    ['status' => $fromStatus], ['status' => $fromStatus, 'blocked_codes' => array_values(array_unique(array_column($blockedGate['markers'], 'code'))), 'path' => 'changeStatus'],
+                    $blockedGate['message']);
             }
             throw $e;
         }

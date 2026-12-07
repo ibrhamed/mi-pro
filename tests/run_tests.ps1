@@ -83,7 +83,11 @@ $pendingSteps = @(
     'database\migrations\015_trench_row_source.php --dry-run',
     'database\migrations\015_trench_row_source.php',
     'database\migrations\016_rn037_link_external_rows.php --dry-run',
-    'database\migrations\016_rn037_link_external_rows.php'
+    'database\migrations\016_rn037_link_external_rows.php',
+    # batch 2 (RN-061 M12 archive tables + the owner's decisions on order 172): written for the state of live mi_pro
+    # after batch 1, so it has NO --dry-run entry here (2c would run it on the 2026-12-06 pre-apply dump, where order 172
+    # is not in that state and 017 refuses by design) - its --dry-run runs in 2d on the clone ($notYetLive).
+    'database\migrations\017_batch2_archive_tables_order172.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -95,7 +99,17 @@ $pendingSteps = @(
 #   lv_size, calc_excluded - schema only; written by the segment-review importer scripts\import_horus_review.php).
 #   RN-037 / RN-041: 016 (rows 862 / 863 of order 74 linked to their catalog items, 2021 price of 901210000, rules
 #   V-44 / V-45) - batch 1 (scripts\apply_batch.ps1).
-$notYetLive = @('database\migrations\015_trench_row_source.php', 'database\migrations\016_rn037_link_external_rows.php')
+#   015 and 016 were applied to live mi_pro by batch 1 on 2026-12-07 11:46 (docs\reports\batch1_mi_pro_apply.md):
+#   removed from this list - the clone carries them, so they only re-run for idempotency.
+#   Batch 2: 017 (wo_materials_archive / wo_qty_calc_rows_archive for review M12 + the owner's decisions on order 172,
+#   docs\reports\order172_owner_decisions_batch2_spec.md) - scripts\apply_batch.ps1 -Batch 2.
+#   Batch 2 also RE-RUNS 011 on live (RN-007 / RN-008): order 252042997 (#4) got a Q-05 answer on live 2026-12-07 12:11
+#   through «accept all suggested» (answer only, BOQ row untouched - kept as is by review H-2, now audited as
+#   site_answer.accepted_bulk), so
+#   until batch 2 is applied the clone has one answer 011 still syncs (money-neutral: row #10 adopted, calc_excel ->
+#   manual, #4 total unchanged). Listed here = its dry-run changes nothing, its first run syncs that row, and the re-run
+#   after it must change nothing (same rule as every step). Remove 011 and 017 from this list once batch 2 is applied.
+$notYetLive = @('database\migrations\011_site_answer_rows.php', 'database\migrations\017_batch2_archive_tables_order172.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

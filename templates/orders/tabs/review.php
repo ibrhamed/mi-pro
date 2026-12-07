@@ -32,6 +32,7 @@ use MiPro\SmartSuggestionEngine;
 /** @var array<string, mixed>|null $olapJob */
 /** @var array<int, array<string, mixed>> $prePrintChecks */
 /** @var list<string> $packageOrder */
+/** @var array<string, mixed>|null $frameChecks OrderFrameChecks::evaluate() of this order (RN-061 §5) */
 
 $siteQuestionsCatalog = $siteQuestionsCatalog ?? [];
 $pendingProposals     = $pendingProposals ?? [];
@@ -58,7 +59,12 @@ $openManualQs    = array_values(array_filter($blockingUnansweredQs, static fn(ar
 $visibleOpenQs   = array_slice($openManualQs, 0, 3);
 $extraOpenQs     = array_slice($openManualQs, 3);
 
-$approveBlockers = count($blockingWarnings) + count($blockingUnansweredQs) + count($unverifiedBoqItems);
+// RN-061 §5 (review of batch 2, M-3): the frame markers that block (red + amber without a holding decision) come from the
+// same service as the server gate (OrderFrameChecks::evaluate) — so «اعتمد» shows locked exactly when the server refuses
+$frameChecks     = is_array($frameChecks ?? null) ? $frameChecks : ['markers' => [], 'blockers' => 0];
+$frameMarkers    = array_values(array_filter($frameChecks['markers'] ?? [], static fn(array $m): bool => in_array($m['tone'] ?? '', ['red', 'amber'], true)));
+$frameBlockers   = (int)($frameChecks['blockers'] ?? 0);
+$approveBlockers = count($blockingWarnings) + count($blockingUnansweredQs) + count($unverifiedBoqItems) + $frameBlockers;
 
 // RN-040 v2: القالب لا يحسب أي معادلة ولا يعرض 0 بثقة A — أي عدد بلا مصدر فعلي يظهر «—» + «لم يُستورد المخطط بعد» بثقة C
 $hasDrawingRow = static function (string $key) use ($drawingCounts): bool {
@@ -618,6 +624,40 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 <strong style="color:<?= $isLocked ? 'var(--brand)' : 'var(--text-soft)' ?>;"><?= $isLocked ? '✓ معتمد' : 'مسودة' ?></strong>
             </div>
         </div>
+
+        <!-- علامات المراجعة على الفريمات (RN-061 §5) — مطوية بشكل RN-040؛ القيم والنصوص من OrderFrameChecks (نفس بوابة السيرفر).
+             العنبري من غير قرار: فورم قرار (نص القرار + السبب إجباري) جوه الطي بس -->
+        <?php if ($frameMarkers !== []): ?>
+            <details class="rn040-fold" id="rn040-frame-checks">
+                <summary>علامات المراجعة على الفريمات (RN-061) — <span class="num"><?= Security::e($frameBlockers) ?></span> مانع</summary>
+                <div style="margin-top:0.45rem; display:flex; flex-direction:column; gap:0.45rem;">
+                    <?php foreach ($frameMarkers as $fm): ?>
+                        <?php $fmOpen = ($fm['tone'] ?? '') === 'red' || (($fm['tone'] ?? '') === 'amber' && ($fm['decision'] ?? null) === null); ?>
+                        <div class="check-row" style="align-items:flex-start; flex-direction:column; gap:0.3rem;" data-frame-marker="<?= Security::e((string)$fm['code']) ?>" data-frame-key="<?= Security::e((string)$fm['key']) ?>" data-frame-open="<?= $fmOpen ? '1' : '0' ?>">
+                            <span>
+                                <span class="badge <?= ($fm['tone'] ?? '') === 'red' ? 'badge-error' : ($fmOpen ? 'badge-review' : 'badge-approved') ?>"><?= Security::e((string)$fm['code']) ?></span>
+                                <?= Security::e((string)$fm['text']) ?>
+                            </span>
+                            <?php if (($fm['tone'] ?? '') === 'amber' && ($fm['decision'] ?? null) !== null): ?>
+                                <span class="form-hint">✓ <?= Security::e((string)($fm['decision']['decision_note'] ?? '')) ?> — <?= Security::e((string)($fm['decision']['user_name'] ?? '')) ?></span>
+                            <?php elseif (($fm['stale_decision'] ?? null) !== null): ?>
+                                <span class="form-hint">القرار السابق اتاخد على قيمة <?= Security::e((string)($fm['stale_decision']['bound_value'] ?? '—')) ?> والقيمة دلوقتي <?= Security::e((string)($fm['value'] ?? '—')) ?> — محتاج قرار جديد.</span>
+                            <?php endif; ?>
+                            <?php if (!$isLocked && ($fm['tone'] ?? '') === 'amber' && ($fm['decision'] ?? null) === null && Auth::can('orders.edit')): ?>
+                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/frame-decisions')) ?>" style="margin:0; width:100%; display:flex; flex-direction:column; gap:0.3rem;" data-frame-decision-form>
+                                    <?= Security::csrfField() ?>
+                                    <input type="hidden" name="code" value="<?= Security::e((string)$fm['code']) ?>">
+                                    <input type="hidden" name="key" value="<?= Security::e((string)$fm['key']) ?>">
+                                    <input class="input" type="text" name="decision" required maxlength="400" placeholder="القرار (مثلاً: الكشط صحيح / يتعدّل)">
+                                    <input class="input" type="text" name="reason" required maxlength="500" placeholder="السبب والمرجع (إجباري)">
+                                    <button type="submit" class="btn btn-secondary btn-block">سجّل القرار</button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </details>
+        <?php endif; ?>
 
         <!-- مراجعة ما قبل الطباعة (6 بنود إلزامية — §13): عرض بس، مطوية — القيم من SubmissionPackDataBuilder::prePrintChecklist -->
         <?php if ($prePrintChecks !== []): ?>

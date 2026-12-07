@@ -42,6 +42,7 @@ use MiPro\LearningService;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\OlapReportImporter;
+use MiPro\OrderFrameChecks;
 use MiPro\PricingService;
 use MiPro\RowArchive;
 use MiPro\RuleRegistry;
@@ -113,6 +114,7 @@ $rulesEngine = new RulesEngine($pdo);
 $ruleRegistry = new RuleRegistry($pdo);
 $ruleRegistry->ensureSeeded();
 $trenchCalc  = new TrenchCalcEngine($pdo, $catalogRepo, $boqRepo);
+$frameChecks = new OrderFrameChecks($pdo); // RN-061 §5: the review markers of the output frames (+ the approval gate)
 $sapRepo     = new SapRepository($pdo);
 $auditLogger = new AuditLogger($pdo);
 $lifecycleRp = new LifecycleRepository($pdo);
@@ -1007,11 +1009,25 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/status$#', $routePath, 
             Security::flash('error', $qGate['message']);
             Helpers::redirect('/orders/' . $orderId . '?tab=review');
         }
+        // Review of track-ui H2 (RN-061 §5/§6): a red frame marker or an amber one without a recorded decision blocks
+        // the approval (WorkOrderRepository::changeStatus enforces the same gate on every other path).
+        $fGate = $frameChecks->approvalGate($orderId);
+        if ($fGate['blocked']) {
+            $auditLogger->log($orderId, 'approval.blocked_frame_checks', $currentUser['id'], Auth::role(), ['status' => $fromStatus],
+                ['markers' => array_map(static fn(array $mk): array => ['code' => $mk['code'], 'tone' => $mk['tone'], 'key' => $mk['key']], $fGate['markers'])], $fGate['message']);
+            Security::flash('error', $fGate['message']);
+            Helpers::redirect('/orders/' . $orderId . '?tab=review');
+        }
     } else {
         Auth::requirePermission('orders.ready');
     }
 
-    $woRepo->changeStatus($orderId, $fromStatus, $toStatus, $currentUser['id'], $note);
+    try {
+        $woRepo->changeStatus($orderId, $fromStatus, $toStatus, $currentUser['id'], $note);
+    } catch (\DomainException $e) { // the frame gate inside the status write (a decision / change in between)
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if ($toStatus === 'approved') {
         $boqRepo->lockAllForApproval($orderId);
         $freshOrder = $woRepo->findById($orderId);
@@ -1478,15 +1494,20 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePa
 // data.row_archived, one transaction. The approved-order lock is checked INSIDE that transaction (order row FOR UPDATE),
 // so a concurrent approval cannot slip in between. There is no raw-delete path. Returns the archived row (null = the
 // order or the row is not there); an approved order → RuntimeException($lockMessage), nothing archived.
+// Review of track-ui M12 (batch 2, migration 017): the materials and quantity-calc rows go the same way
+// (ExcelParserService::archiveMaterial / archiveQtyRow → wo_materials_archive / wo_qty_calc_rows_archive).
 $uiDeleteReason = static function (): string {
     $reason = Helpers::strSub(trim((string)($_POST['reason'] ?? '')), 0, 500);
     return $reason !== '' ? $reason : 'حذف من الواجهة';
 };
-$archiveRowFromUi = static function (string $table, int $orderId, int $rowId, string $reason, string $lockMessage) use ($pdo, $auditLogger, $currentUser, $trenchCalc, $boqRepo): ?array {
+$archiveRowFromUi = static function (string $table, int $orderId, int $rowId, string $reason, string $lockMessage) use ($pdo, $auditLogger, $currentUser, $trenchCalc, $boqRepo, $excelParser): ?array {
     $userId = (int)$currentUser['id'];
-    $snapKeys = $table === 'wo_trench_rows'
-        ? ['id', 'street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'notes', 'source_ref', 'confidence_tier', 'calc_excluded']
-        : ['id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price', 'source', 'source_ref', 'verification_state'];
+    $snapKeys = match ($table) {
+        'wo_trench_rows'   => ['id', 'street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'notes', 'source_ref', 'confidence_tier', 'calc_excluded'],
+        'wo_boq_items'     => ['id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price', 'source', 'source_ref', 'verification_state'],
+        'wo_materials'     => ['id', 'document_id', 'material_code', 'description', 'unit', 'disbursed_qty', 'returned_qty', 'net_qty', 'unit_cost', 'notes'],
+        'wo_qty_calc_rows' => ['id', 'document_id', 'item_code', 'description', 'unit', 'sketch_qty', 'calc_qty', 'notes'],
+    };
     $pdo->beginTransaction();
     try {
         $st = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
@@ -1499,12 +1520,15 @@ $archiveRowFromUi = static function (string $table, int $orderId, int $rowId, st
         if ((string)$status === 'approved') {
             throw new \RuntimeException($lockMessage);
         }
-        $row = $table === 'wo_trench_rows'
-            ? $trenchCalc->archiveTrenchRow($orderId, $rowId, $reason, $userId)
-            : $boqRepo->archiveItem($orderId, $rowId, $reason, $userId);
+        $row = match ($table) {
+            'wo_trench_rows'   => $trenchCalc->archiveTrenchRow($orderId, $rowId, $reason, $userId),
+            'wo_boq_items'     => $boqRepo->archiveItem($orderId, $rowId, $reason, $userId),
+            'wo_materials'     => $excelParser->archiveMaterial($orderId, $rowId, $reason, $userId),
+            'wo_qty_calc_rows' => $excelParser->archiveQtyRow($orderId, $rowId, $reason, $userId),
+        };
         if ($row !== null) {
             $auditLogger->log($orderId, 'data.row_archived', $userId, Auth::role(), array_intersect_key($row, array_flip($snapKeys)),
-                ['table' => $table, 'archived_to' => RowArchive::TABLES[$table], 'original_id' => $rowId], $reason);
+                ['table' => $table, 'archived_to' => RowArchive::archiveTableOf($table), 'original_id' => $rowId], $reason);
         }
         $pdo->commit();
         return $row;
@@ -1879,13 +1903,84 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/proposals/([0-9]+)/deci
 
 // Recorded Audit Decisions (سجّل قراراً)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/decisions/add$#', $routePath, $m)) {
+    // review of batch 2 (H-1): orders.edit + the approved lock; an RN-061 frame-marker code is refused here — a frame
+    // decision is recorded only through POST /orders/{id}/frame-decisions (bound to the marker, audited)
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
     $ruleCode = trim((string)($_POST['rule_code'] ?? ''));
     $note     = trim((string)($_POST['decision_note'] ?? ''));
+    if (str_starts_with(strtoupper($ruleCode), OrderFrameChecks::CODE_PREFIX)) {
+        Security::flash('error', "القرار ما اتسجلش: علامات الفريم ({$ruleCode}) قرارها من خانة «علامات المراجعة على الفريمات» في بطاقة الاعتماد بس.");
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
+    $lockedOrder = $woRepo->findById($orderId);
+    if ($lockedOrder !== null && (string)$lockedOrder['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if ($ruleCode !== '' && $note !== '') {
         $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
         Security::flash('success', "تم توثيق قرارك على التنبيه ({$ruleCode}) في سجل التدقيق.");
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+}
+
+// RN-061 §5 amber marker decision (POST /orders/{id}/frame-decisions): code + decision + reason → wo_decisions (rule_code
+// = the marker code, decision_note = «القرار — السبب») + audit frame.decision_recorded. orders.edit + CSRF; the order row
+// is locked (FOR UPDATE) and an approved order is refused inside the transaction; only a CURRENT amber marker's code.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/frame-decisions$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $code = strtoupper(trim((string)($_POST['code'] ?? '')));
+    $decision = Helpers::strSub(trim((string)($_POST['decision'] ?? '')), 0, 400);
+    $reason = Helpers::strSub(trim((string)($_POST['reason'] ?? '')), 0, 500);
+    if (!in_array($code, OrderFrameChecks::DECISION_CODES, true) || $decision === '' || $reason === '') {
+        Security::flash('error', 'القرار ما اتسجلش: لازم كود علامة عنبري (' . implode(' / ', OrderFrameChecks::DECISION_CODES) . ') + نص القرار + السبب.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
+    try {
+        $pdo->beginTransaction();
+        $st = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
+        $st->execute([':id' => $orderId]);
+        $status = $st->fetchColumn();
+        if ($status === false) {
+            throw new \RuntimeException('أمر العمل مش موجود.');
+        }
+        if ((string)$status === 'approved') {
+            throw new \RuntimeException(TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        }
+        // only an OPEN amber marker shown now (no decision yet, or its decision no longer holds - review M-2); with two
+        // markers of one code (3W per milling item) the posted key picks the one
+        $postedKey = trim((string)($_POST['key'] ?? ''));
+        $open = array_values(array_filter($frameChecks->evaluate($orderId)['markers'], static fn(array $mk): bool => $mk['tone'] === 'amber'
+            && $mk['code'] === $code && $mk['decision'] === null && ($postedKey === '' || (string)$mk['key'] === $postedKey)));
+        if ($open === []) {
+            throw new \RuntimeException("مفيش علامة عنبري {$code} مفتوحة على الأمر ده دلوقتي — ما اتسجلش قرار.");
+        }
+        if (count($open) > 1) {
+            throw new \RuntimeException("فيه أكتر من علامة {$code} مفتوحة — القرار لازم يتسجل من الفورم بتاع كل علامة (البند).");
+        }
+        $marker = $open[0];
+        $note = 'القرار: ' . $decision . ' — السبب: ' . $reason;
+        $decId = $trenchCalc->recordDecision($orderId, $code, $note, (int)$currentUser['id']);
+        // review H-1 / M-2: the audit event names the wo_decisions id and binds the decision to the marker's key / value
+        $auditLogger->log($orderId, OrderFrameChecks::DECISION_AUDIT_EVENT, (int)$currentUser['id'], Auth::role(),
+            ['code' => $code, 'marker' => $marker['text'], 'key' => $marker['key'], 'value' => $marker['value'], 'previous_decision' => $marker['stale_decision']['decision_note'] ?? null],
+            OrderFrameChecks::decisionPayload($decId, $marker, $decision, $reason), 'RN-061 §5: قرار على علامة عنبري');
+        $pdo->commit();
+        Security::flash('success', "اتسجل قرارك على العلامة {$code}.");
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $flashDbError($e, 'orders/frame-decisions', 'ما اتسجلش القرار: ');
+    } catch (\RuntimeException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        Security::flash('error', $e->getMessage());
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
@@ -2281,12 +2376,27 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/materials/add$#', $rout
     Helpers::redirect('/orders/' . $orderId . '?tab=materials');
 }
 
+// Review of track-ui M12 (batch 2): «حذف» a material = ARCHIVE with a reason (orders.edit, approved order locked inside
+// the transaction, audit data.row_archived) — same path as the trench / BOQ rows ($archiveRowFromUi). No raw DELETE.
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/materials/([0-9]+)/delete$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=materials');
-    $excelParser->deleteMaterial($orderId, (int)$m[2]);
+    try {
+        $archived = $archiveRowFromUi('wo_materials', $orderId, (int)$m[2], $uiDeleteReason(), TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/materials/delete', 'ما اتأرشفتش المادة: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=materials');
+    } catch (\RuntimeException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=materials');
+    }
+    if ($archived === null) {
+        Security::flash('error', 'المادة مش موجودة على الأمر ده (ممكن تكون اتأرشفت قبل كده).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=materials');
+    }
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', 'تم حذف المادة.');
+    Security::flash('success', 'اتأرشفت المادة (مش اتمسحت نهائياً).');
     Helpers::redirect('/orders/' . $orderId . '?tab=materials');
 }
 
@@ -2320,12 +2430,26 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/add$#', $rou
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 
+// Review of track-ui M12 (batch 2): «حذف» a quantity-calc row = ARCHIVE with a reason (same as materials above).
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/([0-9]+)/delete$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
-    $excelParser->deleteQtyRow($orderId, (int)$m[2]);
+    try {
+        $archived = $archiveRowFromUi('wo_qty_calc_rows', $orderId, (int)$m[2], $uiDeleteReason(), TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/quantities/delete', 'ما اتأرشفش السطر: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    } catch (\RuntimeException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    if ($archived === null) {
+        Security::flash('error', 'السطر مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', 'تم حذف السطر من حساب الكميات.');
+    Security::flash('success', 'اتأرشف السطر من حساب الكميات (مش اتمسح نهائياً).');
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 
@@ -2375,7 +2499,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePa
 }
 
 // Task 7: Delegated Order Export Controller (/xlsx, /full-pack, /print, /form155, /certificate)
-if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload)) {
+if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks)) {
     exit;
 }
 
@@ -2486,6 +2610,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $calcTrenchRows, $materials);
     $prePrintChecks        = SubmissionPackDataBuilder::prePrintChecklist($order, $boqItems, array_merge($materials, $sapMatched), $calcTrenchRows, $warnings);
     $packageOrder          = SubmissionPackDataBuilder::packageOrderForType((string)($order['wo_type'] ?? ''));
+    // RN-061 §5 (review H2 / M1): the frame markers come from the service only — templates show them, never compute them
+    $frameChecksResult     = $frameChecks->evaluate($orderId);
 
     $renderPage('orders/show', [
         'pageTitle'             => 'أمر عمل #' . $order['wo_number'],
@@ -2523,6 +2649,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'pre155Audit'           => $pre155Audit,
         'prePrintChecks'        => $prePrintChecks,
         'packageOrder'          => $packageOrder,
+        'frameChecks'           => $frameChecksResult,
         'olapJob'               => $olapJob,
         'typeScenario'          => $typeScenario,
         'activeTab'             => $activeTab,

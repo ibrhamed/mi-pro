@@ -548,6 +548,18 @@ final class SiteQuestionService
                         ':qty' => round((float)$q['suggested_qty'], 3),
                         ':uid' => $userId,
                     ]);
+                    // review of batch 2 (H-2): the bulk acceptance keeps its behaviour (the answer only, the BOQ is NOT
+                    // touched — routing it through saveAnswer would move money on live orders); it is audited now
+                    $this->auditLogger->log(
+                        $workOrderId,
+                        'site_answer.accepted_bulk',
+                        $userId,
+                        $actorRole,
+                        null,
+                        ['q_id' => (string)$q['q_id'], 'item_code' => (string)$q['item_code'], 'answer' => 'yes',
+                            'quantity' => round((float)$q['suggested_qty'], 3), 'boq_touched' => false],
+                        "قبول جماعي لإجابة {$q['q_id']} المقترحة (البند موجود في المقايسة) — اتسجلت الإجابة بس، والمقايسة ما اتلمستش"
+                    );
                 } else {
                     $this->saveAnswer($workOrderId, (string)$q['q_id'], (string)$q['item_code'], 'yes', (float)$q['suggested_qty'], $userId, $actorRole);
                 }
