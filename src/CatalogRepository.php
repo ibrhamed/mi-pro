@@ -135,6 +135,35 @@ final class CatalogRepository
     }
 
     /**
+     * Review of the batch-1 gate (HIGH 1): the active catalog rows a code resolves to for a price year when there is MORE
+     * THAN ONE and their prices for that year differ (contractor or consultant) — e.g. 2021 code 306010004 → rows 422
+     * (86) and 423 (112). [] = the code is unambiguous. 2021: rows whose code_2021 = the code (findByCodeForYear picks
+     * the first); 2026: item_code is unique, so never ambiguous.
+     *
+     * @return list<array{id:int, item_code:string, code_2021:?string, contractor:?float, consultant:?float}>
+     */
+    public function ambiguousRowsForCode(string $code, int $priceYear): array
+    {
+        $code = trim($code);
+        if ($code === '' || $priceYear !== 2021) {
+            return [];
+        }
+        $stmt = $this->pdo->prepare('SELECT id, item_code, code_2021, price_2021, consultant_price_2021 FROM contract_items WHERE is_active = 1 AND code_2021 = :c ORDER BY id');
+        $stmt->execute([':c' => $code]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) < 2) {
+            return [];
+        }
+        $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $sig = array_unique(array_map(static fn(array $r): string => json_encode([$p($r['price_2021']), $p($r['consultant_price_2021'])]), $rows));
+        if (count($sig) < 2) {
+            return [];
+        }
+        return array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'code_2021' => $r['code_2021'] === null ? null : (string)$r['code_2021'],
+            'contractor' => $p($r['price_2021']), 'consultant' => $p($r['consultant_price_2021'])], $rows);
+    }
+
+    /**
      * Looks up a catalog item by either its 2026 item_code OR its official 2021 crosswalk code_2021.
      *
      * @return array<string, mixed>|null

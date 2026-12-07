@@ -12,11 +12,15 @@
 #      stderr (access log) -> storage\logs\server_8085.log, stdout -> storage\logs\server_8085.out.log (appended).
 #   4. Verifies /login returns 200 and the listener is a php.exe whose command line points at the live copy.
 #
-# Usage: powershell -ExecutionPolicy Bypass -File scripts\Start-Live.ps1 [-LiveRoot D:\mi-pro-live] [-Port 8085]
+#   -StopOnly: step 1 only (the php.exe listener stopped, nothing started) - scripts\apply_batch.ps1 -Mode apply stops
+#   live this way before its backup and starts it again with this script (without -StopOnly) after the apply.
+#
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\Start-Live.ps1 [-LiveRoot D:\mi-pro-live] [-Port 8085] [-StopOnly]
 param(
     [string]$LiveRoot = 'D:\mi-pro-live',
     [int]$Port = 8085,
-    [string]$Php = 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe'
+    [string]$Php = 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe',
+    [switch]$StopOnly
 )
 $ErrorActionPreference = 'Stop'
 
@@ -44,6 +48,10 @@ $deadline = (Get-Date).AddSeconds(15)
 while (@(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue).Count -gt 0) {
     if ((Get-Date) -gt $deadline) { Fail "port $Port still in use after stopping the old server" }
     Start-Sleep -Milliseconds 300
+}
+if ($StopOnly) {
+    Write-Host "LIVE STOPPED: nothing listens on 127.0.0.1:$Port (stopped $($listeners.Count) php.exe)"
+    exit 0
 }
 
 # 2) Start detached from the live copy (absolute paths, so the command line itself shows which copy is served).

@@ -323,9 +323,10 @@ final class BoqPreparationService
         foreach ($boqItems as $b) {
             $code = strtoupper(trim((string)$b['item_code']));
             if (!isset($boqMap[$code])) {
-                $boqMap[$code] = ['qty' => 0.0, 'id' => (int)$b['id']];
+                $boqMap[$code] = ['qty' => 0.0, 'id' => (int)$b['id'], 'rows' => []];
             }
             $boqMap[$code]['qty'] = round($boqMap[$code]['qty'] + (float)$b['quantity'], 3);
+            $boqMap[$code]['rows'][] = ['id' => (int)$b['id'], 'quantity' => (float)$b['quantity'], 'description' => (string)($b['description'] ?? '')];
         }
 
         $out = [];
@@ -342,7 +343,9 @@ final class BoqPreparationService
                     'calc_qty'    => $calcQty,
                     'boq_qty'     => $boqQty,
                     'diff'        => $diff,
-                    'boq_item_id' => $boqMap[$code]['id'] ?? null,
+                    // Several rows of the code: no row is pre-picked - the user chooses it (review MEDIUM 1, no silent guess).
+                    'boq_item_id' => count($boqMap[$code]['rows'] ?? []) > 1 ? null : ($boqMap[$code]['id'] ?? null),
+                    'boq_rows'    => $boqMap[$code]['rows'] ?? [],
                 ];
             }
         }
@@ -352,25 +355,63 @@ final class BoqPreparationService
 
     /**
      * Resolves a quantity discrepancy by applying the verified Qty Calc quantity to the BOQ item.
+     *
+     * Review of the batch-1 gate (MEDIUM 3): the discrepancy compares the quantity survey with the SUM of the order's
+     * rows of that code, so the code's total becomes $targetQty:
+     *   - one row of the code → that row gets $targetQty ($rowId, when given, must be that row);
+     *   - several rows → $rowId is required (the row shown in the review table) and must be one of them; it gets
+     *     $targetQty − (the other rows of the code), which must stay ≥ 0 — never «any row» (no LIMIT 1 guess).
+     * Recorded as boq.calc_qty_approved (BoqRepository::CALC_QTY_APPROVED_EVENT), not as a hand edit: the row is not
+     * marked «manual» for the recalculation (manualEditedRowIds counts boq.item_edited only).
+     *
+     * @throws \InvalidArgumentException when the row cannot be chosen without guessing
      */
-    public function applyCalcQtyToBoq(int $workOrderId, string $itemCode, float $targetQty, int $userId, string $actorRole): void
+    public function applyCalcQtyToBoq(int $workOrderId, string $itemCode, float $targetQty, int $userId, string $actorRole, ?int $rowId = null): void
     {
-        $stmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :code LIMIT 1');
+        $stmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :code ORDER BY id');
         $stmt->execute([':wo' => $workOrderId, ':code' => $itemCode]);
-        $existing = $stmt->fetch();
+        $rows = $stmt->fetchAll();
+        $existing = null;
+        $others = 0.0;
+        if (count($rows) === 1) {
+            if ($rowId !== null && $rowId > 0 && (int)$rows[0]['id'] !== $rowId) {
+                throw new \InvalidArgumentException("صف المقايسة #{$rowId} مش صف البند {$itemCode} في الأمر ده.");
+            }
+            $existing = $rows[0];
+        } elseif (count($rows) > 1) {
+            if ($rowId === null || $rowId <= 0) {
+                throw new \InvalidArgumentException('البند ' . $itemCode . ' موجود في ' . count($rows) . ' صفوف في بيان الأعمال — لازم تحدد الصف (رقم الصف) اللي هتتعدّل كميته.');
+            }
+            foreach ($rows as $r) {
+                if ((int)$r['id'] === $rowId) {
+                    $existing = $r;
+                } else {
+                    $others += (float)$r['quantity'];
+                }
+            }
+            if ($existing === null) {
+                throw new \InvalidArgumentException("صف المقايسة #{$rowId} مش من صفوف البند {$itemCode} في الأمر ده.");
+            }
+        }
 
         if (is_array($existing)) {
-            $before = ['item_code' => $itemCode, 'quantity' => (float)$existing['quantity']];
+            $rowQty = round($targetQty - $others, 3);
+            if ($rowQty < 0) {
+                throw new \InvalidArgumentException("كمية الحصر ({$targetQty}) أقل من مجموع صفوف البند {$itemCode} التانية ({$others}) — راجع الصفوف من «بيان الأعمال».");
+            }
+            $before = ['item_code' => $itemCode, 'row_id' => (int)$existing['id'], 'quantity' => (float)$existing['quantity']];
             $this->boqRepo->updateItem(
                 $workOrderId,
                 (int)$existing['id'],
-                $targetQty,
+                $rowQty,
                 $existing['contractor_unit_price'] !== null ? (float)$existing['contractor_unit_price'] : null,
                 $existing['consultant_unit_price'] !== null ? (float)$existing['consultant_unit_price'] : null,
                 'تمت تسوية الفارق واعتماد كمية حصر الكميات (' . $targetQty . ')',
-                $userId
+                $userId,
+                true,
+                BoqRepository::CALC_QTY_APPROVED_EVENT
             );
-            $this->auditLogger->log($workOrderId, 'discrepancy.resolved', $userId, $actorRole, $before, ['item_code' => $itemCode, 'quantity' => $targetQty], 'اعتماد كمية الحصر وحل الفارق');
+            $this->auditLogger->log($workOrderId, 'discrepancy.resolved', $userId, $actorRole, $before, ['item_code' => $itemCode, 'row_id' => (int)$existing['id'], 'quantity' => $rowQty, 'code_total' => $targetQty], 'اعتماد كمية الحصر وحل الفارق');
         } else {
             $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
             $orderStmt->execute([':id' => $workOrderId]);

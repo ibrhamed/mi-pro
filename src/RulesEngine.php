@@ -724,6 +724,23 @@ final class RulesEngine
             );
         }
 
+        // V-46 (RN-059 §1 — warning, never blocks): trench rows written by code older than git (created before
+        // TrenchCalcEngine::PRE_GIT_TRENCH_ROWS_BEFORE) — the order is not recalculated (scripts/recalc_all.php keeps its
+        // numbers) until its rows are re-extracted from the drawing (the newest version of the drawing)
+        // (orders carved out by RN-059 §1 — TrenchCalcEngine::PRE_GIT_CUTOFF_CARVE_OUT — are recalculated: no V-46)
+        $v46 = TrenchCalcEngine::isPreGitCarveOut((string)($order['wo_number'] ?? '')) ? null : self::preGitTrenchIssue($allTrenchRows);
+        if ($v46 !== null && !isset($decidedRules['V-46'])) {
+            $addFinding('V-46', 'warning', 'يحتاج إعادة استخراج من المخطط', $v46, 2);
+        }
+
+        // V-47 (M3 «اليدوي يحكم», RN-050 — warning): a generated BOQ row the user changed by hand is kept as it is by the
+        // recalculation; the engine's value differs → shown here (the user decides)
+        $v47 = self::manualOverrideIssues($this->manualOverrides($workOrderId));
+        if ($v47 !== [] && !isset($decidedRules['V-47'])) {
+            $addFinding('V-47', 'warning', 'بند معدّل يدوياً والمحرك بيحسبه بقيمة تانية (اليدوي يحكم)',
+                implode(' · ', array_slice($v47, 0, 6)) . (count($v47) > 6 ? '…' : '') . '. اتساب زي ما المستخدم عدّله؛ راجعه في «بيان الأعمال».', 2);
+        }
+
         $score = max(0, min(100, $score));
 
         // Persist warnings and score (inside the caller's transaction when one is open, e.g. migration 011)
@@ -1655,6 +1672,58 @@ final class RulesEngine
         }
         if ($excluded[0] > 0) {
             $out[] = "{$excluded[0]} مقطع B ({$m($excluded[1])} م) مش داخل في الحساب (مكرر / مش Confirmed / القارئ شاكك فيه)";
+        }
+        return $out;
+    }
+
+    /**
+     * V-46 message (pure, RN-059 §1): how many of the order's trench rows were created before the first git commit
+     * (TrenchCalcEngine::preGitRows) — null when none.
+     *
+     * @param array<int, array<string, mixed>> $trenchRows ALL the order's trench rows
+     */
+    public static function preGitTrenchIssue(array $trenchRows): ?string
+    {
+        $old = TrenchCalcEngine::preGitRows($trenchRows);
+        if ($old === []) {
+            return null;
+        }
+        $len = rtrim(rtrim(number_format(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $old)), 2, '.', ','), '0'), '.');
+        return count($old) . ' صف حفر (' . $len . ' م) اتعمل قبل ' . TrenchCalcEngine::PRE_GIT_TRENCH_ROWS_BEFORE
+            . ' بكود أقدم من git (خريطة OCR قديمة) — أرقام المقايسة متسابة زي ما هي ومش بيتعاد حسابها. يحتاج إعادة استخراج من المخطط (النسخة الأحدث). المرجع: RN-059 §1';
+    }
+
+    /**
+     * Hand-edited generated rows of the order against the engine (TrenchCalcEngine::boqSyncPlan `manual`), only when the
+     * order has a hand edit (BoqRepository::manualEditedRowIds) — read only.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function manualOverrides(int $workOrderId): array
+    {
+        $boq = new BoqRepository($this->pdo);
+        if ($boq->manualEditedRowIds($workOrderId) === []) {
+            return [];
+        }
+        return (new TrenchCalcEngine($this->pdo, new CatalogRepository($this->pdo), $boq))->boqSyncPlan($workOrderId)['manual'];
+    }
+
+    /**
+     * V-47 lines (pure): «code: يدوي Q (سعر P) ← المحرك Q' (سعر P')» for each kept hand-edited row whose engine value differs.
+     *
+     * @param list<array<string, mixed>> $manual
+     * @return list<string>
+     */
+    public static function manualOverrideIssues(array $manual): array
+    {
+        $n = static fn($v): string => $v === null ? '—' : rtrim(rtrim(number_format((float)$v, 3, '.', ','), '0'), '.');
+        $out = [];
+        foreach ($manual as $m) {
+            if (empty($m['differs'])) {
+                continue;
+            }
+            $out[] = $m['item_code'] . ': يدوي ' . $n($m['quantity']) . ' (سعر ' . $n($m['contractor']) . ') ← المحرك ' . $n($m['engine_quantity'])
+                . ' (سعر ' . $n($m['engine_contractor']) . ')';
         }
         return $out;
     }

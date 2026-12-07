@@ -134,6 +134,42 @@ final class TrenchCalcEngine
     /** Source columns stored verbatim (an empty text stays '', only a missing value is NULL). */
     private const VERBATIM_COLUMNS = ['from_ref', 'to_ref'];
 
+    /**
+     * RN-059 §1: trench rows created before the first git commit (4eb3f22, 2026-12-06 09:05:41 +03:00, the DB stores
+     * local time) were written by code older than git (an OCR surface map since replaced: CP → «صبات», T → «بلاط /
+     * عاديه»). An order with such a row is NOT recalculated by scripts/recalc_all.php (numbers kept as they are) and is
+     * flagged V-46 «يحتاج إعادة استخراج من المخطط» until its rows are re-extracted from the drawing.
+     */
+    public const PRE_GIT_TRENCH_ROWS_BEFORE = '2026-12-06 09:05:41';
+
+    /**
+     * RN-059 §1 carve-out: «باقي الأوامر (172، و74، و173 ومعاهم السبب المثبت): تكمل الدفعة 1» — the specific text wins
+     * over the general date rule. These wo_numbers are never excluded by PRE_GIT_TRENCH_ROWS_BEFORE: recalc_all
+     * recalculates them (gates still apply; 173 carries its proven reason) and V-46 is not raised on them.
+     * 252065378 = order #74, 252107706 = order #173. Every other pre-git order stays excluded (RN-059 §2, RN-060 §2).
+     */
+    public const PRE_GIT_CUTOFF_CARVE_OUT = ['252065378', '252107706'];
+
+    /** True when the order (by wo_number) is carved out of the RN-059 §1 pre-git exclusion. */
+    public static function isPreGitCarveOut(?string $woNumber): bool
+    {
+        return in_array(trim((string)$woNumber), self::PRE_GIT_CUTOFF_CARVE_OUT, true);
+    }
+
+    /**
+     * The trench rows created before PRE_GIT_TRENCH_ROWS_BEFORE (RN-059 §1) — pure; a row without created_at never counts.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, array<string, mixed>>
+     */
+    public static function preGitRows(array $rows): array
+    {
+        return array_values(array_filter($rows, static function (array $r): bool {
+            $c = trim((string)($r['created_at'] ?? ''));
+            return $c !== '' && strcmp($c, self::PRE_GIT_TRENCH_ROWS_BEFORE) < 0;
+        }));
+    }
+
     /** True when the row is excluded from every quantity (calc_excluded = 1, migration 015). */
     public static function isCalcExcluded(array $row): bool
     {
@@ -648,6 +684,19 @@ final class TrenchCalcEngine
             $oldStmt = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
             $oldStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
             $oldRows = $oldStmt->fetchAll();
+            // M3 «اليدوي يحكم» (RN-050): a generated row whose quantity / price the user changed by hand
+            // (BoqRepository::manualEditedRowIds) is never archived or rewritten — the engine adds no row of that item;
+            // a different engine value is listed in manual_kept (and rule V-47 warns)
+            $manualIds = array_flip($this->boqRepo->manualEditedRowIds($workOrderId));
+            $keptRows = [];
+            foreach ($oldRows as $k => $old) {
+                if (isset($manualIds[(int)$old['id']])) {
+                    $keptRows[(int)$old['id']] = $old;
+                    unset($oldRows[$k]);
+                }
+            }
+            $oldRows = array_values($oldRows);
+            $manualKept = [];
             // where each replaced row came from (stored derived_from, else rebuilt for a legacy row) — read before archiving
             $oldSources = [];
             foreach ($oldRows as $old) {
@@ -670,6 +719,11 @@ final class TrenchCalcEngine
                 $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند عقد موحد {$codeStr}", 'M');
                 $formulaSummary = implode(' | ', $info['formulas']);
                 $ruleTag = implode(',', $info['rules']);
+                $kept = self::keptRowFor($keptRows, (string)$resolved['target_code'], $codeStr, $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id']);
+                if ($kept !== null) {
+                    $manualKept[] = self::manualKeptLine($kept, (float)$info['qty'], $price($resolved['contractor_price']), $price($resolved['consultant_price']));
+                    continue;
+                }
 
                 $newId = $this->boqRepo->addItem($workOrderId, [
                     'contract_item_id'      => $resolved['catalog_id'],
@@ -724,6 +778,13 @@ final class TrenchCalcEngine
                     break;
                 }
             }
+            // a kept hand-edited row whose item the engine no longer produces: listed with engine quantity 0
+            $reported = array_flip(array_column($manualKept, 'row_id'));
+            foreach ($keptRows as $kept) {
+                if (!isset($reported[(int)$kept['id']])) {
+                    $manualKept[] = self::manualKeptLine($kept, 0.0, null, null);
+                }
+            }
             if ($ownTx) {
                 $this->pdo->commit();
             }
@@ -734,7 +795,49 @@ final class TrenchCalcEngine
             throw $e;
         }
 
-        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'excluded' => $excludedRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried];
+        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'excluded' => $excludedRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried, 'manual_kept' => $manualKept];
+    }
+
+    /**
+     * The kept hand-edited row (M3) that stands for one engine result: same item code (the order's target code or the
+     * engine's code — a contract-year change maps 2021 ↔ 2026 codes) or the same catalog row. First match by id; the
+     * matched row is taken out of `$keptRows`, so what is left there has no engine result.
+     *
+     * @param array<int, array<string, mixed>> $keptRows by row id
+     * @return array<string, mixed>|null
+     */
+    private static function keptRowFor(array &$keptRows, string $targetCode, string $engineCode, ?int $catalogId): ?array
+    {
+        foreach ($keptRows as $id => $kept) {
+            $code = (string)$kept['item_code'];
+            if ($code === $targetCode || $code === $engineCode
+                || ($catalogId !== null && (int)($kept['contract_item_id'] ?? 0) === $catalogId)) {
+                unset($keptRows[$id]); // one engine result per kept row; the rest are listed with engine quantity 0
+                return $kept;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * One kept hand-edited row against the engine's value (M3): row id, item, the kept quantity / prices, the engine's,
+     * and whether they differ (quantity 3 dp, prices 2 dp).
+     *
+     * @param array<string, mixed> $kept
+     * @return array{row_id:int, item_code:string, quantity:float, engine_quantity:float, contractor:?float, engine_contractor:?float, consultant:?float, engine_consultant:?float, differs:bool}
+     */
+    private static function manualKeptLine(array $kept, float $engineQty, ?float $engineC, ?float $engineS): array
+    {
+        $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $q = round((float)$kept['quantity'], 3);
+        $eq = round($engineQty, 3);
+        return [
+            'row_id' => (int)$kept['id'], 'item_code' => (string)$kept['item_code'],
+            'quantity' => $q, 'engine_quantity' => $eq,
+            'contractor' => $p($kept['contractor_unit_price']), 'engine_contractor' => $engineC,
+            'consultant' => $p($kept['consultant_unit_price']), 'engine_consultant' => $engineS,
+            'differs' => abs($q - $eq) > 0.0005 || $p($kept['contractor_unit_price']) !== $engineC || $p($kept['consultant_unit_price']) !== $engineS,
+        ];
     }
 
     /**
@@ -743,7 +846,10 @@ final class TrenchCalcEngine
      * unit price (2 dp) and source_ref (rule tags). `differs` = a sync would change the order's generated BOQ rows; when it
      * is false a sync would only replace the rows by identical ones (new ids), so a recalculation skips it.
      *
-     * @return array{differs: bool, planned: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>, current: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>}
+     * Hand-edited generated rows (M3, BoqRepository::manualEditedRowIds) are left out of both lists and returned in
+     * `manual` against the engine's value (they are never rewritten).
+     *
+     * @return array{differs: bool, planned: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>, current: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>, manual: list<array<string, mixed>>}
      */
     public function boqSyncPlan(int $workOrderId): array
     {
@@ -752,6 +858,8 @@ final class TrenchCalcEngine
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
         $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        // M3: hand-edited generated rows stay as they are — out of the comparison, listed against the engine in `manual`
+        $manualIds = array_flip($this->boqRepo->manualEditedRowIds($workOrderId));
         $planned = [];
         if ($rows !== []) {
             $priceYear = CatalogRepository::detectPriceYear($order);
@@ -764,13 +872,20 @@ final class TrenchCalcEngine
                     'contractor' => $price($resolved['contractor_price']),
                     'consultant' => $price($resolved['consultant_price']),
                     'source_ref' => self::TRENCH_ROWS_SOURCE_REF . ' ' . implode(',', $info['rules']),
+                    'engine_code' => (string)$code,
+                    'catalog_id' => $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id'],
                 ];
             }
         }
-        $curStmt = $this->pdo->prepare("SELECT item_code, quantity, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
+        $curStmt = $this->pdo->prepare("SELECT id, item_code, contract_item_id, quantity, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
         $curStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
         $current = [];
+        $keptRows = [];
         foreach ($curStmt->fetchAll() as $c) {
+            if (isset($manualIds[(int)$c['id']])) {
+                $keptRows[(int)$c['id']] = $c;
+                continue;
+            }
             $current[] = [
                 'item_code'  => (string)$c['item_code'],
                 'quantity'   => round((float)$c['quantity'], 3),
@@ -785,8 +900,23 @@ final class TrenchCalcEngine
             sort($s);
             return $s;
         };
+        $manual = [];
+        foreach ($planned as $k => $pl) {
+            $kept = self::keptRowFor($keptRows, $pl['item_code'], $pl['engine_code'], $pl['catalog_id']);
+            if ($kept !== null) {
+                $manual[] = self::manualKeptLine($kept, $pl['quantity'], $pl['contractor'], $pl['consultant']);
+                unset($planned[$k]);
+            }
+        }
+        $planned = array_values($planned);
+        $reported = array_flip(array_column($manual, 'row_id'));
+        foreach ($keptRows as $kept) {
+            if (!isset($reported[(int)$kept['id']])) {
+                $manual[] = self::manualKeptLine($kept, 0.0, null, null);
+            }
+        }
         // no trench rows → calculateAndSyncBoq does nothing (never removes rows), so there is nothing to differ
-        return ['differs' => $rows !== [] && $sig($planned) !== $sig($current), 'planned' => $planned, 'current' => $current];
+        return ['differs' => $rows !== [] && $sig($planned) !== $sig($current), 'planned' => $planned, 'current' => $current, 'manual' => $manual];
     }
 
     /**

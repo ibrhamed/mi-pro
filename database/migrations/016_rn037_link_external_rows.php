@@ -18,8 +18,9 @@ declare(strict_types=1);
  *     header = 1), «قارئ استهلاك أجر إضافي», unit ساعة, column «إدارة كهرباء جدة» = 21.25
  *     (docs/reports/missing_price2021.md). 310000032 / 310000033 are NOT touched (RN-041 §3: not the same item).
  *     Audit: data.catalog_price_2021_set (before / after + the source).
- *  3. Rules V-44 (review of 6530b48 MEDIUM 2 — imported trench rows not ready / tier B out of the calculation, warning) and
- *     V-45 (RN-041 §3 — an item with no 2021 price on a 2021 order, blocks) registered (rules + rule_versions v1,
+ *  3. Rules V-44 (review of 6530b48 MEDIUM 2 — imported trench rows not ready / tier B out of the calculation, warning),
+ *     V-45 (RN-041 §3 — an item with no 2021 price on a 2021 order, blocks), V-46 (RN-059 §1 — trench rows older than
+ *     git: «يحتاج إعادة استخراج من المخطط», warning) and V-47 (RN-050 «اليدوي يحكم», warning) registered (rules + rule_versions v1,
  *     RuleRegistry::canonicalDefinition — one source, like 012 / 014).
  *  4. Order 74's rules re-evaluated when a row was linked (D-03C «out of catalog» goes away). Golden: order 74's stored
  *     total AND the sum of its BOQ = 2,576,651.26 after, else everything is rolled back (exit 1).
@@ -58,7 +59,8 @@ const M016_PRICE = [
     'source'    => 'PriceList212.csv صف 871، عمود إدارة كهرباء جدة (SHA-256 3866beea46b65d43f4c5154abd307ec01fa608d89a799b298f507a31fcc8485a، «قارئ استهلاك أجر إضافي»، ساعة) — docs/reports/missing_price2021.md، قرار RN-041 §3',
 ];
 const M016_GOLDEN = [74 => 2576651.26];
-const M016_RULES = ['V-44' => 'مراجعة commit 6530b48 (MEDIUM 2) — تنبيه صفوف حفر من ملف مش معتمد / مقاطع B برّه الحساب', 'V-45' => 'RN-041 §3 — منع بند من غير سعر 2021 على أمر 2021'];
+const M016_RULES = ['V-44' => 'مراجعة commit 6530b48 (MEDIUM 2) — تنبيه صفوف حفر من ملف مش معتمد / مقاطع B برّه الحساب', 'V-45' => 'RN-041 §3 — منع بند من غير سعر 2021 على أمر 2021',
+    'V-46' => 'RN-059 §1 — تنبيه «يحتاج إعادة استخراج من المخطط» لصفوف حفر أقدم من git (الأمر ما بيتعادش حسابه)', 'V-47' => 'RN-050 / مراجعة بوابة الدفعة 1 (M3) — اليدوي يحكم: تنبيه لما المحرك يحسب البند المعدّل يدوياً بقيمة تانية'];
 
 foreach (['wo_boq_items', 'contract_items', 'work_orders', 'rules', 'rule_versions', 'wo_warnings', 'audit_events'] as $t) {
     if (!(bool)$pdo->query('SHOW TABLES LIKE ' . $pdo->quote($t))->fetchColumn()) {
@@ -92,7 +94,7 @@ foreach (M016_GOLDEN as $gid => $gv) {
 
 $pdo->beginTransaction();
 try {
-    // ---- 3. rules V-44 / V-45 in the registry (same columns as RuleRegistry::seedDefaultRules / migration 014)
+    // ---- 3. rules V-44 / V-45 / V-46 / V-47 in the registry (same columns as RuleRegistry::seedDefaultRules / migration 014)
     $insR = $pdo->prepare("INSERT IGNORE INTO rules (rule_id, aliases, kind, title, inputs_json, formula, scope_json, severity, confidence_tier, tolerance, source_ref, current_version, effective_from, fix_actions_json, is_active)
         VALUES (:id, '', :kind, :t, '[]', :f, :scope, :sev, :tier, NULL, :src, 1, CURDATE(), '[]', 1)");
     $insV = $pdo->prepare('INSERT IGNORE INTO rule_versions (rule_id, version_no, formula, tolerance, severity, source_ref, change_note) VALUES (:id, 1, :f, NULL, :sev, :src, :note)');
@@ -260,7 +262,7 @@ $L[] = '| صفوف اتربطت بالكتالوج | ' . count($r['linked']) . '
 $L[] = '| صفوف مربوطة من قبل (ولا تغيير) | ' . count($r['already']) . ' |';
 $L[] = '| صفوف ما اتكتبتش (اختلاف) | ' . count($r['mismatched']) . ' |';
 $L[] = '| سعر 2021 لـ ' . M016_PRICE['code_2021'] . ' | ' . match ($r['price']['state'] ?? '') { 'set' => 'اتسجل ' . M016_PRICE['price'], 'already' => 'موجود من قبل (' . $n2($r['price']['value'] ?? null) . ')', default => 'ما اتكتبش: ' . ($r['price']['why'] ?? '?') } . ' |';
-$L[] = '| قواعد اتسجلت (V-44 / V-45) | ' . $r['rule_registered'] . ' |';
+$L[] = '| قواعد اتسجلت (V-44 / V-45 / V-46 / V-47) | ' . $r['rule_registered'] . ' |';
 $L[] = '| أوامر اتعاد تقييم قواعدها | ' . count($r['reevaluated']) . ($r['reevaluated'] !== [] ? ' (#' . implode('، #', $r['reevaluated']) . ')' : '') . ' |';
 $L[] = '';
 $L[] = '## الصفوف (قبل ← بعد)';

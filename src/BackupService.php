@@ -58,7 +58,8 @@ final class BackupService
         }
 
         $tables = $this->pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
-        $filename = 'mi_pro_' . date('Ymd_His') . '.sql';
+        // the file names its DB: mi_pro_<time>.sql for live, mipro_preapply_<time>.sql for a dry-run copy (batch-1 review, LOW)
+        $filename = ApplyGuard::fileTag((string)($this->dbConfig['name'] ?? 'mi_pro') ?: 'mi_pro') . '_' . date('Ymd_His') . '.sql';
         $path = $this->backupDir . DIRECTORY_SEPARATOR . $filename;
 
         $fh = fopen($path, 'wb');

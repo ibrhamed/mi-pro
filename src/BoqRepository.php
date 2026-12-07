@@ -185,7 +185,8 @@ final class BoqRepository
         ?float $consultantUnitPrice,
         string $notes = '',
         ?int $userId = null,
-        bool $markReviewed = true
+        bool $markReviewed = true,
+        string $editEvent = self::MANUAL_EDIT_EVENT
     ): void {
         $qty = round($quantity, 3);
         $v35Err = CalculationEngine::validateQuantityMagnitude($qty);
@@ -202,6 +203,14 @@ final class BoqRepository
             $this->pdo->beginTransaction();
         }
         try {
+            // review of the batch-1 gate (M3 «اليدوي يحكم»): a user's change of the quantity or a price is recorded
+            // (boq.item_edited, the row id) — calculateAndSyncBoq keeps such a generated row as it is
+            $beforeRow = null;
+            if ($markReviewed && $userId !== null && $userId > 0) {
+                $bStmt = $this->pdo->prepare('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price FROM wo_boq_items WHERE id = :id AND work_order_id = :wo FOR UPDATE');
+                $bStmt->execute([':id' => $itemId, ':wo' => $workOrderId]);
+                $beforeRow = $bStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            }
             $stmt = $this->pdo->prepare("
                 UPDATE wo_boq_items
                 SET quantity = :quantity,
@@ -231,6 +240,19 @@ final class BoqRepository
             ]);
 
             $this->recalculateTotalsInTx($workOrderId);
+            $p2 = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+            if (is_array($beforeRow) && (abs((float)$beforeRow['quantity'] - $qty) > 0.0005
+                || $p2($beforeRow['contractor_unit_price']) !== $cPrice || $p2($beforeRow['consultant_unit_price']) !== $sPrice)) {
+                $roleStmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+                $roleStmt->execute([':id' => $userId]);
+                (new AuditLogger($this->pdo))->log($workOrderId, $editEvent, $userId, (string)($roleStmt->fetchColumn() ?: 'system'),
+                    ['row_id' => $itemId, 'item_code' => (string)$beforeRow['item_code'], 'quantity' => round((float)$beforeRow['quantity'], 3),
+                     'contractor_unit_price' => $p2($beforeRow['contractor_unit_price']), 'consultant_unit_price' => $p2($beforeRow['consultant_unit_price'])],
+                    ['row_id' => $itemId, 'item_code' => (string)$beforeRow['item_code'], 'quantity' => $qty, 'contractor_unit_price' => $cPrice, 'consultant_unit_price' => $sPrice],
+                    $editEvent === self::MANUAL_EDIT_EVENT
+                        ? 'تعديل يدوي على بند المقايسة (الكمية / السعر) — اليدوي يحكم في إعادة الحساب'
+                        : 'اعتماد كمية الحصر على بند المقايسة — مش تعديل يدوي (إعادة الحساب بتحسبه عادي)');
+            }
             if ($ownTx) {
                 $this->pdo->commit();
             }
@@ -240,6 +262,30 @@ final class BoqRepository
             }
             throw $e;
         }
+    }
+
+    /** Audit event of a user's change of a BOQ row's quantity / price (updateItem) — the «manual» mark (M3). */
+    public const MANUAL_EDIT_EVENT = 'boq.item_edited';
+
+    /**
+     * Audit event of «اعتماد كمية الحصر» (BoqPreparationService::applyCalcQtyToBoq — the quantity-survey figure, not a hand
+     * figure): NOT a manual mark, never counted by manualEditedRowIds (review of the batch-1 gate, MEDIUM 3).
+     */
+    public const CALC_QTY_APPROVED_EVENT = 'boq.calc_qty_approved';
+
+    /**
+     * Ids of the order's BOQ rows the user changed by hand (quantity or a price — audit boq.item_edited, written by
+     * updateItem). «اليدوي يحكم» (RN-050): TrenchCalcEngine::calculateAndSyncBoq never archives or rewrites such a
+     * generated row; when the engine's value differs, rule V-47 warns.
+     *
+     * @return list<int>
+     */
+    public function manualEditedRowIds(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("SELECT DISTINCT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.row_id')) AS UNSIGNED) FROM audit_events
+            WHERE work_order_id = :wo AND event_type = :ev AND JSON_VALID(after_json)");
+        $stmt->execute([':wo' => $workOrderId, ':ev' => self::MANUAL_EDIT_EVENT]);
+        return array_values(array_filter(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), static fn(int $i): bool => $i > 0));
     }
 
     /**

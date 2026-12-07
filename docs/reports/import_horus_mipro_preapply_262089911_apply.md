@@ -1,8 +1,8 @@
 # استيراد مراجعة مقاطع الكروكي — أمر 262089911 — تطبيق
 
-- القاعدة: `mipro_preapply` — 2026-12-07 05:32
+- القاعدة: `mipro_preapply` — 2026-12-07 11:20
 - الملف: `HORUS-262089911-review (1).json` (SHA-256 `7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d`) — schema horus-asbuilt-review/1 rev 2455
-- النسخة الاحتياطية قبل التطبيق: `D:\mi-pro\storage\backups\batch_dryrun\mi_pro_20261207_052933.sql` (SHA-256 `333e0d7fb58ae957d253a4a8c5c4c3d6658f35408b3b6b3b15602aeff3405e83`) — نسخة الدفعة (متحقق منها) — نجاح اختبار الاستعادة الفعلي: تم استرجاع 31 جدولاً (48459 صفاً) والتحقق من بصمة SHA-256 بنجاح.
+- النسخة الاحتياطية قبل التطبيق: `D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261207_111851.sql` (SHA-256 `7a6d92bbf6f66e03b1d2d185909011f2132d02e7e28345f578de3f4be7b05c5d`) — نسخة الدفعة (متحقق منها) — نجاح اختبار الاستعادة الفعلي: تم استرجاع 31 جدولاً (48460 صفاً) والتحقق من بصمة SHA-256 بنجاح. (عمرها 2 دقيقة)
 - سطر النتيجة: `APPLIED segment review import on DB=mipro_preapply wo=262089911 order=172 rev=2455: archived=3 inserted_a=172 inserted_b=26 updated=0 unchanged=0 recalculated=1 changes=201 documents_unmatched=1 user_excluded=0`
 
 تطبيق — أمر 262089911 (#172) — rev 2455 — ⚠ الملف مش معتمد للمراجعة الهندسية (ready_for_engineering_review=false)

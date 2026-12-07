@@ -1,36 +1,36 @@
 # Batch 1 - dry run on a fresh copy of the live DB (mipro_preapply)
 
-- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-07 05:29:33)
-- البداية: 2026-12-07 05:29:08 — النهاية: 2026-12-07 05:32:30 — النتيجة: **steps OK, recalc gate failed (exit 4) - recalculation rolled back**
+- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-07 11:18:50)
+- البداية: 2026-12-07 11:18:31 — النهاية: 2026-12-07 11:21:03 — النتيجة: **OK - every step exited 0 and the recalc gates passed**
 - Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review 262089911, recalc_all.
-- لقطة قبل: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_before_snapshot.md` (2026-12-07 05:32) — لقطة بعد: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_after_snapshot.md` (2026-12-07 05:32)
+- لقطة قبل: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_before_snapshot.md` (2026-12-07 11:20) — لقطة بعد: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_after_snapshot.md` (2026-12-07 11:21)
 - السجل الكامل: `D:\mi-pro\storage\logs\batch1_dryrun.log`
-- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch1_dryrun_20261207_052908.sql` — SHA-256 `83069a68fe1ad3254f03f298acf727496a0fd84ec15f75ecf422e282cd26d8d5` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (31 tables / 48459 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
+- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch1_dryrun_20261207_111832.sql` — SHA-256 `7c81adab16c8aee8f9e2f93e1ec7a73cc59abd589178a1982e3f3ecc083ab33d` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (31 tables / 48460 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
 
 ## الملخص
 
 | البند | قبل | بعد | الفرق |
 |---|---|---|---|
 | عدد الأوامر (المقايسات) | 65 | 65 | 0 |
-| **إجمالي الموانع** | 410 | 415 | +5 |
-| أخطاء قواعد | 69 | 69 | 0 |
-| بنود غير مراجعة | 118 | 123 | +5 |
+| **إجمالي الموانع** | 405 | 411 | +6 |
+| أخطاء قواعد | 68 | 69 | +1 |
+| بنود غير مراجعة | 114 | 119 | +5 |
 | أسئلة مانعة بلا إجابة | 223 | 223 | 0 |
 | أوامر مختلفة عن أولاب | 5 | 5 | 0 |
 | أوامر عليها D-12B | 2 | 2 | 0 |
 | أوامر عليها V-31 | 2 | 2 | 0 |
-| مجموع إجمالي المقاول | 11,231,036.72 | 11,408,661.40 | +177,624.68 |
-| أوامر اتغيرت | | 2 | |
+| مجموع إجمالي المقاول | 11,231,036.72 | 10,973,367.00 | -257,669.72 |
+| أوامر اتغيرت | | 3 | |
 
-- ملخص اللقطة قبل: 65 أمر — إجمالي الموانع 410 — أوامر مختلفة عن أولاب 5 — D-12B على 2 أمر — V-31 على 2 أمر.
-- ملخص اللقطة بعد: 65 أمر — إجمالي الموانع 415 — أوامر مختلفة عن أولاب 5 — D-12B على 2 أمر — V-31 على 2 أمر.
+- ملخص اللقطة قبل: 65 أمر — إجمالي الموانع 405 — أوامر مختلفة عن أولاب 5 — D-12B على 2 أمر — V-31 على 2 أمر.
+- ملخص اللقطة بعد: 65 أمر — إجمالي الموانع 411 — أوامر مختلفة عن أولاب 5 — D-12B على 2 أمر — V-31 على 2 أمر.
 
 ## أمر 172
 
 | | # | رقم الأمر | النظام: نوع / عقد / سنة | أولاب | إجمالي المقاول | أخطاء قواعد | غير مراجع | أسئلة مانعة | **الموانع** | D-12B / V-31 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| قبل  172 | 262089911 | 430 / 4400023690 / 2026 | 430 / 4400023690 / 2026 ✓ | 944,025.06 | 2 | 4 | 5 | **11** | D-12B:warning V-31:warning |
-| بعد  172 | 262089911 | 430 / 4400023690 / 2026 | 430 / 4400023690 / 2026 ✓ | 1,121,649.74 | 2 | 9 | 5 | **16** | D-12B:info V-31:info |
+| قبل  172 | 262089911 | 430 / 4400023690 / 2026 | 430 / 4400023690 / 2026 ✓ | 944,025.06 | 1 | 0 | 5 | **6** | D-12B:warning V-31:warning |
+| بعد  172 | 262089911 | 430 / 4400023690 / 2026 | 430 / 4400023690 / 2026 ✓ | 1,121,649.74 | 2 | 5 | 5 | **12** | D-12B:info V-31:info |
 
 ## أمر 252065378 (#74)
 
@@ -41,12 +41,11 @@
 
 ## ملاحظات
 
-- recalc_all: `RECALC REFUSED (gate failed, rolled back) on DB=mipro_preapply label=batch1_mipro_preapply_dryrun: scope=65 synced=17 changed_orders=17 rules_changed=63 total_before=2820402.48 total_after=2486210.63 gate_approved=OK gate_30pct=FAIL(13 without reason)`
-- **recalc gate failed (exit 4)** - the recalculation was rolled back; the report lists the orders: `D:\mi-pro\docs\reports\recalc_batch1_mipro_preapply_dryrun.md`
+- recalc_all: `RECALC APPLIED on DB=mipro_preapply label=batch1_mipro_preapply_dryrun: scope=65 excluded=20 synced=1 changed_orders=1 rules_changed=63 total_before=2581881.8 total_after=2146587.4 gate_approved=OK gate_30pct=OK gate_50k=OK(1 with reason) gate_catalog=OK(1 with reason) gate_item50k=OK(1 with reason) money=committed rules=committed`
 
 ### Findings of order #172 after the run
 
-- D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 9 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
+- D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 5 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
 - V-27 | error | تكرار بنود أو ازدواج كود 2021 مع 2026 في المقايسة | 305020102 (مكرر 2 مرات)
 - D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 103 يوماً منذ تاريخ التسليم/الإسناد المسجل (2026-08-26) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
 - V-44 | warning | صفوف حفر من ملف مراجعة مش معتمد للمراجعة الهندسية أو مقاطع B برّه الحساب | 198 صف حفر (8,081 م) من ملف مراجعة مقاطع مش معتمد للمراجعة الهندسية (ready_for_engineering_review=false) · 26 مقطع B (127 م) مش داخل في الحساب (مكرر / مش Confirmed / القارئ شاكك فيه). راجع المقاطع في تبويب «الكميات» (دخّل مقطع B بضغطة لو هو صح).
@@ -76,15 +75,16 @@
 
 | # | الخطوة | كود الخروج | الوقت (ث) | سطر النتيجة | تقرير الخطوة |
 |---|---|---|---|---|---|
-| 1 | `migration 015` | 0 | 0.9 | APPLIED MIGRATION 015 on DB=mipro_preapply: changed=13 (0.7s) | `D:\mi-pro\docs\reports\migration015_mipro_preapply_apply.md` |
-| 2 | `migration 016` | 0 | 0.4 | APPLIED MIGRATION 016 on DB=mipro_preapply: changed=5 linked=2 already_linked=0 mismatched=0 price_2021=set rule_registered=2 orders_reevaluated=1 golden_74=OK(2,576,651.26) (0.1s) | `D:\mi-pro\docs\reports\migration016_mipro_preapply_apply.md` |
-| 3 | `import_horus_review 262089911` | 0 | 1.5 | APPLIED segment review import on DB=mipro_preapply wo=262089911 order=172 rev=2455: archived=3 inserted_a=172 inserted_b=26 updated=0 unchanged=0 recalculated=1 changes=201 documents_unmatched=1 user_excluded=0 | `D:\mi-pro\docs\reports\import_horus_mipro_preapply_262089911_apply.md` |
-| 4 | `recalc_all` | 4 | 3.5 | RECALC REFUSED (gate failed, rolled back) on DB=mipro_preapply label=batch1_mipro_preapply_dryrun: scope=65 synced=17 changed_orders=17 rules_changed=63 total_before=2820402.48 total_after=2486210.63 gate_approved=OK gate_30pct=FAIL(13 without reason) | `D:\mi-pro\docs\reports\recalc_batch1_mipro_preapply_dryrun.md` |
+| 1 | `migration 015` | 0 | 0.4 | APPLIED MIGRATION 015 on DB=mipro_preapply: changed=13 (0.3s) | `D:\mi-pro\docs\reports\migration015_mipro_preapply_apply.md` |
+| 2 | `migration 016` | 0 | 0.3 | APPLIED MIGRATION 016 on DB=mipro_preapply: changed=7 linked=2 already_linked=0 mismatched=0 price_2021=set rule_registered=4 orders_reevaluated=1 golden_74=OK(2,576,651.26) (0.1s) | `D:\mi-pro\docs\reports\migration016_mipro_preapply_apply.md` |
+| 3 | `import_horus_review 262089911` | 0 | 1.2 | APPLIED segment review import on DB=mipro_preapply wo=262089911 order=172 rev=2455: archived=3 inserted_a=172 inserted_b=26 updated=0 unchanged=0 recalculated=1 changes=201 documents_unmatched=1 user_excluded=0 | `D:\mi-pro\docs\reports\import_horus_mipro_preapply_262089911_apply.md` |
+| 4 | `recalc_all` | 0 | 2.1 | RECALC APPLIED on DB=mipro_preapply label=batch1_mipro_preapply_dryrun: scope=65 excluded=20 synced=1 changed_orders=1 rules_changed=63 total_before=2581881.8 total_after=2146587.4 gate_approved=OK gate_30pct=OK gate_50k=OK(1 with reason) gate_catalog=OK(1 with reason) gate_item50k=OK(1 with reason) money=committed rules=committed | `D:\mi-pro\docs\reports\recalc_batch1_mipro_preapply_dryrun.md` |
 
-## الأوامر اللي اتغيرت (2)
+## الأوامر اللي اتغيرت (3)
 
 | # | رقم الأمر | النوع | العقد | السنة | أولاب | إجمالي المقاول | أخطاء قواعد | غير مراجع | أسئلة مانعة | **الموانع** | D-12B / V-31 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 74 | 252065378 | 460 | 4400014765 | 2021 | ✓ | 2,576,651.26 | 2 | 16 | 14 | 32 | D-12B:warning V-31:warning → **D-12B:info V-31:info** |
-| 172 | 262089911 | 430 | 4400023690 | 2026 | ✓ | 944,025.06 → **1,121,649.74** | 2 | 4 → **9** | 5 | 11 → **16** | D-12B:warning V-31:warning → **D-12B:info V-31:info** |
+| 172 | 262089911 | 430 | 4400023690 | 2026 | ✓ | 944,025.06 → **1,121,649.74** | 1 → **2** | 0 → **5** | 5 | 6 → **12** | D-12B:warning V-31:warning → **D-12B:info V-31:info** |
+| 173 | 252107706 | 450 | 4400014765 | 2021 | ✓ | 2,581,881.80 → **2,146,587.40** | 3 | 21 | 10 | 34 | — |
 

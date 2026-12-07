@@ -23,7 +23,7 @@ use Throwable;
  * payload.from_kind / to_kind when one of TrenchCalcEngine::END_KINDS, else endKind() (= the reader's classify_end_kind).
  * Source fields the trench table has no column for (pipes, depth, scraping, scrapingMode, asphalt_class, pipeLength,
  * quantity) are never dropped silently: a non-empty / non-zero value is a warning in the report.
- * A segment the USER archived earlier (wo_trench_rows_archive by ext_key: archived_by set, migration not SYSTEM_RUN) is
+ * A segment the USER archived earlier (wo_trench_rows_archive by ext_key: archived_by set, migration IS NULL) is
  * never imported back — reported «مستبعد بقرار المستخدم» (review of 6530b48, MEDIUM 1).
  *
  * Before the import the order's sketch rows extracted by the old aggregate reader (TrenchCalcEngine::isAutoExtracted)
@@ -563,7 +563,7 @@ final class HorusReviewImporter
 
     /**
      * Segments of the order the USER archived (review of 6530b48, MEDIUM 1): wo_trench_rows_archive rows with
-     * archived_by set and a migration other than SYSTEM_RUN (the UI delete / a hand archive), keyed by the archived row's
+     * archived_by set and no migration (the UI delete / a hand archive — any system run carries its migration id), keyed by the archived row's
      * ext_key — the archive column (migration 015), else the ext_key inside row_json. The latest archive of a key wins.
      *
      * @return array<string, array<string, mixed>> ext_key => archive row (id, original_id, archived_by, archived_at, reason)
@@ -574,8 +574,8 @@ final class HorusReviewImporter
         $fromJson = "CASE WHEN JSON_VALID(row_json) THEN JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.ext_key')) END";
         $key = $archiver->archiveHasColumn('wo_trench_rows_archive', 'ext_key') ? "COALESCE(ext_key, {$fromJson})" : $fromJson;
         $stmt = $this->pdo->prepare("SELECT id, original_id, archived_by, archived_at, reason, {$key} AS k FROM wo_trench_rows_archive
-            WHERE work_order_id = :wo AND archived_by IS NOT NULL AND (migration IS NULL OR migration <> :sys) ORDER BY id");
-        $stmt->execute([':wo' => $orderId, ':sys' => self::SYSTEM_RUN]);
+            WHERE work_order_id = :wo AND archived_by IS NOT NULL AND migration IS NULL ORDER BY id");
+        $stmt->execute([':wo' => $orderId]);
         $out = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $k = (string)($r['k'] ?? '');

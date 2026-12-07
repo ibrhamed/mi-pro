@@ -1304,9 +1304,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/discrepancies/apply-cal
     }
     $code = trim((string)($_POST['item_code'] ?? ''));
     $qty  = $postNumber('target_qty', 'كمية الحصر', '/orders/' . $orderId . '?tab=review');
+    $rowId = (int)($_POST['boq_item_id'] ?? 0);
     if ($code !== '' && $qty !== null && $qty > 0) {
-        $prepService->applyCalcQtyToBoq($orderId, $code, $qty, $currentUser['id'], Auth::role());
-        Security::flash('success', "تم حسم الفارق واعتماد كمية الحصر ({$qty}) للبند {$code}.");
+        try {
+            $prepService->applyCalcQtyToBoq($orderId, $code, $qty, $currentUser['id'], Auth::role(), $rowId > 0 ? $rowId : null);
+            Security::flash('success', "تم حسم الفارق واعتماد كمية الحصر ({$qty}) للبند {$code}.");
+        } catch (\InvalidArgumentException $e) {
+            Security::flash('error', $e->getMessage());
+        }
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
@@ -1857,6 +1862,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/proposals/([0-9]+)/deci
     $orderId = (int)$m[1];
     $propId  = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     $decision = trim((string)($_POST['decision'] ?? ''));
     $note = trim((string)($_POST['note'] ?? ''));
     if ($ruleRegistry->decideProposal($propId, $orderId, $decision, (int)$currentUser['id'], Auth::role(), $note, $auditLogger)) {
