@@ -18,10 +18,17 @@ use Throwable;
  * to_ref = payload.from / payload.to verbatim (RN-038 network of ends, not classified here); numbers through
  * Helpers::parseUserNumber.
  * Tiers (RN-031): a Confirmed segment outside every `duplicates` group = A «جاهز» (counted); a segment of a duplicate
- * group (or not Confirmed) = B «بضغطة»: imported with calc_excluded = 1 — it counts only after the user includes it.
+ * group, not Confirmed, or one the drawing reader doubts (payload.doubt = true) = B «بضغطة»: imported with
+ * calc_excluded = 1 — it counts only after the user includes it. Endpoint types (from_kind / to_kind): the reader's own
+ * payload.from_kind / to_kind when one of TrenchCalcEngine::END_KINDS, else endKind() (= the reader's classify_end_kind).
+ * Source fields the trench table has no column for (pipes, depth, scraping, scrapingMode, asphalt_class, pipeLength,
+ * quantity) are never dropped silently: a non-empty / non-zero value is a warning in the report.
+ * A segment the USER archived earlier (wo_trench_rows_archive by ext_key: archived_by set, migration not SYSTEM_RUN) is
+ * never imported back — reported «مستبعد بقرار المستخدم» (review of 6530b48, MEDIUM 1).
  *
  * Before the import the order's sketch rows extracted by the old aggregate reader (TrenchCalcEngine::isAutoExtracted)
- * are ARCHIVED (wo_trench_rows_archive), never deleted; rows entered by hand are never touched unless asked
+ * are ARCHIVED (wo_trench_rows_archive, migration = SYSTEM_RUN always — also when a user runs it, archived_by = that user
+ * — so the review inheritance treats it as a system archive), never deleted; rows entered by hand are never touched unless asked
  * (`archiveManual`) — otherwise the import is refused and they are listed. Then the BOQ follows through the one
  * recalculation (TrenchCalcEngine::calculateAndSyncBoq: archive-first, review inheritance RN-016.3 / derived_from) and
  * the rules are re-evaluated.
@@ -43,8 +50,21 @@ final class HorusReviewImporter
 
     public const AUDIT_EVENT = 'data.trench_imported_horus';
 
-    /** Archive «migration» id of a command-line run (no user = system run, as the migrations). */
+    /**
+     * Archive «migration» id of every row this importer archives (with or without a user: archived_by = the user when
+     * one runs it) — the review inheritance (TrenchCalcEngine::reviewInheritance) then reads it as a system archive; a
+     * command-line run (no user) also recalculates under this id.
+     */
     public const SYSTEM_RUN = 'import_horus';
+
+    /** Endpoint text of a segment end with no equipment (drawing reader: engine/network.py NO_EQUIPMENT). */
+    public const NO_EQUIPMENT = 'منتهٍ بلا معدة';
+
+    /** Notes marker of a segment the drawing reader doubts (payload.doubt = true) → tier B. */
+    public const DOUBT_NOTE = 'القارئ شاكك فيه (doubt)';
+
+    /** Payload fields the trench table has no column for: a non-empty / non-zero value is a report warning. */
+    public const UNUSED_FIELDS = ['pipes', 'depth', 'scraping', 'scrapingMode', 'asphalt_class', 'pipeLength', 'quantity'];
 
     public function __construct(
         private readonly PDO $pdo,
@@ -60,16 +80,89 @@ final class HorusReviewImporter
     }
 
     /**
-     * Endpoint type from the file's endpoint text (RN-041 §4): «S/<digits>» = substation; «منتهٍ بلا معدة» = unknown (the
-     * file carries no end type — the real types come later from the drawing network, RN-038); empty / anything else = NULL.
+     * Endpoint type from the file's endpoint text (RN-041 §4) — the same rule as the drawing reader's classify_end_kind
+     * (track-reader tools/drawing_reader/read_drawing.py, RN-042 §2): «S/…», «S-…», «S/S…», «<4–6 digits>/S» = substation;
+     * «RMU…» = rmu; «MP…» / «M.P…» = cabinet; «SP…» / «<n>SP…» / «<n>-SP…» = joint; «منتهٍ بلا معدة» and any other text =
+     * unknown; empty = NULL (nothing known).
      */
     public static function endKind(mixed $ref): ?string
     {
         $t = is_scalar($ref) ? trim((string)$ref) : '';
-        if (preg_match('/^S\/\d+$/u', $t) === 1) {
+        if ($t === '') {
+            return null;
+        }
+        if ($t === self::NO_EQUIPMENT) {
+            return 'unknown';
+        }
+        $tu = strtoupper($t);
+        if (preg_match('/^(?:S[-\/]|S\/S|\d{4,6}\/S$)/', $tu) === 1) {
             return 'substation';
         }
-        return $t === 'منتهٍ بلا معدة' ? 'unknown' : null;
+        if (str_starts_with($tu, 'RMU')) {
+            return 'rmu';
+        }
+        if (preg_match('/^M\.?P/', $tu) === 1) {
+            return 'cabinet';
+        }
+        if (preg_match('/^(?:\d+-?)?SP/', $tu) === 1) {
+            return 'joint';
+        }
+        return 'unknown';
+    }
+
+    /**
+     * Endpoint type of one end of a segment: the reader's own payload.<end>_kind when it is one of the allowed types
+     * (TrenchCalcEngine::END_KINDS), else endKind() of the endpoint text.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public static function payloadEndKind(array $payload, string $end): ?string
+    {
+        $given = $payload[$end . '_kind'] ?? null;
+        $kind = is_scalar($given) ? strtolower(trim((string)$given)) : '';
+        if ($kind !== '' && in_array($kind, TrenchCalcEngine::END_KINDS, true)) {
+            return $kind;
+        }
+        return self::endKind($payload[$end] ?? null);
+    }
+
+    /** Whether the drawing reader doubts the segment (payload.doubt = true) → tier B. */
+    public static function isDoubted(array $payload): bool
+    {
+        return in_array($payload['doubt'] ?? null, [true, 1, '1', 'true'], true);
+    }
+
+    /** True when a source value carries something (not null / '' / 0 / an empty list). */
+    public static function hasValue(mixed $v): bool
+    {
+        if ($v === null || $v === false || $v === [] ) {
+            return false;
+        }
+        if (is_array($v)) {
+            return true;
+        }
+        $t = trim((string)$v);
+        return $t !== '' && !(is_numeric($t) && (float)$t == 0.0);
+    }
+
+    /**
+     * Why a tier-B row is out of the calculation, from the markers its import wrote in the notes (duplicate group / not
+     * Confirmed / doubted by the reader); several are joined. For the quantities page.
+     */
+    public static function excludedReason(array $row): string
+    {
+        $n = (string)($row['notes'] ?? '');
+        $why = [];
+        if (preg_match('/مكرر \(مجموعة (\d+)\)/u', $n, $m) === 1) {
+            $why[] = "مقطع مكرر (مجموعة {$m[1]})";
+        }
+        if (preg_match('/حالته «([^»]*)»/u', $n, $m) === 1) {
+            $why[] = "حالته في ملف المراجعة «{$m[1]}» مش Confirmed";
+        }
+        if (str_contains($n, self::DOUBT_NOTE)) {
+            $why[] = 'قارئ الرسم شاكك فيه';
+        }
+        return $why === [] ? 'اتشال من الحساب' : implode(' + ', $why);
     }
 
     /** True when the trench row came from a segment-review import (ext_key set by this importer). */
@@ -211,14 +304,18 @@ final class HorusReviewImporter
             if ($soil !== '' && $soil !== 'normal') {
                 $warnings[] = "{$tag}: نوع التربة «{$soil}» ما اتاخدش (التربة من رمز السطح)";
             }
-            if (($p['pipes'] ?? null) !== null && (string)$p['pipes'] !== '' && (string)$p['pipes'] !== '0') {
-                $warnings[] = "{$tag}: مواسير «" . Helpers::strSub((string)json_encode($p['pipes'], JSON_UNESCAPED_UNICODE), 0, 40) . '» مش داخلة في الاستيراد';
+            // fields the trench table has no column for: never dropped silently (review of 6530b48, MEDIUM 3)
+            foreach (self::UNUSED_FIELDS as $uf) {
+                if (self::hasValue($p[$uf] ?? null)) {
+                    $warnings[] = "{$tag}: " . ($uf === 'pipes' ? 'مواسير' : "«{$uf}»") . ' = «' . Helpers::strSub(is_scalar($p[$uf]) ? trim((string)$p[$uf]) : (string)json_encode($p[$uf], JSON_UNESCAPED_UNICODE), 0, 40) . '» مش داخل في الاستيراد (مفيش له عمود في صفوف الحفر)';
+                }
             }
             if (trim((string)($p['asphalt'] ?? '')) !== '' && $surface !== 'AS') {
                 $warnings[] = "{$tag}: فيه أسفلت «" . trim((string)$p['asphalt']) . "» والسطح {$surface}";
             }
             $group = $dupGroup[$id] ?? null;
-            $tier = ((string)($e['status'] ?? '') === 'Confirmed' && $group === null) ? 'A' : 'B';
+            $doubt = self::isDoubted($p);
+            $tier = ((string)($e['status'] ?? '') === 'Confirmed' && $group === null && !$doubt) ? 'A' : 'B';
             $cableTxt = [];
             if ($mv > 0) {
                 $cableTxt[] = "متوسط {$mv}" . ($mvSize !== '' ? "×{$mvSize}" : '');
@@ -233,6 +330,7 @@ final class HorusReviewImporter
                 . ($from !== '' || $to !== '' ? " — {$from} ← {$to}" : '')
                 . ($group !== null ? " — مكرر (مجموعة {$group})" : '')
                 . ((string)($e['status'] ?? '') !== 'Confirmed' ? ' — حالته «' . (string)($e['status'] ?? '') . '»' : '')
+                . ($doubt ? ' — ' . self::DOUBT_NOTE : '')
                 . (!$ready ? ' — الملف مش معتمد للمراجعة الهندسية' : '');
             $rows[] = [
                 'entity_id' => $id,
@@ -261,8 +359,8 @@ final class HorusReviewImporter
                     // network of ends (terminations / joints / jumpers) is built from them later; no classification here
                     'from_ref'        => array_key_exists('from', $p) && is_scalar($p['from']) ? (string)$p['from'] : null,
                     'to_ref'          => array_key_exists('to', $p) && is_scalar($p['to']) ? (string)$p['to'] : null,
-                    'from_kind'       => self::endKind($p['from'] ?? null),
-                    'to_kind'         => self::endKind($p['to'] ?? null),
+                    'from_kind'       => self::payloadEndKind($p, 'from'),
+                    'to_kind'         => self::payloadEndKind($p, 'to'),
                 ],
             ];
         }
@@ -271,8 +369,9 @@ final class HorusReviewImporter
 
     /**
      * Runs the import for one order: dry-run (default) applies everything inside a transaction, measures and rolls back;
-     * `$apply` commits. `$userId` null = command-line run (archive rows / recalculation carry SYSTEM_RUN, the order's
-     * creator is the row author as in the migrations). Throws RuntimeException when refused (nothing changed).
+     * `$apply` commits. Archive rows always carry SYSTEM_RUN (archived_by = `$userId`, NULL on a command-line run).
+     * `$userId` null = command-line run (the recalculation also carries SYSTEM_RUN, the order's creator is the row author
+     * as in the migrations). Throws RuntimeException when refused (nothing changed).
      *
      * @param array<string, mixed> $review decode()
      * @return array<string, mixed> report (see the keys below)
@@ -306,39 +405,48 @@ final class HorusReviewImporter
         $ready = ($review['ready_for_engineering_review'] ?? false) === true;
         $docs = $this->checkDocuments($orderId, (array)($review['documents'] ?? []), (array)$review['entities']);
 
-        // existing rows: imported (by ext_key) / sketch rows of the old aggregate reader / entered by hand
-        $existing = $this->trench->listTrenchRows($orderId);
-        $imported = [];
-        $auto = [];
-        $manual = [];
-        foreach ($existing as $r) {
-            if (self::isImportedRow($r)) {
-                $imported[(string)$r['ext_key']] = $r;
-            } elseif (TrenchCalcEngine::isAutoExtracted($r)) {
-                $auto[] = $r;
-            } else {
-                $manual[] = $r;
-            }
-        }
-        $manualList = array_map(static fn(array $r): string => '#' . $r['id'] . ' ' . $r['street_layer'] . ' ' . rtrim(rtrim((string)$r['length_m'], '0'), '.') . 'م (منخفض ' . (int)$r['lv_cables'] . ' / متوسط ' . (int)$r['mv_cables'] . ') — ' . Helpers::strSub((string)($r['notes'] ?? ''), 0, 50), $manual);
-        if ($manual !== [] && !$archiveManual) {
-            throw new RuntimeException("الأمر فيه صفوف حفر مدخلة يدوياً، والاستيراد ما بيلمسهاش من غير --archive-manual (ما اتعملش أي تغيير):\n- " . implode("\n- ", $manualList));
-        }
-
-        $before = $this->snapshot($orderId);
+        // the importer's archive rows always carry SYSTEM_RUN (archived_by = the user when one runs it) → the review
+        // inheritance reads them as a system archive; the recalculation keeps the user as actor when there is one
         $migration = $userId === null ? self::SYSTEM_RUN : null;
-        $actorId = $userId ?? (int)$order['created_by'];
-        $res = ['archived' => [], 'inserted_a' => 0, 'inserted_b' => 0, 'updated' => 0, 'unchanged' => 0, 'recalculated' => false, 'calc' => null];
+        $res = ['archived' => [], 'inserted_a' => 0, 'inserted_b' => 0, 'updated' => 0, 'unchanged' => 0, 'recalculated' => false, 'calc' => null, 'user_excluded' => []];
+        $manualList = [];
 
         if ($this->pdo->inTransaction()) {
             throw new RuntimeException('الاستيراد لازم يبدأ من غير transaction مفتوحة.');
         }
         $this->pdo->beginTransaction();
         try {
+            // the order row is locked FIRST, then its trench rows / archive are read (review of 6530b48, L4): nothing can
+            // change them between the read and the writes
             $this->pdo->prepare('SELECT id FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $orderId]);
+            $order = $this->loadOrder($orderId);
+            if ((string)$order['status'] === 'approved') {
+                throw new RuntimeException(TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+            }
+            $actorId = $userId ?? (int)$order['created_by'];
+            // existing rows: imported (by ext_key) / sketch rows of the old aggregate reader / entered by hand
+            $imported = [];
+            $auto = [];
+            $manual = [];
+            foreach ($this->trench->listTrenchRows($orderId) as $r) {
+                if (self::isImportedRow($r)) {
+                    $imported[(string)$r['ext_key']] = $r;
+                } elseif (TrenchCalcEngine::isAutoExtracted($r)) {
+                    $auto[] = $r;
+                } else {
+                    $manual[] = $r;
+                }
+            }
+            $manualList = array_map(static fn(array $r): string => '#' . $r['id'] . ' ' . $r['street_layer'] . ' ' . rtrim(rtrim((string)$r['length_m'], '0'), '.') . 'م (منخفض ' . (int)$r['lv_cables'] . ' / متوسط ' . (int)$r['mv_cables'] . ') — ' . Helpers::strSub((string)($r['notes'] ?? ''), 0, 50), $manual);
+            if ($manual !== [] && !$archiveManual) {
+                throw new RuntimeException("الأمر فيه صفوف حفر مدخلة يدوياً، والاستيراد ما بيلمسهاش من غير --archive-manual (ما اتعملش أي تغيير):\n- " . implode("\n- ", $manualList));
+            }
+            // segments the USER archived before (review of 6530b48, MEDIUM 1): never imported back
+            $userArchived = $this->userArchivedSegments($orderId);
+            $before = $this->snapshot($orderId);
             $calcChanged = false;
-            $archive = function (array $r, string $reason) use ($orderId, $userId, $migration, &$res, &$calcChanged): void {
-                if ($this->trench->archiveTrenchRow($orderId, (int)$r['id'], $reason, $userId, $migration) !== null) {
+            $archive = function (array $r, string $reason) use ($orderId, $userId, &$res, &$calcChanged): void {
+                if ($this->trench->archiveTrenchRow($orderId, (int)$r['id'], $reason, $userId, self::SYSTEM_RUN) !== null) {
                     $res['archived'][] = ['id' => (int)$r['id'], 'layer' => (string)$r['street_layer'], 'length_m' => (float)$r['length_m'], 'reason' => $reason];
                     $calcChanged = $calcChanged || !TrenchCalcEngine::isCalcExcluded($r);
                 }
@@ -362,6 +470,13 @@ final class HorusReviewImporter
                 $key = (string)$p['source']['ext_key'];
                 $old = $imported[$key] ?? null;
                 $defaultExcluded = $p['tier'] === 'B' ? 1 : 0;
+                if ($old === null && isset($userArchived[$key])) {
+                    $ua = $userArchived[$key];
+                    $res['user_excluded'][] = ['label' => $p['label'], 'ext_key' => $key, 'length_m' => (float)$p['data']['length_m'], 'tier' => $p['tier'],
+                        'archive_id' => (int)$ua['id'], 'original_id' => (int)$ua['original_id'], 'archived_by' => (int)$ua['archived_by'],
+                        'archived_at' => (string)$ua['archived_at'], 'reason' => (string)$ua['reason']];
+                    continue;
+                }
                 if ($old === null) {
                     $this->trench->addTrenchRow($orderId, $p['data'], $p['source'] + ['calc_excluded' => $defaultExcluded]);
                     $res[$p['tier'] === 'A' ? 'inserted_a' : 'inserted_b']++;
@@ -373,7 +488,9 @@ final class HorusReviewImporter
                 $geomChanged = TrenchCalcEngine::rowFingerprint($old) !== TrenchCalcEngine::rowFingerprint($p['data']);
                 $same = !$geomChanged && trim((string)($old['notes'] ?? '')) === trim((string)$p['data']['notes'])
                     && $excluded === (int)TrenchCalcEngine::isCalcExcluded($old);
-                foreach ($p['source'] as $col => $v) {
+                // compared as stored (same normalisation as the write: from_ref / to_ref cut at 64, kinds lower-cased …),
+                // so a long endpoint text never reads as a change on every run (review of 6530b48, L5)
+                foreach (TrenchCalcEngine::normalizeSourceValues($p['source']) as $col => $v) {
                     $same = $same && (string)($old[$col] ?? '') === (string)($v ?? '');
                 }
                 if ($same) {
@@ -405,7 +522,8 @@ final class HorusReviewImporter
                         'revision' => $rev, 'file_sha256' => $fileSha256, 'ready_for_engineering_review' => $ready,
                         'archived_ids' => array_column($res['archived'], 'id'), 'inserted_a' => $res['inserted_a'], 'inserted_b' => $res['inserted_b'],
                         'updated' => $res['updated'], 'unchanged' => $res['unchanged'], 'recalculated' => $res['recalculated'],
-                        'documents_unmatched' => array_column($docs['unmatched'], 'name'), 'trench_rows' => $after['trench_rows'],
+                        'documents_unmatched' => array_column($docs['unmatched'], 'name'), 'user_excluded' => array_column($res['user_excluded'], 'ext_key'),
+                        'trench_rows' => $after['trench_rows'],
                         'contractor_total' => $after['contractor_total'], 'items' => $after['items'],
                     ],
                     "RN-031: استيراد مقاطع مراجعة الكروكي rev {$rev} — " . count($res['archived']) . " صف اتأرشف، {$res['inserted_a']} مقطع A «جاهز» + {$res['inserted_b']} مقطع B «بضغطة» (مش داخل في الحساب)، {$res['updated']} اتحدّث"
@@ -441,6 +559,31 @@ final class HorusReviewImporter
             'before'      => $before,
             'after'       => $after,
         ];
+    }
+
+    /**
+     * Segments of the order the USER archived (review of 6530b48, MEDIUM 1): wo_trench_rows_archive rows with
+     * archived_by set and a migration other than SYSTEM_RUN (the UI delete / a hand archive), keyed by the archived row's
+     * ext_key — the archive column (migration 015), else the ext_key inside row_json. The latest archive of a key wins.
+     *
+     * @return array<string, array<string, mixed>> ext_key => archive row (id, original_id, archived_by, archived_at, reason)
+     */
+    private function userArchivedSegments(int $orderId): array
+    {
+        $archiver = new RowArchive($this->pdo);
+        $fromJson = "CASE WHEN JSON_VALID(row_json) THEN JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.ext_key')) END";
+        $key = $archiver->archiveHasColumn('wo_trench_rows_archive', 'ext_key') ? "COALESCE(ext_key, {$fromJson})" : $fromJson;
+        $stmt = $this->pdo->prepare("SELECT id, original_id, archived_by, archived_at, reason, {$key} AS k FROM wo_trench_rows_archive
+            WHERE work_order_id = :wo AND archived_by IS NOT NULL AND (migration IS NULL OR migration <> :sys) ORDER BY id");
+        $stmt->execute([':wo' => $orderId, ':sys' => self::SYSTEM_RUN]);
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $k = (string)($r['k'] ?? '');
+            if (str_starts_with($k, self::SOURCE_PREFIX . ':')) {
+                $out[$k] = $r;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -549,6 +692,7 @@ final class HorusReviewImporter
         $L[] = '| صفوف اتأرشفت | — | ' . count($r['archived']) . ($r['archived'] !== [] ? ' (#' . implode('، #', array_column($r['archived'], 'id')) . ')' : '') . ' |';
         $L[] = "| صفوف اتضافت A / B | — | {$r['inserted_a']} / {$r['inserted_b']} |";
         $L[] = "| صفوف اتحدّثت / زي ما هي | — | {$r['updated']} / {$r['unchanged']} |";
+        $L[] = '| مقاطع مستبعدة بقرار المستخدم (ما اترجعتش) | — | ' . count($r['user_excluded'] ?? []) . ' |';
         $codes = array_unique(array_merge(array_keys($report['before']['items']), array_keys($report['after']['items'])));
         sort($codes);
         foreach ($codes as $c) {
@@ -566,6 +710,9 @@ final class HorusReviewImporter
         }
         foreach ($report['documents']['unmatched'] as $d) {
             $L[] = "⚠ مستند في الملف مش مرفوع على الأمر (SHA-256 مختلف): {$d['name']}" . ($d['included'] ? '' : ' (مستبدل / مش داخل)') . " — مقاطع منه: {$d['used_by_segments']}";
+        }
+        foreach ($r['user_excluded'] ?? [] as $u) {
+            $L[] = "مستبعد بقرار المستخدم: المقطع {$u['label']} ({$n($u['length_m'])} م، {$u['tier']}) — المستخدم #{$u['archived_by']} أرشف صفه #{$u['original_id']} في {$u['archived_at']}" . ($u['reason'] !== '' ? " (السبب: {$u['reason']})" : '') . ' — ما اترجعش';
         }
         foreach ($report['skipped'] as $s) {
             $L[] = "اتساب: {$s}";

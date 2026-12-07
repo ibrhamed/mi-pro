@@ -4,16 +4,21 @@ declare(strict_types=1);
 /**
  * Phase 1 step 9 helper for scripts/apply_phase1.ps1 (the one-time live apply runner).
  *
- *  backup   — BackupService::createBackup + verifyRestore on the DB in MIPRO_DB_NAME (default mi_pro), logged in
- *             audit_events. Prints BACKUP_FILE=/BACKUP_SHA256=/VERIFY_OK=/VERIFY_REPORT= lines. Exit 0 only if the
- *             restore test passed, 2 if it failed, 1 on error.
+ *  backup [label] — BackupService::createBackup + verifyRestore on the DB in MIPRO_DB_NAME (default mi_pro), logged in
+ *             audit_events («backup.phase1_step9», or «backup.before_apply» with the label of a batch — scripts/apply_batch.ps1).
+ *             Prints BACKUP_FILE=/BACKUP_SHA256=/VERIFY_OK=/VERIFY_REPORT= lines. Exit 0 only if the restore test passed,
+ *             2 if it failed, 1 on error.
+ *  warnings <order id> — the order's stored findings (wo_warnings) of the DB in MIPRO_DB_NAME, one «code | severity |
+ *             title | message» line each (read-only).
  *  rowcounts <db> — exact COUNT(*) per base table of <db>, one sorted JSON object (read-only; used by the runner's
  *             byte-exact mysqldump + restore check).
  *  compare  — reads two scripts/phase_snapshot.php markdown files (BEFORE / AFTER) and the runner's steps JSON, and
  *             writes the before/after report: every order that changed, summary totals, order 172, each step's exit
- *             code and its own report. Reads files only (no DB).
+ *             code and its own report. Reads files only (no DB). Optional keys of the steps JSON: title (report title),
+ *             focus_orders (order ids shown before / after, default [172]), notes (lines of a «ملاحظات» section).
  *
- * Usage: php scripts/phase_compare.php backup
+ * Usage: php scripts/phase_compare.php backup [label]
+ *        php scripts/phase_compare.php warnings <order id>
  *        php scripts/phase_compare.php rowcounts <db>
  *        php scripts/phase_compare.php compare <before.md> <after.md> <steps.json> <out.md>
  */
@@ -36,17 +41,38 @@ if ($cmd === 'backup') {
         echo "BACKUP_SHA256={$run['sha256']}\n";
         echo "BACKUP_TABLES={$run['tables_count']} BACKUP_BYTES={$run['file_size']}\n";
         $verify = $svc->verifyRestore((int)$run['id']);
-        (new \MiPro\AuditLogger($pdo))->log(null, 'backup.phase1_step9', $adminId, 'admin', null, [
+        $label = trim((string)($argv[2] ?? ''));
+        (new \MiPro\AuditLogger($pdo))->log(null, $label === '' ? 'backup.phase1_step9' : 'backup.before_apply', $adminId, 'admin', null, [
             'backup_id' => $run['id'],
             'filename' => $run['filename'],
             'sha256' => $run['sha256'],
             'restore_ok' => $verify['ok'],
-        ], 'نسخة احتياطية قبل تطبيق المرحلة 1 (الخطوة 9): ' . $verify['report']);
+            'db' => $config['db']['name'],
+        ], ($label === '' ? 'نسخة احتياطية قبل تطبيق المرحلة 1 (الخطوة 9): ' : 'نسخة احتياطية قبل تطبيق ' . $label . ': ') . $verify['report']);
         echo 'VERIFY_OK=' . ($verify['ok'] ? '1' : '0') . "\n";
         echo 'VERIFY_REPORT=' . $verify['report'] . "\n";
         exit($verify['ok'] ? 0 : 2);
     } catch (Throwable $e) {
         fwrite(STDERR, 'BACKUP ERROR: ' . $e->getMessage() . "\n");
+        exit(1);
+    }
+}
+
+if ($cmd === 'warnings') {
+    // the order's stored findings, read-only (batch report: the actual warnings of an order after the run)
+    $oid = (int)($argv[2] ?? 0);
+    require_once $root . '/src/bootstrap.php';
+    $config = require $root . '/config/config.php';
+    try {
+        $pdo = \MiPro\Database::connect($config['db']);
+        $st = $pdo->prepare("SELECT rule_code, severity, title, message FROM wo_warnings WHERE work_order_id = :id ORDER BY FIELD(severity, 'error', 'warning', 'info'), rule_code");
+        $st->execute([':id' => $oid]);
+        foreach ($st->fetchAll(PDO::FETCH_NUM) as $w) {
+            echo 'WARNING_ROW=' . implode(' | ', array_map(static fn($v): string => str_replace(['|', "\n", "\r"], ['/', ' ', ' '], (string)$v), $w)) . "\n";
+        }
+        exit(0);
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'WARNINGS ERROR: ' . $e->getMessage() . "\n");
         exit(1);
     }
 }
@@ -188,11 +214,13 @@ foreach ($ids as $id) {
     }
 }
 
-$title = $mode === 'apply' ? 'تطبيق المرحلة 1 (الخطوة 9) على قاعدة البيانات الحقيقية' : 'بروفة المرحلة 1 (الخطوة 9) على نسخة من قاعدة البيانات الحقيقية';
+$title = isset($steps['title']) && is_string($steps['title']) && $steps['title'] !== '' ? $steps['title']
+    : ($mode === 'apply' ? 'تطبيق المرحلة 1 (الخطوة 9) على قاعدة البيانات الحقيقية' : 'بروفة المرحلة 1 (الخطوة 9) على نسخة من قاعدة البيانات الحقيقية');
+$focus = isset($steps['focus_orders']) && is_array($steps['focus_orders']) && $steps['focus_orders'] !== [] ? array_map('intval', $steps['focus_orders']) : [172];
 $L = ['# ' . $title, ''];
-$L[] = '- القاعدة: `' . ($steps['db'] ?? $after['db']) . '`' . ($mode === 'rehearsal' ? ' (نسخة من `' . ($steps['source_db'] ?? 'mi_pro') . '` اتعملت ' . ($steps['cloned_at'] ?? '?') . ')' : '');
+$L[] = '- القاعدة: `' . ($steps['db'] ?? $after['db']) . '`' . (in_array($mode, ['rehearsal', 'dryrun'], true) ? ' (نسخة من `' . ($steps['source_db'] ?? 'mi_pro') . '` اتعملت ' . ($steps['cloned_at'] ?? '?') . ')' : '');
 $L[] = '- البداية: ' . ($steps['started_at'] ?? '?') . ' — النهاية: ' . ($steps['finished_at'] ?? '?') . ' — النتيجة: **' . ($steps['result'] ?? '?') . '**';
-$L[] = '- ترتيب الخطوات مقروء من `$pendingSteps` في `tests/run_tests.ps1` (من غير خطوات الاختبار ونسخ `--dry-run`).';
+$L[] = isset($steps['steps_source']) && is_string($steps['steps_source']) ? '- ' . $steps['steps_source'] : '- ترتيب الخطوات مقروء من `$pendingSteps` في `tests/run_tests.ps1` (من غير خطوات الاختبار ونسخ `--dry-run`).';
 $L[] = '- لقطة قبل: `' . $beforeFile . '` (' . $before['time'] . ') — لقطة بعد: `' . $afterFile . '` (' . $after['time'] . ')';
 $L[] = '- السجل الكامل: `' . ($steps['log'] ?? '?') . '`';
 if ($mode === 'apply') {
@@ -232,13 +260,23 @@ $L[] = '- ملخص اللقطة قبل: ' . ($before['summary'] ?: '—');
 $L[] = '- ملخص اللقطة بعد: ' . ($after['summary'] ?: '—');
 $L[] = '';
 
-$L[] = '## أمر 172';
-$L[] = '';
-$L[] = '| | # | رقم الأمر | النظام: نوع / عقد / سنة | أولاب | إجمالي المقاول | أخطاء قواعد | غير مراجع | أسئلة مانعة | **الموانع** | D-12B / V-31 |';
-$L[] = '|---|---|---|---|---|---|---|---|---|---|---|';
-$L[] = '| قبل ' . substr($before['rows'][172]['raw'] ?? '| غير موجود |', 1);
-$L[] = '| بعد ' . substr($after['rows'][172]['raw'] ?? '| غير موجود |', 1);
-$L[] = '';
+foreach ($focus as $fid) {
+    $L[] = '## أمر ' . ($fid === 172 ? '172' : ($before['rows'][$fid]['wo_number'] ?? $after['rows'][$fid]['wo_number'] ?? '') . ' (#' . $fid . ')');
+    $L[] = '';
+    $L[] = '| | # | رقم الأمر | النظام: نوع / عقد / سنة | أولاب | إجمالي المقاول | أخطاء قواعد | غير مراجع | أسئلة مانعة | **الموانع** | D-12B / V-31 |';
+    $L[] = '|---|---|---|---|---|---|---|---|---|---|---|';
+    $L[] = '| قبل ' . substr($before['rows'][$fid]['raw'] ?? '| غير موجود |', 1);
+    $L[] = '| بعد ' . substr($after['rows'][$fid]['raw'] ?? '| غير موجود |', 1);
+    $L[] = '';
+}
+if (isset($steps['notes']) && is_array($steps['notes']) && $steps['notes'] !== []) {
+    $L[] = '## ملاحظات';
+    $L[] = '';
+    foreach ($steps['notes'] as $note) {
+        $L[] = (string)$note;
+    }
+    $L[] = '';
+}
 
 $L[] = '## الخطوات';
 $L[] = '';

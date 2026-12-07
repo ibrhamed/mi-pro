@@ -357,7 +357,7 @@ $typeScenario = $typeScenario ?? null;
                                         <?php endif; ?>
                                         <span class="form-hint"><?= Security::e(HorusReviewImporter::sourceLabel($tr)) ?><?= $trSizes !== [] ? Security::e(' · ' . implode(' / ', $trSizes)) : '' ?></span>
                                         <?php if ($trExcluded): ?>
-                                            <div class="form-hint"><strong>مش داخل في الحساب</strong> (مقطع مكرر لحد ما تختاره)</div>
+                                            <div class="form-hint"><strong>مش داخل في الحساب</strong> (<?= Security::e(HorusReviewImporter::excludedReason($tr)) ?> — لحد ما تختاره)</div>
                                         <?php endif; ?>
                                     </td>
                                     <td>

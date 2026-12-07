@@ -48,6 +48,8 @@ final class OrderExportController
         }
 
         if ($kind === 'xlsx') {
+            // RN-044 / RN-045 (D-13): identical copies (same SHA-256) hidden in the package too, with a line per group
+            $xlsxDocs = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
             $binary = ExportService::buildOfficial2026Xlsx(
                 $order,
                 $boqRepo->listByOrder($orderId),
@@ -55,9 +57,10 @@ final class OrderExportController
                 $rulesEngine->listWarnings($orderId),
                 $woRepo->getStatusLog($orderId),
                 $excelParser->listQtyCalcRows($orderId),
-                $docRepo->listByOrder($orderId),
+                $xlsxDocs['documents'],
                 $lifecycleRp->findByOrder($orderId),
-                $trenchCalc->listCalcTrenchRows($orderId)
+                $trenchCalc->listCalcTrenchRows($orderId),
+                $xlsxDocs['hidden']
             );
             $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
             $sendXlsxDownload($filename, $binary);
@@ -65,7 +68,7 @@ final class OrderExportController
 
         if ($kind === 'full-pack') {
             $boqItems   = $boqRepo->listByOrder($orderId);
-            $documents  = $docRepo->listByOrder($orderId);
+            $documents  = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId))['documents'];
             $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
             $materials  = $excelParser->listMaterials($orderId);
             Helpers::render('orders/export_full_pack', [
@@ -94,7 +97,8 @@ final class OrderExportController
 
         if ($kind === 'form155') {
             $boqItems   = $boqRepo->listByOrder($orderId);
-            $documents  = $docRepo->listByOrder($orderId);
+            $docView    = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
+            $documents  = $docView['documents'];
             $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
             $materials  = $excelParser->listMaterials($orderId);
             Helpers::render('orders/export_form155', [
@@ -102,6 +106,7 @@ final class OrderExportController
                 'order'       => $order,
                 'boqItems'    => $boqItems,
                 'documents'   => $documents,
+                'hiddenDocCopies' => $docView['hidden'],
                 'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
             ], false);
             return true;

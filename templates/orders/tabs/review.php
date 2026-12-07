@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use MiPro\Auth;
 use MiPro\Helpers;
+use MiPro\RulesEngine;
 use MiPro\Security;
 
 /** @var int $orderId */
@@ -36,7 +37,11 @@ $olapJob              = $olapJob ?? null;
 $returnMatSuggestions = $returnMatSuggestions ?? [];
 
 $blockingWarnings = array_values(array_filter($warnings, static fn(array $w): bool => ($w['severity'] ?? '') === 'error'));
-$advisoryWarnings = array_values(array_filter($warnings, static fn(array $w): bool => ($w['severity'] ?? '') !== 'error'));
+$advisoryWarnings = array_values(array_filter($warnings, static fn(array $w): bool => ($w['severity'] ?? '') === 'warning'));
+// RN-027 بند 2 / RN-045: the material balance (D-12A / D-12B / V-31) as information (before the settlement stage) lives
+// under «المواد» only — not in this exceptions list; any other information line is listed last, marked «معلومة»
+$infoWarnings = array_values(array_filter($warnings, static fn(array $w): bool => ($w['severity'] ?? '') === 'info'
+    && !in_array((string)($w['rule_code'] ?? ''), RulesEngine::MATERIAL_INFO_CODES, true)));
 
 $unansweredQs         = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered'])));
 $answeredQs           = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => !empty($q['answered'])));
@@ -180,6 +185,14 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             <span class="form-hint">لم تُحسب سماحات كابلات بعد (بانتظار استيراد المخطط أو بنود الوصلات).</span>
                         </li>
                     <?php endif; ?>
+                    <!-- RN-020 / 1.11 #17: سماح مغذي LV ثابت بقاعدة المالك — عرض بس، من غير خانة إدخال لكل أمر -->
+                    <li>
+                        <span class="conf-pill conf-a">A</span>
+                        <span class="form-hint">
+                            سماح مغذي LV = <strong class="num"><?= Security::e(number_format((float)($cableAllowances['rates']['lv_feeder_m'] ?? \MiPro\SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M), 2)) ?> م</strong> لكل وصلة (2.5 م لكل طرف) — بقاعدة المالك
+                            (<span class="code">docs/MASTER_PROMPT.md</span> المرحلة 4-أ، الخطوة 5)، تلقائي ولا يُدخل لكل أمر.
+                        </span>
+                    </li>
                     <?php if ($olapLabor !== null): ?>
                         <li>
                             <span class="conf-pill conf-a">A</span>
@@ -224,20 +237,21 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 </form>
             </div>
 
-            <?php if ($warnings === [] && $blockingUnansweredQs === []): ?>
+            <?php if ($blockingWarnings === [] && $advisoryWarnings === [] && $infoWarnings === [] && $blockingUnansweredQs === []): ?>
                 <div class="alert alert-success" style="margin:0;">✓ لا توجد موانع أو تنبيهات مفتوحة على هذا الأمر.</div>
             <?php else: ?>
                 <div class="rn040-alert-list">
-                    <?php foreach (array_merge($blockingWarnings, $advisoryWarnings) as $w): ?>
+                    <?php foreach (array_merge($blockingWarnings, $advisoryWarnings, $infoWarnings) as $w): ?>
                         <?php
                         $wCode = (string)$w['rule_code'];
                         $isErr = ($w['severity'] ?? '') === 'error';
+                        $isInfo = ($w['severity'] ?? '') === 'info';
                         $fix = $warningFixTarget($wCode);
                         ?>
                         <article class="rn040-alert-row <?= $isErr ? 'is-blocker' : 'is-advisory' ?>">
                             <div class="rn040-alert-body">
                                 <div class="rn040-alert-head">
-                                    <span class="badge <?= $isErr ? 'badge-error' : 'badge-review' ?>"><?= Security::e($wCode) ?> · <?= $isErr ? 'مانع' : 'تنبيه' ?></span>
+                                    <span class="badge <?= $isErr ? 'badge-error' : ($isInfo ? 'badge-neutral' : 'badge-review') ?>"><?= Security::e($wCode) ?> · <?= $isErr ? 'مانع' : ($isInfo ? 'معلومة' : 'تنبيه') ?></span>
                                     <strong><?= Security::e((string)$w['title']) ?></strong>
                                 </div>
                                 <div class="form-hint rn040-alert-msg"><?= Security::e((string)$w['message']) ?></div>
@@ -327,6 +341,44 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                         </details>
                     <?php endif; ?>
                 </div>
+            <?php endif; ?>
+
+            <!-- RN-015 / RN-007: الأسئلة اللي اتحسمت (ومنها الاختيارية Q-03B / Q-08B) تفضل ظاهرة ومطوية للعرض أو التغيير — 0 أزرار ظاهرة -->
+            <?php if ($answeredQs !== []): ?>
+                <details class="rn040-fold" id="rn040-answered-questions">
+                    <summary>ما تم حسمه من أسئلة الموقع (<span class="num"><?= Security::e(count($answeredQs)) ?></span>) — اضغط للعرض أو التغيير</summary>
+                    <div style="margin-top:0.45rem; display:flex; flex-direction:column; gap:0.35rem;">
+                        <?php foreach ($answeredQs as $aq): ?>
+                            <div class="rn040-alert-row is-question">
+                                <div class="rn040-alert-body">
+                                    <div class="rn040-alert-head">
+                                        <span class="badge badge-neutral num"><?= Security::e((string)$aq['q_id']) ?></span>
+                                        <?php if (!empty($aq['item_code'])): ?>
+                                            <span class="code"><?= Security::e((string)$aq['item_code']) ?></span>
+                                        <?php endif; ?>
+                                        <strong><?= Security::e((string)$aq['question_text']) ?></strong>
+                                        <span class="badge <?= ($aq['answer'] ?? '') === 'yes' ? 'badge-approved' : 'badge-neutral' ?>">
+                                            <?= ($aq['answer'] ?? '') === 'yes' ? ('نعم · ' . Security::e((string)($aq['quantity'] ?? '')) . ' ' . Security::e((string)($aq['unit'] ?? ''))) : 'لا' ?>
+                                        </span>
+                                    </div>
+                                    <div class="form-hint">
+                                        المجيب: <?= Security::e((string)($aq['answered_by'] ?? '—')) ?><?= !empty($aq['answered_at']) ? (' · ' . Security::e((string)$aq['answered_at'])) : '' ?>
+                                    </div>
+                                </div>
+                                <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" class="rn040-q-form">
+                                        <?= Security::csrfField() ?>
+                                        <input type="hidden" name="question_key" value="<?= Security::e((string)$aq['q_id']) ?>">
+                                        <input type="hidden" name="item_code" value="<?= Security::e((string)($aq['item_code'] ?? '')) ?>">
+                                        <input class="input input-compact num" type="text" inputmode="decimal" name="quantity" value="<?= Security::e((string)($aq['quantity'] ?? 0)) ?>" style="width:58px;" dir="ltr" aria-label="الكمية">
+                                        <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">نعم</button>
+                                        <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm">لا</button>
+                                    </form>
+                                <?php endif; ?>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </details>
             <?php endif; ?>
 
             <!-- تفاصيل متقدمة مطوية بهدوء (اقتراحات إضافية + قائمة 155) — 0 أزرار ظاهرة -->

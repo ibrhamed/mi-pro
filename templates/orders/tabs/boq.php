@@ -261,7 +261,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
             <input type="hidden" name="consultant_unit_price" id="bsu-sprice">
             <input type="hidden" name="notes" id="bsu-notes">
         </form>
-        <form id="boq-shared-archive-form" method="post" action="" data-archive-ready="0" style="display:none;">
+        <form id="boq-shared-archive-form" method="post" action="" data-archive-ready="<?= Auth::can('orders.edit') ? '1' : '0' ?>" style="display:none;">
             <?= Security::csrfField() ?>
             <input type="hidden" name="reason" id="bsa-reason">
         </form>
@@ -399,7 +399,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                 }
                 return;
             }
-            arcForm.action = baseBoqUrl + tr.getAttribute('data-id') + '/archive';
+            arcForm.action = baseBoqUrl + tr.getAttribute('data-id') + '/delete'; // RN-043 §3: the delete route archives (RowArchive + audit data.row_archived)
             document.getElementById('bsa-reason').value = reason;
             arcForm.submit();
         }

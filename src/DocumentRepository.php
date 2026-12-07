@@ -104,6 +104,76 @@ final class DocumentRepository
             . DIRECTORY_SEPARATOR . basename((string)$doc['stored_name']);
     }
 
+    /** @var array<string, ?string> path|size|mtime => SHA-256 (one hash per file per request) */
+    private static array $hashCache = [];
+
+    /** SHA-256 of the stored file's content, or NULL when the file is not on disk / not readable. */
+    public function contentHash(array $doc): ?string
+    {
+        $path = $this->getFilePath($doc);
+        if (!is_file($path) || !is_readable($path)) {
+            return null;
+        }
+        $key = $path . '|' . (int)@filesize($path) . '|' . (int)@filemtime($path);
+        if (!array_key_exists($key, self::$hashCache)) {
+            $h = @hash_file('sha256', $path);
+            self::$hashCache[$key] = is_string($h) ? $h : null;
+        }
+        return self::$hashCache[$key];
+    }
+
+    /**
+     * RN-044 / RN-045 (D-13): copies of exactly the same file (same SHA-256 of the content) are one document. Display-time
+     * grouping only — nothing is deleted or changed: the first copy uploaded (lowest id) stays, the other copies are hidden.
+     * Each kept document gets `content_sha256` (NULL when the file could not be read — such a file is never grouped).
+     *
+     * @param array<int, array<string, mixed>> $docs
+     * @return array{documents: list<array<string, mixed>>, hidden: list<array{name:string, sha256:string, count:int, kept_id:int, hidden_ids:list<int>}>}
+     */
+    public function withoutIdenticalCopies(array $docs): array
+    {
+        $keptByHash = [];
+        foreach ($docs as $d) {
+            $h = $this->contentHash($d);
+            if ($h !== null && (!isset($keptByHash[$h]) || (int)$d['id'] < $keptByHash[$h])) {
+                $keptByHash[$h] = (int)$d['id'];
+            }
+        }
+        $visible = [];
+        $hidden = [];
+        foreach ($docs as $d) {
+            $h = $this->contentHash($d);
+            if ($h !== null && $keptByHash[$h] !== (int)$d['id']) {
+                $hidden[$h] ??= ['name' => '', 'sha256' => $h, 'count' => 0, 'kept_id' => $keptByHash[$h], 'hidden_ids' => []];
+                $hidden[$h]['count']++;
+                $hidden[$h]['hidden_ids'][] = (int)$d['id'];
+                continue;
+            }
+            $d['content_sha256'] = $h;
+            $visible[] = $d;
+        }
+        foreach ($visible as $v) {
+            if ($v['content_sha256'] !== null && isset($hidden[$v['content_sha256']])) {
+                $hidden[$v['content_sha256']]['name'] = (string)$v['original_name'];
+            }
+        }
+        return ['documents' => $visible, 'hidden' => array_values($hidden)];
+    }
+
+    /**
+     * The display line for each hidden group: «أخفيت نسخة مكررة من <الاسم> (نفس الـ hash) — <عدد>».
+     *
+     * @param list<array{name:string, count:int}> $hidden from withoutIdenticalCopies()
+     * @return list<string>
+     */
+    public static function hiddenCopyLines(array $hidden): array
+    {
+        return array_map(
+            static fn(array $h): string => 'أخفيت نسخة مكررة من ' . $h['name'] . ' (نفس الـ hash) — ' . (int)$h['count'],
+            $hidden
+        );
+    }
+
     /**
      * Handles an uploaded $_FILES entry safely and stores it under storage/uploads/wo_{id}/.
      *

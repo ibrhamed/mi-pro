@@ -481,6 +481,20 @@ final class OcrService
         $permitLength = [];
         $maxMill = null;
 
+        // RN-045 (D-13): a scanned page read by TWO OCR engines (scripts/extract_pdf.py: «--- PAGE n (OCR:winrt-ar+tesseract) ---»
+        // = the WinRT text followed by the Tesseract text of the SAME page image) holds every printed number twice. Inside
+        // such a page a permit counts once; a permit on two pages (or twice in plain text) is still a duplicate.
+        $multiEnginePages = []; // [start offset, end offset, page key]
+        if (preg_match_all('/--- PAGE (\d+)[^\n]*---/u', $norm, $pgm, PREG_OFFSET_CAPTURE)) {
+            foreach ($pgm[0] as $pi => $pg) {
+                if (preg_match('/\(OCR:[^)]*\+[^)]*\)/u', (string)$pg[0]) === 1) {
+                    $end = isset($pgm[0][$pi + 1]) ? (int)$pgm[0][$pi + 1][1] : strlen($norm);
+                    $multiEnginePages[] = [(int)$pg[1], $end, 'p' . $pi];
+                }
+            }
+        }
+        $seenOnPage = [];
+
         // Match permit numbers (Balady permits are typically 12 digits starting with 47/48/49 or explicitly labeled)
         if (preg_match_all('/(?:رقم\s*التصريح\s*[:#\-]?\s*(\d{10,14})|(?<!\d)((?:47|48|49)\d{10})(?!\d))/iu', $norm, $pm, PREG_OFFSET_CAPTURE)) {
             $matchCount = count($pm[0]);
@@ -494,7 +508,19 @@ final class OcrService
                     $permitOrder[] = $pNo;
                     $permitCounts[$pNo] = 0;
                 }
-                $permitCounts[$pNo]++;
+                $pageKey = null;
+                foreach ($multiEnginePages as [$pgStart, $pgEnd, $pgKey]) {
+                    if ($offset >= $pgStart && $offset < $pgEnd) {
+                        $pageKey = $pgKey;
+                        break;
+                    }
+                }
+                if ($pageKey === null || !isset($seenOnPage[$pNo][$pageKey])) {
+                    $permitCounts[$pNo]++;
+                }
+                if ($pageKey !== null) {
+                    $seenOnPage[$pNo][$pageKey] = true;
+                }
 
                 // Slice strictly from THIS permit up to the next permit occurrence (prevents bleeding across permits!)
                 $nextOffset = ($idx + 1 < $matchCount) ? (int)$pm[0][$idx + 1][1] : strlen($norm);

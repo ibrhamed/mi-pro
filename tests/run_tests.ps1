@@ -81,7 +81,9 @@ $pendingSteps = @(
     'database\migrations\014_site_answer_trench_overlap_rule.php --dry-run',
     'database\migrations\014_site_answer_trench_overlap_rule.php',
     'database\migrations\015_trench_row_source.php --dry-run',
-    'database\migrations\015_trench_row_source.php'
+    'database\migrations\015_trench_row_source.php',
+    'database\migrations\016_rn037_link_external_rows.php --dry-run',
+    'database\migrations\016_rn037_link_external_rows.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -91,7 +93,9 @@ $pendingSteps = @(
 #   idempotency. Their first-apply dry-run on the clone stays recorded in docs\reports\migration013_mipro_test_dryrun.md.
 #   RN-023 / RN-031: 015 (wo_trench_rows source columns: source_ref, confidence_tier, ext_key UNIQUE per order, mv_size,
 #   lv_size, calc_excluded - schema only; written by the segment-review importer scripts\import_horus_review.php).
-$notYetLive = @('database\migrations\015_trench_row_source.php')
+#   RN-037 / RN-041: 016 (rows 862 / 863 of order 74 linked to their catalog items, 2021 price of 901210000, rules
+#   V-44 / V-45) - batch 1 (scripts\apply_batch.ps1).
+$notYetLive = @('database\migrations\015_trench_row_source.php', 'database\migrations\016_rn037_link_external_rows.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

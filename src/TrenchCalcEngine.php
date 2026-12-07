@@ -171,13 +171,27 @@ final class TrenchCalcEngine
      */
     private function sourceValues(array $source): array
     {
-        $vals = array_intersect_key($source, array_flip(self::SOURCE_COLUMNS));
-        if ($vals === []) {
+        if (array_intersect_key($source, array_flip(self::SOURCE_COLUMNS)) === []) {
             return [];
         }
         if (!$this->hasSourceColumns()) {
             throw new \RuntimeException('أعمدة مصدر صف الحفر مش موجودة: طبّق migration 015 الأول.');
         }
+        return self::normalizeSourceValues($source);
+    }
+
+    /**
+     * The source values exactly as they are stored (pure, no database): only the SOURCE_COLUMNS, an endpoint type checked
+     * against END_KINDS (lower-cased, '' → NULL; anything else refused), from_ref / to_ref verbatim cut at 64 chars,
+     * calc_excluded 0 / 1, the other columns trimmed and cut at their column size ('' → NULL). An importer compares its
+     * planned values with a stored row through this, so a long endpoint text never reads as a change (review 6530b48 L5).
+     *
+     * @param array<string, mixed> $source
+     * @return array<string, mixed>
+     */
+    public static function normalizeSourceValues(array $source): array
+    {
+        $vals = array_intersect_key($source, array_flip(self::SOURCE_COLUMNS));
         foreach ($vals as $k => $v) {
             if ($k === 'from_kind' || $k === 'to_kind') {
                 $kind = $v === null ? '' : strtolower(trim((string)$v));
@@ -721,6 +735,58 @@ final class TrenchCalcEngine
         }
 
         return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'excluded' => $excludedRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried];
+    }
+
+    /**
+     * RN-050 (scripts/recalc_all.php): what calculateAndSyncBoq WOULD generate for the order, compared with the generated
+     * rows it has now — read only (nothing written). Rows compared by item code, quantity (3 dp), contractor / consultant
+     * unit price (2 dp) and source_ref (rule tags). `differs` = a sync would change the order's generated BOQ rows; when it
+     * is false a sync would only replace the rows by identical ones (new ids), so a recalculation skips it.
+     *
+     * @return array{differs: bool, planned: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>, current: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>}
+     */
+    public function boqSyncPlan(int $workOrderId): array
+    {
+        $rows = $this->listTrenchRows($workOrderId);
+        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $orderStmt->execute([':id' => $workOrderId]);
+        $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+        $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $planned = [];
+        if ($rows !== []) {
+            $priceYear = CatalogRepository::detectPriceYear($order);
+            $pricing = new PricingService($this->catalogRepo);
+            foreach (self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear) as $code => $info) {
+                $resolved = $pricing->resolveItemForOrder((string)$code, $order, "بند عقد موحد {$code}", 'M');
+                $planned[] = [
+                    'item_code'  => (string)$resolved['target_code'],
+                    'quantity'   => round((float)$info['qty'], 3),
+                    'contractor' => $price($resolved['contractor_price']),
+                    'consultant' => $price($resolved['consultant_price']),
+                    'source_ref' => self::TRENCH_ROWS_SOURCE_REF . ' ' . implode(',', $info['rules']),
+                ];
+            }
+        }
+        $curStmt = $this->pdo->prepare("SELECT item_code, quantity, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
+        $curStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
+        $current = [];
+        foreach ($curStmt->fetchAll() as $c) {
+            $current[] = [
+                'item_code'  => (string)$c['item_code'],
+                'quantity'   => round((float)$c['quantity'], 3),
+                'contractor' => $price($c['contractor_unit_price']),
+                'consultant' => $price($c['consultant_unit_price']),
+                'source_ref' => (string)$c['source_ref'],
+            ];
+        }
+        $sig = static function (array $list): array {
+            $s = array_map(static fn(array $r): string => json_encode([$r['item_code'], sprintf('%.3f', $r['quantity']),
+                $r['contractor'] === null ? null : sprintf('%.2f', $r['contractor']), $r['consultant'] === null ? null : sprintf('%.2f', $r['consultant']), $r['source_ref']], JSON_UNESCAPED_UNICODE), $list);
+            sort($s);
+            return $s;
+        };
+        // no trench rows → calculateAndSyncBoq does nothing (never removes rows), so there is nothing to differ
+        return ['differs' => $rows !== [] && $sig($planned) !== $sig($current), 'planned' => $planned, 'current' => $current];
     }
 
     /**

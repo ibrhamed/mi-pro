@@ -299,6 +299,30 @@ $acTplLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_orde
 assertTrue($acArchIds($acOldGen) === $acOldGen && $acArchIds($acTplIds) === $acTplIds && $acTplLeft === 0 && $acGen !== []
     && $acGenStateOk && count($acGenEarth) === 1 && (float)$acGenEarth[0]['quantity'] < 15968.0 && $acKept === 5,
     'R-04 / 011: order 172 trench-derived rows 2359-2367 archived and regenerated from the corrected trench rows (auto_extracted after 011, or inherited by 013 with «مؤكد بالمرجع» / carried on by a later unchanged recalculation from an archived reviewed row, 301010201 no longer 15,968), template rows 2368/2369/2372/2373 archived, confirmed suggestions 3224/3226/2374-2376 kept (' . json_encode([$acGen, $acKept, $acTplLeft]) . ')');
+// Review of 6530b48 (MEDIUM 6): nothing of 172 vanishes — every original trench row and every confirmed suggestion is
+// live OR in its archive (for any reason: 011, the segment-review import, the user). The ONLY exception is named here
+// with its cause; it must really be gone (no general weakening).
+$acNamedGone = [237 => 'RN-043 §3: اتمسح على live قبل الإصلاح'];
+$acPresentOrArchived = static function (string $table, int $id) use ($pdo): bool {
+    $live = $pdo->prepare("SELECT COUNT(*) FROM {$table} WHERE id = :id AND work_order_id = 172");
+    $live->execute([':id' => $id]);
+    $arch = $pdo->prepare("SELECT COUNT(*) FROM {$table}_archive WHERE original_id = :id AND work_order_id = 172");
+    $arch->execute([':id' => $id]);
+    return (int)$live->fetchColumn() > 0 || (int)$arch->fetchColumn() > 0;
+};
+$acMissing = [];
+foreach ([237, 303, 304, 305] as $acOid) {
+    $acThere = $acPresentOrArchived('wo_trench_rows', $acOid);
+    if (isset($acNamedGone[$acOid]) ? $acThere : !$acThere) {
+        $acMissing[] = 'trench ' . $acOid . (isset($acNamedGone[$acOid]) ? ' (named exception, but present)' : '');
+    }
+}
+foreach ([3224, 3226, 2374, 2375, 2376] as $acOid) {
+    if (!$acPresentOrArchived('wo_boq_items', $acOid)) {
+        $acMissing[] = 'boq ' . $acOid;
+    }
+}
+assertTrue($acMissing === [], 'MEDIUM 6: every original trench row (303-305) and confirmed suggestion (3224/3226/2374-2376) of 172 is live or archived; only 237 is gone [' . $acNamedGone[237] . '] (' . json_encode($acMissing) . ')');
 
 // The dry-run on the pre-011 state (pipeline step tests/Migration011DryRunCheck.php, run by tests/run_tests.ps1 on
 // mipro_preapply = the byte-exact pre-apply dump of Phase 1 step 9 + 007 → … → 008) changed nothing persistent and
@@ -815,8 +839,13 @@ $aeYearNote = count(array_filter([3229, 3231], static fn($i) => str_contains((st
 // (live 2026-12-07 02:46, audit 1579: 305020102 × 4, auto_extracted, no derived_from) is user data that raises D-09 by
 // design — not a 013 row — so the check covers the trench-generated rows (derived_from set), live now.
 $aeUnrev = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND verification_state = 'auto_extracted' AND derived_from IS NOT NULL")->fetchColumn();
-$aeD09 = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND verification_state = 'auto_extracted'")->fetchColumn() === 0
-    ? (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = 172 AND rule_code = 'D-09'")->fetchColumn() : 0;
+// Review of 6530b48 (2-AE): D-09 is there exactly when 172 has an unreviewed item — present if any, absent if none
+// (evaluated now, rolled back: the stored findings stay as they are)
+$aeAnyUnrev = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND verification_state = 'auto_extracted'")->fetchColumn() > 0;
+$pdo->beginTransaction();
+$aeHasD09 = in_array('D-09', array_column((new RulesEngine($pdo))->evaluate(172)['items'], 'rule_code'), true);
+$pdo->rollBack();
+$aeD09 = $aeHasD09 === $aeAnyUnrev ? 0 : 1;
 assertTrue(count($aeRows) === 8 && $aeBad === [] && array_map('intval', array_keys(json_decode($aeEarth, true)['rows'] ?? [])) === [303, 304, 305] && $aeYearNote === 2 && $aeD09 === 0 && $aeUnrev === 0,
     'RN-016 / 013: order 172 rows 3227-3234 (live, or as a later user recalculation archived them) inherit the review of 2359-2366 («مؤكد بالمرجع: موروث من صف #…», same verified_by), derived_from = trench rows 237/303-305, the 2026 SAR-base note on 3229/3231, 0 unreviewed trench-generated rows (D-09 cleared when nothing else is unreviewed) (' . json_encode([count($aeRows), $aeBad, $aeYearNote, $aeD09, $aeUnrev], JSON_UNESCAPED_UNICODE) . ')');
 // its --dry-run on the clone of live before the first apply (tests/run_tests.ps1 $notYetLive) planned the same 8
@@ -1721,9 +1750,9 @@ $aiT1 = $aiTRows();
 $aiManArc = $pdo->query("SELECT archived_by, migration FROM wo_trench_rows_archive WHERE work_order_id = {$aiT} AND original_id = {$aiManual}")->fetch(PDO::FETCH_ASSOC);
 assertTrue(array_column($aiR1['result']['archived'], 'id') === [$aiAuto, $aiManual] && $aiR1['result']['inserted_a'] === 10 && $aiR1['result']['inserted_b'] === 2
     && count($aiT1) === 12 && count($aiR1['skipped']) === 2 && str_contains(implode(' ', $aiR1['skipped']), 'node') && str_contains(implode(' ', $aiR1['skipped']), 'ممسوح')
-    && count($aiR1['documents']['unmatched']) === 2 && is_array($aiManArc) && (int)$aiManArc['archived_by'] === $abAdminId && $aiManArc['migration'] === null
+    && count($aiR1['documents']['unmatched']) === 2 && is_array($aiManArc) && (int)$aiManArc['archived_by'] === $abAdminId && $aiManArc['migration'] === 'import_horus'
     && count(array_filter($aiT1, static fn(array $r): bool => (int)$r['calc_excluded'] === 1)) === 2,
-    'RN-031: with --archive-manual the hand row and the old sketch row are archived (by the user), 10 A + 2 B imported, the node and the deleted segment skipped, unmatched documents reported');
+    'RN-031: with --archive-manual the hand row and the old sketch row are archived (by the user, migration import_horus — review of 6530b48 MEDIUM 1), 10 A + 2 B imported, the node and the deleted segment skipped, unmatched documents reported');
 $aiF2 = $aiF1;
 $aiF2['revision'] = 2456;
 $aiF2['entities'][0]['payload']['length'] = (int)$aiF2['entities'][0]['payload']['length'] + 10;
@@ -1930,6 +1959,281 @@ $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->exe
 $pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $ajWo]);
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ajWo]);
 echo "PASS [Suite AJ - Delete = archive (RN-043 §3)]: no raw DELETE outside the two private helpers, ocr / calc_excel re-sync archive every replaced row + one data.row_archived event, no archive table = refused with nothing removed.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AK: Batch 1 — review of 6530b48 (MEDIUM 1-5, LOW 4-6), migration 016 (RN-037 §2 / RN-041 §2-§3, V-45),
+//           scripts/recalc_all.php (RN-050) + ApplyGuard, and the owner decisions RN-027 / RN-028 / RN-045:
+//           D-02C never evaluated, D-08B = information under an OLAP header, identical attachments (same SHA-256)
+//           hidden at display time, V-31 / D-12A / D-12B information before the materials-settlement stage.
+// -------------------------------------------------------------------------
+$akTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_ak_' . getmypid();
+@mkdir($akTmp, 0775, true);
+$akCli = static function (string $script, array $args) use ($phpBin, $root): array {
+    $cmd = escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/' . $script);
+    foreach ($args as $a) {
+        $cmd .= ' ' . escapeshellarg($a);
+    }
+    $out = [];
+    $code = 0;
+    exec($cmd . ' 2>&1', $out, $code);
+    return ['code' => $code, 'out' => implode("\n", $out)];
+};
+$akImp = new \MiPro\HorusReviewImporter($pdo, new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo)), $root);
+$akTrench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$akCodes = static fn(array $eval): array => array_column($eval['items'], null, 'rule_code');
+
+// --- MEDIUM 4: endpoint type = the reader's classify_end_kind; the reader's own kind wins when allowed
+$akKinds = ['S/45144' => 'substation', 'S-6802' => 'substation', 'S/S' => 'substation', '45144/S' => 'substation', 'RMU-12' => 'rmu',
+    'MP-04' => 'cabinet', 'M.P-04' => 'cabinet', 'SP-2' => 'joint', '2-SP' => 'joint', 'منتهٍ بلا معدة' => 'unknown', 'XYZ-1' => 'unknown', '' => null];
+$akKindBad = [];
+foreach ($akKinds as $akRef => $akWant) {
+    if (\MiPro\HorusReviewImporter::endKind($akRef) !== $akWant) {
+        $akKindBad[] = $akRef . ' → ' . var_export(\MiPro\HorusReviewImporter::endKind($akRef), true);
+    }
+}
+assertTrue($akKindBad === [] && \MiPro\HorusReviewImporter::payloadEndKind(['from' => 'S/1', 'from_kind' => 'RMU'], 'from') === 'rmu'
+    && \MiPro\HorusReviewImporter::payloadEndKind(['to' => 'MP-3', 'to_kind' => 'tower'], 'to') === 'cabinet'
+    && \MiPro\HorusReviewImporter::payloadEndKind(['to' => ''], 'to') === null,
+    'MEDIUM 4: endKind mirrors classify_end_kind (S/… S-… S/S n/S substation, RMU, MP / M.P cabinet, SP / n-SP joint, «منتهٍ بلا معدة» unknown, empty NULL); an allowed payload kind wins, an unknown one falls back (' . json_encode($akKindBad, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- MEDIUM 3 + doubt: a field with no trench column is a report warning; payload.doubt = tier B with its reason
+$akDupIds = array_merge(...array_map(static fn($g) => (array)$g, $aiJson['duplicates']));
+$akA = array_values(array_filter($aiJson['entities'], static fn(array $e): bool => !in_array($e['id'], $akDupIds, true) && ($e['kind'] ?? '') === 'segment' && ($e['deleted_at'] ?? null) === null));
+$akP = $aiJson;
+$akP['entities'] = [$akA[0], $akA[1]];
+$akP['entities'][0]['payload']['depth'] = '1.2';
+$akP['entities'][0]['payload']['quantity'] = 3;
+$akP['entities'][0]['payload']['scraping'] = 0;
+$akP['entities'][1]['payload']['doubt'] = true;
+$akPlan = \MiPro\HorusReviewImporter::planSegments($akP);
+$akW = implode(' ', $akPlan['warnings']);
+assertTrue(str_contains($akW, '«depth» = «1.2»') && str_contains($akW, '«quantity» = «3»') && !str_contains($akW, 'scraping')
+    && $akPlan['rows'][0]['tier'] === 'A' && $akPlan['rows'][1]['tier'] === 'B' && str_contains($akPlan['rows'][1]['data']['notes'], \MiPro\HorusReviewImporter::DOUBT_NOTE)
+    && \MiPro\HorusReviewImporter::excludedReason($akPlan['rows'][1]['data']) === 'قارئ الرسم شاكك فيه',
+    'MEDIUM 3 / 4: depth / quantity with a value are report warnings (0 = nothing), a doubted segment is tier B with the reason «قارئ الرسم شاكك فيه» (' . $akW . ')');
+// LOW 6: the reason of a B row on the page = its real cause (duplicate / not Confirmed / doubt)
+assertTrue(\MiPro\HorusReviewImporter::excludedReason(['notes' => 'x — مكرر (مجموعة 2) — حالته «Draft»']) === 'مقطع مكرر (مجموعة 2) + حالته في ملف المراجعة «Draft» مش Confirmed'
+    && \MiPro\HorusReviewImporter::excludedReason(['notes' => '']) === 'اتشال من الحساب',
+    'LOW 6: excludedReason names duplicate group + status, with a neutral fallback');
+$akCk = $ahLogin('admin', 'admin123');
+$akQ172 = hReq($baseUrl . '/orders/172?tab=quantities', $akCk);
+assertTrue($akQ172['code'] === 200 && str_contains($akQ172['body'], 'مش داخل في الحساب</strong> (مقطع مكرر (مجموعة'),
+    'LOW 6: the quantities tab of 172 shows the real reason of each excluded B row (duplicate group)');
+
+// --- MEDIUM 1: a segment the USER archived is never added back by a later import (reported «مستبعد بقرار المستخدم»);
+//     the importer's own archives always carry migration import_horus (archived_by = the user when run from the app);
+//     LOW 5: a from_ref longer than its column (64) compares after the same cut → re-run = 0 changes
+$akArchCols = array_column($pdo->query('SHOW COLUMNS FROM wo_trench_rows_archive')->fetchAll(PDO::FETCH_ASSOC), null, 'Field');
+$akArchIdx = $pdo->query("SHOW INDEX FROM wo_trench_rows_archive WHERE Key_name = 'idx_wo_trench_rows_archive_ext'")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(isset($akArchCols['ext_key']) && $akArchCols['ext_key']['Null'] === 'YES' && array_column($akArchIdx, 'Column_name') === ['work_order_id', 'ext_key'],
+    'MEDIUM 1 / 015: wo_trench_rows_archive has ext_key (NULL) + index (work_order_id, ext_key)');
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555545'")->execute();
+$akWo = $abWoRepo->create(['wo_number' => '2026555545', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار استبعاد المستخدم'], $abAdminId);
+$akF = $aiJson;
+$akF['identity']['work_order'] = '2026555545';
+$akF['entities'] = [$akA[2], $akA[3], $akA[4]];
+$akF['entities'][0]['payload']['from'] = str_repeat('S/12345-', 10); // 80 characters > from_ref varchar(64)
+$akR1 = $akImp->run($akF, '2026555545', true, false, $abAdminId);
+$akRows = static fn(): array => $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = ' . $akWo . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$akKey1 = \MiPro\HorusReviewImporter::extKey((string)$akF['entities'][1]['id']);
+$akKey2 = \MiPro\HorusReviewImporter::extKey((string)$akF['entities'][2]['id']);
+$akRow1 = array_values(array_filter($akRows(), static fn(array $r): bool => $r['ext_key'] === $akKey1))[0];
+$akTrench->archiveTrenchRow($akWo, (int)$akRow1['id'], 'المستخدم شال المقطع ده', $abAdminId); // the user's own decision
+$akUserArc = $pdo->query('SELECT ext_key, migration, archived_by FROM wo_trench_rows_archive WHERE work_order_id = ' . $akWo . ' AND original_id = ' . (int)$akRow1['id'])->fetch(PDO::FETCH_ASSOC);
+$akR2 = $akImp->run($akF, '2026555545', true, false, $abAdminId);
+$akR2Txt = \MiPro\HorusReviewImporter::formatReport($akR2);
+$akR3 = $akImp->run($akF, '2026555545', true, false, $abAdminId);
+assertTrue($akR1['result']['inserted_a'] === 3 && is_array($akUserArc) && $akUserArc['ext_key'] === $akKey1 && $akUserArc['migration'] === null && (int)$akUserArc['archived_by'] === $abAdminId
+    && count($akR2['result']['user_excluded']) === 1 && $akR2['result']['user_excluded'][0]['ext_key'] === $akKey1 && $akR2['result']['inserted_a'] + $akR2['result']['inserted_b'] === 0
+    && count($akRows()) === 2 && str_contains($akR2Txt, 'مستبعد بقرار المستخدم') && $akR3['changes'] === 0,
+    'MEDIUM 1 / LOW 5: a segment archived by the user (ext_key kept in the archive) is not re-added — reported «مستبعد بقرار المستخدم» — and a re-run with an 80-character endpoint changes nothing (' . json_encode([$akR1['result']['inserted_a'], $akR2['result']['user_excluded'], $akR3['changes']], JSON_UNESCAPED_UNICODE) . ')');
+$akF3 = $akF;
+unset($akF3['entities'][2]);
+$akF3['entities'] = array_values($akF3['entities']);
+$akR4 = $akImp->run($akF3, '2026555545', true, false, $abAdminId); // the file drops segment 3 → the importer archives it
+$akSysArc = $pdo->query("SELECT migration, archived_by FROM wo_trench_rows_archive WHERE work_order_id = {$akWo} AND ext_key = " . $pdo->quote($akKey2) . ' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$akR5 = $akImp->run($akF, '2026555545', true, false, $abAdminId); // back in the file → re-added (not a user decision)
+assertTrue(count($akR4['result']['archived']) === 1 && is_array($akSysArc) && $akSysArc['migration'] === \MiPro\HorusReviewImporter::SYSTEM_RUN && (int)$akSysArc['archived_by'] === $abAdminId
+    && $akR5['result']['inserted_a'] === 1 && count($akR5['result']['user_excluded']) === 1,
+    'MEDIUM 1: the importer\'s own archive carries migration import_horus even when run by a user, so a segment it archived comes back with the file; the user\'s exclusion still holds');
+
+// --- MEDIUM 2: V-44 — imported rows not ready for the engineering review / B rows out of the calculation (warning)
+$akIss = RulesEngine::importedTrenchReviewIssues([
+    ['source_ref' => 'horus:rev1:a' . \MiPro\HorusReviewImporter::NOT_READY_MARK, 'length_m' => 10, 'calc_excluded' => 0],
+    ['source_ref' => 'horus:rev1:b', 'length_m' => 5.5, 'calc_excluded' => 1],
+]);
+$akEvalWo = $akCodes((new RulesEngine($pdo))->evaluate($akWo));
+assertTrue(count($akIss) === 2 && RulesEngine::importedTrenchReviewIssues([['source_ref' => 'manual', 'length_m' => 3, 'calc_excluded' => 0]]) === []
+    && isset($akEvalWo['V-44']) && $akEvalWo['V-44']['severity'] === 'warning' && str_contains($akEvalWo['V-44']['message'], 'ready_for_engineering_review=false')
+    && (int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id IN ('V-44', 'V-45')")->fetchColumn() === 2,
+    'MEDIUM 2: V-44 (warning, registered) lists the not-ready imported rows and the excluded B rows with count and length (' . json_encode($akIss, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- MEDIUM 5: ApplyGuard — --apply on anything but mipro_test* needs the exact confirmation, then a verified backup
+$akG = \MiPro\ApplyGuard::class;
+assertTrue($akG::refusal(' MI_PRO ', true, '') !== null && $akG::refusal('mi_pro', true, 'apply-mi_pro') !== null && $akG::refusal('mipro_preapply', true, '') !== null
+    && $akG::refusal('mi_pro', true, 'APPLY-MI_PRO') === null && $akG::refusal('mi_pro', false, '') === null && $akG::refusal('MIPRO_TEST_b', true, '') === null
+    && $akG::needsBackup('mipro_preapply', true) && !$akG::needsBackup('mipro_test', true) && !$akG::needsBackup('mi_pro', false),
+    'MEDIUM 5: ApplyGuard refuses --apply on mi_pro (any case / spaces) and any non-test DB without the exact APPLY-MI_PRO; backup needed for every non-test apply');
+$akFake = $akTmp . '/mi_pro_20990101_000000.sql';
+file_put_contents($akFake, "-- not a verified backup\n");
+try {
+    $akG::backupBeforeApply($pdo, $config['db'], $root, 'test', $akFake);
+    $akReuse = 'accepted';
+} catch (\RuntimeException $e) {
+    $akReuse = $e->getMessage();
+}
+$akImpLive = $akCli('scripts/import_horus_review.php', ['--file=' . $aiFixture, '--wo=262089911', '--db=MI_PRO', '--apply']);
+$akImpRep = $akCli('scripts/import_horus_review.php', ['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--report-dir=' . $akTmp]);
+$akRepFile = $akTmp . '/import_horus_' . strtolower(MIPRO_TEST_DB) . '_262089911_dryrun.md';
+assertTrue(str_contains($akReuse, 'backup_runs') && $akImpLive['code'] === 1 && str_contains($akImpLive['out'], 'REFUSED') && str_contains($akImpLive['out'], 'APPLY-MI_PRO')
+    && $akImpRep['code'] === 0 && is_file($akRepFile) && str_contains((string)file_get_contents($akRepFile), 'مقاطع مستبعدة بقرار المستخدم'),
+    'MEDIUM 5: a backup file without a verified backup_runs row is never reused; import --apply on MI_PRO refused; the before → after report is written (' . $akReuse . ')');
+
+// --- B: migration 016 (applied on this clone by tests/run_tests.ps1 $notYetLive; its re-run = 0 is checked there)
+$ak016 = $pdo->query('SELECT b.id, b.contract_item_id, b.price_source, b.description, b.unit, b.quantity, b.contractor_unit_price, b.consultant_unit_price, c.description AS cdesc, c.unit AS cunit
+    FROM wo_boq_items b JOIN contract_items c ON c.id = b.contract_item_id WHERE b.id IN (862, 863) ORDER BY b.id')->fetchAll(PDO::FETCH_ASSOC);
+$ak016Ok = count($ak016) === 2 && (int)$ak016[0]['contract_item_id'] === 598 && (int)$ak016[1]['contract_item_id'] === 601;
+foreach ($ak016 as $r) {
+    $ak016Ok = $ak016Ok && $r['price_source'] === 'contract' && $r['description'] === $r['cdesc'] && $r['unit'] === $r['cunit'] && abs((float)$r['quantity'] - 32) < 0.001;
+}
+$ak74 = (float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
+$akCat = $pdo->query("SELECT code_2021, price_2021 FROM contract_items WHERE code_2021 IN ('901210000', '311000030', '311000031') ORDER BY code_2021")->fetchAll(PDO::FETCH_KEY_PAIR);
+$akAud = $pdo->query("SELECT event_type, COUNT(*) FROM audit_events WHERE event_type IN ('data.boq_linked_to_catalog', 'data.catalog_price_2021_set') GROUP BY event_type")->fetchAll(PDO::FETCH_KEY_PAIR);
+assertTrue($ak016Ok && abs($ak74 - 2576651.26) < 0.005 && abs((float)$akCat['901210000'] - 21.25) < 0.001 && $akCat['311000030'] === null && $akCat['311000031'] === null
+    && (int)($akAud['data.boq_linked_to_catalog'] ?? 0) === 2 && (int)($akAud['data.catalog_price_2021_set'] ?? 0) === 1 && is_file($root . '/docs/reports/migration016_mipro_test_apply.md'),
+    'RN-037 / 016: rows 862 → 598 and 863 → 601 linked (price_source contract, description + unit from the catalog, quantity 32 untouched, audited), order 74 = 2,576,651.26, 901210000 = 21.25 (PriceList212.csv record 871, audited), 310000032 / 310000033 untouched (' . json_encode([$ak016, $ak74, $akCat, $akAud], JSON_UNESCAPED_UNICODE) . ')');
+// V-45 (RN-041 §3): an item without a 2021 price on a 2021 order blocks with the instruction to pick its 2021 counterpart
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555546'")->execute();
+$akWo21 = $abWoRepo->create(['wo_number' => '2026555546', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار V-45'], $abAdminId);
+(new BoqRepository($pdo))->addItem($akWo21, ['contract_item_id' => 610, 'item_code' => '311000030', 'description' => 'بند بلا سعر 2021', 'unit' => 'M', 'quantity' => 5,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual'], $abAdminId);
+$akEval21 = $akCodes((new RulesEngine($pdo))->evaluate($akWo21));
+assertTrue(isset($akEval21['V-45']) && $akEval21['V-45']['severity'] === 'error' && $akEval21['V-45']['title'] === 'البند مش في قائمة 2021 — اختار بند 2021 المقابل يدوياً'
+    && str_contains($akEval21['V-45']['message'], '311000030'),
+    'RN-041 §3 / V-45: a 2021 order with an item that has no 2021 price is blocked «البند مش في قائمة 2021 — اختار بند 2021 المقابل يدوياً»');
+
+// --- C: recalc_all (RN-050) — dry-run changes nothing, the ±30 % gate needs a reason per order, approved orders are
+//     never recalculated, an order already in sync is not rewritten, live guarded
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555543', '2026555544')")->execute();
+$akRc = $abWoRepo->create(['wo_number' => '2026555543', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار إعادة الحساب'], $abAdminId);
+$akRcA = $abWoRepo->create(['wo_number' => '2026555544', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار إعادة الحساب معتمد'], $abAdminId);
+foreach ([$akRc, $akRcA] as $akId) {
+    $akTrench->addTrenchRow($akId, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 120, 'notes' => 'اختبار إعادة الحساب']);
+    $akTrench->calculateAndSyncBoq($akId, $abAdminId);
+}
+$akInSync = $akTrench->boqSyncPlan($akRc)['differs'] === false;
+foreach ([$akRc, $akRcA] as $akId) { // stale generated rows (as before an engine change): quantities far off
+    $pdo->prepare("UPDATE wo_boq_items SET quantity = 0.001, contractor_line_total = ROUND(0.001 * COALESCE(contractor_unit_price, 0), 2), consultant_line_total = ROUND(0.001 * COALESCE(consultant_unit_price, 0), 2) WHERE work_order_id = :id AND source = 'rules'")->execute([':id' => $akId]);
+    (new BoqRepository($pdo))->recalculateTotals($akId);
+}
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $akRcA]);
+$akStale = $akTrench->boqSyncPlan($akRc)['differs'] === true;
+$akSig0 = $aiSig();
+$akRun1 = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=ak_gate', '--report-dir=' . $akTmp]);
+$akRep1 = (string)@file_get_contents($akTmp . '/recalc_ak_gate.md');
+preg_match_all('/^\| (\d+) \(#\d+\) \|[^\n]*مفيش سبب/mu', $akRep1, $akBigM);
+$akReasons = array_fill_keys($akBigM[1], 'سبب اختبار: محرك الحفريات اتصلّح');
+file_put_contents($akTmp . '/reasons.json', json_encode($akReasons, JSON_UNESCAPED_UNICODE));
+$akRun2 = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=ak_gate2', '--report-dir=' . $akTmp, '--reasons=' . $akTmp . '/reasons.json']);
+$akRep2 = (string)@file_get_contents($akTmp . '/recalc_ak_gate2.md');
+$akSig1 = $aiSig();
+$akLive = $akCli('scripts/recalc_all.php', ['--apply', '--db=MI_PRO']);
+$akNoMode = $akCli('scripts/recalc_all.php', ['--db=' . MIPRO_TEST_DB]);
+assertTrue($akInSync && $akStale && $akRun1['code'] === 4 && in_array('2026555543', $akBigM[1], true) && !str_contains($akRep1, '2026555544')
+    && preg_match('/بوابة 1: الأوامر المعتمدة ما اتغيرتش \(checksum\) \| نجحت \((\d+) أمر معتمد\)/u', $akRep1, $akAppr) === 1 && (int)$akAppr[1] >= 1
+    && $akRun2['code'] === 0 && str_contains($akRep2, 'سبب اختبار: محرك الحفريات اتصلّح') && str_contains($akRun2['out'], 'gate_30pct=OK(')
+    && $akSig0 === $akSig1 && $akLive['code'] === 1 && str_contains($akLive['out'], 'REFUSED') && $akNoMode['code'] === 1,
+    'RN-050 recalc_all: an order in sync is not rewritten; a stale one is recalculated in the dry-run (nothing persists), listed above ±30 % → exit 4 without a reason, exit 0 with --reasons; the approved order is out of scope (gate 1 checksum passes); --apply on MI_PRO refused (' . json_encode([$akRun1['code'], $akBigM[1], $akRun2['code'], $akSig0 === $akSig1], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- E1 (RN-027 بند 1 / RN-028): D-02C is never evaluated; no qty-model row / message for an order without trench work
+$akEvalNo = $akCodes((new RulesEngine($pdo))->evaluate($akWo21));
+$akOrd21 = $pdo->query('SELECT * FROM work_orders WHERE id = ' . $akWo21)->fetch(PDO::FETCH_ASSOC);
+$akGateNo = array_column(RulesEngine::buildReadinessGate($akOrd21, [], [], [], []), 'name');
+$akGateYes = array_column(RulesEngine::buildReadinessGate($akOrd21, [], [['item_code' => '301010101']], [], []), 'status', 'name');
+$akP155 = array_column(RulesEngine::buildPre155Checklist($akOrd21, [], [], [], []), null, 'num');
+$akNext = CalculationEngine::recommendNextStep($akOrd21, [], [], [], null, 0, 1);
+assertTrue(!isset($akEvalNo['D-02C']) && preg_match("/addFinding\\(\\s*'D-02C'/", (string)file_get_contents($root . '/src/RulesEngine.php')) === 0
+    && !in_array('جداول حصر الكميات', $akGateNo, true) && ($akGateYes['جداول حصر الكميات'] ?? '') === 'بيطلّعها النظام من جدول الحفريات'
+    && $akP155[3]['applicable'] === false && $akP155[3]['note'] === 'لا ينطبق: من غير حفريات' && !str_contains((string)$akNext['title'], 'حساب الكميات'),
+    'E1 / RN-027 / RN-028: D-02C never raised (no code path), no quantities-sheet row or message for an order without trench work (155 item 3 «لا ينطبق: من غير حفريات»), a system output is never asked for upload');
+
+// --- E2 (RN-045): D-08B under an OLAP header = information «التصريح صادر على عقد سابق (X)، والعقد الحاكم للتسعير من أولاب (Y)»
+$akDocIns = $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'other', :n, :s, 'application/pdf', :sz, 'parsed', :u)");
+$akOcrIns = $pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'native-pdf', :t, :j, 80)");
+$akDocIns->execute([':wo' => $akRc, ':n' => 'تصريح.pdf', ':s' => 'ak_permit.pdf', ':sz' => 10, ':u' => $abAdminId]);
+$akPermitDoc = (int)$pdo->lastInsertId();
+$akOcrIns->execute([':wo' => $akRc, ':d' => $akPermitDoc, ':t' => '', ':j' => json_encode([['code' => 'رقم العقد', 'qty' => '4400014765', 'context' => 'CONTRACT: 4400014765']])]);
+$pdo->prepare("UPDATE work_orders SET status = 'review', header_source = 'olap' WHERE id = :id")->execute([':id' => $akRc]);
+$akE2a = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
+$pdo->prepare("UPDATE work_orders SET header_source = 'manual' WHERE id = :id")->execute([':id' => $akRc]);
+$akE2b = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
+assertTrue(($akE2a['D-08B']['severity'] ?? '') === 'info' && ($akE2a['D-08B']['message'] ?? '') === 'التصريح صادر على عقد سابق (4400014765)، والعقد الحاكم للتسعير من أولاب (4400023690)'
+    && ($akE2b['D-08B']['severity'] ?? '') === 'warning',
+    'E2 / RN-045: D-08B is information when the header comes from أولاب, a warning without it');
+
+// --- E3 (RN-044 / RN-045): identical copies (same SHA-256) hidden at display time with one line, no D-13 for them;
+//     the same name with other content stays a warning; a page read by two OCR engines counts a permit once
+$akDir = $root . '/storage/uploads/wo_' . $akRc;
+@mkdir($akDir, 0775, true);
+file_put_contents($akDir . '/ak_copy1.pdf', str_repeat('A', 2048));
+file_put_contents($akDir . '/ak_copy2.pdf', str_repeat('A', 2048));
+file_put_contents($akDir . '/ak_other.pdf', str_repeat('B', 2048));
+foreach ([['كروكي.pdf', 'ak_copy1.pdf'], ['كروكي (1).pdf', 'ak_copy2.pdf'], ['كروكي.pdf', 'ak_other.pdf']] as [$akN, $akS]) {
+    $akDocIns->execute([':wo' => $akRc, ':n' => $akN, ':s' => $akS, ':sz' => 2048, ':u' => $abAdminId]);
+}
+$akDocRepo = new DocumentRepository($pdo, $root);
+$akView = $akDocRepo->withoutIdenticalCopies($akDocRepo->listByOrder($akRc));
+$akE3 = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
+$akDocsTab = hReq($baseUrl . '/orders/' . $akRc . '?tab=documents', $akCk);
+$akPg = "--- PAGE 3 (OCR:winrt-ar+tesseract) ---\nرقم التصريح 480225439283\nbalady 480225439283\n";
+assertTrue(count($akView['hidden']) === 1 && $akView['hidden'][0]['count'] === 1 && $akView['hidden'][0]['name'] === 'كروكي.pdf' && count($akView['documents']) === 3
+    && DocumentRepository::hiddenCopyLines($akView['hidden']) === ['أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1']
+    && isset($akE3['D-13']) && str_contains($akE3['D-13']['message'], 'نفس الاسم بمحتوى مختلف') && !str_contains($akE3['D-13']['message'], 'كروكي (1).pdf')
+    && $akDocsTab['code'] === 200 && str_contains($akDocsTab['body'], 'أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1') && !str_contains($akDocsTab['body'], 'كروكي (1).pdf')
+    && OcrService::parseBaladyPermits($akPg)['duplicates'] === [] && count(OcrService::parseBaladyPermits($akPg . "--- PAGE 4 ---\n480225439283\n")['duplicates']) === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$akRc} AND deleted_at IS NULL")->fetchColumn() === 4,
+    'E3: an identical copy is hidden on the documents tab with «أخفيت نسخة مكررة من … (نفس الـ hash) — 1» (nothing deleted), D-13 only for the same name with other content; a permit read twice on one two-engine OCR page is one permit, on two pages a duplicate (' . json_encode([$akView['hidden'], $akE3['D-13']['message'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- E4 (RN-027 بند 2): material balance = information under «المواد» before the settlement stage, blocking from it
+$akStageOk = !RulesEngine::materialsSettlementOpen(['operational_stage' => 'prep_boq']) && !RulesEngine::materialsSettlementOpen(['operational_stage' => 'planning_approval'])
+    && !RulesEngine::materialsSettlementOpen(['operational_stage' => 'olap_header']) && RulesEngine::materialsSettlementOpen(['operational_stage' => 'tech_forms'])
+    && RulesEngine::materialsSettlementOpen(['operational_stage' => 'collected']);
+$pdo->beginTransaction();
+$akE4a = $akCodes((new RulesEngine($pdo))->evaluate(172));
+$pdo->prepare("UPDATE work_orders SET operational_stage = 'tech_forms' WHERE id = 172")->execute();
+$akE4b = $akCodes((new RulesEngine($pdo))->evaluate(172));
+$pdo->rollBack();
+$akMatInfoOk = true;
+foreach (RulesEngine::MATERIAL_INFO_CODES as $akMc) {
+    if (isset($akE4a[$akMc])) {
+        $akMatInfoOk = $akMatInfoOk && $akE4a[$akMc]['severity'] === 'info' && ($akE4b[$akMc]['severity'] ?? '') === 'error';
+    }
+}
+$akRev172 = hReq($baseUrl . '/orders/172?tab=review', $akCk);
+$akMat172 = hReq($baseUrl . '/orders/172?tab=materials', $akCk);
+assertTrue($akStageOk && isset($akE4a['V-31']) && $akMatInfoOk && preg_match('/^مرتجع متوقع \d+(\.\d+)? \(\d+\)(، \d+(\.\d+)? \(\d+\))*\. بيتسوّى بعد اعتماد تعديل المقايسة$/u', $akE4a['V-31']['message']) === 1
+    && $akRev172['code'] === 200 && !str_contains($akRev172['body'], 'V-31 · ') && !str_contains($akRev172['body'], 'D-12A · ')
+    && $akMat172['code'] === 200 && str_contains($akMat172['body'], 'V-31 · معلومة'),
+    'E4: before the settlement stage (operational_stage < tech_forms) V-31 / D-12A / D-12B are information under «المواد» («مرتجع متوقع N (المادة). بيتسوّى بعد اعتماد تعديل المقايسة»), not in the review exceptions; from tech_forms on they block (' . json_encode([$akE4a['V-31']['message'] ?? null, $akE4b['V-31']['severity'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+
+// cleanup (test orders and the test files only)
+foreach (['ak_copy1.pdf', 'ak_copy2.pdf', 'ak_other.pdf'] as $akS) {
+    @unlink($akDir . '/' . $akS);
+}
+@rmdir($akDir);
+foreach ([$akWo, $akWo21, $akRc, $akRcA] as $akId) {
+    $pdo->prepare('DELETE FROM wo_ocr_results WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM wo_documents WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM wo_trench_rows WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM wo_boq_items WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $akId]);
+}
+foreach ((array)glob($akTmp . '/*') as $akF0) {
+    @unlink((string)$akF0);
+}
+@rmdir($akTmp);
+@unlink($akCk);
+echo "PASS [Suite AK - Batch 1: review of 6530b48, migration 016 / V-45, recalc_all gates, RN-027/028/045 owner decisions]: endKind = reader, doubt / unused fields reported, user-archived segment never re-added, V-44, ApplyGuard + report, 862/863 linked + 21.25 + 74 golden, V-45 blocks, recalc dry-run / ±30 % reasons / approved out of scope, D-02C gone, D-08B info under OLAP, identical copies hidden, material balance information before settlement.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
@@ -3156,7 +3460,11 @@ $aaTrench = $catRepo->findByCodeForYear('301010225', 2021);
 assertTrue($aaTrench !== null && abs((float)$aaTrench['price_2021'] - 46.0) < 0.01 && $aaTrench['consultant_price_2021'] !== null && abs((float)$aaTrench['consultant_price_2021'] - 5.52) < 0.01, 'Phase 1: added 2021 MV trench item 301010225 = 46.00 (Sheet1!K261), consultant 5.52 (12 %)');
 $aaShift = (int)$pdo->query("SELECT COUNT(*) FROM contract_items c WHERE c.code_2021 = '309010101' AND ABS(c.price_2021 - 265) < 0.01")->fetchColumn();
 assertTrue($aaShift === 1, 'Phase 1: root-cause shifted price 309010101 corrected to the file price 265 (was 387 = price of 2021 code 308010101)');
-$aaNoPrice = $catRepo->findByCodeForYear('901210000', 2021);
+// RN-041 §3 / migration 016: 901210000 now carries its 2021 price from PriceList212.csv record 871 (column إدارة كهرباء
+// جدة = 21.25); 311000030 (310000032) stays without a 2021 price (not the same item) — present, unpriced, never 0
+$aaPriced = $catRepo->findByCodeForYear('901210000', 2021);
+assertTrue($aaPriced !== null && $aaPriced['price_2021'] !== null && abs((float)$aaPriced['price_2021'] - 21.25) < 0.001, 'RN-041 §3 / 016: 2021 code 901210000 (ساعة) priced 21.25 from PriceList212.csv record 871');
+$aaNoPrice = $catRepo->findByCodeForYear('311000030', 2021);
 assertTrue($aaNoPrice !== null && $aaNoPrice['price_2021'] === null, 'Phase 1: a code without a price in the contract file is present but unpriced (flagged, never 0)');
 $aaDemo = $pdo->query("SELECT COUNT(*) FROM contract_items WHERE item_code REGEXP '^D-[0-9]{2}$' AND (is_active = 1 OR wo_types <> '')")->fetchColumn();
 assertTrue((int)$aaDemo === 0, 'Phase 1: demo items D-01..D-15 inactive and unlinked from every work-order type (still present, not deleted)');
@@ -3179,7 +3487,7 @@ echo "PASS [Suite AA - 2021 Catalog Complete & Strict Per-Contract Lookup (Phase
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 29 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 30 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 30 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 31 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

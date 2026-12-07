@@ -2418,7 +2418,10 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     }
 
     $boqItems      = $boqRepo->listByOrder($orderId);
-    $documents     = $docRepo->listByOrder($orderId);
+    // RN-044 / RN-045 (D-13): identical copies (same SHA-256) hidden at display time — nothing deleted
+    $docView       = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
+    $documents     = $docView['documents'];
+    $hiddenDocCopies = $docView['hidden'];
     $materials     = $excelParser->listMaterials($orderId);
     $sapMatched    = $sapRepo->listByWoNumber((string)$order['wo_number']);
     $qtyRows       = $excelParser->listQtyCalcRows($orderId);
@@ -2479,6 +2482,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'order'                 => $order,
         'boqItems'              => $boqItems,
         'documents'             => $documents,
+        'hiddenDocCopies'       => $hiddenDocCopies,
         'materials'             => $materials,
         'sapMatched'            => $sapMatched,
         'qtyRows'               => $qtyRows,

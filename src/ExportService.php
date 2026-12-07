@@ -26,6 +26,7 @@ final class ExportService
      * @param array<int, array<string, mixed>> $logs
      * @param array<int, array<string, mixed>> $qtyRows
      * @param array<int, array<string, mixed>> $documents
+     * @param list<array{name:string, count:int}> $hiddenDocCopies identical copies hidden (DocumentRepository::withoutIdenticalCopies)
      */
     public static function buildOfficial2026Xlsx(
         array $order,
@@ -36,7 +37,8 @@ final class ExportService
         array $qtyRows = [],
         array $documents = [],
         ?array $lifecycle = null,
-        array $trenchRows = []
+        array $trenchRows = [],
+        array $hiddenDocCopies = []
     ): string {
         $statusMeta = Helpers::statusMeta((string)$order['status']);
         $vatRate = (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE);
@@ -180,6 +182,9 @@ final class ExportService
                 (string)($d['parse_summary'] ?? ''),
                 Helpers::formatDateTime((string)$d['created_at']),
             ];
+        }
+        foreach (DocumentRepository::hiddenCopyLines($hiddenDocCopies) as $hiddenLine) {
+            $s6[] = [$hiddenLine, '', '', '', '', ''];
         }
 
         // 7. سجل المراجعة والاعتماد

@@ -16,7 +16,7 @@ use MiPro\TrenchCalcEngine;
             <div class="section-toolbar">
                 <div>
                     <h2 class="card-title">مستندات أمر العمل والقراءة التلقائية (Excel / OCR)</h2>
-                    <p class="form-hint" style="margin:0.2rem 0 0;">ارفع الكروكي، صرفية SAP، ونموذج حساب الكميات؛ يقوم النظام بالقراءة والتحليل تلقائياً.</p>
+                    <p class="form-hint" style="margin:0.2rem 0 0;">ارفع الكروكي وصرفية SAP؛ يقوم النظام بالقراءة والتحليل تلقائياً. نموذج حساب الكميات بيطلّعه النظام، ولو رفعت نسخة معمولة قبل كده بتتقارن بحساب النظام بس.</p>
                 </div>
                 <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
                     <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/templates/sap')) ?>">قالب صرفية SAP</a>
@@ -89,7 +89,7 @@ use MiPro\TrenchCalcEngine;
             <?php if ($documents === []): ?>
                 <div class="empty-state" style="padding:1.75rem;">
                     <h3>لا توجد مستندات مرفوعة بعد</h3>
-                    <p>ارفع ملف الكروكي (PDF/صورة) أو ملف صرفية SAP أو نموذج حساب الكميات (Excel/CSV).</p>
+                    <p>ارفع ملف الكروكي (PDF/صورة) أو ملف صرفية SAP.</p>
                 </div>
             <?php else: ?>
                 <div class="table-wrap" style="margin-top:1rem;">
@@ -149,6 +149,9 @@ use MiPro\TrenchCalcEngine;
                     </table>
                 </div>
             <?php endif; ?>
+            <?php foreach (DocumentRepository::hiddenCopyLines($hiddenDocCopies ?? []) as $hiddenLine): ?>
+                <p class="form-hint doc-hidden-copy" style="margin:0.4rem 0 0;"><?= Security::e($hiddenLine) ?></p>
+            <?php endforeach; ?>
 
             <?php if ($ocrResults !== []): ?>
                 <div style="margin-top:1.5rem;">

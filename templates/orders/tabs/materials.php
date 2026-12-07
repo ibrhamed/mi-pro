@@ -15,6 +15,20 @@ use MiPro\TrenchCalcEngine;
             <!-- ========================================================= -->
             <h2 class="card-title" style="margin-bottom:0.85rem;">موازنة المواد وصرفية SAP لأمر العمل</h2>
 
+            <?php
+            // RN-027 بند 2: before the materials-settlement stage the material balance is information here only
+            $materialInfo = array_values(array_filter($warnings ?? [], static fn(array $w): bool => ($w['severity'] ?? '') === 'info'
+                && in_array((string)($w['rule_code'] ?? ''), \MiPro\RulesEngine::MATERIAL_INFO_CODES, true)));
+            ?>
+            <?php if ($materialInfo !== []): ?>
+                <div class="sub-card materials-info" style="border-right:4px solid var(--border); margin-bottom:1rem;">
+                    <h3 class="card-title" style="margin-bottom:0.35rem;">معلومة — تسوية المواد بعد اعتماد تعديل المقايسة</h3>
+                    <?php foreach ($materialInfo as $mi): ?>
+                        <p class="form-hint" style="margin:0.2rem 0;"><span class="badge badge-neutral"><?= Security::e((string)$mi['rule_code']) ?> · معلومة</span> <?= Security::e((string)$mi['message']) ?></p>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+
             <?php if ($reverseMatSuggestions !== []): ?>
                 <div class="sub-card" style="border-right:4px solid var(--brand); margin-bottom:1rem;">
                     <h3 class="card-title" style="margin-bottom:0.35rem;">مواد SAP مقترحة عكسياً من بنود بيان الأعمال (<?= Security::e(count($reverseMatSuggestions)) ?>)</h3>

@@ -111,6 +111,11 @@ final class RowArchive
             $cols['quantity'] = $row['quantity'];
         } else {
             $cols['length_m'] = $row['length_m'];
+            // migration 015: the imported segment's stable key is a column of the archive too (queryable, indexed), so
+            // an importer can tell a segment the USER archived from one it archived itself (review 6530b48 MEDIUM 1)
+            if (array_key_exists('ext_key', $row) && $this->archiveHasColumn($archive, 'ext_key')) {
+                $cols['ext_key'] = $row['ext_key'];
+            }
         }
         $cols += [
             'row_json'    => $json,
@@ -158,6 +163,27 @@ final class RowArchive
             'migration'   => $r['migration'] !== null ? (string)$r['migration'] : null,
             'reason'      => (string)$r['reason'],
         ];
+    }
+
+    /** @var array<string, bool> archive table + column => present (per instance) */
+    private array $columnCache = [];
+
+    /** Whether the archive table has the column (e.g. wo_trench_rows_archive.ext_key, migration 015). */
+    public function archiveHasColumn(string $archiveTable, string $column): bool
+    {
+        $key = $archiveTable . '.' . $column;
+        if (!isset($this->columnCache[$key])) {
+            if (!in_array($archiveTable, self::TABLES, true) || preg_match('/^[a-z_]+$/', $column) !== 1) {
+                return false;
+            }
+            try {
+                $this->pdo->query("SELECT {$column} FROM {$archiveTable} LIMIT 0");
+                $this->columnCache[$key] = true;
+            } catch (\PDOException) {
+                $this->columnCache[$key] = false;
+            }
+        }
+        return $this->columnCache[$key];
     }
 
     private static function tableReady(PDO $pdo, string $table): bool

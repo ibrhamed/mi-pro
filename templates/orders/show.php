@@ -82,7 +82,7 @@ $answeredSiteCount = count($siteAnswers);
 $totalSiteCount = count($siteQuestions);
 
 $tabs = [
-    'review'     => ['title' => 'المراجعة', 'count' => count($warnings)],
+    'review'     => ['title' => 'المراجعة', 'count' => $errorCount + $warnCount], // RN-045: information is not counted as an exception
     'documents'  => ['title' => 'المستندات', 'count' => count($documents)],
     'quantities' => ['title' => 'حساب الكميات', 'count' => count($trenchRows) + count($qtyRows)],
     'boq'        => ['title' => 'بيان الأعمال', 'count' => count($boqItems)],

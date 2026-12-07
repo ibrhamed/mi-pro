@@ -145,6 +145,9 @@ $isDraft = ((string)$order['status'] !== 'approved');
             <div class="cell"><span>عدد البنود المنفذة</span><strong><?= Security::e(count($boqItems)) ?> بند</strong></div>
             <div class="cell"><span>المستندات المرفقة</span><strong><?= Security::e(count($documents)) ?> مستند</strong></div>
         </div>
+        <?php foreach (\MiPro\DocumentRepository::hiddenCopyLines($hiddenDocCopies ?? []) as $hiddenLine): ?>
+            <p class="doc-hidden-copy" style="margin:0.3rem 0; font-size:0.8rem;"><?= Security::e($hiddenLine) ?></p>
+        <?php endforeach; ?>
 
         <h2>سجل الزيارات وملاحظات تفتيش الموقع</h2>
         <table>
