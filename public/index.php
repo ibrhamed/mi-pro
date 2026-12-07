@@ -61,7 +61,7 @@ $configPath = is_file($rootDir . '/config/config.php')
 /** @var array{app:array<string,mixed>,db:array<string,mixed>} $config */
 $config = require $configPath;
 
-date_default_timezone_set((string)($config['app']['timezone'] ?? 'Asia/Riyadh'));
+// timezone: set once for web and CLI in src/bootstrap.php (config app.timezone)
 Helpers::init($config['app']);
 Security::startSession();
 Security::sendHeaders();
@@ -1042,7 +1042,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
         $woRepo->findById($orderId) ?: $order,
         $ocrService->listByOrder($orderId),
         $excelParser->listMaterials($orderId),
-        $trenchCalc->listTrenchRows($orderId)
+        $trenchCalc->listCalcTrenchRows($orderId)
     );
     $metaSuffix = $autoMeta['updated_fields'] !== [] ? (' · تم إكمال ' . count($autoMeta['updated_fields']) . ' حقول تلقائياً') : '';
     if (!empty($res['ocr_trenches_rejected'])) {
@@ -1089,7 +1089,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
         $boqRepo->listByOrder($orderId),
         $excelParser->listMaterials($orderId),
         $sapRepo->listByWoNumber((string)$order['wo_number']),
-        $trenchCalc->listTrenchRows($orderId),
+        $trenchCalc->listCalcTrenchRows($orderId),
         $ocrService->listByOrder($orderId)
     );
     $res = $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty);
@@ -1151,7 +1151,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/autofill$#', $rout
             $order,
             $ocrService->listByOrder($orderId),
             $excelParser->listMaterials($orderId),
-            $trenchCalc->listTrenchRows($orderId)
+            $trenchCalc->listCalcTrenchRows($orderId)
         );
         if ($res['updated_fields'] !== []) {
             $auditLogger->log($orderId, 'order.meta_autofilled', $currentUser['id'], Auth::role(), null, $res['updated_fields'], 'إكمال تلقائي لبيانات أمر العمل الناقصة من المستندات');
@@ -1280,7 +1280,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload-batch$
             $woRepo->findById($orderId) ?: $order,
             $ocrService->listByOrder($orderId),
             $excelParser->listMaterials($orderId),
-            $trenchCalc->listTrenchRows($orderId)
+            $trenchCalc->listCalcTrenchRows($orderId)
         );
     }
     $msg = "تم رفع وقراءة {$uploaded} ملف وتحديث المقايسة والمقترحات الذكية تلقائياً.";
@@ -1472,6 +1472,62 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/delete$
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
     $trenchCalc->deleteTrenchRow($orderId, (int)$m[2]);
     Security::flash('success', 'تم حذف صف الحفرية.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+}
+
+// RN-031 (migration 015): an imported segment of tier B «بضغطة» (a duplicate group) counts only after the user includes
+// it — one click includes / excludes it, the BOQ is recalculated (archive-first, review inheritance) and audited.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $rowId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Security::flash('error', 'أمر العمل مش موجود.');
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    $tRow = null;
+    foreach ($trenchCalc->listTrenchRows($orderId) as $r) {
+        if ((int)$r['id'] === $rowId) {
+            $tRow = $r;
+        }
+    }
+    if ($tRow === null || (string)($tRow['confidence_tier'] ?? '') !== 'B') {
+        Security::flash('error', 'الصف ده مش مقطع مستورد من الفئة B «بضغطة» — ما اتغيرش حاجة.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    $include = (string)($_POST['include'] ?? '') === '1';
+    try {
+        $pdo->beginTransaction();
+        $changed = $trenchCalc->setCalcExcluded($orderId, $rowId, !$include);
+        $generated = 0;
+        if ($changed) {
+            $generated = (int)$trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id'])['generated'];
+            $rulesEngine->evaluate($orderId);
+            $auditLogger->log($orderId, $include ? 'data.trench_row_included' : 'data.trench_row_excluded', $currentUser['id'], Auth::role(),
+                ['row_id' => $rowId, 'calc_excluded' => $include ? 1 : 0],
+                ['row_id' => $rowId, 'calc_excluded' => $include ? 0 : 1, 'length_m' => (float)$tRow['length_m'], 'source_ref' => $tRow['source_ref'] ?? null],
+                ($include ? 'RN-031: مقطع B اتضاف للحساب' : 'RN-031: مقطع B اتشال من الحساب') . ' — ' . Helpers::strSub((string)($tRow['notes'] ?? ''), 0, 200));
+        }
+        $pdo->commit();
+        Security::flash('success', !$changed ? 'الصف كان بالفعل ' . ($include ? 'داخل في الحساب.' : 'برّه الحساب.')
+            : ($include ? 'المقطع دخل في الحساب' : 'المقطع اتشال من الحساب') . " واتعاد حساب المقايسة ({$generated} بند من صفوف الحفر).");
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $flashDbError($e, 'orders/trench/include', 'ما اتغيرش الصف (ولا حاجة اتغيرت): ');
+    } catch (RuntimeException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        Security::flash('error', 'ما اتغيرش الصف (ولا حاجة اتغيرت): ' . $e->getMessage());
+    }
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 
@@ -2269,6 +2325,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $sapMatched    = $sapRepo->listByWoNumber((string)$order['wo_number']);
     $qtyRows       = $excelParser->listQtyCalcRows($orderId);
     $trenchRows    = $trenchCalc->listTrenchRows($orderId);
+    $calcTrenchRows = TrenchCalcEngine::calcRows($trenchRows); // migration 015: the rows that count in the quantities
     $siteAnswers   = $trenchCalc->getSiteAnswers($orderId);
     $warnings      = $rulesEngine->listWarnings($orderId);
     $decisions     = $trenchCalc->listDecisions($orderId);
@@ -2303,10 +2360,10 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         $lifecycle
     );
     $discrepancies         = BoqPreparationService::detectDiscrepancies($qtyRows, $boqItems);
-    $smartSuggestions      = $smartEngine->buildSuggestions($order, $boqItems, $materials, $sapMatched, $trenchRows, $ocrResults);
+    $smartSuggestions      = $smartEngine->buildSuggestions($order, $boqItems, $materials, $sapMatched, $calcTrenchRows, $ocrResults);
     $reverseMatSuggestions = SmartSuggestionEngine::buildReverseMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
     $returnMatSuggestions  = SmartSuggestionEngine::buildReturnMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
-    $siteQuestionsCatalog  = $siteQService->listForOrder($order, $boqItems, array_merge($materials, $sapMatched), $trenchRows, $ocrResults, $qtyRows, $drawingCounts);
+    $siteQuestionsCatalog  = $siteQService->listForOrder($order, $boqItems, array_merge($materials, $sapMatched), $calcTrenchRows, $ocrResults, $qtyRows, $drawingCounts);
     $pendingProposals      = $ruleRegistry->listPendingProposalsForOrder($orderId);
     // 1.11: LV allowance by the owner's rule (5 m per joint), not chosen per order
     $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults, SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M);
@@ -2315,8 +2372,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $approvalAuthority     = SmartSuggestionEngine::approvalAuthority((float)($order['contractor_total'] ?? 0));
     $catalog               = $catalogRepo->searchFast('', 40);
     $readinessGate         = RulesEngine::buildReadinessGate($order, $documents, $boqItems, $qtyRows, $materials);
-    $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials);
-    $prePrintChecks        = SubmissionPackDataBuilder::prePrintChecklist($order, $boqItems, array_merge($materials, $sapMatched), $trenchRows, $warnings);
+    $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $calcTrenchRows, $materials);
+    $prePrintChecks        = SubmissionPackDataBuilder::prePrintChecklist($order, $boqItems, array_merge($materials, $sapMatched), $calcTrenchRows, $warnings);
     $packageOrder          = SubmissionPackDataBuilder::packageOrderForType((string)($order['wo_type'] ?? ''));
 
     $renderPage('orders/show', [

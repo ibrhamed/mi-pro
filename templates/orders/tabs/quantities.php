@@ -6,6 +6,7 @@ use MiPro\CalculationEngine;
 use MiPro\CatalogRepository;
 use MiPro\DocumentRepository;
 use MiPro\Helpers;
+use MiPro\HorusReviewImporter;
 use MiPro\LifecycleRepository;
 use MiPro\Security;
 use MiPro\SmartSuggestionEngine;
@@ -324,12 +325,21 @@ $typeScenario = $typeScenario ?? null;
                                 <th>عرض المصان</th>
                                 <th>الفرادة</th>
                                 <th>البلاط</th>
+                                <th>المصدر</th>
                                 <th>إجراء</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php foreach ($trenchRows as $ti => $tr): ?>
-                                <tr>
+                                <?php
+                                $trTier = (string)($tr['confidence_tier'] ?? '');
+                                $trExcluded = TrenchCalcEngine::isCalcExcluded($tr);
+                                $trSizes = array_filter([
+                                    trim((string)($tr['mv_size'] ?? '')) !== '' ? 'متوسط ' . $tr['mv_size'] : '',
+                                    trim((string)($tr['lv_size'] ?? '')) !== '' ? 'منخفض ' . $tr['lv_size'] : '',
+                                ]);
+                                ?>
+                                <tr<?= $trExcluded ? ' style="opacity:0.6;"' : '' ?>>
                                     <td class="num"><?= Security::e($ti + 1) ?></td>
                                     <td><strong><?= Security::e((string)$tr['street_layer']) ?></strong></td>
                                     <td><?= Security::e((string)$tr['soil_type']) ?></td>
@@ -340,6 +350,24 @@ $typeScenario = $typeScenario ?? null;
                                     <td><?= ((int)$tr['use_paver']) === 1 ? 'نعم' : '—' ?></td>
                                     <td class="num"><?= (float)$tr['tile_width'] > 0 ? Security::e($tr['tile_width'] . 'م (' . $tr['tile_type'] . ')') : '—' ?></td>
                                     <td>
+                                        <?php if ($trTier === 'A'): ?>
+                                            <span class="badge badge-approved">A «جاهز»</span>
+                                        <?php elseif ($trTier === 'B'): ?>
+                                            <span class="badge badge-review">B «بضغطة»</span>
+                                        <?php endif; ?>
+                                        <span class="form-hint"><?= Security::e(HorusReviewImporter::sourceLabel($tr)) ?><?= $trSizes !== [] ? Security::e(' · ' . implode(' / ', $trSizes)) : '' ?></span>
+                                        <?php if ($trExcluded): ?>
+                                            <div class="form-hint"><strong>مش داخل في الحساب</strong> (مقطع مكرر لحد ما تختاره)</div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <?php if (!$isLocked && $trTier === 'B'): ?>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/' . (int)$tr['id'] . '/include')) ?>" style="margin:0 0 0.3rem;">
+                                                <?= Security::csrfField() ?>
+                                                <input type="hidden" name="include" value="<?= $trExcluded ? '1' : '0' ?>">
+                                                <button type="submit" class="btn btn-secondary btn-sm"><?= $trExcluded ? 'دخّله في الحساب' : 'شيله من الحساب' ?></button>
+                                            </form>
+                                        <?php endif; ?>
                                         <?php if (!$isLocked): ?>
                                             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/' . (int)$tr['id'] . '/delete')) ?>" style="margin:0;">
                                                 <?= Security::csrfField() ?>

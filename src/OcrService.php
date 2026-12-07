@@ -863,15 +863,6 @@ final class OcrService
             }
         }
 
-        // Official As-Built Rule: CP = cable pulled in EXISTING conduit (NO new trenching!). Only AS/NG/T/I/CONC create trench rows.
-        $layerMap = [
-            'AS'   => [$domWidth > 0 ? 'إسفلتي مصان' : 'إسفلتي رئيسي / فرعي', 'عاديه'],
-            'NG'   => ['ترابي', 'باستخدام نواتج الحفريه'],
-            'T'    => ['بلاط', 'باستخدام نواتج الحفريه'],
-            'I'    => ['بلاط', 'باستخدام نواتج الحفريه'],
-            'CONC' => ['صبات', 'صبة خرسانية'],
-        ];
-
         $rows = [];
         foreach ($items as $it) {
             $ctx = (string)($it['context'] ?? '');
@@ -880,32 +871,63 @@ final class OcrService
             }
             $surf = $sm[1];
             $len  = (float)$sm[2];
-            if ($len <= 0 || !isset($layerMap[$surf])) {
+            $fields = self::surfaceTrenchFields($surf, $domWidth);
+            if ($len <= 0 || $fields === null) {
                 continue;
             }
-            $isAsphalt = ($surf === 'AS');
-            $protWidth = ($isAsphalt && $domWidth > 0) ? $domWidth : 0.0;
-            $usePaver  = ($isAsphalt && $domWidth >= 2.0) ? 1 : 0;
+            $protWidth = $fields['protected_width'];
             $cableNote = $hasCableTag
                 ? "رموز 9X/6X: MV={$domMv}, LV={$domLv}"
                 : 'افتراضي MV=1 (لم تُرصد رموز 9X/6X)';
             $widthNote = $protWidth > 0 ? " · عرض مصان {$protWidth}م" : '';
 
             $rows[] = [
-                'street_layer'    => $layerMap[$surf][0],
-                'soil_type'       => $layerMap[$surf][1],
+                'street_layer'    => $fields['street_layer'],
+                'soil_type'       => $fields['soil_type'],
                 'lv_cables'       => $domLv,
                 'mv_cables'       => $domMv,
                 'length_m'        => $len,
                 'protected_width' => $protWidth,
-                'use_paver'       => $usePaver,
-                'tile_width'      => ($surf === 'T' || $surf === 'I') ? 0.6 : 0.0,
-                'tile_type'       => $surf === 'I' ? '306020002' : '306020003',
+                'use_paver'       => $fields['use_paver'],
+                'tile_width'      => $fields['tile_width'],
+                'tile_type'       => $fields['tile_type'],
                 'notes'           => "مستخرج آلياً من الكروكي ({$surf}) — {$cableNote}{$widthNote} — يرجى المراجعة البشرية",
             ];
         }
 
         return ['rows' => $rows, 'sp_count' => $spCount];
+    }
+
+    /**
+     * Trench-row fields of one sketch surface symbol (the one mapping, used by suggestTrenchRows and by the segment
+     * importer HorusReviewImporter): layer, soil, protected width / paver (asphalt with a street width) and tile.
+     * Official As-Built Rule: CP = cable pulled in EXISTING conduit (NO new trenching!). Only AS/NG/T/I/CONC create
+     * trench rows — any other symbol → null.
+     *
+     * @param float $width street (protected / milling) width read for the asphalt, 0 = none
+     * @return array{street_layer:string, soil_type:string, protected_width:float, use_paver:int, tile_width:float, tile_type:string}|null
+     */
+    public static function surfaceTrenchFields(string $surface, float $width = 0.0): ?array
+    {
+        $layerMap = [
+            'AS'   => [$width > 0 ? 'إسفلتي مصان' : 'إسفلتي رئيسي / فرعي', 'عاديه'],
+            'NG'   => ['ترابي', 'باستخدام نواتج الحفريه'],
+            'T'    => ['بلاط', 'باستخدام نواتج الحفريه'],
+            'I'    => ['بلاط', 'باستخدام نواتج الحفريه'],
+            'CONC' => ['صبات', 'صبة خرسانية'],
+        ];
+        if (!isset($layerMap[$surface])) {
+            return null;
+        }
+        $isAsphalt = ($surface === 'AS');
+        return [
+            'street_layer'    => $layerMap[$surface][0],
+            'soil_type'       => $layerMap[$surface][1],
+            'protected_width' => ($isAsphalt && $width > 0) ? $width : 0.0,
+            'use_paver'       => ($isAsphalt && $width >= 2.0) ? 1 : 0,
+            'tile_width'      => ($surface === 'T' || $surface === 'I') ? 0.6 : 0.0,
+            'tile_type'       => $surface === 'I' ? '306020002' : '306020003',
+        ];
     }
 
     /**

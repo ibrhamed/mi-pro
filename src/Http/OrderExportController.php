@@ -57,7 +57,7 @@ final class OrderExportController
                 $excelParser->listQtyCalcRows($orderId),
                 $docRepo->listByOrder($orderId),
                 $lifecycleRp->findByOrder($orderId),
-                $trenchCalc->listTrenchRows($orderId)
+                $trenchCalc->listCalcTrenchRows($orderId)
             );
             $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
             $sendXlsxDownload($filename, $binary);
@@ -66,7 +66,7 @@ final class OrderExportController
         if ($kind === 'full-pack') {
             $boqItems   = $boqRepo->listByOrder($orderId);
             $documents  = $docRepo->listByOrder($orderId);
-            $trenchRows = $trenchCalc->listTrenchRows($orderId);
+            $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
             $materials  = $excelParser->listMaterials($orderId);
             Helpers::render('orders/export_full_pack', [
                 'pageTitle'   => 'حزمة التسليم الرسمية الكاملة — أمر عمل #' . $order['wo_number'],
@@ -95,7 +95,7 @@ final class OrderExportController
         if ($kind === 'form155') {
             $boqItems   = $boqRepo->listByOrder($orderId);
             $documents  = $docRepo->listByOrder($orderId);
-            $trenchRows = $trenchCalc->listTrenchRows($orderId);
+            $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
             $materials  = $excelParser->listMaterials($orderId);
             Helpers::render('orders/export_form155', [
                 'pageTitle'   => 'نموذج 155 وبطاقة تسليم الموقع — أمر عمل #' . $order['wo_number'],

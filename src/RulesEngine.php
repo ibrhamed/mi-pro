@@ -58,7 +58,8 @@ final class RulesEngine
 
         $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC');
         $trenchStmt->execute([':id' => $workOrderId]);
-        $trenchRows = $trenchStmt->fetchAll();
+        // migration 015: rows excluded from the calculation (an imported duplicate not included yet) count in no check
+        $trenchRows = TrenchCalcEngine::calcRows($trenchStmt->fetchAll());
 
         $dcStmt = $this->pdo->prepare('SELECT * FROM wo_drawing_counts WHERE work_order_id = :id LIMIT 1');
         $dcStmt->execute([':id' => $workOrderId]);

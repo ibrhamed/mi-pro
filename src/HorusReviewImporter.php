@@ -1,0 +1,578 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use RuntimeException;
+use Throwable;
+
+/**
+ * RN-023 / RN-031: imports a sketch-segment review file (schema «horus-asbuilt-review/1», exported per work order) into
+ * the EXISTING trench table wo_trench_rows — one row per segment, no second segments table. Reads the JSON only (no code
+ * of the source system).
+ *
+ * Per segment (entities[kind=segment].payload): length_m = length; layer / soil / protected width / paver / tile from the
+ * surface symbol with the ONE sketch mapping (OcrService::surfaceTrenchFields, milling_width = street width);
+ * mv_cables = cables when voltage = MV; lv_cables = lv_cables (+ cables when voltage = LV); mv_size / lv_size; from_ref /
+ * to_ref = payload.from / payload.to verbatim (RN-038 network of ends, not classified here); numbers through
+ * Helpers::parseUserNumber.
+ * Tiers (RN-031): a Confirmed segment outside every `duplicates` group = A «جاهز» (counted); a segment of a duplicate
+ * group (or not Confirmed) = B «بضغطة»: imported with calc_excluded = 1 — it counts only after the user includes it.
+ *
+ * Before the import the order's sketch rows extracted by the old aggregate reader (TrenchCalcEngine::isAutoExtracted)
+ * are ARCHIVED (wo_trench_rows_archive), never deleted; rows entered by hand are never touched unless asked
+ * (`archiveManual`) — otherwise the import is refused and they are listed. Then the BOQ follows through the one
+ * recalculation (TrenchCalcEngine::calculateAndSyncBoq: archive-first, review inheritance RN-016.3 / derived_from) and
+ * the rules are re-evaluated.
+ *
+ * Idempotent: the same revision again = 0 changes (nothing archived, inserted or updated, no recalculation, no audit
+ * event). A new revision updates the rows by ext_key (same id); a segment gone from it is archived. The user's
+ * include / exclude choice on a B row is kept while its tier does not change.
+ * Needs migration 015 (source columns) and 011 (archive tables).
+ */
+final class HorusReviewImporter
+{
+    public const SCHEMA = 'horus-asbuilt-review/1';
+
+    /** ext_key / source_ref prefix of an imported row. */
+    public const SOURCE_PREFIX = 'horus';
+
+    /** Suffix of source_ref when the file was not ready for the engineering review (ready_for_engineering_review=false). */
+    public const NOT_READY_MARK = '#not-ready';
+
+    public const AUDIT_EVENT = 'data.trench_imported_horus';
+
+    /** Archive «migration» id of a command-line run (no user = system run, as the migrations). */
+    public const SYSTEM_RUN = 'import_horus';
+
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly TrenchCalcEngine $trench,
+        private readonly string $rootDir
+    ) {
+    }
+
+    /** Stable key of one source segment on an order (the entity id can be longer than the 64-char column). */
+    public static function extKey(string $entityId): string
+    {
+        return self::SOURCE_PREFIX . ':' . sha1($entityId);
+    }
+
+    /**
+     * Endpoint type from the file's endpoint text (RN-041 §4): «S/<digits>» = substation; «منتهٍ بلا معدة» = unknown (the
+     * file carries no end type — the real types come later from the drawing network, RN-038); empty / anything else = NULL.
+     */
+    public static function endKind(mixed $ref): ?string
+    {
+        $t = is_scalar($ref) ? trim((string)$ref) : '';
+        if (preg_match('/^S\/\d+$/u', $t) === 1) {
+            return 'substation';
+        }
+        return $t === 'منتهٍ بلا معدة' ? 'unknown' : null;
+    }
+
+    /** True when the trench row came from a segment-review import (ext_key set by this importer). */
+    public static function isImportedRow(array $row): bool
+    {
+        return str_starts_with((string)($row['ext_key'] ?? ''), self::SOURCE_PREFIX . ':');
+    }
+
+    /** Revision recorded in an imported row's source_ref («horus:rev2455:<id>»), 0 when none. */
+    public static function revisionOf(?string $sourceRef): int
+    {
+        return preg_match('/^' . self::SOURCE_PREFIX . ':rev(\d+):/', (string)$sourceRef, $m) === 1 ? (int)$m[1] : 0;
+    }
+
+    /** Whether the imported row's file was not ready for the engineering review (queryable: source_ref LIKE '%#not-ready'). */
+    public static function isNotReady(?string $sourceRef): bool
+    {
+        return str_ends_with((string)$sourceRef, self::NOT_READY_MARK);
+    }
+
+    /** Arabic label of a trench row's source for the quantities page (no external product name on the page). */
+    public static function sourceLabel(array $row): string
+    {
+        $ref = (string)($row['source_ref'] ?? '');
+        if (self::isImportedRow($row) || str_starts_with($ref, self::SOURCE_PREFIX . ':')) {
+            return 'مراجعة مقاطع الكروكي rev ' . self::revisionOf($ref) . (self::isNotReady($ref) ? ' (الملف مش معتمد للمراجعة الهندسية)' : '');
+        }
+        return TrenchCalcEngine::isAutoExtracted($row) ? 'مستخرج آلياً من الكروكي' : 'إدخال يدوي';
+    }
+
+    /**
+     * Decodes and checks the file shape (schema, identity, revision, entities). Throws RuntimeException (Arabic message).
+     *
+     * @return array<string, mixed>
+     */
+    public static function decode(string $json): array
+    {
+        $d = json_decode($json, true);
+        if (!is_array($d)) {
+            throw new RuntimeException('الملف مش JSON صحيح.');
+        }
+        if (($d['schema'] ?? null) !== self::SCHEMA) {
+            throw new RuntimeException('مخطط الملف «' . Helpers::strSub((string)json_encode($d['schema'] ?? null), 0, 60) . '» مش «' . self::SCHEMA . '» — ما اتعملش استيراد.');
+        }
+        if (!is_array($d['identity'] ?? null) || trim((string)($d['identity']['work_order'] ?? '')) === '') {
+            throw new RuntimeException('الملف مفيهوش رقم أمر العمل (identity.work_order).');
+        }
+        if (!is_int($d['revision'] ?? null) || $d['revision'] <= 0) {
+            throw new RuntimeException('رقم المراجعة (revision) في الملف مش صحيح.');
+        }
+        if (!is_array($d['entities'] ?? null)) {
+            throw new RuntimeException('الملف مفيهوش entities.');
+        }
+        return $d;
+    }
+
+    /**
+     * The trench rows the file asks for (pure, no database). `problems` = data that cannot be imported safely (a bad
+     * number, an unknown surface or voltage) → the caller refuses the whole import; `skipped` = entities that are not
+     * imported by design (another kind, deleted, CP = cable in an existing conduit); `warnings` = fields not used.
+     *
+     * @param array<string, mixed> $review decode()
+     * @return array{rows: list<array{entity_id:string, label:string, tier:string, group:?int, data:array<string, mixed>, source:array<string, mixed>}>, skipped: list<string>, problems: list<string>, warnings: list<string>}
+     */
+    public static function planSegments(array $review): array
+    {
+        $rev = (int)$review['revision'];
+        $ready = ($review['ready_for_engineering_review'] ?? false) === true;
+        $dupGroup = [];
+        foreach ((array)($review['duplicates'] ?? []) as $g => $ids) {
+            foreach ((array)$ids as $id) {
+                $dupGroup[(string)$id] = (int)$g + 1;
+            }
+        }
+        $rows = [];
+        $skipped = [];
+        $problems = [];
+        $warnings = [];
+        $seen = [];
+        foreach ($review['entities'] as $i => $e) {
+            $id = trim((string)($e['id'] ?? ''));
+            $p = is_array($e['payload'] ?? null) ? $e['payload'] : [];
+            $label = trim((string)($p['label'] ?? '')) ?: ('#' . ($i + 1));
+            $tag = "المقطع {$label}" . ($id !== '' ? ' [' . Helpers::strSub($id, 0, 18) . ']' : '');
+            if ((string)($e['kind'] ?? '') !== 'segment') {
+                $skipped[] = "{$tag}: نوعه «" . (string)($e['kind'] ?? '') . '» مش مقطع حفر';
+                continue;
+            }
+            if (($e['deleted_at'] ?? null) !== null) {
+                $skipped[] = "{$tag}: ممسوح في ملف المراجعة";
+                continue;
+            }
+            if ($id === '') {
+                $problems[] = "{$tag}: من غير id";
+                continue;
+            }
+            if (isset($seen[$id])) {
+                $problems[] = "{$tag}: الـ id متكرر في الملف";
+                continue;
+            }
+            $seen[$id] = true;
+            try {
+                $len = Helpers::parseUserNumber($p['length'] ?? null, "طول {$tag}");
+                $cables = (int)(Helpers::parseUserNumber($p['cables'] ?? null, "عدد كابلات {$tag}", false, true) ?? 0);
+                $lvExtra = (int)(Helpers::parseUserNumber($p['lv_cables'] ?? null, "عدد كابلات المنخفض في {$tag}", false, true) ?? 0);
+                $width = Helpers::parseUserNumber($p['milling_width'] ?? null, "عرض الكشط في {$tag}") ?? 0.0;
+            } catch (\InvalidArgumentException $ex) {
+                $problems[] = $ex->getMessage();
+                continue;
+            }
+            if ($len === null || $len <= 0) {
+                $problems[] = "{$tag}: من غير طول";
+                continue;
+            }
+            $surface = strtoupper(trim((string)($p['surface'] ?? '')));
+            $fields = OcrService::surfaceTrenchFields($surface, $width);
+            if ($fields === null) {
+                if ($surface === 'CP') {
+                    $skipped[] = "{$tag}: CP = سحب كابل في ماسورة قائمة (مفيش حفر)";
+                } else {
+                    $problems[] = "{$tag}: سطح «{$surface}» مش معروف";
+                }
+                continue;
+            }
+            $voltage = strtoupper(trim((string)($p['voltage'] ?? '')));
+            if ($cables > 0 && !in_array($voltage, ['MV', 'LV'], true)) {
+                $problems[] = "{$tag}: جهد «{$voltage}» مش MV ولا LV";
+                continue;
+            }
+            $mv = $voltage === 'MV' ? $cables : 0;
+            $lv = $lvExtra + ($voltage === 'LV' ? $cables : 0);
+            $size = trim((string)($p['size'] ?? ''));
+            $lvSize = trim((string)($p['lv_size'] ?? ''));
+            $mvSize = $voltage === 'MV' ? $size : '';
+            if ($voltage === 'LV' && $lvSize === '') {
+                $lvSize = $size;
+            }
+            $soil = strtolower(trim((string)($p['soil'] ?? '')));
+            if ($soil !== '' && $soil !== 'normal') {
+                $warnings[] = "{$tag}: نوع التربة «{$soil}» ما اتاخدش (التربة من رمز السطح)";
+            }
+            if (($p['pipes'] ?? null) !== null && (string)$p['pipes'] !== '' && (string)$p['pipes'] !== '0') {
+                $warnings[] = "{$tag}: مواسير «" . Helpers::strSub((string)json_encode($p['pipes'], JSON_UNESCAPED_UNICODE), 0, 40) . '» مش داخلة في الاستيراد';
+            }
+            if (trim((string)($p['asphalt'] ?? '')) !== '' && $surface !== 'AS') {
+                $warnings[] = "{$tag}: فيه أسفلت «" . trim((string)$p['asphalt']) . "» والسطح {$surface}";
+            }
+            $group = $dupGroup[$id] ?? null;
+            $tier = ((string)($e['status'] ?? '') === 'Confirmed' && $group === null) ? 'A' : 'B';
+            $cableTxt = [];
+            if ($mv > 0) {
+                $cableTxt[] = "متوسط {$mv}" . ($mvSize !== '' ? "×{$mvSize}" : '');
+            }
+            if ($lv > 0) {
+                $cableTxt[] = "منخفض {$lv}" . ($lvSize !== '' ? "×{$lvSize}" : '');
+            }
+            $from = trim((string)($p['from'] ?? ''));
+            $to = trim((string)($p['to'] ?? ''));
+            $notes = "مراجعة مقاطع الكروكي rev {$rev} — {$label}" . (isset($e['page']) ? ' — ص' . (int)$e['page'] : '')
+                . ($cableTxt !== [] ? ' — ' . implode(' + ', $cableTxt) : ' — من غير كابلات')
+                . ($from !== '' || $to !== '' ? " — {$from} ← {$to}" : '')
+                . ($group !== null ? " — مكرر (مجموعة {$group})" : '')
+                . ((string)($e['status'] ?? '') !== 'Confirmed' ? ' — حالته «' . (string)($e['status'] ?? '') . '»' : '')
+                . (!$ready ? ' — الملف مش معتمد للمراجعة الهندسية' : '');
+            $rows[] = [
+                'entity_id' => $id,
+                'label'     => $label,
+                'tier'      => $tier,
+                'group'     => $group,
+                'data'      => [
+                    'street_layer'    => $fields['street_layer'],
+                    'soil_type'       => $fields['soil_type'],
+                    'lv_cables'       => $lv,
+                    'mv_cables'       => $mv,
+                    'length_m'        => round($len, 2),
+                    'protected_width' => round($fields['protected_width'], 2),
+                    'use_paver'       => $fields['use_paver'],
+                    'tile_width'      => $fields['tile_width'],
+                    'tile_type'       => $fields['tile_type'],
+                    'notes'           => Helpers::strSub($notes, 0, 300),
+                ],
+                'source'    => [
+                    'source_ref'      => self::SOURCE_PREFIX . ":rev{$rev}:{$id}" . ($ready ? '' : self::NOT_READY_MARK),
+                    'confidence_tier' => $tier,
+                    'ext_key'         => self::extKey($id),
+                    'mv_size'         => $mvSize !== '' ? Helpers::strSub($mvSize, 0, 20) : null,
+                    'lv_size'         => $lvSize !== '' ? Helpers::strSub($lvSize, 0, 20) : null,
+                    // RN-038: the endpoints exactly as the file names them («S/45147», «منتهٍ بلا معدة», '') — the
+                    // network of ends (terminations / joints / jumpers) is built from them later; no classification here
+                    'from_ref'        => array_key_exists('from', $p) && is_scalar($p['from']) ? (string)$p['from'] : null,
+                    'to_ref'          => array_key_exists('to', $p) && is_scalar($p['to']) ? (string)$p['to'] : null,
+                    'from_kind'       => self::endKind($p['from'] ?? null),
+                    'to_kind'         => self::endKind($p['to'] ?? null),
+                ],
+            ];
+        }
+        return ['rows' => $rows, 'skipped' => $skipped, 'problems' => $problems, 'warnings' => $warnings];
+    }
+
+    /**
+     * Runs the import for one order: dry-run (default) applies everything inside a transaction, measures and rolls back;
+     * `$apply` commits. `$userId` null = command-line run (archive rows / recalculation carry SYSTEM_RUN, the order's
+     * creator is the row author as in the migrations). Throws RuntimeException when refused (nothing changed).
+     *
+     * @param array<string, mixed> $review decode()
+     * @return array<string, mixed> report (see the keys below)
+     */
+    public function run(array $review, string $woNumber, bool $apply, bool $archiveManual = false, ?int $userId = null, string $fileSha256 = ''): array
+    {
+        $identity = (array)$review['identity'];
+        $woNumber = trim($woNumber);
+        if ($woNumber === '' || trim((string)$identity['work_order']) !== $woNumber) {
+            throw new RuntimeException('رقم أمر العمل في الملف (' . (string)$identity['work_order'] . ") مش هو المطلوب ({$woNumber}) — ما اتعملش استيراد.");
+        }
+        if (!$this->trench->hasSourceColumns()) {
+            throw new RuntimeException('أعمدة مصدر صف الحفر مش موجودة: طبّق migration 015 الأول.');
+        }
+        if (!(new RowArchive($this->pdo))->isReady('wo_trench_rows')) {
+            throw new RuntimeException('جدول أرشيف صفوف الحفر مش موجود: طبّق migration 011 الأول.');
+        }
+        $orderId = (new WorkOrderRepository($this->pdo))->findIdByKey($woNumber, trim((string)($identity['type_code'] ?? '')), trim((string)($identity['contract'] ?? '')));
+        if ($orderId === null) {
+            throw new RuntimeException("مفيش أمر واحد بالرقم {$woNumber} والنوع «" . (string)($identity['type_code'] ?? '') . '» والعقد «' . (string)($identity['contract'] ?? '') . '» — ما اتعملش استيراد.');
+        }
+        $order = $this->loadOrder($orderId);
+        if ((string)$order['status'] === 'approved') {
+            throw new RuntimeException(TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        }
+        $plan = self::planSegments($review);
+        if ($plan['problems'] !== []) {
+            throw new RuntimeException("بيانات مقاطع مش صالحة للاستيراد (ما اتعملش أي تغيير):\n- " . implode("\n- ", $plan['problems']));
+        }
+        $rev = (int)$review['revision'];
+        $ready = ($review['ready_for_engineering_review'] ?? false) === true;
+        $docs = $this->checkDocuments($orderId, (array)($review['documents'] ?? []), (array)$review['entities']);
+
+        // existing rows: imported (by ext_key) / sketch rows of the old aggregate reader / entered by hand
+        $existing = $this->trench->listTrenchRows($orderId);
+        $imported = [];
+        $auto = [];
+        $manual = [];
+        foreach ($existing as $r) {
+            if (self::isImportedRow($r)) {
+                $imported[(string)$r['ext_key']] = $r;
+            } elseif (TrenchCalcEngine::isAutoExtracted($r)) {
+                $auto[] = $r;
+            } else {
+                $manual[] = $r;
+            }
+        }
+        $manualList = array_map(static fn(array $r): string => '#' . $r['id'] . ' ' . $r['street_layer'] . ' ' . rtrim(rtrim((string)$r['length_m'], '0'), '.') . 'م (منخفض ' . (int)$r['lv_cables'] . ' / متوسط ' . (int)$r['mv_cables'] . ') — ' . Helpers::strSub((string)($r['notes'] ?? ''), 0, 50), $manual);
+        if ($manual !== [] && !$archiveManual) {
+            throw new RuntimeException("الأمر فيه صفوف حفر مدخلة يدوياً، والاستيراد ما بيلمسهاش من غير --archive-manual (ما اتعملش أي تغيير):\n- " . implode("\n- ", $manualList));
+        }
+
+        $before = $this->snapshot($orderId);
+        $migration = $userId === null ? self::SYSTEM_RUN : null;
+        $actorId = $userId ?? (int)$order['created_by'];
+        $res = ['archived' => [], 'inserted_a' => 0, 'inserted_b' => 0, 'updated' => 0, 'unchanged' => 0, 'recalculated' => false, 'calc' => null];
+
+        if ($this->pdo->inTransaction()) {
+            throw new RuntimeException('الاستيراد لازم يبدأ من غير transaction مفتوحة.');
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare('SELECT id FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $orderId]);
+            $calcChanged = false;
+            $archive = function (array $r, string $reason) use ($orderId, $userId, $migration, &$res, &$calcChanged): void {
+                if ($this->trench->archiveTrenchRow($orderId, (int)$r['id'], $reason, $userId, $migration) !== null) {
+                    $res['archived'][] = ['id' => (int)$r['id'], 'layer' => (string)$r['street_layer'], 'length_m' => (float)$r['length_m'], 'reason' => $reason];
+                    $calcChanged = $calcChanged || !TrenchCalcEngine::isCalcExcluded($r);
+                }
+            };
+            foreach ($auto as $r) {
+                $archive($r, "RN-031: صف الكروكي المجمّع حسب السطح (MV افتراضي) اتأرشف — بدله مقاطع مراجعة الكروكي rev {$rev}");
+            }
+            foreach ($manual as $r) { // only with --archive-manual (refused above otherwise)
+                $archive($r, "RN-031: صف يدوي اتأرشف بطلب صريح (--archive-manual) قبل استيراد مقاطع مراجعة الكروكي rev {$rev}");
+            }
+            $planned = [];
+            foreach ($plan['rows'] as $p) {
+                $planned[(string)$p['source']['ext_key']] = true;
+            }
+            foreach ($imported as $key => $r) {
+                if (!isset($planned[$key])) {
+                    $archive($r, "RN-031: المقطع مش موجود في مراجعة الكروكي rev {$rev}");
+                }
+            }
+            foreach ($plan['rows'] as $p) {
+                $key = (string)$p['source']['ext_key'];
+                $old = $imported[$key] ?? null;
+                $defaultExcluded = $p['tier'] === 'B' ? 1 : 0;
+                if ($old === null) {
+                    $this->trench->addTrenchRow($orderId, $p['data'], $p['source'] + ['calc_excluded' => $defaultExcluded]);
+                    $res[$p['tier'] === 'A' ? 'inserted_a' : 'inserted_b']++;
+                    $calcChanged = $calcChanged || $defaultExcluded === 0;
+                    continue;
+                }
+                // same tier → the user's include / exclude choice stays; a changed tier → the new tier's default
+                $excluded = (string)($old['confidence_tier'] ?? '') === $p['tier'] ? (int)TrenchCalcEngine::isCalcExcluded($old) : $defaultExcluded;
+                $geomChanged = TrenchCalcEngine::rowFingerprint($old) !== TrenchCalcEngine::rowFingerprint($p['data']);
+                $same = !$geomChanged && trim((string)($old['notes'] ?? '')) === trim((string)$p['data']['notes'])
+                    && $excluded === (int)TrenchCalcEngine::isCalcExcluded($old);
+                foreach ($p['source'] as $col => $v) {
+                    $same = $same && (string)($old[$col] ?? '') === (string)($v ?? '');
+                }
+                if ($same) {
+                    $res['unchanged']++;
+                    continue;
+                }
+                $this->trench->updateTrenchRow($orderId, (int)$old['id'], $p['data'], $p['source'] + ['calc_excluded' => $excluded]);
+                $res['updated']++;
+                $calcChanged = $calcChanged || ($excluded !== (int)TrenchCalcEngine::isCalcExcluded($old)) || ($geomChanged && $excluded === 0);
+            }
+
+            if ($calcChanged) {
+                $calc = $this->trench->calculateAndSyncBoq($orderId, $actorId, $migration);
+                $res['recalculated'] = true;
+                $res['calc'] = [
+                    'generated'          => (int)$calc['generated'],
+                    'boq_archived'       => count($calc['archived'] ?? []),
+                    'review_carried'     => count($calc['review_carried'] ?? []),
+                    'review_not_carried' => count($calc['review_not_carried'] ?? []),
+                ];
+                (new RulesEngine($this->pdo))->evaluate($orderId);
+            }
+            $changes = count($res['archived']) + $res['inserted_a'] + $res['inserted_b'] + $res['updated'];
+            $after = $this->snapshot($orderId);
+            if ($changes > 0) {
+                (new AuditLogger($this->pdo))->log($orderId, self::AUDIT_EVENT, $userId, $userId === null ? 'system' : $this->roleOf($userId),
+                    ['trench_rows' => $before['trench_rows'], 'contractor_total' => $before['contractor_total'], 'items' => $before['items']],
+                    [
+                        'revision' => $rev, 'file_sha256' => $fileSha256, 'ready_for_engineering_review' => $ready,
+                        'archived_ids' => array_column($res['archived'], 'id'), 'inserted_a' => $res['inserted_a'], 'inserted_b' => $res['inserted_b'],
+                        'updated' => $res['updated'], 'unchanged' => $res['unchanged'], 'recalculated' => $res['recalculated'],
+                        'documents_unmatched' => array_column($docs['unmatched'], 'name'), 'trench_rows' => $after['trench_rows'],
+                        'contractor_total' => $after['contractor_total'], 'items' => $after['items'],
+                    ],
+                    "RN-031: استيراد مقاطع مراجعة الكروكي rev {$rev} — " . count($res['archived']) . " صف اتأرشف، {$res['inserted_a']} مقطع A «جاهز» + {$res['inserted_b']} مقطع B «بضغطة» (مش داخل في الحساب)، {$res['updated']} اتحدّث"
+                    . ($ready ? '' : ' — الملف مش معتمد للمراجعة الهندسية (ready_for_engineering_review=false)'));
+            }
+            if ($apply) {
+                $this->pdo->commit();
+            } else {
+                $this->pdo->rollBack();
+            }
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        return [
+            'mode'        => $apply ? 'apply' : 'dry-run',
+            'order_id'    => $orderId,
+            'wo_number'   => $woNumber,
+            'revision'    => $rev,
+            'ready'       => $ready,
+            'plan'        => ['a' => count(array_filter($plan['rows'], static fn($p) => $p['tier'] === 'A')), 'b' => count(array_filter($plan['rows'], static fn($p) => $p['tier'] === 'B')),
+                              'length_a' => round(array_sum(array_map(static fn($p) => $p['tier'] === 'A' ? (float)$p['data']['length_m'] : 0.0, $plan['rows'])), 2),
+                              'length_b' => round(array_sum(array_map(static fn($p) => $p['tier'] === 'B' ? (float)$p['data']['length_m'] : 0.0, $plan['rows'])), 2)],
+            'skipped'     => $plan['skipped'],
+            'warnings'    => $plan['warnings'],
+            'documents'   => $docs,
+            'manual_rows' => $manualList,
+            'result'      => $res,
+            'changes'     => count($res['archived']) + $res['inserted_a'] + $res['inserted_b'] + $res['updated'],
+            'before'      => $before,
+            'after'       => $after,
+        ];
+    }
+
+    /**
+     * Every document of the file is matched by SHA-256 against the files uploaded to the order (deleted ones excluded).
+     * An unmatched document is a warning (reported and recorded in the audit event), never a refusal.
+     *
+     * @param array<int, mixed> $documents
+     * @param array<int, mixed> $entities
+     * @return array{matched: list<array{name:string, doc_id:int}>, unmatched: list<array{name:string, used_by_segments:int, included:bool}>}
+     */
+    private function checkDocuments(int $orderId, array $documents, array $entities): array
+    {
+        $repo = new DocumentRepository($this->pdo, $this->rootDir);
+        $byHash = [];
+        foreach ($repo->listByOrder($orderId) as $doc) {
+            $path = $repo->getFilePath($doc);
+            if (is_file($path)) {
+                $byHash[strtolower((string)hash_file('sha256', $path))] = (int)$doc['id'];
+            }
+        }
+        $uses = [];
+        foreach ($entities as $e) {
+            if (is_array($e) && (string)($e['kind'] ?? '') === 'segment') {
+                $uses[(string)($e['document_id'] ?? '')] = ($uses[(string)($e['document_id'] ?? '')] ?? 0) + 1;
+            }
+        }
+        $out = ['matched' => [], 'unmatched' => []];
+        foreach ($documents as $d) {
+            if (!is_array($d)) {
+                continue;
+            }
+            $name = (string)($d['name'] ?? '');
+            $hash = strtolower(trim((string)($d['hash'] ?? '')));
+            if ($hash !== '' && isset($byHash[$hash])) {
+                $out['matched'][] = ['name' => $name, 'doc_id' => $byHash[$hash]];
+            } else {
+                $out['unmatched'][] = ['name' => $name, 'used_by_segments' => (int)($uses[(string)($d['id'] ?? '')] ?? 0), 'included' => (int)($d['included'] ?? 0) === 1];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Trench rows and the BOQ rows generated by the trench rules (item → qty, value), with the order totals.
+     *
+     * @return array{trench_rows:int, trench_counted:int, contractor_total:float, consultant_total:float, items:array<string, array{qty:float, value:float}>}
+     */
+    private function snapshot(int $orderId): array
+    {
+        $order = $this->loadOrder($orderId);
+        $rows = $this->trench->listTrenchRows($orderId);
+        $stmt = $this->pdo->prepare('SELECT item_code, SUM(quantity) q, SUM(quantity * COALESCE(contractor_unit_price, 0)) v FROM wo_boq_items
+            WHERE work_order_id = :id AND source_ref LIKE :pfx GROUP BY item_code ORDER BY item_code');
+        $stmt->execute([':id' => $orderId, ':pfx' => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%']);
+        $items = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $items[(string)$r['item_code']] = ['qty' => round((float)$r['q'], 3), 'value' => round((float)$r['v'], 2)];
+        }
+        return [
+            'trench_rows'      => count($rows),
+            'trench_counted'   => count(TrenchCalcEngine::calcRows($rows)),
+            'contractor_total' => round((float)$order['contractor_total'], 2),
+            'consultant_total' => round((float)$order['consultant_total'], 2),
+            'items'            => $items,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function loadOrder(int $orderId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id');
+        $stmt->execute([':id' => $orderId]);
+        $order = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($order)) {
+            throw new RuntimeException("الأمر #{$orderId} مش موجود.");
+        }
+        return $order;
+    }
+
+    private function roleOf(int $userId): string
+    {
+        $stmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+        $stmt->execute([':id' => $userId]);
+        return (string)($stmt->fetchColumn() ?: 'system');
+    }
+
+    /**
+     * The before → after table of a run (CLI output, Arabic): rows archived / inserted / updated, every item generated by
+     * the trench rules (quantity and value) and the order total.
+     *
+     * @param array<string, mixed> $report run()
+     */
+    public static function formatReport(array $report): string
+    {
+        $n = static fn(float $v, int $d = 2): string => number_format($v, $d, '.', ',');
+        $q = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ','), '0'), '.');
+        $r = $report['result'];
+        $L = [];
+        $L[] = ($report['mode'] === 'apply' ? 'تطبيق' : 'dry-run (اتحسب واترجع، ولا حاجة اتغيرت)') . " — أمر {$report['wo_number']} (#{$report['order_id']}) — rev {$report['revision']}"
+            . ($report['ready'] ? '' : ' — ⚠ الملف مش معتمد للمراجعة الهندسية (ready_for_engineering_review=false)');
+        $L[] = sprintf('المقاطع في الملف: A «جاهز» %d (%s م) + B «بضغطة» %d (%s م، مش داخلة في الحساب)', $report['plan']['a'], $n($report['plan']['length_a']), $report['plan']['b'], $n($report['plan']['length_b']));
+        $L[] = '';
+        $L[] = '| البند | قبل | بعد |';
+        $L[] = '|---|---|---|';
+        $L[] = '| صفوف الحفر (كلها / داخلة في الحساب) | ' . $report['before']['trench_rows'] . ' / ' . $report['before']['trench_counted'] . ' | ' . $report['after']['trench_rows'] . ' / ' . $report['after']['trench_counted'] . ' |';
+        $L[] = '| صفوف اتأرشفت | — | ' . count($r['archived']) . ($r['archived'] !== [] ? ' (#' . implode('، #', array_column($r['archived'], 'id')) . ')' : '') . ' |';
+        $L[] = "| صفوف اتضافت A / B | — | {$r['inserted_a']} / {$r['inserted_b']} |";
+        $L[] = "| صفوف اتحدّثت / زي ما هي | — | {$r['updated']} / {$r['unchanged']} |";
+        $codes = array_unique(array_merge(array_keys($report['before']['items']), array_keys($report['after']['items'])));
+        sort($codes);
+        foreach ($codes as $c) {
+            $b = $report['before']['items'][$c] ?? null;
+            $a = $report['after']['items'][$c] ?? null;
+            $L[] = "| {$c} (كمية = قيمة) | " . ($b === null ? '—' : $q($b['qty']) . ' = ' . $n($b['value'])) . ' | ' . ($a === null ? '—' : $q($a['qty']) . ' = ' . $n($a['value'])) . ' |';
+        }
+        $L[] = '| **إجمالي المقاول للأمر** | ' . $n($report['before']['contractor_total']) . ' | ' . $n($report['after']['contractor_total']) . ' |';
+        if ($r['calc'] !== null) {
+            $L[] = '';
+            $L[] = "إعادة الحساب: {$r['calc']['generated']} بند اتولّد، {$r['calc']['boq_archived']} بند قديم اتأرشف، المراجعة اتنقلت لـ {$r['calc']['review_carried']} وفضلت للمستخدم في {$r['calc']['review_not_carried']}.";
+        }
+        foreach ($report['documents']['matched'] as $d) {
+            $L[] = "مستند مطابق (SHA-256): {$d['name']} = مستند الأمر #{$d['doc_id']}";
+        }
+        foreach ($report['documents']['unmatched'] as $d) {
+            $L[] = "⚠ مستند في الملف مش مرفوع على الأمر (SHA-256 مختلف): {$d['name']}" . ($d['included'] ? '' : ' (مستبدل / مش داخل)') . " — مقاطع منه: {$d['used_by_segments']}";
+        }
+        foreach ($report['skipped'] as $s) {
+            $L[] = "اتساب: {$s}";
+        }
+        foreach ($report['warnings'] as $w) {
+            $L[] = "تنبيه: {$w}";
+        }
+        return implode("\n", $L);
+    }
+}

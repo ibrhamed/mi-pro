@@ -111,9 +111,98 @@ final class TrenchCalcEngine
     }
 
     /**
-     * @param array<string, mixed> $data
+     * The order's trench rows that count in the quantities: every row except those excluded from the calculation
+     * (calc_excluded = 1, migration 015 — e.g. an imported segment of a duplicate group until the user includes it).
+     * Keys = position in the full trench table (calcRows), so «صف N» in the formulas still matches the table.
+     *
+     * @return array<int, array<string, mixed>>
      */
-    public function addTrenchRow(int $workOrderId, array $data): int
+    public function listCalcTrenchRows(int $workOrderId): array
+    {
+        return self::calcRows($this->listTrenchRows($workOrderId));
+    }
+
+    /**
+     * Source columns of a trench row (migration 015): where the row came from, its tier, whether it is counted, and the
+     * segment endpoints as the source file names them (from_ref / to_ref, RN-038: kept verbatim for the network of ends).
+     */
+    public const SOURCE_COLUMNS = ['source_ref', 'confidence_tier', 'ext_key', 'mv_size', 'lv_size', 'calc_excluded', 'from_ref', 'to_ref', 'from_kind', 'to_kind'];
+
+    /** Allowed endpoint types (from_kind / to_kind, RN-041 §4); NULL = nothing known. */
+    public const END_KINDS = ['cabinet', 'substation', 'rmu', 'joint', 'subscriber_connected', 'subscriber_unconnected', 'source', 'unknown'];
+
+    /** Source columns stored verbatim (an empty text stays '', only a missing value is NULL). */
+    private const VERBATIM_COLUMNS = ['from_ref', 'to_ref'];
+
+    /** True when the row is excluded from every quantity (calc_excluded = 1, migration 015). */
+    public static function isCalcExcluded(array $row): bool
+    {
+        return (int)($row['calc_excluded'] ?? 0) === 1;
+    }
+
+    /**
+     * Rows that count in the quantities (calc_excluded rows dropped), keeping the original keys (positions).
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, array<string, mixed>>
+     */
+    public static function calcRows(array $rows): array
+    {
+        return array_filter($rows, static fn(array $r): bool => !self::isCalcExcluded($r));
+    }
+
+    /** Whether wo_trench_rows has the source columns (migration 015); cached per engine. */
+    public function hasSourceColumns(): bool
+    {
+        if ($this->sourceColumnsReady === null) {
+            $cols = array_column($this->pdo->query('SHOW COLUMNS FROM wo_trench_rows')->fetchAll(PDO::FETCH_ASSOC), 'Field');
+            $this->sourceColumnsReady = array_diff(self::SOURCE_COLUMNS, $cols) === [];
+        }
+        return $this->sourceColumnsReady;
+    }
+
+    private ?bool $sourceColumnsReady = null;
+
+    /**
+     * Source fields of an imported row, given separately from the typed data (never taken from a posted form).
+     *
+     * @param array<string, mixed> $source
+     * @return array<string, mixed> column => value, only the SOURCE_COLUMNS
+     */
+    private function sourceValues(array $source): array
+    {
+        $vals = array_intersect_key($source, array_flip(self::SOURCE_COLUMNS));
+        if ($vals === []) {
+            return [];
+        }
+        if (!$this->hasSourceColumns()) {
+            throw new \RuntimeException('أعمدة مصدر صف الحفر مش موجودة: طبّق migration 015 الأول.');
+        }
+        foreach ($vals as $k => $v) {
+            if ($k === 'from_kind' || $k === 'to_kind') {
+                $kind = $v === null ? '' : strtolower(trim((string)$v));
+                if ($kind !== '' && !in_array($kind, self::END_KINDS, true)) {
+                    throw new \RuntimeException("نوع طرف المقطع «{$kind}» مش من الأنواع المسموحة (" . implode(' / ', self::END_KINDS) . ').');
+                }
+                $vals[$k] = $kind === '' ? null : $kind;
+                continue;
+            }
+            if (in_array($k, self::VERBATIM_COLUMNS, true)) {
+                $vals[$k] = is_scalar($v) ? Helpers::strSub((string)$v, 0, 64) : null;
+                continue;
+            }
+            $vals[$k] = $k === 'calc_excluded' ? ((int)$v === 1 ? 1 : 0) : ($v === null || trim((string)$v) === '' ? null : Helpers::strSub(trim((string)$v), 0, match ($k) {
+                'source_ref' => 190, 'confidence_tier' => 1, 'ext_key' => 64, default => 20,
+            }));
+        }
+        return $vals;
+    }
+
+    /**
+     * @param array<string, mixed> $data typed values (a posted form passes only this)
+     * @param array<string, mixed> $source source fields of an imported row (SOURCE_COLUMNS, migration 015) — set by code only
+     */
+    public function addTrenchRow(int $workOrderId, array $data, array $source = []): int
     {
         // Typed values: the one server-side number check (Helpers::parseUserNumber) — a bad value is refused with a
         // clear message (InvalidArgumentException) before anything is written, never cast to a wrong number.
@@ -122,16 +211,19 @@ final class TrenchCalcEngine
         $len = Helpers::parseUserNumber($data['length_m'] ?? null, 'الطول (م)') ?? 0.0;
         $pw  = Helpers::parseUserNumber($data['protected_width'] ?? null, 'عرض الشارع المصان (م)') ?? 0.0;
         $tw  = Helpers::parseUserNumber($data['tile_width'] ?? null, 'عرض البلاط (م)') ?? 0.0;
+        $src = $this->sourceValues($source);
+        $srcCols = $src === [] ? '' : ', ' . implode(', ', array_keys($src));
+        $srcVals = $src === [] ? '' : ', :s_' . implode(', :s_', array_keys($src));
         $stmt = $this->pdo->prepare("
             INSERT INTO wo_trench_rows (
                 work_order_id, street_layer, soil_type, lv_cables, mv_cables,
-                length_m, protected_width, use_paver, tile_width, tile_type, notes
+                length_m, protected_width, use_paver, tile_width, tile_type, notes{$srcCols}
             ) VALUES (
                 :wo_id, :layer, :soil, :lv, :mv,
-                :len, :pwidth, :paver, :twidth, :ttype, :notes
+                :len, :pwidth, :paver, :twidth, :ttype, :notes{$srcVals}
             )
         ");
-        $stmt->execute([
+        $params = [
             ':wo_id'  => $workOrderId,
             ':layer'  => (string)($data['street_layer'] ?? 'إسفلتي رئيسي / فرعي'),
             ':soil'   => (string)($data['soil_type'] ?? 'عاديه'),
@@ -143,8 +235,95 @@ final class TrenchCalcEngine
             ':twidth' => max(0.0, round($tw, 2)),
             ':ttype'  => (string)($data['tile_type'] ?? ''),
             ':notes'  => trim((string)($data['notes'] ?? '')) ?: null,
-        ]);
+        ];
+        foreach ($src as $k => $v) {
+            $params[':s_' . $k] = $v;
+        }
+        $stmt->execute($params);
         return (int)$this->pdo->lastInsertId();
+    }
+
+    /**
+     * Rewrites an imported row in place (same id) with new typed values and source fields — a new revision of the same
+     * source segment (ext_key). Same number checks as addTrenchRow. Returns true when a column changed.
+     *
+     * @param array<string, mixed> $data
+     * @param array<string, mixed> $source
+     */
+    public function updateTrenchRow(int $workOrderId, int $rowId, array $data, array $source = []): bool
+    {
+        $lv  = (int)(Helpers::parseUserNumber($data['lv_cables'] ?? null, 'عدد كابلات الجهد المنخفض', false, true) ?? 0);
+        $mv  = (int)(Helpers::parseUserNumber($data['mv_cables'] ?? null, 'عدد كابلات الجهد المتوسط', false, true) ?? 0);
+        $len = Helpers::parseUserNumber($data['length_m'] ?? null, 'الطول (م)') ?? 0.0;
+        $pw  = Helpers::parseUserNumber($data['protected_width'] ?? null, 'عرض الشارع المصان (م)') ?? 0.0;
+        $tw  = Helpers::parseUserNumber($data['tile_width'] ?? null, 'عرض البلاط (م)') ?? 0.0;
+        $set = 'street_layer = :layer, soil_type = :soil, lv_cables = :lv, mv_cables = :mv, length_m = :len, protected_width = :pwidth,
+                use_paver = :paver, tile_width = :twidth, tile_type = :ttype, notes = :notes';
+        $params = [
+            ':layer'  => (string)($data['street_layer'] ?? 'إسفلتي رئيسي / فرعي'),
+            ':soil'   => (string)($data['soil_type'] ?? 'عاديه'),
+            ':lv'     => max(0, $lv),
+            ':mv'     => max(0, $mv),
+            ':len'    => max(0.0, round($len, 2)),
+            ':pwidth' => max(0.0, round($pw, 2)),
+            ':paver'  => !empty($data['use_paver']) ? 1 : 0,
+            ':twidth' => max(0.0, round($tw, 2)),
+            ':ttype'  => (string)($data['tile_type'] ?? ''),
+            ':notes'  => trim((string)($data['notes'] ?? '')) ?: null,
+            ':id'     => $rowId,
+            ':wo'     => $workOrderId,
+        ];
+        foreach ($this->sourceValues($source) as $k => $v) {
+            $set .= ", {$k} = :s_{$k}";
+            $params[':s_' . $k] = $v;
+        }
+        $stmt = $this->pdo->prepare("UPDATE wo_trench_rows SET {$set} WHERE id = :id AND work_order_id = :wo");
+        $stmt->execute($params);
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Includes / excludes one row from the quantities (calc_excluded, migration 015). Returns true when it changed.
+     * The caller recalculates (calculateAndSyncBoq) and logs the audit event.
+     */
+    public function setCalcExcluded(int $workOrderId, int $rowId, bool $excluded): bool
+    {
+        if (!$this->hasSourceColumns()) {
+            throw new \RuntimeException('أعمدة مصدر صف الحفر مش موجودة: طبّق migration 015 الأول.');
+        }
+        $stmt = $this->pdo->prepare('UPDATE wo_trench_rows SET calc_excluded = :x WHERE id = :id AND work_order_id = :wo');
+        $stmt->execute([':x' => $excluded ? 1 : 0, ':id' => $rowId, ':wo' => $workOrderId]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Archive-before-remove of one trench row (RowArchive, migration 011): the full row goes to wo_trench_rows_archive
+     * with the reason, then the row is removed — one transaction (or the caller's). `$migration` set = system run
+     * (no user as archiver). Returns the archived row, or null when it no longer exists on that order.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function archiveTrenchRow(int $workOrderId, int $rowId, string $reason, ?int $userId = null, ?string $migration = null): ?array
+    {
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $row = (new RowArchive($this->pdo))->archive('wo_trench_rows', $rowId, $workOrderId, $reason, $userId, $migration);
+            if ($row !== null) {
+                $this->deleteTrenchRow($workOrderId, $rowId);
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $row;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /** source_ref prefix of the BOQ rows generated by calculateAndSyncBoq (the only rows it may replace). */
@@ -194,17 +373,23 @@ final class TrenchCalcEngine
 
     /**
      * P0-1: drop repeated copies of the same auto-extracted sketch row (the same extraction pushed twice).
-     * Manually entered rows are never touched.
+     * Manually entered rows are never touched. Rows excluded from the calculation (calc_excluded, migration 015) are
+     * dropped too (listed in excluded_ids, not as duplicates).
      *
      * @param array<int, array<string, mixed>> $rows
-     * @return array{rows: array<int, array<string, mixed>>, duplicate_ids: array<int, int>}
+     * @return array{rows: array<int, array<string, mixed>>, duplicate_ids: array<int, int>, excluded_ids: array<int, int>}
      */
     public static function dedupeAutoRows(array $rows): array
     {
         $seen = [];
         $kept = [];
         $dups = [];
+        $excluded = [];
         foreach ($rows as $idx => $r) {
+            if (self::isCalcExcluded($r)) {
+                $excluded[] = (int)($r['id'] ?? 0);
+                continue;
+            }
             if (self::isAutoExtracted($r)) {
                 // Tagged rows: same source tag = same segment (different tags are always kept).
                 // Untagged legacy rows: same geometry as an earlier auto row. Safe because one sketch push
@@ -221,7 +406,7 @@ final class TrenchCalcEngine
             }
             $kept[$idx] = $r; // keep original position so formula row numbers match the trench table
         }
-        return ['rows' => $kept, 'duplicate_ids' => $dups];
+        return ['rows' => $kept, 'duplicate_ids' => $dups, 'excluded_ids' => $excluded];
     }
 
     /**
@@ -401,7 +586,7 @@ final class TrenchCalcEngine
      * Every generated row records the trench rows it was computed from (wo_boq_items.derived_from, migration 013) — the
      * notes are truncated, so they are never the source of truth.
      *
-     * @return array{generated:int, duplicates_skipped?: array<int, int>, archived?: list<array<string, mixed>>, review_carried?: list<array{old_id:int, new_id:int, item_code:string, inherited:bool, reason:string}>, review_not_carried?: list<array{old_id:int, new_id:int, item_code:string, reason:string}>}
+     * @return array{generated:int, duplicates_skipped?: array<int, int>, excluded?: array<int, int>, archived?: list<array<string, mixed>>, review_carried?: list<array{old_id:int, new_id:int, item_code:string, inherited:bool, reason:string}>, review_not_carried?: list<array{old_id:int, new_id:int, item_code:string, reason:string}>}
      */
     public function calculateAndSyncBoq(int $workOrderId, int $userId, ?string $migration = null): array
     {
@@ -417,6 +602,7 @@ final class TrenchCalcEngine
         $dedup = self::dedupeAutoRows($rows);
         $rows = $dedup['rows'];
         $duplicateRowIds = $dedup['duplicate_ids'];
+        $excludedRowIds = $dedup['excluded_ids']; // migration 015: rows not included in the calculation
 
         $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
         $orderStmt->execute([':id' => $workOrderId]);
@@ -532,7 +718,7 @@ final class TrenchCalcEngine
             throw $e;
         }
 
-        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried];
+        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'excluded' => $excludedRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried];
     }
 
     /**
@@ -816,6 +1002,9 @@ final class TrenchCalcEngine
         };
 
         foreach ($rows as $idx => $r) {
+            if (self::isCalcExcluded($r)) { // migration 015: a row the user has not included yet never counts
+                continue;
+            }
             $rowNum = $idx + 1;
             $tid    = (int)($r['id'] ?? 0);
             $layer  = (string)$r['street_layer'];

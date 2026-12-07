@@ -79,16 +79,19 @@ $pendingSteps = @(
     'database\migrations\013_trench_review_inheritance.php --dry-run',
     'database\migrations\013_trench_review_inheritance.php',
     'database\migrations\014_site_answer_trench_overlap_rule.php --dry-run',
-    'database\migrations\014_site_answer_trench_overlap_rule.php'
+    'database\migrations\014_site_answer_trench_overlap_rule.php',
+    'database\migrations\015_trench_row_source.php --dry-run',
+    'database\migrations\015_trench_row_source.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
 # Remove a step from this list once scripts\apply_phase1.ps1 has applied it to live mi_pro.
-#   RN-016 item 3 / OR-32: 013 (a trench row regenerated from the same source and rule inherits the human review,
-#   wo_boq_items.derived_from, paver on protected asphalt only) - its dry-run on the clone of live plans 8 inherited rows on 172 (on mipro_preapply 011 now carries them itself).
-#   Review 2026-12-07: 014 (rule V-39 - a site answer's row and a trench-generated row on the same item are both billed:
-#   warning only; registers the rule, re-evaluates flagged open orders - 0 on the clone of live).
-$notYetLive = @('database\migrations\013_trench_review_inheritance.php', 'database\migrations\014_site_answer_trench_overlap_rule.php')
+#   013 (RN-016 item 3 / OR-32) and 014 (V-39) were applied to live mi_pro on 2026-12-07 01:22
+#   (docs\reports\phase1_step13_apply.md): removed from this list - the clone carries them, so they only re-run for
+#   idempotency. Their first-apply dry-run on the clone stays recorded in docs\reports\migration013_mipro_test_dryrun.md.
+#   RN-023 / RN-031: 015 (wo_trench_rows source columns: source_ref, confidence_tier, ext_key UNIQUE per order, mv_size,
+#   lv_size, calc_excluded - schema only; written by the segment-review importer scripts\import_horus_review.php).
+$notYetLive = @('database\migrations\015_trench_row_source.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
@@ -136,6 +139,11 @@ try {
     $env:MIPRO_DB_NAME = $testDb
     & "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$preApplyDb``;"
 }
+
+# --- 2c'. The clone's stored rule findings are aligned with TODAY first (tests\RefreshClockRules.php): D-14 carries a
+#          day count, so warnings stored on live on an earlier calendar day would make a rule re-evaluating re-run
+#          (011 / 013) report calendar drift as a change. Same-day findings keep their rows.
+$null = Invoke-Step 'tests\RefreshClockRules.php' $testDb
 
 # --- 2d. Applied state: every migration of the list re-runs on the clone of live and must change NO data
 #         (per-table checksum before/after, and every change counter in its summary line = 0). import_olap upserts the

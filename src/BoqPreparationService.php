@@ -217,7 +217,7 @@ final class BoqPreparationService
         $trenchRows = $this->trenchCalc->listTrenchRows($workOrderId);
 
         if ($this->smartEngine !== null && $orderRow !== []) {
-            $this->smartEngine->autoFillOrderMetadata($orderRow, $ocrResults, $materials, $trenchRows);
+            $this->smartEngine->autoFillOrderMetadata($orderRow, $ocrResults, $materials, TrenchCalcEngine::calcRows($trenchRows));
             $woStmt->execute([':id' => $workOrderId]);
             $orderRow = $woStmt->fetch() ?: $orderRow;
         }
@@ -261,7 +261,7 @@ final class BoqPreparationService
                 $this->boqRepo->listByOrder($workOrderId),
                 $materials,
                 [],
-                $trenchRows,
+                TrenchCalcEngine::calcRows($trenchRows), // migration 015: excluded rows count in nothing
                 $ocrResults
             );
             if ($suggList !== []) {

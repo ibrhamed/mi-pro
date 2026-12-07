@@ -448,7 +448,7 @@ final class SiteQuestionService
             $order,
             $boqItems,
             $matStmt->fetchAll(),
-            $trenchStmt->fetchAll(),
+            TrenchCalcEngine::calcRows($trenchStmt->fetchAll()), // migration 015: excluded rows count in nothing
             $ocrStmt->fetchAll(),
             $qtyStmt->fetchAll(),
             $trenchCalc->getDrawingCounts($workOrderId)
