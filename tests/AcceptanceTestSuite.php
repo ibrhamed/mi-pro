@@ -540,5 +540,102 @@ reportAc(
         count($rvChecked), implode(',', $rvChecked), $rvDirty !== [] ? ' DIRTY: ' . implode(',', $rvDirty) : '', $prodHidden && $devShown ? 'YES' : 'NO')
 );
 
+// =========================================================================
+// AC-15 (RN-043 §3): removing a trench row / BOQ item from the UI = ARCHIVE — the row leaves its table, sits in
+// *_archive with archived_by = the user and the reason («سبب الحذف», empty = «حذف من الواجهة»), one data.row_archived
+// audit event; on an approved (locked) order the removal is refused and the row stays.
+// =========================================================================
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '990000015'")->execute();
+$ac15Id = $woRepo->create(['wo_number' => '990000015', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'جدة — AC-15'], $adminId);
+$ac15Tr = $trenchCalc->addTrenchRow($ac15Id, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 40.0]);
+$ac15Tr2 = $trenchCalc->addTrenchRow($ac15Id, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 2, 'mv_cables' => 0, 'length_m' => 25.0]);
+$ac15Item = ['contract_item_id' => null, 'item_code' => '304010101', 'description' => 'تمديد كابل جهد منخفض (AC-15)', 'unit' => 'M', 'quantity' => 10.0,
+    'contractor_unit_price' => 5.0, 'consultant_unit_price' => 1.0, 'source' => 'manual', 'source_ref' => 'AC-15'];
+$ac15Bi = $boqRepo->addItem($ac15Id, $ac15Item, $adminId);
+$ac15Bi2 = $boqRepo->addItem($ac15Id, ['quantity' => 3.0] + $ac15Item, $adminId);
+$ac15Ck = tempnam(sys_get_temp_dir(), 'ac15_');
+$ac15Lg = httpCall($baseUrl . '/login', $ac15Ck);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ac15Lg['body'], $ac15Lm);
+httpCall($baseUrl . '/login', $ac15Ck, ['_csrf_token' => $ac15Lm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$ac15Csrf = static function (string $tab) use ($baseUrl, $ac15Ck, $ac15Id): array {
+    $page = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=' . $tab, $ac15Ck);
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $page['body'], $cm);
+    return [$cm[1] ?? '', $page['body']];
+};
+$ac15Count = static fn(string $sql): int => (int)$pdo->query($sql)->fetchColumn();
+$ac15Arch = static function (string $table, int $id) use ($pdo, $ac15Id): array {
+    return $pdo->query("SELECT archived_by, reason, migration FROM {$table}_archive WHERE work_order_id = {$ac15Id} AND original_id = {$id}")->fetchAll();
+};
+$ac15Aud = static function (int $id, string $table) use ($pdo, $ac15Id): array {
+    $rows = $pdo->query("SELECT actor_id, before_json, after_json, reason FROM audit_events WHERE work_order_id = {$ac15Id} AND event_type = 'data.row_archived' ORDER BY id")->fetchAll();
+    return array_values(array_filter($rows, static function (array $r) use ($id, $table): bool {
+        $a = json_decode((string)$r['after_json'], true);
+        return ($a['table'] ?? '') === $table && (int)($a['original_id'] ?? 0) === $id;
+    }));
+};
+// (a) trench row, with a typed reason
+[$ac15Tok, $ac15QBody] = $ac15Csrf('quantities');
+$ac15Reason = 'AC-15: صف مكرر من الكروكي';
+$ac15P1 = httpCall($baseUrl . '/orders/' . $ac15Id . '/trench/' . $ac15Tr . '/delete', $ac15Ck, ['_csrf_token' => $ac15Tok, 'reason' => $ac15Reason]);
+$ac15Flash = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=quantities', $ac15Ck)['body'];
+$ac15TA = $ac15Arch('wo_trench_rows', $ac15Tr);
+$ac15TE = $ac15Aud($ac15Tr, 'wo_trench_rows');
+$ac15TBefore = json_decode((string)($ac15TE[0]['before_json'] ?? ''), true);
+$ac15aOk = $ac15P1['code'] === 302 && str_contains($ac15QBody, 'name="reason"') && str_contains($ac15Flash, 'اتأرشف الصف (مش اتمسح نهائياً)')
+    && $ac15Count("SELECT COUNT(*) FROM wo_trench_rows WHERE id = {$ac15Tr}") === 0
+    && count($ac15TA) === 1 && (int)$ac15TA[0]['archived_by'] === $adminId && $ac15TA[0]['reason'] === $ac15Reason && $ac15TA[0]['migration'] === null
+    && count($ac15TE) === 1 && (int)$ac15TE[0]['actor_id'] === $adminId && $ac15TE[0]['reason'] === $ac15Reason
+    && (int)($ac15TBefore['id'] ?? 0) === $ac15Tr && abs((float)($ac15TBefore['length_m'] ?? 0) - 40.0) < 0.001
+    && str_contains((string)$ac15TE[0]['after_json'], 'wo_trench_rows_archive');
+// (b) BOQ item, reason left empty → «حذف من الواجهة»; totals recalculated
+[$ac15Tok] = $ac15Csrf('boq');
+$ac15P2 = httpCall($baseUrl . '/orders/' . $ac15Id . '/boq/' . $ac15Bi . '/delete', $ac15Ck, ['_csrf_token' => $ac15Tok, 'reason' => '']);
+$ac15BA = $ac15Arch('wo_boq_items', $ac15Bi);
+$ac15BE = $ac15Aud($ac15Bi, 'wo_boq_items');
+$ac15Total = (float)$pdo->query("SELECT contractor_total FROM work_orders WHERE id = {$ac15Id}")->fetchColumn();
+$ac15bOk = $ac15P2['code'] === 302 && $ac15Count("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$ac15Bi}") === 0
+    && count($ac15BA) === 1 && (int)$ac15BA[0]['archived_by'] === $adminId && $ac15BA[0]['reason'] === 'حذف من الواجهة'
+    && count($ac15BE) === 1 && (int)$ac15BE[0]['actor_id'] === $adminId && $ac15BE[0]['reason'] === 'حذف من الواجهة'
+    && str_contains((string)$ac15BE[0]['after_json'], 'wo_boq_items_archive') && abs($ac15Total - 15.0) < 0.01;
+// (d) review L5 / L4: no CSRF token → refused; a role without orders.edit (finance) sees no delete button and gets 403
+$ac15NoCsrf = httpCall($baseUrl . '/orders/' . $ac15Id . '/trench/' . $ac15Tr2 . '/delete', $ac15Ck, ['reason' => 'AC-15 من غير CSRF']);
+$pdo->prepare("DELETE FROM users WHERE username = 'ac15_fin'")->execute();
+Auth::createUser($pdo, 'مالية قبول AC-15', 'ac15_fin', 'Ac15Pass#1', 'finance');
+$ac15FinCk = tempnam(sys_get_temp_dir(), 'ac15f_');
+$ac15FinLg = httpCall($baseUrl . '/login', $ac15FinCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ac15FinLg['body'], $ac15FinLm);
+httpCall($baseUrl . '/login', $ac15FinCk, ['_csrf_token' => $ac15FinLm[1] ?? '', 'username' => 'ac15_fin', 'password' => 'Ac15Pass#1']);
+$ac15FinQ = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=quantities', $ac15FinCk);
+$ac15FinB = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=boq', $ac15FinCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ac15FinQ['body'], $ac15FinCm);
+$ac15FinP1 = httpCall($baseUrl . '/orders/' . $ac15Id . '/trench/' . $ac15Tr2 . '/delete', $ac15FinCk, ['_csrf_token' => $ac15FinCm[1] ?? '', 'reason' => 'AC-15 مالية']);
+$ac15FinP2 = httpCall($baseUrl . '/orders/' . $ac15Id . '/boq/' . $ac15Bi2 . '/delete', $ac15FinCk, ['_csrf_token' => $ac15FinCm[1] ?? '', 'reason' => 'AC-15 مالية']);
+@unlink($ac15FinCk);
+$pdo->prepare("DELETE FROM users WHERE username = 'ac15_fin'")->execute();
+$ac15dOk = $ac15NoCsrf['code'] === 302 && $ac15FinQ['code'] === 200 && $ac15FinB['code'] === 200
+    && !str_contains($ac15FinQ['body'], '/trench/' . $ac15Tr2 . '/delete') && !str_contains($ac15FinB['body'], '/boq/' . $ac15Bi2 . '/delete')
+    && ($ac15FinCm[1] ?? '') !== '' && $ac15FinP1['code'] === 403 && $ac15FinP2['code'] === 403
+    && $ac15Count("SELECT COUNT(*) FROM wo_trench_rows WHERE id = {$ac15Tr2}") === 1 && $ac15Count("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$ac15Bi2}") === 1
+    && $ac15Arch('wo_trench_rows', $ac15Tr2) === [] && $ac15Arch('wo_boq_items', $ac15Bi2) === [];
+// (c) approved (locked) order → both removals refused, rows stay, nothing archived
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $ac15Id]);
+[$ac15Tok] = $ac15Csrf('quantities');
+$ac15P3 = httpCall($baseUrl . '/orders/' . $ac15Id . '/trench/' . $ac15Tr2 . '/delete', $ac15Ck, ['_csrf_token' => $ac15Tok, 'reason' => 'AC-15 مقفل']);
+$ac15LockMsg = str_contains(httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=quantities', $ac15Ck)['body'], TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+[$ac15Tok] = $ac15Csrf('boq');
+$ac15P4 = httpCall($baseUrl . '/orders/' . $ac15Id . '/boq/' . $ac15Bi2 . '/delete', $ac15Ck, ['_csrf_token' => $ac15Tok, 'reason' => 'AC-15 مقفل']);
+$ac15cOk = $ac15P3['code'] === 302 && $ac15P4['code'] === 302 && $ac15LockMsg
+    && $ac15Count("SELECT COUNT(*) FROM wo_trench_rows WHERE id = {$ac15Tr2}") === 1 && $ac15Count("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$ac15Bi2}") === 1
+    && $ac15Arch('wo_trench_rows', $ac15Tr2) === [] && $ac15Arch('wo_boq_items', $ac15Bi2) === [];
+@unlink($ac15Ck);
+reportAc('AC-15', $ac15aOk && $ac15bOk && $ac15cOk && $ac15dOk, sprintf('RN-043 §3 UI delete = archive: trench row %s, BOQ item %s, approved order refused %s, no CSRF / finance (no orders.edit) %s',
+    $ac15aOk ? 'archived (archived_by + reason + data.row_archived)' : 'FAIL ' . json_encode([$ac15P1['code'], $ac15TA, $ac15TE], JSON_UNESCAPED_UNICODE),
+    $ac15bOk ? 'archived («حذف من الواجهة», totals 15.00)' : 'FAIL ' . json_encode([$ac15P2['code'], $ac15BA, $ac15BE, $ac15Total], JSON_UNESCAPED_UNICODE),
+    $ac15cOk ? 'rows kept' : 'FAIL ' . json_encode([$ac15P3['code'], $ac15P4['code']]),
+    $ac15dOk ? 'refused (302 / no button / 403), rows kept' : 'FAIL ' . json_encode([$ac15NoCsrf['code'], $ac15FinQ['code'], $ac15FinB['code'], $ac15FinP1['code'], $ac15FinP2['code']])));
+$pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $ac15Id]);
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $ac15Id]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac15Id]);
+
 echo "\n=== ACCEPTANCE SUITE SUMMARY: {$passed} PASSED / {$failed} FAILED ===\n";
 exit($failed === 0 ? 0 : 1);

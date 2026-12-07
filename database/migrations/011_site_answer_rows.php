@@ -319,8 +319,8 @@ try {
             $exception($tw, $twNumber, "trench #{$rowId}", $why . ' — ما اتلمسش');
             continue;
         }
-        $archiver->archive('wo_trench_rows', $rowId, $tw, $p['reason'] . ' (order172_trench_review.md)', null, '011');
-        $trench->deleteTrenchRow($tw, $rowId);
+        // RN-043 §3: archive copy + removal through the one public path (same result as archive + raw delete before)
+        $trench->archiveTrenchRow($tw, $rowId, $p['reason'] . ' (order172_trench_review.md)', null, '011');
         $r['archived_trench'][] = ['id' => $rowId, 'fp' => $fp, 'reason' => $p['reason']];
         $audit->log($tw, 'data.trench_row_archived', null, 'system',
             ['row_id' => $rowId, 'street_layer' => $row['street_layer'], 'length_m' => $row['length_m'], 'mv_cables' => $row['mv_cables'], 'notes' => $row['notes']],

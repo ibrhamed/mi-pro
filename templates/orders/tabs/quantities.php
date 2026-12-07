@@ -368,9 +368,10 @@ $typeScenario = $typeScenario ?? null;
                                                 <button type="submit" class="btn btn-secondary btn-sm"><?= $trExcluded ? 'دخّله في الحساب' : 'شيله من الحساب' ?></button>
                                             </form>
                                         <?php endif; ?>
-                                        <?php if (!$isLocked): ?>
-                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/' . (int)$tr['id'] . '/delete')) ?>" style="margin:0;">
+                                        <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/' . (int)$tr['id'] . '/delete')) ?>" style="margin:0;" onsubmit="return confirm('الصف هيتأرشف (مش هيتمسح نهائياً). تكمل؟');">
                                                 <?= Security::csrfField() ?>
+                                                <input type="text" name="reason" maxlength="500" class="input input-compact" style="margin-bottom:0.2rem;" placeholder="سبب الحذف (اختياري)" aria-label="سبب الحذف (اختياري)">
                                                 <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
                                             </form>
                                         <?php endif; ?>

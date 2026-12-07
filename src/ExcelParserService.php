@@ -666,9 +666,10 @@ final class ExcelParserService
 
     /**
      * Pushes all wo_qty_calc_rows into wo_boq_items priced from contract_items according to order contract year (2026/2021).
-     * Deduplicates previous 'calc_excel' rows so re-running never creates duplicate lines.
+     * Deduplicates previous 'calc_excel' rows so re-running never creates duplicate lines (archived, RN-043 §3).
+     * `unchanged` = the unverified calc_excel rows were already exactly these (nothing archived / added).
      *
-     * @return array{added:int,unmatched:int}
+     * @return array{added:int,unmatched:int,unchanged?:bool}
      */
     public function syncQtyCalcToBoq(int $workOrderId, int $userId): array
     {
@@ -681,59 +682,76 @@ final class ExcelParserService
             return ['added' => 0, 'unmatched' => 0];
         }
 
-        // Remove previous unverified calc_excel items to avoid duplicates on re-sync
-        $this->pdo->prepare("DELETE FROM wo_boq_items WHERE work_order_id = :wo AND source = 'calc_excel' AND verification_state = 'auto_extracted'")
-            ->execute([':wo' => $workOrderId]);
-
-        $pricing = new PricingService($this->catalogRepo);
-        $added = 0;
-        $unmatched = 0;
-
-        foreach ($qtyRows as $row) {
-            // [UDS] rows represent the planned estimate baseline (used by D-16/D-16B), never duplicate executed BOQ items
-            if (str_starts_with((string)($row['notes'] ?? ''), '[UDS]')) {
-                continue;
-            }
-            $qty = (float)$row['calc_qty'];
-            if ($qty <= 0) {
-                continue;
-            }
-
-            $code = (string)$row['item_code'];
-            $resolved = $pricing->resolveItemForOrder($code, $order, (string)$row['description'], (string)$row['unit']);
-
-            if ($resolved['found']) {
-                $this->boqRepo->addItem($workOrderId, [
-                    'contract_item_id'      => $resolved['catalog_id'],
-                    'item_code'             => $resolved['target_code'],
-                    'description'           => $resolved['description'] ?? (string)$row['description'],
-                    'unit'                  => $resolved['unit'] ?? (string)$row['unit'],
-                    'quantity'              => $qty,
-                    'contractor_unit_price' => $resolved['contractor_price'],
-                    'consultant_unit_price' => $resolved['consultant_price'],
-                    'source'                => 'calc_excel',
-                    'source_ref'            => 'نموذج حساب الكميات (قائمة ' . $resolved['price_year'] . ')',
-                    'notes'                 => 'مرحل تلقائياً من نموذج حساب الكميات — بانتظار التأكيد البشري',
-                ], $userId);
-            } else {
-                $unmatched++;
-                $this->boqRepo->addItem($workOrderId, [
-                    'contract_item_id'      => null,
-                    'item_code'             => $code,
-                    'description'           => (string)$row['description'],
-                    'unit'                  => (string)$row['unit'],
-                    'quantity'              => $qty,
-                    'contractor_unit_price' => null,
-                    'consultant_unit_price' => null,
-                    'source'                => 'calc_excel',
-                    'source_ref'            => 'نموذج حساب الكميات (غير موجود بالكتالوج)',
-                    'notes'                 => 'بند غير موجود بكتالوج العقد — السعر ناقص (NULL) ويرجى تسعيره',
-                ], $userId);
-            }
-            $added++;
+        // M4 (RN-043 §3 review): archive of the old rows + the new rows = ONE transaction (or the caller's). The previous
+        // unverified calc_excel items are replaced (no duplicates on re-sync): each one archived first (never a raw delete),
+        // one audit event data.row_archived with the ids; the same set again = nothing archived / added (replaceRows).
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
         }
+        try {
+            $oldStmt = $this->pdo->prepare("SELECT id FROM wo_boq_items WHERE work_order_id = :wo AND source = 'calc_excel' AND verification_state = 'auto_extracted' ORDER BY id");
+            $oldStmt->execute([':wo' => $workOrderId]);
+            $pricing = new PricingService($this->catalogRepo);
+            $added = 0;
+            $unmatched = 0;
+            $rep = $this->boqRepo->replaceRows($workOrderId, array_map('intval', $oldStmt->fetchAll(PDO::FETCH_COLUMN)), function () use ($qtyRows, $pricing, $order, $workOrderId, $userId, &$added, &$unmatched): array {
+                $ids = [];
+                foreach ($qtyRows as $row) {
+                    // [UDS] rows represent the planned estimate baseline (used by D-16/D-16B), never duplicate executed BOQ items
+                    if (str_starts_with((string)($row['notes'] ?? ''), '[UDS]')) {
+                        continue;
+                    }
+                    $qty = (float)$row['calc_qty'];
+                    if ($qty <= 0) {
+                        continue;
+                    }
 
-        return ['added' => $added, 'unmatched' => $unmatched];
+                    $code = (string)$row['item_code'];
+                    $resolved = $pricing->resolveItemForOrder($code, $order, (string)$row['description'], (string)$row['unit']);
+
+                    if ($resolved['found']) {
+                        $ids[] = $this->boqRepo->addItem($workOrderId, [
+                            'contract_item_id'      => $resolved['catalog_id'],
+                            'item_code'             => $resolved['target_code'],
+                            'description'           => $resolved['description'] ?? (string)$row['description'],
+                            'unit'                  => $resolved['unit'] ?? (string)$row['unit'],
+                            'quantity'              => $qty,
+                            'contractor_unit_price' => $resolved['contractor_price'],
+                            'consultant_unit_price' => $resolved['consultant_price'],
+                            'source'                => 'calc_excel',
+                            'source_ref'            => 'نموذج حساب الكميات (قائمة ' . $resolved['price_year'] . ')',
+                            'notes'                 => 'مرحل تلقائياً من نموذج حساب الكميات — بانتظار التأكيد البشري',
+                        ], $userId);
+                    } else {
+                        $unmatched++;
+                        $ids[] = $this->boqRepo->addItem($workOrderId, [
+                            'contract_item_id'      => null,
+                            'item_code'             => $code,
+                            'description'           => (string)$row['description'],
+                            'unit'                  => (string)$row['unit'],
+                            'quantity'              => $qty,
+                            'contractor_unit_price' => null,
+                            'consultant_unit_price' => null,
+                            'source'                => 'calc_excel',
+                            'source_ref'            => 'نموذج حساب الكميات (غير موجود بالكتالوج)',
+                            'notes'                 => 'بند غير موجود بكتالوج العقد — السعر ناقص (NULL) ويرجى تسعيره',
+                        ], $userId);
+                    }
+                    $added++;
+                }
+                return $ids;
+            }, 'نموذج حساب الكميات: إعادة ترحيل — بنود calc_excel غير المؤكدة القديمة اتأرشفت قبل الترحيل من جديد', $userId);
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return ['added' => $added, 'unmatched' => $unmatched, 'unchanged' => $rep['unchanged']];
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /**

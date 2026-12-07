@@ -644,7 +644,7 @@ $adOwnLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$ad
 $adOwnArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id = {$adOwn}")->fetchColumn();
 assertTrue($adNi['action'] === 'no_item' && str_contains($adNi['message'], 'ما لوش بند تعاقدي') && $adOwnLeft === 1 && $adOwnArch === 0,
     'Review 5a: «yes» with no year code records the answer and leaves the BOQ alone — the question row is not archived (' . $adNi['action'] . ')');
-$acBoq->deleteItem($adWo21, $adOwn);
+$acBoq->archiveItem($adWo21, $adOwn, 'اختبار Review 5a: تنظيف صف الاختبار', $abAdminId);
 
 // Unknown contract year: no guessed code; the questions stay blocking, and a «yes» answer keeps blocking approval.
 $pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555520', '2026555521')")->execute();
@@ -838,8 +838,7 @@ $aeGenSql = "SELECT id, item_code, quantity, verification_state, notes, derived_
 $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
 $aeBoq->verifyAllAutoItems($aeWo, $abAdminId);
 $aeG1 = array_column($pdo->query($aeGenSql)->fetchAll(), null, 'item_code');
-$aeArch->archive('wo_trench_rows', $aeB, $aeWo, 'اختبار 013: صف مكرر', null, null);
-$aeTrench->deleteTrenchRow($aeWo, $aeB);
+$aeTrench->archiveTrenchRow($aeWo, $aeB, 'اختبار 013: صف مكرر', null, null);
 $aeC2 = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
 $aeG2 = $pdo->query($aeGenSql)->fetchAll();
 $aeInhOk = $aeG2 !== [] && count($aeG2) === count($aeG1);
@@ -858,7 +857,8 @@ assertTrue($aeG3 !== [] && array_unique(array_column($aeG3, 'verification_state'
     && count($aeC3['review_not_carried']) === count($aeG3) && str_contains((string)$aeC3['review_not_carried'][0]['reason'], "صف حفر جديد بيساهم في الكمية: #{$aeC}"),
     'RN-016: a NEW trench row in the quantity → no inheritance, the rows stay unreviewed for the user (' . json_encode($aeC3['review_not_carried'], JSON_UNESCAPED_UNICODE) . ')');
 $aeBoq->verifyAllAutoItems($aeWo, $abAdminId);
-$aeTrench->deleteTrenchRow($aeWo, $aeC); // removed WITHOUT archive
+// removed WITHOUT archive (as row 237 on live): raw SQL here on purpose — the app has no public raw-delete path (RN-043 §3)
+$pdo->prepare('DELETE FROM wo_trench_rows WHERE id = :id AND work_order_id = :wo')->execute([':id' => $aeC, ':wo' => $aeWo]);
 $aeC4 = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
 $aeG4 = $pdo->query($aeGenSql)->fetchAll();
 assertTrue(array_unique(array_column($aeG4, 'verification_state')) === ['auto_extracted'] && $aeC4['review_carried'] === [] && str_contains((string)($aeC4['review_not_carried'][0]['reason'] ?? ''), "صف الحفر #{$aeC} اتشال من غير أرشفة"),
@@ -879,8 +879,7 @@ foreach ($aeG5 as $g) {
 }
 $aeEditFull = $pdo->query('SELECT * FROM wo_boq_items WHERE id = ' . (int)($aeEdit['id'] ?? 0))->fetch();
 $aeBoq->updateItem($aeWo, (int)$aeEditFull['id'], (float)$aeEditFull['quantity'] + 5.0, (float)$aeEditFull['contractor_unit_price'], (float)$aeEditFull['consultant_unit_price'], 'تعديل يدوي للكمية', $abAdminId);
-$aeArch->archive('wo_trench_rows', $aeD, $aeWo, 'اختبار 013: صف مكرر', null, null);
-$aeTrench->deleteTrenchRow($aeWo, $aeD);
+$aeTrench->archiveTrenchRow($aeWo, $aeD, 'اختبار 013: صف مكرر', null, null);
 $aeC5 = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
 $aeG6 = array_column($pdo->query($aeGenSql)->fetchAll(), null, 'item_code');
 $aeEditCode = (string)$aeEditFull['item_code'];
@@ -894,6 +893,33 @@ foreach ($aeG6 as $code => $g) {
 assertTrue($aeEditFull !== false && isset($aeG6[$aeEditCode]) && $aeG6[$aeEditCode]['verification_state'] === 'auto_extracted' && count($aeNc5) === 1
     && str_contains((string)$aeNc5[0]['reason'], 'الصف القديم اتعدل يدوياً') && count($aeG6) > 1 && $aeOthersOk,
     'Review HIGH: a reviewed row whose quantity the user edited by hand (updateItem) is not inherited by its regenerated row (stays auto_extracted, reason «الصف القديم اتعدل يدوياً»); the untouched rows still inherit (' . json_encode([$aeEditCode, $aeC5['review_not_carried'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// RN-043 §3 review M3 (conservative): a duplicate trench row a USER archived from the UI (archived_by set, no migration) is a
+// human decision on the quantity → the regenerated rows are NOT inherited («اتأرشف بإيد المستخدم»); the same duplicate
+// archived by a system run (migration / import) still inherits.
+$aeUserCase = static function (string $woNo, ?int $userId, ?string $migration) use ($pdo, $abWoRepo, $abAdminId, $aeTrench, $aeBoq, $aeRowA): array {
+    $pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => $woNo]);
+    $wo = $abWoRepo->create(['wo_number' => $woNo, 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار RN-043 M3 وراثة بعد أرشفة يدوية'], $abAdminId);
+    $aeTrench->addTrenchRow($wo, $aeRowA);
+    $dup = $aeTrench->addTrenchRow($wo, $aeRowA);
+    $aeTrench->calculateAndSyncBoq($wo, $abAdminId);
+    $aeBoq->verifyAllAutoItems($wo, $abAdminId);
+    $aeTrench->archiveTrenchRow($wo, $dup, 'اختبار RN-043 M3: صف مكرر', $userId, $migration);
+    $res = $aeTrench->calculateAndSyncBoq($wo, $abAdminId);
+    $states = array_unique($pdo->query("SELECT verification_state FROM wo_boq_items WHERE work_order_id = {$wo} AND source = 'rules'")->fetchAll(PDO::FETCH_COLUMN));
+    $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $wo]);
+    $pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $wo]);
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $wo]);
+    return [$dup, $res, array_values($states)];
+};
+[$aeUDup, $aeURes, $aeUStates] = $aeUserCase('2026555535', $abAdminId, null);
+[, $aeSRes, $aeSStates] = $aeUserCase('2026555536', $abAdminId, 'import_horus');
+$aeUOk = ($aeURes['review_carried'] ?? []) === [] && ($aeURes['review_not_carried'] ?? []) !== [] && $aeUStates === ['auto_extracted'];
+foreach ($aeURes['review_not_carried'] ?? [] as $r) {
+    $aeUOk = $aeUOk && str_contains((string)$r['reason'], "صف الحفر #{$aeUDup} اتأرشف بإيد المستخدم — راجع الكمية الجديدة");
+}
+$aeSInh = array_values(array_filter($aeSRes['review_carried'] ?? [], static fn($r) => $r['inherited']));
+assertTrue($aeUOk && $aeSInh !== [] && ($aeSRes['review_not_carried'] ?? []) === [] && $aeSStates === ['user_reviewed'],
+    'RN-043 §3 M3: a duplicate trench row archived by a USER (UI) → regenerated rows stay unreviewed («صف الحفر #… اتأرشف بإيد المستخدم — راجع الكمية الجديدة»); the same row archived by a system run (import_horus) → inherited (' . json_encode([$aeURes['review_not_carried'] ?? null, $aeSRes['review_carried'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
 
 // Review (HIGH): price-year change on an official OLAP header (2021 → 2026) inherits only when the old prices are catalog
 // prices; a hand-edited unit price → no inheritance. Control order: same steps without the price edit → inherited.
@@ -1731,6 +1757,179 @@ $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $aiT]
 @unlink($aiTmp . '/schema.json');
 @rmdir($aiTmp);
 echo "PASS [Suite AI - Segment review import (RN-023 / RN-031, migration 015)]: 172 = 172 A rows counted + 26 B excluded, 301010101 4,647 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035, old sketch rows archived, dry-run changes nothing, re-run = 0, B include/exclude moves the totals, manual rows refused, new revision by ext_key, mi_pro guarded, schema / WO mismatch refused.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AJ: RN-043 §3 — removing a trench / BOQ row = ARCHIVE (row 237 on live was removed with no archive, no audit)
+// (d) static: no raw DELETE on wo_trench_rows / wo_boq_items in src/ public/ scripts/ database/ outside the two PRIVATE
+//     raw helpers, each called only from its archive method; the old public raw methods are gone.
+// (e) bulk re-sync (ocr drawing rules / calc_excel) archives every replaced row + one data.row_archived audit event; the
+//     same set again changes nothing (L6); a failure half-way rolls everything back (M4). calculateAndSyncBoq logs one
+//     data.row_archived event for the rows it replaces (M2). No archive table → RuntimeException and nothing removed.
+//     The UI routes: AcceptanceTestSuite AC-15.
+// -------------------------------------------------------------------------
+$ajRawRe = '/\bDELETE\b[^;\'"]{0,40}?\bFROM\s+`?(wo_trench_rows|wo_boq_items)`?\b/i';
+$ajAllowed = ['src/BoqRepository.php::removeItemUnarchived', 'src/TrenchCalcEngine.php::removeRowUnarchived']; // sorted
+$ajFound = [];
+$ajOldNames = [];
+foreach (['src', 'public', 'scripts', 'database'] as $ajDir) {
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $ajDir, FilesystemIterator::SKIP_DOTS)) as $ajF) {
+        if (!$ajF->isFile() || strtolower($ajF->getExtension()) !== 'php') {
+            continue;
+        }
+        $ajRel = str_replace('\\', '/', substr($ajF->getPathname(), strlen($root) + 1));
+        $ajSrc = (string)file_get_contents($ajF->getPathname());
+        if (preg_match('/(->|::)(deleteTrenchRow|deleteItem)\s*\(|function\s+(deleteTrenchRow|deleteItem)\s*\(/', $ajSrc) === 1) {
+            $ajOldNames[] = $ajRel;
+        }
+        if (preg_match_all($ajRawRe, $ajSrc, $ajM, PREG_OFFSET_CAPTURE) === 0) {
+            continue;
+        }
+        foreach ($ajM[0] as [$ajTxt, $ajOff]) {
+            preg_match_all('/function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/', substr($ajSrc, 0, $ajOff), $ajFn);
+            $ajFound[] = $ajRel . '::' . (end($ajFn[1]) ?: '(top level)');
+        }
+    }
+}
+$ajTce = (string)file_get_contents($root . '/src/TrenchCalcEngine.php');
+$ajBoqSrc = (string)file_get_contents($root . '/src/BoqRepository.php');
+$ajCallers = static function (string $src, string $raw): array {
+    $out = [];
+    preg_match_all('/->' . $raw . '\s*\(/', $src, $m, PREG_OFFSET_CAPTURE);
+    foreach ($m[0] as [, $off]) {
+        preg_match_all('/function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/', substr($src, 0, $off), $fn);
+        $out[] = end($fn[1]);
+    }
+    return $out;
+};
+sort($ajFound);
+assertTrue($ajFound === $ajAllowed && $ajOldNames === []
+    && preg_match('/private function removeRowUnarchived\(/', $ajTce) === 1 && preg_match('/private function removeItemUnarchived\(/', $ajBoqSrc) === 1
+    && $ajCallers($ajTce, 'removeRowUnarchived') === ['archiveTrenchRow'] && $ajCallers($ajBoqSrc, 'removeItemUnarchived') === ['archiveItem'],
+    'RN-043 §3 (d): the only raw DELETE on wo_trench_rows / wo_boq_items in src/ public/ scripts/ database/ is inside the two PRIVATE raw helpers, each called only from archiveTrenchRow / archiveItem; deleteTrenchRow / deleteItem are gone (found ' . json_encode([$ajFound, $ajOldNames]) . ')');
+
+$ajCat = new CatalogRepository($pdo);
+$ajBoq = new BoqRepository($pdo);
+$ajTrench = new TrenchCalcEngine($pdo, $ajCat, $ajBoq);
+$ajExcel = new ExcelParserService($pdo, $ajCat, $ajBoq);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555561'")->execute();
+$ajWo = $abWoRepo->create(['wo_number' => '2026555561', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار RN-043 أرشفة جماعية'], $abAdminId);
+$ajAudit = static function (int $wo) use ($pdo): array {
+    $s = $pdo->prepare("SELECT actor_id, before_json, after_json, reason FROM audit_events WHERE work_order_id = :wo AND event_type = 'data.row_archived' ORDER BY id");
+    $s->execute([':wo' => $wo]);
+    return $s->fetchAll(PDO::FETCH_ASSOC);
+};
+$ajArch = static function (int $wo, array $ids) use ($pdo): array {
+    if ($ids === []) {
+        return [];
+    }
+    return $pdo->query('SELECT original_id, archived_by, migration, reason FROM wo_boq_items_archive WHERE work_order_id = ' . $wo . ' AND original_id IN (' . implode(',', array_map('intval', $ids)) . ') ORDER BY original_id')->fetchAll(PDO::FETCH_ASSOC);
+};
+$ajIdsOf = static function (int $wo, string $where) use ($pdo): array {
+    return array_map('intval', $pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$wo} AND {$where} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
+};
+$ajArchCount = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = {$wo}")->fetchColumn();
+// ocr (drawing-count rules D-02..D-07): a save with other counts replaces the rows — every one archived, one audit event
+$ajDc = ['lv_70_feeders' => '2', 'lv_185_feeders' => '0', 'lv_300_feeders' => '1', 'pillars_count' => '1', 'mv_500_joints' => '3', 'mv_500_terms' => '2', 'mv_tests_count' => '1'];
+$ajDc2 = ['mv_500_joints' => '4'] + $ajDc;
+$ajTrench->saveAndApplyDrawingCounts($ajWo, $ajDc, $abAdminId);
+$ajOcr1 = $ajIdsOf($ajWo, "source = 'ocr'");
+$ajTrench->saveAndApplyDrawingCounts($ajWo, $ajDc2, $abAdminId);
+$ajOcr2 = $ajIdsOf($ajWo, "source = 'ocr'");
+$ajOcrArch = $ajArch($ajWo, $ajOcr1);
+$ajOcrAud = $ajAudit($ajWo);
+$ajOcrAfter = json_decode((string)($ajOcrAud[0]['after_json'] ?? ''), true);
+assertTrue(count($ajOcr1) >= 4 && count($ajOcr2) === count($ajOcr1) && array_intersect($ajOcr1, $ajOcr2) === []
+    && array_map('intval', array_column($ajOcrArch, 'original_id')) === $ajOcr1
+    && array_unique(array_map('intval', array_column($ajOcrArch, 'archived_by'))) === [$abAdminId] && array_unique(array_column($ajOcrArch, 'migration')) === [null]
+    && str_contains((string)$ajOcrArch[0]['reason'], 'ocr') && count($ajOcrAud) === 1 && (int)$ajOcrAud[0]['actor_id'] === $abAdminId
+    && ($ajOcrAfter['table'] ?? '') === 'wo_boq_items' && ($ajOcrAfter['archived_to'] ?? '') === 'wo_boq_items_archive'
+    && ($ajOcrAfter['original_ids'] ?? null) === $ajOcr1 && (int)($ajOcrAfter['count'] ?? 0) === count($ajOcr1),
+    'RN-043 §3 (e): re-saving the drawing counts archives every replaced ocr row (' . count($ajOcr1) . ' in wo_boq_items_archive = ' . count($ajOcrArch) . ', archived_by = the user) + ONE data.row_archived audit event with the ids (' . json_encode([$ajOcr1, $ajOcr2, $ajOcrAfter]) . ')');
+// L6: the same counts again → the same rule rows → nothing archived, nothing added, no event
+$ajArchN = $ajArchCount($ajWo);
+$ajOcrSame = $ajTrench->saveAndApplyDrawingCounts($ajWo, $ajDc2, $abAdminId);
+assertTrue($ajOcrSame['unchanged'] === true && $ajIdsOf($ajWo, "source = 'ocr'") === $ajOcr2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 1,
+    'RN-043 §3 L6: saving the same drawing counts again changes nothing — same ocr row ids, 0 archived, 0 audit events (' . json_encode($ajOcrSame) . ')');
+// M4: a failure half-way (V-35 on the 4th rule row) rolls back the whole save — counts, archive and rows unchanged
+$ajCountsBefore = $pdo->query("SELECT mv_500_joints, mv_500_terms FROM wo_drawing_counts WHERE work_order_id = {$ajWo}")->fetch(PDO::FETCH_ASSOC);
+try {
+    $ajTrench->saveAndApplyDrawingCounts($ajWo, ['mv_500_terms' => '8121008', 'mv_500_joints' => '5'] + $ajDc, $abAdminId);
+    $ajM4Err = '';
+} catch (\InvalidArgumentException $e) {
+    $ajM4Err = $e->getMessage();
+}
+assertTrue(str_contains($ajM4Err, 'V-35') && $pdo->query("SELECT mv_500_joints, mv_500_terms FROM wo_drawing_counts WHERE work_order_id = {$ajWo}")->fetch(PDO::FETCH_ASSOC) == $ajCountsBefore
+    && $ajIdsOf($ajWo, "source = 'ocr'") === $ajOcr2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 1,
+    'RN-043 §3 M4: drawing counts save that fails half-way (V-35) rolls back everything — counts, archived rows, new rows, audit (' . $ajM4Err . ')');
+// calc_excel: re-sync archives the unverified auto rows only; a verified one stays
+$ajExcel->addManualQtyRow($ajWo, '304010101', 'تمديد كابل جهد منخفض 185 مم2', 'M', 100.0, 100.0);
+$ajExcel->addManualQtyRow($ajWo, '305020102', 'لحامات جهد متوسط 500 مم2', 'EA', 2.0, 2.0);
+$ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+$ajCx1 = $ajIdsOf($ajWo, "source = 'calc_excel'");
+$ajKeep = $ajCx1[0] ?? 0;
+$pdo->prepare("UPDATE wo_boq_items SET verification_state = 'user_reviewed' WHERE id = :id")->execute([':id' => $ajKeep]);
+$ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+$ajCx2 = $ajIdsOf($ajWo, "source = 'calc_excel'");
+$ajCxGone = array_values(array_diff($ajCx1, [$ajKeep]));
+$ajCxArch = $ajArch($ajWo, $ajCx1);
+$ajCxAud = $ajAudit($ajWo);
+$ajCxAfter = json_decode((string)(end($ajCxAud)['after_json'] ?? ''), true);
+assertTrue(count($ajCx1) === 2 && in_array($ajKeep, $ajCx2, true) && count($ajCx2) === 3 && array_intersect($ajCxGone, $ajCx2) === []
+    && array_map('intval', array_column($ajCxArch, 'original_id')) === $ajCxGone && (int)$ajCxArch[0]['archived_by'] === $abAdminId
+    && str_contains((string)$ajCxArch[0]['reason'], 'calc_excel') && count($ajCxAud) === 2 && ($ajCxAfter['original_ids'] ?? null) === $ajCxGone,
+    'RN-043 §3 (e): calc_excel re-sync archives the unverified rows it replaces (' . count($ajCxGone) . ' archived = ' . count($ajCxArch) . '), keeps the verified row, one more data.row_archived event (' . json_encode([$ajCx1, $ajCx2, $ajCxAfter]) . ')');
+// L6: the same quantity rows again → nothing archived / added; M4: a failing row half-way → everything rolled back
+$ajArchN = $ajArchCount($ajWo);
+$ajCxSame = $ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+$ajCxSameOk = ($ajCxSame['unchanged'] ?? false) === true && $ajIdsOf($ajWo, "source = 'calc_excel'") === $ajCx2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 2;
+$pdo->prepare("INSERT INTO wo_qty_calc_rows (work_order_id, document_id, item_code, description, unit, sketch_qty, calc_qty, notes) VALUES (:wo, NULL, '305010953', 'اختبار M4', 'EA', 8121008, 8121008, 'اختبار M4')")->execute([':wo' => $ajWo]);
+try {
+    $ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+    $ajCxErr = '';
+} catch (\InvalidArgumentException $e) {
+    $ajCxErr = $e->getMessage();
+}
+$pdo->prepare("DELETE FROM wo_qty_calc_rows WHERE work_order_id = :wo AND notes = 'اختبار M4'")->execute([':wo' => $ajWo]);
+assertTrue($ajCxSameOk && str_contains($ajCxErr, 'V-35') && $ajIdsOf($ajWo, "source = 'calc_excel'") === $ajCx2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 2,
+    'RN-043 §3 L6 / M4: calc_excel re-sync of the same rows changes nothing (0 archived, 0 events); one failing row half-way rolls the whole re-sync back (' . json_encode([$ajCxSame, $ajCxErr], JSON_UNESCAPED_UNICODE) . ')');
+// No archive table (before migration 011) → RuntimeException, NOTHING removed (the raw fallback is gone). Test DB only.
+$ajTr = $ajTrench->addTrenchRow($ajWo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 30.0]);
+$ajTrench->calculateAndSyncBoq($ajWo, $abAdminId);
+$ajGen = $ajIdsOf($ajWo, "source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'");
+$ajMsgs = [];
+$pdo->exec('RENAME TABLE wo_trench_rows_archive TO wo_trench_rows_archive_ajhold, wo_boq_items_archive TO wo_boq_items_archive_ajhold');
+try {
+    foreach ([
+        static fn() => $ajTrench->archiveTrenchRow($ajWo, $ajTr, 'اختبار RN-043', $abAdminId),
+        static fn() => $ajBoq->archiveItem($ajWo, $ajGen[0] ?? 0, 'اختبار RN-043', $abAdminId),
+        static fn() => $ajTrench->calculateAndSyncBoq($ajWo, $abAdminId),
+    ] as $ajCall) {
+        try {
+            $ajCall();
+            $ajMsgs[] = 'NO EXCEPTION';
+        } catch (\RuntimeException $e) {
+            $ajMsgs[] = $e->getMessage();
+        }
+    }
+} finally {
+    $pdo->exec('RENAME TABLE wo_trench_rows_archive_ajhold TO wo_trench_rows_archive, wo_boq_items_archive_ajhold TO wo_boq_items_archive');
+}
+$ajTrLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE id = {$ajTr}")->fetchColumn();
+assertTrue($ajGen !== [] && count($ajMsgs) === 3 && count(array_filter($ajMsgs, static fn($m) => str_contains($m, 'مش موجود') && str_contains($m, 'المسح من غير أرشفة ممنوع'))) === 3
+    && $ajTrLeft === 1 && $ajIdsOf($ajWo, "source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'") === $ajGen,
+    'RN-043 §3: with no archive table archiveTrenchRow / archiveItem / calculateAndSyncBoq refuse with a clear Arabic message and remove NOTHING — no raw-delete fallback (' . json_encode($ajMsgs, JSON_UNESCAPED_UNICODE) . ')');
+// M2: the recalculation (calculateAndSyncBoq) archives the generated rows it replaces + ONE data.row_archived event with their ids
+$ajAudN = count($ajAudit($ajWo));
+$ajTrench->calculateAndSyncBoq($ajWo, $abAdminId);
+$ajGenAud = $ajAudit($ajWo);
+$ajGenAfter = json_decode((string)(end($ajGenAud)['after_json'] ?? ''), true);
+assertTrue(count($ajGenAud) === $ajAudN + 1 && (int)end($ajGenAud)['actor_id'] === $abAdminId && ($ajGenAfter['original_ids'] ?? null) === $ajGen
+    && array_map('intval', array_column($ajArch($ajWo, $ajGen), 'original_id')) === $ajGen && str_contains((string)end($ajGenAud)['reason'], 'R-04..R-11'),
+    'RN-043 §3 M2: calculateAndSyncBoq archives the rows it replaces and logs ONE data.row_archived event with their ids (' . json_encode($ajGenAfter) . ')');
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $ajWo]);
+$pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $ajWo]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ajWo]);
+echo "PASS [Suite AJ - Delete = archive (RN-043 §3)]: no raw DELETE outside the two private helpers, ocr / calc_excel re-sync archive every replaced row + one data.row_archived event, no archive table = refused with nothing removed.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
@@ -2791,7 +2990,7 @@ assertTrue($x2['added'] === 0 && $x2['duplicates'] === 2, 'P0-1: pushing the sam
 assertTrue(count($trench->listTrenchRows($xWoId)) === 2, 'P0-1: exactly 2 trench rows after two pushes');
 $x3 = $trench->addExtractedRows($xWoId, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m']])['rows'], 9002);
 assertTrue($x3['added'] === 1 && $x3['duplicates'] === 0, 'P0-1: a DIFFERENT sketch with the same T 4 m is a new segment, not a duplicate');
-$trench->deleteTrenchRow($xWoId, (int)max(array_column($trench->listTrenchRows($xWoId), 'id')));
+$trench->archiveTrenchRow($xWoId, (int)max(array_column($trench->listTrenchRows($xWoId), 'id')), 'اختبار P0-1: شيل صف الكروكي التاني', $adminId);
 $xAgg = (new OcrService($pdo))->detectEntities("12.0AS\n12.0AS\n5.0NG");
 $xAggRows = OcrService::suggestTrenchRows($xAgg['items'])['rows'];
 $xAs = array_values(array_filter($xAggRows, fn($r) => str_contains((string)$r['notes'], '(AS)')));
@@ -2818,6 +3017,9 @@ $xPull = $trench->cablePullTotals($xWoId);
 assertTrue($xPull['source'] === 'sap' && abs($xPull['mv'] - 6779) < 0.01 && abs($xPull['lv'] - 7737) < 0.01, 'P0-1: cable reference = SAP issued (MV 6779 / LV 7737), not the 240 m BOQ pull (' . json_encode($xPull) . ')');
 assertTrue(TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'mv_cables' => 1], $xPull), 'P0-1: order-172 NG 7,971 m is plausible against 6,779 m MV issued in SAP (+20%)');
 assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 15968, 'mv_cables' => 1], $xPull), 'P0-1: a doubled 15,968 m is still rejected against SAP');
+// RN-043 §3 review L7: the archive rows this suite created (archived sketch row, replaced generated rows) are test data too
+$pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $xWoId]);
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $xWoId]);
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $xWoId]);
 echo "PASS [Suite X - Trench Row Dedup & Extracted-Length Sanity (P0-1)]: duplicate sketch rows ignored, manual rows kept, 7971 m rejected, re-push idempotent, V-25 blocks.\n";
 

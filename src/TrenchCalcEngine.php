@@ -305,14 +305,16 @@ final class TrenchCalcEngine
      */
     public function archiveTrenchRow(int $workOrderId, int $rowId, string $reason, ?int $userId = null, ?string $migration = null): ?array
     {
+        $archiver = new RowArchive($this->pdo);
+        $archiver->requireReady('wo_trench_rows'); // RN-043 §3: no archive table → nothing removed (no raw-delete fallback)
         $ownTx = !$this->pdo->inTransaction();
         if ($ownTx) {
             $this->pdo->beginTransaction();
         }
         try {
-            $row = (new RowArchive($this->pdo))->archive('wo_trench_rows', $rowId, $workOrderId, $reason, $userId, $migration);
+            $row = $archiver->archive('wo_trench_rows', $rowId, $workOrderId, $reason, $userId, $migration);
             if ($row !== null) {
-                $this->deleteTrenchRow($workOrderId, $rowId);
+                $this->removeRowUnarchived($workOrderId, $rowId);
             }
             if ($ownTx) {
                 $this->pdo->commit();
@@ -506,10 +508,17 @@ final class TrenchCalcEngine
         return ['added' => $added, 'duplicates' => $dups, 'implausible' => $implausible];
     }
 
-    public function deleteTrenchRow(int $workOrderId, int $rowId): void
+    /**
+     * Raw removal of one trench row WITHOUT an archive copy — private on purpose (RN-043 §3: row 237 on live was removed
+     * from the UI with no archive and no audit). The only caller is archiveTrenchRow, after RowArchive copied the row.
+     */
+    private function removeRowUnarchived(int $workOrderId, int $rowId): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM wo_trench_rows WHERE id = :id AND work_order_id = :wo_id');
         $stmt->execute([':id' => $rowId, ':wo_id' => $workOrderId]);
+        if ($stmt->rowCount() !== 1) {
+            throw new \RuntimeException("صف الحفر #{$rowId} ما اتشالش بعد أرشفته (مش موجود على الأمر): العملية اترجعت.");
+        }
     }
 
     /**
@@ -630,21 +639,14 @@ final class TrenchCalcEngine
             foreach ($oldRows as $old) {
                 $oldSources[(int)$old['id']] = $this->rowSource($workOrderId, $old, $order);
             }
-            $replaced = [];
             $carried = [];
             $notCarried = [];
-            $canArchive = (new RowArchive($this->pdo))->isReady('wo_boq_items');
-            foreach (array_map(static fn(array $r): int => (int)$r['id'], $oldRows) as $oldId) {
-                if ($canArchive) {
-                    $row = $this->boqRepo->archiveItem($workOrderId, $oldId, 'R-04..R-11: إعادة حساب المقايسة من صفوف الحفر — الصف القديم اتأرشف' . ($migration !== null ? " (migration {$migration})" : ''), $migration === null ? $userId : null, $migration);
-                    if ($row !== null) {
-                        $replaced[] = $row;
-                    }
-                } else {
-                    // before migration 011 (no archive table): generated rows only, as before
-                    $this->boqRepo->deleteItem($workOrderId, $oldId);
-                }
-            }
+            // RN-043 §3: every replaced row archived (archiveItems → archiveItem) + one data.row_archived event with the
+            // ids when run by the app (a migration logs its own events). No raw-delete fallback: without the archive table
+            // (before migration 011) archiveItems throws and the transaction is rolled back, so nothing is removed.
+            $replaced = $this->boqRepo->archiveItems($workOrderId, array_map(static fn(array $r): int => (int)$r['id'], $oldRows),
+                'R-04..R-11: إعادة حساب المقايسة من صفوف الحفر — الصف القديم اتأرشف' . ($migration !== null ? " (migration {$migration})" : ''),
+                $migration === null ? $userId : null, $migration);
 
             $pricing = new PricingService($this->catalogRepo);
             $generated = 0;
@@ -926,8 +928,15 @@ final class TrenchCalcEngine
             if (isset($currentById[$tid])) {
                 return $no("صف الحفر #{$tid} لسه موجود لكن ما بقاش بيساهم في البند (القاعدة أو السنة غيّرت نتيجته)");
             }
-            if (!$archiver->isArchived('wo_trench_rows', $tid, $workOrderId)) {
+            $arch = $archiver->lastArchive('wo_trench_rows', $tid, $workOrderId);
+            if ($arch === null) {
                 return $no("صف الحفر #{$tid} اتشال من غير أرشفة");
+            }
+            // RN-043 §3 (conservative, no guessing): a row a USER archived (UI delete: archived_by set, no migration) is a
+            // human decision on the quantity — the review is not inherited. Only system archives (a migration / import
+            // run, or an automatically confirmed duplicate) keep it.
+            if ($arch['archived_by'] !== null && $arch['migration'] === null) {
+                return $no("صف الحفر #{$tid} اتأرشف بإيد المستخدم — راجع الكمية الجديدة");
             }
         }
         $oldYear = (int)$oldSrc['year'];
@@ -1545,10 +1554,11 @@ final class TrenchCalcEngine
     }
 
     /**
-     * Saves drawing counts and applies rules D-02, D-03, D-04, D-07 into BOQ items.
+     * Saves drawing counts and applies rules D-02, D-03, D-04, D-07 into BOQ items. `unchanged` = the rule rows were
+     * already exactly these (nothing archived / added).
      *
      * @param array<string, mixed> $post
-     * @return array{applied:int}
+     * @return array{applied:int, unchanged:bool}
      */
     public function saveAndApplyDrawingCounts(int $workOrderId, array $post, int $userId): array
     {
@@ -1562,86 +1572,105 @@ final class TrenchCalcEngine
         $mvTerm = $cnt('mv_500_terms', 'نهايات MV 500');
         $mvTest = $cnt('mv_tests_count', 'اختبارات مسارات MV');
 
-        $stmt = $this->pdo->prepare("
-            INSERT INTO wo_drawing_counts (
-                work_order_id, lv_70_feeders, lv_185_feeders, lv_300_feeders,
-                pillars_count, mv_500_joints, mv_500_terms, mv_tests_count
-            ) VALUES (
-                :wo, :l70, :l185, :l300, :pil, :sp, :tm, :tst
-            )
-            ON DUPLICATE KEY UPDATE
-                lv_70_feeders = VALUES(lv_70_feeders),
-                lv_185_feeders = VALUES(lv_185_feeders),
-                lv_300_feeders = VALUES(lv_300_feeders),
-                pillars_count = VALUES(pillars_count),
-                mv_500_joints = VALUES(mv_500_joints),
-                mv_500_terms = VALUES(mv_500_terms),
-                mv_tests_count = VALUES(mv_tests_count)
-        ");
-        $stmt->execute([
-            ':wo'   => $workOrderId,
-            ':l70'  => $lv70,
-            ':l185' => $lv185,
-            ':l300' => $lv300,
-            ':pil'  => $pil,
-            ':sp'   => $mvSp,
-            ':tm'   => $mvTerm,
-            ':tst'  => $mvTest,
-        ]);
+        // M4 (RN-043 §3 review): the counts, the archive of the old rows and the new rows = ONE transaction (or the
+        // caller's) — all saved together or nothing
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $stmt = $this->pdo->prepare("
+                INSERT INTO wo_drawing_counts (
+                    work_order_id, lv_70_feeders, lv_185_feeders, lv_300_feeders,
+                    pillars_count, mv_500_joints, mv_500_terms, mv_tests_count
+                ) VALUES (
+                    :wo, :l70, :l185, :l300, :pil, :sp, :tm, :tst
+                )
+                ON DUPLICATE KEY UPDATE
+                    lv_70_feeders = VALUES(lv_70_feeders),
+                    lv_185_feeders = VALUES(lv_185_feeders),
+                    lv_300_feeders = VALUES(lv_300_feeders),
+                    pillars_count = VALUES(pillars_count),
+                    mv_500_joints = VALUES(mv_500_joints),
+                    mv_500_terms = VALUES(mv_500_terms),
+                    mv_tests_count = VALUES(mv_tests_count)
+            ");
+            $stmt->execute([
+                ':wo'   => $workOrderId,
+                ':l70'  => $lv70,
+                ':l185' => $lv185,
+                ':l300' => $lv300,
+                ':pil'  => $pil,
+                ':sp'   => $mvSp,
+                ':tm'   => $mvTerm,
+                ':tst'  => $mvTest,
+            ]);
 
-        // Replace previous drawing-rule ('ocr') BOQ items cleanly
-        $this->pdo->prepare("DELETE FROM wo_boq_items WHERE work_order_id = :wo AND source = 'ocr'")
-            ->execute([':wo' => $workOrderId]);
+            $derived = [];
+            // D-02: LV terminations = count × 2
+            if ($lv70 + $lv185 > 0) {
+                $q = ($lv70 + $lv185) * 2;
+                $derived['305010301'] = [$q, "[D-02] نهايات جهد منخفض (70/185): (" . ($lv70 + $lv185) . ") × 2 نهاية = {$q}"];
+            }
+            if ($lv300 + $pil > 0) {
+                $q = ($lv300 + $pil) * 2;
+                $derived['305010302'] = [$q, "[D-02] نهايات جهد منخفض (300/كبائن): (" . ($lv300 + $pil) . ") × 2 نهاية = {$q}"];
+            }
+            // D-03: MV 13.8kV 500 joints
+            if ($mvSp > 0) {
+                $derived['305020102'] = [$mvSp, "[D-03] لحامات جهد متوسط 13.8 ك.ف (500) من خانة SP بالرسم = {$mvSp}"];
+            }
+            // D-04: MV 13.8kV 500 terminations
+            if ($mvTerm > 0) {
+                $derived['305020402'] = [$mvTerm, "[D-04] نهايات جهد متوسط 13.8 ك.ف (500) من أطقم النهايات = {$mvTerm}"];
+            }
+            $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+            $orderStmt->execute([':id' => $workOrderId]);
+            $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
 
-        $derived = [];
-        // D-02: LV terminations = count × 2
-        if ($lv70 + $lv185 > 0) {
-            $q = ($lv70 + $lv185) * 2;
-            $derived['305010301'] = [$q, "[D-02] نهايات جهد منخفض (70/185): (" . ($lv70 + $lv185) . ") × 2 نهاية = {$q}"];
-        }
-        if ($lv300 + $pil > 0) {
-            $q = ($lv300 + $pil) * 2;
-            $derived['305010302'] = [$q, "[D-02] نهايات جهد منخفض (300/كبائن): (" . ($lv300 + $pil) . ") × 2 نهاية = {$q}"];
-        }
-        // D-03: MV 13.8kV 500 joints
-        if ($mvSp > 0) {
-            $derived['305020102'] = [$mvSp, "[D-03] لحامات جهد متوسط 13.8 ك.ف (500) من خانة SP بالرسم = {$mvSp}"];
-        }
-        // D-04: MV 13.8kV 500 terminations
-        if ($mvTerm > 0) {
-            $derived['305020402'] = [$mvTerm, "[D-04] نهايات جهد متوسط 13.8 ك.ف (500) من أطقم النهايات = {$mvTerm}"];
-        }
-        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
-        $orderStmt->execute([':id' => $workOrderId]);
-        $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+            // D-07 / K-07: MV cable testing (VLF / PD) — contract-year official code (310000020/2026 or 311000016/2021)
+            if ($mvTest > 0) {
+                $mvTestCode = PricingService::resolveMvTestCodeForOrder($order, false);
+                $derived[$mvTestCode] = [$mvTest, "[K-07/D-07] اختبارات مسارات كابلات الجهد المتوسط المتصلة على الرسم = {$mvTest}"];
+            }
 
-        // D-07 / K-07: MV cable testing (VLF / PD) — contract-year official code (310000020/2026 or 311000016/2021)
-        if ($mvTest > 0) {
-            $mvTestCode = PricingService::resolveMvTestCodeForOrder($order, false);
-            $derived[$mvTestCode] = [$mvTest, "[K-07/D-07] اختبارات مسارات كابلات الجهد المتوسط المتصلة على الرسم = {$mvTest}"];
-        }
+            // Replace previous drawing-rule ('ocr') BOQ items — RN-043 §3: each one archived first (never a raw delete), one
+            // audit event data.row_archived with the ids; the same set again = nothing archived / added (replaceRows)
+            $ocrStmt = $this->pdo->prepare("SELECT id FROM wo_boq_items WHERE work_order_id = :wo AND source = 'ocr' ORDER BY id");
+            $ocrStmt->execute([':wo' => $workOrderId]);
+            $pricing = new PricingService($this->catalogRepo);
+            $rep = $this->boqRepo->replaceRows($workOrderId, array_map('intval', $ocrStmt->fetchAll(PDO::FETCH_COLUMN)), function () use ($derived, $pricing, $order, $workOrderId, $userId): array {
+                $ids = [];
+                foreach ($derived as $code => [$qty, $note]) {
+                    $codeStr = (string)$code;
+                    $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند قاعدة كروكي {$codeStr}", 'EA');
+                    $ids[] = $this->boqRepo->addItem($workOrderId, [
+                        'contract_item_id'      => $resolved['catalog_id'],
+                        'item_code'             => $resolved['target_code'],
+                        'description'           => $resolved['description'] ?? "بند قاعدة كروكي {$codeStr}",
+                        'unit'                  => $resolved['unit'] ?? 'EA',
+                        'quantity'              => (float)$qty,
+                        'contractor_unit_price' => $resolved['contractor_price'],
+                        'consultant_unit_price' => $resolved['consultant_price'],
+                        'source'                => 'ocr',
+                        'source_ref'            => 'أعداد الكروكي K-01..K-07 (D-01..D-07)',
+                        'notes'                 => $note,
+                    ], $userId);
+                }
+                return $ids;
+            }, 'D-01..D-07: حفظ أعداد الكروكي — بنود قواعد الكروكي (ocr) القديمة اتأرشفت قبل التوليد من جديد', $userId);
+            $applied = $rep['unchanged'] ? count($derived) : count($rep['added_ids']);
 
-        $pricing = new PricingService($this->catalogRepo);
-        $applied = 0;
-        foreach ($derived as $code => [$qty, $note]) {
-            $codeStr = (string)$code;
-            $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند قاعدة كروكي {$codeStr}", 'EA');
-            $this->boqRepo->addItem($workOrderId, [
-                'contract_item_id'      => $resolved['catalog_id'],
-                'item_code'             => $resolved['target_code'],
-                'description'           => $resolved['description'] ?? "بند قاعدة كروكي {$codeStr}",
-                'unit'                  => $resolved['unit'] ?? 'EA',
-                'quantity'              => (float)$qty,
-                'contractor_unit_price' => $resolved['contractor_price'],
-                'consultant_unit_price' => $resolved['consultant_price'],
-                'source'                => 'ocr',
-                'source_ref'            => 'أعداد الكروكي K-01..K-07 (D-01..D-07)',
-                'notes'                 => $note,
-            ], $userId);
-            $applied++;
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return ['applied' => $applied, 'unchanged' => $rep['unchanged']];
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
         }
-
-        return ['applied' => $applied];
     }
 
     /**

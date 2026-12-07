@@ -43,6 +43,7 @@ use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\OlapReportImporter;
 use MiPro\PricingService;
+use MiPro\RowArchive;
 use MiPro\RuleRegistry;
 use MiPro\RulesEngine;
 use MiPro\SapRepository;
@@ -1467,11 +1468,73 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePa
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 
+// RN-043 §3 (row 237 on live was removed with no archive and no audit): removing a trench / BOQ row from the UI is an
+// ARCHIVE — RowArchive copy (archived_by = the user, the reason typed in «سبب الحذف», else «حذف من الواجهة») + audit
+// data.row_archived, one transaction. The approved-order lock is checked INSIDE that transaction (order row FOR UPDATE),
+// so a concurrent approval cannot slip in between. There is no raw-delete path. Returns the archived row (null = the
+// order or the row is not there); an approved order → RuntimeException($lockMessage), nothing archived.
+$uiDeleteReason = static function (): string {
+    $reason = Helpers::strSub(trim((string)($_POST['reason'] ?? '')), 0, 500);
+    return $reason !== '' ? $reason : 'حذف من الواجهة';
+};
+$archiveRowFromUi = static function (string $table, int $orderId, int $rowId, string $reason, string $lockMessage) use ($pdo, $auditLogger, $currentUser, $trenchCalc, $boqRepo): ?array {
+    $userId = (int)$currentUser['id'];
+    $snapKeys = $table === 'wo_trench_rows'
+        ? ['id', 'street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'notes', 'source_ref', 'confidence_tier', 'calc_excluded']
+        : ['id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price', 'source', 'source_ref', 'verification_state'];
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
+        $st->execute([':id' => $orderId]);
+        $status = $st->fetchColumn();
+        if ($status === false) {
+            $pdo->rollBack();
+            return null;
+        }
+        if ((string)$status === 'approved') {
+            throw new \RuntimeException($lockMessage);
+        }
+        $row = $table === 'wo_trench_rows'
+            ? $trenchCalc->archiveTrenchRow($orderId, $rowId, $reason, $userId)
+            : $boqRepo->archiveItem($orderId, $rowId, $reason, $userId);
+        if ($row !== null) {
+            $auditLogger->log($orderId, 'data.row_archived', $userId, Auth::role(), array_intersect_key($row, array_flip($snapKeys)),
+                ['table' => $table, 'archived_to' => RowArchive::TABLES[$table], 'original_id' => $rowId], $reason);
+        }
+        $pdo->commit();
+        return $row;
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+};
+
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/delete$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
+    $rowId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
-    $trenchCalc->deleteTrenchRow($orderId, (int)$m[2]);
-    Security::flash('success', 'تم حذف صف الحفرية.');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Security::flash('error', 'أمر العمل مش موجود.');
+        Helpers::redirect('/orders');
+    }
+    try {
+        $archived = $archiveRowFromUi('wo_trench_rows', $orderId, $rowId, $uiDeleteReason(), TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/trench/delete', 'ما اتأرشفش صف الحفرية: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    } catch (\RuntimeException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    if ($archived === null) {
+        Security::flash('error', 'صف الحفرية مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
+    Security::flash('success', 'اتأرشف الصف (مش اتمسح نهائياً). اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.');
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
 }
 
@@ -1688,11 +1751,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/reprice$#', $routeP
 
 // Drawing Counts Rules D-01..D-07 (POST /orders/{id}/drawing-counts/save)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing-counts/save$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
     $order = $woRepo->findById($orderId);
     if ($order !== null && (string)$order['status'] === 'approved') {
-        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     try {
@@ -1700,8 +1764,18 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing-counts/save$#',
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتحفظتش أعداد الكروكي.');
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/drawing-counts/save', 'ما اتحفظتش أعداد الكروكي: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    } catch (\RuntimeException $e) {
+        Security::flash('error', $e->getMessage() . ' — ما اتحفظتش أعداد الكروكي (ما اتغيرش أي بند).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     $rulesEngine->evaluate($orderId);
+    if (!empty($res['unchanged'])) {
+        Security::flash('info', 'تم حفظ أعداد الكروكي. بنود قواعد D-02..D-07 هي هي من غير تغيير (ما اتأرشفش ولا اتضاف أي بند).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     Security::flash('success', "تم حفظ أعداد الكروكي وتطبيق قواعد D-02..D-07 ({$res['applied']} بند مضاف إلى بيان الأعمال).");
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
@@ -1954,19 +2028,27 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#',
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/delete$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $itemId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
 
-    $order = $woRepo->findById($orderId);
-    if ($order !== null && (string)$order['status'] === 'approved') {
-        Security::flash('error', 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.');
+    try {
+        // totals recalculated inside; the approved lock is checked inside the transaction
+        $archived = $archiveRowFromUi('wo_boq_items', $orderId, $itemId, $uiDeleteReason(), 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.');
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/boq/delete', 'ما اتأرشفش البند: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    } catch (\RuntimeException $e) {
+        Security::flash('error', $e->getMessage());
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
-
-    $boqRepo->deleteItem($orderId, $itemId);
+    if ($archived === null) {
+        Security::flash('error', 'البند مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', 'تم حذف البند من بيان الأعمال.');
+    Security::flash('success', 'اتأرشف الصف (مش اتمسح نهائياً). البند اتشال من بيان الأعمال واتعاد حساب الإجماليات.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -2238,13 +2320,29 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/([0-9]+)/del
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/sync-boq$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
 
-    $res = $excelParser->syncQtyCalcToBoq($orderId, $currentUser['id']);
+    try {
+        $res = $excelParser->syncQtyCalcToBoq($orderId, $currentUser['id']);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/quantities/sync-boq', 'ما اترحّلش نموذج حساب الكميات: ');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    } catch (\RuntimeException $e) {
+        Security::flash('error', $e->getMessage() . ' — ما اترحّلش نموذج حساب الكميات (ما اتغيرش أي بند).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     $rulesEngine->evaluate($orderId);
 
-    if ($res['added'] === 0) {
+    if (!empty($res['unchanged'])) {
+        Security::flash('info', 'بنود نموذج حساب الكميات المرحّلة هي هي من غير تغيير (ما اتأرشفش ولا اتضاف أي بند).');
+    } elseif ($res['added'] === 0) {
         Security::flash('info', 'لا توجد سطور بكميات موجبة لترحيلها إلى بيان الأعمال.');
     } else {
         $msg = "تم ترحيل {$res['added']} بند إلى بيان الأعمال وتسعيرها من كتالوج العقد الموحد.";

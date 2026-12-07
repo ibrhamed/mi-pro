@@ -685,7 +685,11 @@ final class BoqRepository
         return $fixed;
     }
 
-    public function deleteItem(int $workOrderId, int $itemId): void
+    /**
+     * Raw removal of one BOQ row WITHOUT an archive copy — private on purpose (RN-043 §3): the only caller is
+     * archiveItem, after RowArchive copied the row. Totals are recalculated.
+     */
+    private function removeItemUnarchived(int $workOrderId, int $itemId): void
     {
         $ownTx = !$this->pdo->inTransaction(); // nested in a caller's transaction (migration 011, saveSiteAnswer)
         if ($ownTx) {
@@ -697,6 +701,9 @@ final class BoqRepository
                 ':id'            => $itemId,
                 ':work_order_id' => $workOrderId,
             ]);
+            if ($stmt->rowCount() !== 1) {
+                throw new \RuntimeException("البند #{$itemId} ما اتشالش بعد أرشفته (مش موجود على الأمر): العملية اترجعت.");
+            }
 
             $this->recalculateTotalsInTx($workOrderId);
             if ($ownTx) {
@@ -711,21 +718,24 @@ final class BoqRepository
     }
 
     /**
-     * RN-008: removes a BOQ row only after copying it in full into wo_boq_items_archive (RowArchive), then deleteItem
-     * (totals recalculated). Returns the archived row, or null when it no longer exists on that order.
+     * RN-008 / RN-043 §3: the ONLY way to remove a BOQ row — it is first copied in full into wo_boq_items_archive
+     * (RowArchive), then removed (totals recalculated). No archive table → RuntimeException, nothing removed.
+     * Returns the archived row, or null when it no longer exists on that order.
      *
      * @return array<string, mixed>|null
      */
     public function archiveItem(int $workOrderId, int $itemId, string $reason, ?int $userId = null, ?string $migration = null): ?array
     {
+        $archiver = new RowArchive($this->pdo);
+        $archiver->requireReady('wo_boq_items');
         $ownTx = !$this->pdo->inTransaction();
         if ($ownTx) {
             $this->pdo->beginTransaction();
         }
         try {
-            $row = (new RowArchive($this->pdo))->archive('wo_boq_items', $itemId, $workOrderId, $reason, $userId, $migration);
+            $row = $archiver->archive('wo_boq_items', $itemId, $workOrderId, $reason, $userId, $migration);
             if ($row !== null) {
-                $this->deleteItem($workOrderId, $itemId);
+                $this->removeItemUnarchived($workOrderId, $itemId);
             }
             if ($ownTx) {
                 $this->pdo->commit();
@@ -737,6 +747,131 @@ final class BoqRepository
             }
             throw $e;
         }
+    }
+
+    /**
+     * RN-043 §3: bulk removal (re-sync of 'ocr' / 'calc_excel' rows, the engine rows replaced by calculateAndSyncBoq) —
+     * every row goes through archiveItem (archive copy first), then ONE summary audit event `data.row_archived` with the
+     * archived ids, count and reason. One transaction (or the caller's). `$userId` = the user who triggered it when known
+     * (archived_by + audit actor), else null. `$migration` set = a system run: no archiver, and no event here (the
+     * migration logs its own). Returns the archived rows (full rows as they were).
+     *
+     * @param list<int> $itemIds
+     * @return list<array<string, mixed>>
+     */
+    public function archiveItems(int $workOrderId, array $itemIds, string $reason, ?int $userId = null, ?string $migration = null): array
+    {
+        if ($itemIds === []) {
+            return [];
+        }
+        (new RowArchive($this->pdo))->requireReady('wo_boq_items');
+        $userId = $migration === null && $userId !== null && $userId > 0 ? $userId : null;
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $archived = [];
+            foreach ($itemIds as $itemId) {
+                $row = $this->archiveItem($workOrderId, (int)$itemId, $reason, $userId, $migration);
+                if ($row !== null) {
+                    $archived[] = $row;
+                }
+            }
+            if ($archived !== [] && $migration === null) {
+                $role = 'system';
+                if ($userId !== null) {
+                    $roleStmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+                    $roleStmt->execute([':id' => $userId]);
+                    $role = (string)($roleStmt->fetchColumn() ?: 'system');
+                }
+                $ids = array_map(static fn(array $r): int => (int)$r['id'], $archived);
+                $rows = array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'quantity' => (float)$r['quantity'],
+                    'source' => (string)$r['source'], 'verification_state' => (string)($r['verification_state'] ?? '')], $archived);
+                (new AuditLogger($this->pdo))->log($workOrderId, 'data.row_archived', $userId, $role,
+                    ['table' => 'wo_boq_items', 'rows' => $rows],
+                    ['table' => 'wo_boq_items', 'archived_to' => 'wo_boq_items_archive', 'original_ids' => $ids, 'count' => count($ids)],
+                    $reason);
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $archived;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * RN-043 §3: replaces a set of BOQ rows (bulk re-sync of 'ocr' / 'calc_excel' rows) atomically — the old rows are
+     * archived (archiveItems: archive copy + one data.row_archived event), `$addNew` adds the new rows and returns their
+     * ids. One transaction (or the caller's, through a savepoint). When the new set is exactly the old one
+     * (sameRowSet: code, quantity, prices, note) everything is rolled back to the savepoint: 0 rows changed, 0 events.
+     *
+     * @param list<int> $oldIds
+     * @param callable(): list<int> $addNew
+     * @return array{archived:list<array<string, mixed>>, added_ids:list<int>, unchanged:bool}
+     */
+    public function replaceRows(int $workOrderId, array $oldIds, callable $addNew, string $reason, ?int $userId = null): array
+    {
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->pdo->exec('SAVEPOINT boq_replace_rows');
+            $fetch = function (array $ids) use ($workOrderId): array {
+                if ($ids === []) {
+                    return [];
+                }
+                $st = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = ? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY id');
+                $st->execute(array_merge([$workOrderId], array_map('intval', $ids)));
+                return $st->fetchAll(PDO::FETCH_ASSOC);
+            };
+            $old = $fetch($oldIds);
+            $archived = $this->archiveItems($workOrderId, array_map(static fn(array $r): int => (int)$r['id'], $old), $reason, $userId);
+            $addedIds = array_map('intval', $addNew());
+            $unchanged = $old !== [] && self::sameRowSet($old, $fetch($addedIds));
+            if ($unchanged) {
+                $this->pdo->exec('ROLLBACK TO SAVEPOINT boq_replace_rows');
+                $archived = [];
+                $addedIds = [];
+            }
+            $this->pdo->exec('RELEASE SAVEPOINT boq_replace_rows');
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return ['archived' => $archived, 'added_ids' => $addedIds, 'unchanged' => $unchanged];
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * L6 (RN-043 §3 review): true when two sets of wo_boq_items rows are the same (code, quantity, contractor /
+     * consultant price and note, as a multiset) — a re-sync that would replace one by the other changes nothing.
+     *
+     * @param list<array<string, mixed>> $old
+     * @param list<array<string, mixed>> $new
+     */
+    public static function sameRowSet(array $old, array $new): bool
+    {
+        $key = static function (array $r): string {
+            $p = static fn($v): string => $v === null || $v === '' ? 'null' : number_format(round((float)$v, 2), 2, '.', '');
+            return implode('|', [(string)($r['item_code'] ?? ''), number_format(round((float)($r['quantity'] ?? 0), 3), 3, '.', ''),
+                $p($r['contractor_unit_price'] ?? null), $p($r['consultant_unit_price'] ?? null), trim((string)($r['notes'] ?? ''))]);
+        };
+        $a = array_map($key, $old);
+        $b = array_map($key, $new);
+        sort($a);
+        sort($b);
+        return $a === $b;
     }
 
     /**

@@ -249,10 +249,13 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                                                     </form>
                                                 <?php endif; ?>
                                                 <button type="submit" form="<?= Security::e($formId) ?>" class="btn btn-secondary btn-sm">حفظ</button>
-                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/' . (int)$bi['id'] . '/delete')) ?>" style="margin:0;" onsubmit="return confirm('حذف هذا البند؟');">
+                                                <?php if (Auth::can('orders.edit')): ?>
+                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/' . (int)$bi['id'] . '/delete')) ?>" style="margin:0;" onsubmit="return confirm('البند هيتأرشف (مش هيتمسح نهائياً). تكمل؟');">
                                                     <?= Security::csrfField() ?>
+                                                    <input type="text" name="reason" maxlength="500" class="input input-compact" style="margin-bottom:0.2rem;" placeholder="سبب الحذف (اختياري)" aria-label="سبب الحذف (اختياري)">
                                                     <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
                                                 </form>
+                                                <?php endif; ?>
                                             </div>
                                         <?php endif; ?>
                                     </td>

@@ -67,8 +67,21 @@ final class RowArchive
     }
 
     /**
+     * RN-043 §3: a row is never removed without its archive copy. Throws (Arabic message, nothing removed) when the
+     * archive table of `$sourceTable` is not there yet (before migration 011) — there is no raw-delete fallback.
+     */
+    public function requireReady(string $sourceTable): void
+    {
+        if (!$this->isReady($sourceTable)) {
+            $archive = self::TABLES[$sourceTable] ?? $sourceTable . '_archive';
+            throw new RuntimeException("جدول الأرشيف {$archive} مش موجود (طبّق migration 011 الأول): الصف ما اتمسحش، لأن المسح من غير أرشفة ممنوع.");
+        }
+    }
+
+    /**
      * Copies one row (full row as JSON + key columns) into its archive table. Does NOT remove the source row: the
-     * caller removes it through its own repository (e.g. BoqRepository::archiveItem → deleteItem) in the same transaction.
+     * caller removes it through its own repository (BoqRepository::archiveItem / TrenchCalcEngine::archiveTrenchRow,
+     * the only callers of the private raw removal) in the same transaction.
      * Returns the archived source row, or null when the row does not exist on that order (already removed).
      *
      * @return array<string, mixed>|null
@@ -79,7 +92,10 @@ final class RowArchive
         if ($archive === null) {
             throw new RuntimeException("RowArchive: table {$sourceTable} has no archive table.");
         }
-        $stmt = $this->pdo->prepare("SELECT * FROM {$sourceTable} WHERE id = :id AND work_order_id = :wo LIMIT 1");
+        // inside a transaction the source row is locked (FOR UPDATE): two concurrent removals of the same row cannot both
+        // archive it — the second one waits, then finds no row (null) and removes nothing
+        $lock = $this->pdo->inTransaction() ? ' FOR UPDATE' : '';
+        $stmt = $this->pdo->prepare("SELECT * FROM {$sourceTable} WHERE id = :id AND work_order_id = :wo LIMIT 1{$lock}");
         $stmt->execute([':id' => $rowId, ':wo' => $workOrderId]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) {
@@ -117,6 +133,31 @@ final class RowArchive
         $stmt = $this->pdo->prepare("SELECT 1 FROM {$archive} WHERE original_id = :id AND work_order_id = :wo LIMIT 1");
         $stmt->execute([':id' => $originalId, ':wo' => $workOrderId]);
         return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * Who / what archived `$originalId` last (archived_by, migration, reason), or null when it is not in the archive.
+     * archived_by set + migration NULL = removed by a user (UI); migration set = a system run (migration / import).
+     *
+     * @return array{archived_by:?int, migration:?string, reason:string}|null
+     */
+    public function lastArchive(string $sourceTable, int $originalId, int $workOrderId): ?array
+    {
+        $archive = self::TABLES[$sourceTable] ?? null;
+        if ($archive === null || !self::tableReady($this->pdo, $archive)) {
+            return null;
+        }
+        $stmt = $this->pdo->prepare("SELECT archived_by, migration, reason FROM {$archive} WHERE original_id = :id AND work_order_id = :wo ORDER BY id DESC LIMIT 1");
+        $stmt->execute([':id' => $originalId, ':wo' => $workOrderId]);
+        $r = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($r)) {
+            return null;
+        }
+        return [
+            'archived_by' => $r['archived_by'] !== null ? (int)$r['archived_by'] : null,
+            'migration'   => $r['migration'] !== null ? (string)$r['migration'] : null,
+            'reason'      => (string)$r['reason'],
+        ];
     }
 
     private static function tableReady(PDO $pdo, string $table): bool
