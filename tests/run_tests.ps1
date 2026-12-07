@@ -115,8 +115,11 @@ $pendingSteps = @(
 #   site_answer.accepted_bulk), so
 #   until batch 2 is applied the clone has one answer 011 still syncs (money-neutral: row #10 adopted, calc_excel ->
 #   manual, #4 total unchanged). Listed here = its dry-run changes nothing, its first run syncs that row, and the re-run
-#   after it must change nothing (same rule as every step). Remove 011 and 017-019 from this list once batch 2 is applied.
-$notYetLive = @('database\migrations\011_site_answer_rows.php', 'database\migrations\017_batch2_archive_tables_order172.php', 'database\migrations\018_archive_test_rows_order4.php', 'database\migrations\019_account_lock_login_throttle.php')
+#   after it must change nothing (same rule as every step).
+#   Batch 2 was applied to live mi_pro on 2026-12-07 15:11 (docs\reports\batch2_mi_pro_apply.md): 011 and 017-019 are
+#   removed from this list - the clone carries them, so they only re-run for idempotency. Their first-apply dry-runs on
+#   the clone stay recorded in docs\reports\migration01*_mipro_test_dryrun.md.
+$notYetLive = @()
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

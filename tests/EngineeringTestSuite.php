@@ -2990,7 +2990,8 @@ $amPerm = static function (string $route) use ($amIdx): bool {
 assertTrue($amPerm('/materials/([0-9]+)/delete$#') && $amPerm('/quantities/([0-9]+)/delete$#') && $amPerm('/frame-decisions$#'),
     'M12 / H2: the materials / quantities delete routes and the frame-decisions route require orders.edit');
 
-// --- migration 017 on the clone (run_tests.ps1 $notYetLive: its dry-run changed nothing, applied, re-run = 0)
+// --- migration 017 as the clone of live carries it (applied 2026-12-07 15:11; run_tests.ps1 proves its re-run = 0).
+// The before → after lines are checked in the recorded live apply report (a re-run's report lists nothing).
 $am172 = static fn(): array => $pdo->query('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price, source, source_ref, verification_state, contract_item_id FROM wo_boq_items WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
 $am172Rows = $am172();
 $am172Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
@@ -3010,7 +3011,7 @@ $amArch3243 = $pdo->query("SELECT reason, migration, archived_by FROM wo_boq_ite
 $amEditEv = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.row_id')) AS UNSIGNED) rid, reason FROM audit_events WHERE work_order_id = 172 AND event_type = 'boq.item_edited' AND reason LIKE 'قرار المالك 2026-12-07 (الدفعة 2)%'")->fetchAll(PDO::FETCH_KEY_PAIR);
 $amManual = $amBoq->manualEditedRowIds(172);
 $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id = 172 AND rule_code LIKE 'MAT-%' ORDER BY rule_code")->fetchAll(PDO::FETCH_COLUMN);
-$amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mipro_test_apply.md');
+$amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
 assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1099961.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 74293.66) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
