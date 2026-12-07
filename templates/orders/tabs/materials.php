@@ -45,11 +45,12 @@ use MiPro\TrenchCalcEngine;
                                 <?php
                                 $mCode   = trim((string)($mat['material_code'] ?? ''));
                                 $grpCode = trim((string)($mat['group_code'] ?? $mat['material_group'] ?? '')) ?: '—';
+                                // H3 (RN-061 §4): EXEC comes ONLY from drawing reader (horus-asbuilt-review/1), NEVER from SAP net_qty
                                 $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
                                 $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
-                                $execVal = isset($mat['actual_qty']) && $mat['actual_qty'] !== null && $mat['actual_qty'] !== ''
-                                    ? (float)$mat['actual_qty']
-                                    : (isset($mat['net_qty']) && $mat['net_qty'] !== null && $mat['net_qty'] !== '' ? (float)$mat['net_qty'] : null);
+                                $execVal = isset($mat['reader_exec_qty']) && $mat['reader_exec_qty'] !== null && $mat['reader_exec_qty'] !== ''
+                                    ? (float)$mat['reader_exec_qty']
+                                    : (isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null);
                                 $baseRef = ($issued !== null && $issued > 0.0) ? $issued : $planned;
                                 $varVal  = ($execVal !== null && $baseRef !== null) ? round($execVal - $baseRef, 2) : null;
                                 $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));

@@ -87,8 +87,10 @@ if (in_array($rawGetTab, ['certificate', 'form155'], true)) {
     $activeTab = $rawGetTab;
 }
 
-// RN-061 §5: Evaluate mandatory auto-review markers once for all 5 frames
-require __DIR__ . '/partials/frame_checks.php';
+// RN-061 §5 (H2): Use service-provided $rn061Markers if available; fallback only when standalone
+if (!isset($rn061Markers) || !is_array($rn061Markers)) {
+    require __DIR__ . '/partials/frame_checks.php';
+}
 
 $tabs = [
     'boq'         => ['title' => 'المقايسة', 'count' => count($boqItems)],

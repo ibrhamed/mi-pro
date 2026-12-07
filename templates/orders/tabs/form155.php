@@ -1,29 +1,17 @@
 <?php
 declare(strict_types=1);
 
-use MiPro\Helpers;
 use MiPro\Security;
 
 /** @var array<string, mixed> $order */
 /** @var array<int, array<string, mixed>> $pre155Audit */
 /** @var float $contractorTotal */
 /** @var float $consultantTotal */
-/** @var bool $isLocked */
 
 $pre155Audit = $pre155Audit ?? [];
 $frameTitle = 'نموذج 155 — إقرار المقاول وموازنة الاستشاري (① ② ③)';
 $frameTypeLabel = 'نموذج 155';
 require dirname(__DIR__) . '/partials/frame_header.php';
-
-$defaultChecklist = [
-    ['code' => '155-01', 'title' => 'مخطط الأزبلت المعتمد (As-Built)', 'status' => 'review'],
-    ['code' => '155-02', 'title' => 'نموذج حساب الكميات / الحفريات', 'status' => 'review'],
-    ['code' => '155-03', 'title' => 'بيان الأعمال المنفذة (المقايسة الفعلية)', 'status' => 'ok'],
-    ['code' => '155-04', 'title' => 'موازنة المواد وصرفيات المستودع (SAP / UDS)', 'status' => 'review'],
-    ['code' => '155-05', 'title' => 'شهادات المختبر واختبارات الكابلات (VLF / PD)', 'status' => 'review'],
-    ['code' => '155-06', 'title' => 'تصاريح الحفر البلدية (الأمانة)', 'status' => 'review'],
-];
-$checklistRows = $pre155Audit !== [] ? $pre155Audit : $defaultChecklist;
 ?>
 
 <div class="table-wrap">
@@ -37,7 +25,7 @@ $checklistRows = $pre155Audit !== [] ? $pre155Audit : $defaultChecklist;
         <tbody>
             <tr>
                 <td class="rn061-lbl" style="width:20%;">المقاول</td>
-                <td class="rn061-val" style="width:30%;">مؤسسة السهلي للتجارة والمقاولات</td>
+                <td class="rn061-val" style="width:30%;">مؤسسة السهلي للمقاولات</td>
                 <td class="rn061-lbl" style="width:20%;">رقم أمر العمل / العقد</td>
                 <td class="rn061-val num" style="width:30%;"><?= Security::e((string)($order['wo_number'] ?? '—')) ?> · <?= Security::e((string)($order['contract_no'] ?: '—')) ?></td>
             </tr>
@@ -66,39 +54,57 @@ $checklistRows = $pre155Audit !== [] ? $pre155Audit : $defaultChecklist;
         </tbody>
     </table>
 
-    <!-- ③ قائمة تدقيق نموذج 155 (ينطبق / لا ينطبق فقط — RN-061 §1) -->
+    <!-- ③ قائمة تدقيق نموذج 155 (M5 + M10: قراءة applicable و ready من المحرك مباشرة بدون أزرار راديو لا تحفظ) -->
     <table class="rn061-frame-table">
         <thead>
             <tr>
                 <th style="width:48px;">م<br>S/N</th>
                 <th>③ بند قائمة تدقيق نموذج 155</th>
-                <th style="width:130px;">حالة المستند</th>
-                <th style="width:170px;">التقييم (ينطبق / لا ينطبق)</th>
+                <th style="width:120px;">الانطباق</th>
+                <th style="width:130px;">الجاهزية</th>
+                <th>الملاحظة من المحرك</th>
             </tr>
         </thead>
         <tbody>
-            <?php foreach ($checklistRows as $idx => $chk): ?>
-                <?php
-                $cLabel = (string)($chk['title'] ?? $chk['label'] ?? $chk['name'] ?? 'بند');
-                $cState = (string)($chk['status'] ?? $chk['state'] ?? 'review');
-                $cOk    = in_array($cState, ['ok', 'pass', 'present', 'done'], true);
-                ?>
+            <?php if ($pre155Audit === []): ?>
                 <tr>
-                    <td class="num" style="text-align:center;"><?= Security::e($idx + 1) ?></td>
-                    <td><?= Security::e($cLabel) ?></td>
-                    <td style="text-align:center;">
-                        <span class="badge <?= $cOk ? 'badge-approved' : 'badge-review' ?>"><?= $cOk ? 'موجود' : 'قيد المراجعة' ?></span>
-                    </td>
-                    <td style="text-align:center;">
-                        <label style="margin-left:0.65rem; cursor:pointer;">
-                            <input type="radio" name="rn061_155_<?= Security::e($idx) ?>" value="applies" checked <?= $isLocked ? 'disabled' : '' ?>> ينطبق
-                        </label>
-                        <label style="cursor:pointer;">
-                            <input type="radio" name="rn061_155_<?= Security::e($idx) ?>" value="na" <?= $isLocked ? 'disabled' : '' ?>> لا ينطبق
-                        </label>
-                    </td>
+                    <td colspan="5" style="text-align:center; padding:1rem; color:#64748B;">— لا توجد بيانات تدقيق 155 من المحرك —</td>
                 </tr>
-            <?php endforeach; ?>
+            <?php else: ?>
+                <?php foreach ($pre155Audit as $idx => $chk): ?>
+                    <?php
+                    $cLabel = (string)($chk['label'] ?? $chk['title'] ?? $chk['name'] ?? '—');
+                    $isApp  = array_key_exists('applicable', $chk) ? (bool)$chk['applicable'] : null;
+                    $isRdy  = array_key_exists('ready', $chk) ? (bool)$chk['ready'] : null;
+                    $cNote  = trim((string)($chk['note'] ?? '')) ?: '—';
+                    ?>
+                    <tr>
+                        <td class="num" style="text-align:center;"><?= Security::e($idx + 1) ?></td>
+                        <td><?= Security::e($cLabel) ?></td>
+                        <td style="text-align:center;">
+                            <?php if ($isApp === null): ?>
+                                <span class="badge badge-neutral">—</span>
+                            <?php elseif ($isApp): ?>
+                                <span class="badge badge-ready">ينطبق</span>
+                            <?php else: ?>
+                                <span class="badge badge-neutral">لا ينطبق</span>
+                            <?php endif; ?>
+                        </td>
+                        <td style="text-align:center;">
+                            <?php if ($isApp === false): ?>
+                                <span class="badge badge-neutral">—</span>
+                            <?php elseif ($isRdy === true): ?>
+                                <span class="badge badge-approved">جاهز ✓</span>
+                            <?php elseif ($isRdy === false): ?>
+                                <span class="badge badge-review">ناقص</span>
+                            <?php else: ?>
+                                <span class="badge badge-neutral">—</span>
+                            <?php endif; ?>
+                        </td>
+                        <td class="form-hint"><?= Security::e($cNote) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            <?php endif; ?>
         </tbody>
     </table>
 </div>

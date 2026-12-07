@@ -2,17 +2,14 @@
 declare(strict_types=1);
 
 /**
- * RN-061 §5 — Mandatory Auto-Review Markers on the Official Output Frames (RN-044).
- * Pure read-only check evaluator over the order's loaded arrays ($order, $boqItems, $trenchRows, $materials, $sapMatched, $discrepancies).
- * Produces:
- *   $rn061Markers = [
- *     'banners'    => [ ['tone' => 'red'|'amber'|'blue', 'code' => string, 'text' => string] ],
- *     'boq_cells'  => [ item_code => ['tone' => 'amber'|'blue'|'red', 'text' => string] ],
- *     'mat_cells'  => [ item_no   => ['tone' => 'amber'|'blue'|'red', 'text' => string] ],
- *     'has_red'    => bool,
- *     'has_amber'  => bool,
- *   ]
+ * RN-061 §5 — Display fallback for Auto-Review Markers when Ultra's src/ service
+ * has not yet supplied $rn061Markers. Once Ultra passes $rn061Markers from src/,
+ * this template file does ZERO checks and simply preserves the service result (H2).
  */
+if (isset($rn061Markers) && is_array($rn061Markers)) {
+    return;
+}
+
 $rn061Markers = [
     'banners'   => [],
     'boq_cells' => [],
@@ -57,7 +54,7 @@ foreach ($trenchRows as $tr) {
     }
 }
 
-// Check 1 (Blue): Σ excavation length in الحفريات vs Σ excavation lines in المقايسة (>2% diff)
+// Check 1 (Blue): Σ excavation length vs Σ BOQ excavation lines (>2% diff) — H1: cast every key to (string)
 if ($trenchTotalLen > 0.0 && $boqExcavLinear > 0.0) {
     $diffPct = abs($trenchTotalLen - $boqExcavLinear) / max($trenchTotalLen, $boqExcavLinear);
     if ($diffPct > 0.02) {
@@ -72,36 +69,31 @@ if ($trenchTotalLen > 0.0 && $boqExcavLinear > 0.0) {
     }
 }
 
-// Check 2 (Blue): Executed/Issued cable 8114004 in المواد vs BOQ 304010202
-$mat8114004 = 0.0;
+// Check 2 (Blue — H3): compare ONLY real executed cable from reader (reader_exec_qty / exec_qty), NEVER SAP net_qty/issued_qty
+$mat8114004Exec = 0.0;
 foreach ($materials as $m) {
     $mc = trim((string)($m['material_code'] ?? $m['item_no'] ?? ''));
     if ($mc === '8114004') {
-        $mat8114004 += (float)($m['actual_qty'] ?? $m['executed_qty'] ?? $m['net_qty'] ?? $m['issued_qty'] ?? 0);
-    }
-}
-if ($mat8114004 <= 0.0) {
-    foreach ($sapMatched as $sm) {
-        $mc = trim((string)($sm['material_code'] ?? ''));
-        if ($mc === '8114004') {
-            $mat8114004 += (float)($sm['net_qty'] ?? $sm['issued_qty'] ?? 0);
+        $ev = $m['reader_exec_qty'] ?? $m['exec_qty'] ?? null;
+        if ($ev !== null && $ev !== '') {
+            $mat8114004Exec += (float)$ev;
         }
     }
 }
 $boq304202 = (float)($boqByCode['304010202']['qty'] ?? 0);
-if ($mat8114004 > 0.0 && $boq304202 > 0.0 && (abs($mat8114004 - $boq304202) / max($mat8114004, $boq304202)) > 0.02) {
-    $msg2 = 'فحص 2: كابل 500 (8114004) في المواد (' . number_format($mat8114004, 1) . ' م) ≠ بند التمديد 304010202 (' . number_format($boq304202, 1) . ' م)';
+if ($mat8114004Exec > 0.0 && $boq304202 > 0.0 && (abs($mat8114004Exec - $boq304202) / max($mat8114004Exec, $boq304202)) > 0.02) {
+    $msg2 = 'فحص 2: المنفذ الفعلي لكابل 500 (8114004 = ' . number_format($mat8114004Exec, 1) . ' م) ≠ بند التمديد 304010202 (' . number_format($boq304202, 1) . ' م)';
     $rn061Markers['banners'][] = ['tone' => 'blue', 'code' => 'RN061-2', 'text' => $msg2];
-    $rn061Markers['boq_cells']['304010202'] = ['tone' => 'blue', 'text' => 'المواد 8114004 = ' . number_format($mat8114004, 1) . ' م مقابل ' . number_format($boq304202, 1) . ' م'];
+    $rn061Markers['boq_cells']['304010202'] = ['tone' => 'blue', 'text' => 'المنفذ 8114004 = ' . number_format($mat8114004Exec, 1) . ' م مقابل ' . number_format($boq304202, 1) . ' م'];
     $rn061Markers['mat_cells']['8114004']   = ['tone' => 'blue', 'text' => 'بند 304010202 = ' . number_format($boq304202, 1) . ' م'];
 }
 
-// Check 3 (Amber): Milling/asphalt (306010004/306010001) with all-earth excavation OR implied width > 3.0 m
-$millCode = isset($boqByCode['306010004']) ? '306010004' : (isset($boqByCode['306010005']) ? '306010005' : (isset($boqByCode['306010006']) ? '306010006' : ''));
-$hasAsphOrMill = ($millCode !== '' || isset($boqByCode['306010001']));
-if ($hasAsphOrMill) {
-    $millQty   = $millCode !== '' ? (float)$boqByCode[$millCode]['qty'] : 0.0;
-    $millTotal = $millCode !== '' ? (float)$boqByCode[$millCode]['total'] : 0.0;
+// Check 3 (Amber — RN-061 §5): 306010004 / 306010001 with all-earth excavation OR implied width > 3.0 m
+$hasMill30604 = isset($boqByCode['306010004']);
+$hasAsph30601 = isset($boqByCode['306010001']);
+if ($hasMill30604 || $hasAsph30601) {
+    $millQty   = $hasMill30604 ? (float)$boqByCode['306010004']['qty'] : 0.0;
+    $millTotal = $hasMill30604 ? (float)$boqByCode['306010004']['total'] : 0.0;
     $baseLen   = $boqMvAsphLen > 0.0 ? $boqMvAsphLen : $boqExcavLinear;
     $impliedW  = ($millQty > 0.0 && $baseLen > 0.0) ? round($millQty / $baseLen, 1) : 0.0;
 
@@ -116,10 +108,10 @@ if ($hasAsphOrMill) {
         $msg3 = 'فحص 3 (قرار مطلوب): كشط/أسفلت بلا سند كافٍ في الحفريات — ' . implode(' · ', $parts);
         $rn061Markers['banners'][] = ['tone' => 'amber', 'code' => 'RN061-3', 'text' => $msg3];
         $rn061Markers['has_amber'] = true;
-        if ($millCode !== '') {
-            $rn061Markers['boq_cells'][$millCode] = ['tone' => 'amber', 'text' => 'عرض ضمني ' . number_format($impliedW, 1) . ' م — يحتاج قرار وسند فئة أ/مصان'];
+        if ($hasMill30604) {
+            $rn061Markers['boq_cells']['306010004'] = ['tone' => 'amber', 'text' => 'عرض ضمني ' . number_format($impliedW, 1) . ' م — يحتاج قرار وسند فئة أ/مصان'];
         }
-        if ($allEarthNoPaver && isset($boqByCode['306010001'])) {
+        if ($allEarthNoPaver && $hasAsph30601) {
             $rn061Markers['boq_cells']['306010001'] = ['tone' => 'amber', 'text' => 'لا توجد صفوف أسفلت في جدول الحفريات'];
         }
     }
@@ -129,12 +121,4 @@ if ($hasAsphOrMill) {
 if (in_array((string)($order['status'] ?? ''), ['ready_for_approval', 'ready'], true) && count($boqItems) === 0) {
     $rn061Markers['banners'][] = ['tone' => 'red', 'code' => 'RN061-4', 'text' => 'فحص 4 (مانع): الأمر موسوم «جاهز للاعتماد» بدون أي بند في المقايسة!'];
     $rn061Markers['has_red'] = true;
-}
-
-// Check 5 (Blue): Discrepancies between calculation engine and BOQ lines
-foreach ($discrepancies ?? [] as $disc) {
-    $dc = trim((string)($disc['item_code'] ?? ''));
-    if ($dc !== '' && !isset($rn061Markers['boq_cells'][$dc])) {
-        $rn061Markers['boq_cells'][$dc] = ['tone' => 'blue', 'text' => 'فرق حصر المحرك: ' . number_format((float)($disc['calc_qty'] ?? 0), 2) . ' مقابل المقايسة ' . number_format((float)($disc['boq_qty'] ?? 0), 2)];
-    }
 }

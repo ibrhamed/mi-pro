@@ -9,20 +9,26 @@ use MiPro\Security;
 /** @var array<string, mixed> $order */
 /** @var array<int, array<string, mixed>> $boqItems */
 /** @var array<int, array<string, mixed>> $materials */
+/** @var array<int, array<string, mixed>> $sapMatched */
 /** @var array<int, array<string, mixed>> $warnings */
 /** @var array<int, array<string, mixed>> $logs */
 /** @var array<string, mixed>|null $lifecycle */
 
-$lifecycle  = $lifecycle ?? null;
-$orderId    = (int)$order['id'];
-$vatRate    = (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE);
-$deduction  = (float)($order['deduction_amount'] ?? 0.0);
-$fin        = CalculationEngine::summarizeBoq($boqItems, $vatRate, $deduction);
-$cTotal     = $fin['contractor_subtotal'];
-$sTotal     = $fin['consultant_subtotal'];
-$rn061Markers = ['banners' => [], 'boq_cells' => [], 'mat_cells' => [], 'has_red' => false, 'has_amber' => false];
-$isLocked   = ((string)($order['status'] ?? '') === 'approved');
+$lifecycle     = $lifecycle ?? null;
+$sapMatched    = $sapMatched ?? [];
+$orderId       = (int)$order['id'];
+$vatRate       = (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE);
+$deduction     = (float)($order['deduction_amount'] ?? 0.0);
+$fin           = CalculationEngine::summarizeBoq($boqItems, $vatRate, $deduction);
+$cTotal        = $fin['contractor_subtotal'];
+$sTotal        = $fin['consultant_subtotal'];
+$rn061Markers  = $rn061Markers ?? ['banners' => [], 'boq_cells' => [], 'mat_cells' => [], 'has_red' => false, 'has_amber' => false];
+$isLocked      = ((string)($order['status'] ?? '') === 'approved');
+$rn061PrintMode = true; // H2: print view never renders approval form or fake $approveBlockers = 0
 $approveBlockers = 0;
+
+// M8: identical material source to screen (materials.php)
+$frameMatRows = $materials !== [] ? $materials : $sapMatched;
 ?>
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -63,7 +69,7 @@ $approveBlockers = 0;
             <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">طباعة / حفظ PDF (A4 أفقي)</button>
         </div>
 
-        <!-- FRAME 1: المقايسة الفعلية — موازنة الاعمال (cell-for-cell match with review screen) -->
+        <!-- FRAME 1: المقايسة الفعلية — موازنة الاعمال (M7 + M8: cell-for-cell match with boq.php) -->
         <?php
         $frameTitle = 'المقايسة الفعلية — موازنة الاعمال';
         $frameTypeLabel = 'موازنة الأعمال';
@@ -104,15 +110,24 @@ $approveBlockers = 0;
             </tbody>
             <tfoot>
                 <tr>
-                    <td colspan="7" style="text-align:center;">الاجمالي</td>
+                    <td colspan="7" style="text-align:center;">الاجمالي (قبل الضريبة)</td>
                     <td class="num" style="text-align:center;"><strong><?= Security::e(number_format($cTotal, 2)) ?></strong></td>
                     <td class="num" style="text-align:center;"><strong><?= Security::e(number_format($sTotal, 2)) ?></strong></td>
+                </tr>
+                <tr>
+                    <td colspan="7" style="text-align:center; font-size:0.8rem; font-weight:600;">
+                        الخصم: <?= Security::e(Helpers::formatMoney($fin['deduction_amount'] ?? 0)) ?>
+                        · ضريبة القيمة المضافة (<?= Security::e((string)($fin['vat_rate'] ?? 15)) ?>%): <?= Security::e(Helpers::formatMoney($fin['vat_amount'] ?? 0)) ?>
+                    </td>
+                    <td colspan="2" class="num" style="text-align:center;">
+                        <strong>الإجمالي الشامل: <?= Security::e(number_format((float)($fin['contractor_grand_total'] ?? 0), 2)) ?> ر.س</strong>
+                    </td>
                 </tr>
             </tfoot>
         </table>
         <?php require __DIR__ . '/partials/frame_footer.php'; ?>
 
-        <!-- FRAME 2: قائمة المواد (Material List) - موازنة المواد -->
+        <!-- FRAME 2: قائمة المواد (Material List) - موازنة المواد (H3 + M7 + M8) -->
         <div class="page-break">
             <?php
             $frameTitle = 'قائمة المواد (Material List) - موازنة المواد';
@@ -134,16 +149,18 @@ $approveBlockers = 0;
                     </tr>
                 </thead>
                 <tbody>
-                    <?php if ($materials === []): ?>
+                    <?php if ($frameMatRows === []): ?>
                         <tr><td colspan="9" style="text-align:center; padding:1rem;">لا توجد مواد مسجّلة لهذا الأمر.</td></tr>
                     <?php else: ?>
-                        <?php foreach ($materials as $mIdx => $mat): ?>
+                        <?php foreach ($frameMatRows as $mIdx => $mat): ?>
                             <?php
+                            // H3 (RN-061 §4): EXEC comes ONLY from drawing reader, NEVER SAP net_qty
                             $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
                             $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
-                            $execVal = isset($mat['actual_qty']) && $mat['actual_qty'] !== null && $mat['actual_qty'] !== ''
-                                ? (float)$mat['actual_qty']
-                                : (isset($mat['net_qty']) && $mat['net_qty'] !== null && $mat['net_qty'] !== '' ? (float)$mat['net_qty'] : null);
+                            $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
+                            $execVal = isset($mat['reader_exec_qty']) && $mat['reader_exec_qty'] !== null && $mat['reader_exec_qty'] !== ''
+                                ? (float)$mat['reader_exec_qty']
+                                : (isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null);
                             $baseRef = ($issued !== null && $issued > 0.0) ? $issued : $planned;
                             $varVal  = ($execVal !== null && $baseRef !== null) ? round($execVal - $baseRef, 2) : null;
                             $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
@@ -151,12 +168,17 @@ $approveBlockers = 0;
                             <tr>
                                 <td class="num" style="text-align:center;"><?= Security::e($mIdx + 1) ?></td>
                                 <td class="num" style="text-align:center; font-weight:700;"><?= Security::e((string)($mat['material_code'] ?? '—')) ?></td>
-                                <td class="num" style="text-align:center;"><?= Security::e((string)($mat['group_code'] ?? '—')) ?></td>
+                                <td class="num" style="text-align:center;"><?= Security::e((string)($mat['group_code'] ?? $mat['material_group'] ?? '—')) ?></td>
                                 <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
                                 <td style="text-align:center;"><?= Security::e((string)($mat['unit'] ?? '—')) ?></td>
                                 <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
-                                <td class="num" style="text-align:center;"><?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?></td>
-                                <td class="num" style="text-align:center;"><?= $execVal !== null ? Security::e(number_format($execVal, 2)) : 'لم يُقرأ' ?></td>
+                                <td class="num" style="text-align:center;">
+                                    <?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?>
+                                    <?php if ($retQty !== null && $retQty > 0): ?>
+                                        <span class="form-hint" style="display:block; font-size:0.68rem;">مرتجع: <?= Security::e(number_format($retQty, 2)) ?></span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="num" style="text-align:center;"><?= $execVal !== null ? Security::e(number_format($execVal, 2)) : '<span class="form-hint">لم يُقرأ</span>' ?></td>
                                 <td class="num <?= Security::e($varCls) ?>"><?= $varVal !== null ? (($varVal > 0 ? '+' : '') . Security::e(number_format($varVal, 2))) : '—' ?></td>
                             </tr>
                         <?php endforeach; ?>

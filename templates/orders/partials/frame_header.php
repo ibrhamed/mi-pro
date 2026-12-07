@@ -16,13 +16,16 @@ $secLogoUrl = is_file($brandDir . '/sec-logo.png') ? Helpers::asset('brand/sec-l
 $alsahlyLogoUrl = is_file($brandDir . '/alsahly-logo.png') ? Helpers::asset('brand/alsahly-logo.png')
     : (is_file($brandDir . '/alsahly-logo.svg') ? Helpers::asset('brand/alsahly-logo.svg') : '');
 
-$woTypeAndNo = trim(((string)($order['wo_type'] ?? '')) . ' - ' . ((string)($order['wo_number'] ?? '')));
-$projectName = trim((string)($order['description'] ?? $order['project_name'] ?? '')) ?: '—';
-$consultantName = trim((string)($order['consultant_name'] ?? '')) ?: '—';
-$locationTxt = trim((string)($order['location'] ?? '')) ?: '—';
-$contractTxt = trim((string)($order['contract_no'] ?? '')) ?: '—';
+// M6: Every field in its exact official box — missing fields show «—», NEVER swapped or invented
+$woTypeAndNo     = trim(((string)($order['wo_type'] ?? '')) . ' - ' . ((string)($order['wo_number'] ?? '')));
+$projectName     = trim((string)($order['project_name'] ?? $order['site_name'] ?? $order['title'] ?? '')) ?: '—';
+$projectNo       = trim((string)($order['project_no'] ?? $order['project_number'] ?? '')) ?: '—';
+$consultantName  = trim((string)($order['consultant_name'] ?? '')) ?: '—';
+$locationTxt     = trim((string)($order['location'] ?? '')) ?: '—';
+$contractTxt     = trim((string)($order['contract_no'] ?? '')) ?: '—';
 $deliveryDateTxt = trim((string)($order['delivery_date'] ?? '')) ?: '—';
-$statusTxt = Helpers::statusMeta((string)($order['status'] ?? ''))['label'] ?? '—';
+$statusTxt       = Helpers::statusMeta((string)($order['status'] ?? ''))['label'] ?? '—';
+$readinessTxt    = isset($order['readiness_score']) ? ((int)$order['readiness_score'] . '%') : '—';
 ?>
 <div class="rn061-sheet">
     <!-- Top 4-Box Official Header (SEC + Alsahly + Western Operation Area + Sector/Admin) -->
@@ -57,37 +60,37 @@ $statusTxt = Helpers::statusMeta((string)($order['status'] ?? ''))['label'] ?? '
                 <td class="rn061-en">Projects Department</td>
             </tr>
             <tr>
-                <td colspan="3" class="rn061-contractor-bar">المقاول: مؤسسة السهلي للمقاولات</td>
+                <td colspan="3" class="rn061-contractor-bar">المقاول مؤسسة السهلي للمقاولات</td>
             </tr>
         </tbody>
     </table>
 
-    <!-- Metadata 3-Column Field Grid -->
+    <!-- Metadata Field Grid (M6: Project No., Work Order No., Delivery Date each in its own box) -->
     <table class="rn061-meta-grid">
         <tbody>
             <tr>
                 <td class="rn061-lbl" style="width:12%;">اسم المشروع</td>
-                <td class="rn061-val" style="width:30%;"><?= Security::e($projectName) ?></td>
+                <td class="rn061-val" style="width:28%;"><?= Security::e($projectName) ?></td>
                 <td class="rn061-lbl" style="width:13%;">Project No.:</td>
-                <td class="rn061-val num" style="width:17%;"><?= Security::e((string)($order['wo_number'] ?? '—')) ?></td>
-                <td class="rn061-lbl" style="width:10%;">Location:</td>
-                <td class="rn061-val" style="width:18%;"><?= Security::e($locationTxt) ?></td>
+                <td class="rn061-val num" style="width:17%;"><?= Security::e($projectNo) ?></td>
+                <td class="rn061-lbl" style="width:11%;">Location:</td>
+                <td class="rn061-val" style="width:19%;"><?= Security::e($locationTxt) ?></td>
             </tr>
             <tr>
                 <td class="rn061-lbl">رقم امر العمل</td>
                 <td class="rn061-val num"><strong><?= Security::e($woTypeAndNo) ?></strong></td>
                 <td class="rn061-lbl">Work Order No.:</td>
-                <td class="rn061-val num"><?= Security::e($deliveryDateTxt) ?> <small class="form-hint">(تاريخ التسليم)</small></td>
+                <td class="rn061-val num"><strong><?= Security::e((string)($order['wo_number'] ?? '—')) ?></strong></td>
                 <td class="rn061-lbl">Contract:</td>
                 <td class="rn061-val num"><strong><?= Security::e($contractTxt) ?></strong></td>
             </tr>
             <tr>
                 <td class="rn061-lbl">الاستشاري :</td>
                 <td class="rn061-val"><?= Security::e($consultantName) ?></td>
-                <td class="rn061-lbl">الحالة</td>
-                <td class="rn061-val"><?= Security::e($statusTxt) ?></td>
-                <td class="rn061-lbl">الإصدار</td>
-                <td class="rn061-val num">v<?= Security::e((string)($order['version_no'] ?? 1)) ?></td>
+                <td class="rn061-lbl">تاريخ التسليم للاستشاري</td>
+                <td class="rn061-val num"><?= Security::e($deliveryDateTxt) ?></td>
+                <td class="rn061-lbl">الحالة / الجاهزية</td>
+                <td class="rn061-val"><?= Security::e($statusTxt) ?> · <span class="num"><?= Security::e($readinessTxt) ?></span> (v<?= Security::e((string)($order['version_no'] ?? 1)) ?>)</td>
             </tr>
         </tbody>
     </table>

@@ -88,16 +88,16 @@ if ($woNoForCache !== '') {
                             <tr>
                                 <td><?= Security::e((string)($tr['street_layer'] ?? '—')) ?></td>
                                 <td><?= Security::e((string)($tr['soil_type'] ?? '—')) ?></td>
-                                <td class="num">0.65</td>
-                                <td class="num"><?= $lvCnt > 0 ? Security::e((string)$lvCnt) : '' ?></td>
-                                <td class="num">0.80</td>
-                                <td class="num"><?= $mvCnt > 0 ? Security::e((string)$mvCnt) : '' ?></td>
+                                <td class="num"><?= $lvCnt > 0 ? '0.65' : '—' ?></td>
+                                <td class="num"><?= $lvCnt > 0 ? Security::e((string)$lvCnt) : '—' ?></td>
+                                <td class="num"><?= $mvCnt > 0 ? '0.80' : '—' ?></td>
+                                <td class="num"><?= $mvCnt > 0 ? Security::e((string)$mvCnt) : '—' ?></td>
                                 <td class="num"><strong><?= Security::e(number_format((float)($tr['length_m'] ?? 0), 1)) ?></strong></td>
-                                <td class="num"><?= $tWidth > 0 ? Security::e(number_format($tWidth, 2)) : '' ?></td>
-                                <td><?= Security::e((string)($tr['tile_type'] ?? '')) ?></td>
-                                <td><?= $tWidth > 0 ? 'نعم' : '' ?></td>
-                                <td><?= !empty($tr['use_paver']) ? 'نعم' : '' ?></td>
-                                <td class="num"><?= $pWidth > 0 ? Security::e(number_format($pWidth, 1)) : '' ?></td>
+                                <td class="num"><?= $tWidth > 0 ? Security::e(number_format($tWidth, 2)) : '—' ?></td>
+                                <td><?= trim((string)($tr['tile_type'] ?? '')) !== '' ? Security::e((string)$tr['tile_type']) : '—' ?></td>
+                                <td><?= isset($tr['curb_qty']) && $tr['curb_qty'] !== null && $tr['curb_qty'] !== '' ? Security::e((string)$tr['curb_qty']) : '—' ?></td>
+                                <td><?= !empty($tr['use_paver']) ? 'نعم' : '—' ?></td>
+                                <td class="num"><?= $pWidth > 0 ? Security::e(number_format($pWidth, 1)) : '—' ?></td>
                             </tr>
                         <?php endforeach; ?>
                         <?php if ($excavRowShown === 0): ?>
@@ -129,7 +129,7 @@ if ($woNoForCache !== '') {
                             <td colspan="5" class="num">—</td>
                         </tr>
 
-                        <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3) -->
+                        <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3 / M4: بدون بيانات ثابتة) -->
                         <tr class="rn061-excav-subhead">
                             <td>نوع الشارع</td>
                             <td>نوع التربة</td>
@@ -142,15 +142,7 @@ if ($woNoForCache !== '') {
                             <td colspan="2">الإجمالي للشارع المصان</td>
                         </tr>
                         <tr>
-                            <td>ترابي</td>
-                            <td>باستخدام نواتج</td>
-                            <td>مربع (HT)</td>
-                            <td class="num">0.80</td>
-                            <td class="num">—</td>
-                            <td class="num">—</td>
-                            <td colspan="2" class="num">—</td>
-                            <td colspan="2" class="num">—</td>
-                            <td colspan="2" class="num">0</td>
+                            <td colspan="12" class="form-hint" style="padding:0.55rem;">— لا توجد بيانات مربع لحام مسجّلة —</td>
                         </tr>
                     </tbody>
                 </table>
@@ -202,17 +194,13 @@ if ($woNoForCache !== '') {
                                 <div>الكابلات: <strong id="rn056-ins-cables" class="num"></strong></div>
                                 <div>الأطراف: <span id="rn056-ins-ends"></span></div>
                                 <div style="margin-top:0.4rem; padding:0.45rem 0.6rem; background:var(--surface); border-radius:8px; border:1px solid var(--border); font-size:0.78rem; color:var(--text-muted);" id="rn056-ins-ev"></div>
-                                <div style="display:flex; gap:0.45rem; margin-top:0.65rem;">
-                                    <button type="button" class="btn btn-primary btn-sm" id="rn056-btn-confirm" style="background:var(--sem-teal); color:#05332E; border:none;">✓ أكّد</button>
-                                    <button type="button" class="btn btn-secondary btn-sm" id="rn056-btn-flag">صحّح (قريباً)</button>
-                                </div>
-                                <div id="rn056-ins-status" class="form-hint" style="margin-top:0.35rem;"></div>
+                                <div class="form-hint" style="margin-top:0.45rem;">معاينة قرائية من قارئ المخطط — التعديل والتأكيد المباشر يُفعَّلان مع دمج <code>DrawingReaderService</code> (RN-060 الدفعة 3).</div>
                             </div>
                         </div>
                     </div>
                     <script>
                     (function () {
-                        var ents = <?= json_encode($rcEnts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+                        var ents = <?= json_encode($rcEnts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
                         var svg = document.getElementById('rn056-map-svg');
                         if (!svg || !Array.isArray(ents)) return;
                         var NS = 'http://www.w3.org/2000/svg';
@@ -262,24 +250,6 @@ if ($woNoForCache !== '') {
                             document.getElementById('rn056-ins-cables').textContent = cabTxt;
                             document.getElementById('rn056-ins-ends').textContent = (p.from || '—') + ' ← ' + (p.to || '—');
                             document.getElementById('rn056-ins-ev').textContent = p.evidence || '—';
-                            document.getElementById('rn056-ins-status').textContent = '';
-                        }
-
-                        var btnOk = document.getElementById('rn056-btn-confirm');
-                        var btnFix = document.getElementById('rn056-btn-flag');
-                        if (btnOk) {
-                            btnOk.addEventListener('click', function () {
-                                if (activeIdx < 0) return;
-                                circles[activeIdx].setAttribute('fill', '#14B8A6');
-                                circles[activeIdx].setAttribute('stroke', '#FFFFFF');
-                                document.getElementById('rn056-ins-status').textContent = 'تم تعليم النقطة كمؤكدة بصرياً (الحفظ في القاعدة فور دمج Ultra للقارئ).';
-                            });
-                        }
-                        if (btnFix) {
-                            btnFix.addEventListener('click', function () {
-                                if (activeIdx < 0) return;
-                                document.getElementById('rn056-ins-status').textContent = 'قريباً — تعديل القراءة مباشرة يُفعّل مع دمج DrawingReaderService.';
-                            });
                         }
                         if (ents.length > 0) selectPoint(0);
                     })();

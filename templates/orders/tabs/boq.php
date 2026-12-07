@@ -179,6 +179,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                     $bid = (int)$bi['id'];
                     $itemCode = trim((string)$bi['item_code']);
                     $provId = 'prov-' . $bid;
+                    $matchMeta = Helpers::boqMatchMeta($bi);
                     $srcTag = match ((string)$bi['source']) {
                         'rules'      => 'قاعدة',
                         'calc_excel' => 'حصر',
@@ -216,6 +217,9 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                             <?php if ($vState === 'auto_extracted'): ?>
                                 <span class="badge badge-review no-print" style="font-size:0.66rem;" title="بانتظار التأكيد البشري (D-09)">D-09</span>
                             <?php endif; ?>
+                            <?php if ($matchMeta['label'] !== 'تطابق كامل'): ?>
+                                <span class="badge <?= Security::e($matchMeta['class']) ?> no-print" style="font-size:0.66rem;"><?= Security::e($matchMeta['label']) ?></span>
+                            <?php endif; ?>
                         </td>
                         <td class="boq-qty-cell num <?= Security::e($markCls) ?>" style="text-align:center;" title="<?= $isLocked ? '' : 'اضغط لتعديل الكمية المنفذة (Enter حفظ · Esc إلغاء)' ?>">
                             <span class="boq-qty-display"><strong><?= Security::e(number_format((float)$bi['quantity'], 2)) ?></strong></span>
@@ -247,10 +251,19 @@ $boqYearLabel = match ($boqYearInfo['source']) {
             </tbody>
             <tfoot>
                 <tr>
-                    <td colspan="7" style="text-align:center;">الاجمالي</td>
+                    <td colspan="7" style="text-align:center;">الاجمالي (قبل الضريبة)</td>
                     <td class="num" style="text-align:center;"><strong><?= Security::e(number_format($contractorTotal, 2)) ?></strong></td>
                     <td class="num" style="text-align:center;"><strong><?= Security::e(number_format($consultantTotal, 2)) ?></strong></td>
                     <?php if (!$isLocked): ?><td class="no-print"></td><?php endif; ?>
+                </tr>
+                <tr>
+                    <td colspan="7" style="text-align:center; font-size:0.8rem; font-weight:600;">
+                        الخصم: <?= Security::e(Helpers::formatMoney($finSummary['deduction_amount'] ?? 0)) ?>
+                        · ضريبة القيمة المضافة (<?= Security::e((string)($finSummary['vat_rate'] ?? 15)) ?>%): <?= Security::e(Helpers::formatMoney($finSummary['vat_amount'] ?? 0)) ?>
+                    </td>
+                    <td colspan="<?= $isLocked ? '2' : '3' ?>" class="num" style="text-align:center;">
+                        <strong>الإجمالي الشامل: <?= Security::e(number_format((float)($finSummary['contractor_grand_total'] ?? 0), 2)) ?> ر.س</strong>
+                    </td>
                 </tr>
             </tfoot>
         </table>
