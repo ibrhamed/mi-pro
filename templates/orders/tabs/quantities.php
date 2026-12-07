@@ -32,6 +32,132 @@ if ($woNoForCache !== '') {
     }
 }
 ?>
+            <!-- ========================================================= -->
+            <!-- FRAME 3 (RN-061): نموذج أعمال الحفريات / حساب الكميات     -->
+            <!-- ========================================================= -->
+            <?php
+            $frameTitle = 'نموذج أعمال الحفريات — حساب الكميات';
+            $frameTypeLabel = 'نموذج أعمال الحفريات';
+            require dirname(__DIR__) . '/partials/frame_header.php';
+            ?>
+
+            <div class="table-wrap">
+                <table class="rn061-excav-table" id="rn061-excavation-table">
+                    <thead>
+                        <tr>
+                            <th colspan="2">رقم أمر العمل: <span class="num"><?= Security::e((string)($order['wo_number'] ?? '—')) ?></span><br>تاريخ التسليم: <span class="num"><?= Security::e((string)($order['delivery_date'] ?? '—')) ?></span></th>
+                            <th colspan="4">النوع: <span class="num"><?= Security::e((string)($order['wo_type'] ?? '—')) ?></span><br>الحي / الموقع: <?= Security::e((string)($order['location'] ?? '—')) ?></th>
+                            <th colspan="6">المقاول: مؤسسة السهلي للمقاولات<br>العقد: <span class="num"><?= Security::e((string)($order['contract_no'] ?? '—')) ?></span></th>
+                        </tr>
+                        <tr>
+                            <th rowspan="3" style="width:10%;">طبقة الشارع</th>
+                            <th rowspan="3" style="width:13%;">نوع التربة</th>
+                            <th colspan="5">طول الحفرية وعدد الكابلات</th>
+                            <th colspan="2">البلاط والإعدادات الأخرى</th>
+                            <th rowspan="3" style="width:6%;">بردورات<br>الأرصفة</th>
+                            <th rowspan="3" style="width:6%;">استخدام<br>الفرادة</th>
+                            <th rowspan="3" style="width:7%;">عرض الشارع<br>المصان</th>
+                        </tr>
+                        <tr>
+                            <th colspan="2">جهد منخفض</th>
+                            <th colspan="2">جهد متوسط</th>
+                            <th rowspan="2" style="width:8%;">الطول (م)</th>
+                            <th rowspan="2" style="width:6%;">العرض</th>
+                            <th rowspan="2" style="width:12%;">النوع</th>
+                        </tr>
+                        <tr>
+                            <th style="width:6%;">العمق</th>
+                            <th style="width:6%;">عدد الكابلات</th>
+                            <th style="width:6%;">العمق</th>
+                            <th style="width:6%;">عدد الكابلات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php
+                        $excavSumLen = 0.0;
+                        $excavRowShown = 0;
+                        foreach ($trenchRows as $tr):
+                            if ((int)($tr['calc_excluded'] ?? 0) === 1) continue;
+                            $excavRowShown++;
+                            $excavSumLen += (float)($tr['length_m'] ?? 0);
+                            $lvCnt = (int)($tr['lv_cables'] ?? 0);
+                            $mvCnt = (int)($tr['mv_cables'] ?? 0);
+                            $pWidth = (float)($tr['protected_width'] ?? 0);
+                            $tWidth = (float)($tr['tile_width'] ?? 0);
+                        ?>
+                            <tr>
+                                <td><?= Security::e((string)($tr['street_layer'] ?? '—')) ?></td>
+                                <td><?= Security::e((string)($tr['soil_type'] ?? '—')) ?></td>
+                                <td class="num">0.65</td>
+                                <td class="num"><?= $lvCnt > 0 ? Security::e((string)$lvCnt) : '' ?></td>
+                                <td class="num">0.80</td>
+                                <td class="num"><?= $mvCnt > 0 ? Security::e((string)$mvCnt) : '' ?></td>
+                                <td class="num"><strong><?= Security::e(number_format((float)($tr['length_m'] ?? 0), 1)) ?></strong></td>
+                                <td class="num"><?= $tWidth > 0 ? Security::e(number_format($tWidth, 2)) : '' ?></td>
+                                <td><?= Security::e((string)($tr['tile_type'] ?? '')) ?></td>
+                                <td><?= $tWidth > 0 ? 'نعم' : '' ?></td>
+                                <td><?= !empty($tr['use_paver']) ? 'نعم' : '' ?></td>
+                                <td class="num"><?= $pWidth > 0 ? Security::e(number_format($pWidth, 1)) : '' ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        <?php if ($excavRowShown === 0): ?>
+                            <tr>
+                                <td colspan="12" style="padding:1rem; color:#64748B;">لا توجد صفوف حفر مسجّلة لهذا الأمر بعد.</td>
+                            </tr>
+                        <?php else: ?>
+                            <tr class="rn061-excav-subhead">
+                                <td colspan="6">إجمالي أطوال الحفرية (<?= Security::e((string)$excavRowShown) ?> صف)</td>
+                                <td class="num"><strong><?= Security::e(number_format($excavSumLen, 1)) ?></strong></td>
+                                <td colspan="5"></td>
+                            </tr>
+                        <?php endif; ?>
+
+                        <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3) -->
+                        <tr class="rn061-excav-subhead">
+                            <td>إسفلتي رئيسي</td>
+                            <td colspan="2">حفريات دقيقة جهد منخفض</td>
+                            <td rowspan="2">الطول</td>
+                            <td colspan="2">بنود الحفر للحفريات الدقيقة</td>
+                            <td class="num">301020001</td>
+                            <td colspan="5" class="num">—</td>
+                        </tr>
+                        <tr class="rn061-excav-subhead">
+                            <td>إسفلتي رئيسي</td>
+                            <td colspan="2">حفريات دقيقة جهد متوسط</td>
+                            <td colspan="2">طول الحفرية الدقيقة (HT)</td>
+                            <td class="num">301020002</td>
+                            <td colspan="5" class="num">—</td>
+                        </tr>
+
+                        <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3) -->
+                        <tr class="rn061-excav-subhead">
+                            <td>نوع الشارع</td>
+                            <td>نوع التربة</td>
+                            <td>النوع</td>
+                            <td>العمق</td>
+                            <td>العرض</td>
+                            <td>الطول</td>
+                            <td colspan="2">أبعاد مربع اللحام</td>
+                            <td colspan="2">أبعاد الشارع المصان</td>
+                            <td colspan="2">الإجمالي للشارع المصان</td>
+                        </tr>
+                        <tr>
+                            <td>ترابي</td>
+                            <td>باستخدام نواتج</td>
+                            <td>مربع (HT)</td>
+                            <td class="num">0.80</td>
+                            <td class="num">—</td>
+                            <td class="num">—</td>
+                            <td colspan="2" class="num">—</td>
+                            <td colspan="2" class="num">—</td>
+                            <td colspan="2" class="num">0</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
+
             <?php if ($readerCacheData !== null): ?>
                 <?php
                 $rcSum   = $readerCacheData['network_summary'] ?? [];

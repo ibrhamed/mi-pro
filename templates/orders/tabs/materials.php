@@ -11,9 +11,88 @@ use MiPro\Security;
 use MiPro\TrenchCalcEngine;
 ?>
             <!-- ========================================================= -->
-            <!-- TAB 5: المواد (Order Material Balance + Central SAP)      -->
+            <!-- FRAME 2 (RN-061): قائمة المواد (Material List) - موازنة المواد -->
             <!-- ========================================================= -->
-            <h2 class="card-title" style="margin-bottom:0.85rem;">موازنة المواد وصرفية SAP لأمر العمل</h2>
+            <?php
+            $frameMatRows = $materials !== [] ? $materials : $sapMatched;
+            $frameTitle = 'قائمة المواد (Material List) - موازنة المواد';
+            $frameTypeLabel = 'موازنة المواد';
+            require dirname(__DIR__) . '/partials/frame_header.php';
+            ?>
+
+            <div class="table-wrap">
+                <table class="rn061-frame-table" id="rn061-materials-table">
+                    <thead>
+                        <tr>
+                            <th style="width:42px;">م<br>S/N</th>
+                            <th style="width:96px;">كود المادة<br>ITEM NO.</th>
+                            <th style="width:104px;">كود المجموعة<br>GROUP CODE</th>
+                            <th>الوصف<br>DESCRIPTION</th>
+                            <th style="width:68px;">الوحدة<br>UNIT</th>
+                            <th style="width:92px;">الكمية المخططة<br>PLANNED</th>
+                            <th style="width:92px;">كمية المستودع<br>ISSUED</th>
+                            <th style="width:96px;">الكمية المنفذة<br>EXEC.</th>
+                            <th style="width:82px;">الفارق<br>VAR.</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php if ($frameMatRows === []): ?>
+                            <tr>
+                                <td colspan="9" style="text-align:center; padding:1.4rem; color:#64748B;">لا توجد مواد مسجّلة لهذا الأمر بعد.</td>
+                            </tr>
+                        <?php else: ?>
+                            <?php foreach ($frameMatRows as $mIdx => $mat): ?>
+                                <?php
+                                $mCode   = trim((string)($mat['material_code'] ?? ''));
+                                $grpCode = trim((string)($mat['group_code'] ?? $mat['material_group'] ?? '')) ?: '—';
+                                $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
+                                $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
+                                $execVal = isset($mat['actual_qty']) && $mat['actual_qty'] !== null && $mat['actual_qty'] !== ''
+                                    ? (float)$mat['actual_qty']
+                                    : (isset($mat['net_qty']) && $mat['net_qty'] !== null && $mat['net_qty'] !== '' ? (float)$mat['net_qty'] : null);
+                                $baseRef = ($issued !== null && $issued > 0.0) ? $issued : $planned;
+                                $varVal  = ($execVal !== null && $baseRef !== null) ? round($execVal - $baseRef, 2) : null;
+                                $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
+                                $mMark   = $rn061Markers['mat_cells'][$mCode] ?? null;
+                                $mMarkCls = $mMark ? ('rn061-cell-' . $mMark['tone']) : '';
+                                ?>
+                                <tr>
+                                    <td class="num" style="text-align:center;"><?= Security::e($mIdx + 1) ?></td>
+                                    <td class="num" style="text-align:center; font-weight:700;"><?= Security::e($mCode ?: '—') ?></td>
+                                    <td class="num" style="text-align:center; color:#475569;"><?= Security::e($grpCode) ?></td>
+                                    <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
+                                    <td style="text-align:center;"><?= Security::e((string)($mat['unit'] ?? '—')) ?></td>
+                                    <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
+                                    <td class="num" style="text-align:center; background:#F8FAFC;" title="من SAP / كشف الأمر (للقراءة فقط)"><?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?></td>
+                                    <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;">
+                                        <?php if ($execVal !== null): ?>
+                                            <strong><?= Security::e(number_format($execVal, 2)) ?></strong>
+                                        <?php else: ?>
+                                            <span class="form-hint">لم يُقرأ</span>
+                                        <?php endif; ?>
+                                        <?php if ($mMark !== null): ?>
+                                            <span class="rn061-cell-note"><?= Security::e($mMark['text']) ?></span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="num <?= Security::e($varCls) ?>">
+                                        <?php if ($varVal !== null): ?>
+                                            <?= ($varVal > 0 ? '+' : '') . Security::e(number_format($varVal, 2)) ?>
+                                        <?php else: ?>
+                                            —
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
+
+            <details class="sub-card no-print" style="margin-top:0.85rem;">
+                <summary style="cursor:pointer; font-weight:700; color:var(--brand);">إضافة مادة أو مراجعة المقترحات العكسية (<?= Security::e(count($reverseMatSuggestions) + count($returnMatSuggestions)) ?>)</summary>
+                <div style="margin-top:0.75rem;">
 
             <?php
             // RN-027 بند 2: before the materials-settlement stage the material balance is information here only
@@ -245,4 +324,6 @@ use MiPro\TrenchCalcEngine;
                     </div>
                 <?php endif; ?>
             </div>
+                </div>
+            </details>
 

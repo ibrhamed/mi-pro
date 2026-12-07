@@ -81,13 +81,24 @@ $siteQuestions = TrenchCalcEngine::siteQuestions();
 $answeredSiteCount = count($siteAnswers);
 $totalSiteCount = count($siteQuestions);
 
+// RN-061 §1: Allow the 5 official output frames as tabs directly in show.php without touching public/index.php
+$rawGetTab = trim((string)($_GET['tab'] ?? ''));
+if (in_array($rawGetTab, ['certificate', 'form155'], true)) {
+    $activeTab = $rawGetTab;
+}
+
+// RN-061 §5: Evaluate mandatory auto-review markers once for all 5 frames
+require __DIR__ . '/partials/frame_checks.php';
+
 $tabs = [
-    'review'     => ['title' => 'المراجعة', 'count' => $errorCount + $warnCount], // RN-045: information is not counted as an exception
-    'documents'  => ['title' => 'المستندات', 'count' => count($documents)],
-    'quantities' => ['title' => 'حساب الكميات', 'count' => count($trenchRows) + count($qtyRows)],
-    'boq'        => ['title' => 'بيان الأعمال', 'count' => count($boqItems)],
-    'materials'  => ['title' => 'المواد', 'count' => count($materials) + count($sapMatched)],
-    'log'        => ['title' => 'التسليم والسجل', 'count' => count($logs)],
+    'boq'         => ['title' => 'المقايسة', 'count' => count($boqItems)],
+    'materials'   => ['title' => 'موازنة المواد', 'count' => count($materials) + count($sapMatched)],
+    'quantities'  => ['title' => 'الحفريات', 'count' => count($trenchRows) + count($qtyRows)],
+    'certificate' => ['title' => 'شهادة المقايسة', 'count' => 1],
+    'form155'     => ['title' => 'نموذج 155', 'count' => count($pre155Audit ?? [])],
+    'review'      => ['title' => 'المراجعة', 'count' => $errorCount + $warnCount], // RN-045: information is not counted as an exception
+    'documents'   => ['title' => 'المستندات', 'count' => count($documents)],
+    'log'         => ['title' => 'التسليم والسجل', 'count' => count($logs)],
 ];
 $unansweredSiteCount = count(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered']) && ($q['blocking'] ?? true)));
 $approveBlockers = $errorCount + count($unverifiedBoqItems) + $unansweredSiteCount;
@@ -159,6 +170,10 @@ $prePrintChecks = $prePrintChecks ?? [];
             <?php require __DIR__ . '/tabs/boq.php'; ?>
         <?php elseif ($activeTab === 'materials'): ?>
             <?php require __DIR__ . '/tabs/materials.php'; ?>
+        <?php elseif ($activeTab === 'certificate'): ?>
+            <?php require __DIR__ . '/tabs/certificate.php'; ?>
+        <?php elseif ($activeTab === 'form155'): ?>
+            <?php require __DIR__ . '/tabs/form155.php'; ?>
         <?php else: ?>
             <?php require __DIR__ . '/tabs/log.php'; ?>
         <?php endif; ?>

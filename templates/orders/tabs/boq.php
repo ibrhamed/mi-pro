@@ -146,34 +146,39 @@ $boqYearLabel = match ($boqYearInfo['source']) {
     </div>
 <?php else: ?>
     <div id="boq-archive-notice" class="alert alert-info" role="status" style="display:none; margin-bottom:0.6rem;"></div>
-    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.55rem;">
-        <input class="input" type="search" id="boq-live-filter" placeholder="تصفية فورية لجدول بيان الأعمال (الكود أو الوصف)..." style="flex:1 1 260px;">
+    <div class="no-print" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.55rem;">
+        <input class="input" type="search" id="boq-live-filter" placeholder="تصفية فورية للمقايسة (رقم البند أو الوصف)..." style="flex:1 1 260px;">
         <span class="form-hint" id="boq-filter-count">إجمالي البنود: <strong class="num"><?= Security::e(count($boqItems)) ?></strong> · <span class="badge badge-neutral"><?= Security::e($boqYearLabel) ?></span></span>
     </div>
 
+    <?php
+    $frameTitle = 'المقايسة الفعلية — موازنة الاعمال';
+    $frameTypeLabel = 'موازنة الأعمال';
+    require dirname(__DIR__) . '/partials/frame_header.php';
+    ?>
+
     <div class="table-wrap">
-        <table class="table rn040-compact-table" id="boq-main-table">
+        <table class="rn061-frame-table" id="boq-main-table">
             <thead>
                 <tr>
-                    <th style="width:36px;">م</th>
-                    <th>رقم البند</th>
-                    <th>الوصف</th>
-                    <th>الوحدة</th>
-                    <th style="width:96px;">الكمية</th>
-                    <th>سعر المقاول</th>
-                    <th>إجمالي المقاول</th>
-                    <th>سعر الاستشاري</th>
-                    <th>إجمالي الاستشاري</th>
-                    <th>المصدر</th>
-                    <?php if (!$isLocked): ?><th style="width:36px;"></th><?php endif; ?>
+                    <th style="width:42px;">م<br>S/N</th>
+                    <th style="width:96px;">البند</th>
+                    <th>الوصف<br>DESCRIPTION</th>
+                    <th style="width:108px;">الكمية المنفذة<br>QUANTITY</th>
+                    <th style="width:56px;">الوحدة<br>UNIT</th>
+                    <th style="width:86px;">سعر الوحدة<br>UNIT COST</th>
+                    <th style="width:92px;">سعر الوحدة<br>للاستشاري</th>
+                    <th style="width:116px;">سعر مقاول العقد<br>الموحد</th>
+                    <th style="width:104px;">سعر الاستشاري</th>
+                    <?php if (!$isLocked): ?><th class="no-print" style="width:34px;"></th><?php endif; ?>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($boqItems as $bIdx => $bi): ?>
                     <?php
                     $bid = (int)$bi['id'];
+                    $itemCode = trim((string)$bi['item_code']);
                     $provId = 'prov-' . $bid;
-                    $matchMeta = Helpers::boqMatchMeta($bi);
                     $srcTag = match ((string)$bi['source']) {
                         'rules'      => 'قاعدة',
                         'calc_excel' => 'حصر',
@@ -183,74 +188,75 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                     };
                     $vState = (string)($bi['verification_state'] ?? 'user_reviewed');
                     $provText = (string)($bi['notes'] ?: ($bi['source_ref'] ?? ('المصدر: ' . $srcTag)));
+                    $cellMark = $rn061Markers['boq_cells'][$itemCode] ?? null;
+                    $markCls = $cellMark ? ('rn061-cell-' . $cellMark['tone']) : '';
                     ?>
                     <tr class="boq-editable-row <?= $vState === 'auto_extracted' ? 'is-unverified' : '' ?>"
                         tabindex="0"
                         data-id="<?= Security::e($bid) ?>"
-                        data-code="<?= Security::e((string)$bi['item_code']) ?>"
+                        data-code="<?= Security::e($itemCode) ?>"
                         data-qty="<?= Security::e((string)$bi['quantity']) ?>"
                         data-cprice="<?= Security::e((string)($bi['contractor_unit_price'] ?? '')) ?>"
                         data-sprice="<?= Security::e((string)($bi['consultant_unit_price'] ?? '')) ?>"
                         data-notes="<?= Security::e((string)($bi['notes'] ?? '')) ?>"
                         data-vstate="<?= Security::e($vState) ?>"
                         data-prov-id="<?= Security::e($provId) ?>">
-                        <td class="num"><?= Security::e($bIdx + 1) ?></td>
-                        <td>
-                            <span class="code"><?= Security::e((string)$bi['item_code']) ?></span>
+                        <td class="num" style="text-align:center;"><?= Security::e($bIdx + 1) ?></td>
+                        <td class="num" style="text-align:center; font-weight:700;">
+                            <?= Security::e($itemCode) ?>
                             <?php if (($bi['price_source'] ?? 'contract') === 'external_supplier'): ?>
-                                <span class="badge badge-review" style="font-size:0.68rem;">مورد خارجي</span>
+                                <span class="badge badge-review no-print" style="font-size:0.64rem; display:block; margin-top:2px;">مورد خارجي</span>
                             <?php endif; ?>
                         </td>
                         <td>
                             <?= Security::e((string)$bi['description']) ?>
-                            <?php if ($vState === 'auto_extracted'): ?>
-                                <span class="badge badge-review" style="font-size:0.68rem; margin-right:0.25rem;" title="بانتظار التأكيد البشري (D-09)">D-09</span>
-                            <?php endif; ?>
-                        </td>
-                        <td><?= Security::e((string)$bi['unit']) ?></td>
-                        <td class="boq-qty-cell num" title="<?= $isLocked ? '' : 'اضغط لتعديل الكمية (Enter حفظ · Esc إلغاء)' ?>">
-                            <span class="boq-qty-display"><strong><?= Security::e((string)$bi['quantity']) ?></strong></span>
-                        </td>
-                        <td class="num">
-                            <?= $bi['contractor_unit_price'] !== null ? Security::e(number_format((float)$bi['contractor_unit_price'], 2)) : '<span class="badge badge-error">NULL</span>' ?>
-                        </td>
-                        <td class="num"><strong><?= Security::e(number_format((float)$bi['contractor_line_total'], 2)) ?></strong></td>
-                        <td class="num">
-                            <?= $bi['consultant_unit_price'] !== null ? Security::e(number_format((float)$bi['consultant_unit_price'], 2)) : '—' ?>
-                        </td>
-                        <td class="num"><strong><?= Security::e(number_format((float)$bi['consultant_line_total'], 2)) ?></strong></td>
-                        <td>
-                            <span class="boq-src-tag" data-toggle-prov="<?= Security::e($provId) ?>" title="<?= Security::e($provText) ?>">
+                            <span class="boq-src-tag no-print" data-toggle-prov="<?= Security::e($provId) ?>" title="<?= Security::e($provText) ?>" style="margin-right:0.35rem; font-size:0.68rem;">
                                 <?= Security::e($srcTag) ?>
                             </span>
-                            <?php if ($matchMeta['label'] !== 'تطابق كامل'): ?>
-                                <span class="badge <?= Security::e($matchMeta['class']) ?>" style="font-size:0.68rem;"><?= Security::e($matchMeta['label']) ?></span>
+                            <?php if ($vState === 'auto_extracted'): ?>
+                                <span class="badge badge-review no-print" style="font-size:0.66rem;" title="بانتظار التأكيد البشري (D-09)">D-09</span>
                             <?php endif; ?>
                         </td>
+                        <td class="boq-qty-cell num <?= Security::e($markCls) ?>" style="text-align:center;" title="<?= $isLocked ? '' : 'اضغط لتعديل الكمية المنفذة (Enter حفظ · Esc إلغاء)' ?>">
+                            <span class="boq-qty-display"><strong><?= Security::e(number_format((float)$bi['quantity'], 2)) ?></strong></span>
+                            <?php if ($cellMark !== null): ?>
+                                <span class="rn061-cell-note"><?= Security::e($cellMark['text']) ?></span>
+                            <?php endif; ?>
+                        </td>
+                        <td style="text-align:center;"><?= Security::e((string)$bi['unit']) ?></td>
+                        <td class="num" style="text-align:center;">
+                            <?= $bi['contractor_unit_price'] !== null ? Security::e(number_format((float)$bi['contractor_unit_price'], 2)) : '<span class="badge badge-error">NULL</span>' ?>
+                        </td>
+                        <td class="num" style="text-align:center;">
+                            <?= $bi['consultant_unit_price'] !== null ? Security::e(number_format((float)$bi['consultant_unit_price'], 2)) : '—' ?>
+                        </td>
+                        <td class="num <?= Security::e($markCls) ?>" style="text-align:center;"><strong><?= Security::e(number_format((float)$bi['contractor_line_total'], 2)) ?></strong></td>
+                        <td class="num" style="text-align:center;"><strong><?= Security::e(number_format((float)$bi['consultant_line_total'], 2)) ?></strong></td>
                         <?php if (!$isLocked): ?>
-                            <td style="text-align:center;">
-                                <a href="javascript:void(0)" class="boq-row-menu" data-row-menu="<?= Security::e($bid) ?>" title="إجراءات السطر (تعديل / تأكيد / حذف)" aria-label="إجراءات السطر">⋯</a>
+                            <td class="no-print" style="text-align:center;">
+                                <a href="javascript:void(0)" class="boq-row-menu" data-row-menu="<?= Security::e($bid) ?>" title="إجراءات السطر" aria-label="إجراءات السطر">⋯</a>
                             </td>
                         <?php endif; ?>
                     </tr>
-                    <tr id="<?= Security::e($provId) ?>" class="provenance-row" style="display:none;">
-                        <td colspan="<?= $isLocked ? '10' : '11' ?>" class="form-hint" style="background:var(--surface-muted);">
+                    <tr id="<?= Security::e($provId) ?>" class="provenance-row no-print" style="display:none;">
+                        <td colspan="<?= $isLocked ? '9' : '10' ?>" class="form-hint" style="background:#F8FAFC;">
                             <strong>المصدر والمعادلة (<?= Security::e($srcTag) ?>):</strong> <?= Security::e($provText) ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>
             <tfoot>
-                <tr class="totals-row">
-                    <td colspan="6"><strong>إجمالي المقاول قبل الضريبة (الخصم: <?= Security::e(Helpers::formatMoney($finSummary['deduction_amount'] ?? 0)) ?> · ضريبة <?= Security::e($finSummary['vat_rate'] ?? 15) ?>%: <?= Security::e(Helpers::formatMoney($finSummary['vat_amount'] ?? 0)) ?>)</strong></td>
-                    <td class="num"><strong><?= Security::e(number_format($contractorTotal, 2)) ?></strong></td>
-                    <td></td>
-                    <td class="num"><strong><?= Security::e(number_format($consultantTotal, 2)) ?></strong></td>
-                    <td colspan="<?= $isLocked ? '1' : '2' ?>" class="num"><strong>الشامل: <?= Security::e(number_format((float)($finSummary['contractor_grand_total'] ?? 0), 2)) ?></strong></td>
+                <tr>
+                    <td colspan="7" style="text-align:center;">الاجمالي</td>
+                    <td class="num" style="text-align:center;"><strong><?= Security::e(number_format($contractorTotal, 2)) ?></strong></td>
+                    <td class="num" style="text-align:center;"><strong><?= Security::e(number_format($consultantTotal, 2)) ?></strong></td>
+                    <?php if (!$isLocked): ?><td class="no-print"></td><?php endif; ?>
                 </tr>
             </tfoot>
         </table>
     </div>
+
+    <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
 
     <!-- Single Shared Hidden Forms + Tiny Row Popover (ZERO per-row buttons!) -->
     <?php if (!$isLocked): ?>
