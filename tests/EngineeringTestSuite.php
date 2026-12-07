@@ -3209,6 +3209,20 @@ assertTrue($an172 === explode(' ', '1,0=2090.0 0,1=1968.0 2,0=807.0 0,2=807.0 3,
 echo "PASS [Suite AN - Excavation form grouping]: 17 rows / 7,954.0 m on order 172, no data or BOQ written.\n";
 
 // -------------------------------------------------------------------------
+// SUITE AO: session cookie Secure behind the local tunnel, no X-Powered-By
+// -------------------------------------------------------------------------
+$aoHttps = static fn(array $s): bool => \MiPro\Security::isHttpsRequest($s);
+assertTrue($aoHttps(['HTTPS' => 'on']) && $aoHttps(['SERVER_PORT' => '443']) && !$aoHttps(['HTTPS' => 'off', 'SERVER_PORT' => '8085']), 'HTTPS detected from the server variables');
+assertTrue($aoHttps(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_PROTO' => 'https'])
+    && $aoHttps(['REMOTE_ADDR' => '::1', 'HTTP_X_FORWARDED_PROTO' => 'HTTPS'])
+    && !$aoHttps(['REMOTE_ADDR' => '127.0.0.1'])
+    && !$aoHttps(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_PROTO' => 'http'])
+    && !$aoHttps(['REMOTE_ADDR' => '10.0.0.7', 'HTTP_X_FORWARDED_PROTO' => 'https']),
+    'X-Forwarded-Proto counts only from the local proxy / tunnel');
+assertTrue(str_contains((string)file_get_contents(dirname(__DIR__) . '/src/Security.php'), "header_remove('X-Powered-By')"), 'sendHeaders() removes X-Powered-By');
+echo "PASS [Suite AO - Session cookie and headers]: Secure behind the local tunnel, X-Powered-By removed.\n";
+
+// -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------
 assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');

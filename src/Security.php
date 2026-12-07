@@ -11,10 +11,7 @@ final class Security
             return;
         }
 
-        $isHttps = (
-            (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443)
-        );
+        $isHttps = self::isHttpsRequest($_SERVER);
 
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
@@ -32,8 +29,24 @@ final class Security
         session_start();
     }
 
+    /**
+     * HTTPS directly, or through a local reverse proxy / tunnel that terminates TLS
+     * (cloudflared connects from loopback and sends X-Forwarded-Proto).
+     * The header is ignored from any other address.
+     */
+    public static function isHttpsRequest(array $server): bool
+    {
+        if ((!empty($server['HTTPS']) && $server['HTTPS'] !== 'off') || (int)($server['SERVER_PORT'] ?? 0) === 443) {
+            return true;
+        }
+
+        return in_array($server['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+            && strtolower((string)($server['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+    }
+
     public static function sendHeaders(): void
     {
+        header_remove('X-Powered-By');
         header('Content-Type: text/html; charset=UTF-8');
         header('X-Frame-Options: DENY');
         header('X-Content-Type-Options: nosniff');
