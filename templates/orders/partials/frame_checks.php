@@ -64,8 +64,9 @@ if ($trenchTotalLen > 0.0 && $boqExcavLinear > 0.0) {
         $msg = 'فحص 1: مجموع أطوال الحفريات (' . number_format($trenchTotalLen, 1) . ' م) ≠ بنود الحفر بالمقايسة (' . number_format($boqExcavLinear, 1) . ' م) — فرق ' . number_format($diffPct * 100, 1) . '%';
         $rn061Markers['banners'][] = ['tone' => 'blue', 'code' => 'RN061-1', 'text' => $msg];
         foreach (array_keys($boqByCode) as $bc) {
-            if (str_starts_with($bc, '3010101') || str_starts_with($bc, '3010102')) {
-                $rn061Markers['boq_cells'][$bc] = ['tone' => 'blue', 'text' => 'فرق طول الحفريات مقابل المقايسة (' . number_format($trenchTotalLen, 1) . ' ≠ ' . number_format($boqExcavLinear, 1) . ' م)'];
+            $bcStr = (string)$bc;
+            if (str_starts_with($bcStr, '3010101') || str_starts_with($bcStr, '3010102')) {
+                $rn061Markers['boq_cells'][$bcStr] = ['tone' => 'blue', 'text' => 'فرق طول الحفريات مقابل المقايسة (' . number_format($trenchTotalLen, 1) . ' ≠ ' . number_format($boqExcavLinear, 1) . ' م)'];
             }
         }
     }
