@@ -1,7 +1,7 @@
 # MI PRO — HANDOFF (2026-12-07 ~15:25 — pro شغال، القفل معاه، الدفعة 2 منشورة)
 
 ## آخر حالة — 2026-12-07 ~15:25 — pro: الدفعة 2 اتطبقت واتنشرت
-- **live (8085):** `3bb510c`، `/login` = 200. الفرع `wip-phase1-010-olap-headers`. مفيش push.
+- **live (8085):** `0f38a86` (16:04، سكريبتات ومسارات واختبارات بس؛ كود الصفحات زي `3bb510c`)، `/login` = 200، ومن `_workspace\live`. الفرع `wip-phase1-010-olap-headers`. مفيش push.
 - **التطبيق على mi_pro (15:11):** 011 (إعادة) + 017 + 018 + 019 + recalc_all، كل البوابات OK. التقرير `docs/reports/batch2_mi_pro_apply.md`.
 - **باك أب قبل التطبيق:** `storage/backups/mi_pro_batch2_apply_20261207_151138.sql` (SHA-256 `31379120a4bc09ba4471e4bc45bfeea9b0da8691dcdded0fd72550777efe791f`) و`storage/backups/mi_pro_20261207_150917.sql`.
 - **ملفات live الزيادة** (من 12:14) اتنقلت، مش اتحذفت: `D:\mi-pro\_workspace\backups\mi-pro-live_extra_before_batch2_20261207_1344`.
