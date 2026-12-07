@@ -3319,6 +3319,18 @@ assertTrue($arOk['code'] === 302 && str_contains($arOk['headers'], '/orders') &&
 @unlink($arJar);
 echo "PASS [Suite AR - Owner quick sign-in]: this machine only, POST + CSRF, audited; the public link gets no button and 403.\n";
 
+// --- Suite AS: migration 021 (owner 2026-12-07) - the two lines «auto prepare» added to order 74 are archived, not
+// deleted (applied on this clone by tests/run_tests.ps1 $notYetLive; its re-run = 0 is checked there)
+$asLive = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND id IN (3293, 3294)')->fetchColumn();
+$asArch = $pdo->query('SELECT original_id, item_code, quantity FROM wo_boq_items_archive WHERE work_order_id = 74 AND original_id IN (3293, 3294) ORDER BY original_id')->fetchAll(PDO::FETCH_ASSOC);
+$asTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 74')->fetch(PDO::FETCH_ASSOC);
+$asAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 74 AND event_type = 'data.migration_021'")->fetchColumn();
+assertTrue($asLive === 0 && count($asArch) === 2 && $asArch[0]['item_code'] === '309010515' && abs((float)$asArch[0]['quantity'] - 13) < 0.001
+    && $asArch[1]['item_code'] === '307020002' && abs((float)$asTot['contractor_total'] - 2576651.26) < 0.005
+    && abs((float)$asTot['consultant_total'] - 307523.85) < 0.005 && $asAudit === 1,
+    'Owner 2026-12-07 / 021: rows 3293 / 3294 of order 74 are in the archive, not in the BOQ; totals 2,576,651.26 / 307,523.85, one data.migration_021 ' . json_encode([$asLive, $asArch, $asTot, $asAudit]));
+echo "PASS [Suite AS - Migration 021]: the two unwanted lines of order 74 are archived and its totals are back.\n";
+
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------

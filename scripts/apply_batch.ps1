@@ -34,9 +34,11 @@
 #   5. scripts\recalc_all.php --apply (same gates; a gate on 172 needs -Reasons with expected_before / expected_after)
 #   -HorusFile is a batch-1 parameter only (batches 2 and 3 read no review file).
 #
-# Batch 3 (earthing, owner 2026-12-07), same frame: one step, migration 020 (site questions Q-12 / Q-12B + the owner's
-#   answers 9 / 32 on order 262089911). GATE money: 172 = 1,099,961.74 / 74,293.66 before, 1,099,215.74 / 74,248.06
-#   after; GATE scope: no other order changes totals or status. No recalc_all (nothing else is recalculated).
+# Batch 3 (owner 2026-12-07), same frame, two steps: migration 020 (site questions Q-12 / Q-12B + the owner's answers
+#   9 / 32 on order 262089911) and migration 021 (archive the two lines added to order 252065378 / #74 on live that the
+#   owner did not mean to add). GATE money: 172 = 1,099,961.74 / 74,293.66 -> 1,099,215.74 / 74,248.06 (020) and
+#   74 = 2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (021); GATE scope: no other order changes totals or
+#   status. No recalc_all (nothing else is recalculated).
 #
 #   dryrun : the target is mipro_preapply = a FRESH copy of mi_pro: byte-exact mysqldump of mi_pro (read only) restored
 #            into the check schema and compared table by table, then mipro_preapply loaded from that same verified file.
@@ -148,7 +150,7 @@ $dbTag = $targetDb.ToLower()
 $state = [ordered]@{
     mode = $Mode; db = $targetDb; source_db = $liveDb; cloned_at = $null
     title = $(if ($Mode -eq 'apply') { "Batch $Batch - apply on the live DB" } else { "Batch $Batch - dry run on a fresh copy of the live DB ($copyDb)" })
-    steps_source = $(if ($Batch -eq '3') { 'Batch 3 steps (scripts\apply_batch.ps1): migration 020 (earthing site questions + the owner answers on order 262089911).' } elseif ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
+    steps_source = $(if ($Batch -eq '3') { 'Batch 3 steps (scripts\apply_batch.ps1): migration 020 (earthing site questions + the owner answers on order 262089911), migration 021 (archive the 2 unwanted lines of 252065378, #74 -> 2,576,651.26).' } elseif ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
     focus_orders = $(if ($Batch -eq '1') { @(172, 74) } else { @(172, 74, 173, 4) })
     started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
     log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
@@ -308,7 +310,8 @@ try {
         )
     } elseif ($Batch -eq '3') {
         $steps = @(
-            @{ name = 'migration 020'; file = 'database\migrations\020_earthing_questions_order172.php'; args = @() }
+            @{ name = 'migration 020'; file = 'database\migrations\020_earthing_questions_order172.php'; args = @() },
+            @{ name = 'migration 021'; file = 'database\migrations\021_archive_unwanted_rows_order74.php'; args = @() }
         )
     } else {
         $steps = @(
@@ -324,7 +327,8 @@ try {
     # live). 'changedBy' = the one step that moves them (018 archives the 4 test lines): from that step on the expected
     # figures are 'then'. Read straight from the target DB.
     $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; totals = '4573617.02 / 548819.91'; changedBy = 'migration 018'; then = '4573114.02 / 548773.69' }) }
-        elseif ($Batch -eq '3') { @(@{ id = 172; wo = '262089911'; totals = '1099961.74 / 74293.66'; changedBy = 'migration 020'; then = '1099215.74 / 74248.06' }) } else { @() })
+        elseif ($Batch -eq '3') { @(@{ id = 172; wo = '262089911'; totals = '1099961.74 / 74293.66'; changedBy = 'migration 020'; then = '1099215.74 / 74248.06' },
+            @{ id = 74; wo = '252065378'; totals = '2577353.26 / 307601.85'; changedBy = 'migration 021'; then = '2576651.26 / 307523.85' }) } else { @() })
     $readTotal = {
         param([int]$oid)
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
@@ -335,7 +339,7 @@ try {
     # or status differ from before the steps stops the batch (#4: status here, its totals by the money gate above and by
     # migration 018). Empty list = gate off (batch 1).
     $readOthers = {
-        $moneyGated = $(if ($Batch -eq '2') { 4 } else { 0 })   # the order whose totals the money gate follows instead
+        $moneyGated = $(if ($Batch -eq '2') { 4 } elseif ($Batch -eq '3') { 74 } else { 0 })   # the order whose totals the money gate follows instead
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id = $moneyGated, 'money-gate', contractor_total), IF(id = $moneyGated, 'money-gate', consultant_total) FROM work_orders WHERE id <> 172 ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
         return , $v
@@ -404,7 +408,7 @@ try {
     }
     if (-not $failedStep) {
         foreach ($mn in $moneyNeutral) { $state.notes += "- gate money #$($mn.id) ($($mn.wo)): as expected after every step, ends at $($mn.totals) (OK)" }
-        if ($null -ne $othersBefore) { $state.notes += "- gate scope: $($othersBefore.Count) orders other than #172 unchanged (totals + status) after every step (OK)" }
+        if ($null -ne $othersBefore) { $state.notes += "- gate scope: $($othersBefore.Count) orders other than #172 unchanged (totals + status; a money-gated order's totals follow its money gate) after every step (OK)" }
     }
     foreach ($s in ($steps | Select-Object -Skip $state.steps.Count)) { $state.steps += [ordered]@{ step = $s.name; exit = 'not run'; seconds = ''; summary = ''; report = '' } }
 
