@@ -3268,9 +3268,12 @@ echo "PASS [Suite C - Governance & Lifecycle]: D-09 human-verification gate, lif
 $pdo->prepare("DELETE FROM users WHERE username = 'qa_engineer_tmp'")->execute();
 $engUid = Auth::createUser($pdo, 'مهندس اختبار', 'qa_engineer_tmp', 'EngPass123!', 'engineer');
 
-function hReq(string $url, string $cookie, ?array $post = null): array
+function hReq(string $url, string $cookie, ?array $post = null, array $headers = []): array
 {
     $ch = curl_init($url);
+    if ($headers !== []) {
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+    }
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_HEADER, true);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
@@ -3309,10 +3312,91 @@ $engDelete = hReq($baseUrl . '/orders/' . $testWoId . '/delete', $engCookie, ['_
 assertTrue($engDelete['code'] === 403, 'Engineer blocked from deleting order (403)');
 @unlink($engCookie);
 
+// «عرض فقط» (viewer): reads orders, every POST is 403 (also routes that only ask for a sign-in), nothing changes; no
+// session at all -> an order page redirects to /login.
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_viewer_tmp'")->execute();
+$viewUid = Auth::createUser($pdo, 'عرض اختبار', 'qa_viewer_tmp', 'ViewPass123!', 'viewer');
+assertTrue((string)$pdo->query("SELECT role FROM users WHERE id = {$viewUid}")->fetchColumn() === 'viewer', 'viewer is a real role (not mapped to engineer)');
+$viewCookie = tempnam(sys_get_temp_dir(), 'view_ck_');
+$anon = hReq($baseUrl . '/orders/' . $testWoId, $viewCookie);
+assertTrue($anon['code'] === 302 && str_contains($anon['headers'], '/login'), 'No session: an order page redirects to /login');
+$v1 = hReq($baseUrl . '/login', $viewCookie);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $v1['body'], $mv);
+assertTrue(hReq($baseUrl . '/login', $viewCookie, ['_csrf_token' => $mv[1] ?? '', 'username' => 'qa_viewer_tmp', 'password' => 'ViewPass123!'])['code'] === 302, 'Viewer login must succeed');
+$vPage = hReq($baseUrl . '/orders/' . $testWoId . '?tab=boq', $viewCookie);
+assertTrue($vPage['code'] === 200 && hReq($baseUrl . '/orders', $viewCookie)['code'] === 200, 'Viewer can read orders');
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $vPage['body'], $mv2);
+$vTok = $mv2[1] ?? '';
+$vSnap = static fn(): string => (string)json_encode([$pdo->query("SELECT COUNT(*), SUM(quantity), SUM(contractor_line_total) FROM wo_boq_items WHERE work_order_id = {$testWoId}")->fetch(PDO::FETCH_NUM),
+    $pdo->query("SELECT status, contractor_total FROM work_orders WHERE id = {$testWoId}")->fetch(PDO::FETCH_NUM), $pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn(),
+    $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn(), $pdo->query('SELECT MAX(id) FROM audit_events')->fetchColumn()]);
+$vBefore = $vSnap();
+foreach (['/orders/' . $testWoId . '/suggestions/apply', '/orders/' . $testWoId . '/status', '/orders/' . $testWoId . '/delete', '/orders/' . $testWoId . '/frame-decisions',
+    '/orders/intake', '/sap/import', '/collections/import', '/catalog/save', '/admin/users/create'] as $vRoute) {
+    $vRes = hReq($baseUrl . $vRoute, $viewCookie, ['_csrf_token' => $vTok, 'to_status' => 'review', 'name' => 'x', 'username' => 'x_by_viewer', 'password' => 'xxxxxxxx', 'role' => 'admin']);
+    assertTrue($vRes['code'] === 403, "Viewer POST {$vRoute} is 403 (got {$vRes['code']})");
+}
+assertTrue($vSnap() === $vBefore, 'Viewer POSTs changed nothing');
+assertTrue(hReq($baseUrl . '/admin/users', $viewCookie)['code'] === 403 && hReq($baseUrl . '/admin/backup', $viewCookie)['code'] === 403, 'Viewer blocked from admin pages');
+@unlink($viewCookie);
+
+// login throttle: 5 wrong passwords lock that username + IP for 15 minutes (the right password too); another IP is not
+// locked; the lock runs out. Disabled account: cannot sign in, and an open session ends at the next request.
+$tryLogin = static function (string $pass, string $ip) use ($baseUrl): array {
+    $ck = tempnam(sys_get_temp_dir(), 'th_ck_');
+    $hdr = ['CF-Connecting-IP: ' . $ip];
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/login', $ck, null, $hdr)['body'], $mm);
+    return [hReq($baseUrl . '/login', $ck, ['_csrf_token' => $mm[1] ?? '', 'username' => 'qa_viewer_tmp', 'password' => $pass], $hdr), $ck];
+};
+$pdo->exec("DELETE FROM login_throttle");
+foreach (range(1, 4) as $i) {
+    [$res] = $tryLogin('wrong-' . $i, '203.0.113.7');
+    assertTrue($res['code'] === 200 && !str_contains($res['body'], 'مقفول'), "wrong password {$i} of 4: refused, not locked yet");
+}
+[$res] = $tryLogin('wrong-5', '203.0.113.7');
+assertTrue($res['code'] === 200 && str_contains($res['body'], 'مقفول'), 'the 5th wrong password locks');
+[$res] = $tryLogin('ViewPass123!', '203.0.113.7');
+assertTrue($res['code'] === 200 && str_contains($res['body'], 'محاولات دخول غلط كتير'), 'locked pair: even the right password is refused');
+assertTrue((int)$pdo->query("SELECT TIMESTAMPDIFF(SECOND, NOW(), locked_until) FROM login_throttle WHERE username = 'qa_viewer_tmp' AND ip = '203.0.113.7'")->fetchColumn() > 840, 'the lock lasts 15 minutes');
+[$res, $otherCk] = $tryLogin('ViewPass123!', '203.0.113.8');
+assertTrue($res['code'] === 302, 'another IP is not locked');
+$pdo->exec("UPDATE login_throttle SET locked_until = NOW() - INTERVAL 1 SECOND WHERE ip = '203.0.113.7'");
+[$res] = $tryLogin('ViewPass123!', '203.0.113.7');
+assertTrue($res['code'] === 302, 'after the lock ran out the right password works');
+assertTrue(hReq($baseUrl . '/orders', $otherCk)['code'] === 200, 'open session before disabling');
+Auth::setDisabled($pdo, $viewUid, true);
+$off = hReq($baseUrl . '/orders', $otherCk);
+assertTrue($off['code'] === 302 && str_contains($off['headers'], '/login'), 'disabling ends the open session');
+[$res] = $tryLogin('ViewPass123!', '203.0.113.9');
+assertTrue($res['code'] === 200, 'a disabled account cannot sign in');
+// a visitor cannot pick the locked address: the underscore twin of the proxy header is ignored (it would have folded
+// into the same $_SERVER key), and an IPv6 visitor is counted by its /64
+$pdo->exec("DELETE FROM login_throttle");
+$spoof = tempnam(sys_get_temp_dir(), 'th_ck_');
+$spoofHdr = ['CF-Connecting-IP: 203.0.113.20', 'CF_Connecting_IP: 127.0.0.1'];
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/login', $spoof, null, $spoofHdr)['body'], $ms);
+hReq($baseUrl . '/login', $spoof, ['_csrf_token' => $ms[1] ?? '', 'username' => 'qa_viewer_tmp', 'password' => 'wrong'], $spoofHdr);
+$tryLogin('wrong', '2001:db8:1:2::aaaa');
+$tryLogin('wrong', '2001:db8:1:2::bbbb');
+assertTrue($pdo->query("SELECT CONCAT(ip, '=', fails) FROM login_throttle ORDER BY ip")->fetchAll(PDO::FETCH_COLUMN) === ['2001:db8:1:2::/64=2', '203.0.113.20=1'],
+    'lock key: the exact proxy header only, IPv6 by /64');
+$pdo->exec("DELETE FROM login_throttle");
+// migration 019 ran (the accounts may be re-enabled by the owner later; they are never deleted)
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_019'")->fetchColumn() >= 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE username IN ('engineer1','reviewer1','approver1','finance1')")->fetchColumn() === 4,
+    'migration 019 applied, the four trial accounts still exist');
+// the test fixture that sets a known password refuses every database that is not a mipro_test one
+foreach (['mi_pro', 'MI_PRO', 'mipro_test;dbname=mi_pro', 'xmipro_test', ''] as $badDb) {
+    $out = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/tests/SetTestAdminPassword.php') . ' ' . escapeshellarg($badDb) . ' 2>&1', $out, $rc);
+    assertTrue($rc === 1 && str_contains(implode(' ', $out), 'Refused'), "SetTestAdminPassword refuses '{$badDb}'");
+}
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $viewUid]);
+
 // Clean up temp test user & temp test order
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $testWoId]);
 $pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $engUid]);
-echo "PASS [Suite D - RBAC]: Engineer allowed on /orders and strictly blocked (HTTP 403) on approve, delete, /admin/users, and /admin/backup.\n";
+echo "PASS [Suite D - RBAC]: Engineer allowed on /orders and strictly blocked (HTTP 403) on approve, delete, /admin/users, and /admin/backup; «عرض فقط» reads and every POST is 403; no session -> /login.\n";
 
 // -------------------------------------------------------------------------
 // SUITE E: Data Parity Across DB <-> Web UI <-> 7-Sheet Excel <-> Printable PDF (Principle 12)

@@ -48,6 +48,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not create the test database.' }
 cmd /c "`"$mysqlBin\mysqldump.exe`" $authStr --single-transaction --routines --no-tablespaces $liveDb | `"$mysqlBin\mysql.exe`" $authStr $testDb"
 if ($LASTEXITCODE -ne 0) { throw 'Cloning the live DB into the test DB failed.' }
 Write-Log "Cloned $liveDb -> $testDb"
+# The suites sign in with the project's test password: set it on the CLONE only, so the live owner password stays
+# private and can be anything (tests\SetTestAdminPassword.php refuses any DB but a mipro_test one).
+if ((Invoke-Logged $php @((Join-Path $PSScriptRoot 'SetTestAdminPassword.php'), $testDb)) -ne 0) { throw 'Could not set the test admin password on the clone.' }
 
 # --- 2. test environment (inherited by the test server and the suites)
 $env:MIPRO_DB_NAME       = $testDb
@@ -87,7 +90,11 @@ $pendingSteps = @(
     # batch 2 (RN-061 M12 archive tables + the owner's decisions on order 172): written for the state of live mi_pro
     # after batch 1, so it has NO --dry-run entry here (2c would run it on the 2026-12-06 pre-apply dump, where order 172
     # is not in that state and 017 refuses by design) - its --dry-run runs in 2d on the clone ($notYetLive).
-    'database\migrations\017_batch2_archive_tables_order172.php'
+    'database\migrations\017_batch2_archive_tables_order172.php',
+    # batch 2 (owner 2026-12-07): archive the 4 test lines of order 252042997 - like 017, its --dry-run runs in 2d only
+    'database\migrations\018_archive_test_rows_order4.php',
+    # batch 2 (owner 2026-12-07): users.disabled_at + login_throttle, the 4 trial accounts disabled
+    'database\migrations\019_account_lock_login_throttle.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -108,8 +115,8 @@ $pendingSteps = @(
 #   site_answer.accepted_bulk), so
 #   until batch 2 is applied the clone has one answer 011 still syncs (money-neutral: row #10 adopted, calc_excel ->
 #   manual, #4 total unchanged). Listed here = its dry-run changes nothing, its first run syncs that row, and the re-run
-#   after it must change nothing (same rule as every step). Remove 011 and 017 from this list once batch 2 is applied.
-$notYetLive = @('database\migrations\011_site_answer_rows.php', 'database\migrations\017_batch2_archive_tables_order172.php')
+#   after it must change nothing (same rule as every step). Remove 011 and 017-019 from this list once batch 2 is applied.
+$notYetLive = @('database\migrations\011_site_answer_rows.php', 'database\migrations\017_batch2_archive_tables_order172.php', 'database\migrations\018_archive_test_rows_order4.php', 'database\migrations\019_account_lock_login_throttle.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

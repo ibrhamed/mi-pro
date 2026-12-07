@@ -239,7 +239,11 @@ if ($routePath === '/login') {
             $error = 'انتهت صلاحية الجلسة (رمز الحماية غير صالح). يرجى المحاولة مرة أخرى.';
         } elseif ($oldUsername === '' || $password === '') {
             $error = 'يرجى إدخال اسم المستخدم وكلمة المرور.';
+        } elseif (($lockSeconds = Auth::loginLockSeconds($pdo, $oldUsername, Auth::clientIp())) > 0) {
+            // locked: the password is not even checked
+            $error = 'محاولات دخول غلط كتير. جرّب تاني بعد ' . (int)ceil($lockSeconds / 60) . ' دقيقة.';
         } elseif (Auth::attempt($pdo, $oldUsername, $password)) {
+            Auth::clearLoginFailures($pdo, $oldUsername, Auth::clientIp());
             $user = Auth::user();
             if (Auth::mustChangePassword()) {
                 Security::flash('warning', 'يرجى تغيير كلمة المرور الافتراضية قبل المتابعة.');
@@ -249,6 +253,11 @@ if ($routePath === '/login') {
             Helpers::redirect('/orders');
         } else {
             $error = 'اسم المستخدم أو كلمة المرور غير صحيحة.';
+            if (Auth::recordLoginFailure($pdo, $oldUsername, Auth::clientIp())) {
+                $error = 'محاولات دخول غلط كتير. الدخول مقفول ' . Auth::LOGIN_LOCK_MINUTES . ' دقيقة.';
+                $auditLogger->log(null, 'auth.locked', null, 'system', null, ['username' => Helpers::strSub($oldUsername, 0, 80), 'ip' => Auth::clientIp()],
+                    'قفل الدخول بعد ' . Auth::LOGIN_MAX_FAILS . ' محاولات غلط');
+            }
         }
     }
 
@@ -265,6 +274,9 @@ if ($routePath === '/login') {
 // Protected Routes
 // -------------------------------------------------------------------------
 Auth::requireAuth();
+if (!Auth::refreshSession($pdo)) { // account disabled or removed since the sign-in
+    Helpers::redirect('/login');
+}
 $currentUser = Auth::user();
 assert($currentUser !== null);
 
@@ -307,6 +319,12 @@ if ($routePath === '/account/password') {
 
 if (Auth::mustChangePassword()) {
     Helpers::redirect('/account/password');
+}
+
+// «عرض فقط»: a viewer never writes. Every request that is not a read is refused here, whatever the route itself checks
+// (sign-out and the own password are handled above).
+if (Auth::role() === 'viewer' && !in_array($method, ['GET', 'HEAD'], true)) {
+    Auth::requirePermission('orders.edit'); // not granted to «viewer»: renders 403 and exits
 }
 
 // Delegated Dashboard, /today, /health & /reports/daily-brief Controller
@@ -409,11 +427,30 @@ if ($routePath === '/admin/users/create' && $method === 'POST') {
     Helpers::redirect('/admin/users');
 }
 
+if ($method === 'POST' && preg_match('#^/admin/users/([0-9]+)/disabled$#', $routePath, $m)) {
+    Auth::requirePermission('admin.users');
+    $requirePostCsrf('/admin/users');
+    $uid = (int)$m[1];
+    $off = (string)($_POST['disabled'] ?? '') === '1';
+    if ($uid === (int)$currentUser['id']) {
+        Security::flash('error', 'مينفعش تقفل حسابك وانت داخل بيه.');
+        Helpers::redirect('/admin/users');
+    }
+    Auth::setDisabled($pdo, $uid, $off);
+    $auditLogger->log(null, $off ? 'user.disabled' : 'user.enabled', $currentUser['id'], Auth::role(), null, ['id' => $uid], $off ? 'قفل حساب' : 'فتح حساب');
+    Security::flash('success', $off ? 'الحساب اتقفل.' : 'الحساب اتفتح.');
+    Helpers::redirect('/admin/users');
+}
+
 if ($method === 'POST' && preg_match('#^/admin/users/([0-9]+)/role$#', $routePath, $m)) {
     Auth::requirePermission('admin.users');
     $requirePostCsrf('/admin/users');
     $uid = (int)$m[1];
     $newRole = trim((string)($_POST['role'] ?? 'engineer'));
+    if ($uid === (int)$currentUser['id']) { // a role change applies at once: the only admin could lock itself out
+        Security::flash('error', 'مينفعش تغيّر دور حسابك وانت داخل بيه.');
+        Helpers::redirect('/admin/users');
+    }
     Auth::updateRole($pdo, $uid, $newRole);
     $auditLogger->log(null, 'user.role_updated', $currentUser['id'], Auth::role(), null, ['user_id' => $uid, 'role' => $newRole], 'تحديث صلاحية مستخدم');
     Security::flash('success', 'تم تحديث صلاحية المستخدم.');

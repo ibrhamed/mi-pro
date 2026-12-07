@@ -66,6 +66,7 @@ use MiPro\Security;
                     <th>الدور الحالي</th>
                     <th>تغيير الصلاحية</th>
                     <th>تاريخ الإنشاء</th>
+                    <th>الحالة</th>
                 </tr>
             </thead>
             <tbody>
@@ -87,6 +88,17 @@ use MiPro\Security;
                             </form>
                         </td>
                         <td class="num"><?= Security::e(Helpers::formatDateTime((string)$u['created_at'])) ?></td>
+                        <td>
+                            <?php $off = !empty($u['disabled_at']); ?>
+                            <form method="post" action="<?= Security::e(Helpers::url('/admin/users/' . (int)$u['id'] . '/disabled')) ?>" style="display:flex; gap:0.4rem; margin:0; align-items:center;">
+                                <?= Security::csrfField() ?>
+                                <span><?= $off ? 'مقفول' : 'شغال' ?></span>
+                                <?php if ((int)$u['id'] !== (int)(Auth::user()['id'] ?? 0)): ?>
+                                    <input type="hidden" name="disabled" value="<?= $off ? '0' : '1' ?>">
+                                    <button type="submit" class="btn btn-secondary btn-sm"><?= $off ? 'فتح' : 'قفل' ?></button>
+                                <?php endif; ?>
+                            </form>
+                        </td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>

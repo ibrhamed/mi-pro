@@ -27,6 +27,10 @@
 #   4. migration 017 (wo_materials_archive / wo_qty_calc_rows_archive for review M12 + order 262089911 per
 #      docs\reports\order172_owner_decisions_batch2_spec.md §1 - every step checks the «before» value, else nothing is
 #      written; 172 must end at 1,099,961.74 / 74,293.66)
+#   4b. migration 018 (owner 2026-12-07: the four test lines added to #4 on live at 12:09 are archived - «إضافة
+#      اختبارية على live»; #4 goes 4,573,617.02 -> 4,573,114.02 and the money gate of #4 guards that figure from there)
+#   4c. migration 019 (owner: users.disabled_at + login_throttle, the trial accounts engineer1 / reviewer1 / approver1 /
+#      finance1 disabled - never deleted)
 #   5. scripts\recalc_all.php --apply (same gates; a gate on 172 needs -Reasons with expected_before / expected_after)
 #   -HorusFile is a batch-1 parameter only (batch 2 reads no review file).
 #
@@ -136,7 +140,7 @@ $dbTag = $targetDb.ToLower()
 $state = [ordered]@{
     mode = $Mode; db = $targetDb; source_db = $liveDb; cloned_at = $null
     title = $(if ($Mode -eq 'apply') { "Batch $Batch - apply on the live DB" } else { "Batch $Batch - dry run on a fresh copy of the live DB ($copyDb)" })
-    steps_source = $(if ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), recalc_all.' })
+    steps_source = $(if ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
     focus_orders = $(if ($Batch -eq '1') { @(172, 74) } else { @(172, 74, 173, 4) })
     started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
     log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
@@ -298,23 +302,27 @@ try {
         $steps = @(
             @{ name = 'migration 011 (re-run)'; file = 'database\migrations\011_site_answer_rows.php'; args = @() },
             @{ name = 'migration 017'; file = 'database\migrations\017_batch2_archive_tables_order172.php'; args = @() },
+            @{ name = 'migration 018'; file = 'database\migrations\018_archive_test_rows_order4.php'; args = @() },
+            @{ name = 'migration 019'; file = 'database\migrations\019_account_lock_login_throttle.php'; args = @() },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
     }
-    # Money-neutral orders of this batch (batch 2: #4 252042997, synced by the 011 re-run only): the contractor total
-    # must equal the expected figure before the steps (else nothing is applied) and after every step (else the batch
-    # stops there - FAILED, full rollback on live). Read straight from the target DB.
-    $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; contractor = '4573617.02' }) } else { @() })
+    # Money gate of this batch (batch 2: #4 252042997): «contractor / consultant» must equal the expected figures before
+    # the steps (else nothing is applied) and after every step (else the batch stops there - FAILED, full rollback on
+    # live). 'changedBy' = the one step that moves them (018 archives the 4 test lines): from that step on the expected
+    # figures are 'then'. Read straight from the target DB.
+    $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; totals = '4573617.02 / 548819.91'; changedBy = 'migration 018'; then = '4573114.02 / 548773.69' }) } else { @() })
     $readTotal = {
         param([int]$oid)
-        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT contractor_total FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -ne 1) { return "ERROR($($v -join ' '))" }
-        return ([decimal]$v[0]).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
+        return $v[0]
     }
     # Scope gate (batch 2, review MEDIUM 2): the 011 re-run walks every order, so ANY order other than #172 whose totals
-    # or status differ from before the steps stops the batch. Empty list = gate off (batch 1).
+    # or status differ from before the steps stops the batch (#4: status here, its totals by the money gate above and by
+    # migration 018). Empty list = gate off (batch 1).
     $readOthers = {
-        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, contractor_total, consultant_total FROM work_orders WHERE id <> 172 ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id = 4, 'money-gate', contractor_total), IF(id = 4, 'money-gate', consultant_total) FROM work_orders WHERE id <> 172 ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
         return , $v
     }
@@ -325,12 +333,12 @@ try {
     }
     foreach ($mn in $moneyNeutral) {
         $got = & $readTotal $mn.id
-        Write-Log "GATE money-neutral #$($mn.id) $($mn.wo) before the steps: contractor_total=$got (expected $($mn.contractor))"
-        if ($got -ne $mn.contractor) {
-            $state.result = "ABORTED: order #$($mn.id) $($mn.wo) contractor total $got is not the expected $($mn.contractor) - nothing was applied"
-            throw "Money-neutral gate: order #$($mn.id) total $got <> expected $($mn.contractor). Nothing was applied."
+        Write-Log "GATE money #$($mn.id) $($mn.wo) before the steps: totals=$got (expected $($mn.totals))"
+        if ($got -ne $mn.totals) {
+            $state.result = "ABORTED: order #$($mn.id) $($mn.wo) totals $got are not the expected $($mn.totals) - nothing was applied"
+            throw "Money gate: order #$($mn.id) totals $got <> expected $($mn.totals). Nothing was applied."
         }
-        $state.notes += "- gate money-neutral #$($mn.id) ($($mn.wo)): before the steps $got = expected $($mn.contractor)"
+        $state.notes += "- gate money #$($mn.id) ($($mn.wo)): before the steps $got = expected $($mn.totals)"
     }
     Write-Log "=== (3..6) steps on $targetDb ==="
     $failedStep = $null
@@ -363,11 +371,12 @@ try {
         if ($r.Code -ne 0) { $failedStep = $step.name; break }
         $mnFail = $null
         foreach ($mn in $moneyNeutral) {
+            if ($mn.changedBy -eq $step.name) { $mn.totals = $mn.then }
             $got = & $readTotal $mn.id
-            Write-Log "GATE money-neutral #$($mn.id) $($mn.wo) after $($step.name): contractor_total=$got (expected $($mn.contractor))"
-            if ($got -ne $mn.contractor) { $mnFail = "$($step.name): order #$($mn.id) $($mn.wo) contractor total $got <> expected $($mn.contractor) (money-neutral gate)" }
+            Write-Log "GATE money #$($mn.id) $($mn.wo) after $($step.name): totals=$got (expected $($mn.totals))"
+            if ($got -ne $mn.totals) { $mnFail = "$($step.name): order #$($mn.id) $($mn.wo) totals $got <> expected $($mn.totals) (money gate)" }
         }
-        if ($mnFail) { $failedStep = $mnFail; $state.notes += "- **gate money-neutral FAILED** after $mnFail"; break }
+        if ($mnFail) { $failedStep = $mnFail; $state.notes += "- **gate money FAILED** after $mnFail"; break }
         if ($null -ne $othersBefore) {
             $moved = @(Compare-Object -ReferenceObject $othersBefore -DifferenceObject (& $readOthers))
             if ($moved.Count -gt 0) {
@@ -380,7 +389,7 @@ try {
         }
     }
     if (-not $failedStep) {
-        foreach ($mn in $moneyNeutral) { $state.notes += "- gate money-neutral #$($mn.id) ($($mn.wo)): after every step = $($mn.contractor) (OK)" }
+        foreach ($mn in $moneyNeutral) { $state.notes += "- gate money #$($mn.id) ($($mn.wo)): as expected after every step, ends at $($mn.totals) (OK)" }
         if ($null -ne $othersBefore) { $state.notes += "- gate scope: $($othersBefore.Count) orders other than #172 unchanged (totals + status) after every step (OK)" }
     }
     foreach ($s in ($steps | Select-Object -Skip $state.steps.Count)) { $state.steps += [ordered]@{ step = $s.name; exit = 'not run'; seconds = ''; summary = ''; report = '' } }
