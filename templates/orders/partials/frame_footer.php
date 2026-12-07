@@ -66,6 +66,6 @@ $canApproveNow = !$isLocked && $approveBlockers === 0 && empty($rn061Markers['ha
     </div>
     <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
         <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank">تصدير PDF (نفس الفريم)</a>
-        <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/excel')) ?>">تصدير XLSX</a>
+        <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">تصدير XLSX</a>
     </div>
 </div>
