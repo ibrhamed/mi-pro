@@ -6,10 +6,11 @@ declare(strict_types=1);
  *
  *  1. Site questions = the code's definitions (SiteQuestionService::DEFAULT_QUESTIONS): Q-12 = ground equipment
  *     (stations / RMU, 309020001 / 2021 310020001), new Q-12B = distribution panel (309010001 / 2021 310010001).
- *  2. Order 262089911 (id 172): the owner's answers on the same order in Maayar — Q-12 = 9, Q-12B = 5 — saved through
+ *  2. Order 262089911 (id 172): the owner's answers of 2026-12-07 — Q-12 = 9 (station + its RMU in one enclosure),
+ *     Q-12B = 32 (one earthing per distribution cabinet, SAP 8312027 = 32) — saved through
  *     the site-question path (SiteQuestionService::saveAnswer): the 309020001 row (31) is copied to the archive, becomes
- *     the Q-12 row with 9; 309010001 ×5 is added. Stops with nothing written unless the order stands exactly as read
- *     (one 309020001 row of 31, no 309010001, not approved). The order's totals must move by −6,038.00 / −445.20.
+ *     the Q-12 row with 9; 309010001 ×32 is added. Stops with nothing written unless the order stands exactly as read
+ *     (one 309020001 row of 31, no 309010001, not approved). The order's totals must move by −746.00 / −45.60.
  *     Applied once: the audit event data.migration_020 marks it, so a re-run writes nothing (later edits are the user's).
  *
  * --dry-run applies, measures and rolls back. Writes docs/reports/migration020_<db>_<dryrun|apply>.md.
@@ -34,12 +35,12 @@ $dryRun = in_array('--dry-run', $argv ?? [], true);
 $dbName = (string)$config['db']['name'];
 
 const M020_ORDER = ['id' => 172, 'wo_number' => '262089911'];
-const M020_DELTA = ['contractor' => -6038.00, 'consultant' => -445.20];
-const M020_SOURCE = 'قرار المالك 2026-12-07: إجابته في معيار على نفس الأمر 262089911 (docs/reviewer/evidence/order172_maayar_total_diff.md)';
+const M020_DELTA = ['contractor' => -746.00, 'consultant' => -45.60];
+const M020_SOURCE = 'قرار المالك 2026-12-07: 309020001 = 9 (محطة وخليتها في حيز واحد) و309010001 = 32 (تأريض لكل كبينة، SAP 8312027 = 32) — وصف البندين في العقد الموحد';
 /** q_id => [2026 code, quantity before (null = no row), answer, 2026 price, 2021 code, 2021 price] */
 const M020_ANSWERS = [
     'Q-12'  => ['code' => '309020001', 'before' => 31, 'after' => 9, 'price' => 319.00, 'code2021' => '310020001', 'price2021' => 287.00],
-    'Q-12B' => ['code' => '309010001', 'before' => null, 'after' => 5, 'price' => 196.00, 'code2021' => '310010001', 'price2021' => 138.00],
+    'Q-12B' => ['code' => '309010001', 'before' => null, 'after' => 32, 'price' => 196.00, 'code2021' => '310010001', 'price2021' => 138.00],
 ];
 
 foreach (['site_questions', 'wo_site_answers', 'wo_boq_items', 'wo_boq_items_archive', 'contract_items', 'work_orders', 'wo_versions', 'wo_financial_lifecycle', 'audit_events', 'users'] as $t) {
@@ -115,10 +116,18 @@ try {
                 $diff[$f] = [(string)$cur[$f], (string)$def[$f]];
             }
         }
+        if ((int)$cur['is_active'] !== 1) {
+            $diff['is_active'] = [(string)$cur['is_active'], '1'];
+        }
         if ($diff !== []) {
             $upd->execute($params);
             $r['updated'][$qid] = $diff;
         }
+    }
+
+    // the old question definitions stay readable in the audit (their texts are overwritten above)
+    if ($r['added'] !== [] || $r['updated'] !== []) {
+        $audit->log(null, 'data.site_questions_updated', null, 'system', ['questions' => $r['updated']], ['added' => $r['added']], 'migration 020: Q-12 / Q-12B');
     }
 
     // ---- 2. order 172
@@ -184,8 +193,6 @@ try {
         (new RulesEngine($pdo))->evaluate(M020_ORDER['id']);
         $audit->log(M020_ORDER['id'], 'data.migration_020', $ownerId, 'admin', ['totals' => $tb, 'answers' => $oldAnswers],
             ['totals' => $ta, 'rows' => $r['rows']], M020_SOURCE);
-    } elseif ($r['added'] !== [] || $r['updated'] !== []) {
-        $audit->log(null, 'data.site_questions_updated', null, 'system', ['questions' => $r['updated']], ['added' => $r['added']], 'migration 020: Q-12 / Q-12B');
     }
 
     // orders that now carry a blocking, unanswered Q-12B (SAP shows a distribution cabinet)
@@ -236,7 +243,9 @@ if ($r['new_blocking'] === []) {
     $L[] = 'لا شيء.';
 }
 $reportFile = $rootDir . '/docs/reports/migration020_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
-file_put_contents($reportFile, implode("\n", $L) . "\n");
+if ($changed > 0 || !is_file($reportFile)) { // a re-run with nothing to do never overwrites the first-apply report
+    file_put_contents($reportFile, implode("\n", $L) . "\n");
+}
 
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 020 on DB={$dbName}: changed={$changed} questions_added=" . count($r['added']) . ' questions_updated=' . count($r['updated'])
     . ' state=' . $r['state'] . ' order172_contractor=' . $n2($ta['contractor']) . ' order172_consultant=' . $n2($ta['consultant']) . ' new_blocking_orders=' . count($r['new_blocking']) . " ({$seconds}s)\n";

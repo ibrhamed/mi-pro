@@ -55,14 +55,14 @@ final class SiteQuestionService
         ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
         // Q-12 / Q-12B (owner 2026-12-07): two contract items — ground equipment (stations / RMU) and distribution panels.
         ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المحطات ووحدات RMU ونموذج قياس المقاومة SEC-08 (<5 أوم) — تأريض لوحات التوزيع له السؤال Q-12B', 'equipment_total', 1, 120],
-        ['Q-12B', 'هل نُفِّذ تأريض للوحة توزيع رئيسية/فرعية؟', '310010001', '309010001', 'EA', '430,441,450,460', 'تُعرف من محاضر قياس التأريض وصور الموقع — المحطات ووحدات RMU لها السؤال Q-12. اختياري، وبيبقى إلزامي لو صرفية SAP فيها لوحة/كبينة توزيع', 'panel_earthing', 1, 121],
+        ['Q-12B', 'هل نُفِّذ تأريض للوحة توزيع رئيسية/فرعية؟', '310010001', '309010001', 'EA', '430,441,450,460', 'تأريض لكل لوحة/كبينة توزيع (وصف العقد: قضيبين لكل لوحة) — العدد من كبائن صرفية SAP أو الكروكي. المحطات ووحدات RMU لها السؤال Q-12. اختياري، وبيبقى إلزامي لو الأمر فيه كبينة', 'panel_earthing', 1, 121],
         ['Q-14', 'هل تم تنفيذ إزاحة/تعديل صندوق عداد أو كبينة؟', '503010001', '503010001', 'EA', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير الاستشاري', 'manual', 1, 140],
     ];
 
     /**
      * default_source values of optional questions (RN-013 «يقلل إدخال» / RN-015): shown on every applicable order but
      * blocking approval only when the order's own evidence points to the item — Q-08B when SAP issues a fiberglass
-     * cabinet, Q-03B when SAP issues LV cable, Q-12B when SAP issues a distribution cabinet. Without evidence they stay
+     * cabinet, Q-03B when SAP issues LV cable, Q-12B when SAP or the sketch shows a distribution cabinet. Without evidence they stay
      * optional (non-blocking).
      */
     public const EVIDENCE_GATED_SOURCES = ['pillars_fiber', 'lv_cable', 'panel_earthing'];
@@ -324,6 +324,13 @@ final class SiteQuestionService
                         $suggestedBasis = "من صرفية المادة 8113005 ({$mvSingleM}م)";
                     }
                     break;
+                case 'panel_earthing': // one earthing per cabinet (owner 2026-12-07; the item is priced per panel)
+                    if ($pillarsTotal > 0) {
+                        $suggestedQty = $pillarsTotal;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "تأريض لكل لوحة/كبينة توزيع ({$pillarsTotal})";
+                    }
+                    break;
                 case 'equipment_total':
                     if ($equipTotal > 0) {
                         $suggestedQty = $equipTotal;
@@ -341,9 +348,8 @@ final class SiteQuestionService
             if ((string)$q['default_source'] === 'pillars_fiber' && $pillarsFiberMat > 0) {
                 $evidence = "صرفية SAP فيها {$pillarsFiberMat} كبينة ألياف زجاجية";
             }
-            // evidence only: how many panels were earthed cannot be derived from the cabinets issued
-            if ((string)$q['default_source'] === 'panel_earthing' && $pillarsMat > 0) {
-                $evidence = "صرفية SAP فيها {$pillarsMat} لوحة/كبينة توزيع";
+            if ((string)$q['default_source'] === 'panel_earthing' && $pillarsTotal > 0) {
+                $evidence = "الأمر فيه {$pillarsTotal} لوحة/كبينة توزيع (صرفية SAP / الكروكي)";
             }
             $gated = in_array((string)$q['default_source'], self::EVIDENCE_GATED_SOURCES, true);
 

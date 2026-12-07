@@ -3015,7 +3015,7 @@ $amEditEv = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.ro
 $amManual = $amBoq->manualEditedRowIds(172);
 $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id = 172 AND rule_code LIKE 'MAT-%' ORDER BY rule_code")->fetchAll(PDO::FETCH_COLUMN);
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1093923.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 73848.46) < 0.005
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1099215.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 74248.06) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3025,7 +3025,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 109
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017 (+ 020 earthing): 172 = 1,093,923.74 / 73,848.46; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing): 172 = 1,099,215.74 / 74,248.06; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3071,9 +3071,9 @@ foreach ($amSugg as $amS) {
 }
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1093923.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 73848.46) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1099215.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 74248.06) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,093,923.74 / 73,848.46) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,099,215.74 / 74,248.06) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3187,7 +3187,7 @@ assertTrue(abs((float)$pdo->query("SELECT quantity FROM wo_boq_items WHERE id = 
     && str_contains($am9Out, 'APPLIED MIGRATION 011') && str_contains($am9Now, 'محتاج قرار المالك') && str_contains($am9Now, '2026555592'),
     '011 re-run: a differing accepted answer (45) leaves the existing row (31) and is listed as an exception (' . trim($am9Out) . ')');
 
-echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,093,923.74 / 73,848.46 kept by every recalculation.\n";
+echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,099,215.74 / 74,248.06 kept by every recalculation.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AN: excavation form rows grouped (owner 2026-12-07) - display only
@@ -3253,9 +3253,9 @@ $aqPillar = ['material_code' => '8312027', 'description' => 'PILLAR,STL,400A,5WA
 $aqS1 = array_column($acSvc->listForOrder($adOrd, [], array_merge($aqMats, [$aqPillar]), [], [], [], []), null, 'q_id');
 $aqS2 = array_column($acSvc->listForOrder($adOrd, [], $aqMats, [], [], [], []), null, 'q_id');
 assertTrue((float)$aqS1['Q-12']['suggested_qty'] === 9.0 && (float)$aqS1['Q-09']['suggested_qty'] === 9.0
-    && $aqS1['Q-12B']['suggested_qty'] === null && $aqS1['Q-12B']['blocking'] === true && str_contains((string)$aqS1['Q-12B']['evidence'], '32')
+    && (float)$aqS1['Q-12B']['suggested_qty'] === 32.0 && $aqS1['Q-12B']['blocking'] === true && str_contains((string)$aqS1['Q-12B']['evidence'], '32')
     && $aqS2['Q-12B']['blocking'] === false && $aqS2['Q-12B']['evidence'] === null,
-    'Q-12 counts the 9 RMUs (not the CPT sets, not the cabinets); Q-12B blocks only with a cabinet in SAP and suggests no quantity');
+    'Q-12 counts the 9 RMUs (not the CPT sets, not the cabinets); Q-12B suggests one earthing per cabinet and blocks only when the order has one');
 assertTrue(SmartSuggestionEngine::isRmuMaterial('SWGR,SMRT RMU OD,2LBS+1CB') && !SmartSuggestionEngine::isRmuMaterial('13.8 KV,CPT SET FOR SRMU AS APS 220VAC'),
     'a CPT set for an SRMU is not a ring main unit');
 $aqRows = array_column($pdo->query("SELECT item_code, quantity, contractor_unit_price, source_ref, verification_state, notes FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('309010001', '309020001')")->fetchAll(), null, 'item_code');
@@ -3264,16 +3264,60 @@ $aqArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work
 $aqEv = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_020'")->fetchColumn();
 assertTrue(count($aqRows) === 2 && (float)$aqRows['309020001']['quantity'] === 9.0 && (float)$aqRows['309020001']['contractor_unit_price'] === 319.0
     && $aqRows['309020001']['source_ref'] === 'أسئلة الموقع (Q-12)' && str_contains((string)$aqRows['309020001']['notes'], '31 ← 9]')
-    && (float)$aqRows['309010001']['quantity'] === 5.0 && (float)$aqRows['309010001']['contractor_unit_price'] === 196.0
-    && $aqRows['309010001']['source_ref'] === 'أسئلة الموقع (Q-12B)' && (float)($aqAns['Q-12'] ?? 0) === 9.0 && (float)($aqAns['Q-12B'] ?? 0) === 5.0
+    && (float)$aqRows['309010001']['quantity'] === 32.0 && (float)$aqRows['309010001']['contractor_unit_price'] === 196.0
+    && $aqRows['309010001']['source_ref'] === 'أسئلة الموقع (Q-12B)' && (float)($aqAns['Q-12'] ?? 0) === 9.0 && (float)($aqAns['Q-12B'] ?? 0) === 32.0
     && $aqArch >= 1 && $aqEv === 1,
-    '020 on 172: 309020001 31 → 9 (copy archived) as the Q-12 row, 309010001 × 5 added as the Q-12B row, answers and audit recorded (' . json_encode([$aqRows, $aqAns, $aqArch, $aqEv], JSON_UNESCAPED_UNICODE) . ')');
+    '020 on 172: 309020001 31 → 9 (copy archived) as the Q-12 row, 309010001 × 32 added as the Q-12B row, answers and audit recorded (' . json_encode([$aqRows, $aqAns, $aqArch, $aqEv], JSON_UNESCAPED_UNICODE) . ')');
 $aqOut = [];
 $aqCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/020_earthing_questions_order172.php') . ' --dry-run 2>&1', $aqOut, $aqCode);
 assertTrue($aqCode === 0 && str_contains(implode("\n", $aqOut), 'changed=0') && str_contains(implode("\n", $aqOut), 'state=already'),
     '020 re-run: changed=0, state already (' . implode(' ', $aqOut) . ')');
-echo "PASS [Suite AQ - Earthing]: Q-12 / Q-12B, 172 earthing 9 / 5, CPT sets not counted as RMUs.\n";
+echo "PASS [Suite AQ - Earthing]: Q-12 / Q-12B, 172 earthing 9 / 32, CPT sets not counted as RMUs.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AR: «دخول سريع للمالك» (B-006) — this machine only; the public tunnel gets no button and 403
+// -------------------------------------------------------------------------
+$arLocal = ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_HOST' => '127.0.0.1:8085'];
+$arAllowed = static fn(array $s): bool => \MiPro\Auth::isOwnerQuickLoginAllowed($s);
+assertTrue($arAllowed($arLocal) && $arAllowed(['REMOTE_ADDR' => '::1', 'HTTP_HOST' => 'localhost:8085']), 'quick sign-in: allowed on this machine');
+$arDenied = [['HTTP_HOST' => 'abc.trycloudflare.com'], ['HTTP_HOST' => '127.0.0.1:8087'], ['HTTP_HOST' => 'localhost'], ['HTTP_HOST' => '127.0.0.1:8085.evil.test'],
+    ['REMOTE_ADDR' => '192.168.1.5'], ['HTTP_CF_CONNECTING_IP' => '1.2.3.4'], ['HTTP_X_FORWARDED_FOR' => '1.2.3.4'], ['HTTP_X_FORWARDED_PROTO' => 'https'],
+    ['HTTP_X_FORWARDED_HOST' => 'x'], ['HTTP_CF_RAY' => 'x'], ['HTTP_FORWARDED' => 'for=1.2.3.4'], ['HTTP_X_REAL_IP' => '1.2.3.4']];
+assertTrue(array_filter($arDenied, static fn(array $o): bool => $arAllowed(array_merge($arLocal, $o))) === [], 'quick sign-in: refused for a public Host, a remote peer or any proxy header');
+$arGet = static function (array $headers) use ($baseUrl): array {
+    $jar = tempnam(sys_get_temp_dir(), 'arCk_');
+    $page = hReq($baseUrl . '/login', $jar, null, $headers);
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $page['body'], $m);
+    return [$jar, $page, $m[1] ?? ''];
+};
+$arEvents = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'auth.owner_quick_login'")->fetchColumn();
+$arHost = ['Host: 127.0.0.1:8085'];
+$arEv0 = $arEvents();
+foreach ([['Host: 127.0.0.1:8085', 'CF-Connecting-IP: 1.2.3.4'], ['Host: 127.0.0.1:8085', 'X-Forwarded-For: 1.2.3.4'], ['Host: abc.trycloudflare.com']] as $arPublic) {
+    [$arJar, $arPage, $arTok] = $arGet($arPublic);
+    $arPost = hReq($baseUrl . '/login/owner', $arJar, ['_csrf_token' => $arTok], $arPublic);
+    assertTrue($arPage['code'] === 200 && !str_contains($arPage['body'], 'دخول سريع للمالك') && $arTok !== '' && $arPost['code'] === 403
+        && hReq($baseUrl . '/orders', $arJar, null, $arPublic)['code'] === 302,
+        'quick sign-in from outside (' . implode(' | ', $arPublic) . '): no button, 403, no session (HTTP ' . $arPost['code'] . ')');
+    @unlink($arJar);
+}
+[$arJar, $arPage, $arTok] = $arGet($arHost);
+$arGetRoute = hReq($baseUrl . '/login/owner', $arJar, null, $arHost);
+$arBadCsrf = hReq($baseUrl . '/login/owner', $arJar, ['_csrf_token' => 'wrong'], $arHost);
+$arOwner = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+\MiPro\Auth::setDisabled($pdo, $arOwner, true);
+$arDisabled = hReq($baseUrl . '/login/owner', $arJar, ['_csrf_token' => $arTok], $arHost);
+\MiPro\Auth::setDisabled($pdo, $arOwner, false);
+assertTrue(str_contains($arPage['body'], 'دخول سريع للمالك') && $arGetRoute['code'] === 403 && $arBadCsrf['code'] === 403 && $arDisabled['code'] === 403 && $arEvents() === $arEv0,
+    'quick sign-in on this machine: button shown; GET, a wrong CSRF token and a disabled owner are 403, nothing logged in');
+$arOk = hReq($baseUrl . '/login/owner', $arJar, ['_csrf_token' => $arTok], $arHost);
+$arActor = (int)$pdo->query("SELECT actor_id FROM audit_events WHERE event_type = 'auth.owner_quick_login' ORDER BY id DESC LIMIT 1")->fetchColumn();
+assertTrue($arOk['code'] === 302 && str_contains($arOk['headers'], '/orders') && hReq($baseUrl . '/admin/users', $arJar, null, $arHost)['code'] === 200
+    && $arEvents() === $arEv0 + 1 && $arActor === $arOwner,
+    'quick sign-in on this machine: signs in the owner admin and writes auth.owner_quick_login (HTTP ' . $arOk['code'] . ')');
+@unlink($arJar);
+echo "PASS [Suite AR - Owner quick sign-in]: this machine only, POST + CSRF, audited; the public link gets no button and 403.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)

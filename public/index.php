@@ -220,6 +220,21 @@ $sendXlsxDownload = static function (string $filename, string $binary): never {
 };
 
 // -------------------------------------------------------------------------
+// Owner quick sign-in (B-006): POST with CSRF, from this machine only — anything else is 403
+// -------------------------------------------------------------------------
+if ($routePath === '/login/owner') {
+    $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
+    if ($method !== 'POST' || !Auth::isOwnerQuickLoginAllowed($_SERVER) || !Security::verifyCsrf($csrf) || !Auth::signInOwner($pdo)) {
+        http_response_code(403);
+        echo 'الدخول السريع غير مسموح.';
+        exit;
+    }
+    $auditLogger->log(null, 'auth.owner_quick_login', (int)Auth::user()['id'], Auth::role(), null,
+        ['host' => (string)$_SERVER['HTTP_HOST'], 'ip' => (string)$_SERVER['REMOTE_ADDR']], 'دخول سريع للمالك من الجهاز نفسه');
+    Helpers::redirect(Auth::mustChangePassword() ? '/account/password' : '/orders');
+}
+
+// -------------------------------------------------------------------------
 // Public Route: Login (/login)
 // -------------------------------------------------------------------------
 if ($routePath === '/login') {
@@ -266,6 +281,7 @@ if ($routePath === '/login') {
         'error'       => $error,
         'oldUsername' => $oldUsername,
         'flashes'     => Security::pullFlashes(),
+        'ownerQuickLogin' => Auth::isOwnerQuickLoginAllowed($_SERVER),
     ], false);
     exit;
 }

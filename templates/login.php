@@ -8,6 +8,7 @@ use MiPro\Security;
 /** @var string|null $error */
 /** @var string $oldUsername */
 /** @var array<int, array{type:string,message:string}> $flashes */
+/** @var bool $ownerQuickLogin */
 ?>
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -85,6 +86,13 @@ use MiPro\Security;
 
             <button type="submit" class="btn btn-primary btn-block">تسجيل الدخول</button>
         </form>
+
+        <?php if (!empty($ownerQuickLogin)): ?>
+            <form class="auth-form" method="post" action="<?= Security::e(Helpers::url('/login/owner')) ?>">
+                <?= Security::csrfField() ?>
+                <button type="submit" class="btn btn-secondary btn-block">دخول سريع للمالك</button>
+            </form>
+        <?php endif; ?>
     </main>
 </body>
 </html>

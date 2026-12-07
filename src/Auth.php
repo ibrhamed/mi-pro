@@ -213,6 +213,14 @@ final class Auth
             $update->execute([':hash' => $newHash, ':id' => (int)$row['id']]);
         }
 
+        self::startUserSession($row);
+
+        return true;
+    }
+
+    /** The signed-in session of a users row: new session id, new CSRF token. */
+    private static function startUserSession(array $row): void
+    {
         session_regenerate_id(true);
         $_SESSION['user'] = [
             'id'                   => (int)$row['id'],
@@ -223,7 +231,44 @@ final class Auth
         ];
 
         $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
+    }
 
+    /** The only addresses «دخول سريع للمالك» answers to: the live server addressed directly on this machine. */
+    public const QUICK_LOGIN_HOSTS = ['127.0.0.1:8085', 'localhost:8085'];
+
+    /**
+     * The one condition of the owner's quick sign-in (B-006, owner 2026-12-07), used to draw the button and to serve it:
+     * a loopback peer, Host exactly one of QUICK_LOGIN_HOSTS, and no header that a proxy or tunnel adds. The public
+     * tunnel (cloudflared) connects from loopback too — the Host and these headers are what tell it apart. A plain port
+     * forwarder adds none of them, so port 8085 must never be exposed through one.
+     *
+     * @param array<string, mixed> $server $_SERVER
+     */
+    public static function isOwnerQuickLoginAllowed(array $server): bool
+    {
+        if (!in_array($server['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+            || !in_array($server['HTTP_HOST'] ?? '', self::QUICK_LOGIN_HOSTS, true)) {
+            return false;
+        }
+        foreach (array_keys($server) as $key) {
+            if (preg_match('/^HTTP_(CF_|X_FORWARDED_|FORWARDED$|X_REAL_IP$|TRUE_CLIENT_IP$|VIA$)/', (string)$key) === 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Signs in the owner (the first admin account) without a password. The caller has checked isOwnerQuickLoginAllowed
+     * and the CSRF token. False = no admin, or the owner account is disabled.
+     */
+    public static function signInOwner(PDO $pdo): bool
+    {
+        $row = $pdo->query("SELECT id, name, username, role, must_change_password, disabled_at FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row) || $row['disabled_at'] !== null) {
+            return false;
+        }
+        self::startUserSession($row);
         return true;
     }
 

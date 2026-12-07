@@ -35,7 +35,7 @@
 #   -HorusFile is a batch-1 parameter only (batches 2 and 3 read no review file).
 #
 # Batch 3 (earthing, owner 2026-12-07), same frame: one step, migration 020 (site questions Q-12 / Q-12B + the owner's
-#   answers 9 / 5 on order 262089911). GATE money: 172 = 1,099,961.74 / 74,293.66 before, 1,093,923.74 / 73,848.46
+#   answers 9 / 32 on order 262089911). GATE money: 172 = 1,099,961.74 / 74,293.66 before, 1,099,215.74 / 74,248.06
 #   after; GATE scope: no other order changes totals or status. No recalc_all (nothing else is recalculated).
 #
 #   dryrun : the target is mipro_preapply = a FRESH copy of mi_pro: byte-exact mysqldump of mi_pro (read only) restored
@@ -324,7 +324,7 @@ try {
     # live). 'changedBy' = the one step that moves them (018 archives the 4 test lines): from that step on the expected
     # figures are 'then'. Read straight from the target DB.
     $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; totals = '4573617.02 / 548819.91'; changedBy = 'migration 018'; then = '4573114.02 / 548773.69' }) }
-        elseif ($Batch -eq '3') { @(@{ id = 172; wo = '262089911'; totals = '1099961.74 / 74293.66'; changedBy = 'migration 020'; then = '1093923.74 / 73848.46' }) } else { @() })
+        elseif ($Batch -eq '3') { @(@{ id = 172; wo = '262089911'; totals = '1099961.74 / 74293.66'; changedBy = 'migration 020'; then = '1099215.74 / 74248.06' }) } else { @() })
     $readTotal = {
         param([int]$oid)
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
