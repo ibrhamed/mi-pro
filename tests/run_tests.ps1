@@ -99,7 +99,13 @@ $pendingSteps = @(
     # state of live mi_pro (no --dry-run entry here, like 017: its --dry-run runs in 2d on the clone, $notYetLive)
     'database\migrations\020_earthing_questions_order172.php',
     # batch 3 (owner 2026-12-07): archive the two lines «auto prepare» added to order 252065378 on live - dry-run in 2d
-    'database\migrations\021_archive_unwanted_rows_order74.php'
+    'database\migrations\021_archive_unwanted_rows_order74.php',
+    # DB-1 (applied to live mi_pro on 2026-12-08 00:40 from the track-ui work): the material links table
+    'database\migrations\022_material_item_links.php',
+    # batch 4 (owner 2026-12-08): take back the owner's trial on live, then 023 restores the link statuses from the seed
+    # file - 024 must stay before 023 here (023 alone cannot restore rows the trial marked as confirmed)
+    'database\migrations\024_revert_owner_test_2026_12_08.php',
+    'database\migrations\023_seed_material_links_csv.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -124,7 +130,8 @@ $pendingSteps = @(
 #   Batch 2 was applied to live mi_pro on 2026-12-07 15:11 (docs\reports\batch2_mi_pro_apply.md): 011 and 017-019 are
 #   removed from this list - the clone carries them, so they only re-run for idempotency. Their first-apply dry-runs on
 #   the clone stay recorded in docs\reports\migration01*_mipro_test_dryrun.md.
-$notYetLive = @('database\migrations\020_earthing_questions_order172.php', 'database\migrations\021_archive_unwanted_rows_order74.php')
+#   Batch 3 was applied to live mi_pro on 2026-12-07 23:39 (docs\reports\batch3_mi_pro_apply.md): 020 and 021 are removed.
+$notYetLive = @('database\migrations\024_revert_owner_test_2026_12_08.php', 'database\migrations\023_seed_material_links_csv.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

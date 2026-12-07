@@ -78,6 +78,10 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                         <span class="side-link-label"><?= Helpers::icon('compare') ?><span>كتالوج العقد</span></span>
                     </a>
 
+                    <a class="side-link <?= $activeNav === 'material_links' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/material-links')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('rules') ?><span>ربط المواد بالبنود</span></span>
+                    </a>
+
                     <a class="side-link <?= $activeNav === 'sap' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/sap')) ?>">
                         <span class="side-link-label"><?= Helpers::icon('reel') ?><span>صرفيات SAP</span></span>
                     </a>

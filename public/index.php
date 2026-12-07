@@ -684,6 +684,188 @@ if ($routePath === '/api/catalog/search' && $method === 'GET') {
     exit;
 }
 
+if ($method === 'POST' && preg_match('#^/material-links/([0-9]+)/confirm$#', $routePath, $m)) {
+    Auth::requirePermission('rules.manage');
+    $requirePostCsrf('/material-links');
+    $linkId = (int)$m[1];
+    $matLinkRepo = new \MiPro\MaterialLinkRepository($pdo);
+    $uid = (int)(Auth::user()['id'] ?? 0);
+    try {
+        $confirmed = $matLinkRepo->confirmLink($linkId, $uid);
+        if ($confirmed !== null) {
+            $uRole = (string)(Auth::user()['role'] ?? 'admin');
+            $auditLogger->log(
+                null,
+                'material_link.confirmed',
+                $uid > 0 ? $uid : null,
+                $uRole,
+                null,
+                [
+                    'link_id'       => $linkId,
+                    'material_code' => $confirmed['material_code'],
+                    'item_code'     => $confirmed['item_code'],
+                    'price_year'    => $confirmed['price_year'],
+                    'relation'      => $confirmed['relation'],
+                    'retired_ids'   => $confirmed['retired_ids'],
+                ],
+                'تأكيد ربط مادة من شاشة /material-links'
+            );
+            Security::flash('success', 'تم تأكيد ربط المادة ' . $confirmed['material_code'] . ' بالبند ' . ($confirmed['item_code'] ?: '—') . '.');
+        } else {
+            Security::flash('error', 'الصف ده مش موجود أو من غير بند عقد، فما اتأكدش.');
+        }
+    } catch (PDOException $e) {
+        $flashDbError($e, 'material-links/confirm', 'تعذّر حفظ التأكيد: ');
+    }
+    Helpers::redirect('/material-links');
+}
+
+if ($routePath === '/material-links' && $method === 'GET') {
+    $q            = trim((string)($_GET['q'] ?? ''));
+    $statusFilter = trim((string)($_GET['status'] ?? 'all'));
+    $yearFilter   = trim((string)($_GET['year'] ?? 'all'));
+    $onlyUsed     = ((string)($_GET['used'] ?? '') === '1');
+
+    $matLinkRepo = new \MiPro\MaterialLinkRepository($pdo);
+    $dbLive      = $matLinkRepo->tableExists();
+    $rawRows     = $dbLive ? $matLinkRepo->listAllRows() : [];
+
+    if (!$dbLive) {
+        $seedPath = dirname(__DIR__) . '/database/migrations/data/023_material_links_seed.csv';
+        if (is_file($seedPath) && ($fh = fopen($seedPath, 'r')) !== false) {
+            $header = fgetcsv($fh);
+            if (is_array($header) && isset($header[0])) {
+                $header[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string)$header[0]) ?? (string)$header[0];
+            }
+            while (is_array($header) && ($cols = fgetcsv($fh)) !== false) {
+                if (count($cols) < 10) {
+                    continue;
+                }
+                $r = [];
+                foreach ($header as $idx => $hName) {
+                    $r[(string)$hName] = (string)($cols[$idx] ?? '');
+                }
+                $rawRows[] = $r;
+            }
+            fclose($fh);
+        }
+    }
+
+    $grouped = [];
+    $rowsTotal = 0;
+    foreach ($rawRows as $row) {
+        $mCode = ltrim(trim((string)($row['material_code'] ?? '')), '0');
+        if ($mCode === '') {
+            continue;
+        }
+        $rawStatus = strtolower(trim((string)($row['status'] ?? 'unlinked')));
+        if ($dbLive && $rawStatus === 'retired' && (int)($row['price_year'] ?? 0) === 0 && trim((string)($row['relation'] ?? '')) === 'أساسي') {
+            continue;
+        }
+        $rowsTotal++;
+        $itemCode = trim((string)($row['item_code'] ?? ''));
+        $uiStatus = ($rawStatus === 'unlinked' || ($itemCode === '' || strtoupper($itemCode) === 'NONE'))
+            ? ($rawStatus === 'proposed' ? 'proposed' : ($rawStatus === 'conflict' ? 'conflict' : 'unlinked'))
+            : $rawStatus;
+
+        if (!isset($grouped[$mCode])) {
+            $grouped[$mCode] = [
+                'material_code'  => $mCode,
+                'material_desc'  => trim((string)($row['material_desc'] ?? '')),
+                'orders_using'   => (int)($row['orders_using'] ?? 0),
+                'links'          => [],
+                'sources'        => [],
+                'overall_status' => 'active',
+            ];
+        }
+        $grouped[$mCode]['orders_using'] = max($grouped[$mCode]['orders_using'], (int)($row['orders_using'] ?? 0));
+        if ($grouped[$mCode]['material_desc'] === '' && trim((string)($row['material_desc'] ?? '')) !== '') {
+            $grouped[$mCode]['material_desc'] = trim((string)$row['material_desc']);
+        }
+        $row['ui_status'] = $uiStatus;
+        $grouped[$mCode]['links'][] = $row;
+        $src = trim((string)($row['source'] ?? ''));
+        if ($src !== '' && !in_array($src, $grouped[$mCode]['sources'], true)) {
+            $grouped[$mCode]['sources'][] = $src;
+        }
+    }
+
+    $prio = ['conflict' => 4, 'proposed' => 3, 'unlinked' => 2, 'active' => 1, 'retired' => 0];
+    $counts = ['materials_total' => count($grouped), 'rows_total' => $rowsTotal, 'active' => 0, 'proposed' => 0, 'conflict' => 0, 'unlinked' => 0, 'retired' => 0];
+    foreach ($grouped as $mCode => &$mat) {
+        $bestSt = 'retired';
+        $bestP  = -1;
+        foreach ($mat['links'] as $lk) {
+            $st = (string)$lk['ui_status'];
+            $p  = $prio[$st] ?? 0;
+            if ($p > $bestP) {
+                $bestP  = $p;
+                $bestSt = $st;
+            }
+        }
+        $mat['overall_status'] = $bestSt;
+        if (isset($counts[$bestSt])) {
+            $counts[$bestSt]++;
+        }
+    }
+    unset($mat);
+
+    $filtered = [];
+    $qLower = mb_strtolower($q, 'UTF-8');
+    foreach ($grouped as $mat) {
+        if ($onlyUsed && (int)$mat['orders_using'] <= 0) {
+            continue;
+        }
+        if ($statusFilter !== 'all' && $mat['overall_status'] !== $statusFilter) {
+            continue;
+        }
+        $links = $mat['links'];
+        if ($yearFilter !== 'all') {
+            $links = array_values(array_filter($links, static fn(array $l): bool => trim((string)($l['price_year'] ?? '')) === $yearFilter));
+            if ($links === []) {
+                continue;
+            }
+        }
+        if ($qLower !== '') {
+            $hay = mb_strtolower(
+                $mat['material_code'] . ' ' . $mat['material_desc'] . ' ' . implode(' ', $mat['sources']) . ' '
+                . implode(' ', array_map(static fn(array $l): string => ($l['item_code'] ?? '') . ' ' . ($l['item_desc'] ?? ''), $links)),
+                'UTF-8'
+            );
+            if (!str_contains($hay, $qLower)) {
+                continue;
+            }
+        }
+        $mat['links'] = $links;
+        $filtered[] = $mat;
+    }
+
+    usort($filtered, static function (array $a, array $b) use ($prio): int {
+        $pa = $prio[$a['overall_status']] ?? 0;
+        $pb = $prio[$b['overall_status']] ?? 0;
+        if ($pa !== $pb) {
+            return $pb <=> $pa;
+        }
+        if ($a['orders_using'] !== $b['orders_using']) {
+            return $b['orders_using'] <=> $a['orders_using'];
+        }
+        return strcmp((string)$a['material_code'], (string)$b['material_code']);
+    });
+
+    $renderPage('material_links/index', [
+        'pageTitle'    => 'ربط المواد بالبنود',
+        'materials'    => $filtered,
+        'counts'       => $counts,
+        'dbLive'       => $dbLive,
+        'seedPathRel'  => $dbLive ? 'material_item_links (DB-1)' : 'database/migrations/data/023_material_links_seed.csv',
+        'q'            => $q,
+        'statusFilter' => $statusFilter,
+        'yearFilter'   => $yearFilter,
+        'onlyUsed'     => $onlyUsed,
+    ], 'material_links');
+    exit;
+}
+
 if ($routePath === '/catalog' && $method === 'GET') {
     $q = trim((string)($_GET['q'] ?? ''));
     $cat = trim((string)($_GET['category'] ?? ''));

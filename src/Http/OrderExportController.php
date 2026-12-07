@@ -92,8 +92,9 @@ final class OrderExportController
             $printData = [
                 'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
                 'order'     => $order,
-                'boqItems'  => $boqRepo->listByOrder($orderId),
-                'materials' => $excelParser->listMaterials($orderId),
+                'boqItems'   => $boqRepo->listByOrder($orderId),
+                'materials'  => $excelParser->listMaterials($orderId),
+                'trenchRows' => $trenchCalc->listTrenchRows($orderId),
                 'sapMatched' => $sapRepo?->listByWoNumber((string)$order['wo_number']) ?? [],
                 'warnings'  => $rulesEngine->listWarnings($orderId),
                 'logs'      => $woRepo->getStatusLog($orderId),

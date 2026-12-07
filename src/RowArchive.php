@@ -34,12 +34,18 @@ final class RowArchive
         'wo_qty_calc_rows' => 'wo_qty_calc_rows_archive',
     ];
 
+    /** Migration 024: a site-question answer taken back is archived like any other work-order row. */
+    public const ANSWER_TABLES = [
+        'wo_site_answers' => 'wo_site_answers_archive',
+    ];
+
     /** Key columns copied out of the row into each archive table (queryable): archive table => column => DDL type. */
     private const KEY_COLUMNS = [
         'wo_boq_items_archive'     => ['item_code' => 'VARCHAR(40) NULL', 'quantity' => 'DECIMAL(14,3) NULL'],
         'wo_trench_rows_archive'   => ['length_m' => 'DECIMAL(12,2) NULL'],
         'wo_materials_archive'     => ['material_code' => 'VARCHAR(60) NULL', 'net_qty' => 'DECIMAL(14,3) NULL'],
         'wo_qty_calc_rows_archive' => ['item_code' => 'VARCHAR(40) NULL', 'calc_qty' => 'DECIMAL(14,3) NULL'],
+        'wo_site_answers_archive'  => ['question_key' => 'VARCHAR(60) NULL', 'quantity' => 'DECIMAL(14,3) NULL'],
     ];
 
     public function __construct(private readonly PDO $pdo)
@@ -49,7 +55,7 @@ final class RowArchive
     /** Archive table of `$sourceTable` (TABLES or MANUAL_INPUT_TABLES), or null when it has none (whitelist). */
     public static function archiveTableOf(string $sourceTable): ?string
     {
-        return self::TABLES[$sourceTable] ?? self::MANUAL_INPUT_TABLES[$sourceTable] ?? null;
+        return self::TABLES[$sourceTable] ?? self::MANUAL_INPUT_TABLES[$sourceTable] ?? self::ANSWER_TABLES[$sourceTable] ?? null;
     }
 
     /**

@@ -17,6 +17,7 @@ use MiPro\Security;
 
 $lifecycle     = $lifecycle ?? null;
 $sapMatched    = $sapMatched ?? [];
+$trenchRows    = $trenchRows ?? [];
 $orderId       = (int)$order['id'];
 $vatRate       = (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE);
 $deduction     = (float)($order['deduction_amount'] ?? 0.0);
@@ -195,6 +196,18 @@ $frameMatRows = $materials !== [] ? $materials : $sapMatched;
                 </tbody>
             </table>
             <?php require __DIR__ . '/partials/frame_footer.php'; ?>
+        </div>
+
+        <!-- FRAME 3: نموذج أعمال الحفريات — حساب الكميات (Excel-matched, clean print without merge controls) -->
+        <div class="page-break" id="rn061-print-excavation">
+            <?php
+            $frameTitle = 'نموذج أعمال الحفريات — حساب الكميات';
+            $frameTypeLabel = 'نموذج أعمال الحفريات';
+            $rn061PrintMode = true;
+            require __DIR__ . '/partials/frame_header.php';
+            require __DIR__ . '/partials/frame_excavation_table.php';
+            require __DIR__ . '/partials/frame_footer.php';
+            ?>
         </div>
     </div>
 </body>

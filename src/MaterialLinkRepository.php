@@ -1,0 +1,175 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+
+/**
+ * Repository for `material_item_links` (DB-1: data-driven SAP material -> BOQ item mapping).
+ * Gracefully detects whether the table exists so older databases never break.
+ */
+final class MaterialLinkRepository
+{
+    private ?bool $hasTable = null;
+
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    public function tableExists(): bool
+    {
+        if ($this->hasTable !== null) {
+            return $this->hasTable;
+        }
+        try {
+            $stmt = $this->pdo->query("SHOW TABLES LIKE 'material_item_links'");
+            $this->hasTable = $stmt !== false && $stmt->fetchColumn() !== false;
+        } catch (\Throwable) {
+            $this->hasTable = false;
+        }
+        return $this->hasTable;
+    }
+
+    /**
+     * Find active DB links for a normalized SAP material code (leading zeros stripped)
+     * matching the order's price year (exact year preferred, else 0 = all years) and WO type.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function findActiveLinks(string $normMaterialCode, int $priceYear, string $woType): array
+    {
+        if (!$this->tableExists()) {
+            return [];
+        }
+        $norm = ltrim(trim($normMaterialCode), '0');
+        if ($norm === '') {
+            return [];
+        }
+
+        $stmt = $this->pdo->prepare(<<<'SQL'
+SELECT id, material_code, material_desc, price_year, relation, item_code, item_desc,
+       unit, price, qty_basis, qty_multiplier, exclude_wo_types, status, source
+FROM material_item_links
+WHERE material_code = :mc
+  AND status = 'active'
+  AND item_code <> ''
+  AND UPPER(item_code) <> 'NONE'
+  AND (price_year = :yr OR price_year = 0)
+ORDER BY (price_year = :yr2) DESC, id ASC
+SQL);
+        $stmt->execute([':mc' => $norm, ':yr' => $priceYear, ':yr2' => $priceYear]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        // If exact price_year rows exist, prefer them over generic price_year=0 rows for the same item_code
+        $hasExactYear = false;
+        foreach ($rows as $r) {
+            if ((int)$r['price_year'] === $priceYear) {
+                $hasExactYear = true;
+                break;
+            }
+        }
+
+        $out = [];
+        $seenBoq = [];
+        foreach ($rows as $r) {
+            if ($hasExactYear && (int)$r['price_year'] === 0) {
+                continue;
+            }
+            $exclRaw = trim((string)($r['exclude_wo_types'] ?? ''));
+            if ($exclRaw !== '') {
+                $exclList = array_map('trim', explode(',', $exclRaw));
+                if (in_array($woType, $exclList, true)) {
+                    continue;
+                }
+            }
+            $ic = trim((string)$r['item_code']);
+            if (isset($seenBoq[$ic])) {
+                continue;
+            }
+            $seenBoq[$ic] = true;
+            $out[] = $r;
+        }
+        return $out;
+    }
+
+    /**
+     * List all rows from `material_item_links` for the `/material-links` UI screen.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listAllRows(): array
+    {
+        if (!$this->tableExists()) {
+            return [];
+        }
+        $stmt = $this->pdo->query(<<<'SQL'
+SELECT id, material_code, material_desc, price_year, relation, item_code, item_desc,
+       unit, price, qty_basis, qty_multiplier, exclude_wo_types, status,
+       orders_using, source, confirmed_by, confirmed_at
+FROM material_item_links
+ORDER BY material_code ASC, price_year DESC, id ASC
+SQL);
+        return $stmt !== false ? ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []) : [];
+    }
+
+    /**
+     * Confirm a link row: sets its status to `active`, retires any other `active` link for the same
+     * (material_code, price_year, relation), and records confirmed_by / confirmed_at.
+     *
+     * @return array<string, mixed>|null The confirmed row, or null if not found.
+     */
+    public function confirmLink(int $linkId, int $userId): ?array
+    {
+        if (!$this->tableExists()) {
+            return null;
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $sel = $this->pdo->prepare('SELECT * FROM material_item_links WHERE id = :id FOR UPDATE');
+            $sel->execute([':id' => $linkId]);
+            $row = $sel->fetch(PDO::FETCH_ASSOC);
+            // a link without a contract item has nothing to confirm, and a retired one does not come back from this screen
+            if (!is_array($row) || $row['status'] === 'retired' || in_array(strtoupper(trim((string)$row['item_code'])), ['', 'NONE'], true)) {
+                $this->pdo->rollBack();
+                return null;
+            }
+
+            // Guard: prevent two active links for the same (material_code, price_year, relation)
+            $same = $this->pdo->prepare("SELECT id FROM material_item_links
+                WHERE material_code = :mc AND price_year = :yr AND relation = :rel AND status = 'active' AND id <> :id FOR UPDATE");
+            $same->execute([
+                ':mc'  => (string)$row['material_code'],
+                ':yr'  => (int)$row['price_year'],
+                ':rel' => (string)$row['relation'],
+                ':id'  => $linkId,
+            ]);
+            $retiredIds = array_map('intval', $same->fetchAll(PDO::FETCH_COLUMN));
+            $retire = $this->pdo->prepare("UPDATE material_item_links SET status = 'retired' WHERE id = :id");
+            foreach ($retiredIds as $rid) {
+                $retire->execute([':id' => $rid]);
+            }
+
+            $upd = $this->pdo->prepare(<<<'SQL'
+UPDATE material_item_links
+SET status = 'active',
+    confirmed_by = :uid,
+    confirmed_at = NOW()
+WHERE id = :id
+SQL);
+            $upd->execute([':uid' => $userId, ':id' => $linkId]);
+            $this->pdo->commit();
+
+            $row['status'] = 'active';
+            $row['confirmed_by'] = $userId;
+            $row['retired_ids'] = $retiredIds;
+            return $row;
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+}

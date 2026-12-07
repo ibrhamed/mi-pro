@@ -7,11 +7,8 @@ declare(strict_types=1);
  */
 
 $rootDir = dirname(__DIR__);
-require_once $rootDir . '/src/Database.php';
-require_once $rootDir . '/src/Helpers.php';
-require_once $rootDir . '/src/CalculationEngine.php';
-require_once $rootDir . '/src/BackupService.php';
-require_once $rootDir . '/src/AuditLogger.php';
+// the app's autoloader: a hand-kept require list missed ApplyGuard and the 2026-12-08 02:00 backup failed
+require_once $rootDir . '/src/bootstrap.php';
 
 use MiPro\AuditLogger;
 use MiPro\BackupService;
@@ -20,7 +17,10 @@ use MiPro\Database;
 $config = require $rootDir . '/config/config.php';
 date_default_timezone_set((string)($config['app']['timezone'] ?? 'Asia/Riyadh'));
 
-$logFile = $rootDir . '/storage/backups/scheduler.log';
+// same folder as BackupService (MIPRO_BACKUP_DIR for an isolated test): log and retention never leave it
+$override = trim((string)getenv('MIPRO_BACKUP_DIR'));
+$backupDir = $override !== '' ? rtrim($override, '\\/') : $rootDir . '/storage/backups';
+$logFile = $backupDir . '/scheduler.log';
 $log = static function (string $msg) use ($logFile): void {
     $line = '[' . date('Y-m-d H:i:s') . '] ' . $msg . PHP_EOL;
     @file_put_contents($logFile, $line, FILE_APPEND);
@@ -53,7 +53,7 @@ try {
 
     // Retention policy: keep latest 30 SQL dumps on disk
     $keepMax = 30;
-    $sqlFiles = glob($rootDir . '/storage/backups/*.sql') ?: [];
+    $sqlFiles = glob($backupDir . '/*.sql') ?: [];
     usort($sqlFiles, static fn(string $a, string $b): int => (int)filemtime($b) <=> (int)filemtime($a));
     $pruned = 0;
     foreach (array_slice($sqlFiles, $keepMax) as $oldFile) {

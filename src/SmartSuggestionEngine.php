@@ -111,6 +111,23 @@ final class SmartSuggestionEngine
     }
 
     /**
+     * An SAP material description (upper-case) that is a ground transformer station. In the SEC materials catalog a unit
+     * substation is «TFMR,U/S,…» / «TFMR,UNIT SUB,…»; the other «TFMR» lines are current transformers, pole transformers
+     * (PF / PL) and a mounting channel, none of which is a station. Shared by the suggestion engine and Q-09 / Q-12.
+     */
+    public static function isStationMaterial(string $descUpper): bool
+    {
+        return preg_match('#\bTFMR,\s*(U/S|UNIT SUB)#', $descUpper) === 1
+            || str_contains($descUpper, 'TRANSFORMER') || str_contains($descUpper, 'PACKAGE SUB') || str_contains($descUpper, 'محول');
+    }
+
+    /** A station above 1000 kVA (1250 / 1500 kVA, also written 1.25MVA / 1.5MVA) — it has its own installation item. */
+    public static function isLargeStation(string $descUpper): bool
+    {
+        return preg_match('#\b(1250|1500)(\s*KVA)?\b|(?<![\d.])1\.(25|5)\s*MVA#', $descUpper) === 1;
+    }
+
+    /**
      * An SAP material line that is low-voltage cable: LV cable material codes (8111005 / 8111006 / 8111007, as in
      * RulesEngine V-20/V-21), or a CABLE description with an LV marker (1KV / 600V / 4X / 4C, as in the description
      * fallback below) and no MV marker. Evidence for the LV insulation-test question Q-03B (RN-015).
@@ -434,6 +451,12 @@ final class SmartSuggestionEngine
         }
     }
 
+    /**
+     * DB-1: read material_item_links before the code map. Off until the owner has reviewed the table (2026-12-08) and the
+     * engine merges both sources: today one active link hides every other rule of that material.
+     */
+    public static bool $useMaterialLinks = false;
+
     public function __construct(
         private readonly PDO $pdo,
         private readonly CatalogRepository $catalogRepo,
@@ -722,6 +745,9 @@ final class SmartSuggestionEngine
         $mvTermCountFromSap = 0.0;
         $hasMvCable = false;
         $detectedMvSizes = [];
+        $matLinkRepo = new MaterialLinkRepository($this->pdo);
+        $rmuNet = 0.0; // ground-equipment earthing: one quantity for the whole order, added after the loop
+        $txNet = 0.0;
 
         foreach ($allMats as $mc => $m) {
             $mcStr = (string)$mc;
@@ -743,7 +769,27 @@ final class SmartSuggestionEngine
                 }
             }
 
-            // 1A. Official SEC Handbook §6 Exact Material-Code Mapping (S-01 / S-11)
+            // 1A-0. Data-driven DB table `material_item_links` (DB-1) — falls back cleanly to MATERIAL_TO_BOQ_MAP
+            $dbLinks = self::$useMaterialLinks ? $matLinkRepo->findActiveLinks($normCode, $priceYear, $woType) : [];
+            if ($dbLinks !== []) {
+                foreach ($dbLinks as $dl) {
+                    $boqCode = (string)$dl['item_code'];
+                    $mult    = (float)($dl['qty_multiplier'] ?? 1.0);
+                    $qtyVal  = round($net * ($mult > 0 ? $mult : 1.0), 3);
+                    $srcId   = ($normCode === '8121156') ? 'S-11' : 'S-01';
+                    if ($boqCode === '304010202' || $boqCode === '304010203') {
+                        $hasMvCable = true;
+                    }
+                    if ($boqCode === '305020402' || $boqCode === '305020405' || $boqCode === '305020407') {
+                        $mvTermCountFromSap += $qtyVal;
+                    }
+                    $lbl = trim((string)($dl['item_desc'] ?? '')) !== '' ? (string)$dl['item_desc'] : $boqCode;
+                    $addCandidate($boqCode, $qtyVal, 'ربط رسمي من قاعدة المواد (DB-1)', "مادة {$mcStr} × {$qtyVal} ← {$lbl} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials');
+                }
+                continue;
+            }
+
+            // 1A. Official SEC Handbook §6 Exact Material-Code Mapping (S-01 / S-11) — fallback when DB table absent
             if (isset(self::MATERIAL_TO_BOQ_MAP[$normCode])) {
                 $mapEntry = self::MATERIAL_TO_BOQ_MAP[$normCode];
                 $excludedTypes = $mapEntry['exclude_wo_types'] ?? [];
@@ -798,23 +844,21 @@ final class SmartSuggestionEngine
                     : ($isFiber ? '307010102' : '307010101');
                 $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): قاعدة خرسانية لـ {$net} لوحة/كبينة توزيع فرعية", 'sap', 'S-01', 'B', '?tab=materials');
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'B', '?tab=materials');
-            } elseif (str_contains($desc, 'TRANSFORMER') || str_contains($desc, 'PACKAGE SUB') || str_contains($desc, 'محول')) {
+            } elseif (self::isStationMaterial($desc)) {
                 // تركيب محطة وحدة: ≤1000 ك.ف.أ = 308020203 (2021: 309020203) · >1000≤1500 = 308020204 (2021: 309020204)
-                $isLargeTx = (bool)preg_match('/\b(1250|1500)\b/', $desc);
+                $isLargeTx = self::isLargeStation($desc);
                 $txCode  = $priceYear === 2021
                     ? ($isLargeTx ? '309020204' : '309020203')
                     : ($isLargeTx ? '308020204' : '308020203');
-                $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
+                $txNet += $net;
                 $addCandidate($txCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): تركيب محول/محطة ({$net})", 'sap', 'S-01', 'B', '?tab=materials');
-                $addCandidate($grdCode, $net, 'حزمة بنود متلازمة (S-03 / تأريض SEC-08)', "تأريض {$net} محطة/محول وفق نموذج SEC-08", 'rules', 'S-03', 'B', '?tab=materials');
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} محطة/محول أرضي", 'rules', 'S-06', 'B', '?tab=materials');
             } elseif (self::isRmuMaterial($desc)) {
                 $rmuCode = $priceYear === 2021 ? '309020101' : '308020101';
                 $baseCode = $priceYear === 2021 ? '308020101' : '307020101';
-                $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
+                $rmuNet += $net;
                 $addCandidate($rmuCode, $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): تركيب RMU ({$net}) — قائمة {$priceYear}", 'sap', 'S-01', 'B', '?tab=materials');
                 $addCandidate($baseCode, $net, 'حزمة بنود متلازمة (S-03)', "قاعدة خرسانية لـ {$net} وحدة RMU (قائمة {$priceYear})", 'rules', 'S-03', 'B', '?tab=materials');
-                $addCandidate($grdCode, $net, 'حزمة بنود متلازمة (S-03)', "تأريض {$net} وحدة RMU (قائمة {$priceYear})", 'rules', 'S-03', 'B', '?tab=materials');
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} وحدة RMU", 'rules', 'S-06', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'METER BOX') || str_contains($desc, 'صندوق عداد')) {
                 if ($priceYear === 2026) {
@@ -831,13 +875,32 @@ final class SmartSuggestionEngine
         }
 
         // S-03: Paired Equipment Bundles inferred directly from existing BOQ equipment (V-29 -> S-03)
+        $boqRmu = 0.0;
+        $boqStation = 0.0;
+        $boqOtherEquip = 0.0;
+        // installation codes of the order's price year only: in 2021, 308020101 is the RMU concrete base, not the unit
+        $rmuInstall = $priceYear === 2021 ? '309020101' : '308020101';
+        $stationInstall = $priceYear === 2021 ? ['309020203', '309020204'] : ['308020203', '308020204'];
         foreach ($existingCodes as $eCode => $eQty) {
             $ec = (string)$eCode;
-            if (in_array($ec, ['308020101', '309020101', '308020203', '309020203', '308020204', '309020204'], true) || str_starts_with($ec, '30303') || str_starts_with($ec, '30304')) {
-                $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
-                $addCandidate($grdCode, $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-03)', "البند {$ec} × {$eQty} يستلزم تأريض معدة ({$grdCode})", 'rules', 'S-03', 'B', '?tab=boq');
+            if ($ec === $rmuInstall || in_array($ec, $stationInstall, true) || str_starts_with($ec, '30303') || str_starts_with($ec, '30304')) {
+                if ($ec === $rmuInstall) {
+                    $boqRmu += (float)$eQty;
+                } elseif (str_starts_with($ec, '30303') || str_starts_with($ec, '30304')) {
+                    $boqOtherEquip += (float)$eQty;
+                } else {
+                    $boqStation += (float)$eQty;
+                }
                 $addCandidate('102000002', $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-06)', "البند {$ec} × {$eQty} يستلزم رفع مساحي GIS", 'rules', 'S-06', 'B', '?tab=boq');
             }
+        }
+
+        // one ground-equipment earthing per place: an RMU and its transformer share it (309020001: «equipment or equipments
+        // inside inset/room»), so the quantity is the larger count (materials or BOQ), never their sum
+        $earthQty = max($rmuNet, $txNet, $boqRmu, $boqStation) + $boqOtherEquip;
+        if ($earthQty > 0) {
+            $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
+            $addCandidate($grdCode, $earthQty, 'حزمة بنود متلازمة (S-03 / تأريض SEC-08)', "تأريض {$earthQty} موقع معدة أرضية (محطة / RMU في نفس الحيز = تأريض واحد)", 'rules', 'S-03', 'B', '?tab=materials');
         }
 
         // Meter WO Type GIS auto-suggestion (S-06)

@@ -3332,6 +3332,144 @@ assertTrue($asLive === 0 && count($asArch) === 2 && $asArch[0]['item_code'] === 
 echo "PASS [Suite AS - Migration 021]: the two unwanted lines of order 74 are archived and its totals are back.\n";
 
 // -------------------------------------------------------------------------
+// SUITE AT: owner trial of 2026-12-08 taken back (024 + 023), and the material links work merged from track-ui
+// -------------------------------------------------------------------------
+$atCount = static fn(string $sql): int => (int)$pdo->query($sql)->fetchColumn();
+$atTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 4')->fetch(PDO::FETCH_ASSOC);
+assertTrue($atCount('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 4 AND id BETWEEN 3296 AND 3301') === 0
+    && $atCount('SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 4 AND original_id BETWEEN 3296 AND 3301') === 6
+    && $atCount('SELECT COUNT(*) FROM wo_site_answers WHERE id IN (239, 241, 242)') === 0
+    && $atCount('SELECT COUNT(*) FROM wo_site_answers_archive WHERE work_order_id = 4 AND original_id IN (239, 241, 242)') === 3
+    && $atCount('SELECT COUNT(*) FROM wo_site_answers WHERE id = 235 AND work_order_id = 4') === 1
+    && abs((float)$atTot['contractor_total'] - 4573114.02) < 0.005 && abs((float)$atTot['consultant_total'] - 548773.69) < 0.005
+    && $atCount("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 4 AND event_type = 'data.migration_024'") === 1,
+    '024: the six BOQ rows and three site answers of the trial are archived (Q-05 stays); 252042997 = 4,573,114.02 / 548,773.69 (' . json_encode($atTot) . ')');
+assertTrue($atCount('SELECT COUNT(*) FROM material_item_links WHERE confirmed_at IS NOT NULL') === 0
+    && $atCount("SELECT COUNT(*) FROM material_item_links WHERE material_code = '8121037' AND status = 'active' AND relation <> 'أساسي'") === 0
+    && $atCount("SELECT COUNT(*) FROM material_item_links WHERE status = 'active' AND item_code IN ('', 'NONE')") === 0,
+    '024 + 023: no link stays confirmed from the trial, 8121037 is not active, no active link without a contract item');
+$atOut = [];
+$atCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/024_revert_owner_test_2026_12_08.php') . ' --dry-run 2>&1', $atOut, $atCode);
+assertTrue($atCode === 0 && str_contains(implode("\n", $atOut), 'boq=0 answers=0 links=0 state=already'), '024 re-run: nothing to do (' . implode(' ', $atOut) . ')');
+
+// the engine: one ground earthing per place, TFMR is a transformer, and the links table is not read yet
+$atEngine = new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), $amBoq, new AuditLogger($pdo));
+$atOrder = array_merge($amOrder172, ['id' => 0]);
+$atQty = static function (array $sugg, string $code): array {
+    $out = [];
+    foreach ($sugg as $s) {
+        if ((string)($s['code'] ?? $s['item_code'] ?? '') === $code) {
+            $out[] = round((float)($s['qty'] ?? $s['quantity'] ?? 0), 3);
+        }
+    }
+    return $out;
+};
+$atMats = [['material_code' => '8321012', 'description' => 'RMU,SF6,13.8KV,400A,CB,3WAY,NON-EXT,OTDR', 'net_qty' => 9],
+    ['material_code' => '908569114', 'description' => 'TFMR,U/S,1MVA,13.8KV,400/230V,8CK,6MCCB', 'net_qty' => 9],
+    ['material_code' => '8312027', 'description' => 'PILLAR,STL,400A,5WAY,W/O BASE,BEIGE', 'net_qty' => 32]];
+$atS = $atEngine->buildSuggestions($atOrder, [], $atMats, [], [], []);
+$atSBoq = $atEngine->buildSuggestions($atOrder, [['item_code' => '308020101', 'quantity' => 9], ['item_code' => '308020203', 'quantity' => 9]], [], [], [], []);
+assertTrue($atQty($atS, '309020001') === [9.0] && $atQty($atS, '308020203') === [9.0] && $atQty($atSBoq, '309020001') === [9.0],
+    'earthing: 9 RMUs + 9 TFMR transformers = 9 ground earthings (from materials or from the BOQ), never 18 ('
+    . json_encode([$atQty($atS, '309020001'), $atQty($atS, '308020203'), $atQty($atSBoq, '309020001')]) . ')');
+// the other «TFMR» lines of the SEC materials catalog are not stations; 1.5MVA has the large installation item
+$atNot = ['TFMR,CT,LV,200/5A,10VA', 'TFMR,CUR,720V,250:5A AR,60HZ,CL0.5', 'CHANNEL,TFMR MTG,GS,150X75X75X6.5X2400MM',
+    'TFMR,PF,300KVA,13.8KX400/230/133V,110KAL', 'TFMR,PL,100KVA,33KX400/230/133V,200KV,AL'];
+$atNotMats = [];
+foreach ($atNot as $i => $d) {
+    $atNotMats[] = ['material_code' => '90850' . $i, 'description' => $d, 'net_qty' => 3];
+}
+$atSNot = $atEngine->buildSuggestions($atOrder, [], $atNotMats, [], [], []);
+$atSBig = $atEngine->buildSuggestions($atOrder, [], [['material_code' => '908567020', 'description' => 'TFMR,UNIT SUB,1.5MVA,13.8KV', 'net_qty' => 2]], [], [], []);
+assertTrue(array_filter($atNot, static fn(string $d): bool => SmartSuggestionEngine::isStationMaterial($d)) === []
+    && $atQty($atSNot, '308020203') === [] && $atQty($atSNot, '309020001') === []
+    && $atQty($atSBig, '308020204') === [2.0] && $atQty($atSBig, '308020203') === []
+    && SmartSuggestionEngine::isStationMaterial('TFMR,U/S,500KVA,13.8KV,400/230V,4CK,2MCC')
+    && !SmartSuggestionEngine::isLargeStation('TFMR,U/S,1000KVA,AL,13.8KV,400/230V,1600'),
+    'stations: current / pole transformers and the mounting channel add nothing; a 1.5MVA unit substation is installed under 308020204');
+// 2021: 308020101 is the RMU base, 309020101 its installation — nine of each are nine places, not eighteen
+$atOld = array_merge($atOrder, ['contract_no' => '4400014765']);
+$at2021 = $atEngine->buildSuggestions($atOld, [['item_code' => '309020101', 'quantity' => 9], ['item_code' => '308020101', 'quantity' => 9]], [], [], [], []);
+assertTrue(\MiPro\PricingService::detectPriceYear($atOld) === 2021 && $atQty($at2021, '310020001') === [9.0] && $atQty($at2021, '102000002') === [9.0],
+    '2021 BOQ with RMU installation + base: one earthing and one GIS survey per unit (' . json_encode([$atQty($at2021, '310020001'), $atQty($at2021, '102000002')]) . ')');
+$atQs = array_column($acSvc->listForOrder($adOrd, [], $atMats, [], [], [], []), null, 'q_id');
+assertTrue((float)$atQs['Q-12']['suggested_qty'] === 9.0, 'Q-12 suggests 9 for 9 RMUs + 9 TFMR transformers (' . $atQs['Q-12']['suggested_qty'] . ')');
+$pdo->beginTransaction();
+$pdo->exec("INSERT INTO material_item_links (material_code, price_year, relation, item_code, item_desc, status, source)
+    VALUES ('8312027', 0, 'qa_at', '307010102', 'اختبار', 'active', 'Suite AT')");
+$atOff = (string)json_encode($atEngine->buildSuggestions($atOrder, [], $atMats, [], [], []), JSON_UNESCAPED_UNICODE);
+SmartSuggestionEngine::$useMaterialLinks = true;
+$atOn = (string)json_encode($atEngine->buildSuggestions($atOrder, [], $atMats, [], [], []), JSON_UNESCAPED_UNICODE);
+SmartSuggestionEngine::$useMaterialLinks = false;
+$pdo->rollBack();
+assertTrue(!str_contains($atOff, '(DB-1)') && str_contains($atOff, '"307010101"') && str_contains($atOn, '(DB-1)'),
+    'the material links table is off by default: an active link changes no suggestion until the switch is turned on');
+
+// the screen: one whole page, review only, confirm needs rules.manage + CSRF and a contract item
+$atRows = static fn(): array => $pdo->query("SELECT id, status, confirmed_by, confirmed_at FROM material_item_links WHERE material_code = '8121037' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$atKeep = $atRows();
+$atLink = (int)$pdo->query("SELECT id FROM material_item_links WHERE material_code = '8121037' AND item_code = '305020405' AND relation <> 'أساسي' ORDER BY id LIMIT 1")->fetchColumn();
+$atNone = (int)$pdo->query("SELECT id FROM material_item_links WHERE item_code IN ('', 'NONE') ORDER BY id LIMIT 1")->fetchColumn();
+assertTrue($atLink > 0 && $atNone > 0, '023 seeded an 8121037 candidate and rows without a contract item');
+$atAnonJar = (string)tempnam(sys_get_temp_dir(), 'atAn_');
+$atAnon = hReq($baseUrl . '/material-links', $atAnonJar);
+@unlink($atAnonJar);
+$atAdm = $ahLogin('admin', 'admin123');
+$atPage = hReq($baseUrl . '/material-links', $atAdm);
+assertTrue($atAnon['code'] === 302 && $atPage['code'] === 200 && substr_count(strtolower($atPage['body']), '</html>') === 1
+    && str_contains($atPage['body'], 'ربط المواد بالبنود') && str_contains($atPage['body'], 'للمراجعة بس') && !str_contains($atPage['body'], 'Warning:'),
+    '/material-links: sign-in required; one whole page (no 404 appended after it) that says the table is for review only (HTTP ' . $atPage['code'] . ')');
+$atTok = $ahCsrf($atPage['body']);
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_links_eng'")->execute();
+$atEngUid = Auth::createUser($pdo, 'مهندس ربط', 'qa_links_eng', 'LinkEng#2026', 'engineer');
+$atEngCk = $ahLogin('qa_links_eng', 'LinkEng#2026');
+$atEngPost = hReq($baseUrl . '/material-links/' . $atLink . '/confirm', $atEngCk, ['_csrf_token' => $ahCsrf(hReq($baseUrl . '/catalog', $atEngCk)['body'])]);
+@unlink($atEngCk);
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $atEngUid]);
+$atBad = hReq($baseUrl . '/material-links/' . $atLink . '/confirm', $atAdm, ['_csrf_token' => 'wrong']);
+$atEmpty = hReq($baseUrl . '/material-links/' . $atNone . '/confirm', $atAdm, ['_csrf_token' => $atTok]);
+$atFlash = hReq($baseUrl . '/material-links', $atAdm);
+assertTrue($atEngPost['code'] === 403 && $atBad['code'] === 302 && $atEmpty['code'] === 302 && str_contains($atFlash['body'], 'من غير بند عقد')
+    && $atRows() === $atKeep && $atCount('SELECT COUNT(*) FROM material_item_links WHERE confirmed_at IS NOT NULL') === 0,
+    'confirm: an engineer gets 403, a wrong CSRF token and a row without a contract item change nothing (' . $atEngPost['code'] . '/' . $atBad['code'] . '/' . $atEmpty['code'] . ')');
+$atEv = $atCount("SELECT COUNT(*) FROM audit_events WHERE event_type = 'material_link.confirmed'");
+$atOk = hReq($baseUrl . '/material-links/' . $atLink . '/confirm', $atAdm, ['_csrf_token' => $atTok]);
+assertTrue($atOk['code'] === 302 && $atCount("SELECT COUNT(*) FROM material_item_links WHERE id = {$atLink} AND status = 'active' AND confirmed_at IS NOT NULL") === 1
+    && $atCount("SELECT COUNT(*) FROM audit_events WHERE event_type = 'material_link.confirmed'") === $atEv + 1,
+    'confirm by the owner: the row is active, signed and audited (HTTP ' . $atOk['code'] . ')');
+// a retired link does not come back from the screen
+$atRet = (int)$pdo->query("SELECT id FROM material_item_links WHERE status = 'retired' AND item_code <> '' ORDER BY id LIMIT 1")->fetchColumn();
+$atRetPost = hReq($baseUrl . '/material-links/' . $atRet . '/confirm', $atAdm, ['_csrf_token' => $atTok]);
+assertTrue($atRet > 0 && $atRetPost['code'] === 302 && $atCount("SELECT COUNT(*) FROM material_item_links WHERE id = {$atRet} AND status = 'retired' AND confirmed_at IS NULL") === 1,
+    'confirm: a retired link stays retired');
+$atBack = $pdo->prepare('UPDATE material_item_links SET status = :s, confirmed_by = :b, confirmed_at = :a WHERE id = :id');
+foreach ($atKeep as $r) {
+    $atBack->execute([':s' => $r['status'], ':b' => $r['confirmed_by'], ':a' => $r['confirmed_at'], ':id' => $r['id']]);
+}
+@unlink($atAdm);
+
+// the daily backup runs end to end in its own folder (it failed on live at 2026-12-08 02:00 with a missing class)
+$atDirKeep = getenv('MIPRO_BACKUP_DIR');
+$atDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_at_backup_' . getmypid();
+if (!is_dir($atDir)) {
+    mkdir($atDir);
+}
+putenv('MIPRO_BACKUP_DIR=' . $atDir);
+$atBk = [];
+$atBkCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/scripts/scheduled_backup.php') . ' 2>&1', $atBk, $atBkCode);
+putenv($atDirKeep === false ? 'MIPRO_BACKUP_DIR' : 'MIPRO_BACKUP_DIR=' . $atDirKeep);
+$atDumps = glob($atDir . DIRECTORY_SEPARATOR . MIPRO_TEST_DB . '_*.sql') ?: [];
+assertTrue($atBkCode === 0 && count($atDumps) === 1 && str_contains(implode("\n", $atBk), 'RestoreOK=YES'),
+    'scheduled_backup.php: dump + restore check succeed (' . implode(' ', $atBk) . ')');
+foreach (array_merge($atDumps, [$atDir . DIRECTORY_SEPARATOR . 'scheduler.log']) as $f) {
+    @unlink($f);
+}
+@rmdir($atDir);
+echo "PASS [Suite AT - Trial taken back + material links]: 024 archived the trial, earthing 9 not 18, links table off, /material-links guarded.\n";
+
+// -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------
 assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');

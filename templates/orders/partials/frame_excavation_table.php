@@ -1,0 +1,210 @@
+<?php
+declare(strict_types=1);
+
+use MiPro\Security;
+use MiPro\TrenchCalcEngine;
+
+/**
+ * Shared RN-061 Frame 3 (نموذج أعمال الحفريات — حساب الكميات) table body.
+ * Matches owner's official Excel template cell-for-cell on both screen and print:
+ *   1) Depths (0.65 LV, 0.80 MV) always shown; cable counts left blank when 0.
+ *   2) Merged rows sorted Excel-style: single-voltage first by cable count asc (LV before MV),
+ *      then mixed (LV+MV) sorted by LV asc then MV asc.
+ *   3) Tile cells follow TrenchCalcEngine::formRows(), as on the screen.
+ *   4) "مدمج من N مقطع" and "فك الدمج" toggle appear on screen ONLY (never in print).
+ *
+ * @var array<string, mixed> $order
+ * @var array<int, array<string, mixed>> $trenchRows
+ * @var bool $rn061PrintMode
+ */
+$trenchRows     = $trenchRows ?? [];
+$rn061PrintMode = (bool)($rn061PrintMode ?? false);
+
+// one grouping and one rule for the screen and the print: TrenchCalcEngine::formRows() (owner 2026-12-07)
+$asRow = static fn(array $g): array => [
+    'street_layer'    => $g['street_layer'],
+    'soil_type'       => $g['soil_type'],
+    'lv_cables'       => $g['lv'],
+    'mv_cables'       => $g['mv'],
+    'length_m'        => $g['length_m'],
+    'tile_width'      => (float)($g['tile_width'] ?? 0),
+    'tile_type'       => $g['tile_type'],
+    'curb_qty'        => $g['curb_qty'],
+    'use_paver'       => $g['use_paver'] ? 1 : 0,
+    'protected_width' => $g['protected_width'],
+    'seg_count'       => $g['segments'],
+];
+$excavMergedList = array_map($asRow, TrenchCalcEngine::formRows($trenchRows));
+$excavRawList = [];
+foreach ($trenchRows as $tr) {
+    foreach (TrenchCalcEngine::formRows([$tr]) as $g) {
+        $excavRawList[] = $asRow($g);
+    }
+}
+$excavRawCount = count($excavRawList);
+$excavSumLen = array_sum(array_column($excavMergedList, 'length_m'));
+$excavRowShown = count($excavMergedList);
+?>
+<?php if (!$rn061PrintMode && $excavRawCount > $excavRowShown): ?>
+    <div class="no-print" style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem; padding:0.45rem 0.7rem; background:#F8FAFC; border:1px solid #CBD5E1; border-bottom:0; font-size:0.8rem;">
+        <span class="form-hint" style="margin:0;">
+            <strong id="rn061-excav-mode-label">مدمج من <?= Security::e((string)$excavRawCount) ?> مقطع</strong>
+            (<?= Security::e((string)$excavRowShown) ?> صف مدمج مرتّبة حسب نموذج الإكسل)
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" id="rn061-excav-unmerge-btn" data-merged="1">فك الدمج</button>
+    </div>
+<?php endif; ?>
+
+<div class="table-wrap">
+    <table class="rn061-excav-table" id="rn061-excavation-table">
+        <thead>
+            <tr>
+                <th colspan="2">رقم أمر العمل: <span class="num"><?= Security::e((string)($order['wo_number'] ?? '—')) ?></span><br>تاريخ التسليم: <span class="num"><?= Security::e((string)($order['delivery_date'] ?? '—')) ?></span></th>
+                <th colspan="4">النوع: <span class="num"><?= Security::e((string)($order['wo_type'] ?? '—')) ?></span><br>الحي / الموقع: <?= Security::e((string)($order['location'] ?? '—')) ?></th>
+                <th colspan="6">المقاول: مؤسسة السهلي للمقاولات<br>العقد: <span class="num"><?= Security::e((string)($order['contract_no'] ?? '—')) ?></span></th>
+            </tr>
+            <tr>
+                <th rowspan="3" style="width:10%;">طبقة الشارع</th>
+                <th rowspan="3" style="width:13%;">نوع التربة</th>
+                <th colspan="5">طول الحفرية وعدد الكابلات</th>
+                <th colspan="2">البلاط والإعادات الأخرى</th>
+                <th rowspan="3" style="width:6%;">بردورات<br>الأرصفة</th>
+                <th rowspan="3" style="width:6%;">استخدام<br>الفرادة</th>
+                <th rowspan="3" style="width:7%;">عرض الشارع<br>المصان</th>
+            </tr>
+            <tr>
+                <th colspan="2">جهد منخفض</th>
+                <th colspan="2">جهد متوسط</th>
+                <th rowspan="2" style="width:8%;">الطول (م)</th>
+                <th rowspan="2" style="width:6%;">العرض</th>
+                <th rowspan="2" style="width:12%;">النوع</th>
+            </tr>
+            <tr>
+                <th style="width:6%;">العمق</th>
+                <th style="width:6%;">عدد الكابلات</th>
+                <th style="width:6%;">العمق</th>
+                <th style="width:6%;">عدد الكابلات</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($excavMergedList as $mr): ?>
+                <?php
+                $lvCnt  = (int)$mr['lv_cables'];
+                $mvCnt  = (int)$mr['mv_cables'];
+                $pWidth = (float)$mr['protected_width'];
+                $tWidth = (float)$mr['tile_width'];
+                ?>
+                <tr class="rn061-excav-merged-row"<?= !$rn061PrintMode ? ' title="' . Security::e($mr['seg_count'] . ' مقطع') . '"' : '' ?>>
+                    <td><?= $mr['street_layer'] !== '' ? Security::e($mr['street_layer']) : '' ?></td>
+                    <td><?= $mr['soil_type'] !== '' ? Security::e($mr['soil_type']) : '' ?></td>
+                    <td class="num">0.65</td>
+                    <td class="num"><?= $lvCnt > 0 ? Security::e((string)$lvCnt) : '' ?></td>
+                    <td class="num">0.80</td>
+                    <td class="num"><?= $mvCnt > 0 ? Security::e((string)$mvCnt) : '' ?></td>
+                    <td class="num"><strong><?= Security::e(number_format((float)$mr['length_m'], 1)) ?></strong></td>
+                    <td class="num"><?= $tWidth > 0 ? Security::e(number_format($tWidth, 2)) : '' ?></td>
+                    <td><?= $mr['tile_type'] !== '' ? Security::e($mr['tile_type']) : '' ?></td>
+                    <td><?= $mr['curb_qty'] !== '' ? Security::e($mr['curb_qty']) : '' ?></td>
+                    <td><?= $mr['use_paver'] === 1 ? 'نعم' : '' ?></td>
+                    <td class="num"><?= $pWidth > 0 ? Security::e(number_format($pWidth, 1)) : '' ?></td>
+                </tr>
+            <?php endforeach; ?>
+
+            <?php if (!$rn061PrintMode && $excavRawCount > $excavRowShown): ?>
+                <?php foreach ($excavRawList as $rr): ?>
+                    <?php
+                    $lvCnt  = (int)$rr['lv_cables'];
+                    $mvCnt  = (int)$rr['mv_cables'];
+                    $pWidth = (float)$rr['protected_width'];
+                    $tWidth = (float)$rr['tile_width'];
+                    ?>
+                    <tr class="rn061-excav-raw-row no-print" style="display:none;">
+                        <td><?= $rr['street_layer'] !== '' ? Security::e($rr['street_layer']) : '' ?></td>
+                        <td><?= $rr['soil_type'] !== '' ? Security::e($rr['soil_type']) : '' ?></td>
+                        <td class="num">0.65</td>
+                        <td class="num"><?= $lvCnt > 0 ? Security::e((string)$lvCnt) : '' ?></td>
+                        <td class="num">0.80</td>
+                        <td class="num"><?= $mvCnt > 0 ? Security::e((string)$mvCnt) : '' ?></td>
+                        <td class="num"><strong><?= Security::e(number_format((float)$rr['length_m'], 1)) ?></strong></td>
+                        <td class="num"><?= $tWidth > 0 ? Security::e(number_format($tWidth, 2)) : '' ?></td>
+                        <td><?= $rr['tile_type'] !== '' ? Security::e($rr['tile_type']) : '' ?></td>
+                        <td><?= $rr['curb_qty'] !== '' ? Security::e($rr['curb_qty']) : '' ?></td>
+                        <td><?= $rr['use_paver'] === 1 ? 'نعم' : '' ?></td>
+                        <td class="num"><?= $pWidth > 0 ? Security::e(number_format($pWidth, 1)) : '' ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            <?php endif; ?>
+
+            <?php if ($excavRowShown === 0): ?>
+                <tr>
+                    <td colspan="12" style="padding:1rem; color:#64748B;">لا توجد صفوف حفر مسجّلة لهذا الأمر بعد.</td>
+                </tr>
+            <?php else: ?>
+                <tr class="rn061-excav-subhead">
+                    <td colspan="6">إجمالي أطوال الحفرية</td>
+                    <td class="num"><strong><?= Security::e(number_format($excavSumLen, 1)) ?></strong></td>
+                    <td colspan="5"></td>
+                </tr>
+            <?php endif; ?>
+
+            <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3) -->
+            <tr class="rn061-excav-subhead">
+                <td>إسفلتي رئيسي</td>
+                <td colspan="2">حفريات دقيقة جهد منخفض</td>
+                <td rowspan="2">الطول</td>
+                <td colspan="2">بنود الحفر للحفريات الدقيقة</td>
+                <td class="num">301020001</td>
+                <td colspan="5" class="num">—</td>
+            </tr>
+            <tr class="rn061-excav-subhead">
+                <td>إسفلتي رئيسي</td>
+                <td colspan="2">حفريات دقيقة جهد متوسط</td>
+                <td colspan="2">طول الحفرية الدقيقة (HT)</td>
+                <td class="num">301020002</td>
+                <td colspan="5" class="num">—</td>
+            </tr>
+
+            <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3 / M4: بدون بيانات ثابتة) -->
+            <tr class="rn061-excav-subhead">
+                <td>نوع الشارع</td>
+                <td>نوع التربة</td>
+                <td>النوع</td>
+                <td>العمق</td>
+                <td>العرض</td>
+                <td>الطول</td>
+                <td colspan="2">أبعاد مربع اللحام</td>
+                <td colspan="2">أبعاد الشارع المصان</td>
+                <td colspan="2">الإجمالي للشارع المصان</td>
+            </tr>
+            <tr>
+                <td colspan="12" class="form-hint" style="padding:0.55rem;">— لا توجد بيانات مربع لحام مسجّلة —</td>
+            </tr>
+        </tbody>
+    </table>
+</div>
+
+<?php if (!$rn061PrintMode && $excavRawCount > $excavRowShown): ?>
+<script>
+(function () {
+    var btn = document.getElementById('rn061-excav-unmerge-btn');
+    var lbl = document.getElementById('rn061-excav-mode-label');
+    if (!btn) return;
+    var rawCount = <?= (int)$excavRawCount ?>;
+    btn.addEventListener('click', function () {
+        var merged = btn.getAttribute('data-merged') === '1';
+        var showRaw = merged;
+        document.querySelectorAll('.rn061-excav-merged-row').forEach(function (tr) {
+            tr.style.display = showRaw ? 'none' : '';
+        });
+        document.querySelectorAll('.rn061-excav-raw-row').forEach(function (tr) {
+            tr.style.display = showRaw ? '' : 'none';
+        });
+        btn.setAttribute('data-merged', showRaw ? '0' : '1');
+        btn.textContent = showRaw ? 'دمج الصفوف' : 'فك الدمج';
+        if (lbl) {
+            lbl.textContent = showRaw ? ('عرض مفكوك (' + rawCount + ' مقطع)') : ('مدمج من ' + rawCount + ' مقطع');
+        }
+    });
+})();
+</script>
+<?php endif; ?>

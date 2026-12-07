@@ -217,7 +217,7 @@ final class SiteQuestionService
             if (SmartSuggestionEngine::isRmuMaterial($desc)) {
                 $rmuMat += $net;
             }
-            if (str_contains($desc, 'TRANSFORMER') || str_contains($desc, 'PACKAGE SUB') || str_contains($desc, 'محول')) {
+            if (SmartSuggestionEngine::isStationMaterial($desc)) {
                 $stationMat += $net;
             }
             if ($mc === '8113005') {
@@ -240,7 +240,10 @@ final class SiteQuestionService
         // RN-015 (Q-08 steel / Q-08B fiberglass): the sketch count does not tell the cabinet type → it goes to steel
         // (the owner's default) only while SAP shows no fiberglass cabinet; SAP fiberglass cabinets go to Q-08B.
         $pillarsSteel = $pillarsFiberMat > 0 ? $pillarsMat - $pillarsFiberMat : $pillarsTotal;
-        $equipTotal = $rmuMat + $stationMat; // distribution cabinets are earthed under their own item (Q-12B)
+        // one ground-equipment earthing covers the equipment standing in one place (309020001: «equipment or equipments inside
+        // inset/room»; owner 2026-12-07: 9 for 9 RMUs + 9 transformers) = the larger count, never the sum.
+        // Distribution cabinets are earthed under their own item (Q-12B)
+        $equipTotal = max($rmuMat, $stationMat);
 
         $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
         $result = [];
