@@ -1,11 +1,11 @@
 # Batch 1 - dry run on a fresh copy of the live DB (mipro_preapply)
 
-- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-07 11:18:50)
-- البداية: 2026-12-07 11:18:31 — النهاية: 2026-12-07 11:21:03 — النتيجة: **OK - every step exited 0 and the recalc gates passed**
+- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-07 11:43:41)
+- البداية: 2026-12-07 11:43:19 — النهاية: 2026-12-07 11:46:15 — النتيجة: **OK - every step exited 0 and the recalc gates passed**
 - Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review 262089911, recalc_all.
-- لقطة قبل: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_before_snapshot.md` (2026-12-07 11:20) — لقطة بعد: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_after_snapshot.md` (2026-12-07 11:21)
+- لقطة قبل: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_before_snapshot.md` (2026-12-07 11:46) — لقطة بعد: `D:\mi-pro\docs\reports\batch1_mipro_preapply_dryrun_after_snapshot.md` (2026-12-07 11:46)
 - السجل الكامل: `D:\mi-pro\storage\logs\batch1_dryrun.log`
-- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch1_dryrun_20261207_111832.sql` — SHA-256 `7c81adab16c8aee8f9e2f93e1ec7a73cc59abd589178a1982e3f3ecc083ab33d` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (31 tables / 48460 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
+- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch1_dryrun_20261207_114319.sql` — SHA-256 `2be4330b907883a54cd44a9c4a83961b2c0ed0f20f2e74d40b29a3a75d6acd32` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (31 tables / 48460 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
 
 ## الملخص
 
@@ -75,10 +75,10 @@
 
 | # | الخطوة | كود الخروج | الوقت (ث) | سطر النتيجة | تقرير الخطوة |
 |---|---|---|---|---|---|
-| 1 | `migration 015` | 0 | 0.4 | APPLIED MIGRATION 015 on DB=mipro_preapply: changed=13 (0.3s) | `D:\mi-pro\docs\reports\migration015_mipro_preapply_apply.md` |
+| 1 | `migration 015` | 0 | 0.7 | APPLIED MIGRATION 015 on DB=mipro_preapply: changed=13 (0.5s) | `D:\mi-pro\docs\reports\migration015_mipro_preapply_apply.md` |
 | 2 | `migration 016` | 0 | 0.3 | APPLIED MIGRATION 016 on DB=mipro_preapply: changed=7 linked=2 already_linked=0 mismatched=0 price_2021=set rule_registered=4 orders_reevaluated=1 golden_74=OK(2,576,651.26) (0.1s) | `D:\mi-pro\docs\reports\migration016_mipro_preapply_apply.md` |
 | 3 | `import_horus_review 262089911` | 0 | 1.2 | APPLIED segment review import on DB=mipro_preapply wo=262089911 order=172 rev=2455: archived=3 inserted_a=172 inserted_b=26 updated=0 unchanged=0 recalculated=1 changes=201 documents_unmatched=1 user_excluded=0 | `D:\mi-pro\docs\reports\import_horus_mipro_preapply_262089911_apply.md` |
-| 4 | `recalc_all` | 0 | 2.1 | RECALC APPLIED on DB=mipro_preapply label=batch1_mipro_preapply_dryrun: scope=65 excluded=20 synced=1 changed_orders=1 rules_changed=63 total_before=2581881.8 total_after=2146587.4 gate_approved=OK gate_30pct=OK gate_50k=OK(1 with reason) gate_catalog=OK(1 with reason) gate_item50k=OK(1 with reason) money=committed rules=committed | `D:\mi-pro\docs\reports\recalc_batch1_mipro_preapply_dryrun.md` |
+| 4 | `recalc_all` | 0 | 2.7 | RECALC APPLIED on DB=mipro_preapply label=batch1_mipro_preapply_dryrun: scope=65 excluded=20 synced=1 changed_orders=1 rules_changed=63 total_before=2581881.8 total_after=2146587.4 gate_approved=OK gate_30pct=OK gate_50k=OK(1 with reason) gate_catalog=OK(1 with reason) gate_item50k=OK(1 with reason) money=committed rules=committed | `D:\mi-pro\docs\reports\recalc_batch1_mipro_preapply_dryrun.md` |
 
 ## الأوامر اللي اتغيرت (3)
 

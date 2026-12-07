@@ -1,8 +1,8 @@
 # إعادة الحساب الشاملة (RN-050) — batch1_mipro_preapply_dryrun
 
-- القاعدة: `mipro_preapply` — 2026-12-07 11:20 — الوضع: تطبيق
+- القاعدة: `mipro_preapply` — 2026-12-07 11:46 — الوضع: تطبيق
 - النطاق: أوامر المقايسة غير المعتمدة / غير المتسلّمة وغير المحذوفة: 65 أمر (معتمد / متسلّم برّه النطاق: 0) — مستثناة (RN-059 §1): 20 — اتعاد حساب مقايستها من صفوف الحفر: 1 — اتغيرت ملاحظاتها: 63
-- النسخة الاحتياطية قبل التطبيق: `D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261207_111851.sql` (SHA-256 `7a6d92bbf6f66e03b1d2d185909011f2132d02e7e28345f578de3f4be7b05c5d`) — نجاح اختبار الاستعادة الفعلي: تم استرجاع 31 جدولاً (48460 صفاً) والتحقق من بصمة SHA-256 بنجاح. (عمرها 2 دقيقة)
+- النسخة الاحتياطية قبل التطبيق: `D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261207_114341.sql` (SHA-256 `893bfc78e00f5f3cda5eef277225965401ee912c400c66c1e50f389bc76eca89`) — نجاح اختبار الاستعادة الفعلي: تم استرجاع 31 جدولاً (48460 صفاً) والتحقق من بصمة SHA-256 بنجاح. (عمرها 2.4 دقيقة)
 - الحفظ: إعادة الحساب (A) اتحفظت — تقييم القواعد (B، commit لوحده) اتحفظ
 - سطر النتيجة: `RECALC APPLIED on DB=mipro_preapply label=batch1_mipro_preapply_dryrun: scope=65 excluded=20 synced=1 changed_orders=1 rules_changed=63 total_before=2581881.8 total_after=2146587.4 gate_approved=OK gate_30pct=OK gate_50k=OK(1 with reason) gate_catalog=OK(1 with reason) gate_item50k=OK(1 with reason) money=committed rules=committed`
 
