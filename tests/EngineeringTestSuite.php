@@ -291,7 +291,9 @@ $acReviewTraced = static function (array $g) use ($pdo): bool {
     if ($qr->fetchColumn()) {
         return true;
     }
-    if (preg_match('/\[المراجعة منقولة من الصف #(\d+) — نفس البند والكمية والسعر\]/u', (string)$g['notes'], $cm) !== 1) {
+    // rows carried before the fix (user recalculated 172 on live 2026-12-07 16:54) have the marker cut at 500 chars
+    // after the dash: the row id is whole, and the archive lookup below still has to prove it
+    if (preg_match('/\[المراجعة منقولة من الصف #(\d+) —/u', (string)$g['notes'], $cm) !== 1) {
         return false;
     }
     $j = $pdo->prepare('SELECT row_json FROM wo_boq_items_archive WHERE work_order_id = 172 AND original_id = :id ORDER BY id DESC LIMIT 1');
@@ -3221,6 +3223,19 @@ assertTrue($aoHttps(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_PROTO' => '
     'X-Forwarded-Proto counts only from the local proxy / tunnel');
 assertTrue(str_contains((string)file_get_contents(dirname(__DIR__) . '/src/Security.php'), "header_remove('X-Powered-By')"), 'sendHeaders() removes X-Powered-By');
 echo "PASS [Suite AO - Session cookie and headers]: Secure behind the local tunnel, X-Powered-By removed.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AP: a carried review keeps its whole marker when the calculation note is full (rolled back)
+// -------------------------------------------------------------------------
+$apRow = $pdo->query('SELECT id, work_order_id FROM wo_boq_items ORDER BY id LIMIT 1')->fetch();
+$pdo->beginTransaction();
+$pdo->prepare("UPDATE wo_boq_items SET notes = :n, verification_state = 'auto_extracted' WHERE id = :id")->execute([':n' => str_repeat('م', 500), ':id' => $apRow['id']]);
+$apCarried = (new \MiPro\BoqRepository($pdo))->carryReview((int)$apRow['work_order_id'], (int)$apRow['id'], ['id' => 999999, 'verification_state' => 'user_reviewed', 'verified_by' => null, 'verified_at' => null]);
+$apNote = (string)$pdo->query('SELECT notes FROM wo_boq_items WHERE id = ' . (int)$apRow['id'])->fetchColumn();
+$pdo->rollBack();
+assertTrue($apCarried && mb_strlen($apNote, 'UTF-8') === 500 && str_ends_with($apNote, ' [المراجعة منقولة من الصف #999999 — نفس البند والكمية والسعر]'),
+    'carried review: the note stays within 500 characters and ends with the whole marker (' . mb_substr($apNote, -80, null, 'UTF-8') . ')');
+echo "PASS [Suite AP - Carried review marker]: marker kept whole on a full note.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)

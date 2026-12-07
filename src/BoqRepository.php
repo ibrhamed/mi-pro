@@ -304,15 +304,18 @@ final class BoqRepository
         if ((string)($oldRow['verification_state'] ?? '') !== 'user_reviewed') {
             return false;
         }
+        // notes is VARCHAR(500): shorten the calculation text, never the marker (it names the replaced row)
+        $marker = " [المراجعة منقولة من الصف #{$oldRow['id']} — نفس البند والكمية والسعر]";
         $stmt = $this->pdo->prepare("
             UPDATE wo_boq_items
             SET verification_state = 'user_reviewed', verified_by = :vb, verified_at = :va,
-                notes = LEFT(CONCAT(COALESCE(notes, ''), :marker), 500)
+                notes = CONCAT(LEFT(COALESCE(notes, ''), :room), :marker)
             WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'
         ");
         $stmt->execute([
             ':vb' => $oldRow['verified_by'] ?? null, ':va' => $oldRow['verified_at'] ?? null,
-            ':marker' => " [المراجعة منقولة من الصف #{$oldRow['id']} — نفس البند والكمية والسعر]",
+            ':room' => 500 - mb_strlen($marker, 'UTF-8'),
+            ':marker' => $marker,
             ':id' => $newId, ':wo' => $workOrderId,
         ]);
         return $stmt->rowCount() > 0;
