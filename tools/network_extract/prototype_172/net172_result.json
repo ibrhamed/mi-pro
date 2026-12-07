@@ -1,0 +1,951 @@
+{
+ "pdf": "asbuilt.pdf",
+ "legend": {
+  "mag": "185 SQMM",
+  "blk": "70 SQMM",
+  "red": "500 SQMM",
+  "blu": "300 SQMM"
+ },
+ "nodes": {
+  "substations": [
+   "S/45141",
+   "S/45142",
+   "S/45143",
+   "S/45144",
+   "S/45145",
+   "S/45146",
+   "S/45147",
+   "S/45148",
+   "S/45149"
+  ],
+  "substation_boxes": 18,
+  "pillars": 32,
+  "sp_dots": 40
+ },
+ "runs": {
+  "500": {
+   "n": 15,
+   "end_types": {
+    "SUBSTATION": 18,
+    "OPEN_END": 1,
+    "SP": 11
+   },
+   "runs": [
+    {
+     "ends": [
+      "SUBSTATION:S/45144",
+      "OPEN_END"
+     ],
+     "geom_units": 563.0
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45144",
+      "SUBSTATION:S/45143"
+     ],
+     "geom_units": 594.4
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45143",
+      "SP"
+     ],
+     "geom_units": 387.2
+    },
+    {
+     "ends": [
+      "SP",
+      "SUBSTATION:S/45141"
+     ],
+     "geom_units": 230.6
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45141",
+      "SUBSTATION:S/45142"
+     ],
+     "geom_units": 354.7
+    },
+    {
+     "ends": [
+      "SP",
+      "SUBSTATION:S/45142"
+     ],
+     "geom_units": 223.9
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45145",
+      "SP"
+     ],
+     "geom_units": 25.7
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45145",
+      "SP"
+     ],
+     "geom_units": 24.5
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45146",
+      "SP"
+     ],
+     "geom_units": 154.6
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45146",
+      "SP"
+     ],
+     "geom_units": 150.7
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45147",
+      "SP"
+     ],
+     "geom_units": 245.0
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45147",
+      "SP"
+     ],
+     "geom_units": 250.6
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45149",
+      "SUBSTATION:S/45148"
+     ],
+     "geom_units": 430.9
+    },
+    {
+     "ends": [
+      "SP",
+      "SUBSTATION:S/45148"
+     ],
+     "geom_units": 296.8
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45149",
+      "SP"
+     ],
+     "geom_units": 107.2
+    }
+   ]
+  },
+  "300": {
+   "n": 32,
+   "end_types": {
+    "SUBSTATION": 32,
+    "PILLAR": 30,
+    "OPEN_END": 2
+   },
+   "runs": [
+    {
+     "ends": [
+      "SUBSTATION:S/45143",
+      "PILLAR"
+     ],
+     "geom_units": 92.8
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45143",
+      "PILLAR"
+     ],
+     "geom_units": 272.5
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45143",
+      "PILLAR"
+     ],
+     "geom_units": 403.3
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45143",
+      "PILLAR"
+     ],
+     "geom_units": 369.8
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45143",
+      "PILLAR"
+     ],
+     "geom_units": 420.4
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45144",
+      "PILLAR"
+     ],
+     "geom_units": 198.4
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45144",
+      "PILLAR"
+     ],
+     "geom_units": 126.2
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45144",
+      "OPEN_END"
+     ],
+     "geom_units": 155.8
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45141",
+      "PILLAR"
+     ],
+     "geom_units": 186.2
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45141",
+      "PILLAR"
+     ],
+     "geom_units": 105.8
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45141",
+      "PILLAR"
+     ],
+     "geom_units": 65.6
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45141",
+      "OPEN_END"
+     ],
+     "geom_units": 63.8
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45141",
+      "PILLAR"
+     ],
+     "geom_units": 218.2
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45142",
+      "PILLAR"
+     ],
+     "geom_units": 71.0
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45142",
+      "PILLAR"
+     ],
+     "geom_units": 55.0
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45145",
+      "PILLAR"
+     ],
+     "geom_units": 187.2
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45145",
+      "PILLAR"
+     ],
+     "geom_units": 100.6
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45146"
+     ],
+     "geom_units": 164.6
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45146"
+     ],
+     "geom_units": 214.2
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45146"
+     ],
+     "geom_units": 287.9
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45146"
+     ],
+     "geom_units": 93.8
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45146"
+     ],
+     "geom_units": 112.0
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45146",
+      "PILLAR"
+     ],
+     "geom_units": 56.5
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45146",
+      "PILLAR"
+     ],
+     "geom_units": 88.2
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45147",
+      "PILLAR"
+     ],
+     "geom_units": 173.2
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45148"
+     ],
+     "geom_units": 284.4
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45148",
+      "PILLAR"
+     ],
+     "geom_units": 203.4
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45149"
+     ],
+     "geom_units": 65.3
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45149"
+     ],
+     "geom_units": 137.9
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "SUBSTATION:S/45147"
+     ],
+     "geom_units": 128.7
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45148",
+      "PILLAR"
+     ],
+     "geom_units": 135.7
+    },
+    {
+     "ends": [
+      "SUBSTATION:S/45148",
+      "PILLAR"
+     ],
+     "geom_units": 56.4
+    }
+   ]
+  },
+  "185": {
+   "n": 20,
+   "end_types": {
+    "PILLAR": 20,
+    "OPEN_END": 20
+   },
+   "runs": [
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 76.4
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 107.0
+    },
+    {
+     "ends": [
+      "OPEN_END",
+      "PILLAR"
+     ],
+     "geom_units": 69.0
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 16.1
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 46.8
+    },
+    {
+     "ends": [
+      "OPEN_END",
+      "PILLAR"
+     ],
+     "geom_units": 10.7
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 11.6
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 13.7
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 13.6
+    },
+    {
+     "ends": [
+      "OPEN_END",
+      "PILLAR"
+     ],
+     "geom_units": 37.9
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 28.7
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 40.8
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 20.5
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 18.6
+    },
+    {
+     "ends": [
+      "OPEN_END",
+      "PILLAR"
+     ],
+     "geom_units": 49.1
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 48.3
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 32.1
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 21.9
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 48.9
+    },
+    {
+     "ends": [
+      "PILLAR",
+      "OPEN_END"
+     ],
+     "geom_units": 16.0
+    }
+   ]
+  },
+  "70": {
+   "n": 11,
+   "tags_70ml": 11,
+   "runs": [
+    {
+     "pillar_bbox": [
+      566.5,
+      544.3,
+      569.0,
+      550.6
+     ],
+     "far_end": "tcap",
+     "far_end_pt": [
+      565.8,
+      537.7
+     ],
+     "geom_units": 19.8,
+     "tag70_dist": 3.8,
+     "segs": [
+      [
+       569.04,
+       545.64,
+       571.92,
+       545.64
+      ],
+      [
+       571.92,
+       545.64,
+       571.92,
+       537.72
+      ],
+      [
+       571.92,
+       537.72,
+       565.8,
+       537.72
+      ],
+      [
+       565.8,
+       536.16,
+       565.8,
+       539.04
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      353.6,
+      319.3,
+      359.9,
+      321.8
+     ],
+     "far_end": "tcap",
+     "far_end_pt": [
+      370.2,
+      319.3
+     ],
+     "geom_units": 31.2,
+     "tag70_dist": 6.1,
+     "segs": [
+      [
+       357.48,
+       321.84,
+       357.48,
+       327.0
+      ],
+      [
+       357.48,
+       327.0,
+       370.2,
+       327.0
+      ],
+      [
+       370.2,
+       327.0,
+       370.2,
+       319.32
+      ],
+      [
+       373.08,
+       319.32,
+       367.44,
+       319.32
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      424.3,
+      1017.7,
+      426.7,
+      1018.7
+     ],
+     "far_end": "wall",
+     "far_end_pt": [
+      417.4,
+      1017.7
+     ],
+     "geom_units": 23.4,
+     "tag70_dist": 6.4,
+     "segs": [
+      [
+       424.68,
+       1017.72,
+       424.68,
+       1009.68
+      ],
+      [
+       417.36,
+       1009.68,
+       424.68,
+       1009.68
+      ],
+      [
+       417.36,
+       1017.72,
+       417.36,
+       1009.68
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      398.0,
+      889.0,
+      400.6,
+      890.0
+     ],
+     "far_end": "wall",
+     "far_end_pt": [
+      381.5,
+      890.0
+     ],
+     "geom_units": 40.1,
+     "tag70_dist": 5.8,
+     "segs": [
+      [
+       398.52,
+       901.56,
+       398.52,
+       890.04
+      ],
+      [
+       398.52,
+       901.56,
+       381.48,
+       901.56
+      ],
+      [
+       381.48,
+       901.56,
+       381.48,
+       890.04
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      347.8,
+      961.2,
+      349.0,
+      964.1
+     ],
+     "far_end": "wall",
+     "far_end_pt": [
+      347.8,
+      975.7
+     ],
+     "geom_units": 21.6,
+     "tag70_dist": 3.4,
+     "segs": [
+      [
+       343.32,
+       963.0,
+       347.76,
+       963.0
+      ],
+      [
+       343.32,
+       963.0,
+       343.32,
+       975.72
+      ],
+      [
+       343.32,
+       975.72,
+       347.76,
+       975.72
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      295.1,
+      898.9,
+      296.2,
+      901.8
+     ],
+     "far_end": "wall",
+     "far_end_pt": [
+      295.1,
+      887.3
+     ],
+     "geom_units": 28.2,
+     "tag70_dist": 3.2,
+     "segs": [
+      [
+       287.28,
+       899.88,
+       295.08,
+       899.88
+      ],
+      [
+       287.28,
+       899.88,
+       287.28,
+       887.28
+      ],
+      [
+       287.28,
+       887.28,
+       295.08,
+       887.28
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      520.3,
+      148.6,
+      524.2,
+      152.2
+     ],
+     "far_end": "wall",
+     "far_end_pt": [
+      510.7,
+      140.0
+     ],
+     "geom_units": 40.1,
+     "tag70_dist": 5.2,
+     "segs": [
+      [
+       520.92,
+       149.88,
+       512.64,
+       159.72
+      ],
+      [
+       502.32,
+       150.0,
+       512.64,
+       159.72
+      ],
+      [
+       510.72,
+       140.04,
+       502.32,
+       150.0
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      177.7,
+      79.8,
+      181.3,
+      83.5
+     ],
+     "far_end": "free_end_at_bldg",
+     "far_end_pt": [
+      191.3,
+      70.1
+     ],
+     "geom_units": 28.7,
+     "tag70_dist": 5.0,
+     "segs": [
+      [
+       175.08,
+       77.4,
+       179.28,
+       81.12
+      ],
+      [
+       186.12,
+       65.64,
+       175.08,
+       77.4
+      ],
+      [
+       186.0,
+       65.52,
+       191.28,
+       70.08
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      325.8,
+      81.7,
+      329.8,
+      85.7
+     ],
+     "far_end": "free_end_at_bldg",
+     "far_end_pt": [
+      310.9,
+      100.3
+     ],
+     "geom_units": 40.8,
+     "tag70_dist": 6.1,
+     "segs": [
+      [
+       327.48,
+       85.08,
+       333.6,
+       90.84
+      ],
+      [
+       333.6,
+       90.84,
+       318.48,
+       107.16
+      ],
+      [
+       318.48,
+       107.16,
+       310.92,
+       100.32
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      674.2,
+      761.6,
+      676.7,
+      767.9
+     ],
+     "far_end": "wall",
+     "far_end_pt": [
+      676.7,
+      742.0
+     ],
+     "geom_units": 37.2,
+     "tag70_dist": 4.8,
+     "segs": [
+      [
+       676.44,
+       763.32,
+       684.48,
+       763.32
+      ],
+      [
+       684.48,
+       763.32,
+       684.48,
+       741.96
+      ],
+      [
+       684.48,
+       741.96,
+       676.68,
+       741.96
+      ]
+     ]
+    },
+    {
+     "pillar_bbox": [
+      653.6,
+      774.2,
+      659.9,
+      776.8
+     ],
+     "far_end": "wall",
+     "far_end_pt": [
+      635.8,
+      776.8
+     ],
+     "geom_units": 44.6,
+     "tag70_dist": 9.3,
+     "segs": [
+      [
+       655.92,
+       776.76,
+       655.92,
+       789.0
+      ],
+      [
+       655.92,
+       789.0,
+       635.76,
+       789.0
+      ],
+      [
+       635.76,
+       789.0,
+       635.76,
+       776.76
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ "lv_cables": {
+  "70": {
+   "cables": 11,
+   "open_far_ends": 11,
+   "terminations_RN038": 11
+  },
+  "185": {
+   "cables": 20,
+   "tags_185ml": 20,
+   "terminations_RN038": 20
+  },
+  "300": {
+   "cables": 32,
+   "terminations_RN038": 62
+  }
+ },
+ "table_text_found": {
+  "70LT": true,
+  "185LT": true,
+  "300LT": true,
+  "7904م": true,
+  "19-500": true
+ }
+}

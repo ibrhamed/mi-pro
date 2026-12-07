@@ -1,0 +1,663 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+
+final class CatalogRepository
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    /**
+     * Paginated catalog listing for fast rendering with 900+ SEC items.
+     *
+     * @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int,per_page:int}
+     */
+    public function listPaginated(string $search = '', string $category = '', int $page = 1, int $perPage = 50): array
+    {
+        $search = trim($search);
+        $category = trim($category);
+        $page = max(1, $page);
+        $perPage = max(10, min(200, $perPage));
+
+        $clauses = ['is_active = 1'];
+        $params = [];
+
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            // Phase 1: a 2021 contract code (code_2021) is searchable too — e.g. 309010515 lives on 2026 row 308010515
+            $clauses[] = '(item_code LIKE :q1 OR code_2021 LIKE :q4 OR description LIKE :q2 OR category LIKE :q3)';
+            $params[':q1'] = $like;
+            $params[':q2'] = $like;
+            $params[':q3'] = $like;
+            $params[':q4'] = $like;
+        }
+        if ($category !== '') {
+            $clauses[] = 'category = :category';
+            $params[':category'] = $category;
+        }
+
+        $where = $clauses !== [] ? (' WHERE ' . implode(' AND ', $clauses)) : '';
+
+        $countStmt = $this->pdo->prepare('SELECT COUNT(*) FROM contract_items' . $where);
+        $countStmt->execute($params);
+        $total = (int)$countStmt->fetchColumn();
+
+        $pages = max(1, (int)ceil($total / $perPage));
+        if ($page > $pages) {
+            $page = $pages;
+        }
+        $offset = ($page - 1) * $perPage;
+
+        $sql = 'SELECT * FROM contract_items' . $where . ' ORDER BY item_code ASC LIMIT ' . $perPage . ' OFFSET ' . $offset;
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return [
+            'items'    => $stmt->fetchAll(),
+            'total'    => $total,
+            'page'     => $page,
+            'pages'    => $pages,
+            'per_page' => $perPage,
+        ];
+    }
+
+    /**
+     * Resolves the authoritative contractor price for a work order based on its bound contract & price year (Principle 7).
+     * Never coerces a missing 2021/2026 price into 0 — returns NULL if missing!
+     *
+     * @param array<string, mixed> $catalogItem
+     * @param array<string, mixed> $order
+     */
+    public static function resolvePriceForOrder(array $catalogItem, array $order): ?float
+    {
+        $year = self::detectPriceYear($order);
+        if ($year === 2021) {
+            return isset($catalogItem['price_2021']) && $catalogItem['price_2021'] !== null
+                ? round((float)$catalogItem['price_2021'], 2)
+                : null;
+        }
+        $p26 = isset($catalogItem['contractor_price']) && $catalogItem['contractor_price'] !== null
+            ? (float)$catalogItem['contractor_price']
+            : null;
+        return ($p26 !== null && $p26 > 0) ? round($p26, 2) : null;
+    }
+
+    /**
+     * Resolves the authoritative consultant supervision unit price for 2021 vs 2026
+     * (backed by official contract consultant rate tables).
+     *
+     * @param array<string, mixed> $catalogItem
+     * @param array<string, mixed> $order
+     */
+    public static function resolveConsultantPriceForOrder(array $catalogItem, array $order): ?float
+    {
+        $year = self::detectPriceYear($order);
+        if ($year === 2021 && isset($catalogItem['consultant_price_2021']) && $catalogItem['consultant_price_2021'] !== null) {
+            return round((float)$catalogItem['consultant_price_2021'], 4);
+        }
+        if (isset($catalogItem['consultant_price']) && $catalogItem['consultant_price'] !== null) {
+            return round((float)$catalogItem['consultant_price'], 4);
+        }
+        return null;
+    }
+
+    /**
+     * Year-aware lookup: on 2021 contracts prefers matching code_2021 first (avoiding
+     * 2021/2026 code collisions such as 308020101 = Transformer in 2021 vs RMU in 2026);
+     * on 2026 contracts prefers matching item_code first.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByCodeForYear(string $code, int $priceYear): ?array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+        // Phase 1: strict per contract. A 2021 order resolves ONLY by the 2021 contract code (code_2021); a 2026 order
+        // ONLY by the 2026 code (item_code), never a «21/…» 2021-only row. The old cross-fallback priced a 2021 code
+        // with the 2026 item carrying the same number (e.g. 2021 steel pole 201040003 → 2026 concrete pole 201040003).
+        // The only fallback kept: a row with NO 2021 code at all whose 2026 code equals the code (lab tests before
+        // migration 008 linked them) — never a row whose 2021 code is a different one.
+        if ($priceYear === 2021) {
+            $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND (code_2021 = :c1 OR (item_code = :c2 AND (code_2021 IS NULL OR code_2021 = ''))) ORDER BY (code_2021 = :c3) DESC, id LIMIT 1");
+            $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
+        } else {
+            $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND item_code = :c1 AND item_code NOT LIKE '21/%' LIMIT 1");
+            $stmt->execute([':c1' => $code]);
+        }
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * Review of the batch-1 gate (HIGH 1): the active catalog rows a code resolves to for a price year when there is MORE
+     * THAN ONE and their prices for that year differ (contractor or consultant) — e.g. 2021 code 306010004 → rows 422
+     * (86) and 423 (112). [] = the code is unambiguous. 2021: rows whose code_2021 = the code (findByCodeForYear picks
+     * the first); 2026: item_code is unique, so never ambiguous.
+     *
+     * @return list<array{id:int, item_code:string, code_2021:?string, contractor:?float, consultant:?float}>
+     */
+    public function ambiguousRowsForCode(string $code, int $priceYear): array
+    {
+        $code = trim($code);
+        if ($code === '' || $priceYear !== 2021) {
+            return [];
+        }
+        $stmt = $this->pdo->prepare('SELECT id, item_code, code_2021, price_2021, consultant_price_2021 FROM contract_items WHERE is_active = 1 AND code_2021 = :c ORDER BY id');
+        $stmt->execute([':c' => $code]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) < 2) {
+            return [];
+        }
+        $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $sig = array_unique(array_map(static fn(array $r): string => json_encode([$p($r['price_2021']), $p($r['consultant_price_2021'])]), $rows));
+        if (count($sig) < 2) {
+            return [];
+        }
+        return array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'code_2021' => $r['code_2021'] === null ? null : (string)$r['code_2021'],
+            'contractor' => $p($r['price_2021']), 'consultant' => $p($r['consultant_price_2021'])], $rows);
+    }
+
+    /**
+     * Looks up a catalog item by either its 2026 item_code OR its official 2021 crosswalk code_2021.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByCodeAnyYear(string $code): ?array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return null;
+        }
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE is_active = 1 AND (item_code = :c1 OR code_2021 = :c2) ORDER BY (item_code = :c3) DESC LIMIT 1');
+        $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @param array<string, mixed> $order
+     */
+    public static function detectPriceYear(array $order): int
+    {
+        return self::priceYearInfo($order)['year'];
+    }
+
+    /**
+     * Price-list year of each known contract (P1-8). The contract decides the year — never a blanket 2026.
+     * Source: sec_contracts labels («العقد الموحد 2021», «عقد العدادات (أسعار 2021)», «العقد الموحد 2026»).
+     */
+    public const CONTRACT_PRICE_YEARS = [
+        '4400014765' => 2021,
+        '4400008652' => 2021,
+        '4400023690' => 2026,
+    ];
+
+    /**
+     * Price-list year of the order's contract from CONTRACT_PRICE_YEARS only; NULL = contract unknown → year unknown.
+     * For writes that must never guess (site-answer BOQ rows, migration 011) — detectPriceYear() keeps its 2026 fallback
+     * for display / legacy callers.
+     *
+     * @param array<string, mixed> $order
+     */
+    public static function contractPriceYear(array $order): ?int
+    {
+        return self::CONTRACT_PRICE_YEARS[trim((string)($order['contract_no'] ?? ''))] ?? null;
+    }
+
+    /**
+     * work_orders.price_list_ref label of a price-list year (same labels as WorkOrderRepository::updateMetadata);
+     * '' when the year is unknown (contract not in CONTRACT_PRICE_YEARS — never guessed).
+     */
+    public static function priceListRef(?int $year): string
+    {
+        return match ($year) {
+            2021 => 'العقد الموحد 2021',
+            2026 => 'العقد الموحد 2026',
+            default => '',
+        };
+    }
+
+    /**
+     * Resolves the price-list year of a work order and where it came from:
+     *  - 'contract'    : the order's contract is in CONTRACT_PRICE_YEARS (authoritative, overrides the order field)
+     *  - 'order_field' : unknown contract — falls back to work_orders.price_year (needs confirmation)
+     *  - 'unknown'     : unknown contract and no stored year (NULL): `year` = 2026 only as the provisional legacy
+     *                    pricing value — callers must show it as unknown (BOQ tab label, D-01) and never write a
+     *                    guessed year (site answers / migrations use contractPriceYear()).
+     * `mismatch` is true when the order's stored price_year disagrees with its contract.
+     *
+     * @param array<string, mixed> $order
+     * @return array{year:int, source:string, mismatch:bool}
+     */
+    public static function priceYearInfo(array $order): array
+    {
+        $cno = trim((string)($order['contract_no'] ?? ''));
+        $field = (int)($order['price_year'] ?? 0);
+        if (isset(self::CONTRACT_PRICE_YEARS[$cno])) {
+            $year = self::CONTRACT_PRICE_YEARS[$cno];
+            return ['year' => $year, 'source' => 'contract', 'mismatch' => $field !== 0 && $field !== $year];
+        }
+        if ($field !== 2021 && $field !== 2026) {
+            return ['year' => 2026, 'source' => 'unknown', 'mismatch' => false];
+        }
+        return ['year' => $field, 'source' => 'order_field', 'mismatch' => false];
+    }
+
+    /**
+     * Fast search over the 161 real SEC materials reference catalog.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function searchMaterialsFast(string $query, int $limit = 25): array
+    {
+        $query = trim($query);
+        $limit = max(5, min(60, $limit));
+        if ($query === '') {
+            return $this->pdo->query("SELECT material_code, description, unit, unit_price FROM sec_materials_catalog ORDER BY material_code ASC LIMIT {$limit}")->fetchAll();
+        }
+        $like = '%' . $query . '%';
+        $stmt = $this->pdo->prepare("
+            SELECT material_code, description, unit, unit_price
+            FROM sec_materials_catalog
+            WHERE material_code LIKE :q1 OR description LIKE :q2
+            ORDER BY (material_code LIKE :prefix) DESC, material_code ASC
+            LIMIT {$limit}
+        ");
+        $stmt->execute([':q1' => $like, ':q2' => $like, ':prefix' => $query . '%']);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Fast search for BOQ autocomplete (JSON API).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function searchFast(string $query, int $limit = 25): array
+    {
+        $query = trim($query);
+        $limit = max(5, min(60, $limit));
+        if ($query === '') {
+            $stmt = $this->pdo->query("SELECT id, item_code, code_2021, description, unit, category, contractor_price, consultant_price, price_2021 FROM contract_items WHERE is_active = 1 ORDER BY item_code ASC LIMIT {$limit}");
+            return $stmt->fetchAll();
+        }
+        $like = '%' . $query . '%';
+        $stmt = $this->pdo->prepare("
+            SELECT id, item_code, code_2021, description, unit, category, contractor_price, consultant_price, price_2021
+            FROM contract_items
+            WHERE is_active = 1
+              AND (item_code LIKE :q1 OR code_2021 LIKE :q4 OR description LIKE :q2 OR category LIKE :q3)
+            ORDER BY (item_code LIKE :prefix OR code_2021 LIKE :prefix2) DESC, item_code ASC
+            LIMIT {$limit}
+        ");
+        $stmt->execute([
+            ':q1'     => $like,
+            ':q2'     => $like,
+            ':q3'     => $like,
+            ':q4'     => $like,
+            ':prefix' => $query . '%',
+            ':prefix2' => $query . '%',
+        ]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function list(string $search = '', string $category = '', bool $onlyActive = false): array
+    {
+        $search = trim($search);
+        $category = trim($category);
+
+        $clauses = ['is_active = 1'];
+        $params = [];
+
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            // Phase 1: a 2021 contract code (code_2021) is searchable too — e.g. 309010515 lives on 2026 row 308010515
+            $clauses[] = '(item_code LIKE :q1 OR code_2021 LIKE :q4 OR description LIKE :q2 OR category LIKE :q3)';
+            $params[':q1'] = $like;
+            $params[':q2'] = $like;
+            $params[':q3'] = $like;
+            $params[':q4'] = $like;
+        }
+
+        if ($category !== '') {
+            $clauses[] = 'category = :category';
+            $params[':category'] = $category;
+        }
+
+        if ($onlyActive) {
+            $clauses[] = 'is_active = 1';
+        }
+
+        $sql = 'SELECT * FROM contract_items';
+        if ($clauses !== []) {
+            $sql .= ' WHERE ' . implode(' AND ', $clauses);
+        }
+        $sql .= ' ORDER BY item_code ASC';
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getCategories(): array
+    {
+        $stmt = $this->pdo->query("SELECT DISTINCT category FROM contract_items WHERE category <> '' ORDER BY category ASC");
+        return $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findById(int $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE id = :id LIMIT 1');
+        $stmt->execute([':id' => $id]);
+        $row = $stmt->fetch();
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findByCode(string $code, bool $includeInactive = false): ?array
+    {
+        // P0-2: inactive items (e.g. the D-01..D-15 demo rows) are never resolved for pricing or lookup
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :code' . ($includeInactive ? '' : ' AND is_active = 1') . ' LIMIT 1');
+        $stmt->execute([':code' => trim($code)]);
+        $row = $stmt->fetch();
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @param array{item_code:string,description:string,unit:string,category:string,contractor_price:float,consultant_price:float,wo_types:string} $data
+     */
+    public function upsert(array $data): string
+    {
+        $existing = $this->findByCode($data['item_code'], true);
+
+        if ($existing !== null) {
+            $stmt = $this->pdo->prepare("
+                UPDATE contract_items
+                SET description = :description,
+                    unit = :unit,
+                    category = :category,
+                    contractor_price = :contractor_price,
+                    consultant_price = :consultant_price,
+                    wo_types = :wo_types,
+                    is_active = 1
+                WHERE id = :id
+            ");
+            $stmt->execute([
+                ':description'      => $data['description'],
+                ':unit'             => $data['unit'],
+                ':category'         => $data['category'],
+                ':contractor_price' => $data['contractor_price'],
+                ':consultant_price' => $data['consultant_price'],
+                ':wo_types'         => $data['wo_types'],
+                ':id'               => (int)$existing['id'],
+            ]);
+            return 'updated';
+        }
+
+        $stmt = $this->pdo->prepare("
+            INSERT INTO contract_items (
+                item_code, description, unit, category,
+                contractor_price, consultant_price, wo_types, is_active
+            ) VALUES (
+                :item_code, :description, :unit, :category,
+                :contractor_price, :consultant_price, :wo_types, 1
+            )
+        ");
+        $stmt->execute([
+            ':item_code'        => $data['item_code'],
+            ':description'      => $data['description'],
+            ':unit'             => $data['unit'],
+            ':category'         => $data['category'],
+            ':contractor_price' => $data['contractor_price'],
+            ':consultant_price' => $data['consultant_price'],
+            ':wo_types'         => $data['wo_types'],
+        ]);
+        return 'inserted';
+    }
+
+    /**
+     * upsert() that keeps what was not given and reports the price change it made (1.11: automatic repricing of
+     * open orders). A NULL field = «not given» (an empty form field / import cell, or a column the file does not
+     * have): on an UPDATE the existing value is kept — an empty cell is never an official 0 and never overwrites a
+     * catalog price; on an INSERT the defaults apply (contractor 0, consultant = contractor price as the form says,
+     * unit «عدد», category «عام», types «*»). change = NULL when neither price changed; before = the catalog row before
+     * the save (NULL for a new item), after = the row after it.
+     *
+     * @param array{item_code:string,description:string,unit:?string,category:?string,contractor_price:?float,consultant_price:?float,wo_types:?string} $data
+     * @return array{action:string, change:array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}|null}
+     */
+    public function upsertTracked(array $data): array
+    {
+        $before = $this->findByCode($data['item_code'], true);
+        $keep = static fn(string $k, mixed $default): mixed => $data[$k] ?? ($before !== null ? $before[$k] : $default);
+        $contractor = (float)$keep('contractor_price', 0.0);
+        $data = [
+            'item_code'        => $data['item_code'],
+            'description'      => $data['description'],
+            'unit'             => (string)$keep('unit', 'عدد'),
+            'category'         => (string)$keep('category', 'عام'),
+            'contractor_price' => max(0.0, $contractor),
+            'consultant_price' => max(0.0, (float)$keep('consultant_price', $contractor)),
+            'wo_types'         => (string)$keep('wo_types', '*'),
+        ];
+        $action = $this->upsert($data);
+        $after = $this->findByCode($data['item_code'], true);
+        if ($after === null) {
+            return ['action' => $action, 'change' => null];
+        }
+        $p = static fn(?array $r, string $k): ?float => $r !== null && $r[$k] !== null ? round((float)$r[$k], 2) : null;
+        $changed = $p($before, 'contractor_price') !== $p($after, 'contractor_price') || $p($before, 'consultant_price') !== $p($after, 'consultant_price');
+        return ['action' => $action, 'change' => $changed ? ['catalog_id' => (int)$after['id'], 'item_code' => (string)$after['item_code'], 'before' => $before, 'after' => $after] : null];
+    }
+
+    public function delete(int $id): void
+    {
+        $stmt = $this->pdo->prepare('DELETE FROM contract_items WHERE id = :id');
+        $stmt->execute([':id' => $id]);
+    }
+
+    /**
+     * Imports contract items from parsed spreadsheet rows (.xlsx / .csv).
+     *
+     * Review of 1.11 (H1 / H2 / M1):
+     *  - columns are taken ONLY from a recognized header row (رقم البند / الوصف / الوحدة / التصنيف / سعر المقاول /
+     *    سعر الاستشاري / أنواع الأوامر, or the English names) — never by position: a file without the price header has
+     *    no price column (an unrelated column such as «402,430» is never read as a price). No header row → error;
+     *  - an empty cell / a missing column keeps the existing value of an existing item (upsertTracked);
+     *  - a price cell is checked with Helpers::parseUserNumber: an invalid value («12,5», «abc», a negative) rejects
+     *    that whole row, reported with its row number in `rejected`;
+     *  - all accepted rows are written in ONE transaction (all or none): a database error saves nothing.
+     *
+     * @param array<int, array<int, string>> $rows
+     * @return array{inserted:int,updated:int,skipped:int,changes:array<int, array<string, mixed>>,rejected:array<int, string>}
+     * @throws \InvalidArgumentException when the file has no recognizable header row
+     */
+    public function importRows(array $rows): array
+    {
+        $inserted = 0;
+        $updated = 0;
+        $skipped = 0;
+        $changes = [];
+        $rejected = [];
+
+        if ($rows === []) {
+            return ['inserted' => 0, 'updated' => 0, 'skipped' => 0, 'changes' => [], 'rejected' => []];
+        }
+
+        // Header row: the first row that names the code and the description columns (within the first 10 rows)
+        $headerIdx = -1;
+        $map = [];
+        foreach (array_slice($rows, 0, 10, true) as $rIdx => $row) {
+            $detected = [];
+            foreach ($row as $cIdx => $cell) {
+                $c = mb_strtolower(trim((string)$cell), 'UTF-8');
+                if ($c === '') {
+                    continue;
+                }
+                if (str_contains($c, 'كود') || str_contains($c, 'رقم البند') || str_contains($c, 'code') || $c === 'البند') {
+                    $key = 'code';
+                } elseif (str_contains($c, 'وصف') || str_contains($c, 'بيان') || str_contains($c, 'desc')) {
+                    $key = 'description';
+                } elseif (str_contains($c, 'وحد') || str_contains($c, 'unit')) {
+                    $key = 'unit';
+                } elseif (str_contains($c, 'تصنيف') || str_contains($c, 'فئة') || str_contains($c, 'cat')) {
+                    $key = 'category';
+                } elseif (str_contains($c, 'مقاول') || str_contains($c, 'contractor') || str_contains($c, 'سعر الوحدة') || $c === 'السعر' || $c === 'price') {
+                    $key = 'contractor_price';
+                } elseif (str_contains($c, 'استشاري') || str_contains($c, 'consultant')) {
+                    $key = 'consultant_price';
+                } elseif (str_contains($c, 'نوع') || str_contains($c, 'أنواع') || str_contains($c, 'انواع') || str_contains($c, 'wo_type') || str_contains($c, 'types')) {
+                    $key = 'wo_types';
+                } else {
+                    continue;
+                }
+                $detected[$key] ??= (int)$cIdx;
+            }
+            if (isset($detected['code'], $detected['description'])) {
+                $headerIdx = (int)$rIdx;
+                $map = $detected;
+                break;
+            }
+        }
+        if ($headerIdx < 0) {
+            throw new \InvalidArgumentException('الملف مافيهوش صف عناوين معروف (رقم البند، الوصف، …) — استخدم «تحميل قالب Excel». الأعمدة بتتقرا بأسمائها بس، مش بترتيبها.');
+        }
+
+        $cell = static function (array $row, string $key) use ($map): ?string {
+            if (!isset($map[$key])) {
+                return null; // column not in the file
+            }
+            $v = trim((string)($row[$map[$key]] ?? ''));
+            return $v !== '' ? $v : null;
+        };
+
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $count = count($rows);
+            for ($i = $headerIdx + 1; $i < $count; $i++) {
+                $row = $rows[$i];
+                $rowNo = $i + 1; // spreadsheet row number
+                $code = (string)$cell($row, 'code');
+                $desc = (string)$cell($row, 'description');
+                if ($code === '' || $desc === '') {
+                    $skipped++;
+                    continue;
+                }
+                try {
+                    $contractorPrice = Helpers::parseUserNumber($cell($row, 'contractor_price'), 'سعر المقاول');
+                    $consultantPrice = Helpers::parseUserNumber($cell($row, 'consultant_price'), 'سعر الاستشاري');
+                } catch (\InvalidArgumentException $e) {
+                    $rejected[] = 'صف ' . $rowNo . ' (' . Helpers::strSub($code, 0, 40) . '): ' . $e->getMessage();
+                    continue;
+                }
+                $unit = $cell($row, 'unit');
+                $category = $cell($row, 'category');
+                $woTypes = $cell($row, 'wo_types');
+
+                $tracked = $this->upsertTracked([
+                    'item_code'        => Helpers::strSub($code, 0, 40),
+                    'description'      => Helpers::strSub($desc, 0, 500),
+                    'unit'             => $unit !== null ? Helpers::strSub($unit, 0, 40) : null,
+                    'category'         => $category !== null ? Helpers::strSub($category, 0, 100) : null,
+                    'contractor_price' => $contractorPrice,
+                    'consultant_price' => $consultantPrice,
+                    'wo_types'         => $woTypes !== null ? Helpers::strSub($woTypes, 0, 100) : null,
+                ]);
+
+                if ($tracked['action'] === 'inserted') {
+                    $inserted++;
+                } else {
+                    $updated++;
+                }
+                if ($tracked['change'] !== null) {
+                    $changes[] = $tracked['change'];
+                }
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        return [
+            'inserted' => $inserted,
+            'updated'  => $updated,
+            'skipped'  => $skipped,
+            'changes'  => $changes, // price changes (1.11: rows of open orders still on the old price are repriced)
+            'rejected' => $rejected,
+        ];
+    }
+
+    public static function parseNumber(string $raw): float
+    {
+        $clean = str_replace([',', '٬', ' ', 'ر.س', 'SAR'], '', trim($raw));
+        // Convert Arabic-Indic digits to ASCII
+        $clean = strtr($clean, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '٫' => '.',
+        ]);
+        return is_numeric($clean) ? round((float)$clean, 3) : 0.0;
+    }
+
+    /**
+     * Writes a 2021 price list (keyed by 2021 item codes) onto the catalog.
+     *
+     * ROOT-CAUSE FIX (P0-2/B): the old importer matched the 2021 code against `item_code` (the 2026 code).
+     * Where SEC renumbered an item between the contracts (e.g. 2021 309010101 → 2026 308010101) that wrote
+     * the price of a DIFFERENT 2021 item onto the row — 102 rows looked "shifted". A 2021 price must only
+     * ever be matched on `code_2021`.
+     *
+     * @param array<string, float> $pricesByCode2021 2021 code => contractor price
+     * @param bool $onlyMissing true = fill NULL prices only; false = also overwrite differing prices
+     * @return array{updated:int, unmatched:array<int,string>}
+     */
+    public function apply2021PriceList(array $pricesByCode2021, bool $onlyMissing = true): array
+    {
+        $upd = $this->pdo->prepare('UPDATE contract_items SET price_2021 = :p WHERE code_2021 = :c'
+            . ($onlyMissing ? ' AND price_2021 IS NULL' : ' AND (price_2021 IS NULL OR price_2021 <> :p2)'));
+        $exists = $this->pdo->prepare('SELECT COUNT(*) FROM contract_items WHERE code_2021 = :c');
+        $updated = 0;
+        $unmatched = [];
+        foreach ($pricesByCode2021 as $code => $price) {
+            $code = (string)$code;
+            $params = [':p' => round((float)$price, 2), ':c' => $code];
+            if (!$onlyMissing) {
+                $params[':p2'] = round((float)$price, 2);
+            }
+            $upd->execute($params);
+            $updated += $upd->rowCount();
+            $exists->execute([':c' => $code]);
+            if ((int)$exists->fetchColumn() === 0) {
+                $unmatched[] = $code;
+            }
+        }
+        return ['updated' => $updated, 'unmatched' => $unmatched];
+    }
+}

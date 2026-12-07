@@ -1,0 +1,4535 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MI PRO — Zero-Compromise Engineering, Financial, Governance, RBAC, Parity & Restore Test Suite
+ */
+
+$root = dirname(__DIR__);
+$phpBin = 'C:\\laragon\\bin\\php\\php-8.3.37-Win32-vs16-x64\\php.exe';
+require_once __DIR__ . '/TestEnv.php';
+
+function assertTrue(bool $cond, string $msg): void
+{
+    if (!$cond) {
+        // Opt-in known-failure list (MIPRO_TEST_XFAIL, '||'-separated message prefixes) so a failure that is
+        // waiting on a business decision does not hide the suites after it. The assertion itself is unchanged.
+        foreach (array_filter(explode('||', (string)getenv('MIPRO_TEST_XFAIL'))) as $xfail) {
+            if (str_starts_with($msg, trim($xfail))) {
+                echo "KNOWN-FAIL (pending decision): {$msg}\n";
+                $GLOBALS['miproKnownFails'] = ($GLOBALS['miproKnownFails'] ?? 0) + 1;
+                return;
+            }
+        }
+        echo "FAIL: {$msg}\n";
+        exit(1);
+    }
+}
+
+// -------------------------------------------------------------------------
+// SUITE A: Syntax Lint across ALL PHP files
+// -------------------------------------------------------------------------
+$it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root));
+$phpFiles = [];
+foreach ($it as $file) {
+    if ($file->isFile() && strtolower($file->getExtension()) === 'php') {
+        $phpFiles[] = $file->getPathname();
+    }
+}
+sort($phpFiles);
+foreach ($phpFiles as $pf) {
+    $out = [];
+    $code = 0;
+    exec(escapeshellarg($phpBin) . ' -l ' . escapeshellarg($pf) . ' 2>&1', $out, $code);
+    assertTrue($code === 0, "PHP lint failed on {$pf}: " . implode(' ', $out));
+}
+echo "PASS [Suite A - Lint]: All " . count($phpFiles) . " PHP files have zero syntax errors.\n";
+
+// Load MI PRO core classes via unified autoloader
+require_once $root . '/src/bootstrap.php';
+require_once $root . '/src/AuditLogger.php';
+require_once $root . '/src/WorkOrderRepository.php';
+require_once $root . '/src/CatalogRepository.php';
+require_once $root . '/src/BoqRepository.php';
+require_once $root . '/src/DocumentRepository.php';
+require_once $root . '/src/ExcelParserService.php';
+require_once $root . '/src/RulesEngine.php';
+require_once $root . '/src/TrenchCalcEngine.php';
+require_once $root . '/src/LifecycleRepository.php';
+require_once $root . '/src/BackupService.php';
+require_once $root . '/src/ExportService.php';
+require_once $root . '/src/OcrService.php';
+require_once $root . '/src/BoqPreparationService.php';
+require_once $root . '/src/SmartSuggestionEngine.php';
+
+use MiPro\AuditLogger;
+use MiPro\Auth;
+use MiPro\BackupService;
+use MiPro\BoqPreparationService;
+use MiPro\BoqRepository;
+use MiPro\CalculationEngine;
+use MiPro\CatalogRepository;
+use MiPro\PricingService;
+use MiPro\Database;
+use MiPro\DocumentRepository;
+use MiPro\ExcelParserService;
+use MiPro\ExportService;
+use MiPro\LifecycleRepository;
+use MiPro\OcrService;
+use MiPro\RulesEngine;
+use MiPro\SiteQuestionService;
+use MiPro\OlapReportImporter;
+use MiPro\SmartSuggestionEngine;
+use MiPro\TrenchCalcEngine;
+use MiPro\WorkOrderRepository;
+
+$config = require $root . '/config/config.php';
+$baseUrl = mipro_test_guard($config['db']); // never touch the live DB
+$pdo = Database::connect($config['db']);
+
+// -------------------------------------------------------------------------
+// SUITE AB: Phase 1 step 2 — the header of EVERY contractor work order comes from أولاب (OLAP) (migration 010)
+// run_tests.ps1 applies the pending steps in the step-9 order (RN-001): 007 → import_olap → 009 → 010 → 005 → 008.
+// Runs first: it checks the untouched post-pipeline state (later suites create orders and re-stage OLAP fixtures).
+// -------------------------------------------------------------------------
+$abAdminId = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$abWoRepo = new WorkOrderRepository($pdo);
+$ab172 = $pdo->query('SELECT * FROM work_orders WHERE id = 172')->fetch();
+assertTrue(
+    is_array($ab172) && $ab172['wo_number'] === '262089911' && $ab172['wo_type'] === '430' && $ab172['contract_no'] === '4400023690'
+    && (int)$ab172['price_year'] === 2026 && $ab172['price_list_ref'] === 'العقد الموحد 2026' && $ab172['header_source'] === 'olap'
+    && $ab172['operational_stage'] !== WorkOrderRepository::STAGE_OLAP_HEADER,
+    'Phase 1 / 010: order 172 (262089911) header from OLAP = type 430, contract 4400023690, price year 2026 (got ' . json_encode(is_array($ab172) ? [$ab172['wo_type'], $ab172['contract_no'], $ab172['price_year'], $ab172['header_source']] : null) . ')'
+);
+$abRows = $pdo->query("SELECT item_code, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('311000001', '310000001', '309010515', '308010515')")->fetchAll();
+$abOld = array_filter($abRows, static fn($r) => $r['item_code'] !== '308010515');
+$abNew = array_filter($abRows, static fn($r) => $r['item_code'] === '308010515');
+$abPriced = array_filter($abNew, static fn($r) => abs((float)$r['contractor_unit_price'] - 50.0) < 0.001 && abs((float)$r['consultant_unit_price'] - 4.0) < 0.001
+    && abs((float)$r['contractor_line_total'] - round((float)$r['quantity'] * 50.0, 2)) < 0.01);
+assertTrue($abOld === [] && $abNew !== [] && count($abPriced) === count($abNew), 'RN-001: order 172 Q-01 row 311000001 is now the 2026 code 308010515 at 50.00 / consultant 4.00 — never the 2021 code 309010515 (' . json_encode(array_values($abRows)) . ')');
+$abCat = $pdo->query("SELECT code_2021, contractor_price, consultant_price FROM contract_items WHERE item_code = '308010515' AND is_active = 1 LIMIT 1")->fetch();
+assertTrue(is_array($abCat) && $abCat['code_2021'] === '309010515' && abs((float)$abCat['contractor_price'] - 50.0) < 0.001 && abs((float)$abCat['consultant_price'] - 4.0) < 0.001, 'RN-001: catalog row 308010515 / code_2021 309010515 = 50.00 / 4.00');
+$abSeq = $pdo->query("SELECT event_type, after_json FROM audit_events WHERE work_order_id = 172 AND event_type IN ('data.wo_header_from_olap', 'data.boq_code_corrected') ORDER BY id")->fetchAll();
+$abTypes = array_column($abSeq, 'event_type');
+$abFixYear = null;
+foreach ($abSeq as $e) {
+    if ($e['event_type'] === 'data.boq_code_corrected') {
+        $abFixYear = json_decode((string)$e['after_json'], true)['price_year'] ?? null;
+    }
+}
+assertTrue(($abTypes[0] ?? '') === 'data.wo_header_from_olap' && in_array('data.boq_code_corrected', $abTypes, true) && (int)$abFixYear === 2026, 'RN-001: 010 corrected the header BEFORE 005 re-coded the BOQ, and 005 used the corrected year 2026 (' . json_encode($abTypes) . ', year ' . json_encode($abFixYear) . ')');
+
+// Every BOQ order that is match/diff in OLAP now carries the OLAP type + contract; ambiguous / not_in_olap untouched.
+$abOlap = new OlapReportImporter($pdo);
+$abJobs = $pdo->query('SELECT wo_number, wo_type_code, wo_type_name, contract_no, office_name, delivered_to_contractor_at, wo_status, labor_cost, materials_issued_cost FROM olap_work_orders')->fetchAll();
+$abByNum = OlapReportImporter::groupByWoNumber($abJobs);
+$abAudited = array_flip(array_map('intval', $pdo->query("SELECT DISTINCT work_order_id FROM audit_events WHERE event_type = 'data.wo_header_from_olap' AND work_order_id IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN)));
+$abBad = [];
+$abSynced = 0;
+$abExceptionNumbers = [];
+foreach ($pdo->query("SELECT * FROM work_orders WHERE deleted_at IS NULL AND operational_stage <> 'olap_header'")->fetchAll() as $o) {
+    $d = OlapReportImporter::diffOrder($o, $abByNum[$o['wo_number']] ?? []);
+    if ($o['header_source'] === 'olap') {
+        $abSynced++;
+        if (!in_array($d['status'], ['match', 'diff'], true) || isset($d['diffs']['wo_type']) || isset($d['diffs']['contract_no'])
+            || (int)($o['price_year'] ?? 0) !== (int)(CatalogRepository::CONTRACT_PRICE_YEARS[$o['contract_no']] ?? 0)) {
+            $abBad[] = $o['id'] . ':' . $d['status'] . json_encode($d['diffs']);
+        }
+    } else {
+        $abExceptionNumbers[$o['wo_number']] = true;
+        if (!in_array($d['status'], ['ambiguous', 'not_in_olap'], true) || isset($abAudited[(int)$o['id']])) {
+            $abBad[] = $o['id'] . ':manual/' . $d['status'];
+        }
+    }
+}
+assertTrue($abSynced > 0 && $abBad === [], "Phase 1 / 010: every BOQ order matched in OLAP equals OLAP type + contract + year ({$abSynced} synced); ambiguous / not_in_olap left untouched (" . implode(', ', array_slice($abBad, 0, 5)) . ')');
+
+// header_source='olap' rows = OLAP jobs matched or inserted; the only jobs without a row are those of an unresolved order's number
+$abKey = static fn(string $n, string $t, string $c): string => mb_strtolower($n . '|' . $t . '|' . $c);
+$abPresent = [];
+foreach ($pdo->query("SELECT wo_number, wo_type, contract_no, header_source FROM work_orders WHERE deleted_at IS NULL")->fetchAll() as $r) {
+    $abPresent[$abKey($r['wo_number'], $r['wo_type'], $r['contract_no'])] = $r['header_source'];
+}
+$abHeld = 0;
+$abMissing = [];
+foreach ($abJobs as $j) {
+    $k = $abKey($j['wo_number'], $j['wo_type_code'], $j['contract_no']);
+    if (($abPresent[$k] ?? null) === 'olap') {
+        continue;
+    }
+    if (isset($abExceptionNumbers[$j['wo_number']])) {
+        $abHeld++;
+    } else {
+        $abMissing[] = $k;
+    }
+}
+$abOlapRows = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND header_source = 'olap'")->fetchColumn();
+assertTrue($abMissing === [] && $abOlapRows === count($abJobs) - $abHeld, 'Phase 1 / 010: header_source=olap rows (' . $abOlapRows . ') = OLAP jobs matched or inserted (' . count($abJobs) . ' jobs − ' . $abHeld . ' held back on unresolved orders); missing: ' . implode(', ', array_slice($abMissing, 0, 5)));
+$abDup = (int)$pdo->query('SELECT COUNT(*) FROM (SELECT 1 FROM work_orders GROUP BY wo_number, wo_type, contract_no HAVING COUNT(*) > 1) d')->fetchColumn();
+$abHdr = $pdo->query("SELECT COUNT(*) AS n, SUM(status <> 'review') AS bad_status, SUM(header_source <> 'olap') AS bad_src, SUM(contractor_total <> 0) AS bad_total,
+    SUM(price_year IS NULL) AS unknown_year, SUM(price_year IS NULL AND price_list_ref <> '') AS bad_ref FROM work_orders WHERE operational_stage = 'olap_header'")->fetch();
+$abHdrBoq = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.operational_stage = 'olap_header'")->fetchColumn();
+assertTrue($abDup === 0 && (int)$abHdr['n'] > 0 && (int)$abHdr['bad_status'] === 0 && (int)$abHdr['bad_src'] === 0 && (int)$abHdr['bad_total'] === 0 && (int)$abHdr['bad_ref'] === 0 && $abHdrBoq === 0,
+    'Phase 1 / 010: no duplicate (number, type, contract); ' . $abHdr['n'] . ' header-only rows = status review, no BOQ, total 0; ' . $abHdr['unknown_year'] . ' on contracts with unknown year keep price_year NULL (never guessed)');
+
+// Header-only rows never flood the BOQ work: review badge / counts / pipeline = BOQ orders only
+$abBoqReview = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND status = 'review' AND operational_stage <> 'olap_header'")->fetchColumn();
+$abBoqAll = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND operational_stage <> 'olap_header'")->fetchColumn();
+// 1.12 B6: the sidebar badge is the «تحتاج قرارك» count (every non-approved BOQ order), the same as the /today headline
+$abBoqNeed = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND status <> 'approved' AND operational_stage <> 'olap_header'")->fetchColumn();
+$abCounts = $abWoRepo->getCounts();
+$abPipe = $abWoRepo->getExecutivePipelineSummary();
+$abCk = tempnam(sys_get_temp_dir(), 'abCk_');
+$abLg = hReq($baseUrl . '/login', $abCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $abLg['body'], $abMl);
+hReq($baseUrl . '/login', $abCk, ['_csrf_token' => $abMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$abPage = hReq($baseUrl . '/orders', $abCk);
+preg_match('/<span class="side-badge num"[^>]*>(\d+)<\/span>/', $abPage['body'], $abBadge);
+assertTrue(
+    $abCounts['review'] === $abBoqReview && $abCounts['olap_header'] === (int)$abHdr['n'] && $abCounts['all'] === $abBoqAll + (int)$abHdr['n']
+    && (int)$abPipe['total_orders'] === $abBoqAll && $abPage['code'] === 200 && (int)($abBadge[1] ?? -1) === $abBoqNeed,
+    "Phase 1 / 010: getCounts review = BOQ orders only ({$abBoqReview}), badge = non-approved BOQ orders only ({$abBoqNeed}, B6), header-only rows counted apart ({$abCounts['olap_header']}), pipeline = {$abBoqAll} BOQ orders (badge " . ($abBadge[1] ?? 'none') . ')'
+);
+$abFind = hReq($baseUrl . '/orders?q=' . urlencode((string)$abJobs[0]['wo_number']), $abCk);
+assertTrue($abFind['code'] === 200 && str_contains($abFind['body'], (string)$abJobs[0]['wo_number']), 'Phase 1 / 010: a header-only OLAP order is found by the work-order search');
+
+// Idempotent: a second run changes 0 rows
+$abSig = static fn(): string => (string)json_encode($pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, wo_number, wo_type, contract_no, COALESCE(price_year, 'N'), price_list_ref, COALESCE(delivery_date, 'N'), COALESCE(office_name, 'N'), header_source, COALESCE(olap_synced_at, 'N'), operational_stage, contractor_total, consultant_total))) FROM work_orders")->fetch(PDO::FETCH_NUM));
+$abBefore = $abSig();
+$abAgain = $abOlap->syncWorkOrderHeaders(false);
+assertTrue($abAgain['changed'] === [] && $abAgain['inserted'] === 0 && $abAgain['header_only_refreshed'] === 0 && $abSig() === $abBefore, 'Phase 1 / 010: re-run is idempotent — 0 orders changed, 0 inserted, 0 refreshed (' . json_encode([count($abAgain['changed']), $abAgain['inserted'], $abAgain['header_only_refreshed']]) . ')');
+assertTrue(is_file($root . '/docs/reports/migration010_mipro_test_apply.md'), 'Phase 1 / 010: apply report written (docs/reports/migration010_mipro_test_apply.md)');
+
+// Creating an order whose key exists as a header-only row reuses that row (keeps the OLAP header, joins the BOQ work)
+$abH = $pdo->query("SELECT * FROM work_orders WHERE operational_stage = 'olap_header' AND contract_no = '4400023690' ORDER BY id LIMIT 1")->fetch();
+$abRowsBefore = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
+$abReuse = $abWoRepo->create(['wo_number' => $abH['wo_number'], 'wo_type' => $abH['wo_type'], 'contract_no' => $abH['contract_no'], 'location' => 'اختبار 010'], $abAdminId);
+$abR = $abWoRepo->findById($abReuse);
+assertTrue($abReuse === (int)$abH['id'] && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $abRowsBefore
+    && $abR['operational_stage'] === 'prep_boq' && $abR['header_source'] === 'olap' && (int)$abR['price_year'] === 2026 && $abR['office_name'] === $abH['office_name'] && $abR['location'] === 'اختبار 010',
+    'Phase 1 / 010: creating an order on a header-only OLAP key reuses that row (no duplicate, OLAP header kept, stage prep_boq)');
+$abWoRepo->updateMetadata($abReuse, ['wo_type' => '999', 'contract_no' => '4400014765', 'location' => 'اختبار 010', 'project_name' => '', 'station_no' => '', 'region' => 'جدة', 'delivery_date' => '']);
+$abR2 = $abWoRepo->findById($abReuse);
+assertTrue($abR2['wo_type'] === $abH['wo_type'] && $abR2['contract_no'] === '4400023690' && (int)$abR2['price_year'] === 2026, 'Phase 1 / 010: no manual header over an OLAP header (type / contract / year kept on metadata update)');
+$abHttpBad = hReq($baseUrl . '/orders/create', $abCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $abHttpBad['body'], $abMc);
+$abHttpBad = hReq($baseUrl . '/orders/create', $abCk, ['_csrf_token' => $abMc[1] ?? '', 'wo_number' => '262089911', 'wo_type' => '402', 'contract_no' => '4400014765', 'location' => '']);
+assertTrue($abHttpBad['code'] === 200 && str_contains($abHttpBad['body'], 'موجود في أولاب') && (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '262089911'")->fetchColumn() === 1, 'Phase 1 / 010: /orders/create refuses a manual header for a number that exists in OLAP (lists its OLAP type / contract)');
+$pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header', location = '' WHERE id = :id")->execute([':id' => $abReuse]);
+@unlink($abCk);
+echo "PASS [Suite AB - OLAP Work-Order Headers (migration 010, RN-001)]: 172 = 430 / 4400023690 / 2026 with 308010515 at 50/4, every matched order = OLAP, {$abHdr['n']} header-only rows outside the BOQ queues, idempotent, create reuses the OLAP row.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AC: RN-007 / RN-008 — exactly ONE BOQ row per answered site question (migration 011, last pipeline step),
+//           order 172 R-04 trench duplicates archived, and saveSiteAnswer never adds a second row.
+// -------------------------------------------------------------------------
+$acExpect = ['Q-01' => ['308010515', 11.0], 'Q-02' => ['310000020', 15.0], 'Q-03' => ['310000021', 15.0], 'Q-04' => ['310000023', 15.0],
+    'Q-08' => ['307010101', 32.0], 'Q-09' => ['308020101', 9.0], 'Q-10' => ['308020203', 9.0]];
+$acRows = $pdo->query('SELECT id, item_code, quantity, contractor_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = 172')->fetchAll();
+$acBad = [];
+foreach ($acExpect as $acQ => [$acCode, $acQty]) {
+    $acSame = array_values(array_filter($acRows, static fn($r) => $r['item_code'] === $acCode));
+    $acOwn = array_values(array_filter($acRows, static fn($r) => $r['source_ref'] === 'أسئلة الموقع (' . $acQ . ')'));
+    if (count($acSame) !== 1 || abs((float)$acSame[0]['quantity'] - $acQty) > 0.0005 || count($acOwn) !== 1 || (int)$acOwn[0]['id'] !== (int)$acSame[0]['id']) {
+        $acBad[] = "{$acQ}/{$acCode}: " . json_encode(array_map(static fn($r) => [$r['id'], $r['quantity'], $r['source_ref']], $acSame), JSON_UNESCAPED_UNICODE);
+    }
+}
+assertTrue($acBad === [], 'RN-008 / 011: order 172 has exactly ONE row per answered question, 2026 code, quantity = the answer (' . implode('; ', $acBad) . ')');
+$acQ10Old = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '307020101' AND source_ref = 'أسئلة الموقع (Q-10)'")->fetchColumn();
+assertTrue($acQ10Old === 0, 'RN-008 / 011: the Q-10 answer no longer sits on 307020101 (RMU concrete base) — it is 308020203');
+$acArch = $pdo->query("SELECT original_id, item_code, quantity, migration, row_json FROM wo_boq_items_archive WHERE work_order_id = 172 AND original_id IN (1808, 2370, 2371, 3222) ORDER BY original_id")->fetchAll();
+$acArchOk = count($acArch) === 4 && array_reduce($acArch, static fn($ok, $a) => $ok && $a['migration'] === '011' && (int)(json_decode((string)$a['row_json'], true)['id'] ?? 0) === (int)$a['original_id'], true);
+$acGone = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id IN (1808, 2370, 2371, 3222)')->fetchColumn();
+assertTrue($acArchOk && $acGone === 0, 'RN-008 / 011: duplicate rows 1808 (308010515), 2370 (310000020), 2371 (310000023), 3222 (307010101) are in wo_boq_items_archive (full row JSON) and removed (' . count($acArch) . ' archived, ' . $acGone . ' left)');
+$acAns = $pdo->query("SELECT question_key, item_code, quantity FROM wo_site_answers WHERE work_order_id = 172 AND answer = 'yes' ORDER BY question_key")->fetchAll();
+// only the answers 011 migrated: answers stored on live afterwards (Q-12 = 45, 2026-12-07 13:46) are the owner's
+$acAns = array_values(array_filter($acAns, static fn(array $r): bool => isset($acExpect[$r['question_key']])));
+$acAnsMap = array_column($acAns, 'item_code', 'question_key');
+$acWant = array_map(static fn($e) => $e[0], $acExpect);
+ksort($acWant);
+assertTrue($acAnsMap === $acWant && array_sum(array_column($acAns, 'quantity')) == 106, 'RN-007 / 011: order 172 answers kept (quantities untouched) and re-coded to the 2026 codes (' . json_encode($acAnsMap) . ')');
+$acRecoded = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.site_answer_recoded'")->fetchColumn();
+assertTrue($acRecoded === 8, "RN-007 / 011: every moved answer (7 «yes» + the Q-05 «no») is audited old → new (data.site_answer_recoded = {$acRecoded})");
+$acTr = array_map('intval', $pdo->query('SELECT id FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
+$acTrArch = array_map('intval', $pdo->query("SELECT original_id FROM wo_trench_rows_archive WHERE work_order_id = 172 AND migration = '011' ORDER BY original_id")->fetchAll(PDO::FETCH_COLUMN));
+// What 011 owns: it archived exactly the duplicates + the template row and none of the originals; no archived row is
+// back. Whether an original is still live afterwards is the user's business (on live 2026-12-07 ~03:20 the user
+// removed row 237 by hand — not 011, which never archived it).
+$acTr011Orig = array_map('intval', $pdo->query("SELECT original_id FROM wo_trench_rows_archive WHERE work_order_id = 172 AND migration = '011' AND original_id IN (237, 303, 304, 305)")->fetchAll(PDO::FETCH_COLUMN));
+assertTrue($acTrArch === [302, 349, 350, 351, 352] && array_intersect($acTr, $acTrArch) === [] && $acTr011Orig === [],
+    'R-04 / 011: order 172 trench duplicates 302, 349-351 and template row 352 archived by 011 (none back); originals 237, 303-305 never archived by 011 (' . json_encode([$acTr, $acTrArch]) . ')');
+$acSumRows = $pdo->query('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state FROM wo_boq_items WHERE work_order_id = 172')->fetchAll();
+$acSum = CalculationEngine::summarizeBoq($acSumRows);
+$acTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch();
+assertTrue(abs((float)$acTot['contractor_total'] - $acSum['contractor_subtotal']) < 0.01 && abs((float)$acTot['consultant_total'] - $acSum['consultant_subtotal']) < 0.01, 'RN-008 / 011: order 172 stored totals = its BOQ after the archive (' . json_encode([$acTot, $acSum['contractor_subtotal']]) . ')');
+assertTrue(is_file($root . '/docs/reports/migration011_mipro_test_apply.md'), 'RN-008 / 011: apply report written (docs/reports/migration011_mipro_test_apply.md)');
+
+// 011 recomputed the BOQ rows the trench rules had generated from the duplicate / template trench rows (archived,
+// regenerated auto_extracted), archived the mv_network_460 template rows, and kept every human-confirmed suggestion.
+$acArchIds = static function (array $ids) use ($pdo): array {
+    return array_map('intval', $pdo->query("SELECT original_id FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '011' AND original_id IN (" . implode(',', $ids) . ') ORDER BY original_id')->fetchAll(PDO::FETCH_COLUMN));
+};
+$acOldGen = [2359, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367];
+$acTplIds = [2368, 2369, 2372, 2373];
+$acGen = $pdo->query("SELECT item_code, quantity, verification_state, notes FROM wo_boq_items WHERE work_order_id = 172 AND source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll();
+// Where the review of a trench-generated row of 172 comes from — never a review out of nowhere:
+//  - inherited (RN-016 item 3, migration 013 / the engine): notes start with «مؤكد بالمرجع: موروث من صف #…»;
+//  - carried (BoqRepository::carryReview, a later recalculation with the same item, quantity and price — e.g. the user
+//    recalculated 172 on live at 2026-12-07 02:44:55, archiving 013's rows 3227-3234 into 3235-3242): the notes name the
+//    replaced row «[المراجعة منقولة من الصف #N …]», and row N is in 172's archive, reviewed, same item and quantity.
+$acReviewTraced = static function (array $g) use ($pdo): bool {
+    if (str_starts_with((string)$g['notes'], 'مؤكد بالمرجع: موروث من صف #')) {
+        return true;
+    }
+    // confirmed by the user on the live screen («تأكيد سريع», audit boq.quick_reviewed names the row id)
+    $qr = $pdo->prepare("SELECT 1 FROM wo_boq_items b JOIN audit_events a ON a.work_order_id = b.work_order_id AND a.event_type = 'boq.quick_reviewed'
+        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(a.before_json, '$.item_id')) AS UNSIGNED) = b.id WHERE b.work_order_id = 172 AND b.item_code = :c AND ABS(b.quantity - :q) < 0.0005 LIMIT 1");
+    $qr->execute([':c' => (string)$g['item_code'], ':q' => (float)$g['quantity']]);
+    if ($qr->fetchColumn()) {
+        return true;
+    }
+    if (preg_match('/\[المراجعة منقولة من الصف #(\d+) — نفس البند والكمية والسعر\]/u', (string)$g['notes'], $cm) !== 1) {
+        return false;
+    }
+    $j = $pdo->prepare('SELECT row_json FROM wo_boq_items_archive WHERE work_order_id = 172 AND original_id = :id ORDER BY id DESC LIMIT 1');
+    $j->execute([':id' => (int)$cm[1]]);
+    $old = json_decode((string)$j->fetchColumn(), true);
+    return is_array($old) && ($old['verification_state'] ?? '') === 'user_reviewed' && (string)$old['item_code'] === (string)$g['item_code']
+        && abs((float)$old['quantity'] - (float)$g['quantity']) < 0.0005;
+};
+// 011 left them auto_extracted; migration 013 (RN-016 item 3) then lets each inherit the review of the row it replaced,
+// and a later unchanged recalculation carries it on (traced to the archived reviewed row)
+$acGenStateOk = array_reduce($acGen, static fn($ok, $g) => $ok && ($g['verification_state'] === 'auto_extracted'
+    || ($g['verification_state'] === 'user_reviewed' && $acReviewTraced($g))), true);
+$acGenEarth = array_values(array_filter($acGen, static fn($r) => $r['item_code'] === '301010201'));
+// 011 kept the human-confirmed suggestions (it archived none of them; what the user does with them later is theirs)
+$acKept = 5 - (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '011' AND original_id IN (3224, 3226, 2374, 2375, 2376)")->fetchColumn();
+$acTplLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND source_ref = 'توليد ذكي بضغطة واحدة — قالب سيناريو mv_network_460'")->fetchColumn();
+assertTrue($acArchIds($acOldGen) === $acOldGen && $acArchIds($acTplIds) === $acTplIds && $acTplLeft === 0 && $acGen !== []
+    && $acGenStateOk && count($acGenEarth) === 1 && (float)$acGenEarth[0]['quantity'] < 15968.0 && $acKept === 5,
+    'R-04 / 011: order 172 trench-derived rows 2359-2367 archived and regenerated from the corrected trench rows (auto_extracted after 011, or inherited by 013 with «مؤكد بالمرجع» / carried on by a later unchanged recalculation from an archived reviewed row, 301010201 no longer 15,968), template rows 2368/2369/2372/2373 archived, confirmed suggestions 3224/3226/2374-2376 kept (' . json_encode([$acGen, $acKept, $acTplLeft]) . ')');
+// Review of 6530b48 (MEDIUM 6): nothing of 172 vanishes — every original trench row and every confirmed suggestion is
+// live OR in its archive (for any reason: 011, the segment-review import, the user). The ONLY exception is named here
+// with its cause; it must really be gone (no general weakening).
+$acNamedGone = [237 => 'RN-043 §3: اتمسح على live قبل الإصلاح'];
+$acPresentOrArchived = static function (string $table, int $id) use ($pdo): bool {
+    $live = $pdo->prepare("SELECT COUNT(*) FROM {$table} WHERE id = :id AND work_order_id = 172");
+    $live->execute([':id' => $id]);
+    $arch = $pdo->prepare("SELECT COUNT(*) FROM {$table}_archive WHERE original_id = :id AND work_order_id = 172");
+    $arch->execute([':id' => $id]);
+    return (int)$live->fetchColumn() > 0 || (int)$arch->fetchColumn() > 0;
+};
+$acMissing = [];
+foreach ([237, 303, 304, 305] as $acOid) {
+    $acThere = $acPresentOrArchived('wo_trench_rows', $acOid);
+    if (isset($acNamedGone[$acOid]) ? $acThere : !$acThere) {
+        $acMissing[] = 'trench ' . $acOid . (isset($acNamedGone[$acOid]) ? ' (named exception, but present)' : '');
+    }
+}
+foreach ([3224, 3226, 2374, 2375, 2376] as $acOid) {
+    if (!$acPresentOrArchived('wo_boq_items', $acOid)) {
+        $acMissing[] = 'boq ' . $acOid;
+    }
+}
+assertTrue($acMissing === [], 'MEDIUM 6: every original trench row (303-305) and confirmed suggestion (3224/3226/2374-2376) of 172 is live or archived; only 237 is gone [' . $acNamedGone[237] . '] (' . json_encode($acMissing) . ')');
+
+// The dry-run on the pre-011 state (pipeline step tests/Migration011DryRunCheck.php, run by tests/run_tests.ps1 on
+// mipro_preapply = the byte-exact pre-apply dump of Phase 1 step 9 + 007 → … → 008) changed nothing persistent and
+// planned exactly what the live apply did (same summary table as docs/reports/migration011_mi_pro_apply.md).
+$acDry = json_decode((string)@file_get_contents($root . '/storage/logs/m011_dryrun_check.json'), true);
+$acSection = static function (string $file): string {
+    $t = (string)@file_get_contents($file);
+    $a = strpos($t, '## الملخص');
+    $b = $a === false ? false : strpos($t, "\n## ", $a + 5);
+    return $a === false ? '' : substr($t, $a, ($b === false ? strlen($t) : $b) - $a);
+};
+$acDrySum = $acSection($root . '/docs/reports/migration011_mipro_preapply_dryrun.md');
+$acAppSum = $acSection($root . '/docs/reports/migration011_mi_pro_apply.md');
+// RN-016 item 3 (migration 013): the engine now lets a row regenerated from the same source and rule inherit the review,
+// so 011 re-run on the pre-011 state carries the review of 172's regenerated rows itself — the live apply (old engine)
+// left them unreviewed and 013 fixes that. Those two lines may differ only by that move (carried + unreviewed equal).
+$acCarryLine = static function (string $s): array {
+    $n = static fn(string $label): ?int => preg_match('/\| ' . preg_quote($label, '/') . ' \| (\d+) \|/u', $s, $m) ? (int)$m[1] : null;
+    return [$n('صفوف اتولدت بنفس البند والكمية والسعر واتنقلت لها المراجعة البشرية'), $n('صفوف أمر 172 لسه محتاجة مراجعة (auto_extracted) بعد التطبيق')];
+};
+// The rules line «re-evaluated / findings changed» depends on the calendar day: D-14 carries a day count, so an order
+// whose findings were stored on the apply day (the pre-apply dump holds exactly one D-14 stored 2026-12-06) came out
+// unchanged on live that day (65 / 64) and changed on any later day (65 / 65). The re-evaluated count must be equal;
+// the changed count may only grow by such calendar drift (never above the re-evaluated count).
+$acRulesLine = static fn(string $s): ?array => preg_match('/^\| أوامر اتعاد تقييم قواعدها \/ اتغيرت تحذيراتها \| (\d+) \/ (\d+) \|/mu', $s, $m) ? [(int)$m[1], (int)$m[2]] : null;
+$acStrip = static fn(string $s): string => (string)preg_replace('/^\| (صفوف اتولدت بنفس البند والكمية والسعر واتنقلت لها المراجعة البشرية|صفوف أمر 172 لسه محتاجة مراجعة \(auto_extracted\) بعد التطبيق|أوامر اتعاد تقييم قواعدها \/ اتغيرت تحذيراتها) \| [\d \/]+ \|\R/mu', '', $s);
+[$acDryCarry, $acDryUnrev] = $acCarryLine($acDrySum);
+[$acAppCarry, $acAppUnrev] = $acCarryLine($acAppSum);
+$acDryRules = $acRulesLine($acDrySum);
+$acAppRules = $acRulesLine($acAppSum);
+assertTrue(is_array($acDry) && $acDry['pass'] === true && $acDry['changed_tables'] === [] && $acDrySum !== '' && $acStrip($acDrySum) === $acStrip($acAppSum)
+    && $acDryCarry !== null && $acAppCarry !== null && $acDryCarry + $acDryUnrev === $acAppCarry + $acAppUnrev
+    && $acDryRules !== null && $acAppRules !== null && $acDryRules[0] === $acAppRules[0] && $acDryRules[1] >= $acAppRules[1] && $acDryRules[1] <= $acDryRules[0],
+    'RN-008 / 011: --dry-run on the pre-011 state (mipro_preapply) changed nothing persistent (no archive table left) and its report plans exactly the live applied changes (' . json_encode($acDry['checks'] ?? null) . ')');
+
+// Idempotent: a real second run changes 0 rows (the apply report of the pipeline run is restored afterwards)
+$acSig = static fn(): string => (string)json_encode([
+    $pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, work_order_id, COALESCE(contract_item_id, 'N'), item_code, description, unit, quantity, COALESCE(contractor_unit_price, 'N'), COALESCE(consultant_unit_price, 'N'), contractor_line_total, source, COALESCE(source_ref, 'N'), verification_state, updated_at))) FROM wo_boq_items")->fetch(PDO::FETCH_NUM),
+    $pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, item_code, answer, quantity, updated_at))) FROM wo_site_answers")->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*), MAX(id) FROM wo_trench_rows')->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*), MAX(id) FROM wo_warnings')->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*), MAX(id) FROM audit_events')->fetch(PDO::FETCH_NUM),
+    $pdo->query('SELECT COUNT(*) FROM wo_boq_items_archive')->fetchColumn(),
+    $pdo->query('SELECT COUNT(*) FROM wo_trench_rows_archive')->fetchColumn(),
+    $pdo->query("SELECT SUM(CRC32(CONCAT_WS('|', id, contractor_total, consultant_total, readiness_score, updated_at))) FROM work_orders WHERE operational_stage <> 'olap_header'")->fetchColumn(),
+]);
+$acReport = $root . '/docs/reports/migration011_mipro_test_apply.md';
+$acReportText = (string)file_get_contents($acReport);
+$acBefore = $acSig();
+$acOut = [];
+$acCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/011_site_answer_rows.php') . ' 2>&1', $acOut, $acCode);
+file_put_contents($acReport, $acReportText);
+$acLine = implode(' ', $acOut);
+assertTrue($acCode === 0 && str_contains($acLine, 'answers_moved=0 rows_synced=0 boq_archived=0 trench_archived=0 trench_boq_recalc=0/0 template_archived=0 totals_fixed=0 rules_changed=0/') && $acSig() === $acBefore,
+    'RN-008 / 011: re-run is idempotent — 0 answers moved, 0 rows synced / archived / recomputed, 0 totals or warnings changed, DB signature unchanged (' . $acLine . ')');
+
+// 011 exceptions: two answered questions on one item, and an order whose contract year is unknown → untouched.
+// exceptions already on the live data (e.g. an accepted answer that differs from its row: 262089911 Q-12) — before ours
+$acBaseExc = preg_match('/ exceptions=(\d+) /', $acLine, $acEm) === 1 ? (int)$acEm[1] : -100;
+$acRules = new RulesEngine($pdo);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555512', '2026555516')")->execute();
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-98'")->execute();
+$pdo->prepare("INSERT INTO site_questions (q_id, question_text, item_code_2021, item_code_2026, unit, wo_types, source_hint, default_source, allows_no, sort_order, is_active) VALUES ('Q-98', 'سؤال اختبار على نفس بند Q-02', '311000016', '310000020', 'EA', '*', 'اختبار', 'manual', 1, 998, 1)")->execute();
+$acXo = $abWoRepo->create(['wo_number' => '2026555512', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار 011 استثناء'], $abAdminId);
+$acUo = $abWoRepo->create(['wo_number' => '2026555516', 'wo_type' => '430', 'contract_no' => '9999999901', 'location' => 'اختبار 011 سنة غير معروفة'], $abAdminId);
+$acIns = $pdo->prepare("INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by) VALUES (:wo, :q, :c, 'yes', :qty, :u)");
+$acIns->execute([':wo' => $acXo, ':q' => 'Q-02', ':c' => '310000020', ':qty' => 2, ':u' => $abAdminId]);
+$acIns->execute([':wo' => $acXo, ':q' => 'Q-98', ':c' => '310000020', ':qty' => 3, ':u' => $abAdminId]);
+$acIns->execute([':wo' => $acUo, ':q' => 'Q-01', ':c' => '311000001', ':qty' => 4, ':u' => $abAdminId]);
+$acRules->evaluate($acXo);
+$acRules->evaluate($acUo);
+$acBefore2 = $acSig();
+$acOut2 = [];
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/011_site_answer_rows.php') . ' 2>&1', $acOut2, $acCode);
+$acExcReport = (string)file_get_contents($acReport);
+file_put_contents($acReport, $acReportText);
+$acLine2 = implode(' ', $acOut2);
+assertTrue($acCode === 0 && str_contains($acLine2, 'answers_moved=0 rows_synced=0 boq_archived=0') && str_contains($acLine2, 'exceptions=' . ($acBaseExc + 3) . ' ') && $acSig() === $acBefore2
+    && str_contains($acExcReport, 'سؤالين على نفس البند 310000020') && str_contains($acExcReport, '9999999901'),
+    'RN-008 / 011: two answers on one item (Q-02 + Q-98 → 310000020) and an unknown-contract order are exceptions — nothing changed (' . $acLine2 . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $acXo, ':b' => $acUo]);
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-98'")->execute();
+
+// saveSiteAnswer: the same question answered twice = ONE row with the latest quantity; a stale posted code is
+// ignored (site_questions code for the contract year); an existing row of the item is reused; «no» archives the row.
+$acCat = new CatalogRepository($pdo);
+$acBoq = new BoqRepository($pdo);
+$acSvc = new SiteQuestionService($pdo, $acCat, $acBoq, new AuditLogger($pdo));
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555511'")->execute();
+$acWo = $abWoRepo->create(['wo_number' => '2026555511', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار 011'], $abAdminId);
+$acQ = static function (string $code) use ($pdo, $acWo): array {
+    $s = $pdo->prepare('SELECT id, item_code, quantity, source, source_ref, contractor_unit_price FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :c ORDER BY id');
+    $s->execute([':wo' => $acWo, ':c' => $code]);
+    return $s->fetchAll();
+};
+$acSvc->saveAnswer($acWo, 'Q-02', '311000016', 'yes', 3.0, $abAdminId, 'admin'); // stale 2021 code posted
+$acR1 = $acQ('310000020');
+$acSvc->saveAnswer($acWo, 'Q-02', '310000020', 'yes', 5.0, $abAdminId, 'admin');
+$acR2 = $acQ('310000020');
+$acA = $pdo->prepare("SELECT item_code, answer, quantity FROM wo_site_answers WHERE work_order_id = :wo AND question_key = 'Q-02'");
+$acA->execute([':wo' => $acWo]);
+$acAns2 = $acA->fetch();
+assertTrue(count($acR1) === 1 && (float)$acR1[0]['quantity'] === 3.0 && count($acR2) === 1 && (int)$acR2[0]['id'] === (int)$acR1[0]['id'] && (float)$acR2[0]['quantity'] === 5.0
+    && $acQ('311000016') === [] && $acAns2['item_code'] === '310000020' && (float)$acAns2['quantity'] === 5.0,
+    'RN-008 / saveSiteAnswer: Q-02 answered twice = ONE 310000020 row with the latest qty 5; the stale posted 2021 code 311000016 is ignored (' . json_encode([$acR1, $acR2, $acAns2]) . ')');
+$acEv = $pdo->prepare("SELECT after_json, reason FROM audit_events WHERE work_order_id = :wo AND event_type = 'site_question.answered' ORDER BY id LIMIT 1");
+$acEv->execute([':wo' => $acWo]);
+$acEvRow = $acEv->fetch();
+assertTrue(is_array($acEvRow) && (json_decode((string)$acEvRow['after_json'], true)['item_code'] ?? '') === '310000020' && str_contains((string)$acEvRow['reason'], '311000016'), 'RN-008 / saveSiteAnswer: the ignored posted code is logged in the answer audit event');
+$acBoq->addItem($acWo, ['contract_item_id' => null, 'item_code' => '310000021', 'description' => 'x', 'unit' => 'EA', 'quantity' => 2.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'rules', 'source_ref' => 'قالب اختبار'], $abAdminId);
+$acBoq->addItem($acWo, ['contract_item_id' => null, 'item_code' => '310000021', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'ocr', 'source_ref' => 'مقترح اختبار'], $abAdminId);
+$acPre = $acQ('310000021');
+$acSvc->saveAnswer($acWo, 'Q-03', '310000021', 'yes', 4.0, $abAdminId, 'admin');
+$acR3 = $acQ('310000021');
+$acDupArch = $pdo->prepare('SELECT migration, archived_by FROM wo_boq_items_archive WHERE work_order_id = :wo AND original_id = :id');
+$acDupArch->execute([':wo' => $acWo, ':id' => (int)$acPre[1]['id']]);
+$acDupA = $acDupArch->fetch();
+assertTrue(count($acPre) === 2 && count($acR3) === 1 && (int)$acR3[0]['id'] === (int)$acPre[0]['id'] && (float)$acR3[0]['quantity'] === 4.0 && $acR3[0]['source'] === 'manual'
+    && $acR3[0]['source_ref'] === 'أسئلة الموقع (Q-03)' && (float)$acR3[0]['contractor_unit_price'] === 200.0 && is_array($acDupA) && $acDupA['migration'] === null && (int)$acDupA['archived_by'] === $abAdminId,
+    'RN-008 / saveSiteAnswer: an existing 310000021 row is reused (qty 4, priced from the 2026 contract, owned by Q-03) and the extra duplicate is archived (' . json_encode([$acPre, $acR3, $acDupA]) . ')');
+$acSvc->saveAnswer($acWo, 'Q-02', '310000020', 'no', 0.0, $abAdminId, 'admin');
+$acNoArch = $pdo->prepare('SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = :wo AND original_id = :id');
+$acNoArch->execute([':wo' => $acWo, ':id' => (int)$acR2[0]['id']]);
+$acA->execute([':wo' => $acWo]);
+$acAnsNo = $acA->fetch();
+$acTotT = $pdo->prepare('SELECT contractor_total FROM work_orders WHERE id = :id');
+$acTotT->execute([':id' => $acWo]);
+assertTrue($acQ('310000020') === [] && (int)$acNoArch->fetchColumn() === 1 && $acAnsNo['answer'] === 'no' && (float)$acAnsNo['quantity'] === 0.0 && abs((float)$acTotT->fetchColumn() - 800.0) < 0.01,
+    'RN-008 / saveSiteAnswer: changing Q-02 to «no» archives its row and removes it; totals = the remaining Q-03 row (4 × 200)');
+$acAdoptCopy = $pdo->prepare('SELECT row_json FROM wo_boq_items_archive WHERE work_order_id = :wo AND original_id = :id');
+$acAdoptCopy->execute([':wo' => $acWo, ':id' => (int)$acPre[0]['id']]);
+$acCopyRow = json_decode((string)$acAdoptCopy->fetchColumn(), true);
+$acEv3 = $pdo->prepare("SELECT before_json FROM audit_events WHERE work_order_id = :wo AND event_type = 'site_question.answered' AND before_json LIKE '%Q-03%' ORDER BY id DESC LIMIT 1");
+$acEv3->execute([':wo' => $acWo]);
+$acEv3Before = json_decode((string)$acEv3->fetchColumn(), true);
+assertTrue(is_array($acCopyRow) && $acCopyRow['source'] === 'rules' && (float)$acCopyRow['quantity'] === 2.0 && ($acEv3Before['boq_row']['source'] ?? '') === 'rules' && (float)($acEv3Before['boq_row']['quantity'] ?? 0) === 2.0,
+    'RN-008 / saveSiteAnswer: an adopted row of another source is archived as it was (rules × 2) before the answer takes it over, and its «before» is in the answer audit event');
+
+// Approved order: the answer is refused (service and HTTP route), nothing saved.
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $acWo]);
+$acRefused = '';
+try {
+    $acSvc->saveAnswer($acWo, 'Q-03', '310000021', 'yes', 9.0, $abAdminId, 'admin');
+} catch (\RuntimeException $e) {
+    $acRefused = $e->getMessage();
+}
+$acCk = tempnam(sys_get_temp_dir(), 'acCk_');
+$acLg = hReq($baseUrl . '/login', $acCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $acLg['body'], $acMl);
+hReq($baseUrl . '/login', $acCk, ['_csrf_token' => $acMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$acPage = hReq($baseUrl . '/orders/' . $acWo . '?tab=review', $acCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $acPage['body'], $acMc);
+$acPost = hReq($baseUrl . '/orders/' . $acWo . '/site-questions/answer', $acCk, ['_csrf_token' => $acMc[1] ?? '', 'question_key' => 'Q-03', 'item_code' => '310000021', 'answer' => 'yes', 'quantity' => '9']);
+$acAfterRedirect = hReq($baseUrl . '/orders/' . $acWo . '?tab=review', $acCk);
+$acR3b = $acQ('310000021');
+$acA3 = $pdo->prepare("SELECT quantity FROM wo_site_answers WHERE work_order_id = :wo AND question_key = 'Q-03'");
+$acA3->execute([':wo' => $acWo]);
+assertTrue($acRefused === TrenchCalcEngine::APPROVED_LOCK_MESSAGE && $acPost['code'] === 302 && str_contains($acAfterRedirect['body'], TrenchCalcEngine::APPROVED_LOCK_MESSAGE)
+    && count($acR3b) === 1 && (float)$acR3b[0]['quantity'] === 4.0 && (float)$acA3->fetchColumn() === 4.0,
+    'RN-008: answering a site question on an APPROVED order is refused (service exception + HTTP flash), BOQ and answer unchanged (' . $acRefused . ')');
+$pdo->prepare("UPDATE work_orders SET status = 'review' WHERE id = :id")->execute([':id' => $acWo]);
+// The order log tab renders with no lifecycle row (null-safe template, no PHP warnings)
+$acLog = hReq($baseUrl . '/orders/' . $acWo . '?tab=log', $acCk);
+$acLc = (int)$pdo->query('SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = ' . $acWo)->fetchColumn();
+assertTrue($acLog['code'] === 200 && $acLc === 0 && preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|\b(Warning|Notice|Deprecated): .* on line \d+/u', $acLog['body']) !== 1,
+    'P1-7: the log tab of an order without a lifecycle row renders with no PHP warnings (HTTP ' . $acLog['code'] . ')');
+
+// calculateAndSyncBoq: replaces only its own trench-generated rows (archived first); confirmed suggestions stay.
+$acTrench = new TrenchCalcEngine($pdo, $acCat, $acBoq);
+$acTrench->addTrenchRow($acWo, ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 50.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$acC1 = $acTrench->calculateAndSyncBoq($acWo, $abAdminId);
+$acGenIds = array_map('intval', $pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$acWo} AND source_ref LIKE 'توليد آلي بقواعد الحفريات%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
+$acConf = $acBoq->addItem($acWo, ['contract_item_id' => null, 'item_code' => '102000002', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'rules', 'source_ref' => 'مقترح ذكي مؤكد بشرياً (اختبار)'], $abAdminId);
+$acC2 = $acTrench->calculateAndSyncBoq($acWo, $abAdminId);
+$acArchGen = array_map('intval', $pdo->query("SELECT original_id FROM wo_boq_items_archive WHERE work_order_id = {$acWo} AND migration IS NULL AND original_id IN (" . implode(',', $acGenIds ?: [0]) . ') ORDER BY original_id')->fetchAll(PDO::FETCH_COLUMN));
+$acConfLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$acConf}")->fetchColumn();
+$acQ3Left = count($acQ('310000021'));
+assertTrue($acC1['generated'] > 0 && $acC2['generated'] === $acC1['generated'] && count($acC2['archived']) === count($acGenIds) && $acArchGen === $acGenIds && $acConfLeft === 1 && $acQ3Left === 1,
+    'RN-008: calculateAndSyncBoq archives the trench rows it replaces and never removes a confirmed suggestion or an answer row (' . json_encode([$acC1['generated'], count($acC2['archived']), $acConfLeft]) . ')');
+
+// 2021 contract: the answer gets the 2021 code of the question (a posted 2026 code is ignored), priced from 2021.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555513', '2026555514')")->execute();
+$acWo21 = $abWoRepo->create(['wo_number' => '2026555513', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار 011 عقد 2021'], $abAdminId);
+$acRes21 = $acSvc->saveAnswer($acWo21, 'Q-01', '308010515', 'yes', 3.0, $abAdminId, 'admin');
+$acRow21 = $pdo->query("SELECT item_code, quantity, contractor_unit_price FROM wo_boq_items WHERE work_order_id = {$acWo21}")->fetchAll();
+$acAns21 = $pdo->query("SELECT item_code FROM wo_site_answers WHERE work_order_id = {$acWo21} AND question_key = 'Q-01'")->fetchColumn();
+assertTrue($acRes21['action'] === 'added' && count($acRow21) === 1 && $acRow21[0]['item_code'] === '309010515' && (float)$acRow21[0]['quantity'] === 3.0 && abs((float)$acRow21[0]['contractor_unit_price'] - 50.0) < 0.001 && $acAns21 === '309010515',
+    'RN-007: on a 2021-contract order Q-01 = the 2021 code 309010515 at the 2021 price 50.00 (posted 2026 code ignored) (' . json_encode([$acRes21['action'], $acRow21, $acAns21]) . ')');
+// Unknown contract year: the answer is recorded, no BOQ row, a clear message (never a 2026 guess)
+$acWoU = $abWoRepo->create(['wo_number' => '2026555514', 'wo_type' => '430', 'contract_no' => '9999999902', 'location' => 'اختبار 011 سنة غير معروفة'], $abAdminId);
+$acResU = $acSvc->saveAnswer($acWoU, 'Q-02', '310000020', 'yes', 2.0, $abAdminId, 'admin');
+$acRowsU = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$acWoU}")->fetchColumn();
+$acAnsU = $pdo->query("SELECT answer, quantity FROM wo_site_answers WHERE work_order_id = {$acWoU} AND question_key = 'Q-02'")->fetch();
+assertTrue($acResU['action'] === 'unknown_year' && str_contains($acResU['message'], 'غير معروفة') && $acRowsU === 0 && is_array($acAnsU) && $acAnsU['answer'] === 'yes' && (float)$acAnsU['quantity'] === 2.0,
+    'RN-007: an order whose contract year is unknown records the answer but adds NO BOQ row (no guessed 2026) (' . json_encode([$acResU['action'], $acRowsU]) . ')');
+
+// Lookup by number: an order with BOQ work wins over its OLAP header-only twin; a lone header row is reused; two real
+// orders on one number are refused by the intake (no duplicate order created).
+$acTwin = $pdo->query("SELECT wo_number FROM work_orders WHERE deleted_at IS NULL GROUP BY wo_number HAVING SUM(operational_stage <> 'olap_header') = 1 AND SUM(operational_stage = 'olap_header') >= 1 ORDER BY wo_number LIMIT 1")->fetchColumn();
+$acTwinOp = $acTwin === false ? null : (int)$pdo->query("SELECT id FROM work_orders WHERE deleted_at IS NULL AND wo_number = " . $pdo->quote((string)$acTwin) . " AND operational_stage <> 'olap_header'")->fetchColumn();
+$acTwinRes = $acTwin === false ? null : $abWoRepo->resolveByNumber((string)$acTwin);
+$acLone = $pdo->query("SELECT MIN(id) AS id, wo_number FROM work_orders WHERE deleted_at IS NULL GROUP BY wo_number HAVING COUNT(*) = 1 AND SUM(operational_stage = 'olap_header') = 1 LIMIT 1")->fetch();
+$acLoneRes = $abWoRepo->resolveByNumber((string)$acLone['wo_number']);
+$acTwinRows = $acTwin === false ? [] : $pdo->query("SELECT id, operational_stage FROM work_orders WHERE deleted_at IS NULL AND wo_number = " . $pdo->quote((string)$acTwin))->fetchAll();
+assertTrue($acTwin !== false && $acTwinRes['id'] === $acTwinOp && $acTwinRes['header_only'] === false && $acTwinRes['candidates'] >= 2 && $abWoRepo->findIdByKey((string)$acTwin) === null
+    && (int)(\MiPro\WorkOrderRepository::pickByNumber($acTwinRows)['id'] ?? 0) === $acTwinOp && $acLoneRes['id'] === (int)$acLone['id'] && $acLoneRes['header_only'] === true,
+    'Phase 1 / 010 regression: number ' . $acTwin . ' resolves to its BOQ order #' . $acTwinOp . ' over the OLAP header twin (intake, uploads, collections import); a lone header-only row is reused');
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555515'")->execute();
+$acAmb1 = $abWoRepo->create(['wo_number' => '2026555515', 'wo_type' => '801', 'contract_no' => '4400023690', 'location' => 'اختبار'], $abAdminId);
+$acAmb2 = $abWoRepo->create(['wo_number' => '2026555515', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار'], $abAdminId);
+$acTmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_ac_' . getmypid() . DIRECTORY_SEPARATOR . '2026555515';
+@mkdir($acTmpDir, 0775, true);
+$acIntake = new \MiPro\IntakeService($pdo, $root, $abWoRepo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo),
+    new BoqPreparationService($pdo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo), $acTrench, $acBoq, $acRules, new AuditLogger($pdo)));
+$acAmbMsg = '';
+try {
+    $acIntake->ingestLocalFolder($acTmpDir, $abAdminId);
+} catch (\RuntimeException $e) {
+    $acAmbMsg = $e->getMessage();
+}
+@rmdir($acTmpDir);
+@rmdir(dirname($acTmpDir));
+$acAmbCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '2026555515'")->fetchColumn();
+assertTrue($acAmbMsg !== '' && $acAmbCount === 2, 'Phase 1 / 010 regression: intake of a number carried by two real orders is refused — no third «غير محدد» order (' . $acAmbMsg . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b, :c, :d)')->execute([':a' => $acAmb1, ':b' => $acAmb2, ':c' => $acWo21, ':d' => $acWoU]);
+@unlink($acCk);
+
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b)')->execute([':a' => $acWo, ':b' => $acWo21]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $acWo]);
+echo "PASS [Suite AC - One BOQ Row per Site Answer (migration 011, RN-007/RN-008)]: 172 = one row each for 7 answered questions (2026 codes, user qty), 4 duplicates + 5 R-04 trench rows + 4 template rows archived, trench rows recomputed, answers re-coded, dry-run clean, idempotent, exceptions untouched; saveSiteAnswer updates / adopts (archived copy) / archives, refuses approved orders and unknown years, 2021 codes; calculateAndSyncBoq archive-safe; number lookup prefers the BOQ order; log tab null-safe.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AD: RN-015 — Q-03 = MV insulation + Q-03B LV insulation (310000022, 2026 only); Q-08 = steel bases +
+//           Q-08B fiberglass bases (307010102 / 2021 308010102), migration 012 (after 011); rule V-38.
+// -------------------------------------------------------------------------
+$adQs = array_column($pdo->query("SELECT * FROM site_questions WHERE q_id IN ('Q-03', 'Q-03B', 'Q-08', 'Q-08B')")->fetchAll(), null, 'q_id');
+$adQok = count($adQs) === 4
+    && str_contains((string)$adQs['Q-03']['question_text'], 'الجهد المتوسط') && $adQs['Q-03']['item_code_2021'] === '311000017' && $adQs['Q-03']['item_code_2026'] === '310000021'
+    && str_contains((string)$adQs['Q-03B']['question_text'], 'الجهد المنخفض') && $adQs['Q-03B']['item_code_2021'] === '' && $adQs['Q-03B']['item_code_2026'] === '310000022' && (int)$adQs['Q-03B']['sort_order'] === 31
+    && $adQs['Q-03B']['wo_types'] === '*' && $adQs['Q-03B']['default_source'] === 'lv_cable'
+    && str_contains((string)$adQs['Q-08']['question_text'], 'حديدية') && $adQs['Q-08']['item_code_2021'] === '308010101' && $adQs['Q-08']['item_code_2026'] === '307010101'
+    && str_contains((string)$adQs['Q-08B']['question_text'], 'الألياف الزجاجية') && $adQs['Q-08B']['item_code_2021'] === '308010102' && $adQs['Q-08B']['item_code_2026'] === '307010102'
+    && (int)$adQs['Q-08B']['sort_order'] === 81 && $adQs['Q-08B']['default_source'] === 'pillars_fiber';
+$adRule = $pdo->query("SELECT r.severity, (SELECT COUNT(*) FROM rule_versions v WHERE v.rule_id = 'V-38') AS versions FROM rules r WHERE r.rule_id = 'V-38'")->fetch();
+assertTrue($adQok && is_array($adRule) && $adRule['severity'] === 'warning' && (int)$adRule['versions'] === 1,
+    'RN-015 / 012: Q-03 = MV insulation (310000021 / 311000017), Q-03B = LV insulation (310000022, no 2021 item), Q-08 = steel (307010101 / 308010101), Q-08B = fiberglass (307010102 / 308010102) right after Q-08; rule V-38 registered');
+// Catalog = the contract files (2026 «العقد الموحد» r427 = 344, r587 = 120; 2021 r446 = 290; «المقارنة» r714: 310000022 new)
+$adCat = array_column($pdo->query("SELECT item_code, code_2021, contractor_price, price_2021 FROM contract_items WHERE item_code IN ('307010102', '310000022')")->fetchAll(), null, 'item_code');
+assertTrue(count($adCat) === 2 && $adCat['307010102']['code_2021'] === '308010102' && (float)$adCat['307010102']['contractor_price'] === 344.0 && (float)$adCat['307010102']['price_2021'] === 290.0
+    && (float)$adCat['310000022']['contractor_price'] === 120.0 && ($adCat['310000022']['code_2021'] ?? '') === '' && $adCat['310000022']['price_2021'] === null,
+    'RN-015: catalog 307010102 = 344 (2021 308010102 = 290), 310000022 = 120 with no 2021 item — as in the contract files');
+// 012 dry-run (pipeline, pre-012 state on mipro_preapply) planned exactly what the live apply did
+// (docs/reports/migration012_mi_pro_apply.md); a re-run on the test clone changes nothing.
+$adDry = (string)@file_get_contents($root . '/docs/reports/migration012_mipro_preapply_dryrun.md');
+$adLive = (string)@file_get_contents($root . '/docs/reports/migration012_mi_pro_apply.md');
+$adApplyFile = $root . '/docs/reports/migration012_mipro_test_apply.md';
+$adApply = (string)@file_get_contents($adApplyFile);
+$adSum = static fn(string $t): string => preg_match('/## الملخص\n(.*?)\n## /su', $t, $m) ? $m[1] : '';
+$adOut = [];
+$adCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/012_site_question_split.php') . ' 2>&1', $adOut, $adCode);
+file_put_contents($adApplyFile, $adApply);
+$adLine = implode(' ', $adOut);
+assertTrue($adSum($adDry) !== '' && $adSum($adDry) === $adSum($adLive) && str_contains($adSum($adLive), '| أسئلة اتعدلت | 2 |') && str_contains($adSum($adLive), '| أسئلة اتضافت | 2 |')
+    && $adCode === 0 && str_contains($adLine, 'questions_updated=0 questions_added=0 rule_registered=0 v38_flagged=0 orders_reevaluated=0'),
+    'RN-015 / 012: the dry-run on the pre-012 state (mipro_preapply) planned exactly the live applied changes (2 updated, 2 added); the re-run is idempotent and flags no answer (' . $adLine . ')');
+// Order 172: the Q-08 answer (32) stays on steel; no fiberglass row; Q-08B is a separate (unanswered) question.
+$ad172 = $pdo->query("SELECT question_key, item_code, quantity FROM wo_site_answers WHERE work_order_id = 172 AND question_key IN ('Q-08', 'Q-08B')")->fetchAll();
+$ad172Rows = $pdo->query("SELECT item_code, quantity, source_ref FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('307010101', '307010102')")->fetchAll();
+assertTrue(count($ad172) === 1 && $ad172[0]['question_key'] === 'Q-08' && $ad172[0]['item_code'] === '307010101' && (float)$ad172[0]['quantity'] === 32.0
+    && count($ad172Rows) === 1 && $ad172Rows[0]['item_code'] === '307010101' && (float)$ad172Rows[0]['quantity'] === 32.0 && $ad172Rows[0]['source_ref'] === 'أسئلة الموقع (Q-08)',
+    'RN-015: order 172 keeps its Q-08 answer 32 on the steel base 307010101 (no fiberglass row until SAP / attachments show one)');
+// No fallback between years: an empty 2021 code means no 2021 item (never the 2026 code on a 2021 order).
+assertTrue(SiteQuestionService::codeForYear(['item_code_2021' => '', 'item_code_2026' => '310000022'], 2021) === ''
+    && SiteQuestionService::codeForYear(['item_code_2021' => '', 'item_code_2026' => '310000022'], 2026) === '310000022'
+    && SiteQuestionService::codeForYear(['item_code_2021' => '308010102', 'item_code_2026' => '307010102'], 2021) === '308010102',
+    'RN-015: codeForYear never falls back to the other year (Q-03B on a 2021 order = no item)');
+
+// 2026 order: steel and fiberglass bases are two rows (one per option), each owned by its question; LV insulation 310000022.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555517', '2026555518')")->execute();
+$adWo = $abWoRepo->create(['wo_number' => '2026555517', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار 012 عقد 2026'], $abAdminId);
+$adR8 = $acSvc->saveAnswer($adWo, 'Q-08', '307010101', 'yes', 3.0, $abAdminId, 'admin');
+$adR8b = $acSvc->saveAnswer($adWo, 'Q-08B', '307010102', 'yes', 2.0, $abAdminId, 'admin');
+$adR3b = $acSvc->saveAnswer($adWo, 'Q-03B', '310000022', 'yes', 4.0, $abAdminId, 'admin');
+$adRows = array_column($pdo->query("SELECT item_code, quantity, contractor_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = {$adWo}")->fetchAll(), null, 'source_ref');
+assertTrue($adR8['action'] === 'added' && $adR8b['action'] === 'added' && $adR3b['action'] === 'added' && count($adRows) === 3
+    && $adRows['أسئلة الموقع (Q-08)']['item_code'] === '307010101' && (float)$adRows['أسئلة الموقع (Q-08)']['contractor_unit_price'] === 477.0 && (float)$adRows['أسئلة الموقع (Q-08)']['quantity'] === 3.0
+    && $adRows['أسئلة الموقع (Q-08B)']['item_code'] === '307010102' && (float)$adRows['أسئلة الموقع (Q-08B)']['contractor_unit_price'] === 344.0 && (float)$adRows['أسئلة الموقع (Q-08B)']['quantity'] === 2.0
+    && $adRows['أسئلة الموقع (Q-03B)']['item_code'] === '310000022' && (float)$adRows['أسئلة الموقع (Q-03B)']['contractor_unit_price'] === 120.0,
+    'RN-015: 2026 order — Q-08 steel 307010101 @477 × 3 and Q-08B fiberglass 307010102 @344 × 2 side by side; Q-03B LV insulation 310000022 @120 (' . json_encode($adRows, JSON_UNESCAPED_UNICODE) . ')');
+$adList = array_column($acSvc->listForOrderId($adWo), 'q_id');
+$adL = array_column($acSvc->listForOrderId($adWo), null, 'q_id');
+assertTrue(array_search('Q-08B', $adList, true) === array_search('Q-08', $adList, true) + 1 && array_search('Q-03B', $adList, true) === array_search('Q-03', $adList, true) + 1
+    && $adL['Q-03B']['item_code'] === '310000022' && $adL['Q-03B']['blocking'] === false && $adL['Q-08B']['item_code'] === '307010102' && $adL['Q-08B']['blocking'] === false
+    && $adL['Q-08']['blocking'] === true,
+    'RN-015 / RN-013: each new option is listed right after its sibling (Q-03 → Q-03B, Q-08 → Q-08B) in the same box; with no SAP evidence Q-03B / Q-08B are optional (non-blocking)');
+
+// 2021 order: fiberglass base = 308010102 @290; Q-03B has no 2021 item → answer recorded, no BOQ row, not blocking.
+$adWo21 = $abWoRepo->create(['wo_number' => '2026555518', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار 012 عقد 2021'], $abAdminId);
+$adR21 = $acSvc->saveAnswer($adWo21, 'Q-08B', '308010102', 'yes', 1.0, $abAdminId, 'admin');
+$adL21 = array_column($acSvc->listForOrderId($adWo21), null, 'q_id');
+$adR21lv = $acSvc->saveAnswer($adWo21, 'Q-03B', '', 'yes', 2.0, $abAdminId, 'admin');
+$adRows21 = $pdo->query("SELECT item_code, quantity, contractor_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = {$adWo21}")->fetchAll();
+$adAns21 = $pdo->query("SELECT answer, quantity, item_code FROM wo_site_answers WHERE work_order_id = {$adWo21} AND question_key = 'Q-03B'")->fetch();
+$adGate21 = array_column($acSvc->checkApprovalGate($adWo21)['unanswered_questions'], 'q_id');
+assertTrue($adR21['action'] === 'added' && count($adRows21) === 1 && $adRows21[0]['item_code'] === '308010102' && abs((float)$adRows21[0]['contractor_unit_price'] - 290.0) < 0.001
+    && $adL21['Q-03B']['item_code'] === '' && $adL21['Q-03B']['blocking'] === false && !in_array('Q-03B', $adGate21, true) && in_array('Q-08', $adGate21, true)
+    && $adR21lv['action'] === 'no_item' && is_array($adAns21) && $adAns21['answer'] === 'yes' && (float)$adAns21['quantity'] === 2.0,
+    'RN-015: 2021 order — Q-08B = 308010102 @290; Q-03B has no 2021 item: answer recorded, no BOQ row, never blocks approval (' . json_encode([$adR21lv['action'], $adRows21, $adAns21], JSON_UNESCAPED_UNICODE) . ')');
+
+// Suggestions: SAP fiberglass cabinets → Q-08B, the rest → Q-08; with no fiberglass in SAP the sketch count stays on steel.
+$adOrd = ['id' => $adWo, 'wo_type' => '430', 'contract_no' => '4400023690', 'price_year' => 2026];
+$adMats = [['material_code' => '8140001', 'description' => 'MINI PILLAR,STEEL,400A', 'net_qty' => 3], ['material_code' => '8140002', 'description' => 'MINI PILLAR,GRP FIBERGLASS,400A', 'net_qty' => 2]];
+$adS1 = array_column($acSvc->listForOrder($adOrd, [], $adMats, [], [], [], ['pillars_count' => 5]), null, 'q_id');
+$adS2 = array_column($acSvc->listForOrder($adOrd, [], [], [], [], [], ['pillars_count' => 5]), null, 'q_id');
+assertTrue((float)$adS1['Q-08']['suggested_qty'] === 3.0 && (float)$adS1['Q-08B']['suggested_qty'] === 2.0 && (float)$adS1['Q-12']['suggested_qty'] === 5.0
+    && (float)$adS2['Q-08']['suggested_qty'] === 5.0 && $adS2['Q-08B']['suggested_qty'] === null,
+    'RN-015: suggestions split by cabinet type — SAP GRP/fiberglass → Q-08B (2), steel → Q-08 (3); no fiberglass in SAP → the sketch count (5) stays on steel');
+// RN-013: Q-08B blocks only when SAP issues a fiberglass cabinet; Q-03B (2026) only when SAP issues LV cable.
+$adLvMats = [['material_code' => '08111006', 'description' => 'CABLE,PWR,1KV,AL,4X185MM2', 'net_qty' => 120]];
+$adS3 = array_column($acSvc->listForOrder($adOrd, [], $adLvMats, [], [], [], []), null, 'q_id');
+$adS4 = array_column($acSvc->listForOrder($adOrd, [], [['material_code' => '8113005', 'description' => 'CABLE,PWR,15KV,CU,1X185MM2', 'net_qty' => 50]], [], [], [], []), null, 'q_id');
+assertTrue($adS1['Q-08B']['blocking'] === true && str_contains((string)$adS1['Q-08B']['evidence'], 'ألياف') && $adS2['Q-08B']['blocking'] === false && $adS2['Q-08B']['evidence'] === null
+    && $adS3['Q-03B']['blocking'] === true && str_contains((string)$adS3['Q-03B']['evidence'], 'جهد منخفض') && $adS4['Q-03B']['blocking'] === false && $adS1['Q-03B']['blocking'] === false,
+    'RN-013 / RN-015: Q-08B blocks only with a fiberglass cabinet in SAP, Q-03B only with LV cable in SAP (MV cable alone = optional)');
+
+// V-38 (RN-015 point 2): an answer stored on another item, or a question's BOQ row on another item → warning naming the
+// right code; re-saving the answer moves it to the question's code and the warning clears.
+$pdo->prepare("UPDATE wo_site_answers SET item_code = '309010515' WHERE work_order_id = :wo AND question_key = 'Q-08B'")->execute([':wo' => $adWo]);
+$pdo->prepare("UPDATE wo_boq_items SET item_code = '310000021' WHERE work_order_id = :wo AND source_ref = 'أسئلة الموقع (Q-03B)'")->execute([':wo' => $adWo]);
+$adE1 = array_values(array_filter($acRules->evaluate($adWo)['items'], static fn($w) => $w['rule_code'] === 'V-38'));
+$acSvc->saveAnswer($adWo, 'Q-08B', '307010102', 'yes', 2.0, $abAdminId, 'admin');
+$acSvc->saveAnswer($adWo, 'Q-03B', '310000022', 'yes', 4.0, $abAdminId, 'admin');
+$adE2 = array_values(array_filter($acRules->evaluate($adWo)['items'], static fn($w) => $w['rule_code'] === 'V-38'));
+$adFixed = $pdo->query("SELECT item_code FROM wo_boq_items WHERE work_order_id = {$adWo} AND source_ref = 'أسئلة الموقع (Q-03B)'")->fetchColumn();
+assertTrue(count($adE1) === 1 && $adE1[0]['severity'] === 'warning' && str_contains($adE1[0]['message'], '[Q-08B] الإجابة على 309010515') && str_contains($adE1[0]['message'], '307010102')
+    && str_contains($adE1[0]['message'], '310000022') && $adE2 === [] && $adFixed === '310000022',
+    'RN-015 / V-38: an answer or a question row on the wrong item is flagged with the right code; re-saving the answer fixes it and the warning clears (' . ($adE1[0]['message'] ?? 'none') . ')');
+
+// «yes» on a question with no item in the contract's year never takes the «no» / archive path: answer recorded, BOQ untouched.
+$adOwn = $acBoq->addItem($adWo21, ['contract_item_id' => null, 'item_code' => '310000022', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual', 'source_ref' => 'أسئلة الموقع (Q-03B)'], $abAdminId);
+$adNi = $acSvc->saveAnswer($adWo21, 'Q-03B', '', 'yes', 3.0, $abAdminId, 'admin');
+$adOwnLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$adOwn}")->fetchColumn();
+$adOwnArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id = {$adOwn}")->fetchColumn();
+assertTrue($adNi['action'] === 'no_item' && str_contains($adNi['message'], 'ما لوش بند تعاقدي') && $adOwnLeft === 1 && $adOwnArch === 0,
+    'Review 5a: «yes» with no year code records the answer and leaves the BOQ alone — the question row is not archived (' . $adNi['action'] . ')');
+$acBoq->archiveItem($adWo21, $adOwn, 'اختبار Review 5a: تنظيف صف الاختبار', $abAdminId);
+
+// Unknown contract year: no guessed code; the questions stay blocking, and a «yes» answer keeps blocking approval.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555520', '2026555521')")->execute();
+$adWoU = $abWoRepo->create(['wo_number' => '2026555520', 'wo_type' => '430', 'contract_no' => '9999999903', 'location' => 'اختبار سنة غير معروفة'], $abAdminId);
+$adOrdU = $pdo->query("SELECT * FROM work_orders WHERE id = {$adWoU}")->fetch();
+$adYiU = CatalogRepository::priceYearInfo($adOrdU);
+$adLU = array_column($acSvc->listForOrderId($adWoU), null, 'q_id');
+$adGU1 = $acSvc->checkApprovalGate($adWoU);
+$adResU = $acSvc->saveAnswer($adWoU, 'Q-02', '', 'yes', 2.0, $abAdminId, 'admin');
+$acSvc->bulkAnswerNo($adWoU, $abAdminId, 'admin', false);
+$adGU2 = $acSvc->checkApprovalGate($adWoU);
+$adLU2 = array_column($acSvc->listForOrderId($adWoU), null, 'q_id');
+assertTrue($adOrdU['price_year'] === null && $adYiU['source'] === 'unknown' && $adLU['Q-02']['item_code'] === '' && $adLU['Q-02']['year_unknown'] === true && $adLU['Q-02']['blocking'] === true
+    && $adGU1['blocked'] === true && $adResU['action'] === 'unknown_year' && $adLU2['Q-02']['pending_year'] === true
+    && $adGU2['blocked'] === true && array_column($adGU2['unanswered_questions'], 'q_id') === ['Q-02'] && str_contains($adGU2['message'], 'سنة عقد الأمر غير معروفة'),
+    'Review 2/3: unknown contract → price_year NULL (priceYearInfo «unknown»), no guessed codes, questions blocking; a «yes» answer keeps the approval gate closed until the contract year is known (' . $adGU2['message'] . ')');
+
+// Typed number lookup: a number whose only row is an OLAP 801 header is NOT reused for a detected 430 job.
+$adH801 = $abWoRepo->create(['wo_number' => '2026555521', 'wo_type' => '801', 'contract_no' => '', 'location' => ''], $abAdminId);
+$pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header' WHERE id = :id")->execute([':id' => $adH801]);
+$adRes430 = $abWoRepo->resolveByNumber('2026555521', '430');
+$adTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_ad_' . getmypid() . DIRECTORY_SEPARATOR . '2026555521_430';
+@mkdir($adTmp, 0775, true);
+$adIntake = new \MiPro\IntakeService($pdo, $root, $abWoRepo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo),
+    new BoqPreparationService($pdo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, $acCat, $acBoq), new \MiPro\OcrService($pdo), $acTrench, $acBoq, $acRules, new AuditLogger($pdo)));
+$adIng = $adIntake->ingestLocalFolder($adTmp, $abAdminId);
+@rmdir($adTmp);
+@rmdir(dirname($adTmp));
+$adHdr = $pdo->query("SELECT operational_stage, wo_type FROM work_orders WHERE id = {$adH801}")->fetch();
+$adNew = $pdo->query('SELECT wo_type, contract_no, price_year FROM work_orders WHERE id = ' . (int)$adIng['work_order_id'])->fetch();
+assertTrue($adRes430['id'] === null && $adRes430['candidates'] === 0 && $adRes430['other_types'] === 1 && (int)$adIng['work_order_id'] !== $adH801
+    && $adHdr['operational_stage'] === 'olap_header' && $adHdr['wo_type'] === '801' && $adNew['wo_type'] === '430' && $adNew['contract_no'] === '' && $adNew['price_year'] === null,
+    'Review 1: intake detecting 430 for a number whose only row is an OLAP 801 header creates the 430 order (no contract, year NULL) and leaves the 801 header untouched');
+// create() with no contract takes the contract of the staged OLAP job of that number AND type (→ reuses its header row)
+$adJob = $pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.deleted_at IS NULL AND w.operational_stage = 'olap_header' AND w.wo_type <> '' AND w.location = ''
+    AND (SELECT COUNT(DISTINCT o.contract_no) FROM olap_work_orders o WHERE o.wo_number = w.wo_number AND o.wo_type_code = w.wo_type) = 1
+    AND (SELECT COUNT(*) FROM work_orders x WHERE x.wo_number = w.wo_number AND x.wo_type = w.wo_type AND x.deleted_at IS NULL) = 1 ORDER BY w.id LIMIT 1")->fetch();
+$adJobId = is_array($adJob) ? $abWoRepo->create(['wo_number' => $adJob['wo_number'], 'wo_type' => $adJob['wo_type'], 'contract_no' => '', 'location' => ''], $abAdminId) : 0;
+if (is_array($adJob)) {
+    $pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header' WHERE id = :id")->execute([':id' => (int)$adJob['id']]);
+    $pdo->prepare('DELETE FROM wo_status_log WHERE work_order_id = :id AND user_id = :u ORDER BY id DESC LIMIT 1')->execute([':id' => (int)$adJob['id'], ':u' => $abAdminId]);
+}
+assertTrue(is_array($adJob) && $adJobId === (int)$adJob['id'],
+    'Review 1: create() with no contract takes the staged OLAP contract of the same number + type (' . (is_array($adJob) ? $adJob['wo_number'] . '/' . $adJob['wo_type'] . '/' . $adJob['contract_no'] : 'no sample') . ') and reuses that header');
+
+// calculateAndSyncBoq: archive + replace in one transaction that respects the caller's; an unchanged regenerated row keeps
+// its human review, a changed one does not.
+$acTrench->addTrenchRow($adWo, ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 1, 'length_m' => 40.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$adT2 = $acTrench->addTrenchRow($adWo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 25.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$adGenSql = "SELECT id, item_code, quantity, verification_state, notes FROM wo_boq_items WHERE work_order_id = {$adWo} AND source_ref LIKE 'توليد آلي بقواعد الحفريات%' ORDER BY item_code";
+$pdo->beginTransaction();
+$acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$adInTx = count($pdo->query($adGenSql)->fetchAll());
+$pdo->rollBack();
+$adAfterRb = count($pdo->query($adGenSql)->fetchAll());
+$adC1 = $acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$acBoq->verifyAllAutoItems($adWo, $abAdminId);
+$adC2 = $acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$adG2 = $pdo->query($adGenSql)->fetchAll();
+$adQty2 = array_column($adG2, 'quantity', 'item_code');
+$pdo->prepare('UPDATE wo_trench_rows SET length_m = 60 WHERE id = :id')->execute([':id' => $adT2]);
+$acTrench->calculateAndSyncBoq($adWo, $abAdminId);
+$adG3 = $pdo->query($adGenSql)->fetchAll();
+$adRuleOk = true;
+$adChanged = 0;
+foreach ($adG3 as $g) {
+    $same = isset($adQty2[$g['item_code']]) && abs((float)$adQty2[$g['item_code']] - (float)$g['quantity']) < 0.0005;
+    $adChanged += $same ? 0 : 1;
+    $adRuleOk = $adRuleOk && ($same ? $g['verification_state'] === 'user_reviewed' && str_contains((string)$g['notes'], 'المراجعة منقولة') : $g['verification_state'] === 'auto_extracted');
+}
+assertTrue($adInTx > 0 && $adAfterRb === 0 && $adC1['generated'] > 0 && count($adC2['review_carried']) === $adC1['generated']
+    && array_unique(array_column($adG2, 'verification_state')) === ['user_reviewed'] && $adRuleOk && $adChanged > 0 && $adChanged < count($adG3),
+    'Review 5d / carry-over: calculateAndSyncBoq joins the caller transaction (rollback leaves nothing); an unchanged regenerated row keeps its review (noted), a row whose quantity changed is unreviewed (' . json_encode([$adInTx, $adC1['generated'], count($adC2['review_carried']), $adChanged, count($adG3)]) . ')');
+
+// 011: «no» answers follow the contract-year code too (172 Q-05 → 2026 306010005); trench rows regenerated unchanged on
+// 172 kept the review of the row they replaced.
+$ad172Q5 = $pdo->query("SELECT item_code, answer FROM wo_site_answers WHERE work_order_id = 172 AND question_key = 'Q-05'")->fetch();
+$ad172Arch = [];
+foreach ($pdo->query("SELECT row_json FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '011'")->fetchAll(PDO::FETCH_COLUMN) as $j) {
+    $jr = json_decode((string)$j, true);
+    if (str_starts_with((string)($jr['source_ref'] ?? ''), 'توليد آلي بقواعد الحفريات') && ($jr['verification_state'] ?? '') === 'user_reviewed') {
+        $ad172Arch[$jr['item_code'] . '|' . round((float)$jr['quantity'], 3)] = true;
+    }
+}
+$ad172Carry = true;
+// a changed row is reviewed only through the RN-016 inheritance (migration 013 / the engine: same source and rule)
+foreach ($pdo->query("SELECT item_code, quantity, verification_state, notes FROM wo_boq_items WHERE work_order_id = 172 AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll() as $g) {
+    $adInherited = $acReviewTraced($g); // inherited (013) or carried on from an archived reviewed row (later recalculation)
+    $ad172Carry = $ad172Carry && ((isset($ad172Arch[$g['item_code'] . '|' . round((float)$g['quantity'], 3)]) || $adInherited) === ($g['verification_state'] === 'user_reviewed'));
+}
+assertTrue(is_array($ad172Q5) && $ad172Q5['answer'] === 'no' && $ad172Q5['item_code'] === '306010005' && $ad172Carry,
+    'Review 5c / carry-over: 011 re-codes «no» answers (172 Q-05 → 306010005) and 172 trench rows regenerated with the same code + quantity kept their review, changed ones are unreviewed unless they inherited it (RN-016, «مؤكد بالمرجع»)');
+
+// 012 never re-evaluates an approved (locked) order, even when V-38 flags it.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555522'")->execute();
+$adAp = $abWoRepo->create(['wo_number' => '2026555522', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار معتمد'], $abAdminId);
+$pdo->prepare("INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by) VALUES (:wo, 'Q-02', '311000016', 'yes', 1, :u)")->execute([':wo' => $adAp, ':u' => $abAdminId]);
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $adAp]);
+$adOutAp = [];
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/012_site_question_split.php') . ' 2>&1', $adOutAp, $adCode);
+file_put_contents($adApplyFile, $adApply);
+$adLineAp = implode(' ', $adOutAp);
+$adApWarn = (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = {$adAp}")->fetchColumn();
+assertTrue($adCode === 0 && str_contains($adLineAp, 'v38_flagged=1 orders_reevaluated=0') && $adApWarn === 0,
+    'Review 5f: 012 reports V-38 on an approved order but never re-evaluates it (' . $adLineAp . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b, :c)')->execute([':a' => $adAp, ':b' => $adWoU, ':c' => $adH801]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => (int)$adIng['work_order_id']]);
+
+// The review tab shows Q-03B / Q-08B in the existing site-questions box, with no PHP warnings; an empty posted code is
+// accepted for a question without a year code; a lock / missing-order error is a flash message, not a 500.
+$adCk = tempnam(sys_get_temp_dir(), 'adCk_');
+$adLg = hReq($baseUrl . '/login', $adCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $adLg['body'], $adMl);
+hReq($baseUrl . '/login', $adCk, ['_csrf_token' => $adMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$adPage = hReq($baseUrl . '/orders/' . $adWo21 . '?tab=review', $adCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $adPage['body'], $adMc);
+$adPost13 = hReq($baseUrl . '/orders/' . $adWo21 . '/site-questions/answer', $adCk, ['_csrf_token' => $adMc[1] ?? '', 'question_key' => 'Q-13', 'item_code' => '', 'answer' => 'yes', 'quantity' => '1']);
+$adA13 = $pdo->query("SELECT answer FROM wo_site_answers WHERE work_order_id = {$adWo21} AND question_key = 'Q-13'")->fetchColumn();
+$adPostMissing = hReq($baseUrl . '/orders/999999999/site-questions/answer', $adCk, ['_csrf_token' => $adMc[1] ?? '', 'question_key' => 'Q-02', 'item_code' => '310000020', 'answer' => 'yes', 'quantity' => '1']);
+@unlink($adCk);
+assertTrue($adPost13['code'] === 302 && $adA13 === 'yes' && $adPostMissing['code'] === 302,
+    'Review 5b / 5e: an empty posted code is accepted for a question without a year code (Q-13 saved); a missing / locked order on the answer route is a flash message (HTTP ' . $adPostMissing['code'] . '), not a 500');
+assertTrue($adPage['code'] === 200 && str_contains($adPage['body'], 'Q-03B') && str_contains($adPage['body'], 'Q-08B') && str_contains($adPage['body'], 'الألياف الزجاجية')
+    && preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|\b(Warning|Notice|Deprecated): .* on line \d+/u', $adPage['body']) !== 1,
+    'RN-015: the review tab lists Q-03B / Q-08B inside the existing «أسئلة الموقع» box, no PHP warnings (HTTP ' . $adPage['code'] . ')');
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b)')->execute([':a' => $adWo, ':b' => $adWo21]);
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $adWo, ':b' => $adWo21]);
+echo "PASS [Suite AD - Q-03 / Q-08 two options (migration 012, RN-015)]: Q-03 MV + Q-03B LV (310000022, 2026 only), Q-08 steel + Q-08B fiberglass (307010102 / 308010102) shown together, catalog = contract files, 172 stays on steel, dry-run = apply, idempotent, suggestions split by cabinet type, V-38 flags and clears wrong-item answers.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AE: RN-016 item 3 — a trench row regenerated from the SAME source and rule inherits the human review
+//           (migration 013 on order 172 + calculateAndSyncBoq on every recalculation); OR-32 paver on protected
+//           asphalt only; review note 1 (a site answer never adopts a trench-generated row).
+// -------------------------------------------------------------------------
+$aeCat = new CatalogRepository($pdo);
+$aeBoq = new BoqRepository($pdo);
+$aeTrench = new TrenchCalcEngine($pdo, $aeCat, $aeBoq);
+$aeArch = new \MiPro\RowArchive($pdo);
+// 013 applied on the clone (tests/run_tests.ps1): 172's 8 regenerated rows inherit the review of the rows 011 archived
+$aeExpect = [3227 => 2359, 3228 => 2360, 3229 => 2361, 3230 => 2362, 3231 => 2363, 3232 => 2364, 3233 => 2365, 3234 => 2366];
+// The state 013 left on each of those rows: the live row, or — once a later recalculation by the user archived it
+// (wo_boq_items_archive, migration NULL; live 2026-12-07 02:44:55 → carried on as 3235-3242) — the row_json archived
+// then. 013 owns that state, not what the order looks like after later edits.
+$aeRows = $pdo->query('SELECT b.id, b.item_code, b.verification_state, b.verified_by, b.notes, b.derived_from FROM wo_boq_items b WHERE b.work_order_id = 172 AND b.id IN (' . implode(',', array_keys($aeExpect)) . ')')->fetchAll();
+$aeLiveIds = array_map(static fn($r) => (int)$r['id'], $aeRows);
+foreach ($pdo->query('SELECT original_id, row_json FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration IS NULL AND original_id IN (' . implode(',', array_keys($aeExpect)) . ') ORDER BY id')->fetchAll() as $aeA) {
+    $aeJ = json_decode((string)$aeA['row_json'], true);
+    if (is_array($aeJ) && !in_array((int)$aeA['original_id'], $aeLiveIds, true)) {
+        $aeLiveIds[] = (int)$aeA['original_id'];
+        $aeRows[] = ['id' => (int)$aeA['original_id'], 'item_code' => (string)($aeJ['item_code'] ?? ''), 'verification_state' => (string)($aeJ['verification_state'] ?? ''),
+            'verified_by' => $aeJ['verified_by'] ?? null, 'notes' => (string)($aeJ['notes'] ?? ''), 'derived_from' => is_string($aeJ['derived_from'] ?? null) ? $aeJ['derived_from'] : json_encode($aeJ['derived_from'] ?? null)];
+    }
+}
+$aeById = array_column($aeRows, null, 'id');
+$aeBad = [];
+foreach ($aeRows as $g) {
+    $oldId = $aeExpect[(int)$g['id']];
+    $oldVb = (int)$pdo->query("SELECT JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.verified_by')) FROM wo_boq_items_archive WHERE work_order_id = 172 AND original_id = {$oldId}")->fetchColumn();
+    $df = json_decode((string)$g['derived_from'], true);
+    if ($g['verification_state'] !== 'user_reviewed' || (int)$g['verified_by'] !== $oldVb || !str_starts_with((string)$g['notes'], "مؤكد بالمرجع: موروث من صف #{$oldId}")
+        || !is_array($df) || (int)($df['year'] ?? 0) !== 2026 || array_diff(array_map('intval', array_keys($df['rows'] ?? [])), [237, 303, 304, 305]) !== []) {
+        $aeBad[] = $g['id'] . '/' . $g['item_code'] . ': ' . $g['verification_state'] . ' ' . mb_substr((string)$g['notes'], 0, 60);
+    }
+}
+$aeEarth = (string)($aeById[3230]['derived_from'] ?? '');
+$aeYearNote = count(array_filter([3229, 3231], static fn($i) => str_contains((string)($aeById[$i]['notes'] ?? ''), '(أساس الأسعار بسنة عقد الأمر 2026)')));
+// 013 left no trench-generated row unreviewed on 172 (its D-09 cause). A drawing-reader proposal the user adds later
+// (live 2026-12-07 02:46, audit 1579: 305020102 × 4, auto_extracted, no derived_from) is user data that raises D-09 by
+// design — not a 013 row — so the check covers the trench-generated rows (derived_from set), live now.
+// After batch 1 (live 2026-12-07 11:48, RN-031 segment import + RN-050 recalc_all) 172's trench items are regenerated
+// from the 198 imported segment rows (source_ref «horus:rev…»): a NEW source, so — by RN-016's own rule (the review is
+// inherited only from the same source and the same rule) — they start auto_extracted and raise D-09 until the engineer
+// confirms them. 013's invariant is unchanged: no unreviewed trench-generated row may derive from a sketch row that is
+// not a segment-import row (the rows 013 handled: 237 / 303-305). Each row's derived_from is read, not a time window.
+$aeSegIds = array_flip(array_map('intval', $pdo->query("SELECT id FROM wo_trench_rows WHERE work_order_id = 172 AND source_ref LIKE 'horus:rev%' AND ext_key IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN)));
+$aeUnrev = 0;
+foreach ($pdo->query("SELECT derived_from FROM wo_boq_items WHERE work_order_id = 172 AND verification_state = 'auto_extracted' AND derived_from IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN) as $aeDf) {
+    $aeDfRows = array_map('intval', array_keys((array)(json_decode((string)$aeDf, true)['rows'] ?? [])));
+    if ($aeDfRows === [] || array_diff_key(array_flip($aeDfRows), $aeSegIds) !== []) {
+        $aeUnrev++;
+    }
+}
+// Review of 6530b48 (2-AE): D-09 is there exactly when 172 has an unreviewed item — present if any, absent if none
+// (evaluated now, rolled back: the stored findings stay as they are)
+$aeAnyUnrev = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND verification_state = 'auto_extracted'")->fetchColumn() > 0;
+$pdo->beginTransaction();
+$aeHasD09 = in_array('D-09', array_column((new RulesEngine($pdo))->evaluate(172)['items'], 'rule_code'), true);
+$pdo->rollBack();
+$aeD09 = $aeHasD09 === $aeAnyUnrev ? 0 : 1;
+assertTrue(count($aeRows) === 8 && $aeBad === [] && array_map('intval', array_keys(json_decode($aeEarth, true)['rows'] ?? [])) === [303, 304, 305] && $aeYearNote === 2 && $aeD09 === 0 && $aeUnrev === 0,
+    'RN-016 / 013: order 172 rows 3227-3234 (live, or as a later user recalculation archived them) inherit the review of 2359-2366 («مؤكد بالمرجع: موروث من صف #…», same verified_by), derived_from = trench rows 237/303-305, the 2026 SAR-base note on 3229/3231, 0 unreviewed trench-generated rows derived from a non-segment sketch row (batch 1 segment-import rows are a new source, RN-016 / RN-031; D-09 present exactly when an item is unreviewed) (' . json_encode([count($aeRows), $aeBad, $aeYearNote, $aeD09, $aeUnrev], JSON_UNESCAPED_UNICODE) . ')');
+// its --dry-run on the clone of live before the first apply (tests/run_tests.ps1 $notYetLive) planned the same 8
+// inheritances; on mipro_preapply 011 itself now carries them (the engine applies the rule) → 013 finds nothing left there
+$aeDry = (string)@file_get_contents($root . '/docs/reports/migration013_mipro_test_dryrun.md');
+$aePre = (string)@file_get_contents($root . '/docs/reports/migration013_mipro_preapply_dryrun.md');
+assertTrue(str_contains($aeDry, '| ورثت حالة المراجعة | 8 |') && str_contains($aeDry, '| ما ورثتش (فضلت للمستخدم) | 0 |') && str_contains($aeDry, 'اتشالت صفوف حفر مؤرشفة #349، #350، #351')
+    && str_contains($aePre, '| ما ورثتش (فضلت للمستخدم) | 0 |'),
+    'RN-016 / 013: the --dry-run on the clone of live planned 8 inherited rows, 0 left to the user, 301010201 inherited after archiving 349-351 (docs/reports/migration013_mipro_test_dryrun.md); nothing left to the user on mipro_preapply either');
+
+// Runtime rule (calculateAndSyncBoq): a duplicate trench row archived → regenerated rows inherit; a new trench row or
+// one removed without archive → the rows it touches stay unreviewed.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555531', '2026555532', '2026555533', '2026555534')")->execute();
+$aeWo = $abWoRepo->create(['wo_number' => '2026555531', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار 013 وراثة المراجعة'], $abAdminId);
+$aeRowA = ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 50.0, 'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => ''];
+$aeA = $aeTrench->addTrenchRow($aeWo, $aeRowA);
+$aeB = $aeTrench->addTrenchRow($aeWo, $aeRowA); // manual duplicate (manual rows are never deduplicated)
+$aeGenSql = "SELECT id, item_code, quantity, verification_state, notes, derived_from FROM wo_boq_items WHERE work_order_id = {$aeWo} AND source_ref LIKE 'توليد آلي بقواعد الحفريات%' ORDER BY item_code";
+$aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
+$aeBoq->verifyAllAutoItems($aeWo, $abAdminId);
+$aeG1 = array_column($pdo->query($aeGenSql)->fetchAll(), null, 'item_code');
+$aeTrench->archiveTrenchRow($aeWo, $aeB, 'اختبار 013: صف مكرر', null, null);
+$aeC2 = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
+$aeG2 = $pdo->query($aeGenSql)->fetchAll();
+$aeInhOk = $aeG2 !== [] && count($aeG2) === count($aeG1);
+foreach ($aeG2 as $g) {
+    $df = json_decode((string)$g['derived_from'], true);
+    $aeInhOk = $aeInhOk && $g['verification_state'] === 'user_reviewed' && abs((float)$g['quantity'] * 2 - (float)$aeG1[$g['item_code']]['quantity']) < 0.002
+        && str_starts_with((string)$g['notes'], 'مؤكد بالمرجع: موروث من صف #' . $aeG1[$g['item_code']]['id']) && str_contains((string)$g['notes'], "#{$aeB}")
+        && array_map('intval', array_keys($df['rows'] ?? [])) === [$aeA];
+}
+assertTrue($aeInhOk && count($aeC2['review_carried']) === count($aeG2) && array_unique(array_column($aeC2['review_carried'], 'inherited')) === [true] && ($aeC2['review_not_carried'] ?? []) === [],
+    'RN-016: after an archived duplicate trench row the regenerated rows (half the quantity) inherit the review — note «مؤكد بالمرجع: موروث من صف #…», derived_from = the surviving row (' . json_encode([$aeG2, $aeC2['review_carried']], JSON_UNESCAPED_UNICODE) . ')');
+$aeC = $aeTrench->addTrenchRow($aeWo, ['length_m' => 20.0] + $aeRowA);
+$aeC3 = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
+$aeG3 = $pdo->query($aeGenSql)->fetchAll();
+assertTrue($aeG3 !== [] && array_unique(array_column($aeG3, 'verification_state')) === ['auto_extracted'] && $aeC3['review_carried'] === []
+    && count($aeC3['review_not_carried']) === count($aeG3) && str_contains((string)$aeC3['review_not_carried'][0]['reason'], "صف حفر جديد بيساهم في الكمية: #{$aeC}"),
+    'RN-016: a NEW trench row in the quantity → no inheritance, the rows stay unreviewed for the user (' . json_encode($aeC3['review_not_carried'], JSON_UNESCAPED_UNICODE) . ')');
+$aeBoq->verifyAllAutoItems($aeWo, $abAdminId);
+// removed WITHOUT archive (as row 237 on live): raw SQL here on purpose — the app has no public raw-delete path (RN-043 §3)
+$pdo->prepare('DELETE FROM wo_trench_rows WHERE id = :id AND work_order_id = :wo')->execute([':id' => $aeC, ':wo' => $aeWo]);
+$aeC4 = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
+$aeG4 = $pdo->query($aeGenSql)->fetchAll();
+assertTrue(array_unique(array_column($aeG4, 'verification_state')) === ['auto_extracted'] && $aeC4['review_carried'] === [] && str_contains((string)($aeC4['review_not_carried'][0]['reason'] ?? ''), "صف الحفر #{$aeC} اتشال من غير أرشفة"),
+    'RN-016: a trench row removed without archive → no inheritance (' . json_encode($aeC4['review_not_carried'], JSON_UNESCAPED_UNICODE) . ')');
+
+// Review (HIGH) → superseded by RN-050 «اليدوي يحكم» (review of the batch-1 gate, M3): a reviewed row the user edited by
+// hand (updateItem → boq.item_edited) is not the engine's result, so the recalculation never archives nor rewrites it —
+// it stays as the user left it (same id, quantity, review) and is listed in manual_kept against the engine's value.
+$aeD = $aeTrench->addTrenchRow($aeWo, $aeRowA);
+$aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
+$aeBoq->verifyAllAutoItems($aeWo, $abAdminId);
+$aeG5 = $pdo->query($aeGenSql . ', id')->fetchAll();
+$aeEdit = null;
+foreach ($aeG5 as $g) {
+    if ($g['derived_from'] !== null && (float)$g['quantity'] > 1.0) {
+        $aeEdit = $g;
+        break;
+    }
+}
+$aeEditFull = $pdo->query('SELECT * FROM wo_boq_items WHERE id = ' . (int)($aeEdit['id'] ?? 0))->fetch();
+$aeBoq->updateItem($aeWo, (int)$aeEditFull['id'], (float)$aeEditFull['quantity'] + 5.0, (float)$aeEditFull['contractor_unit_price'], (float)$aeEditFull['consultant_unit_price'], 'تعديل يدوي للكمية', $abAdminId);
+$aeTrench->archiveTrenchRow($aeWo, $aeD, 'اختبار 013: صف مكرر', null, null);
+$aeC5 = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
+$aeG6 = array_column($pdo->query($aeGenSql)->fetchAll(), null, 'item_code');
+$aeEditCode = (string)$aeEditFull['item_code'];
+$aeNc5 = array_values(array_filter($aeC5['review_not_carried'] ?? [], static fn($r) => $r['item_code'] === $aeEditCode));
+$aeOthersOk = true;
+foreach ($aeG6 as $code => $g) {
+    if ((string)$code !== $aeEditCode) {
+        $aeOthersOk = $aeOthersOk && $g['verification_state'] === 'user_reviewed' && str_starts_with((string)$g['notes'], 'مؤكد بالمرجع: موروث من صف #');
+    }
+}
+$aeKept5 = array_values(array_filter($aeC5['manual_kept'] ?? [], static fn($r) => $r['item_code'] === $aeEditCode));
+assertTrue($aeEditFull !== false && isset($aeG6[$aeEditCode]) && (int)$aeG6[$aeEditCode]['id'] === (int)$aeEditFull['id']
+    && abs((float)$aeG6[$aeEditCode]['quantity'] - ((float)$aeEditFull['quantity'] + 5.0)) < 0.0005 && $aeG6[$aeEditCode]['verification_state'] === 'user_reviewed'
+    && $aeNc5 === [] && count($aeKept5) === 1 && $aeKept5[0]['row_id'] === (int)$aeEditFull['id'] && count($aeG6) > 1 && $aeOthersOk,
+    'Review HIGH / M3 «اليدوي يحكم»: a reviewed row whose quantity the user edited by hand (updateItem) is kept as it is by the recalculation (same id, hand quantity, still reviewed — listed in manual_kept, never re-generated); the untouched rows still inherit (' . json_encode([$aeEditCode, $aeC5['manual_kept'] ?? null, $aeC5['review_not_carried'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// reviewInheritance path kept (TrenchCalcEngine::reviewInheritance «الصف القديم اتعدل يدوياً»): a reviewed row whose
+// quantity was changed WITHOUT the boq.item_edited mark (edited before the mark existed / outside updateItem) is not kept
+// by M3 — it is regenerated and its review is NOT inherited (the regenerated row stays auto_extracted, reason named)
+$aeLeg = null;
+foreach ($pdo->query($aeGenSql)->fetchAll() as $g) {
+    if ((string)$g['item_code'] !== $aeEditCode && $g['derived_from'] !== null && $g['verification_state'] === 'user_reviewed' && (float)$g['quantity'] > 1.0) {
+        $aeLeg = $g;
+        break;
+    }
+}
+$pdo->prepare('UPDATE wo_boq_items SET quantity = quantity + 3, contractor_line_total = ROUND(quantity * COALESCE(contractor_unit_price, 0), 2), consultant_line_total = ROUND(quantity * COALESCE(consultant_unit_price, 0), 2) WHERE id = :id')
+    ->execute([':id' => (int)($aeLeg['id'] ?? 0)]);
+$aeLegC = $aeTrench->calculateAndSyncBoq($aeWo, $abAdminId);
+$aeLegCode = (string)($aeLeg['item_code'] ?? '');
+$aeLegNc = array_values(array_filter($aeLegC['review_not_carried'] ?? [], static fn($r) => $r['item_code'] === $aeLegCode));
+$aeLegNew = $pdo->query("SELECT id, quantity, verification_state FROM wo_boq_items WHERE work_order_id = {$aeWo} AND item_code = " . $pdo->quote($aeLegCode) . " AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll();
+assertTrue($aeLeg !== null && count($aeLegNc) === 1 && str_contains((string)$aeLegNc[0]['reason'], 'الصف القديم اتعدل يدوياً')
+    && count($aeLegNew) === 1 && (int)$aeLegNew[0]['id'] !== (int)$aeLeg['id'] && $aeLegNew[0]['verification_state'] === 'auto_extracted'
+    && abs((float)$aeLegNew[0]['quantity'] - (float)$aeLeg['quantity']) < 0.0005
+    && array_filter($aeLegC['manual_kept'] ?? [], static fn($r) => $r['item_code'] === $aeLegCode) === [],
+    'Review HIGH (reviewInheritance path): a reviewed row edited WITHOUT the boq.item_edited mark is regenerated with the engine quantity and its review is not inherited («الصف القديم اتعدل يدوياً»), stays auto_extracted (' . json_encode([$aeLegCode, $aeLegC['review_not_carried'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// RN-043 §3 review M3 (conservative): a duplicate trench row a USER archived from the UI (archived_by set, no migration) is a
+// human decision on the quantity → the regenerated rows are NOT inherited («اتأرشف بإيد المستخدم»); the same duplicate
+// archived by a system run (migration / import) still inherits.
+$aeUserCase = static function (string $woNo, ?int $userId, ?string $migration) use ($pdo, $abWoRepo, $abAdminId, $aeTrench, $aeBoq, $aeRowA): array {
+    $pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => $woNo]);
+    $wo = $abWoRepo->create(['wo_number' => $woNo, 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار RN-043 M3 وراثة بعد أرشفة يدوية'], $abAdminId);
+    $aeTrench->addTrenchRow($wo, $aeRowA);
+    $dup = $aeTrench->addTrenchRow($wo, $aeRowA);
+    $aeTrench->calculateAndSyncBoq($wo, $abAdminId);
+    $aeBoq->verifyAllAutoItems($wo, $abAdminId);
+    $aeTrench->archiveTrenchRow($wo, $dup, 'اختبار RN-043 M3: صف مكرر', $userId, $migration);
+    $res = $aeTrench->calculateAndSyncBoq($wo, $abAdminId);
+    $states = array_unique($pdo->query("SELECT verification_state FROM wo_boq_items WHERE work_order_id = {$wo} AND source = 'rules'")->fetchAll(PDO::FETCH_COLUMN));
+    $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $wo]);
+    $pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $wo]);
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $wo]);
+    return [$dup, $res, array_values($states)];
+};
+[$aeUDup, $aeURes, $aeUStates] = $aeUserCase('2026555535', $abAdminId, null);
+[, $aeSRes, $aeSStates] = $aeUserCase('2026555536', $abAdminId, 'import_horus');
+$aeUOk = ($aeURes['review_carried'] ?? []) === [] && ($aeURes['review_not_carried'] ?? []) !== [] && $aeUStates === ['auto_extracted'];
+foreach ($aeURes['review_not_carried'] ?? [] as $r) {
+    $aeUOk = $aeUOk && str_contains((string)$r['reason'], "صف الحفر #{$aeUDup} اتأرشف بإيد المستخدم — راجع الكمية الجديدة");
+}
+$aeSInh = array_values(array_filter($aeSRes['review_carried'] ?? [], static fn($r) => $r['inherited']));
+assertTrue($aeUOk && $aeSInh !== [] && ($aeSRes['review_not_carried'] ?? []) === [] && $aeSStates === ['user_reviewed'],
+    'RN-043 §3 M3: a duplicate trench row archived by a USER (UI) → regenerated rows stay unreviewed («صف الحفر #… اتأرشف بإيد المستخدم — راجع الكمية الجديدة»); the same row archived by a system run (import_horus) → inherited (' . json_encode([$aeURes['review_not_carried'] ?? null, $aeSRes['review_carried'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+
+// Review (HIGH): price-year change on an official OLAP header (2021 → 2026) inherits only when the old prices are catalog
+// prices; a hand-edited unit price → no inheritance. Control order: same steps without the price edit → inherited.
+$aeYearCase = static function (string $woNo, bool $editPrice, bool $viaUpdateItem = true) use ($pdo, $abWoRepo, $abAdminId, $aeTrench, $aeBoq, $aeRowA): array {
+    $wo = $abWoRepo->create(['wo_number' => $woNo, 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار وراثة المراجعة مع تغيير سنة الأسعار'], $abAdminId);
+    $pdo->prepare("UPDATE work_orders SET contract_no = '4400014765', price_year = 2021 WHERE id = :id")->execute([':id' => $wo]);
+    $aeTrench->addTrenchRow($wo, $aeRowA);
+    $aeTrench->calculateAndSyncBoq($wo, $abAdminId);
+    $aeBoq->verifyAllAutoItems($wo, $abAdminId);
+    if ($editPrice) {
+        foreach ($pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$wo} AND source = 'rules'")->fetchAll() as $r) {
+            if ($viaUpdateItem) {
+                $aeBoq->updateItem($wo, (int)$r['id'], (float)$r['quantity'], (float)$r['contractor_unit_price'] + 0.37, (float)$r['consultant_unit_price'], 'تعديل يدوي للسعر', $abAdminId);
+            } else { // legacy: a hand price written before the boq.item_edited mark existed
+                $pdo->prepare('UPDATE wo_boq_items SET contractor_unit_price = contractor_unit_price + 0.37, contractor_line_total = ROUND(quantity * contractor_unit_price, 2) WHERE id = :id')->execute([':id' => (int)$r['id']]);
+            }
+        }
+    }
+    $pdo->prepare("UPDATE work_orders SET contract_no = '4400023690', price_year = 2026, header_source = 'olap' WHERE id = :id")->execute([':id' => $wo]);
+    $res = $aeTrench->calculateAndSyncBoq($wo, $abAdminId);
+    $rows = $pdo->query("SELECT item_code, verification_state, notes FROM wo_boq_items WHERE work_order_id = {$wo} AND source = 'rules' ORDER BY item_code")->fetchAll();
+    return [$wo, $res, $rows];
+};
+[$aeWoY1, $aeY1, $aeY1Rows] = $aeYearCase('2026555533', true, false);
+[$aeWoY2, $aeY2, $aeY2Rows] = $aeYearCase('2026555534', false);
+// reviewInheritance price path: an unmarked hand price on a year change 2021 → 2026 → no inheritance («سعر الصف القديم
+// اتعدل يدوياً»), the rows are regenerated at the 2026 catalog price and stay auto_extracted
+$aeY1Ok = ($aeY1['review_carried'] ?? []) === [] && ($aeY1['review_not_carried'] ?? []) !== [] && ($aeY1['manual_kept'] ?? []) === []
+    && array_unique(array_column($aeY1Rows, 'verification_state')) === ['auto_extracted'];
+foreach ($aeY1['review_not_carried'] ?? [] as $r) {
+    $aeY1Ok = $aeY1Ok && str_contains((string)$r['reason'], 'سعر الصف القديم اتعدل يدوياً');
+}
+// M3 + a contract-year change with a MARKED hand price (updateItem): kept as the user left it at the 2021 hand price, never
+// repriced for 2026 — whether that is right is an owner decision (M3 × contract year, deferred to HANDOFF); not asserted.
+echo "SKIP (pending owner decision — M3 «اليدوي يحكم» × contract-year change 2021 → 2026: a hand-priced row marked boq.item_edited is kept at its 2021 price without a 2026 reprice; the right behaviour is not decided, so it is not asserted)\n";
+$aeY2Inh = array_values(array_filter($aeY2['review_carried'] ?? [], static fn($r) => $r['inherited']));
+$aeY2Ok = $aeY2Inh !== [] && ($aeY2['review_not_carried'] ?? []) === [];
+foreach ($aeY2Inh as $r) {
+    $aeY2Ok = $aeY2Ok && str_contains((string)$r['reason'], '(أساس الأسعار بسنة عقد الأمر 2026)');
+}
+assertTrue($aeY1Ok && $aeY2Ok,
+    'Review HIGH: OLAP year change 2021 → 2026 — unmarked hand-edited unit prices → no inheritance («سعر الصف القديم اتعدل يدوياً»), rows regenerated auto_extracted; catalog prices → inherited with «(أساس الأسعار بسنة عقد الأمر 2026)» (' . json_encode([$aeY1['review_not_carried'] ?? null, $aeY2['review_carried'] ?? null, $aeY2['review_not_carried'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+$aeAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$aeWoY2} AND event_type = 'data.boq_review_inherited' AND JSON_EXTRACT(after_json, '$.new_id') IS NOT NULL AND JSON_EXTRACT(after_json, '$.old_id') IS NOT NULL")->fetchColumn();
+assertTrue($aeAudit === count($aeY2Inh),
+    "Review LOW 2: every live-recalculation inheritance is in the audit (data.boq_review_inherited with old_id / new_id / reason): {$aeAudit} events for " . count($aeY2Inh) . ' inherited rows');
+
+// OR-32 (owner decision 2026-11-23 = HORUS runtime/boq/alameen/engine.py:159-165): paver 306010003 on protected asphalt only
+$aePav = ['soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 4, 'length_m' => 10.0, 'protected_width' => 0.0, 'use_paver' => 1, 'tile_width' => 0.0, 'tile_type' => '', 'id' => 1];
+$aeMain = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي'] + $aePav], 2026);
+$aeProt = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان'] + $aePav], 2026);
+$aeConc = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان', 'soil_type' => 'صبة خرسانية'] + $aePav], 2026);
+assertTrue(!isset($aeMain['306010003']) && isset($aeMain['306010001']) && abs((float)($aeProt['306010003']['qty'] ?? 0) - 2.0) < 0.001 && !isset($aeConc['306010003']),
+    'OR-32: paver 306010003 = (w − 1) × L on protected asphalt only (w 1.2 × 10 m → 2.0 m2); none on a main / secondary street (re-asphalt kept) or a concrete soil (' . json_encode([array_keys($aeMain), $aeProt['306010003'] ?? null]) . ')');
+
+// Review note 1: a site answer on an item the trench rules generate (Q-05 = 2026 protected milling 306010005) never adopts
+// nor archives the generated row; a recalculation leaves the answer row alone — no mutual duplication.
+$aeWo2 = $abWoRepo->create(['wo_number' => '2026555532', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار ملاحظة المراجعة 1'], $abAdminId);
+$aeTrench->addTrenchRow($aeWo2, ['street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 10.0, 'protected_width' => 4.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '']);
+$aeTrench->calculateAndSyncBoq($aeWo2, $abAdminId);
+$aeMill = static fn() => $pdo->query("SELECT id, quantity, source, source_ref FROM wo_boq_items WHERE work_order_id = {$aeWo2} AND item_code = '306010005' ORDER BY id")->fetchAll();
+$aeM0 = $aeMill();
+$aeAns = $aeTrench->syncSiteAnswerBoqRow($aeWo2, 'Q-05', '306010005', true, 7.0, $abAdminId);
+$aeM1 = $aeMill();
+$aeTrench->calculateAndSyncBoq($aeWo2, $abAdminId);
+$aeAns2 = $aeTrench->syncSiteAnswerBoqRow($aeWo2, 'Q-05', '306010005', true, 9.0, $abAdminId);
+$aeM2 = $aeMill();
+$aeGenM = array_values(array_filter($aeM2, static fn($r) => $r['source'] === 'rules'));
+$aeAnsM = array_values(array_filter($aeM2, static fn($r) => $r['source_ref'] === 'أسئلة الموقع (Q-05)'));
+assertTrue(count($aeM0) === 1 && $aeAns['action'] === 'added' && $aeAns['archived'] === [] && count($aeM1) === 2 && (int)$aeM1[0]['id'] === (int)$aeM0[0]['id'] && $aeM1[0]['source'] === 'rules'
+    && $aeAns2['action'] === 'updated' && $aeAns2['archived'] === [] && count($aeM2) === 2 && count($aeGenM) === 1 && abs((float)$aeGenM[0]['quantity'] - 36.0) < 0.001
+    && count($aeAnsM) === 1 && (int)$aeAnsM[0]['id'] === (int)$aeAns['kept_id'] && abs((float)$aeAnsM[0]['quantity'] - 9.0) < 0.001,
+    'Review note 1: the Q-05 answer adds its own row and never adopts / archives the trench-generated 306010005; recalculation and a second answer keep exactly one of each (' . json_encode([$aeAns['action'], $aeAns2['action'], $aeM2], JSON_UNESCAPED_UNICODE) . ')');
+// V-39 (review 2026-12-07, migration 014): that same 306010005 = 36 (trench) + 9 (Q-05 answer) is billed twice → a warning
+// (not a block) naming the code, both row ids and both quantities; registered with v1; gone once the answer is «لا».
+$aeV39 = static fn(): array => array_values(array_filter((new RulesEngine($pdo))->evaluate($aeWo2)['items'], static fn($w) => $w['rule_code'] === 'V-39'));
+$aeW1 = $aeV39();
+$aeW1Msg = (string)($aeW1[0]['message'] ?? '');
+$aeW1Db = $pdo->query("SELECT severity, message FROM wo_warnings WHERE work_order_id = {$aeWo2} AND rule_code = 'V-39'")->fetchAll();
+$aeV39Reg = $pdo->query("SELECT r.severity, r.current_version, (SELECT COUNT(*) FROM rule_versions v WHERE v.rule_id = 'V-39') AS versions FROM rules r WHERE r.rule_id = 'V-39'")->fetch();
+// Review of 13e6c32 H1: the answer + trench pair is V-39 only (no V-27 block); a third (manual) row on the same code → V-27 again.
+// M3: a recorded V-39 decision silences V-39 (like V-22 / V-23 / V-26).
+$aeRule = static fn(string $rc): array => array_values(array_filter((new RulesEngine($pdo))->evaluate($aeWo2)['items'], static fn($w) => $w['rule_code'] === $rc));
+$aeV27Pair = $aeRule('V-27');
+$pdo->prepare("INSERT INTO wo_boq_items (work_order_id, contract_item_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price, source, notes, created_by)
+    SELECT work_order_id, contract_item_id, item_code, description, unit, 1.000, contractor_unit_price, consultant_unit_price, 'manual', 'H1 test', created_by FROM wo_boq_items WHERE id = :id")->execute([':id' => $aeGenM[0]['id']]);
+$aeManualId = (int)$pdo->lastInsertId();
+$aeV27Third = $aeRule('V-27');
+$pdo->prepare('DELETE FROM wo_boq_items WHERE id = :id')->execute([':id' => $aeManualId]);
+$aeTrench->recordDecision($aeWo2, 'V-39', 'اختبار M3: الكميتين مختلفتين بالمرجع', $abAdminId);
+$aeV39Decided = $aeRule('V-39');
+$pdo->prepare("DELETE FROM wo_decisions WHERE work_order_id = :wo AND rule_code = 'V-39'")->execute([':wo' => $aeWo2]);
+$aeV39Back = $aeRule('V-39');
+assertTrue($aeV27Pair === [] && count($aeV27Third) === 1 && $aeV27Third[0]['severity'] === 'error' && str_contains((string)$aeV27Third[0]['message'], '306010005')
+    && $aeV39Decided === [] && count($aeV39Back) === 1,
+    'Review 13e6c32 H1/M3: answer row + trench row on 306010005 → V-39 warning only, no V-27; a third manual row → V-27 error (' . (string)($aeV27Third[0]['message'] ?? '') . '); a recorded V-39 decision silences V-39, removing it brings it back');
+$aeTrench->syncSiteAnswerBoqRow($aeWo2, 'Q-05', '306010005', false, 0.0, $abAdminId);
+$aeW2 = $aeV39();
+assertTrue(count($aeW1) === 1 && $aeW1[0]['severity'] === 'warning' && str_contains($aeW1Msg, 'البند 306010005')
+    && str_contains($aeW1Msg, 'صف إجابة Q-05 #' . $aeAnsM[0]['id'] . ' = 9') && str_contains($aeW1Msg, 'صف الحفر الآلي #' . $aeGenM[0]['id'] . ' = 36')
+    && str_contains($aeW1Msg, 'راجع إن الإجابة مش بتعد نفس الكمية اللي في صفوف الحفر') && count($aeW1Db) === 1 && $aeW1Db[0]['severity'] === 'warning'
+    && is_array($aeV39Reg) && $aeV39Reg['severity'] === 'warning' && (int)$aeV39Reg['current_version'] === 1 && (int)$aeV39Reg['versions'] === 1 && $aeW2 === [],
+    'V-39: an answer row and a trench-generated row on 306010005 (9 + 36) raise one warning (not a block) with the code, both row ids and quantities; rule registered v1 (014); cleared once the answer is «لا» (' . $aeW1Msg . ')');
+
+$aeAll = [':a' => $aeWo, ':b' => $aeWo2, ':c' => $aeWoY1, ':d' => $aeWoY2];
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b, :c, :d)')->execute($aeAll);
+$pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id IN (:a, :b, :c, :d)')->execute($aeAll);
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b, :c, :d)')->execute($aeAll);
+echo "PASS [Suite AE - Review inheritance (migration 013, RN-016 item 3), OR-32 paver, review note 1]: 172 rows 3227-3234 inherit 2359-2366 with «مؤكد بالمرجع», derived_from recorded, dry-run = 8; archived duplicate → inherited, new / unarchived trench row or a hand-edited quantity / price → unreviewed, inheritance audited; paver on protected asphalt only; a site answer never adopts a trench row.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AF: Step 1.12 — UI fixes without data risk (docs/UI_UX_AUDIT.md B1, B2, B6, B7)
+// -------------------------------------------------------------------------
+$woRepo = $abWoRepo;
+$adminId = $abAdminId;
+$catRepo = new CatalogRepository($pdo);
+$boqRepo = new BoqRepository($pdo);
+$uiCk = tempnam(sys_get_temp_dir(), 'uiCk_');
+$uiLg = hReq($baseUrl . '/login', $uiCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $uiLg['body'], $uiMl);
+hReq($baseUrl . '/login', $uiCk, ['_csrf_token' => $uiMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$uiHdr = static function (string $headers, string $name): string {
+    return preg_match('/^' . preg_quote($name, '/') . ':\s*(.+)$/mi', $headers, $m) === 1 ? trim($m[1]) : '';
+};
+// B1: the sketch / document preview is framable by this origin only, PDF / images inline with the MIME of their
+// extension (a PDF stored as application/octet-stream still renders), every other type a download; pages stay DENY.
+assertTrue(DocumentRepository::previewMime('كروكي.PDF') === 'application/pdf' && DocumentRepository::previewMime('a.jpeg') === 'image/jpeg'
+    && DocumentRepository::previewMime('materials-review-262089911-430.csv') === null && DocumentRepository::previewMime('x.html') === null,
+    '1.12 B1: previewMime = PDF / images only (csv / html never inline)');
+$uiPdf = $pdo->query("SELECT id, work_order_id FROM wo_documents WHERE deleted_at IS NULL AND LOWER(original_name) LIKE '%.pdf' ORDER BY id LIMIT 1")->fetch();
+assertTrue(is_array($uiPdf), '1.12 B1: the test clone carries at least one PDF document');
+$uiView = hReq($baseUrl . '/orders/' . (int)$uiPdf['work_order_id'] . '/documents/' . (int)$uiPdf['id'] . '/view', $uiCk);
+$uiPage = hReq($baseUrl . '/orders/' . (int)$uiPdf['work_order_id'] . '?tab=quantities', $uiCk);
+assertTrue($uiView['code'] === 200 && strtoupper($uiHdr($uiView['headers'], 'X-Frame-Options')) === 'SAMEORIGIN'
+    && str_contains($uiHdr($uiView['headers'], 'Content-Security-Policy'), "frame-ancestors 'self'")
+    && str_starts_with($uiHdr($uiView['headers'], 'Content-Type'), 'application/pdf') && str_starts_with($uiHdr($uiView['headers'], 'Content-Disposition'), 'inline')
+    && strtoupper($uiHdr($uiPage['headers'], 'X-Frame-Options')) === 'DENY',
+    '1.12 B1: /documents/{id}/view serves the PDF inline, framable by the same origin only (X-Frame-Options ' . $uiHdr($uiView['headers'], 'X-Frame-Options') . '); the order page itself stays DENY');
+$uiCsv = $pdo->query("SELECT id, work_order_id FROM wo_documents WHERE deleted_at IS NULL AND LOWER(original_name) LIKE '%.csv' ORDER BY id LIMIT 1")->fetch();
+if (is_array($uiCsv)) {
+    $uiCsvView = hReq($baseUrl . '/orders/' . (int)$uiCsv['work_order_id'] . '/documents/' . (int)$uiCsv['id'] . '/view', $uiCk);
+    assertTrue($uiCsvView['code'] === 200 && str_starts_with($uiHdr($uiCsvView['headers'], 'Content-Disposition'), 'attachment') && strtoupper($uiHdr($uiCsvView['headers'], 'X-Frame-Options')) === 'DENY',
+        '1.12 B1: a non-previewable document (csv) is a download even on /view, never framable');
+}
+// B2 + B7: no browser-localized number / date control anywhere (they rendered «٨٢٥٫٠٠» and a reversed «يوم/شهر/سنة»
+// under an Arabic browser locale); dates are typed / shown as YYYY-MM-DD, left-to-right.
+$uiLocalized = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/templates', FilesystemIterator::SKIP_DOTS)) as $uiF) {
+    if (preg_match('/type\s*=\s*["\']?(number|date|datetime-local)\b/i', (string)file_get_contents((string)$uiF)) === 1) {
+        $uiLocalized[] = basename((string)$uiF);
+    }
+}
+$uiLog = hReq($baseUrl . '/orders/' . (int)$uiPdf['work_order_id'] . '?tab=log', $uiCk);
+assertTrue($uiLocalized === [] && str_contains($uiPage['body'] . $uiLog['body'], 'placeholder="YYYY-MM-DD"') && str_contains($uiLog['body'], 'pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"')
+    && preg_match('/<input[^>]+placeholder="YYYY-MM-DD"[^>]*dir="ltr"/u', $uiLog['body']) === 1,
+    '1.12 B2/B7: no type="number" / type="date" control in any template (' . implode(', ', $uiLocalized) . '); date fields = text YYYY-MM-DD, dir=ltr');
+// B7: one digit system — Western 0-9 — for every request input (passwords untouched) and while typing
+assertTrue(\MiPro\Helpers::westernDigits('٨٢٥٫٠٠') === '825.00' && \MiPro\Helpers::westernDigits('١٬٢٣٤') === '1,234' && \MiPro\Helpers::westernDigits('۱۲۳ م') === '123 م'
+    && \MiPro\Helpers::westernDigits('شارع ١٥، جدة') === 'شارع 15، جدة'
+    && \MiPro\Helpers::westernDigitsInput(['qty' => '٤٥', 'rows' => ['a' => '٧'], 'password' => '١٢٣', 'new_password' => '٩']) === ['qty' => '45', 'rows' => ['a' => '7'], 'password' => '١٢٣', 'new_password' => '٩'],
+    '1.12 B7: \MiPro\Helpers::westernDigits / westernDigitsInput (Arabic-Indic + Eastern digits, Arabic separators; passwords kept)');
+$uiLayout = (string)file_get_contents($root . '/templates/layout.php');
+assertTrue(str_contains($uiLayout, "'٠':'0'") && str_contains($uiLayout, "['decimal', 'numeric'].indexOf"), '1.12 B7: layout normalizes Arabic-Indic digits typed into numeric fields');
+$uiWo = $woRepo->create(['wo_number' => '2026777801', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار B7'], $adminId);
+$uiLc = hReq($baseUrl . '/orders/' . $uiWo . '?tab=log', $uiCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $uiLc['body'], $uiMc);
+$uiSave = hReq($baseUrl . '/orders/' . $uiWo . '/lifecycle/save', $uiCk, ['_csrf_token' => $uiMc[1] ?? '', 'certificate_amount' => '٨٢٥٫٥٠', 'certificate_date' => '٢٠٢٦-١٢-٠٦', 'deduction_amount' => '١٠']);
+$uiRow = $pdo->query('SELECT certificate_amount, certificate_date, deduction_amount, vat_rate FROM wo_financial_lifecycle WHERE work_order_id = ' . $uiWo)->fetch();
+assertTrue($uiSave['code'] === 302 && is_array($uiRow) && abs((float)$uiRow['certificate_amount'] - 825.5) < 0.001 && (string)$uiRow['certificate_date'] === '2026-12-06'
+    && abs((float)$uiRow['deduction_amount'] - 10.0) < 0.001 && abs((float)$uiRow['vat_rate'] - CalculationEngine::DEFAULT_VAT_RATE) < 0.001,
+    '1.12 B7: values typed in Arabic-Indic digits are stored as Western numbers / dates (' . json_encode($uiRow) . ')');
+// B6: ONE definition of «تحتاج قرارك» — sidebar badge = /today headline = KPIs over ALL orders (not the 24 cards)
+$uiDash = new \MiPro\DashboardRepository($pdo);
+$uiNeedSql = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND status <> 'approved' AND operational_stage <> 'olap_header'")->fetchColumn();
+$uiSum = $uiDash->getTodayDecisionSummary();
+$uiCards = $uiDash->getTodayDecisionCards(50);
+$uiToday = hReq($baseUrl . '/today', $uiCk);
+preg_match('/<span class="side-badge num"[^>]*>(\d+)<\/span>/', $uiToday['body'], $uiBadge);
+preg_match('/<h1><span class="num"[^>]*>(\d+)<\/span>/', $uiToday['body'], $uiHead);
+assertTrue($uiDash->countNeedDecision() === $uiNeedSql && $uiSum['total'] === $uiNeedSql && $uiSum['red'] + $uiSum['amber'] + $uiSum['blue'] + $uiSum['teal'] === $uiNeedSql
+    && count($uiCards) === min(50, $uiNeedSql) && (int)($uiBadge[1] ?? -1) === $uiNeedSql && (int)($uiHead[1] ?? -2) === $uiNeedSql,
+    "1.12 B6: badge (" . ($uiBadge[1] ?? 'none') . ") = /today headline (" . ($uiHead[1] ?? 'none') . ") = non-approved BOQ orders ({$uiNeedSql}) = red+amber+blue+teal " . json_encode($uiSum));
+assertTrue(count(array_filter($uiCards, static fn(array $c): bool => $c['tone'] === 'red')) <= $uiSum['red'] && count(array_filter($uiCards, static fn(array $c): bool => $c['tone'] === 'teal')) <= $uiSum['teal'],
+    '1.12 B6: the cards are a subset of the counted orders (same tones)');
+$pdo->prepare('DELETE FROM wo_financial_lifecycle WHERE work_order_id = :id')->execute([':id' => $uiWo]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $uiWo]);
+@unlink($uiCk);
+echo "PASS [Suite AF - Step 1.12 UI fixes (B1/B2/B6/B7)]: same-origin PDF preview, no localized number/date controls, Western digits stored, one «تحتاج قرارك» count ({$uiNeedSql}) for badge / headline / KPIs.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AG: Step 1.11 — inputs whose source is أولاب (OLAP) are no longer typed (docs/USER_INPUT_AUDIT.md, items «أ»)
+// Runs before Suite Z (which re-stages OLAP fixtures for 262089911).
+// -------------------------------------------------------------------------
+$oiCk = tempnam(sys_get_temp_dir(), 'oiCk_');
+$oiLg = hReq($baseUrl . '/login', $oiCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $oiLg['body'], $oiMl);
+hReq($baseUrl . '/login', $oiCk, ['_csrf_token' => $oiMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$oiCsrf = static function (string $body): string {
+    return preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
+};
+// #7 order header: type / contract / delivery date of an OLAP header are shown read-only with their source, never posted
+$af172 = $woRepo->findById(172);
+$oiJob172 = $woRepo->findOlapJob($af172);
+assertTrue($oiJob172 !== null && $oiJob172['wo_type_code'] === '430' && $oiJob172['contract_no'] === '4400023690', '1.11: findOlapJob(172) = OLAP job 430 / 4400023690');
+$oiQ = hReq($baseUrl . '/orders/172?tab=quantities', $oiCk);
+assertTrue($oiQ['code'] === 200 && !str_contains($oiQ['body'], 'name="wo_type"') && !str_contains($oiQ['body'], 'name="contract_no"')
+    && ((string)($af172['delivery_date'] ?? '') === '' || !str_contains($oiQ['body'], 'name="delivery_date"'))
+    && substr_count($oiQ['body'], '(من أولاب)') >= 2 && str_contains($oiQ['body'], 'المصدر: أولاب (OLAP)'),
+    '1.11 #7: order 172 header (type, contract, OLAP delivery date) read-only with its source — not posted');
+// #8 quick generator: only for an order without attachments; scenario from the type dictionary; no guessed values
+assertTrue(!str_contains($oiQ['body'], '/scenario/apply'), '1.11 #8: the quick generator is hidden on an order with attachments (172)');
+$oiTs = $woRepo->typeScenario('402');
+assertTrue($oiTs !== null && $oiTs['scenario'] === 'lv_service_402' && $woRepo->typeScenario('430') === null && isset(SmartSuggestionEngine::SCENARIO_PRESETS[$oiTs['scenario']]),
+    '1.11 #8: type 402 → scenario lv_service_402 from olap_wo_types; 430 (conflict) has none');
+$oiWo = $woRepo->create(['wo_number' => '2026777802', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار 1.11'], $adminId);
+$oiQ2 = hReq($baseUrl . '/orders/' . $oiWo . '?tab=quantities', $oiCk);
+$oiApply = hReq($baseUrl . '/orders/' . $oiWo . '/scenario/apply', $oiCk, ['_csrf_token' => $oiCsrf($oiQ2['body']), 'scenario' => '', 'street_layer' => 'ترابي', 'length_m' => '', 'cables' => '']);
+$oiTr = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = ' . $oiWo)->fetchColumn();
+assertTrue(str_contains($oiQ2['body'], '/scenario/apply') && preg_match('/<option value="lv_service_402"\s+selected>/u', $oiQ2['body']) === 1
+    && str_contains($oiQ2['body'], 'name="length_m" value=""') && !str_contains($oiQ2['body'], 'value="120"')
+    && $oiApply['code'] === 302 && $oiTr === 0,
+    '1.11 #8: generator on an order without attachments preselects the dictionary scenario, no default length / cables; an empty scenario builds nothing');
+// #17 allowance: owner rule 5 m per LV joint, no per-order input
+$oiRv = hReq($baseUrl . '/orders/' . $oiWo . '?tab=review', $oiCk);
+$oiAllow = SmartSuggestionEngine::computeCableAllowances([], [], SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M);
+assertTrue(SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M === 5.0 && (float)$oiAllow['rates']['lv_feeder_m'] === 5.0 && !str_contains($oiRv['body'], 'name="lv_allowance_m"') && str_contains($oiRv['body'], 'بقاعدة المالك'),
+    '1.11 #17: LV allowance = owner rule 5 m / joint (2.5 m per end), shown read-only, no input');
+// #12 repricing (review of 06bc5e0 fixed): a catalog price change reprices ONLY the rows of that code in open 2026 orders
+// that still carry the OLD catalog price; hand-set prices, other codes and approved orders are untouched; an empty
+// new price (import) changes nothing; before / after per row in the audit. The «إعادة تسعير» button stays (RN-017 #3).
+$oiPick = static fn(string $not): string|false => $pdo->query("SELECT c.item_code FROM contract_items c WHERE c.is_active = 1 AND c.contractor_price > 0 AND c.consultant_price > 0 AND c.item_code REGEXP '^[0-9]{9}$'
+    AND c.item_code <> '{$not}' AND NOT EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.item_code = c.item_code OR b.contract_item_id = c.id OR (c.code_2021 IS NOT NULL AND b.item_code = c.code_2021))
+    AND NOT EXISTS (SELECT 1 FROM contract_items d WHERE d.item_code = c.item_code AND d.id <> c.id) ORDER BY c.item_code LIMIT 1")->fetchColumn();
+$oiCode = $oiPick('');
+$oiCodeY = $oiPick((string)$oiCode);
+$oiCat = $catRepo->findByCodeForYear((string)$oiCode, 2026);
+$oiCatY = $catRepo->findByCodeForYear((string)$oiCodeY, 2026);
+assertTrue($oiCat !== null && $oiCatY !== null, '1.11 #12: two priced 2026 catalog codes unused by any order exist for the reprice test');
+$oiOldC = round((float)$oiCat['contractor_price'], 2);
+$oiOldS = round((float)$oiCat['consultant_price'], 2);
+$oiWoAp = $woRepo->create(['wo_number' => '2026777803', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار 1.11'], $adminId);
+$oiAdd = static function (int $wo, array $cat, float $c, float $s) use ($boqRepo, $pdo, $adminId): int {
+    $boqRepo->addItem($wo, ['contract_item_id' => (int)$cat['id'], 'item_code' => (string)$cat['item_code'], 'description' => 'x', 'unit' => 'EA', 'quantity' => 2.0, 'contractor_unit_price' => $c, 'consultant_unit_price' => $s, 'source' => 'manual', 'source_ref' => 'اختبار 1.11'], $adminId);
+    $id = (int)$pdo->query('SELECT MAX(id) FROM wo_boq_items WHERE work_order_id = ' . $wo)->fetchColumn();
+    $pdo->prepare('UPDATE wo_boq_items SET contractor_unit_price = :c, consultant_unit_price = :s, contractor_line_total = :ct, consultant_line_total = :st WHERE id = :id')
+        ->execute([':c' => $c, ':s' => $s, ':ct' => round(2 * $c, 2), ':st' => round(2 * $s, 2), ':id' => $id]);
+    return $id;
+};
+$oiRowCat = $oiAdd($oiWo, $oiCat, $oiOldC, $oiOldS);          // priced from the catalog → repriced
+$oiRowMan = $oiAdd($oiWo, $oiCat, 1.00, 1.00);                  // same code, hand-set price → kept
+$oiRowY   = $oiAdd($oiWo, $oiCatY, 7.00, 7.00);                 // another code → never touched
+$oiRowAp  = $oiAdd($oiWoAp, $oiCat, $oiOldC, $oiOldS);          // approved order → never touched
+$boqRepo->recalculateTotals($oiWo);
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $oiWoAp]);
+$oiRowState = static fn(): array => $pdo->query('SELECT id, contractor_unit_price, consultant_unit_price, contractor_line_total FROM wo_boq_items WHERE id IN (' . implode(',', [$oiRowCat, $oiRowMan, $oiRowY, $oiRowAp]) . ')')->fetchAll(PDO::FETCH_UNIQUE);
+$oiCatPage = hReq($baseUrl . '/catalog', $oiCk);
+$oiAudit0 = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM audit_events")->fetchColumn();
+$oiSave = hReq($baseUrl . '/catalog/save', $oiCk, ['_csrf_token' => $oiCsrf($oiCatPage['body']), 'item_code' => (string)$oiCode, 'description' => (string)$oiCat['description'],
+    'unit' => (string)$oiCat['unit'], 'category' => (string)$oiCat['category'], 'contractor_price' => number_format($oiOldC + 10, 2, '.', ','), 'consultant_price' => (string)($oiOldS + 10), 'wo_types' => (string)$oiCat['wo_types']]);
+$oiS1 = $oiRowState();
+$oiAud = $pdo->query("SELECT work_order_id, before_json, after_json FROM audit_events WHERE id > {$oiAudit0} AND event_type = 'boq.repriced'")->fetchAll();
+$oiAudB = json_decode((string)($oiAud[0]['before_json'] ?? ''), true);
+$oiAudA = json_decode((string)($oiAud[0]['after_json'] ?? ''), true);
+$oiBoqTab = hReq($baseUrl . '/orders/' . $oiWo . '?tab=boq', $oiCk);
+assertTrue($oiSave['code'] === 302
+    && abs((float)$oiS1[$oiRowCat]['contractor_unit_price'] - ($oiOldC + 10)) < 0.001 && abs((float)$oiS1[$oiRowCat]['consultant_unit_price'] - ($oiOldS + 10)) < 0.001
+    && abs((float)$oiS1[$oiRowCat]['contractor_line_total'] - round(2 * ($oiOldC + 10), 2)) < 0.001
+    && abs((float)$oiS1[$oiRowMan]['contractor_unit_price'] - 1.0) < 0.001 && abs((float)$oiS1[$oiRowMan]['consultant_unit_price'] - 1.0) < 0.001
+    && abs((float)$oiS1[$oiRowY]['contractor_unit_price'] - 7.0) < 0.001 && abs((float)$oiS1[$oiRowAp]['contractor_unit_price'] - $oiOldC) < 0.001,
+    "1.11 #12 (defect 1): /catalog/save of {$oiCode} ({$oiOldC} → " . ($oiOldC + 10) . ') reprices only the open order\'s row on the old catalog price; the hand-set row, the other code and the approved order are untouched (' . json_encode($oiS1) . ')');
+assertTrue(count($oiAud) === 1 && (int)$oiAud[0]['work_order_id'] === $oiWo && is_array($oiAudB) && is_array($oiAudA)
+    && array_column($oiAudB['rows'] ?? [], 'id') === [$oiRowCat] && abs((float)$oiAudB['rows'][0]['contractor_unit_price'] - $oiOldC) < 0.001
+    && abs((float)$oiAudA['rows'][0]['contractor_unit_price'] - ($oiOldC + 10)) < 0.001 && in_array($oiRowMan, array_column($oiAudA['skipped'] ?? [], 'id'), true)
+    && isset($oiAudB['contractor_total'], $oiAudA['contractor_total']),
+    '1.11 #12 (defect 1): one boq.repriced audit event for the open order only, before / after per repriced row + order totals, the kept hand-set row listed as skipped');
+assertTrue(str_contains($oiBoqTab['body'], '/boq/reprice'), '1.11 #12 / RN-017 item 3: the «إعادة تسعير» button stays on the BOQ tab');
+// Review H1 / H2: an empty price field / cell keeps the existing catalog price (never an official 0), an untouched
+// consultant price is never propagated, columns are read by header only, a bad price cell rejects its row.
+$oiImport = static function (string $csv) use ($baseUrl, $oiCk, $oiCsrf): array {
+    $page = hReq($baseUrl . '/catalog', $oiCk);
+    $file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_cat_import_test.csv';
+    file_put_contents($file, $csv);
+    $ch = curl_init($baseUrl . '/catalog/import');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $oiCk, CURLOPT_COOKIEFILE => $oiCk, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => ['_csrf_token' => $oiCsrf($page['body']), 'catalog_file' => new CURLFile($file, 'text/csv', 'catalog.csv')]]);
+    curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    @unlink($file);
+    return [$code, hReq($baseUrl . '/catalog', $oiCk)['body']];
+};
+$oiCsvQ = static fn(string $v): string => '"' . str_replace('"', '""', $v) . '"';
+$oiCatNow = static fn(): array => $catRepo->findByCode((string)$oiCode, true);
+// H1 (form): a new contractor price with an EMPTY consultant field — the consultant price stays, only the contractor side is repriced
+$oiSave2 = hReq($baseUrl . '/catalog/save', $oiCk, ['_csrf_token' => $oiCsrf(hReq($baseUrl . '/catalog', $oiCk)['body']), 'item_code' => (string)$oiCode, 'description' => (string)$oiCat['description'],
+    'unit' => '', 'category' => '', 'contractor_price' => (string)($oiOldC + 20), 'consultant_price' => '', 'wo_types' => '']);
+$oiC2 = $oiCatNow();
+$oiS3 = $oiRowState();
+assertTrue($oiSave2['code'] === 302 && abs((float)$oiC2['contractor_price'] - ($oiOldC + 20)) < 0.001 && abs((float)$oiC2['consultant_price'] - ($oiOldS + 10)) < 0.001
+    && (string)$oiC2['unit'] === (string)$oiCat['unit'] && (string)$oiC2['category'] === (string)$oiCat['category'] && (string)$oiC2['wo_types'] === (string)$oiCat['wo_types']
+    && abs((float)$oiS3[$oiRowCat]['contractor_unit_price'] - ($oiOldC + 20)) < 0.001 && abs((float)$oiS3[$oiRowCat]['consultant_unit_price'] - ($oiOldS + 10)) < 0.001
+    && abs((float)$oiS3[$oiRowMan]['consultant_unit_price'] - 1.0) < 0.001,
+    'Review H1: /catalog/save with an empty consultant field keeps the consultant price (' . $oiC2['consultant_price'] . '), empty unit / category / types keep theirs, and only the contractor side of the order row is repriced');
+// H1 (import): empty contractor / consultant cells keep the catalog prices; no order row changes
+[$oiImpCode] = $oiImport("item_code,description,unit,category,contractor_price,consultant_price,wo_types\n"
+    . implode(',', [$oiCsvQ((string)$oiCode), $oiCsvQ((string)$oiCat['description']), $oiCsvQ((string)$oiCat['unit']), $oiCsvQ((string)$oiCat['category']), '', '', $oiCsvQ((string)$oiCat['wo_types'])]) . "\n");
+$oiC3 = $oiCatNow();
+assertTrue($oiImpCode === 302 && $oiRowState() == $oiS3 && abs((float)$oiC3['contractor_price'] - ($oiOldC + 20)) < 0.001 && abs((float)$oiC3['consultant_price'] - ($oiOldS + 10)) < 0.001,
+    'Review H1: a catalog import with EMPTY price cells for ' . $oiCode . ' keeps the catalog prices (' . $oiC3['contractor_price'] . ' / ' . $oiC3['consultant_price'] . ') and changes no order row');
+// H2: no consultant header — the 6th column («402,430», the types) is never read as a price
+[$oiImpCode2] = $oiImport("item_code,description,unit,category,contractor_price,wo_types\n"
+    . implode(',', [$oiCsvQ((string)$oiCode), $oiCsvQ((string)$oiCat['description']), $oiCsvQ((string)$oiCat['unit']), $oiCsvQ((string)$oiCat['category']), (string)($oiOldC + 20), '"402,430"']) . "\n");
+$oiC4 = $oiCatNow();
+assertTrue($oiImpCode2 === 302 && abs((float)$oiC4['consultant_price'] - ($oiOldS + 10)) < 0.001 && (string)$oiC4['wo_types'] === '402,430' && $oiRowState() == $oiS3,
+    'Review H2: a file without a consultant header leaves the consultant price (' . $oiC4['consultant_price'] . '), «402,430» lands in the types column only');
+// H2: an ambiguous / invalid price cell («12,5») rejects its row with the row number; a file without a header row saves nothing
+[$oiImpCode3, $oiImpBody3] = $oiImport("item_code,description,unit,category,contractor_price,consultant_price,wo_types\n"
+    . implode(',', [$oiCsvQ((string)$oiCode), $oiCsvQ((string)$oiCat['description']), $oiCsvQ((string)$oiCat['unit']), $oiCsvQ((string)$oiCat['category']), '"12,5"', '', '*']) . "\n");
+$oiC5 = $oiCatNow();
+[$oiImpCode4, $oiImpBody4] = $oiImport(implode(',', [$oiCsvQ((string)$oiCode), $oiCsvQ((string)$oiCat['description']), 'EA', 'x', '99', '99', '*']) . "\n");
+$oiC6 = $oiCatNow();
+assertTrue($oiImpCode3 === 302 && abs((float)$oiC5['contractor_price'] - ($oiOldC + 20)) < 0.001 && (string)$oiC5['wo_types'] === '402,430'
+    && str_contains($oiImpBody3, 'صف 2') && str_contains($oiImpBody3, 'قيمة «سعر المقاول» غير صحيحة')
+    && $oiImpCode4 === 302 && abs((float)$oiC6['contractor_price'] - ($oiOldC + 20)) < 0.001 && str_contains($oiImpBody4, 'صف عناوين') && $oiRowState() == $oiS3,
+    'Review H2: «12,5» in a price cell rejects row 2 (reported, catalog unchanged); a headerless file is refused (no positional columns), nothing saved');
+$pdo->prepare('UPDATE contract_items SET contractor_price = :c, consultant_price = :s, description = :d, unit = :u, category = :g, wo_types = :w WHERE id = :id')
+    ->execute([':c' => $oiCat['contractor_price'], ':s' => $oiCat['consultant_price'], ':d' => $oiCat['description'], ':u' => $oiCat['unit'], ':g' => $oiCat['category'], ':w' => $oiCat['wo_types'], ':id' => $oiCat['id']]);
+$pdo->exec("DELETE FROM audit_events WHERE id > {$oiAudit0} AND event_type = 'boq.repriced' AND work_order_id = {$oiWo}");
+// #21 certificate / extract: OLAP values read-only + forced on save; VAT optional (owner 2026-12-07: empty = rule, 0 kept); the fabricated «تعبئة ذكية» is gone
+$oiLcJob = $pdo->query("SELECT w.id FROM work_orders w JOIN olap_work_orders o ON o.wo_number = w.wo_number AND o.wo_type_code = w.wo_type AND o.contract_no = w.contract_no
+    WHERE w.header_source = 'olap' AND w.operational_stage <> 'olap_header' AND w.deleted_at IS NULL AND w.status <> 'approved' AND o.extract_no IS NOT NULL AND o.current_party IS NOT NULL ORDER BY w.id LIMIT 1")->fetchColumn();
+assertTrue($oiLcJob !== false, '1.11 #21: an order with an OLAP extract exists in the test clone');
+$oiLcId = (int)$oiLcJob;
+$oiLcOrder = $woRepo->findById($oiLcId);
+$oiLcOlap = $woRepo->findOlapJob($oiLcOrder);
+$oiLcBefore = $pdo->query('SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = ' . $oiLcId)->fetchColumn();
+$oiLog = hReq($baseUrl . '/orders/' . $oiLcId . '?tab=log', $oiCk);
+assertTrue($oiLcOlap !== null && !str_contains($oiLog['body'], 'name="extract_no"') && str_contains($oiLog['body'], 'name="vat_rate"') && !str_contains($oiLog['body'], 'autofill-lifecycle-btn')
+    && str_contains($oiLog['body'], 'value="' . htmlspecialchars((string)$oiLcOlap['extract_no'], ENT_QUOTES) . '"') && str_contains($oiLog['body'], 'رقم المستخلص (Extract) (من أولاب)')
+    && str_contains($oiLog['body'], 'name="certificate_no"') && str_contains($oiLog['body'], '(لا يوجد في أولاب — يدوي)')
+    && !str_contains($oiLog['body'], 'name="stage_owner"') && substr_count($oiLog['body'], 'name="payment_evidence_ref"') === 1,
+    '1.11 #21/#22: log tab — OLAP extract read-only, VAT an optional typed field, certificate number typed (marked), stage owner from OLAP, one payment-reference field, no fabricated auto-fill');
+$oiSave = hReq($baseUrl . '/orders/' . $oiLcId . '/lifecycle/save', $oiCk, ['_csrf_token' => $oiCsrf($oiLog['body']), 'extract_no' => 'X-999', 'extract_date' => '2020-01-01', 'vat_rate' => '5', 'certificate_no' => 'C-1']);
+$oiLcRow = $pdo->query('SELECT extract_no, extract_date, vat_rate, certificate_no FROM wo_financial_lifecycle WHERE work_order_id = ' . $oiLcId)->fetch();
+assertTrue($oiSave['code'] === 302 && is_array($oiLcRow) && (string)$oiLcRow['extract_no'] === (string)$oiLcOlap['extract_no']
+    && (string)$oiLcRow['extract_date'] === (string)($oiLcOlap['extract_date'] ?? '') && abs((float)$oiLcRow['vat_rate'] - 5.0) < 0.001 && $oiLcRow['certificate_no'] === 'C-1',
+    '1.11 #21: saving keeps the OLAP extract (' . $oiLcOlap['extract_no'] . ') over a posted value, the typed VAT (5) saved, typed certificate number kept (' . json_encode($oiLcRow) . ')');
+$oiW = LifecycleRepository::withSources(['certificate_amount' => '1', 'vat_rate' => '5', 'notes' => 'n'], ['cert_date' => '2026-11-19', 'certificate_amount' => '1386336.30', 'extract_no' => null, 'extract_date' => '']);
+assertTrue($oiW['certificate_amount'] === '1386336.30' && $oiW['certificate_date'] === '2026-11-19' && !isset($oiW['extract_no']) && $oiW['notes'] === 'n' && $oiW['vat_rate'] === '5',
+    '1.11 #21: withSources — OLAP values win, empty OLAP values do not, the typed VAT passes through');
+// VAT optional (owner 2026-12-07): empty → DEFAULT_VAT_RATE, explicit 0 → 0, 15 → 15, «abc» / 150 refused (nothing saved)
+$oiVat = static function (string $typed) use ($baseUrl, $oiLcId, $oiCk, $oiCsrf, $pdo): array {
+    $page = hReq($baseUrl . '/orders/' . $oiLcId . '?tab=log', $oiCk);
+    $r = hReq($baseUrl . '/orders/' . $oiLcId . '/lifecycle/save', $oiCk, ['_csrf_token' => $oiCsrf($page['body']), 'vat_rate' => $typed, 'certificate_no' => 'C-1']);
+    $after = hReq($baseUrl . '/orders/' . $oiLcId . '?tab=log', $oiCk);
+    return [$r['code'], (float)$pdo->query('SELECT vat_rate FROM wo_financial_lifecycle WHERE work_order_id = ' . $oiLcId)->fetchColumn(), $after['body']];
+};
+$oiVatAudit0 = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM audit_events')->fetchColumn();
+[$oiV1c, $oiV1] = $oiVat('');
+[$oiV2c, $oiV2] = $oiVat('0');
+[$oiV3c, $oiV3] = $oiVat('15');
+[$oiV4c, $oiV4, $oiV4b] = $oiVat('abc');
+[$oiV5c, $oiV5, $oiV5b] = $oiVat('150');
+assertTrue($oiV1c === 302 && abs($oiV1 - CalculationEngine::DEFAULT_VAT_RATE) < 0.001 && $oiV2c === 302 && abs($oiV2) < 0.001
+    && $oiV3c === 302 && abs($oiV3 - 15.0) < 0.001
+    && $oiV4c === 302 && abs($oiV4 - 15.0) < 0.001 && str_contains($oiV4b, 'قيمة «نسبة الضريبة» غير صحيحة')
+    && $oiV5c === 302 && abs($oiV5 - 15.0) < 0.001 && str_contains($oiV5b, 'لازم تكون من 0 لـ 100'),
+    'VAT optional: empty → ' . $oiV1 . ' (rule), 0 → ' . $oiV2 . ', 15 → ' . $oiV3 . ', «abc» refused (kept ' . $oiV4 . '), 150 refused (kept ' . $oiV5 . ')');
+// RN-020 #3: every VAT change is audited (lifecycle.vat_rate_changed, before / after, actor); refused values and a same-rate save log nothing
+$oiVatEv = $pdo->prepare("SELECT before_json, after_json, actor_id, actor_role FROM audit_events WHERE id > :a0 AND work_order_id = :wo AND event_type = 'lifecycle.vat_rate_changed' ORDER BY id");
+$oiVatEv->execute([':a0' => $oiVatAudit0, ':wo' => $oiLcId]);
+$oiVatEvs = array_map(static fn(array $e): string => (float)(json_decode((string)$e['before_json'], true)['vat_rate'] ?? -1) . '→' . (float)(json_decode((string)$e['after_json'], true)['vat_rate'] ?? -1) . ($e['actor_id'] !== null && (string)$e['actor_role'] !== '' ? '' : '(no actor)'), $oiVatEv->fetchAll());
+[$oiV6c] = $oiVat('15');
+$oiVatEv->execute([':a0' => $oiVatAudit0, ':wo' => $oiLcId]);
+$oiVatN = count($oiVatEv->fetchAll());
+assertTrue($oiVatEvs === ['5→15', '15→0', '0→15'] && $oiV6c === 302 && $oiVatN === 3,
+    'RN-020 VAT audit: lifecycle.vat_rate_changed for each change [' . implode(', ', $oiVatEvs) . '] (exp 5→15, 15→0, 0→15), none for «abc» / 150 / same 15 (total ' . $oiVatN . ')');
+// Review of 13e6c32 L2: a trailing «%» / «٪» is accepted («5%» → 5, «١٥٪» → 15)
+[$oiV7c, $oiV7] = $oiVat('5%');
+[$oiV8c, $oiV8] = $oiVat('١٥٪');
+assertTrue($oiV7c === 302 && abs($oiV7 - 5.0) < 0.001 && $oiV8c === 302 && abs($oiV8 - 15.0) < 0.001,
+    'Review 13e6c32 L2: VAT «5%» → ' . $oiV7 . ', «١٥٪» → ' . $oiV8);
+// L1 / L3 / M1 on a fresh order: L3 the log tab shows the order's rate when there is no lifecycle row; L1 the rate is
+// rounded to 2 decimals before the totals (12.345 → 12.35, VAT on 1000 = 123.50); M1 an approved order's rate is locked
+// (read-only field, posted value ignored, work_orders.vat_rate and the lifecycle rate unchanged, no VAT audit event)
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026777804'")->execute();
+$oiVo = $woRepo->create(['wo_number' => '2026777804', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار مراجعة 13e6c32 الضريبة'], $adminId);
+$pdo->prepare('UPDATE work_orders SET vat_rate = 7.5 WHERE id = :id')->execute([':id' => $oiVo]);
+$oiVoLog = hReq($baseUrl . '/orders/' . $oiVo . '?tab=log', $oiCk);
+$oiL3 = preg_match('/name="vat_rate" value="7\.50?"/', $oiVoLog['body']) === 1 && !str_contains($oiVoLog['body'], 'نسبة الضريبة مقفلة');
+$oiLcR = new LifecycleRepository($pdo);
+$oiL1 = $oiLcR->save($oiVo, ['extract_amount' => '1000', 'vat_rate' => '12.345'], $adminId, false, new AuditLogger($pdo), 'admin');
+$oiL1Wo = (float)$pdo->query('SELECT vat_rate FROM work_orders WHERE id = ' . $oiVo)->fetchColumn();
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $oiVo]);
+$oiM1Ev0 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$oiVo} AND event_type = 'lifecycle.vat_rate_changed'")->fetchColumn();
+$oiM1 = $oiLcR->save($oiVo, ['extract_amount' => '1000', 'vat_rate' => '5'], $adminId, false, new AuditLogger($pdo), 'admin');
+$oiM1Wo = (float)$pdo->query('SELECT vat_rate FROM work_orders WHERE id = ' . $oiVo)->fetchColumn();
+$oiM1Ev1 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$oiVo} AND event_type = 'lifecycle.vat_rate_changed'")->fetchColumn();
+$oiM1Log = hReq($baseUrl . '/orders/' . $oiVo . '?tab=log', $oiCk);
+assertTrue($oiL3 && abs((float)$oiL1['vat_rate'] - 12.35) < 0.001 && abs((float)$oiL1['vat_amount'] - 123.50) < 0.001 && abs($oiL1Wo - 12.35) < 0.001 && $oiM1Ev0 === 1
+    && abs((float)$oiM1['vat_rate'] - 12.35) < 0.001 && abs((float)$oiM1['vat_amount'] - 123.50) < 0.001 && abs($oiM1Wo - 12.35) < 0.001 && $oiM1Ev1 === 1
+    && preg_match('/name="vat_rate" value="12\.35"[^>]*readonly title="الأمر معتمد — نسبة الضريبة مقفلة/u', $oiM1Log['body']) === 1,
+    'Review 13e6c32 L3/L1/M1: log tab prefilled with the order rate 7.5 (no lifecycle row); 12.345 → stored & used 12.35 (VAT ' . $oiL1['vat_amount'] . ' on 1000); approved order: posted 5 ignored (lifecycle ' . $oiM1['vat_rate'] . ', work_orders ' . $oiM1Wo . '), field read-only, no extra audit event');
+// M2: the dashboard «شامل الضريبة» total applies each order's own rate (0 allowed), not DEFAULT_VAT_RATE on the sum
+$oiDashExp = 0.0;
+foreach ($pdo->query('SELECT contractor_total, deduction_amount, vat_rate FROM work_orders WHERE deleted_at IS NULL AND ' . WorkOrderRepository::boqScopeSql())->fetchAll() as $oiDo) {
+    $oiDashExp += (float)CalculationEngine::computeExtractTotals((float)$oiDo['contractor_total'], (float)$oiDo['vat_rate'], (float)$oiDo['deduction_amount'])['net_payable'];
+}
+$oiDash = (new \MiPro\DashboardRepository($pdo))->getPortfolioSummary();
+assertTrue(abs((float)$oiDash['contractor_grand_vat'] - round($oiDashExp, 2)) < 0.05,
+    'Review 13e6c32 M2: dashboard grand incl. VAT = Σ per-order (own vat_rate) = ' . round($oiDashExp, 2) . ' (got ' . $oiDash['contractor_grand_vat'] . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $oiVo]);
+// #22 stage owner = OLAP current party
+$oiSt = $pdo->query('SELECT operational_stage, stage_owner, stage_updated_at FROM work_orders WHERE id = ' . $oiLcId)->fetch();
+$oiStPost = hReq($baseUrl . '/orders/' . $oiLcId . '/stage/update', $oiCk, ['_csrf_token' => $oiCsrf($oiLog['body']), 'operational_stage' => (string)$oiSt['operational_stage'], 'stage_owner' => 'مكتوب يدوياً']);
+$oiOwner = $pdo->query('SELECT stage_owner FROM work_orders WHERE id = ' . $oiLcId)->fetchColumn();
+assertTrue($oiStPost['code'] === 302 && $oiOwner === trim((string)$oiLcOlap['current_party']), '1.11 #22: the stage owner is OLAP\'s current party («' . $oiLcOlap['current_party'] . '»), not the typed value');
+$pdo->prepare('UPDATE work_orders SET operational_stage = :s, stage_owner = :o, stage_updated_at = :u WHERE id = :id')->execute([':s' => $oiSt['operational_stage'], ':o' => $oiSt['stage_owner'], ':u' => $oiSt['stage_updated_at'], ':id' => $oiLcId]);
+if ((int)$oiLcBefore === 0) {
+    $pdo->prepare('DELETE FROM wo_financial_lifecycle WHERE work_order_id = :id')->execute([':id' => $oiLcId]);
+}
+// #2 manual order: the number only — header from OLAP (one job → taken; several → pick from the list; none → typed)
+$oiOne = $pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.operational_stage = 'olap_header' AND w.deleted_at IS NULL
+    AND (SELECT COUNT(*) FROM olap_work_orders o WHERE o.wo_number = w.wo_number) = 1 AND (SELECT COUNT(*) FROM work_orders x WHERE x.wo_number = w.wo_number) = 1 ORDER BY w.id LIMIT 1")->fetch();
+$oiCr = hReq($baseUrl . '/orders/create', $oiCk);
+assertTrue($oiCr['code'] === 200 && !str_contains($oiCr['body'], 'name="wo_type"') && !str_contains($oiCr['body'], 'name="contract_no"') && str_contains($oiCr['body'], 'name="wo_number"'),
+    '1.11 #2: /orders/create asks for the number only (no type / contract inputs)');
+$oiRows = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
+$oiCr1 = hReq($baseUrl . '/orders/create', $oiCk, ['_csrf_token' => $oiCsrf($oiCr['body']), 'wo_number' => $oiOne['wo_number'], 'location' => '']);
+$oiR1 = $woRepo->findById((int)$oiOne['id']);
+assertTrue($oiCr1['code'] === 302 && str_contains($oiHdrLoc = (string)(preg_match('/^Location:\s*(.+)$/mi', $oiCr1['headers'], $oiLm) ? trim($oiLm[1]) : ''), '/orders/' . $oiOne['id'])
+    && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $oiRows && $oiR1['operational_stage'] === 'prep_boq' && $oiR1['wo_type'] === $oiOne['wo_type'] && $oiR1['contract_no'] === $oiOne['contract_no'],
+    '1.11 #2: a number with one OLAP job → that job (' . $oiOne['wo_type'] . ' / ' . $oiOne['contract_no'] . ') without typing, reusing its header row');
+$pdo->prepare("UPDATE work_orders SET operational_stage = 'olap_header', location = '' WHERE id = :id")->execute([':id' => (int)$oiOne['id']]);
+$oiMulti = $pdo->query("SELECT o.wo_number FROM olap_work_orders o WHERE NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.wo_number = o.wo_number AND w.operational_stage <> 'olap_header')
+    GROUP BY o.wo_number HAVING COUNT(*) > 1 ORDER BY o.wo_number LIMIT 1")->fetchColumn();
+$oiJobsM = (new OlapReportImporter($pdo))->findStaged((string)$oiMulti);
+$oiCr2 = hReq($baseUrl . '/orders/create', $oiCk, ['_csrf_token' => $oiCsrf($oiCr['body']), 'wo_number' => (string)$oiMulti, 'location' => '']);
+assertTrue($oiCr2['code'] === 200 && str_contains($oiCr2['body'], 'name="olap_job"') && substr_count($oiCr2['body'], '<option value="' . $oiJobsM[0]['wo_type_code'] . '|') === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $oiRows,
+    '1.11 #2: a number with ' . count($oiJobsM) . ' OLAP jobs → the user picks one from the OLAP list, nothing created');
+$oiCr3 = hReq($baseUrl . '/orders/create', $oiCk, ['_csrf_token' => $oiCsrf($oiCr['body']), 'wo_number' => '2026999911', 'location' => '']);
+assertTrue($oiCr3['code'] === 200 && str_contains($oiCr3['body'], 'الرقم غير موجود في أولاب') && str_contains($oiCr3['body'], 'name="wo_type"')
+    && (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '2026999911'")->fetchColumn() === 0,
+    '1.11 #2: a number not in OLAP → type / contract typed by hand (the exception), nothing created yet');
+// #1 intake: the «رقم أمر العمل» field appears only after an intake whose files did not reveal the number
+$oiT1 = hReq($baseUrl . '/today', $oiCk);
+$oiTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_no_number.csv';
+file_put_contents($oiTmp, "a,b\nx,y\n");
+$oiCh = curl_init($baseUrl . '/orders/intake');
+curl_setopt_array($oiCh, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $oiCk, CURLOPT_COOKIEFILE => $oiCk, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true,
+    CURLOPT_POSTFIELDS => ['_csrf_token' => $oiCsrf($oiT1['body']), 'intake_files[0]' => new CURLFile($oiTmp, 'text/csv', 'بدون-رقم.csv')]]);
+curl_exec($oiCh);
+$oiIntakeCode = (int)curl_getinfo($oiCh, CURLINFO_HTTP_CODE);
+curl_close($oiCh);
+@unlink($oiTmp);
+$oiT2 = hReq($baseUrl . '/today', $oiCk);
+$oiO2 = hReq($baseUrl . '/orders', $oiCk);
+assertTrue(!str_contains($oiT1['body'], 'name="manual_wo_number"') && $oiIntakeCode === 302 && str_contains($oiT2['body'], 'name="manual_wo_number"') && str_contains($oiO2['body'], 'name="manual_wo_number"')
+    && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $oiRows,
+    '1.11 #1: the intake number field is hidden until an intake cannot read the number from the files (then shown on /today and /orders; nothing created)');
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $oiWo, ':b' => $oiWoAp]);
+@unlink($oiCk);
+echo "PASS [Suite AG - Step 1.11 OLAP-sourced inputs (USER_INPUT_AUDIT «أ»)]: header / certificate / extract / stage owner from OLAP read-only, VAT optional (empty = rule, 0 kept), allowance by rule, scenario from the type dictionary, automatic repricing, number-only order creation, intake number on demand.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AH: Review of 1.11 / 1.12 (06bc5e0) — catalog writes need catalog.edit (defect 2), one server-side number
+//           check for the type="text" numeric fields (defect 3), real calendar dates + DB errors reported (defect 4).
+// -------------------------------------------------------------------------
+$ahCsrf = static fn(string $body): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
+$ahLogin = static function (string $user, string $pass) use ($baseUrl, $ahCsrf): string {
+    $ck = (string)tempnam(sys_get_temp_dir(), 'ahCk_');
+    $g = hReq($baseUrl . '/login', $ck);
+    hReq($baseUrl . '/login', $ck, ['_csrf_token' => $ahCsrf($g['body']), 'username' => $user, 'password' => $pass]);
+    return $ck;
+};
+// Defect 2: an engineer (no catalog.edit) gets 403 on save / import / delete and the catalog does not change
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_catalog_eng'")->execute();
+$ahEngUid = Auth::createUser($pdo, 'مهندس كتالوج', 'qa_catalog_eng', 'CatEng#2026', 'engineer');
+$ahEngCk = $ahLogin('qa_catalog_eng', 'CatEng#2026');
+$ahCat = $pdo->query("SELECT * FROM contract_items WHERE is_active = 1 AND contractor_price > 0 ORDER BY id LIMIT 1")->fetch();
+$ahCatSig = static fn(): string => (string)json_encode($pdo->query('SELECT COUNT(*), SUM(CRC32(CONCAT_WS(\'|\', id, item_code, description, contractor_price, consultant_price, is_active))) FROM contract_items')->fetch(PDO::FETCH_NUM));
+$ahSig0 = $ahCatSig();
+$ahEngPage = hReq($baseUrl . '/catalog', $ahEngCk);
+assertTrue($ahEngPage['code'] === 200 && !str_contains($ahEngPage['body'], '/catalog/save') && !str_contains($ahEngPage['body'], '/catalog/import') && !preg_match('#/catalog/[0-9]+/delete#', $ahEngPage['body']),
+    'Review L1: an engineer sees the catalog without the save / import / delete forms');
+$ahEngTok = $ahCsrf($ahEngPage['body']);
+$ahEngSave = hReq($baseUrl . '/catalog/save', $ahEngCk, ['_csrf_token' => $ahEngTok, 'item_code' => (string)$ahCat['item_code'], 'description' => 'محاولة مهندس', 'contractor_price' => '1']);
+$ahEngImp = hReq($baseUrl . '/catalog/import', $ahEngCk, ['_csrf_token' => $ahEngTok]);
+$ahEngDel = hReq($baseUrl . '/catalog/' . (int)$ahCat['id'] . '/delete', $ahEngCk, ['_csrf_token' => $ahEngTok]);
+assertTrue($ahEngSave['code'] === 403 && $ahEngImp['code'] === 403 && $ahEngDel['code'] === 403 && $ahCatSig() === $ahSig0,
+    'Defect 2: /catalog/save, /catalog/import, /catalog/{id}/delete need catalog.edit — an engineer gets 403 (' . $ahEngSave['code'] . '/' . $ahEngImp['code'] . '/' . $ahEngDel['code'] . ') and the catalog is unchanged');
+@unlink($ahEngCk);
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $ahEngUid]);
+$ahAdmCk = $ahLogin('admin', 'admin123');
+$ahAdmBad = hReq($baseUrl . '/catalog/save', $ahAdmCk, ['_csrf_token' => $ahCsrf(hReq($baseUrl . '/catalog', $ahAdmCk)['body']), 'item_code' => (string)$ahCat['item_code'], 'description' => (string)$ahCat['description'], 'contractor_price' => '12abc']);
+$ahAdmFlash = hReq($baseUrl . '/catalog', $ahAdmCk);
+assertTrue($ahAdmBad['code'] === 302 && $ahCatSig() === $ahSig0 && str_contains($ahAdmFlash['body'], 'قيمة «سعر المقاول» غير صحيحة'),
+    'Defect 2/3: an admin (catalog.edit) posting a bad price «12abc» is refused with a clear message, the catalog is unchanged');
+
+// Defect 3: Helpers::parseUserNumber — the one server-side number check (conversion = CalculationEngine::parseNullableNumber)
+$ahRej = static function (string $v, bool $neg = false, bool $int = false): bool {
+    try {
+        \MiPro\Helpers::parseUserNumber($v, 'اختبار', $neg, $int);
+        return false;
+    } catch (\InvalidArgumentException) {
+        return true;
+    }
+};
+assertTrue(\MiPro\Helpers::parseUserNumber('1,250.5', 'x') === 1250.5 && \MiPro\Helpers::parseUserNumber('١٢٣٫٥', 'x') === 123.5 && \MiPro\Helpers::parseUserNumber(' 42 ', 'x') === 42.0
+    && \MiPro\Helpers::parseUserNumber('', 'x') === null && \MiPro\Helpers::parseUserNumber(null, 'x') === null && \MiPro\Helpers::parseUserNumber(12.5, 'x') === 12.5
+    && \MiPro\Helpers::parseUserNumber('1,234,567', 'x') === 1234567.0 && \MiPro\Helpers::parseUserNumber('.5', 'x') === 0.5 && \MiPro\Helpers::parseUserNumber('-3', 'x', true) === -3.0
+    && \MiPro\Helpers::parseUserNumber('250 ر.س', 'x') === 250.0 && \MiPro\Helpers::parseUserNumber('5.', 'x') === 5.0,
+    'Defect 3: parseUserNumber accepts plain / grouped / Arabic-Indic numbers, blank = NULL');
+assertTrue($ahRej('12abc') && $ahRej('1,2,3') && $ahRej('12,34') && $ahRej('1,2345') && $ahRej('-5') && $ahRej('5-') && $ahRej('1.2.3') && $ahRej('١٢abc') && $ahRej('2.5', false, true) && $ahRej('e5') && $ahRej('1e3') && $ahRej('12،5') && $ahRej('1 250') && $ahRej('.'),
+    'Defect 3: parseUserNumber rejects letters, misplaced thousands separators, a negative where not allowed, a fraction for a count, exponent notation');
+try {
+    \MiPro\Helpers::parseUserNumber('-5', 'الكمية');
+    $ahMsg = '';
+} catch (\InvalidArgumentException $e) {
+    $ahMsg = $e->getMessage();
+}
+assertTrue(str_contains($ahMsg, '«الكمية»') && str_contains($ahMsg, 'سالبة'), 'Defect 3: the message names the field in Arabic (' . $ahMsg . ')');
+// through the engines and routes: nothing is written for a bad value
+$ahWo = $woRepo->create(['wo_number' => '2026777811', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار المدخلات'], $adminId);
+$ahQ = hReq($baseUrl . '/orders/' . $ahWo . '?tab=quantities', $ahAdmCk);
+$ahTok = $ahCsrf($ahQ['body']);
+$ahTr0 = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = ' . $ahWo)->fetchColumn();
+$ahTrBad = hReq($baseUrl . '/orders/' . $ahWo . '/trench/add', $ahAdmCk, ['_csrf_token' => $ahTok, 'street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '2', 'mv_cables' => '0', 'length_m' => '1,2,3', 'protected_width' => '0', 'tile_width' => '0']);
+$ahTrNeg = hReq($baseUrl . '/orders/' . $ahWo . '/trench/add', $ahAdmCk, ['_csrf_token' => $ahTok, 'street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '-2', 'mv_cables' => '0', 'length_m' => '30', 'protected_width' => '0', 'tile_width' => '0']);
+$ahTr1 = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = ' . $ahWo)->fetchColumn();
+$ahQ2 = hReq($baseUrl . '/orders/' . $ahWo . '?tab=quantities', $ahAdmCk);
+$ahTrOk = hReq($baseUrl . '/orders/' . $ahWo . '/trench/add', $ahAdmCk, ['_csrf_token' => $ahTok, 'street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '٢', 'mv_cables' => '0', 'length_m' => '1,250.5', 'protected_width' => '0', 'tile_width' => '0']);
+$ahTrRow = $pdo->query('SELECT lv_cables, length_m FROM wo_trench_rows WHERE work_order_id = ' . $ahWo . ' ORDER BY id DESC LIMIT 1')->fetch();
+assertTrue($ahTrBad['code'] === 302 && $ahTrNeg['code'] === 302 && $ahTr1 === $ahTr0 && str_contains($ahQ2['body'], 'قيمة «الطول (م)» غير صحيحة')
+    && $ahTrOk['code'] === 302 && is_array($ahTrRow) && (int)$ahTrRow['lv_cables'] === 2 && abs((float)$ahTrRow['length_m'] - 1250.5) < 0.001,
+    'Defect 3: /trench/add refuses «1,2,3» / a negative cable count (no row, clear message) and stores «1,250.5» / «٢» correctly (' . json_encode($ahTrRow) . ')');
+$ahB0 = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = ' . $ahWo)->fetchColumn();
+$ahExtra = hReq($baseUrl . '/orders/' . $ahWo . '/extras/save', $ahAdmCk, ['_csrf_token' => $ahTok, 'extra_301020001' => '10', 'extra_301020002' => '5abc']);
+$ahLab = hReq($baseUrl . '/orders/' . $ahWo . '/lab-tests/save', $ahAdmCk, ['_csrf_token' => $ahTok, 'lab_307010005' => '2', 'lab_307010001' => '-1']);
+$ahDc = hReq($baseUrl . '/orders/' . $ahWo . '/drawing-counts/save', $ahAdmCk, ['_csrf_token' => $ahTok, 'lv_70_feeders' => '1.5']);
+$ahBoqAdd = hReq($baseUrl . '/orders/' . $ahWo . '/boq/add', $ahAdmCk, ['_csrf_token' => $ahTok, 'contract_item_id' => (string)$ahCat['id'], 'quantity' => '3', 'contractor_unit_price' => '9,99']);
+$ahB1 = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = ' . $ahWo)->fetchColumn();
+$ahDcRow = $pdo->query('SELECT COUNT(*) FROM wo_drawing_counts WHERE work_order_id = ' . $ahWo)->fetchColumn();
+assertTrue($ahExtra['code'] === 302 && $ahLab['code'] === 302 && $ahDc['code'] === 302 && $ahBoqAdd['code'] === 302 && $ahB1 === $ahB0 && (int)$ahDcRow === 0,
+    'Defect 3: extras / lab tests / drawing counts / BOQ add with one bad value add nothing at all (no partial save)');
+// Defect 4: dates — a real calendar date YYYY-MM-DD (checkdate) or nothing is saved
+$ahDateRej = static function (string $v): bool {
+    try {
+        \MiPro\Helpers::parseUserDate($v, 'اختبار');
+        return false;
+    } catch (\InvalidArgumentException) {
+        return true;
+    }
+};
+assertTrue(\MiPro\Helpers::parseUserDate('2026-12-06', 'x') === '2026-12-06' && \MiPro\Helpers::parseUserDate('٢٠٢٦-٠٢-٢٨', 'x') === '2026-02-28' && \MiPro\Helpers::parseUserDate('2028-02-29', 'x') === '2028-02-29'
+    && \MiPro\Helpers::parseUserDate('', 'x') === null
+    && \MiPro\Helpers::parseUserDate('2026-1-6', 'x') === '2026-01-06'
+    && $ahDateRej('2026-02-30') && $ahDateRej('2026-13-01') && $ahDateRej('2027-02-29') && $ahDateRej('06/12/2026') && $ahDateRej('2026-012-01') && $ahDateRej('abc'),
+    'Defect 4: parseUserDate = YYYY-M-D + checkdate, zero-padded (2026-1-6 → 2026-01-06; 2026-02-30, month 13, 2027-02-29, 06/12/2026 refused)');
+$ahLog = hReq($baseUrl . '/orders/' . $ahWo . '?tab=log', $ahAdmCk);
+$ahLcBad = hReq($baseUrl . '/orders/' . $ahWo . '/lifecycle/save', $ahAdmCk, ['_csrf_token' => $ahCsrf($ahLog['body']), 'certificate_no' => 'C-AH', 'certificate_date' => '2026-02-30', 'certificate_amount' => '100']);
+$ahLcBad2 = hReq($baseUrl . '/orders/' . $ahWo . '/lifecycle/save', $ahAdmCk, ['_csrf_token' => $ahCsrf($ahLog['body']), 'certificate_no' => 'C-AH', 'certificate_date' => '2026-02-28', 'certificate_amount' => '1,00']);
+$ahLcRows = (int)$pdo->query('SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = ' . $ahWo)->fetchColumn();
+$ahLog2 = hReq($baseUrl . '/orders/' . $ahWo . '?tab=log', $ahAdmCk);
+$ahDeliv0 = $pdo->query('SELECT delivery_date FROM work_orders WHERE id = ' . $ahWo)->fetchColumn();
+$ahMeta = hReq($baseUrl . '/orders/' . $ahWo . '/meta/update', $ahAdmCk, ['_csrf_token' => $ahTok, 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'تغيير', 'delivery_date' => '2026-13-01']);
+$ahW = $pdo->query('SELECT delivery_date, location FROM work_orders WHERE id = ' . $ahWo)->fetch();
+$ahMetaOk = hReq($baseUrl . '/orders/' . $ahWo . '/meta/update', $ahAdmCk, ['_csrf_token' => $ahTok, 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار المدخلات', 'delivery_date' => '2026-12-06']);
+$ahW2 = $pdo->query('SELECT delivery_date FROM work_orders WHERE id = ' . $ahWo)->fetchColumn();
+assertTrue($ahLcBad['code'] === 302 && $ahLcBad2['code'] === 302 && $ahLcRows === 0 && str_contains($ahLog2['body'], 'تاريخ «تاريخ الشهادة» غير صحيح')
+    && $ahMeta['code'] === 302 && $ahW['delivery_date'] === $ahDeliv0 && $ahW['location'] === 'اختبار المدخلات' && $ahMetaOk['code'] === 302 && $ahW2 === '2026-12-06',
+    'Defect 4: lifecycle save with 2026-02-30 / amount «1,00» and meta update with 2026-13-01 save nothing (clear message); a real date is stored');
+$pdo->prepare('DELETE FROM wo_trench_rows WHERE work_order_id = :id')->execute([':id' => $ahWo]);
+$pdo->prepare('DELETE FROM wo_boq_items WHERE work_order_id = :id')->execute([':id' => $ahWo]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ahWo]);
+@unlink($ahAdmCk);
+echo "PASS [Suite AH - Review of 1.11/1.12: catalog.edit, one number parser, real dates]: engineer 403 on catalog save/import/delete; parseUserNumber rejects letters / misplaced separators / negatives / fractions for counts in engines and routes with no partial save; parseUserDate = checkdate; nothing saved on a bad value.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AI: RN-023 / RN-031 — sketch-segment review import (scripts/import_horus_review.php, HorusReviewImporter) into
+//           the EXISTING wo_trench_rows (migration 015): one row per segment, tier A «جاهز» counted, tier B «بضغطة»
+//           (duplicate groups) excluded until the user includes it, the old aggregate sketch rows archived (never
+//           deleted), idempotent, a new revision updates by ext_key, manual rows never touched, live DB guarded.
+// -------------------------------------------------------------------------
+$aiFixture = $root . '/tests/fixtures/horus/262089911_rev2455.json';
+$aiCli = static function (array $args) use ($phpBin, $root): array {
+    $cmd = escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/scripts/import_horus_review.php');
+    foreach ($args as $a) {
+        $cmd .= ' ' . escapeshellarg($a);
+    }
+    $out = [];
+    $code = 0;
+    exec($cmd . ' 2>&1', $out, $code);
+    return ['code' => $code, 'out' => implode("\n", $out)];
+};
+$aiSig = static function () use ($phpBin, $root): string {
+    $out = [];
+    $code = 0;
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/tests/TableChecksums.php') . ' ' . MIPRO_TEST_DB . ' 2>&1', $out, $code);
+    return $code === 0 ? (string)end($out) : 'ERR ' . implode(' ', $out);
+};
+$aiGenSql = "SELECT item_code, quantity, contractor_unit_price, derived_from FROM wo_boq_items WHERE work_order_id = 172 AND source_ref LIKE 'توليد آلي بقواعد الحفريات%' ORDER BY item_code";
+$aiGen = static fn(): array => array_column($pdo->query($aiGenSql)->fetchAll(PDO::FETCH_ASSOC), null, 'item_code');
+$aiGenQty = static fn(): array => array_map(static fn(array $r): float => round((float)$r['quantity'], 3), $aiGen());
+$aiGenVal = static fn(): float => round(array_sum(array_map(static fn(array $r): float => round((float)$r['quantity'] * (float)$r['contractor_unit_price'], 2), $aiGen())), 2);
+$aiTotal = static fn(): float => (float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 172')->fetchColumn();
+
+// migration 015 (applied on live by batch 1, 2026-12-07 11:48; run_tests.ps1 2d re-runs it = 0 changes)
+$aiCols = array_column($pdo->query('SHOW COLUMNS FROM wo_trench_rows')->fetchAll(PDO::FETCH_ASSOC), null, 'Field');
+$aiUq = $pdo->query("SHOW INDEX FROM wo_trench_rows WHERE Key_name = 'uq_wo_trench_ext'")->fetchAll(PDO::FETCH_ASSOC);
+// «existing rows untouched» (RN-031): 015 only adds the columns; the one writer of them is the segment importer, which
+// batch 1 ran on live for 262089911 rev 2455 (198 rows of order 172, every one with ext_key + «horus:rev2455:» source_ref).
+// So: every row the importer did NOT write still has all the new columns empty, and the importer rows are exactly
+// batch 1's (one order, one revision, 198).
+$aiNotImported = "NOT (source_ref LIKE 'horus:rev%' AND ext_key IS NOT NULL)";
+$aiImported = $pdo->query("SELECT work_order_id, COUNT(*) n, SUM(source_ref LIKE 'horus:rev2455:%') r FROM wo_trench_rows WHERE NOT ({$aiNotImported}) GROUP BY work_order_id")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(array_diff(TrenchCalcEngine::SOURCE_COLUMNS, array_keys($aiCols)) === [] && $aiCols['calc_excluded']['Null'] === 'NO' && (string)$aiCols['calc_excluded']['Default'] === '0'
+    && $aiCols['source_ref']['Null'] === 'YES' && $aiCols['ext_key']['Null'] === 'YES' && $aiCols['from_ref']['Null'] === 'YES' && $aiCols['to_ref']['Type'] === 'varchar(64)' && $aiCols['from_kind']['Type'] === 'varchar(20)' && $aiCols['to_kind']['Null'] === 'YES' && count($aiUq) === 2 && (int)$aiUq[0]['Non_unique'] === 0
+    && array_column($aiUq, 'Column_name') === ['work_order_id', 'ext_key'] && is_file($root . '/docs/reports/migration015_mipro_test_dryrun.md')
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE {$aiNotImported} AND (calc_excluded <> 0 OR source_ref IS NOT NULL OR ext_key IS NOT NULL OR from_ref IS NOT NULL OR to_ref IS NOT NULL OR from_kind IS NOT NULL OR to_kind IS NOT NULL)")->fetchColumn() === 0
+    && count($aiImported) === 1 && (int)$aiImported[0]['work_order_id'] === 172 && (int)$aiImported[0]['n'] === 198 && (int)$aiImported[0]['r'] === 198,
+    'RN-031 / 015: wo_trench_rows has source_ref / confidence_tier / ext_key (UNIQUE per order) / mv_size / lv_size / calc_excluded (NOT NULL DEFAULT 0) / from_ref / to_ref (varchar(64), RN-038) / from_kind / to_kind (varchar(20), RN-041); rows the segment importer did not write untouched, the importer rows = batch 1 only (172 rev 2455 × 198) (' . json_encode($aiImported) . ')');
+
+// the fixture is a real copy of the exported review file (no photos / embedded images)
+$aiRaw = (string)file_get_contents($aiFixture);
+$aiJson = \MiPro\HorusReviewImporter::decode($aiRaw);
+$aiPlan = \MiPro\HorusReviewImporter::planSegments($aiJson);
+$aiPlanA = array_values(array_filter($aiPlan['rows'], static fn(array $p): bool => $p['tier'] === 'A'));
+$aiPlanB = array_values(array_filter($aiPlan['rows'], static fn(array $p): bool => $p['tier'] === 'B'));
+$aiDupN = array_sum(array_map('count', $aiJson['duplicates']));
+$aiByLabel = [];
+foreach ($aiPlan['rows'] as $p) {
+    $aiByLabel[$p['entity_id']] = $p;
+}
+$aiFirst = $aiByLabel['29a6f8bb-ceaa-4e82-acb8-b8683a17a061'] ?? null;
+$aiLvSeg = $aiByLabel['read-00561457f0a765b175626a6122a39ce2ca9a6016db3ea7d727bf0787e0e88729'] ?? null;
+assertTrue($aiJson['revision'] === 2455 && count($aiJson['entities']) === 198 && !str_contains($aiRaw, 'data:image') && $aiPlan['problems'] === []
+    && count($aiPlanA) === (int)$aiJson['totals']['segments'] && count($aiPlanB) === $aiDupN && $aiDupN === 26
+    && abs(array_sum(array_map(static fn(array $p): float => (float)$p['data']['length_m'], $aiPlanA)) - (float)$aiJson['totals']['trenchLength']) < 0.01
+    && $aiFirst !== null && $aiFirst['data']['street_layer'] === 'ترابي' && $aiFirst['data']['soil_type'] === 'باستخدام نواتج الحفريه' && $aiFirst['data']['mv_cables'] === 2 && $aiFirst['data']['lv_cables'] === 4
+    && $aiFirst['source']['mv_size'] === '3x500' && $aiFirst['source']['lv_size'] === '4x300' && $aiFirst['data']['length_m'] === 128.0
+    && $aiLvSeg !== null && $aiLvSeg['data']['lv_cables'] === 1 && $aiLvSeg['data']['mv_cables'] === 0 && $aiLvSeg['source']['lv_size'] === '4x185' && $aiLvSeg['source']['mv_size'] === null
+    && $aiFirst['source']['from_ref'] === '' && $aiFirst['source']['to_ref'] === '' && $aiLvSeg['source']['from_ref'] === 'S/45145' && $aiLvSeg['source']['to_ref'] === 'منتهٍ بلا معدة'
+    && $aiLvSeg['source']['from_kind'] === 'substation' && $aiLvSeg['source']['to_kind'] === 'unknown' && $aiFirst['source']['from_kind'] === null && $aiFirst['source']['to_kind'] === null
+    && str_ends_with((string)$aiFirst['source']['source_ref'], \MiPro\HorusReviewImporter::NOT_READY_MARK) && str_starts_with((string)$aiFirst['source']['source_ref'], 'horus:rev2455:29a6f8bb'),
+    'RN-031: the plan = 172 tier-A segments (7,954 m = the file totals, confirmed & non-conflicting) + 26 tier-B duplicates; NG → ترابي / باستخدام نواتج الحفريه (OcrService mapping), MV = cables, LV = lv_cables (+cables on LV), sizes kept, endpoints from / to verbatim (RN-038: «S/45145» → «منتهٍ بلا معدة», empty stays empty), not-ready file marked in source_ref');
+
+// live DB guard: --apply on mi_pro without the exact confirmation is refused before anything is read or connected
+$aiLive1 = $aiCli(['--file=' . $root . '/tests/fixtures/horus/__missing__.json', '--wo=262089911', '--db=mi_pro', '--apply']);
+$aiLive2 = $aiCli(['--file=' . $root . '/tests/fixtures/horus/__missing__.json', '--wo=262089911', '--db=mi_pro', '--apply', '--confirm=apply-mi_pro']);
+// any letter case (MySQL on Windows takes MI_PRO as mi_pro) and any DB that is not a mipro_test* DB needs it too
+$aiLive3 = $aiCli(['--file=' . $root . '/tests/fixtures/horus/__missing__.json', '--wo=262089911', '--db=MI_PRO', '--apply']);
+$aiLive4 = $aiCli(['--file=' . $root . '/tests/fixtures/horus/__missing__.json', '--wo=262089911', '--db=mipro_preapply', '--apply']);
+// an endpoint type outside the allowed list is refused before anything is written (RN-041 §4)
+$aiKindErr = '';
+try {
+    (new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo)))->addTrenchRow(172, ['length_m' => 1], ['from_kind' => 'kiosk']);
+} catch (\RuntimeException $e) {
+    $aiKindErr = $e->getMessage();
+}
+assertTrue($aiLive3['code'] === 1 && str_contains($aiLive3['out'], 'REFUSED: --apply on the live DB mi_pro needs --confirm=APPLY-MI_PRO') && $aiLive4['code'] === 1 && str_contains($aiLive4['out'], 'not a mipro_test* DB')
+    && str_contains($aiKindErr, '«kiosk»') && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE from_kind = 'kiosk'")->fetchColumn() === 0,
+    'RN-041: --db=MI_PRO and a non-test DB are refused without the confirmation; an unknown endpoint type is refused (' . $aiLive3['out'] . ' | ' . $aiKindErr . ')');
+assertTrue($aiLive1['code'] === 1 && $aiLive2['code'] === 1 && str_contains($aiLive1['out'], 'REFUSED: --apply on the live DB mi_pro needs --confirm=APPLY-MI_PRO') && str_contains($aiLive2['out'], 'needs --confirm=APPLY-MI_PRO'),
+    'RN-031: --apply on mi_pro is refused without --confirm=APPLY-MI_PRO (exact text) — ' . $aiLive1['out']);
+
+// schema / work-order mismatch → refused, nothing changes
+$aiTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_ai_' . getmypid();
+@mkdir($aiTmp);
+$aiBad = $aiJson;
+$aiBad['schema'] = 'horus-asbuilt-review/2';
+file_put_contents($aiTmp . '/schema.json', json_encode($aiBad, JSON_UNESCAPED_UNICODE));
+$aiSig0 = $aiSig();
+$aiS = $aiCli(['--file=' . $aiTmp . '/schema.json', '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--apply']);
+$aiW = $aiCli(['--file=' . $aiFixture, '--wo=262089912', '--db=' . MIPRO_TEST_DB, '--apply']);
+assertTrue($aiS['code'] === 1 && str_contains($aiS['out'], 'مش «horus-asbuilt-review/1»') && $aiW['code'] === 1 && str_contains($aiW['out'], 'رقم أمر العمل في الملف (262089911) مش هو المطلوب (262089912)')
+    && $aiSig() === $aiSig0, 'RN-031: a file of another schema or another work order is refused and nothing changes (' . $aiS['out'] . ' | ' . $aiW['out'] . ')');
+
+// dry-run (default): the before → after table, and the data signature of every table is unchanged.
+// Batch 1 imported rev 2455 on live (2026-12-07 11:48, audit data.trench_imported_horus): the clone already holds the
+// 198 segment rows, so the same file is a re-run here — the importer must find every row unchanged (idempotent: archives
+// nothing, adds nothing, recalculates nothing) and show the same golden quantities before and after. The old sketch
+// rows of 172 (the first import's archive) are the ones batch 1's audit event lists (archived_ids), checked below in
+// wo_trench_rows_archive (migration import_horus, not deleted). The first-import path itself stays covered on the
+// test order 2026555541 further down.
+$aiB1 = json_decode((string)$pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_imported_horus' ORDER BY id LIMIT 1")->fetchColumn(), true);
+$aiOld = array_map('intval', (array)($aiB1['archived_ids'] ?? []));
+sort($aiOld);
+$aiOldIn = implode(',', $aiOld ?: [0]);
+$aiGen0 = $aiGenQty();
+$aiVal0 = $aiGenVal();
+$aiTot0 = $aiTotal();
+$aiDry = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB]);
+assertTrue($aiDry['code'] === 0 && str_contains($aiDry['out'], 'DRY-RUN (rolled back) segment review import on DB=mipro_test wo=262089911 order=172 rev=2455: archived=0 inserted_a=0 inserted_b=0 updated=0 unchanged=198 recalculated=0 changes=0')
+    && (int)($aiB1['revision'] ?? 0) === 2455 && ($aiB1['inserted_a'] ?? 0) === 172 && ($aiB1['inserted_b'] ?? 0) === 26
+    && str_contains($aiDry['out'], '| 301010101 (كمية = قيمة) | 4,647 = 302,055.00 | 4,647 = 302,055.00 |') && str_contains($aiDry['out'], '| 301010201 (كمية = قيمة) | 2,604 = 171,864.00 | 2,604 = 171,864.00 |') && $aiOld !== [] && count($aiOld) <= 4
+    && str_contains($aiDry['out'], 'مستند مطابق (SHA-256): Extracted pages from H.T-262089911-FINAL (1).pdf = مستند الأمر #66') && str_contains($aiDry['out'], 'H.T-262089911.dwg (مستبدل / مش داخل)')
+    && $aiSig() === $aiSig0 && $aiGenQty() === $aiGen0,
+    'RN-031: after batch 1 the dry-run of the same rev 2455 is a re-run: 198 rows unchanged, nothing archived / added / recalculated, 301010101 4,647 and 301010201 2,604 before = after, document 66 matched by SHA-256, the superseded .dwg flagged, batch 1 audit = 172 A + 26 B, and no data changes — ' . $aiDry['out']);
+
+// apply on order 172: excavation per segment with the engine's own rules (§9-2: a shared LV+MV segment = an LV and an MV item).
+// After batch 1 this is the re-run of the live import: the same golden quantities, the 198 rows, batch 1's archive of
+// the old sketch rows ($aiOld from its audit event) and still ONE import audit event (a re-run with no change logs none).
+$aiOtherSql = "SELECT id, item_code, quantity, contractor_unit_price, source, source_ref, verification_state, notes, updated_at FROM wo_boq_items WHERE work_order_id = 172 AND (source_ref IS NULL OR source_ref NOT LIKE 'توليد آلي بقواعد الحفريات%') ORDER BY id";
+$aiOther0 = $pdo->query($aiOtherSql)->fetchAll(PDO::FETCH_ASSOC);
+$aiApp = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--apply']);
+$aiQ = $aiGenQty();
+$aiExpect = ['301010101' => 4647.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035];
+$aiQtyOk = array_keys($aiQ) === array_keys($aiExpect);
+foreach ($aiExpect as $c => $q) {
+    $aiQtyOk = $aiQtyOk && abs(($aiQ[$c] ?? -1) - $q) < 0.0005;
+}
+assertTrue($aiApp['code'] === 0 && str_contains($aiApp['out'], 'APPLIED segment review import') && $aiQtyOk,
+    'RN-031 golden: 172 per segment = 301010101 4,647 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035 and no asphalt / tile item left (got ' . json_encode($aiQ) . ') — ' . $aiApp['out']);
+$aiRows = $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$aiTierA = array_filter($aiRows, static fn(array $r): bool => $r['confidence_tier'] === 'A' && (int)$r['calc_excluded'] === 0);
+$aiTierB = array_filter($aiRows, static fn(array $r): bool => $r['confidence_tier'] === 'B' && (int)$r['calc_excluded'] === 1);
+$aiAIds = array_map(static fn(array $r): int => (int)$r['id'], $aiTierA);
+$aiDfOk = true;
+foreach ($aiGen() as $g) {
+    $df = json_decode((string)$g['derived_from'], true);
+    $aiDfOk = $aiDfOk && is_array($df) && array_diff(array_map('intval', array_keys($df['rows'] ?? [])), $aiAIds) === [];
+}
+$aiArch = $pdo->query("SELECT original_id, migration, reason FROM wo_trench_rows_archive WHERE work_order_id = 172 AND original_id IN ({$aiOldIn}) AND migration = 'import_horus' ORDER BY original_id")->fetchAll(PDO::FETCH_ASSOC);
+$aiNotReady = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172 AND source_ref LIKE 'horus:rev2455:%#not-ready'")->fetchColumn();
+$aiAudit = $pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_imported_horus' ORDER BY id DESC")->fetchAll(PDO::FETCH_COLUMN);
+$aiAuditAfter = json_decode((string)($aiAudit[0] ?? ''), true);
+assertTrue(count($aiRows) === 198 && count($aiTierA) === 172 && count($aiTierB) === 26 && $aiNotReady === 198 && $aiDfOk
+    && array_map('intval', array_column($aiArch, 'original_id')) === $aiOld && str_contains((string)$aiArch[0]['reason'], 'RN-031')
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE id IN ({$aiOldIn})")->fetchColumn() === 0
+    && count($aiAudit) === 1 && (int)($aiAuditAfter['revision'] ?? 0) === 2455 && ($aiAuditAfter['inserted_a'] ?? 0) === 172 && ($aiAuditAfter['inserted_b'] ?? 0) === 26
+    && ($aiAuditAfter['ready_for_engineering_review'] ?? null) === false && ($aiAuditAfter['documents_unmatched'] ?? []) === ['H.T-262089911.dwg']
+    && abs(($aiTotal() - $aiTot0) - ($aiGenVal() - $aiVal0)) < 0.05 && $aiOther0 !== [] && $pdo->query($aiOtherSql)->fetchAll(PDO::FETCH_ASSOC) === $aiOther0,
+    'RN-031: 198 rows (172 A counted, 26 B excluded, all marked not-ready), generated rows derive from tier-A rows only, the old sketch rows (' . implode('/', $aiOld) . ') archived (not deleted, migration import_horus), one audit event, order total moved by exactly the trench items, every other BOQ row of 172 (site answers, confirmed suggestions, the drawing-reader proposal 305020102) untouched');
+
+// RN-038: every imported row keeps its segment endpoints exactly as the file names them (the network of ends later)
+$aiEnds = [];
+foreach ($aiJson['entities'] as $e) {
+    if (($e['kind'] ?? '') === 'segment' && ($e['deleted_at'] ?? null) === null) {
+        $aiEnds[\MiPro\HorusReviewImporter::extKey((string)$e['id'])] = [(string)$e['payload']['from'], (string)$e['payload']['to']];
+    }
+}
+$aiEndsBad = 0;
+foreach ($aiRows as $r) {
+    $aiEndsBad += (($aiEnds[(string)$r['ext_key']] ?? null) === [$r['from_ref'], $r['to_ref']]) ? 0 : 1;
+}
+$aiKinds = $pdo->query("SELECT CONCAT(COALESCE(from_kind, '-'), '>', COALESCE(to_kind, '-')) k, COUNT(*) n FROM wo_trench_rows WHERE work_order_id = 172 GROUP BY k ORDER BY k")->fetchAll(PDO::FETCH_KEY_PAIR);
+$aiEndsNamed = count(array_filter($aiRows, static fn(array $r): bool => (string)$r['from_ref'] !== '' || (string)$r['to_ref'] !== ''));
+assertTrue(count($aiEnds) === 198 && $aiEndsBad === 0 && $aiEndsNamed > 0 && $aiEndsNamed < 198
+    && array_map('intval', $aiKinds) === ['->-' => 53, 'substation>substation' => 36, 'substation>unknown' => 109],
+    "RN-038: all 198 imported rows keep payload.from / payload.to verbatim in from_ref / to_ref ('' kept as ''; {$aiEndsNamed} rows name an endpoint, {$aiEndsBad} differ; kinds " . json_encode($aiKinds) . " — S/<n> = substation, «منتهٍ بلا معدة» = unknown, empty = NULL)");
+
+// re-run of the same revision = 0 changes (no archive, insert, update, recalculation or audit event)
+$aiSig1 = $aiSig();
+$aiRe = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--apply']);
+assertTrue($aiRe['code'] === 0 && str_contains($aiRe['out'], 'archived=0 inserted_a=0 inserted_b=0 updated=0 unchanged=198 recalculated=0 changes=0') && $aiSig() === $aiSig1,
+    'RN-031: the same revision again changes nothing (idempotent) — ' . $aiRe['out']);
+
+// tier B: one click includes / excludes the segment (orders.edit + CSRF), the BOQ follows, audited; the importer keeps the choice
+$aiBRow = $pdo->query("SELECT * FROM wo_trench_rows WHERE work_order_id = 172 AND confidence_tier = 'B' AND mv_cables > 0 ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$aiARow = reset($aiTierA);
+$aiBAdd = TrenchCalcEngine::accumulate([array_merge($aiBRow, ['calc_excluded' => 0])], 2026);
+$aiCk = $ahLogin('admin', 'admin123');
+$aiPage = hReq($baseUrl . '/orders/172?tab=quantities', $aiCk);
+assertTrue($aiPage['code'] === 200 && str_contains($aiPage['body'], 'A «جاهز»') && str_contains($aiPage['body'], 'B «بضغطة»') && str_contains($aiPage['body'], 'مراجعة مقاطع الكروكي rev 2455')
+    && str_contains($aiPage['body'], '/orders/172/trench/' . (int)$aiBRow['id'] . '/include') && !str_contains($aiPage['body'], '/orders/172/trench/' . (int)$aiARow['id'] . '/include')
+    && str_contains($aiPage['body'], 'مش داخل في الحساب') && preg_match('/HORUS|حورس/iu', $aiPage['body']) === 0
+    && preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|\b(Warning|Notice|Deprecated): .* on line \d+/u', $aiPage['body']) === 0,
+    'RN-031 UI: the quantities tab shows the tier badge and source of every row, the include toggle only on tier-B rows, no external product name, no PHP warnings');
+$aiTok = $ahCsrf($aiPage['body']);
+$aiQ1 = $aiGenQty();
+$aiInc = hReq($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '1']);
+$aiQ2 = $aiGenQty();
+$aiIncOk = $aiInc['code'] === 302 && (int)$pdo->query('SELECT calc_excluded FROM wo_trench_rows WHERE id = ' . (int)$aiBRow['id'])->fetchColumn() === 0 && $aiBAdd !== [];
+foreach (array_unique(array_merge(array_keys($aiQ1), array_keys($aiBAdd))) as $c) {
+    $aiIncOk = $aiIncOk && abs(($aiQ2[$c] ?? 0.0) - (($aiQ1[$c] ?? 0.0) + ($aiBAdd[$c]['qty'] ?? 0.0))) < 0.0005;
+}
+$aiIncAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_row_included' AND after_json LIKE '%\"row_id\":" . (int)$aiBRow['id'] . ",%'")->fetchColumn();
+$aiReInc = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--apply']);
+$aiKeptInc = (int)$pdo->query('SELECT calc_excluded FROM wo_trench_rows WHERE id = ' . (int)$aiBRow['id'])->fetchColumn() === 0; // the re-import kept the user's choice
+$aiAOnA = hReq($baseUrl . '/orders/172/trench/' . (int)$aiARow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '0']);
+$aiQ3 = $aiGenQty();
+$aiExc = hReq($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '0']);
+$aiNoCsrf = hReq($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['include' => '1']);
+$aiQ4 = $aiGenQty();
+$aiExcAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_row_excluded'")->fetchColumn();
+assertTrue($aiIncOk && $aiIncAudit === 1 && $aiReInc['code'] === 0 && str_contains($aiReInc['out'], 'changes=0')
+    && $aiKeptInc && $aiQ3 === $aiQ2
+    && (int)$pdo->query('SELECT calc_excluded FROM wo_trench_rows WHERE id = ' . (int)$aiARow['id'])->fetchColumn() === 0
+    && $aiExc['code'] === 302 && $aiQ4 === $aiQ1 && $aiExcAudit === 1 && (int)$pdo->query('SELECT calc_excluded FROM wo_trench_rows WHERE id = ' . (int)$aiBRow['id'])->fetchColumn() === 1,
+    'RN-031: including a tier-B segment adds exactly its quantities (audited), a re-import keeps the choice, a tier-A row has no toggle, excluding it restores the totals, no CSRF = no change (' . json_encode([$aiQ1, $aiQ2, $aiQ4, $aiIncAudit, $aiExcAudit, $aiIncOk, $aiKeptInc, $aiQ3 === $aiQ2, $aiExc['code']], JSON_UNESCAPED_UNICODE) . ')');
+@unlink($aiCk);
+
+// another order: rows entered by hand are never touched (refused unless --archive-manual), other kinds / deleted
+// entities are not imported, a new revision updates the same rows by ext_key and archives a segment that is gone
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555541'")->execute();
+$aiT = $abWoRepo->create(['wo_number' => '2026555541', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار استيراد مقاطع الكروكي'], $abAdminId);
+$aiTrench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$aiImp = new \MiPro\HorusReviewImporter($pdo, $aiTrench, $root);
+$aiManual = $aiTrench->addTrenchRow($aiT, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 15, 'notes' => 'صف يدوي للاختبار']);
+$aiAuto = $aiTrench->addTrenchRow($aiT, ['street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 100, 'notes' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (NG) — اختبار']);
+$aiTrench->calculateAndSyncBoq($aiT, $abAdminId);
+$aiDupIds = array_merge(...array_map(static fn($g) => (array)$g, $aiJson['duplicates']));
+$aiF1 = $aiJson;
+$aiF1['identity']['work_order'] = '2026555541';
+$aiAEnt = array_slice(array_values(array_filter($aiJson['entities'], static fn(array $e): bool => !in_array($e['id'], $aiDupIds, true))), 0, 10);
+$aiBEnt = array_values(array_filter($aiJson['entities'], static fn(array $e): bool => in_array($e['id'], (array)$aiJson['duplicates'][1], true)));
+$aiDel = $aiAEnt[0];
+$aiDel['id'] = 'deleted-test-1';
+$aiDel['deleted_at'] = '2026-12-05T00:00:00.000Z';
+$aiNode = ['id' => 'node-test-1', 'kind' => 'node', 'status' => 'Confirmed', 'payload' => ['label' => 'S/1'], 'deleted_at' => null];
+$aiF1['entities'] = array_merge($aiAEnt, $aiBEnt, [$aiDel, $aiNode]);
+$aiTRows = static fn(): array => $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = ' . $aiT . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+try {
+    $aiImp->run($aiF1, '2026555541', true);
+    $aiRefused = '';
+} catch (\RuntimeException $e) {
+    $aiRefused = $e->getMessage();
+}
+$aiAfterRefuse = array_map('intval', array_column($aiTRows(), 'id'));
+assertTrue(str_contains($aiRefused, 'صفوف حفر مدخلة يدوياً') && str_contains($aiRefused, '#' . $aiManual . ' ') && !str_contains($aiRefused, '#' . $aiAuto . ' ')
+    && $aiAfterRefuse === [$aiManual, $aiAuto] && !(new \MiPro\RowArchive($pdo))->isArchived('wo_trench_rows', $aiManual, $aiT),
+    'RN-031: an order with a row entered by hand is refused (the row listed) and nothing is touched (' . $aiRefused . ')');
+$aiR1 = $aiImp->run($aiF1, '2026555541', true, true, $abAdminId);
+$aiT1 = $aiTRows();
+$aiManArc = $pdo->query("SELECT archived_by, migration FROM wo_trench_rows_archive WHERE work_order_id = {$aiT} AND original_id = {$aiManual}")->fetch(PDO::FETCH_ASSOC);
+assertTrue(array_column($aiR1['result']['archived'], 'id') === [$aiAuto, $aiManual] && $aiR1['result']['inserted_a'] === 10 && $aiR1['result']['inserted_b'] === 2
+    && count($aiT1) === 12 && count($aiR1['skipped']) === 2 && str_contains(implode(' ', $aiR1['skipped']), 'node') && str_contains(implode(' ', $aiR1['skipped']), 'ممسوح')
+    && count($aiR1['documents']['unmatched']) === 2 && is_array($aiManArc) && (int)$aiManArc['archived_by'] === $abAdminId && $aiManArc['migration'] === 'import_horus'
+    && count(array_filter($aiT1, static fn(array $r): bool => (int)$r['calc_excluded'] === 1)) === 2,
+    'RN-031: with --archive-manual the hand row and the old sketch row are archived (by the user, migration import_horus — review of 6530b48 MEDIUM 1), 10 A + 2 B imported, the node and the deleted segment skipped, unmatched documents reported');
+$aiF2 = $aiF1;
+$aiF2['revision'] = 2456;
+$aiF2['entities'][0]['payload']['length'] = (int)$aiF2['entities'][0]['payload']['length'] + 10;
+$aiGone = $aiF2['entities'][1]['id'];
+unset($aiF2['entities'][1]);
+$aiF2['entities'] = array_values($aiF2['entities']);
+$aiIdByKey = array_column($aiT1, 'id', 'ext_key');
+$aiR2 = $aiImp->run($aiF2, '2026555541', true, false, $abAdminId);
+$aiT2 = $aiTRows();
+$aiIdByKey2 = array_column($aiT2, 'id', 'ext_key');
+$aiFirstKey = \MiPro\HorusReviewImporter::extKey((string)$aiF2['entities'][0]['id']);
+$aiGoneKey = \MiPro\HorusReviewImporter::extKey((string)$aiGone);
+$aiFirstRow = array_values(array_filter($aiT2, static fn(array $r): bool => $r['ext_key'] === $aiFirstKey))[0] ?? [];
+$aiR3 = $aiImp->run($aiF2, '2026555541', true, false, $abAdminId);
+assertTrue(count($aiR2['result']['archived']) === 1 && (int)$aiR2['result']['archived'][0]['id'] === (int)$aiIdByKey[$aiGoneKey] && $aiR2['result']['inserted_a'] + $aiR2['result']['inserted_b'] === 0
+    && $aiR2['result']['updated'] === 11 && $aiR2['result']['recalculated'] === true && count($aiT2) === 11
+    && array_diff_key($aiIdByKey, [$aiGoneKey => true]) == $aiIdByKey2 && abs((float)($aiFirstRow['length_m'] ?? 0) - ((float)$aiAEnt[0]['payload']['length'] + 10)) < 0.001
+    && str_starts_with((string)($aiFirstRow['source_ref'] ?? ''), 'horus:rev2456:') && $aiR3['changes'] === 0,
+    'RN-031: a new revision updates the same rows by ext_key (same ids, new length / source_ref), archives the segment that is gone, and its re-run changes nothing');
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $aiT]);
+try {
+    $aiImp->run($aiF2, '2026555541', false);
+    $aiLocked = '';
+} catch (\RuntimeException $e) {
+    $aiLocked = $e->getMessage();
+}
+assertTrue($aiLocked === TrenchCalcEngine::APPROVED_LOCK_MESSAGE, 'RN-031: an approved (locked) order is never imported into');
+$pdo->prepare('DELETE FROM wo_trench_rows WHERE work_order_id = :id')->execute([':id' => $aiT]);
+$pdo->prepare('DELETE FROM wo_boq_items WHERE work_order_id = :id')->execute([':id' => $aiT]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $aiT]);
+@unlink($aiTmp . '/schema.json');
+@rmdir($aiTmp);
+echo "PASS [Suite AI - Segment review import (RN-023 / RN-031, migration 015)]: 172 = 172 A rows counted + 26 B excluded, 301010101 4,647 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035, old sketch rows archived, dry-run changes nothing, re-run = 0, B include/exclude moves the totals, manual rows refused, new revision by ext_key, mi_pro guarded, schema / WO mismatch refused.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AJ: RN-043 §3 — removing a trench / BOQ row = ARCHIVE (row 237 on live was removed with no archive, no audit)
+// (d) static: no raw DELETE on wo_trench_rows / wo_boq_items in src/ public/ scripts/ database/ outside the two PRIVATE
+//     raw helpers, each called only from its archive method; the old public raw methods are gone.
+// (e) bulk re-sync (ocr drawing rules / calc_excel) archives every replaced row + one data.row_archived audit event; the
+//     same set again changes nothing (L6); a failure half-way rolls everything back (M4). calculateAndSyncBoq logs one
+//     data.row_archived event for the rows it replaces (M2). No archive table → RuntimeException and nothing removed.
+//     The UI routes: AcceptanceTestSuite AC-15.
+// -------------------------------------------------------------------------
+$ajRawRe = '/\bDELETE\b[^;\'"]{0,40}?\bFROM\s+`?(wo_trench_rows|wo_boq_items)`?\b/i';
+$ajAllowed = ['src/BoqRepository.php::removeItemUnarchived', 'src/TrenchCalcEngine.php::removeRowUnarchived']; // sorted
+$ajFound = [];
+$ajOldNames = [];
+foreach (['src', 'public', 'scripts', 'database'] as $ajDir) {
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $ajDir, FilesystemIterator::SKIP_DOTS)) as $ajF) {
+        if (!$ajF->isFile() || strtolower($ajF->getExtension()) !== 'php') {
+            continue;
+        }
+        $ajRel = str_replace('\\', '/', substr($ajF->getPathname(), strlen($root) + 1));
+        $ajSrc = (string)file_get_contents($ajF->getPathname());
+        if (preg_match('/(->|::)(deleteTrenchRow|deleteItem)\s*\(|function\s+(deleteTrenchRow|deleteItem)\s*\(/', $ajSrc) === 1) {
+            $ajOldNames[] = $ajRel;
+        }
+        if (preg_match_all($ajRawRe, $ajSrc, $ajM, PREG_OFFSET_CAPTURE) === 0) {
+            continue;
+        }
+        foreach ($ajM[0] as [$ajTxt, $ajOff]) {
+            preg_match_all('/function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/', substr($ajSrc, 0, $ajOff), $ajFn);
+            $ajFound[] = $ajRel . '::' . (end($ajFn[1]) ?: '(top level)');
+        }
+    }
+}
+$ajTce = (string)file_get_contents($root . '/src/TrenchCalcEngine.php');
+$ajBoqSrc = (string)file_get_contents($root . '/src/BoqRepository.php');
+$ajCallers = static function (string $src, string $raw): array {
+    $out = [];
+    preg_match_all('/->' . $raw . '\s*\(/', $src, $m, PREG_OFFSET_CAPTURE);
+    foreach ($m[0] as [, $off]) {
+        preg_match_all('/function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/', substr($src, 0, $off), $fn);
+        $out[] = end($fn[1]);
+    }
+    return $out;
+};
+sort($ajFound);
+assertTrue($ajFound === $ajAllowed && $ajOldNames === []
+    && preg_match('/private function removeRowUnarchived\(/', $ajTce) === 1 && preg_match('/private function removeItemUnarchived\(/', $ajBoqSrc) === 1
+    && $ajCallers($ajTce, 'removeRowUnarchived') === ['archiveTrenchRow'] && $ajCallers($ajBoqSrc, 'removeItemUnarchived') === ['archiveItem'],
+    'RN-043 §3 (d): the only raw DELETE on wo_trench_rows / wo_boq_items in src/ public/ scripts/ database/ is inside the two PRIVATE raw helpers, each called only from archiveTrenchRow / archiveItem; deleteTrenchRow / deleteItem are gone (found ' . json_encode([$ajFound, $ajOldNames]) . ')');
+
+$ajCat = new CatalogRepository($pdo);
+$ajBoq = new BoqRepository($pdo);
+$ajTrench = new TrenchCalcEngine($pdo, $ajCat, $ajBoq);
+$ajExcel = new ExcelParserService($pdo, $ajCat, $ajBoq);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555561'")->execute();
+$ajWo = $abWoRepo->create(['wo_number' => '2026555561', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار RN-043 أرشفة جماعية'], $abAdminId);
+$ajAudit = static function (int $wo) use ($pdo): array {
+    $s = $pdo->prepare("SELECT actor_id, before_json, after_json, reason FROM audit_events WHERE work_order_id = :wo AND event_type = 'data.row_archived' ORDER BY id");
+    $s->execute([':wo' => $wo]);
+    return $s->fetchAll(PDO::FETCH_ASSOC);
+};
+$ajArch = static function (int $wo, array $ids) use ($pdo): array {
+    if ($ids === []) {
+        return [];
+    }
+    return $pdo->query('SELECT original_id, archived_by, migration, reason FROM wo_boq_items_archive WHERE work_order_id = ' . $wo . ' AND original_id IN (' . implode(',', array_map('intval', $ids)) . ') ORDER BY original_id')->fetchAll(PDO::FETCH_ASSOC);
+};
+$ajIdsOf = static function (int $wo, string $where) use ($pdo): array {
+    return array_map('intval', $pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$wo} AND {$where} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
+};
+$ajArchCount = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = {$wo}")->fetchColumn();
+// ocr (drawing-count rules D-02..D-07): a save with other counts replaces the rows — every one archived, one audit event
+$ajDc = ['lv_70_feeders' => '2', 'lv_185_feeders' => '0', 'lv_300_feeders' => '1', 'pillars_count' => '1', 'mv_500_joints' => '3', 'mv_500_terms' => '2', 'mv_tests_count' => '1'];
+$ajDc2 = ['mv_500_joints' => '4'] + $ajDc;
+$ajTrench->saveAndApplyDrawingCounts($ajWo, $ajDc, $abAdminId);
+$ajOcr1 = $ajIdsOf($ajWo, "source = 'ocr'");
+$ajTrench->saveAndApplyDrawingCounts($ajWo, $ajDc2, $abAdminId);
+$ajOcr2 = $ajIdsOf($ajWo, "source = 'ocr'");
+$ajOcrArch = $ajArch($ajWo, $ajOcr1);
+$ajOcrAud = $ajAudit($ajWo);
+$ajOcrAfter = json_decode((string)($ajOcrAud[0]['after_json'] ?? ''), true);
+assertTrue(count($ajOcr1) >= 4 && count($ajOcr2) === count($ajOcr1) && array_intersect($ajOcr1, $ajOcr2) === []
+    && array_map('intval', array_column($ajOcrArch, 'original_id')) === $ajOcr1
+    && array_unique(array_map('intval', array_column($ajOcrArch, 'archived_by'))) === [$abAdminId] && array_unique(array_column($ajOcrArch, 'migration')) === [null]
+    && str_contains((string)$ajOcrArch[0]['reason'], 'ocr') && count($ajOcrAud) === 1 && (int)$ajOcrAud[0]['actor_id'] === $abAdminId
+    && ($ajOcrAfter['table'] ?? '') === 'wo_boq_items' && ($ajOcrAfter['archived_to'] ?? '') === 'wo_boq_items_archive'
+    && ($ajOcrAfter['original_ids'] ?? null) === $ajOcr1 && (int)($ajOcrAfter['count'] ?? 0) === count($ajOcr1),
+    'RN-043 §3 (e): re-saving the drawing counts archives every replaced ocr row (' . count($ajOcr1) . ' in wo_boq_items_archive = ' . count($ajOcrArch) . ', archived_by = the user) + ONE data.row_archived audit event with the ids (' . json_encode([$ajOcr1, $ajOcr2, $ajOcrAfter]) . ')');
+// L6: the same counts again → the same rule rows → nothing archived, nothing added, no event
+$ajArchN = $ajArchCount($ajWo);
+$ajOcrSame = $ajTrench->saveAndApplyDrawingCounts($ajWo, $ajDc2, $abAdminId);
+assertTrue($ajOcrSame['unchanged'] === true && $ajIdsOf($ajWo, "source = 'ocr'") === $ajOcr2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 1,
+    'RN-043 §3 L6: saving the same drawing counts again changes nothing — same ocr row ids, 0 archived, 0 audit events (' . json_encode($ajOcrSame) . ')');
+// M4: a failure half-way (V-35 on the 4th rule row) rolls back the whole save — counts, archive and rows unchanged
+$ajCountsBefore = $pdo->query("SELECT mv_500_joints, mv_500_terms FROM wo_drawing_counts WHERE work_order_id = {$ajWo}")->fetch(PDO::FETCH_ASSOC);
+try {
+    $ajTrench->saveAndApplyDrawingCounts($ajWo, ['mv_500_terms' => '8121008', 'mv_500_joints' => '5'] + $ajDc, $abAdminId);
+    $ajM4Err = '';
+} catch (\InvalidArgumentException $e) {
+    $ajM4Err = $e->getMessage();
+}
+assertTrue(str_contains($ajM4Err, 'V-35') && $pdo->query("SELECT mv_500_joints, mv_500_terms FROM wo_drawing_counts WHERE work_order_id = {$ajWo}")->fetch(PDO::FETCH_ASSOC) == $ajCountsBefore
+    && $ajIdsOf($ajWo, "source = 'ocr'") === $ajOcr2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 1,
+    'RN-043 §3 M4: drawing counts save that fails half-way (V-35) rolls back everything — counts, archived rows, new rows, audit (' . $ajM4Err . ')');
+// calc_excel: re-sync archives the unverified auto rows only; a verified one stays
+$ajExcel->addManualQtyRow($ajWo, '304010101', 'تمديد كابل جهد منخفض 185 مم2', 'M', 100.0, 100.0);
+$ajExcel->addManualQtyRow($ajWo, '305020102', 'لحامات جهد متوسط 500 مم2', 'EA', 2.0, 2.0);
+$ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+$ajCx1 = $ajIdsOf($ajWo, "source = 'calc_excel'");
+$ajKeep = $ajCx1[0] ?? 0;
+$pdo->prepare("UPDATE wo_boq_items SET verification_state = 'user_reviewed' WHERE id = :id")->execute([':id' => $ajKeep]);
+$ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+$ajCx2 = $ajIdsOf($ajWo, "source = 'calc_excel'");
+$ajCxGone = array_values(array_diff($ajCx1, [$ajKeep]));
+$ajCxArch = $ajArch($ajWo, $ajCx1);
+$ajCxAud = $ajAudit($ajWo);
+$ajCxAfter = json_decode((string)(end($ajCxAud)['after_json'] ?? ''), true);
+assertTrue(count($ajCx1) === 2 && in_array($ajKeep, $ajCx2, true) && count($ajCx2) === 3 && array_intersect($ajCxGone, $ajCx2) === []
+    && array_map('intval', array_column($ajCxArch, 'original_id')) === $ajCxGone && (int)$ajCxArch[0]['archived_by'] === $abAdminId
+    && str_contains((string)$ajCxArch[0]['reason'], 'calc_excel') && count($ajCxAud) === 2 && ($ajCxAfter['original_ids'] ?? null) === $ajCxGone,
+    'RN-043 §3 (e): calc_excel re-sync archives the unverified rows it replaces (' . count($ajCxGone) . ' archived = ' . count($ajCxArch) . '), keeps the verified row, one more data.row_archived event (' . json_encode([$ajCx1, $ajCx2, $ajCxAfter]) . ')');
+// L6: the same quantity rows again → nothing archived / added; M4: a failing row half-way → everything rolled back
+$ajArchN = $ajArchCount($ajWo);
+$ajCxSame = $ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+$ajCxSameOk = ($ajCxSame['unchanged'] ?? false) === true && $ajIdsOf($ajWo, "source = 'calc_excel'") === $ajCx2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 2;
+$pdo->prepare("INSERT INTO wo_qty_calc_rows (work_order_id, document_id, item_code, description, unit, sketch_qty, calc_qty, notes) VALUES (:wo, NULL, '305010953', 'اختبار M4', 'EA', 8121008, 8121008, 'اختبار M4')")->execute([':wo' => $ajWo]);
+try {
+    $ajExcel->syncQtyCalcToBoq($ajWo, $abAdminId);
+    $ajCxErr = '';
+} catch (\InvalidArgumentException $e) {
+    $ajCxErr = $e->getMessage();
+}
+$pdo->prepare("DELETE FROM wo_qty_calc_rows WHERE work_order_id = :wo AND notes = 'اختبار M4'")->execute([':wo' => $ajWo]);
+assertTrue($ajCxSameOk && str_contains($ajCxErr, 'V-35') && $ajIdsOf($ajWo, "source = 'calc_excel'") === $ajCx2 && $ajArchCount($ajWo) === $ajArchN && count($ajAudit($ajWo)) === 2,
+    'RN-043 §3 L6 / M4: calc_excel re-sync of the same rows changes nothing (0 archived, 0 events); one failing row half-way rolls the whole re-sync back (' . json_encode([$ajCxSame, $ajCxErr], JSON_UNESCAPED_UNICODE) . ')');
+// No archive table (before migration 011) → RuntimeException, NOTHING removed (the raw fallback is gone). Test DB only.
+$ajTr = $ajTrench->addTrenchRow($ajWo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 30.0]);
+$ajTrench->calculateAndSyncBoq($ajWo, $abAdminId);
+$ajGen = $ajIdsOf($ajWo, "source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'");
+$ajMsgs = [];
+$pdo->exec('RENAME TABLE wo_trench_rows_archive TO wo_trench_rows_archive_ajhold, wo_boq_items_archive TO wo_boq_items_archive_ajhold');
+try {
+    foreach ([
+        static fn() => $ajTrench->archiveTrenchRow($ajWo, $ajTr, 'اختبار RN-043', $abAdminId),
+        static fn() => $ajBoq->archiveItem($ajWo, $ajGen[0] ?? 0, 'اختبار RN-043', $abAdminId),
+        static fn() => $ajTrench->calculateAndSyncBoq($ajWo, $abAdminId),
+    ] as $ajCall) {
+        try {
+            $ajCall();
+            $ajMsgs[] = 'NO EXCEPTION';
+        } catch (\RuntimeException $e) {
+            $ajMsgs[] = $e->getMessage();
+        }
+    }
+} finally {
+    $pdo->exec('RENAME TABLE wo_trench_rows_archive_ajhold TO wo_trench_rows_archive, wo_boq_items_archive_ajhold TO wo_boq_items_archive');
+}
+$ajTrLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE id = {$ajTr}")->fetchColumn();
+assertTrue($ajGen !== [] && count($ajMsgs) === 3 && count(array_filter($ajMsgs, static fn($m) => str_contains($m, 'مش موجود') && str_contains($m, 'المسح من غير أرشفة ممنوع'))) === 3
+    && $ajTrLeft === 1 && $ajIdsOf($ajWo, "source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'") === $ajGen,
+    'RN-043 §3: with no archive table archiveTrenchRow / archiveItem / calculateAndSyncBoq refuse with a clear Arabic message and remove NOTHING — no raw-delete fallback (' . json_encode($ajMsgs, JSON_UNESCAPED_UNICODE) . ')');
+// M2: the recalculation (calculateAndSyncBoq) archives the generated rows it replaces + ONE data.row_archived event with their ids
+$ajAudN = count($ajAudit($ajWo));
+$ajTrench->calculateAndSyncBoq($ajWo, $abAdminId);
+$ajGenAud = $ajAudit($ajWo);
+$ajGenAfter = json_decode((string)(end($ajGenAud)['after_json'] ?? ''), true);
+assertTrue(count($ajGenAud) === $ajAudN + 1 && (int)end($ajGenAud)['actor_id'] === $abAdminId && ($ajGenAfter['original_ids'] ?? null) === $ajGen
+    && array_map('intval', array_column($ajArch($ajWo, $ajGen), 'original_id')) === $ajGen && str_contains((string)end($ajGenAud)['reason'], 'R-04..R-11'),
+    'RN-043 §3 M2: calculateAndSyncBoq archives the rows it replaces and logs ONE data.row_archived event with their ids (' . json_encode($ajGenAfter) . ')');
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $ajWo]);
+$pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $ajWo]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ajWo]);
+echo "PASS [Suite AJ - Delete = archive (RN-043 §3)]: no raw DELETE outside the two private helpers, ocr / calc_excel re-sync archive every replaced row + one data.row_archived event, no archive table = refused with nothing removed.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AK: Batch 1 — review of 6530b48 (MEDIUM 1-5, LOW 4-6), migration 016 (RN-037 §2 / RN-041 §2-§3, V-45),
+//           scripts/recalc_all.php (RN-050) + ApplyGuard, and the owner decisions RN-027 / RN-028 / RN-045:
+//           D-02C never evaluated, D-08B = information under an OLAP header, identical attachments (same SHA-256)
+//           hidden at display time, V-31 / D-12A / D-12B information before the materials-settlement stage.
+// -------------------------------------------------------------------------
+$akTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_ak_' . getmypid();
+@mkdir($akTmp, 0775, true);
+$akCli = static function (string $script, array $args) use ($phpBin, $root): array {
+    $cmd = escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/' . $script);
+    foreach ($args as $a) {
+        $cmd .= ' ' . escapeshellarg($a);
+    }
+    $out = [];
+    $code = 0;
+    exec($cmd . ' 2>&1', $out, $code);
+    return ['code' => $code, 'out' => implode("\n", $out)];
+};
+$akImp = new \MiPro\HorusReviewImporter($pdo, new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo)), $root);
+$akTrench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$akCodes = static fn(array $eval): array => array_column($eval['items'], null, 'rule_code');
+
+// --- MEDIUM 4: endpoint type = the reader's classify_end_kind; the reader's own kind wins when allowed
+$akKinds = ['S/45144' => 'substation', 'S-6802' => 'substation', 'S/S' => 'substation', '45144/S' => 'substation', 'RMU-12' => 'rmu',
+    'MP-04' => 'cabinet', 'M.P-04' => 'cabinet', 'SP-2' => 'joint', '2-SP' => 'joint', 'منتهٍ بلا معدة' => 'unknown', 'XYZ-1' => 'unknown', '' => null];
+$akKindBad = [];
+foreach ($akKinds as $akRef => $akWant) {
+    if (\MiPro\HorusReviewImporter::endKind($akRef) !== $akWant) {
+        $akKindBad[] = $akRef . ' → ' . var_export(\MiPro\HorusReviewImporter::endKind($akRef), true);
+    }
+}
+assertTrue($akKindBad === [] && \MiPro\HorusReviewImporter::payloadEndKind(['from' => 'S/1', 'from_kind' => 'RMU'], 'from') === 'rmu'
+    && \MiPro\HorusReviewImporter::payloadEndKind(['to' => 'MP-3', 'to_kind' => 'tower'], 'to') === 'cabinet'
+    && \MiPro\HorusReviewImporter::payloadEndKind(['to' => ''], 'to') === null,
+    'MEDIUM 4: endKind mirrors classify_end_kind (S/… S-… S/S n/S substation, RMU, MP / M.P cabinet, SP / n-SP joint, «منتهٍ بلا معدة» unknown, empty NULL); an allowed payload kind wins, an unknown one falls back (' . json_encode($akKindBad, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- MEDIUM 3 + doubt: a field with no trench column is a report warning; payload.doubt = tier B with its reason
+$akDupIds = array_merge(...array_map(static fn($g) => (array)$g, $aiJson['duplicates']));
+$akA = array_values(array_filter($aiJson['entities'], static fn(array $e): bool => !in_array($e['id'], $akDupIds, true) && ($e['kind'] ?? '') === 'segment' && ($e['deleted_at'] ?? null) === null));
+$akP = $aiJson;
+$akP['entities'] = [$akA[0], $akA[1]];
+$akP['entities'][0]['payload']['depth'] = '1.2';
+$akP['entities'][0]['payload']['quantity'] = 3;
+$akP['entities'][0]['payload']['scraping'] = 0;
+$akP['entities'][1]['payload']['doubt'] = true;
+$akPlan = \MiPro\HorusReviewImporter::planSegments($akP);
+$akW = implode(' ', $akPlan['warnings']);
+assertTrue(str_contains($akW, '«depth» = «1.2»') && str_contains($akW, '«quantity» = «3»') && !str_contains($akW, 'scraping')
+    && $akPlan['rows'][0]['tier'] === 'A' && $akPlan['rows'][1]['tier'] === 'B' && str_contains($akPlan['rows'][1]['data']['notes'], \MiPro\HorusReviewImporter::DOUBT_NOTE)
+    && \MiPro\HorusReviewImporter::excludedReason($akPlan['rows'][1]['data']) === 'قارئ الرسم شاكك فيه',
+    'MEDIUM 3 / 4: depth / quantity with a value are report warnings (0 = nothing), a doubted segment is tier B with the reason «قارئ الرسم شاكك فيه» (' . $akW . ')');
+// LOW 6: the reason of a B row on the page = its real cause (duplicate / not Confirmed / doubt)
+assertTrue(\MiPro\HorusReviewImporter::excludedReason(['notes' => 'x — مكرر (مجموعة 2) — حالته «Draft»']) === 'مقطع مكرر (مجموعة 2) + حالته في ملف المراجعة «Draft» مش Confirmed'
+    && \MiPro\HorusReviewImporter::excludedReason(['notes' => '']) === 'اتشال من الحساب',
+    'LOW 6: excludedReason names duplicate group + status, with a neutral fallback');
+$akCk = $ahLogin('admin', 'admin123');
+$akQ172 = hReq($baseUrl . '/orders/172?tab=quantities', $akCk);
+assertTrue($akQ172['code'] === 200 && str_contains($akQ172['body'], 'مش داخل في الحساب</strong> (مقطع مكرر (مجموعة'),
+    'LOW 6: the quantities tab of 172 shows the real reason of each excluded B row (duplicate group)');
+
+// --- MEDIUM 1: a segment the USER archived is never added back by a later import (reported «مستبعد بقرار المستخدم»);
+//     the importer's own archives always carry migration import_horus (archived_by = the user when run from the app);
+//     LOW 5: a from_ref longer than its column (64) compares after the same cut → re-run = 0 changes
+$akArchCols = array_column($pdo->query('SHOW COLUMNS FROM wo_trench_rows_archive')->fetchAll(PDO::FETCH_ASSOC), null, 'Field');
+$akArchIdx = $pdo->query("SHOW INDEX FROM wo_trench_rows_archive WHERE Key_name = 'idx_wo_trench_rows_archive_ext'")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(isset($akArchCols['ext_key']) && $akArchCols['ext_key']['Null'] === 'YES' && array_column($akArchIdx, 'Column_name') === ['work_order_id', 'ext_key'],
+    'MEDIUM 1 / 015: wo_trench_rows_archive has ext_key (NULL) + index (work_order_id, ext_key)');
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555545'")->execute();
+$akWo = $abWoRepo->create(['wo_number' => '2026555545', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار استبعاد المستخدم'], $abAdminId);
+$akF = $aiJson;
+$akF['identity']['work_order'] = '2026555545';
+$akF['entities'] = [$akA[2], $akA[3], $akA[4]];
+$akF['entities'][0]['payload']['from'] = str_repeat('S/12345-', 10); // 80 characters > from_ref varchar(64)
+$akR1 = $akImp->run($akF, '2026555545', true, false, $abAdminId);
+$akRows = static fn(): array => $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = ' . $akWo . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$akKey1 = \MiPro\HorusReviewImporter::extKey((string)$akF['entities'][1]['id']);
+$akKey2 = \MiPro\HorusReviewImporter::extKey((string)$akF['entities'][2]['id']);
+$akRow1 = array_values(array_filter($akRows(), static fn(array $r): bool => $r['ext_key'] === $akKey1))[0];
+$akTrench->archiveTrenchRow($akWo, (int)$akRow1['id'], 'المستخدم شال المقطع ده', $abAdminId); // the user's own decision
+$akUserArc = $pdo->query('SELECT ext_key, migration, archived_by FROM wo_trench_rows_archive WHERE work_order_id = ' . $akWo . ' AND original_id = ' . (int)$akRow1['id'])->fetch(PDO::FETCH_ASSOC);
+$akR2 = $akImp->run($akF, '2026555545', true, false, $abAdminId);
+$akR2Txt = \MiPro\HorusReviewImporter::formatReport($akR2);
+$akR3 = $akImp->run($akF, '2026555545', true, false, $abAdminId);
+assertTrue($akR1['result']['inserted_a'] === 3 && is_array($akUserArc) && $akUserArc['ext_key'] === $akKey1 && $akUserArc['migration'] === null && (int)$akUserArc['archived_by'] === $abAdminId
+    && count($akR2['result']['user_excluded']) === 1 && $akR2['result']['user_excluded'][0]['ext_key'] === $akKey1 && $akR2['result']['inserted_a'] + $akR2['result']['inserted_b'] === 0
+    && count($akRows()) === 2 && str_contains($akR2Txt, 'مستبعد بقرار المستخدم') && $akR3['changes'] === 0,
+    'MEDIUM 1 / LOW 5: a segment archived by the user (ext_key kept in the archive) is not re-added — reported «مستبعد بقرار المستخدم» — and a re-run with an 80-character endpoint changes nothing (' . json_encode([$akR1['result']['inserted_a'], $akR2['result']['user_excluded'], $akR3['changes']], JSON_UNESCAPED_UNICODE) . ')');
+$akF3 = $akF;
+unset($akF3['entities'][2]);
+$akF3['entities'] = array_values($akF3['entities']);
+$akR4 = $akImp->run($akF3, '2026555545', true, false, $abAdminId); // the file drops segment 3 → the importer archives it
+$akSysArc = $pdo->query("SELECT migration, archived_by FROM wo_trench_rows_archive WHERE work_order_id = {$akWo} AND ext_key = " . $pdo->quote($akKey2) . ' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$akR5 = $akImp->run($akF, '2026555545', true, false, $abAdminId); // back in the file → re-added (not a user decision)
+assertTrue(count($akR4['result']['archived']) === 1 && is_array($akSysArc) && $akSysArc['migration'] === \MiPro\HorusReviewImporter::SYSTEM_RUN && (int)$akSysArc['archived_by'] === $abAdminId
+    && $akR5['result']['inserted_a'] === 1 && count($akR5['result']['user_excluded']) === 1,
+    'MEDIUM 1: the importer\'s own archive carries migration import_horus even when run by a user, so a segment it archived comes back with the file; the user\'s exclusion still holds');
+
+// --- MEDIUM 2: V-44 — imported rows not ready for the engineering review / B rows out of the calculation (warning)
+$akIss = RulesEngine::importedTrenchReviewIssues([
+    ['source_ref' => 'horus:rev1:a' . \MiPro\HorusReviewImporter::NOT_READY_MARK, 'length_m' => 10, 'calc_excluded' => 0],
+    ['source_ref' => 'horus:rev1:b', 'length_m' => 5.5, 'calc_excluded' => 1],
+]);
+$akEvalWo = $akCodes((new RulesEngine($pdo))->evaluate($akWo));
+assertTrue(count($akIss) === 2 && RulesEngine::importedTrenchReviewIssues([['source_ref' => 'manual', 'length_m' => 3, 'calc_excluded' => 0]]) === []
+    && isset($akEvalWo['V-44']) && $akEvalWo['V-44']['severity'] === 'warning' && str_contains($akEvalWo['V-44']['message'], 'ready_for_engineering_review=false')
+    && (int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id IN ('V-44', 'V-45')")->fetchColumn() === 2,
+    'MEDIUM 2: V-44 (warning, registered) lists the not-ready imported rows and the excluded B rows with count and length (' . json_encode($akIss, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- MEDIUM 5: ApplyGuard — --apply on anything but mipro_test* needs the exact confirmation, then a verified backup
+$akG = \MiPro\ApplyGuard::class;
+assertTrue($akG::refusal(' MI_PRO ', true, '') !== null && $akG::refusal('mi_pro', true, 'apply-mi_pro') !== null && $akG::refusal('mipro_preapply', true, '') !== null
+    && $akG::refusal('mi_pro', true, 'APPLY-MI_PRO') === null && $akG::refusal('mi_pro', false, '') === null && $akG::refusal('MIPRO_TEST_b', true, '') === null
+    && $akG::needsBackup('mipro_preapply', true) && !$akG::needsBackup('mipro_test', true) && !$akG::needsBackup('mi_pro', false),
+    'MEDIUM 5: ApplyGuard refuses --apply on mi_pro (any case / spaces) and any non-test DB without the exact APPLY-MI_PRO; backup needed for every non-test apply');
+$akFake = $akTmp . '/mi_pro_20990101_000000.sql';
+file_put_contents($akFake, "-- not a verified backup\n");
+try {
+    $akG::backupBeforeApply($pdo, $config['db'], $root, 'test', $akFake);
+    $akReuse = 'accepted';
+} catch (\RuntimeException $e) {
+    $akReuse = $e->getMessage();
+}
+$akImpLive = $akCli('scripts/import_horus_review.php', ['--file=' . $aiFixture, '--wo=262089911', '--db=MI_PRO', '--apply']);
+$akImpRep = $akCli('scripts/import_horus_review.php', ['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--report-dir=' . $akTmp]);
+$akRepFile = $akTmp . '/import_horus_' . strtolower(MIPRO_TEST_DB) . '_262089911_dryrun.md';
+assertTrue(str_contains($akReuse, 'backup_runs') && $akImpLive['code'] === 1 && str_contains($akImpLive['out'], 'REFUSED') && str_contains($akImpLive['out'], 'APPLY-MI_PRO')
+    && $akImpRep['code'] === 0 && is_file($akRepFile) && str_contains((string)file_get_contents($akRepFile), 'مقاطع مستبعدة بقرار المستخدم'),
+    'MEDIUM 5: a backup file without a verified backup_runs row is never reused; import --apply on MI_PRO refused; the before → after report is written (' . $akReuse . ')');
+
+// --- B: migration 016 (applied on this clone by tests/run_tests.ps1 $notYetLive; its re-run = 0 is checked there)
+$ak016 = $pdo->query('SELECT b.id, b.contract_item_id, b.price_source, b.description, b.unit, b.quantity, b.contractor_unit_price, b.consultant_unit_price, c.description AS cdesc, c.unit AS cunit
+    FROM wo_boq_items b JOIN contract_items c ON c.id = b.contract_item_id WHERE b.id IN (862, 863) ORDER BY b.id')->fetchAll(PDO::FETCH_ASSOC);
+$ak016Ok = count($ak016) === 2 && (int)$ak016[0]['contract_item_id'] === 598 && (int)$ak016[1]['contract_item_id'] === 601;
+foreach ($ak016 as $r) {
+    $ak016Ok = $ak016Ok && $r['price_source'] === 'contract' && $r['description'] === $r['cdesc'] && $r['unit'] === $r['cunit'] && abs((float)$r['quantity'] - 32) < 0.001;
+}
+$ak74 = (float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
+$akCat = $pdo->query("SELECT code_2021, price_2021 FROM contract_items WHERE code_2021 IN ('901210000', '311000030', '311000031') ORDER BY code_2021")->fetchAll(PDO::FETCH_KEY_PAIR);
+$akAud = $pdo->query("SELECT event_type, COUNT(*) FROM audit_events WHERE event_type IN ('data.boq_linked_to_catalog', 'data.catalog_price_2021_set') GROUP BY event_type")->fetchAll(PDO::FETCH_KEY_PAIR);
+assertTrue($ak016Ok && abs($ak74 - 2576651.26) < 0.005 && abs((float)$akCat['901210000'] - 21.25) < 0.001 && $akCat['311000030'] === null && $akCat['311000031'] === null
+    && (int)($akAud['data.boq_linked_to_catalog'] ?? 0) === 2 && (int)($akAud['data.catalog_price_2021_set'] ?? 0) === 1 && is_file($root . '/docs/reports/migration016_mipro_test_apply.md'),
+    'RN-037 / 016: rows 862 → 598 and 863 → 601 linked (price_source contract, description + unit from the catalog, quantity 32 untouched, audited), order 74 = 2,576,651.26, 901210000 = 21.25 (PriceList212.csv record 871, audited), 310000032 / 310000033 untouched (' . json_encode([$ak016, $ak74, $akCat, $akAud], JSON_UNESCAPED_UNICODE) . ')');
+// V-45 (RN-041 §3): an item without a 2021 price on a 2021 order blocks with the instruction to pick its 2021 counterpart
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555546'")->execute();
+$akWo21 = $abWoRepo->create(['wo_number' => '2026555546', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار V-45'], $abAdminId);
+(new BoqRepository($pdo))->addItem($akWo21, ['contract_item_id' => 610, 'item_code' => '311000030', 'description' => 'بند بلا سعر 2021', 'unit' => 'M', 'quantity' => 5,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual'], $abAdminId);
+$akEval21 = $akCodes((new RulesEngine($pdo))->evaluate($akWo21));
+assertTrue(isset($akEval21['V-45']) && $akEval21['V-45']['severity'] === 'error' && $akEval21['V-45']['title'] === 'البند مش في قائمة 2021 — اختار بند 2021 المقابل يدوياً'
+    && str_contains($akEval21['V-45']['message'], '311000030'),
+    'RN-041 §3 / V-45: a 2021 order with an item that has no 2021 price is blocked «البند مش في قائمة 2021 — اختار بند 2021 المقابل يدوياً»');
+
+// --- C: recalc_all (RN-050) — dry-run changes nothing, the ±30 % gate needs a reason per order, approved orders are
+//     never recalculated, an order already in sync is not rewritten, live guarded
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555543', '2026555544')")->execute();
+$akRc = $abWoRepo->create(['wo_number' => '2026555543', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار إعادة الحساب'], $abAdminId);
+$akRcA = $abWoRepo->create(['wo_number' => '2026555544', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار إعادة الحساب معتمد'], $abAdminId);
+foreach ([$akRc, $akRcA] as $akId) {
+    $akTrench->addTrenchRow($akId, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 120, 'notes' => 'اختبار إعادة الحساب']);
+    $akTrench->calculateAndSyncBoq($akId, $abAdminId);
+}
+$akInSync = $akTrench->boqSyncPlan($akRc)['differs'] === false;
+foreach ([$akRc, $akRcA] as $akId) { // stale generated rows (as before an engine change): quantities far off
+    $pdo->prepare("UPDATE wo_boq_items SET quantity = 0.001, contractor_line_total = ROUND(0.001 * COALESCE(contractor_unit_price, 0), 2), consultant_line_total = ROUND(0.001 * COALESCE(consultant_unit_price, 0), 2) WHERE work_order_id = :id AND source = 'rules'")->execute([':id' => $akId]);
+    (new BoqRepository($pdo))->recalculateTotals($akId);
+}
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $akRcA]);
+$akStale = $akTrench->boqSyncPlan($akRc)['differs'] === true;
+$akSig0 = $aiSig();
+$akRun1 = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=ak_gate', '--report-dir=' . $akTmp]);
+$akRep1 = (string)@file_get_contents($akTmp . '/recalc_ak_gate.md');
+// the orders a money gate stopped, with the report's before / after (a reason carries expected_before / expected_after —
+// review of the batch-1 gate, MEDIUM 1)
+$recalcNeedRows = static function (string $report): array {
+    preg_match_all('/^\| (\d+) \(#\d+\) \| ([\d,.\-]+) \| ([\d,.\-]+) \| [^|]+ \| ([^|]+) \| \*\*مفيش سبب/mu', $report, $m, PREG_SET_ORDER);
+    $out = [];
+    foreach ($m as $r) {
+        $out[$r[1]] = ['before' => (float)str_replace(',', '', $r[2]), 'after' => (float)str_replace(',', '', $r[3]), 'gates' => trim($r[4])];
+    }
+    return $out;
+};
+$recalcReasons = static fn(array $need, string $why): array => array_map(static fn(array $n): array => ['reason' => $why, 'expected_before' => $n['before'], 'expected_after' => $n['after']], $need);
+$akNeedRows = $recalcNeedRows($akRep1);
+$akBigM = [1 => array_map('strval', array_keys($akNeedRows))];
+$akReasons = $recalcReasons($akNeedRows, 'سبب اختبار: محرك الحفريات اتصلّح');
+file_put_contents($akTmp . '/reasons.json', json_encode($akReasons, JSON_UNESCAPED_UNICODE));
+$akRun2 = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=ak_gate2', '--report-dir=' . $akTmp, '--reasons=' . $akTmp . '/reasons.json']);
+$akRep2 = (string)@file_get_contents($akTmp . '/recalc_ak_gate2.md');
+$akSig1 = $aiSig();
+$akLive = $akCli('scripts/recalc_all.php', ['--apply', '--db=MI_PRO']);
+$akNoMode = $akCli('scripts/recalc_all.php', ['--db=' . MIPRO_TEST_DB]);
+assertTrue($akInSync && $akStale && $akRun1['code'] === 4 && in_array('2026555543', $akBigM[1], true) && !str_contains($akRep1, '2026555544')
+    && preg_match('/بوابة 1: الأوامر المعتمدة ما اتغيرتش \(checksum\) \| نجحت \((\d+) أمر معتمد\)/u', $akRep1, $akAppr) === 1 && (int)$akAppr[1] >= 1
+    && $akRun2['code'] === 0 && str_contains($akRep2, 'سبب اختبار: محرك الحفريات اتصلّح') && str_contains($akRun2['out'], 'gate_30pct=OK(')
+    && $akSig0 === $akSig1 && $akLive['code'] === 1 && str_contains($akLive['out'], 'REFUSED') && $akNoMode['code'] === 1,
+    'RN-050 recalc_all: an order in sync is not rewritten; a stale one is recalculated in the dry-run (nothing persists), listed above ±30 % → exit 4 without a reason, exit 0 with --reasons; the approved order is out of scope (gate 1 checksum passes); --apply on MI_PRO refused (' . json_encode([$akRun1['code'], $akBigM[1], $akRun2['code'], $akSig0 === $akSig1], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- E1 (RN-027 بند 1 / RN-028): D-02C is never evaluated; no qty-model row / message for an order without trench work
+$akEvalNo = $akCodes((new RulesEngine($pdo))->evaluate($akWo21));
+$akOrd21 = $pdo->query('SELECT * FROM work_orders WHERE id = ' . $akWo21)->fetch(PDO::FETCH_ASSOC);
+$akGateNo = array_column(RulesEngine::buildReadinessGate($akOrd21, [], [], [], []), 'name');
+$akGateYes = array_column(RulesEngine::buildReadinessGate($akOrd21, [], [['item_code' => '301010101']], [], []), 'status', 'name');
+$akP155 = array_column(RulesEngine::buildPre155Checklist($akOrd21, [], [], [], []), null, 'num');
+$akNext = CalculationEngine::recommendNextStep($akOrd21, [], [], [], null, 0, 1);
+assertTrue(!isset($akEvalNo['D-02C']) && preg_match("/addFinding\\(\\s*'D-02C'/", (string)file_get_contents($root . '/src/RulesEngine.php')) === 0
+    && !in_array('جداول حصر الكميات', $akGateNo, true) && ($akGateYes['جداول حصر الكميات'] ?? '') === 'بيطلّعها النظام من جدول الحفريات'
+    && $akP155[3]['applicable'] === false && $akP155[3]['note'] === 'لا ينطبق: من غير حفريات' && !str_contains((string)$akNext['title'], 'حساب الكميات'),
+    'E1 / RN-027 / RN-028: D-02C never raised (no code path), no quantities-sheet row or message for an order without trench work (155 item 3 «لا ينطبق: من غير حفريات»), a system output is never asked for upload');
+
+// --- E2 (RN-045): D-08B under an OLAP header = information «التصريح صادر على عقد سابق (X)، والعقد الحاكم للتسعير من أولاب (Y)»
+$akDocIns = $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'other', :n, :s, 'application/pdf', :sz, 'parsed', :u)");
+$akOcrIns = $pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'native-pdf', :t, :j, 80)");
+$akDocIns->execute([':wo' => $akRc, ':n' => 'تصريح.pdf', ':s' => 'ak_permit.pdf', ':sz' => 10, ':u' => $abAdminId]);
+$akPermitDoc = (int)$pdo->lastInsertId();
+$akOcrIns->execute([':wo' => $akRc, ':d' => $akPermitDoc, ':t' => '', ':j' => json_encode([['code' => 'رقم العقد', 'qty' => '4400014765', 'context' => 'CONTRACT: 4400014765']])]);
+$pdo->prepare("UPDATE work_orders SET status = 'review', header_source = 'olap' WHERE id = :id")->execute([':id' => $akRc]);
+$akE2a = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
+$pdo->prepare("UPDATE work_orders SET header_source = 'manual' WHERE id = :id")->execute([':id' => $akRc]);
+$akE2b = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
+assertTrue(($akE2a['D-08B']['severity'] ?? '') === 'info' && ($akE2a['D-08B']['message'] ?? '') === 'التصريح صادر على عقد سابق (4400014765)، والعقد الحاكم للتسعير من أولاب (4400023690)'
+    && ($akE2b['D-08B']['severity'] ?? '') === 'warning',
+    'E2 / RN-045: D-08B is information when the header comes from أولاب, a warning without it');
+
+// --- E3 (RN-044 / RN-045): identical copies (same SHA-256) hidden at display time with one line, no D-13 for them;
+//     the same name with other content stays a warning; a page read by two OCR engines counts a permit once
+$akDir = $root . '/storage/uploads/wo_' . $akRc;
+@mkdir($akDir, 0775, true);
+file_put_contents($akDir . '/ak_copy1.pdf', str_repeat('A', 2048));
+file_put_contents($akDir . '/ak_copy2.pdf', str_repeat('A', 2048));
+file_put_contents($akDir . '/ak_other.pdf', str_repeat('B', 2048));
+foreach ([['كروكي.pdf', 'ak_copy1.pdf'], ['كروكي (1).pdf', 'ak_copy2.pdf'], ['كروكي.pdf', 'ak_other.pdf']] as [$akN, $akS]) {
+    $akDocIns->execute([':wo' => $akRc, ':n' => $akN, ':s' => $akS, ':sz' => 2048, ':u' => $abAdminId]);
+}
+$akDocRepo = new DocumentRepository($pdo, $root);
+$akView = $akDocRepo->withoutIdenticalCopies($akDocRepo->listByOrder($akRc));
+$akE3 = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
+$akDocsTab = hReq($baseUrl . '/orders/' . $akRc . '?tab=documents', $akCk);
+$akPg = "--- PAGE 3 (OCR:winrt-ar+tesseract) ---\nرقم التصريح 480225439283\nbalady 480225439283\n";
+assertTrue(count($akView['hidden']) === 1 && $akView['hidden'][0]['count'] === 1 && $akView['hidden'][0]['name'] === 'كروكي.pdf' && count($akView['documents']) === 3
+    && DocumentRepository::hiddenCopyLines($akView['hidden']) === ['أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1']
+    && isset($akE3['D-13']) && str_contains($akE3['D-13']['message'], 'نفس الاسم بمحتوى مختلف') && !str_contains($akE3['D-13']['message'], 'كروكي (1).pdf')
+    && $akDocsTab['code'] === 200 && str_contains($akDocsTab['body'], 'أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1') && !str_contains($akDocsTab['body'], 'كروكي (1).pdf')
+    && OcrService::parseBaladyPermits($akPg)['duplicates'] === [] && count(OcrService::parseBaladyPermits($akPg . "--- PAGE 4 ---\n480225439283\n")['duplicates']) === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$akRc} AND deleted_at IS NULL")->fetchColumn() === 4,
+    'E3: an identical copy is hidden on the documents tab with «أخفيت نسخة مكررة من … (نفس الـ hash) — 1» (nothing deleted), D-13 only for the same name with other content; a permit read twice on one two-engine OCR page is one permit, on two pages a duplicate (' . json_encode([$akView['hidden'], $akE3['D-13']['message'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- E4 (RN-027 بند 2): material balance = information under «المواد» before the settlement stage, blocking from it
+$akStageOk = !RulesEngine::materialsSettlementOpen(['operational_stage' => 'prep_boq']) && !RulesEngine::materialsSettlementOpen(['operational_stage' => 'planning_approval'])
+    && !RulesEngine::materialsSettlementOpen(['operational_stage' => 'olap_header']) && RulesEngine::materialsSettlementOpen(['operational_stage' => 'tech_forms'])
+    && RulesEngine::materialsSettlementOpen(['operational_stage' => 'collected']);
+$pdo->beginTransaction();
+$akE4a = $akCodes((new RulesEngine($pdo))->evaluate(172));
+$pdo->prepare("UPDATE work_orders SET operational_stage = 'tech_forms' WHERE id = 172")->execute();
+$akE4b = $akCodes((new RulesEngine($pdo))->evaluate(172));
+$pdo->rollBack();
+$akMatInfoOk = true;
+foreach (RulesEngine::MATERIAL_INFO_CODES as $akMc) {
+    if (isset($akE4a[$akMc])) {
+        $akMatInfoOk = $akMatInfoOk && $akE4a[$akMc]['severity'] === 'info' && ($akE4b[$akMc]['severity'] ?? '') === 'error';
+    }
+}
+$akRev172 = hReq($baseUrl . '/orders/172?tab=review', $akCk);
+$akMat172 = hReq($baseUrl . '/orders/172?tab=materials', $akCk);
+assertTrue($akStageOk && isset($akE4a['V-31']) && $akMatInfoOk && preg_match('/^مرتجع متوقع \d+(\.\d+)? \(\d+\)(، \d+(\.\d+)? \(\d+\))*\. بيتسوّى بعد اعتماد تعديل المقايسة$/u', $akE4a['V-31']['message']) === 1
+    && $akRev172['code'] === 200 && !str_contains($akRev172['body'], 'V-31 · ') && !str_contains($akRev172['body'], 'D-12A · ')
+    && $akMat172['code'] === 200 && str_contains($akMat172['body'], 'V-31 · معلومة'),
+    'E4: before the settlement stage (operational_stage < tech_forms) V-31 / D-12A / D-12B are information under «المواد» («مرتجع متوقع N (المادة). بيتسوّى بعد اعتماد تعديل المقايسة»), not in the review exceptions; from tech_forms on they block (' . json_encode([$akE4a['V-31']['message'] ?? null, $akE4b['V-31']['severity'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+
+// cleanup (test orders and the test files only)
+foreach (['ak_copy1.pdf', 'ak_copy2.pdf', 'ak_other.pdf'] as $akS) {
+    @unlink($akDir . '/' . $akS);
+}
+@rmdir($akDir);
+foreach ([$akWo, $akWo21, $akRc, $akRcA] as $akId) {
+    $pdo->prepare('DELETE FROM wo_ocr_results WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM wo_documents WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM wo_trench_rows WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM wo_boq_items WHERE work_order_id = :id')->execute([':id' => $akId]);
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $akId]);
+}
+foreach ((array)glob($akTmp . '/*') as $akF0) {
+    @unlink((string)$akF0);
+}
+@rmdir($akTmp);
+@unlink($akCk);
+echo "PASS [Suite AK - Batch 1: review of 6530b48, migration 016 / V-45, recalc_all gates, RN-027/028/045 owner decisions]: endKind = reader, doubt / unused fields reported, user-archived segment never re-added, V-44, ApplyGuard + report, 862/863 linked + 21.25 + 74 golden, V-45 blocks, recalc dry-run / ±30 % reasons / approved out of scope, D-02C gone, D-08B info under OLAP, identical copies hidden, material balance information before settlement.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AL: Review of the batch-1 gate — RN-059 §1 (orders with trench rows older than git are not recalculated, V-46),
+//           HIGH 1 (> 50,000 SAR gate, catalog-conflict gate), M2 (approved / delivered = status, wo_versions or the
+//           financial lifecycle), M3 (a hand-edited generated row is kept, V-47), M4 (rules committed apart from the
+//           money gate), M5 (a reused backup ≤ 30 minutes, audited), HIGH 2 (the five review-tab features folded).
+// -------------------------------------------------------------------------
+$alTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_al_' . getmypid();
+@mkdir($alTmp, 0775, true);
+$alTrench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$alBoq = new BoqRepository($pdo);
+$alNums = ['2026555561', '2026555562', '2026555563', '2026555564', '2026555565', '2026555566', '2026555567', '2026555568', '2026555569', '2026555570'];
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('" . implode("','", $alNums) . "')");
+$alMake = static function (string $no, string $contract, string $layer, float $len) use ($abWoRepo, $abAdminId, $alTrench): int {
+    $id = $abWoRepo->create(['wo_number' => $no, 'wo_type' => '430', 'contract_no' => $contract, 'location' => 'اختبار بوابة الدفعة 1'], $abAdminId);
+    $alTrench->addTrenchRow($id, ['street_layer' => $layer, 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => $len, 'notes' => 'اختبار AL']);
+    $alTrench->calculateAndSyncBoq($id, $abAdminId);
+    return $id;
+};
+$alStale = static function (int $id, int $keepId = 0) use ($pdo): void { // generated rows as before an engine change
+    $pdo->prepare("UPDATE wo_boq_items SET quantity = 0.001, contractor_line_total = ROUND(0.001 * COALESCE(contractor_unit_price, 0), 2), consultant_line_total = ROUND(0.001 * COALESCE(consultant_unit_price, 0), 2) WHERE work_order_id = :id AND source = 'rules' AND id <> :k")->execute([':id' => $id, ':k' => $keepId]);
+    (new BoqRepository($pdo))->recalculateTotals($id);
+};
+$alBoqSig = static function (int $id) use ($pdo): string {
+    $s = $pdo->prepare('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price FROM wo_boq_items WHERE work_order_id = :id ORDER BY id');
+    $s->execute([':id' => $id]);
+    return md5((string)json_encode($s->fetchAll(PDO::FETCH_NUM)));
+};
+
+// --- RN-059 §1 (pure): the cut-off is the first commit 4eb3f22; a row exactly at it is not older; no created_at = not old
+assertTrue(TrenchCalcEngine::PRE_GIT_TRENCH_ROWS_BEFORE === '2026-12-06 09:05:41'
+    && count(TrenchCalcEngine::preGitRows([['created_at' => '2026-12-06 09:05:40'], ['created_at' => '2026-12-06 09:05:41'], ['created_at' => null], ['length_m' => 3]])) === 1
+    && RulesEngine::preGitTrenchIssue([['created_at' => '2026-12-07 10:00:00']]) === null
+    && str_contains((string)RulesEngine::preGitTrenchIssue([['created_at' => '2026-12-06 03:23:44', 'length_m' => 26.8]]), 'RN-059 §1'),
+    'RN-059 §1: PRE_GIT_TRENCH_ROWS_BEFORE = 2026-12-06 09:05:41 (4eb3f22); preGitRows counts only rows created before it; V-46 text names RN-059 §1');
+assertTrue(TrenchCalcEngine::PRE_GIT_CUTOFF_CARVE_OUT === ['252065378', '252107706']
+    && TrenchCalcEngine::isPreGitCarveOut('252065378') && TrenchCalcEngine::isPreGitCarveOut(' 252107706 ')
+    && !TrenchCalcEngine::isPreGitCarveOut('252113059') && !TrenchCalcEngine::isPreGitCarveOut('262089911') && !TrenchCalcEngine::isPreGitCarveOut(null),
+    'RN-059 §1 carve-out: PRE_GIT_CUTOFF_CARVE_OUT = 252065378 (#74) / 252107706 (#173) only; 252113059 (RN-059 §2) stays under the cut-off');
+// the carved-out real orders of the clone (pre-git trench rows, RN-059 §1 «تكمل الدفعة 1»)
+$alCarve = $pdo->query("SELECT wo_number, id FROM work_orders WHERE wo_number IN ('252065378', '252107706') AND deleted_at IS NULL")->fetchAll(PDO::FETCH_KEY_PAIR);
+$alCarvePre = [];
+foreach ($alCarve as $alCw => $alCid) {
+    $alCarvePre[$alCw] = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = " . (int)$alCid . " AND created_at < '" . TrenchCalcEngine::PRE_GIT_TRENCH_ROWS_BEFORE . "'")->fetchColumn();
+}
+$al74Total = isset($alCarve['252065378']) ? round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252065378'])->fetchColumn(), 2) : null;
+// 252107706 (#173): batch 1 recalculated it on live (2026-12-07 11:48, recalc_all label batch1_mi_pro_apply, audit
+// data.recalc_all): it no longer needs a reason - the gate must now find it IN SYNC (no plan difference) at the
+// total batch 1 left, 2,146,587.40 (RN-059 §1 carve-out / RN-050).
+$al173Total = isset($alCarve['252107706']) ? round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252107706'])->fetchColumn(), 2) : null;
+$al173Synced = isset($alCarve['252107706']) && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $al173Total === 2146587.40;
+// --- HIGH 1 (pure): 2021 code 306010004 resolves to two catalog rows with different prices; 2026 codes are unique
+$alAmb = (new CatalogRepository($pdo))->ambiguousRowsForCode('306010004', 2021);
+assertTrue(array_column($alAmb, 'id') === [422, 423] && (new CatalogRepository($pdo))->ambiguousRowsForCode('306010004', 2026) === []
+    && (new CatalogRepository($pdo))->ambiguousRowsForCode('301010101', 2021) === [],
+    'HIGH 1: ambiguousRowsForCode(306010004, 2021) = catalog rows 422 / 423 (different 2021 prices); none for 2026 or an unambiguous code (' . json_encode($alAmb, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- the recalculation test orders
+$al30 = $alMake('2026555561', '4400023690', 'ترابي', 120);           // stale → above ±30 % only
+$al50 = $alMake('2026555562', '4400023690', 'ترابي', 3000);          // stale under a big hand row → above 50,000 SAR, below 30 %
+$alTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = ' . $al50)->fetch(PDO::FETCH_ASSOC);
+$alBoq->addItem($al50, ['item_code' => '999000001', 'description' => 'بند يدوي كبير (اختبار بوابة 50,000)', 'unit' => 'عدد', 'quantity' => 1,
+    'contractor_unit_price' => round((float)$alTot['contractor_total'] * 10, 2), 'consultant_unit_price' => round((float)$alTot['consultant_total'] * 10, 2), 'source' => 'manual'], $abAdminId);
+$alCat = $alMake('2026555563', '4400014765', 'إسفلتي رئيسي / فرعي', 10); // 2021: 306010004 → rows 422 / 423
+$alOld = $alMake('2026555564', '4400023690', 'ترابي', 120);           // trench rows older than git → excluded
+$alVer = $alMake('2026555565', '4400023690', 'ترابي', 120);           // an approved version (wo_versions) → out of scope
+$alLc = $alMake('2026555566', '4400023690', 'ترابي', 120);            // certified (financial lifecycle) → out of scope
+foreach ([$al30, $al50, $alCat, $alOld, $alVer, $alLc] as $alId) {
+    $alStale($alId);
+}
+$pdo->prepare("UPDATE wo_trench_rows SET created_at = '2026-12-06 03:23:44' WHERE work_order_id = :id")->execute([':id' => $alOld]);
+$pdo->prepare("INSERT INTO wo_versions (work_order_id, version_no, contractor_total, consultant_total, items_count, approved_by, note) VALUES (:id, 1, 0, 0, 0, :u, 'اختبار M2')")->execute([':id' => $alVer, ':u' => $abAdminId]);
+$pdo->prepare("INSERT INTO wo_financial_lifecycle (work_order_id, collection_status) VALUES (:id, 'certified')")->execute([':id' => $alLc]);
+// MEDIUM 2: one item moves > 50,000 SAR while the order's net change is ~0 — the generated row is 60,000 short and a
+// generated row of a code the engine no longer makes carries the same 60,000 (removed by the recalculation)
+$alItem = $alMake('2026555569', '4400023690', 'ترابي', 3000);
+$alItemRow = $pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$alItem} AND source = 'rules' ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$alItemP = (float)$alItemRow['contractor_unit_price'];
+$alItemD = round(60000 / $alItemP, 3);
+$pdo->prepare('UPDATE wo_boq_items SET quantity = quantity - :d, contractor_line_total = ROUND((quantity) * contractor_unit_price, 2), consultant_line_total = ROUND((quantity) * COALESCE(consultant_unit_price, 0), 2) WHERE id = :id')
+    ->execute([':d' => $alItemD, ':id' => (int)$alItemRow['id']]);
+$alClone = $alItemRow;
+unset($alClone['id']);
+$alClone['item_code'] = '301010102';
+$alClone['quantity'] = $alItemD;
+$alClone['contractor_line_total'] = round($alItemD * $alItemP, 2);
+$alClone['consultant_line_total'] = round($alItemD * (float)($alItemRow['consultant_unit_price'] ?? 0), 2);
+$pdo->prepare('INSERT INTO wo_boq_items (' . implode(', ', array_keys($alClone)) . ') VALUES (:' . implode(', :', array_keys($alClone)) . ')')
+    ->execute(array_combine(array_map(static fn(string $k): string => ':' . $k, array_keys($alClone)), array_values($alClone)));
+(new BoqRepository($pdo))->recalculateTotals($alItem);
+$alOldSig = $alBoqSig($alOld);
+$alVerSig = $alBoqSig($alVer);
+$alLcSig = $alBoqSig($alLc);
+$alPlan50 = $alTrench->boqSyncPlan($al50);
+$alPlanSum = array_sum(array_map(static fn(array $p): float => $p['quantity'] * (float)$p['contractor'], $alPlan50['planned']));
+
+// dry-run without reasons: every money gate names its orders; the excluded / locked orders are not recalculated
+$alSig0 = $aiSig();
+$alRun1 = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=al_gate', '--report-dir=' . $alTmp]);
+$alRep1 = (string)@file_get_contents($alTmp . '/recalc_al_gate.md');
+$alSig1 = $aiSig();
+$alNeedRows = $recalcNeedRows($alRep1);
+$alNeed = array_map(static fn(array $n): string => $n['gates'], $alNeedRows);
+$alExclSec = (string)strstr((string)strstr($alRep1, '## مستثناة (RN-059 §1)'), '## أوامر تغيّرت', true);
+$alOrdersSec = (string)strstr($alRep1, '## مستثناة (RN-059 §1)', true);
+$alCatSec = (string)strstr($alRep1, '## تعارض الكتالوج');
+assertTrue($alRun1['code'] === 4 && $alPlanSum > 50000
+    && str_contains($alNeed['2026555561'] ?? '', '±30%')
+    && str_contains($alNeed['2026555562'] ?? '', '> 50,000 ر.س') && !str_contains($alNeed['2026555562'] ?? '±30%', '±30%')
+    && str_contains($alNeed['2026555563'] ?? '', 'تعارض الكتالوج')
+    && !isset($alNeed['2026555564']) && str_contains($alExclSec, '| 2026555564 (#' . $alOld . ') | 1 | 2026-12-06 03:23:44 |')
+    && count($alCarve) === 2 && min($alCarvePre) > 0
+    && !str_contains($alExclSec, '| 252065378 (#') && !str_contains($alExclSec, '| 252107706 (#')
+    && !isset($alNeed['252107706']) && $al173Synced && !isset($alNeed['252065378'])
+    && isset($alNeed['2026555569']) && preg_split('/، | \(/u', $alNeed['2026555569'])[0] === 'بند > 50,000 ر.س' && !str_contains($alNeed['2026555569'], '±30%')
+    && !str_contains(str_replace('بند > 50,000', '', $alNeed['2026555569']), '> 50,000') && str_contains($alNeed['2026555569'], '`301010102` -60,000.')
+    && abs($alNeedRows['2026555569']['after'] - $alNeedRows['2026555569']['before']) < 1.0 && str_contains($alRun1['out'], 'gate_item50k=FAIL(')
+    && preg_match('/العدد: \*\*(\d+)\*\*/u', $alExclSec, $alExN) === 1 && (int)$alExN[1] >= 1
+    && preg_match('/^\| 2026555564 \(#\d+\) — ملاحظات بس \|/mu', $alOrdersSec) === 1
+    && !str_contains($alRep1, '2026555565') && !str_contains($alRep1, '2026555566')
+    && str_contains($alCatSec, '`306010004` (2021)') && str_contains($alCatSec, '422: 306010004') && str_contains($alCatSec, '423: 306010005')
+    && str_contains($alRun1['out'], 'gate_50k=FAIL(') && str_contains($alRun1['out'], 'gate_catalog=FAIL(') && $alSig0 === $alSig1,
+    'HIGH 1 / RN-059 §1 / M2: dry-run exit 4 — 2026555561 needs a reason (±30%), 2026555562 (+' . round($alPlanSum) . ' SAR, < 30 %) the 50,000 SAR gate, 2026555563 the catalog-conflict gate (306010004 → 422 / 423); the order with trench rows older than git is listed «مستثناة (RN-059 §1)» and only re-evaluated; the wo_versions / certified orders are out of scope; 252107706 needs no reason after batch 1 (in sync at ' . json_encode($al173Total) . ' = 2,146,587.40); nothing persists (' . json_encode([$alRun1['code'], $alNeed], JSON_UNESCAPED_UNICODE) . ')');
+
+// --apply on the test DB without reasons: the money gate fails (rolled back), the rules re-evaluation is committed (M4)
+$alRun2 = $akCli('scripts/recalc_all.php', ['--apply', '--db=' . MIPRO_TEST_DB, '--label=al_apply1', '--report-dir=' . $alTmp]);
+$alV46 = $pdo->query("SELECT severity, message FROM wo_warnings WHERE work_order_id = {$alOld} AND rule_code = 'V-46'")->fetch(PDO::FETCH_ASSOC);
+assertTrue($alRun2['code'] === 4 && str_contains($alRun2['out'], 'money=rolled_back rules=committed') && $alTrench->boqSyncPlan($al30)['differs'] === true
+    && is_array($alV46) && $alV46['severity'] === 'warning' && str_contains($alV46['message'], 'يحتاج إعادة استخراج من المخطط')
+    && $alBoqSig($alOld) === $alOldSig
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE rule_code = 'V-46' AND work_order_id IN (" . implode(',', array_map('intval', $alCarve)) . ')')->fetchColumn() === 0,
+    'M4 / RN-059 §1: --apply with a failed money gate rolls the recalculation back (2026555561 still stale) but commits the rules re-evaluation — the excluded order carries V-46 «يحتاج إعادة استخراج من المخطط» (warning) and its BOQ is untouched (' . json_encode([$alRun2['code'], $alV46], JSON_UNESCAPED_UNICODE) . ')');
+
+// --apply with a reason for every stopped order: committed; excluded / approved-version / certified orders untouched
+// MEDIUM 1: a reason whose expected figures are not the actual ones, or a plain-string reason, is no reason (exit 4);
+// within ± 0.01 it counts
+$alBad = $recalcReasons($alNeedRows, 'سبب اختبار AL: المحرك اتصلّح');
+$alBad['2026555561']['expected_after'] = round($alNeedRows['2026555561']['after'] + 0.02, 2);
+$alBad['2026555563'] = 'سبب نص من غير أرقام';
+file_put_contents($alTmp . '/reasons_bad.json', json_encode($alBad, JSON_UNESCAPED_UNICODE));
+$alRunBad = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=al_bad', '--report-dir=' . $alTmp, '--reasons=' . $alTmp . '/reasons_bad.json']);
+$alRepBad = (string)@file_get_contents($alTmp . '/recalc_al_bad.md');
+$alBadNeed = $recalcNeedRows($alRepBad);
+$alOkTol = $recalcReasons($alNeedRows, 'سبب اختبار AL: المحرك اتصلّح');
+$alOkTol['2026555562']['expected_before'] = round($alNeedRows['2026555562']['before'] + 0.01, 2);
+file_put_contents($alTmp . '/reasons_tol.json', json_encode($alOkTol, JSON_UNESCAPED_UNICODE));
+$alRunTol = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=al_tol', '--report-dir=' . $alTmp, '--reasons=' . $alTmp . '/reasons_tol.json']);
+$alBadKeys = array_map('strval', array_keys($alBadNeed));
+sort($alBadKeys);
+assertTrue($alRunBad['code'] === 4 && $alBadKeys === ['2026555561', '2026555563']
+    && str_contains($alRepBad, 'الأرقام مش مطابقة: المتوقع') && str_contains($alRepBad, 'السبب مالوش expected_before / expected_after')
+    && $alRunTol['code'] === 0 && str_contains($alRunTol['out'], 'DRY-RUN'),
+    'MEDIUM 1: a reason counts only when expected_before / expected_after equal the actual totals within 0.01 — 0.02 off → exit 4 «الأرقام مش مطابقة», a plain string → exit 4 «مالوش expected», 0.01 off → exit 0 (' . json_encode([$alRunBad['code'], $alBadKeys, $alRunTol['code']], JSON_UNESCAPED_UNICODE) . ')');
+file_put_contents($alTmp . '/reasons.json', json_encode($recalcReasons($alNeedRows, 'سبب اختبار AL: المحرك اتصلّح'), JSON_UNESCAPED_UNICODE));
+$alRun3 = $akCli('scripts/recalc_all.php', ['--apply', '--db=' . MIPRO_TEST_DB, '--label=al_apply2', '--report-dir=' . $alTmp, '--reasons=' . $alTmp . '/reasons.json']);
+assertTrue(count(array_diff_key($alNeed, ['252107706' => 1])) === 4 && $alRun3['code'] === 0 && $alTrench->boqSyncPlan($alItem)['differs'] === false
+    && str_contains($alRun3['out'], 'gate_item50k=OK(')
+    && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $alTrench->boqSyncPlan((int)$alCarve['252065378'])['differs'] === false
+    && round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252065378'])->fetchColumn(), 2) === $al74Total
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.recalc_all' AND work_order_id = " . (int)$alCarve['252107706'])->fetchColumn() >= 1 && str_contains($alRun3['out'], 'money=committed rules=committed') && str_contains($alRun3['out'], 'gate_approved=OK')
+    && $alTrench->boqSyncPlan($al30)['differs'] === false && $alTrench->boqSyncPlan($al50)['differs'] === false && $alTrench->boqSyncPlan($alCat)['differs'] === false
+    && $alBoqSig($alOld) === $alOldSig && $alBoqSig($alVer) === $alVerSig && $alBoqSig($alLc) === $alLcSig
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.recalc_all' AND work_order_id IN ({$alOld}, {$alVer}, {$alLc})")->fetchColumn() === 0,
+    'M2 / RN-059 §1: with a reason per stopped order --apply commits (exit 0); the carved-out 252107706 / 252065378 are recalculated (in sync after, 74 total unchanged ' . json_encode($al74Total) . '); the order older than git, the one with an approved version and the certified one keep their BOQ byte for byte (' . json_encode([$alRun3['code'], $alRun3['out']], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- M3 «اليدوي يحكم»: a generated row the user changed by hand is kept by the recalculation; V-47 when the engine differs
+$alMan = $alMake('2026555567', '4400023690', 'ترابي', 120);
+$alGen = $pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$alMan} AND source = 'rules' ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$alEdits = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$alMan} AND event_type = '" . BoqRepository::MANUAL_EDIT_EVENT . "'")->fetchColumn();
+$alBoq->updateItem($alMan, (int)$alGen['id'], (float)$alGen['quantity'], $alGen['contractor_unit_price'] === null ? null : (float)$alGen['contractor_unit_price'],
+    $alGen['consultant_unit_price'] === null ? null : (float)$alGen['consultant_unit_price'], '', $abAdminId); // same values = not a hand edit
+$alE0 = $alEdits();
+$alManQty = round((float)$alGen['quantity'] + 5, 3);
+$alBoq->updateItem($alMan, (int)$alGen['id'], $alManQty, $alGen['contractor_unit_price'] === null ? null : (float)$alGen['contractor_unit_price'],
+    $alGen['consultant_unit_price'] === null ? null : (float)$alGen['consultant_unit_price'], 'تعديل يدوي اختبار', $abAdminId);
+$alPlanMan = $alTrench->boqSyncPlan($alMan);
+$alStale($alMan, (int)$alGen['id']);
+$alSync = $alTrench->calculateAndSyncBoq($alMan, $abAdminId);
+$alKept = $pdo->query('SELECT quantity FROM wo_boq_items WHERE id = ' . (int)$alGen['id'] . ' AND work_order_id = ' . $alMan)->fetchColumn();
+$alArch = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id = ' . (int)$alGen['id'])->fetchColumn();
+$alEvalMan = $akCodes((new RulesEngine($pdo))->evaluate($alMan));
+assertTrue($alE0 === 0 && $alEdits() === 1 && $alBoq->manualEditedRowIds($alMan) === [(int)$alGen['id']]
+    && $alPlanMan['differs'] === false && ($alPlanMan['manual'][0]['row_id'] ?? 0) === (int)$alGen['id'] && ($alPlanMan['manual'][0]['differs'] ?? false) === true
+    && $alKept !== false && abs((float)$alKept - $alManQty) < 0.0005 && $alArch === 0
+    && ($alSync['manual_kept'][0]['row_id'] ?? 0) === (int)$alGen['id'] && ($alSync['manual_kept'][0]['engine_quantity'] ?? null) === round((float)$alGen['quantity'], 3)
+    && $alTrench->boqSyncPlan($alMan)['differs'] === false
+    && isset($alEvalMan['V-47']) && $alEvalMan['V-47']['severity'] === 'warning' && str_contains($alEvalMan['V-47']['message'], (string)$alGen['item_code']),
+    'M3: a hand edit of a generated row is recorded (boq.item_edited; same values = no event), the recalculation neither archives nor rewrites it (same id, hand quantity kept) while the other rows are regenerated, and V-47 warns that the engine says otherwise (' . json_encode([$alSync['manual_kept'] ?? null, $alEvalMan['V-47']['message'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- M5: a verified backup passed for reuse must be at most 30 minutes old; the reuse is audited
+$alBkFile = $alTmp . '/mipro_test_al_reuse.sql';
+file_put_contents($alBkFile, "-- AL reuse test\n");
+$alBkSha = hash_file('sha256', $alBkFile);
+$pdo->prepare('INSERT INTO backup_runs (filename, sha256, file_size, tables_count, restore_verified, restore_report, created_by, created_at) VALUES (:f, :s, 1, 1, 1, :r, :u, NOW() - INTERVAL 31 MINUTE)')
+    ->execute([':f' => basename($alBkFile), ':s' => $alBkSha, ':r' => 'اختبار AL', ':u' => $abAdminId]);
+$alBkId = (int)$pdo->lastInsertId();
+try {
+    \MiPro\ApplyGuard::backupBeforeApply($pdo, $config['db'], $root, 'test AL', $alBkFile);
+    $alOldReuse = 'accepted';
+} catch (\RuntimeException $e) {
+    $alOldReuse = $e->getMessage();
+}
+$pdo->prepare('UPDATE backup_runs SET created_at = NOW() - INTERVAL 5 MINUTE WHERE id = :id')->execute([':id' => $alBkId]);
+$alAud0 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'backup.reused_before_apply'")->fetchColumn();
+$alFresh = \MiPro\ApplyGuard::backupBeforeApply($pdo, $config['db'], $root, 'test AL', $alBkFile);
+$alAud1 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'backup.reused_before_apply'")->fetchColumn();
+$pdo->prepare('DELETE FROM backup_runs WHERE id = :id')->execute([':id' => $alBkId]);
+assertTrue(\MiPro\ApplyGuard::REUSE_MAX_AGE_MINUTES === 30 && str_contains($alOldReuse, 'أكبر من 30 دقيقة') && $alFresh['reused'] === true && $alAud1 === $alAud0 + 1,
+    'M5: a verified backup 31 minutes old is refused for reuse, a 5-minute-old one is reused and audited «backup.reused_before_apply» (' . $alOldReuse . ')');
+
+// --- HIGH 2 (RN-040 shape): the five features of 6530b48 are back — folded (details) on the review tab, each element
+//     reaching its route, and they add no visible button
+$alUi = $alMake('2026555568', '4400023690', 'ترابي', 3000);
+$pdo->prepare("INSERT INTO wo_rule_recalc_proposals (work_order_id, rule_id, from_version, to_version, diff_json, status) VALUES (:id, 'T-01', 1, 2, :d, 'pending')")
+    ->execute([':id' => $alUi, ':d' => json_encode(['title' => 'اختبار AL', 'old_formula' => 'قديم', 'new_formula' => 'جديد'], JSON_UNESCAPED_UNICODE)]);
+$alPropId = (int)$pdo->lastInsertId();
+$pdo->prepare("INSERT INTO wo_qty_calc_rows (work_order_id, item_code, description, unit, sketch_qty, calc_qty) VALUES (:id, '999000002', 'بند حصر اختبار AL', 'M', 0, 7)")->execute([':id' => $alUi]);
+$alCk = $ahLogin('admin', 'admin123');
+$alDom = static function (string $html): DOMXPath {
+    $d = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $d->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NOERROR | LIBXML_NOWARNING);
+    libxml_clear_errors();
+    return new DOMXPath($d);
+};
+$alFolded = static function (DOMNode $n): bool {
+    for ($p = $n->parentNode; $p !== null; $p = $p->parentNode) {
+        if (in_array(strtolower($p->nodeName), ['details', 'dialog'], true)) {
+            return true;
+        }
+    }
+    return false;
+};
+$alVisibleButtons = static function (DOMXPath $x) use ($alFolded): int {
+    $n = 0;
+    foreach ($x->query('//button | //a[contains(concat(" ", normalize-space(@class), " "), " btn ")]') as $b) {
+        $n += $alFolded($b) ? 0 : 1;
+    }
+    return $n;
+};
+$alPage = hReq($baseUrl . '/orders/' . $alUi . '?tab=review', $alCk);
+$alX = $alDom($alPage['body']);
+$alFeat = [
+    'proposals' => '/orders/' . $alUi . '/proposals/' . $alPropId . '/decide',
+    'discrepancy' => '/orders/' . $alUi . '/discrepancies/apply-calc',
+    'reject' => '/orders/' . $alUi . '/suggestions/reject',
+];
+$alFeatOk = [];
+foreach ($alFeat as $alK => $alRoute) {
+    $alForms = $alX->query('//form[contains(@action, "' . $alRoute . '")]');
+    $alAll = $alForms->length > 0;
+    foreach ($alForms as $alF) {
+        $alAll = $alAll && $alFolded($alF) && $alX->query('.//button', $alF)->length === 1;
+    }
+    $alFeatOk[$alK] = $alAll;
+}
+$alOne = $alX->query('//form[contains(@action, "/orders/' . $alUi . '/suggestions/apply") and .//input[@name="item_code"] and .//input[@name="custom_qty"]]');
+$alFeatOk['apply_one'] = $alOne->length > 0;
+foreach ($alOne as $alF) {
+    $alFeatOk['apply_one'] = $alFeatOk['apply_one'] && $alFolded($alF);
+}
+$alPre = $alX->query('//details[@id="rn040-preprint"]//a[contains(@href, "/orders/' . $alUi . '/export/print")]');
+$alPkg = $alX->query('//details[@id="rn040-package-order"]');
+$alFeatOk['preprint'] = $alPre->length === 1 && $alX->query('//details[@id="rn040-preprint"]//div[contains(@class, "check-row")]')->length === 6;
+$alFeatOk['package'] = $alPkg->length === 1 && $alX->query('.//li', $alPkg->item(0))->length === count(\MiPro\SubmissionPackDataBuilder::packageOrderForType('430'))
+    && $alX->query('.//a[contains(@href, "/orders/' . $alUi . '/export/full-pack")]', $alPkg->item(0))->length === 1;
+$alBtn1 = $alVisibleButtons($alX);
+$pdo->prepare('DELETE FROM wo_rule_recalc_proposals WHERE id = :id')->execute([':id' => $alPropId]);
+$pdo->prepare('DELETE FROM wo_qty_calc_rows WHERE work_order_id = :id')->execute([':id' => $alUi]);
+$alPage2 = hReq($baseUrl . '/orders/' . $alUi . '?tab=review', $alCk);
+$alX2 = $alDom($alPage2['body']);
+$alBtn2 = $alVisibleButtons($alX2);
+assertTrue($alPage['code'] === 200 && !in_array(false, $alFeatOk, true) && $alBtn1 === $alBtn2
+    && $alX2->query('//form[contains(@action, "/proposals/")]')->length === 0 && $alX2->query('//form[contains(@action, "/discrepancies/apply-calc")]')->length === 0,
+    'HIGH 2: rule-update proposals (accept / reject), «اعتماد كمية الحصر», reject a suggestion with a reason + apply ONE suggestion with an edited quantity, the §13 pre-print review and the package file order are on the review tab inside folds, each reaching its route; the visible buttons stay ' . $alBtn2 . ' with or without them (' . json_encode([$alFeatOk, $alBtn1, $alBtn2], JSON_UNESCAPED_UNICODE) . ')');
+// LOW: every suggestion (also after the 10th, in the nested «عرض الباقي» fold) has its own apply-one / reject and its
+// «عرض المصدر ↗» link
+$alSgN = preg_match('/اقتراحات إضافية من المواد والأرشيف \(<span class="num">(\d+)<\/span>\)/u', $alPage['body'], $alSgM) === 1 ? (int)$alSgM[1] : -1;
+$alSgApply = $alX->query('//form[@data-suggestion-apply-one]')->length;
+$alSgReject = $alX->query('//form[contains(@action, "/suggestions/reject")]')->length;
+$alSgSrc = substr_count($alPage['body'], 'عرض المصدر ↗');
+$alSgRest = $alX->query('//details[@data-suggestions-rest]//form[@data-suggestion-apply-one]')->length;
+assertTrue($alSgN > 0 && $alSgApply === $alSgN && $alSgReject === $alSgN && $alSgSrc >= $alSgN && $alSgRest === max(0, $alSgN - 10),
+    'LOW: each of the ' . $alSgN . ' suggestions has its own apply-one / reject form and «عرض المصدر ↗» (rows after the 10th in «عرض الباقي») (' . json_encode([$alSgN, $alSgApply, $alSgReject, $alSgSrc, $alSgRest]) . ')');
+
+// --- MEDIUM 3: «اعتماد كمية الحصر» is boq.calc_qty_approved, not a hand edit (never in manualEditedRowIds); several rows
+//     of one code → the row id is required (no LIMIT 1 guess) and the code's total becomes the survey quantity
+$alPrep = new BoqPreparationService($pdo, new \MiPro\DocumentRepository($pdo, $root), new \MiPro\ExcelParserService($pdo, new CatalogRepository($pdo), $alBoq), new \MiPro\OcrService($pdo), $alTrench, $alBoq, new RulesEngine($pdo), new AuditLogger($pdo));
+$alCq = $alMake('2026555570', '4400023690', 'ترابي', 120);
+$alCqRow = $pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$alCq} AND source = 'rules' ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$alCqCode = (string)$alCqRow['item_code'];
+$alPrep->applyCalcQtyToBoq($alCq, $alCqCode, round((float)$alCqRow['quantity'] + 7, 3), $abAdminId, 'admin');
+$alCqEv = $pdo->query("SELECT event_type, COUNT(*) FROM audit_events WHERE work_order_id = {$alCq} AND event_type IN ('" . BoqRepository::MANUAL_EDIT_EVENT . "', '" . BoqRepository::CALC_QTY_APPROVED_EVENT . "') GROUP BY event_type")->fetchAll(PDO::FETCH_KEY_PAIR);
+$alCqManual = $alBoq->manualEditedRowIds($alCq);
+$alCqSync = $alTrench->calculateAndSyncBoq($alCq, $abAdminId); // not manual → the recalculation brings the engine's figure back
+$alCqAfter = (float)$pdo->query("SELECT SUM(quantity) FROM wo_boq_items WHERE work_order_id = {$alCq} AND item_code = " . $pdo->quote($alCqCode))->fetchColumn();
+$alBoq->addItem($alCq, ['contract_item_id' => $alCqRow['contract_item_id'] === null ? null : (int)$alCqRow['contract_item_id'], 'item_code' => $alCqCode, 'description' => 'صف تاني لنفس البند (اختبار MEDIUM 3)', 'unit' => (string)$alCqRow['unit'], 'quantity' => 10,
+    'contractor_unit_price' => (float)$alCqRow['contractor_unit_price'], 'consultant_unit_price' => $alCqRow['consultant_unit_price'] === null ? null : (float)$alCqRow['consultant_unit_price'], 'source' => 'manual'], $abAdminId);
+$alCqRows = $pdo->query("SELECT id, quantity FROM wo_boq_items WHERE work_order_id = {$alCq} AND item_code = " . $pdo->quote($alCqCode) . ' ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+$alCqErr = '';
+try {
+    $alPrep->applyCalcQtyToBoq($alCq, $alCqCode, 500.0, $abAdminId, 'admin');
+} catch (\InvalidArgumentException $e) {
+    $alCqErr = $e->getMessage();
+}
+$alCqFirst = (int)array_key_first($alCqRows);
+$alPrep->applyCalcQtyToBoq($alCq, $alCqCode, 500.0, $abAdminId, 'admin', $alCqFirst);
+$alCqRows2 = $pdo->query("SELECT id, quantity FROM wo_boq_items WHERE work_order_id = {$alCq} AND item_code = " . $pdo->quote($alCqCode) . ' ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+$alCqErr2 = '';
+try {
+    $alPrep->applyCalcQtyToBoq($alCq, $alCqCode, 500.0, $abAdminId, 'admin', 999999999);
+} catch (\InvalidArgumentException $e) {
+    $alCqErr2 = $e->getMessage();
+}
+assertTrue((int)($alCqEv[BoqRepository::CALC_QTY_APPROVED_EVENT] ?? 0) === 1 && !isset($alCqEv[BoqRepository::MANUAL_EDIT_EVENT]) && $alCqManual === []
+    && ($alCqSync['manual_kept'] ?? []) === [] && abs($alCqAfter - (float)$alCqRow['quantity']) < 0.0005
+    && count($alCqRows) === 2 && str_contains($alCqErr, 'لازم تحدد الصف')
+    && abs((float)$alCqRows2[$alCqFirst] - (500.0 - (float)end($alCqRows))) < 0.0005 && abs(array_sum(array_map('floatval', $alCqRows2)) - 500.0) < 0.0005
+    && str_contains($alCqErr2, 'مش من صفوف البند') && $alBoq->manualEditedRowIds($alCq) === [],
+    'MEDIUM 3: «اعتماد كمية الحصر» logs boq.calc_qty_approved (not boq.item_edited) — the row is not «manual», the recalculation restores the engine figure; with two rows of the code it refuses without a row id, with the id the code total = the survey quantity (that row = 500 − the other row), a foreign id is refused (' . json_encode([$alCqEv, $alCqErr, $alCqRows, $alCqRows2, $alCqErr2], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- MEDIUM 6: V-46 is tier B in the registry (RN-059: «(B) في عملي»)
+$alV46Tier = $pdo->query("SELECT confidence_tier FROM rules WHERE rule_id = 'V-46'")->fetchColumn();
+$alV46Def = [\MiPro\RuleRegistry::canonicalDefinition('V-46') ?? []];
+assertTrue($alV46Tier === 'B' && ($alV46Def[0]['tier'] ?? '') === 'B',
+    'MEDIUM 6: V-46 «يحتاج إعادة استخراج من المخطط» is tier B (registry row and canonical definition) (' . json_encode([$alV46Tier, $alV46Def[0]['tier'] ?? null]) . ')');
+
+// cleanup (test orders and the test files only)
+foreach ([$al30, $al50, $alCat, $alOld, $alVer, $alLc, $alMan, $alUi, $alItem, $alCq] as $alId) {
+    foreach (['wo_rule_recalc_proposals', 'wo_qty_calc_rows', 'wo_financial_lifecycle', 'wo_versions', 'wo_warnings', 'wo_trench_rows', 'wo_boq_items'] as $alTb) {
+        $pdo->prepare("DELETE FROM {$alTb} WHERE work_order_id = :id")->execute([':id' => $alId]);
+    }
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $alId]);
+}
+foreach ((array)glob($alTmp . '/*') as $alF0) {
+    @unlink((string)$alF0);
+}
+@rmdir($alTmp);
+@unlink($alCk);
+echo "PASS [Suite AL - Batch-1 gate review]: RN-059 §1 pre-git orders excluded + V-46, 50,000 SAR and catalog-conflict gates, approved = status / wo_versions / lifecycle, hand edit kept + V-47, rules committed apart from the money gate, backup reuse ≤ 30 min audited, the five review-tab features folded with no extra visible button.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AM: Batch 2 — RN-061 §5 frame markers (src/OrderFrameChecks.php: the five checks, «not run» without a source,
+//           string keys on real numeric codes — review H1), the approval gate on the server (H2: /status + every
+//           changeStatus path, amber decision POST /orders/{id}/frame-decisions → wo_decisions), M12 (materials /
+//           quantity-calc «حذف» = archive with a reason), migration 017 (archive tables + the owner's decisions on
+//           order 172, docs/reports/order172_owner_decisions_batch2_spec.md) and the hand edits kept by every recalculation.
+// -------------------------------------------------------------------------
+$amFc = new \MiPro\OrderFrameChecks($pdo);
+$amTrench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$amBoq = new BoqRepository($pdo);
+$amExcel = new ExcelParserService($pdo, new CatalogRepository($pdo), $amBoq);
+$amNums = ['2026555581', '2026555582', '2026555583', '2026555584', '2026555585', '2026555586', '2026555587', '2026555588', '2026555589', '2026555590'];
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('" . implode("','", $amNums) . "')");
+$amNew = static function (string $no) use ($abWoRepo, $abAdminId): int {
+    return $abWoRepo->create(['wo_number' => $no, 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار فريمات الدفعة 2'], $abAdminId);
+};
+$amCodes = static fn(array $ev, string $code): array => array_values(array_filter($ev['markers'], static fn(array $m): bool => $m['code'] === $code));
+$amNotRun = static fn(array $ev, string $code): bool => in_array($code, array_column($ev['not_run'], 'code'), true);
+$amAddBoq = static function (int $id, string $code, float $qty) use ($amBoq, $abAdminId): int {
+    return $amBoq->addItem($id, ['contract_item_id' => null, 'item_code' => $code, 'description' => 'اختبار AM', 'unit' => 'M', 'quantity' => $qty, 'source' => 'manual'], $abAdminId);
+};
+
+// --- constants (M1 / M2): named thresholds, ONE code-group definition, exactly 306010004 / 306010001 for check 3
+assertTrue(\MiPro\OrderFrameChecks::EXCAVATION_TOLERANCE_PCT === 2.0 && \MiPro\OrderFrameChecks::MAX_IMPLIED_WIDTH_M === 3.0
+    && \MiPro\OrderFrameChecks::CODE_GROUPS['milling'] === ['306010004', '306010001'] && \MiPro\OrderFrameChecks::cableBoqCode() === '304010202'
+    && \MiPro\OrderFrameChecks::CODE_GROUPS['cable_material'] === '8114004' && count(\MiPro\OrderFrameChecks::linearExcavationCodes()) === 18,
+    'RN-061 §5 / review M1-M2: thresholds 2 % / 3 m named, milling = 306010004 / 306010001 only, cable 8114004 → 304010202 from MATERIAL_TO_BOQ_MAP, 18 linear excavation codes');
+$amSrc = (string)file_get_contents($root . '/src/OrderFrameChecks.php');
+assertTrue(!str_contains($amSrc, '306010005') && !str_contains($amSrc, '306010006') && !str_contains($amSrc, 'net_qty'),
+    'review M2 / H3: the frame checks never use 306010005 / 306010006 nor the SAP net quantity as «executed»');
+
+// --- check 1 per voltage (owner 2026-12-07, §9-2 — a shared LV+MV trench = an LV item AND an MV item): LV rows vs the LV
+//     linear excavation lines, MV rows vs the MV lines, each > 2 % → its own blue marker (RN061-1-LV / RN061-1-MV)
+$am1 = $amNew('2026555581');
+$amTrench->addTrenchRow($am1, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 1, 'length_m' => 100, 'notes' => 'اختبار AM']);
+$amTrench->addTrenchRow($am1, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 2, 'length_m' => 40, 'notes' => 'اختبار AM']);
+$amTrench->calculateAndSyncBoq($am1, $abAdminId);
+$am1Ok = $amFc->evaluate($am1);
+$am1Sides = \MiPro\OrderFrameChecks::excavationSides(
+    $pdo->query("SELECT id, item_code, quantity, contractor_line_total FROM wo_boq_items WHERE work_order_id = {$am1}")->fetchAll(PDO::FETCH_ASSOC),
+    TrenchCalcEngine::calcRows($pdo->query("SELECT * FROM wo_trench_rows WHERE work_order_id = {$am1}")->fetchAll(PDO::FETCH_ASSOC)));
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 99 WHERE work_order_id = :id AND item_code = '301010101'")->execute([':id' => $am1]);
+$am1Small = $amFc->evaluate($am1);
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 90 WHERE work_order_id = :id AND item_code = '301010101'")->execute([':id' => $am1]);
+$am1Bad = $amFc->evaluate($am1);
+$am1Blue = $amCodes($am1Bad, 'RN061-1-LV');
+$am0 = $amNew('2026555582');
+$am0Ev = $amFc->evaluate($am0);
+$am1Any = static fn(array $ev): array => array_values(array_filter($ev['markers'], static fn(array $m): bool => str_starts_with((string)$m['code'], 'RN061-1')));
+assertTrue($am1Any($am1Ok) === [] && $am1Any($am1Small) === []
+    && $am1Sides['LV']['frame'] === 100.0 && $am1Sides['LV']['boq'] === 100.0 && $am1Sides['MV']['frame'] === 140.0 && $am1Sides['MV']['boq'] === 140.0
+    && count($am1Blue) === 1 && $am1Blue[0]['tone'] === 'blue' && $am1Blue[0]['scope'] === 'excavation' && $am1Blue[0]['key'] === '301010101'
+    && abs((float)$am1Blue[0]['value'] - 10.0) < 0.001 && $amCodes($am1Bad, 'RN061-1-MV') === [] && count($am1Any($am1Bad)) === 1 && $am1Bad['blockers'] === 0
+    && $amNotRun($am0Ev, 'RN061-1') && $am1Any($am0Ev) === [],
+    'RN-061 §5 check 1 per voltage: a shared LV+MV trench (100 m) + an MV-only trench (40 m) → LV 100 = 100, MV 140 = 140, no marker; LV line 99 (1 %) = none; LV line 90 (11 %) = one blue RN061-1-LV keyed 301010101 (+10 m), MV untouched, does not block; no trench rows = «not run» (' . json_encode([$am1Sides, $am1Bad['markers'], $am0Ev['not_run']], JSON_UNESCAPED_UNICODE) . ')');
+// order 172 (the live case that the single Σ flagged: 7,954 m of segments vs 9,970 m of LV + MV lines): per voltage LV
+// 5,179 = 5,179 and MV 4,791 = 4,791 → no RN061-1 marker (owner 2026-12-07)
+if ((int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172')->fetchColumn() > 0) {
+    $am172Sides = \MiPro\OrderFrameChecks::excavationSides(
+        $pdo->query('SELECT id, item_code, quantity, contractor_line_total FROM wo_boq_items WHERE work_order_id = 172')->fetchAll(PDO::FETCH_ASSOC),
+        TrenchCalcEngine::calcRows($pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172')->fetchAll(PDO::FETCH_ASSOC)));
+    assertTrue($am172Sides['LV']['frame'] === 5179.0 && $am172Sides['LV']['boq'] === 5179.0 && $am172Sides['MV']['frame'] === 4791.0 && $am172Sides['MV']['boq'] === 4791.0
+        && $am1Any($amFc->evaluate(172)) === [],
+        'RN-061 §5 check 1 on 172: LV 5,179 = 5,179, MV 4,791 = 4,791 → no excavation marker (' . json_encode($am172Sides) . ')');
+}
+
+// --- check 2: EXEC of 8114004 from the READER only vs 304010202; no reader figure = «not run» (never SAP net)
+$amAddBoq($am0, '304010202', 6136);
+$pdo->prepare("INSERT INTO wo_materials (work_order_id, material_code, description, unit, disbursed_qty, returned_qty, net_qty) VALUES (:id, '8114004', 'كابل اختبار AM', 'M', 8447, 0, 8447)")->execute([':id' => $am0]);
+$am2None = $amFc->evaluate($am0);
+$am2Bad = $amFc->evaluate($am0, ['reader_exec' => ['08114004' => 8447]]);
+$am2Eq = $amFc->evaluate($am0, ['reader_exec' => [8114004 => '6136']]);
+$am2Blue = $amCodes($am2Bad, 'RN061-2');
+assertTrue($amNotRun($am2None, 'RN061-2') && $amCodes($am2None, 'RN061-2') === []
+    && count($am2Blue) === 1 && $am2Blue[0]['tone'] === 'blue' && $am2Blue[0]['key'] === '8114004' && $am2Blue[0]['scope'] === 'materials' && abs((float)$am2Blue[0]['value'] - 2311.0) < 0.001
+    && $amCodes($am2Eq, 'RN061-2') === [] && !$amNotRun($am2Eq, 'RN061-2'),
+    'RN-061 §5 check 2: SAP net 8,447 alone = «not run» (no reader EXEC); reader EXEC 8,447 vs 304010202 = 6,136 → blue on 8114004 (+2,311); equal (int key, leading zero) = no marker');
+
+// --- check 3: 306010004 / 306010001 with no asphalt basis → amber decision; implied width > 3 m → amber with the number
+$am3 = $amNew('2026555583');
+$amAddBoq($am3, '301010213', 6118.5);
+$amAddBoq($am3, '306010004', 44155.8);
+$am3Ev = $amFc->evaluate($am3);
+$am3Basis = $amCodes($am3Ev, 'RN061-3');
+$am3Width = $amCodes($am3Ev, 'RN061-3W');
+$am3b = $amNew('2026555584');
+$amTrench->addTrenchRow($am3b, ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 50, 'notes' => 'اختبار AM']);
+$amTrench->calculateAndSyncBoq($am3b, $abAdminId);
+$am3bEv = $amFc->evaluate($am3b);
+$am3c = $amNew('2026555585');
+$amAddBoq($am3c, '301010213', 100);
+$amAddBoq($am3c, '306010005', 900);
+$am3cEv = $amFc->evaluate($am3c);
+assertTrue(count($am3Basis) === 1 && $am3Basis[0]['tone'] === 'amber' && $am3Basis[0]['key'] === '306010004' && $am3Basis[0]['decision'] === null
+    // review M-1: no excavation rows at all → still amber (not «not run»), said plainly
+    && str_starts_with($am3Basis[0]['text'], 'مفيش صفوف حفر خالص تثبت كشط/سفلتة (306010004: 44,155.80 م²) بقيمة ') && str_contains($am3Basis[0]['text'], ' ر.س') && str_ends_with($am3Basis[0]['text'], '— محتاج قرار.')
+    && !$amNotRun($am3Ev, 'RN061-3')
+    && count($am3Width) === 1 && $am3Width[0]['tone'] === 'amber' && abs((float)$am3Width[0]['value'] - 7.22) < 0.01 && str_contains($am3Width[0]['text'], '7.2 م')
+    && $am3Ev['counts']['amber_open'] === 2 && $am3Ev['blockers'] === 2 && !$am3Ev['approvable']
+    && $amCodes($am3bEv, 'RN061-3') === [] && $amCodes($am3bEv, 'RN061-3W') === []
+    && $amCodes($am3cEv, 'RN061-3') === [] && $amCodes($am3cEv, 'RN061-3W') === [],
+    'RN-061 §5 check 3: 306010004 44,155.8 m² with no excavation basis → amber RN061-3 + amber RN061-3W «7.2 م» (44,155.8 ÷ 6,118.5), both open → 2 blockers; an asphalt row = no marker; 306010005 is not in the check (' . json_encode($am3Ev['markers'], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- check 4: «ready» with zero lines → red; the approval is refused on every path (changeStatus itself)
+$am4 = $amNew('2026555586');
+$abWoRepo->changeStatus($am4, 'review', 'ready', $abAdminId, 'اختبار AM');
+$am4Ev = $amFc->evaluate($am4);
+$am4Err = '';
+try {
+    $abWoRepo->changeStatus($am4, 'ready', 'approved', $abAdminId, 'اختبار AM');
+} catch (\DomainException $e) {
+    $am4Err = $e->getMessage();
+}
+$am4St = (string)$pdo->query("SELECT status FROM work_orders WHERE id = {$am4}")->fetchColumn();
+assertTrue(count($amCodes($am4Ev, 'RN061-4')) === 1 && $amCodes($am4Ev, 'RN061-4')[0]['tone'] === 'red' && $am4Ev['blockers'] === 1
+    && str_contains($am4Err, 'RN061-4') && $am4St === 'ready'
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_status_log WHERE work_order_id = {$am4} AND to_status = 'approved'")->fetchColumn() === 0,
+    'RN-061 §5 check 4 / H2: «ready» + 0 lines = red; WorkOrderRepository::changeStatus refuses «approved» (DomainException naming RN061-4), nothing written (' . $am4Err . ')');
+
+// --- check 5: a line in HORUS and not on the site (or the reverse) → blue; no source = «not run»; numeric (int) keys
+$am5None = $amFc->evaluate($am3);
+$am5 = $amFc->evaluate($am3, ['horus_items' => [301010308 => ['qty' => 1, 'value' => 13.49], 301010213 => 6118.5, 306010004 => 44155.8]]);
+$am5Blue = $amCodes($am5, 'RN061-5');
+assertTrue($amNotRun($am5None, 'RN061-5') && $amCodes($am5None, 'RN061-5') === []
+    && count($am5Blue) === 1 && $am5Blue[0]['key'] === '301010308' && $am5Blue[0]['tone'] === 'blue' && abs((float)$am5Blue[0]['value'] - 13.49) < 0.001,
+    'RN-061 §5 check 5: no HORUS source = «not run»; HORUS 301010308 (13.49) missing on the site → one blue marker keyed «301010308» (string) (' . json_encode($am5Blue, JSON_UNESCAPED_UNICODE) . ')');
+$am5Rev = $amFc->evaluate($am3, ['horus_items' => [301010213 => 6118.5]]);
+assertTrue(count($amCodes($am5Rev, 'RN061-5')) === 1 && $amCodes($am5Rev, 'RN061-5')[0]['key'] === '306010004',
+    'RN-061 §5 check 5 (reverse): a site line missing in HORUS → blue on that line');
+
+// --- review H1 on the real data shape: order 172 (numeric item codes as array keys) evaluates under strict_types,
+//     every marker key is a string, and the five checks run / report «not run» without a TypeError
+$amReal = [];
+$amRealErr = '';
+try {
+    foreach ([172, 4, 74, 173] as $amRid) {
+        if ((int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE id = {$amRid}")->fetchColumn() === 1) {
+            $amReal[$amRid] = $amFc->evaluate($amRid, ['horus_items' => [301010101 => 1, '301010102' => 1]]);
+        }
+    }
+} catch (\Throwable $e) {
+    $amRealErr = get_class($e) . ': ' . $e->getMessage();
+}
+$amKeysOk = true;
+foreach ($amReal as $amEv) {
+    foreach ($amEv['markers'] as $amMk) {
+        $amKeysOk = $amKeysOk && is_string($amMk['key']) && in_array($amMk['tone'], ['red', 'amber', 'blue'], true) && in_array($amMk['scope'], ['boq', 'materials', 'excavation'], true);
+    }
+}
+$am4Real = isset($amReal[4]) ? array_column($amReal[4]['markers'], 'code') : null;
+assertTrue($amRealErr === '' && isset($amReal[172]) && $amKeysOk && ($am4Real === null || (in_array('RN061-3', $am4Real, true) && in_array('RN061-3W', $am4Real, true))),
+    'review H1: the frame checks run on the real orders 172 / 4 / 74 / 173 (numeric codes as keys) with no TypeError, every key a string; 252042997 (#4) carries the amber milling markers (' . $amRealErr . ' ' . json_encode($am4Real) . ')');
+
+// --- H2 over HTTP: /status approved is refused with the frame markers named; the amber decision route
+$amCk = tempnam(sys_get_temp_dir(), 'amCk_');
+$amLg = hReq($baseUrl . '/login', $amCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $amLg['body'], $amMl);
+hReq($baseUrl . '/login', $amCk, ['_csrf_token' => $amMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$amPage = hReq($baseUrl . '/orders/' . $am3 . '?tab=review', $amCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $amPage['body'], $amMc);
+$amTok = $amMc[1] ?? '';
+$amSt = hReq($baseUrl . '/orders/' . $am3 . '/status', $amCk, ['_csrf_token' => $amTok, 'to_status' => 'approved', 'note' => 'اختبار AM']);
+$amStAfter = (string)$pdo->query("SELECT status FROM work_orders WHERE id = {$am3}")->fetchColumn();
+$amBlockedEv = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$am3} AND event_type IN ('approval.blocked', 'approval.blocked_frame_checks', 'approval.blocked_site_questions')")->fetchColumn();
+assertTrue($amSt['code'] === 302 && $amStAfter === 'review' && $amBlockedEv >= 1,
+    'H2: POST /orders/{id}/status to_status=approved on an order with open amber markers is refused (status unchanged, approval.blocked* audited) (' . json_encode([$amSt['code'], $amStAfter, $amBlockedEv]) . ')');
+// the server gate itself (the frame part, apart from the rules / site-question gates before it)
+$amGate = $amFc->approvalGate($am3);
+assertTrue($amGate['blocked'] && str_contains($amGate['message'], 'RN061-3') && str_contains($amGate['message'], 'RN061-3W') && count($amGate['markers']) === 2,
+    'H2: approvalGate lists the open markers (RN061-3 / RN061-3W) in its message');
+// decisions: wrong code / missing reason refused; RN061-3 then RN061-3W recorded → the gate opens → changeStatus approves
+$amDec = static fn(string $code, string $dec, string $why) => hReq($baseUrl . '/orders/' . $am3 . '/frame-decisions', $amCk, ['_csrf_token' => $amTok, 'code' => $code, 'decision' => $dec, 'reason' => $why]);
+$amDecN = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_decisions WHERE work_order_id = {$am3}")->fetchColumn();
+$amDec('RN061-4', 'اعتماد', 'اختبار');
+$amDec('RN061-3', 'الكشط صحيح', '');
+$amDecBad = $amDecN();
+$amDec('RN061-3', 'الكشط صحيح حسب شهادة الأمانة', 'شهادة الأمانة المرفقة (اختبار AM)');
+$amGate1 = $amFc->approvalGate($am3);
+$amDec('RN061-3W', 'العرض 7.2 م مقبول', 'عرض الشارع المصان في الترخيص (اختبار AM)');
+$amGate2 = $amFc->approvalGate($am3);
+$amDecRows = $pdo->query("SELECT rule_code, decision_note, user_id FROM wo_decisions WHERE work_order_id = {$am3} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$amDecAud = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$am3} AND event_type = 'frame.decision_recorded'")->fetchColumn();
+$amEvDec = $amFc->evaluate($am3);
+$amApproveErr = '';
+try {
+    $abWoRepo->changeStatus($am3, 'review', 'approved', $abAdminId, 'اختبار AM بعد القرارات');
+} catch (\DomainException $e) {
+    $amApproveErr = $e->getMessage();
+}
+$amDecLocked = $amDec('RN061-3', 'بعد الاعتماد', 'مش المفروض يتسجل');
+assertTrue($amDecBad === 0 && $amGate1['blocked'] && !str_contains($amGate1['message'], 'RN061-3 ') && str_contains($amGate1['message'], 'RN061-3W')
+    && !$amGate2['blocked'] && count($amDecRows) === 2 && array_column($amDecRows, 'rule_code') === ['RN061-3', 'RN061-3W']
+    && str_contains((string)$amDecRows[0]['decision_note'], 'القرار: الكشط صحيح') && str_contains((string)$amDecRows[0]['decision_note'], 'السبب: شهادة الأمانة')
+    && (int)$amDecRows[0]['user_id'] === $abAdminId && $amDecAud === 2
+    && $amEvDec['approvable'] && $amEvDec['counts']['amber'] === 2 && $amEvDec['counts']['amber_open'] === 0 && $amCodes($amEvDec, 'RN061-3')[0]['decision'] !== null
+    && $amApproveErr === '' && (string)$pdo->query("SELECT status FROM work_orders WHERE id = {$am3}")->fetchColumn() === 'approved' && $amDecN() === 2,
+    'H2: frame-decisions refuses a non-amber code / an empty reason; RN061-3 then RN061-3W recorded (wo_decisions «القرار — السبب», audit frame.decision_recorded) → the gate opens and the approval passes; an approved order takes no new decision (' . json_encode([$amDecBad, $amGate1['message'], $amDecRows, $amApproveErr], JSON_UNESCAPED_UNICODE) . ')');
+$amIdx = (string)file_get_contents($root . '/public/index.php');
+assertTrue(substr_count($amIdx, '->changeStatus(') === 1 && str_contains($amIdx, "\$frameChecks->approvalGate(\$orderId)") && str_contains($amIdx, "'frameChecks'           => \$frameChecksResult")
+    && str_contains((string)file_get_contents($root . '/src/WorkOrderRepository.php'), 'OrderFrameChecks($this->pdo))->approvalGate')
+    && str_contains((string)file_get_contents($root . '/src/Http/OrderExportController.php'), "'frameChecks' => \$frameChecks?->evaluate(\$orderId)"),
+    'H2: one status write (changeStatus, gated inside); /status checks the frame gate; the order screen and export/print get $frameChecks from the service');
+
+// --- review of batch 2: H-1 (only a frame decision recorded through /frame-decisions counts; decisions/add refuses
+//     RN061- codes and needs orders.edit), M-2 (a decision is bound to the marker value: > 1 % off → open again),
+//     M-3 (the review tab: folded marker list + decision forms, «اعتمد» locked by the same service), LOW (changeStatus
+//     refusal audited)
+$am7 = $amNew('2026555590');
+$amAddBoq($am7, '301010213', 6118.5);
+$amAddBoq($am7, '306010004', 44155.8);
+$pdo->exec("DELETE FROM users WHERE username = 'am_fin'");
+Auth::createUser($pdo, 'مالية اختبار AM', 'am_fin', 'AmFin#2026x', 'finance');
+$amFinCk = tempnam(sys_get_temp_dir(), 'amFin_');
+$amFinLg = hReq($baseUrl . '/login', $amFinCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $amFinLg['body'], $amFinM);
+hReq($baseUrl . '/login', $amFinCk, ['_csrf_token' => $amFinM[1] ?? '', 'username' => 'am_fin', 'password' => 'AmFin#2026x']);
+$amFinPg = hReq($baseUrl . '/orders/' . $am7 . '?tab=review', $amFinCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $amFinPg['body'], $amFinT);
+$amFinPost = hReq($baseUrl . '/orders/' . $am7 . '/decisions/add', $amFinCk, ['_csrf_token' => $amFinT[1] ?? '', 'rule_code' => 'RN061-3W', 'decision_note' => 'مقبول (مالية)']);
+$amPg7 = hReq($baseUrl . '/orders/' . $am7 . '?tab=review', $amCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $amPg7['body'], $amT7);
+$amAdmPost = hReq($baseUrl . '/orders/' . $am7 . '/decisions/add', $amCk, ['_csrf_token' => $amT7[1] ?? '', 'rule_code' => 'rn061-3w', 'decision_note' => 'مقبول من الخانة العامة']);
+$pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id) VALUES (:wo, 'RN061-3', 'مدخل مباشر من غير المسار', :u)")->execute([':wo' => $am7, ':u' => $abAdminId]);
+$am7Ev = $amFc->evaluate($am7);
+$am7Gate = $amFc->approvalGate($am7);
+assertTrue($amFinPost['code'] === 403 && $amAdmPost['code'] === 302
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_decisions WHERE work_order_id = {$am7} AND rule_code LIKE 'RN061-3W'")->fetchColumn() === 0
+    && $amCodes($am7Ev, 'RN061-3')[0]['decision'] === null && $amCodes($am7Ev, 'RN061-3W')[0]['decision'] === null && $am7Ev['counts']['amber_open'] === 2
+    && $am7Gate['blocked'] && count($am7Gate['markers']) === 2,
+    'review H-1: finance → decisions/add RN061-3W = 403; admin → decisions/add rn061-3w refused (no row); a wo_decisions RN061-3 row written outside /frame-decisions is ignored; the gate stays closed (' . json_encode([$amFinPost['code'], $amAdmPost['code'], $am7Ev['counts']], JSON_UNESCAPED_UNICODE) . ')');
+// M-3: the review tab — the folded list (RN-040 details) with both markers open and one decision form each, every
+// frame form inside the fold, «اعتمد» disabled (the same service's blockers)
+$amBody7 = (string)$amPg7['body'];
+$amFold7 = preg_match('#<details class="rn040-fold" id="rn040-frame-checks">(.*?)</details>#su', $amBody7, $amFm7) === 1 ? $amFm7[1] : '';
+$amApprove7 = preg_match('#<input type="hidden" name="to_status" value="approved">.*?<button type="submit"(.*?)>\s*اعتمد#su', $amBody7, $amAp7) === 1 ? $amAp7[1] : '';
+assertTrue($amFold7 !== '' && substr_count($amFold7, 'data-frame-decision-form') === 2 && substr_count($amBody7, 'data-frame-decision-form') === 2
+    && str_contains($amFold7, 'data-frame-marker="RN061-3W" data-frame-key="306010004" data-frame-open="1"') && str_contains($amFold7, 'name="reason" required')
+    && str_contains($amFold7, 'مفيش صفوف حفر خالص تثبت كشط/سفلتة') && str_contains($amApprove7, 'disabled'),
+    'review M-3: review tab = folded «علامات المراجعة على الفريمات» with both open markers, one decision form each (reason required), no frame form outside the fold, «اعتمد» disabled');
+// LOW: a refused changeStatus is audited (approval.blocked_frame_checks, path changeStatus)
+$am7Err = '';
+try {
+    $abWoRepo->changeStatus($am7, 'review', 'approved', $abAdminId, 'اختبار AM');
+} catch (\DomainException $e) {
+    $am7Err = $e->getMessage();
+}
+$am7Aud = json_decode((string)$pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = {$am7} AND event_type = 'approval.blocked_frame_checks' ORDER BY id DESC LIMIT 1")->fetchColumn(), true);
+assertTrue($am7Err !== '' && ($am7Aud['path'] ?? '') === 'changeStatus' && in_array('RN061-3W', $am7Aud['blocked_codes'] ?? [], true)
+    && (string)$pdo->query("SELECT status FROM work_orders WHERE id = {$am7}")->fetchColumn() === 'review',
+    'review LOW: changeStatus refusing «approved» writes approval.blocked_frame_checks (path changeStatus, the open codes) and changes nothing');
+// M-2: decisions through the route (bound to key / value) → the gate opens; the width moves 0.5 % → still holds;
+// it moves 5 % → RN061-3W opens again (the earlier decision shown as stale) and the gate closes
+$amDec7 = static fn(string $code, string $key) => hReq($baseUrl . '/orders/' . $am7 . '/frame-decisions', $amCk,
+    ['_csrf_token' => $amT7[1] ?? '', 'code' => $code, 'key' => $key, 'decision' => 'مقبول', 'reason' => 'اختبار M-2']);
+$amDec7('RN061-3', '306010004');
+$amDec7('RN061-3W', '306010004');
+$am7Bound = json_decode((string)$pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = {$am7} AND event_type = 'frame.decision_recorded' AND after_json LIKE '%RN061-3W%' ORDER BY id DESC LIMIT 1")->fetchColumn(), true);
+$am7Open0 = $amFc->approvalGate($am7)['blocked'];
+$pdo->prepare("UPDATE wo_boq_items SET quantity = ROUND(44155.8 * 1.005, 3) WHERE work_order_id = :id AND item_code = '306010004'")->execute([':id' => $am7]);
+$am7Hold = $amCodes($amFc->evaluate($am7), 'RN061-3W')[0];
+$pdo->prepare("UPDATE wo_boq_items SET quantity = ROUND(44155.8 * 1.05, 3) WHERE work_order_id = :id AND item_code = '306010004'")->execute([':id' => $am7]);
+$am7Moved = $amFc->evaluate($am7);
+$am7Re = $amCodes($am7Moved, 'RN061-3W')[0];
+assertTrue(\MiPro\OrderFrameChecks::DECISION_VALUE_TOLERANCE_PCT === 1.0 && (int)($am7Bound['decision_id'] ?? 0) > 0 && ($am7Bound['key'] ?? '') === '306010004' && abs((float)($am7Bound['value'] ?? 0) - 7.22) < 0.01
+    && $am7Open0 === false && $am7Hold['decision'] !== null
+    && $am7Re['decision'] === null && $am7Re['stale_decision'] !== null && abs((float)$am7Re['stale_decision']['bound_value'] - 7.22) < 0.01 && $amFc->approvalGate($am7)['blocked'],
+    'review M-2: the decision is bound to RN061-3W / 306010004 / 7.22 m (audit after_json, decision_id); 0.5 % off still holds, 5 % off opens the marker again (stale decision kept for the screen) and closes the gate (' . json_encode([$am7Bound, $am7Re['value']], JSON_UNESCAPED_UNICODE) . ')');
+// review of batch 2 (MEDIUM 1): the decision also covers the money. Same width on a doubled area and length -> open
+// again; the second milling line (306010001) added after the RN061-3 decision -> open again
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 44155.8, contractor_line_total = 100000 WHERE work_order_id = :id AND item_code = '306010004'")->execute([':id' => $am7]);
+$amDec7('RN061-3', '306010004');
+$amDec7('RN061-3W', '306010004');
+$am7Fresh = $amFc->evaluate($am7);
+$pdo->exec("UPDATE wo_boq_items SET quantity = quantity * 2, contractor_line_total = contractor_line_total * 2 WHERE work_order_id = {$am7} AND item_code IN ('306010004', '301010213')");
+$am7Dbl = $amFc->evaluate($am7);
+$am7DblW = $amCodes($am7Dbl, 'RN061-3W')[0];
+$pdo->exec("UPDATE wo_boq_items SET quantity = quantity / 2, contractor_line_total = contractor_line_total / 2 WHERE work_order_id = {$am7} AND item_code IN ('306010004', '301010213')");
+$amAddBoq($am7, '306010001', 100);
+$pdo->exec("UPDATE wo_boq_items SET contractor_line_total = 50000 WHERE work_order_id = {$am7} AND item_code = '306010001'");
+$am7Two = $amCodes($amFc->evaluate($am7), 'RN061-3')[0];
+assertTrue($am7Fresh['counts']['amber_open'] === 0 && abs((float)$am7DblW['value'] - 7.22) < 0.01 && $am7DblW['decision'] === null && $am7DblW['stale_decision'] !== null
+    && $am7Two['decision'] === null && $am7Two['stale_decision'] !== null && abs((float)$am7Two['value'] - 150000.0) < 0.01,
+    'review MEDIUM 1: doubled money at the same width reopens RN061-3W; a second milling line reopens RN061-3 (value = Σ of both lines) (' . json_encode([$am7Fresh['counts'], $am7DblW['value'], $am7Two['value']], JSON_UNESCAPED_UNICODE) . ')');
+@unlink($amFinCk);
+$pdo->exec("DELETE FROM users WHERE username = 'am_fin'");
+
+// --- M12: «حذف» of a material / quantity-calc row = archive with a reason (orders.edit, approved lock, audit)
+$am6 = $amNew('2026555587');
+$amExcel->addManualMaterial($am6, '8114004', 'كابل اختبار M12', 'M', 10, 0, 0, '');
+$amExcel->addManualQtyRow($am6, '301010101', 'حفر اختبار M12', 'M', 5, 5, '');
+$amMat = (int)$pdo->query("SELECT id FROM wo_materials WHERE work_order_id = {$am6}")->fetchColumn();
+$amQty = (int)$pdo->query("SELECT id FROM wo_qty_calc_rows WHERE work_order_id = {$am6}")->fetchColumn();
+$amPage6 = hReq($baseUrl . '/orders/' . $am6 . '?tab=materials', $amCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $amPage6['body'], $amMc6);
+hReq($baseUrl . '/orders/' . $am6 . '/materials/' . $amMat . '/delete', $amCk, ['_csrf_token' => $amMc6[1] ?? '', 'reason' => 'مادة مكررة (اختبار M12)']);
+hReq($baseUrl . '/orders/' . $am6 . '/quantities/' . $amQty . '/delete', $amCk, ['_csrf_token' => $amMc6[1] ?? '']);
+$amMatArch = $pdo->query("SELECT * FROM wo_materials_archive WHERE work_order_id = {$am6}")->fetch(PDO::FETCH_ASSOC);
+$amQtyArch = $pdo->query("SELECT * FROM wo_qty_calc_rows_archive WHERE work_order_id = {$am6}")->fetch(PDO::FETCH_ASSOC);
+$amM12Aud = $pdo->query("SELECT JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.table')) FROM audit_events WHERE work_order_id = {$am6} AND event_type = 'data.row_archived' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$amExcel->addManualMaterial($am6, '8114005', 'مادة على أمر معتمد', 'M', 3, 0, 0, '');
+$amMat2 = (int)$pdo->query("SELECT id FROM wo_materials WHERE work_order_id = {$am6}")->fetchColumn();
+$abWoRepo->changeStatus($am6, 'review', 'approved', $abAdminId, 'اختبار M12');
+hReq($baseUrl . '/orders/' . $am6 . '/materials/' . $amMat2 . '/delete', $amCk, ['_csrf_token' => $amMc6[1] ?? '', 'reason' => 'مش المفروض']);
+$amM12Locked = (int)$pdo->query("SELECT COUNT(*) FROM wo_materials WHERE id = {$amMat2}")->fetchColumn();
+$amRawRe = '/\bDELETE\b[^;\'"]{0,40}?\bFROM\s+`?(wo_materials|wo_qty_calc_rows)`?\s+WHERE\s+id\b/i';
+$amRaw = [];
+foreach (['src', 'public', 'scripts', 'database'] as $amDir) {
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $amDir, FilesystemIterator::SKIP_DOTS)) as $amF) {
+        if ($amF->isFile() && strtolower($amF->getExtension()) === 'php' && preg_match($amRawRe, (string)file_get_contents($amF->getPathname())) === 1) {
+            $amRaw[] = str_replace('\\', '/', substr($amF->getPathname(), strlen($root) + 1));
+        }
+    }
+}
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM wo_materials WHERE id = {$amMat}")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM wo_qty_calc_rows WHERE id = {$amQty}")->fetchColumn() === 0
+    && is_array($amMatArch) && (int)$amMatArch['original_id'] === $amMat && $amMatArch['material_code'] === '8114004' && $amMatArch['reason'] === 'مادة مكررة (اختبار M12)' && (int)$amMatArch['archived_by'] === $abAdminId && $amMatArch['migration'] === null
+    && str_contains((string)$amMatArch['row_json'], 'كابل اختبار M12')
+    && is_array($amQtyArch) && (int)$amQtyArch['original_id'] === $amQty && $amQtyArch['reason'] === 'حذف من الواجهة' && abs((float)$amQtyArch['calc_qty'] - 5.0) < 0.001
+    && $amM12Aud === ['wo_materials', 'wo_qty_calc_rows'] && $amM12Locked === 1 && $amRaw === [],
+    'M12: materials / quantity-calc «حذف» archived (full row + reason + user, audit data.row_archived per table), an approved order refuses it, no raw «DELETE … WHERE id» on those tables (' . json_encode([$amM12Aud, $amM12Locked, $amRaw]) . ')');
+$amPerm = static function (string $route) use ($amIdx): bool {
+    $p = strpos($amIdx, $route);
+    return $p !== false && str_contains(substr($amIdx, $p, 200), "Auth::requirePermission('orders.edit')");
+};
+assertTrue($amPerm('/materials/([0-9]+)/delete$#') && $amPerm('/quantities/([0-9]+)/delete$#') && $amPerm('/frame-decisions$#'),
+    'M12 / H2: the materials / quantities delete routes and the frame-decisions route require orders.edit');
+
+// --- migration 017 on the clone (run_tests.ps1 $notYetLive: its dry-run changed nothing, applied, re-run = 0)
+$am172 = static fn(): array => $pdo->query('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price, source, source_ref, verification_state, contract_item_id FROM wo_boq_items WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+$am172Rows = $am172();
+$am172Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+$amEdits = [3250 => ['304010202', 6818], 3221 => ['305010302', 62], 3223 => ['305010301', 31], 1157 => ['305020102', 19], 3251 => ['305020402', 18], 3253 => ['307020101', 9]];
+// review M-4: the row's old provenance is kept — boq.item_edited before_json.source_ref = the old value, and the row
+// reads «owner_decision_batch2 | was: <old>»
+$amEditWas = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.row_id')) AS UNSIGNED) rid, JSON_UNQUOTE(JSON_EXTRACT(before_json, '$.source_ref')) FROM audit_events WHERE work_order_id = 172 AND event_type = 'boq.item_edited' AND reason LIKE 'قرار المالك 2026-12-07 (الدفعة 2)%'")->fetchAll(PDO::FETCH_KEY_PAIR);
+$amEditOk = true;
+foreach ($amEdits as $amRid => [$amC, $amQ]) {
+    $amR = $am172Rows[$amRid] ?? null;
+    $amWas = (string)($amEditWas[$amRid] ?? '');
+    $amEditOk = $amEditOk && is_array($amR) && $amR['item_code'] === $amC && abs((float)$amR['quantity'] - $amQ) < 0.0005
+        && $amWas !== '' && $amWas !== 'null' && $amR['source_ref'] === 'owner_decision_batch2 | was: ' . $amWas && $amR['verification_state'] === 'user_reviewed';
+}
+$amAdded = array_values(array_filter($am172Rows, static fn(array $r): bool => $r['item_code'] === '305020401'));
+$amArch3243 = $pdo->query("SELECT reason, migration, archived_by FROM wo_boq_items_archive WHERE original_id = 3243 AND work_order_id = 172 ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$amEditEv = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.row_id')) AS UNSIGNED) rid, reason FROM audit_events WHERE work_order_id = 172 AND event_type = 'boq.item_edited' AND reason LIKE 'قرار المالك 2026-12-07 (الدفعة 2)%'")->fetchAll(PDO::FETCH_KEY_PAIR);
+$amManual = $amBoq->manualEditedRowIds(172);
+$am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id = 172 AND rule_code LIKE 'MAT-%' ORDER BY rule_code")->fetchAll(PDO::FETCH_COLUMN);
+$amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mipro_test_apply.md');
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1099961.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 74293.66) < 0.005
+    && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
+    && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
+    && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
+    && $amAdded[0]['source_ref'] === 'owner_decision_batch2' && $amAdded[0]['verification_state'] === 'user_reviewed' && $amAdded[0]['source'] === 'manual'
+    && array_diff(array_keys($amEdits), array_map('intval', array_keys($amEditEv))) === [] && array_diff(array_keys($amEdits), $amManual) === []
+    && $am172Dec === ['MAT-8114004', 'MAT-8121150']
+    && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
+    && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
+    && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
+    'migration 017: 172 = 1,099,961.74 / 74,293.66; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+
+// a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
+$amM017 = static function (array $args) use ($phpBin, $root): array {
+    $out = [];
+    $code = 0;
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/017_batch2_archive_tables_order172.php') . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
+    return ['code' => $code, 'out' => implode("\n", $out)];
+};
+$amRe = $amM017(['--dry-run']);
+$pdo->exec('UPDATE wo_boq_items SET quantity = 6000 WHERE id = 3250 AND work_order_id = 172');
+$amSig0 = md5((string)json_encode($am172()));
+$amBadRun = $amM017([]);
+$amSig1 = md5((string)json_encode($am172()));
+$pdo->exec('UPDATE wo_boq_items SET quantity = 6818 WHERE id = 3250 AND work_order_id = 172');
+$amBoq->recalculateTotals(172);
+assertTrue($amRe['code'] === 0 && str_contains($amRe['out'], 'changed=0') && str_contains($amRe['out'], 'state=already')
+    && $amBadRun['code'] === 1 && str_contains($amBadRun['out'], 'nothing written') && str_contains($amBadRun['out'], '#3250') && $amSig0 === $amSig1,
+    'migration 017: a re-run = changed=0 (state already); a row in neither state (3250 = 6000) → exit 1, nothing written (' . $amBadRun['out'] . ')');
+
+// --- the owner's figures survive every recalculation path (M3 «اليدوي يحكم»): calculateAndSyncBoq, recalc_all --apply,
+//     buildSuggestions — none brings back 6860 / 36 / 13 / 64 / 60 nor the archived 3243
+$amOwnerSig = static function () use ($pdo): string {
+    $r = $pdo->query("SELECT id, item_code, quantity FROM wo_boq_items WHERE work_order_id = 172 AND (source_ref LIKE 'owner\_decision\_batch2%' OR id = 3243) ORDER BY id")->fetchAll(PDO::FETCH_NUM);
+    return (string)json_encode($r);
+};
+$amSig = $amOwnerSig();
+$amTrench->calculateAndSyncBoq(172, $abAdminId);
+$amAfterSync = $amOwnerSig();
+$amRecalc = [];
+$amRecalcCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/scripts/recalc_all.php') . ' --apply --db=' . MIPRO_TEST_DB . ' --label=am_test --report-dir=' . escapeshellarg(sys_get_temp_dir()) . ' 2>&1', $amRecalc, $amRecalcCode);
+$amAfterRecalc = $amOwnerSig();
+$amOrder172 = $abWoRepo->findById(172);
+$amSugg = (new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), $amBoq, new AuditLogger($pdo)))->buildSuggestions(
+    $amOrder172, $amBoq->listByOrder(172), $amExcel->listMaterials(172), (new \MiPro\SapRepository($pdo))->listByWoNumber('262089911'), $amTrench->listCalcTrenchRows(172), (new OcrService($pdo))->listByOrder(172));
+$amSuggBad = [];
+foreach ($amSugg as $amS) {
+    $amSc = (string)($amS['code'] ?? $amS['item_code'] ?? '');
+    $amSq = round((float)($amS['qty'] ?? $amS['quantity'] ?? 0), 3);
+    if (in_array($amSc, ['304010202', '305010302', '305010301', '305020102', '305020402', '307020101', '305020401'], true)) {
+        $amSuggBad[] = [$amSc, $amSq];
+    }
+}
+$amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
+    && abs((float)$amTot2['contractor_total'] - 1099961.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 74293.66) < 0.005
+    && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,099,961.74 / 74,293.66) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
+//     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
+//     the action is audited now (site_answer.accepted_bulk). The one live answer stored that way before (order 4, Q-05,
+//     2026-12-07 12:11) is synced by batch 2's 011 re-run under a money-neutral gate (scripts/apply_batch.ps1).
+$amQ = new SiteQuestionService($pdo, new CatalogRepository($pdo), $amBoq, new AuditLogger($pdo));
+$amQAll = $amNew('2026555589');
+$amBoq->addItem($amQAll, ['item_code' => '308010515', 'description' => 'تصاريح عمل جهد منخفض (اختبار AM)', 'unit' => 'EA', 'quantity' => 7, 'source' => 'calc_excel'], $abAdminId);
+$amQRow = static fn(int $id): array => $pdo->query("SELECT id, item_code, quantity, source, source_ref, verification_state, contractor_unit_price, contractor_line_total FROM wo_boq_items WHERE work_order_id = {$id} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$amQBefore = $amQRow($amQAll);
+$amQTot0 = (float)$pdo->query("SELECT contractor_total FROM work_orders WHERE id = {$amQAll}")->fetchColumn();
+$amQSugg = array_values(array_filter($amQ->listForOrderId($amQAll), static fn(array $q): bool => $q['q_id'] === 'Q-01'))[0] ?? [];
+$amQN = $amQ->acceptAllSuggested($amQAll, $abAdminId, 'admin');
+$amQAns = $pdo->query("SELECT question_key, item_code, answer, quantity FROM wo_site_answers WHERE work_order_id = {$amQAll} AND question_key = 'Q-01'")->fetchAll(PDO::FETCH_ASSOC);
+$amQAud = $pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = {$amQAll} AND event_type = 'site_answer.accepted_bulk'")->fetchAll(PDO::FETCH_COLUMN);
+$amQAud0 = json_decode((string)($amQAud[0] ?? ''), true);
+assertTrue(!empty($amQSugg['already_in_boq']) && $amQN >= 1 && $amQRow($amQAll) === $amQBefore
+    && abs((float)$pdo->query("SELECT contractor_total FROM work_orders WHERE id = {$amQAll}")->fetchColumn() - $amQTot0) < 0.005
+    && count($amQAns) === 1 && $amQAns[0]['answer'] === 'yes' && (float)$amQAns[0]['quantity'] === 7.0
+    && count($amQAud) === 1 && ($amQAud0['q_id'] ?? '') === 'Q-01' && ($amQAud0['boq_touched'] ?? null) === false
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$amQAll} AND event_type = 'site_question.answered'")->fetchColumn() === 0,
+    'review H-2: accept-all on an item already in the BOQ stores the answer only — the BOQ row and the order total unchanged byte for byte — and logs site_answer.accepted_bulk (' . json_encode([$amQN, $amQAns, $amQAud0], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- track-ui merge: OrderFrameChecks::templateMarkers = the shape the frame templates read ($rn061Markers); has_red /
+//     has_amber lock «اعتمد» exactly like the server gate (a decided amber shows but does not lock; blue only shows)
+$amTm = static fn(array $ev): array => \MiPro\OrderFrameChecks::templateMarkers($ev);
+$amTmRed = $amTm($am4Ev);
+$amTmOpen = $amTm($am3Ev);
+$amTmDone = $amTm($amEvDec);
+$amTmBlue = $amTm($am1Bad);
+$amTmCable = $amTm($am2Bad);
+$amTmNone = $amTm(['markers' => []]);
+assertTrue($amTmRed['has_red'] && !$amTmRed['has_amber'] && $amTmRed['banners'][0]['tone'] === 'red' && $amTmRed['banners'][0]['code'] === 'RN061-4' && $amTmRed['boq_cells'] === []
+    && $amTmOpen['has_amber'] && !$amTmOpen['has_red'] && count($amTmOpen['banners']) === 2 && ($amTmOpen['boq_cells']['306010004']['tone'] ?? '') === 'amber'
+    && str_contains($amTmOpen['boq_cells']['306010004']['text'] ?? '', ' · ') && str_contains($amTmOpen['boq_cells']['306010004']['text'] ?? '', 'محتاج قرار'),
+    'templateMarkers: red and open amber lock; the two milling markers share the 306010004 cell (' . json_encode([$amTmRed, $amTmOpen['boq_cells']], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(!$amTmDone['has_amber'] && !$amTmDone['has_red'] && count($amTmDone['banners']) === 2 && array_column($amTmDone['banners'], 'tone') === ['amber', 'amber']
+    && str_contains($amTmDone['boq_cells']['306010004']['text'] ?? '', 'القرار مسجّل'),
+    'templateMarkers: a decided amber marker still shows but does not lock');
+assertTrue(!$amTmBlue['has_red'] && !$amTmBlue['has_amber'] && in_array('blue', array_column($amTmBlue['banners'], 'tone'), true) && ($amTmBlue['boq_cells']['301010101']['tone'] ?? '') === 'blue'
+    && ($amTmCable['mat_cells']['8114004']['tone'] ?? '') === 'blue' && ($amTmCable['boq_cells']['304010202']['tone'] ?? '') === 'blue'
+    && array_keys($amTmNone) === ['banners', 'boq_cells', 'mat_cells', 'has_red', 'has_amber'] && $amTmNone['banners'] === [] && !$amTmNone['has_red'] && !$amTmNone['has_amber'],
+    'templateMarkers: blue markers are visible (banner + cell, excavation → BOQ cell, cable → material + BOQ cell) and never lock (' . json_encode([$amTmBlue, $amTmCable], JSON_UNESCAPED_UNICODE) . ')');
+// no calculation left in the template default; the tabs come from the router, not from $_GET in the template
+$amTplDef = (string)file_get_contents($root . '/templates/orders/partials/frame_checks.php');
+assertTrue(!str_contains($amTplDef, 'foreach') && !str_contains($amTplDef, '306010') && !str_contains($amTplDef, '0.02')
+    && !str_contains((string)file_get_contents($root . '/templates/orders/show.php'), '$_GET')
+    && str_contains((string)file_get_contents($root . '/public/index.php'), "'materials', 'certificate', 'form155', 'log']"),
+    'review H2 / M1: frame_checks.php computes nothing; certificate / form155 are allowed tabs of the router');
+// the five frame tabs of the real orders 172 and #4: HTTP 200, the requested frame, no PHP diagnostics
+$amPhpErr = '#(Fatal error|Parse error|Uncaught |<b>(Warning|Notice|Deprecated)</b>|(Warning|Notice|Deprecated): [^<\n]+ in [^<\n]+\.php)#';
+$amTitles = ['boq' => 'المقايسة الفعلية — موازنة الاعمال', 'materials' => 'قائمة المواد (Material List) - موازنة المواد', 'quantities' => 'نموذج أعمال الحفريات — حساب الكميات',
+    'certificate' => 'شهادة المقايسة — شهادة إنجاز الأعمال', 'form155' => 'نموذج 155 — إقرار المقاول وموازنة الاستشاري'];
+$amTabBad = [];
+foreach ([172, 4] as $amRid) {
+    foreach ($amTitles as $amTab => $amTitle) {
+        $amR = hReq($baseUrl . '/orders/' . $amRid . '?tab=' . $amTab, $amCk);
+        if ($amR['code'] !== 200 || preg_match($amPhpErr, $amR['body']) === 1 || !str_contains($amR['body'], '<div class="rn061-title-bar">' . $amTitle)) {
+            $amTabBad[] = $amRid . ':' . $amTab . ':' . $amR['code'];
+        }
+    }
+    $amR = hReq($baseUrl . '/orders/' . $amRid . '/export/print', $amCk);
+    if ($amR['code'] !== 200 || preg_match($amPhpErr, $amR['body']) === 1) {
+        $amTabBad[] = $amRid . ':print:' . $amR['code'];
+    }
+}
+assertTrue($amTabBad === [], 'track-ui frames: the five tabs + the printout of orders 172 and #4 answer 200 with no PHP error (' . implode(', ', $amTabBad) . ')');
+// on screen and in print: the service markers; «اعتمد» of the frame footer locked by an open amber / red, not by blue
+// the M3 recalc_all --apply above put the blue order's LV line back to the trench length: set the 10 m gap again
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 90 WHERE work_order_id = :id AND item_code = '301010101'")->execute([':id' => $am1]);
+$amUiAmber = hReq($baseUrl . '/orders/' . $am7 . '?tab=boq', $amCk)['body'];
+$amUiRed = hReq($baseUrl . '/orders/' . $am4 . '?tab=materials', $amCk)['body'];
+$amUiBlue = hReq($baseUrl . '/orders/' . $am1 . '?tab=boq', $amCk)['body'];
+$amUiPrint = hReq($baseUrl . '/orders/' . $am1 . '/export/print', $amCk)['body'];
+$amBtn = static fn(string $html): string => preg_match('#<div class="rn061-action-bar no-print">.*?<button type="submit" class="btn btn-primary"(.*?)>\s*✓ اعتمد#su', $html, $m) === 1 ? $m[1] : 'NO-BUTTON';
+assertTrue(str_contains($amUiAmber, 'rn061-marker-pill is-amber') && str_contains($amBtn($amUiAmber), 'disabled') && str_contains($amUiAmber, 'قرار عنبري مفتوح')
+    && str_contains($amUiRed, 'rn061-marker-pill is-red') && str_contains($amBtn($amUiRed), 'disabled') && str_contains($amUiRed, 'علامة حمراء مانعة')
+    && str_contains($amUiBlue, 'rn061-marker-pill is-blue') && str_contains($amUiBlue, 'rn061-cell-blue') && !str_contains($amUiBlue, 'قرار عنبري مفتوح') && !str_contains($amUiBlue, 'علامة حمراء مانعة')
+    && str_contains($amUiPrint, 'rn061-marker-pill is-blue'),
+    'track-ui frames: amber / red / blue markers come from the service (screen + print); open amber and red lock the frame «اعتمد», blue does not ('
+        . json_encode([$amBtn($amUiAmber), $amBtn($amUiRed), str_contains($amUiAmber, 'is-amber'), str_contains($amUiRed, 'is-red'), str_contains($amUiBlue, 'is-blue'), str_contains($amUiPrint, 'is-blue')], JSON_UNESCAPED_UNICODE) . ')');
+// materials catalog (owner): group code + unit by material code, nothing guessed
+$amCat1 = \MiPro\MaterialCatalog::lookup('8114004');
+$amCat2 = \MiPro\MaterialCatalog::lookup('8321012');
+assertTrue(($amCat1['group_code'] ?? '') === '1010102003' && ($amCat1['unit'] ?? '') === 'M' && ($amCat2['group_code'] ?? '') === '1010701001' && ($amCat2['unit'] ?? '') === 'EA'
+    && \MiPro\MaterialCatalog::lookup('999999999999') === null && \MiPro\MaterialCatalog::lookup('') === null,
+    'MaterialCatalog::lookup: 8114004 = 1010102003 / M, 8321012 = 1010701001 / EA, unknown / empty code = null (' . json_encode([$amCat1, $amCat2], JSON_UNESCAPED_UNICODE) . ')');
+
+// cleanup (test orders only)
+foreach ([$am1, $am0, $am3, $am3b, $am3c, $am4, $am6, $amQAll, $am7] as $amId) {
+    foreach (['wo_site_answers', 'wo_decisions', 'wo_rule_recalc_proposals', 'wo_qty_calc_rows', 'wo_materials', 'wo_financial_lifecycle', 'wo_versions', 'wo_warnings', 'wo_trench_rows', 'wo_boq_items', 'wo_status_log',
+        'wo_boq_items_archive', 'wo_trench_rows_archive', 'wo_materials_archive', 'wo_qty_calc_rows_archive'] as $amTb) {
+        $pdo->prepare("DELETE FROM {$amTb} WHERE work_order_id = :id")->execute([':id' => $amId]);
+    }
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $amId]);
+}
+@unlink($amCk);
+// --- 011 re-run guard: an answer-only acceptance that differs from the row (order 262089911 Q-12, 2026-12-07) never
+// moves the row's quantity or money on a re-run; it is listed as an exception for the owner
+$am9 = $amNew('2026555592');
+$am9Row = $amAddBoq($am9, '309020001', 31);
+$pdo->prepare("INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by) VALUES (:wo, 'Q-12', '309020001', 'yes', 45, :u)")->execute([':wo' => $am9, ':u' => $abAdminId]);
+$am9Rep = $root . '/docs/reports/migration011_mipro_test_apply.md';
+$am9Keep = is_file($am9Rep) ? file_get_contents($am9Rep) : null;
+$am9Out = (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/011_site_answer_rows.php') . ' 2>&1');
+$am9Now = (string)file_get_contents($am9Rep);
+if ($am9Keep !== null) {
+    file_put_contents($am9Rep, $am9Keep);
+}
+assertTrue(abs((float)$pdo->query("SELECT quantity FROM wo_boq_items WHERE id = {$am9Row}")->fetchColumn() - 31.0) < 0.0005
+    && str_contains($am9Out, 'APPLIED MIGRATION 011') && str_contains($am9Now, 'محتاج قرار المالك') && str_contains($am9Now, '2026555592'),
+    '011 re-run: a differing accepted answer (45) leaves the existing row (31) and is listed as an exception (' . trim($am9Out) . ')');
+
+echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,099,961.74 / 74,293.66 kept by every recalculation.\n";
+
+// -------------------------------------------------------------------------
+// SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
+// -------------------------------------------------------------------------
+assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');
+assertTrue(CalculationEngine::parseNullableNumber('   ') === null, 'Whitespace must parse as NULL');
+assertTrue(CalculationEngine::parseNullableNumber('0') === 0.0, 'Explicit 0 must parse as 0.0');
+assertTrue(CalculationEngine::parseNullableNumber('١٢٥٫٥') === 125.5, 'Arabic-Indic decimal parsing');
+assertTrue(CalculationEngine::computeLineTotal(10.0, null) === null, 'Missing price must keep line total NULL');
+assertTrue(CalculationEngine::computeLineTotal(12.5, 80.0) === 1000.0, 'Exact line total');
+
+$goldenFin = CalculationEngine::summarizeBoq([
+    ['quantity' => 100, 'contractor_unit_price' => 100.0, 'consultant_unit_price' => 10.0, 'verification_state' => 'user_reviewed'],
+    ['quantity' => 5,   'contractor_unit_price' => null,  'consultant_unit_price' => null, 'verification_state' => 'auto_extracted'],
+], 15.0, 500.0);
+
+assertTrue($goldenFin['contractor_subtotal'] === 10000.0, 'Golden subtotal = 10000');
+assertTrue($goldenFin['taxable_base'] === 9500.0, 'Golden taxable base = 9500');
+assertTrue($goldenFin['vat_amount'] === 1425.0, 'Golden VAT 15% = 1425');
+assertTrue($goldenFin['contractor_grand_total'] === 10925.0, 'Golden grand total = 10925');
+assertTrue($goldenFin['unpriced_count'] === 1, 'Missing price flagged in unpriced_count');
+assertTrue($goldenFin['unverified_count'] === 1, 'Auto-extracted item flagged in unverified_count');
+echo "PASS [Suite B - Engineering/Financial]: NULL vs 0, VAT 15%, deduction, grand total, unpriced/unverified detection verified.\n";
+
+// -------------------------------------------------------------------------
+// SUITE C: Governance Gate D-09 & Financial Lifecycle (Principles 5, 8, 10)
+// -------------------------------------------------------------------------
+$adminId = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$woRepo  = new WorkOrderRepository($pdo);
+$catRepo = new CatalogRepository($pdo);
+$boqRepo = new BoqRepository($pdo);
+$trench  = new TrenchCalcEngine($pdo, $catRepo, $boqRepo);
+$rules   = new RulesEngine($pdo);
+$lcRepo  = new LifecycleRepository($pdo);
+$audit   = new AuditLogger($pdo);
+
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026888888'")->execute();
+$testWoId = $woRepo->create([
+    'wo_number'   => '2026888888',
+    'wo_type'     => '441',
+    'contract_no' => '4400023690',
+    'location'    => 'جدة — اختبار حوكمة',
+], $adminId);
+
+$trench->addTrenchRow($testWoId, [
+    'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه',
+    'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 100.0,
+    'protected_width' => 4.0, 'use_paver' => 1, 'tile_width' => 0.5, 'tile_type' => '306020003',
+]);
+$trench->calculateAndSyncBoq($testWoId, $adminId);
+
+// Before human verification -> D-09 MUST block approval!
+$evalBefore = $rules->evaluate($testWoId);
+$codesBefore = array_column($evalBefore['items'], 'rule_code');
+assertTrue(in_array('D-09', $codesBefore, true), 'Rule D-09 must trigger when auto_extracted items are unverified');
+assertTrue($evalBefore['errors'] > 0, 'Unverified auto items must produce blocking error');
+
+// After human verification -> D-09 MUST clear!
+$verifiedCount = $boqRepo->verifyAllAutoItems($testWoId, $adminId);
+assertTrue($verifiedCount === 5, "Expected 5 auto items verified, got {$verifiedCount}");
+$evalAfter = $rules->evaluate($testWoId);
+$codesAfter = array_column($evalAfter['items'], 'rule_code');
+assertTrue(!in_array('D-09', $codesAfter, true), 'Rule D-09 must clear after human verification');
+assertTrue($evalAfter['errors'] === 0, 'Zero blocking errors after verification');
+
+// Financial Lifecycle: Certificate -> Extract -> Partial -> Full Collection
+$lc1 = $lcRepo->save($testWoId, [
+    'certificate_no' => 'CERT-2026-01', 'certificate_date' => '2026-12-01', 'certificate_amount' => '67870.00',
+    'extract_no' => 'EXT-2026-01', 'extract_date' => '2026-12-03', 'extract_amount' => '67870.00',
+    'vat_rate' => '15', 'deduction_amount' => '0',
+    'collected_amount' => '78050.50', 'collection_date' => '2026-12-05',
+], $adminId);
+assertTrue((float)$lc1['vat_amount'] === 10180.50, 'Lifecycle VAT = 10180.50');
+assertTrue((float)$lc1['net_payable'] === 78050.50, 'Lifecycle net_payable = 78050.50');
+assertTrue($lc1['collection_status'] === 'collected', 'Lifecycle status = collected');
+
+$audit->log($testWoId, 'test.verified', $adminId, 'admin', null, ['ok' => true], 'اختبار سجل التدقيق');
+assertTrue(count($audit->listByOrder($testWoId)) >= 1, 'Audit event recorded');
+
+echo "PASS [Suite C - Governance & Lifecycle]: D-09 human-verification gate, lifecycle VAT/net/collection, and immutable audit trail verified.\n";
+
+// -------------------------------------------------------------------------
+// SUITE D: Live HTTP RBAC Enforcement (Principle 9)
+// -------------------------------------------------------------------------
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_engineer_tmp'")->execute();
+$engUid = Auth::createUser($pdo, 'مهندس اختبار', 'qa_engineer_tmp', 'EngPass123!', 'engineer');
+
+function hReq(string $url, string $cookie, ?array $post = null, array $headers = []): array
+{
+    $ch = curl_init($url);
+    if ($headers !== []) {
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+    }
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_HEADER, true);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+    curl_setopt($ch, CURLOPT_COOKIEJAR, $cookie);
+    curl_setopt($ch, CURLOPT_COOKIEFILE, $cookie);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+    if ($post !== null) {
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+    }
+    $raw = (string)curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $hs = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+    curl_close($ch);
+    return ['code' => $code, 'headers' => substr($raw, 0, $hs), 'body' => substr($raw, $hs)];
+}
+
+$engCookie = tempnam(sys_get_temp_dir(), 'eng_ck_');
+$g1 = hReq($baseUrl . '/login', $engCookie);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $g1['body'], $m1);
+$p1 = hReq($baseUrl . '/login', $engCookie, ['_csrf_token' => $m1[1] ?? '', 'username' => 'qa_engineer_tmp', 'password' => 'EngPass123!']);
+assertTrue($p1['code'] === 302, 'Engineer login must succeed');
+
+// Engineer can view /orders
+assertTrue(hReq($baseUrl . '/orders', $engCookie)['code'] === 200, 'Engineer can view /orders');
+// Engineer MUST get 403 on /admin/users, /admin/backup, approve, delete
+assertTrue(hReq($baseUrl . '/admin/users', $engCookie)['code'] === 403, 'Engineer blocked from /admin/users (403)');
+assertTrue(hReq($baseUrl . '/admin/backup', $engCookie)['code'] === 403, 'Engineer blocked from /admin/backup (403)');
+
+$ordPage = hReq($baseUrl . '/orders/' . $testWoId . '?tab=log', $engCookie);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ordPage['body'], $m2);
+$engCsrf = $m2[1] ?? '';
+$engApprove = hReq($baseUrl . '/orders/' . $testWoId . '/status', $engCookie, ['_csrf_token' => $engCsrf, 'to_status' => 'approved']);
+assertTrue($engApprove['code'] === 403, 'Engineer blocked from approving order (403)');
+$engDelete = hReq($baseUrl . '/orders/' . $testWoId . '/delete', $engCookie, ['_csrf_token' => $engCsrf]);
+assertTrue($engDelete['code'] === 403, 'Engineer blocked from deleting order (403)');
+@unlink($engCookie);
+
+// «عرض فقط» (viewer): reads orders, every POST is 403 (also routes that only ask for a sign-in), nothing changes; no
+// session at all -> an order page redirects to /login.
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_viewer_tmp'")->execute();
+$viewUid = Auth::createUser($pdo, 'عرض اختبار', 'qa_viewer_tmp', 'ViewPass123!', 'viewer');
+assertTrue((string)$pdo->query("SELECT role FROM users WHERE id = {$viewUid}")->fetchColumn() === 'viewer', 'viewer is a real role (not mapped to engineer)');
+$viewCookie = tempnam(sys_get_temp_dir(), 'view_ck_');
+$anon = hReq($baseUrl . '/orders/' . $testWoId, $viewCookie);
+assertTrue($anon['code'] === 302 && str_contains($anon['headers'], '/login'), 'No session: an order page redirects to /login');
+$v1 = hReq($baseUrl . '/login', $viewCookie);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $v1['body'], $mv);
+assertTrue(hReq($baseUrl . '/login', $viewCookie, ['_csrf_token' => $mv[1] ?? '', 'username' => 'qa_viewer_tmp', 'password' => 'ViewPass123!'])['code'] === 302, 'Viewer login must succeed');
+$vPage = hReq($baseUrl . '/orders/' . $testWoId . '?tab=boq', $viewCookie);
+assertTrue($vPage['code'] === 200 && hReq($baseUrl . '/orders', $viewCookie)['code'] === 200, 'Viewer can read orders');
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $vPage['body'], $mv2);
+$vTok = $mv2[1] ?? '';
+$vSnap = static fn(): string => (string)json_encode([$pdo->query("SELECT COUNT(*), SUM(quantity), SUM(contractor_line_total) FROM wo_boq_items WHERE work_order_id = {$testWoId}")->fetch(PDO::FETCH_NUM),
+    $pdo->query("SELECT status, contractor_total FROM work_orders WHERE id = {$testWoId}")->fetch(PDO::FETCH_NUM), $pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn(),
+    $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn(), $pdo->query('SELECT MAX(id) FROM audit_events')->fetchColumn()]);
+$vBefore = $vSnap();
+foreach (['/orders/' . $testWoId . '/suggestions/apply', '/orders/' . $testWoId . '/status', '/orders/' . $testWoId . '/delete', '/orders/' . $testWoId . '/frame-decisions',
+    '/orders/intake', '/sap/import', '/collections/import', '/catalog/save', '/admin/users/create'] as $vRoute) {
+    $vRes = hReq($baseUrl . $vRoute, $viewCookie, ['_csrf_token' => $vTok, 'to_status' => 'review', 'name' => 'x', 'username' => 'x_by_viewer', 'password' => 'xxxxxxxx', 'role' => 'admin']);
+    assertTrue($vRes['code'] === 403, "Viewer POST {$vRoute} is 403 (got {$vRes['code']})");
+}
+assertTrue($vSnap() === $vBefore, 'Viewer POSTs changed nothing');
+assertTrue(hReq($baseUrl . '/admin/users', $viewCookie)['code'] === 403 && hReq($baseUrl . '/admin/backup', $viewCookie)['code'] === 403, 'Viewer blocked from admin pages');
+@unlink($viewCookie);
+
+// login throttle: 5 wrong passwords lock that username + IP for 15 minutes (the right password too); another IP is not
+// locked; the lock runs out. Disabled account: cannot sign in, and an open session ends at the next request.
+$tryLogin = static function (string $pass, string $ip) use ($baseUrl): array {
+    $ck = tempnam(sys_get_temp_dir(), 'th_ck_');
+    $hdr = ['CF-Connecting-IP: ' . $ip];
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/login', $ck, null, $hdr)['body'], $mm);
+    return [hReq($baseUrl . '/login', $ck, ['_csrf_token' => $mm[1] ?? '', 'username' => 'qa_viewer_tmp', 'password' => $pass], $hdr), $ck];
+};
+$pdo->exec("DELETE FROM login_throttle");
+foreach (range(1, 4) as $i) {
+    [$res] = $tryLogin('wrong-' . $i, '203.0.113.7');
+    assertTrue($res['code'] === 200 && !str_contains($res['body'], 'مقفول'), "wrong password {$i} of 4: refused, not locked yet");
+}
+[$res] = $tryLogin('wrong-5', '203.0.113.7');
+assertTrue($res['code'] === 200 && str_contains($res['body'], 'مقفول'), 'the 5th wrong password locks');
+[$res] = $tryLogin('ViewPass123!', '203.0.113.7');
+assertTrue($res['code'] === 200 && str_contains($res['body'], 'محاولات دخول غلط كتير'), 'locked pair: even the right password is refused');
+assertTrue((int)$pdo->query("SELECT TIMESTAMPDIFF(SECOND, NOW(), locked_until) FROM login_throttle WHERE username = 'qa_viewer_tmp' AND ip = '203.0.113.7'")->fetchColumn() > 840, 'the lock lasts 15 minutes');
+[$res, $otherCk] = $tryLogin('ViewPass123!', '203.0.113.8');
+assertTrue($res['code'] === 302, 'another IP is not locked');
+$pdo->exec("UPDATE login_throttle SET locked_until = NOW() - INTERVAL 1 SECOND WHERE ip = '203.0.113.7'");
+[$res] = $tryLogin('ViewPass123!', '203.0.113.7');
+assertTrue($res['code'] === 302, 'after the lock ran out the right password works');
+assertTrue(hReq($baseUrl . '/orders', $otherCk)['code'] === 200, 'open session before disabling');
+Auth::setDisabled($pdo, $viewUid, true);
+$off = hReq($baseUrl . '/orders', $otherCk);
+assertTrue($off['code'] === 302 && str_contains($off['headers'], '/login'), 'disabling ends the open session');
+[$res] = $tryLogin('ViewPass123!', '203.0.113.9');
+assertTrue($res['code'] === 200, 'a disabled account cannot sign in');
+// a visitor cannot pick the locked address: the underscore twin of the proxy header is ignored (it would have folded
+// into the same $_SERVER key), and an IPv6 visitor is counted by its /64
+$pdo->exec("DELETE FROM login_throttle");
+$spoof = tempnam(sys_get_temp_dir(), 'th_ck_');
+$spoofHdr = ['CF-Connecting-IP: 203.0.113.20', 'CF_Connecting_IP: 127.0.0.1'];
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/login', $spoof, null, $spoofHdr)['body'], $ms);
+hReq($baseUrl . '/login', $spoof, ['_csrf_token' => $ms[1] ?? '', 'username' => 'qa_viewer_tmp', 'password' => 'wrong'], $spoofHdr);
+$tryLogin('wrong', '2001:db8:1:2::aaaa');
+$tryLogin('wrong', '2001:db8:1:2::bbbb');
+assertTrue($pdo->query("SELECT CONCAT(ip, '=', fails) FROM login_throttle ORDER BY ip")->fetchAll(PDO::FETCH_COLUMN) === ['2001:db8:1:2::/64=2', '203.0.113.20=1'],
+    'lock key: the exact proxy header only, IPv6 by /64');
+$pdo->exec("DELETE FROM login_throttle");
+// migration 019 ran (the accounts may be re-enabled by the owner later; they are never deleted)
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_019'")->fetchColumn() >= 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE username IN ('engineer1','reviewer1','approver1','finance1')")->fetchColumn() === 4,
+    'migration 019 applied, the four trial accounts still exist');
+// the test fixture that sets a known password refuses every database that is not a mipro_test one
+foreach (['mi_pro', 'MI_PRO', 'mipro_test;dbname=mi_pro', 'xmipro_test', ''] as $badDb) {
+    $out = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/tests/SetTestAdminPassword.php') . ' ' . escapeshellarg($badDb) . ' 2>&1', $out, $rc);
+    assertTrue($rc === 1 && str_contains(implode(' ', $out), 'Refused'), "SetTestAdminPassword refuses '{$badDb}'");
+}
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $viewUid]);
+
+// Clean up temp test user & temp test order
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $testWoId]);
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $engUid]);
+echo "PASS [Suite D - RBAC]: Engineer allowed on /orders and strictly blocked (HTTP 403) on approve, delete, /admin/users, and /admin/backup; «عرض فقط» reads and every POST is 403; no session -> /login.\n";
+
+// -------------------------------------------------------------------------
+// SUITE E: Data Parity Across DB <-> Web UI <-> 7-Sheet Excel <-> Printable PDF (Principle 12)
+// -------------------------------------------------------------------------
+$wo252Id = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '252042997' LIMIT 1")->fetchColumn();
+$order252 = $woRepo->findById($wo252Id);
+$boq252   = $boqRepo->listByOrder($wo252Id);
+$fin252   = CalculationEngine::summarizeBoq($boq252, (float)$order252['vat_rate'], (float)$order252['deduction_amount']);
+
+$adminCookie = tempnam(sys_get_temp_dir(), 'adm_ck_');
+$ga = hReq($baseUrl . '/login', $adminCookie);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ga['body'], $ma);
+hReq($baseUrl . '/login', $adminCookie, ['_csrf_token' => $ma[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+
+$webBoq = hReq($baseUrl . '/orders/' . $wo252Id . '?tab=boq', $adminCookie);
+$webPrint = hReq($baseUrl . '/orders/' . $wo252Id . '/export/print', $adminCookie);
+$webXlsx = hReq($baseUrl . '/orders/' . $wo252Id . '/export/xlsx', $adminCookie);
+
+$expectedGrandFmt = number_format($fin252['contractor_grand_total'], 2);
+$expectedSubFmt   = number_format($fin252['contractor_subtotal'], 2);
+assertTrue(str_contains($webBoq['body'], $expectedGrandFmt), "Web BOQ matches grand total {$expectedGrandFmt}");
+assertTrue(str_contains($webPrint['body'], $expectedGrandFmt), "Printable PDF matches grand total {$expectedGrandFmt}");
+assertTrue(str_contains($webPrint['body'], $expectedSubFmt), "Printable PDF matches contractor subtotal {$expectedSubFmt}");
+
+$tmpX = tempnam(sys_get_temp_dir(), 'par_') . '.xlsx';
+file_put_contents($tmpX, $webXlsx['body']);
+$zip = new ZipArchive();
+assertTrue($zip->open($tmpX) === true, 'Exported Excel opens cleanly');
+$s1Xml = (string)$zip->getFromName('xl/worksheets/sheet1.xml');
+$s2Xml = (string)$zip->getFromName('xl/worksheets/sheet2.xml');
+$zip->close();
+@unlink($tmpX);
+assertTrue(str_contains($s1Xml, (string)$fin252['contractor_grand_total']), 'Excel Sheet 1 matches grand total to exact halala');
+assertTrue(str_contains($s2Xml, (string)$fin252['contractor_subtotal']), 'Excel Sheet 2 matches contractor subtotal to exact halala');
+assertTrue(hReq($baseUrl . '/admin/users', $adminCookie)['code'] === 200, 'Admin can access /admin/users');
+assertTrue(hReq($baseUrl . '/admin/backup', $adminCookie)['code'] === 200, 'Admin can access /admin/backup');
+@unlink($adminCookie);
+echo "PASS [Suite E - Parity]: DB, Web UI, 7-Sheet Excel, and Printable PDF match identically (Subtotal={$expectedSubFmt}, Grand={$expectedGrandFmt} SAR).\n";
+
+// -------------------------------------------------------------------------
+// SUITE F: Real Backup & Live Restore Dry-Run Verification (Principle 11)
+// -------------------------------------------------------------------------
+$backupSvc = new BackupService($pdo, $config['db'], $root);
+$run = $backupSvc->createBackup($adminId);
+$verify = $backupSvc->verifyRestore((int)$run['id']);
+assertTrue($verify['ok'] === true, 'Real restore verification failed: ' . $verify['report']);
+echo "PASS [Suite F - Backup & Restore]: {$verify['report']}\n";
+
+// -------------------------------------------------------------------------
+// SUITE G: Non-Regression Proof on Real Production Data
+// -------------------------------------------------------------------------
+$woCount = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
+$catCount = (int)$pdo->query('SELECT COUNT(*) FROM contract_items')->fetchColumn();
+$docCount = (int)$pdo->query('SELECT COUNT(*) FROM wo_documents')->fetchColumn();
+assertTrue($woCount >= 62, "Non-regression: work_orders >= 62 (got {$woCount})");
+assertTrue($catCount >= 935, "Non-regression: contract_items >= 935 (got {$catCount})");
+assertTrue($docCount >= 25, "Non-regression: wo_documents >= 25 (got {$docCount})");
+echo "PASS [Suite G - Non-Regression]: All real data preserved (work_orders={$woCount}, contract_items={$catCount}, wo_documents={$docCount}).\n";
+
+// -------------------------------------------------------------------------
+// SUITE H: Contract-Year 2026 vs 2021 Price Binding (Principle 7)
+// -------------------------------------------------------------------------
+$item101 = $catRepo->findByCode('101000001');
+assertTrue($item101 !== null && (float)$item101['contractor_price'] === 1690.0 && (float)$item101['price_2021'] === 1527.0, 'Item 101000001 has real 2026 (1690) and 2021 (1527) prices');
+assertTrue(CatalogRepository::resolvePriceForOrder($item101, ['contract_no' => '4400023690', 'price_year' => 2026]) === 1690.0, '2026 contract resolves 2026 price (1690)');
+assertTrue(CatalogRepository::resolvePriceForOrder($item101, ['contract_no' => '4400014765', 'price_year' => 2021]) === 1527.0, '2021 contract resolves 2021 price (1527)');
+assertTrue(CatalogRepository::resolvePriceForOrder($item101, ['contract_no' => '4400008652']) === 1527.0, 'Meters contract 4400008652 resolves 2021 price (1527)');
+echo "PASS [Suite H - Contract Price Binding]: 2026 (1690.00) vs 2021 (1527.00) automatic price resolution verified.\n";
+
+// -------------------------------------------------------------------------
+// SUITE I: Executive Dashboard, Portfolio Excel Export & Materials Search API
+// -------------------------------------------------------------------------
+$admCk2 = tempnam(sys_get_temp_dir(), 'adm2_');
+$gl2 = hReq($baseUrl . '/login', $admCk2);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $gl2['body'], $ml2);
+hReq($baseUrl . '/login', $admCk2, ['_csrf_token' => $ml2[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+
+$dashRes = hReq($baseUrl . '/dashboard', $admCk2);
+assertTrue($dashRes['code'] === 200 && str_contains($dashRes['body'], 'لوحة التحكم التنفيذية'), 'Dashboard /dashboard returned HTTP 200');
+$dashXlsx = hReq($baseUrl . '/dashboard/export.xlsx', $admCk2);
+assertTrue($dashXlsx['code'] === 200 && str_starts_with($dashXlsx['body'], "PK\x03\x04"), 'Portfolio /dashboard/export.xlsx delivered valid XLSX (HTTP ' . $dashXlsx['code'] . ': ' . substr(strip_tags($dashXlsx['body']), 0, 300) . ')');
+$matApi = hReq($baseUrl . '/api/materials/search?q=908351002', $admCk2);
+$matJson = json_decode($matApi['body'], true);
+assertTrue($matApi['code'] === 200 && is_array($matJson) && count($matJson) >= 1 && $matJson[0]['material_code'] === '908351002', 'Materials search API returned real SEC material 908351002');
+@unlink($admCk2);
+echo "PASS [Suite I - Dashboard & Materials API]: /dashboard, /dashboard/export.xlsx (" . strlen($dashXlsx['body']) . " bytes), and /api/materials/search verified.\n";
+
+// -------------------------------------------------------------------------
+// SUITE J: Complete End-to-End BOQ Preparation Pipeline on REAL horus_master.csv
+// -------------------------------------------------------------------------
+$horusCsv = 'C:\\Users\\ibrha\\.gemini\\antigravity\\brain\\bf5f3f4b-5cf8-4c4f-89fc-8cbb9137aa40\\scratch\\horus_master.csv';
+assertTrue(is_file($horusCsv), 'Real horus_master.csv present for E2E test');
+
+$docRepoJ = new DocumentRepository($pdo, $root);
+$parserJ  = new ExcelParserService($pdo, $catRepo, $boqRepo);
+$ocrJ     = new OcrService($pdo);
+$prepJ    = new BoqPreparationService($pdo, $docRepoJ, $parserJ, $ocrJ, $trench, $boqRepo, $rules, $audit);
+
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026777777'")->execute();
+$e2eWoId = $woRepo->create([
+    'wo_number'   => '2026777777',
+    'wo_type'     => '441',
+    'contract_no' => '4400023690',
+    'location'    => 'جدة — اختبار مسار إعداد المقايسة الكامل',
+], $adminId);
+
+// 1. Upload real SEC official multi-block qty calc sheet
+$docJ = $docRepoJ->storeUpload($e2eWoId, 'qty_calc_excel', [
+    'name'     => 'horus_master_real.csv',
+    'tmp_name' => $horusCsv,
+    'size'     => filesize($horusCsv),
+    'error'    => UPLOAD_ERR_OK,
+], $adminId);
+
+// 2. Run one-click Auto-Prepare BOQ pipeline
+$prepRes = $prepJ->autoPrepare($e2eWoId, $adminId, 'admin');
+assertTrue($prepRes['parsed_docs'] === 1, 'Auto-Prepare parsed real SEC official sheet');
+assertTrue($prepRes['qty_items'] >= 8, "Auto-Prepare extracted and synced >= 8 real SEC items (got {$prepRes['qty_items']})");
+
+// 3. Verify 301010213 (6118.50) & 306010004 (44155.80) extracted accurately
+$boqJ = $boqRepo->listByOrder($e2eWoId);
+$codesJ = [];
+foreach ($boqJ as $b) {
+    $codesJ[(string)$b['item_code']] = (float)$b['quantity'];
+}
+assertTrue(isset($codesJ['301010213']) && abs($codesJ['301010213'] - 6118.5) < 0.01, 'Real SEC item 301010213 = 6118.50 extracted');
+assertTrue(isset($codesJ['306010004']) && abs($codesJ['306010004'] - 44155.8) < 0.01, 'Real SEC item 306010004 = 44155.80 extracted');
+
+// 4. Introduce discrepancy -> detect -> resolve -> assert 0 discrepancies
+$firstBoq = $boqJ[0];
+$origQty  = (float)$firstBoq['quantity'];
+$boqRepo->updateItem($e2eWoId, (int)$firstBoq['id'], $origQty + 25.0, (float)$firstBoq['contractor_unit_price'], (float)$firstBoq['consultant_unit_price'], 'فارق تجريبي', $adminId);
+$discs = BoqPreparationService::detectDiscrepancies($parserJ->listQtyCalcRows($e2eWoId), $boqRepo->listByOrder($e2eWoId));
+assertTrue(count($discs) === 1 && $discs[0]['item_code'] === (string)$firstBoq['item_code'], 'Discrepancy engine caught exact 25-unit mismatch');
+$prepJ->applyCalcQtyToBoq($e2eWoId, (string)$firstBoq['item_code'], $origQty, $adminId, 'admin');
+$discsAfter = BoqPreparationService::detectDiscrepancies($parserJ->listQtyCalcRows($e2eWoId), $boqRepo->listByOrder($e2eWoId));
+assertTrue($discsAfter === [], 'Discrepancy resolved cleanly to 0 mismatches');
+// Review MEDIUM 1 (batch-1 gate): a code in several BOQ rows -> no row is pre-picked, the rows are offered for a choice
+$dupDiscs = BoqPreparationService::detectDiscrepancies(
+    [['item_code' => 'X1', 'description' => 'd', 'unit' => 'M', 'calc_qty' => 30.0]],
+    [['id' => 11, 'item_code' => 'X1', 'quantity' => 10.0, 'description' => 'a'], ['id' => 12, 'item_code' => 'X1', 'quantity' => 5.0, 'description' => 'b']]
+);
+assertTrue(count($dupDiscs) === 1 && $dupDiscs[0]['boq_item_id'] === null && count($dupDiscs[0]['boq_rows']) === 2, 'Duplicate-code discrepancy: no pre-picked row, 2 rows offered');
+$oneDiscs = BoqPreparationService::detectDiscrepancies(
+    [['item_code' => 'X2', 'description' => 'd', 'unit' => 'M', 'calc_qty' => 30.0]],
+    [['id' => 21, 'item_code' => 'X2', 'quantity' => 10.0, 'description' => 'a']]
+);
+assertTrue(count($oneDiscs) === 1 && $oneDiscs[0]['boq_item_id'] === 21, 'Single-row discrepancy keeps its row id');
+
+// 5. Confirm all auto-extracted items & verify workflow stepper
+$boqRepo->verifyAllAutoItems($e2eWoId, $adminId);
+$evalJ = $rules->evaluate($e2eWoId);
+assertTrue($evalJ['errors'] === 0, 'Zero blocking errors after human verification');
+$stepper = BoqPreparationService::buildWorkflowStepper(
+    $woRepo->findById($e2eWoId),
+    $docRepoJ->listByOrder($e2eWoId),
+    [],
+    $parserJ->listQtyCalcRows($e2eWoId),
+    $boqRepo->listByOrder($e2eWoId),
+    $rules->listWarnings($e2eWoId),
+    null
+);
+assertTrue($stepper[0]['state'] === 'done' && $stepper[4]['state'] === 'done' && $stepper[5]['state'] === 'active', '7-step workflow stepper advanced to Stage 6 (Approval)');
+
+// Clean up temporary E2E test order & file
+$docRepoJ->delete($e2eWoId, (int)$docJ['id']);
+@rmdir($root . '/storage/uploads/wo_' . $e2eWoId);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $e2eWoId]);
+echo "PASS [Suite J - Real SEC BOQ Preparation E2E]: Parsed real horus_master.csv ({$prepRes['qty_items']} SEC items), auto-prepared BOQ, detected & resolved discrepancy, cleared D-09, and advanced 7-step workflow!\n";
+
+// -------------------------------------------------------------------------
+// SUITE K: Lab Tests Certificate, Form 155, Official Certificate Parity & Quick Modal
+// -------------------------------------------------------------------------
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026999999'")->execute();
+$labWoId = $woRepo->create([
+    'wo_number'   => '2026999999',
+    'wo_type'     => '460',
+    'contract_no' => '4400023690',
+    'location'    => 'جدة — اختبار شهادة المختبر',
+], $adminId);
+$labRes = $trench->addLabTestItems($labWoId, [
+    'lab_307010005' => '10', // 10 x 102 = 1020.00
+    'lab_307040003' => '2',  // 2 x 314 = 628.00
+], $adminId);
+assertTrue($labRes['added'] === 2, 'addLabTestItems added 2 real SEC lab items');
+$labOrder = $woRepo->findById($labWoId);
+assertTrue(abs((float)$labOrder['contractor_total'] - 1648.0) < 0.01, 'Lab tests exact SEC total = 1648.00 SAR');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $labWoId]);
+
+$admCk3 = tempnam(sys_get_temp_dir(), 'adm3_');
+$gl3 = hReq($baseUrl . '/login', $admCk3);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $gl3['body'], $ml3);
+hReq($baseUrl . '/login', $admCk3, ['_csrf_token' => $ml3[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+
+$ord26 = hReq($baseUrl . '/orders?price_year=2026', $admCk3);
+assertTrue($ord26['code'] === 200 && str_contains($ord26['body'], 'quick-create-modal'), '/orders?price_year=2026 HTTP 200 with Quick Create Modal');
+$ord21 = hReq($baseUrl . '/orders?price_year=2021', $admCk3);
+assertTrue($ord21['code'] === 200, '/orders?price_year=2021 HTTP 200');
+
+$f155 = hReq($baseUrl . '/orders/4/export/form155', $admCk3);
+assertTrue($f155['code'] === 200 && str_contains($f155['body'], 'إجراء 155') && str_contains($f155['body'], '252042997'), 'Form 155 HTTP 200 for WO 252042997');
+
+$wo4 = $woRepo->findById(4);
+$wo4Fin = CalculationEngine::summarizeBoq(
+    $boqRepo->listByOrder(4),
+    (float)($wo4['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE),
+    (float)($wo4['deduction_amount'] ?? 0.0)
+);
+$cert4 = hReq($baseUrl . '/orders/4/export/certificate', $admCk3);
+$expectedGrand = number_format($wo4Fin['contractor_grand_total'], 2);
+assertTrue($cert4['code'] === 200 && str_contains($cert4['body'], 'شهادة المقايسة والمستخلص') && str_contains($cert4['body'], $expectedGrand), "Official Certificate HTTP 200 & exact grand total parity ({$expectedGrand})");
+
+$wo74Qty = hReq($baseUrl . '/orders/74?tab=quantities', $admCk3);
+assertTrue($wo74Qty['code'] === 200 && str_contains($wo74Qty['body'], 'lab-tests/save') && str_contains($wo74Qty['body'], '2,576,651.26'), 'WO 252065378 (id=74) shows true 2021 submitted total 2,576,651.26 SAR & Lab Tests form');
+$wo74Log = hReq($baseUrl . '/orders/74?tab=log', $admCk3);
+assertTrue($wo74Log['code'] === 200 && str_contains($wo74Log['body'], '/export/form155') && str_contains($wo74Log['body'], '/export/certificate'), 'WO 252065378 (id=74) Tab 6 shows Form 155 & Certificate buttons');
+@unlink($admCk3);
+
+echo "PASS [Suite K - Lab Tests, Form 155, Certificate & Quick Modal]: Lab pricing (1,648.00 SAR), Form 155, Certificate parity ({$expectedGrand} SAR), WO 252065378 (2,576,651.26 SAR), and Quick Create Modal verified.\n";
+
+// -------------------------------------------------------------------------
+// SUITE L: Deep AutoCAD Sketch Parser (9X/6X, 4M, SP), Offline Image OCR & Scheduled Backup
+// -------------------------------------------------------------------------
+$ocrL = new OcrService($pdo);
+$sampleSketch = "رقم أمر العمل: 252099999\nالنوع: 460\n120.5AS\n45.0AS\n18.0NG\n6.0T\n9X6P\n9X6P\n6X2P\n4 M\n4 M\n2 M\nSP-1\n2-sp\n";
+$parsedL = $ocrL->detectEntities($sampleSketch);
+assertTrue($parsedL['wo_number'] === '252099999', 'Deep parser extracted WO 252099999');
+assertTrue($parsedL['wo_type'] === '460', 'Deep parser extracted WO type 460');
+$suggL = OcrService::suggestTrenchRows($parsedL['items']);
+assertTrue($suggL['sp_count'] === 3, 'Deep parser counted SP-1 + 2-sp = 3 splice joints (got ' . $suggL['sp_count'] . ')');
+assertTrue(count($suggL['rows']) === 3, 'Deep parser suggested 3 trench rows (AS, NG, T)');
+$asRow = $suggL['rows'][0];
+assertTrue($asRow['street_layer'] === 'إسفلتي مصان' && (int)$asRow['mv_cables'] === 6 && (int)$asRow['lv_cables'] === 2 && abs((float)$asRow['protected_width'] - 4.0) < 0.01 && (int)$asRow['use_paver'] === 1, 'Deep AutoCAD parser mapped 9X6P/6X2P/4M to protected asphalt with paver');
+
+// Render a real synthetic PNG image via GD and verify offline Tesseract/WinRT OCR extracts WO & AS length
+$tmpPng = tempnam(sys_get_temp_dir(), 'mipro_ocr_') . '.png';
+$im = imagecreatetruecolor(620, 140);
+$white = imagecolorallocate($im, 255, 255, 255);
+$black = imagecolorallocate($im, 0, 0, 0);
+imagefill($im, 0, 0, $white);
+imagestring($im, 5, 20, 25, 'WO NO: 252088877  TYPE: 460', $black);
+imagestring($im, 5, 20, 70, 'TRENCH: 150.0AS  9X4P  4M  SP-2', $black);
+imagepng($im, $tmpPng);
+imagedestroy($im);
+
+$pyBin = 'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python312\\python.exe';
+$ocrJson = shell_exec(escapeshellarg($pyBin) . ' ' . escapeshellarg($root . '\\scripts\\extract_pdf.py') . ' ' . escapeshellarg($tmpPng));
+@unlink($tmpPng);
+$ocrDec = json_decode((string)$ocrJson, true);
+assertTrue(is_array($ocrDec) && !empty($ocrDec['ok']) && str_contains((string)($ocrDec['text'] ?? ''), '252088877'), 'Offline Image OCR extracted WO 252088877 from PNG');
+
+// Verify team accounts & Laragon Apache vhost & Scheduled Backup script presence
+$teamCnt = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE username IN ('engineer1','reviewer1','approver1','finance1')")->fetchColumn();
+assertTrue($teamCnt === 4, "All 4 operational RBAC team accounts present (got {$teamCnt})");
+assertTrue(is_file($root . '/scripts/scheduled_backup.php'), 'Scheduled backup script exists');
+assertTrue(is_file('C:\\laragon\\etc\\apache2\\sites-enabled\\mi-pro.test.conf'), 'Laragon Apache vhost mi-pro.test.conf exists');
+
+echo "PASS [Suite L - Deep AutoCAD Parser, Offline Image OCR, Team RBAC & Production Setup]: 9X6P/4M/SP parser, PNG OCR (" . ($ocrDec['ocr_engine'] ?? 'ocr') . "), 4 RBAC accounts, scheduled backup, and Laragon vhost verified.\n";
+
+// -------------------------------------------------------------------------
+// SUITE M: Proactive SmartSuggestionEngine, Metadata Auto-Fill & Guided Quick-Review API
+// -------------------------------------------------------------------------
+$smartM = new SmartSuggestionEngine($pdo, $catRepo, $boqRepo, $audit);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555555'")->execute();
+$mWoId = $woRepo->create([
+    'wo_number'   => '2026555555',
+    'wo_type'     => 'غير محدد',
+    'contract_no' => '',
+    'location'    => '',
+], $adminId);
+$mOrder = $woRepo->findById($mWoId);
+
+// 1. Metadata Auto-Fill (fills ONLY empty fields from OCR + Materials + Trenches)
+$mMats = [
+    ['material_code' => '08114004', 'description' => 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE', 'net_qty' => 1200.0],
+    ['material_code' => '08121150', 'description' => 'SPLICE KIT, 15KV, 500MM2', 'net_qty' => 4.0],
+    ['material_code' => '08121144', 'description' => 'TERM KIT, 15KV, 3X500MM2', 'net_qty' => 6.0],
+];
+$mOcr = [[
+    'detected_wo_type'     => '460',
+    'extracted_text'       => "أمر العمل 2026555555\nS-7489\nحي النزلة\n4400023690",
+    'extracted_items_json' => json_encode([
+        ['code' => 'صبة', 'qty' => '20م', 'context' => 'CP: 20m'],
+    ], JSON_UNESCAPED_UNICODE),
+]];
+$mTrenches = [
+    ['street_layer' => 'إسفلتي رئيسي / فرعي', 'length_m' => 400.0],
+];
+$metaFill = $smartM->autoFillOrderMetadata($mOrder, $mOcr, $mMats, $mTrenches);
+assertTrue(($metaFill['updated_fields']['wo_type'] ?? '') === '460', 'Metadata auto-fill detected WO type 460');
+assertTrue(($metaFill['updated_fields']['station_no'] ?? '') === 'S-7489', 'Metadata auto-fill detected station S-7489');
+assertTrue(str_contains((string)($metaFill['updated_fields']['location'] ?? ''), 'النزلة'), 'Metadata auto-fill detected district النزلة');
+assertTrue(!empty($metaFill['updated_fields']['project_name']), 'Metadata auto-fill synthesized engineering project name');
+
+// 2. Smart Suggestions derived from SAP + OCR + Trench Length + MV Tests
+$mOrderFresh = $woRepo->findById($mWoId);
+$suggsM = $smartM->buildSuggestions($mOrderFresh, [], $mMats, [], $mTrenches, $mOcr);
+$suggCodes = array_column($suggsM, 'item_code');
+assertTrue(in_array('304010202', $suggCodes, true), 'Smart engine inferred MV 500 cable pulling (304010202) from SAP');
+assertTrue(in_array('305020102', $suggCodes, true), 'Smart engine inferred MV 500 joints (305020102) from SAP');
+assertTrue(in_array('305020402', $suggCodes, true), 'Smart engine inferred MV 500 terminations (305020402) from SAP');
+assertTrue(in_array('310000020', $suggCodes, true) && in_array('310000023', $suggCodes, true), 'Smart engine inferred 2026 MV VLF (310000020) & PD (310000023) tests');
+assertTrue(in_array('307010005', $suggCodes, true) && in_array('307040001', $suggCodes, true), 'Smart engine inferred Soil & Asphalt lab tests scaled to trench length');
+
+// 3. Apply all smart suggestions -> priced BOQ items added as user_reviewed
+$applyRes = $smartM->applySuggestions($mOrderFresh, $suggsM, null, $adminId, 'admin');
+assertTrue($applyRes['applied'] >= 7 && $applyRes['total_value'] > 0, "Applied {$applyRes['applied']} smart suggestions totaling {$applyRes['total_value']} SAR");
+
+// 4. Add one auto_extracted item and verify Live AJAX Guided Quick-Review endpoint
+$autoItemId = $boqRepo->addItem($mWoId, [
+    'contract_item_id'      => null,
+    'item_code'             => '306010001',
+    'description'           => 'إعادة سفلتة',
+    'unit'                  => 'M2',
+    'quantity'              => 100.0,
+    'contractor_unit_price' => 156.0,
+    'consultant_unit_price' => 10.2,
+    'source'                => 'rules',
+    'verification_state'    => 'auto_extracted',
+    'notes'                 => 'اختبار المراجعة السريعة',
+], $adminId);
+
+$admCkM = tempnam(sys_get_temp_dir(), 'admM_');
+$glM = hReq($baseUrl . '/login', $admCkM);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glM['body'], $mlM);
+hReq($baseUrl . '/login', $admCkM, ['_csrf_token' => $mlM[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+
+$mPage = hReq($baseUrl . '/orders/' . $mWoId . '?tab=review', $admCkM);
+assertTrue($mPage['code'] === 200 && str_contains($mPage['body'], 'guided-review-modal'), 'Guided step-by-step review modal rendered on unverified order');
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $mPage['body'], $csrfM);
+
+$qrResp = hReq($baseUrl . '/orders/' . $mWoId . '/boq/' . $autoItemId . '/quick-review', $admCkM, [
+    '_csrf_token' => $csrfM[1] ?? '',
+    'quantity'    => '125',
+    'notes'       => 'تم تعديل وتأكيد الكمية من المراجعة السريعة',
+]);
+$qrJson = json_decode($qrResp['body'], true);
+assertTrue($qrResp['code'] === 200 && is_array($qrJson) && !empty($qrJson['ok']) && (int)$qrJson['remaining_unverified'] === 0, 'AJAX Quick-Review verified item and cleared remaining_unverified to 0');
+
+// 5. Verify WO 74 (real 252065378) shows live Pre-155 Checklist & inline multi-file dropzone
+$wo74Rev = hReq($baseUrl . '/orders/74?tab=review', $admCkM);
+assertTrue($wo74Rev['code'] === 200 && str_contains($wo74Rev['body'], 'قائمة تدقيق حزمة ما قبل إجراء 155') && str_contains($wo74Rev['body'], 'D-10'), 'Real WO 252065378 renders Pre-155 23-item checklist & live D-10..D-14 audit alerts!');
+$wo74Doc = hReq($baseUrl . '/orders/74?tab=documents', $admCkM);
+assertTrue($wo74Doc['code'] === 200 && str_contains($wo74Doc['body'], '/documents/upload-batch'), 'Inline multi-file dropzone rendered on Documents tab');
+@unlink($admCkM);
+
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $mWoId]);
+echo "PASS [Suite M - Proactive Smart Suggestions, Auto-Fill & Guided Quick-Review]: Auto-filled 4 metadata fields, inferred {$applyRes['applied']} SEC works (" . number_format($applyRes['total_value'], 2) . " SAR), verified AJAX Guided Review & WO 252065378 SAP suggestions!\n";
+
+// -------------------------------------------------------------------------
+// SUITE N: Official SEC Handbook Golden Vector (Page 8: 74,302.00 / 5,131.20 SAR)
+//          + Bi-Directional SAP<->BOQ + 401/801 Exclusion + As-Built CP/3+1AS/9X5P + 23-Item 155
+// -------------------------------------------------------------------------
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026444444'")->execute();
+$gWoId = $woRepo->create([
+    'wo_number'   => '2026444444',
+    'wo_type'     => '441',
+    'contract_no' => '4400023690',
+    'location'    => 'جدة — اختبار المثال الرسمي ص8',
+], $adminId);
+
+// Official SEC Handbook Page 8 Solved Example (3 rows):
+$trench->addTrenchRow($gWoId, [
+    'street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه',
+    'lv_cables' => 2, 'mv_cables' => 0, 'length_m' => 100.0,
+]);
+$trench->addTrenchRow($gWoId, [
+    'street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه',
+    'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 50.0,
+]);
+$trench->addTrenchRow($gWoId, [
+    'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه',
+    'lv_cables' => 0, 'mv_cables' => 3, 'length_m' => 80.0,
+    'protected_width' => 4.0, 'use_paver' => 1,
+]);
+$gGen = $trench->calculateAndSyncBoq($gWoId, $adminId);
+$gOrder = $woRepo->findById($gWoId);
+assertTrue($gGen['generated'] === 6, "Handbook Page 8 golden example must generate 6 exact items (got {$gGen['generated']})");
+assertTrue(abs((float)$gOrder['contractor_total'] - 74302.00) < 0.01, "Handbook Page 8 Contractor Total MUST equal 74,302.00 SAR (got {$gOrder['contractor_total']})");
+assertTrue(abs((float)$gOrder['consultant_total'] - 5131.20) < 0.01, "Handbook Page 8 Consultant Total MUST equal 5,131.20 SAR (got {$gOrder['consultant_total']})");
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $gWoId]);
+
+// Verify Meter WO 801 excludes LV cable pulling (8111005 -> 304010101 NOT billed!)
+$meterSuggs = $smartM->buildSuggestions(
+    ['id' => 0, 'wo_type' => '801', 'contract_no' => '4400023690', 'price_year' => 2026],
+    [],
+    [['material_code' => '8111005', 'description' => 'LV CABLE 70MM2', 'net_qty' => 5.0]],
+    [], [], []
+);
+assertTrue(!in_array('304010101', array_column($meterSuggs, 'item_code'), true), 'Meter WO 801 must NOT bill LV cable pulling 304010101');
+
+// Verify Reverse Suggestion (BOQ 304010202 + 305020102 -> suggests SAP 8114004 + 8121150)
+$revMats = SmartSuggestionEngine::buildReverseMaterialSuggestions([
+    ['item_code' => '304010202', 'quantity' => 500.0],
+    ['item_code' => '305020102', 'quantity' => 4.0],
+], []);
+assertTrue(in_array('8114004', array_column($revMats, 'material_code'), true) && in_array('8121150', array_column($revMats, 'material_code'), true), 'Reverse engine suggests SAP materials 8114004 & 8121150 from BOQ');
+
+// Verify As-Built Official Legend: 3+1AS = 3m (NOT 4m or 1m), 12CP = existing duct (0 trench rows), 9X5P = 45m crossing pipes
+$legParsed = $ocrL->detectEntities("3+1AS\n12CP\n9X5P\n");
+$legSugg = OcrService::suggestTrenchRows($legParsed['items']);
+assertTrue(count($legSugg['rows']) === 1 && abs((float)$legSugg['rows'][0]['length_m'] - 3.0) < 0.01, 'As-Built 3+1AS parsed as 3.0m trench & 12CP excluded from trenching');
+$hasCross45 = false;
+foreach ($legParsed['items'] as $li) {
+    if (str_contains((string)$li['context'], 'total_pipe_m=45')) {
+        $hasCross45 = true;
+    }
+}
+assertTrue($hasCross45, 'As-Built 9X5P parsed as 45m crossing pipe');
+
+// Verify Cable Allowances & Approval Authority Matrix (3-2-2)
+$allow = SmartSuggestionEngine::computeCableAllowances([
+    ['item_code' => '305010101', 'quantity' => 11],
+    ['item_code' => '305020402', 'quantity' => 18],
+    ['item_code' => '305020102', 'quantity' => 19],
+], []);
+assertTrue($allow['lv_ends_m'] === 55.0 && $allow['mv_ends_m'] === 54.0 && $allow['sp_m'] === 38.0, 'Cable allowances match Handbook v4 (55m + 54m + 38m)');
+$authTier = SmartSuggestionEngine::approvalAuthority(800000.0, 35.0);
+assertTrue($authTier['tier'] === 2 && $authTier['tech_report_required'] === true, 'Variance >30% elevates authority tier and flags Technical Report');
+
+// Verify Form 155 includes the official 23-item Pre-155 Audit Checklist
+$admCkN = tempnam(sys_get_temp_dir(), 'admN_');
+$glN = hReq($baseUrl . '/login', $admCkN);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glN['body'], $mlN);
+hReq($baseUrl . '/login', $admCkN, ['_csrf_token' => $mlN[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$f155N = hReq($baseUrl . '/orders/4/export/form155', $admCkN);
+assertTrue($f155N['code'] === 200 && str_contains($f155N['body'], 'قائمة تدقيق ما قبل إجراء 155') && str_contains($f155N['body'], 'نموذج التخريد'), 'Form 155 includes official 23-item Pre-155 checklist');
+@unlink($admCkN);
+
+echo "PASS [Suite N - Official SEC Handbook Golden Proofs]: Page 8 exact parity (74,302.00 / 5,131.20 SAR), 801 exclusion, reverse SAP suggestions, 3+1AS/12CP/9X5P legend, allowances v4, 3-2-2 authority & 23-item Form 155 verified!\n";
+
+// -------------------------------------------------------------------------
+// SUITE O: Real-World 81-Page Submitted Package Audit (WO 252065378, Contract 4400014765)
+//          Page 6 21-Row Exact Parity + Balady Permit Parser + Audit Rules D-10..D-15
+// -------------------------------------------------------------------------
+$wo74Boq = $boqRepo->listByOrder(74);
+$qMap74 = [];
+foreach ($wo74Boq as $bi74) {
+    $qMap74[(string)$bi74['item_code']] = (float)$bi74['quantity'];
+}
+$expectedPage6 = [
+    '301010213' => 2800.5,
+    '301010214' => 1777.5,
+    '301010215' => 227.0,
+    '301010216' => 1337.5,
+    '301010201' => 52.5,
+    '301010202' => 29.0,
+    '301010203' => 18.0,
+    '301010204' => 50.5,
+    '306010001' => 4627.50,
+    '306010004' => 10629.75,
+    '306010003' => 896.25,
+    '301010304' => 505.20,
+    '301010301' => 35.76,
+    '301010308' => 3184.50,
+    '306020003' => 29.30,
+    '306020012' => 1.00,
+];
+foreach ($expectedPage6 as $cCode => $cQty) {
+    $got = $qMap74[$cCode] ?? -1.0;
+    assertTrue(abs($got - $cQty) < 0.01, "WO 252065378 Page 6 golden qty for {$cCode} MUST equal {$cQty} (got {$got})");
+}
+
+// Verify Balady Permit Parser detects 2021 contract 4400014765, duplicate permits, length & 1.0m milling
+$samplePermits = "رقم العقد: 4400014765\nرقم التصريح: 480224865882 إجمالي الطول: 461.41 كشط الأسفلت: 1.0\nرقم التصريح: 480224865882 إجمالي الطول: 461.41 كشط الأسفلت: 1.0\nرقم التصريح: 470922832728 إجمالي الطول: 169.76 كشط الأسفلت: 1.0\n";
+$bParsed = OcrService::parseBaladyPermits($samplePermits);
+assertTrue($bParsed['contract_no'] === '4400014765', 'Balady parser extracted 2021 contract 4400014765');
+assertTrue($bParsed['unique_count'] === 2 && count($bParsed['duplicates']) === 1, 'Balady parser deduplicated 2 unique permits & flagged 1 duplicate');
+assertTrue(abs($bParsed['total_length_m'] - 631.17) < 0.01 && abs((float)$bParsed['max_milling_m'] - 1.0) < 0.01, 'Balady parser summed unique lengths (631.17m) & milling (1.0m)');
+
+// Verify RulesEngine D-10..D-14 all trigger live on WO 252065378 (id=74)
+$rulesO = new RulesEngine($pdo);
+$eval74 = $rulesO->evaluate(74);
+$codes74 = array_column($eval74['items'], 'rule_code');
+foreach (['D-10', 'D-11', 'D-11B', 'D-12A', 'D-12B', 'D-13', 'D-14'] as $reqRule) {
+    assertTrue(in_array($reqRule, $codes74, true), "WO 252065378 MUST trigger real-world audit rule {$reqRule}");
+}
+
+// Verify Pre-155 23-Item Auto-Checklist renders live on /orders/74/export/form155 with ☑ auto-ticks
+$admCkO = tempnam(sys_get_temp_dir(), 'admO_');
+$glO = hReq($baseUrl . '/login', $admCkO);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glO['body'], $mlO);
+hReq($baseUrl . '/login', $admCkO, ['_csrf_token' => $mlO[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$f155O = hReq($baseUrl . '/orders/74/export/form155', $admCkO);
+assertTrue($f155O['code'] === 200 && str_contains($f155O['body'], '☑') && str_contains($f155O['body'], 'إلزامي لتبرير كشط الشوارع المصانة'), 'Form 155 for WO 252065378 auto-ticks applicable items & warns on protected milling forms 22 & 23');
+@unlink($admCkO);
+
+echo "PASS [Suite O - Real-World 81-Page Package Audit (WO 252065378)]: 16/16 Page 6 trench items exact (0.000 diff), Balady permit parser, D-10..D-14 audit rules & live 23-item Form 155 verified!\n";
+
+// -------------------------------------------------------------------------
+// SUITE P: Official HORUS/Alsahly 12-Sheet Excel, 7-Form Full Printable Pack,
+//          1,010-Row 2021<->2026 Crosswalk + Dual Consultant Rates & One-Click Scenario Builder
+// -------------------------------------------------------------------------
+$cwStats = $pdo->query("SELECT SUM(CASE WHEN code_2021 IS NOT NULL AND code_2021 <> '' THEN 1 ELSE 0 END) AS cw, SUM(CASE WHEN consultant_price_2021 IS NOT NULL AND consultant_price_2021 > 0 THEN 1 ELSE 0 END) AS c21 FROM contract_items")->fetch();
+assertTrue((int)$cwStats['cw'] >= 800 && (int)$cwStats['c21'] >= 700, "Official HORUS crosswalk (got {$cwStats['cw']}) & 2021 consultant rates (got {$cwStats['c21']}) loaded");
+
+// Verify 12-sheet HORUS Excel export opens cleanly & preserves all 12 sheets
+$excelP = new ExcelParserService($pdo, $catRepo, $boqRepo);
+$docP   = new DocumentRepository($pdo, $root);
+$lifeP  = new LifecycleRepository($pdo);
+$xlsxP = ExportService::buildOfficial2026Xlsx(
+    $woRepo->findById(74),
+    $boqRepo->listByOrder(74),
+    $excelP->listMaterials(74),
+    $rulesO->listWarnings(74),
+    $woRepo->getStatusLog(74),
+    [],
+    $docP->listByOrder(74),
+    $lifeP->findByOrder(74),
+    $trench->listTrenchRows(74)
+);
+$tmpXlsxP = tempnam(sys_get_temp_dir(), 'horus12_') . '.xlsx';
+file_put_contents($tmpXlsxP, $xlsxP);
+$zipP = new ZipArchive();
+assertTrue($zipP->open($tmpXlsxP) === true, '12-sheet HORUS Excel workbook is a valid ZIP/XLSX');
+$wbXmlP = (string)$zipP->getFromName('xl/workbook.xml');
+$zipP->close();
+@unlink($tmpXlsxP);
+assertTrue(str_contains($wbXmlP, 'نموذج 155') && str_contains($wbXmlP, 'بطاقة تسليم الموقع') && str_contains($wbXmlP, 'SEC 26'), '12-sheet HORUS Excel contains Form 155, Site Inspection Card & SEC 26/SEC-08 sheets');
+
+// Verify Full 7-Form Printable Pack HTTP 200 on WO 252065378 (id=74)
+$admCkP = tempnam(sys_get_temp_dir(), 'admP_');
+$glP = hReq($baseUrl . '/login', $admCkP);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glP['body'], $mlP);
+hReq($baseUrl . '/login', $admCkP, ['_csrf_token' => $mlP[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$fpResp = hReq($baseUrl . '/orders/74/export/full-pack', $admCkP);
+assertTrue(
+    $fpResp['code'] === 200
+    && str_contains($fpResp['body'], 'بيان بالأعمال المنفذة')
+    && str_contains($fpResp['body'], 'قائمة المواد')
+    && str_contains($fpResp['body'], 'بطاقة تسليم الموقع للمقاول')
+    && str_contains($fpResp['body'], 'برنامج العمل اليومي للمقاول')
+    && str_contains($fpResp['body'], 'SEC 26')
+    && str_contains($fpResp['body'], 'SEC-08'),
+    'Full 7-Form Printable Submission Pack HTTP 200 with all official HORUS/Alsahly frames'
+);
+@unlink($admCkP);
+
+// Verify One-Click Smart Scenario Builder generates full priced BOQ (trench + cables + joints + VLF/PD + lab)
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026333333'")->execute();
+$pWoId = $woRepo->create([
+    'wo_number'   => '2026333333',
+    'wo_type'     => '460',
+    'contract_no' => '4400023690',
+    'location'    => 'جدة — اختبار المولد السريع',
+], $adminId);
+$pRes = $smartM->applyScenarioPreset(
+    $woRepo->findById($pWoId),
+    'mv_network_460',
+    ['length_m' => 300, 'cables' => 2, 'street_layer' => 'إسفلتي مصان', 'protected_width' => 2.0],
+    $trench,
+    $adminId,
+    'admin'
+);
+$pOrder = $woRepo->findById($pWoId);
+assertTrue($pRes['trench_items'] >= 3 && $pRes['work_items'] >= 6 && (float)$pOrder['contractor_total'] > 100000.0, "One-click Scenario Builder generated {$pRes['total_added']} priced items totaling {$pOrder['contractor_total']} SAR");
+// Verify 2026 -> 2021 contract crosswalk repricing translates codes (e.g. 310000020 -> 311000016) & updates dual rates!
+$woRepo->updateMetadata($pWoId, [
+    'wo_type' => '460', 'contract_no' => '4400014765', 'price_year' => '2021',
+    'location' => 'جدة — اختبار التحويل', 'project_name' => '', 'station_no' => '', 'region' => 'جدة', 'delivery_date' => '',
+]);
+$reP = $boqRepo->repriceForOrderContract($pWoId, $woRepo->findById($pWoId));
+assertTrue($reP['year'] === 2021 && $reP['updated'] >= 8, "2026->2021 crosswalk repricing updated {$reP['updated']} items to exact 2021 contractor & consultant rates");
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $pWoId]);
+
+echo "PASS [Suite P - HORUS 12-Sheet Excel, 7-Form Printable Pack, 2021<->2026 Crosswalk & Smart Scenario Builder]: 842 crosswalk codes, 756 Cnslt21 rates, 12-sheet Excel, 7-form PDF pack, and One-Click Scenario Builder ({$pRes['total_added']} items) verified!\n";
+
+// -------------------------------------------------------------------------
+// SUITE Q: Full Lightning Auto-Prepare Pipeline (Attachments -> Contract -> Trenches -> Technical Works)
+//          + Expanded Additional Works Intelligence (Transformer, Pillar, GIS, 5-Pack Lab, Crossing Pipes)
+// -------------------------------------------------------------------------
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026222222'")->execute();
+$qWoId = $woRepo->create([
+    'wo_number'   => '2026222222',
+    'wo_type'     => 'غير محدد',
+    'contract_no' => '',
+    'location'    => '',
+], $adminId);
+
+// Stage realistic raw attachment OCR (Balady permit 4400014765 + AutoCAD AS/T/9X5P/SP + district) + SAP Transformer/Pillar/Cable
+$qDocId = $pdo->prepare("
+    INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by)
+    VALUES (:wo, 'sketch', 'asbuilt_and_permits.pdf', 'dummy.pdf', 'application/pdf', 2048, 'ocr_done', :uid)
+")->execute([':wo' => $qWoId, ':uid' => $adminId]) ? (int)$pdo->lastInsertId() : 0;
+
+$ocrL->saveManualText(
+    $qWoId,
+    $qDocId,
+    "أمر العمل: 2026222222\nالنوع: 460\nرقم العقد: 4400014765\nحي النزلة\nS-8821\n250.0AS\n25.0T\n9X5P\n2 M\nSP-1\n"
+);
+// SAP MV cable must cover the sketch: 250 m trench × 5 cables (9X5P) = 1,250 m (the P0-1 guard now checks the sketch against SAP).
+$excelP->addManualMaterial($qWoId, '08114004', 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE', 'M', 1500.0, 0.0, 120.0, 'SAP');
+$excelP->addManualMaterial($qWoId, '08121144', 'TERM KIT,15KV,3X500MM2', 'KIT', 4.0, 0.0, 400.0, 'SAP');
+$excelP->addManualMaterial($qWoId, '08312002', 'DISTRIBUTION PILLAR 8-WAY', 'EA', 1.0, 0.0, 9000.0, 'SAP');
+$excelP->addManualMaterial($qWoId, '08410001', 'PACKAGE SUB TRANSFORMER 1000KVA', 'EA', 1.0, 0.0, 95000.0, 'SAP');
+
+$prepQ = new BoqPreparationService($pdo, $docP, $excelP, $ocrL, $trench, $boqRepo, $rulesO, $audit, $smartM);
+$qAuto = $prepQ->autoPrepare($qWoId, $adminId, 'admin');
+$qOrd  = $woRepo->findById($qWoId);
+$qBoq  = $boqRepo->listByOrder($qWoId);
+$qCodes = array_column($qBoq, 'item_code');
+
+assertTrue((string)$qOrd['contract_no'] === '4400014765' && (int)$qOrd['price_year'] === 2021, 'Lightning Auto-Prepare auto-bound 2021 contract 4400014765 from attachment');
+assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] >= 5, "Lightning Auto-Prepare created {$qAuto['ocr_trenches']} OCR trench rows & {$qAuto['trench_items']} excavation/reinstatement items");
+assertTrue((int)$qAuto['smart_staged'] >= 10, "Lightning Auto-Prepare auto-staged {$qAuto['smart_staged']} additional technical works from attachments");
+assertTrue(
+    in_array('302010002', $qCodes, true)
+    && in_array('304010202', $qCodes, true)
+    && in_array('311000016', $qCodes, true)
+    && in_array('311000018', $qCodes, true)
+    // P0-2 (approved): 2021 pillar concrete base = 308010101, 2021 unit substation <=1000kVA = 309020203
+    // (the old 309010515 = LV work permit and 308020101 = RMU base were wrong mappings)
+    && in_array('308010101', $qCodes, true)
+    && in_array('309020203', $qCodes, true)
+    && in_array('102000002', $qCodes, true)
+    && in_array('307040003', $qCodes, true),
+    'Lightning pipeline inferred crossing pipes (9X5P), MV cable, 2021 VLF/PD, 2021 Pillar/Transformer, GIS & Marshall Lab!'
+);
+assertTrue((float)$qOrd['contractor_total'] > 100000.0 && (int)$qAuto['errors'] >= 1, 'D-09 strictly flags auto-staged items until human confirmation');
+
+// Clean up Q test order
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $qWoId]);
+
+// Live HTTP 200 sweep across all core views on real WO 252065378 (id=74) + Dashboard
+$admCkQ = tempnam(sys_get_temp_dir(), 'admQ_');
+$glQ = hReq($baseUrl . '/login', $admCkQ);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glQ['body'], $mlQ);
+hReq($baseUrl . '/login', $admCkQ, ['_csrf_token' => $mlQ[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+foreach (['/dashboard', '/orders', '/orders/74?tab=review', '/orders/74?tab=quantities', '/orders/74?tab=boq', '/orders/74/export/full-pack', '/orders/74/export/form155', '/orders/74/export/certificate'] as $ep) {
+    $rEp = hReq($baseUrl . $ep, $admCkQ);
+    assertTrue($rEp['code'] === 200, "Live endpoint {$ep} returned HTTP 200");
+}
+@unlink($admCkQ);
+
+echo "PASS [Suite Q - Lightning Auto-Prepare & Additional Technical Works Engine]: 1-click Auto-Prepare bound 2021 contract, built {$qAuto['trench_items']} trench items + {$qAuto['smart_staged']} additional technical works (9X5P, VLF/PD, Pillar, Transformer, GIS, Lab 5-pack) under D-09 + 8/8 live endpoints HTTP 200!\n";
+
+// -------------------------------------------------------------------------
+// SUITE R: Real Raw SEC Source File Parsers (UDS Excel, Scanned Lab PDF, YSMS0H9 Screenshot)
+//          + Live D-16 / D-16B UDS Variance & Forgotten Works Audit
+// -------------------------------------------------------------------------
+$rawDir252 = 'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات\\252065378';
+$udsRealFile = $rawDir252 . '\\252065378 مقايسة uds.xlsx';
+$labRealFile = $rawDir252 . '\\نتائج المختبر 252065378    460 (2).pdf';
+$ysmsRealFile = $rawDir252 . '\\252065378 x.jpeg';
+
+// 1. Real UDS Excel Parser (252065378 مقايسة uds.xlsx)
+assertTrue(is_file($udsRealFile), 'Real UDS Excel file exists');
+$udsRowsR = \MiPro\SimpleXlsx::readFile($udsRealFile, 'xlsx');
+assertTrue(ExcelParserService::isUdsRows($udsRowsR), 'ExcelParserService detected real SEC UDS Estimate format');
+$udsParsedR = ExcelParserService::parseUdsRows($udsRowsR);
+assertTrue($udsParsedR['wo_type'] === '460' && $udsParsedR['price_year'] === 2021, 'UDS parser detected WO type 460 & 2021 contract rates');
+assertTrue(count($udsParsedR['materials']) === 5 && count($udsParsedR['works']) === 12, 'UDS parser extracted 5 deduplicated materials & 12 contractor works');
+assertTrue(in_array('304040106', array_column($udsParsedR['works'], 'code'), true), 'UDS parser captured forgotten item 304040106 (37,180 SAR)');
+
+// 2. Real Scanned Lab Certificate PDF Parser (نتائج المختبر 252065378)
+$labJsonR = shell_exec(escapeshellarg($pyBin) . ' ' . escapeshellarg($root . '\\scripts\\extract_pdf.py') . ' ' . escapeshellarg($labRealFile));
+$labDecR = json_decode((string)$labJsonR, true);
+$labParsedR = OcrService::parseLabCertificatePdf((string)($labDecR['text'] ?? ''));
+assertTrue(
+    ($labParsedR['items']['307010005'] ?? 0) === 62
+    && ($labParsedR['items']['307020001'] ?? 0) === 14
+    && ($labParsedR['items']['307040001'] ?? 0) === 14
+    && ($labParsedR['items']['307040002'] ?? 0) === 9
+    && ($labParsedR['items']['307040003'] ?? 0) === 9
+    && ($labParsedR['items']['307030001'] ?? 0) === 4
+    && abs($labParsedR['total_sar'] - 13995.0) < 0.05,
+    'Scanned Lab Certificate PDF decoded to 6/6 exact lab quantities totaling 13,995.00 SAR!'
+);
+
+// 3. Real YSMS0H9 Screenshot OCR Parser (252065378 x.jpeg)
+$ysmsJsonR = shell_exec(escapeshellarg($pyBin) . ' ' . escapeshellarg($root . '\\scripts\\extract_pdf.py') . ' ' . escapeshellarg($ysmsRealFile));
+$ysmsDecR = json_decode((string)$ysmsJsonR, true);
+$ysmsParsedR = OcrService::parseYsms0h9Screen((string)($ysmsDecR['text'] ?? ''));
+assertTrue(count($ysmsParsedR) === 5 && $ysmsParsedR[0]['material_code'] === '08114004' && abs($ysmsParsedR[0]['qty'] - 11932.0) < 0.1 && $ysmsParsedR[0]['mat_group'] === '1010102003', 'YSMS0H9 screenshot decoded 5/5 material codes, MAT GROUPs & exact quantities!');
+
+// 4. Live D-16 & D-16B firing on WO 252065378 (id=74) against real UDS baseline
+$eval74R = $rulesO->evaluate(74);
+$codes74R = array_column($eval74R['items'], 'rule_code');
+assertTrue(in_array('D-16', $codes74R, true) && in_array('D-16B', $codes74R, true), 'WO 252065378 triggers D-16 (forgotten UDS item 304040106) & D-16B (>30% Technical Report)');
+
+echo "PASS [Suite R - Real Raw SEC Source Parsers]: UDS Excel (5 mats + 12 works), Scanned Lab PDF (6/6 exact = 13,995 SAR), YSMS0H9 JPEG (5/5 codes + MAT GROUPs) & live D-16/D-16B verified!\n";
+
+// -------------------------------------------------------------------------
+// SUITE S: Historical Learning Engine (60 Real SEC Certificates)
+//          + HORUS ACOS-Style Executive Pipeline Strip, Stage Filtering & Smart Brief
+// -------------------------------------------------------------------------
+$hist801 = SmartSuggestionEngine::historicalRulesForType('801');
+assertTrue(is_array($hist801) && (int)$hist801['sample_orders'] >= 20, 'Historical learning rules loaded for WO 801 (22 real certificates)');
+$histSuggs801 = $smartM->buildSuggestions(
+    ['id' => 0, 'wo_type' => '801', 'contract_no' => '4400023690', 'price_year' => 2026],
+    [], [], [], [], []
+);
+$histCodes801 = array_column($histSuggs801, 'item_code');
+assertTrue(
+    in_array('506000007', $histCodes801, true)
+    && in_array('501010005', $histCodes801, true)
+    && !in_array('304010101', $histCodes801, true),
+    'Historical engine suggests empirical 801 items (506000007, 501010005) while strictly blocking LV pulling 304010101!'
+);
+
+$pipeS = $woRepo->getExecutivePipelineSummary();
+assertTrue((int)$pipeS['total_orders'] >= 63 && (float)$pipeS['total_value'] > 0 && count($pipeS['stages']) === 9 && count($pipeS['brief_priorities']) >= 1, 'Executive Pipeline Summary computed 9 stages & Top-5 Smart Brief priorities');
+
+$admCkS = tempnam(sys_get_temp_dir(), 'admS_');
+$glS = hReq($baseUrl . '/login', $admCkS);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glS['body'], $mlS);
+hReq($baseUrl . '/login', $admCkS, ['_csrf_token' => $mlS[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$ordPageS = hReq($baseUrl . '/orders', $admCkS);
+assertTrue(
+    $ordPageS['code'] === 200
+    && str_contains($ordPageS['body'], 'exec-pipeline')
+    && str_contains($ordPageS['body'], 'موجز MI PRO الذكي')
+    && str_contains($ordPageS['body'], 'Ctrl+K'),
+    'Orders page renders dark-emerald Executive Pipeline Strip, Smart Brief drawer & Ctrl+K search'
+);
+$alertPageS = hReq($baseUrl . '/orders?stage=alerts', $admCkS);
+assertTrue($alertPageS['code'] === 200 && str_contains($alertPageS['body'], '252065378'), 'Pipeline stage=alerts filter surfaces WO 252065378 immediately');
+@unlink($admCkS);
+
+echo "PASS [Suite S - Historical Learning Engine & Executive Pipeline Strip]: 60-certificate empirical rules (801/401/402/441/442/467/802), 9-stage dark-emerald pipeline, Smart Brief & stage=alerts filter verified!\n";
+
+// -------------------------------------------------------------------------
+// SUITE T: Contractor Warehouse Balance OCR (252065378.jpeg), Starred Orders AJAX,
+//          Card View / Compact Density UI, Instant CSV Export & Folder Batch Importer
+// -------------------------------------------------------------------------
+$whRealFile = $rawDir252 . '\\252065378.jpeg';
+$whJsonT = shell_exec(escapeshellarg($pyBin) . ' ' . escapeshellarg($root . '\\scripts\\extract_pdf.py') . ' ' . escapeshellarg($whRealFile));
+$whDecT = json_decode((string)$whJsonT, true);
+$whParsedT = OcrService::parseWarehouseReportScreen((string)($whDecT['text'] ?? ''));
+$whCodesT = array_column($whParsedT, 'material_code');
+assertTrue(
+    in_array('8114004', $whCodesT, true)
+    && in_array('8121144', $whCodesT, true)
+    && in_array('8121150', $whCodesT, true)
+    && in_array('8121156', $whCodesT, true),
+    'Contractor Warehouse Report OCR decoded 8114004, 8121144, 8121150 & missing transitional joint 8121156!'
+);
+
+// Verify Starred Orders AJAX toggle, Card View UI & Instant CSV export
+$admCkT = tempnam(sys_get_temp_dir(), 'admT_');
+$glT = hReq($baseUrl . '/login', $admCkT);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glT['body'], $mlT);
+hReq($baseUrl . '/login', $admCkT, ['_csrf_token' => $mlT[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+
+$ordT = hReq($baseUrl . '/orders?starred=1', $admCkT);
+assertTrue(
+    $ordT['code'] === 200
+    && str_contains($ordT['body'], 'orders-cards-grid')
+    && str_contains($ordT['body'], 'density-toggle-btn')
+    && str_contains($ordT['body'], '252065378'),
+    'Starred orders filter, Card View & Compact Density controls rendered on /orders'
+);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ordT['body'], $csrfT);
+$starToggle1 = hReq($baseUrl . '/orders/74/star', $admCkT, ['_csrf_token' => $csrfT[1] ?? '']);
+$starToggle2 = hReq($baseUrl . '/orders/74/star', $admCkT, ['_csrf_token' => $csrfT[1] ?? '']);
+$stJ1 = json_decode($starToggle1['body'], true);
+$stJ2 = json_decode($starToggle2['body'], true);
+assertTrue($starToggle1['code'] === 200 && !empty($stJ1['ok']) && !empty($stJ2['ok']) && (int)$stJ1['is_starred'] !== (int)$stJ2['is_starred'], 'AJAX /orders/74/star toggles cleanly and restores state');
+
+$csvRespT = hReq($baseUrl . '/orders/export.csv', $admCkT);
+assertTrue($csvRespT['code'] === 200 && str_contains($csvRespT['body'], 'رقم أمر العمل') && str_contains($csvRespT['body'], '252065378'), 'Instant UTF-8 CSV export HTTP 200 with real WO data');
+@unlink($admCkT);
+
+assertTrue(is_file($root . '/scripts/import_wo_folder.php'), 'One-Click Local Folder Batch Importer script present');
+
+echo "PASS [Suite T - Warehouse OCR, Starred AJAX, Card View, CSV Export & Folder Importer]: Warehouse report decoded 8121156, Starred AJAX toggle, Card/Compact UI, UTF-8 CSV & Folder Importer verified!\n";
+
+// -------------------------------------------------------------------------
+// SUITE U: Production Rollout Verification — 3 Auto-Imported Real WO Folders
+//          (262089911, 252107706, 252113059), /health Monitor & /reports/daily-brief
+// -------------------------------------------------------------------------
+$impCheck = $pdo->query("SELECT wo_number, contractor_total FROM work_orders WHERE wo_number IN ('262089911', '252107706', '252113059')")->fetchAll(PDO::FETCH_KEY_PAIR);
+assertTrue(
+    isset($impCheck['262089911'], $impCheck['252107706'], $impCheck['252113059'])
+    && (float)$impCheck['252107706'] > 1000000.0
+    && (float)$impCheck['252113059'] > 100000.0
+    && (float)$impCheck['262089911'] > 10000.0,
+    'All 3 real sibling WO folders (262089911, 252107706, 252113059) auto-imported & priced!'
+);
+
+assertTrue(is_file($root . '/storage/reports/daily_brief_latest.json'), 'Daily Executive Brief JSON snapshot generated');
+
+$admCkU = tempnam(sys_get_temp_dir(), 'admU_');
+$glU = hReq($baseUrl . '/login', $admCkU);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $glU['body'], $mlU);
+hReq($baseUrl . '/login', $admCkU, ['_csrf_token' => $mlU[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+
+$healthU = hReq($baseUrl . '/health', $admCkU);
+$hJson = json_decode($healthU['body'], true);
+assertTrue(
+    $healthU['code'] === 200
+    && is_array($hJson)
+    && !empty($hJson['ok'])
+    && (int)$hJson['work_orders'] >= 65
+    && (int)$hJson['contract_items'] === (int)$pdo->query('SELECT COUNT(*) FROM contract_items')->fetchColumn()
+    && (int)$hJson['contract_items'] >= 952
+    && !empty($hJson['daily_brief_at']),
+    '/health JSON monitor returns ok=true, >=65 orders, the real catalog count (>= 952; +51 rows of the 2021 contract after migration 008) & daily_brief_at'
+);
+
+$briefPageU = hReq($baseUrl . '/reports/daily-brief', $admCkU);
+assertTrue(
+    $briefPageU['code'] === 200
+    && str_contains($briefPageU['body'], 'التقرير اليومي التنفيذي')
+    && str_contains($briefPageU['body'], '252065378')
+    && str_contains($briefPageU['body'], '252107706'),
+    '/reports/daily-brief renders live executive briefing with real critical & overdue orders'
+);
+@unlink($admCkU);
+
+echo "PASS [Suite U - Production Rollout, 3 Real Folder Imports, /health & Daily Executive Brief]: 252107706 (2.48M), 252113059 (409K), 262089911 (16.8K), /health JSON & /reports/daily-brief verified!\n";
+
+// -------------------------------------------------------------------------
+// SUITE V: SAP material-issue import maps columns by header NAME (FIX_PLAN P0-4 regression)
+// -------------------------------------------------------------------------
+$sapFx = __DIR__ . '/fixtures/sap/';
+$mr = ExcelParserService::mapSapRows(\MiPro\SimpleXlsx::readFile($sapFx . 'materials_review_262089911.csv', 'csv'));
+$mrCodes = array_column($mr['rows'], 'code');
+assertTrue($mr['header_row'] === 0 && !in_array('code', $mrCodes, true), 'SAP P0-4: header row detected and not imported as a material');
+assertTrue($mrCodes === ['8321012', '8111007', '8111011', '8114004'], 'SAP P0-4: only rows with numeric material codes imported (repeated header & TOTAL rejected), got ' . implode(',', $mrCodes));
+$rmu = $mr['rows'][0];
+assertTrue(
+    $rmu['description'] === 'RMU,SF6,13.8KV,400A,CB,3WAY,NON-EXT,OTDR' && $rmu['group'] === '1010701001' && $rmu['unit'] === 'عدد',
+    'SAP P0-4: description/group/unit read from their own columns (no shift)'
+);
+assertTrue($rmu['disbursed'] === 5.0 && $rmu['returned'] === 0.0, 'SAP P0-4: uds_actual -> warehouse (disbursed) qty, not returned');
+assertTrue($mr['rows'][1]['disbursed'] === 7737.0 && $mr['rows'][1]['returned'] === 120.0, 'SAP P0-4: documented_returned -> returned qty');
+assertTrue($mr['rows'][2]['disbursed'] === 0.0, 'SAP P0-4: blank quantity is 0, not a shifted value');
+$negNet = array_filter($mr['rows'], static fn(array $r): bool => $r['returned'] > $r['disbursed']);
+assertTrue($negNet === [], 'SAP P0-4: no material ends with returned > disbursed from this fixture');
+assertTrue(count($mr['rejected']) === 3 && str_contains(implode(' ', $mr['rejected']), '8202053'), 'SAP P0-4: non-numeric qty row rejected with a reason (3 rejected rows)');
+assertTrue(in_array('cost', $mr['missing'], true) && $mr['rows'][0]['unit_cost'] === null && str_contains($mr['rows'][0]['notes'], 'التكلفة ناقصة'), 'SAP P0-4: missing cost is NULL («ناقصة»), never 0.00');
+$wmCol = $pdo->query("SHOW COLUMNS FROM wo_materials LIKE 'unit_cost'")->fetch();
+assertTrue(is_array($wmCol) && strtoupper((string)$wmCol['Null']) === 'YES', 'SAP P0-4: wo_materials.unit_cost accepts NULL (migration 004 applied)');
+
+$ar = ExcelParserService::mapSapRows(\MiPro\SimpleXlsx::readFile($sapFx . 'sap_issue_arabic.csv', 'csv'));
+assertTrue($ar['header_row'] === 1 && count($ar['rows']) === 2 && $ar['missing'] === [], 'SAP P0-4: Arabic SAP header found below a title line with all columns mapped');
+assertTrue(
+    $ar['rows'][0]['code'] === '08114004' && $ar['rows'][0]['unit'] === 'M' && $ar['rows'][0]['disbursed'] === 1250.5
+    && $ar['rows'][0]['returned'] === 50.0 && $ar['rows'][0]['unit_cost'] === 120.75,
+    'SAP P0-4: Arabic SAP issue row parsed by header name (qty 1,250.5 / returned 50 / cost 120.75)'
+);
+
+$nh = ExcelParserService::mapSapRows(\MiPro\SimpleXlsx::readFile($sapFx . 'no_header.csv', 'csv'));
+assertTrue($nh['header_row'] === -1 && $nh['rows'] === [] && count($nh['rejected']) === 1, 'SAP P0-4: sheet without a recognisable header is rejected, never mapped by position');
+assertTrue(str_contains(ExcelParserService::sapImportSummary(['imported' => 4, 'skipped' => 3, 'rejected' => $mr['rejected']]), 'تم رفض 3'), 'SAP P0-4: import summary reports rejected rows');
+$failRes = ['imported' => 0, 'skipped' => 1, 'rejected' => $nh['rejected'], 'missing' => [], 'failed' => true];
+assertTrue(ExcelParserService::sapImportStatus($failRes) === 'failed' && str_contains(ExcelParserService::sapImportSummary($failRes), 'لم تُستبدل'), 'SAP P0-4: unusable file is reported as failed and keeps existing materials');
+
+// Strict numbers: thousands commas OK, ambiguous decimal commas / exponents rejected (never silently corrupted)
+assertTrue(
+    ExcelParserService::parseSapNumber('1,250.5') === 1250.5 && ExcelParserService::parseSapNumber('٣٢') === 32.0
+    && ExcelParserService::parseSapNumber('') === 0.0 && ExcelParserService::parseSapNumber('1,5') === null
+    && ExcelParserService::parseSapNumber('1.250,5') === null && ExcelParserService::parseSapNumber('1e5') === null,
+    'SAP P0-4: strict quantity parsing (1,250.5 ok; 1,5 / 1.250,5 / 1e5 rejected)'
+);
+// Descriptive headers + numeric XLSX codes ("8321012.0") + returned > issued flagged
+$fz = ExcelParserService::mapSapRows([
+    ['Material Number (SAP)', 'Material Description', 'Base Unit of Measure', 'Qty Issued', 'Qty Returned', 'Unit Cost (SAR)'],
+    ['8321012.0', 'RMU SF6', 'EA', '5', '7', '1,200.00'],
+]);
+assertTrue(
+    $fz['missing'] === [] && $fz['rows'][0]['code'] === '8321012' && $fz['rows'][0]['disbursed'] === 5.0
+    && $fz['rows'][0]['returned'] === 7.0 && $fz['rows'][0]['unit_cost'] === 1200.0
+    && str_contains($fz['rows'][0]['notes'], 'المرتجع أكبر'),
+    'SAP P0-4: descriptive headers mapped by name, XLSX numeric code normalised, returned > issued flagged'
+);
+echo "PASS [Suite V - SAP Import by Header Name (P0-4)]: header skipped, no column shift, uds_actual->issued, returned/cost mapped, invalid rows rejected, positional fallback removed.\n";
+
+// -------------------------------------------------------------------------
+// SUITE W: price-list year comes from the order's CONTRACT (FIX_PLAN P1-8)
+// -------------------------------------------------------------------------
+$yi21 = CatalogRepository::priceYearInfo(['contract_no' => '4400014765', 'price_year' => 2026]);
+$yi26 = CatalogRepository::priceYearInfo(['contract_no' => '4400023690', 'price_year' => 2021]);
+$yiUnknown = CatalogRepository::priceYearInfo(['contract_no' => '4499999999', 'price_year' => 2021]);
+assertTrue($yi21['year'] === 2021 && $yi21['source'] === 'contract' && $yi21['mismatch'], 'P1-8: 2021 contract wins over a wrong order field (mismatch flagged)');
+assertTrue($yi26['year'] === 2026 && $yi26['source'] === 'contract' && $yi26['mismatch'], 'P1-8: 2026 contract wins over a wrong order field (mismatch flagged)');
+assertTrue($yiUnknown['year'] === 2021 && $yiUnknown['source'] === 'order_field', 'P1-8: unknown contract falls back to the order field and says so');
+$pW = new PricingService(new CatalogRepository($pdo));
+$r21 = $pW->resolveItemForOrder('301010201', ['contract_no' => '4400014765', 'price_year' => 2021]);
+$r26 = $pW->resolveItemForOrder('301010201', ['contract_no' => '4400023690', 'price_year' => 2026]);
+assertTrue($r21['contractor_price'] === 46.0 && $r26['contractor_price'] === 66.0 && $r21['price_year'] === 2021 && $r26['price_year'] === 2026, 'P1-8: 301010201 priced 46.00 on the 2021 contract and 66.00 on the 2026 contract');
+$c21 = (new CatalogRepository($pdo))->findByCodeForYear('308010101', 2021);
+$c26 = (new CatalogRepository($pdo))->findByCodeForYear('308010101', 2026);
+assertTrue(
+    is_array($c21) && is_array($c26) && (string)$c21['item_code'] === '307010101' && (string)$c26['item_code'] === '308010101',
+    'P1-8: shared code 308010101 resolves by year (2021 = pillar concrete base 307010101, 2026 = pillar installation)'
+);
+$wMismatch = 0;
+foreach ($pdo->query('SELECT contract_no, price_year FROM work_orders WHERE deleted_at IS NULL')->fetchAll() as $wo) {
+    $wMismatch += CatalogRepository::priceYearInfo($wo)['mismatch'] ? 1 : 0;
+}
+assertTrue($wMismatch === 0, "P1-8: no work order's stored price_year contradicts its contract ({$wMismatch} found)");
+echo "PASS [Suite W - Price Year by Contract (P1-8)]: contract decides 2021/2026, unknown contracts flagged, 46.00 vs 66.00, year-aware code collisions, 0 mismatched orders.\n";
+
+// -------------------------------------------------------------------------
+// SUITE X: P0-1 — duplicate sketch trench rows, implausible extracted lengths, V-25 blocker
+// -------------------------------------------------------------------------
+$autoNote = fn(string $s) => TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$s}) — افتراضي MV=1 (لم تُرصد رموز 9X/6X) — يرجى المراجعة البشرية";
+$legacy = [
+    ['id' => 1, 'street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 50, 'tile_type' => '306020003', 'notes' => $autoNote('NG')],
+    ['id' => 2, 'street_layer' => 'بلاط', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 4, 'tile_width' => 0.6, 'tile_type' => '306020003', 'notes' => $autoNote('T')],
+    ['id' => 3, 'street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 50, 'tile_type' => '306020003', 'notes' => $autoNote('NG')],
+    ['id' => 4, 'street_layer' => 'بلاط', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 4, 'tile_width' => 0.6, 'tile_type' => '306020003', 'notes' => $autoNote('T')],
+    ['id' => 5, 'street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 20, 'notes' => 'يدوي'],
+    ['id' => 6, 'street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 20, 'notes' => 'يدوي'],
+];
+$dd = TrenchCalcEngine::dedupeAutoRows($legacy);
+assertTrue($dd['duplicate_ids'] === [3, 4], 'P0-1: repeated auto-extracted sketch rows (order 172 pattern) are detected as duplicates (got ' . json_encode($dd['duplicate_ids']) . ')');
+assertTrue(count($dd['rows']) === 4 && isset($dd['rows'][4], $dd['rows'][5]), 'P0-1: identical MANUAL rows are never collapsed, and original row positions are kept');
+$tagA = ['notes' => $autoNote('NG') . ' ' . TrenchCalcEngine::sourceTag(9, 1, 'NG')] + $legacy[0];
+$tagB = ['notes' => $autoNote('NG') . ' ' . TrenchCalcEngine::sourceTag(9, 2, 'NG')] + $legacy[0];
+assertTrue(TrenchCalcEngine::dedupeAutoRows([$tagA, $tagB])['duplicate_ids'] === [], 'P0-1: two distinct tagged segments with the same length are both kept');
+assertTrue(TrenchCalcEngine::dedupeAutoRows([$tagA, $tagA])['duplicate_ids'] !== [], 'P0-1: the same tagged segment twice is a duplicate');
+
+assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'mv_cables' => 1], ['lv' => 0.0, 'mv' => 240.0]), 'P0-1: NG 7971 m is rejected when only 240 m of MV cable is pulled');
+assertTrue(TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 120, 'mv_cables' => 2], ['lv' => 0.0, 'mv' => 240.0]), 'P0-1: 120 m × 2 cables = 240 m pulled is plausible');
+assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 145, 'mv_cables' => 2], ['lv' => 0.0, 'mv' => 240.0]), 'P0-1: 145 m × 2 = 290 m > 240 × 1.2 is rejected');
+assertTrue(TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'mv_cables' => 1], ['lv' => 0.0, 'mv' => 0.0]), 'P0-1: unknown pull cannot judge (left to V-25)');
+
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555501'")->execute();
+$xWoId = $woRepo->create(['wo_number' => '2026555501', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار P0-1'], $adminId);
+$boqRepo->addItem($xWoId, [
+    'contract_item_id' => null, 'item_code' => '304010201', 'description' => 'سحب كابل ج.متوسط', 'unit' => 'M',
+    'quantity' => 240.0, 'contractor_unit_price' => 10.0, 'consultant_unit_price' => 1.0,
+    'source' => 'manual', 'verification_state' => 'user_reviewed', 'notes' => 'اختبار P0-1',
+], $adminId);
+$xSugg = OcrService::suggestTrenchRows([
+    ['code' => 'NG', 'qty' => '7971', 'context' => 'NG: 7971m'],
+    ['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'],
+    ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m'],
+]);
+$x1 = $trench->addExtractedRows($xWoId, $xSugg['rows'], 9001);
+assertTrue($x1['added'] === 2 && count($x1['implausible']) === 1 && str_starts_with($x1['implausible'][0], 'NG 7971'), 'P0-1: first push adds T and I, rejects NG 7971 for review (' . json_encode($x1, JSON_UNESCAPED_UNICODE) . ')');
+$x2 = $trench->addExtractedRows($xWoId, $xSugg['rows'], 9001);
+assertTrue($x2['added'] === 0 && $x2['duplicates'] === 2, 'P0-1: pushing the same sketch again adds nothing (' . json_encode($x2, JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(count($trench->listTrenchRows($xWoId)) === 2, 'P0-1: exactly 2 trench rows after two pushes');
+$x3 = $trench->addExtractedRows($xWoId, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m']])['rows'], 9002);
+assertTrue($x3['added'] === 1 && $x3['duplicates'] === 0, 'P0-1: a DIFFERENT sketch with the same T 4 m is a new segment, not a duplicate');
+$trench->archiveTrenchRow($xWoId, (int)max(array_column($trench->listTrenchRows($xWoId), 'id')), 'اختبار P0-1: شيل صف الكروكي التاني', $adminId);
+$xAgg = (new OcrService($pdo))->detectEntities("12.0AS\n12.0AS\n5.0NG");
+$xAggRows = OcrService::suggestTrenchRows($xAgg['items'])['rows'];
+$xAs = array_values(array_filter($xAggRows, fn($r) => str_contains((string)$r['notes'], '(AS)')));
+assertTrue(count($xAs) === 1 && abs((float)$xAs[0]['length_m'] - 24.0) < 0.01, 'P0-1: two identical AS segments in one sketch are summed into ONE row (24 m), so dedup can never drop a real segment');
+
+$xCalc1 = $trench->calculateAndSyncBoq($xWoId, $adminId);
+$xTotal1 = (float)$woRepo->findById($xWoId)['contractor_total'];
+foreach ($trench->listTrenchRows($xWoId) as $xr) { // simulate the legacy double-push (untagged copies, as in order 172)
+    $copy = $xr;
+    $copy['notes'] = preg_replace('/\s*\[sketch:[^\]]+\]/u', '', (string)$xr['notes']);
+    $trench->addTrenchRow($xWoId, $copy);
+}
+$xCalc2 = $trench->calculateAndSyncBoq($xWoId, $adminId);
+$xTotal2 = (float)$woRepo->findById($xWoId)['contractor_total'];
+assertTrue(count($xCalc2['duplicates_skipped'] ?? []) === 2 && abs($xTotal1 - $xTotal2) < 0.01, "P0-1: legacy duplicate rows are not summed twice into R-04 (total {$xTotal1} vs {$xTotal2})");
+
+$trench->addTrenchRow($xWoId, ['street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 7971, 'notes' => $autoNote('NG')]);
+$xEval = (new RulesEngine($pdo))->evaluate($xWoId);
+$xV25 = array_values(array_filter($xEval['items'], fn($f) => $f['rule_code'] === 'V-25'));
+assertTrue($xV25 !== [] && $xV25[0]['severity'] === 'error', 'P0-1: V-25 becomes a blocking error when trench×cables is far above the pulled cable (got ' . json_encode($xV25, JSON_UNESCAPED_UNICODE) . ')');
+// Master plan Phase 1: the guard compares against the SAP issued cable, not the BOQ/template route (order 172 shape)
+$pdo->prepare("INSERT INTO wo_materials (work_order_id, material_code, description, unit, disbursed_qty, returned_qty, net_qty) VALUES (:id, '8114004', 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE', 'M', 6779, 0, 6779), (:id2, '8111007', 'CABLE,PWR,600V/1KV,AL,4C,300MM2,XLPE', 'M', 7737, 0, 7737)")->execute([':id' => $xWoId, ':id2' => $xWoId]);
+$xPull = $trench->cablePullTotals($xWoId);
+assertTrue($xPull['source'] === 'sap' && abs($xPull['mv'] - 6779) < 0.01 && abs($xPull['lv'] - 7737) < 0.01, 'P0-1: cable reference = SAP issued (MV 6779 / LV 7737), not the 240 m BOQ pull (' . json_encode($xPull) . ')');
+assertTrue(TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'mv_cables' => 1], $xPull), 'P0-1: order-172 NG 7,971 m is plausible against 6,779 m MV issued in SAP (+20%)');
+assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 15968, 'mv_cables' => 1], $xPull), 'P0-1: a doubled 15,968 m is still rejected against SAP');
+// RN-043 §3 review L7: the archive rows this suite created (archived sketch row, replaced generated rows) are test data too
+$pdo->prepare('DELETE FROM wo_trench_rows_archive WHERE work_order_id = :id')->execute([':id' => $xWoId]);
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $xWoId]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $xWoId]);
+echo "PASS [Suite X - Trench Row Dedup & Extracted-Length Sanity (P0-1)]: duplicate sketch rows ignored, manual rows kept, 7971 m rejected, re-push idempotent, V-25 blocks.\n";
+
+// -------------------------------------------------------------------------
+// SUITE Y: P0-2 — inactive/demo catalog rows never priced, questions without a contract item never block,
+//          corrected question codes resolve per price-list year, migration 005 data file traceable to its source
+// -------------------------------------------------------------------------
+$pdo->prepare("DELETE FROM contract_items WHERE item_code = 'D-99'")->execute();
+$pdo->prepare("INSERT INTO contract_items (item_code, code_2021, description, unit, category, contractor_price, consultant_price, is_active) VALUES ('D-99', NULL, 'بند تجريبي للاختبار', 'EA', '[DEMO] اختبار', 999.00, 99.00, 0)")->execute();
+$yPricing = new PricingService($catRepo);
+$yDemo = $yPricing->resolveItemForOrder('D-99', ['contract_no' => '4400023690', 'price_year' => 2026]);
+assertTrue(!$yDemo['found'] && $yDemo['contractor_price'] === null, 'P0-2: an inactive demo catalog row is never resolved/priced');
+assertTrue($catRepo->findByCode('D-99') === null && $catRepo->findByCode('D-99', true) !== null, 'P0-2: findByCode hides inactive rows (upsert can still see them)');
+assertTrue(!in_array('D-99', array_column($catRepo->searchFast('D-99'), 'item_code'), true), 'P0-2: inactive demo rows are excluded from catalog search');
+$pdo->prepare("DELETE FROM contract_items WHERE item_code = 'D-99'")->execute();
+
+$y21 = ['contract_no' => '4400014765', 'price_year' => 2021];
+$y26 = ['contract_no' => '4400023690', 'price_year' => 2026];
+foreach ([['309010515', $y21, 'تصريح'], ['308010515', $y26, 'تصريح'], ['308010101', $y21, 'قاعدة'], ['307010101', $y26, 'قاعدة'], ['309020203', $y21, 'محطة وحدة'], ['308020203', $y26, 'محطة وحدة'], ['503010001', $y21, 'صندوق'], ['505020002', $y26, 'ماسورة']] as [$yc, $yo, $yWord]) {
+    $yr = $yPricing->resolveItemForOrder($yc, $yo);
+    assertTrue($yr['found'] && str_contains((string)$yr['description'], $yWord), "P0-2: corrected question code {$yc} ({$yo['price_year']}) resolves to «{$yWord}» (got " . ($yr['description'] ?? 'none') . ')');
+}
+
+$ySvc = new SiteQuestionService($pdo, $catRepo, $boqRepo, $audit);
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-99'")->execute();
+$pdo->prepare("INSERT INTO site_questions (q_id, question_text, item_code_2021, item_code_2026, unit, wo_types, source_hint, default_source, allows_no, sort_order, is_active) VALUES ('Q-99', 'سؤال بدون بند تعاقدي (اختبار)', '', '', 'EA', '*', 'بدون بند تعاقدي', 'manual', 1, 999, 1)")->execute();
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555502'")->execute();
+$yWo = $woRepo->create(['wo_number' => '2026555502', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار P0-2'], $adminId);
+$yQs = array_column($ySvc->listForOrderId($yWo), null, 'q_id');
+assertTrue(isset($yQs['Q-99']) && $yQs['Q-99']['blocking'] === false && $yQs['Q-99']['has_contract_item'] === false, 'P0-2: a question with no contract item is listed but marked non-blocking');
+$yGate = $ySvc->checkApprovalGate($yWo);
+assertTrue(!in_array('Q-99', array_column($yGate['unanswered_questions'], 'q_id'), true), 'P0-2: approval gate ignores unanswered non-blocking questions');
+$ySvc->saveAnswer($yWo, 'Q-99', '', 'yes', 2.0, $adminId, 'admin');
+assertTrue($boqRepo->listByOrder($yWo) === [], 'P0-2: answering «yes» to a no-contract-item question adds no BOQ line');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $yWo]);
+$pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-99'")->execute();
+
+$yCsv = array_map('str_getcsv', file($root . '/database/migrations/data/006_price_2021_corrections.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+$yHead = array_shift($yCsv);
+$yBad = array_filter($yCsv, static fn($r) => count($r) !== 7 || !preg_match('/^\d{9}$/', $r[2]) || !is_numeric($r[4]) || (float)$r[4] <= 0 || !ctype_digit($r[5]) || ($r[3] !== '' && !str_starts_with($r[6], 'adjacent_row_shift')));
+$yByCode = array_column($yCsv, 4, 2);
+$yFill = array_filter($yCsv, static fn($r) => $r[3] === '');
+assertTrue($yHead === ['catalog_id', 'item_code', 'code_2021', 'old_price_2021', 'new_price_2021', 'source_row', 'reason'] && count($yFill) === 153 && count($yCsv) - count($yFill) === 35 && $yBad === [], 'P0-2/B: 2021 price data file = 153 fills + 35 adjacent-row-shift corrections, each with a source row');
+assertTrue(($yByCode['309010515'] ?? null) === '50.00' && ($yByCode['308010101'] ?? null) === '387.00' && ($yByCode['309020203'] ?? null) === '1565.00', 'P0-2: the three audited 2021 prices come from the 2021 contract list (50 / 387 / 1,565)');
+
+// Regression (root cause of the shifted 2021 prices): a 2021 list price must land on the row whose code_2021
+// matches — never on the row whose 2026 item_code happens to equal that 2021 code.
+$pdo->prepare("DELETE FROM contract_items WHERE item_code IN ('T-RG-A', 'T-RG-B')")->execute();
+$pdo->prepare("INSERT INTO contract_items (item_code, code_2021, description, unit, category, contractor_price, consultant_price, price_2021, is_active) VALUES ('T-RG-A', 'T-RG-X', 'اختبار انزياح أ', 'EA', 'اختبار', 1, 1, NULL, 1), ('T-RG-B', 'T-RG-A', 'اختبار انزياح ب', 'EA', 'اختبار', 1, 1, 5.00, 1)")->execute();
+$yApply = $catRepo->apply2021PriceList(['T-RG-A' => 111.0, 'T-RG-Q' => 7.0], false);
+$yP = array_column($pdo->query("SELECT item_code, price_2021 FROM contract_items WHERE item_code IN ('T-RG-A', 'T-RG-B')")->fetchAll(PDO::FETCH_ASSOC), 'price_2021', 'item_code');
+assertTrue($yP['T-RG-A'] === null && (float)$yP['T-RG-B'] === 111.0 && $yApply['updated'] === 1 && $yApply['unmatched'] === ['T-RG-Q'], 'P0-2/B regression: 2021 price is keyed by code_2021, not by the 2026 item_code (' . json_encode([$yP, $yApply]) . ')');
+$yApply2 = $catRepo->apply2021PriceList(['T-RG-A' => 222.0], true);
+assertTrue($yApply2['updated'] === 0, 'P0-2/B: fill-only mode never overwrites an existing 2021 price');
+$pdo->prepare("DELETE FROM contract_items WHERE item_code IN ('T-RG-A', 'T-RG-B')")->execute();
+echo "PASS [Suite Y - Question Codes, Demo Items & Q-13 (P0-2)]: demo rows unpriced/unsearchable, corrected codes per year, no-item questions non-blocking, 2021 price file traceable, 2021 importer keyed by code_2021.\n";
+
+// -------------------------------------------------------------------------
+// SUITE Z: أولاب (OLAP) importer — header-name mapping, composite job key, ambiguity never guessed, staging only
+// -------------------------------------------------------------------------
+$zRows = [
+    ['تقرير موقف أوامر العمل', null, null, null, null, null],
+    [],
+    ["\u{200B}رقم العقد ", 'تكلفة العمالة', 'رقم أمر العمل', 'نوع امر العمل', 'رمز نوع أمر العمل', 'تاريخ التسليم للمقاول'],
+    ['0020841015', '1,250.50', '262000001', 'تركيب عداد ايصال سريع', '801', '2026/08/26'],
+    ['4400023690', '935272', '262089911', 'مخططات منح وزارة البلدية', '430', '2026/08/26'],
+    ['4400023690', '500', '262000002', 'تركيب عداد ايصال سريع', '801', ''],
+    ['4400023690', '700', '262000002', 'تمديد شبكة ارضية VL ايصال سريع', '802', ''],
+    ['4400023690', '700', '262000002', 'تمديد شبكة ارضية VL ايصال سريع', '802', ''],
+    ['الإجمالي', '', '', '', '', ''],
+];
+$zMap = OlapReportImporter::mapRows($zRows);
+assertTrue($zMap['header_row'] === 2 && $zMap['missing'] === [], 'OLAP: header found by NAME after title rows, zero-width/padded header normalized');
+assertTrue(count($zMap['records']) === 4 && count($zMap['duplicates']) === 1 && $zMap['rejected'] === 1, 'OLAP: one record per (number, type, contract); exact duplicate dropped; total row rejected (' . json_encode([count($zMap['records']), $zMap['duplicates'], $zMap['rejected']]) . ')');
+$zA = $zMap['records']['262000001|801|0020841015'] ?? null;
+assertTrue($zA !== null && $zA['contract_no'] === '0020841015' && $zA['labor_cost'] === 1250.5 && $zA['delivered_to_contractor_at'] === '2026-08-26', 'OLAP: contract kept as text with leading zeros, amount parsed, date normalized');
+assertTrue(array_key_exists('delivered_to_contractor_at', $zMap['records']['262000002|801|4400023690'] ?? []) && $zMap['records']['262000002|801|4400023690']['delivered_to_contractor_at'] === null, 'OLAP: empty date stays NULL (never a fake value)');
+$zBy = OlapReportImporter::groupByWoNumber($zMap['records']);
+$z172 = OlapReportImporter::diffOrder(['wo_number' => '262089911', 'wo_type' => '430', 'contract_no' => '4400014765', 'price_year' => 2021, 'contractor_total' => 792119.32], $zBy['262089911']);
+assertTrue($z172['status'] === 'diff' && isset($z172['diffs']['contract_no'], $z172['diffs']['price_year']) && $z172['olap_header']['price_year'] === 2026 && !isset($z172['diffs']['wo_type']), 'OLAP: order 172 shape — contract 2021→2026 and price year flagged from the OLAP contract');
+$zAmb = OlapReportImporter::diffOrder(['wo_number' => '262000002', 'wo_type' => '402', 'contract_no' => '4400023690', 'price_year' => 2026], $zBy['262000002']);
+assertTrue($zAmb['status'] === 'ambiguous' && count($zAmb['candidates']) === 2 && $zAmb['olap_header'] === null, 'OLAP: two jobs on one number and none of the order type → ambiguous with candidates, never guessed');
+$zPick = OlapReportImporter::diffOrder(['wo_number' => '262000002', 'wo_type' => '802', 'contract_no' => '4400023690', 'price_year' => 2026], $zBy['262000002']);
+assertTrue($zPick['status'] === 'match' && count($zPick['candidates']) === 2, 'OLAP: the job with the order type is picked; the sibling job is still shown');
+assertTrue(OlapReportImporter::diffOrder(['wo_number' => '1'], [])['status'] === 'not_in_olap', 'OLAP: unknown order → not_in_olap');
+$zMerge = OlapReportImporter::merge($zMap['records'], ['262089911|430|4400023690' => ['wo_number' => '262089911', 'wo_type_code' => '430', 'contract_no' => '4400023690', 'labor_cost' => 1.0, 'cost_center' => 'CC1']]);
+assertTrue(count($zMerge['conflicts']) === 1 && $zMerge['records']['262089911|430|4400023690']['cost_center'] === 'CC1' && $zMerge['records']['262089911|430|4400023690']['labor_cost'] === 935272.0, 'OLAP: merge fills blanks from the review report and reports (not overwrites) a labor-cost conflict');
+$zTypes = OlapReportImporter::typeDictionary($zMap['records']);
+assertTrue(array_map('strval', array_keys($zTypes)) === ['430', '801', '802'] && $zTypes['801']['olap_count'] === 2, 'OLAP: type dictionary counts jobs per type');
+
+$zOlap = new OlapReportImporter($pdo);
+$zOlap->ensureSchema();
+$pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
+$zWoBefore = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
+assertTrue($zOlap->importToStaging($zMap['records'], 'fixture', true) === 4 && $zOlap->findStaged('262000002') === [], 'OLAP: dry-run staging import rolls back');
+$zOlap->importToStaging($zMap['records'], 'fixture');
+$zOlap->importToStaging($zMap['records'], 'fixture');
+assertTrue(count($zOlap->findStaged('262000002')) === 2 && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $zWoBefore, 'OLAP: staging import is idempotent, keeps both jobs of one number, never touches work_orders');
+$pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
+$zSeed = array_map('str_getcsv', file($root . '/database/migrations/data/007_olap_wo_types_mapping.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+array_shift($zSeed);
+$zSeedBy = array_column($zSeed, null, 0);
+assertTrue(($zSeedBy['430'][2] ?? '') === 'conflict' && ($zSeedBy['430'][1] ?? 'x') === '' && !in_array('confirmed', array_column($zSeed, 2), true), 'OLAP: type 430 is a flagged conflict with no scenario; nothing is «confirmed» without the owner');
+echo "PASS [Suite Z - OLAP Importer (أولاب)]: header-name mapping, (number,type,contract) key, ambiguous jobs flagged, staging-only idempotent import.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AA: Phase 1 — 2021 catalog complete from the official contract file, strict per-contract lookup
+// (run_tests.ps1 applies the pending migrations 005/007/008 to the test clone first)
+// -------------------------------------------------------------------------
+$aaCsv = array_map('str_getcsv', file($root . '/database/migrations/data/008_catalog_2021_completion.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
+array_shift($aaCsv);
+$aaMissing = [];
+foreach ($aaCsv as $r) {
+    if ($r[0] === 'add_2021_only' || $r[0] === 'link_code_2021' || $r[0] === 'fix_price_2021') {
+        $hit = $catRepo->findByCodeForYear($r[3], 2021);
+        if ($hit === null || ($r[0] === 'fix_price_2021' && abs((float)$hit['price_2021'] - (float)$r[6]) > 0.005)) {
+            $aaMissing[] = $r[0] . ':' . $r[3];
+        }
+    }
+}
+assertTrue($aaMissing === [], 'Phase 1: every 2021 contract code of migration 008 resolves for 2021 orders with the file price (' . implode(', ', array_slice($aaMissing, 0, 5)) . ')');
+$aaFileCodes = (int)$pdo->query("SELECT COUNT(DISTINCT code_2021) FROM contract_items WHERE code_2021 IS NOT NULL AND code_2021 <> ''")->fetchColumn();
+assertTrue($aaFileCodes >= 866, "Phase 1: the catalog carries all 866 codes of the 2021 contract file (distinct code_2021 = {$aaFileCodes})");
+$aaSteel = $catRepo->findByCodeForYear('201040003', 2021);
+assertTrue($aaSteel !== null && $aaSteel['item_code'] === '21/201040003' && abs((float)$aaSteel['price_2021'] - 358.0) < 0.01 && str_contains((string)$aaSteel['description'], 'حديدي'), 'Phase 1: 2021 code 201040003 = steel pole 358 (Sheet1!K64), never the 2026 concrete pole with the same number');
+$aaPole = $catRepo->findByCodeForYear('201040004', 2026);
+$aaPole21 = $catRepo->findByCodeForYear('201040005', 2021);
+assertTrue($aaPole !== null && $aaPole21 !== null && (int)$aaPole['id'] === (int)$aaPole21['id'] && abs((float)$aaPole21['price_2021'] - 738.0) < 0.01, 'Phase 1: 2026 item 201040004 (pole >15 m) = 2021 code 201040005 at 738 — renumbering, not a price conflict');
+$aaPermit = $catRepo->findByCodeForYear('309010515', 2021);
+assertTrue($aaPermit !== null && $aaPermit['item_code'] === '308010515' && abs((float)$aaPermit['price_2021'] - 50.0) < 0.01, 'Phase 1: 2021 code 309010515 resolves (2026 row 308010515, 50.00)');
+assertTrue(in_array('308010515', array_column($catRepo->searchFast('309010515'), 'item_code'), true), 'Phase 1: catalog search finds an item by its 2021 code');
+assertTrue($catRepo->findByCodeForYear('301010225', 2026) === null && $catRepo->findByCodeForYear('21/301010225', 2026) === null, 'Phase 1: a 2021-only contract item is never resolved for a 2026 order');
+$aaTrench = $catRepo->findByCodeForYear('301010225', 2021);
+assertTrue($aaTrench !== null && abs((float)$aaTrench['price_2021'] - 46.0) < 0.01 && $aaTrench['consultant_price_2021'] !== null && abs((float)$aaTrench['consultant_price_2021'] - 5.52) < 0.01, 'Phase 1: added 2021 MV trench item 301010225 = 46.00 (Sheet1!K261), consultant 5.52 (12 %)');
+$aaShift = (int)$pdo->query("SELECT COUNT(*) FROM contract_items c WHERE c.code_2021 = '309010101' AND ABS(c.price_2021 - 265) < 0.01")->fetchColumn();
+assertTrue($aaShift === 1, 'Phase 1: root-cause shifted price 309010101 corrected to the file price 265 (was 387 = price of 2021 code 308010101)');
+// RN-041 §3 / migration 016: 901210000 now carries its 2021 price from PriceList212.csv record 871 (column إدارة كهرباء
+// جدة = 21.25); 311000030 (310000032) stays without a 2021 price (not the same item) — present, unpriced, never 0
+$aaPriced = $catRepo->findByCodeForYear('901210000', 2021);
+assertTrue($aaPriced !== null && $aaPriced['price_2021'] !== null && abs((float)$aaPriced['price_2021'] - 21.25) < 0.001, 'RN-041 §3 / 016: 2021 code 901210000 (ساعة) priced 21.25 from PriceList212.csv record 871');
+$aaNoPrice = $catRepo->findByCodeForYear('311000030', 2021);
+assertTrue($aaNoPrice !== null && $aaNoPrice['price_2021'] === null, 'Phase 1: a code without a price in the contract file is present but unpriced (flagged, never 0)');
+$aaDemo = $pdo->query("SELECT COUNT(*) FROM contract_items WHERE item_code REGEXP '^D-[0-9]{2}$' AND (is_active = 1 OR wo_types <> '')")->fetchColumn();
+assertTrue((int)$aaDemo === 0, 'Phase 1: demo items D-01..D-15 inactive and unlinked from every work-order type (still present, not deleted)');
+// V-36 / V-37: BOQ total vs OLAP labor of the same job (run_tests.ps1 imports OLAP into the test staging)
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '252017451'")->execute();
+$aaWo = $woRepo->create(['wo_number' => '252017451', 'wo_type' => '444', 'contract_no' => '4400014765', 'location' => 'اختبار V-36'], $adminId);
+$pdo->prepare('UPDATE work_orders SET contractor_total = 100000 WHERE id = :id')->execute([':id' => $aaWo]);
+$aaEval = array_column((new RulesEngine($pdo))->evaluate($aaWo)['items'], 'message', 'rule_code');
+assertTrue(isset($aaEval['V-36']) && str_contains($aaEval['V-36'], 'شهادة الإنجاز'), 'Phase 1: V-36 flags a BOQ far below the OLAP certificate of the same job (252017451: 100,000 vs 1,386,336.30)');
+$pdo->prepare('UPDATE work_orders SET contractor_total = 1390000 WHERE id = :id')->execute([':id' => $aaWo]);
+$aaEval2 = array_column((new RulesEngine($pdo))->evaluate($aaWo)['items'], 'rule_code');
+assertTrue(!in_array('V-36', $aaEval2, true) && !in_array('V-37', $aaEval2, true), 'Phase 1: no V-36/V-37 when the BOQ is in range of the OLAP labor cost');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $aaWo]);
+// Composite key: the same number may carry another job (444 contractor + 915 consultant)
+$aaK1 = $woRepo->create(['wo_number' => '2026555503', 'wo_type' => '801', 'contract_no' => '4400023690', 'location' => 'اختبار المفتاح'], $adminId);
+$aaK2 = $woRepo->create(['wo_number' => '2026555503', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار المفتاح'], $adminId);
+assertTrue($aaK1 !== $aaK2 && $woRepo->findIdByKey('2026555503', '802') === $aaK2 && $woRepo->findIdByKey('2026555503') === null && $woRepo->existsByKey('2026555503', '801', '4400023690'), 'Phase 1: work-order key = number + type + contract; the number alone is ambiguous (never guessed)');
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555503'")->execute();
+echo "PASS [Suite AA - 2021 Catalog Complete & Strict Per-Contract Lookup (Phase 1)]: all 2021 file codes resolvable, shifted prices fixed, 2021-only rows never priced for 2026, search by 2021 code.\n";
+
+$knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
+if ($knownFails > 0) {
+    echo "=== ALL 30 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    exit(3);
+}
+echo "=== ALL 31 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

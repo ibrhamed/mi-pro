@@ -1,0 +1,1174 @@
+{
+  "401": {
+    "sample_orders": 9,
+    "recommended_items": [
+      {
+        "item_code": "506000007",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "فصل/توصيل التيارعن عداد المشترك بإزالة القاطع / فيوز اوالموصلات (فصل فني)"
+      },
+      {
+        "item_code": "501010005",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "تركيب وتوصيل صندوق بأربع عدادات اى مقاس/نوع"
+      },
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "305010101",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "عمل وصلة مستقيمة كابل ج.منخفض <=185"
+      },
+      {
+        "item_code": "501010002",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "تركيب وتوصيل صندوق بعداد محول تيار/عداد بمحول تيار منفصل اى مقاس/نوع"
+      },
+      {
+        "item_code": "304010102",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "تمديدكابل رباعي ج.منخفض>185<=500"
+      },
+      {
+        "item_code": "505020002",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "توريد ماسورة بي في سي حتى ويشمل 3 بوصه لحماية كيبل على جدارعند الحاجة"
+      },
+      {
+        "item_code": "309010102",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "تركيب لوحة توزيع فرعية مصنوعة من الالياف الزجاجية بقاعدتها (الجزء السفلي)"
+      },
+      {
+        "item_code": "504020002",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "إزالة برواز معدني للعدادات"
+      },
+      {
+        "item_code": "307020001",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "تقييم الرش لمادتي أر سي 2 / أم سي 1"
+      },
+      {
+        "item_code": "305010302",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "تركيب نهاية طرفية كابل ج.منخفض رباعي >185"
+      },
+      {
+        "item_code": "304010101",
+        "frequency_pct": 100.0,
+        "occurrences": 9,
+        "sample_orders": 9,
+        "hint_desc": "تمديد كابل رباعي ج.منخفض <=185"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8111005",
+        "frequency_pct": 88.9,
+        "occurrences": 8,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,70MM2,XLPE"
+      },
+      {
+        "material_code": "8402208",
+        "frequency_pct": 88.9,
+        "occurrences": 8,
+        "hint_desc": "METER,ESERV,DIG,WC,133/230/400V,10(100)A"
+      },
+      {
+        "material_code": "8111101",
+        "frequency_pct": 88.9,
+        "occurrences": 8,
+        "hint_desc": "COND,BR,CU,35SQMM,7STR,SOFT DRWN"
+      },
+      {
+        "material_code": "8202030",
+        "frequency_pct": 88.9,
+        "occurrences": 8,
+        "hint_desc": "CONNECTOR,LUG,35SQMM CU,1-13.2MM DIA HL"
+      },
+      {
+        "material_code": "8202189",
+        "frequency_pct": 88.9,
+        "occurrences": 8,
+        "hint_desc": "CONNECTOR,GRNDG,C,CU,100-125SQMMCU"
+      },
+      {
+        "material_code": "8122010",
+        "frequency_pct": 77.8,
+        "occurrences": 7,
+        "hint_desc": "CONNECTOR,LUG,70MM2 AL,(1)M12 BLT HL"
+      },
+      {
+        "material_code": "8202053",
+        "frequency_pct": 66.7,
+        "occurrences": 6,
+        "hint_desc": "ROD,GRD,CUWLD STL,16MM DIA,1200MM LG"
+      },
+      {
+        "material_code": "8421003",
+        "frequency_pct": 66.7,
+        "occurrences": 6,
+        "hint_desc": "BOX,M,4 CUST UP TO 160A EACH,380V,OTDR"
+      },
+      {
+        "material_code": "8371001",
+        "frequency_pct": 55.6,
+        "occurrences": 5,
+        "hint_desc": "MCCB,750VAC,30A,3P,220/127&380/220V"
+      },
+      {
+        "material_code": "8020201",
+        "frequency_pct": 44.4,
+        "occurrences": 4,
+        "hint_desc": "LOCK,PAD,OPERATION,6MM,40MM,17.2MM,BRS"
+      }
+    ]
+  },
+  "402": {
+    "sample_orders": 7,
+    "recommended_items": [
+      {
+        "item_code": "506000007",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "فصل/توصيل التيارعن عداد المشترك بإزالة القاطع / فيوز اوالموصلات (فصل فني)"
+      },
+      {
+        "item_code": "501010005",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "تركيب وتوصيل صندوق بأربع عدادات اى مقاس/نوع"
+      },
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "305010101",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "عمل وصلة مستقيمة كابل ج.منخفض <=185"
+      },
+      {
+        "item_code": "304010102",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "تمديدكابل رباعي ج.منخفض>185<=500"
+      },
+      {
+        "item_code": "505020002",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "توريد ماسورة بي في سي حتى ويشمل 3 بوصه لحماية كيبل على جدارعند الحاجة"
+      },
+      {
+        "item_code": "309010102",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "تركيب لوحة توزيع فرعية مصنوعة من الالياف الزجاجية بقاعدتها (الجزء السفلي)"
+      },
+      {
+        "item_code": "504020002",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "إزالة برواز معدني للعدادات"
+      },
+      {
+        "item_code": "307020001",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "تقييم الرش لمادتي أر سي 2 / أم سي 1"
+      },
+      {
+        "item_code": "305010302",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "تركيب نهاية طرفية كابل ج.منخفض رباعي >185"
+      },
+      {
+        "item_code": "304010101",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "تمديد كابل رباعي ج.منخفض <=185"
+      },
+      {
+        "item_code": "501010001",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "sample_orders": 7,
+        "hint_desc": "تركيب وتوصيل صندوق بعداد آحادي اى مقاس/نوع"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8111101",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "hint_desc": "COND,BR,CU,35SQMM,7STR,SOFT DRWN"
+      },
+      {
+        "material_code": "8202030",
+        "frequency_pct": 100.0,
+        "occurrences": 7,
+        "hint_desc": "CONNECTOR,LUG,35SQMM CU,1-13.2MM DIA HL"
+      },
+      {
+        "material_code": "8202053",
+        "frequency_pct": 85.7,
+        "occurrences": 6,
+        "hint_desc": "ROD,GRD,CUWLD STL,16MM DIA,1200MM LG"
+      },
+      {
+        "material_code": "8202189",
+        "frequency_pct": 85.7,
+        "occurrences": 6,
+        "hint_desc": "CONNECTOR,GRNDG,C,CU,100-125SQMMCU"
+      },
+      {
+        "material_code": "8402208",
+        "frequency_pct": 71.4,
+        "occurrences": 5,
+        "hint_desc": "METER,ESERV,DIG,WC,133/230/400V,10(100)A"
+      },
+      {
+        "material_code": "8122009",
+        "frequency_pct": 71.4,
+        "occurrences": 5,
+        "hint_desc": "CONNECTOR,LUG,185MM2 AL,(1)M12 BLT HL"
+      },
+      {
+        "material_code": "8421001",
+        "frequency_pct": 71.4,
+        "occurrences": 5,
+        "hint_desc": "BOX,M,1 CUST UP TO 150A,380V,OTDR"
+      },
+      {
+        "material_code": "8111006",
+        "frequency_pct": 57.1,
+        "occurrences": 4,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,185MM2,XLPE,UN"
+      },
+      {
+        "material_code": "8202054",
+        "frequency_pct": 57.1,
+        "occurrences": 4,
+        "hint_desc": "ROD,GRD,CUWLD STL,16MM DIA,2400MM LG"
+      },
+      {
+        "material_code": "8111005",
+        "frequency_pct": 57.1,
+        "occurrences": 4,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,70MM2,XLPE"
+      }
+    ]
+  },
+  "441": {
+    "sample_orders": 6,
+    "recommended_items": [
+      {
+        "item_code": "301010206",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "حفرمساركابل ج متوسط والردم بنفس نواتج الحفر لعدد (2) كابل تربة عادية/رملية مسفلته"
+      },
+      {
+        "item_code": "506000007",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "فصل/توصيل التيارعن عداد المشترك بإزالة القاطع / فيوز اوالموصلات (فصل فني)"
+      },
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "305010101",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "عمل وصلة مستقيمة كابل ج.منخفض <=185"
+      },
+      {
+        "item_code": "305020201",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "عمل وصلة مستقيمة انتقالية بين كابلين ثلاثي القلب مختلفي النوع 15ك.ف."
+      },
+      {
+        "item_code": "309020101",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "تركيب وحدة حلقات رئيسية/وحدة قياس لكبار المشتركين/مفاتيح تحويل آلية ج.متوسط"
+      },
+      {
+        "item_code": "304010102",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "تمديدكابل رباعي ج.منخفض>185<=500"
+      },
+      {
+        "item_code": "305020407",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "تركيب نهاية طرفية كوعية للفازة الواحدة ج.متوسط"
+      },
+      {
+        "item_code": "301010302",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "الحفر و اعادة الردم و الدك بنفس نواتج الحفر بالمتر المكعب في التربة العادية/الرملية المسفلتة"
+      },
+      {
+        "item_code": "307020001",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "تقييم الرش لمادتي أر سي 2 / أم سي 1"
+      },
+      {
+        "item_code": "305010302",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "تركيب نهاية طرفية كابل ج.منخفض رباعي >185"
+      },
+      {
+        "item_code": "306010004",
+        "frequency_pct": 100.0,
+        "occurrences": 6,
+        "sample_orders": 6,
+        "hint_desc": "كشط وإعادة السفلتة باستخدام الفرادة"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8202098",
+        "frequency_pct": 66.7,
+        "occurrences": 4,
+        "hint_desc": "CLAMP,GRD,BRZ,35-70SQMM CU,16MM DIA CWLD"
+      },
+      {
+        "material_code": "8202053",
+        "frequency_pct": 50.0,
+        "occurrences": 3,
+        "hint_desc": "ROD,GRD,CUWLD STL,16MM DIA,1200MM LG"
+      },
+      {
+        "material_code": "8202054",
+        "frequency_pct": 50.0,
+        "occurrences": 3,
+        "hint_desc": "ROD,GRD,CUWLD STL,16MM DIA,2400MM LG"
+      },
+      {
+        "material_code": "8111006",
+        "frequency_pct": 50.0,
+        "occurrences": 3,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,185MM2,XLPE,UN"
+      },
+      {
+        "material_code": "8114004",
+        "frequency_pct": 50.0,
+        "occurrences": 3,
+        "hint_desc": "CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE"
+      },
+      {
+        "material_code": "8111007",
+        "frequency_pct": 33.3,
+        "occurrences": 2,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,300MM2,XLPE"
+      },
+      {
+        "material_code": "8122011",
+        "frequency_pct": 33.3,
+        "occurrences": 2,
+        "hint_desc": "CONNECTOR,LUG,300MM2 AL,(1)M10 BLT HL"
+      },
+      {
+        "material_code": "8312001",
+        "frequency_pct": 33.3,
+        "occurrences": 2,
+        "hint_desc": "PILLAR,DIST,LV,400A,800X310X830MM"
+      },
+      {
+        "material_code": "8121010",
+        "frequency_pct": 33.3,
+        "occurrences": 2,
+        "hint_desc": "TERM KIT,STR,1KV,4X300MM2,AL"
+      },
+      {
+        "material_code": "8111101",
+        "frequency_pct": 33.3,
+        "occurrences": 2,
+        "hint_desc": "COND,BR,CU,35SQMM,7STR,SOFT DRWN"
+      }
+    ]
+  },
+  "442": {
+    "sample_orders": 2,
+    "recommended_items": [
+      {
+        "item_code": "201060004",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "توريد وتركيب ماسورة حماية بي في سي لكيبل قائم على عمود"
+      },
+      {
+        "item_code": "301010103",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "حفرمساركابل ج منخفض والردم بنفس نواتج الحفر لعدد من (1) الى (3 ) كابل تربة عادية/ رملية مسفلته"
+      },
+      {
+        "item_code": "301010206",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "حفرمساركابل ج متوسط والردم بنفس نواتج الحفر لعدد (2) كابل تربة عادية/رملية مسفلته"
+      },
+      {
+        "item_code": "506000007",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "فصل/توصيل التيارعن عداد المشترك بإزالة القاطع / فيوز اوالموصلات (فصل فني)"
+      },
+      {
+        "item_code": "501010005",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وتوصيل صندوق بأربع عدادات اى مقاس/نوع"
+      },
+      {
+        "item_code": "204010101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وشد كابل مجدول د.مفردة ج.منخفض اي مقاس"
+      },
+      {
+        "item_code": "202010101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "هيكلة عمود ج.منخفض وسطي/زاوية خفيفة/نهاية"
+      },
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "305010101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "عمل وصلة مستقيمة كابل ج.منخفض <=185"
+      },
+      {
+        "item_code": "501010002",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وتوصيل صندوق بعداد محول تيار/عداد بمحول تيار منفصل اى مقاس/نوع"
+      },
+      {
+        "item_code": "305020201",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "عمل وصلة مستقيمة انتقالية بين كابلين ثلاثي القلب مختلفي النوع 15ك.ف."
+      },
+      {
+        "item_code": "309020101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وحدة حلقات رئيسية/وحدة قياس لكبار المشتركين/مفاتيح تحويل آلية ج.متوسط"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8202235",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CONNECTOR,PG,AL,170SQMM,67.4SQMM,3-BOLTS"
+      },
+      {
+        "material_code": "8202094",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CLAMP,STRAIN,AA,14.31MMDIA,45KN,STRAIGHT"
+      },
+      {
+        "material_code": "8202200",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CONNECTOR,PG,AL,QUAIL/AW,2-BOLTS"
+      },
+      {
+        "material_code": "8202098",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CLAMP,GRD,BRZ,35-70SQMM CU,16MM DIA CWLD"
+      },
+      {
+        "material_code": "8202014",
+        "frequency_pct": 50.0,
+        "occurrences": 1,
+        "hint_desc": "BOLT,MACH,GS,20MM DIA,225MM LG,HEX"
+      },
+      {
+        "material_code": "8202012",
+        "frequency_pct": 50.0,
+        "occurrences": 1,
+        "hint_desc": "BOLT,MACH,GS,20MM DIA,60MM LG,HEX"
+      },
+      {
+        "material_code": "8202209",
+        "frequency_pct": 50.0,
+        "occurrences": 1,
+        "hint_desc": "CONNECTOR,PG,AL,MERLIN/AW,3-BOLTS"
+      },
+      {
+        "material_code": "8202026",
+        "frequency_pct": 50.0,
+        "occurrences": 1,
+        "hint_desc": "BRACKET,PHASE PLATE MTG,GS,40X20X30MM"
+      },
+      {
+        "material_code": "8202227",
+        "frequency_pct": 50.0,
+        "occurrences": 1,
+        "hint_desc": "BOLT,EYE,GS,20MM DIA,365MM LG,SHOULDER"
+      },
+      {
+        "material_code": "8202186",
+        "frequency_pct": 50.0,
+        "occurrences": 1,
+        "hint_desc": "LINK,EXTN,GS,CLEVIS-EYE,45KN,355MM LG"
+      }
+    ]
+  },
+  "460": {
+    "sample_orders": 1,
+    "recommended_items": [
+      {
+        "item_code": "201060004",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "توريد وتركيب ماسورة حماية بي في سي لكيبل قائم على عمود"
+      },
+      {
+        "item_code": "301010206",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "حفرمساركابل ج متوسط والردم بنفس نواتج الحفر لعدد (2) كابل تربة عادية/رملية مسفلته"
+      },
+      {
+        "item_code": "506000007",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "فصل/توصيل التيارعن عداد المشترك بإزالة القاطع / فيوز اوالموصلات (فصل فني)"
+      },
+      {
+        "item_code": "501010005",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "تركيب وتوصيل صندوق بأربع عدادات اى مقاس/نوع"
+      },
+      {
+        "item_code": "204010101",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "تركيب وشد كابل مجدول د.مفردة ج.منخفض اي مقاس"
+      },
+      {
+        "item_code": "202010101",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "هيكلة عمود ج.منخفض وسطي/زاوية خفيفة/نهاية"
+      },
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "305010101",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "عمل وصلة مستقيمة كابل ج.منخفض <=185"
+      },
+      {
+        "item_code": "501010002",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "تركيب وتوصيل صندوق بعداد محول تيار/عداد بمحول تيار منفصل اى مقاس/نوع"
+      },
+      {
+        "item_code": "305020201",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "عمل وصلة مستقيمة انتقالية بين كابلين ثلاثي القلب مختلفي النوع 15ك.ف."
+      },
+      {
+        "item_code": "309020101",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "تركيب وحدة حلقات رئيسية/وحدة قياس لكبار المشتركين/مفاتيح تحويل آلية ج.متوسط"
+      },
+      {
+        "item_code": "505010003",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "sample_orders": 1,
+        "hint_desc": "إعادة شد كابل خدمة هوائي قائم ج.منخفض أي مقاس/ نوع"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8202235",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "hint_desc": "CONNECTOR,PG,AL,170SQMM,67.4SQMM,3-BOLTS"
+      },
+      {
+        "material_code": "8202193",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "hint_desc": "GUARD,GUY,PVC-YELLOW,51MMWDX2440MMLG"
+      },
+      {
+        "material_code": "8202209",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "hint_desc": "CONNECTOR,PG,AL,MERLIN/AW,3-BOLTS"
+      },
+      {
+        "material_code": "8202217",
+        "frequency_pct": 100.0,
+        "occurrences": 1,
+        "hint_desc": "BOLT,MACH,GS,16MM DIA,165MM LG,HEX"
+      }
+    ]
+  },
+  "467": {
+    "sample_orders": 2,
+    "recommended_items": [
+      {
+        "item_code": "201060004",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "توريد وتركيب ماسورة حماية بي في سي لكيبل قائم على عمود"
+      },
+      {
+        "item_code": "301010206",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "حفرمساركابل ج متوسط والردم بنفس نواتج الحفر لعدد (2) كابل تربة عادية/رملية مسفلته"
+      },
+      {
+        "item_code": "506000007",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "فصل/توصيل التيارعن عداد المشترك بإزالة القاطع / فيوز اوالموصلات (فصل فني)"
+      },
+      {
+        "item_code": "501010005",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وتوصيل صندوق بأربع عدادات اى مقاس/نوع"
+      },
+      {
+        "item_code": "204010101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وشد كابل مجدول د.مفردة ج.منخفض اي مقاس"
+      },
+      {
+        "item_code": "202010101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "هيكلة عمود ج.منخفض وسطي/زاوية خفيفة/نهاية"
+      },
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "305010101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "عمل وصلة مستقيمة كابل ج.منخفض <=185"
+      },
+      {
+        "item_code": "501010002",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وتوصيل صندوق بعداد محول تيار/عداد بمحول تيار منفصل اى مقاس/نوع"
+      },
+      {
+        "item_code": "305020201",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "عمل وصلة مستقيمة انتقالية بين كابلين ثلاثي القلب مختلفي النوع 15ك.ف."
+      },
+      {
+        "item_code": "309020101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "تركيب وحدة حلقات رئيسية/وحدة قياس لكبار المشتركين/مفاتيح تحويل آلية ج.متوسط"
+      },
+      {
+        "item_code": "505010003",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "sample_orders": 2,
+        "hint_desc": "إعادة شد كابل خدمة هوائي قائم ج.منخفض أي مقاس/ نوع"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8101002",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "COND,BR,ACSR,MERLIN(336.4MCM)18AL,170MM2"
+      },
+      {
+        "material_code": "8202012",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "BOLT,MACH,GS,20MM DIA,60MM LG,HEX"
+      },
+      {
+        "material_code": "8111101",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "COND,BR,CU,35SQMM,7STR,SOFT DRWN"
+      },
+      {
+        "material_code": "8202189",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CONNECTOR,GRNDG,C,CU,100-125SQMMCU"
+      },
+      {
+        "material_code": "8351004",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "ARRESTER,SURGE,36KV,1320MM CRP,10KA"
+      },
+      {
+        "material_code": "8202081",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CHANNEL,FUSE CUTOUT,C125X65X65X6X2400MM"
+      },
+      {
+        "material_code": "8202098",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CLAMP,GRD,BRZ,35-70SQMM CU,16MM DIA CWLD"
+      },
+      {
+        "material_code": "8341003",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CUTOUT,FUSE,100A,33KV,825MM CRP"
+      },
+      {
+        "material_code": "8305010",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "SWITCH,DISC,OVRHD,ABS,60HZ FREQ,200KV"
+      },
+      {
+        "material_code": "8122009",
+        "frequency_pct": 100.0,
+        "occurrences": 2,
+        "hint_desc": "CONNECTOR,LUG,185MM2 AL,(1)M12 BLT HL"
+      }
+    ]
+  },
+  "801": {
+    "sample_orders": 22,
+    "recommended_items": [
+      {
+        "item_code": "506000007",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "فصل/توصيل التيارعن عداد المشترك بإزالة القاطع / فيوز اوالموصلات (فصل فني)"
+      },
+      {
+        "item_code": "501010005",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "تركيب وتوصيل صندوق بأربع عدادات اى مقاس/نوع"
+      },
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "305010101",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "عمل وصلة مستقيمة كابل ج.منخفض <=185"
+      },
+      {
+        "item_code": "501010002",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "تركيب وتوصيل صندوق بعداد محول تيار/عداد بمحول تيار منفصل اى مقاس/نوع"
+      },
+      {
+        "item_code": "304010102",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "تمديدكابل رباعي ج.منخفض>185<=500"
+      },
+      {
+        "item_code": "505020002",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "توريد ماسورة بي في سي حتى ويشمل 3 بوصه لحماية كيبل على جدارعند الحاجة"
+      },
+      {
+        "item_code": "309010102",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "تركيب لوحة توزيع فرعية مصنوعة من الالياف الزجاجية بقاعدتها (الجزء السفلي)"
+      },
+      {
+        "item_code": "504020002",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "إزالة برواز معدني للعدادات"
+      },
+      {
+        "item_code": "307020001",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "تقييم الرش لمادتي أر سي 2 / أم سي 1"
+      },
+      {
+        "item_code": "305010302",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "تركيب نهاية طرفية كابل ج.منخفض رباعي >185"
+      },
+      {
+        "item_code": "304010101",
+        "frequency_pct": 100.0,
+        "occurrences": 22,
+        "sample_orders": 22,
+        "hint_desc": "تمديد كابل رباعي ج.منخفض <=185"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8202053",
+        "frequency_pct": 90.9,
+        "occurrences": 20,
+        "hint_desc": "ROD,GRD,CUWLD STL,16MM DIA,1200MM LG"
+      },
+      {
+        "material_code": "8111101",
+        "frequency_pct": 90.9,
+        "occurrences": 20,
+        "hint_desc": "COND,BR,CU,35SQMM,7STR,SOFT DRWN"
+      },
+      {
+        "material_code": "8202030",
+        "frequency_pct": 90.9,
+        "occurrences": 20,
+        "hint_desc": "CONNECTOR,LUG,35SQMM CU,1-13.2MM DIA HL"
+      },
+      {
+        "material_code": "8402208",
+        "frequency_pct": 86.4,
+        "occurrences": 19,
+        "hint_desc": "METER,ESERV,DIG,WC,133/230/400V,10(100)A"
+      },
+      {
+        "material_code": "8122010",
+        "frequency_pct": 77.3,
+        "occurrences": 17,
+        "hint_desc": "CONNECTOR,LUG,70MM2 AL,(1)M12 BLT HL"
+      },
+      {
+        "material_code": "8202189",
+        "frequency_pct": 77.3,
+        "occurrences": 17,
+        "hint_desc": "CONNECTOR,GRNDG,C,CU,100-125SQMMCU"
+      },
+      {
+        "material_code": "8421001",
+        "frequency_pct": 72.7,
+        "occurrences": 16,
+        "hint_desc": "BOX,M,1 CUST UP TO 150A,380V,OTDR"
+      },
+      {
+        "material_code": "8371014",
+        "frequency_pct": 63.6,
+        "occurrences": 14,
+        "hint_desc": "BREAKER,CRCT,MC,750V,ABS POLE,70 A"
+      },
+      {
+        "material_code": "8111005",
+        "frequency_pct": 45.5,
+        "occurrences": 10,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,70MM2,XLPE"
+      },
+      {
+        "material_code": "8122009",
+        "frequency_pct": 45.5,
+        "occurrences": 10,
+        "hint_desc": "CONNECTOR,LUG,185MM2 AL,(1)M12 BLT HL"
+      }
+    ]
+  },
+  "802": {
+    "sample_orders": 11,
+    "recommended_items": [
+      {
+        "item_code": "307030001",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "إختبارهبوط الخرسانة مع قياس درجة الحرارة"
+      },
+      {
+        "item_code": "304010102",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تمديدكابل رباعي ج.منخفض>185<=500"
+      },
+      {
+        "item_code": "309010102",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تركيب لوحة توزيع فرعية مصنوعة من الالياف الزجاجية بقاعدتها (الجزء السفلي)"
+      },
+      {
+        "item_code": "307020001",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تقييم الرش لمادتي أر سي 2 / أم سي 1"
+      },
+      {
+        "item_code": "305010302",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تركيب نهاية طرفية كابل ج.منخفض رباعي >185"
+      },
+      {
+        "item_code": "304010101",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تمديد كابل رباعي ج.منخفض <=185"
+      },
+      {
+        "item_code": "306020002",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "توريد وتركيب بلاط أرصفة من نوع الانترلوك"
+      },
+      {
+        "item_code": "307040002",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تعيين نسبة الاسفلت والتدرج الحبيبي"
+      },
+      {
+        "item_code": "307040003",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "اختبارمارشال(الثبات...الفاقد في الثبات)"
+      },
+      {
+        "item_code": "301020001",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "حفردقيق مسار كابل ج.منخفض بعرض<=20سم عمق<=65سم"
+      },
+      {
+        "item_code": "307020002",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تقييم بلاط الأرصفة والبردورات"
+      },
+      {
+        "item_code": "309010515",
+        "frequency_pct": 100.0,
+        "occurrences": 11,
+        "sample_orders": 11,
+        "hint_desc": "تنفيذ عمليات تشغيلية من اجل اصدار تصاريح عمل على الجهد المنخفض"
+      }
+    ],
+    "common_materials": [
+      {
+        "material_code": "8111005",
+        "frequency_pct": 81.8,
+        "occurrences": 9,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,70MM2,XLPE"
+      },
+      {
+        "material_code": "8121009",
+        "frequency_pct": 45.5,
+        "occurrences": 5,
+        "hint_desc": "TERM KIT,STR,1KV,4X185MM2,AL"
+      },
+      {
+        "material_code": "8111006",
+        "frequency_pct": 45.5,
+        "occurrences": 5,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,185MM2,XLPE,UN"
+      },
+      {
+        "material_code": "8121008",
+        "frequency_pct": 36.4,
+        "occurrences": 4,
+        "hint_desc": "TERM KIT,STR,1KV,4X70MM2,AL"
+      },
+      {
+        "material_code": "8122009",
+        "frequency_pct": 36.4,
+        "occurrences": 4,
+        "hint_desc": "CONNECTOR,LUG,185MM2 AL,(1)M12 BLT HL"
+      },
+      {
+        "material_code": "8122010",
+        "frequency_pct": 27.3,
+        "occurrences": 3,
+        "hint_desc": "CONNECTOR,LUG,70MM2 AL,(1)M12 BLT HL"
+      },
+      {
+        "material_code": "8111007",
+        "frequency_pct": 18.2,
+        "occurrences": 2,
+        "hint_desc": "CABLE,PWR,600V/1KV,AL,4C,300MM2,XLPE"
+      },
+      {
+        "material_code": "8202054",
+        "frequency_pct": 18.2,
+        "occurrences": 2,
+        "hint_desc": "ROD,GRD,CUWLD STL,16MM DIA,2400MM LG"
+      },
+      {
+        "material_code": "8312001",
+        "frequency_pct": 18.2,
+        "occurrences": 2,
+        "hint_desc": "PILLAR,DIST,LV,400A,800X310X830MM"
+      },
+      {
+        "material_code": "8121010",
+        "frequency_pct": 18.2,
+        "occurrences": 2,
+        "hint_desc": "TERM KIT,STR,1KV,4X300MM2,AL"
+      }
+    ]
+  }
+}

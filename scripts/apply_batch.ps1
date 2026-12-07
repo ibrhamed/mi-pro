@@ -1,0 +1,497 @@
+# MI PRO - apply one batch of data steps (RN-048 / RN-050). Generalised from scripts\apply_phase1.ps1; the shared
+# helpers (log, dump check, clone load, BackupService backup) live in scripts\lib\apply_common.ps1 (one definition).
+#
+# Batch 1, in order:
+#   1. backup + restore test of the target DB (BackupService createBackup + verifyRestore, scripts\phase_compare.php backup)
+#   2. snapshot BEFORE (scripts\phase_snapshot.php)
+#   3. migration 015 (trench-row source columns + archive ext_key)
+#   4. migration 016 (RN-037 link external rows, 2021 price 901210000, rules V-44 / V-45)
+#   5. scripts\import_horus_review.php for order 262089911 from the reader's review file (read only, never moved;
+#      its SHA-256 must be the reviewed one)
+#   6. scripts\recalc_all.php --apply (orders with trench rows older than git are not recalculated - RN-059 §1; its
+#      gates decide: approved / delivered orders unchanged, every change above +-30 % (contractor or consultant), above
+#      50,000 SAR, or priced from a code with conflicting catalog rows has a reason from -Reasons; a failed gate rolls
+#      the recalculation back - the rules re-evaluation is committed on its own - and the batch exits with its code 3 / 4)
+#   7. snapshot AFTER
+#   8. report docs\reports\batch1_<db>_<mode>.md (before / after, orders 172 and 74, each step, recalc gates, the stored
+#      findings of 172 and 74 after the run)
+#
+# Batch 2 (RN-061 + the owner's decisions on order 172 only - owner scope 2026-12-07), same frame (1, 2, 7, 8 and every
+# guard below: -Confirm, -BatchCommit = HEAD with clean code folders, live stopped, pre-flight dry run, PROCESSLIST /
+# :8087, exit 7, the full rollback); its steps:
+#   3. migration 011 re-run (site-answer rows, RN-007 / RN-008): the one answer stored on live without its BOQ row sync
+#      (order 252042997 #4, Q-05, 2026-12-07 12:11 - «accept all suggested» stores the answer only; kept as is by review
+#      H-2, now audited) gets its row adopted (source calc_excel -> manual, a copy archived; the 011 report lists the
+#      row before / after). Money-neutral: GATE - order #4 contractor total must be 4,573,617.02 before the steps and
+#      after every step (else exit 1: nothing applied before the steps / FAILED after one - full rollback on live).
+#   4. migration 017 (wo_materials_archive / wo_qty_calc_rows_archive for review M12 + order 262089911 per
+#      docs\reports\order172_owner_decisions_batch2_spec.md §1 - every step checks the «before» value, else nothing is
+#      written; 172 must end at 1,099,961.74 / 74,293.66)
+#   4b. migration 018 (owner 2026-12-07: the four test lines added to #4 on live at 12:09 are archived - «إضافة
+#      اختبارية على live»; #4 goes 4,573,617.02 -> 4,573,114.02 and the money gate of #4 guards that figure from there)
+#   4c. migration 019 (owner: users.disabled_at + login_throttle, the trial accounts engineer1 / reviewer1 / approver1 /
+#      finance1 disabled - never deleted)
+#   5. scripts\recalc_all.php --apply (same gates; a gate on 172 needs -Reasons with expected_before / expected_after)
+#   -HorusFile is a batch-1 parameter only (batch 2 reads no review file).
+#
+#   dryrun : the target is mipro_preapply = a FRESH copy of mi_pro: byte-exact mysqldump of mi_pro (read only) restored
+#            into the check schema and compared table by table, then mipro_preapply loaded from that same verified file.
+#            Every step runs on mipro_preapply (never on mi_pro). Backups of the copy go to storage\backups\batch_dryrun
+#            (MIPRO_BACKUP_DIR), apart from the live backups. mipro_preapply is kept for inspection.
+#   apply  : LIVE mi_pro. Needs -Confirm "APPLY-MI_PRO" (exact) and -BatchCommit <sha> (the commit of this batch's code:
+#            the live copy must run it - or a descendant - before live is started on the changed DB). Before any write:
+#            (M6) the live server 127.0.0.1:8085 (D:\mi-pro-live) is STOPPED (scripts\Start-Live.ps1 -StopOnly - the same
+#                 way Start-Live / Deploy-Live stop it), so nobody writes to mi_pro while it is backed up and changed;
+#            (M1) PRE-FLIGHT: this script runs itself in -Mode dryrun with the same -Reasons / -HorusFile (a fresh copy of
+#                 mi_pro = mipro_preapply, migrations 015 / 016, the import, recalc_all with every gate) - anything but
+#                 exit 0 stops here, nothing is written on live, live is started again (DB untouched = status quo);
+#            (M6, MEDIUM 4) no other client on mi_pro: information_schema.PROCESSLIST WHERE DB = 'mi_pro' (except this
+#                 check's own connection) must be empty, and no server on 127.0.0.1:8087 (the UI copy D:\mi-pro-ui) whose
+#                 DB resolves to mi_pro (its config\config.php, else config.example.php; MIPRO_DB_NAME of a running
+#                 process cannot be read, so a config that defaults to mi_pro counts as mi_pro) - else exit 1, listed;
+#            then (1) BackupService backup + restore test, then the dump check - any failure aborts before a change; then
+#            the steps. After the steps started, the FULL ROLLBACK is printed (restore mi_pro from the backup + git -C
+#            <LiveRoot> checkout --detach <the live commit before> + Start-Live) - never a code-only rollback.
+#            Live after the run (HIGH H-A):
+#              - nothing written (aborted before the steps)   -> started again (old code, untouched DB);
+#              - steps failed (exit 1 / 3 / 4)                 -> stays STOPPED: restore first (full rollback), then start;
+#              - applied (exit 0 / 5) and `git -C <LiveRoot> merge-base --is-ancestor <BatchCommit> HEAD` succeeds
+#                                                              -> started again (Start-Live.ps1 verifies /login 200);
+#              - applied but the live copy does not have the batch code -> stays STOPPED on purpose:
+#                «live واقف عمداً. الجاي: scripts\Deploy-Live.ps1 -Commit <sha>» (Deploy-Live starts it, /login 200).
+#            Do not run it while the test suite runs (both use the mi_pro_restore_verify / check / mipro_preapply schemas).
+#
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode dryrun [-Reasons <json file>]
+#        powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode apply -Confirm "APPLY-MI_PRO" -BatchCommit <sha> [-Reasons <json file>]
+#        (-HorusFile <review json>: batch 1 only)
+# Output also goes to storage\logs\batch<N>_<mode>.log (UTF-8). Exit 0 = every step and gate passed; 3 / 4 = a recalc
+# gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
+# before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
+param(
+    [ValidateSet('1', '2')]
+    [string]$Batch,
+    [ValidateSet('dryrun', 'apply')]
+    [string]$Mode,
+    [string]$Confirm = '',
+    [string]$Reasons = '',
+    [string]$HorusFile = 'C:\Users\ibrha\Downloads\HORUS-262089911-review (1).json',
+    [string]$LiveRoot = 'D:\mi-pro-live',
+    [string]$BatchCommit = '',
+    [int]$UiPort = 8087
+)
+
+$ErrorActionPreference = 'Stop'
+$root     = Split-Path -Parent $PSScriptRoot
+$php      = 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe'
+$mysqlBin = 'C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin'
+$liveDb   = 'mi_pro'
+$copyDb   = 'mipro_preapply'
+$checkDb  = 'mipro_restore_check'
+$dbUser   = if ($env:MIPRO_DB_USER) { $env:MIPRO_DB_USER } else { 'root' }
+$auth     = @('-u', $dbUser)
+if ($env:MIPRO_DB_PASS) { $auth += "-p$($env:MIPRO_DB_PASS)" }
+$authStr  = $auth -join ' '
+$confirmText = 'APPLY-MI_PRO'
+# batch 1: the reviewed reader file (tests\fixtures\horus\262089911_rev2455.json has the same SHA-256)
+$horusWo  = '262089911'
+$horusSha = '7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d'
+
+if (-not $Batch) { throw 'Choose -Batch 1 or -Batch 2.' }
+$usesHorusFile = ($Batch -eq '1')   # batch 2 reads no review file (the -HorusFile parameter is ignored)
+if (-not $Mode) { throw 'Choose -Mode dryrun or -Mode apply.' }
+if ($Mode -eq 'apply' -and $Confirm -cne $confirmText) {
+    throw "Refused: apply mode changes the LIVE database $liveDb. Re-run with -Confirm `"$confirmText`" (exact text)."
+}
+$targetDb = if ($Mode -eq 'apply') { $liveDb } else { $copyDb }
+if ($Mode -eq 'dryrun' -and $targetDb -eq $liveDb) { throw 'The dry-run target must not be the live DB.' }
+if ($checkDb -eq $liveDb -or $checkDb -eq $targetDb) { throw 'The restore-check schema must be its own schema.' }
+if ($Reasons -ne '' -and -not (Test-Path $Reasons)) { throw "Reasons file not found: $Reasons" }
+$batchSha = $null
+$livePrev = $null
+if ($Mode -eq 'apply') {
+    # HIGH H-A: the commit of this batch's code - live is started on the changed DB only when it runs that code
+    if ($BatchCommit -eq '') { throw 'Refused: -Mode apply needs -BatchCommit <sha> (the commit of this batch; live is started again only when D:\mi-pro-live has it).' }
+    $batchSha = (& git -C $root rev-parse --verify --quiet "$BatchCommit^{commit}")
+    if ($LASTEXITCODE -ne 0 -or -not $batchSha) { throw "Refused: unknown commit -BatchCommit $BatchCommit." }
+    $batchSha = "$batchSha".Trim()
+    # H-1: the batch commit must be exactly the code that runs this apply - HEAD of this checkout, with no uncommitted
+    # change in the code folders - so an old sha (e.g. the live one) can never pass the live-has-the-batch check.
+    $headSha = "$(& git -C $root rev-parse HEAD)".Trim()
+    if ($headSha -ne $batchSha) { throw "Refused: -BatchCommit $batchSha is not HEAD of $root ($headSha). Commit the batch and pass that sha." }
+    $dirty = @(& git -C $root status --porcelain -- src scripts database templates public config tools)
+    if ($LASTEXITCODE -ne 0) { throw "Refused: git status failed in $root (exit $LASTEXITCODE) - cannot prove the batch commit is the running code." }
+    if ($dirty.Count -gt 0) { throw "Refused: uncommitted changes in the code folders of $root - the batch commit would not be the code that runs:`n$($dirty -join "`n")" }
+    $livePrev = "$(& git -C $LiveRoot rev-parse HEAD)".Trim()
+    if ($LASTEXITCODE -ne 0 -or $livePrev -eq '') { throw "Refused: cannot read the live copy's commit ($LiveRoot)." }
+}
+
+$logFile = Join-Path $root "storage\logs\batch${Batch}_$Mode.log"
+New-Item -ItemType Directory -Force (Split-Path $logFile) | Out-Null
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$logStream = New-Object System.IO.FileStream($logFile, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+$logWriter = New-Object System.IO.StreamWriter($logStream, $utf8)
+$logWriter.AutoFlush = $true
+. (Join-Path $PSScriptRoot 'lib\apply_common.ps1')
+
+$reportsDir = Join-Path $root 'docs\reports'
+New-Item -ItemType Directory -Force $reportsDir | Out-Null
+$dbTag = $targetDb.ToLower()
+$state = [ordered]@{
+    mode = $Mode; db = $targetDb; source_db = $liveDb; cloned_at = $null
+    title = $(if ($Mode -eq 'apply') { "Batch $Batch - apply on the live DB" } else { "Batch $Batch - dry run on a fresh copy of the live DB ($copyDb)" })
+    steps_source = $(if ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
+    focus_orders = $(if ($Batch -eq '1') { @(172, 74) } else { @(172, 74, 173, 4) })
+    started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
+    log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
+}
+Write-Log "MI PRO batch $Batch - mode=$Mode target=$targetDb $($state.started_at)"
+
+$savedDbName = $env:MIPRO_DB_NAME
+$savedBackupDir = $env:MIPRO_BACKUP_DIR
+$exitCode = 1
+$backupFile = $null
+$dumpFile = $null
+$stepsStarted = $false
+$liveStopped = $false
+$liveStopTried = $false
+$startLive = Join-Path $PSScriptRoot 'Start-Live.ps1'
+$deployLive = Join-Path $PSScriptRoot 'Deploy-Live.ps1'
+$startCmd = "powershell -ExecutionPolicy Bypass -File `"$startLive`" -LiveRoot `"$LiveRoot`""
+# MEDIUM 5: is anything listening on the live port now?
+function Test-LiveUp { return (@(Get-NetTCPConnection -LocalPort 8085 -State Listen -ErrorAction SilentlyContinue).Count -gt 0) }
+# HIGH H-A: does the live copy run the batch's code (the batch commit or a descendant)?
+function Test-LiveHasBatch {
+    $ErrorActionPreference = 'Continue'
+    & git -C $LiveRoot merge-base --is-ancestor $batchSha HEAD 2>$null
+    return ($LASTEXITCODE -eq 0)
+}
+# The FULL rollback (restore the DB + the live code it ran before + start) - never a code-only rollback.
+function Write-FullRollback {
+    Write-Log 'FULL ROLLBACK (all four, in order - never the code alone):'
+    Write-Log "  1) stop live:      powershell -ExecutionPolicy Bypass -File `"$startLive`" -LiveRoot `"$LiveRoot`" -StopOnly"
+    Write-Log "  2) restore $liveDb (cmd.exe; recreates the DB from the byte-exact, restore-checked dump):"
+    Write-Log "       `"$mysqlBin\mysql.exe`" $authStr -e `"DROP DATABASE ``$liveDb``; CREATE DATABASE ``$liveDb`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`""
+    Write-Log "       `"$mysqlBin\mysql.exe`" $authStr --default-character-set=utf8mb4 $liveDb < `"$dumpFile`""
+    Write-Log "     (BackupService copy of the same moment: $backupFile)"
+    Write-Log "  3) live code back: git -C `"$LiveRoot`" checkout --detach $livePrev"
+    Write-Log "  4) start live:     $startCmd"
+}
+# MEDIUM 4: other clients of mi_pro (except this check's own connection) and the UI server on $UiPort -> list of problems
+function Get-OtherDbClients {
+    $ErrorActionPreference = 'Continue'
+    $problems = New-Object System.Collections.Generic.List[string]
+    $q = "SELECT ID, USER, HOST, COMMAND, TIME, IFNULL(LEFT(REPLACE(INFO, CHAR(10), ' '), 80), '') FROM information_schema.PROCESSLIST WHERE DB = '$liveDb' AND ID <> CONNECTION_ID()"
+    $out = @(& "$mysqlBin\mysql.exe" @auth -N -B -e $q 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { $problems.Add("PROCESSLIST query failed: $($out -join ' ')"); return , $problems }
+    foreach ($l in $out) { if ($l.Trim() -ne '') { $problems.Add("connection on ${liveDb}: $($l -replace "`t", ' | ')") } }
+    foreach ($procId in @(Get-NetTCPConnection -LocalPort $UiPort -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)) {
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$procId"
+        $cl = if ($proc) { "$($proc.CommandLine)" } else { '' }
+        $uiDb = $liveDb   # unknown = assume mi_pro (MIPRO_DB_NAME of another process is not readable)
+        if ($cl -match '-t\s+"?([A-Za-z]:\\[^"\s]+?)\\public"?') {
+            $uiRoot = $Matches[1]
+            $cfg = Join-Path $uiRoot 'config\config.php'
+            if (-not (Test-Path -LiteralPath $cfg)) { $cfg = Join-Path $uiRoot 'config\config.example.php' }
+            if (Test-Path -LiteralPath $cfg) {
+                $txt = [System.IO.File]::ReadAllText($cfg)
+                if ($txt -match "'name'\s*=>\s*'([A-Za-z0-9_]+)'\s*,") { $uiDb = $Matches[1] }
+                elseif ($txt -match "'name'\s*=>\s*getenv\('MIPRO_DB_NAME'\)\s*\?:\s*'([A-Za-z0-9_]+)'") { $uiDb = $Matches[1] }
+            }
+        }
+        # The real DB name of the running server: an explicit $env:MIPRO_DB_NAME='x' set by the parent process that
+        # launched it (inherited by php.exe) wins over the config default. Anything else stays "assume mi_pro".
+        if ($proc -and $proc.ParentProcessId) {
+            $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.ParentProcessId)"
+            if ($parent -and "$($parent.CommandLine)" -match "\`$env:MIPRO_DB_NAME\s*=\s*['""]([A-Za-z0-9_]+)['""]") { $uiDb = $Matches[1] }
+        }
+        if ($uiDb -eq $liveDb) { $problems.Add("server on 127.0.0.1:$UiPort (pid $procId) uses $liveDb (config default; stop it for the apply: Stop-Process -Id $procId): $cl") }
+    }
+    return , $problems
+}
+try {
+    # --- batch 1: the reader's review file: read only, its content must be the reviewed one
+    if ($usesHorusFile) {
+        if (-not (Test-Path -LiteralPath $HorusFile)) { throw "Review file not found: $HorusFile" }
+        $fileSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $HorusFile).Hash.ToLower()
+        if ($fileSha -ne $horusSha) { throw "Review file SHA-256 $fileSha is not the reviewed $horusSha - nothing was run." }
+        Write-Log "Review file OK (read only): $HorusFile sha256=$fileSha"
+    }
+
+    if ($Mode -eq 'apply') {
+        # --- (M6) stop the live server first: nothing writes to mi_pro from here until the end
+        Write-Log "=== stop the live server (scripts\Start-Live.ps1 -StopOnly, $LiveRoot) - batch commit $batchSha, live now $livePrev ==="
+        $liveStopTried = $true
+        $r = Invoke-Logged 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $startLive, '-LiveRoot', $LiveRoot, '-StopOnly')
+        if ($r.Code -ne 0) { throw "Stopping the live server failed (exit $($r.Code)). Nothing was applied." }
+        $liveStopped = $true
+        # --- (M1) pre-flight: the whole batch as a dry run on a fresh copy, same reasons - must exit 0
+        Write-Log '=== pre-flight: the same batch in -Mode dryrun on a fresh copy of mi_pro (must exit 0) ==='
+        $pre = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Batch', $Batch, '-Mode', 'dryrun')
+        if ($usesHorusFile) { $pre += @('-HorusFile', $HorusFile) }
+        if ($Reasons -ne '') { $pre += @('-Reasons', $Reasons) }
+        $r = Invoke-Logged 'powershell' $pre
+        $state.notes += "- pre-flight (dry run on a fresh copy, same reasons): exit $($r.Code)"
+        if ($r.Code -ne 0) {
+            $state.result = "ABORTED: pre-flight dry run exit $($r.Code) - nothing was applied"
+            throw "Pre-flight dry run failed (exit $($r.Code), see storage\logs\batch${Batch}_dryrun.log). Nothing was applied on $liveDb."
+        }
+        Write-Log 'Pre-flight dry run: EXIT 0'
+        # --- (M6, MEDIUM 4) nobody else on mi_pro before the backup
+        Write-Log "=== other clients of $liveDb (PROCESSLIST) and the UI server on :$UiPort ==="
+        $others = Get-OtherDbClients
+        if ($others.Count -gt 0) {
+            foreach ($o in $others) { Write-Log "  BUSY: $o" }
+            $state.result = "ABORTED: other clients on $liveDb - nothing was applied"
+            throw "$($others.Count) other client(s) on $liveDb (listed above). Stop them, then re-run. Nothing was applied."
+        }
+        Write-Log "No other client on $liveDb."
+        Remove-Item Env:MIPRO_BACKUP_DIR -ErrorAction SilentlyContinue   # live backups go to storage\backups
+    } else {
+        $dryBackupDir = Join-Path $root 'storage\backups\batch_dryrun'
+        New-Item -ItemType Directory -Force $dryBackupDir | Out-Null
+        $env:MIPRO_BACKUP_DIR = $dryBackupDir
+        # --- a fresh copy of mi_pro: verified dump (mi_pro only read), then mipro_preapply loaded from that same file
+        $dump = Invoke-DumpCheck $liveDb "batch${Batch}_dryrun"
+        $state.dump = [ordered]@{ ok = $dump.ok; file = $dump.file; sha256 = $dump.sha256; check_db = $dump.check_db; detail = $dump.detail }
+        if (-not $dump.ok) { throw "Dump check failed: $($dump.detail)" }
+        Import-DumpInto $targetDb $dump
+        $state.cloned_at = Get-Now
+    }
+    $env:MIPRO_DB_NAME = $targetDb
+
+    # --- (1) backup + restore test of the target
+    Write-Log "=== (1) backup of $targetDb (BackupService createBackup + verifyRestore) ==="
+    $bk = Invoke-PhaseBackup "batch $Batch ($Mode)"
+    $backupFile = $bk.file
+    $state.backup = [ordered]@{ file = $backupFile; sha256 = $bk.sha256; verify_report = $bk.verify_report }
+    if (-not $bk.ok -or $bk.db -ne $targetDb) {
+        $state.result = 'ABORTED: backup or restore test failed - nothing was applied'
+        throw "Backup/restore verification failed (exit $($bk.code)). Nothing was applied."
+    }
+    Write-Log "BackupService backup OK: $backupFile"
+    if ($Mode -eq 'apply') {
+        $dump = Invoke-DumpCheck $liveDb "batch${Batch}_apply"
+        $state.dump = [ordered]@{ ok = $dump.ok; file = $dump.file; sha256 = $dump.sha256; check_db = $dump.check_db; detail = $dump.detail }
+        if (-not $dump.ok) {
+            $state.result = 'ABORTED: mysqldump restore check failed - nothing was applied'
+            throw "Dump check failed: $($dump.detail). Nothing was applied."
+        }
+        $dumpFile = $dump.file
+    }
+
+    # --- (2) snapshot BEFORE
+    $snapBefore = Join-Path $reportsDir "batch${Batch}_${dbTag}_${Mode}_before_snapshot.md"
+    $snapAfter  = Join-Path $reportsDir "batch${Batch}_${dbTag}_${Mode}_after_snapshot.md"
+    Write-Log "=== (2) snapshot BEFORE on $targetDb ==="
+    $r = Invoke-Logged $php @((Join-Path $root 'scripts\phase_snapshot.php'), "batch $Batch $Mode before", $snapBefore)
+    if ($r.Code -ne 0) { $state.result = 'ABORTED: snapshot BEFORE failed - nothing was applied'; throw 'Snapshot BEFORE failed. Nothing was applied.' }
+
+    # --- (3..6) the steps, in order; stop on the first failure
+    $recalcLabel = "batch${Batch}_${dbTag}_${Mode}"
+    $recalcArgs = @('--apply', "--db=$targetDb", "--confirm=$confirmText", "--backup-verified=$backupFile", "--label=$recalcLabel")
+    if ($Reasons -ne '') { $recalcArgs += "--reasons=$Reasons" }
+    if ($Batch -eq '1') {
+        $steps = @(
+            @{ name = 'migration 015'; file = 'database\migrations\015_trench_row_source.php'; args = @() },
+            @{ name = 'migration 016'; file = 'database\migrations\016_rn037_link_external_rows.php'; args = @() },
+            @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+    } else {
+        $steps = @(
+            @{ name = 'migration 011 (re-run)'; file = 'database\migrations\011_site_answer_rows.php'; args = @() },
+            @{ name = 'migration 017'; file = 'database\migrations\017_batch2_archive_tables_order172.php'; args = @() },
+            @{ name = 'migration 018'; file = 'database\migrations\018_archive_test_rows_order4.php'; args = @() },
+            @{ name = 'migration 019'; file = 'database\migrations\019_account_lock_login_throttle.php'; args = @() },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+    }
+    # Money gate of this batch (batch 2: #4 252042997): «contractor / consultant» must equal the expected figures before
+    # the steps (else nothing is applied) and after every step (else the batch stops there - FAILED, full rollback on
+    # live). 'changedBy' = the one step that moves them (018 archives the 4 test lines): from that step on the expected
+    # figures are 'then'. Read straight from the target DB.
+    $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; totals = '4573617.02 / 548819.91'; changedBy = 'migration 018'; then = '4573114.02 / 548773.69' }) } else { @() })
+    $readTotal = {
+        param([int]$oid)
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        if ($LASTEXITCODE -ne 0 -or $v.Count -ne 1) { return "ERROR($($v -join ' '))" }
+        return $v[0]
+    }
+    # Scope gate (batch 2, review MEDIUM 2): the 011 re-run walks every order, so ANY order other than #172 whose totals
+    # or status differ from before the steps stops the batch (#4: status here, its totals by the money gate above and by
+    # migration 018). Empty list = gate off (batch 1).
+    $readOthers = {
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id = 4, 'money-gate', contractor_total), IF(id = 4, 'money-gate', consultant_total) FROM work_orders WHERE id <> 172 ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
+        return , $v
+    }
+    $othersBefore = $null
+    if ($Batch -eq '2') {
+        $othersBefore = & $readOthers
+        Write-Log "GATE scope: $($othersBefore.Count) orders other than #172 recorded before the steps"
+    }
+    foreach ($mn in $moneyNeutral) {
+        $got = & $readTotal $mn.id
+        Write-Log "GATE money #$($mn.id) $($mn.wo) before the steps: totals=$got (expected $($mn.totals))"
+        if ($got -ne $mn.totals) {
+            $state.result = "ABORTED: order #$($mn.id) $($mn.wo) totals $got are not the expected $($mn.totals) - nothing was applied"
+            throw "Money gate: order #$($mn.id) totals $got <> expected $($mn.totals). Nothing was applied."
+        }
+        $state.notes += "- gate money #$($mn.id) ($($mn.wo)): before the steps $got = expected $($mn.totals)"
+    }
+    Write-Log "=== (3..6) steps on $targetDb ==="
+    $failedStep = $null
+    $gateCode = 0
+    $stepsStarted = $true
+    $n = 0
+    foreach ($step in $steps) {
+        $n++
+        Write-Log "--- step $n/$($steps.Count): $($step.name) ---"
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-Logged $php (@((Join-Path $root $step.file)) + $step.args)
+        $sw.Stop()
+        $summary = ($r.Lines | Where-Object { $_ -match '^(APPLIED|IMPORTED|DRY-RUN|RECALC|REFUSED|FAIL)' } | Select-Object -Last 1)
+        $report = ''
+        $rl = $r.Lines | Where-Object { $_ -match '^report: (.+)$' } | Select-Object -Last 1
+        if ($rl -and $rl -match '^report: (.+)$') {
+            $report = $Matches[1].Trim()
+            if (Test-Path $report) { $report = (Resolve-Path $report).Path } else { Write-Log "WARNING: step report not found: $report" }
+        }
+        $state.steps += [ordered]@{ step = $step.name; exit = $r.Code; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1); summary = "$summary"; report = $report }
+        Write-Log "--- step $n EXIT $($r.Code) ($([math]::Round($sw.Elapsed.TotalSeconds, 1))s)$(if ($report) { " report: $report" }) ---"
+        if ($step.name -eq 'recalc_all') {
+            $state.notes += "- recalc_all: ``$summary``"
+            if ($r.Code -eq 3 -or $r.Code -eq 4) {
+                $gateCode = $r.Code
+                $state.notes += "- **recalc gate failed (exit $($r.Code))** - the recalculation was rolled back; the report lists the orders: ``$report``"
+                continue
+            }
+        }
+        if ($r.Code -ne 0) { $failedStep = $step.name; break }
+        $mnFail = $null
+        foreach ($mn in $moneyNeutral) {
+            if ($mn.changedBy -eq $step.name) { $mn.totals = $mn.then }
+            $got = & $readTotal $mn.id
+            Write-Log "GATE money #$($mn.id) $($mn.wo) after $($step.name): totals=$got (expected $($mn.totals))"
+            if ($got -ne $mn.totals) { $mnFail = "$($step.name): order #$($mn.id) $($mn.wo) totals $got <> expected $($mn.totals) (money gate)" }
+        }
+        if ($mnFail) { $failedStep = $mnFail; $state.notes += "- **gate money FAILED** after $mnFail"; break }
+        if ($null -ne $othersBefore) {
+            $moved = @(Compare-Object -ReferenceObject $othersBefore -DifferenceObject (& $readOthers))
+            if ($moved.Count -gt 0) {
+                $failedStep = "$($step.name): $($moved.Count) order row(s) other than #172 changed (scope gate): $(($moved | Select-Object -First 10 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject -replace "`t", ' ')" }) -join '; ')"
+                Write-Log "GATE scope FAILED: $failedStep"
+                $state.notes += "- **gate scope FAILED** after $failedStep"
+                break
+            }
+            Write-Log "GATE scope after $($step.name): no order other than #172 changed"
+        }
+    }
+    if (-not $failedStep) {
+        foreach ($mn in $moneyNeutral) { $state.notes += "- gate money #$($mn.id) ($($mn.wo)): as expected after every step, ends at $($mn.totals) (OK)" }
+        if ($null -ne $othersBefore) { $state.notes += "- gate scope: $($othersBefore.Count) orders other than #172 unchanged (totals + status) after every step (OK)" }
+    }
+    foreach ($s in ($steps | Select-Object -Skip $state.steps.Count)) { $state.steps += [ordered]@{ step = $s.name; exit = 'not run'; seconds = ''; summary = ''; report = '' } }
+
+    # --- (7) snapshot AFTER
+    Write-Log "=== (7) snapshot AFTER on $targetDb ==="
+    $r = Invoke-Logged $php @((Join-Path $root 'scripts\phase_snapshot.php'), "batch $Batch $Mode after", $snapAfter)
+    $snapOk = ($r.Code -eq 0)
+
+    # the stored findings of the focus orders after the run (code | severity | title | message)
+    foreach ($fid in $state.focus_orders) {
+        $w = Invoke-Logged $php @((Join-Path $root 'scripts\phase_compare.php'), 'warnings', "$fid")
+        $state.notes += ''
+        $state.notes += "### Findings of order #$fid after the run"
+        $state.notes += ''
+        $rows = @($w.Lines | Where-Object { $_ -like 'WARNING_ROW=*' } | ForEach-Object { $_.Substring(12) })
+        if ($rows.Count -eq 0) { $state.notes += '- none' } else { foreach ($wr in $rows) { $state.notes += "- $wr" } }
+    }
+
+    if ($failedStep) {
+        $state.result = "FAILED at $failedStep - the steps before it were applied"
+        $exitCode = 1
+    } elseif (-not $snapOk) {
+        $state.result = 'steps OK, snapshot AFTER failed'
+        $exitCode = 1
+    } elseif ($gateCode -ne 0) {
+        $state.result = "steps OK, recalc gate failed (exit $gateCode) - recalculation rolled back"
+        $exitCode = $gateCode
+    } else {
+        $state.result = 'OK - every step exited 0 and the recalc gates passed'
+        $exitCode = 0
+    }
+    $state.finished_at = Get-Now
+
+    # --- (8) before/after report
+    if ($snapOk) {
+        $stepsJson = Join-Path $root "storage\logs\batch${Batch}_${Mode}_steps.json"
+        [System.IO.File]::WriteAllText($stepsJson, ($state | ConvertTo-Json -Depth 5), $utf8)
+        $out = Join-Path $reportsDir "batch${Batch}_${dbTag}_$Mode.md"
+        Write-Log "=== (8) report ==="
+        $r = Invoke-Logged $php @((Join-Path $root 'scripts\phase_compare.php'), 'compare', $snapBefore, $snapAfter, $stepsJson, $out)
+        if ($r.Code -ne 0) {
+            Write-Log 'WARNING: writing the before/after report failed (the data steps are not affected).'
+            if ($exitCode -eq 0) { $exitCode = 5 }
+        }
+    }
+    Write-Log "RESULT: $($state.result)"
+} catch {
+    Write-Log "ERROR: $($_.Exception.Message)"
+    $exitCode = 1
+} finally {
+    if ($Mode -eq 'apply' -and $stepsStarted) {
+        Write-Log ''
+        if ($exitCode -eq 0) {
+            Write-Log "Applied on $liveDb (exit 0). Backups taken before any step:"
+        } elseif ($exitCode -eq 5) {
+            Write-Log "Every data step and gate passed on $liveDb; only the before/after report failed - no restore needed. Backups taken before any step:"
+        } else {
+            Write-Log "LIVE DB $liveDb may be partially changed (exit $exitCode). Backups taken before any step:"
+        }
+        Write-Log "  mysqldump (byte-exact, restore-checked): $dumpFile"
+        Write-Log "  BackupService: $backupFile"
+        Write-FullRollback
+    }
+    if ($Mode -eq 'apply' -and $liveStopTried) {
+        $start = $false
+        if (-not $liveStopped) {
+            # MEDIUM 5: the stop itself failed - say what state live is in and how to start it
+            if (Test-LiveUp) {
+                Write-Log "The live server could not be stopped and is still listening on 127.0.0.1:8085 - nothing was applied."
+            } else {
+                Write-Log "LIVE IS DOWN: the stop failed half-way and nothing listens on 127.0.0.1:8085 - nothing was applied. Start it: $startCmd"
+            }
+        } elseif (-not $stepsStarted) {
+            Write-Log "Nothing was written on $liveDb - the live server is started again on its own code ($livePrev)."
+            $start = $true
+        } elseif ($exitCode -ne 0 -and $exitCode -ne 5) {
+            Write-Log "The live server stays STOPPED until $liveDb is restored (FULL ROLLBACK above) or the result is accepted. Then: $startCmd"
+        } elseif (Test-LiveHasBatch) {
+            Write-Log "The live copy runs the batch code ($batchSha is an ancestor of $LiveRoot HEAD) - starting it."
+            $start = $true
+        } else {
+            Write-Log "live واقف عمداً. الجاي: scripts\Deploy-Live.ps1 -Commit $batchSha"
+            Write-Log "  ($LiveRoot is on $livePrev, which does not contain the batch commit ${batchSha}: its old code must not serve the changed $liveDb."
+            Write-Log "   powershell -ExecutionPolicy Bypass -File `"$deployLive`" -Commit $batchSha  -> checks out the commit and starts live, /login 200."
+            Write-Log '   If the batch must be undone instead: the FULL ROLLBACK above.)'
+            if ($exitCode -eq 0) { $exitCode = 7 }   # applied OK, live deliberately left stopped (Deploy-Live is next)
+        }
+        if ($start) {
+            Write-Log "=== start the live server again (scripts\Start-Live.ps1, $LiveRoot) ==="
+            $r = Invoke-Logged 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $startLive, '-LiveRoot', $LiveRoot)
+            if ($r.Code -ne 0) {
+                Write-Log "ERROR: the live server did not start (exit $($r.Code)). Start it by hand: $startCmd"
+                if ($exitCode -eq 0 -or $exitCode -eq 5) { $exitCode = 6 }
+            }
+        }
+        if (-not (Test-LiveUp)) { Write-Log "LIVE STATE: nothing listens on 127.0.0.1:8085 now." }
+    }
+    if ($Mode -eq 'dryrun') { Write-Log "Dry-run DB $copyDb kept for inspection." }
+    if ($null -ne $savedDbName) { $env:MIPRO_DB_NAME = $savedDbName } else { Remove-Item Env:MIPRO_DB_NAME -ErrorAction SilentlyContinue }
+    if ($null -ne $savedBackupDir) { $env:MIPRO_BACKUP_DIR = $savedBackupDir } else { Remove-Item Env:MIPRO_BACKUP_DIR -ErrorAction SilentlyContinue }
+    Write-Log "=== EXIT $exitCode ==="
+    $logWriter.Dispose()
+}
+exit $exitCode

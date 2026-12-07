@@ -1,0 +1,16 @@
+# MI PRO — Git Ignore (No secrets, uploads, or backups in git)
+.env
+config/config.php
+storage/uploads/
+storage/backups/
+storage/reports/daily_brief_*.json
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+storage/test_backups/
+storage/logs/*.json
+
+# RN-036: WhatsApp export chat (phone numbers / personal data) — never commit
+docs/reviewer/wa_sahly_teams_chat.txt
+docs/reviewer/wa_sahly_teams_chat_copy.txt

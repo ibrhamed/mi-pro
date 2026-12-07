@@ -1,0 +1,487 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use Throwable;
+
+/**
+ * Unified Rule Registry (Stage 3 — Spec §3 & §8).
+ * Single DB-backed registry for K/T/V/S/Q/G rules with backward-compatible aliases,
+ * mandatory source_ref enforcement (unreferenced rules -> Class C), immutable version history
+ * (rule_versions), and non-silent recalculation proposals for open orders only.
+ */
+final class RuleRegistry
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    /**
+     * Ensures the rules table is populated with the full canonical SEC + MI PRO rule set.
+     * Idempotent: never overwrites user-edited versions of existing rules.
+     */
+    public function ensureSeeded(): void
+    {
+        $cnt = (int)$this->pdo->query('SELECT COUNT(*) FROM rules')->fetchColumn();
+        if ($cnt > 0) {
+            return;
+        }
+        $this->seedDefaultRules();
+    }
+
+    /**
+     * Seeds all canonical rules (K-01..K-07, T-01..T-06, V-01..V-34, S-01..S-12, Q-01..Q-15, G-01..G-03)
+     * plus initial v1 entries in rule_versions.
+     */
+    public function seedDefaultRules(): int
+    {
+        $defs = self::canonicalDefinitions();
+        $insRule = $this->pdo->prepare("
+            INSERT IGNORE INTO rules (
+                rule_id, aliases, kind, title, inputs_json, formula, scope_json,
+                severity, confidence_tier, tolerance, source_ref, current_version,
+                effective_from, fix_actions_json, is_active
+            ) VALUES (
+                :rule_id, :aliases, :kind, :title, :inputs_json, :formula, :scope_json,
+                :severity, :tier, :tolerance, :source_ref, 1,
+                CURDATE(), :fix_actions_json, :is_active
+            )
+        ");
+        $insVer = $this->pdo->prepare("
+            INSERT IGNORE INTO rule_versions (
+                rule_id, version_no, formula, tolerance, severity, source_ref, change_note
+            ) VALUES (
+                :rule_id, 1, :formula, :tolerance, :severity, :source_ref, 'الإصدار التأسيسي الموحد v1'
+            )
+        ");
+
+        $inserted = 0;
+        foreach ($defs as $d) {
+            $sourceRef = trim((string)($d['source_ref'] ?? ''));
+            $tier = (string)($d['tier'] ?? 'A');
+            // Spec §3 mandatory governance: any rule without an official reference is capped at Class C
+            if ($sourceRef === '' || str_contains($sourceRef, 'بلا مرجع')) {
+                $tier = 'C';
+            }
+
+            $insRule->execute([
+                ':rule_id'          => $d['rule_id'],
+                ':aliases'          => $d['aliases'] ?? '',
+                ':kind'             => $d['kind'],
+                ':title'            => $d['title'],
+                ':inputs_json'      => json_encode($d['inputs'] ?? [], JSON_UNESCAPED_UNICODE),
+                ':formula'          => $d['formula'] ?? '',
+                ':scope_json'       => json_encode($d['scope'] ?? ['contracts' => ['2021', '2026'], 'wo_types' => ['*']], JSON_UNESCAPED_UNICODE),
+                ':severity'         => $d['severity'] ?? 'warning',
+                ':tier'             => $tier,
+                ':tolerance'        => $d['tolerance'] ?? null,
+                ':source_ref'       => $sourceRef,
+                ':fix_actions_json' => json_encode($d['fix_actions'] ?? [], JSON_UNESCAPED_UNICODE),
+                ':is_active'        => isset($d['is_active']) ? (int)$d['is_active'] : 1,
+            ]);
+            if ($insRule->rowCount() > 0) {
+                $inserted++;
+            }
+            $insVer->execute([
+                ':rule_id'    => $d['rule_id'],
+                ':formula'    => $d['formula'] ?? '',
+                ':tolerance'  => $d['tolerance'] ?? null,
+                ':severity'   => $d['severity'] ?? 'warning',
+                ':source_ref' => $sourceRef,
+            ]);
+        }
+
+        return $inserted;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listAll(?string $prefixOrKind = null): array
+    {
+        $this->ensureSeeded();
+        if ($prefixOrKind !== null && $prefixOrKind !== '' && $prefixOrKind !== 'all') {
+            if (in_array($prefixOrKind, ['derivation', 'validation', 'suggestion', 'question', 'gate'], true)) {
+                $stmt = $this->pdo->prepare('SELECT * FROM rules WHERE kind = :k ORDER BY rule_id ASC');
+                $stmt->execute([':k' => $prefixOrKind]);
+                return $stmt->fetchAll();
+            }
+            $stmt = $this->pdo->prepare('SELECT * FROM rules WHERE rule_id LIKE :p ORDER BY rule_id ASC');
+            $stmt->execute([':p' => strtoupper($prefixOrKind) . '-%']);
+            return $stmt->fetchAll();
+        }
+        return $this->pdo->query('SELECT * FROM rules ORDER BY FIELD(LEFT(rule_id,1), "K","T","V","S","Q","G"), rule_id ASC')->fetchAll();
+    }
+
+    /**
+     * Finds a rule by either its canonical rule_id (e.g. K-06, V-10) OR any legacy alias (e.g. D-06, D-10, R-07).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByIdOrAlias(string $code): ?array
+    {
+        $this->ensureSeeded();
+        $norm = strtoupper(trim($code));
+        if ($norm === '') {
+            return null;
+        }
+        $stmt = $this->pdo->prepare("
+            SELECT * FROM rules
+            WHERE UPPER(rule_id) = :c1
+               OR FIND_IN_SET(:c2, REPLACE(UPPER(aliases), ' ', '')) > 0
+            LIMIT 1
+        ");
+        $stmt->execute([':c1' => $norm, ':c2' => $norm]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    public function getTolerance(string $ruleId, float $default = 0.03): float
+    {
+        $rule = $this->findByIdOrAlias($ruleId);
+        if ($rule !== null && $rule['tolerance'] !== null && is_numeric($rule['tolerance'])) {
+            return (float)$rule['tolerance'];
+        }
+        return $default;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listVersions(string $ruleId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT rv.*, u.name AS actor_name
+            FROM rule_versions rv
+            LEFT JOIN users u ON u.id = rv.changed_by
+            WHERE rv.rule_id = :rid
+            ORDER BY rv.version_no DESC
+        ");
+        $stmt->execute([':rid' => strtoupper(trim($ruleId))]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Publishes a new immutable version of a rule (admin / rule_owner only)
+     * and generates non-silent recalculation proposals (قديم ← جديد) for ALL OPEN orders only.
+     * Approved orders are NEVER modified or proposed for recalc (AC-08).
+     *
+     * @param array<string, mixed> $changes
+     * @return array{rule_id:string,from_version:int,to_version:int,proposals_created:int,skipped_approved:int}
+     */
+    public function publishNewVersion(
+        string $ruleId,
+        array $changes,
+        int $actorId,
+        string $actorName,
+        ?AuditLogger $audit = null
+    ): array {
+        $this->ensureSeeded();
+        $rule = $this->findByIdOrAlias($ruleId);
+        if ($rule === null) {
+            throw new \RuntimeException("القاعدة غير موجودة في السجل: {$ruleId}");
+        }
+
+        $canonicalId = (string)$rule['rule_id'];
+        $fromVer = (int)$rule['current_version'];
+        $toVer = $fromVer + 1;
+
+        $newFormula   = isset($changes['formula']) ? trim((string)$changes['formula']) : (string)$rule['formula'];
+        $newSeverity  = isset($changes['severity']) && in_array((string)$changes['severity'], ['block_approve', 'block_155', 'warning', 'info'], true)
+            ? (string)$changes['severity']
+            : (string)$rule['severity'];
+        $newSourceRef = isset($changes['source_ref']) ? trim((string)$changes['source_ref']) : (string)$rule['source_ref'];
+        $newTolerance = array_key_exists('tolerance', $changes)
+            ? ($changes['tolerance'] === '' || $changes['tolerance'] === null ? null : round((float)$changes['tolerance'], 4))
+            : ($rule['tolerance'] !== null ? (float)$rule['tolerance'] : null);
+        $newActive    = array_key_exists('is_active', $changes) ? (int)((bool)$changes['is_active']) : (int)$rule['is_active'];
+        $changeNote   = trim((string)($changes['change_note'] ?? 'تحديث القاعدة من لوحة سجل القواعد'));
+
+        // Enforce mandatory reference governance: missing source_ref forces Class C
+        $newTier = isset($changes['confidence_tier']) && in_array((string)$changes['confidence_tier'], ['A', 'B', 'C', 'D'], true)
+            ? (string)$changes['confidence_tier']
+            : (string)$rule['confidence_tier'];
+        if ($newSourceRef === '' || str_contains($newSourceRef, 'بلا مرجع')) {
+            $newTier = 'C';
+        }
+
+        $diffPayload = [
+            'rule_id'     => $canonicalId,
+            'title'       => (string)$rule['title'],
+            'from_ver'    => $fromVer,
+            'to_ver'      => $toVer,
+            'old_formula' => (string)$rule['formula'],
+            'new_formula' => $newFormula,
+            'old_tol'     => $rule['tolerance'],
+            'new_tol'     => $newTolerance,
+            'old_sev'     => (string)$rule['severity'],
+            'new_sev'     => $newSeverity,
+            'change_note' => $changeNote,
+        ];
+
+        $proposalsCreated = 0;
+        $skippedApproved = (int)$this->pdo->query("SELECT COUNT(*) FROM work_orders WHERE status = 'approved' AND deleted_at IS NULL")->fetchColumn();
+
+        $this->pdo->beginTransaction();
+        try {
+            $upd = $this->pdo->prepare("
+                UPDATE rules
+                SET formula = :formula,
+                    tolerance = :tol,
+                    severity = :sev,
+                    confidence_tier = :tier,
+                    source_ref = :sref,
+                    is_active = :active,
+                    current_version = :ver,
+                    updated_by = :uid
+                WHERE rule_id = :rid
+            ");
+            $upd->execute([
+                ':formula' => $newFormula,
+                ':tol'     => $newTolerance,
+                ':sev'     => $newSeverity,
+                ':tier'    => $newTier,
+                ':sref'    => $newSourceRef,
+                ':active'  => $newActive,
+                ':ver'     => $toVer,
+                ':uid'     => $actorId,
+                ':rid'     => $canonicalId,
+            ]);
+
+            $insV = $this->pdo->prepare("
+                INSERT INTO rule_versions (rule_id, version_no, formula, tolerance, severity, source_ref, change_note, changed_by)
+                VALUES (:rid, :ver, :formula, :tol, :sev, :sref, :note, :uid)
+            ");
+            $insV->execute([
+                ':rid'     => $canonicalId,
+                ':ver'     => $toVer,
+                ':formula' => $newFormula,
+                ':tol'     => $newTolerance,
+                ':sev'     => $newSeverity,
+                ':sref'    => $newSourceRef,
+                ':note'    => Helpers::strSub($changeNote, 0, 500),
+                ':uid'     => $actorId,
+            ]);
+
+            // Generate recalculation proposals for OPEN orders only (never silent recalculation, never touch approved orders!)
+            // (BOQ work only: header-only OLAP rows have no BOQ to recalculate)
+            $openOrders = $this->pdo->query("
+                SELECT id FROM work_orders
+                WHERE status <> 'approved' AND deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql() . "
+                ORDER BY id DESC
+            ")->fetchAll(PDO::FETCH_COLUMN);
+
+            $insProp = $this->pdo->prepare("
+                INSERT INTO wo_rule_recalc_proposals (
+                    work_order_id, rule_id, from_version, to_version, diff_json, status
+                ) VALUES (
+                    :wo, :rid, :fv, :tv, :diff, 'pending'
+                )
+            ");
+            $diffJson = json_encode($diffPayload, JSON_UNESCAPED_UNICODE);
+            foreach ($openOrders as $woId) {
+                $insProp->execute([
+                    ':wo'   => (int)$woId,
+                    ':rid'  => $canonicalId,
+                    ':fv'   => $fromVer,
+                    ':tv'   => $toVer,
+                    ':diff' => $diffJson,
+                ]);
+                $proposalsCreated++;
+            }
+
+            $this->pdo->commit();
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        $audit?->log(null, 'rule.version_published', $actorId, $actorName, [
+            'rule_id' => $canonicalId,
+            'version' => $fromVer,
+            'formula' => (string)$rule['formula'],
+            'tol'     => $rule['tolerance'],
+        ], [
+            'rule_id'           => $canonicalId,
+            'version'           => $toVer,
+            'formula'           => $newFormula,
+            'tol'               => $newTolerance,
+            'proposals_created' => $proposalsCreated,
+            'skipped_approved'  => $skippedApproved,
+        ], $changeNote);
+
+        return [
+            'rule_id'           => $canonicalId,
+            'from_version'      => $fromVer,
+            'to_version'        => $toVer,
+            'proposals_created' => $proposalsCreated,
+            'skipped_approved'  => $skippedApproved,
+        ];
+    }
+
+    /**
+     * Lists pending recalculation proposals for a specific work order.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listPendingProposalsForOrder(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT * FROM wo_rule_recalc_proposals
+            WHERE work_order_id = :wo AND status = 'pending'
+            ORDER BY created_at DESC, id DESC
+        ");
+        $stmt->execute([':wo' => $workOrderId]);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['diff'] = json_decode((string)$r['diff_json'], true) ?: [];
+        }
+        return $rows;
+    }
+
+    /**
+     * Accepts or rejects a pending rule recalculation proposal on an open order.
+     */
+    public function decideProposal(
+        int $proposalId,
+        int $workOrderId,
+        string $decision,
+        int $actorId,
+        string $actorName,
+        string $note = '',
+        ?AuditLogger $audit = null
+    ): bool {
+        if (!in_array($decision, ['accepted', 'rejected'], true)) {
+            return false;
+        }
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_rule_recalc_proposals
+            SET status = :st, decided_by = :uid, decision_note = :note, decided_at = NOW()
+            WHERE id = :id AND work_order_id = :wo AND status = 'pending'
+        ");
+        $stmt->execute([
+            ':st'   => $decision,
+            ':uid'  => $actorId,
+            ':note' => $note !== '' ? Helpers::strSub($note, 0, 500) : null,
+            ':id'   => $proposalId,
+            ':wo'   => $workOrderId,
+        ]);
+        if ($stmt->rowCount() <= 0) {
+            return false;
+        }
+        if ($decision === 'accepted') {
+            // Update order's rules_version marker & trigger re-evaluation
+            $this->pdo->prepare("UPDATE work_orders SET rules_version = CONCAT('v2.', :pid) WHERE id = :wo")
+                ->execute([':pid' => $proposalId, ':wo' => $workOrderId]);
+            (new RulesEngine($this->pdo))->evaluate($workOrderId);
+        }
+        $audit?->log($workOrderId, 'rule.recalc_' . $decision, $actorId, $actorName, [
+            'proposal_id' => $proposalId,
+        ], [
+            'decision' => $decision,
+        ], $note !== '' ? $note : "قرار مهندس على اقتراح إعادة حساب #{$proposalId}");
+        return true;
+    }
+
+    /**
+     * One canonical rule definition by id (used by migrations that register a new rule on an existing DB).
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function canonicalDefinition(string $ruleId): ?array
+    {
+        foreach (self::canonicalDefinitions() as $d) {
+            if ($d['rule_id'] === $ruleId) {
+                return $d;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Canonical MI PRO + SEC Unified Contract Rule Definitions (K/T/V/S/Q/G).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private static function canonicalDefinitions(): array
+    {
+        return [
+            // --- K: اشتقاق كميات من الكروكي (D-01..D-07) ---
+            ['rule_id' => 'K-01', 'aliases' => 'D-01', 'kind' => 'derivation', 'title' => 'قراءة أعداد المغذيات والكبائن والوصلات من الكروكي', 'formula' => 'استخراج LV 70/185/300، الكبائن، SP، النهايات، ورموز 9X5P/2M/4M من الرسم المتجه', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي للعقد الموحد — §5 الكروكي المنفذ (As-Built)'],
+            ['rule_id' => 'K-02', 'aliases' => 'D-02', 'kind' => 'derivation', 'title' => 'نهايات الجهد المنخفض = 2 × عدد المغذيات', 'formula' => 'نهايات LV (305010301/305010302) = (عدد مغذيات المقاس) × 2 نهاية', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — جدول النهايات والوصلات §5-2'],
+            ['rule_id' => 'K-03', 'aliases' => 'D-03', 'kind' => 'derivation', 'title' => 'لحامات الجهد المتوسط من رمز SP بالرسم', 'formula' => '305020102 = عدد نقاط SP على المسار المتوسط (مع تدقيق V-22 مقابل أطقم SAP)', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §5-3 وصلات الجهد المتوسط 13.8 ك.ف'],
+            ['rule_id' => 'K-04', 'aliases' => 'D-04', 'kind' => 'derivation', 'title' => 'نهايات الجهد المتوسط من أطقم النهايات والكروكي', 'formula' => '305020402 / 305020405 = عدد نهايات الجهد المتوسط بما فيها الكوعية على RMU', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §5-4 نهايات الجهد المتوسط'],
+            ['rule_id' => 'K-05', 'aliases' => 'D-05', 'kind' => 'derivation', 'title' => 'محجوز — غير مُفعَّل (قرار المرحلة 0 رقم 3)', 'formula' => 'محجوز للاستخدام المستقبلي (لا توجد قاعدة D-05 في دليل العقد)', 'severity' => 'info', 'tier' => 'C', 'source_ref' => 'قرار المرحلة 0 (PHASE0_DECISIONS.md #3)', 'is_active' => 0],
+            ['rule_id' => 'K-06', 'aliases' => 'D-06', 'kind' => 'derivation', 'title' => 'مطابقة أطوال تمديد الكابلات مقابل جدول الكروكي (هامش 3%)', 'formula' => '|الطول_المحسوب - طول_الجدول| / طول_الجدول ≤ tolerance (3%) ⇒ ضمن السماح والمعتمد الجدول؛ >3% ⇒ خارج السماح', 'severity' => 'block_approve', 'tier' => 'A', 'tolerance' => 0.0300, 'source_ref' => 'الدليل الإرشادي — §6 سماحيات الكابلات (قرار المرحلة 0 رقم 6)'],
+            ['rule_id' => 'K-07', 'aliases' => 'D-07', 'kind' => 'derivation', 'title' => 'عدد اختبارات كابلات الجهد المتوسط (VLF / PD) وفق سنة العقد', 'formula' => 'عدد المسارات = mv_tests_count إن أُدخل، وإلا floor(إجمالي_النهايات_بما_فيها_الكوعية / 2) · كود 2026: 310000020/23 · كود 2021: 311000016/18', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — اختبارات VLF/PD (قرار المرحلة 0 رقم 1 و5)'],
+            ['rule_id' => 'K-08', 'aliases' => 'ALLOW-V4', 'kind' => 'derivation', 'title' => 'كشف النهايات والسماحات (حسب تعليمات المهندس — بلا رقم بند)', 'formula' => 'نهايات LV = وصلات×2 · سماح مغذي LV = 5م ثابت (2.5م لكل طرف) · لحام SP = 2م · لحام MV = 3م · نهاية 500 = 3م — خارج البنود المفوترة', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'القواعد العامة للنهايات والسماحات (4–5 ديسمبر 2026) + MASTER_PROMPT 4A.5 (2.5م لكل طرف = 5م للوصلة، ثابت بقرار المالك 2026-12-07)'],
+
+            // --- T: الحفريات والإعادة (R-04..R-11) ---
+            ['rule_id' => 'T-01', 'aliases' => 'R-04', 'kind' => 'derivation', 'title' => 'الحفر الطولي (ترابي / ممرات / إسفلتي) مع احتساب LV+MV معاً', 'formula' => 'عرض الخندق = عرض_LV + عرض_MV · يُسعَّر بند الحفر الطولي لكل من LV وMV في الخندق المشترك', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي للعقد الموحد — §9-1 و§9-2 ص8'],
+            ['rule_id' => 'T-02', 'aliases' => 'R-05', 'kind' => 'derivation', 'title' => 'الحفر التكعيبي الإضافي لأكثر من 4 كابلات', 'formula' => 'LV≥5: 0.065×(lv-4)×الطول · MV≥5: 0.24×(mv-4)×الطول (301010301/302/304)', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-4 جدول الحفر التكعيبي'],
+            ['rule_id' => 'T-03', 'aliases' => 'R-06', 'kind' => 'derivation', 'title' => 'إعادة السفلتة والممرات والصبات الخرسانية', 'formula' => 'المساحة = عرض_الخندق × الطول · رئيسي/مصان: 306010001 · ممرات(2021 فقط): 306020008 · صبات: 306020009', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-3 إعادة الأوضاع'],
+            ['rule_id' => 'T-04', 'aliases' => 'R-07', 'kind' => 'derivation', 'title' => 'الكشط الإسفلتي الرئيسي والمصان وبند الفرادة', 'formula' => 'رئيسي(عرض<1): (1-عرض)×طول→306010004 · مصان: (عرض_مصان-عرض)×طول→306010005(2026)/306010004(2021) · فرادة(عرض>1): (عرض-1)×طول→306010003', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-3 الكشط والفرادة'],
+            ['rule_id' => 'T-05', 'aliases' => 'R-09', 'kind' => 'derivation', 'title' => 'الحفر اليدوي ونسب التربة الصخرية والبلاط/الصبة', 'formula' => 'يدوي 301030001=(0.65×عرض_LV+0.80×عرض_MV)×طول · صخري 301010307=أساس_قيمة_الحفر · بلاط/صبة 301010308=أساس_الترابي', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-4 و§9-5 ص8'],
+            ['rule_id' => 'T-06', 'aliases' => 'R-11', 'kind' => 'derivation', 'title' => 'إعادة البلاط والبردورات', 'formula' => 'مساحة البلاط = عرض_البلاط × الطول · البردورات 306020012 = عرض الخندق', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-6 البلاط والبردورات'],
+
+            // --- V: التحقق والتعارضات القائمة + الجديدة (V-01..V-16, V-20..V-34) ---
+            ['rule_id' => 'V-08B', 'aliases' => 'D-08B', 'kind' => 'validation', 'title' => 'تطابق رقم العقد المسجل مع التصاريح والمرفقات', 'formula' => 'عقد_الأمر == عقد_التصاريح المرفقة (تحديد سنة 2021 مقابل 2026)', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'ضوابط العقود الموحدة 2021/2026'],
+            ['rule_id' => 'V-10',  'aliases' => 'D-10,D-10B', 'kind' => 'validation', 'title' => 'تدقيق عدد اختبارات VLF/PD مقابل المسارات والنهايات', 'formula' => 'عدد_الاختبارات ≤ max(مسارات_الرسم، floor(النهايات_بما_فيها_الكوعية / 2))، وتكافؤ VLF مع PD', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — اختبارات H.T (قرار المرحلة 0 رقم 1)'],
+            ['rule_id' => 'V-11',  'aliases' => 'D-11,D-11B', 'kind' => 'validation', 'title' => 'مطابقة كشط الشوارع المصانة وأطوال الحفر مع تصاريح بلدي', 'formula' => 'عرض_الكشط ≤ عرض_التصريح أو إرفاق طلب الجهة الخدمية (بندا 22 و23) + طول_الإسفلتي ≤ طول_التصاريح', 'severity' => 'block_155', 'tier' => 'A', 'source_ref' => 'قائمة تدقيق ما قبل 155 — البندان 22 و23'],
+            ['rule_id' => 'V-12',  'aliases' => 'D-12,D-12A,D-12B', 'kind' => 'validation', 'title' => 'موازنة المواد المصروفة مقابل المنفذ (نطاق 0.5–1.5)', 'formula' => 'منفذ ≤ مصروف + 1%، ونسبة منفذ/مصروف ضمن [0.5، 1.5]', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §6 موازنة المواد وسماحية الكابلات'],
+            ['rule_id' => 'V-13',  'aliases' => 'D-13', 'kind' => 'validation', 'title' => 'كشف المرفقات وتصاريح بلدي المكررة', 'formula' => 'عدم تكرار اسم الملف أو توقيع الحجم أو رقم تصريح بلدي داخل الحزمة', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'ضوابط تدقيق حزمة التسليم'],
+            ['rule_id' => 'V-14',  'aliases' => 'D-14', 'kind' => 'validation', 'title' => 'تنبيه مهلة التنفيذ وغرامة التأخير (>60 يوماً)', 'formula' => 'أيام_التنفيذ = اليوم - تاريخ_التسليم ≤ 60 يوماً للأوامر المفتوحة', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §17 مدد التنفيذ والغرامات'],
+            ['rule_id' => 'V-15',  'aliases' => 'D-15', 'kind' => 'validation', 'title' => 'قائمة تدقيق ما قبل إجراء 155 (23 مستنداً)', 'formula' => 'التحقق التلقائي من اكتمال المستندات المنطبقة من قائمة الـ 23 مستنداً', 'severity' => 'block_155', 'tier' => 'A', 'source_ref' => 'إجراء SEC-155 — قائمة التسليم الرسمية (23 مستنداً)'],
+            ['rule_id' => 'V-16',  'aliases' => 'D-16,D-16B', 'kind' => 'validation', 'title' => 'مقارنة المنفذ مع UDS وتقرير 30% (إجراء 3-2-2)', 'formula' => 'بنود UDS المفقودة → سؤال Q-15 · وفارق القيمة >30% → تقرير فني وصلاحية 3-2-2', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'إجراء تعديل المقايسات (3-2-2) — الدليل الإرشادي'],
+
+            // --- V-20..V-34: قواعد التحقق الجديدة المعتمدة (§3.1) ---
+            ['rule_id' => 'V-20', 'aliases' => '', 'kind' => 'validation', 'title' => 'تصنيف مقاس الكابل 185 مم² (≤185 لا >185)', 'formula' => 'كابل 185 مم² يُصنَّف دائماً في بند «حتى ويشمل 185 مم²» (304010101 / 304010201) لا «أكبر من 185»', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'ملحق شرح بنود العقد الموحد — بنود تمديد الكابلات 3040xxxxx'],
+            ['rule_id' => 'V-21', 'aliases' => '', 'kind' => 'validation', 'title' => 'تطابق مقاس وجهد بند التمديد مع مادة الكابل في SAP', 'formula' => 'كل بند تمديد 3040xxxxx يجب أن تقابله مادة كابل في صرفية SAP بنفس الجهد (LV/MV) والمقاس', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — ربط صرفية المواد ببنود التمديد §6'],
+            ['rule_id' => 'V-22', 'aliases' => '', 'kind' => 'validation', 'title' => 'تطابق عدد نقاط اللحام (SP) بالرسم مع أطقم اللحام في SAP', 'formula' => 'إذا اختلف عدد SP في الكروكي عن عدد أطقم اللحام المصروفة، يُمنع الاعتماد حتى تسجيل قرار مهندس موثق', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'مواصفات MI PRO §3.1 — V-22'],
+            ['rule_id' => 'V-23', 'aliases' => '', 'kind' => 'validation', 'title' => 'فارق أطوال الكابلات عن جدول الرسم خارج السماح (K-06)', 'formula' => '≤0.5م: «متطابق» · ≤tolerance(3%): «ضمن السماح، المعتمد: الجدول» (تنبيه) · >3%: «خارج السماح، يحتاج قرارًا» (يمنع الاعتماد)', 'severity' => 'block_approve', 'tier' => 'A', 'tolerance' => 0.0300, 'source_ref' => 'مواصفات MI PRO §3.1 — V-23 وقرار المرحلة 0 رقم 6'],
+            ['rule_id' => 'V-24', 'aliases' => '', 'kind' => 'validation', 'title' => 'تكافؤ نهايات الجهد المنخفض والمتوسط مع المغذيات والمسارات', 'formula' => 'نهايات LV = 2 × المغذيات · نهايات MV متسقة مع المسارات والاختبارات (قرار المرحلة 0 رقم 1)', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §5-2 و§5-4 (V-24)'],
+            ['rule_id' => 'V-25', 'aliases' => '', 'kind' => 'validation', 'title' => 'اتساق أطوال الخنادق × عدد الكابلات مع إجمالي التمديد', 'formula' => 'Σ(طول_المقطع × عدد_الكابلات) في صفوف الحفرية ≈ مجموع التمديد ناقص السماحات', 'severity' => 'warning', 'tier' => 'B', 'tolerance' => 0.1500, 'source_ref' => 'الدليل الإرشادي — §6 و§9 اتساق الحفر والتمديد'],
+            ['rule_id' => 'V-26', 'aliases' => '', 'kind' => 'validation', 'title' => 'مصدر السعر التعاقدي وعدم خلط سنوات العقود', 'formula' => 'كل بند يجب أن يُسعَّر من قائمة سنة عقد الأمر (2021 أو 2026)؛ أي سعر يدوي مخالف أو كود من سنة أخرى يُعلَّم ويمنع الاعتماد', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'قوائم أسعار العقد الموحد 2021 و2026 (V-26)'],
+            ['rule_id' => 'V-27', 'aliases' => '', 'kind' => 'validation', 'title' => 'منع تكرار البند أو ازدواج كود 2021 و2026 معاً', 'formula' => 'لا يجوز وجود نفس الكود مرتين أو وجود كود 2021 ومقابله في 2026 داخل نفس المقايسة', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'جدول المطابقة الرسمي 2021↔2026 (V-27)'],
+            ['rule_id' => 'V-28', 'aliases' => '', 'kind' => 'validation', 'title' => 'صلاحية الوحدات (EA/KIT أعداد صحيحة، وM/M2/M3 موجبة)', 'formula' => 'الوحدات العددية (EA/KIT/NO/SET/عدد) أعداد صحيحة موجبة، والأطوال والمساحات والحجوم > 0', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'مواصفات وحدات القياس في العقد الموحد (V-28)'],
+            ['rule_id' => 'V-29', 'aliases' => '', 'kind' => 'validation', 'title' => 'اكتمال حزم البنود المتلازمة (معدة ← قاعدة + تأريض + اختبارات)', 'formula' => 'محطة/RMU ← قاعدة خرسانية + تأريض · نهاية MV ← اختبارات VLF/PD · حفر إسفلتي ← إعادة سفلتة + تصريح', 'severity' => 'warning', 'tier' => 'B', 'source_ref' => 'الدليل الإرشادي — حزم التركيبات المتكاملة (V-29 + S-03)'],
+            ['rule_id' => 'V-30', 'aliases' => '', 'kind' => 'validation', 'title' => 'منع البنود المتنافية حسب العقد ونوع الأمر', 'formula' => '306010005 لعقد 2026 فقط مقابل 306010004 لعقد 2021 · 306020008 لعقد 2021 فقط · لا تمديد LV (304010101) في أوامر 401/801', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي للعقد الموحد + استثناء أوامر العدادات 401/801 (V-30)'],
+            ['rule_id' => 'V-31', 'aliases' => '', 'kind' => 'validation', 'title' => 'المرتجع المتوقع غير المسجل (المخطط − المنفذ > 0)', 'formula' => 'إذا تجاوزت الكمية المصروفة/المخططة المنفذ الفعلي دون تسجيل مرتجع في SAP يُمنع التسليم 155', 'severity' => 'block_155', 'tier' => 'B', 'source_ref' => 'ضوابط إغلاق المواد وموازنة المستودع (V-31)'],
+            ['rule_id' => 'V-32', 'aliases' => '', 'kind' => 'validation', 'title' => 'نسبة الاستشاري إلى المقاول مقابل المتوسط التاريخي لنوع الأمر', 'formula' => 'مقارنة (إجمالي_الاستشاري / إجمالي_المقاول) بمتوسط type_stats لنوع الأمر', 'severity' => 'warning', 'tier' => 'C', 'tolerance' => 0.3500, 'source_ref' => 'إحصاءات الشهادات التاريخية type_stats (V-32)'],
+            ['rule_id' => 'V-33', 'aliases' => '', 'kind' => 'validation', 'title' => 'اكتمال المستندات الأساسية الإلزامية قبل التسليم 155', 'formula' => 'وجود أزبلت + صرفية SAP + تصاريح حفر عند وجود حفر إسفلتي', 'severity' => 'block_155', 'tier' => 'A', 'source_ref' => 'قائمة تدقيق ما قبل 155 (V-33 → D-15)'],
+            ['rule_id' => 'V-34', 'aliases' => '', 'kind' => 'validation', 'title' => 'اتساق عداد المستندات النشطة مع الحذف الناعم', 'formula' => 'المستند المحذوف يُحفظ في الأرشيف (deleted_at) والعدادات تحتسب المستندات النشطة فقط', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'حوكمة الحذف الناعم وسجل الأرشيف (V-34)'],
+            ['rule_id' => 'V-35', 'aliases' => '', 'kind' => 'validation', 'title' => 'حماية شذوذ الكميات (منع تسرّب كود بند/مادة ككمية)', 'formula' => 'رفض تلقائي لأي كمية ≥ 1,000,000 أو تطابق نمط كود 7–9 أرقام (مثل 305010953 / 8121008) أو تتجاوز الحدود الهندسية', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'مواصفات MI PRO — قاعدة حماية الكميات V-35 (AC-12)'],
+            ['rule_id' => 'V-38', 'aliases' => '', 'kind' => 'validation', 'title' => 'إجابة سؤال موقع على بند غير بند السؤال لسنة العقد', 'formula' => 'لكل إجابة «نعم» ولكل صف مقايسة مملوك لسؤال: الكود = كود السؤال في site_questions لسنة عقد الأمر، وإلا تنبيه ومعاه الكود الصحيح', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'جدول أسئلة الموقع (site_questions) + سنة عقد الأمر — قرار المالك RN-015 (النظام يمسك أخطاء المستخدم)'],
+            ['rule_id' => 'V-39', 'aliases' => '', 'kind' => 'validation', 'title' => 'إجابة سؤال موقع وصف حفر آلي على نفس البند (الكميتين بيتجمعوا)', 'formula' => 'لكل بند في الأمر عليه صف مملوك لإجابة سؤال موقع (أسئلة الموقع (Q-xx)) وصف مولّد من قواعد الحفريات (توليد آلي بقواعد الحفريات …): الكميتين بيتجمعوا في المقايسة ⇒ تنبيه مراجعة (احتمال فوترة مزدوجة)، مش منع', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'صفوف مقايسة الأمر نفسه (source_ref) — إجابة السؤال ما بتتبناش ولا بتأرشف صف الحفر الآلي (TrenchCalcEngine::syncSiteAnswerBoqRow، ملاحظة المراجعة 1 على migration 013)'],
+            // V-40 / V-41 proposed (RN-029/030, RN-032) and V-42 / V-43 reserved for the next batches — the next free numbers
+            ['rule_id' => 'V-44', 'aliases' => '', 'kind' => 'validation', 'title' => 'صفوف حفر من ملف مراجعة مش معتمد للمراجعة الهندسية أو مقاطع B برّه الحساب', 'formula' => 'صفوف الحفر اللي source_ref بتاعها آخره «#not-ready» (العدد والطول) + الصفوف اللي calc_excluded = 1 (مقاطع B: مكرر / مش Confirmed / القارئ شاكك فيه، العدد والطول) ⇒ تنبيه، مش منع', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'ملف مراجعة مقاطع الكروكي (ready_for_engineering_review / duplicates / status / doubt) — مراجعة commit 6530b48 MEDIUM 2'],
+            ['rule_id' => 'V-45', 'aliases' => '', 'kind' => 'validation', 'title' => 'البند مش في قائمة 2021 — اختار بند 2021 المقابل يدوياً', 'formula' => 'أمر سنة أسعاره 2021 وفيه بند، وبند الكتالوج بتاعه (contract_item_id، أو الكود حسب سنة 2021) price_2021 IS NULL ⇒ منع (ممنوع سعر 2026 تلقائي على أمر 2021)', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'قرار المراجع RN-041 §3 (الـ 3 مرشحين لسعر 2021) + PriceList212.csv = قائمة 2021 الوحيدة (docs/reports/missing_price2021.md)'],
+            ['rule_id' => 'V-46', 'aliases' => '', 'kind' => 'validation', 'title' => 'يحتاج إعادة استخراج من المخطط', 'formula' => 'الأمر فيه صف حفر created_at < 2026-12-06 09:05:41 (أول commit 4eb3f22 — كود أقدم من git) ⇒ تنبيه، والأمر ما بيتعادش حسابه في scripts/recalc_all.php (أرقامه تفضل زي ما هي) لحد إعادة الاستخراج من المخطط الأحدث · ماعدا الأوامر المستثناة بالنص (TrenchCalcEngine::PRE_GIT_CUTOFF_CARVE_OUT: 252065378 / 252107706) — دول بيتحسبوا ومفيش عليهم V-46', 'severity' => 'warning', 'tier' => 'B', 'source_ref' => 'قرار المراجع RN-059 §1 («(B) في عملي») (docs/reviewer/RN-059_BATCH1_GATE_AND_252113059.md) + docs/reports/recalc_batch1_audit.md §2'],
+            ['rule_id' => 'V-47', 'aliases' => '', 'kind' => 'validation', 'title' => 'بند معدّل يدوياً والمحرك بيحسبه بقيمة تانية (اليدوي يحكم)', 'formula' => 'صف مقايسة مولّد من صفوف الحفر عدّل المستخدم كميته أو سعره (audit boq.item_edited) ⇒ إعادة الحساب ما بتغيروش؛ ولو قيمة المحرك (الكمية 3 منازل / السعر 2) مختلفة ⇒ تنبيه، مش منع', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'قرار المالك RN-050 (جدول «مين بيتحدّث تلقائياً»: تعديل يدوي — اليدوي يحكم) + مراجعة بوابة الدفعة 1 (M3)'],
+
+            // --- S-01..S-12: مصادر محرك الاقتراحات الذكية (§4.3) ---
+            ['rule_id' => 'S-01', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'اقتراح بنود الأعمال من مواد SAP (الجدول الرسمي + MAT_GROUP)', 'formula' => 'ربط أكواد مواد SAP ومجموعات MAT_GROUP ببنود العقد الموحد المقابلة', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'جدول ربط مواد SAP ببنود العقد الموحد (S-01)'],
+            ['rule_id' => 'S-02', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'الاقتراح العكسي للمواد الناقصة من بنود بيان الأعمال', 'formula' => 'لكل بند منفذ في BOQ بدون مادة مقابلة في SAP → اقتراح فحص صرف المادة', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'موازنة المواد العكسية BOQ→SAP (S-02)'],
+            ['rule_id' => 'S-03', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'اقتراح حزم البنود المتلازمة (V-29)', 'formula' => 'معدة (محطة/RMU/كبينة) ← قاعدة + تأريض + اختبار + رفع مساحي GIS', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'الدليل الإرشادي — حزم التركيبات (S-03)'],
+            ['rule_id' => 'S-04', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'قالب نوع الأمر من الأرشيف التاريخي (تكرار ≥70%)', 'formula' => 'البنود المتكررة بنسبة ≥70% في type_stats لنفس نوع الأمر (عينة <5 تحمل شارة «عينة صغيرة»)', 'severity' => 'info', 'tier' => 'C', 'source_ref' => 'أرشيف الشهادات المنفذة type_stats (S-04)'],
+            ['rule_id' => 'S-05', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'تقدير اختبارات المختبر من طول الحفرية (1/100م و1/400م)', 'formula' => 'تقدير عدد اختبارات الدك والتربة من طول الحفر (غير موثق بمرجع — فئة C؛ شهادة المختبر PDF فئة B)', 'severity' => 'info', 'tier' => 'C', 'source_ref' => 'بلا مرجع موثق — اقتراح فئة C (قرار المرحلة 0 رقم 4)'],
+            ['rule_id' => 'S-06', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'الرفع المساحي GIS حسب طول المسار والمعدات', 'formula' => 'تقدير بند الرفع المساحي GIS (310000010 / مقابل 2021) عند وجود حفريات أو محطات', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'متطلبات إجراء 222 GIS قبل 155 (S-06)'],
+            ['rule_id' => 'S-07', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'بنود التصاريح من عدد تصاريح بلدي الفريدة المقروءة', 'formula' => 'عدد تصاريح العمل/بلدي الفريدة المقروءة من المرفقات', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'قارئ تصاريح بلدي المرفقة (S-07)'],
+            ['rule_id' => 'S-08', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'تحويل بنود UDS غير المنفذة (D-16) إلى سؤال موقع Q-15', 'formula' => 'لكل بند في مقايسة UDS غير موجود بالمنفذ → سؤال «هل نُفِّذ بند UDS؟» (فئة D)', 'severity' => 'info', 'tier' => 'D', 'source_ref' => 'مقايسة UDS التقديرية (D-16 / S-08)'],
+            ['rule_id' => 'S-09', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'بنود إعادة الأوضاع من طبقة الشارع بصفوف الحفرية', 'formula' => 'اشتقاق 306010001 / 306010004 / 306010005 / 306020003 تلقائياً من طبقة الشارع', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-3 و§9-6 (S-09)'],
+            ['rule_id' => 'S-10', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'مواسير العبور والاحتياط من رموز 9X5P / 9X6P بالكروكي', 'formula' => 'استخراج كميات مواسير 9X5P/9X6P من نص الكروكي المتجه', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'دليل رموز الأزبلت SEC (S-10)'],
+            ['rule_id' => 'S-11', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'الوصلة الانتقالية عند وجود مادة 8121156 أو مقاسين على نفس المسار', 'formula' => 'كود 8121156 أو وجود مقاسي كابل مختلفين (مثل 300 و500 مم²) ⇒ اقتراح بند وصلة انتقالية 305020201', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'سجل المواد SEC + حالة أمر 252065378 (S-11)'],
+            ['rule_id' => 'S-12', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'اقتراح سطر مرتجع مستودع عند (المخطط − المنفذ > 0)', 'formula' => 'مقارنة الكمية المصروفة بالمنفذ واقتراح الكمية المطلوب إرجاعها في تبويب المواد', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'موازنة المواد وإجراءات المستودع SEC (S-12)'],
+
+            // --- G-01..G-03: بوابات الحوكمة ---
+            ['rule_id' => 'G-01', 'aliases' => 'D-09', 'kind' => 'gate', 'title' => 'بوابة التأكيد البشري الإلزامية (D-09)', 'formula' => 'يُمنع انتقال أي أمر للاعتماد أو الإصدار المعتمد ما دام به أي بند بحالة auto_extracted غير مؤكد بشرياً', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'مبدأ الحوكمة الأساسي — بوابة D-09'],
+            ['rule_id' => 'G-02', 'aliases' => '3-2-2', 'kind' => 'gate', 'title' => 'صلاحيات الاعتماد وتعديل المقايسات (3-2-2 + RBAC)', 'formula' => 'المهندس يُجهّز ويؤكد · المراجع يحسم V · المعتمد يعتمد ضمن 3-2-2 · مالك القواعد وحده يعدّل سجل القواعد', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'إجراء صلاحيات الاعتماد SEC (3-2-2) ومصفوفة RBAC'],
+            ['rule_id' => 'G-03', 'aliases' => 'LOCK', 'kind' => 'gate', 'title' => 'قفل الإصدار المعتمد والحذف الناعم المحمي', 'formula' => 'لا تعديل أو حذف لأمر له إصدار معتمد؛ أي تعديل يتطلب فتح إصدار جديد مع بقاء السابق محفوظاً', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'حوكمة الإصدارات والحذف الناعم (§8)'],
+            ['rule_id' => 'G-154', 'aliases' => '', 'kind' => 'gate', 'title' => 'قدسية كميات الأزبلت والمستودع ووسم «مورد خارجي» للأسعار غير التعاقدية', 'formula' => 'لا تُقترح أو تُختلق كميات مواد منفذة آلياً؛ الأسعار من ملفات عقد المستخدم فقط وغير التعاقدي يُوسم «مورد خارجي» ولا تحصيل بلا سند SEC', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'ضوابط النزاهة والشفافية G-154'],
+        ];
+    }
+}

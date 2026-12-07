@@ -1,0 +1,592 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+
+/**
+ * DB-Backed Site Questions Catalog & Mandatory Pre-Approval Gate (Stage 6 — Spec §5 & AC-09).
+ * Principle: "لا يمر بند بالسكوت" — every recurring item not proven by a document becomes
+ * an explicit site question (Q-01..Q-15) answered with a quantity or «لا» + actor + timestamp.
+ * Approval is strictly blocked whenever any applicable site question remains unanswered.
+ */
+final class SiteQuestionService
+{
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly CatalogRepository $catalogRepo,
+        private readonly BoqRepository $boqRepo,
+        private readonly AuditLogger $auditLogger
+    ) {
+    }
+
+    public function ensureSeeded(): void
+    {
+        $cnt = (int)$this->pdo->query('SELECT COUNT(*) FROM site_questions')->fetchColumn();
+        if ($cnt > 0) {
+            return;
+        }
+        $this->seedDefaultQuestions();
+    }
+
+    /**
+     * Default site questions: [q_id, question_text, item_code_2021, item_code_2026, unit, wo_types, source_hint,
+     * default_source, allows_no, sort_order]. An empty code for a year = no contract item in that year's list (the answer
+     * is recorded without a BOQ row). Seeded on an empty table; later changes reach existing DBs through migrations (012).
+     */
+    public const DEFAULT_QUESTIONS = [
+        ['Q-01', 'كم تصريح عمل جهد منخفض صدر وأُغلق؟', '309010515', '308010515', 'EA', '401,402,430,441,442,460,467', 'تُعرف من تصاريح العمل المغلقة ومرفقات بلدي', 'permits', 1, 10],
+        ['Q-02', 'كم اختبار «موجات» (VLF) لكابل الجهد المتوسط؟', '311000016', '310000020', 'EA', '430,441,442,450,460,467', 'تُعرف من محاضر الاختبار لا من الكروكي وحده (حسب تعريف المسارات المعتمد)', 'mv_paths', 1, 20],
+        ['Q-03', 'كم اختبار العازلية لكابل الجهد المتوسط (Insulation / Megger)؟', '311000017', '310000021', 'EA', '430,441,450,460', 'قد لا يُسجَّل في معاملات المؤسسة إلا بوجود محضر اختبار عازلية معتمد — اختبار كابل الجهد المنخفض له السؤال Q-03B', 'mv_paths', 1, 30],
+        // RN-015: LV insulation test — new item in the 2026 contract (sheet «المقارنة» r714 = new; «العقد الموحد» r587 = 120);
+        // no 2021 item (2021_عقد الكهرباء.xlsx has MV only, r580) → 2021 code '' = answer recorded without a BOQ row.
+        // Shown on every order type (no official type list); blocks approval only when SAP issues LV cable (lv_cable).
+        ['Q-03B', 'كم اختبار العازلية لكابل الجهد المنخفض (Insulation / Megger)؟', '', '310000022', 'EA', '*', 'تُعرف من محضر اختبار عازلية كابل الجهد المنخفض — بند جديد في عقد 2026 (310000022)، وما لوش بند في عقد 2021. اختياري، وبيبقى إلزامي لو صرفية SAP فيها كابل جهد منخفض', 'lv_cable', 1, 31],
+        ['Q-04', 'كم اختبار «تفريغ جزئي» (Partial Discharge — PD)؟', '311000018', '310000023', 'EA', '430,441,442,450,460,467', 'تُعرف من تقارير PD المطبوعة ويجب مطابقتها مع عدد مسارات الجهد المتوسط', 'mv_paths', 1, 40],
+        ['Q-05', 'هل يوجد حفر إسفلتي في شارع مصان (2م / 4م)؟', '306010004', '306010005', 'M2', '402,430,441,442,450,460,467', 'تُعرف من رموز 2M/4M في الكروكي وإثبات طلب الجهة الخدمية (بندا 22 و23)', 'protected_asphalt', 1, 50],
+        ['Q-06', 'هل نُفِّذت ماسورة PVC ≤3 بوصة لحماية كابل على جدار؟', '505020002', '505020002', 'M', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير التنفيذ اليومي', 'manual', 1, 60],
+        ['Q-07', 'هل نُفِّذت نهايات لكابل ثلاثي 15ك.ف ≤185 مم²؟', '305020401', '305020401', 'EA', '430,441,450,460', 'تُعرف من كشف المواد المصروفة وصور النهايات بالتاج', 'mv_le185_terms', 1, 70],
+        // RN-015: one question, two options — steel (Q-08) / fiberglass (Q-08B) mini-pillar bases, shown together.
+        ['Q-08', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية «حديدية»؟', '308010101', '307010101', 'EA', '430,441,450,460', 'تُعرف من عدد الكبائن الحديدية في الموازنة/صرفية SAP وصور الصبة الخرسانية — كبائن الألياف الزجاجية لها السؤال Q-08B', 'pillars', 1, 80],
+        ['Q-08B', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية من «الألياف الزجاجية» (فايبر)؟', '308010102', '307010102', 'EA', '430,441,450,460', 'تُعرف من نوع الكبينة في صرفية SAP (GLASS / FIBER / GRP) وصور الموقع — الكبائن الحديدية لها السؤال Q-08. اختياري، وبيبقى إلزامي لو صرفية SAP فيها كبينة فايبر', 'pillars_fiber', 1, 81],
+        ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
+        ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
+        ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
+        ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU / كبينة) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المعدات الأرضية ونموذج قياس المقاومة SEC-08 (<5 أوم)', 'equipment_total', 1, 120],
+        ['Q-14', 'هل تم تنفيذ إزاحة/تعديل صندوق عداد أو كبينة؟', '503010001', '503010001', 'EA', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير الاستشاري', 'manual', 1, 140],
+    ];
+
+    /**
+     * default_source values of optional questions (RN-013 «يقلل إدخال» / RN-015): shown on every applicable order but
+     * blocking approval only when the order's own evidence points to the item — Q-08B when SAP issues a fiberglass
+     * cabinet, Q-03B when SAP issues LV cable. Without evidence they stay optional (non-blocking).
+     */
+    public const EVIDENCE_GATED_SOURCES = ['pillars_fiber', 'lv_cable'];
+
+    public function seedDefaultQuestions(): int
+    {
+        $defs = self::DEFAULT_QUESTIONS;
+
+        $ins = $this->pdo->prepare("
+            INSERT IGNORE INTO site_questions (
+                q_id, question_text, item_code_2021, item_code_2026, unit,
+                wo_types, source_hint, default_source, allows_no, sort_order, is_active
+            ) VALUES (
+                :qid, :txt, :c21, :c26, :unit, :wt, :hint, :dsrc, :ano, :ord, 1
+            )
+        ");
+        $count = 0;
+        foreach ($defs as [$qid, $txt, $c21, $c26, $unit, $wt, $hint, $dsrc, $ano, $ord]) {
+            $ins->execute([
+                ':qid'  => $qid,
+                ':txt'  => $txt,
+                ':c21'  => $c21,
+                ':c26'  => $c26,
+                ':unit' => $unit,
+                ':wt'   => $wt,
+                ':hint' => $hint,
+                ':dsrc' => $dsrc,
+                ':ano'  => $ano,
+                ':ord'  => $ord,
+            ]);
+            if ($ins->rowCount() > 0) {
+                $count++;
+            }
+        }
+        return $count;
+    }
+
+    /**
+     * The site_questions row of a question id, or NULL (dynamic Q-15 UDS questions are not in the table).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findQuestion(string $qId): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM site_questions WHERE q_id = :q LIMIT 1');
+        $stmt->execute([':q' => trim($qId)]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * The contract item code of a site_questions row for a price-list year (2021 → item_code_2021, else item_code_2026).
+     * No fallback to the other year (RN-015): an empty code = no contract item in that year's list («بدون بند تعاقدي»,
+     * P0-2) — e.g. Q-03B (LV insulation test) exists only in the 2026 contract. A 2026 code is never used on a 2021 order.
+     *
+     * @param array<string, mixed> $question site_questions row
+     */
+    public static function codeForYear(array $question, int $priceYear): string
+    {
+        return trim((string)($question[$priceYear === 2021 ? 'item_code_2021' : 'item_code_2026'] ?? ''));
+    }
+
+    /**
+     * Builds the full list of applicable Site Questions (Q-01..Q-14 + dynamic Q-15 from unexecuted UDS items)
+     * enriched with suggested quantities from order documents, materials, trenches & drawing counts,
+     * plus saved engineer answers.
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $trenchRows
+     * @param array<int, array<string, mixed>> $ocrResults
+     * @param array<int, array<string, mixed>> $qtyRows
+     * @param array<string, int> $drawingCounts
+     * @return list<array{
+     *   q_id:string, question_text:string, item_code:string, unit:string, source_hint:string, allows_no:bool,
+     *   suggested_qty:?float, suggested_tier:?string, suggested_basis:?string, already_in_boq:bool,
+     *   answered:bool, answer:?string, quantity:?float, answered_by:?string, answered_at:?string, is_uds_dynamic:bool,
+     *   has_contract_item:bool, blocking:bool, year_unknown:bool, evidence:?string, pending_year:bool
+     * }> Canonical site-question shape consumed by templates (keys are q_id / suggested_basis / source_hint).
+     * The item code comes from the contract's year only (CatalogRepository::contractPriceYear): unknown contract →
+     * item_code '' and `year_unknown` (never a 2026 guess); a question with an item in either year then stays blocking,
+     * and a «yes» answer to it keeps blocking approval (`pending_year`) until the contract year is known.
+     */
+    public function listForOrder(
+        array $order,
+        array $boqItems,
+        array $materials,
+        array $trenchRows,
+        array $ocrResults,
+        array $qtyRows,
+        array $drawingCounts
+    ): array {
+        $this->ensureSeeded();
+        $orderId = (int)$order['id'];
+        $woType = trim((string)($order['wo_type'] ?? ''));
+        $priceYear = CatalogRepository::contractPriceYear($order); // NULL = unknown contract → no guessed codes
+
+        // Load saved answers for this order
+        $ansStmt = $this->pdo->prepare("
+            SELECT a.*, u.name AS user_name
+            FROM wo_site_answers a
+            LEFT JOIN users u ON u.id = a.answered_by
+            WHERE a.work_order_id = :wo
+        ");
+        $ansStmt->execute([':wo' => $orderId]);
+        $savedAnswers = [];
+        foreach ($ansStmt->fetchAll() as $row) {
+            $savedAnswers[(string)$row['question_key']] = $row;
+        }
+
+        // Precompute evidence signals from order documents / SAP / trenches / drawing counts
+        $boqCodes = [];
+        $mvTermsQty = 0.0;
+        foreach ($boqItems as $b) {
+            $bc = strtoupper(trim((string)$b['item_code']));
+            $boqCodes[$bc] = ($boqCodes[$bc] ?? 0.0) + (float)$b['quantity'];
+            if (in_array($bc, ['305020401', '305020402', '305020405'], true)) {
+                $mvTermsQty += (float)$b['quantity'];
+            }
+        }
+
+        $uniquePermits = 0;
+        foreach ($ocrResults as $o) {
+            $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
+            foreach ($items as $it) {
+                if (preg_match('/^PERMITS:\s*unique=(\d+)/', (string)($it['context'] ?? ''), $pm)) {
+                    $uniquePermits += (int)$pm[1];
+                }
+            }
+        }
+
+        $pillarsMat = 0.0;
+        $pillarsFiberMat = 0.0;
+        $rmuMat = 0.0;
+        $stationMat = 0.0;
+        $mvSingleM = 0.0;
+        $lvCableM = 0.0;
+        foreach ($materials as $m) {
+            $mc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+            $desc = strtoupper((string)($m['description'] ?? ''));
+            $net = (float)($m['net_qty'] ?? 0);
+            if ($net <= 0) {
+                continue;
+            }
+            if (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
+                $pillarsMat += $net;
+                if (SmartSuggestionEngine::isFiberPillar($desc)) {
+                    $pillarsFiberMat += $net;
+                }
+            }
+            if (str_contains($desc, 'RMU') || str_contains($desc, 'RING MAIN')) {
+                $rmuMat += $net;
+            }
+            if (str_contains($desc, 'TRANSFORMER') || str_contains($desc, 'PACKAGE SUB') || str_contains($desc, 'محول')) {
+                $stationMat += $net;
+            }
+            if ($mc === '8113005') {
+                $mvSingleM += $net;
+            }
+            if (SmartSuggestionEngine::isLvCableMaterial($mc, $desc)) {
+                $lvCableM += $net;
+            }
+        }
+
+        $protAsphaltArea = 0.0;
+        foreach ($trenchRows as $tr) {
+            if ((string)($tr['street_layer'] ?? '') === 'إسفلتي مصان' && (float)($tr['protected_width'] ?? 0) > 1.0) {
+                $protAsphaltArea += ((float)$tr['protected_width'] - 0.6) * (float)($tr['length_m'] ?? 0);
+            }
+        }
+
+        $mvPaths = max((int)($drawingCounts['mv_tests_count'] ?? 0), (int)floor($mvTermsQty / 2));
+        $pillarsTotal = max((float)($drawingCounts['pillars_count'] ?? 0), $pillarsMat);
+        // RN-015 (Q-08 steel / Q-08B fiberglass): the sketch count does not tell the cabinet type → it goes to steel
+        // (the owner's default) only while SAP shows no fiberglass cabinet; SAP fiberglass cabinets go to Q-08B.
+        $pillarsSteel = $pillarsFiberMat > 0 ? $pillarsMat - $pillarsFiberMat : $pillarsTotal;
+        $equipTotal = $pillarsTotal + $rmuMat + $stationMat;
+
+        $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
+        $result = [];
+
+        foreach ($allQs as $q) {
+            $wtSpec = trim((string)$q['wo_types']);
+            if ($wtSpec !== '*' && $woType !== '' && $woType !== 'غير محدد') {
+                $allowed = array_map('trim', explode(',', $wtSpec));
+                if (!in_array($woType, $allowed, true)) {
+                    continue;
+                }
+            }
+
+            $qid = (string)$q['q_id'];
+            $itemCode = $priceYear !== null ? self::codeForYear($q, $priceYear) : '';
+            // has an item: in the contract's year; year unknown → in either year (stays blocking, never guessed)
+            $hasItem = $priceYear !== null ? $itemCode !== ''
+                : (trim((string)$q['item_code_2021']) !== '' || trim((string)$q['item_code_2026']) !== '');
+            $evidence = null;
+
+            $suggestedQty = null;
+            $suggestedTier = null;
+            $suggestedBasis = '';
+
+            switch ((string)$q['default_source']) {
+                case 'permits':
+                    if ($uniquePermits > 0) {
+                        $suggestedQty = (float)$uniquePermits;
+                        $suggestedTier = 'A';
+                        $suggestedBasis = "مقروء من {$uniquePermits} تصريح فريد بالمرفقات";
+                    }
+                    break;
+                case 'mv_paths':
+                    if ($mvPaths > 0) {
+                        $suggestedQty = (float)$mvPaths;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "محسوب من مسارات الجهد المتوسط ({$mvPaths} مسار)";
+                    }
+                    break;
+                case 'protected_asphalt':
+                    if ($protAsphaltArea > 0) {
+                        $suggestedQty = round($protAsphaltArea, 2);
+                        $suggestedTier = 'A';
+                        $suggestedBasis = 'مشتق من صفوف الشوارع المصانة بالحفريات';
+                    }
+                    break;
+                case 'pillars':
+                    if ($pillarsSteel > 0) {
+                        $suggestedQty = $pillarsSteel;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = $pillarsFiberMat > 0
+                            ? "من الكبائن غير الفايبر في صرفية SAP ({$pillarsSteel})"
+                            : "من عدد الكبائن بالكروكي/الموازنة ({$pillarsSteel})";
+                    }
+                    break;
+                case 'pillars_fiber':
+                    if ($pillarsFiberMat > 0) {
+                        $suggestedQty = $pillarsFiberMat;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "من كبائن الألياف الزجاجية في صرفية SAP ({$pillarsFiberMat})";
+                    }
+                    break;
+                case 'rmu':
+                    if ($rmuMat > 0) {
+                        $suggestedQty = $rmuMat;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "من صرفية المواد SAP ({$rmuMat} وحدة RMU)";
+                    }
+                    break;
+                case 'station':
+                    if ($stationMat > 0) {
+                        $suggestedQty = $stationMat;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "من صرفية المواد SAP ({$stationMat} محطة/محول)";
+                    }
+                    break;
+                case 'mv_single':
+                    if ($mvSingleM > 0) {
+                        $suggestedQty = $mvSingleM;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "من صرفية المادة 8113005 ({$mvSingleM}م)";
+                    }
+                    break;
+                case 'equipment_total':
+                    if ($equipTotal > 0) {
+                        $suggestedQty = $equipTotal;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "مجموع المعدات الأرضية ({$equipTotal})";
+                    }
+                    break;
+                case 'lv_cable':
+                    // evidence only (no test count can be derived from the cable length)
+                    if ($lvCableM > 0) {
+                        $evidence = "صرفية SAP فيها كابل جهد منخفض ({$lvCableM}م)";
+                    }
+                    break;
+            }
+            if ((string)$q['default_source'] === 'pillars_fiber' && $pillarsFiberMat > 0) {
+                $evidence = "صرفية SAP فيها {$pillarsFiberMat} كبينة ألياف زجاجية";
+            }
+            $gated = in_array((string)$q['default_source'], self::EVIDENCE_GATED_SOURCES, true);
+
+            $saved = $savedAnswers[$qid] ?? null;
+            $blocking = $hasItem && (!$gated || $evidence !== null);
+            // If item is already present in BOQ and not yet answered, treat as suggested from BOQ
+            $alreadyInBoq = isset($boqCodes[$itemCode]) && $boqCodes[$itemCode] > 0;
+            if ($alreadyInBoq && $suggestedQty === null) {
+                $suggestedQty = $boqCodes[$itemCode];
+                $suggestedTier = 'A';
+                $suggestedBasis = "مدرج بالفعل في بيان الأعمال ({$boqCodes[$itemCode]})";
+            }
+
+            $result[] = [
+                'q_id'            => $qid,
+                'question_text'   => (string)$q['question_text'],
+                'item_code'       => $itemCode,
+                'unit'            => (string)$q['unit'],
+                'source_hint'     => (string)$q['source_hint'],
+                'allows_no'       => (bool)$q['allows_no'],
+                'suggested_qty'   => $suggestedQty,
+                'suggested_tier'  => $suggestedTier,
+                'suggested_basis' => $suggestedBasis,
+                'already_in_boq'  => $alreadyInBoq,
+                'answered'        => $saved !== null,
+                'answer'          => $saved !== null ? (string)$saved['answer'] : null,
+                'quantity'        => $saved !== null ? (float)$saved['quantity'] : null,
+                'answered_by'     => $saved !== null ? (string)($saved['user_name'] ?? 'مستخدم') : null,
+                'answered_at'     => $saved !== null ? (string)($saved['answered_at'] ?? $saved['created_at'] ?? '') : null,
+                'is_uds_dynamic'  => false,
+                // P0-2: a question with no contract item («بدون بند تعاقدي») is informational and never blocks approval;
+                // evidence-gated questions (Q-03B / Q-08B) block only with evidence from the order's SAP issue
+                'has_contract_item' => $hasItem,
+                'blocking'        => $blocking,
+                'year_unknown'    => $priceYear === null,
+                'evidence'        => $evidence,
+                // «yes» on a question with an item while the contract year is unknown: no BOQ row yet → still blocking
+                'pending_year'    => $priceYear === null && $hasItem && $saved !== null && (string)$saved['answer'] === 'yes' && (float)$saved['quantity'] > 0,
+            ];
+        }
+
+        // Dynamic Q-15 (S-08 / D-16): every unexecuted UDS item becomes an explicit «هل نُفِّذ؟» site question!
+        foreach ($qtyRows as $qr) {
+            if (!str_starts_with((string)($qr['notes'] ?? ''), '[UDS]')) {
+                continue;
+            }
+            $uCode = strtoupper(trim((string)$qr['item_code']));
+            if ($uCode === '' || isset($boqCodes[$uCode])) {
+                continue;
+            }
+            $qid = 'Q-15-' . $uCode;
+            $saved = $savedAnswers[$qid] ?? null;
+            $uDesc = Helpers::strSub((string)($qr['description'] ?? $uCode), 0, 120);
+            $uQty = round((float)($qr['calc_qty'] ?? 0), 3);
+
+            $result[] = [
+                'q_id'            => $qid,
+                'question_text'   => "هل نُفِّذ بند مقايسة UDS التقديرية ({$uCode} — {$uDesc})؟",
+                'item_code'       => $uCode,
+                'unit'            => (string)($qr['unit'] ?? 'EA'),
+                'source_hint'     => 'بند وارد في مقايسة UDS التقديرية (D-16 / S-08) وغير مدرج حالياً في بيان الأعمال',
+                'allows_no'       => true,
+                'suggested_qty'   => $uQty > 0 ? $uQty : null,
+                'suggested_tier'  => 'C',
+                'suggested_basis' => "الكمية التقديرية في مقايسة UDS = {$uQty}",
+                'already_in_boq'  => false,
+                'answered'        => $saved !== null,
+                'answer'          => $saved !== null ? (string)$saved['answer'] : null,
+                'quantity'        => $saved !== null ? (float)$saved['quantity'] : null,
+                'answered_by'     => $saved !== null ? (string)($saved['user_name'] ?? 'مستخدم') : null,
+                'answered_at'     => $saved !== null ? (string)($saved['answered_at'] ?? $saved['created_at'] ?? '') : null,
+                'is_uds_dynamic'  => true,
+                'has_contract_item' => true,
+                'blocking'        => true,
+                'year_unknown'    => $priceYear === null,
+                'evidence'        => null,
+                'pending_year'    => false,
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Convenience loader for a workOrderId directly.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listForOrderId(int $workOrderId): array
+    {
+        $woStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $woStmt->execute([':id' => $workOrderId]);
+        $order = $woStmt->fetch();
+        if (!is_array($order)) {
+            return [];
+        }
+        $boqItems = $this->boqRepo->listByOrder($workOrderId);
+        $matStmt = $this->pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :id');
+        $matStmt->execute([':id' => $workOrderId]);
+        $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id');
+        $trenchStmt->execute([':id' => $workOrderId]);
+        $ocrStmt = $this->pdo->prepare('SELECT * FROM wo_ocr_results WHERE work_order_id = :id');
+        $ocrStmt->execute([':id' => $workOrderId]);
+        $qtyStmt = $this->pdo->prepare('SELECT * FROM wo_qty_calc_rows WHERE work_order_id = :id');
+        $qtyStmt->execute([':id' => $workOrderId]);
+        $trenchCalc = new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo);
+
+        return $this->listForOrder(
+            $order,
+            $boqItems,
+            $matStmt->fetchAll(),
+            TrenchCalcEngine::calcRows($trenchStmt->fetchAll()), // migration 015: excluded rows count in nothing
+            $ocrStmt->fetchAll(),
+            $qtyStmt->fetchAll(),
+            $trenchCalc->getDrawingCounts($workOrderId)
+        );
+    }
+
+    /**
+     * Pre-Approval Gate (Spec §5 & AC-09):
+     * No order may be approved while any applicable site question remains unanswered.
+     * Returns exact unanswered question titles in the blocking message.
+     *
+     * @return array{blocked:bool,unanswered_count:int,unanswered_questions:array<int,array<string,mixed>>,message:string}
+     */
+    public function checkApprovalGate(int $workOrderId): array
+    {
+        $all = $this->listForOrderId($workOrderId);
+        // unanswered blocking questions + «yes» answers waiting for the contract year (no BOQ row could be made)
+        $unanswered = array_values(array_filter($all, static fn(array $q): bool => (!$q['answered'] && ($q['blocking'] ?? true)) || !empty($q['pending_year'])));
+        if ($unanswered === []) {
+            return [
+                'blocked'              => false,
+                'unanswered_count'     => 0,
+                'unanswered_questions' => [],
+                'message'              => '',
+            ];
+        }
+        $names = array_map(
+            static fn(array $q): string => "[{$q['q_id']}] {$q['question_text']}" . (!empty($q['pending_year']) ? ' (اتجاوب «نعم» لكن سنة عقد الأمر غير معروفة — حدّد العقد)' : ''),
+            array_slice($unanswered, 0, 3)
+        );
+        $cnt = count($unanswered);
+        $extra = $cnt > 3 ? (' وغيرها (' . ($cnt - 3) . ' أسئلة إضافية)') : '';
+        return [
+            'blocked'              => true,
+            'unanswered_count'     => $cnt,
+            'unanswered_questions' => $unanswered,
+            'message'              => "مُنع الاعتماد (بوابة أسئلة الموقع): يوجد {$cnt} سؤال موقع بلا إجابة — يجب حسمها أولاً: " . implode(' · ', $names) . $extra . '.',
+        ];
+    }
+
+    /**
+     * Records or updates an answer to a site question (logging every change in audit_events, with the BOQ row before /
+     * after). Throws RuntimeException on an approved order (nothing saved). Returns TrenchCalcEngine::saveSiteAnswer's
+     * result (action + user message).
+     *
+     * @return array<string, mixed>
+     */
+    public function saveAnswer(
+        int $workOrderId,
+        string $qId,
+        string $itemCode,
+        string $answer,
+        float $quantity,
+        int $userId,
+        string $actorRole
+    ): array {
+        $trenchCalc = new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo);
+        $res = $trenchCalc->saveSiteAnswer($workOrderId, $qId, $itemCode, $answer, $quantity, $userId);
+        $this->auditLogger->log(
+            $workOrderId,
+            'site_question.answered',
+            $userId,
+            $actorRole,
+            ['q_id' => $qId, 'item_code' => $itemCode, 'boq_row' => $res['before']],
+            ['answer' => $answer, 'quantity' => $answer === 'yes' ? $quantity : 0.0, 'item_code' => $res['item_code'],
+                'boq_action' => $res['action'], 'boq_row_id' => $res['kept_id'], 'boq_row' => $res['after'], 'archived_row_ids' => array_column($res['archived'], 'id')],
+            "إجابة سؤال الموقع {$qId}: " . ($answer === 'yes' ? "نعم ({$quantity})" : 'لا')
+                . ($res['code_mismatch'] ? " — الكود المرسل {$itemCode} اتجاهل، كود السؤال لسنة العقد {$res['item_code']}" : '')
+                . (in_array($res['action'], ['unknown_year', 'unresolved', 'no_item'], true) ? ' — ' . $res['message'] : '')
+        );
+        return $res;
+    }
+
+    /**
+     * Bulk action 1 (§5): «اقبل كل الإجابات المقترحة» for questions with Class A or B document suggestion.
+     */
+    public function acceptAllSuggested(int $workOrderId, int $userId, string $actorRole): int
+    {
+        $questions = $this->listForOrderId($workOrderId);
+        $count = 0;
+        foreach ($questions as $q) {
+            if ($q['answered']) {
+                continue;
+            }
+            if (in_array($q['suggested_tier'], ['A', 'B'], true) && $q['suggested_qty'] !== null && (float)$q['suggested_qty'] > 0) {
+                // If already in BOQ, record answer without duplicating BOQ row
+                if (!empty($q['already_in_boq'])) {
+                    $stmt = $this->pdo->prepare("
+                        INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by)
+                        VALUES (:wo, :qk, :ic, 'yes', :qty, :uid)
+                        ON DUPLICATE KEY UPDATE item_code = VALUES(item_code), answer = 'yes', quantity = VALUES(quantity), answered_by = VALUES(answered_by)
+                    ");
+                    $stmt->execute([
+                        ':wo'  => $workOrderId,
+                        ':qk'  => (string)$q['q_id'],
+                        ':ic'  => (string)$q['item_code'],
+                        ':qty' => round((float)$q['suggested_qty'], 3),
+                        ':uid' => $userId,
+                    ]);
+                    // review of batch 2 (H-2): the bulk acceptance keeps its behaviour (the answer only, the BOQ is NOT
+                    // touched — routing it through saveAnswer would move money on live orders); it is audited now
+                    $this->auditLogger->log(
+                        $workOrderId,
+                        'site_answer.accepted_bulk',
+                        $userId,
+                        $actorRole,
+                        null,
+                        ['q_id' => (string)$q['q_id'], 'item_code' => (string)$q['item_code'], 'answer' => 'yes',
+                            'quantity' => round((float)$q['suggested_qty'], 3), 'boq_touched' => false],
+                        "قبول جماعي لإجابة {$q['q_id']} المقترحة (البند موجود في المقايسة) — اتسجلت الإجابة بس، والمقايسة ما اتلمستش"
+                    );
+                } else {
+                    $this->saveAnswer($workOrderId, (string)$q['q_id'], (string)$q['item_code'], 'yes', (float)$q['suggested_qty'], $userId, $actorRole);
+                }
+                $count++;
+            }
+        }
+        return $count;
+    }
+
+    /**
+     * Bulk action 2 (§5): «كل ما ليس له كمية مقترحة: لا» (or all remaining unanswered questions).
+     */
+    public function bulkAnswerNo(int $workOrderId, int $userId, string $actorRole, bool $onlyWithoutSuggestion = true): int
+    {
+        $questions = $this->listForOrderId($workOrderId);
+        $count = 0;
+        foreach ($questions as $q) {
+            if ($q['answered'] || !$q['allows_no']) {
+                continue;
+            }
+            $hasStrongSuggestion = in_array($q['suggested_tier'], ['A', 'B'], true) && $q['suggested_qty'] !== null && (float)$q['suggested_qty'] > 0;
+            if ($onlyWithoutSuggestion && $hasStrongSuggestion) {
+                continue;
+            }
+            $this->saveAnswer($workOrderId, (string)$q['q_id'], (string)$q['item_code'], 'no', 0.0, $userId, $actorRole);
+            $count++;
+        }
+        return $count;
+    }
+}

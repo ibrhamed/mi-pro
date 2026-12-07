@@ -1,0 +1,342 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+/**
+ * MI PRO Unified Versioned Engineering & Financial Calculation Engine (Principle 6, 4, 12, 13).
+ * Single authoritative source for:
+ *  - Nullable numeric parsing (blank stays NULL, never coerced to 0)
+ *  - Line-item & order totals (Contractor, Consultant, Deductions, VAT 15%, Net Payable)
+ *  - Proactive Smart Next-Step guidance (الخطوة التالية المقترحة)
+ */
+final class CalculationEngine
+{
+    public const ENGINE_VERSION = 'MI-PRO-ENG-2026.1';
+    public const DEFAULT_VAT_RATE = 15.0;
+
+    /**
+     * Parses a user/spreadsheet numeric string WITHOUT coercing blanks into 0.
+     * Returns NULL when input is empty or non-numeric.
+     */
+    public static function parseNullableNumber(?string $raw): ?float
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $clean = str_replace([',', '٬', ' ', 'ر.س', 'SAR'], '', trim($raw));
+        if ($clean === '') {
+            return null;
+        }
+        $clean = strtr($clean, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '٫' => '.',
+        ]);
+        return is_numeric($clean) ? round((float)$clean, 3) : null;
+    }
+
+    /**
+     * Computes exact line total. Returns NULL if quantity or unit price is missing.
+     */
+    public static function computeLineTotal(?float $quantity, ?float $unitPrice): ?float
+    {
+        if ($quantity === null || $unitPrice === null) {
+            return null;
+        }
+        return round($quantity * $unitPrice, 2);
+    }
+
+    /**
+     * V-35 Quantity Magnitude Guard (AC-12):
+     * Prevents item/material codes (e.g. 305010953 or 8121008) or physically impossible
+     * numbers from ever entering BOQ quantities or materials.
+     *
+     * Returns NULL when valid, or an Arabic blocking explanation when invalid.
+     */
+    public static function validateQuantityMagnitude(float $qty, string $code = '', string $unit = ''): ?string
+    {
+        if (!is_finite($qty) || $qty <= 0.0) {
+            return 'قاعدة V-35: يجب أن تكون الكمية رقماً موجباً أكبر من صفر.';
+        }
+
+        $intVal = (int)round($qty);
+        $isNearInt = abs($qty - (float)$intVal) < 0.0001;
+        $strInt = (string)$intVal;
+
+        // Pattern check: 7-digit SEC material code (8xxxxxx) or 9-digit SEC item/WO code
+        if ($qty >= 1000000.0 || ($isNearInt && preg_match('/^(?:8\d{6}|[1-7]\d{8}|9\d{8})$/', $strInt) === 1)) {
+            $ctx = $code !== '' ? " للبند/المادة {$code}" : '';
+            return "قاعدة V-35 (حماية الشذوذ): الكمية المدخلة ({$qty}){$ctx} تبدو كرقم كود مادة أو بند وليست كمية حقيقية — تم رفض الإدخال تلقائياً.";
+        }
+
+        $u = strtoupper(trim($unit));
+        $countUnits = ['EA', 'KIT', 'NO', 'SET', 'LOT', 'عدد', 'قطعة', 'طقم'];
+        if ($u !== '' && in_array($u, $countUnits, true) && $qty > 10000.0) {
+            $ctx = $code !== '' ? " للبند {$code}" : '';
+            return "قاعدة V-35: الكمية ({$qty} {$unit}){$ctx} تتجاوز الحد الأقصى المعقول للوحدات العددية (10,000) — راجع القراءة.";
+        }
+
+        if ($qty > 100000.0) {
+            $ctx = $code !== '' ? " للبند {$code}" : '';
+            return "قاعدة V-35: الكمية ({$qty}){$ctx} تتجاوز الحد الهندسي المعقول (100,000) — يُرجى التحقق من الرقم.";
+        }
+
+        return null;
+    }
+
+    /**
+     * Single unified financial aggregation used identically by Web UI, Excel, and PDF.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array{
+     *   engine_version:string,
+     *   items_count:int,
+     *   contractor_subtotal:float,
+     *   consultant_subtotal:float,
+     *   deduction_amount:float,
+     *   taxable_base:float,
+     *   vat_rate:float,
+     *   vat_amount:float,
+     *   contractor_grand_total:float,
+     *   unpriced_count:int,
+     *   unverified_count:int,
+     *   verified_count:int
+     * }
+     */
+    public static function summarizeBoq(
+        array $boqItems,
+        float $vatRate = self::DEFAULT_VAT_RATE,
+        float $deductionAmount = 0.0
+    ): array {
+        $contractorSubtotal = 0.0;
+        $consultantSubtotal = 0.0;
+        $unpricedCount = 0;
+        $unverifiedCount = 0;
+        $verifiedCount = 0;
+
+        foreach ($boqItems as $item) {
+            $qty = isset($item['quantity']) && $item['quantity'] !== null ? (float)$item['quantity'] : null;
+            $cPrice = array_key_exists('contractor_unit_price', $item) && $item['contractor_unit_price'] !== null
+                ? (float)$item['contractor_unit_price']
+                : null;
+            $sPrice = array_key_exists('consultant_unit_price', $item) && $item['consultant_unit_price'] !== null
+                ? (float)$item['consultant_unit_price']
+                : null;
+
+            $cLine = self::computeLineTotal($qty, $cPrice);
+            $sLine = self::computeLineTotal($qty, $sPrice);
+
+            if ($cPrice === null || $cPrice <= 0) {
+                $unpricedCount++;
+            }
+            if ($cLine !== null) {
+                $contractorSubtotal = round($contractorSubtotal + $cLine, 2);
+            }
+            if ($sLine !== null) {
+                $consultantSubtotal = round($consultantSubtotal + $sLine, 2);
+            }
+
+            $vState = (string)($item['verification_state'] ?? 'user_reviewed');
+            if ($vState === 'auto_extracted') {
+                $unverifiedCount++;
+            } else {
+                $verifiedCount++;
+            }
+        }
+
+        $deduction = round(max(0.0, $deductionAmount), 2);
+        $taxableBase = round(max(0.0, $contractorSubtotal - $deduction), 2);
+        $vat = round($taxableBase * ($vatRate / 100.0), 2);
+        $grandTotal = round($taxableBase + $vat, 2);
+
+        return [
+            'engine_version'         => self::ENGINE_VERSION,
+            'items_count'            => count($boqItems),
+            'contractor_subtotal'    => $contractorSubtotal,
+            'consultant_subtotal'    => $consultantSubtotal,
+            'deduction_amount'       => $deduction,
+            'taxable_base'           => $taxableBase,
+            'vat_rate'               => round($vatRate, 2),
+            'vat_amount'             => $vat,
+            'contractor_grand_total' => $grandTotal,
+            'unpriced_count'         => $unpricedCount,
+            'unverified_count'       => $unverifiedCount,
+            'verified_count'         => $verifiedCount,
+        ];
+    }
+
+    /**
+     * Computes certificate/extract financial figures from an explicit base amount.
+     *
+     * @return array{vat_amount:?float,net_payable:?float}
+     */
+    public static function computeExtractTotals(?float $baseAmount, float $vatRate, float $deductionAmount): array
+    {
+        if ($baseAmount === null) {
+            return ['vat_amount' => null, 'net_payable' => null];
+        }
+        $taxable = round(max(0.0, $baseAmount - max(0.0, $deductionAmount)), 2);
+        $vat = round($taxable * ($vatRate / 100.0), 2);
+        return [
+            'vat_amount'  => $vat,
+            'net_payable' => round($taxable + $vat, 2),
+        ];
+    }
+
+    /**
+     * Proactive Smart Next-Step Advisor (Principles 1 & 13).
+     * Inspects live order state and returns the exact next action for the engineer.
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $documents
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $warnings
+     * @param array<string, mixed>|null $lifecycle
+     * @return array{stage:string,title:string,description:string,action_label:string,action_url:string,tone:string}
+     */
+    public static function recommendNextStep(
+        array $order,
+        array $documents,
+        array $boqItems,
+        array $warnings,
+        ?array $lifecycle,
+        int $answeredSiteCount,
+        int $totalSiteCount
+    ): array {
+        $id = (int)$order['id'];
+        $status = (string)$order['status'];
+
+        $errors = 0;
+        foreach ($warnings as $w) {
+            if (($w['severity'] ?? '') === 'error') {
+                $errors++;
+            }
+        }
+
+        $unverified = 0;
+        foreach ($boqItems as $bi) {
+            if (($bi['verification_state'] ?? '') === 'auto_extracted') {
+                $unverified++;
+            }
+        }
+
+        if ($status === 'approved') {
+            $colStatus = (string)($lifecycle['collection_status'] ?? 'pending');
+            if ($colStatus === 'pending') {
+                return [
+                    'stage'        => 'الشهادة والمستخلص',
+                    'title'        => 'الأمر معتمد — سجّل بيانات الشهادة (Certificate)',
+                    'description'  => 'تم اعتماد المقايسة وقفل النسخة. انتقل لتوثيق رقم وتاريخ الشهادة ثم المستخلص والتحصيل.',
+                    'action_label' => 'فتح التسليم والمستخلص',
+                    'action_url'   => Helpers::url('/orders/' . $id . '?tab=log'),
+                    'tone'         => 'info',
+                ];
+            }
+            if ($colStatus === 'certified') {
+                return [
+                    'stage'        => 'المستخلص والفوترة',
+                    'title'        => 'تم إصدار الشهادة — أدخل بيانات المستخلص والضريبة',
+                    'description'  => 'الشهادة مسجّلة؛ أكمل رقم المستخلص وتاريخه ليحسب النظام الضريبة والصافي المستحق.',
+                    'action_label' => 'تسجيل المستخلص',
+                    'action_url'   => Helpers::url('/orders/' . $id . '?tab=log'),
+                    'tone'         => 'info',
+                ];
+            }
+            if ($colStatus === 'invoiced' || $colStatus === 'partially_collected') {
+                return [
+                    'stage'        => 'التحصيل',
+                    'title'        => 'المستخلص قيد التحصيل — وثّق الدفعة المستلمة',
+                    'description'  => 'سجّل المبلغ المحصّل وتاريخ التحصيل لإغلاق دورة أمر العمل مالياً بالكامل.',
+                    'action_label' => 'تحديث التحصيل',
+                    'action_url'   => Helpers::url('/orders/' . $id . '?tab=log'),
+                    'tone'         => 'warning',
+                ];
+            }
+            return [
+                'stage'        => 'مكتمل ومحصّل',
+                'title'        => 'اكتملت دورة أمر العمل حتى التحصيل الكامل',
+                'description'  => 'المقايسة معتمدة ومقفلة والشهادة والمستخلص والتحصيل موثّقة بالكامل.',
+                'action_label' => 'تصدير النموذج الرسمي',
+                'action_url'   => Helpers::url('/orders/' . $id . '/export/xlsx'),
+                'tone'         => 'success',
+            ];
+        }
+
+        if ($documents === []) {
+            return [
+                'stage'        => '١. الاستلام والمرفقات',
+                // RN-027 بند 1: نموذج حساب الكميات مخرج النظام — ما بيتطلبش من المستخدم
+                'title'        => 'ارفع مستندات أمر العمل (الكروكي / صرفية SAP)',
+                'description'  => 'لم تُرفق مستندات بعد؛ رفع الكروكي وصرفية SAP يتيح الاستخراج الآلي ورفع نسبة الجاهزية.',
+                'action_label' => 'رفع المستندات',
+                'action_url'   => Helpers::url('/orders/' . $id . '?tab=documents'),
+                'tone'         => 'warning',
+            ];
+        }
+
+        if ($boqItems === []) {
+            return [
+                'stage'        => '٢. حساب الكميات والمقايسة',
+                'title'        => 'جهّز بيان الأعمال عبر جدول الحفريات أو الكتالوج',
+                'description'  => 'بيان الأعمال فارغ حالياً؛ أدخل مقاطع الحفر لتوليد البنود تلقائياً بقواعد العقد (R-04..R-11) أو أضفها من الكتالوج.',
+                'action_label' => 'فتح حساب الكميات',
+                'action_url'   => Helpers::url('/orders/' . $id . '?tab=quantities'),
+                'tone'         => 'warning',
+            ];
+        }
+
+        if ($unverified > 0) {
+            return [
+                'stage'        => '٣. التحقق البشري من القراءة الآلية',
+                'title'        => "يوجد {$unverified} بند مستخرج آلياً بانتظار تأكيدك البشري",
+                'description'  => 'عملاً بمبدأ الحوكمة (قاعدة D-09): لا تتحول القراءة الآلية إلى كمية معتمدة قبل مراجعتها وتأكيدها.',
+                'action_label' => 'مراجعة وتأكيد البنود',
+                'action_url'   => Helpers::url('/orders/' . $id . '?tab=boq'),
+                'tone'         => 'warning',
+            ];
+        }
+
+        if ($errors > 0) {
+            return [
+                'stage'        => '٤. معالجة الأخطاء الحرجة',
+                'title'        => "عالج {$errors} خطأ حرج يمنع الاعتماد النهائي",
+                'description'  => 'محرّك القواعد يمنع الاعتماد عند وجود تعارضات حرجة أو بنود غير مسعّرة.',
+                'action_label' => 'فتح المراجعة والتنبيهات',
+                'action_url'   => Helpers::url('/orders/' . $id . '?tab=review'),
+                'tone'         => 'error',
+            ];
+        }
+
+        if ($answeredSiteCount < $totalSiteCount) {
+            return [
+                'stage'        => '٤. استكمال أسئلة الموقع',
+                'title'        => 'أكمل أسئلة الموقع المتبقية (' . $answeredSiteCount . '/' . $totalSiteCount . ')',
+                'description'  => 'حسم أسئلة الموقع يضمن عدم نسيان بنود ميدانية مثل الرفع المساحي ومواسير التقاطعات.',
+                'action_label' => 'الإجابة على أسئلة الموقع',
+                'action_url'   => Helpers::url('/orders/' . $id . '?tab=review'),
+                'tone'         => 'info',
+            ];
+        }
+
+        if ($status === 'review') {
+            return [
+                'stage'        => '٥. الرفع للاعتماد',
+                'title'        => 'لا توجد أخطاء مانعة — ارفع الأمر إلى «جاهزة للاعتماد»',
+                'description'  => 'جميع البنود مؤكدة ولا توجد أخطاء حرجة. يمكنك تحويل الحالة إلى جاهزة للاعتماد.',
+                'action_label' => 'الانتقال للتسليم والاعتماد',
+                'action_url'   => Helpers::url('/orders/' . $id . '?tab=log'),
+                'tone'         => 'success',
+            ];
+        }
+
+        return [
+            'stage'        => '٥. الاعتماد النهائي',
+            'title'        => 'أمر العمل جاهز للاعتماد وإصدار النسخة المقفلة',
+            'description'  => 'بإمكان صاحب صلاحية الاعتماد قفل النسخة الآن والانتقال مباشرة إلى الشهادة والمستخلص.',
+            'action_label' => 'فتح بوابة الاعتماد',
+            'action_url'   => Helpers::url('/orders/' . $id . '?tab=log'),
+            'tone'         => 'success',
+        ];
+    }
+}

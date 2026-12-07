@@ -1,0 +1,1874 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use Throwable;
+
+/**
+ * Task 6: Unified Contract Rules Engine (D-01 .. D-08), Warnings & Readiness Score.
+ */
+final class RulesEngine
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    /**
+     * Evaluates all rules for a work order, saves warnings to wo_warnings,
+     * updates work_orders.readiness_score, and returns the evaluation report.
+     *
+     * @return array{
+     *   score:int,
+     *   errors:int,
+     *   warnings:int,
+     *   infos:int,
+     *   items:array<int, array{rule_code:string,severity:string,title:string,message:string}>
+     * }
+     */
+    public function evaluate(int $workOrderId): array
+    {
+        $woStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $woStmt->execute([':id' => $workOrderId]);
+        $order = $woStmt->fetch();
+        if (!is_array($order)) {
+            return ['score' => 0, 'errors' => 0, 'warnings' => 0, 'infos' => 0, 'items' => []];
+        }
+
+        $boqStmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
+        $boqStmt->execute([':id' => $workOrderId]);
+        $boqItems = $boqStmt->fetchAll();
+
+        $docStmt = $this->pdo->prepare('SELECT * FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL');
+        $docStmt->execute([':id' => $workOrderId]);
+        $docs = $docStmt->fetchAll();
+
+        $matStmt = $this->pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :id');
+        $matStmt->execute([':id' => $workOrderId]);
+        $materials = $matStmt->fetchAll();
+
+        $qtyStmt = $this->pdo->prepare('SELECT * FROM wo_qty_calc_rows WHERE work_order_id = :id');
+        $qtyStmt->execute([':id' => $workOrderId]);
+        $qtyRows = $qtyStmt->fetchAll();
+
+        $ocrStmt = $this->pdo->prepare('SELECT * FROM wo_ocr_results WHERE work_order_id = :id ORDER BY id DESC');
+        $ocrStmt->execute([':id' => $workOrderId]);
+        $ocrResults = $ocrStmt->fetchAll();
+
+        $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC');
+        $trenchStmt->execute([':id' => $workOrderId]);
+        // migration 015: rows excluded from the calculation (an imported duplicate not included yet) count in no check
+        // (V-44 alone reads them all: it reports the excluded / not-ready ones)
+        $allTrenchRows = $trenchStmt->fetchAll();
+        $trenchRows = TrenchCalcEngine::calcRows($allTrenchRows);
+
+        $dcStmt = $this->pdo->prepare('SELECT * FROM wo_drawing_counts WHERE work_order_id = :id LIMIT 1');
+        $dcStmt->execute([':id' => $workOrderId]);
+        $drawingCounts = $dcStmt->fetch() ?: [];
+
+        $decStmt = $this->pdo->prepare('SELECT rule_code FROM wo_decisions WHERE work_order_id = :id');
+        $decStmt->execute([':id' => $workOrderId]);
+        $decidedRules = array_flip(array_map('strtoupper', $decStmt->fetchAll(PDO::FETCH_COLUMN) ?: []));
+
+        $registry = new RuleRegistry($this->pdo);
+        $k06Tolerance = $registry->getTolerance('K-06', 0.03);
+
+        $findings = [];
+        $score = 100;
+
+        $addFinding = static function (string $code, string $severity, string $title, string $message, int $penalty) use (&$findings, &$score): void {
+            $findings[] = [
+                'rule_code' => $code,
+                'severity'  => $severity,
+                'title'     => $title,
+                'message'   => $message,
+            ];
+            $score -= $penalty;
+        };
+
+        // -----------------------------------------------------------------
+        // D-01: اكتمال البيانات الأساسية لأمر العمل
+        // -----------------------------------------------------------------
+        $missingMeta = [];
+        if (trim((string)$order['contract_no']) === '') {
+            $missingMeta[] = 'رقم العقد (سنة الأسعار غير معروفة — الأسعار مؤقتة على 2026)';
+        } elseif (CatalogRepository::contractPriceYear($order) === null) {
+            $missingMeta[] = 'سنة أسعار العقد ' . trim((string)$order['contract_no']) . ' (عقد غير معروف — الأسعار مؤقتة على 2026، وإجابات أسئلة الموقع ما بتضيفش بنود)';
+        }
+        if (trim((string)$order['location']) === '') {
+            $missingMeta[] = 'الموقع';
+        }
+        if ($missingMeta !== []) {
+            $addFinding(
+                'D-01',
+                'warning',
+                'بيانات أمر العمل غير مكتملة',
+                'الحقول التالية غير مدخلة: ' . implode('، ', $missingMeta) . '.',
+                8
+            );
+        }
+
+        // -----------------------------------------------------------------
+        // D-02: اكتمال مستندات المعاملة الأساسية
+        // -----------------------------------------------------------------
+        $docTypes = array_column($docs, 'doc_type');
+        $hasSketch = in_array('sketch', $docTypes, true);
+        $hasSap = in_array('sap_excel', $docTypes, true);
+
+        if (!$hasSketch) {
+            $addFinding('D-02A', 'warning', 'الكروكي غير مرفق', 'لم يتم رفع ملف الكروكي (PDF أو صورة) ضمن مستندات أمر العمل.', 12);
+        }
+        if (!$hasSap) {
+            $addFinding('D-02B', 'warning', 'صرفية SAP غير مرفقة', 'لم يتم رفع ملف صرفية SAP (Excel/CSV) للتحقق من المواد المصروفة.', 10);
+        }
+        // D-02C («نموذج حساب الكميات غير مرفق») ملغاة بقرار RN-027 بند 1 / RN-028: نموذج حساب الكميات مخرج النظام
+        // (من جدول مقاطع الحفر)، مش مدخل — ما بيتقيّمش خالص. النموذج المرفوع (لو فيه) مصدر مقارنة بس (D-05 / الاختلافات).
+
+        // -----------------------------------------------------------------
+        // D-03: وجود بنود في بيان الأعمال (BOQ) وصلاحية الكميات
+        // -----------------------------------------------------------------
+        if ($boqItems === []) {
+            $addFinding(
+                'D-03',
+                'error',
+                'بيان الأعمال (BOQ) فارغ',
+                'لا توجد أي بنود مسعّرة في بيان الأعمال. أضف البنود من تبويب «بيان الأعمال» أو رحّلها من «حساب الكميات».',
+                35
+            );
+        } else {
+            $zeroQtyCount = 0;
+            $missingPriceCount = 0;
+            $unlinkedCount = 0;
+            $unverifiedAutoCount = 0;
+            foreach ($boqItems as $item) {
+                if ((float)$item['quantity'] <= 0) {
+                    $zeroQtyCount++;
+                }
+                if ($item['contractor_unit_price'] === null || (float)$item['contractor_unit_price'] <= 0) {
+                    $missingPriceCount++;
+                }
+                if ($item['contract_item_id'] === null) {
+                    $unlinkedCount++;
+                }
+                if (($item['verification_state'] ?? '') === 'auto_extracted') {
+                    $unverifiedAutoCount++;
+                }
+            }
+
+            if ($zeroQtyCount > 0) {
+                $addFinding('D-03A', 'error', 'بنود بكميات صفرية', "يوجد {$zeroQtyCount} بند في بيان الأعمال بكمية صفرية أو غير صالحة.", 12);
+            }
+            if ($missingPriceCount > 0) {
+                $addFinding('D-03B', 'error', 'بنود ناقصة السعر التعاقدي', "يوجد {$missingPriceCount} بند بدون سعر تعاقدي (ناقص/غير مسعّر). يمنع النظام تحويل السعر الناقص إلى صفر افتراضي.", 15);
+            }
+            if ($unverifiedAutoCount > 0) {
+                $addFinding('D-09', 'error', 'بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً', "يوجد {$unverifiedAutoCount} بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.", 15);
+            }
+            if ($unlinkedCount > 0) {
+                $addFinding('D-03C', 'info', 'بنود خارج كتالوج العقد الموحد', "يوجد {$unlinkedCount} بند مخصص غير مرتبط مباشرة ببند مسجل في كتالوج العقد الموحد.", 3);
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // D-04: مقارنة إجمالي المقاول مع إجمالي إشراف الاستشاري (العقد الموحد)
+        // -----------------------------------------------------------------
+        $cTotal = (float)$order['contractor_total'];
+        $sTotal = (float)$order['consultant_total'];
+        if ($cTotal > 0 && $sTotal > 0) {
+            if ($sTotal > $cTotal) {
+                $addFinding(
+                    'D-04',
+                    'error',
+                    'إجمالي الاستشاري أكبر من إجمالي المقاول',
+                    'قيمة إشراف الاستشاري تتجاوز إجمالي قيمة المقاول. يرجى مراجعة أسعار البنود في بيان الأعمال.',
+                    15
+                );
+            } else {
+                $ratio = ($sTotal / max($cTotal, 0.01)) * 100;
+                if ($ratio > 25.0 && $ratio < 95.0) {
+                    $addFinding(
+                        'D-04',
+                        'warning',
+                        'نسبة الاستشاري إلى المقاول مرتفعة',
+                        sprintf('نسبة إجمالي الاستشاري إلى إجمالي المقاول هي %.1f%%. تحقق من تسعير بنود الإشراف.', $ratio),
+                        6
+                    );
+                }
+            }
+        } elseif ($cTotal > 0 && $sTotal <= 0) {
+            $addFinding('D-04', 'warning', 'إجمالي الاستشاري غير مسعّر', 'تم تسعير إجمالي المقاول بينما إجمالي الاستشاري لا يزال صفراً.', 6);
+        }
+
+        // -----------------------------------------------------------------
+        // D-05: مطابقة كميات «حساب الكميات» مع «بيان الأعمال»
+        // -----------------------------------------------------------------
+        if ($qtyRows !== [] && $boqItems !== []) {
+            $boqByCode = [];
+            foreach ($boqItems as $b) {
+                $code = strtoupper(trim((string)$b['item_code']));
+                $boqByCode[$code] = ($boqByCode[$code] ?? 0.0) + (float)$b['quantity'];
+            }
+
+            $mismatchCodes = [];
+            foreach ($qtyRows as $q) {
+                $code = strtoupper(trim((string)$q['item_code']));
+                $calcQty = (float)$q['calc_qty'];
+                $boqQty = $boqByCode[$code] ?? 0.0;
+                if (abs($calcQty - $boqQty) > 0.01) {
+                    $mismatchCodes[] = $code . " (محسوب: {$calcQty} / بيان الأعمال: {$boqQty})";
+                }
+            }
+
+            if ($mismatchCodes !== []) {
+                $addFinding(
+                    'D-05',
+                    'warning',
+                    'فروقات بين حساب الكميات وبيان الأعمال',
+                    'توجد فروقات كميات في البنود: ' . implode('، ', array_slice($mismatchCodes, 0, 5)) . (count($mismatchCodes) > 5 ? '...' : '.'),
+                    10
+                );
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // D-06: قواعد صرفية المواد (SAP)
+        // -----------------------------------------------------------------
+        if ($materials !== []) {
+            $negativeNet = 0;
+            foreach ($materials as $m) {
+                if ((float)$m['net_qty'] < 0) {
+                    $negativeNet++;
+                }
+            }
+            if ($negativeNet > 0) {
+                $addFinding(
+                    'D-06',
+                    'error',
+                    'مرتجع SAP أكبر من المصروف',
+                    "يوجد {$negativeNet} مادة في صرفية SAP كميتها المرتجعة أكبر من الكمية المصروفة (صافي سالب).",
+                    12
+                );
+            }
+            if ($boqItems === []) {
+                $addFinding(
+                    'D-06A',
+                    'warning',
+                    'مواد SAP مسجلة بدون بنود أعمال',
+                    'تم استيراد مواد من SAP ولكن لم يتم ربطها ببنود في بيان الأعمال بعد.',
+                    5
+                );
+            }
+        }
+
+        $woType = trim((string)$order['wo_type']);
+        $priceYear = PricingService::detectPriceYear($order);
+
+        // -----------------------------------------------------------------
+        // D-08: مطابقة رقم أمر العمل المستخرج بالـ OCR من الكروكي
+        // -----------------------------------------------------------------
+        if ($ocrResults !== []) {
+            $latestOcr = $ocrResults[0];
+            $detectedWo = trim((string)($latestOcr['detected_wo_number'] ?? ''));
+            if ($detectedWo !== '' && $detectedWo !== (string)$order['wo_number']) {
+                $addFinding(
+                    'D-08',
+                    'error',
+                    'تعارض رقم أمر العمل في الكروكي (OCR)',
+                    "رقم أمر العمل المستخرج من الكروكي ({$detectedWo}) لا يطابق رقم أمر العمل المسجل ({$order['wo_number']}). يرجى التحقق من المرفق.",
+                    15
+                );
+            }
+        } elseif ($hasSketch) {
+            $addFinding(
+                'D-08',
+                'info',
+                'الكروكي لم يُقرأ بعد بالـ OCR',
+                'تم رفع ملف الكروكي. يمكنك تشغيل «استخراج النص / OCR» من تبويب المستندات لمطابقة رقم أمر العمل تلقائياً.',
+                3
+            );
+        }
+
+        // Index BOQ quantities by code once for D-10 .. D-14 real-world submission audits
+        $boqQtyByCode = [];
+        foreach ($boqItems as $b) {
+            $bc = strtoupper(trim((string)$b['item_code']));
+            $boqQtyByCode[$bc] = round(($boqQtyByCode[$bc] ?? 0.0) + (float)$b['quantity'], 3);
+        }
+
+        // RN-044 / RN-045 (D-13): copies of the SAME file (same SHA-256) are one document — the extra copies are hidden on
+        // display (DocumentRepository::withoutIdenticalCopies) and count in no check (their OCR result included)
+        $docCopies = (new DocumentRepository($this->pdo, dirname(__DIR__)))->withoutIdenticalCopies($docs);
+        $hiddenDocIds = [];
+        foreach ($docCopies['hidden'] as $hc) {
+            foreach ($hc['hidden_ids'] as $hid) {
+                $hiddenDocIds[(int)$hid] = true;
+            }
+        }
+
+        // Aggregate Balady permit & contract metadata across all OCR results
+        $permitUnique = 0;
+        $permitTotalM = 0.0;
+        $permitMaxMill = null;
+        $permitDups = [];
+        $detectedContracts = [];
+        foreach ($ocrResults as $o) {
+            if (isset($hiddenDocIds[(int)($o['document_id'] ?? 0)])) {
+                continue;
+            }
+            $oItems = json_decode((string)($o['extracted_items_json'] ?? '[]'), true);
+            if (!is_array($oItems)) {
+                continue;
+            }
+            foreach ($oItems as $oi) {
+                $ctx = (string)($oi['context'] ?? '');
+                if (preg_match('/^PERMITS:\s*unique=(\d+),\s*total_m=([\d.]+),\s*max_mill=([^,]+),\s*dups=(.*)$/', $ctx, $pm)) {
+                    $permitUnique += (int)$pm[1];
+                    $permitTotalM = round($permitTotalM + (float)$pm[2], 2);
+                    if ($pm[3] !== 'none' && is_numeric($pm[3])) {
+                        $mv = (float)$pm[3];
+                        $permitMaxMill = $permitMaxMill === null ? $mv : max($permitMaxMill, $mv);
+                    }
+                    // duplicates re-read from the stored OCR text with the current parser (a page read by two OCR
+                    // engines — «OCR:winrt-ar+tesseract» — holds the same printed permit twice: one permit, not two)
+                    $oText = (string)($o['extracted_text'] ?? '');
+                    $oDups = trim($oText) !== '' ? OcrService::parseBaladyPermits($oText)['duplicates'] : explode('|', trim($pm[4]));
+                    foreach ($oDups as $dp) {
+                        if (trim((string)$dp) !== '') {
+                            $permitDups[] = trim((string)$dp);
+                        }
+                    }
+                } elseif (preg_match('/^CONTRACT:\s*(4400\d{6})$/', $ctx, $cm)) {
+                    $detectedContracts[$cm[1]] = true;
+                }
+            }
+        }
+
+        // Contract mismatch check against attached Balady permits / documents
+        $boundContract = trim((string)($order['contract_no'] ?? ''));
+        if ($boundContract !== '' && $detectedContracts !== [] && !isset($detectedContracts[$boundContract])) {
+            $foundList = implode('، ', array_keys($detectedContracts));
+            if ((string)($order['header_source'] ?? '') === 'olap') {
+                // RN-045 (D-08B): the order header comes from أولاب (migration 010) — the contract that governs pricing is
+                // the OLAP one (A); a permit issued on an earlier contract is information, not a review warning
+                $addFinding(
+                    'D-08B',
+                    'info',
+                    'التصريح صادر على عقد سابق',
+                    "التصريح صادر على عقد سابق ({$foundList})، والعقد الحاكم للتسعير من أولاب ({$boundContract})",
+                    0
+                );
+            } else {
+                $addFinding(
+                    'D-08B',
+                    'warning',
+                    'تعارض رقم العقد المسجل مع التصاريح المرفقة',
+                    "رقم العقد المسجل بأمر العمل ({$boundContract}) يختلف عن رقم العقد الوارد في التصاريح/المرفقات ({$foundList}). تحقق من سنة التسعير (2021 مقابل 2026) قبل التسليم.",
+                    10
+                );
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // D-10 / V-10: تدقيق عدد اختبارات الجهد المتوسط (VLF / PD) مقابل المسارات والنهايات (قرار المرحلة 0 رقم 1)
+        // -----------------------------------------------------------------
+        $mvTermsQty = ($boqQtyByCode['305020401'] ?? 0.0)
+            + ($boqQtyByCode['305020402'] ?? 0.0)
+            + ($boqQtyByCode['305020405'] ?? 0.0);
+        $vlfQty = ($boqQtyByCode['311000016'] ?? 0.0) + ($boqQtyByCode['310000020'] ?? 0.0);
+        $pdQty  = ($boqQtyByCode['311000018'] ?? 0.0) + ($boqQtyByCode['310000023'] ?? 0.0);
+        $maxMvTests = max($vlfQty, $pdQty);
+        $drawingMvTests = (int)($drawingCounts['mv_tests_count'] ?? 0);
+
+        if (($mvTermsQty > 0 || $drawingMvTests > 0) && $maxMvTests > 0) {
+            $maxPhysicalRuns = max($drawingMvTests, (int)floor($mvTermsQty / 2));
+            if ($maxPhysicalRuns > 0 && $maxMvTests > $maxPhysicalRuns) {
+                $excess = (int)round($maxMvTests - $maxPhysicalRuns);
+                $addFinding(
+                    'D-10',
+                    'warning',
+                    'عدد اختبارات كوابل الجهد المتوسط يتجاوز عدد المسارات الفيزيائية',
+                    "تمت فوترة {$maxMvTests} اختبار VLF/PD بينما الحد المعتمد للمسارات هو {$maxPhysicalRuns} مسار (من الكروكي/النهايات {$mvTermsQty} بما فيها الكوعية — زيادة +{$excess} اختبار). يلزم إرفاق كامل شهادات VLF وتقارير PD وتوثيق أي اختبارات مرحلية.",
+                    8
+                );
+            }
+            if ($vlfQty > 0 && $pdQty > 0 && abs($vlfQty - $pdQty) > 0.01) {
+                $addFinding(
+                    'D-10B',
+                    'warning',
+                    'تفاوت عدد اختبارات VLF مقابل التفريغ الجزئي PD',
+                    "عدد اختبارات الموجة VLF ({$vlfQty}) لا يطابق عدد اختبارات التفريغ الجزئي PD ({$pdQty}). راجع تقارير اختبارات كوابل H.T.",
+                    5
+                );
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // D-11: بوابة إثبات كشط الشوارع المصانة وتطابق أطوال تصاريح بلدي
+        // -----------------------------------------------------------------
+        $maxProtWidth = 0.0;
+        $asphaltTrenchM = 0.0;
+        foreach ($trenchRows as $tr) {
+            $layer = (string)($tr['street_layer'] ?? '');
+            $pw = (float)($tr['protected_width'] ?? 0);
+            $ln = (float)($tr['length_m'] ?? 0);
+            if ($layer === 'إسفلتي مصان' && $pw > $maxProtWidth) {
+                $maxProtWidth = $pw;
+            }
+            if (in_array($layer, ['إسفلتي مصان', 'إسفلتي رئيسي / فرعي'], true)) {
+                $asphaltTrenchM = round($asphaltTrenchM + $ln, 2);
+            }
+        }
+        $millQty = ($boqQtyByCode['306010004'] ?? 0.0) + ($boqQtyByCode['306010005'] ?? 0.0);
+
+        $hasMillingApprovalDoc = false;
+        foreach ($docs as $d) {
+            $dn = mb_strtolower((string)($d['original_name'] ?? ''), 'UTF-8');
+            if (str_contains($dn, 'كشط') || str_contains($dn, 'milling') || str_contains($dn, 'أمانة') || str_contains($dn, 'بلدية')) {
+                $hasMillingApprovalDoc = true;
+                break;
+            }
+        }
+
+        if ($maxProtWidth > 1.0 && $millQty > 0) {
+            if ($permitMaxMill !== null && $permitMaxMill < $maxProtWidth) {
+                $addFinding(
+                    'D-11',
+                    'warning',
+                    'تعارض عرض كشط الشوارع المصانة مع تصاريح بلدي (بند التدقيق 22 و23)',
+                    sprintf(
+                        'تمت فوترة كشط شوارع مصانة بعرض حتى %.1fم (إجمالي %.2f م²)، بينما تصاريح الحفر المرفقة تنص على كشط %.1fم فقط. يلزم إرفاق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» قبل التسليم لإجراء 155.',
+                        $maxProtWidth,
+                        $millQty,
+                        $permitMaxMill
+                    ),
+                    10
+                );
+            } elseif (!$hasMillingApprovalDoc) {
+                $addFinding(
+                    'D-11',
+                    'warning',
+                    'كشط شوارع مصانة بدون مرفق طلب الجهة الخدمية (بندا 22 و23)',
+                    sprintf(
+                        'يوجد كشط شوارع مصانة بعرض حتى %.1fم (%.2f م²) ولم يُرصد مرفق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» ضمن المستندات.',
+                        $maxProtWidth,
+                        $millQty
+                    ),
+                    8
+                );
+            }
+        }
+
+        if ($permitTotalM > 0 && $asphaltTrenchM > ($permitTotalM + 10.0)) {
+            $shortfall = round($asphaltTrenchM - $permitTotalM, 2);
+            $addFinding(
+                'D-11B',
+                'warning',
+                'طول الحفر الإسفلتي يتجاوز مجموع أطوال تصاريح بلدي',
+                sprintf(
+                    'إجمالي الحفر الإسفلتي (%.2f م) يتجاوز مجموع أطوال التصاريح الفريدة المرفقة (%.2f م) بفارق %.2f م غير مغطى بتصريح حفر.',
+                    $asphaltTrenchM,
+                    $permitTotalM,
+                    $shortfall
+                ),
+                6
+            );
+        }
+
+        // -----------------------------------------------------------------
+        // D-12: موازنة المواد مقابل بنود التنفيذ (فحص نسبة 0.5–1.5 + سماحية الكابل)
+        // -----------------------------------------------------------------
+        if ($materials !== [] && $boqItems !== []) {
+            $matNetByNorm = [];
+            $ratioAlerts = [];
+            foreach ($materials as $m) {
+                $normMc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+                if ($normMc === '') {
+                    continue;
+                }
+                $netVal = (float)($m['net_qty'] ?? 0);
+                $matNetByNorm[$normMc] = ($matNetByNorm[$normMc] ?? 0.0) + $netVal;
+
+                // Support explicit executed/actual annotation in material notes (e.g. "منفذ=7" or "actual=7")
+                $mNotes = (string)($m['notes'] ?? '');
+                if ($netVal > 0 && preg_match('/(?:منفذ|actual|executed)\s*[:=]\s*(\d+(?:\.\d+)?)/iu', $mNotes, $em)) {
+                    $execVal = (float)$em[1];
+                    $ratio = $execVal / $netVal;
+                    if ($ratio < 0.5 || $ratio > 1.5) {
+                        $ratioAlerts[] = sprintf('%s (منفذ %.1f / مخطط %.1f = نسبة %.2f)', $normMc, $execVal, $netVal, $ratio);
+                    }
+                }
+            }
+
+            $overExecuted = [];
+            foreach (SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP as $mcKey => $mapInfo) {
+                $mcStr = (string)$mcKey;
+                $boqCode = $mapInfo['boq_code'];
+                if (!isset($matNetByNorm[$mcStr]) || !isset($boqQtyByCode[$boqCode])) {
+                    continue;
+                }
+                $sapNet = $matNetByNorm[$mcStr];
+                $boqQ = $boqQtyByCode[$boqCode];
+                if ($sapNet <= 0 || $boqQ <= 0) {
+                    continue;
+                }
+                // For shared BOQ codes like 305020402, sum all mapped SAP materials targeting the same BOQ code
+                $combinedSapNet = 0.0;
+                foreach (SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP as $mc2 => $info2) {
+                    if ($info2['boq_code'] === $boqCode && isset($matNetByNorm[(string)$mc2])) {
+                        $combinedSapNet += $matNetByNorm[(string)$mc2];
+                    }
+                }
+                if ($combinedSapNet <= 0) {
+                    continue;
+                }
+                if ($boqQ > ($combinedSapNet * 1.01) && !isset($overExecuted[$boqCode])) {
+                    $diff = round($boqQ - $combinedSapNet, 2);
+                    $overExecuted[$boqCode] = "{$boqCode} (منفذ {$boqQ} > مصروف {$combinedSapNet}، عجز +{$diff})";
+                }
+                $ratio = $boqQ / $combinedSapNet;
+                if (($ratio < 0.5 || $ratio > 1.5) && !isset($ratioAlerts[$boqCode])) {
+                    $ratioAlerts[$boqCode] = sprintf('%s (منفذ %.1f / مصروف %.1f = نسبة %.2f)', $boqCode, $boqQ, $combinedSapNet, $ratio);
+                }
+            }
+
+            // RN-027 بند 2 / RN-045: before the UDS modification is approved (the materials-settlement stage is not open)
+            // the material balance is information under «المواد» — not blocking, not an exception; it blocks only from
+            // the settlement stage on (self::materialsSettlementOpen)
+            $settleOpen = self::materialsSettlementOpen($order);
+            if ($overExecuted !== []) {
+                $addFinding(
+                    'D-12A',
+                    $settleOpen ? 'error' : 'info',
+                    'كمية منفذة تتجاوز المصروف بالمستودع (يلزم سند صرف أو مراجعة السماحية)',
+                    'تتجاوز بنود بيان الأعمال كميات المواد المصروفة في: ' . implode('، ', array_values($overExecuted)) . '. '
+                        . ($settleOpen ? 'راجع مستند صرف المستودع وتأكد من عدم إدراج السماحية داخل بند تمديد الكابل (الدليل الإرشادي §6).'
+                            : 'بيتسوّى بعد اعتماد تعديل المقايسة (تسوية المواد).'),
+                    $settleOpen ? 6 : 0
+                );
+            }
+            if ($ratioAlerts !== []) {
+                $addFinding(
+                    'D-12B',
+                    $settleOpen ? 'error' : 'info',
+                    'نسبة المنفذ إلى المخطط/المصروف خارج النطاق النظامي (0.5–1.5)',
+                    'مواد/بنود خارج نطاق الموازنة المقبول (0.5–1.5): ' . implode('، ', array_values($ratioAlerts)) . '. '
+                        . ($settleOpen ? 'يلزم مبرر خطي أو مستند إرجاع للمستودع قبل التسليم.' : 'بيتسوّى بعد اعتماد تعديل المقايسة (تسوية المواد).'),
+                    $settleOpen ? 6 : 0
+                );
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // D-13: كشف المرفقات المكررة وتصاريح الحفر المكررة داخل الحزمة
+        // -----------------------------------------------------------------
+        // RN-044 / RN-045: identical copies (same SHA-256) are already hidden ($docCopies) — no warning for them. Two files
+        // with the same name but different content stay a warning; the size signature is only a fallback for a file
+        // whose content could not be read (no hash to compare)
+        $dupFiles = [];
+        $seenNames = [];
+        $seenSig = [];
+        foreach ($docCopies['documents'] as $d) {
+            $nameLow = mb_strtolower(trim((string)($d['original_name'] ?? '')), 'UTF-8');
+            $sz = (int)($d['file_size'] ?? 0);
+            $dt = (string)($d['doc_type'] ?? '');
+            if ($nameLow !== '' && isset($seenNames[$nameLow])) {
+                $dupFiles[] = (string)$d['original_name'] . ' (نفس الاسم بمحتوى مختلف)';
+            } else {
+                $seenNames[$nameLow] = true;
+            }
+            if ($sz > 1024 && ($d['content_sha256'] ?? null) === null) {
+                $sig = $dt . ':' . $sz;
+                if (isset($seenSig[$sig]) && !in_array((string)$d['original_name'], $dupFiles, true)) {
+                    $dupFiles[] = (string)$d['original_name'] . ' (مطابق بالحجم لـ ' . $seenSig[$sig] . ')';
+                } else {
+                    $seenSig[$sig] = (string)$d['original_name'];
+                }
+            }
+        }
+        if ($dupFiles !== [] || $permitDups !== []) {
+            $parts = [];
+            if ($dupFiles !== []) {
+                $parts[] = 'ملفات مكررة: ' . implode('، ', array_unique($dupFiles));
+            }
+            if ($permitDups !== []) {
+                $parts[] = 'تصاريح بلدي مكررة داخل الحزمة: ' . implode('، ', array_unique($permitDups));
+            }
+            $addFinding(
+                'D-13',
+                'warning',
+                'تم رصد مرفقات أو تصاريح مكررة داخل الحزمة',
+                implode(' · ', $parts) . '. يُنصح بحذف النسخ المكررة قبل رفع المعاملة للشركة.',
+                5
+            );
+        }
+
+        // -----------------------------------------------------------------
+        // D-14: تنبيه مهلة التنفيذ وغرامة التأخير (> 60 يوماً دون اعتماد/155)
+        // -----------------------------------------------------------------
+        $delivDate = trim((string)($order['delivery_date'] ?? ''));
+        if ($delivDate !== '' && (string)($order['status'] ?? '') !== 'approved') {
+            $ts = strtotime($delivDate);
+            if ($ts !== false) {
+                $daysElapsed = (int)floor((time() - $ts) / 86400);
+                if ($daysElapsed > 60) {
+                    $addFinding(
+                        'D-14',
+                        'warning',
+                        'تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير)',
+                        "مرّ {$daysElapsed} يوماً منذ تاريخ التسليم/الإسناد المسجل ({$delivDate}) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).",
+                        4
+                    );
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // D-16: مقارنة المنفذ مقابل مقايسة UDS التقديرية (بنود منسية + تجاوز 30% إجراء 3-2-2)
+        // -----------------------------------------------------------------
+        $udsMissing = [];
+        $udsTotalEst = 0.0;
+        $hasUdsBaseline = false;
+        foreach ($qtyRows as $qr) {
+            $qNote = (string)($qr['notes'] ?? '');
+            if (!str_starts_with($qNote, '[UDS]')) {
+                continue;
+            }
+            $hasUdsBaseline = true;
+            $qCode = strtoupper(trim((string)$qr['item_code']));
+            if (preg_match('/إجمالي=([\d.]+)/u', $qNote, $tm)) {
+                $udsTotalEst = round($udsTotalEst + (float)$tm[1], 2);
+            }
+            if (!isset($boqQtyByCode[$qCode]) || $boqQtyByCode[$qCode] <= 0) {
+                $udsMissing[] = $qCode . ' (' . Helpers::strSub((string)$qr['description'], 0, 36) . ' · ' . (float)$qr['calc_qty'] . ' ' . (string)$qr['unit'] . ')';
+            }
+        }
+        if ($hasUdsBaseline) {
+            if ($udsMissing !== []) {
+                $addFinding(
+                    'D-16',
+                    'warning',
+                    'بنود موجودة في مقايسة UDS التقديرية وغير مدرجة في بيان الأعمال',
+                    'تحقق مما إذا كانت هذه البنود التقديرية قد نُفذت فعلياً (حتى لا تضيع قيمتها): ' . implode('، ', array_slice($udsMissing, 0, 4)) . '.',
+                    5
+                );
+            }
+            if ($udsTotalEst > 0 && $cTotal > 0) {
+                $varPct = (($cTotal - $udsTotalEst) / $udsTotalEst) * 100.0;
+                if (abs($varPct) > 30.0) {
+                    $authInfo = SmartSuggestionEngine::approvalAuthority($udsTotalEst, $varPct);
+                    $addFinding(
+                        'D-16B',
+                        'warning',
+                        sprintf('تعديل المقايسة يتجاوز 30%% عن UDS (%+.1f%%) — يلزم تقرير فني', $varPct),
+                        sprintf(
+                            'قيمة المنفذ (%.2f ر.س) تختلف بنسبة %+.1f%% عن تقديري UDS (%.2f ر.س). وفق إجراء (3-2-2): يلزم إعداد «تقرير فني» وصلاحية الاعتماد: %s.',
+                            $cTotal,
+                            $varPct,
+                            $udsTotalEst,
+                            $authInfo['level']
+                        ),
+                        6
+                    );
+                }
+            }
+        }
+
+        // -----------------------------------------------------------------
+        // V-20 .. V-34: Unified Spec §3.1 Validation Rules
+        // -----------------------------------------------------------------
+        $this->evaluateV20ToV34(
+            $order,
+            $boqItems,
+            $boqQtyByCode,
+            $materials,
+            $qtyRows,
+            $trenchRows,
+            $docs,
+            $drawingCounts,
+            $decidedRules,
+            $k06Tolerance,
+            $woType,
+            $priceYear,
+            $hasSketch,
+            $hasSap,
+            $asphaltTrenchM,
+            $permitUnique,
+            $addFinding
+        );
+
+        // V-44 (review of 6530b48, MEDIUM 2 — warning, never blocks): trench rows imported from a segment-review file that
+        // was not ready for the engineering review (source_ref «…#not-ready»), and tier-B segments left out of the
+        // calculation (calc_excluded = 1) — count and length each, so the user sees what the quantities rest on / leave out
+        $v44 = self::importedTrenchReviewIssues($allTrenchRows);
+        if ($v44 !== [] && !isset($decidedRules['V-44'])) {
+            $addFinding(
+                'V-44',
+                'warning',
+                'صفوف حفر من ملف مراجعة مش معتمد للمراجعة الهندسية أو مقاطع B برّه الحساب',
+                implode(' · ', $v44) . '. راجع المقاطع في تبويب «الكميات» (دخّل مقطع B بضغطة لو هو صح).',
+                2
+            );
+        }
+
+        // V-45 (RN-041 §3 — blocks): on a 2021 order an item whose catalog row has no 2021 price (price_2021 IS NULL) is
+        // not in the 2021 list — never a 2026 price on a 2021 order; the user picks the matching 2021 item by hand
+        $v45 = $priceYear === 2021 ? $this->missing2021PriceItems($boqItems) : [];
+        if ($v45 !== []) {
+            $addFinding(
+                'V-45',
+                'error',
+                'البند مش في قائمة 2021 — اختار بند 2021 المقابل يدوياً',
+                'بنود على أمر عقد 2021 من غير سعر 2021 في الكتالوج: ' . implode('، ', array_slice($v45, 0, 8)) . (count($v45) > 8 ? '…' : '') . '. البند مش في قائمة 2021 — اختار بند 2021 المقابل يدوياً (ممنوع سعر 2026 على أمر 2021).',
+                15
+            );
+        }
+
+        // V-46 (RN-059 §1 — warning, never blocks): trench rows written by code older than git (created before
+        // TrenchCalcEngine::PRE_GIT_TRENCH_ROWS_BEFORE) — the order is not recalculated (scripts/recalc_all.php keeps its
+        // numbers) until its rows are re-extracted from the drawing (the newest version of the drawing)
+        // (orders carved out by RN-059 §1 — TrenchCalcEngine::PRE_GIT_CUTOFF_CARVE_OUT — are recalculated: no V-46)
+        $v46 = TrenchCalcEngine::isPreGitCarveOut((string)($order['wo_number'] ?? '')) ? null : self::preGitTrenchIssue($allTrenchRows);
+        if ($v46 !== null && !isset($decidedRules['V-46'])) {
+            $addFinding('V-46', 'warning', 'يحتاج إعادة استخراج من المخطط', $v46, 2);
+        }
+
+        // V-47 (M3 «اليدوي يحكم», RN-050 — warning): a generated BOQ row the user changed by hand is kept as it is by the
+        // recalculation; the engine's value differs → shown here (the user decides)
+        $v47 = self::manualOverrideIssues($this->manualOverrides($workOrderId));
+        if ($v47 !== [] && !isset($decidedRules['V-47'])) {
+            $addFinding('V-47', 'warning', 'بند معدّل يدوياً والمحرك بيحسبه بقيمة تانية (اليدوي يحكم)',
+                implode(' · ', array_slice($v47, 0, 6)) . (count($v47) > 6 ? '…' : '') . '. اتساب زي ما المستخدم عدّله؛ راجعه في «بيان الأعمال».', 2);
+        }
+
+        $score = max(0, min(100, $score));
+
+        // Persist warnings and score (inside the caller's transaction when one is open, e.g. migration 011)
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $del = $this->pdo->prepare('DELETE FROM wo_warnings WHERE work_order_id = :id');
+            $del->execute([':id' => $workOrderId]);
+
+            if ($findings !== []) {
+                $ins = $this->pdo->prepare("
+                    INSERT INTO wo_warnings (work_order_id, rule_code, severity, title, message)
+                    VALUES (:wo_id, :code, :severity, :title, :message)
+                ");
+                foreach ($findings as $f) {
+                    $ins->execute([
+                        ':wo_id'    => $workOrderId,
+                        ':code'     => $f['rule_code'],
+                        ':severity' => $f['severity'],
+                        ':title'    => $f['title'],
+                        ':message'  => $f['message'],
+                    ]);
+                }
+            }
+
+            $upd = $this->pdo->prepare('UPDATE work_orders SET readiness_score = :score WHERE id = :id');
+            $upd->execute([
+                ':score' => $score,
+                ':id'    => $workOrderId,
+            ]);
+
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        $errors = 0;
+        $warnings = 0;
+        $infos = 0;
+        foreach ($findings as $f) {
+            if ($f['severity'] === 'error') {
+                $errors++;
+            } elseif ($f['severity'] === 'warning') {
+                $warnings++;
+            } else {
+                $infos++;
+            }
+        }
+
+        return [
+            'score'    => $score,
+            'errors'   => $errors,
+            'warnings' => $warnings,
+            'infos'    => $infos,
+            'items'    => $findings,
+        ];
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listWarnings(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT * FROM wo_warnings
+            WHERE work_order_id = :id
+            ORDER BY FIELD(severity, 'error', 'warning', 'info'), id ASC
+        ");
+        $stmt->execute([':id' => $workOrderId]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Builds the Readiness Gate checklist (Executive Spec §3: بوابة جاهزية المقايسة).
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $docs
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $qtyRows
+     * @param array<int, array<string, mixed>> $materials
+     * @return array<int, array{name:string,requirement:string,status:string,class:string}>
+     */
+    public static function buildReadinessGate(
+        array $order,
+        array $docs,
+        array $boqItems,
+        array $qtyRows,
+        array $materials
+    ): array {
+        $docTypes = array_column($docs, 'doc_type');
+        $hasContract = trim((string)($order['contract_no'] ?? '')) !== '';
+        $hasLocation = trim((string)($order['location'] ?? '')) !== '';
+        $hasSketch   = in_array('sketch', $docTypes, true);
+        $hasSap      = in_array('sap_excel', $docTypes, true) || $materials !== [];
+        $hasQty      = in_array('qty_calc_excel', $docTypes, true) || $qtyRows !== [];
+        $hasBoq      = $boqItems !== [];
+        // RN-027 بند 1 / RN-028: the quantities sheet is a system output (from the trench table); for an order with no
+        // trench / cable work it does not exist at all — no row, no message
+        $hasTrenchWork = $hasQty || self::orderHasTrenchWork($boqItems);
+
+        return array_values(array_filter([
+            [
+                'name'        => 'المستندات التعاقدية وبيانات أمر العمل',
+                'requirement' => 'إلزامي',
+                'status'      => ($hasContract && $hasLocation) ? 'مكتملة' : 'تحتاج مراجعة',
+                'class'       => ($hasContract && $hasLocation) ? 'badge-approved' : 'badge-review',
+            ],
+            [
+                'name'        => 'الأزبلت / الكروكي (Sketch)',
+                'requirement' => 'مشروط',
+                'status'      => $hasSketch ? 'مكتملة' : 'ناقص',
+                'class'       => $hasSketch ? 'badge-approved' : 'badge-error',
+            ],
+            [
+                'name'        => 'صرفية المواد (SAP)',
+                'requirement' => 'مشروط',
+                'status'      => $hasSap ? 'مكتملة' : 'بانتظار الإرفاق',
+                'class'       => $hasSap ? 'badge-approved' : 'badge-review',
+            ],
+            $hasTrenchWork ? [
+                'name'        => 'جداول حصر الكميات',
+                'requirement' => 'مخرج النظام',
+                'status'      => $hasQty ? 'مكتملة' : 'بيطلّعها النظام من جدول الحفريات',
+                'class'       => $hasQty ? 'badge-approved' : 'badge-neutral',
+            ] : null,
+            [
+                'name'        => 'بيان الأعمال المسعّر (BOQ)',
+                'requirement' => 'إلزامي',
+                'status'      => $hasBoq ? 'مكتملة (' . count($boqItems) . ' بند)' : 'ناقص',
+                'class'       => $hasBoq ? 'badge-approved' : 'badge-error',
+            ],
+        ]));
+    }
+
+    /**
+     * RN-028 scope (pure): the order has trench / cable work — a BOQ item of excavation, cable laying or reinstatement
+     * (301 / 302 / 304 / 306) or a trench row. Without it the quantities sheet does not exist for the order.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $trenchRows
+     */
+    public static function orderHasTrenchWork(array $boqItems, array $trenchRows = []): bool
+    {
+        if ($trenchRows !== []) {
+            return true;
+        }
+        foreach ($boqItems as $b) {
+            if (preg_match('/^(?:301|302|304|306)/', trim((string)($b['item_code'] ?? ''))) === 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * D-15: Auto-evaluates all 23 Official SEC Pre-155 Submission Package Checklist Items
+     * directly from live work order data, BOQ items, trench rows, materials, and attached docs.
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $docs
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $trenchRows
+     * @param array<int, array<string, mixed>> $materials
+     * @return array<int, array{num:int,label:string,applicable:bool,ready:bool,status:string,note:string}>
+     */
+    public static function buildPre155Checklist(
+        array $order,
+        array $docs,
+        array $boqItems,
+        array $trenchRows,
+        array $materials
+    ): array {
+        $woType = trim((string)($order['wo_type'] ?? ''));
+        $docTypes = array_column($docs, 'doc_type');
+        $allDocNames = mb_strtolower(implode(' | ', array_column($docs, 'original_name')), 'UTF-8');
+
+        $codes = [];
+        $hasMvCable = false;
+        $hasMvTests = false;
+        $hasJointsOrTerms = false;
+        $hasLabTests = false;
+        $hasProtectedMill = false;
+        $hasPillar = false;
+        $hasStation = false;
+        $hasMeter = in_array($woType, ['401', '402', '801', '804'], true);
+
+        foreach ($boqItems as $bi) {
+            $c = strtoupper(trim((string)$bi['item_code']));
+            $codes[$c] = true;
+            if (str_starts_with($c, '3040102')) {
+                $hasMvCable = true;
+            }
+            if (in_array($c, ['311000016', '311000018', '310000020', '310000023'], true)) {
+                $hasMvTests = true;
+            }
+            if (str_starts_with($c, '30501') || str_starts_with($c, '30502')) {
+                $hasJointsOrTerms = true;
+            }
+            if (str_starts_with($c, '3070')) {
+                $hasLabTests = true;
+            }
+            if ($c === '306010004' || $c === '306010005') {
+                $hasProtectedMill = true;
+            }
+            if (str_starts_with($c, '30301') || str_starts_with($c, '30302')) {
+                $hasPillar = true;
+            }
+            if (str_starts_with($c, '30303') || str_starts_with($c, '30304')) {
+                $hasStation = true;
+            }
+        }
+        foreach ($trenchRows as $tr) {
+            if ((string)($tr['street_layer'] ?? '') === 'إسفلتي مصان' && (float)($tr['protected_width'] ?? 0) > 1.0) {
+                $hasProtectedMill = true;
+            }
+        }
+
+        $hasSketch  = in_array('sketch', $docTypes, true);
+        $hasQty     = $trenchRows !== [] || in_array('qty_calc_excel', $docTypes, true);
+        $hasMats    = $materials !== [] || in_array('sap_excel', $docTypes, true);
+        $hasBoq     = $boqItems !== [];
+        $hasTrench  = $trenchRows !== [];
+        $isApproved = ((string)($order['status'] ?? '') === 'approved');
+        $hasDocKw   = static fn(array $kws): bool => (bool)array_filter($kws, static fn(string $k): bool => str_contains($allDocNames, $k));
+
+        $rows = [
+            [1,  'نموذج 155 (نموذج انتهاء المقاول)', true, $isApproved, $isApproved ? 'جاهز للطباعة والاعتماد' : 'جاهز من تبويب التسليم بعد معالجة الملاحظات'],
+            [2,  'نموذج استلام موقع العمل', true, $hasDocKw(['استلام', 'موقع', 'handover', 'site']), 'تأكد من تعبئة تاريخ البدء والانتهاء الفعلي وختم الاستشاري'],
+            // RN-028: no trench / cable work → the quantities sheet does not apply («لا ينطبق: من غير حفريات»)
+            [3,  'حساب الكميات (نموذج العقد الموحد)', $hasQty || self::orderHasTrenchWork($boqItems), $hasQty, $hasQty ? count($trenchRows) . ' صف حفريات محفوظ بالنظام' : (self::orderHasTrenchWork($boqItems) ? 'أدخل صفوف الحفريات في تبويب حساب الكميات' : 'لا ينطبق: من غير حفريات')],
+            [4,  'بيان المواد (قائمة المواد وموازنتها)', true, $hasMats, $hasMats ? count($materials) . ' مادة مسجلة — أرفق بيان المستودع وشاشة UDS' : 'ارفع صرفية SAP أو أدخل المواد'],
+            [5,  'بيان الأعمال المنفذة (المقايسة المسعّرة)', true, $hasBoq, $hasBoq ? count($boqItems) . ' بند مسعّر' : 'بيان الأعمال فارغ'],
+            [6,  'الرسم المنفذ (الأزبلت As-Built)', true, $hasSketch, $hasSketch ? 'مرفق ومربوط بالكروكي' : 'ارفع ملف الأزبلت PDF'],
+            [7,  'رسم العدادات', $hasMeter, !$hasMeter || $hasDocKw(['عداد', 'meter']), $hasMeter ? 'إلزامي لأوامر العدادات والإيصال' : 'لا ينطبق على نوع الأمر'],
+            [8,  'نموذج التخريد', str_contains($woType, '460') || str_contains($woType, '450'), $hasDocKw(['تخريد', 'scrap']), 'ينطبق عند وجود إزالة/تخريد معدات أو كابلات'],
+            [9,  'نموذج تركيب العدادات', $hasMeter, !$hasMeter || $hasDocKw(['عداد', 'meter']), $hasMeter ? 'إلزامي لإيصال الخدمة' : 'لا ينطبق'],
+            [10, 'نموذج 190 و200', $hasMeter, !$hasMeter || $hasDocKw(['190', '200']), $hasMeter ? 'مطلوب لأوامر العدادات' : 'لا ينطبق'],
+            [11, 'نموذج الحفر وتمديد الكيبل', $hasTrench || $hasMvCable, $hasDocKw(['حفر', 'تمديد', 'cable', 'daily']), 'تأكد من تغطية كامل طول المسار وتوقيع الاستشاري'],
+            [12, 'نموذج تركيب الكباين', $hasPillar, !$hasPillar || $hasDocKw(['كبين', 'pillar']), $hasPillar ? 'إلزامي لوجود بند كباين' : 'لا ينطبق'],
+            [13, 'نموذج تركيب المحطات', $hasStation, !$hasStation || $hasDocKw(['محط', 'station', 'rmu']), $hasStation ? 'إلزامي لوجود بند محطات' : 'لا ينطبق'],
+            [14, 'نموذج تركيب النهايات واللحامات', $hasJointsOrTerms, !$hasJointsOrTerms || $hasDocKw(['نهايات', 'لحام', 'joint', 'term']), $hasJointsOrTerms ? 'إلزامي مع صور التاج لكل لحام ونهاية' : 'لا ينطبق'],
+            [15, 'نموذج الأصول (SAP Assets)', true, $hasDocKw(['أصول', 'اصول', 'asset']), 'إجراء إلزامي قبل 155 (زرع الأصول + 222 GIS)'],
+            [16, 'نموذج التفتيش والسلامة (SEC-FORM-21)', true, $hasDocKw(['سلام', 'safety', 'تفتيش', 'inspection']), 'تأكد من عدم وجود بنود «لا» مفتوحة وإكمال التواريخ والأختام'],
+            [17, 'برنامج العمل اليومي للاستشاري', true, $hasDocKw(['يومي', 'daily', 'استشاري']), 'مطلوب طوال مدة المشروع وليس يوماً واحداً فقط'],
+            [18, 'برنامج العمل اليومي للمقاول', true, $hasDocKw(['يومي', 'daily', 'مقاول']), 'تأكد من تطابق التواريخ والأطوال مع الإنجاز الفعلي'],
+            [19, 'صور كل المراحل والبنود، واللحامات مع التاج', true, $hasDocKw(['صور', 'photo', 'img']), 'أرفق صور الحفر، الدك، اللحامات بالتاج، وإعادة السفلتة'],
+            [20, 'تقارير اختبارات كوابل H.T (VLF + PD)', $hasMvCable || $hasMvTests, !($hasMvCable || $hasMvTests) || $hasDocKw(['اختبار', 'vlf', 'pd', 'ht', 'test']), ($hasMvCable || $hasMvTests) ? 'يجب تطابق عدد الشهادات وتقارير PD المطبوعة مع العدد المفوتر' : 'لا ينطبق'],
+            [21, 'شهادة الإنجاز للجودة والمختبر', $hasTrench || $hasLabTests, !($hasTrench || $hasLabTests) || ($hasLabTests && $hasDocKw(['مختبر', 'جود', 'lab', 'quality'])), 'طابق الطول والعمق (0.80م للمتوسط) مع الأزبلت وتوقيع مراقب الجودة'],
+            [22, 'نموذج الكشط والزفلتة حسب طلب الجهة الخدمية', $hasProtectedMill, !$hasProtectedMill || $hasDocKw(['كشط', 'milling']), $hasProtectedMill ? 'إلزامي لتبرير كشط الشوارع المصانة (2م/4م)!' : 'لا ينطبق'],
+            [23, 'إثبات طلب الجهة الخدمية للكشط والزفلتة', $hasProtectedMill, !$hasProtectedMill || $hasDocKw(['أمانة', 'بلدية', 'كشط', 'milling']), $hasProtectedMill ? 'إلزامي عند تعارض عرض الكشط مع تصريح بلدي (1م)!' : 'لا ينطبق'],
+        ];
+
+        $out = [];
+        foreach ($rows as [$num, $label, $app, $ready, $note]) {
+            $status = !$app ? 'لا ينطبق' : ($ready ? 'مكتمل' : 'مطلوب مراجعة/إرفاق');
+            $out[] = [
+                'num'        => $num,
+                'label'      => $label,
+                'applicable' => $app,
+                'ready'      => $ready,
+                'status'     => $status,
+                'note'       => $note,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * K-06 / V-23: Evaluates cable length variance against drawing table length
+     * using tolerance from RuleRegistry (default 3%).
+     * Returns strictly one of 3 Arabic states per Spec §2 #6:
+     *  - «متطابق» (diff <= 0.5m)
+     *  - «ضمن السماح، المعتمد: الجدول» (pct <= tolerance)
+     *  - «خارج السماح، يحتاج قرارًا» (pct > tolerance)
+     *
+     * @return array{status:string,severity:string,approved_qty:?float,diff_m:float,diff_pct:float,tolerance:float}
+     */
+    public static function evaluateCableLengthTolerance(float $formulaM, float $tableM, float $tolerance = 0.03): array
+    {
+        $diffM = round(abs($formulaM - $tableM), 3);
+        $base = max($tableM, 0.01);
+        $diffPct = round($diffM / $base, 4);
+
+        if ($diffM <= 0.5) {
+            return [
+                'status'       => 'متطابق',
+                'severity'     => 'ok',
+                'approved_qty' => round($tableM, 3),
+                'diff_m'       => $diffM,
+                'diff_pct'     => $diffPct,
+                'tolerance'    => $tolerance,
+            ];
+        }
+        if ($diffPct <= $tolerance) {
+            return [
+                'status'       => 'ضمن السماح، المعتمد: الجدول',
+                'severity'     => 'warning',
+                'approved_qty' => round($tableM, 3),
+                'diff_m'       => $diffM,
+                'diff_pct'     => $diffPct,
+                'tolerance'    => $tolerance,
+            ];
+        }
+        return [
+            'status'       => 'خارج السماح، يحتاج قرارًا',
+            'severity'     => 'error',
+            'approved_qty' => null,
+            'diff_m'       => $diffM,
+            'diff_pct'     => $diffPct,
+            'tolerance'    => $tolerance,
+        ];
+    }
+
+    /**
+     * Evaluates Spec §3.1 Validation Rules V-20 .. V-34.
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<string, float> $boqQtyByCode
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $qtyRows
+     * @param array<int, array<string, mixed>> $trenchRows
+     * @param array<int, array<string, mixed>> $docs
+     * @param array<string, mixed> $drawingCounts
+     * @param array<string, int> $decidedRules
+     */
+    private function evaluateV20ToV34(
+        array $order,
+        array $boqItems,
+        array $boqQtyByCode,
+        array $materials,
+        array $qtyRows,
+        array $trenchRows,
+        array $docs,
+        array $drawingCounts,
+        array $decidedRules,
+        float $k06Tolerance,
+        string $woType,
+        int $priceYear,
+        bool $hasSketch,
+        bool $hasSap,
+        float $asphaltTrenchM,
+        int $permitUnique,
+        callable $addFinding
+    ): void {
+        // Pre-classify SAP cables by voltage & size bracket (<=185 vs >185) + SAP MV joint kits
+        $sapCables = ['lv_le185' => false, 'lv_gt185' => false, 'mv_le185' => false, 'mv_gt185' => false];
+        $hasAnySapCable = false;
+        $sapMvJointKits = 0.0;
+        $sapMatNetByNorm = [];
+        $sapMatUnreturned = [];
+        $sapMatReturnQty = []; // V-31 (RN-027): material code => expected return quantity
+
+        foreach ($materials as $m) {
+            $mc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+            $desc = strtoupper((string)($m['description'] ?? ''));
+            $net = (float)($m['net_qty'] ?? 0);
+            $disb = (float)($m['disbursed_qty'] ?? 0);
+            $ret = (float)($m['returned_qty'] ?? 0);
+            if ($mc !== '') {
+                $sapMatNetByNorm[$mc] = ($sapMatNetByNorm[$mc] ?? 0.0) + $net;
+            }
+
+            // Detect cable voltage + size bracket
+            if (in_array($mc, ['8111005', '8111006'], true)) {
+                $sapCables['lv_le185'] = true;
+                $hasAnySapCable = true;
+            } elseif ($mc === '8111007') {
+                $sapCables['lv_gt185'] = true;
+                $hasAnySapCable = true;
+            } elseif ($mc === '8114004') {
+                $sapCables['mv_gt185'] = true;
+                $hasAnySapCable = true;
+            } elseif ($mc === '8113005') {
+                $sapCables['mv_le185'] = true;
+                $hasAnySapCable = true;
+            } elseif (str_contains($desc, 'CABLE') || str_contains($desc, 'كابل') || str_contains($desc, 'كيبل')) {
+                $hasAnySapCable = true;
+                $isMv = str_contains($desc, '15KV') || str_contains($desc, '13.8') || str_contains($desc, '33KV') || str_contains($desc, 'MV');
+                $isGt185 = str_contains($desc, '500') || str_contains($desc, '300') || str_contains($desc, '240') || str_contains($desc, '400');
+                $isLe185 = str_contains($desc, '185') || str_contains($desc, '70') || str_contains($desc, '95') || str_contains($desc, '120') || str_contains($desc, '50');
+                if ($isMv) {
+                    if ($isGt185) {
+                        $sapCables['mv_gt185'] = true;
+                    }
+                    if ($isLe185) {
+                        $sapCables['mv_le185'] = true;
+                    }
+                } else {
+                    if ($isGt185) {
+                        $sapCables['lv_gt185'] = true;
+                    }
+                    if ($isLe185) {
+                        $sapCables['lv_le185'] = true;
+                    }
+                }
+            }
+
+            // SAP MV Joint kits (for V-22)
+            if (in_array($mc, ['8121150', '8121156'], true)
+                || ((str_contains($desc, 'JOINT') || str_contains($desc, 'SPLICE')) && (str_contains($desc, '15KV') || str_contains($desc, '13.8') || str_contains($desc, '33KV') || str_contains($desc, '500')))) {
+                $sapMvJointKits += max(0.0, $net);
+            }
+
+            // V-31: check expected return if planned/disbursed exceeds executed BOQ with zero returned
+            if ($mc !== '' && $disb > 0 && $ret <= 0 && isset(SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP[$mc])) {
+                $mappedBoq = SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP[$mc]['boq_code'];
+                if (isset($boqQtyByCode[$mappedBoq]) && $boqQtyByCode[$mappedBoq] > 0) {
+                    $excessMat = round($disb - $boqQtyByCode[$mappedBoq], 2);
+                    // For cables allow up to 10% pulling allowance before flagging unreturned excess
+                    $isCableCode = str_starts_with($mappedBoq, '3040');
+                    $threshold = $isCableCode ? max(15.0, $boqQtyByCode[$mappedBoq] * 0.12) : 0.5;
+                    if ($excessMat > $threshold) {
+                        $sapMatUnreturned[] = "{$mc} (مصروف {$disb} / منفذ {$boqQtyByCode[$mappedBoq]}، مرتجع متوقع {$excessMat})";
+                        $sapMatReturnQty[$mc] = $excessMat;
+                    }
+                }
+            }
+        }
+
+        // V-20: تصنيف مقاس 185 مم² (≤185 لا >185)
+        foreach ($boqItems as $bi) {
+            $code = strtoupper(trim((string)$bi['item_code']));
+            $noteTxt = (string)($bi['notes'] ?? '') . ' ' . (string)($bi['source_ref'] ?? '');
+            if (in_array($code, ['304010102', '304010202'], true)
+                && preg_match('/\b185\b/', $noteTxt)
+                && !preg_match('/\b(?:300|500|400|240)\b/', $noteTxt)) {
+                $rightCode = $code === '304010102' ? '304010101' : '304010201';
+                $addFinding(
+                    'V-20',
+                    'error',
+                    'خطأ تصنيف مقاس كابل 185 مم² (≤185 لا >185)',
+                    "البند {$code} مخصص للمقاسات «أكبر من 185 مم²»، بينما الملاحظة تشير لمقاس 185 مم². يُسجَّل كابل 185 دائماً على البند {$rightCode} («حتى ويشمل 185 مم²»).",
+                    10
+                );
+                break;
+            }
+        }
+
+        // V-21: تطابق مقاس وجهد بند التمديد 3040xxxxx مع مادة الكابل في SAP
+        if ($hasAnySapCable) {
+            $pullingRequirements = [
+                '304010101' => ['key' => 'lv_le185', 'label' => 'جهد منخفض ≤185 مم²'],
+                '304010102' => ['key' => 'lv_gt185', 'label' => 'جهد منخفض >185 مم² (300 مم²)'],
+                '304010201' => ['key' => 'mv_le185', 'label' => 'جهد متوسط ≤185 مم²'],
+                '304010202' => ['key' => 'mv_gt185', 'label' => 'جهد متوسط >185 مم² (300/500 مم²)'],
+                '304010203' => ['key' => 'mv_le185', 'label' => 'جهد متوسط مفرد ≤185 مم²'],
+            ];
+            $v21Mismatches = [];
+            foreach ($pullingRequirements as $pCode => $req) {
+                if (($boqQtyByCode[$pCode] ?? 0.0) > 0 && !$sapCables[$req['key']]) {
+                    $v21Mismatches[] = "{$pCode} ({$req['label']})";
+                }
+            }
+            if ($v21Mismatches !== []) {
+                $addFinding(
+                    'V-21',
+                    'error',
+                    'بند تمديد كابل لا يطابق مقاس/جهد كابلات صرفية SAP',
+                    'البنود التالية مدرجة في بيان الأعمال دون وجود مادة كابل مطابقة في صرفية SAP بنفس الجهد والمقاس: ' . implode('، ', $v21Mismatches) . '.',
+                    12
+                );
+            }
+        }
+
+        // V-22: لحامات الجهد المتوسط SP بالرسم مقابل أطقم اللحام في SAP (يمنع الاعتماد حتى قرار مسجل)
+        $drawingSp = (int)($drawingCounts['mv_500_joints'] ?? 0);
+        if ($drawingSp > 0 && $sapMvJointKits > 0 && abs($drawingSp - $sapMvJointKits) > 0.01 && !isset($decidedRules['V-22'])) {
+            $addFinding(
+                'V-22',
+                'error',
+                'تعارض عدد نقاط اللحام SP بالرسم مقابل أطقم اللحام في SAP',
+                "عدد نقاط SP بالكروكي = {$drawingSp} بينما أطقم لحام الجهد المتوسط المصروفة = {$sapMvJointKits}. لا يُعتمد الأقل صمتاً؛ سجّل قراراً هندسياً موثقاً للقاعدة V-22 (مثلاً: تعدد الكابلات عند نقطة واحدة أو مرتجع أطقم).",
+                12
+            );
+        }
+
+        // V-23: K-06 فحص هامش السماح لأطوال الكابلات (3% من RuleRegistry)
+        $v23Within = [];
+        $v23Outside = [];
+        foreach ($qtyRows as $qr) {
+            if (str_starts_with((string)($qr['notes'] ?? ''), '[UDS]')) {
+                continue;
+            }
+            $qc = strtoupper(trim((string)$qr['item_code']));
+            if (!str_starts_with($qc, '3040')) {
+                continue;
+            }
+            $skQty = (float)($qr['sketch_qty'] ?? 0);
+            $caQty = (float)($qr['calc_qty'] ?? 0);
+            if ($skQty <= 0 || $caQty <= 0) {
+                continue;
+            }
+            $evalTol = self::evaluateCableLengthTolerance($caQty, $skQty, $k06Tolerance);
+            if ($evalTol['severity'] === 'warning') {
+                $v23Within[] = "{$qc} ({$caQty}م مقابل جدول {$skQty}م — {$evalTol['status']})";
+            } elseif ($evalTol['severity'] === 'error') {
+                $v23Outside[] = "{$qc} ({$caQty}م مقابل جدول {$skQty}م — {$evalTol['status']})";
+            }
+        }
+        if ($v23Within !== []) {
+            $addFinding(
+                'V-23',
+                'warning',
+                'أطوال كابلات ضمن السماح، المعتمد: الجدول (K-06)',
+                implode(' · ', $v23Within),
+                3
+            );
+        }
+        if ($v23Outside !== [] && !isset($decidedRules['V-23'])) {
+            $addFinding(
+                'V-23',
+                'error',
+                'فارق أطوال كابلات خارج السماح، يحتاج قرارًا (K-06)',
+                'تجاوز الفارق هامش السماح (' . ($k06Tolerance * 100) . '%): ' . implode(' · ', $v23Outside) . '. سجّل قراراً هندسياً للقاعدة V-23.',
+                12
+            );
+        }
+
+        // V-24: تكافؤ نهايات LV = 2 × المغذيات واتساق نهايات/اختبارات MV
+        $lv70  = (int)($drawingCounts['lv_70_feeders'] ?? 0);
+        $lv185 = (int)($drawingCounts['lv_185_feeders'] ?? 0);
+        $lv300 = (int)($drawingCounts['lv_300_feeders'] ?? 0);
+        $pil   = (int)($drawingCounts['pillars_count'] ?? 0);
+        $v24Issues = [];
+        if (($lv70 + $lv185) > 0 && isset($boqQtyByCode['305010301'])) {
+            $exp185 = ($lv70 + $lv185) * 2;
+            if (abs($boqQtyByCode['305010301'] - $exp185) > 0.01) {
+                $v24Issues[] = "نهايات 305010301 = {$boqQtyByCode['305010301']} بينما المتوقع (2×مغذيات) = {$exp185}";
+            }
+        }
+        if (($lv300 + $pil) > 0 && isset($boqQtyByCode['305010302'])) {
+            $exp300 = ($lv300 + $pil) * 2;
+            if (abs($boqQtyByCode['305010302'] - $exp300) > 0.01) {
+                $v24Issues[] = "نهايات 305010302 = {$boqQtyByCode['305010302']} بينما المتوقع (2×مغذيات/كبائن) = {$exp300}";
+            }
+        }
+        if ($v24Issues !== []) {
+            $addFinding('V-24', 'error', 'عدم تكافؤ نهايات الجهد المنخفض مع أعداد المغذيات (K-02)', implode(' · ', $v24Issues), 10);
+        }
+
+        // V-25: اتساق الخندق × عدد الكابلات مع إجمالي التمديد
+        // P0-1: repeated copies of the same sketch extraction are ignored (same as the BOQ calculation),
+        // and a gap above 20% is a blocking error instead of a warning.
+        if ($trenchRows !== [] && $boqItems !== []) {
+            $trenchLvCableM = 0.0;
+            $trenchMvCableM = 0.0;
+            foreach (TrenchCalcEngine::dedupeAutoRows($trenchRows)['rows'] as $tr) {
+                $ln = (float)($tr['length_m'] ?? 0);
+                $trenchLvCableM += $ln * (int)($tr['lv_cables'] ?? 0);
+                $trenchMvCableM += $ln * (int)($tr['mv_cables'] ?? 0);
+            }
+            $boqLvPull = ($boqQtyByCode['304010101'] ?? 0.0) + ($boqQtyByCode['304010102'] ?? 0.0);
+            $boqMvPull = ($boqQtyByCode['304010201'] ?? 0.0) + ($boqQtyByCode['304010202'] ?? 0.0) + ($boqQtyByCode['304010203'] ?? 0.0);
+            $v25WarnTol = (new RuleRegistry($this->pdo))->getTolerance('V-25', 0.15);
+            $v25BlockTol = 0.20;
+            $v25Block = [];
+            $v25Warn = [];
+            foreach ([['متوسط', $trenchMvCableM, $boqMvPull], ['منخفض', $trenchLvCableM, $boqLvPull]] as [$v25Lbl, $v25Trench, $v25Pull]) {
+                if ($v25Trench <= 20 || $v25Pull <= 0 || abs($v25Pull - $v25Trench) <= 15) {
+                    continue;
+                }
+                $v25Gap = abs($v25Pull - $v25Trench) / $v25Trench;
+                $v25Note = sprintf('%s: خنادق×كابلات=%.1fم مقابل تمديد=%.1fم (فرق %.0f%%)', $v25Lbl, $v25Trench, $v25Pull, $v25Gap * 100);
+                if ($v25Gap > $v25BlockTol) {
+                    $v25Block[] = $v25Note;
+                } elseif ($v25Gap > $v25WarnTol) {
+                    $v25Warn[] = $v25Note;
+                }
+            }
+            if ($v25Block !== []) {
+                $addFinding('V-25', 'error', 'أطوال الخنادق لا تتسق مع إجمالي التمديد (فرق أكبر من 20%) — يمنع الاعتماد', implode(' · ', $v25Block) . '. راجع أطوال الحفر من الكروكي/المستند الأصلي واعتمد الرقم الصحيح.', 10);
+            } elseif ($v25Warn !== []) {
+                $addFinding('V-25', 'warning', 'فارق بين Σ(طول الخندق × عدد الكابلات) وإجمالي التمديد', implode(' · ', $v25Warn) . '. تحقق من مسارات التمديد والسماحات.', 4);
+            }
+        }
+
+        // V-26, V-27, V-28: فحص مصدر السعر/السنة + التكرار/الازدواج + الوحدات
+        $codeOccurrences = [];
+        $catalogIdCodes = [];
+        $v26Issues = [];
+        $v28Issues = [];
+        $integerUnits = ['EA', 'KIT', 'NO', 'SET', 'UNIT', 'عدد', 'طقم', 'وحدة'];
+        $catIds = array_values(array_unique(array_filter(array_map(static fn(array $b): int => (int)($b['contract_item_id'] ?? 0), $boqItems))));
+        $catRowsById = [];
+        if ($catIds !== []) {
+            $in = implode(',', array_map('intval', $catIds));
+            foreach ($this->pdo->query("SELECT id, item_code, code_2021, contractor_price, price_2021 FROM contract_items WHERE id IN ({$in})")->fetchAll() as $cr) {
+                $catRowsById[(int)$cr['id']] = $cr;
+            }
+        }
+
+        foreach ($boqItems as $bi) {
+            $c = strtoupper(trim((string)$bi['item_code']));
+            $u = strtoupper(trim((string)($bi['unit'] ?? '')));
+            $q = (float)($bi['quantity'] ?? 0);
+            $cid = (int)($bi['contract_item_id'] ?? 0);
+
+            $codeOccurrences[$c] = ($codeOccurrences[$c] ?? 0) + 1;
+            if ($cid > 0) {
+                $catalogIdCodes[$cid][$c] = true;
+                if (isset($catRowsById[$cid])) {
+                    $cr = $catRowsById[$cid];
+                    $expectedPrice = CatalogRepository::resolvePriceForOrder($cr, $order);
+                    $actualPrice = $bi['contractor_unit_price'] !== null ? round((float)$bi['contractor_unit_price'], 2) : null;
+                    if ($expectedPrice !== null && $actualPrice !== null && abs($actualPrice - $expectedPrice) > 0.05) {
+                        $v26Issues[] = "{$c} (السعر المسجل {$actualPrice} ≠ سعر العقد {$priceYear}: {$expectedPrice})";
+                    }
+                }
+            }
+
+            if (in_array($u, $integerUnits, true) && $q > 0 && abs($q - round($q)) > 0.001) {
+                $v28Issues[] = "{$c} (كمية كسرية {$q} لوحدة {$u})";
+            }
+        }
+
+        if ($v26Issues !== [] && !isset($decidedRules['V-26'])) {
+            $addFinding(
+                'V-26',
+                'warning',
+                'تفاوت سعر بند عن قائمة أسعار عقد الأمر (' . $priceYear . ')',
+                'بنود بسعر مختلف عن قائمة سنة العقد: ' . implode('، ', array_slice($v26Issues, 0, 5)) . '. راجع التسعير أو وثّق القرار للقاعدة V-26.',
+                6
+            );
+        }
+
+        // Review of 13e6c32 (H1): exactly one site-answer row + one trench-generated row on the same code is V-39's case
+        // (warning, owner decision RN-020) — not a V-27 duplicate. Any other duplicate (two answer rows, two trench rows,
+        // a third row of another source) still fires V-27.
+        $v39PairCodes = self::siteAnswerTrenchPairCodes($boqItems);
+        $dupList = [];
+        foreach ($codeOccurrences as $c => $cnt) {
+            $cStr = (string)$c;
+            if ($cnt > 1 && !isset($v39PairCodes[$cStr])) {
+                $dupList[] = "{$cStr} (مكرر {$cnt} مرات)";
+            }
+        }
+        foreach ($catalogIdCodes as $cid => $codesSet) {
+            if (count($codesSet) > 1) {
+                $dupList[] = 'ازدواج 2021+2026: ' . implode(' + ', array_keys($codesSet));
+            }
+        }
+        if ($dupList !== []) {
+            $addFinding('V-27', 'error', 'تكرار بنود أو ازدواج كود 2021 مع 2026 في المقايسة', implode(' · ', $dupList), 12);
+        }
+
+        if ($v28Issues !== []) {
+            $addFinding('V-28', 'error', 'كميات غير صحيحة لوحدات عددية (EA/KIT)', implode(' · ', $v28Issues), 10);
+        }
+
+        // V-29: حزم البنود المتلازمة (معدة ← قاعدة + تأريض · نهاية MV ← اختبارات · حفر إسفلتي ← سفلتة + تصريح)
+        $v29Missing = [];
+        $hasStationOrRmu = false;
+        $hasBase = false;
+        $hasEarthing = false;
+        foreach (array_keys($boqQtyByCode) as $bcKey) {
+            $bc = (string)$bcKey;
+            // معدات أرضية حسب سنة العقد: وحدة حلقات RMU أو محطة وحدة (المصدر: كتالوج العقد)
+            $equipCodes = $priceYear === 2021
+                ? ['309020101', '309020203', '309020204']
+                : ['308020101', '308020203', '308020204'];
+            $baseCodes = $priceYear === 2021
+                ? ['308020101', '308020105', '308020106']
+                : ['307020101', '307020105', '307020106'];
+            if (in_array($bc, $equipCodes, true)) {
+                $hasStationOrRmu = true;
+            }
+            if (in_array($bc, $baseCodes, true)) {
+                $hasBase = true;
+            }
+            if (in_array($bc, ['309020001', '310020001', '507000001'], true)) {
+                $hasEarthing = true;
+            }
+        }
+        if ($hasStationOrRmu && !$hasEarthing) {
+            $v29Missing[] = 'محطة/RMU بدون بند تأريض (309020001 / 310020001)';
+        }
+        $mvTermsPresent = (($boqQtyByCode['305020401'] ?? 0) + ($boqQtyByCode['305020402'] ?? 0) + ($boqQtyByCode['305020405'] ?? 0)) > 0;
+        $mvTestsPresent = (($boqQtyByCode['311000016'] ?? 0) + ($boqQtyByCode['310000020'] ?? 0) + ($boqQtyByCode['311000018'] ?? 0) + ($boqQtyByCode['310000023'] ?? 0)) > 0;
+        if ($mvTermsPresent && !$mvTestsPresent) {
+            $v29Missing[] = 'نهايات جهد متوسط بدون اختبارات VLF/PD';
+        }
+        if ($asphaltTrenchM > 0 && ($boqQtyByCode['306010001'] ?? 0.0) <= 0) {
+            $v29Missing[] = 'حفر إسفلتي بدون بند إعادة سفلتة (306010001)';
+        }
+        if ($v29Missing !== []) {
+            $addFinding('V-29', 'warning', 'بنود متلازمة ناقصة (حزم S-03)', implode(' · ', $v29Missing), 5);
+        }
+
+        // V-30: بنود متنافية حسب سنة العقد ونوع الأمر (يمنع الاعتماد)
+        $v30Errors = [];
+        if ($priceYear === 2021 && ($boqQtyByCode['306010005'] ?? 0.0) > 0) {
+            $v30Errors[] = 'البند 306010005 (كشط مصان 2026) محظور على عقد 2021 — استبدله بالبند 306010004';
+        }
+        if ($priceYear === 2026 && ($boqQtyByCode['306020008'] ?? 0.0) > 0) {
+            $v30Errors[] = 'البند 306020008 (إعادة ممرات 2021 فقط) غير سارٍ على عقد 2026';
+        }
+        if (in_array($woType, ['401', '801'], true) && ($boqQtyByCode['304010101'] ?? 0.0) > 0) {
+            $v30Errors[] = "البند 304010101 (تمديد جهد منخفض) لا يُفوتر في أوامر العدادات ({$woType}) حسب الدليل الإرشادي §6";
+        }
+        if ($v30Errors !== []) {
+            $addFinding('V-30', 'error', 'بنود متنافية مع عقد الأمر أو نوعه', implode(' · ', $v30Errors), 15);
+        }
+
+        // V-31: المرتجع المتوقع غير المسجل — RN-027 بند 2: قبل اعتماد تعديل المقايسة (مرحلة التسوية مش مفتوحة) معلومة بس
+        // تحت «المواد» (ما بتمنعش وما بتظهرش في الاستثناءات)، ومانعة لـ 155 من مرحلة التسوية وبعدها بس
+        if ($sapMatUnreturned !== []) {
+            if (self::materialsSettlementOpen($order)) {
+                $addFinding(
+                    'V-31',
+                    'error',
+                    'مرتجع مواد متوقع غير مسجل في SAP (يمنع التسليم 155)',
+                    'كمية المواد المصروفة تفوق المنفذ دون تسجيل مرتجع: ' . implode('، ', array_slice($sapMatUnreturned, 0, 4)) . '.',
+                    5
+                );
+            } else {
+                $v31Parts = [];
+                foreach (array_slice($sapMatReturnQty, 0, 4, true) as $v31Mc => $v31Qty) {
+                    $v31Parts[] = rtrim(rtrim(number_format((float)$v31Qty, 2, '.', ''), '0'), '.') . " ({$v31Mc})";
+                }
+                $addFinding(
+                    'V-31',
+                    'info',
+                    'مرتجع مواد متوقع (بيتسوّى بعد اعتماد تعديل المقايسة)',
+                    'مرتجع متوقع ' . implode('، ', $v31Parts) . '. بيتسوّى بعد اعتماد تعديل المقايسة',
+                    0
+                );
+            }
+        }
+
+        // V-32: نسبة الاستشاري إلى المقاول مقابل المتوسط التاريخي لنوع الأمر (type_stats)
+        $cTot = (float)($order['contractor_total'] ?? 0);
+        $sTot = (float)($order['consultant_total'] ?? 0);
+        if ($woType !== '' && $cTot > 0 && $sTot > 0) {
+            $tsStmt = $this->pdo->prepare("
+                SELECT AVG(consultant_ratio_avg) AS avg_ratio, MAX(sample_orders) AS samples
+                FROM type_stats
+                WHERE wo_type = :wt AND consultant_ratio_avg IS NOT NULL AND sample_orders >= 5
+            ");
+            $tsStmt->execute([':wt' => $woType]);
+            $tsRow = $tsStmt->fetch();
+            if (is_array($tsRow) && $tsRow['avg_ratio'] !== null && (int)$tsRow['samples'] >= 5) {
+                $histRatio = (float)$tsRow['avg_ratio'];
+                $curRatio = $sTot / $cTot;
+                if ($histRatio > 0 && abs($curRatio - $histRatio) / $histRatio > 0.50) {
+                    $addFinding(
+                        'V-32',
+                        'warning',
+                        'نسبة الاستشاري خارج النطاق التاريخي لنوع الأمر',
+                        sprintf('نسبة الاستشاري الحالية %.1f%% مقابل المتوسط التاريخي للنوع %s (%.1f%% من %d أمراً).', $curRatio * 100, $woType, $histRatio * 100, (int)$tsRow['samples']),
+                        3
+                    );
+                }
+            }
+        }
+
+        // V-36 / V-37 (master plan Phase 1/2): BOQ contractor total vs the أولاب (OLAP) labor cost of the SAME job
+        // (key number + type + contract). For an open order the OLAP figure is an estimate → info-level warning only
+        // when far off; thresholds are configurable in the rule registry (defaults 0.5× / 3×, tuned by the Phase-2 exam).
+        // Silent until the OLAP staging tables exist (migration 007).
+        $olapJob = OlapReportImporter::pickJob($order, (new OlapReportImporter($this->pdo))->findStaged((string)($order['wo_number'] ?? '')));
+        $olapLabor = $olapJob !== null && $olapJob['labor_cost'] !== null ? (float)$olapJob['labor_cost'] : 0.0;
+        $boqTotal = (float)($order['contractor_total'] ?? 0);
+        if ($olapLabor > 0 && $boqTotal > 0) {
+            $registry = new RuleRegistry($this->pdo);
+            $lowX = $registry->getTolerance('V-36', 0.5);
+            $highX = $registry->getTolerance('V-37', 3.0);
+            $ratio = $boqTotal / $olapLabor;
+            $finished = str_contains((string)($olapJob['wo_status'] ?? ''), 'منته');
+            $basis = $finished ? 'مبلغ شهادة الإنجاز المعتمد في أولاب' : 'تكلفة العمالة التقديرية في أولاب';
+            if ($ratio < $lowX) {
+                $addFinding('V-36', 'warning', 'إجمالي المقايسة أقل بكثير من تكلفة العمالة في أولاب',
+                    sprintf('إجمالي المقايسة %s = %.2f× من %s (%s) — الحد الأدنى %.2f×. راجع البنود الناقصة.', number_format($boqTotal, 2), $ratio, $basis, number_format($olapLabor, 2), $lowX), 3);
+            } elseif ($ratio > $highX) {
+                $addFinding('V-37', 'warning', 'إجمالي المقايسة أكبر بكثير من تكلفة العمالة في أولاب',
+                    sprintf('إجمالي المقايسة %s = %.2f× من %s (%s) — الحد الأعلى %.2f×. راجع الكميات المكررة أو الشاذة.', number_format($boqTotal, 2), $ratio, $basis, number_format($olapLabor, 2), $highX), 3);
+            }
+        }
+
+        // V-33: مستند أساسي مفقود (يمنع التسليم 155 ويُغذّي D-15)
+        $v33Missing = [];
+        if (!$hasSketch) {
+            $v33Missing[] = 'الأزبلت/الكروكي';
+        }
+        if (!$hasSap && $materials === []) {
+            $v33Missing[] = 'صرفية SAP';
+        }
+        if ($asphaltTrenchM > 0 && $permitUnique === 0) {
+            $hasPermitDoc = false;
+            foreach ($docs as $d) {
+                $dn = mb_strtolower((string)($d['original_name'] ?? ''), 'UTF-8');
+                if (str_contains($dn, 'تصريح') || str_contains($dn, 'بلدي') || str_contains($dn, 'permit')) {
+                    $hasPermitDoc = true;
+                    break;
+                }
+            }
+            if (!$hasPermitDoc) {
+                $v33Missing[] = 'تصاريح الحفر (بلدي) مع وجود حفر إسفلتي';
+            }
+        }
+        if ($v33Missing !== []) {
+            $addFinding(
+                'V-33',
+                'warning',
+                'مستندات أساسية ناقصة قبل التسليم 155',
+                'المستندات التالية مطلوبة قبل تسليم نموذج 155: ' . implode('، ', $v33Missing) . '.',
+                4
+            );
+        }
+
+        // V-35: حماية شذوذ الكميات (منع كود مادة/بند داخل حقل الكمية — AC-12)
+        $v35Issues = [];
+        foreach ($boqItems as $bi) {
+            $err = CalculationEngine::validateQuantityMagnitude(
+                (float)($bi['quantity'] ?? 0),
+                (string)($bi['item_code'] ?? ''),
+                (string)($bi['unit'] ?? '')
+            );
+            if ($err !== null) {
+                $v35Issues[] = $err;
+            }
+        }
+        foreach ($materials as $m) {
+            $mCode = (string)($m['material_code'] ?? '');
+            $mUnit = (string)($m['unit'] ?? '');
+            $mDisb = (float)($m['disbursed_qty'] ?? 0);
+            if ($mDisb > 0) {
+                $err = CalculationEngine::validateQuantityMagnitude($mDisb, $mCode, $mUnit);
+                if ($err !== null) {
+                    $v35Issues[] = $err;
+                }
+            }
+        }
+        if ($v35Issues !== []) {
+            $addFinding(
+                'V-35',
+                'error',
+                'شذوذ كميات حرج — كود مادة/بند متسرّب في حقل الكمية (يمنع الاعتماد)',
+                implode(' · ', array_slice($v35Issues, 0, 4)),
+                25
+            );
+        }
+
+        // V-38 (RN-015 point 2 — the system catches user mistakes): a site answer or its BOQ row on an item other than
+        // the question's code for the order's contract year (e.g. a Q-08 answer stored on the permit code). Source =
+        // site_questions × contract year (CatalogRepository::contractPriceYear; unknown year → not checked).
+        $v38Issues = $this->siteAnswerCodeIssues($order, $boqItems);
+        if ($v38Issues !== []) {
+            $addFinding(
+                'V-38',
+                'warning',
+                'إجابة سؤال موقع مسجلة على بند غير بند السؤال لسنة العقد',
+                implode(' · ', array_slice($v38Issues, 0, 5)) . '. التصحيح: أعد حفظ الإجابة من «أسئلة الموقع» — الصف بيتنقل لبند السؤال الصحيح تلقائياً (المصدر: جدول أسئلة الموقع + سنة عقد الأمر).',
+                3
+            );
+        }
+
+        // V-39 (review 2026-12-07, warning only): a site answer's BOQ row and a trench-generated row on the same item of
+        // the same order — syncSiteAnswerBoqRow never adopts / archives the trench row, so the two quantities are added.
+        $v39Issues = self::siteAnswerTrenchOverlapIssues($boqItems);
+        if ($v39Issues !== [] && !isset($decidedRules['V-39'])) {
+            $addFinding(
+                'V-39',
+                'warning',
+                'إجابة سؤال موقع وصف حفر آلي على نفس البند — الكميتين بيتجمعوا',
+                implode(' · ', array_slice($v39Issues, 0, 5)) . '. الكميتين بيتجمعوا في المقايسة (احتمال فوترة مزدوجة). راجع إن الإجابة مش بتعد نفس الكمية اللي في صفوف الحفر.',
+                3
+            );
+        }
+    }
+
+    /**
+     * First operational stage of the materials settlement (RN-027 بند 2): after SEC planning approves the BOQ modification
+     * on UDS (stage 8 «اعتماد التخطيط»), the materials are re-sequenced and the settlement runs with the technical forms
+     * (222/155) — LifecycleRepository::OPERATIONAL_STAGES['tech_forms'] (stage 9).
+     */
+    public const MATERIALS_SETTLEMENT_STAGE = 'tech_forms';
+
+    /** The material-balance rules that are information under «المواد» before the settlement stage (RN-027 بند 2). */
+    public const MATERIAL_INFO_CODES = ['D-12A', 'D-12B', 'V-31'];
+
+    /**
+     * Whether the order is in the materials-settlement stage or later (pure): its operational_stage number (Lifecycle
+     * stages 1..12) >= the number of MATERIALS_SETTLEMENT_STAGE. Before that (prep_boq, consultant review, UDS revision,
+     * planning approval — or an OLAP header-only / unknown stage) V-31 / D-12A / D-12B are information only.
+     *
+     * @param array<string, mixed> $order
+     */
+    public static function materialsSettlementOpen(array $order): bool
+    {
+        $stages = LifecycleRepository::OPERATIONAL_STAGES;
+        $num = $stages[(string)($order['operational_stage'] ?? '')]['num'] ?? null;
+        return $num !== null && $num >= $stages[self::MATERIALS_SETTLEMENT_STAGE]['num'];
+    }
+
+    /**
+     * V-44 lines (pure): the order's trench rows imported from a segment-review file not ready for the engineering review
+     * (source_ref ends with HorusReviewImporter::NOT_READY_MARK) and the rows excluded from the calculation
+     * (calc_excluded = 1, tier B until the user includes it) — each with its count and total length. [] = nothing to say.
+     *
+     * @param array<int, array<string, mixed>> $trenchRows ALL the order's trench rows (excluded ones included)
+     * @return list<string>
+     */
+    public static function importedTrenchReviewIssues(array $trenchRows): array
+    {
+        $notReady = [0, 0.0];
+        $excluded = [0, 0.0];
+        foreach ($trenchRows as $r) {
+            if (HorusReviewImporter::isNotReady(isset($r['source_ref']) ? (string)$r['source_ref'] : null)) {
+                $notReady[0]++;
+                $notReady[1] += (float)($r['length_m'] ?? 0);
+            }
+            if (TrenchCalcEngine::isCalcExcluded($r)) {
+                $excluded[0]++;
+                $excluded[1] += (float)($r['length_m'] ?? 0);
+            }
+        }
+        $out = [];
+        $m = static fn(float $v): string => rtrim(rtrim(number_format($v, 2, '.', ','), '0'), '.');
+        if ($notReady[0] > 0) {
+            $out[] = "{$notReady[0]} صف حفر ({$m($notReady[1])} م) من ملف مراجعة مقاطع مش معتمد للمراجعة الهندسية (ready_for_engineering_review=false)";
+        }
+        if ($excluded[0] > 0) {
+            $out[] = "{$excluded[0]} مقطع B ({$m($excluded[1])} م) مش داخل في الحساب (مكرر / مش Confirmed / القارئ شاكك فيه)";
+        }
+        return $out;
+    }
+
+    /**
+     * V-46 message (pure, RN-059 §1): how many of the order's trench rows were created before the first git commit
+     * (TrenchCalcEngine::preGitRows) — null when none.
+     *
+     * @param array<int, array<string, mixed>> $trenchRows ALL the order's trench rows
+     */
+    public static function preGitTrenchIssue(array $trenchRows): ?string
+    {
+        $old = TrenchCalcEngine::preGitRows($trenchRows);
+        if ($old === []) {
+            return null;
+        }
+        $len = rtrim(rtrim(number_format(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $old)), 2, '.', ','), '0'), '.');
+        return count($old) . ' صف حفر (' . $len . ' م) اتعمل قبل ' . TrenchCalcEngine::PRE_GIT_TRENCH_ROWS_BEFORE
+            . ' بكود أقدم من git (خريطة OCR قديمة) — أرقام المقايسة متسابة زي ما هي ومش بيتعاد حسابها. يحتاج إعادة استخراج من المخطط (النسخة الأحدث). المرجع: RN-059 §1';
+    }
+
+    /**
+     * Hand-edited generated rows of the order against the engine (TrenchCalcEngine::boqSyncPlan `manual`), only when the
+     * order has a hand edit (BoqRepository::manualEditedRowIds) — read only.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function manualOverrides(int $workOrderId): array
+    {
+        $boq = new BoqRepository($this->pdo);
+        if ($boq->manualEditedRowIds($workOrderId) === []) {
+            return [];
+        }
+        return (new TrenchCalcEngine($this->pdo, new CatalogRepository($this->pdo), $boq))->boqSyncPlan($workOrderId)['manual'];
+    }
+
+    /**
+     * V-47 lines (pure): «code: يدوي Q (سعر P) ← المحرك Q' (سعر P')» for each kept hand-edited row whose engine value differs.
+     *
+     * @param list<array<string, mixed>> $manual
+     * @return list<string>
+     */
+    public static function manualOverrideIssues(array $manual): array
+    {
+        $n = static fn($v): string => $v === null ? '—' : rtrim(rtrim(number_format((float)$v, 3, '.', ','), '0'), '.');
+        $out = [];
+        foreach ($manual as $m) {
+            if (empty($m['differs'])) {
+                continue;
+            }
+            $out[] = $m['item_code'] . ': يدوي ' . $n($m['quantity']) . ' (سعر ' . $n($m['contractor']) . ') ← المحرك ' . $n($m['engine_quantity'])
+                . ' (سعر ' . $n($m['engine_contractor']) . ')';
+        }
+        return $out;
+    }
+
+    /**
+     * V-45 items: BOQ rows of a 2021 order whose catalog row has no 2021 price — the linked row (contract_item_id), or
+     * for an unlinked row (not an external-supplier price) the row its code resolves to for 2021
+     * (CatalogRepository::findByCodeForYear) — «code (catalog item_code)». [] = none.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return list<string>
+     */
+    private function missing2021PriceItems(array $boqItems): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(static fn(array $b): int => (int)($b['contract_item_id'] ?? 0), $boqItems))));
+        $byId = [];
+        if ($ids !== []) {
+            foreach ($this->pdo->query('SELECT id, item_code, price_2021 FROM contract_items WHERE id IN (' . implode(',', $ids) . ')')->fetchAll() as $c) {
+                $byId[(int)$c['id']] = $c;
+            }
+        }
+        $catalog = new CatalogRepository($this->pdo);
+        $out = [];
+        foreach ($boqItems as $b) {
+            $cid = (int)($b['contract_item_id'] ?? 0);
+            $cat = $cid > 0 ? ($byId[$cid] ?? null)
+                : ((string)($b['price_source'] ?? '') === 'external_supplier' ? null : $catalog->findByCodeForYear((string)($b['item_code'] ?? ''), 2021));
+            if (is_array($cat) && $cat['price_2021'] === null) {
+                $code = trim((string)($b['item_code'] ?? ''));
+                $out[$code] = $code . ((string)$cat['item_code'] !== $code ? ' (' . $cat['item_code'] . ')' : '');
+            }
+        }
+        return array_values($out);
+    }
+
+    /**
+     * Codes (upper-cased like V-27's count) whose rows are exactly one site-answer row (source_ref «أسئلة الموقع (Q-xx)»)
+     * and one trench-generated row (source_ref starting with TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF) — V-39's case,
+     * left out of V-27.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<string, true>
+     */
+    public static function siteAnswerTrenchPairCodes(array $boqItems): array
+    {
+        $byCode = [];
+        foreach ($boqItems as $b) {
+            $code = strtoupper(trim((string)($b['item_code'] ?? '')));
+            $ref = (string)($b['source_ref'] ?? '');
+            $kind = preg_match('/^أسئلة الموقع \(([^)]+)\)$/u', $ref) === 1 ? 'answer'
+                : (str_starts_with($ref, TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF) ? 'trench' : 'other');
+            $byCode[$code][] = $kind;
+        }
+        $out = [];
+        foreach ($byCode as $code => $kinds) {
+            sort($kinds);
+            if ($kinds === ['answer', 'trench']) {
+                $out[(string)$code] = true;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * V-39 issues: per item code, the BOQ rows owned by a site answer (source_ref «أسئلة الموقع (Q-xx)») next to rows the
+     * trench rules generated (source_ref starting with TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF) — both are billed.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return list<string>
+     */
+    public static function siteAnswerTrenchOverlapIssues(array $boqItems): array
+    {
+        $answers = [];
+        $trench = [];
+        foreach ($boqItems as $b) {
+            $code = trim((string)($b['item_code'] ?? ''));
+            $ref = (string)($b['source_ref'] ?? '');
+            if ($code === '') {
+                continue;
+            }
+            if (preg_match('/^أسئلة الموقع \(([^)]+)\)$/u', $ref, $m)) {
+                $answers[$code][] = [$m[1], $b];
+            } elseif (str_starts_with($ref, TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF)) {
+                $trench[$code][] = $b;
+            }
+        }
+        $qty = static fn(mixed $v): string => rtrim(rtrim(number_format((float)$v, 3, '.', ''), '0'), '.');
+        $issues = [];
+        ksort($answers, SORT_STRING);
+        foreach ($answers as $code => $ansRows) {
+            if (!isset($trench[$code])) {
+                continue;
+            }
+            $parts = [];
+            foreach ($ansRows as [$qk, $a]) {
+                $parts[] = "صف إجابة {$qk} #{$a['id']} = " . $qty($a['quantity'] ?? 0);
+            }
+            foreach ($trench[$code] as $t) {
+                $parts[] = "صف الحفر الآلي #{$t['id']} = " . $qty($t['quantity'] ?? 0);
+            }
+            $issues[] = "البند {$code}: " . implode(' + ', $parts);
+        }
+        return $issues;
+    }
+
+    /**
+     * V-38 issues: «yes» answers whose stored item_code differs from the question's code for the order's contract year,
+     * and BOQ rows owned by a question (source_ref «أسئلة الموقع (Q-xx)») on another item. Questions not in
+     * site_questions (dynamic Q-15) and orders with an unknown contract year are skipped.
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return list<string>
+     */
+    public function siteAnswerCodeIssues(array $order, array $boqItems): array
+    {
+        $year = CatalogRepository::contractPriceYear($order);
+        if ($year === null) {
+            return [];
+        }
+        $expected = [];
+        foreach ($this->pdo->query('SELECT * FROM site_questions')->fetchAll() as $q) {
+            $expected[(string)$q['q_id']] = SiteQuestionService::codeForYear($q, $year);
+        }
+        $issues = [];
+        $ansStmt = $this->pdo->prepare("SELECT question_key, item_code FROM wo_site_answers WHERE work_order_id = :wo AND answer = 'yes' AND quantity > 0 ORDER BY question_key");
+        $ansStmt->execute([':wo' => (int)$order['id']]);
+        foreach ($ansStmt->fetchAll() as $a) {
+            $qk = (string)$a['question_key'];
+            $want = $expected[$qk] ?? null;
+            $got = trim((string)$a['item_code']);
+            if ($want !== null && $want !== '' && $got !== $want) {
+                $issues[] = "[{$qk}] الإجابة على {$got} — بند السؤال لعقد {$year} = {$want}";
+            }
+        }
+        foreach ($boqItems as $b) {
+            if (!preg_match('/^أسئلة الموقع \(([^)]+)\)$/u', (string)($b['source_ref'] ?? ''), $m)) {
+                continue;
+            }
+            $want = $expected[$m[1]] ?? null;
+            $got = trim((string)$b['item_code']);
+            if ($want !== null && $got !== $want) {
+                $issues[] = "[{$m[1]}] صف المقايسة #{$b['id']} على {$got} — " . ($want === '' ? "السؤال ما لوش بند في عقد {$year}" : "بند السؤال لعقد {$year} = {$want}");
+            }
+        }
+        return $issues;
+    }
+}

@@ -1,0 +1,988 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use Throwable;
+
+/**
+ * Work Order BOQ Repository (Principles 3, 4, 5, 6):
+ * - Preserves NULL prices (never coerces missing price to 0)
+ * - Separates auto_extracted vs user_reviewed vs approved_locked
+ * - Delegates all totals exclusively to CalculationEngine
+ */
+final class BoqRepository
+{
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listByOrder(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT b.*,
+                   c.category AS catalog_category,
+                   c.unit AS catalog_unit,
+                   v.name AS verifier_name
+            FROM wo_boq_items b
+            LEFT JOIN contract_items c ON c.id = b.contract_item_id
+            LEFT JOIN users v ON v.id = b.verified_by
+            WHERE b.work_order_id = :work_order_id
+            ORDER BY b.id ASC
+        ");
+        $stmt->execute([':work_order_id' => $workOrderId]);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @param array{
+     *   contract_item_id:?int,
+     *   item_code:string,
+     *   description:string,
+     *   unit:string,
+     *   quantity:float,
+     *   contractor_unit_price:?float,
+     *   consultant_unit_price:?float,
+     *   source?:string,
+     *   source_ref?:?string,
+     *   notes?:string,
+     *   verification_state?:string
+     * } $data
+     */
+    public function addItem(int $workOrderId, array $data, int $userId): int
+    {
+        $qty = round((float)$data['quantity'], 3);
+        $v35Err = CalculationEngine::validateQuantityMagnitude(
+            $qty,
+            (string)($data['item_code'] ?? ''),
+            (string)($data['unit'] ?? '')
+        );
+        if ($v35Err !== null) {
+            throw new \InvalidArgumentException($v35Err);
+        }
+
+        // البنود تُستمد تلقائياً من كتالوج عقد الأمر (الكود الصحيح لسنة العقد + الوصف والوحدة الرسميين)
+        if (($data['price_source'] ?? '') !== 'external_supplier') {
+            $ordStmt = $this->pdo->prepare('SELECT contract_no, price_year FROM work_orders WHERE id = :id LIMIT 1');
+            $ordStmt->execute([':id' => $workOrderId]);
+            $ordRow = $ordStmt->fetch();
+            if (is_array($ordRow)) {
+                $yr = CatalogRepository::detectPriceYear($ordRow);
+                $catRow = (new CatalogRepository($this->pdo))->findByCodeForYear(trim((string)($data['item_code'] ?? '')), $yr);
+                if ($catRow !== null) {
+                    $data['contract_item_id'] = (int)$catRow['id'];
+                    $official = ($yr === 2021 && trim((string)($catRow['code_2021'] ?? '')) !== '')
+                        ? trim((string)$catRow['code_2021'])
+                        : trim((string)$catRow['item_code']);
+                    $data['item_code']   = $official;
+                    $data['description'] = (string)$catRow['description'];
+                    $data['unit']        = (string)$catRow['unit'];
+                    $data['price_source'] = 'contract';
+                    if (!isset($data['contractor_unit_price']) || $data['contractor_unit_price'] === null) {
+                        $data['contractor_unit_price'] = CatalogRepository::resolvePriceForOrder($catRow, ['contract_no' => $ordRow['contract_no'], 'price_year' => $yr]);
+                    }
+                    if (!isset($data['consultant_unit_price']) || $data['consultant_unit_price'] === null) {
+                        $data['consultant_unit_price'] = CatalogRepository::resolveConsultantPriceForOrder($catRow, ['contract_no' => $ordRow['contract_no'], 'price_year' => $yr]);
+                    }
+                }
+            }
+        }
+        $cPrice = isset($data['contractor_unit_price']) && $data['contractor_unit_price'] !== null
+            ? round((float)$data['contractor_unit_price'], 2)
+            : null;
+        $sPrice = isset($data['consultant_unit_price']) && $data['consultant_unit_price'] !== null
+            ? round((float)$data['consultant_unit_price'], 2)
+            : null;
+
+        $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;
+        $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
+
+        $source = (string)($data['source'] ?? 'manual');
+        $priceSource = (string)($data['price_source'] ?? (($data['contract_item_id'] === null && $cPrice !== null && $cPrice > 0) ? 'external_supplier' : 'contract'));
+        if (!in_array($priceSource, ['contract', 'external_supplier'], true)) {
+            $priceSource = 'contract';
+        }
+        $tier = (string)($data['confidence_tier'] ?? ($source === 'manual' ? 'A' : ($source === 'rules' ? 'A' : 'B')));
+        if (!in_array($tier, ['A', 'B', 'C', 'D'], true)) {
+            $tier = 'A';
+        }
+        $vState = (string)($data['verification_state'] ?? ($source === 'manual' ? 'user_reviewed' : 'auto_extracted'));
+        $verifiedBy = $vState === 'user_reviewed' ? $userId : null;
+        $verifiedAt = $vState === 'user_reviewed' ? date('Y-m-d H:i:s') : null;
+
+        $ownTx = !$this->pdo->inTransaction(); // nested in a caller's transaction (migration 011, saveSiteAnswer)
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $stmt = $this->pdo->prepare("
+                INSERT INTO wo_boq_items (
+                    work_order_id, contract_item_id, item_code, description, unit,
+                    quantity, contractor_unit_price, consultant_unit_price,
+                    contractor_line_total, consultant_line_total,
+                    source, price_source, confidence_tier, verification_state, rule_version, source_ref,
+                    verified_by, verified_at, notes, created_by
+                ) VALUES (
+                    :work_order_id, :contract_item_id, :item_code, :description, :unit,
+                    :quantity, :contractor_unit_price, :consultant_unit_price,
+                    :contractor_line_total, :consultant_line_total,
+                    :source, :price_source, :c_tier, :v_state, :r_ver, :s_ref,
+                    :v_by, :v_at, :notes, :created_by
+                )
+            ");
+            $stmt->execute([
+                ':work_order_id'         => $workOrderId,
+                ':contract_item_id'      => $data['contract_item_id'],
+                ':item_code'             => $data['item_code'],
+                ':description'           => $data['description'],
+                ':unit'                  => $data['unit'],
+                ':quantity'              => $qty,
+                ':contractor_unit_price' => $cPrice,
+                ':consultant_unit_price' => $sPrice,
+                ':contractor_line_total' => $cTotal,
+                ':consultant_line_total' => $sTotal,
+                ':source'                => $source,
+                ':price_source'          => $priceSource,
+                ':c_tier'                => $tier,
+                ':v_state'               => $vState,
+                ':r_ver'                 => CalculationEngine::ENGINE_VERSION,
+                ':s_ref'                 => $data['source_ref'] ?? null,
+                ':v_by'                  => $verifiedBy,
+                ':v_at'                  => $verifiedAt,
+                ':notes'                 => ($data['notes'] ?? '') !== '' ? $data['notes'] : null,
+                ':created_by'            => $userId,
+            ]);
+
+            $id = (int)$this->pdo->lastInsertId();
+            $this->recalculateTotalsInTx($workOrderId);
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+
+            return $id;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Quantity / prices of one row (totals recalculated). `$markReviewed` = false for system corrections (migrations):
+     * verification_state / verified_by / verified_at stay as they were — a migration never poses as a human review.
+     * `$auditReason` = the reason written on the edit event (default: the generic «تعديل يدوي …» text) — e.g. migration
+     * 017 records the owner's decision with its source on the boq.item_edited event itself.
+     */
+    public function updateItem(
+        int $workOrderId,
+        int $itemId,
+        float $quantity,
+        ?float $contractorUnitPrice,
+        ?float $consultantUnitPrice,
+        string $notes = '',
+        ?int $userId = null,
+        bool $markReviewed = true,
+        string $editEvent = self::MANUAL_EDIT_EVENT,
+        string $auditReason = ''
+    ): void {
+        $qty = round($quantity, 3);
+        $v35Err = CalculationEngine::validateQuantityMagnitude($qty);
+        if ($v35Err !== null) {
+            throw new \InvalidArgumentException($v35Err);
+        }
+        $cPrice = $contractorUnitPrice !== null ? round($contractorUnitPrice, 2) : null;
+        $sPrice = $consultantUnitPrice !== null ? round($consultantUnitPrice, 2) : null;
+        $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;
+        $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
+
+        $ownTx = !$this->pdo->inTransaction(); // nested in a caller's transaction (migration 011, saveSiteAnswer)
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            // review of the batch-1 gate (M3 «اليدوي يحكم»): a user's change of the quantity or a price is recorded
+            // (boq.item_edited, the row id) — calculateAndSyncBoq keeps such a generated row as it is
+            $beforeRow = null;
+            if ($markReviewed && $userId !== null && $userId > 0) {
+                $bStmt = $this->pdo->prepare('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE id = :id AND work_order_id = :wo FOR UPDATE');
+                $bStmt->execute([':id' => $itemId, ':wo' => $workOrderId]);
+                $beforeRow = $bStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            }
+            $stmt = $this->pdo->prepare("
+                UPDATE wo_boq_items
+                SET quantity = :quantity,
+                    contractor_unit_price = :c_price,
+                    consultant_unit_price = :s_price,
+                    contractor_line_total = :c_total,
+                    consultant_line_total = :s_total,
+                    verification_state = IF(:mark = 1, 'user_reviewed', verification_state),
+                    verified_by = IF(:mark2 = 1, COALESCE(:v_by, verified_by), verified_by),
+                    verified_at = IF(:mark3 = 1, CURRENT_TIMESTAMP, verified_at),
+                    notes = :notes
+                WHERE id = :id AND work_order_id = :work_order_id
+            ");
+            $stmt->execute([
+                ':quantity'      => $qty,
+                ':c_price'       => $cPrice,
+                ':s_price'       => $sPrice,
+                ':c_total'       => $cTotal,
+                ':s_total'       => $sTotal,
+                ':v_by'          => $userId,
+                ':mark'          => $markReviewed ? 1 : 0,
+                ':mark2'         => $markReviewed ? 1 : 0,
+                ':mark3'         => $markReviewed ? 1 : 0,
+                ':notes'         => $notes !== '' ? $notes : null,
+                ':id'            => $itemId,
+                ':work_order_id' => $workOrderId,
+            ]);
+
+            $this->recalculateTotalsInTx($workOrderId);
+            $p2 = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+            if (is_array($beforeRow) && (abs((float)$beforeRow['quantity'] - $qty) > 0.0005
+                || $p2($beforeRow['contractor_unit_price']) !== $cPrice || $p2($beforeRow['consultant_unit_price']) !== $sPrice)) {
+                $roleStmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+                $roleStmt->execute([':id' => $userId]);
+                (new AuditLogger($this->pdo))->log($workOrderId, $editEvent, $userId, (string)($roleStmt->fetchColumn() ?: 'system'),
+                    ['row_id' => $itemId, 'item_code' => (string)$beforeRow['item_code'], 'quantity' => round((float)$beforeRow['quantity'], 3),
+                     'contractor_unit_price' => $p2($beforeRow['contractor_unit_price']), 'consultant_unit_price' => $p2($beforeRow['consultant_unit_price']),
+                     'source_ref' => $beforeRow['source_ref'] === null ? null : (string)$beforeRow['source_ref']], // review M-4: the provenance before the edit is kept
+                    ['row_id' => $itemId, 'item_code' => (string)$beforeRow['item_code'], 'quantity' => $qty, 'contractor_unit_price' => $cPrice, 'consultant_unit_price' => $sPrice],
+                    $auditReason !== '' ? $auditReason : ($editEvent === self::MANUAL_EDIT_EVENT
+                        ? 'تعديل يدوي على بند المقايسة (الكمية / السعر) — اليدوي يحكم في إعادة الحساب'
+                        : 'اعتماد كمية الحصر على بند المقايسة — مش تعديل يدوي (إعادة الحساب بتحسبه عادي)'));
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /** Audit event of a user's change of a BOQ row's quantity / price (updateItem) — the «manual» mark (M3). */
+    public const MANUAL_EDIT_EVENT = 'boq.item_edited';
+
+    /**
+     * Audit event of «اعتماد كمية الحصر» (BoqPreparationService::applyCalcQtyToBoq — the quantity-survey figure, not a hand
+     * figure): NOT a manual mark, never counted by manualEditedRowIds (review of the batch-1 gate, MEDIUM 3).
+     */
+    public const CALC_QTY_APPROVED_EVENT = 'boq.calc_qty_approved';
+
+    /**
+     * Ids of the order's BOQ rows the user changed by hand (quantity or a price — audit boq.item_edited, written by
+     * updateItem). «اليدوي يحكم» (RN-050): TrenchCalcEngine::calculateAndSyncBoq never archives or rewrites such a
+     * generated row; when the engine's value differs, rule V-47 warns.
+     *
+     * @return list<int>
+     */
+    public function manualEditedRowIds(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare("SELECT DISTINCT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.row_id')) AS UNSIGNED) FROM audit_events
+            WHERE work_order_id = :wo AND event_type = :ev AND JSON_VALID(after_json)");
+        $stmt->execute([':wo' => $workOrderId, ':ev' => self::MANUAL_EDIT_EVENT]);
+        return array_values(array_filter(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)), static fn(int $i): bool => $i > 0));
+    }
+
+    /**
+     * Carries a human review over to a regenerated row (calculateAndSyncBoq): the row it replaces was reviewed and the
+     * new one has the same item, quantity and prices → same verification_state / verified_by / verified_at, plus a note
+     * naming the old row. Only a 'user_reviewed' old row counts; returns true when carried.
+     *
+     * @param array<string, mixed> $oldRow the replaced (archived) row
+     */
+    public function carryReview(int $workOrderId, int $newId, array $oldRow): bool
+    {
+        if ((string)($oldRow['verification_state'] ?? '') !== 'user_reviewed') {
+            return false;
+        }
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed', verified_by = :vb, verified_at = :va,
+                notes = LEFT(CONCAT(COALESCE(notes, ''), :marker), 500)
+            WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([
+            ':vb' => $oldRow['verified_by'] ?? null, ':va' => $oldRow['verified_at'] ?? null,
+            ':marker' => " [المراجعة منقولة من الصف #{$oldRow['id']} — نفس البند والكمية والسعر]",
+            ':id' => $newId, ':wo' => $workOrderId,
+        ]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * RN-016 item 3: a regenerated row from the SAME source and rule as the reviewed row it replaces inherits that review
+     * (TrenchCalcEngine::reviewInheritance decides): verification_state / verified_by / verified_at of the old row, and
+     * the marker («مؤكد بالمرجع: موروث من صف #…») put FIRST in the notes so the 500-char limit never cuts it. Only a
+     * 'user_reviewed' old row onto an 'auto_extracted' row; returns true when inherited.
+     *
+     * @param array<string, mixed> $oldRow the replaced (archived) row
+     */
+    public function inheritReview(int $workOrderId, int $newId, array $oldRow, string $marker): bool
+    {
+        if ((string)($oldRow['verification_state'] ?? '') !== 'user_reviewed' || trim($marker) === '') {
+            return false;
+        }
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed', verified_by = :vb, verified_at = :va,
+                notes = LEFT(CONCAT(:marker, IF(COALESCE(notes, '') = '', '', CONCAT(' | ', notes))), 500)
+            WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([
+            ':vb' => $oldRow['verified_by'] ?? null, ':va' => $oldRow['verified_at'] ?? null,
+            ':marker' => trim($marker), ':id' => $newId, ':wo' => $workOrderId,
+        ]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /** Whether wo_boq_items has the derived_from column (migration 013); cached per repository. */
+    public function hasDerivedFrom(): bool
+    {
+        if ($this->derivedFromReady === null) {
+            $this->derivedFromReady = (bool)$this->pdo->query("SHOW COLUMNS FROM wo_boq_items LIKE 'derived_from'")->fetch();
+        }
+        return $this->derivedFromReady;
+    }
+
+    /**
+     * Records the trench rows a generated row was computed from (JSON, TrenchCalcEngine::derivedFromJson). No-op before
+     * migration 013 (column missing). updated_at is kept: this is provenance, not a change of the row.
+     */
+    public function setDerivedFrom(int $workOrderId, int $itemId, string $json): void
+    {
+        if (!$this->hasDerivedFrom()) {
+            return;
+        }
+        $this->pdo->prepare('UPDATE wo_boq_items SET derived_from = :d, updated_at = updated_at WHERE id = :id AND work_order_id = :wo')
+            ->execute([':d' => $json, ':id' => $itemId, ':wo' => $workOrderId]);
+    }
+
+    private ?bool $derivedFromReady = null;
+
+    public function verifyItem(int $workOrderId, int $itemId, int $userId): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed',
+                verified_by = :uid,
+                verified_at = CURRENT_TIMESTAMP
+            WHERE id = :id AND work_order_id = :wo_id AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([':uid' => $userId, ':id' => $itemId, ':wo_id' => $workOrderId]);
+    }
+
+    public function verifyAllAutoItems(int $workOrderId, int $userId): int
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed',
+                verified_by = :uid,
+                verified_at = CURRENT_TIMESTAMP
+            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted'
+        ");
+        $stmt->execute([':uid' => $userId, ':wo_id' => $workOrderId]);
+        return $stmt->rowCount();
+    }
+
+    public function lockAllForApproval(int $workOrderId): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'approved_locked'
+            WHERE work_order_id = :wo_id
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+    }
+
+    public function unlockForNewVersion(int $workOrderId): void
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET verification_state = 'user_reviewed'
+            WHERE work_order_id = :wo_id AND verification_state = 'approved_locked'
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+    }
+
+    /**
+     * Reprices all catalog-linked BOQ items on an order according to its bound contract price year (2026 vs 2021).
+     * Missing prices in the target year stay NULL (Principle 4 & 7).
+     * Runs in its own transaction, or inside the caller's when one is already open (e.g. migration 010) — then the
+     * caller commits / rolls back.
+     *
+     * @param array<string, mixed> $order
+     * @return array{updated:int,missing_price:int,year:int}
+     */
+    public function repriceForOrderContract(int $workOrderId, array $order): array
+    {
+        $year = CatalogRepository::detectPriceYear($order);
+        $stmt = $this->pdo->prepare("
+            SELECT b.id, b.item_code, b.quantity,
+                   c.id AS resolved_catalog_id, c.item_code AS code_2026, c.code_2021,
+                   c.contractor_price, c.consultant_price, c.price_2021, c.consultant_price_2021
+            FROM wo_boq_items b
+            INNER JOIN contract_items c
+                ON c.id = b.contract_item_id
+                OR (b.contract_item_id IS NULL AND (c.item_code = b.item_code OR c.code_2021 = b.item_code))
+            WHERE b.work_order_id = :wo_id
+        ");
+        $stmt->execute([':wo_id' => $workOrderId]);
+        $rows = $stmt->fetchAll();
+
+        $updated = 0;
+        $missing = 0;
+
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $upd = $this->pdo->prepare("
+                UPDATE wo_boq_items
+                SET contract_item_id = :ci_id,
+                    item_code = :target_code,
+                    contractor_unit_price = :c_p,
+                    consultant_unit_price = :s_p,
+                    contractor_line_total = :c_t,
+                    consultant_line_total = :s_t,
+                    rule_version = :rv
+                WHERE id = :id AND work_order_id = :wo_id
+            ");
+            foreach ($rows as $r) {
+                $qty = (float)$r['quantity'];
+                $cPrice = CatalogRepository::resolvePriceForOrder($r, $order);
+                $sPrice = CatalogRepository::resolveConsultantPriceForOrder($r, $order);
+                $targetCode = (string)$r['item_code'];
+                if ($year === 2021 && !empty($r['code_2021'])) {
+                    $targetCode = (string)$r['code_2021'];
+                } elseif ($year === 2026 && !empty($r['code_2026'])) {
+                    $targetCode = (string)$r['code_2026'];
+                }
+                if ($cPrice === null) {
+                    $missing++;
+                }
+                $upd->execute([
+                    ':ci_id'       => (int)$r['resolved_catalog_id'],
+                    ':target_code' => $targetCode,
+                    ':c_p'         => $cPrice,
+                    ':s_p'         => $sPrice,
+                    ':c_t'         => CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0,
+                    ':s_t'         => CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0,
+                    ':rv'          => CalculationEngine::ENGINE_VERSION,
+                    ':id'          => (int)$r['id'],
+                    ':wo_id'       => $workOrderId,
+                ]);
+                $updated++;
+            }
+            $this->recalculateTotalsInTx($workOrderId);
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        return ['updated' => $updated, 'missing_price' => $missing, 'year' => $year];
+    }
+
+    /**
+     * Step 1.11 (USER_INPUT_AUDIT #12) — automatic repricing after a catalog change, made safe (review of 06bc5e0):
+     *  - only the ROWS of the changed catalog item(s) (linked by contract_item_id, or unlinked rows carrying its 2026
+     *    code) — never the order's other rows;
+     *  - only open orders (not approved, not deleted, BOQ scope) whose price list is 2026 from their contract or their
+     *    stored year: the catalog form / import edits the 2026 prices only (contractor_price / consultant_price), so a
+     *    2021 order (price_2021) or an order whose year is unknown is not touched;
+     *  - a row is repriced only while it still carries the OLD catalog price (it was priced from the catalog). A row
+     *    whose price differs (typed by hand, V-26 / D-03B fix, another source) is kept and reported as skipped;
+     *  - a NULL / 0 new catalog price never overwrites a row price (an empty price cell in an import is not a price).
+     * The contractor and consultant prices are judged separately with the same rule.
+     *
+     * @param array<int, array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}> $changes
+     *        CatalogRepository::upsertTracked() price changes (before = catalog row before the save, NULL if new)
+     * @return array<int, array<string, mixed>> work_order_id => work_orders row of every order that may be affected
+     */
+    public function findOpenOrdersForCatalogChanges(array $changes): array
+    {
+        $ids = [];
+        $codes = [];
+        foreach ($changes as $c) {
+            $ids[] = (int)$c['catalog_id'];
+            $codes[] = (string)$c['item_code'];
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $inId = implode(',', array_fill(0, count($ids), '?'));
+        $inCode = implode(',', array_fill(0, count($codes), '?'));
+        $stmt = $this->pdo->prepare("
+            SELECT DISTINCT wo.*
+            FROM work_orders wo
+            INNER JOIN wo_boq_items b ON b.work_order_id = wo.id
+            WHERE wo.deleted_at IS NULL AND wo.status <> 'approved' AND " . WorkOrderRepository::boqScopeSql('wo') . "
+              AND (b.contract_item_id IN ({$inId}) OR (b.contract_item_id IS NULL AND b.item_code IN ({$inCode})))
+            ORDER BY wo.id
+        ");
+        $stmt->execute(array_merge($ids, $codes));
+        $out = [];
+        foreach ($stmt->fetchAll() as $order) {
+            $info = CatalogRepository::priceYearInfo($order);
+            if ($info['year'] === 2026 && $info['source'] !== 'unknown') {
+                $out[(int)$order['id']] = $order;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Reprices one open order for catalog price changes (rules in findOpenOrdersForCatalogChanges). One transaction,
+     * the order row locked FOR UPDATE and re-checked (approved / deleted in the meantime → nothing changes). The
+     * optional $beforeCommit callback receives the result inside the transaction (the audit is written atomically
+     * with the prices).
+     *
+     * @param array<int, array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}> $changes
+     * @param callable(array<string, mixed>): void|null $beforeCommit
+     * @return array{updated:int, skipped_manual:int, skipped_no_price:int, year:int, locked:bool, before:array<string, mixed>, after:array<string, mixed>, skipped:array<int, array<string, mixed>>}
+     */
+    public function repriceOrderForCatalogChanges(int $workOrderId, array $changes, ?callable $beforeCommit = null): array
+    {
+        $res = ['updated' => 0, 'skipped_manual' => 0, 'skipped_no_price' => 0, 'year' => 2026, 'locked' => false,
+            'before' => ['rows' => []], 'after' => ['rows' => []], 'skipped' => []];
+        $byId = [];
+        $byCode = [];
+        foreach ($changes as $c) {
+            $byId[(int)$c['catalog_id']] = $c;
+            $byCode[(string)$c['item_code']] = $c;
+        }
+        // a 0.00 price is no price (the column default / an empty catalog cell): equal to NULL here
+        $same = static function (?float $a, ?float $b): bool {
+            $a = $a !== null && abs($a) >= 0.005 ? $a : null;
+            $b = $b !== null && abs($b) >= 0.005 ? $b : null;
+            return ($a === null && $b === null) || ($a !== null && $b !== null && abs($a - $b) < 0.005);
+        };
+
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $oStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1 FOR UPDATE');
+            $oStmt->execute([':id' => $workOrderId]);
+            $order = $oStmt->fetch();
+            $info = is_array($order) ? CatalogRepository::priceYearInfo($order) : null;
+            if (!is_array($order) || $order['deleted_at'] !== null || (string)$order['status'] === 'approved'
+                || $info === null || $info['year'] !== 2026 || $info['source'] === 'unknown') {
+                $res['locked'] = true; // approved / deleted / not a 2026 order (anymore): nothing is touched
+                if ($ownTx) {
+                    $this->pdo->commit();
+                }
+                return $res;
+            }
+            $res['before']['contractor_total'] = (float)$order['contractor_total'];
+            $res['before']['consultant_total'] = (float)$order['consultant_total'];
+
+            $rStmt = $this->pdo->prepare('SELECT id, contract_item_id, item_code, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total, consultant_line_total FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id FOR UPDATE');
+            $rStmt->execute([':wo' => $workOrderId]);
+            $upd = $this->pdo->prepare("
+                UPDATE wo_boq_items
+                SET contractor_unit_price = :c_p, consultant_unit_price = :s_p,
+                    contractor_line_total = :c_t, consultant_line_total = :s_t, rule_version = :rv
+                WHERE id = :id AND work_order_id = :wo
+            ");
+            foreach ($rStmt->fetchAll() as $r) {
+                $ciId = $r['contract_item_id'] !== null ? (int)$r['contract_item_id'] : null;
+                $chg = $ciId !== null ? ($byId[$ciId] ?? null) : ($byCode[(string)$r['item_code']] ?? null);
+                if ($chg === null) {
+                    continue; // a row of another item: never touched
+                }
+                $oldC = $chg['before'] !== null ? CatalogRepository::resolvePriceForOrder($chg['before'], $order) : null;
+                $oldS = $chg['before'] !== null ? CatalogRepository::resolveConsultantPriceForOrder($chg['before'], $order) : null;
+                $newC = CatalogRepository::resolvePriceForOrder($chg['after'], $order);
+                $newS = CatalogRepository::resolveConsultantPriceForOrder($chg['after'], $order);
+                $oldS = $oldS !== null && $oldS > 0 ? round($oldS, 2) : null;
+                $newS = $newS !== null && $newS > 0 ? round($newS, 2) : null;
+                $curC = $r['contractor_unit_price'] !== null ? round((float)$r['contractor_unit_price'], 2) : null;
+                $curS = $r['consultant_unit_price'] !== null ? round((float)$r['consultant_unit_price'], 2) : null;
+
+                $setC = $curC;
+                $setS = $curS;
+                $why = [];
+                // a price is judged only when the CATALOG changed it (an untouched consultant price is never propagated)
+                if (!$same($oldC, $newC) && !$same($curC, $newC)) {
+                    if ($newC === null) {
+                        $why[] = 'no_new_contractor_price';
+                    } elseif (!$same($curC, $oldC)) {
+                        $why[] = 'manual_contractor_price';
+                    } else {
+                        $setC = $newC;
+                    }
+                }
+                if (!$same($oldS, $newS) && !$same($curS, $newS)) {
+                    if ($newS === null) {
+                        $why[] = 'no_new_consultant_price';
+                    } elseif (!$same($curS, $oldS)) {
+                        $why[] = 'manual_consultant_price';
+                    } else {
+                        $setS = $newS;
+                    }
+                }
+                if ($why !== []) {
+                    $res['skipped'][] = ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'reasons' => $why,
+                        'row_contractor_price' => $curC, 'old_catalog_contractor_price' => $oldC, 'new_catalog_contractor_price' => $newC,
+                        'row_consultant_price' => $curS, 'old_catalog_consultant_price' => $oldS, 'new_catalog_consultant_price' => $newS];
+                    foreach ($why as $w) {
+                        if (str_starts_with($w, 'manual_')) {
+                            $res['skipped_manual']++;
+                            break;
+                        }
+                    }
+                    if (in_array('no_new_contractor_price', $why, true) || in_array('no_new_consultant_price', $why, true)) {
+                        $res['skipped_no_price']++;
+                    }
+                }
+                if ($same($setC, $curC) && $same($setS, $curS)) {
+                    continue;
+                }
+                $qty = (float)$r['quantity'];
+                $cT = CalculationEngine::computeLineTotal($qty, $setC) ?? 0.0;
+                $sT = CalculationEngine::computeLineTotal($qty, $setS) ?? 0.0;
+                $upd->execute([':c_p' => $setC, ':s_p' => $setS, ':c_t' => $cT, ':s_t' => $sT, ':rv' => CalculationEngine::ENGINE_VERSION, ':id' => (int)$r['id'], ':wo' => $workOrderId]);
+                $res['before']['rows'][] = ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'],
+                    'contractor_unit_price' => $curC, 'consultant_unit_price' => $curS,
+                    'contractor_line_total' => (float)$r['contractor_line_total'], 'consultant_line_total' => (float)$r['consultant_line_total']];
+                $res['after']['rows'][] = ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'],
+                    'contractor_unit_price' => $setC, 'consultant_unit_price' => $setS,
+                    'contractor_line_total' => $cT, 'consultant_line_total' => $sT];
+                $res['updated']++;
+            }
+            if ($res['updated'] > 0) {
+                $this->recalculateTotalsInTx($workOrderId);
+                $tStmt = $this->pdo->prepare('SELECT contractor_total, consultant_total FROM work_orders WHERE id = :id');
+                $tStmt->execute([':id' => $workOrderId]);
+                $t = $tStmt->fetch();
+                $res['after']['contractor_total'] = (float)($t['contractor_total'] ?? 0);
+                $res['after']['consultant_total'] = (float)($t['consultant_total'] ?? 0);
+                $res['after']['skipped'] = $res['skipped'];
+                if ($beforeCommit !== null) {
+                    $beforeCommit($res);
+                }
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+        return $res;
+    }
+
+    /**
+     * مطابقة بنود أمر مع كتالوج عقده: ربط البند بالمصدر وتصحيح الوصف والوحدة والكود الرسمي لسنة العقد
+     * (لا تُلمس الأسعار ولا الكميات ولا بنود «مورد خارجي» غير الموجودة بالكتالوج).
+     *
+     * @param array<string, mixed> $order
+     * @return int عدد البنود التي صُحّحت
+     */
+    public function reconcileWithCatalog(int $workOrderId, array $order): int
+    {
+        $yr = CatalogRepository::detectPriceYear($order);
+        $catRepo = new CatalogRepository($this->pdo);
+        $upd = $this->pdo->prepare('
+            UPDATE wo_boq_items
+            SET contract_item_id = :cid, item_code = :code, description = :d, unit = :u, price_source = \'contract\'
+            WHERE id = :id AND work_order_id = :wo
+        ');
+        $fixed = 0;
+        foreach ($this->listByOrder($workOrderId) as $b) {
+            $cat = $catRepo->findByCodeForYear(trim((string)$b['item_code']), $yr);
+            if ($cat === null) {
+                continue;
+            }
+            $official = ($yr === 2021 && trim((string)($cat['code_2021'] ?? '')) !== '')
+                ? trim((string)$cat['code_2021'])
+                : trim((string)$cat['item_code']);
+            if ((int)($b['contract_item_id'] ?? 0) === (int)$cat['id']
+                && (string)$b['item_code'] === $official
+                && trim((string)$b['description']) === trim((string)$cat['description'])
+                && trim((string)$b['unit']) === trim((string)$cat['unit'])
+            ) {
+                continue;
+            }
+            $upd->execute([
+                ':cid'  => (int)$cat['id'],
+                ':code' => $official,
+                ':d'    => (string)$cat['description'],
+                ':u'    => (string)$cat['unit'],
+                ':id'   => (int)$b['id'],
+                ':wo'   => $workOrderId,
+            ]);
+            $fixed++;
+        }
+        return $fixed;
+    }
+
+    /**
+     * Raw removal of one BOQ row WITHOUT an archive copy — private on purpose (RN-043 §3): the only caller is
+     * archiveItem, after RowArchive copied the row. Totals are recalculated.
+     */
+    private function removeItemUnarchived(int $workOrderId, int $itemId): void
+    {
+        $ownTx = !$this->pdo->inTransaction(); // nested in a caller's transaction (migration 011, saveSiteAnswer)
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $stmt = $this->pdo->prepare('DELETE FROM wo_boq_items WHERE id = :id AND work_order_id = :work_order_id');
+            $stmt->execute([
+                ':id'            => $itemId,
+                ':work_order_id' => $workOrderId,
+            ]);
+            if ($stmt->rowCount() !== 1) {
+                throw new \RuntimeException("البند #{$itemId} ما اتشالش بعد أرشفته (مش موجود على الأمر): العملية اترجعت.");
+            }
+
+            $this->recalculateTotalsInTx($workOrderId);
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * RN-008 / RN-043 §3: the ONLY way to remove a BOQ row — it is first copied in full into wo_boq_items_archive
+     * (RowArchive), then removed (totals recalculated). No archive table → RuntimeException, nothing removed.
+     * Returns the archived row, or null when it no longer exists on that order.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function archiveItem(int $workOrderId, int $itemId, string $reason, ?int $userId = null, ?string $migration = null): ?array
+    {
+        $archiver = new RowArchive($this->pdo);
+        $archiver->requireReady('wo_boq_items');
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $row = $archiver->archive('wo_boq_items', $itemId, $workOrderId, $reason, $userId, $migration);
+            if ($row !== null) {
+                $this->removeItemUnarchived($workOrderId, $itemId);
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $row;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * RN-043 §3: bulk removal (re-sync of 'ocr' / 'calc_excel' rows, the engine rows replaced by calculateAndSyncBoq) —
+     * every row goes through archiveItem (archive copy first), then ONE summary audit event `data.row_archived` with the
+     * archived ids, count and reason. One transaction (or the caller's). `$userId` = the user who triggered it when known
+     * (archived_by + audit actor), else null. `$migration` set = a system run: no archiver, and no event here (the
+     * migration logs its own). Returns the archived rows (full rows as they were).
+     *
+     * @param list<int> $itemIds
+     * @return list<array<string, mixed>>
+     */
+    public function archiveItems(int $workOrderId, array $itemIds, string $reason, ?int $userId = null, ?string $migration = null): array
+    {
+        if ($itemIds === []) {
+            return [];
+        }
+        (new RowArchive($this->pdo))->requireReady('wo_boq_items');
+        $userId = $migration === null && $userId !== null && $userId > 0 ? $userId : null;
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $archived = [];
+            foreach ($itemIds as $itemId) {
+                $row = $this->archiveItem($workOrderId, (int)$itemId, $reason, $userId, $migration);
+                if ($row !== null) {
+                    $archived[] = $row;
+                }
+            }
+            if ($archived !== [] && $migration === null) {
+                $role = 'system';
+                if ($userId !== null) {
+                    $roleStmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+                    $roleStmt->execute([':id' => $userId]);
+                    $role = (string)($roleStmt->fetchColumn() ?: 'system');
+                }
+                $ids = array_map(static fn(array $r): int => (int)$r['id'], $archived);
+                $rows = array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'quantity' => (float)$r['quantity'],
+                    'source' => (string)$r['source'], 'verification_state' => (string)($r['verification_state'] ?? '')], $archived);
+                (new AuditLogger($this->pdo))->log($workOrderId, 'data.row_archived', $userId, $role,
+                    ['table' => 'wo_boq_items', 'rows' => $rows],
+                    ['table' => 'wo_boq_items', 'archived_to' => 'wo_boq_items_archive', 'original_ids' => $ids, 'count' => count($ids)],
+                    $reason);
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $archived;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * RN-043 §3: replaces a set of BOQ rows (bulk re-sync of 'ocr' / 'calc_excel' rows) atomically — the old rows are
+     * archived (archiveItems: archive copy + one data.row_archived event), `$addNew` adds the new rows and returns their
+     * ids. One transaction (or the caller's, through a savepoint). When the new set is exactly the old one
+     * (sameRowSet: code, quantity, prices, note) everything is rolled back to the savepoint: 0 rows changed, 0 events.
+     *
+     * @param list<int> $oldIds
+     * @param callable(): list<int> $addNew
+     * @return array{archived:list<array<string, mixed>>, added_ids:list<int>, unchanged:bool}
+     */
+    public function replaceRows(int $workOrderId, array $oldIds, callable $addNew, string $reason, ?int $userId = null): array
+    {
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->pdo->exec('SAVEPOINT boq_replace_rows');
+            $fetch = function (array $ids) use ($workOrderId): array {
+                if ($ids === []) {
+                    return [];
+                }
+                $st = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = ? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY id');
+                $st->execute(array_merge([$workOrderId], array_map('intval', $ids)));
+                return $st->fetchAll(PDO::FETCH_ASSOC);
+            };
+            $old = $fetch($oldIds);
+            $archived = $this->archiveItems($workOrderId, array_map(static fn(array $r): int => (int)$r['id'], $old), $reason, $userId);
+            $addedIds = array_map('intval', $addNew());
+            $unchanged = $old !== [] && self::sameRowSet($old, $fetch($addedIds));
+            if ($unchanged) {
+                $this->pdo->exec('ROLLBACK TO SAVEPOINT boq_replace_rows');
+                $archived = [];
+                $addedIds = [];
+            }
+            $this->pdo->exec('RELEASE SAVEPOINT boq_replace_rows');
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return ['archived' => $archived, 'added_ids' => $addedIds, 'unchanged' => $unchanged];
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * L6 (RN-043 §3 review): true when two sets of wo_boq_items rows are the same (code, quantity, contractor /
+     * consultant price and note, as a multiset) — a re-sync that would replace one by the other changes nothing.
+     *
+     * @param list<array<string, mixed>> $old
+     * @param list<array<string, mixed>> $new
+     */
+    public static function sameRowSet(array $old, array $new): bool
+    {
+        $key = static function (array $r): string {
+            $p = static fn($v): string => $v === null || $v === '' ? 'null' : number_format(round((float)$v, 2), 2, '.', '');
+            return implode('|', [(string)($r['item_code'] ?? ''), number_format(round((float)($r['quantity'] ?? 0), 3), 3, '.', ''),
+                $p($r['contractor_unit_price'] ?? null), $p($r['consultant_unit_price'] ?? null), trim((string)($r['notes'] ?? ''))]);
+        };
+        $a = array_map($key, $old);
+        $b = array_map($key, $new);
+        sort($a);
+        sort($b);
+        return $a === $b;
+    }
+
+    /**
+     * Re-links a BOQ row to a resolved catalog item (code / description / unit for the order's contract year) and
+     * optionally re-assigns its source_ref / source. Quantity and prices go through updateItem. Returns true when it changed.
+     */
+    public function relinkItem(int $workOrderId, int $itemId, ?int $catalogId, string $itemCode, string $description, string $unit, ?string $sourceRef = null, ?string $source = null): bool
+    {
+        $stmt = $this->pdo->prepare("
+            UPDATE wo_boq_items
+            SET contract_item_id = :cid, item_code = :code, description = :d, unit = :u,
+                price_source = IF(:cid2 IS NULL, price_source, 'contract'),
+                source_ref = COALESCE(:sref, source_ref),
+                source = COALESCE(:src, source)
+            WHERE id = :id AND work_order_id = :wo
+        ");
+        $stmt->execute([
+            ':cid'  => $catalogId,
+            ':cid2' => $catalogId,
+            ':code' => $itemCode,
+            ':d'    => $description,
+            ':u'    => $unit,
+            ':sref' => $sourceRef,
+            ':src'  => $source,
+            ':id'   => $itemId,
+            ':wo'   => $workOrderId,
+        ]);
+        return $stmt->rowCount() > 0;
+    }
+
+    /** Appends a system marker to a row's notes once (migrations: the trace of a system change, like migration 005). */
+    public function appendNote(int $workOrderId, int $itemId, string $marker): void
+    {
+        $this->pdo->prepare("
+            UPDATE wo_boq_items SET notes = LEFT(CONCAT(COALESCE(notes, ''), :m), 500)
+            WHERE id = :id AND work_order_id = :wo AND (notes IS NULL OR LOCATE(:m2, notes) = 0)
+        ")->execute([':m' => $marker, ':m2' => trim($marker), ':id' => $itemId, ':wo' => $workOrderId]);
+    }
+
+    public function recalculateTotals(int $workOrderId): void
+    {
+        $this->recalculateTotalsInTx($workOrderId);
+    }
+
+    private function recalculateTotalsInTx(int $workOrderId): void
+    {
+        $rowsStmt = $this->pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state FROM wo_boq_items WHERE work_order_id = :wo_id');
+        $rowsStmt->execute([':wo_id' => $workOrderId]);
+        $summary = CalculationEngine::summarizeBoq($rowsStmt->fetchAll());
+
+        $upd = $this->pdo->prepare("
+            UPDATE work_orders
+            SET contractor_total = :contractor_total,
+                consultant_total = :consultant_total,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = :id
+        ");
+        $upd->execute([
+            ':contractor_total' => $summary['contractor_subtotal'],
+            ':consultant_total' => $summary['consultant_subtotal'],
+            ':id'               => $workOrderId,
+        ]);
+    }
+}

@@ -1,0 +1,135 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro\Http;
+
+use MiPro\BoqRepository;
+use MiPro\DocumentRepository;
+use MiPro\ExcelParserService;
+use MiPro\ExportService;
+use MiPro\Helpers;
+use MiPro\LifecycleRepository;
+use MiPro\OrderFrameChecks;
+use MiPro\RulesEngine;
+use MiPro\SapRepository;
+use MiPro\TrenchCalcEngine;
+use MiPro\WorkOrderRepository;
+
+/**
+ * Cohesive HTTP controller for all Order Export endpoints
+ * (/xlsx, /full-pack, /print, /form155, /certificate).
+ */
+final class OrderExportController
+{
+    /**
+     * @param callable(string, string): never $sendXlsxDownload
+     * @param OrderFrameChecks|null $frameChecks RN-061 §5: the frame markers / approval blockers for the printout
+     *                                           (the same service as the order screen and the approval gate)
+     */
+    public static function handle(
+        string $routePath,
+        string $method,
+        WorkOrderRepository $woRepo,
+        BoqRepository $boqRepo,
+        ExcelParserService $excelParser,
+        RulesEngine $rulesEngine,
+        DocumentRepository $docRepo,
+        LifecycleRepository $lifecycleRp,
+        TrenchCalcEngine $trenchCalc,
+        callable $sendXlsxDownload,
+        ?OrderFrameChecks $frameChecks = null,
+        ?SapRepository $sapRepo = null
+    ): bool {
+        if ($method !== 'GET' || !preg_match('#^/orders/([0-9]+)/export/(xlsx|full-pack|print|form155|certificate)$#', $routePath, $m)) {
+            return false;
+        }
+
+        $orderId = (int)$m[1];
+        $kind = (string)$m[2];
+        $order = $woRepo->findById($orderId);
+        if ($order === null) {
+            http_response_code(404);
+            Helpers::render('errors/404', ['pageTitle' => 'أمر العمل غير موجود']);
+            return true;
+        }
+
+        if ($kind === 'xlsx') {
+            // RN-044 / RN-045 (D-13): identical copies (same SHA-256) hidden in the package too, with a line per group
+            $xlsxDocs = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
+            $binary = ExportService::buildOfficial2026Xlsx(
+                $order,
+                $boqRepo->listByOrder($orderId),
+                $excelParser->listMaterials($orderId),
+                $rulesEngine->listWarnings($orderId),
+                $woRepo->getStatusLog($orderId),
+                $excelParser->listQtyCalcRows($orderId),
+                $xlsxDocs['documents'],
+                $lifecycleRp->findByOrder($orderId),
+                $trenchCalc->listCalcTrenchRows($orderId),
+                $xlsxDocs['hidden']
+            );
+            $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
+            $sendXlsxDownload($filename, $binary);
+        }
+
+        if ($kind === 'full-pack') {
+            $boqItems   = $boqRepo->listByOrder($orderId);
+            $documents  = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId))['documents'];
+            $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
+            $materials  = $excelParser->listMaterials($orderId);
+            Helpers::render('orders/export_full_pack', [
+                'pageTitle'   => 'حزمة التسليم الرسمية الكاملة — أمر عمل #' . $order['wo_number'],
+                'order'       => $order,
+                'boqItems'    => $boqItems,
+                'materials'   => $materials,
+                'trenchRows'  => $trenchRows,
+                'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+            ], false);
+            return true;
+        }
+
+        if ($kind === 'print') {
+            $printData = [
+                'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
+                'order'     => $order,
+                'boqItems'  => $boqRepo->listByOrder($orderId),
+                'materials' => $excelParser->listMaterials($orderId),
+                'sapMatched' => $sapRepo?->listByWoNumber((string)$order['wo_number']) ?? [],
+                'warnings'  => $rulesEngine->listWarnings($orderId),
+                'logs'      => $woRepo->getStatusLog($orderId),
+                'lifecycle' => $lifecycleRp->findByOrder($orderId),
+                // RN-061 §5/§6 (review H2): the approval blockers come from the service, never a constant in the template
+                'frameChecks' => $frameChecks?->evaluate($orderId),
+            ];
+            // the same markers the order screen shows, in the shape the frame templates read
+            $printData['rn061Markers'] = $printData['frameChecks'] === null ? null : OrderFrameChecks::templateMarkers($printData['frameChecks']);
+            Helpers::render('orders/export_print', $printData, false);
+            return true;
+        }
+
+        if ($kind === 'form155') {
+            $boqItems   = $boqRepo->listByOrder($orderId);
+            $docView    = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
+            $documents  = $docView['documents'];
+            $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
+            $materials  = $excelParser->listMaterials($orderId);
+            Helpers::render('orders/export_form155', [
+                'pageTitle'   => 'نموذج 155 وبطاقة تسليم الموقع — أمر عمل #' . $order['wo_number'],
+                'order'       => $order,
+                'boqItems'    => $boqItems,
+                'documents'   => $documents,
+                'hiddenDocCopies' => $docView['hidden'],
+                'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+            ], false);
+            return true;
+        }
+
+        Helpers::render('orders/export_certificate', [
+            'pageTitle' => 'شهادة المقايسة والمستخلص — أمر عمل #' . $order['wo_number'],
+            'order'     => $order,
+            'boqItems'  => $boqRepo->listByOrder($orderId),
+            'lifecycle' => $lifecycleRp->findByOrder($orderId),
+        ], false);
+        return true;
+    }
+}

@@ -1,0 +1,225 @@
+action,catalog_id,item_code,code_2021,field,old_value,new_value,source_row,unit,description,reason
+fix_consultant_2021,343,302030002,302030001,consultant_price_2021,98.4000,67.6800,337,,,consultant_2021[code_2021] (=12% of contract K337); was consultant_2021[item_code]
+fix_consultant_2021,344,302030003,302030002,consultant_price_2021,129.0000,98.4000,338,,,consultant_2021[code_2021] (=12% of contract K338); was consultant_2021[item_code]
+fix_consultant_2021,345,302030004,302030003,consultant_price_2021,152.5200,129.0000,339,,,consultant_2021[code_2021] (=12% of contract K339); was consultant_2021[item_code]
+fix_consultant_2021,346,302030005,302030004,consultant_price_2021,184.6800,152.5200,340,,,consultant_2021[code_2021] (=12% of contract K340); was consultant_2021[item_code]
+fix_consultant_2021,378,304040202,304040201,consultant_price_2021,21.1200,5.7600,368,,,consultant_2021[code_2021] (=12% of contract K368); was consultant_2021[item_code]
+fix_consultant_2021,379,304040203,304040202,consultant_price_2021,12.6000,21.1200,369,,,consultant_2021[code_2021] (=12% of contract K369); was consultant_2021[item_code]
+fix_consultant_2021,380,304040204,304040203,consultant_price_2021,46.2000,12.6000,370,,,consultant_2021[code_2021] (=12% of contract K370); was consultant_2021[item_code]
+fix_consultant_2021,381,304040205,304040204,consultant_price_2021,3.9600,46.2000,371,,,consultant_2021[code_2021] (=12% of contract K371); was consultant_2021[item_code]
+fix_consultant_2021,382,304040206,304040205,consultant_price_2021,19.2000,3.9600,372,,,consultant_2021[code_2021] (=12% of contract K372); was consultant_2021[item_code]
+fix_consultant_2021,383,304040207,304040206,consultant_price_2021,27.6000,19.2000,373,,,consultant_2021[code_2021] (=12% of contract K373); was consultant_2021[item_code]
+fix_consultant_2021,423,306010005,306010004,consultant_price_2021,13.4400,10.3200,412,,,consultant_2021[code_2021] (=12% of contract K412); was consultant_2021[item_code]
+fix_price_2021,453,308010101,309010101,price_2021,387.00,265.00,459,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,454,308010102,309010102,price_2021,290.00,362.00,460,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,455,308010103,309010103,price_2021,617.00,397.00,461,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,457,308010201,309010201,price_2021,523.00,319.00,463,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,458,308010202,309010202,price_2021,371.00,417.00,464,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,459,308010203,309010203,price_2021,960.00,436.00,465,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,490,308020101,309020101,price_2021,796.00,610.00,495,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,491,308020102,309020102,price_2021,588.00,402.00,496,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,492,308020103,309020103,price_2021,2156.00,436.00,497,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,631,401000011,401000008,price_2021,24.00,66.00,602,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,632,401000012,401000009,price_2021,44.00,42.00,603,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,633,401000013,401000010,price_2021,334.00,40.00,604,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,633,401000013,401000010,consultant_price_2021,40.0800,4.8000,604,,,consultant_2021[code_2021] (=12% of contract K604); was consultant_2021[item_code]
+fix_price_2021,636,401000016,401000013,price_2021,59.00,334.00,607,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,636,401000016,401000013,consultant_price_2021,7.0800,40.0800,607,,,consultant_2021[code_2021] (=12% of contract K607); was consultant_2021[item_code]
+fix_price_2021,637,401000017,401000014,price_2021,968.00,627.00,608,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,638,401000018,401000015,price_2021,1757.00,297.00,609,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,686,501020004,501020003,consultant_price_2021,4.8000,14.6400,643,,,consultant_2021[code_2021] (=12% of contract K643); was consultant_2021[item_code]
+fix_price_2021,772,603000001,603000037,price_2021,3132.00,1650.00,759,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,773,603000002,603000001,consultant_price_2021,488.7600,375.8400,723,,,consultant_2021[code_2021] (=12% of contract K723); was consultant_2021[item_code]
+fix_price_2021,774,603000003,603000036,price_2021,5920.00,3600.00,758,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,775,603000004,603000002,price_2021,242.00,4073.00,724,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,775,603000004,603000002,consultant_price_2021,29.0400,488.7600,724,,,consultant_2021[code_2021] (=12% of contract K724); was consultant_2021[item_code]
+fix_price_2021,776,603000005,603000003,price_2021,334.00,5920.00,725,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_price_2021,778,603000007,603000004,price_2021,106.00,242.00,726,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,778,603000007,603000004,consultant_price_2021,12.7200,29.0400,726,,,consultant_2021[code_2021] (=12% of contract K726); was consultant_2021[item_code]
+fix_price_2021,780,603000009,603000006,price_2021,375.00,311.00,728,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,780,603000009,603000006,consultant_price_2021,45.0000,37.3200,728,,,consultant_2021[code_2021] (=12% of contract K728); was consultant_2021[item_code]
+fix_price_2021,781,603000010,603000007,price_2021,1214.00,106.00,729,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,781,603000010,603000007,consultant_price_2021,145.6800,12.7200,729,,,consultant_2021[code_2021] (=12% of contract K729); was consultant_2021[item_code]
+fix_price_2021,782,603000011,603000008,price_2021,433.00,114.00,730,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,782,603000011,603000008,consultant_price_2021,51.9600,13.6800,730,,,consultant_2021[code_2021] (=12% of contract K730); was consultant_2021[item_code]
+fix_price_2021,783,603000012,603000009,price_2021,880.00,375.00,731,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,783,603000012,603000009,consultant_price_2021,105.6000,45.0000,731,,,consultant_2021[code_2021] (=12% of contract K731); was consultant_2021[item_code]
+fix_consultant_2021,784,603000013,603000010,consultant_price_2021,24.3600,145.6800,732,,,consultant_2021[code_2021] (=12% of contract K732); was consultant_2021[item_code]
+fix_price_2021,785,603000014,603000011,price_2021,268.00,433.00,733,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,785,603000014,603000011,consultant_price_2021,32.1600,51.9600,733,,,consultant_2021[code_2021] (=12% of contract K733); was consultant_2021[item_code]
+fix_price_2021,786,603000015,603000012,price_2021,227.00,880.00,734,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,786,603000015,603000012,consultant_price_2021,27.2400,105.6000,734,,,consultant_2021[code_2021] (=12% of contract K734); was consultant_2021[item_code]
+fix_price_2021,787,603000016,603000013,price_2021,61.00,203.00,735,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,787,603000016,603000013,consultant_price_2021,7.3200,24.3600,735,,,consultant_2021[code_2021] (=12% of contract K735); was consultant_2021[item_code]
+fix_price_2021,788,603000017,603000014,price_2021,34.00,268.00,736,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,788,603000017,603000014,consultant_price_2021,4.0800,32.1600,736,,,consultant_2021[code_2021] (=12% of contract K736); was consultant_2021[item_code]
+fix_price_2021,789,603000018,603000015,price_2021,294.00,227.00,737,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,789,603000018,603000015,consultant_price_2021,35.2800,27.2400,737,,,consultant_2021[code_2021] (=12% of contract K737); was consultant_2021[item_code]
+fix_price_2021,790,603000019,603000016,price_2021,364.00,61.00,738,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,790,603000019,603000016,consultant_price_2021,43.6800,7.3200,738,,,consultant_2021[code_2021] (=12% of contract K738); was consultant_2021[item_code]
+fix_price_2021,791,603000020,603000017,price_2021,91.00,34.00,739,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,791,603000020,603000017,consultant_price_2021,10.9200,4.0800,739,,,consultant_2021[code_2021] (=12% of contract K739); was consultant_2021[item_code]
+fix_price_2021,792,603000021,603000018,price_2021,1069.00,294.00,740,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,792,603000021,603000018,consultant_price_2021,128.2800,35.2800,740,,,consultant_2021[code_2021] (=12% of contract K740); was consultant_2021[item_code]
+fix_price_2021,793,603000022,603000019,price_2021,909.00,364.00,741,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,793,603000022,603000019,consultant_price_2021,109.0800,43.6800,741,,,consultant_2021[code_2021] (=12% of contract K741); was consultant_2021[item_code]
+fix_price_2021,794,603000023,603000020,price_2021,365.00,91.00,742,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,794,603000023,603000020,consultant_price_2021,43.8000,10.9200,742,,,consultant_2021[code_2021] (=12% of contract K742); was consultant_2021[item_code]
+fix_consultant_2021,795,603000024,603000021,consultant_price_2021,14.6400,128.2800,743,,,consultant_2021[code_2021] (=12% of contract K743); was consultant_2021[item_code]
+fix_price_2021,796,603000025,603000022,price_2021,620.00,909.00,744,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,796,603000025,603000022,consultant_price_2021,74.4000,109.0800,744,,,consultant_2021[code_2021] (=12% of contract K744); was consultant_2021[item_code]
+fix_price_2021,797,603000026,603000023,price_2021,262.00,365.00,745,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,797,603000026,603000023,consultant_price_2021,31.4400,43.8000,745,,,consultant_2021[code_2021] (=12% of contract K745); was consultant_2021[item_code]
+fix_price_2021,798,603000027,603000024,price_2021,31.00,122.00,746,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,798,603000027,603000024,consultant_price_2021,3.7200,14.6400,746,,,consultant_2021[code_2021] (=12% of contract K746); was consultant_2021[item_code]
+fix_price_2021,799,603000028,603000025,price_2021,45.00,620.00,747,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,799,603000028,603000025,consultant_price_2021,5.4000,74.4000,747,,,consultant_2021[code_2021] (=12% of contract K747); was consultant_2021[item_code]
+fix_price_2021,800,603000029,603000026,price_2021,229.00,262.00,748,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,800,603000029,603000026,consultant_price_2021,27.4800,31.4400,748,,,consultant_2021[code_2021] (=12% of contract K748); was consultant_2021[item_code]
+fix_consultant_2021,801,603000030,603000027,consultant_price_2021,28.4400,3.7200,749,,,consultant_2021[code_2021] (=12% of contract K749); was consultant_2021[item_code]
+fix_consultant_2021,802,603000031,603000028,consultant_price_2021,6.9600,5.4000,750,,,consultant_2021[code_2021] (=12% of contract K750); was consultant_2021[item_code]
+fix_price_2021,803,603000032,603000029,price_2021,175.00,229.00,751,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,803,603000032,603000029,consultant_price_2021,21.0000,27.4800,751,,,consultant_2021[code_2021] (=12% of contract K751); was consultant_2021[item_code]
+fix_price_2021,804,603000033,603000030,price_2021,96.00,237.00,752,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,804,603000033,603000030,consultant_price_2021,11.5200,28.4400,752,,,consultant_2021[code_2021] (=12% of contract K752); was consultant_2021[item_code]
+fix_price_2021,805,603000034,603000031,price_2021,102.00,58.00,753,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,805,603000034,603000031,consultant_price_2021,12.2400,6.9600,753,,,consultant_2021[code_2021] (=12% of contract K753); was consultant_2021[item_code]
+fix_price_2021,806,603000035,603000032,price_2021,124.00,175.00,754,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,806,603000035,603000032,consultant_price_2021,14.8800,21.0000,754,,,consultant_2021[code_2021] (=12% of contract K754); was consultant_2021[item_code]
+fix_price_2021,807,603000036,603000033,price_2021,3600.00,96.00,755,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,807,603000036,603000033,consultant_price_2021,432.0000,11.5200,755,,,consultant_2021[code_2021] (=12% of contract K755); was consultant_2021[item_code]
+fix_price_2021,808,603000037,603000034,price_2021,1650.00,102.00,756,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,808,603000037,603000034,consultant_price_2021,198.0000,12.2400,756,,,consultant_2021[code_2021] (=12% of contract K756); was consultant_2021[item_code]
+fix_price_2021,873,702000001,702000014,price_2021,9.00,20.00,837,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,874,702000002,702000001,consultant_price_2021,0.2400,1.0800,823,,,consultant_2021[code_2021] (=12% of contract K823); was consultant_2021[item_code]
+fix_consultant_2021,875,702000003,702000002,consultant_price_2021,0.3600,0.2400,824,,,consultant_2021[code_2021] (=12% of contract K824); was consultant_2021[item_code]
+fix_consultant_2021,877,702000005,702000004,consultant_price_2021,0.4800,0.3600,826,,,consultant_2021[code_2021] (=12% of contract K826); was consultant_2021[item_code]
+fix_consultant_2021,878,702000006,702000005,consultant_price_2021,0.9600,0.4800,827,,,consultant_2021[code_2021] (=12% of contract K827); was consultant_2021[item_code]
+fix_consultant_2021,879,702000007,702000006,consultant_price_2021,1.4400,0.9600,828,,,consultant_2021[code_2021] (=12% of contract K828); was consultant_2021[item_code]
+fix_consultant_2021,880,702000008,702000007,consultant_price_2021,1.9200,1.4400,829,,,consultant_2021[code_2021] (=12% of contract K829); was consultant_2021[item_code]
+fix_price_2021,882,702000010,702000008,price_2021,13.00,16.00,830,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,882,702000010,702000008,consultant_price_2021,1.5600,1.9200,830,,,consultant_2021[code_2021] (=12% of contract K830); was consultant_2021[item_code]
+fix_price_2021,884,702000012,702000009,price_2021,30.00,20.00,831,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,884,702000012,702000009,consultant_price_2021,3.6000,2.4000,831,,,consultant_2021[code_2021] (=12% of contract K831); was consultant_2021[item_code]
+fix_price_2021,885,702000013,702000015,price_2021,33.00,40.00,838,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,886,702000014,702000010,consultant_price_2021,2.4000,1.5600,832,,,consultant_2021[code_2021] (=12% of contract K832); was consultant_2021[item_code]
+fix_price_2021,887,702000015,702000011,price_2021,40.00,58.00,834,,,root_cause: price of 2021 code = item_code; desc+12% consultant match
+fix_consultant_2021,887,702000015,702000011,consultant_price_2021,4.8000,6.9600,834,,,consultant_2021[code_2021] (=12% of contract K834); was consultant_2021[item_code]
+add_2021_only,,21/201040003,201040003,row,,358.00,64,EA,إزالة عمود حديدي من أي نوع أو عمود داعم شاملا إزالة الهيكلة والملحقات بقطع العمود بعمق 50 سم تحت سطح الأرض,2021 code absent from catalog; number used by a different 2026 item 201040003
+fix_consultant_2021,,21/201040003,201040003,consultant_price_2021,,42.9600,64,,,consultant_2021[code] (=12%)
+add_2021_only,,21/206000003,206000003,row,,48.00,194,EA,تركيب لوحة تعريف لمعدة هوائية قائمة,2021 code absent from catalog; number used by a different 2026 item 206000003
+fix_consultant_2021,,21/206000003,206000003,consultant_price_2021,,5.7600,194,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010225,301010225,row,,46.00,261,M,حفرمسار كابل جهد متوسط والردم بنفس نواتج الحفر لعدد واحد (1) كابل + (1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010225,301010225,consultant_price_2021,,5.5200,261,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010226,301010226,row,,51.00,262,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد واحد (1) كابل + (2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010226,301010226,consultant_price_2021,,6.1200,262,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010227,301010227,row,,63.00,263,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أثنين (2) كابل + (1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010227,301010227,consultant_price_2021,,7.5600,263,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010228,301010228,row,,65.00,264,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أثنين (2) كابل + (2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010228,301010228,consultant_price_2021,,7.8000,264,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010229,301010229,row,,80.00,265,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد ثلاثة (3) كابلات +(1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010229,301010229,consultant_price_2021,,9.6000,265,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010230,301010230,row,,81.00,266,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد ثلاثة (3) كابلات +(2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010230,301010230,consultant_price_2021,,9.7200,266,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010231,301010231,row,,98.00,267,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أربعة (4) كابلات +(1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010231,301010231,consultant_price_2021,,11.7600,267,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010232,301010232,row,,99.00,268,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أربعة (4) كابلات +(2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010232,301010232,consultant_price_2021,,11.8800,268,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010233,301010233,row,,52.00,269,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد واحد (1) كابل + (1) ماسورة اتصالات في تربة عادية / رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010233,301010233,consultant_price_2021,,6.2400,269,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010234,301010234,row,,57.00,270,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد واحد (1) كابل + (2) ماسورة اتصالات في تربة عادية / رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010234,301010234,consultant_price_2021,,6.8400,270,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010235,301010235,row,,74.00,271,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أثنين (2) كابل + (1) ماسورة اتصالات في تربة عادية/رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل),2021 code absent from catalog
+fix_consultant_2021,,21/301010235,301010235,consultant_price_2021,,8.8800,271,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010236,301010236,row,,76.00,272,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أثنين (2) كابل + (2) ماسورة اتصالات في تربة عادية/رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل),2021 code absent from catalog
+fix_consultant_2021,,21/301010236,301010236,consultant_price_2021,,9.1200,272,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010237,301010237,row,,90.00,273,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد ثلاثة (3) كابلات + (1) ماسورة اتصالات في تربة عادية / رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010237,301010237,consultant_price_2021,,10.8000,273,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010238,301010238,row,,91.00,274,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد ثلاثة (3) كابلات + (2) ماسورة اتصالات في تربة عادية / رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010238,301010238,consultant_price_2021,,10.9200,274,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010239,301010239,row,,108.00,275,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أربعة (4) كابلات + (1) ماسورة اتصالات في تربة عادية/رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010239,301010239,consultant_price_2021,,12.9600,275,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010240,301010240,row,,110.00,276,M,حفرمساركابل جهد متوسط والردم بنفس نواتج الحفر لعدد أربعة (4) كابلات + (2) ماسورة اتصالات في تربة عادية/رملية مسفلته ( والتي ليس لها اشتراطات اعادة من الامانة / وزارة الطرق و النقل ),2021 code absent from catalog
+fix_consultant_2021,,21/301010240,301010240,consultant_price_2021,,13.2000,276,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010241,301010241,row,,58.00,277,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010241,301010241,consultant_price_2021,,6.9600,277,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010242,301010242,row,,64.00,278,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010242,301010242,consultant_price_2021,,7.6800,278,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010243,301010243,row,,76.00,279,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل+(1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010243,301010243,consultant_price_2021,,9.1200,279,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010244,301010244,row,,78.00,280,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل+(2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010244,301010244,consultant_price_2021,,9.3600,280,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010245,301010245,row,,101.00,281,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010245,301010245,consultant_price_2021,,12.1200,281,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010246,301010246,row,,102.00,282,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010246,301010246,consultant_price_2021,,12.2400,282,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010247,301010247,row,,125.00,283,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات +(1) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010247,301010247,consultant_price_2021,,15.0000,283,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010248,301010248,row,,127.00,284,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات +(2) ماسورة اتصالات في تربة عادية / رملية غير مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010248,301010248,consultant_price_2021,,15.2400,284,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010249,301010249,row,,69.00,285,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (1) ماسورة اتصالات في تربة عادية / رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010249,301010249,consultant_price_2021,,8.2800,285,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010250,301010250,row,,76.00,286,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (2) ماسورة اتصالات في تربة عادية / رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010250,301010250,consultant_price_2021,,9.1200,286,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010251,301010251,row,,92.00,287,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل + (1) ماسورة اتصالات في تربة عادية / رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010251,301010251,consultant_price_2021,,11.0400,287,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010252,301010252,row,,95.00,288,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل + (2) ماسورة اتصالات في تربة عادية / رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010252,301010252,consultant_price_2021,,11.4000,288,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010253,301010253,row,,117.00,289,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (1) ماسورة اتصالات في تربة عادية/رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010253,301010253,consultant_price_2021,,14.0400,289,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010254,301010254,row,,118.00,290,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (2) ماسورة اتصالات في تربة عادية/رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010254,301010254,consultant_price_2021,,14.1600,290,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010255,301010255,row,,140.00,291,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات + (1) ماسورة اتصالات في تربة عادية / رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010255,301010255,consultant_price_2021,,16.8000,291,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010256,301010256,row,,142.00,292,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات + (2) ماسورة اتصالات في تربة عادية / رملية مسفلته واعادة الردم والدك باستخدام مواد دفان جديدة حسب اشتراطات الأمانة,2021 code absent from catalog
+fix_consultant_2021,,21/301010256,301010256,consultant_price_2021,,17.0400,292,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010257,301010257,row,,65.00,293,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (1) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010257,301010257,consultant_price_2021,,7.8000,293,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010258,301010258,row,,72.00,294,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (2) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010258,301010258,consultant_price_2021,,8.6400,294,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010259,301010259,row,,86.00,295,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل + (1) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010259,301010259,consultant_price_2021,,10.3200,295,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010260,301010260,row,,88.00,296,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل + (2) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010260,301010260,consultant_price_2021,,10.5600,296,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010261,301010261,row,,110.00,297,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (1) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010261,301010261,consultant_price_2021,,13.2000,297,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010262,301010262,row,,112.00,298,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (2) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010262,301010262,consultant_price_2021,,13.4400,298,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010263,301010263,row,,135.00,299,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات + (1) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010263,301010263,consultant_price_2021,,16.2000,299,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010264,301010264,row,,137.00,300,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات + (2) ماسورة اتصالات في تربة عادية/رملية غير مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010264,301010264,consultant_price_2021,,16.4400,300,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010265,301010265,row,,75.00,301,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (1) ماسورة اتصالات في تربة عادية/رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010265,301010265,consultant_price_2021,,9.0000,301,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010266,301010266,row,,83.00,302,M,حفريات مسار كابل جهد متوسط لعدد واحد (1) كابل + (2) ماسورة اتصالات في تربة عادية/رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010266,301010266,consultant_price_2021,,9.9600,302,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010267,301010267,row,,102.00,303,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل + (1) ماسورة اتصالات في تربة عادية/رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010267,301010267,consultant_price_2021,,12.2400,303,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010268,301010268,row,,105.00,304,M,حفريات مسار كابل جهد متوسط لعدد أثنين (2) كابل + (2) ماسورة اتصالات في تربة عادية/رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010268,301010268,consultant_price_2021,,12.6000,304,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010269,301010269,row,,129.00,305,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (1) ماسورة اتصالات في تربة عادية/رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010269,301010269,consultant_price_2021,,15.4800,305,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010270,301010270,row,,131.00,306,M,حفريات مسار كابل جهد متوسط لعدد ثلاثة (3) كابلات + (2) ماسورة اتصالات في تربة عادية/رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010270,301010270,consultant_price_2021,,15.7200,306,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010271,301010271,row,,154.00,307,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات + (1) ماسورة اتصالات في تربة عادية / رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010271,301010271,consultant_price_2021,,18.4800,307,,,consultant_2021[code] (=12%)
+add_2021_only,,21/301010272,301010272,row,,157.00,308,M,حفريات مسار كابل جهد متوسط لعدد أربعة (4) كابلات + (2) ماسورة اتصالات في تربة عادية / رملية مسفلته وإعادة الردم والدك بإستخدام مواد دفان جديدة حسب مواصفات وزارة الطرق و النقل,2021 code absent from catalog
+fix_consultant_2021,,21/301010272,301010272,consultant_price_2021,,18.8400,308,,,consultant_2021[code] (=12%)
+link_code_2021,1857,307010001,307010001,code_2021,,307010001,428,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1858,307010002,307010002,code_2021,,307010002,429,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1859,307010003,307010003,code_2021,,307010003,430,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1860,307010004,307010004,code_2021,,307010004,431,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1856,307010005,307010005,code_2021,,307010005,432,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1861,307020001,307020001,code_2021,,307020001,433,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1862,307020002,307020002,code_2021,,307020002,434,,,same code in both contracts; same 2021 price; desc tokens 0.75
+link_code_2021,1863,307020003,307020003,code_2021,,307020003,435,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1864,307020004,307020004,code_2021,,307020004,436,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1871,307030001,307030001,code_2021,,307030001,437,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1872,307030002,307030002,code_2021,,307030002,438,,,same code in both contracts; same 2021 price; desc tokens 0.88
+link_code_2021,1865,307040001,307040001,code_2021,,307040001,439,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1866,307040002,307040002,code_2021,,307040002,440,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1867,307040003,307040003,code_2021,,307040003,441,,,same code in both contracts; same 2021 price; desc tokens 1.00
+link_code_2021,1868,307050001,307050001,code_2021,,307050001,442,,,same code in both contracts; same 2021 price; desc tokens 0.60
+link_code_2021,1869,307050002,307050002,code_2021,,307050002,443,,,same code in both contracts; same 2021 price; desc tokens 0.83
+link_code_2021,1870,307050003,307050003,code_2021,,307050003,444,,,same code in both contracts; same 2021 price; desc tokens 1.00
+add_2021_only,,21/901210000,901210000,row,,,870,ساعة,قارئ / مراقب استهلاك سعودي وباستخداد سيارته الشخصية وجميع التكاليف الخاصة بها وحسب متطلبات الشركة,2021 code absent from catalog; NO PRICE in file

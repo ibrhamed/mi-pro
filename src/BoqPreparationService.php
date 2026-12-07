@@ -1,0 +1,441 @@
+<?php
+declare(strict_types=1);
+
+namespace MiPro;
+
+use PDO;
+use Throwable;
+
+/**
+ * End-to-End BOQ Preparation Orchestrator (مسار إعداد المقايسة المتكامل):
+ *  1. Computes the 7-stage visual stepper state for any work order
+ *  2. Runs one-click Auto-Prepare BOQ (parse pending docs -> trench rules R-04..R-11 -> qty calc sync -> drawing rules D-02..D-07 -> rules evaluation)
+ *  3. Detects and resolves concrete discrepancies between Qty Calc (الحصر) and BOQ (بيان الأعمال)
+ */
+final class BoqPreparationService
+{
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly DocumentRepository $docRepo,
+        private readonly ExcelParserService $excelParser,
+        private readonly OcrService $ocrService,
+        private readonly TrenchCalcEngine $trenchCalc,
+        private readonly BoqRepository $boqRepo,
+        private readonly RulesEngine $rulesEngine,
+        private readonly AuditLogger $auditLogger,
+        private readonly ?SmartSuggestionEngine $smartEngine = null
+    ) {
+    }
+
+    /**
+     * Builds the 7-stage visual workflow stepper state for an order.
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $documents
+     * @param array<int, array<string, mixed>> $trenchRows
+     * @param array<int, array<string, mixed>> $qtyRows
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $warnings
+     * @param array<string, mixed>|null $lifecycle
+     * @return array<int, array{num:int,label:string,tab:string,state:string}>
+     */
+    public static function buildWorkflowStepper(
+        array $order,
+        array $documents,
+        array $trenchRows,
+        array $qtyRows,
+        array $boqItems,
+        array $warnings,
+        ?array $lifecycle
+    ): array {
+        $hasDocs = $documents !== [];
+        $hasParsed = false;
+        foreach ($documents as $d) {
+            if (in_array((string)$d['parse_status'], ['parsed', 'ocr_done'], true)) {
+                $hasParsed = true;
+                break;
+            }
+        }
+        $hasQty = ($trenchRows !== [] || $qtyRows !== []);
+        $hasBoq = $boqItems !== [];
+
+        $errors = 0;
+        foreach ($warnings as $w) {
+            if (($w['severity'] ?? '') === 'error') {
+                $errors++;
+            }
+        }
+        $unverified = 0;
+        foreach ($boqItems as $b) {
+            if (($b['verification_state'] ?? '') === 'auto_extracted') {
+                $unverified++;
+            }
+        }
+        $reviewed = ($hasBoq && $errors === 0 && $unverified === 0);
+        $approved = ((string)$order['status'] === 'approved');
+        $collected = in_array((string)($lifecycle['collection_status'] ?? 'pending'), ['certified', 'invoiced', 'partially_collected', 'collected'], true);
+
+        $rawSteps = [
+            [1, 'المرفقات',          'documents',  $hasDocs],
+            [2, 'الاستخراج',         'documents',  $hasParsed],
+            [3, 'حساب الكميات',      'quantities', $hasQty || $hasBoq],
+            [4, 'بيان الأعمال',      'boq',        $hasBoq],
+            [5, 'التأكيد والمراجعة', 'review',     $reviewed],
+            [6, 'الاعتماد',          'log',        $approved],
+            [7, 'الشهادة والتحصيل',  'log',        $collected],
+        ];
+
+        $result = [];
+        $activeAssigned = false;
+        foreach ($rawSteps as [$num, $label, $tab, $done]) {
+            if ($done) {
+                $state = 'done';
+            } elseif (!$activeAssigned) {
+                $state = 'active';
+                $activeAssigned = true;
+            } else {
+                $state = 'pending';
+            }
+            $result[] = [
+                'num'   => $num,
+                'label' => $label,
+                'tab'   => $tab,
+                'state' => $state,
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * One-click Auto-Prepare BOQ pipeline:
+     * parses pending docs, calculates trenches, syncs qty calc rows, applies drawing counts,
+     * and evaluates all rules (D-01..D-09).
+     *
+     * @return array{parsed_docs:int,trench_items:int,qty_items:int,drawing_items:int,score:int,errors:int}
+     */
+    public function autoPrepare(int $workOrderId, int $userId, string $actorRole): array
+    {
+        $parsedDocs = 0;
+        $docs = $this->docRepo->listByOrder($workOrderId);
+        foreach ($docs as $doc) {
+            if ((string)$doc['parse_status'] !== 'pending') {
+                continue;
+            }
+            $path = $this->docRepo->getFilePath($doc);
+            if (!is_file($path)) {
+                continue;
+            }
+            $ext = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
+            try {
+                if ($doc['doc_type'] === 'sap_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
+                    $r = $this->excelParser->parseSapFile($workOrderId, (int)$doc['id'], $path, $ext);
+                    $this->docRepo->updateParseStatus((int)$doc['id'], ExcelParserService::sapImportStatus($r), ExcelParserService::sapImportSummary($r));
+                    $parsedDocs++;
+                } elseif ($doc['doc_type'] === 'qty_calc_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
+                    $r = $this->excelParser->parseQtyCalcFile($workOrderId, (int)$doc['id'], $path, $ext);
+                    $this->docRepo->updateParseStatus((int)$doc['id'], 'parsed', "تم استخراج {$r['imported']} بند كميات.");
+                    $parsedDocs++;
+                } elseif ($doc['doc_type'] === 'other' && in_array($ext, ['xlsx', 'csv'], true)) {
+                    $probeRows = SimpleXlsx::readFile($path, $ext);
+                    if (ExcelParserService::isUdsRows($probeRows)) {
+                        $uds = $this->excelParser->parseUdsFile($workOrderId, (int)$doc['id'], $path, $ext);
+                        $this->docRepo->updateParseStatus((int)$doc['id'], 'parsed', "مقايسة UDS: {$uds['materials']} مواد + {$uds['works']} بنود تقديرية.");
+                        $parsedDocs++;
+                    }
+                } elseif (($doc['doc_type'] === 'sketch' || $doc['doc_type'] === 'other') && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+                    $ocr = $this->ocrService->processDocument($workOrderId, $doc, $path);
+                    $this->docRepo->updateParseStatus((int)$doc['id'], 'ocr_done', 'OCR (' . $ocr['engine'] . ')');
+                    $parsedDocs++;
+                }
+            } catch (Throwable $e) {
+                $this->docRepo->updateParseStatus((int)$doc['id'], 'failed', $e->getMessage());
+            }
+        }
+
+        // Lightning Step 1B: Auto-import materials from any YSMS0H9 OCR screenshots if not yet in wo_materials
+        $ocrResults = $this->ocrService->listByOrder($workOrderId);
+        $materials  = $this->excelParser->listMaterials($workOrderId);
+        $existingMatNorms = [];
+        foreach ($materials as $em) {
+            $existingMatNorms[ltrim(strtoupper((string)$em['material_code']), '0')] = true;
+        }
+        $ysmsImported = 0;
+        foreach ($ocrResults as $ocrRow) {
+            $oItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
+            foreach ($oItems as $oi) {
+                if (preg_match('/^YSMS0H9:\s*([0-9]+)\|([0-9]*)\|([\d.]+)$/', (string)($oi['context'] ?? ''), $ym)) {
+                    $mc = $ym[1];
+                    $mg = $ym[2];
+                    $mq = (float)$ym[3];
+                    $normMc = ltrim($mc, '0');
+                    if ($mq > 0 && !isset($existingMatNorms[$normMc])) {
+                        $this->excelParser->addManualMaterial(
+                            $workOrderId,
+                            $mc,
+                            'مادة مستخرجة من شاشة YSMS0H9' . ($mg !== '' ? " (مجموعة {$mg})" : ''),
+                            'EA',
+                            $mq,
+                            0.0,
+                            0.0,
+                            'مستخرج آلياً من لقطة شاشة YSMS0H9' . ($mg !== '' ? " · MAT_GROUP={$mg}" : '')
+                        );
+                        $existingMatNorms[$normMc] = true;
+                        $ysmsImported++;
+                    }
+                } elseif (preg_match('/^WAREHOUSE:\s*([0-9]+)\|([\d.]+)\|([\d.]+)$/', (string)($oi['context'] ?? ''), $wm)) {
+                    $mc = $wm[1];
+                    $usedQ = (float)$wm[2];
+                    $issQ  = (float)$wm[3];
+                    $normMc = ltrim($mc, '0');
+                    $effQ = $usedQ > 0 ? $usedQ : $issQ;
+                    if ($effQ > 0 && !isset($existingMatNorms[$normMc])) {
+                        $this->excelParser->addManualMaterial(
+                            $workOrderId,
+                            $mc,
+                            'مادة مستخرجة من تقرير موازنة المستودع',
+                            'EA',
+                            $issQ > 0 ? $issQ : $usedQ,
+                            0.0,
+                            0.0,
+                            "مستخرج آلياً من تقرير المستودع · منفذ={$usedQ} · مصروف={$issQ}"
+                        );
+                        $existingMatNorms[$normMc] = true;
+                        $ysmsImported++;
+                    }
+                }
+            }
+        }
+        if ($ysmsImported > 0) {
+            $materials = $this->excelParser->listMaterials($workOrderId);
+        }
+
+        // Lightning Step 2: Auto-fill empty metadata (Contract 4400014765/2021 vs 4400023690/2026, WO type, station, location)
+        $woStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $woStmt->execute([':id' => $workOrderId]);
+        $orderRow = $woStmt->fetch() ?: [];
+        $trenchRows = $this->trenchCalc->listTrenchRows($workOrderId);
+
+        if ($this->smartEngine !== null && $orderRow !== []) {
+            $this->smartEngine->autoFillOrderMetadata($orderRow, $ocrResults, $materials, TrenchCalcEngine::calcRows($trenchRows));
+            $woStmt->execute([':id' => $workOrderId]);
+            $orderRow = $woStmt->fetch() ?: $orderRow;
+        }
+
+        // Lightning Step 3: If no trench rows exist yet, auto-populate from OCR AutoCAD sketch lengths (AS/NG/T/I/CONC)
+        $ocrTrenchesAdded = 0;
+        $ocrTrenchesImplausible = [];
+        if ($trenchRows === [] && $ocrResults !== []) {
+            foreach ($ocrResults as $ocrRow) {
+                $oItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
+                $suggT = OcrService::suggestTrenchRows($oItems);
+                if ($suggT['rows'] !== []) {
+                    // P0-1: idempotent + plausibility-checked insert (no duplicate sketch rows, no lengths longer than the cable pulled)
+                    $ext = $this->trenchCalc->addExtractedRows($workOrderId, $suggT['rows'], isset($ocrRow['document_id']) ? (int)$ocrRow['document_id'] : null);
+                    $ocrTrenchesAdded += $ext['added'];
+                    $ocrTrenchesImplausible = $ext['implausible'];
+                    break;
+                }
+            }
+            if ($ocrTrenchesAdded > 0) {
+                $trenchRows = $this->trenchCalc->listTrenchRows($workOrderId);
+            }
+        }
+
+        $trenchRes = $this->trenchCalc->calculateAndSyncBoq($workOrderId, $userId);
+        $qtyRes    = $this->excelParser->syncQtyCalcToBoq($workOrderId, $userId);
+
+        $dc = $this->trenchCalc->getDrawingCounts($workOrderId);
+        $dcSum = array_sum($dc);
+        $drawingApplied = 0;
+        if ($dcSum > 0) {
+            $dRes = $this->trenchCalc->saveAndApplyDrawingCounts($workOrderId, $dc, $userId);
+            $drawingApplied = $dRes['applied'];
+        }
+
+        // Lightning Step 5: Auto-stage high-confidence attachment-derived technical items (strictly auto_extracted under D-09!)
+        $smartStaged = 0;
+        if ($this->smartEngine !== null && $orderRow !== []) {
+            $suggList = $this->smartEngine->buildSuggestions(
+                $orderRow,
+                $this->boqRepo->listByOrder($workOrderId),
+                $materials,
+                [],
+                TrenchCalcEngine::calcRows($trenchRows), // migration 015: excluded rows count in nothing
+                $ocrResults
+            );
+            if ($suggList !== []) {
+                $stRes = $this->smartEngine->applySuggestions(
+                    $orderRow,
+                    $suggList,
+                    null,
+                    $userId,
+                    $actorRole,
+                    null,
+                    'auto_extracted'
+                );
+                $smartStaged = (int)$stRes['applied'];
+            }
+        }
+
+        $eval = $this->rulesEngine->evaluate($workOrderId);
+
+        $summary = [
+            'parsed_docs'    => $parsedDocs,
+            'ocr_trenches'   => $ocrTrenchesAdded,
+            'ocr_trenches_rejected' => $ocrTrenchesImplausible,
+            'trench_duplicates_skipped' => count($trenchRes['duplicates_skipped'] ?? []),
+            'trench_items'   => $trenchRes['generated'],
+            'qty_items'      => $qtyRes['added'],
+            'drawing_items'  => $drawingApplied,
+            'smart_staged'   => $smartStaged,
+            'score'          => $eval['score'],
+            'errors'         => $eval['errors'],
+        ];
+
+        $this->auditLogger->log(
+            $workOrderId,
+            'boq.auto_prepared',
+            $userId,
+            $actorRole,
+            null,
+            $summary,
+            'تشغيل مسار إعداد المقايسة التلقائي (قراءة + حساب + مطابقة + قواعد)'
+        );
+
+        return $summary;
+    }
+
+    /**
+     * Computes exact row-level discrepancies between wo_qty_calc_rows and wo_boq_items (Executive Spec §7).
+     *
+     * @param array<int, array<string, mixed>> $qtyRows
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<int, array{item_code:string,description:string,unit:string,calc_qty:float,boq_qty:float,diff:float,boq_item_id:?int}>
+     */
+    public static function detectDiscrepancies(array $qtyRows, array $boqItems): array
+    {
+        if ($qtyRows === []) {
+            return [];
+        }
+
+        $boqMap = [];
+        foreach ($boqItems as $b) {
+            $code = strtoupper(trim((string)$b['item_code']));
+            if (!isset($boqMap[$code])) {
+                $boqMap[$code] = ['qty' => 0.0, 'id' => (int)$b['id'], 'rows' => []];
+            }
+            $boqMap[$code]['qty'] = round($boqMap[$code]['qty'] + (float)$b['quantity'], 3);
+            $boqMap[$code]['rows'][] = ['id' => (int)$b['id'], 'quantity' => (float)$b['quantity'], 'description' => (string)($b['description'] ?? '')];
+        }
+
+        $out = [];
+        foreach ($qtyRows as $q) {
+            $code = strtoupper(trim((string)$q['item_code']));
+            $calcQty = round((float)$q['calc_qty'], 3);
+            $boqQty = $boqMap[$code]['qty'] ?? 0.0;
+            $diff = round($calcQty - $boqQty, 3);
+            if (abs($diff) > 0.01) {
+                $out[] = [
+                    'item_code'   => $code,
+                    'description' => (string)$q['description'],
+                    'unit'        => (string)$q['unit'],
+                    'calc_qty'    => $calcQty,
+                    'boq_qty'     => $boqQty,
+                    'diff'        => $diff,
+                    // Several rows of the code: no row is pre-picked - the user chooses it (review MEDIUM 1, no silent guess).
+                    'boq_item_id' => count($boqMap[$code]['rows'] ?? []) > 1 ? null : ($boqMap[$code]['id'] ?? null),
+                    'boq_rows'    => $boqMap[$code]['rows'] ?? [],
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Resolves a quantity discrepancy by applying the verified Qty Calc quantity to the BOQ item.
+     *
+     * Review of the batch-1 gate (MEDIUM 3): the discrepancy compares the quantity survey with the SUM of the order's
+     * rows of that code, so the code's total becomes $targetQty:
+     *   - one row of the code → that row gets $targetQty ($rowId, when given, must be that row);
+     *   - several rows → $rowId is required (the row shown in the review table) and must be one of them; it gets
+     *     $targetQty − (the other rows of the code), which must stay ≥ 0 — never «any row» (no LIMIT 1 guess).
+     * Recorded as boq.calc_qty_approved (BoqRepository::CALC_QTY_APPROVED_EVENT), not as a hand edit: the row is not
+     * marked «manual» for the recalculation (manualEditedRowIds counts boq.item_edited only).
+     *
+     * @throws \InvalidArgumentException when the row cannot be chosen without guessing
+     */
+    public function applyCalcQtyToBoq(int $workOrderId, string $itemCode, float $targetQty, int $userId, string $actorRole, ?int $rowId = null): void
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :code ORDER BY id');
+        $stmt->execute([':wo' => $workOrderId, ':code' => $itemCode]);
+        $rows = $stmt->fetchAll();
+        $existing = null;
+        $others = 0.0;
+        if (count($rows) === 1) {
+            if ($rowId !== null && $rowId > 0 && (int)$rows[0]['id'] !== $rowId) {
+                throw new \InvalidArgumentException("صف المقايسة #{$rowId} مش صف البند {$itemCode} في الأمر ده.");
+            }
+            $existing = $rows[0];
+        } elseif (count($rows) > 1) {
+            if ($rowId === null || $rowId <= 0) {
+                throw new \InvalidArgumentException('البند ' . $itemCode . ' موجود في ' . count($rows) . ' صفوف في بيان الأعمال — لازم تحدد الصف (رقم الصف) اللي هتتعدّل كميته.');
+            }
+            foreach ($rows as $r) {
+                if ((int)$r['id'] === $rowId) {
+                    $existing = $r;
+                } else {
+                    $others += (float)$r['quantity'];
+                }
+            }
+            if ($existing === null) {
+                throw new \InvalidArgumentException("صف المقايسة #{$rowId} مش من صفوف البند {$itemCode} في الأمر ده.");
+            }
+        }
+
+        if (is_array($existing)) {
+            $rowQty = round($targetQty - $others, 3);
+            if ($rowQty < 0) {
+                throw new \InvalidArgumentException("كمية الحصر ({$targetQty}) أقل من مجموع صفوف البند {$itemCode} التانية ({$others}) — راجع الصفوف من «بيان الأعمال».");
+            }
+            $before = ['item_code' => $itemCode, 'row_id' => (int)$existing['id'], 'quantity' => (float)$existing['quantity']];
+            $this->boqRepo->updateItem(
+                $workOrderId,
+                (int)$existing['id'],
+                $rowQty,
+                $existing['contractor_unit_price'] !== null ? (float)$existing['contractor_unit_price'] : null,
+                $existing['consultant_unit_price'] !== null ? (float)$existing['consultant_unit_price'] : null,
+                'تمت تسوية الفارق واعتماد كمية حصر الكميات (' . $targetQty . ')',
+                $userId,
+                true,
+                BoqRepository::CALC_QTY_APPROVED_EVENT
+            );
+            $this->auditLogger->log($workOrderId, 'discrepancy.resolved', $userId, $actorRole, $before, ['item_code' => $itemCode, 'row_id' => (int)$existing['id'], 'quantity' => $rowQty, 'code_total' => $targetQty], 'اعتماد كمية الحصر وحل الفارق');
+        } else {
+            $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+            $orderStmt->execute([':id' => $workOrderId]);
+            $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+
+            $catStmt = $this->pdo->prepare('SELECT * FROM contract_items WHERE item_code = :code AND is_active = 1 LIMIT 1');
+            $catStmt->execute([':code' => $itemCode]);
+            $ci = $catStmt->fetch();
+
+            $this->boqRepo->addItem($workOrderId, [
+                'contract_item_id'      => is_array($ci) ? (int)$ci['id'] : null,
+                'item_code'             => $itemCode,
+                'description'           => is_array($ci) ? (string)$ci['description'] : "بند {$itemCode}",
+                'unit'                  => is_array($ci) ? (string)$ci['unit'] : 'EA',
+                'quantity'              => $targetQty,
+                'contractor_unit_price' => is_array($ci) ? CatalogRepository::resolvePriceForOrder($ci, $order) : null,
+                'consultant_unit_price' => is_array($ci) && $ci['consultant_price'] !== null ? (float)$ci['consultant_price'] : null,
+                'source'                => 'calc_excel',
+                'verification_state'    => 'user_reviewed',
+                'notes'                 => 'أُضيف عبر تسوية فارق الحصر مع بيان الأعمال',
+            ], $userId);
+            $this->auditLogger->log($workOrderId, 'discrepancy.resolved', $userId, $actorRole, null, ['item_code' => $itemCode, 'quantity' => $targetQty], 'إضافة بند ناقص من الحصر إلى بيان الأعمال');
+        }
+
+        $this->rulesEngine->evaluate($workOrderId);
+    }
+}

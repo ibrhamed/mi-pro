@@ -1,0 +1,212 @@
+<?php
+declare(strict_types=1);
+
+use MiPro\Auth;
+use MiPro\CalculationEngine;
+use MiPro\CatalogRepository;
+use MiPro\DocumentRepository;
+use MiPro\Helpers;
+use MiPro\LifecycleRepository;
+use MiPro\Security;
+use MiPro\TrenchCalcEngine;
+?>
+            <!-- ========================================================= -->
+            <!-- TAB 2: المستندات + OCR                                     -->
+            <!-- ========================================================= -->
+            <div class="section-toolbar">
+                <div>
+                    <h2 class="card-title">مستندات أمر العمل والقراءة التلقائية (Excel / OCR)</h2>
+                    <p class="form-hint" style="margin:0.2rem 0 0;">ارفع الكروكي وصرفية SAP؛ يقوم النظام بالقراءة والتحليل تلقائياً. نموذج حساب الكميات بيطلّعه النظام، ولو رفعت نسخة معمولة قبل كده بتتقارن بحساب النظام بس.</p>
+                </div>
+                <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/templates/sap')) ?>">قالب صرفية SAP</a>
+                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/templates/qty-calc')) ?>">قالب حساب الكميات</a>
+                </div>
+            </div>
+
+            <!-- Inline Multi-File Drag-Drop Zone Directly Inside Order -->
+            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                <form id="order-dropzone" class="dropzone" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/upload-batch')) ?>" enctype="multipart/form-data" style="margin-bottom:1rem; padding:1.25rem;">
+                    <?= Security::csrfField() ?>
+                    <h3 style="margin:0 0 0.35rem; font-size:1rem;">اسحب ملفات إضافية لهذا الأمر هنا أو اخترها</h3>
+                    <p style="margin:0 0 0.7rem; font-size:0.86rem; color:var(--text-muted);">يتعرّف النظام تلقائياً على الكروكي وصرفية SAP وحساب الكميات، يقرأها، يكمل بيانات الأمر الناقصة، ويجهّز المقترحات فوراً.</p>
+                    <label class="btn btn-primary btn-sm" style="cursor:pointer;">
+                        + اختر ملفات (رفع وتحليل فوري)
+                        <input id="order-batch-input" type="file" name="batch_files[]" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv" style="display:none;">
+                    </label>
+                    <div id="order-batch-status" class="form-hint" style="margin-top:0.45rem;"></div>
+                </form>
+                <script>
+                (function () {
+                    var dz = document.getElementById('order-dropzone');
+                    var inp = document.getElementById('order-batch-input');
+                    var st = document.getElementById('order-batch-status');
+                    if (!dz || !inp) return;
+                    function go() {
+                        if (inp.files && inp.files.length > 0) {
+                            st.textContent = 'جاري رفع وقراءة ' + inp.files.length + ' ملف وتحديث المقايسة تلقائياً...';
+                            dz.submit();
+                        }
+                    }
+                    inp.addEventListener('change', go);
+                    ['dragenter', 'dragover'].forEach(function (ev) {
+                        dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add('is-over'); });
+                    });
+                    ['dragleave', 'drop'].forEach(function (ev) {
+                        dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove('is-over'); });
+                    });
+                    dz.addEventListener('drop', function (e) {
+                        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                            inp.files = e.dataTransfer.files;
+                            go();
+                        }
+                    });
+                })();
+                </script>
+            <?php endif; ?>
+
+            <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/upload')) ?>" enctype="multipart/form-data">
+                <?= Security::csrfField() ?>
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="doc_type">نوع المستند</label>
+                        <select class="select" id="doc_type" name="doc_type">
+                            <?php foreach (DocumentRepository::DOC_TYPES as $tKey => $tLabel): ?>
+                                <option value="<?= Security::e($tKey) ?>"><?= Security::e($tLabel) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="document_file">اختر الملف (PDF, PNG, JPG, XLSX, CSV)</label>
+                        <input class="input" type="file" id="document_file" name="document_file" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv" required>
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">رفع المستند وتحليله</button>
+                </div>
+            </form>
+
+            <?php if ($documents === []): ?>
+                <div class="empty-state" style="padding:1.75rem;">
+                    <h3>لا توجد مستندات مرفوعة بعد</h3>
+                    <p>ارفع ملف الكروكي (PDF/صورة) أو ملف صرفية SAP.</p>
+                </div>
+            <?php else: ?>
+                <div class="table-wrap" style="margin-top:1rem;">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>اسم الملف وتقسيم الصفحات</th>
+                                <th>النوع</th>
+                                <th>الحجم</th>
+                                <th>حالة القراءة</th>
+                                <th>المطلوب منك</th>
+                                <th>إجراءات</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($documents as $doc): ?>
+                                <tr>
+                                    <td>
+                                        <strong><?= Security::e((string)$doc['original_name']) ?></strong>
+                                        <?php if (!empty($doc['page_range'])): ?>
+                                            <span class="wo-sub"><?= Security::e((string)$doc['page_range']) ?></span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td><?= Security::e(DocumentRepository::docTypeLabel((string)$doc['doc_type'])) ?></td>
+                                    <td class="num"><?= Security::e(DocumentRepository::formatBytes((int)$doc['file_size'])) ?></td>
+                                    <td>
+                                        <span class="badge <?= $doc['parse_status'] === 'failed' ? 'badge-error' : ($doc['parse_status'] === 'pending' ? 'badge-neutral' : 'badge-approved') ?>">
+                                            <?= Security::e((string)$doc['parse_status']) ?>
+                                        </span>
+                                        <?php if (!empty($doc['parse_summary'])): ?>
+                                            <span class="wo-sub"><?= Security::e((string)$doc['parse_summary']) ?></span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="form-hint"><?= Security::e((string)($doc['action_required'] ?: \MiPro\IntakeService::computeActionRequired($doc))) ?></td>
+                                    <td>
+                                        <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+                                            <?php
+                                            $docExt = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
+                                            if (in_array($docExt, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)):
+                                            ?>
+                                                <a class="btn btn-primary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/view')) ?>" target="_blank" rel="noopener">معاينة</a>
+                                            <?php endif; ?>
+                                            <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/download')) ?>">تنزيل</a>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/parse')) ?>" style="margin:0;">
+                                                <?= Security::csrfField() ?>
+                                                <button type="submit" class="btn btn-secondary btn-sm">قراءة / OCR</button>
+                                            </form>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/delete')) ?>" style="margin:0;" onsubmit="return confirm('حذف هذا المستند؟');">
+                                                <?= Security::csrfField() ?>
+                                                <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+            <?php foreach (DocumentRepository::hiddenCopyLines($hiddenDocCopies ?? []) as $hiddenLine): ?>
+                <p class="form-hint doc-hidden-copy" style="margin:0.4rem 0 0;"><?= Security::e($hiddenLine) ?></p>
+            <?php endforeach; ?>
+
+            <?php if ($ocrResults !== []): ?>
+                <div style="margin-top:1.5rem;">
+                    <h3 class="card-title" style="margin-bottom:0.85rem;">نتائج قراءة الكروكي والمستندات (OCR)</h3>
+                    <?php foreach ($ocrResults as $ocr): ?>
+                        <?php
+                        $detectedItems = json_decode((string)($ocr['extracted_items_json'] ?? '[]'), true);
+                        if (!is_array($detectedItems)) {
+                            $detectedItems = [];
+                        }
+                        ?>
+                        <div class="sub-card" style="margin-bottom:1rem;">
+                            <div class="log-top">
+                                <strong><?= Security::e((string)$ocr['original_name']) ?></strong>
+                                <div class="log-meta">
+                                    المحرك: <span class="code"><?= Security::e((string)$ocr['engine']) ?></span>
+                                    · الثقة: <strong><?= Security::e((int)$ocr['confidence']) ?>%</strong>
+                                    <?php if (!empty($ocr['detected_wo_number'])): ?>
+                                        · رقم الأمر: <span class="code"><?= Security::e((string)$ocr['detected_wo_number']) ?></span>
+                                    <?php endif; ?>
+                                    <?php if (!empty($ocr['detected_wo_type'])): ?>
+                                        · النوع: <span class="code"><?= Security::e((string)$ocr['detected_wo_type']) ?></span>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
+                            <?php if ($detectedItems !== []): ?>
+                                <div style="margin:0.5rem 0 0.75rem; display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+                                    <?php foreach ($detectedItems as $di): ?>
+                                        <span class="badge badge-ready">
+                                            <?= Security::e((string)($di['code'] ?? '')) ?>
+                                            <?= !empty($di['qty']) ? ': ' . Security::e((string)$di['qty']) : '' ?>
+                                        </span>
+                                    <?php endforeach; ?>
+                                    <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$ocr['document_id'] . '/ocr-to-trench')) ?>" style="margin:0;">
+                                            <?= Security::csrfField() ?>
+                                            <button type="submit" class="btn btn-primary btn-sm">نقل أطوال الكروكي إلى جدول الحفريات ←</button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+
+                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$ocr['document_id'] . '/ocr-manual')) ?>">
+                                <?= Security::csrfField() ?>
+                                <div class="form-group">
+                                    <label class="form-label">النص المستخرج (قابل للمراجعة والتصحيح وإعادة التحليل)</label>
+                                    <textarea class="textarea" name="ocr_text" rows="4"><?= Security::e((string)($ocr['extracted_text'] ?? '')) ?></textarea>
+                                </div>
+                                <div class="form-actions" style="margin-top:0.65rem;">
+                                    <button type="submit" class="btn btn-secondary btn-sm">حفظ النص وإعادة استخراج البيانات</button>
+                                </div>
+                            </form>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+
