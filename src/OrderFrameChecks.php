@@ -144,7 +144,7 @@ final class OrderFrameChecks
             if ($mk['needs_decision']) {
                 // the latest frame decision on this marker (same code AND same key); it holds only on the value it was taken on
                 $dec = $decisions[strtoupper($mk['code'])][(string)$mk['key']] ?? null;
-                if ($dec !== null && self::valueHolds($dec['bound_value'], $mk['value'])) {
+                if ($dec !== null && self::valueHolds($dec['bound_value'], $mk['value']) && self::valueHolds($dec['bound_amount'], $mk['amount'])) {
                     $mk['decision'] = $dec;
                 } elseif ($dec !== null) {
                     $mk['stale_decision'] = $dec;
@@ -195,7 +195,8 @@ final class OrderFrameChecks
                 continue;
             }
             $key = (string)$p['key'];
-            $out[$code][$key] ??= $dr + ['bound_key' => $key, 'bound_value' => isset($p['value']) && $p['value'] !== null ? (float)$p['value'] : null];
+            $out[$code][$key] ??= $dr + ['bound_key' => $key, 'bound_value' => isset($p['value']) && $p['value'] !== null ? (float)$p['value'] : null,
+                'bound_amount' => isset($p['amount']) && $p['amount'] !== null ? (float)$p['amount'] : null];
         }
         return $out;
     }
@@ -223,7 +224,8 @@ final class OrderFrameChecks
     public static function decisionPayload(int $decisionId, array $marker, string $decision, string $reason): array
     {
         return ['decision_id' => $decisionId, 'code' => (string)$marker['code'], 'key' => (string)$marker['key'],
-            'value' => $marker['value'] === null ? null : (float)$marker['value'], 'tolerance_pct' => self::DECISION_VALUE_TOLERANCE_PCT,
+            'value' => $marker['value'] === null ? null : (float)$marker['value'],
+            'amount' => ($marker['amount'] ?? null) === null ? null : (float)$marker['amount'], 'tolerance_pct' => self::DECISION_VALUE_TOLERANCE_PCT,
             'decision' => $decision, 'reason' => $reason];
     }
 
@@ -276,9 +278,9 @@ final class OrderFrameChecks
         return $by;
     }
 
-    private static function marker(string $tone, string $code, string $text, string $scope, string $key, ?float $value): array
+    private static function marker(string $tone, string $code, string $text, string $scope, string $key, ?float $value, ?float $amount = null): array
     {
-        return ['tone' => $tone, 'code' => $code, 'text' => $text, 'scope' => $scope, 'key' => $key, 'value' => $value];
+        return ['tone' => $tone, 'code' => $code, 'text' => $text, 'scope' => $scope, 'key' => $key, 'value' => $value, 'amount' => $amount];
     }
 
     /**
@@ -399,14 +401,16 @@ final class OrderFrameChecks
         }
         if ($allEarth && !$paver) {
             $first = $present[0];
+            // the decision covers the money of BOTH milling lines (review of batch 2, MEDIUM 1)
+            $money = round(array_sum(array_map(static fn(string $c): float => $byCode[$c]['value'], $present)), 2);
+            $areas = implode('، ', array_map(static fn(string $c): string => $c . ': ' . number_format($byCode[$c]['qty'], 2) . ' م²', $present));
             // review M-1: with no excavation rows at all the check still fires (RN-061 §7 expects it on 252042997) —
             // the absence of any excavation basis for a milling line IS the finding, said plainly
             $out[] = self::marker('amber', self::CODE_MILLING_BASIS, $trench === []
-                ? sprintf('مفيش صفوف حفر خالص تثبت كشط/سفلتة بـ %s م² = %s ر.س (بند %s) — محتاج قرار.',
-                    number_format($byCode[$first]['qty'], 2), number_format($byCode[$first]['value'], 2), implode(' / ', $present))
-                : sprintf('بند %s في المقايسة (%s م² بقيمة %s) ونموذج الحفريات كل صفوفه «%s» و«استخدام الفرادة» فاضي — الكشط/الأسفلت ملوش أساس: قرار مطلوب.',
-                    implode(' / ', $present), number_format($byCode[$first]['qty'], 2), number_format($byCode[$first]['value'], 2), self::EARTH_LAYER),
-                'boq', $first, $byCode[$first]['value']);
+                ? sprintf('مفيش صفوف حفر خالص تثبت كشط/سفلتة (%s) بقيمة %s ر.س — محتاج قرار.', $areas, number_format($money, 2))
+                : sprintf('بنود الكشط/السفلتة (%s) بقيمة %s ر.س ونموذج الحفريات كل صفوفه «%s» و«استخدام الفرادة» فاضي — الكشط/الأسفلت ملوش أساس: قرار مطلوب.',
+                    $areas, number_format($money, 2), self::EARTH_LAYER),
+                'boq', $first, $money);
         }
         $len = self::sumCodes($boq, self::CODE_GROUPS['excavation_asphalt']);
         $lenLabel = 'طول حفر الأسفلت';
@@ -421,7 +425,7 @@ final class OrderFrameChecks
                     $out[] = self::marker('amber', self::CODE_MILLING_WIDTH, sprintf(
                         'العرض الضمني لبند %s = %s م² ÷ %s %s م = %s م (> %s م) — القيمة %s: قرار مطلوب.',
                         $c, number_format($byCode[$c]['qty'], 2), $lenLabel, number_format($len, 2), number_format($w, 1), number_format(self::MAX_IMPLIED_WIDTH_M, 1), number_format($byCode[$c]['value'], 2)
-                    ), 'boq', $c, round($w, 2));
+                    ), 'boq', $c, round($w, 2), $byCode[$c]['value']);
                 }
             }
         }

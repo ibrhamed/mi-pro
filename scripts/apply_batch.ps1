@@ -311,6 +311,18 @@ try {
         if ($LASTEXITCODE -ne 0 -or $v.Count -ne 1) { return "ERROR($($v -join ' '))" }
         return ([decimal]$v[0]).ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture)
     }
+    # Scope gate (batch 2, review MEDIUM 2): the 011 re-run walks every order, so ANY order other than #172 whose totals
+    # or status differ from before the steps stops the batch. Empty list = gate off (batch 1).
+    $readOthers = {
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, contractor_total, consultant_total FROM work_orders WHERE id <> 172 ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
+        return , $v
+    }
+    $othersBefore = $null
+    if ($Batch -eq '2') {
+        $othersBefore = & $readOthers
+        Write-Log "GATE scope: $($othersBefore.Count) orders other than #172 recorded before the steps"
+    }
     foreach ($mn in $moneyNeutral) {
         $got = & $readTotal $mn.id
         Write-Log "GATE money-neutral #$($mn.id) $($mn.wo) before the steps: contractor_total=$got (expected $($mn.contractor))"
@@ -356,9 +368,20 @@ try {
             if ($got -ne $mn.contractor) { $mnFail = "$($step.name): order #$($mn.id) $($mn.wo) contractor total $got <> expected $($mn.contractor) (money-neutral gate)" }
         }
         if ($mnFail) { $failedStep = $mnFail; $state.notes += "- **gate money-neutral FAILED** after $mnFail"; break }
+        if ($null -ne $othersBefore) {
+            $moved = @(Compare-Object -ReferenceObject $othersBefore -DifferenceObject (& $readOthers))
+            if ($moved.Count -gt 0) {
+                $failedStep = "$($step.name): $($moved.Count) order row(s) other than #172 changed (scope gate): $(($moved | Select-Object -First 10 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject -replace "`t", ' ')" }) -join '; ')"
+                Write-Log "GATE scope FAILED: $failedStep"
+                $state.notes += "- **gate scope FAILED** after $failedStep"
+                break
+            }
+            Write-Log "GATE scope after $($step.name): no order other than #172 changed"
+        }
     }
     if (-not $failedStep) {
         foreach ($mn in $moneyNeutral) { $state.notes += "- gate money-neutral #$($mn.id) ($($mn.wo)): after every step = $($mn.contractor) (OK)" }
+        if ($null -ne $othersBefore) { $state.notes += "- gate scope: $($othersBefore.Count) orders other than #172 unchanged (totals + status) after every step (OK)" }
     }
     foreach ($s in ($steps | Select-Object -Skip $state.steps.Count)) { $state.steps += [ordered]@{ step = $s.name; exit = 'not run'; seconds = ''; summary = ''; report = '' } }
 

@@ -1,11 +1,11 @@
 # Batch 2 - dry run on a fresh copy of the live DB (mipro_preapply)
 
-- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-07 12:43:28)
-- البداية: 2026-12-07 12:43:11 — النهاية: 2026-12-07 12:45:38 — النتيجة: **OK - every step exited 0 and the recalc gates passed**
-- Batch 2 steps (scripts\apply_batch.ps1): migration 017 (M12 archive tables + order 262089911 owner decisions), recalc_all.
-- لقطة قبل: `D:\mi-pro\docs\reports\batch2_mipro_preapply_dryrun_before_snapshot.md` (2026-12-07 12:45) — لقطة بعد: `D:\mi-pro\docs\reports\batch2_mipro_preapply_dryrun_after_snapshot.md` (2026-12-07 12:45)
+- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-07 13:37:05)
+- البداية: 2026-12-07 13:36:45 — النهاية: 2026-12-07 13:39:30 — النتيجة: **OK - every step exited 0 and the recalc gates passed**
+- Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), recalc_all.
+- لقطة قبل: `D:\mi-pro\docs\reports\batch2_mipro_preapply_dryrun_before_snapshot.md` (2026-12-07 13:39) — لقطة بعد: `D:\mi-pro\docs\reports\batch2_mipro_preapply_dryrun_after_snapshot.md` (2026-12-07 13:39)
 - السجل الكامل: `D:\mi-pro\storage\logs\batch2_dryrun.log`
-- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch2_dryrun_20261207_124311.sql` — SHA-256 `2b773f4c3617c817f7ce62c3ac305104389877d92cb0822b1f0401fdb2917d4c` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (31 tables / 48664 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
+- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch2_dryrun_20261207_133645.sql` — SHA-256 `dd04a138d737dc34f9af70d098a761d0ace3f30976cbb4516e2e833c03fe4a35` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (31 tables / 48664 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
 
 ## الملخص
 
@@ -55,7 +55,10 @@
 
 ## ملاحظات
 
+- gate money-neutral #4 (252042997): before the steps 4573617.02 = expected 4573617.02
 - recalc_all: `RECALC APPLIED on DB=mipro_preapply label=batch2_mipro_preapply_dryrun: scope=65 excluded=20 synced=0 changed_orders=0 rules_changed=0 total_before=0 total_after=0 gate_approved=OK gate_30pct=OK gate_50k=OK gate_catalog=OK gate_item50k=OK money=committed rules=committed`
+- gate money-neutral #4 (252042997): after every step = 4573617.02 (OK)
+- gate scope: 22330 orders other than #172 unchanged (totals + status) after every step (OK)
 
 ### Findings of order #172 after the run
 
@@ -104,8 +107,9 @@
 
 | # | الخطوة | كود الخروج | الوقت (ث) | سطر النتيجة | تقرير الخطوة |
 |---|---|---|---|---|---|
-| 1 | `migration 017` | 0 | 0.5 | APPLIED MIGRATION 017 on DB=mipro_preapply: changed=12 tables_created=2 state=before rows_edited=6 rows_archived=1 rows_added=1 decisions_recorded=2 order172_contractor=1,099,961.74 order172_consultant=74,293.66 (0.4s) | `D:\mi-pro\docs\reports\migration017_mipro_preapply_apply.md` |
-| 2 | `recalc_all` | 0 | 2 | RECALC APPLIED on DB=mipro_preapply label=batch2_mipro_preapply_dryrun: scope=65 excluded=20 synced=0 changed_orders=0 rules_changed=0 total_before=0 total_after=0 gate_approved=OK gate_30pct=OK gate_50k=OK gate_catalog=OK gate_item50k=OK money=committed rules=committed | `D:\mi-pro\docs\reports\recalc_batch2_mipro_preapply_dryrun.md` |
+| 1 | `migration 011 (re-run)` | 0 | 1.9 | APPLIED MIGRATION 011 on DB=mipro_preapply: answers_moved=0 rows_synced=1 boq_archived=0 trench_archived=0 trench_boq_recalc=0/0 template_archived=0 totals_fixed=0 rules_changed=0/65 exceptions=0 review_carried=0 unreviewed_172=5 (1.7s) | `D:\mi-pro\docs\reports\migration011_mipro_preapply_apply.md` |
+| 2 | `migration 017` | 0 | 0.5 | APPLIED MIGRATION 017 on DB=mipro_preapply: changed=12 tables_created=2 state=before rows_edited=6 rows_archived=1 rows_added=1 decisions_recorded=2 order172_contractor=1,099,961.74 order172_consultant=74,293.66 (0.4s) | `D:\mi-pro\docs\reports\migration017_mipro_preapply_apply.md` |
+| 3 | `recalc_all` | 0 | 2.1 | RECALC APPLIED on DB=mipro_preapply label=batch2_mipro_preapply_dryrun: scope=65 excluded=20 synced=0 changed_orders=0 rules_changed=0 total_before=0 total_after=0 gate_approved=OK gate_30pct=OK gate_50k=OK gate_catalog=OK gate_item50k=OK money=committed rules=committed | `D:\mi-pro\docs\reports\recalc_batch2_mipro_preapply_dryrun.md` |
 
 ## الأوامر اللي اتغيرت (1)
 

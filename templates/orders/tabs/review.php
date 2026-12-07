@@ -641,7 +641,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             <?php if (($fm['tone'] ?? '') === 'amber' && ($fm['decision'] ?? null) !== null): ?>
                                 <span class="form-hint">✓ <?= Security::e((string)($fm['decision']['decision_note'] ?? '')) ?> — <?= Security::e((string)($fm['decision']['user_name'] ?? '')) ?></span>
                             <?php elseif (($fm['stale_decision'] ?? null) !== null): ?>
-                                <span class="form-hint">القرار السابق اتاخد على قيمة <?= Security::e((string)($fm['stale_decision']['bound_value'] ?? '—')) ?> والقيمة دلوقتي <?= Security::e((string)($fm['value'] ?? '—')) ?> — محتاج قرار جديد.</span>
+                                <span class="form-hint">القرار السابق اتاخد على قيمة <?= Security::e((string)($fm['stale_decision']['bound_value'] ?? '—')) ?> والقيمة دلوقتي <?= Security::e((string)($fm['value'] ?? '—')) ?><?php if (($fm['amount'] ?? null) !== null): ?> (مبلغ البند كان <?= Security::e((string)($fm['stale_decision']['bound_amount'] ?? '—')) ?> وبقى <?= Security::e((string)$fm['amount']) ?>)<?php endif; ?> — محتاج قرار جديد.</span>
                             <?php endif; ?>
                             <?php if (!$isLocked && ($fm['tone'] ?? '') === 'amber' && ($fm['decision'] ?? null) === null && Auth::can('orders.edit')): ?>
                                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/frame-decisions')) ?>" style="margin:0; width:100%; display:flex; flex-direction:column; gap:0.3rem;" data-frame-decision-form>

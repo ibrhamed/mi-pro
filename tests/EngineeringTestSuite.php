@@ -2745,7 +2745,7 @@ $amAddBoq($am3c, '306010005', 900);
 $am3cEv = $amFc->evaluate($am3c);
 assertTrue(count($am3Basis) === 1 && $am3Basis[0]['tone'] === 'amber' && $am3Basis[0]['key'] === '306010004' && $am3Basis[0]['decision'] === null
     // review M-1: no excavation rows at all → still amber (not «not run»), said plainly
-    && str_starts_with($am3Basis[0]['text'], 'مفيش صفوف حفر خالص تثبت كشط/سفلتة بـ 44,155.80 م² = ') && str_contains($am3Basis[0]['text'], ' ر.س') && str_ends_with($am3Basis[0]['text'], '— محتاج قرار.')
+    && str_starts_with($am3Basis[0]['text'], 'مفيش صفوف حفر خالص تثبت كشط/سفلتة (306010004: 44,155.80 م²) بقيمة ') && str_contains($am3Basis[0]['text'], ' ر.س') && str_ends_with($am3Basis[0]['text'], '— محتاج قرار.')
     && !$amNotRun($am3Ev, 'RN061-3')
     && count($am3Width) === 1 && $am3Width[0]['tone'] === 'amber' && abs((float)$am3Width[0]['value'] - 7.22) < 0.01 && str_contains($am3Width[0]['text'], '7.2 م')
     && $am3Ev['counts']['amber_open'] === 2 && $am3Ev['blockers'] === 2 && !$am3Ev['approvable']
@@ -2917,6 +2917,22 @@ assertTrue(\MiPro\OrderFrameChecks::DECISION_VALUE_TOLERANCE_PCT === 1.0 && (int
     && $am7Open0 === false && $am7Hold['decision'] !== null
     && $am7Re['decision'] === null && $am7Re['stale_decision'] !== null && abs((float)$am7Re['stale_decision']['bound_value'] - 7.22) < 0.01 && $amFc->approvalGate($am7)['blocked'],
     'review M-2: the decision is bound to RN061-3W / 306010004 / 7.22 m (audit after_json, decision_id); 0.5 % off still holds, 5 % off opens the marker again (stale decision kept for the screen) and closes the gate (' . json_encode([$am7Bound, $am7Re['value']], JSON_UNESCAPED_UNICODE) . ')');
+// review of batch 2 (MEDIUM 1): the decision also covers the money. Same width on a doubled area and length -> open
+// again; the second milling line (306010001) added after the RN061-3 decision -> open again
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 44155.8, contractor_line_total = 100000 WHERE work_order_id = :id AND item_code = '306010004'")->execute([':id' => $am7]);
+$amDec7('RN061-3', '306010004');
+$amDec7('RN061-3W', '306010004');
+$am7Fresh = $amFc->evaluate($am7);
+$pdo->exec("UPDATE wo_boq_items SET quantity = quantity * 2, contractor_line_total = contractor_line_total * 2 WHERE work_order_id = {$am7} AND item_code IN ('306010004', '301010213')");
+$am7Dbl = $amFc->evaluate($am7);
+$am7DblW = $amCodes($am7Dbl, 'RN061-3W')[0];
+$pdo->exec("UPDATE wo_boq_items SET quantity = quantity / 2, contractor_line_total = contractor_line_total / 2 WHERE work_order_id = {$am7} AND item_code IN ('306010004', '301010213')");
+$amAddBoq($am7, '306010001', 100);
+$pdo->exec("UPDATE wo_boq_items SET contractor_line_total = 50000 WHERE work_order_id = {$am7} AND item_code = '306010001'");
+$am7Two = $amCodes($amFc->evaluate($am7), 'RN061-3')[0];
+assertTrue($am7Fresh['counts']['amber_open'] === 0 && abs((float)$am7DblW['value'] - 7.22) < 0.01 && $am7DblW['decision'] === null && $am7DblW['stale_decision'] !== null
+    && $am7Two['decision'] === null && $am7Two['stale_decision'] !== null && abs((float)$am7Two['value'] - 150000.0) < 0.01,
+    'review MEDIUM 1: doubled money at the same width reopens RN061-3W; a second milling line reopens RN061-3 (value = Σ of both lines) (' . json_encode([$am7Fresh['counts'], $am7DblW['value'], $am7Two['value']], JSON_UNESCAPED_UNICODE) . ')');
 @unlink($amFinCk);
 $pdo->exec("DELETE FROM users WHERE username = 'am_fin'");
 
