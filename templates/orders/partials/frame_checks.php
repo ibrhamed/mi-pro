@@ -19,8 +19,9 @@ $rn061Markers = [
 ];
 
 $boqByCode = [];
-$boqExcavLinear = 0.0;
-$boqMvAsphLen   = 0.0;
+$boqLvExcav   = 0.0;
+$boqMvExcav   = 0.0;
+$boqMvAsphLen = 0.0;
 foreach ($boqItems as $bi) {
     $c = trim((string)($bi['item_code'] ?? ''));
     $q = (float)($bi['quantity'] ?? 0);
@@ -30,21 +31,31 @@ foreach ($boqItems as $bi) {
     }
     $boqByCode[$c]['qty']   += $q;
     $boqByCode[$c]['total'] += $t;
-    if (str_starts_with($c, '3010101') || str_starts_with($c, '3010102')) {
-        $boqExcavLinear += $q;
+    if (str_starts_with($c, '3010101')) {
+        $boqLvExcav += $q;
+    } elseif (str_starts_with($c, '3010102')) {
+        $boqMvExcav += $q;
     }
     if (in_array($c, ['301010213', '301010214', '301010215', '301010216', '301010107', '301010108'], true)) {
         $boqMvAsphLen += $q;
     }
 }
+$boqExcavLinear = $boqLvExcav + $boqMvExcav;
 
-$trenchTotalLen = 0.0;
+$trenchLvLen = 0.0;
+$trenchMvLen = 0.0;
 $allEarthNoPaver = ($trenchRows !== []);
 foreach ($trenchRows as $tr) {
     if ((int)($tr['calc_excluded'] ?? 0) === 1) {
         continue;
     }
-    $trenchTotalLen += (float)($tr['length_m'] ?? 0);
+    $len = (float)($tr['length_m'] ?? 0);
+    if ((int)($tr['lv_cables'] ?? 0) > 0) {
+        $trenchLvLen += $len;
+    }
+    if ((int)($tr['mv_cables'] ?? 0) > 0) {
+        $trenchMvLen += $len;
+    }
     $layer = trim((string)($tr['street_layer'] ?? ''));
     if ($layer !== '' && $layer !== 'ترابي') {
         $allEarthNoPaver = false;
@@ -54,19 +65,32 @@ foreach ($trenchRows as $tr) {
     }
 }
 
-// Check 1 (Blue): Σ excavation length vs Σ BOQ excavation lines (>2% diff) — H1: cast every key to (string)
-if ($trenchTotalLen > 0.0 && $boqExcavLinear > 0.0) {
-    $diffPct = abs($trenchTotalLen - $boqExcavLinear) / max($trenchTotalLen, $boqExcavLinear);
-    if ($diffPct > 0.02) {
-        $msg = 'فحص 1: مجموع أطوال الحفريات (' . number_format($trenchTotalLen, 1) . ' م) ≠ بنود الحفر بالمقايسة (' . number_format($boqExcavLinear, 1) . ' م) — فرق ' . number_format($diffPct * 100, 1) . '%';
-        $rn061Markers['banners'][] = ['tone' => 'blue', 'code' => 'RN061-1', 'text' => $msg];
-        foreach (array_keys($boqByCode) as $bc) {
-            $bcStr = (string)$bc;
-            if (str_starts_with($bcStr, '3010101') || str_starts_with($bcStr, '3010102')) {
-                $rn061Markers['boq_cells'][$bcStr] = ['tone' => 'blue', 'text' => 'فرق طول الحفريات مقابل المقايسة (' . number_format($trenchTotalLen, 1) . ' ≠ ' . number_format($boqExcavLinear, 1) . ' م)'];
-            }
+// Check 1 (Blue): Compare LV and MV trench lengths SEPARATELY (§9-2 mixed trench = 2 items); fire only if either differs > 2%
+$c1Parts = [];
+$lvDiffBad = ($trenchLvLen > 0.0 && $boqLvExcav > 0.0 && (abs($trenchLvLen - $boqLvExcav) / max($trenchLvLen, $boqLvExcav)) > 0.02);
+$mvDiffBad = ($trenchMvLen > 0.0 && $boqMvExcav > 0.0 && (abs($trenchMvLen - $boqMvExcav) / max($trenchMvLen, $boqMvExcav)) > 0.02);
+if ($lvDiffBad) {
+    $pct = round(100.0 * abs($trenchLvLen - $boqLvExcav) / max($trenchLvLen, $boqLvExcav), 1);
+    $c1Parts[] = 'LV: الحفريات ' . number_format($trenchLvLen, 1) . ' م ≠ المقايسة ' . number_format($boqLvExcav, 1) . ' م (' . $pct . '%)';
+    foreach (array_keys($boqByCode) as $bc) {
+        $bcStr = (string)$bc;
+        if (str_starts_with($bcStr, '3010101')) {
+            $rn061Markers['boq_cells'][$bcStr] = ['tone' => 'blue', 'text' => 'فرق حفر LV (' . number_format($trenchLvLen, 1) . ' ≠ ' . number_format($boqLvExcav, 1) . ' م)'];
         }
     }
+}
+if ($mvDiffBad) {
+    $pct = round(100.0 * abs($trenchMvLen - $boqMvExcav) / max($trenchMvLen, $boqMvExcav), 1);
+    $c1Parts[] = 'MV: الحفريات ' . number_format($trenchMvLen, 1) . ' م ≠ المقايسة ' . number_format($boqMvExcav, 1) . ' م (' . $pct . '%)';
+    foreach (array_keys($boqByCode) as $bc) {
+        $bcStr = (string)$bc;
+        if (str_starts_with($bcStr, '3010102')) {
+            $rn061Markers['boq_cells'][$bcStr] = ['tone' => 'blue', 'text' => 'فرق حفر MV (' . number_format($trenchMvLen, 1) . ' ≠ ' . number_format($boqMvExcav, 1) . ' م)'];
+        }
+    }
+}
+if ($c1Parts !== []) {
+    $rn061Markers['banners'][] = ['tone' => 'blue', 'code' => 'RN061-1', 'text' => 'فحص 1: فرق أطوال الحفريات مقابل المقايسة — ' . implode(' · ', $c1Parts)];
 }
 
 // Check 2 (Blue — H3): compare ONLY real executed cable from reader (reader_exec_qty / exec_qty), NEVER SAP net_qty/issued_qty

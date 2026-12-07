@@ -155,6 +155,20 @@ $frameMatRows = $materials !== [] ? $materials : $sapMatched;
                         <?php foreach ($frameMatRows as $mIdx => $mat): ?>
                             <?php
                             // H3 (RN-061 §4): EXEC comes ONLY from drawing reader, NEVER SAP net_qty
+                            $mCode   = trim((string)($mat['material_code'] ?? ''));
+                            $mDesc   = strtoupper(trim((string)($mat['description'] ?? '')));
+                            $rawUnit = trim((string)($mat['unit'] ?? ''));
+                            if ($rawUnit === '' || $rawUnit === 'عدد' || strtoupper($rawUnit) === 'EA') {
+                                if (str_starts_with($mDesc, 'CABLE') || str_starts_with($mDesc, 'COND') || str_starts_with($mCode, '8111') || str_starts_with($mCode, '8113') || str_starts_with($mCode, '8114')) {
+                                    $dispUnit = 'متر (M)';
+                                } elseif (str_starts_with($mDesc, 'TERM KIT') || str_starts_with($mDesc, 'SPLICE KIT') || str_starts_with($mDesc, 'JOINT KIT') || str_starts_with($mCode, '8121')) {
+                                    $dispUnit = 'طقم (KIT)';
+                                } else {
+                                    $dispUnit = $rawUnit !== '' ? $rawUnit : '—';
+                                }
+                            } else {
+                                $dispUnit = $rawUnit;
+                            }
                             $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
                             $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
                             $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
@@ -170,7 +184,7 @@ $frameMatRows = $materials !== [] ? $materials : $sapMatched;
                                 <td class="num" style="text-align:center; font-weight:700;"><?= Security::e((string)($mat['material_code'] ?? '—')) ?></td>
                                 <td class="num" style="text-align:center;"><?= Security::e((string)($mat['group_code'] ?? $mat['material_group'] ?? '—')) ?></td>
                                 <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
-                                <td style="text-align:center;"><?= Security::e((string)($mat['unit'] ?? '—')) ?></td>
+                                <td style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                 <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
                                 <td class="num" style="text-align:center;">
                                     <?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?>

@@ -44,6 +44,19 @@ use MiPro\TrenchCalcEngine;
                             <?php foreach ($frameMatRows as $mIdx => $mat): ?>
                                 <?php
                                 $mCode   = trim((string)($mat['material_code'] ?? ''));
+                                $mDesc   = strtoupper(trim((string)($mat['description'] ?? '')));
+                                $rawUnit = trim((string)($mat['unit'] ?? ''));
+                                if ($rawUnit === '' || $rawUnit === 'عدد' || strtoupper($rawUnit) === 'EA') {
+                                    if (str_starts_with($mDesc, 'CABLE') || str_starts_with($mDesc, 'COND') || str_starts_with($mCode, '8111') || str_starts_with($mCode, '8113') || str_starts_with($mCode, '8114')) {
+                                        $dispUnit = 'متر (M)';
+                                    } elseif (str_starts_with($mDesc, 'TERM KIT') || str_starts_with($mDesc, 'SPLICE KIT') || str_starts_with($mDesc, 'JOINT KIT') || str_starts_with($mCode, '8121')) {
+                                        $dispUnit = 'طقم (KIT)';
+                                    } else {
+                                        $dispUnit = $rawUnit !== '' ? $rawUnit : '—';
+                                    }
+                                } else {
+                                    $dispUnit = $rawUnit;
+                                }
                                 $grpCode = trim((string)($mat['group_code'] ?? $mat['material_group'] ?? '')) ?: '—';
                                 // H3 (RN-061 §4): EXEC comes ONLY from drawing reader (horus-asbuilt-review/1), NEVER from SAP net_qty
                                 $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
@@ -62,7 +75,7 @@ use MiPro\TrenchCalcEngine;
                                     <td class="num" style="text-align:center; font-weight:700;"><?= Security::e($mCode ?: '—') ?></td>
                                     <td class="num" style="text-align:center; color:#475569;"><?= Security::e($grpCode) ?></td>
                                     <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
-                                    <td style="text-align:center;"><?= Security::e((string)($mat['unit'] ?? '—')) ?></td>
+                                    <td style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                     <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
                                     <td class="num" style="text-align:center; background:#F8FAFC;" title="من SAP / كشف الأمر (للقراءة فقط)"><?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?></td>
                                     <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;">
