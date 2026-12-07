@@ -174,6 +174,9 @@ try {
         $byOrder[(int)$a['work_order_id']][] = $a;
     }
     $answerUpd = $pdo->prepare('UPDATE wo_site_answers SET item_code = :code, updated_at = updated_at WHERE id = :id');
+    // applied before on this DB (it left its sync events) → this is a RE-RUN
+    $isRerun = (bool)$pdo->query("SELECT 1 FROM audit_events WHERE event_type = 'data.site_answer_row_synced' LIMIT 1")->fetchColumn();
+    $rowQty = $pdo->prepare('SELECT quantity FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :code');
     foreach ($byOrder as $woId => $orderAnswers) {
         $os = $pdo->prepare('SELECT * FROM work_orders WHERE id = :id');
         $os->execute([':id' => $woId]);
@@ -228,6 +231,17 @@ try {
         foreach ($plan as $qk => $p) {
             $a = $p['answer'];
             $qty = (float)$a['quantity'];
+            // RE-RUN guard (batch 2, order 262089911 Q-12 2026-12-07): once 011 has been applied on a DB, an answer that
+            // differs from an existing row can only come from «accept all suggested» (answer only — review H-2: it never
+            // moves money). The row keeps its quantity and the difference is listed for the owner's decision.
+            if ($isRerun) {
+                $rowQty->execute([':wo' => $woId, ':code' => $p['target']]);
+                $have = array_map('floatval', $rowQty->fetchAll(PDO::FETCH_COLUMN));
+                if ($have !== [] && array_filter($have, static fn(float $h): bool => abs($h - $qty) < 0.0005) === []) {
+                    $exception($woId, $woNumber, $qk, "الإجابة {$fmtQty($qty)} مختلفة عن سطر {$p['target']} (" . implode('، ', array_map($fmtQty, $have)) . ') — إعادة التشغيل ما بتغيرش الكمية: محتاج قرار المالك');
+                    continue;
+                }
+            }
             $res = $trench->syncSiteAnswerBoqRow($woId, $qk, $p['code'], true, $qty, (int)$a['answered_by'], '011');
             if (in_array($res['action'], ['unknown_year', 'unresolved'], true)) {
                 $exception($woId, $woNumber, $qk, $res['message']);

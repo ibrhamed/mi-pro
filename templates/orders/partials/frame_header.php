@@ -19,7 +19,7 @@ $alsahlyLogoUrl = is_file($brandDir . '/alsahly-logo.png') ? Helpers::asset('bra
 // M6: Every field in its exact official box — missing fields show «—», NEVER swapped or invented
 $woTypeAndNo     = trim(((string)($order['wo_type'] ?? '')) . ' - ' . ((string)($order['wo_number'] ?? '')));
 $projectName     = trim((string)($order['project_name'] ?? $order['site_name'] ?? $order['title'] ?? '')) ?: '—';
-$projectNo       = trim((string)($order['project_no'] ?? $order['project_number'] ?? $order['wo_number'] ?? '')) ?: '—';
+$projectNo       = trim((string)($order['project_no'] ?? '')) ?: trim((string)($order['project_number'] ?? '')) ?: trim((string)($order['wo_number'] ?? '')) ?: '—'; // owner: empty = the order number
 $consultantName  = trim((string)($order['consultant_name'] ?? '')) ?: '—';
 $locationTxt     = trim((string)($order['location'] ?? '')) ?: '—';
 $contractTxt     = trim((string)($order['contract_no'] ?? '')) ?: '—';

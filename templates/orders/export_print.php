@@ -184,7 +184,7 @@ $frameMatRows = $materials !== [] ? $materials : $sapMatched;
                                 <td class="num" style="text-align:center;">
                                     <?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?>
                                     <?php if ($retQty !== null && $retQty > 0): ?>
-                                        <span class="form-hint" style="display:block; font-size:0.68rem;">مرتجع: <?= Security::e(number_format($retQty, 2)) ?></span>
+                                        <span class="form-hint" style="display:block; font-size:0.68rem;">مرتجع: <?= Security::e(number_format($retQty, 2)) ?><?= isset($mat['net_qty']) && $mat['net_qty'] !== '' ? ' · صافي: ' . Security::e(number_format((float)$mat['net_qty'], 2)) : '' ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td class="num" style="text-align:center;"><?= $execVal !== null ? Security::e(number_format($execVal, 2)) : '<span class="form-hint">لم يُقرأ</span>' ?></td>

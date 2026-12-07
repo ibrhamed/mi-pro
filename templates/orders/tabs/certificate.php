@@ -23,8 +23,8 @@ $grandTotal   = (float)($finSummary['contractor_grand_total'] ?? ($contractorTot
 $olapLabor    = is_array($olapJob) && isset($olapJob['labor_cost']) && $olapJob['labor_cost'] !== null
     ? number_format((float)$olapJob['labor_cost'], 2) . ' ر.س'
     : '—';
-$olapStatus   = is_array($olapJob) && !empty($olapJob['status']) ? (string)$olapJob['status'] : '—';
-$olapAssignDt = is_array($olapJob) && !empty($olapJob['assign_date']) ? (string)$olapJob['assign_date'] : '—';
+$olapStatus   = is_array($olapJob) && !empty($olapJob['wo_status']) ? (string)$olapJob['wo_status'] : '—';
+$olapAssignDt = is_array($olapJob) && !empty($olapJob['delivered_to_contractor_at']) ? substr((string)$olapJob['delivered_to_contractor_at'], 0, 10) : '—';
 ?>
 
 <div class="table-wrap">

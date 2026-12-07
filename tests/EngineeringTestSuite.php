@@ -242,6 +242,8 @@ $acArchOk = count($acArch) === 4 && array_reduce($acArch, static fn($ok, $a) => 
 $acGone = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id IN (1808, 2370, 2371, 3222)')->fetchColumn();
 assertTrue($acArchOk && $acGone === 0, 'RN-008 / 011: duplicate rows 1808 (308010515), 2370 (310000020), 2371 (310000023), 3222 (307010101) are in wo_boq_items_archive (full row JSON) and removed (' . count($acArch) . ' archived, ' . $acGone . ' left)');
 $acAns = $pdo->query("SELECT question_key, item_code, quantity FROM wo_site_answers WHERE work_order_id = 172 AND answer = 'yes' ORDER BY question_key")->fetchAll();
+// only the answers 011 migrated: answers stored on live afterwards (Q-12 = 45, 2026-12-07 13:46) are the owner's
+$acAns = array_values(array_filter($acAns, static fn(array $r): bool => isset($acExpect[$r['question_key']])));
 $acAnsMap = array_column($acAns, 'item_code', 'question_key');
 $acWant = array_map(static fn($e) => $e[0], $acExpect);
 ksort($acWant);
@@ -277,6 +279,13 @@ $acGen = $pdo->query("SELECT item_code, quantity, verification_state, notes FROM
 //    replaced row «[المراجعة منقولة من الصف #N …]», and row N is in 172's archive, reviewed, same item and quantity.
 $acReviewTraced = static function (array $g) use ($pdo): bool {
     if (str_starts_with((string)$g['notes'], 'مؤكد بالمرجع: موروث من صف #')) {
+        return true;
+    }
+    // confirmed by the user on the live screen («تأكيد سريع», audit boq.quick_reviewed names the row id)
+    $qr = $pdo->prepare("SELECT 1 FROM wo_boq_items b JOIN audit_events a ON a.work_order_id = b.work_order_id AND a.event_type = 'boq.quick_reviewed'
+        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(a.before_json, '$.item_id')) AS UNSIGNED) = b.id WHERE b.work_order_id = 172 AND b.item_code = :c AND ABS(b.quantity - :q) < 0.0005 LIMIT 1");
+    $qr->execute([':c' => (string)$g['item_code'], ':q' => (float)$g['quantity']]);
+    if ($qr->fetchColumn()) {
         return true;
     }
     if (preg_match('/\[المراجعة منقولة من الصف #(\d+) — نفس البند والكمية والسعر\]/u', (string)$g['notes'], $cm) !== 1) {
@@ -381,6 +390,8 @@ assertTrue($acCode === 0 && str_contains($acLine, 'answers_moved=0 rows_synced=0
     'RN-008 / 011: re-run is idempotent — 0 answers moved, 0 rows synced / archived / recomputed, 0 totals or warnings changed, DB signature unchanged (' . $acLine . ')');
 
 // 011 exceptions: two answered questions on one item, and an order whose contract year is unknown → untouched.
+// exceptions already on the live data (e.g. an accepted answer that differs from its row: 262089911 Q-12) — before ours
+$acBaseExc = preg_match('/ exceptions=(\d+) /', $acLine, $acEm) === 1 ? (int)$acEm[1] : -100;
 $acRules = new RulesEngine($pdo);
 $pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555512', '2026555516')")->execute();
 $pdo->prepare("DELETE FROM site_questions WHERE q_id = 'Q-98'")->execute();
@@ -399,7 +410,7 @@ exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migration
 $acExcReport = (string)file_get_contents($acReport);
 file_put_contents($acReport, $acReportText);
 $acLine2 = implode(' ', $acOut2);
-assertTrue($acCode === 0 && str_contains($acLine2, 'answers_moved=0 rows_synced=0 boq_archived=0') && str_contains($acLine2, 'exceptions=3') && $acSig() === $acBefore2
+assertTrue($acCode === 0 && str_contains($acLine2, 'answers_moved=0 rows_synced=0 boq_archived=0') && str_contains($acLine2, 'exceptions=' . ($acBaseExc + 3) . ' ') && $acSig() === $acBefore2
     && str_contains($acExcReport, 'سؤالين على نفس البند 310000020') && str_contains($acExcReport, '9999999901'),
     'RN-008 / 011: two answers on one item (Q-02 + Q-98 → 310000020) and an unknown-contract order are exceptions — nothing changed (' . $acLine2 . ')');
 $pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $acXo, ':b' => $acUo]);
@@ -3079,6 +3090,71 @@ assertTrue(!empty($amQSugg['already_in_boq']) && $amQN >= 1 && $amQRow($amQAll) 
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$amQAll} AND event_type = 'site_question.answered'")->fetchColumn() === 0,
     'review H-2: accept-all on an item already in the BOQ stores the answer only — the BOQ row and the order total unchanged byte for byte — and logs site_answer.accepted_bulk (' . json_encode([$amQN, $amQAns, $amQAud0], JSON_UNESCAPED_UNICODE) . ')');
 
+// --- track-ui merge: OrderFrameChecks::templateMarkers = the shape the frame templates read ($rn061Markers); has_red /
+//     has_amber lock «اعتمد» exactly like the server gate (a decided amber shows but does not lock; blue only shows)
+$amTm = static fn(array $ev): array => \MiPro\OrderFrameChecks::templateMarkers($ev);
+$amTmRed = $amTm($am4Ev);
+$amTmOpen = $amTm($am3Ev);
+$amTmDone = $amTm($amEvDec);
+$amTmBlue = $amTm($am1Bad);
+$amTmCable = $amTm($am2Bad);
+$amTmNone = $amTm(['markers' => []]);
+assertTrue($amTmRed['has_red'] && !$amTmRed['has_amber'] && $amTmRed['banners'][0]['tone'] === 'red' && $amTmRed['banners'][0]['code'] === 'RN061-4' && $amTmRed['boq_cells'] === []
+    && $amTmOpen['has_amber'] && !$amTmOpen['has_red'] && count($amTmOpen['banners']) === 2 && ($amTmOpen['boq_cells']['306010004']['tone'] ?? '') === 'amber'
+    && str_contains($amTmOpen['boq_cells']['306010004']['text'] ?? '', ' · ') && str_contains($amTmOpen['boq_cells']['306010004']['text'] ?? '', 'محتاج قرار'),
+    'templateMarkers: red and open amber lock; the two milling markers share the 306010004 cell (' . json_encode([$amTmRed, $amTmOpen['boq_cells']], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(!$amTmDone['has_amber'] && !$amTmDone['has_red'] && count($amTmDone['banners']) === 2 && array_column($amTmDone['banners'], 'tone') === ['amber', 'amber']
+    && str_contains($amTmDone['boq_cells']['306010004']['text'] ?? '', 'القرار مسجّل'),
+    'templateMarkers: a decided amber marker still shows but does not lock');
+assertTrue(!$amTmBlue['has_red'] && !$amTmBlue['has_amber'] && in_array('blue', array_column($amTmBlue['banners'], 'tone'), true) && ($amTmBlue['boq_cells']['301010101']['tone'] ?? '') === 'blue'
+    && ($amTmCable['mat_cells']['8114004']['tone'] ?? '') === 'blue' && ($amTmCable['boq_cells']['304010202']['tone'] ?? '') === 'blue'
+    && array_keys($amTmNone) === ['banners', 'boq_cells', 'mat_cells', 'has_red', 'has_amber'] && $amTmNone['banners'] === [] && !$amTmNone['has_red'] && !$amTmNone['has_amber'],
+    'templateMarkers: blue markers are visible (banner + cell, excavation → BOQ cell, cable → material + BOQ cell) and never lock (' . json_encode([$amTmBlue, $amTmCable], JSON_UNESCAPED_UNICODE) . ')');
+// no calculation left in the template default; the tabs come from the router, not from $_GET in the template
+$amTplDef = (string)file_get_contents($root . '/templates/orders/partials/frame_checks.php');
+assertTrue(!str_contains($amTplDef, 'foreach') && !str_contains($amTplDef, '306010') && !str_contains($amTplDef, '0.02')
+    && !str_contains((string)file_get_contents($root . '/templates/orders/show.php'), '$_GET')
+    && str_contains((string)file_get_contents($root . '/public/index.php'), "'materials', 'certificate', 'form155', 'log']"),
+    'review H2 / M1: frame_checks.php computes nothing; certificate / form155 are allowed tabs of the router');
+// the five frame tabs of the real orders 172 and #4: HTTP 200, the requested frame, no PHP diagnostics
+$amPhpErr = '#(Fatal error|Parse error|Uncaught |<b>(Warning|Notice|Deprecated)</b>|(Warning|Notice|Deprecated): [^<\n]+ in [^<\n]+\.php)#';
+$amTitles = ['boq' => 'المقايسة الفعلية — موازنة الاعمال', 'materials' => 'قائمة المواد (Material List) - موازنة المواد', 'quantities' => 'نموذج أعمال الحفريات — حساب الكميات',
+    'certificate' => 'شهادة المقايسة — شهادة إنجاز الأعمال', 'form155' => 'نموذج 155 — إقرار المقاول وموازنة الاستشاري'];
+$amTabBad = [];
+foreach ([172, 4] as $amRid) {
+    foreach ($amTitles as $amTab => $amTitle) {
+        $amR = hReq($baseUrl . '/orders/' . $amRid . '?tab=' . $amTab, $amCk);
+        if ($amR['code'] !== 200 || preg_match($amPhpErr, $amR['body']) === 1 || !str_contains($amR['body'], '<div class="rn061-title-bar">' . $amTitle)) {
+            $amTabBad[] = $amRid . ':' . $amTab . ':' . $amR['code'];
+        }
+    }
+    $amR = hReq($baseUrl . '/orders/' . $amRid . '/export/print', $amCk);
+    if ($amR['code'] !== 200 || preg_match($amPhpErr, $amR['body']) === 1) {
+        $amTabBad[] = $amRid . ':print:' . $amR['code'];
+    }
+}
+assertTrue($amTabBad === [], 'track-ui frames: the five tabs + the printout of orders 172 and #4 answer 200 with no PHP error (' . implode(', ', $amTabBad) . ')');
+// on screen and in print: the service markers; «اعتمد» of the frame footer locked by an open amber / red, not by blue
+// the M3 recalc_all --apply above put the blue order's LV line back to the trench length: set the 10 m gap again
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 90 WHERE work_order_id = :id AND item_code = '301010101'")->execute([':id' => $am1]);
+$amUiAmber = hReq($baseUrl . '/orders/' . $am7 . '?tab=boq', $amCk)['body'];
+$amUiRed = hReq($baseUrl . '/orders/' . $am4 . '?tab=materials', $amCk)['body'];
+$amUiBlue = hReq($baseUrl . '/orders/' . $am1 . '?tab=boq', $amCk)['body'];
+$amUiPrint = hReq($baseUrl . '/orders/' . $am1 . '/export/print', $amCk)['body'];
+$amBtn = static fn(string $html): string => preg_match('#<div class="rn061-action-bar no-print">.*?<button type="submit" class="btn btn-primary"(.*?)>\s*✓ اعتمد#su', $html, $m) === 1 ? $m[1] : 'NO-BUTTON';
+assertTrue(str_contains($amUiAmber, 'rn061-marker-pill is-amber') && str_contains($amBtn($amUiAmber), 'disabled') && str_contains($amUiAmber, 'قرار عنبري مفتوح')
+    && str_contains($amUiRed, 'rn061-marker-pill is-red') && str_contains($amBtn($amUiRed), 'disabled') && str_contains($amUiRed, 'علامة حمراء مانعة')
+    && str_contains($amUiBlue, 'rn061-marker-pill is-blue') && str_contains($amUiBlue, 'rn061-cell-blue') && !str_contains($amUiBlue, 'قرار عنبري مفتوح') && !str_contains($amUiBlue, 'علامة حمراء مانعة')
+    && str_contains($amUiPrint, 'rn061-marker-pill is-blue'),
+    'track-ui frames: amber / red / blue markers come from the service (screen + print); open amber and red lock the frame «اعتمد», blue does not ('
+        . json_encode([$amBtn($amUiAmber), $amBtn($amUiRed), str_contains($amUiAmber, 'is-amber'), str_contains($amUiRed, 'is-red'), str_contains($amUiBlue, 'is-blue'), str_contains($amUiPrint, 'is-blue')], JSON_UNESCAPED_UNICODE) . ')');
+// materials catalog (owner): group code + unit by material code, nothing guessed
+$amCat1 = \MiPro\MaterialCatalog::lookup('8114004');
+$amCat2 = \MiPro\MaterialCatalog::lookup('8321012');
+assertTrue(($amCat1['group_code'] ?? '') === '1010102003' && ($amCat1['unit'] ?? '') === 'M' && ($amCat2['group_code'] ?? '') === '1010701001' && ($amCat2['unit'] ?? '') === 'EA'
+    && \MiPro\MaterialCatalog::lookup('999999999999') === null && \MiPro\MaterialCatalog::lookup('') === null,
+    'MaterialCatalog::lookup: 8114004 = 1010102003 / M, 8321012 = 1010701001 / EA, unknown / empty code = null (' . json_encode([$amCat1, $amCat2], JSON_UNESCAPED_UNICODE) . ')');
+
 // cleanup (test orders only)
 foreach ([$am1, $am0, $am3, $am3b, $am3c, $am4, $am6, $amQAll, $am7] as $amId) {
     foreach (['wo_site_answers', 'wo_decisions', 'wo_rule_recalc_proposals', 'wo_qty_calc_rows', 'wo_materials', 'wo_financial_lifecycle', 'wo_versions', 'wo_warnings', 'wo_trench_rows', 'wo_boq_items', 'wo_status_log',
@@ -3088,6 +3164,22 @@ foreach ([$am1, $am0, $am3, $am3b, $am3c, $am4, $am6, $amQAll, $am7] as $amId) {
     $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $amId]);
 }
 @unlink($amCk);
+// --- 011 re-run guard: an answer-only acceptance that differs from the row (order 262089911 Q-12, 2026-12-07) never
+// moves the row's quantity or money on a re-run; it is listed as an exception for the owner
+$am9 = $amNew('2026555592');
+$am9Row = $amAddBoq($am9, '309020001', 31);
+$pdo->prepare("INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by) VALUES (:wo, 'Q-12', '309020001', 'yes', 45, :u)")->execute([':wo' => $am9, ':u' => $abAdminId]);
+$am9Rep = $root . '/docs/reports/migration011_mipro_test_apply.md';
+$am9Keep = is_file($am9Rep) ? file_get_contents($am9Rep) : null;
+$am9Out = (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/011_site_answer_rows.php') . ' 2>&1');
+$am9Now = (string)file_get_contents($am9Rep);
+if ($am9Keep !== null) {
+    file_put_contents($am9Rep, $am9Keep);
+}
+assertTrue(abs((float)$pdo->query("SELECT quantity FROM wo_boq_items WHERE id = {$am9Row}")->fetchColumn() - 31.0) < 0.0005
+    && str_contains($am9Out, 'APPLIED MIGRATION 011') && str_contains($am9Now, 'محتاج قرار المالك') && str_contains($am9Now, '2026555592'),
+    '011 re-run: a differing accepted answer (45) leaves the existing row (31) and is listed as an exception (' . trim($am9Out) . ')');
+
 echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,099,961.74 / 74,293.66 kept by every recalculation.\n";
 
 // -------------------------------------------------------------------------

@@ -11,6 +11,7 @@ use MiPro\Helpers;
 use MiPro\LifecycleRepository;
 use MiPro\OrderFrameChecks;
 use MiPro\RulesEngine;
+use MiPro\SapRepository;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
 
@@ -36,7 +37,8 @@ final class OrderExportController
         LifecycleRepository $lifecycleRp,
         TrenchCalcEngine $trenchCalc,
         callable $sendXlsxDownload,
-        ?OrderFrameChecks $frameChecks = null
+        ?OrderFrameChecks $frameChecks = null,
+        ?SapRepository $sapRepo = null
     ): bool {
         if ($method !== 'GET' || !preg_match('#^/orders/([0-9]+)/export/(xlsx|full-pack|print|form155|certificate)$#', $routePath, $m)) {
             return false;
@@ -87,17 +89,21 @@ final class OrderExportController
         }
 
         if ($kind === 'print') {
-            Helpers::render('orders/export_print', [
+            $printData = [
                 'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
                 'order'     => $order,
                 'boqItems'  => $boqRepo->listByOrder($orderId),
                 'materials' => $excelParser->listMaterials($orderId),
+                'sapMatched' => $sapRepo?->listByWoNumber((string)$order['wo_number']) ?? [],
                 'warnings'  => $rulesEngine->listWarnings($orderId),
                 'logs'      => $woRepo->getStatusLog($orderId),
                 'lifecycle' => $lifecycleRp->findByOrder($orderId),
                 // RN-061 §5/§6 (review H2): the approval blockers come from the service, never a constant in the template
                 'frameChecks' => $frameChecks?->evaluate($orderId),
-            ], false);
+            ];
+            // the same markers the order screen shows, in the shape the frame templates read
+            $printData['rn061Markers'] = $printData['frameChecks'] === null ? null : OrderFrameChecks::templateMarkers($printData['frameChecks']);
+            Helpers::render('orders/export_print', $printData, false);
             return true;
         }
 

@@ -81,16 +81,9 @@ $siteQuestions = TrenchCalcEngine::siteQuestions();
 $answeredSiteCount = count($siteAnswers);
 $totalSiteCount = count($siteQuestions);
 
-// RN-061 §1: Allow the 5 official output frames as tabs directly in show.php without touching public/index.php
-$rawGetTab = trim((string)($_GET['tab'] ?? ''));
-if (in_array($rawGetTab, ['certificate', 'form155'], true)) {
-    $activeTab = $rawGetTab;
-}
-
-// RN-061 §5 (H2): Use service-provided $rn061Markers if available; fallback only when standalone
-if (!isset($rn061Markers) || !is_array($rn061Markers)) {
-    require __DIR__ . '/partials/frame_checks.php';
-}
+// RN-061 §5 (review H2 / M1): $rn061Markers comes from OrderFrameChecks (public/index.php); this partial only gives the
+// empty default — no check is computed in a template
+require __DIR__ . '/partials/frame_checks.php';
 
 $tabs = [
     'boq'         => ['title' => 'المقايسة', 'count' => count($boqItems)],
@@ -267,7 +260,7 @@ $prePrintChecks = $prePrintChecks ?? [];
         'price' => $bi['contractor_unit_price'] !== null ? (float)$bi['contractor_unit_price'] : null,
         'notes' => (string)($bi['notes'] ?: ($bi['source_ref'] ?? 'بند مستخرج آلياً')),
         'done'  => false,
-    ], $unverifiedBoqItems), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+    ], $unverifiedBoqItems), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
     var csrfToken = <?= json_encode(Security::csrfToken()) ?>;
     var orderId = <?= (int)$orderId ?>;

@@ -82,6 +82,19 @@ final class OrderFrameChecks
 
     public const SOURCE_SCHEMA = 'horus-asbuilt-review/1';
 
+    /** Short note of a marker inside its frame cell (the full sentence is the frame banner). */
+    public const CELL_NOTES = [
+        self::CODE_EXCAVATION_LV => 'فرق حفر LV',
+        self::CODE_EXCAVATION_MV => 'فرق حفر MV',
+        self::CODE_CABLE         => 'المنفّذ ≠ المقايسة',
+        self::CODE_MILLING_BASIS => 'كشط/سفلتة من غير أساس حفر',
+        self::CODE_MILLING_WIDTH => 'العرض الضمني كبير',
+        self::CODE_HORUS_DIFF    => 'فرق مع HORUS',
+    ];
+
+    /** When two markers share one cell, the cell takes the strongest tone. */
+    private const TONE_RANK = ['blue' => 1, 'amber' => 2, 'red' => 3];
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -247,6 +260,66 @@ final class OrderFrameChecks
             'message'  => 'مُنع الاعتماد: علامات المراجعة على الفريمات (RN-061 §5) لسه مفتوحة — ' . implode(' | ', $lines),
             'markers'  => $open,
         ];
+    }
+
+    /**
+     * Maps an evaluate() result to the shape the frame templates read as $rn061Markers (order screen + printout) — the
+     * templates only show it. A decided amber marker still shows but no longer locks «اعتمد»: has_amber is true only
+     * while an amber marker has no holding decision, so has_red || has_amber = approvalGate() blocked.
+     * Cells are looked up by the code string (PHP stores a numeric code as an int array key; the lookup is the same).
+     *
+     * @param array<string, mixed> $evaluation
+     * @return array{banners: list<array{tone:string, code:string, text:string}>, boq_cells: array<array-key, array{tone:string, text:string}>,
+     *               mat_cells: array<array-key, array{tone:string, text:string}>, has_red: bool, has_amber: bool}
+     */
+    public static function templateMarkers(array $evaluation): array
+    {
+        $out = ['banners' => [], 'boq_cells' => [], 'mat_cells' => [], 'has_red' => false, 'has_amber' => false];
+        foreach ($evaluation['markers'] ?? [] as $mk) {
+            $tone = (string)$mk['tone'];
+            $code = (string)$mk['code'];
+            $text = (string)$mk['text'];
+            $note = self::CELL_NOTES[$code] ?? $code;
+            if ($tone === 'red') {
+                $out['has_red'] = true;
+            } elseif ($tone === 'amber') {
+                if (($mk['decision'] ?? null) === null) {
+                    $out['has_amber'] = true;
+                    $note .= ' — محتاج قرار';
+                } else {
+                    $text .= ' (القرار مسجّل)';
+                    $note .= ' — القرار مسجّل';
+                }
+            }
+            $out['banners'][] = ['tone' => $tone, 'code' => $code, 'text' => $text];
+
+            $key = (string)($mk['key'] ?? '');
+            if ($key === '') {
+                continue;
+            }
+            if (($mk['scope'] ?? '') === 'materials') {
+                self::addCell($out['mat_cells'], $key, $tone, $note);
+                if ($code === self::CODE_CABLE) {
+                    self::addCell($out['boq_cells'], self::cableBoqCode(), $tone, $note);
+                }
+            } else {
+                self::addCell($out['boq_cells'], $key, $tone, $note); // boq + excavation markers are keyed on a BOQ code
+            }
+        }
+        return $out;
+    }
+
+    /** @param array<array-key, array{tone:string, text:string}> $cells */
+    private static function addCell(array &$cells, string $key, string $tone, string $note): void
+    {
+        if (!isset($cells[$key])) {
+            $cells[$key] = ['tone' => $tone, 'text' => $note];
+            return;
+        }
+        if ((self::TONE_RANK[$tone] ?? 0) > (self::TONE_RANK[$cells[$key]['tone']] ?? 0)) {
+            $cells[$key]['tone'] = $tone;
+        }
+        $cells[$key]['text'] .= ' · ' . $note;
     }
 
     /** Σ quantity of the BOQ lines whose code is in `$codes` (codes compared as strings). */

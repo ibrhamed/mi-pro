@@ -2499,7 +2499,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePa
 }
 
 // Task 7: Delegated Order Export Controller (/xlsx, /full-pack, /print, /form155, /certificate)
-if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks)) {
+if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks, $sapRepo)) {
     exit;
 }
 
@@ -2545,7 +2545,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         exit;
     }
 
-    $allowedTabs = ['review', 'documents', 'quantities', 'boq', 'materials', 'log'];
+    $allowedTabs = ['review', 'documents', 'quantities', 'boq', 'materials', 'certificate', 'form155', 'log'];
     $activeTab = trim((string)($_GET['tab'] ?? 'review'));
     if (!in_array($activeTab, $allowedTabs, true)) {
         $activeTab = 'review';
@@ -2650,6 +2650,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'prePrintChecks'        => $prePrintChecks,
         'packageOrder'          => $packageOrder,
         'frameChecks'           => $frameChecksResult,
+        'rn061Markers'          => OrderFrameChecks::templateMarkers($frameChecksResult),
         'olapJob'               => $olapJob,
         'typeScenario'          => $typeScenario,
         'activeTab'             => $activeTab,
