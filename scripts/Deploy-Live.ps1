@@ -1,4 +1,4 @@
-# MI PRO - Deploy a tested commit to the live runtime copy D:\mi-pro-live (RN-016 item 2).
+# MI PRO - Deploy a tested commit to the live runtime copy D:\mi-pro\_workspace\live (RN-016 item 2).
 #
 # Gate (all must hold, otherwise it refuses and changes nothing):
 #   G1  D:\mi-pro\storage\logs\tests_latest.log (written by tests\run_tests.ps1) starts with
@@ -11,18 +11,18 @@
 #   G3  <Commit> tracks nothing under the junctioned runtime folders (storage\uploads|backups|logs|reports|test_backups),
 #       so a checkout in the live copy can never write through a junction into the real storage.
 #   G4  The live copy has no local modifications to tracked files.
-# Then: git -C D:\mi-pro-live checkout --detach <Commit>, restart 8085 with Start-Live.ps1 (verifies /login 200),
+# Then: git -C D:\mi-pro\_workspace\live checkout --detach <Commit>, restart 8085 with Start-Live.ps1 (verifies /login 200),
 # and append one line per attempt (refused / deployed / failed) to storage\logs\deploy.log.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1                 # on D:\mi-pro at the commit
 #   powershell -ExecutionPolicy Bypass -File scripts\Deploy-Live.ps1 -Commit <sha> [-CheckOnly]
 # Rollback (emergency, bypasses the gate on purpose - only to a commit that was live before, see deploy.log):
-#   git -C D:\mi-pro-live checkout --detach <previous sha>; powershell -File scripts\Start-Live.ps1
+#   git -C D:\mi-pro\_workspace\live checkout --detach <previous sha>; powershell -File scripts\Start-Live.ps1
 param(
     [Parameter(Mandatory = $true)][string]$Commit,
     [string]$DevRoot = 'D:\mi-pro',
-    [string]$LiveRoot = 'D:\mi-pro-live',
+    [string]$LiveRoot = 'D:\mi-pro\_workspace\live',
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -31,6 +31,7 @@ $DevRoot  = (Resolve-Path -LiteralPath $DevRoot).Path.TrimEnd('\')
 $LiveRoot = (Resolve-Path -LiteralPath $LiveRoot).Path.TrimEnd('\')
 $deployLog = Join-Path $DevRoot 'storage\logs\deploy.log'
 $testLog   = Join-Path $DevRoot 'storage\logs\tests_latest.log'
+# _workspace\ (git-ignored: live copy, worktrees, backups, inbox, bridge) is outside these folders on purpose.
 $codeDirs  = @('src', 'public', 'templates', 'tests', 'database', 'scripts', 'config')
 $junctionDirs = @('storage/uploads', 'storage/backups', 'storage/logs', 'storage/reports', 'storage/test_backups')
 # The deploy scripts themselves are not part of the served app; they may change without invalidating a test run.

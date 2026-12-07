@@ -7,7 +7,7 @@ What the owner sees, edits and approves is the same frame that goes to the consu
 
 **Priority:** top, before anything else in the UI queue (ahead of RN-056 item 0 in TRACK_B_QUEUE, and part of it).
 **Executor:**
-- track-ui (Antigravity, D:\mi-pro-ui) builds it.
+- track-ui (Antigravity, D:\mi-pro\_workspace\ui) builds it.
 - Ultra merges it through batch 2.
 - If Antigravity is unavailable, Ultra builds it directly.
 

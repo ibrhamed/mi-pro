@@ -22,7 +22,7 @@
 > استلم MI PRO. اقرأ docs/AGENT_LOCK.md ثم HANDOFF.md (أول قسم «آخر حالة») ثم أحدث ملفات docs/reviewer/RN-*.md اللي بعد آخر رد في HANDOFF. كمّل الخطوة الجارية من حيث وقفت. نفس قواعد الجلسة السابقة (لا push، لا حذف، تطبيق mi_pro بالبوابات فقط). بعد كل خطوة حدّث HANDOFF حسب RN-052.
 
 **Antigravity / أي أداة تانية على track-ui أو track-reader:**
-> استلم مسار Track B في MI PRO. اقرأ D:\mi-pro-ui\docs\reviewer\TRACK_B_LOG.md (أول قسم «آخر حالة») ثم ملفات D:\mi-pro\docs\reviewer\RN-*.md الأحدث. اشتغل في worktree بتاعك بس. كمّل من حيث وقفت، وحدّث TRACK_B_LOG بعد كل خطوة حسب RN-052.
+> استلم مسار Track B في MI PRO. اقرأ D:\mi-pro\_workspace\ui\docs\reviewer\TRACK_B_LOG.md (أول قسم «آخر حالة») ثم ملفات D:\mi-pro\docs\reviewer\RN-*.md الأحدث. اشتغل في worktree بتاعك بس. كمّل من حيث وقفت، وحدّث TRACK_B_LOG بعد كل خطوة حسب RN-052.
 
 ## لو Ultra وقف وAntigravity لسه شغال
 Antigravity ياخد **الخطوة الجارية بتاعة Ultra** بس لو المالك قاله ده صراحة، وفي worktree جديد (`D:\mi-pro-a2`، فرع من آخر commit لـ Ultra)، مش في D:\mi-pro نفسه. والدمج بعد كده عن طريق المراجع.

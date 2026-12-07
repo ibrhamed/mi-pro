@@ -1,4 +1,4 @@
-# MI PRO - (Re)start the live server on 127.0.0.1:8085 from the runtime copy D:\mi-pro-live (RN-016 item 2).
+# MI PRO - (Re)start the live server on 127.0.0.1:8085 from the runtime copy D:\mi-pro\_workspace\live (RN-016 item 2).
 #
 # The live copy is a git worktree of D:\mi-pro checked out (detached) at a tested commit. Its runtime folders
 # storage\uploads, backups, logs, reports, test_backups are NTFS junctions to D:\mi-pro\storage\..., so uploads,
@@ -15,9 +15,9 @@
 #   -StopOnly: step 1 only (the php.exe listener stopped, nothing started) - scripts\apply_batch.ps1 -Mode apply stops
 #   live this way before its backup and starts it again with this script (without -StopOnly) after the apply.
 #
-# Usage: powershell -ExecutionPolicy Bypass -File scripts\Start-Live.ps1 [-LiveRoot D:\mi-pro-live] [-Port 8085] [-StopOnly]
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\Start-Live.ps1 [-LiveRoot D:\mi-pro\_workspace\live] [-Port 8085] [-StopOnly]
 param(
-    [string]$LiveRoot = 'D:\mi-pro-live',
+    [string]$LiveRoot = 'D:\mi-pro\_workspace\live',
     [int]$Port = 8085,
     [string]$Php = 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe',
     [switch]$StopOnly

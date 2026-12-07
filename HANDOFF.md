@@ -4,7 +4,7 @@
 - **live (8085):** `3bb510c`، `/login` = 200. الفرع `wip-phase1-010-olap-headers`. مفيش push.
 - **التطبيق على mi_pro (15:11):** 011 (إعادة) + 017 + 018 + 019 + recalc_all، كل البوابات OK. التقرير `docs/reports/batch2_mi_pro_apply.md`.
 - **باك أب قبل التطبيق:** `storage/backups/mi_pro_batch2_apply_20261207_151138.sql` (SHA-256 `31379120a4bc09ba4471e4bc45bfeea9b0da8691dcdded0fd72550777efe791f`) و`storage/backups/mi_pro_20261207_150917.sql`.
-- **ملفات live الزيادة** (من 12:14) اتنقلت، مش اتحذفت: `D:\mi-pro-backups\mi-pro-live_extra_before_batch2_20261207_1344`.
+- **ملفات live الزيادة** (من 12:14) اتنقلت، مش اتحذفت: `D:\mi-pro\_workspace\backups\mi-pro-live_extra_before_batch2_20261207_1344`.
 - **لقطة الموقع (المقاول / الاستشاري):**
 
 | الأمر | قبل | بعد |
@@ -18,16 +18,18 @@
 - **⚠ قبل أي rollback للكود:** اقفل `cloudflared`، لأن الكود القديم مش بيعرف قفل الحسابات ولا حد المحاولات.
 - **اللينك العام شغال** (المالك مشغّل `cloudflared`، وقفله بيقفل اللينك). العنوان من `http://127.0.0.1:20241/quicktunnel`. اتفحص من غير دخول: الصفحات المحمية = 302.
 - **GitHub اتعمل:** `github.com/ibrhamed/mi-pro` (Private)، 327 ملف، commit واحد من `75e5eda`. **ده استثناء بموافقة المالك من «git push ممنوع»** للمرة دي بس، من فولدر منفصل، و`D:\mi-pro` من غير remote. أي رفع تاني محتاج موافقة جديدة.
-- **الخطوة الجاية بالظبط:** تنظيم الفولدرات (البنود في ROADMAP) وAntigravity واقف. وبعدين الدفعة 3.
+- **تنظيم الفولدرات اتعمل (15:45):** كل حاجة تحت `D:\mi-pro\_workspace\` (`live` · `ui` · `reader` · `deploy-ui` · `backups` · `inbox` · `bridge`). المهمتين المجدولتين ورابط Laragon اتحدثوا. باك أب قبل النقل `storage/backups/mi_pro_before_workspace_move_20261207_154317.sql`. **راجع `storage\backups\scheduler.log` بعد 02:00** (أول تشغيل للنسخ المجدول من المكان الجديد).
+- **رجوع النقل (لو لزم):** وقّف 8085، و`git worktree move` بالعكس، ورجّع مسار المهمتين والرابط.
+- **الخطوة الجاية بالظبط:** الدفعة 3 (B-005 في ملف الجسر `_workspace\bridge\BRIDGE.md` وROADMAP).
 - **قرارات مستنية المالك:** `docs/reports/order172_owner_decisions_batch2_spec.md` §4 (فايض نهايات LV، أطوال كابل 300 و≤185، 304010201، الرقم المتوقع لـ172، التصريح المكرر).
 - **ملحوظة:** `docs/reviewer/TRACK_B_LOG.md` (Antigravity) و`REVIEWER_INBOX.md` و`docs/reviewer/evidence/reextract16/` و`ref/rn061/` ما اتعملش ليهم commit.
 
 ## حالة سابقة — 2026-12-07 ~13:30 — ultra (نقطة حفظ: الليمت قرّب، والتكملة من حساب تاني)
 - **المنشور على 8085:** `6c86113` (الدفعة 1)، و`/login` = 200.
-  - ⚠ فوقه **15 ملف واجهة مش متعملها commit**، نسخها Antigravity من `track-ui @6afe1fa` الساعة 12:14 (كاتب في TRACK_B_LOG إن ده بموافقة المالك). نسخة احتياطية منه: `D:\mi-pro-backups\mi-pro-live_pre_ui1_20261207_1150`.
+  - ⚠ فوقه **15 ملف واجهة مش متعملها commit**، نسخها Antigravity من `track-ui @6afe1fa` الساعة 12:14 (كاتب في TRACK_B_LOG إن ده بموافقة المالك). نسخة احتياطية منه: `D:\mi-pro\_workspace\backups\mi-pro-live_pre_ui1_20261207_1150`.
   - `Deploy-Live.ps1` (G4) **هيرفض** طول الملفات دي موجودة. قبل نشر الدفعة 2:
-    1. انسخ الملفات المعدلة وغير المتتبعة في `D:\mi-pro-live` لمجلد باك أب.
-    2. `git -C D:\mi-pro-live checkout -- .` للملفات المتتبعة (أصلها في git @6afe1fa، فمفيش فقد).
+    1. انسخ الملفات المعدلة وغير المتتبعة في `D:\mi-pro\_workspace\live` لمجلد باك أب.
+    2. `git -C D:\mi-pro\_workspace\live checkout -- .` للملفات المتتبعة (أصلها في git @6afe1fa، فمفيش فقد).
     3. انقل الملفات غير المتتبعة للباك أب، **من غير حذف**.
 - **آخر commit على الفرع:** `34bf21d` (WIP + تسليم)، وبعده `2f8e098` (WIP: `docs/reviewer/ref/maayar/maayar_dump.json` بس) وبعده commit السطر ده. ومفيش push.
   - صور `docs/reviewer/ref/rn061/*.png` و`REVIEWER_INBOX.md` **متعمدش ليهم commit**، لأن في الصور رقم تليفون في الختم، والـ inbox غير متتبع عن قصد.
@@ -109,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File scripts/apply_batch.ps1 -Batch 2 -Mode 
 - **mi_pro قبل الدفعة 1** (المرجع لرجوع كامل):
   - `D:\mi-pro\storage\backups\mi_pro_batch1_apply_20261207_114829.sql` (sha256 `8b1c1c81…`، الاسترجاع اتجرب).
   - ونسخة BackupService: `mi_pro_20261207_114619.sql`.
-- **mi_pro قبل نسخ ملفات واجهة Antigravity:** `D:\mi-pro-backups\mi_pro_pre_ui1_20261207_1150.sql`.
+- **mi_pro قبل نسخ ملفات واجهة Antigravity:** `D:\mi-pro\_workspace\backups\mi_pro_pre_ui1_20261207_1150.sql`.
 - **آخر نسخ الـ dry-run:** `storage\backups\mi_pro_batch2_dryrun_20261207_131503.sql` (نسخة من mi_pro، والاتنين متطابقين لأن الدفعة 2 ما اتطبقتش).
 
 ## ردود على المراجع (ultra، الجلسة اللي بدأت 2026-12-07 03:50)
@@ -215,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File scripts/apply_batch.ps1 -Batch 2 -Mode 
 - **مفيش قرار مستني المالك دلوقتي.** أي تطبيق جديد على mi_pro أو نشر = نقطة وقوف.
 
 ## RN-036 (2026-12-07 ~02:50، ultra): تصدير جروب واتساب «فرق كهربائية السهلي»
-- الأصل `C:\Users\ibrha\Downloads\WhatsApp Chat - فرق كهربائية السهلي.zip` (1,602,093,240 بايت) **ما اتلمسش**. اتفك كله (نسخة) في `D:\mi-pro-inbox\whatsapp\sahly-teams\` بسكربت بيرفض المسارات الخطرة: **622 ملف** = `_chat.txt` + 621 وسيط (337 pdf، 164 jpg، 93 opus، 15 webp، 6 xlsx، 4 mp4، 2 docx).
+- الأصل `C:\Users\ibrha\Downloads\WhatsApp Chat - فرق كهربائية السهلي.zip` (1,602,093,240 بايت) **ما اتلمسش**. اتفك كله (نسخة) في `D:\mi-pro\_workspace\inbox\whatsapp\sahly-teams\` بسكربت بيرفض المسارات الخطرة: **622 ملف** = `_chat.txt` + 621 وسيط (337 pdf، 164 jpg، 93 opus، 15 webp، 6 xlsx، 4 mp4، 2 docx).
 - `_chat.txt`: 1,847,711 بايت، SHA-256 `63e383f2c591e6818a9b6d0ee78c8055ebcafc2751cfe695e7344cfc7578edb1`. **20,360 رسالة، أقدم تاريخ 2024-08-24، أحدث تاريخ 2026-12-06.** **تصحيح (03:20): الوسائط اللي ما اتدرجتش في التصدير = 16,665** («لم يتم إدراج الصورة» 16,649 + «لم يتم إدراج المستند» 16) — يعني التصدير فيه 621 وسيط بس من حوالي 17 ألف (الرقم 0 اللي اتكتب قبل كده كان بحث بعبارة غلط). علامات المرفق `<المُرفق: …>` = 621 (= عدد الوسائط). رسايل محذوفة «تم حذف هذه الرسالة.» = 226.
 - نسخة للمراجع: `docs/reviewer/wa_sahly_teams_chat.txt` — في `.gitignore` (`1778ce8`، فيها أرقام تليفونات) **وما بيتعملهاش commit**.
 - `scripts/ingest_whatsapp.php` (RN-019 بند 3) شغال عليه وكيل في worktree منفصل (dry-run أول، من غير أرقام موبايلات).
@@ -242,14 +244,14 @@ powershell -ExecutionPolicy Bypass -File scripts/apply_batch.ps1 -Batch 2 -Mode 
 - **آخر خطوة اتعملت بالظبط:** المرحلة 1 كاملة لحد 1.10 (الخطوة 1.9 اتطبقت على mi_pro 18:19)، وبعدها RN-016 بند 1 و2 (باك أب keep + فصل live)، وسكربت الاختبارات بقى «بعد التطبيق» (`0286e55`، RUN EXIT 0 الساعة 19:17، وبوابة النشر GATE OK). المرحلة 3: 3.0B و3.0C (مستندات بس).
 - **شغل اتبدأ وما خلصش:** 1.11 + 1.12 على فرع `wip-phase1-111-112` (`06bc5e0`) — فيه عيوب مراجعة لازم تتصلح قبل الدمج (القائمة في «الخطوة الجاية بالظبط» تحت، البند 3).
 - **الخطوة الجاية بالظبط (أول حاجة يعملها المستلم):** RN-016 بند 3 (وراثة حالة المراجعة للصفوف اللي اتولدت تاني من نفس المصدر، migration صغيرة لـ 172 بعد dry-run) + ملاحظتي المراجعة المفتوحتين 1 و2 — على `D:\mi-pro` (تطوير)، وبعدها النشر لـ live بـ `scripts\Deploy-Live.ps1`. بعدها إكمال `wip-phase1-111-112`. التفاصيل تحت.
-- **الفرع وآخر commit:** `wip-phase1-010-olap-headers` (آخره commit التسليم بعد `0286e55`). live = `D:\mi-pro-live` على `f2efc79` (نفس كود التطبيق). مفيش push.
+- **الفرع وآخر commit:** `wip-phase1-010-olap-headers` (آخره commit التسليم بعد `0286e55`). live = `D:\mi-pro\_workspace\live` على `f2efc79` (نفس كود التطبيق). مفيش push.
 - **التطبيق على البيانات الحقيقية:** مرة واحدة 18:18–18:19 (الخطوة 1.9). الباك أب: `storage/backups/keep/mi_pro_20261206_181820.sql` و`storage/backups/keep/mi_pro_phase1_step9_20261206_181829.sql` (SHA-256 `5fc5f7c2…f4a3`).
 - **لقطة الموقع (18:30، ومفيش تغيير بيانات بعدها):** 65 أمر، 413 مانع، 5 مختلفين عن أولاب، D-12B على 1، V-31 على 2. أمر 172 = 430 / 4400023690 / 2026، 794,361.46، 14 مانع (1 خطأ + 8 غير مراجع + 5 أسئلة). الملف `docs/reports/phase1_after_step9_1830_snapshot.md`.
-- **✅ بموافقة المستخدم (21:20): التشغيل كله بقى من `D:\mi-pro-live`:**
+- **✅ بموافقة المستخدم (21:20): التشغيل كله بقى من `D:\mi-pro\_workspace\live`:**
   - `Start-MI-PRO.bat` بقى بيستدعي `scripts\Start-Live.ps1` (السيرفر من النسخة المنفصلة) بدل ما يشغّل من مجلد التطوير.
-  - المهمتين `MI-PRO-DailyBackup` (02:00) و`MI-PRO-DailyBrief` (07:30) بقوا على `D:\mi-pro-live\scripts\...` و WorkingDirectory = `D:\mi-pro-live`، بنفس المواعيد (Ready). التخزين واحد عن طريق الـ junctions.
-  - رابط Laragon `C:\laragon\www\mi-pro` بقى junction لـ `D:\mi-pro-live`. الرابط القديم (لـ D:\mi-pro) **اتنقل** (مش اتمسح) لـ `C:\laragon\mi-pro-dev-link` برا `www`، فـ Laragon مش بيخدمه. ممكن المستخدم يشيله بنفسه (`rmdir C:\laragon\mi-pro-dev-link` من غير /s) — أمر الحذف اتمنع من حارس الأمان لأنه بيشاور على D:\mi-pro.
-- **قرارات مستنية المستخدم:** القائمة الكاملة 1–10 تحت (الغامضين الـ 5، سنة الـ 25 عقد، zip الجذر، Q-03B، العقد المجهول، مراجعة صفوف 172، ربط المواد 3.0B، الطبقة النهائية AS، فرق استشاري أمر 74، head_tree) + تغيير `Start-MI-PRO.bat` والمهمتين المجدولتين ورابط Laragon لـ `D:\mi-pro-live` + أزرار إعادة التسعير/إصلاح D-03B وV-26 اللي اتشالت في فرع 1.11.
+  - المهمتين `MI-PRO-DailyBackup` (02:00) و`MI-PRO-DailyBrief` (07:30) بقوا على `D:\mi-pro\_workspace\live\scripts\...` و WorkingDirectory = `D:\mi-pro\_workspace\live`، بنفس المواعيد (Ready). التخزين واحد عن طريق الـ junctions.
+  - رابط Laragon `C:\laragon\www\mi-pro` بقى junction لـ `D:\mi-pro\_workspace\live`. الرابط القديم (لـ D:\mi-pro) **اتنقل** (مش اتمسح) لـ `C:\laragon\mi-pro-dev-link` برا `www`، فـ Laragon مش بيخدمه. ممكن المستخدم يشيله بنفسه (`rmdir C:\laragon\mi-pro-dev-link` من غير /s) — أمر الحذف اتمنع من حارس الأمان لأنه بيشاور على D:\mi-pro.
+- **قرارات مستنية المستخدم:** القائمة الكاملة 1–10 تحت (الغامضين الـ 5، سنة الـ 25 عقد، zip الجذر، Q-03B، العقد المجهول، مراجعة صفوف 172، ربط المواد 3.0B، الطبقة النهائية AS، فرق استشاري أمر 74، head_tree) + تغيير `Start-MI-PRO.bat` والمهمتين المجدولتين ورابط Laragon لـ `D:\mi-pro\_workspace\live` + أزرار إعادة التسعير/إصلاح D-03B وV-26 اللي اتشالت في فرع 1.11.
 
 ## تحديث 18:55 (ultra، القفل معاه) — اقرا ده الأول
 - **الفروع:**
@@ -261,14 +263,14 @@ powershell -ExecutionPolicy Bypass -File scripts/apply_batch.ps1 -Batch 2 -Mode 
   - 3.0B `docs/reports/phase3_0B_mapping.md` + `docs/audits/owner_material_links.csv` (`2f024e1`): ملفات الشهادة مفيهاش صيغة مادة→بند مباشرة؛ الربط بالجهد والمقطع. 39 مادة رسمية (34 وصلة/نهاية)، 14/16 مطابقة لـ `MATERIAL_TO_BOQ_MAP`، و11 مادة MI PRO بيديها بند غير بند المالك (مثلاً 9 وصلات انتقالية 15kV: المالك 305020201 / MI PRO 305020102)، و59 من غير مصدر.
   - RN-016 بند 1: باك أب 1.9 اتنسخ لـ `storage/backups/keep/` (SHA مطابق). الحذف التلقائي (`scripts/scheduled_backup.php:56` glob مش recursive) مش بيوصل للفولدر ده. **فاضل:** اختبار يثبت ده.
 - **✅ RN-016 بند 2 اتعمل 19:10 (`a89b1e9`): live بقى منفصل.**
-  - السيرفر 8085 شغال من **`D:\mi-pro-live`** (git worktree detached على `f2efc79` = نفس كود الاختبارات الناجحة 18:10). التطوير والاختبار على `D:\mi-pro` و8086.
-  - `D:\mi-pro-live\storage\{uploads,backups,logs,reports,test_backups}` = junctions لـ `D:\mi-pro\storage\...` (المرفقات والباك أب مكان واحد). `config/config.php` اتنسخ.
-  - **النشر:** `tests\run_tests.ps1` على الـ commit في D:\mi-pro، وبعدين `scripts\Deploy-Live.ps1 -Commit <sha>` (بيرفض لو الاختبارات مش RUN EXIT 0 لنفس الـ commit). التشغيل/إعادة التشغيل: `scripts\Start-Live.ps1`. الرجوع للطوارئ: `git -C D:\mi-pro-live checkout --detach <prev>` + `Start-Live.ps1`.
-  - **⚠️ ممنوع `git clean` أو حذف recursive في `D:\mi-pro-live`** (الـ junctions توصل للتخزين الحقيقي). الفك: `rmdir` للـ 5 junctions الأول (من غير /s) وبعدين `git worktree remove`.
-  - **محتاج موافقة المالك (ما اتغيرش):** `Start-MI-PRO.bat` لسه بيشغّل من D:\mi-pro (التوصية: يستدعي `Start-Live.ps1`)؛ المهام `MI-PRO-DailyBackup`/`MI-PRO-DailyBrief` لسه على `D:\mi-pro\scripts` (التوصية: `D:\mi-pro-live\scripts`)؛ رابط Laragon `C:\laragon\www\mi-pro` لسه على D:\mi-pro (التوصية: `D:\mi-pro-live`). Google Drive بيزامن D: وممكن يرفع النسخة التانية.
+  - السيرفر 8085 شغال من **`D:\mi-pro\_workspace\live`** (git worktree detached على `f2efc79` = نفس كود الاختبارات الناجحة 18:10). التطوير والاختبار على `D:\mi-pro` و8086.
+  - `D:\mi-pro\_workspace\live\storage\{uploads,backups,logs,reports,test_backups}` = junctions لـ `D:\mi-pro\storage\...` (المرفقات والباك أب مكان واحد). `config/config.php` اتنسخ.
+  - **النشر:** `tests\run_tests.ps1` على الـ commit في D:\mi-pro، وبعدين `scripts\Deploy-Live.ps1 -Commit <sha>` (بيرفض لو الاختبارات مش RUN EXIT 0 لنفس الـ commit). التشغيل/إعادة التشغيل: `scripts\Start-Live.ps1`. الرجوع للطوارئ: `git -C D:\mi-pro\_workspace\live checkout --detach <prev>` + `Start-Live.ps1`.
+  - **⚠️ ممنوع `git clean` أو حذف recursive في `D:\mi-pro\_workspace\live`** (الـ junctions توصل للتخزين الحقيقي). الفك: `rmdir` للـ 5 junctions الأول (من غير /s) وبعدين `git worktree remove`.
+  - **محتاج موافقة المالك (ما اتغيرش):** `Start-MI-PRO.bat` لسه بيشغّل من D:\mi-pro (التوصية: يستدعي `Start-Live.ps1`)؛ المهام `MI-PRO-DailyBackup`/`MI-PRO-DailyBrief` لسه على `D:\mi-pro\scripts` (التوصية: `D:\mi-pro\_workspace\live\scripts`)؛ رابط Laragon `C:\laragon\www\mi-pro` لسه على D:\mi-pro (التوصية: `D:\mi-pro\_workspace\live`). Google Drive بيزامن D: وممكن يرفع النسخة التانية.
   - **جاري:** نقل سكربت الاختبارات «بعد التطبيق» من `wip-phase1-111-112` للفرع ده (من غير 1.11/1.12)، لأن الاختبارات على الفرع ده بتفشل دلوقتي (مبنية على حالة ما قبل 011) وبوابة النشر بترفض صح.
 - **الخطوة الجاية بالظبط:**
-  1. **RN-016 بند 2 (قبل أي كود جديد على live):** نسخة تشغيل منفصلة `D:\mi-pro-live` من آخر commit ناجح، و8085 يشتغل منها، والتخزين (`storage/uploads`، `storage/backups`، `config/config.php`/.env) لازم يفضل واحد أو يتنقل بحذر — صمّمها الأول (مجلدات `storage` بتاعة live فيها مرفقات حقيقية). التطوير والاختبار على `D:\mi-pro` و8086.
+  1. **RN-016 بند 2 (قبل أي كود جديد على live):** نسخة تشغيل منفصلة `D:\mi-pro\_workspace\live` من آخر commit ناجح، و8085 يشتغل منها، والتخزين (`storage/uploads`، `storage/backups`، `config/config.php`/.env) لازم يفضل واحد أو يتنقل بحذر — صمّمها الأول (مجلدات `storage` بتاعة live فيها مرفقات حقيقية). التطوير والاختبار على `D:\mi-pro` و8086.
   2. **RN-016 بند 3:** الصفوف اللي بتتولد تاني من نفس المصدر ونفس القاعدة تورث حالة المراجعة (حتى لو الكمية اتغيرت بسبب شيل المكرر)، وتتكتب «مؤكد بالمرجع: موروث من صف #303». migration صغيرة لـ 172 بعد dry-run. + ملاحظات المراجعة المفتوحة 1 (تكرار متبادل بين إجابة سؤال وصف حفر) و2 (نص SQLSTATE للمستخدم).
   3. **إكمال `wip-phase1-111-112`** وتصليح عيوب المراجعة قبل الدمج:
      - **عالي:** التسعير التلقائي عند حفظ الكتالوج بيعيد تسعير **كل** صفوف الأوامر المفتوحة (مش الكود اللي اتغير بس) وبيكتب فوق الأسعار اليدوية/V-26، وسعر فاضي في الاستيراد = NULL على كل الأوامر، وaudit من غير before. التصليح: الكود اللي اتغير بس، وتخطي الصفوف اللي سعرها ≠ سعر الكتالوج القديم أو السعر الجديد NULL/0، وbefore/after لكل صف.

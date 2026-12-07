@@ -10,7 +10,7 @@ You are the reviewer and coordinator for MI PRO.
 - The owner wants the result on the live site, not paperwork. Today's decision: **no new instruction files until what is ready gets published.**
 
 **Who does what:**
-- **Antigravity (faster)** = `D:\mi-pro-ui` (track-ui branch) and `D:\mi-pro-reader`. Fixes templates and UI.
+- **Antigravity (faster)** = `D:\mi-pro\_workspace\ui` (track-ui branch) and `D:\mi-pro\_workspace\reader`. Fixes templates and UI.
 - **Ultra/Claude Code** = `D:\mi-pro` (main line).
   - Reviews track-ui and cherry-picks it.
   - Applies data and migrations through the gates, then publishes on 8085.

@@ -33,6 +33,6 @@
 015 (مع from_kind/to_kind) ← **drawing_reader + DrawingReaderService** ← import_horus_review (نفس المستورد للمصدرين) ← F-2..F-9 + V-42 ← golden 172 ← امتحان held-out.
 
 ## 6) تعديل التوزيع (03:50، قرار المالك «Antigravity سريع، يلا ننجز»)
-- **Antigravity** يبني `tools/drawing_reader/` (Python بس) في worktree منفصل `D:\mi-pro-reader`، فرع `track-reader`، ومعاه اختباراته: 172 (المستند 66) + أوامر AS-BUILT held-out. ممنوع لمس `src/` و`templates/` والـ migrations والقواعد.
+- **Antigravity** يبني `tools/drawing_reader/` (Python بس) في worktree منفصل `D:\mi-pro\_workspace\reader`، فرع `track-reader`، ومعاه اختباراته: 172 (المستند 66) + أوامر AS-BUILT held-out. ممنوع لمس `src/` و`templates/` والـ migrations والقواعد.
 - **Ultra** يبني `DrawingReaderService.php` + 015 + الاستيراد، ويدمج `track-reader` بعد مراجعتي.
 - عقد الواجهة بين الاتنين = مخرج JSON بشكل `horus-asbuilt-review/1` (القسم 2). أي تغيير فيه لازم يتكتب في TRACK_B_LOG.

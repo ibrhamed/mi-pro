@@ -1,5 +1,5 @@
 # RN-058 — حسم التعارضات المفتوحة في OWNER_RULES_REGISTER
-التاريخ: 2026-12-07 05:50 (+03:00) — المراجع (C). المصدر: `D:\mi-pro-ui\docs\reviewer\OWNER_RULES_REGISTER.md` (Antigravity، 26 قاعدة). **السجل ممتاز، ويتنقل للخط الأساسي في `docs/reviewer/`.**
+التاريخ: 2026-12-07 05:50 (+03:00) — المراجع (C). المصدر: `D:\mi-pro\_workspace\ui\docs\reviewer\OWNER_RULES_REGISTER.md` (Antigravity، 26 قاعدة). **السجل ممتاز، ويتنقل للخط الأساسي في `docs/reviewer/`.**
 
 | # | التعارض | القرار | السند |
 |---|---|---|---|

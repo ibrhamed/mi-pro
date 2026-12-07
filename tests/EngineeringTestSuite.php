@@ -31,8 +31,11 @@ function assertTrue(bool $cond, string $msg): void
 // -------------------------------------------------------------------------
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root));
 $phpFiles = [];
+// _workspace holds other copies of the app (live, worktrees, backups); they are not this tree's code.
+$workspacePrefix = str_replace('\\', '/', $root) . '/_workspace/';
 foreach ($it as $file) {
-    if ($file->isFile() && strtolower($file->getExtension()) === 'php') {
+    if ($file->isFile() && strtolower($file->getExtension()) === 'php'
+        && stripos(str_replace('\\', '/', $file->getPathname()), $workspacePrefix) !== 0) {
         $phpFiles[] = $file->getPathname();
     }
 }

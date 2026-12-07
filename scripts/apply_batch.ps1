@@ -40,13 +40,13 @@
 #            (MIPRO_BACKUP_DIR), apart from the live backups. mipro_preapply is kept for inspection.
 #   apply  : LIVE mi_pro. Needs -Confirm "APPLY-MI_PRO" (exact) and -BatchCommit <sha> (the commit of this batch's code:
 #            the live copy must run it - or a descendant - before live is started on the changed DB). Before any write:
-#            (M6) the live server 127.0.0.1:8085 (D:\mi-pro-live) is STOPPED (scripts\Start-Live.ps1 -StopOnly - the same
+#            (M6) the live server 127.0.0.1:8085 (D:\mi-pro\_workspace\live) is STOPPED (scripts\Start-Live.ps1 -StopOnly - the same
 #                 way Start-Live / Deploy-Live stop it), so nobody writes to mi_pro while it is backed up and changed;
 #            (M1) PRE-FLIGHT: this script runs itself in -Mode dryrun with the same -Reasons / -HorusFile (a fresh copy of
 #                 mi_pro = mipro_preapply, migrations 015 / 016, the import, recalc_all with every gate) - anything but
 #                 exit 0 stops here, nothing is written on live, live is started again (DB untouched = status quo);
 #            (M6, MEDIUM 4) no other client on mi_pro: information_schema.PROCESSLIST WHERE DB = 'mi_pro' (except this
-#                 check's own connection) must be empty, and no server on 127.0.0.1:8087 (the UI copy D:\mi-pro-ui) whose
+#                 check's own connection) must be empty, and no server on 127.0.0.1:8087 (the UI copy D:\mi-pro\_workspace\ui) whose
 #                 DB resolves to mi_pro (its config\config.php, else config.example.php; MIPRO_DB_NAME of a running
 #                 process cannot be read, so a config that defaults to mi_pro counts as mi_pro) - else exit 1, listed;
 #            then (1) BackupService backup + restore test, then the dump check - any failure aborts before a change; then
@@ -75,7 +75,7 @@ param(
     [string]$Confirm = '',
     [string]$Reasons = '',
     [string]$HorusFile = 'C:\Users\ibrha\Downloads\HORUS-262089911-review (1).json',
-    [string]$LiveRoot = 'D:\mi-pro-live',
+    [string]$LiveRoot = 'D:\mi-pro\_workspace\live',
     [string]$BatchCommit = '',
     [int]$UiPort = 8087
 )
@@ -110,7 +110,7 @@ $batchSha = $null
 $livePrev = $null
 if ($Mode -eq 'apply') {
     # HIGH H-A: the commit of this batch's code - live is started on the changed DB only when it runs that code
-    if ($BatchCommit -eq '') { throw 'Refused: -Mode apply needs -BatchCommit <sha> (the commit of this batch; live is started again only when D:\mi-pro-live has it).' }
+    if ($BatchCommit -eq '') { throw 'Refused: -Mode apply needs -BatchCommit <sha> (the commit of this batch; live is started again only when D:\mi-pro\_workspace\live has it).' }
     $batchSha = (& git -C $root rev-parse --verify --quiet "$BatchCommit^{commit}")
     if ($LASTEXITCODE -ne 0 -or -not $batchSha) { throw "Refused: unknown commit -BatchCommit $BatchCommit." }
     $batchSha = "$batchSha".Trim()
@@ -118,6 +118,7 @@ if ($Mode -eq 'apply') {
     # change in the code folders - so an old sha (e.g. the live one) can never pass the live-has-the-batch check.
     $headSha = "$(& git -C $root rev-parse HEAD)".Trim()
     if ($headSha -ne $batchSha) { throw "Refused: -BatchCommit $batchSha is not HEAD of $root ($headSha). Commit the batch and pass that sha." }
+    # _workspace\ (git-ignored: live copy, worktrees, backups) is outside these code folders on purpose.
     $dirty = @(& git -C $root status --porcelain -- src scripts database templates public config tools)
     if ($LASTEXITCODE -ne 0) { throw "Refused: git status failed in $root (exit $LASTEXITCODE) - cannot prove the batch commit is the running code." }
     if ($dirty.Count -gt 0) { throw "Refused: uncommitted changes in the code folders of $root - the batch commit would not be the code that runs:`n$($dirty -join "`n")" }
