@@ -24,7 +24,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
         <span class="form-hint">
             <?= $isLocked
                 ? 'النسخة معتمدة ومقفلة ضد التعديل المباشر.'
-                : 'اضغط على أي سطر لتعديل الكمية (Enter حفظ · Esc إلغاء) · الحذف من قائمة ⋯ أو مفتاح Delete.' ?>
+                : 'اضغط على أي سطر لتعديل الكمية (Enter حفظ · Esc إلغاء) · الأرشفة/الحذف مقفول حالياً (قريباً — RN-043 §3).' ?>
         </span>
     </div>
     <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
@@ -145,6 +145,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
         <p>أضف البنود من «+ إضافة بند جديد» أعلاه أو جهّز المقايسة من تبويب «المراجعة».</p>
     </div>
 <?php else: ?>
+    <div id="boq-archive-notice" class="alert alert-info" role="status" style="display:none; margin-bottom:0.6rem;"></div>
     <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.55rem;">
         <input class="input" type="search" id="boq-live-filter" placeholder="تصفية فورية لجدول بيان الأعمال (الكود أو الوصف)..." style="flex:1 1 260px;">
         <span class="form-hint" id="boq-filter-count">إجمالي البنود: <strong class="num"><?= Security::e(count($boqItems)) ?></strong> · <span class="badge badge-neutral"><?= Security::e($boqYearLabel) ?></span></span>
@@ -260,8 +261,9 @@ $boqYearLabel = match ($boqYearInfo['source']) {
             <input type="hidden" name="consultant_unit_price" id="bsu-sprice">
             <input type="hidden" name="notes" id="bsu-notes">
         </form>
-        <form id="boq-shared-delete-form" method="post" action="" style="display:none;">
+        <form id="boq-shared-archive-form" method="post" action="" data-archive-ready="0" style="display:none;">
             <?= Security::csrfField() ?>
+            <input type="hidden" name="reason" id="bsa-reason">
         </form>
         <form id="boq-shared-verify-form" method="post" action="" style="display:none;">
             <?= Security::csrfField() ?>
@@ -273,7 +275,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                 <a href="javascript:void(0)" class="boq-pop-item" id="bpop-verify" style="display:none; color:var(--brand); font-weight:700;">تأكيد البند (D-09) ✓</a>
             <?php endif; ?>
             <a href="javascript:void(0)" class="boq-pop-item" id="bpop-prov">عرض المصدر والمعادلة</a>
-            <a href="javascript:void(0)" class="boq-pop-item" id="bpop-del" style="color:var(--danger-text);">حذف البند (Delete)</a>
+            <a href="javascript:void(0)" class="boq-pop-item" id="bpop-del" aria-disabled="true" style="color:var(--text-muted); opacity:0.8;" title="الحذف مقفول لحين تفعيل مسار الأرشفة مع السبب (RN-043 §3)">حذف / أرشفة البند <span class="badge badge-neutral" style="font-size:0.66rem; margin-right:0.25rem;">قريباً</span></a>
         </div>
     <?php endif; ?>
 
@@ -315,8 +317,10 @@ $boqYearLabel = match ($boqYearInfo['source']) {
         if (isLocked || !tbl) return;
 
         var updForm = document.getElementById('boq-shared-update-form');
-        var delForm = document.getElementById('boq-shared-delete-form');
+        var arcForm = document.getElementById('boq-shared-archive-form');
         var verForm = document.getElementById('boq-shared-verify-form');
+        var arcNotice = document.getElementById('boq-archive-notice');
+        var archiveEndpointReady = (arcForm && arcForm.getAttribute('data-archive-ready') === '1');
         var pop     = document.getElementById('boq-row-popover');
         var activeEditRow = null;
         var activeMenuRow = null;
@@ -373,12 +377,31 @@ $boqYearLabel = match ($boqYearInfo['source']) {
             ed.select();
         }
 
-        function deleteRow(tr) {
+        function archiveRow(tr) {
             if (!tr) return;
             var code = tr.getAttribute('data-code') || '';
-            if (!confirm('حذف البند ' + code + ' من بيان الأعمال؟')) return;
-            delForm.action = baseBoqUrl + tr.getAttribute('data-id') + '/delete';
-            delForm.submit();
+            if (!archiveEndpointReady) {
+                if (arcNotice) {
+                    arcNotice.textContent = 'قريباً — أرشفة/حذف البند (' + code + ') مقفولة حالياً لحين تفعيل مسار الأرشفة مع سطر السبب (RN-043 §3).';
+                    arcNotice.style.display = 'block';
+                    arcNotice.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+                return;
+            }
+            // RN-043 §3: archive with mandatory reason (never hard-delete)
+            var reason = prompt('أرشفة البند ' + code + ' من بيان الأعمال — اكتب سبب الأرشفة (إلزامي):', '');
+            if (reason === null) return;
+            reason = reason.trim();
+            if (!reason) {
+                if (arcNotice) {
+                    arcNotice.textContent = 'يجب كتابة سبب الأرشفة قبل المتابعة (RN-043 §3).';
+                    arcNotice.style.display = 'block';
+                }
+                return;
+            }
+            arcForm.action = baseBoqUrl + tr.getAttribute('data-id') + '/archive';
+            document.getElementById('bsa-reason').value = reason;
+            arcForm.submit();
         }
 
         function closePopover() {
@@ -398,7 +421,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                     startInlineEdit(tr);
                 } else if (e.key === 'Delete') {
                     e.preventDefault();
-                    deleteRow(tr);
+                    archiveRow(tr);
                 }
             });
         });
@@ -444,7 +467,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
                 closePopover();
             });
             document.getElementById('bpop-del').addEventListener('click', function () {
-                var r = activeMenuRow; closePopover(); deleteRow(r);
+                var r = activeMenuRow; closePopover(); archiveRow(r);
             });
             document.addEventListener('click', function (e) {
                 if (!e.target.closest('#boq-row-popover') && !e.target.closest('.boq-row-menu')) {
