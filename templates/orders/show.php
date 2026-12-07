@@ -95,13 +95,13 @@ $packageOrder = $packageOrder ?? [];
 $prePrintChecks = $prePrintChecks ?? [];
 ?>
 
-<div class="page-header">
+<div class="page-header rn040-header">
     <div>
-        <div style="margin-bottom:0.3rem; font-size:0.84rem;">
+        <div class="rn040-crumb">
             <a href="<?= Security::e(Helpers::url('/today')) ?>">عملي اليوم</a>
-            <span style="color:var(--faint);"> / </span>
+            <span>/</span>
             <a href="<?= Security::e(Helpers::url('/orders')) ?>">أوامر العمل</a>
-            <span style="color:var(--faint);"> / </span>
+            <span>/</span>
             <span class="num"><?= Security::e((string)$order['wo_number']) ?></span>
         </div>
         <h1 class="page-title" style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
@@ -113,99 +113,13 @@ $prePrintChecks = $prePrintChecks ?? [];
             <?php endif; ?>
             <span class="badge badge-neutral num">v<?= Security::e($versionNo) ?></span>
         </h1>
-        <p class="page-desc">
-            <?= Security::e((string)($order['location'] ?: 'الموقع غير محدد')) ?>
-            · أُنشئ بواسطة <?= Security::e((string)($order['creator_name'] ?: '—')) ?>
-            · آخر تعديل: <span class="num"><?= Security::e(Helpers::formatDateTime((string)$order['updated_at'])) ?></span>
-        </p>
-    </div>
-
-    <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-        <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/auto-prepare')) ?>" style="margin:0;">
-                <?= Security::csrfField() ?>
-                <button type="submit" class="btn btn-primary">تجهيز وحساب المقايسة تلقائياً ⚡</button>
-            </form>
-        <?php endif; ?>
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">حزمة Excel الكاملة (12 ورقة)</a>
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">حزمة النماذج الرسمية PDF (7 نماذج)</a>
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">طباعة المقايسة</a>
-        <?php if (!$isLocked && Auth::can('orders.approve')): ?>
-            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/status')) ?>" style="margin:0;">
-                <?= Security::csrfField() ?>
-                <input type="hidden" name="to_status" value="approved">
-                <input type="hidden" name="note" value="اعتماد وإصدار نسخة v<?= Security::e($versionNo) ?>">
-                <button type="submit"
-                        class="btn <?= $approveBlockers === 0 ? 'btn-primary' : 'btn-secondary' ?>"
-                        <?= $approveBlockers > 0 ? 'disabled style="opacity:0.65; cursor:not-allowed;" title="أغلق الموانع المتبقية قبل الاعتماد"' : '' ?>>
-                    <?= $approveBlockers === 0
-                        ? 'اعتمد وجهّز الحزمة ✓'
-                        : ('اعتمد وجهّز الحزمة (بقي ' . Security::e($approveBlockers) . ' مانع)') ?>
-                </button>
-            </form>
+        <?php if (!empty($order['location'])): ?>
+            <p class="page-desc" style="margin-top:0.2rem;"><?= Security::e((string)$order['location']) ?></p>
         <?php endif; ?>
     </div>
 </div>
 
-<?php if ($isLocked): ?>
-    <!-- Approved Handoff State ("تم الاعتماد — الحزمة جاهزة للاستشاري") -->
-    <section class="card" style="border-right:5px solid var(--sem-teal, #14B8A6); background:var(--approved-bg); margin-bottom:1.15rem;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap;">
-            <div>
-                <div style="display:inline-flex; align-items:center; gap:0.45rem; font-weight:800; color:var(--approved-text); font-size:1.05rem;">
-                    <?= Helpers::icon('approve') ?> <span>تم الاعتماد — الحزمة جاهزة للاستشاري (الإصدار v<?= Security::e($versionNo) ?>)</span>
-                </div>
-                <p class="form-hint" style="margin:0.25rem 0 0.65rem;">
-                    ملاحظة الحوكمة: MI PRO يُجهّز ويوثّق ويتابع الحالة فقط — الاعتماد النهائي للتخطيط بالشركة السعودية للكهرباء (SEC).
-                </p>
-                <?php if ($packageOrder !== []): ?>
-                    <details>
-                        <summary style="cursor:pointer; font-weight:700; font-size:0.86rem; color:var(--approved-text);">ترتيب ملفات الحزمة للطباعة والتسليم (نوع <?= Security::e((string)$order['wo_type']) ?>)</summary>
-                        <ol style="margin:0.45rem 0 0; padding-right:1.25rem; font-size:0.84rem; color:var(--text-muted);">
-                            <?php foreach ($packageOrder as $poLine): ?>
-                                <li><?= Security::e($poLine) ?></li>
-                            <?php endforeach; ?>
-                        </ol>
-                    </details>
-                <?php endif; ?>
-            </div>
-            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-                <a class="btn btn-primary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>"><?= Helpers::icon('export') ?> <span>تنزيل Excel (12 ورقة)</span></a>
-                <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">طباعة حزمة النماذج (7 نماذج)</a>
-                <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=log')) ?>">متابعة مراحل ما بعد التسليم →</a>
-            </div>
-        </div>
-    </section>
-<?php endif; ?>
-
-<!-- 7-Step Visual BOQ Preparation Workflow Stepper -->
-<nav class="boq-stepper" aria-label="مسار إعداد المقايسة">
-    <?php foreach ($workflowSteps as $ws): ?>
-        <a class="boq-step is-<?= Security::e($ws['state']) ?>" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=' . $ws['tab'])) ?>">
-            <span class="boq-step-dot num"><?= $ws['state'] === 'done' ? '✓' : Security::e($ws['num']) ?></span>
-            <span><?= Security::e($ws['label']) ?></span>
-        </a>
-    <?php endforeach; ?>
-</nav>
-
-<!-- Smart Next-Step Recommendation Bar (Principles 1 & 13) -->
-<?php
-$nsClass = match ($nextStep['tone']) {
-    'success' => 'alert-success',
-    'error'   => 'alert-error',
-    default   => 'alert-info',
-};
-?>
-<section class="alert <?= $nsClass ?>" style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:1.15rem;">
-    <div>
-        <div style="font-size:0.78rem; opacity:0.85; font-weight:700;">الخطوة التالية المقترحة · <?= Security::e($nextStep['stage']) ?></div>
-        <div style="font-size:0.98rem; font-weight:700;"><?= Security::e($nextStep['title']) ?></div>
-        <div style="font-size:0.84rem; font-weight:500; opacity:0.9;"><?= Security::e($nextStep['description']) ?></div>
-    </div>
-    <a class="btn btn-primary btn-sm" href="<?= Security::e($nextStep['action_url']) ?>"><?= Security::e($nextStep['action_label']) ?> ←</a>
-</section>
-
-<!-- 3 KPI Cards -->
+<!-- 3 KPI Cards (المقاول، الاستشاري، عدد البنود) -->
 <section class="kpi-3">
     <div class="stat-card">
         <span class="stat-label">إجمالي سعر المقاول (ر.س)</span>

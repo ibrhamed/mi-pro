@@ -4,7 +4,6 @@ declare(strict_types=1);
 use MiPro\Auth;
 use MiPro\Helpers;
 use MiPro\Security;
-use MiPro\SmartSuggestionEngine;
 
 /** @var int $orderId */
 /** @var array<string, mixed> $order */
@@ -26,689 +25,373 @@ use MiPro\SmartSuggestionEngine;
 /** @var array<string, int> $drawingCounts */
 /** @var array<int, array<string, mixed>> $siteQuestionsCatalog */
 /** @var array<int, array<string, mixed>> $pendingProposals */
-/** @var array<int, array<string, mixed>> $readinessGate */
 /** @var array<int, array<string, mixed>> $pre155Audit */
+/** @var array<string, mixed> $cableAllowances */
+/** @var array<string, mixed>|null $olapJob */
 
 $siteQuestionsCatalog = $siteQuestionsCatalog ?? [];
 $pendingProposals     = $pendingProposals ?? [];
+$pre155Audit          = $pre155Audit ?? [];
+$olapJob              = $olapJob ?? null;
+$returnMatSuggestions = $returnMatSuggestions ?? [];
 
 $blockingWarnings = array_values(array_filter($warnings, static fn(array $w): bool => ($w['severity'] ?? '') === 'error'));
 $advisoryWarnings = array_values(array_filter($warnings, static fn(array $w): bool => ($w['severity'] ?? '') !== 'error'));
 
-$unansweredQs = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered'])));
-$answeredQs   = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => !empty($q['answered'])));
-// RN-013: optional questions (no item / evidence-gated Q-03B, Q-08B without evidence) are shown but never counted as «المطلوب منك»
+$unansweredQs         = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered'])));
+$answeredQs           = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => !empty($q['answered'])));
 $blockingUnansweredQs = array_values(array_filter($unansweredQs, static fn(array $q): bool => ($q['blocking'] ?? true) !== false));
-$suggestedABCount = count(array_filter($unansweredQs, static fn(array $q): bool => in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) && (float)($q['suggested_qty'] ?? 0) > 0));
 
-$remainingItemsCount = count($blockingWarnings) + count($blockingUnansweredQs) + count($unverifiedBoqItems);
-$topSuggestions = array_slice($smartSuggestions, 0, 12);
-$extraSuggestions = array_slice($smartSuggestions, 12);
+// RN-040 §2.2: أسئلة الموقع اللي النظام قدر يجاوبها من المخطط/SAP (فئة A/B بكمية) لا تُزحم القائمة؛ المتبقي يظهر كتنبيه بخيارين بضغطة
+$autoSuggestedQs = array_values(array_filter($blockingUnansweredQs, static fn(array $q): bool => in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) && (float)($q['suggested_qty'] ?? 0) > 0));
+$openManualQs    = array_values(array_filter($blockingUnansweredQs, static fn(array $q): bool => !in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) || (float)($q['suggested_qty'] ?? 0) <= 0));
+$visibleOpenQs   = array_slice($openManualQs, 0, 3);
+$extraOpenQs     = array_slice($openManualQs, 3);
 
-// Build Unified 1-of-N Focused Decision Queue (Blockers -> Site Questions -> B/C Suggestions -> Bulk D-09)
-$decisionQueue = [];
-foreach ($blockingWarnings as $bw) {
-    $decisionQueue[] = [
-        'kind'    => 'blocker',
-        'tone'    => 'red',
-        'badge'   => 'مانع اعتماد · ' . (string)$bw['rule_code'],
-        'title'   => (string)$bw['title'],
-        'now'     => 'حرج (يمنع الاعتماد)',
-        'target'  => 'معالجة أو قرار مهندس موثق',
-        'impact'  => 'بوابة الاعتماد',
-        'why'     => (string)($bw['message'] ?? ''),
-        'jump'    => '#box-a-warnings',
-        'cta'     => 'اذهب لمعالجة المانع ↓',
-    ];
-}
-foreach ($blockingUnansweredQs as $uq) {
-    $qSug = (float)($uq['suggested_qty'] ?? 0);
-    $decisionQueue[] = [
-        'kind'    => 'question',
-        'tone'    => 'blue',
-        'badge'   => 'سؤال موقع · ' . (string)$uq['q_id'],
-        'title'   => (string)$uq['question_text'],
-        'now'     => 'بلا إجابة',
-        'target'  => $qSug > 0 ? ('مقترح: ' . $qSug . ' ' . (string)($uq['unit'] ?? '')) : 'نعم / لا (بناءً على الواقع)',
-        'impact'  => (string)($uq['item_code'] ?: 'تدقيق موقع'),
-        'why'     => (string)(($uq['suggested_basis'] ?? '') ?: (($uq['source_hint'] ?? '') ?: 'سؤال ميداني إلزامي قبل الاعتماد للتأكد من عدم نسيان بنود منفذة.')),
-        'jump'    => '#box-b-questions',
-        'cta'     => 'أجب على السؤال ↓',
-    ];
-}
-foreach (array_slice($smartSuggestions, 0, 8) as $sq) {
-    $decisionQueue[] = [
-        'kind'    => 'suggestion',
-        'tone'    => 'amber',
-        'badge'   => 'اقتراح ذكي · فئة ' . (string)($sq['confidence_tier'] ?? 'B') . ' (' . (string)($sq['source_id'] ?? 'S-01') . ')',
-        'title'   => (string)$sq['item_code'] . ' — ' . (string)$sq['description'],
-        'now'     => 'غير مضاف',
-        'target'  => (string)$sq['quantity'] . ' ' . (string)$sq['unit'],
-        'impact'  => number_format((float)$sq['estimated_total'], 2) . ' ر.س',
-        'why'     => (string)$sq['reason'],
-        'jump'    => '#box-c-suggestions',
-        'cta'     => 'طبّق أو ارفض ↓',
-    ];
-}
-if ($unverifiedBoqItems !== []) {
-    $decisionQueue[] = [
-        'kind'    => 'verify',
-        'tone'    => 'amber',
-        'badge'   => 'بوابة D-09 · فئة A',
-        'title'   => count($unverifiedBoqItems) . ' بند مستخرج آلياً بانتظار تأكيدك البشري',
-        'now'     => count($unverifiedBoqItems) . ' غير مؤكد',
-        'target'  => 'تأكيد بشري بالجملة أو بجانب المصدر',
-        'impact'  => 'فتح بوابة الاعتماد',
-        'why'     => 'بوابة D-09 ثابتة: لا يدخل أي بند الإصدار المعتمد بدون تأكيدك.',
-        'jump'    => '#box-d-verify',
-        'cta'     => 'انتقل للتأكيد الآن ↓',
-    ];
-}
+$approveBlockers = count($blockingWarnings) + count($blockingUnansweredQs) + count($unverifiedBoqItems);
+
+// Drawing counts & quiet derived equations (RN-040 §2.3-أ + §2.5)
+$lv70  = (int)($drawingCounts['lv_70_feeders'] ?? 0);
+$lv185 = (int)($drawingCounts['lv_185_feeders'] ?? 0);
+$lv300 = (int)($drawingCounts['lv_300_feeders'] ?? 0);
+$pillars = (int)($drawingCounts['pillars_count'] ?? 0);
+$spCnt = (int)($drawingCounts['mv_500_joints'] ?? 0);
+$mvTerms = (int)($drawingCounts['mv_500_terms'] ?? 0);
+$mvTests = (int)($drawingCounts['mv_tests_count'] ?? 0);
+$lvTotalFeeders = $lv70 + $lv185 + $lv300;
+$lvAllowRate = (float)($cableAllowances['rates']['lv_feeder_m'] ?? ($order['lv_allowance_m'] ?? 5.0));
+
+$drawingRows = [
+    ['name' => 'lv_70_feeders',  'label' => 'مغذيات LV 70 مم²',        'val' => $lv70,    'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-02 / RN-038'],
+    ['name' => 'lv_185_feeders', 'label' => 'مغذيات LV 185 مم²',       'val' => $lv185,   'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-02 / RN-038'],
+    ['name' => 'lv_300_feeders', 'label' => 'مغذيات LV 300 مم²',       'val' => $lv300,   'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-02 / RN-038'],
+    ['name' => 'pillars_count',  'label' => 'كبائن التوزيع الفرعية',    'val' => $pillars, 'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-01'],
+    ['name' => 'mv_500_joints',  'label' => 'لحامات MV 500 (SP)',       'val' => $spCnt,   'src' => 'رموز SP بالكروكي', 'tier' => 'A', 'rule' => 'K-03'],
+    ['name' => 'mv_500_terms',   'label' => 'نهايات MV 500',            'val' => $mvTerms, 'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-04'],
+    ['name' => 'mv_tests_count', 'label' => 'اختبارات مسارات MV',       'val' => $mvTests, 'src' => 'المسارات / VLF+PD', 'tier' => 'B', 'rule' => 'K-07'],
+];
+
+// Map EVERY warning rule_code to its exact fix destination (RN-040 Acceptance: «كل تنبيه فيه زر يودي لمكان الحل»)
+$warningFixTarget = static function (string $code) use ($orderId): array {
+    if (in_array($code, ['D-03B', 'D-09', 'D-10', 'D-10B', 'V-20', 'V-24', 'V-26', 'V-27', 'V-28', 'V-30', 'V-35', 'V-36', 'V-37'], true)) {
+        return ['label' => 'افتح بيان الأعمال', 'url' => Helpers::url('/orders/' . $orderId . '?tab=boq')];
+    }
+    if (in_array($code, ['D-12A', 'D-12B', 'V-21', 'V-22', 'V-31'], true)) {
+        return ['label' => 'افتح المواد', 'url' => Helpers::url('/orders/' . $orderId . '?tab=materials')];
+    }
+    if (in_array($code, ['D-02A', 'D-02B', 'D-11', 'D-11B', 'D-13', 'V-33'], true)) {
+        return ['label' => 'افتح المستندات', 'url' => Helpers::url('/orders/' . $orderId . '?tab=documents')];
+    }
+    if (in_array($code, ['D-01', 'D-06', 'K-06', 'V-23', 'V-25'], true)) {
+        return ['label' => 'افتح حساب الكميات', 'url' => Helpers::url('/orders/' . $orderId . '?tab=quantities')];
+    }
+    if ($code === 'V-38') {
+        return ['label' => 'أسئلة الموقع ↓', 'url' => '#rn040-open-questions'];
+    }
+    return ['label' => 'افتح بيان الأعمال', 'url' => Helpers::url('/orders/' . $orderId . '?tab=boq')];
+};
+
+$olapLabor = is_array($olapJob) && isset($olapJob['labor_cost']) && $olapJob['labor_cost'] !== null ? (float)$olapJob['labor_cost'] : null;
+$contractorTot = (float)($order['contractor_total'] ?? 0);
+$olapDiff = ($olapLabor !== null && $olapLabor > 0) ? round($contractorTot - $olapLabor, 2) : null;
+$olapDiffPct = ($olapDiff !== null && $olapLabor > 0) ? round(($olapDiff / $olapLabor) * 100.0, 1) : null;
 ?>
-<div class="review-layout">
-    <div>
-        <?php if (!$isLocked && $decisionQueue !== []): ?>
-            <!-- Focused 1-of-N Decision Card (OrderDecide) -->
-            <section class="sub-card" id="focused-decision-card" style="border-right:5px solid var(--sem-red); background:var(--surface); margin-bottom:1rem; box-shadow:var(--shadow-sm);">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.55rem;">
-                    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
-                        <span class="badge badge-neutral num" id="dq-counter">1 من <?= Security::e(count($decisionQueue)) ?></span>
-                        <span class="badge badge-error" id="dq-badge"><?= Security::e($decisionQueue[0]['badge']) ?></span>
-                    </div>
-                    <div style="display:flex; gap:0.35rem;">
-                        <button type="button" class="btn btn-secondary btn-sm" id="dq-prev" title="السابق">→ السابق</button>
-                        <button type="button" class="btn btn-secondary btn-sm" id="dq-next" title="التالي">التالي ←</button>
-                    </div>
+
+<div class="review-layout rn040-review">
+    <div class="rn040-main-col">
+
+        <!-- =============================================================== -->
+        <!-- البطاقة (أ): أعداد من المخطط والكميات الناتجة (RN-040 §2.3-أ)   -->
+        <!-- =============================================================== -->
+        <section class="sub-card rn040-card">
+            <div class="section-toolbar" style="margin-bottom:0.65rem;">
+                <div>
+                    <h2 class="card-title">أعداد من المخطط والكميات الناتجة</h2>
+                    <span class="form-hint">الأعداد المقروءة بقاعدة العقد مع مصدرها ومستوى الثقة — عدّل أي رقم واضغط «صحّح وأعد الحساب».</span>
                 </div>
-
-                <h2 class="card-title" id="dq-title" style="font-size:1.05rem; margin-bottom:0.65rem;"><?= Security::e($decisionQueue[0]['title']) ?></h2>
-
-                <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:0.55rem; margin-bottom:0.65rem;">
-                    <div style="padding:0.5rem 0.65rem; border-radius:9px; background:var(--surface-muted); border:1px solid var(--border);">
-                        <div class="form-hint">الآن</div>
-                        <strong id="dq-now" style="font-size:0.88rem;"><?= Security::e($decisionQueue[0]['now']) ?></strong>
-                    </div>
-                    <div style="padding:0.5rem 0.65rem; border-radius:9px; background:var(--surface-muted); border:1px solid var(--border);">
-                        <div class="form-hint">المقترح / المطلوب</div>
-                        <strong id="dq-target" style="font-size:0.88rem; color:var(--brand);"><?= Security::e($decisionQueue[0]['target']) ?></strong>
-                    </div>
-                    <div style="padding:0.5rem 0.65rem; border-radius:9px; background:var(--surface-muted); border:1px solid var(--border);">
-                        <div class="form-hint">الأثر المالي / البوابة</div>
-                        <strong id="dq-impact" class="num" style="font-size:0.88rem;"><?= Security::e($decisionQueue[0]['impact']) ?></strong>
-                    </div>
-                </div>
-
-                <div id="dq-why-panel" style="display:none; padding:0.6rem 0.75rem; border-radius:9px; background:var(--surface-muted); border:1px dashed var(--border-strong); margin-bottom:0.65rem; font-size:0.86rem; color:var(--text-muted);">
-                    <strong style="color:var(--text);">لماذا والمرجع:</strong> <span id="dq-why"><?= Security::e($decisionQueue[0]['why']) ?></span>
-                </div>
-
-                <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
-                    <a id="dq-cta" class="btn btn-primary btn-sm" href="<?= Security::e($decisionQueue[0]['jump']) ?>"><?= Security::e($decisionQueue[0]['cta']) ?></a>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="var p=document.getElementById('dq-why-panel'); p.style.display=(p.style.display==='none'?'block':'none');">ليه؟ والمرجع</button>
-                </div>
-            </section>
-            <script>
-            (function(){
-                var q = <?= json_encode($decisionQueue, JSON_UNESCAPED_UNICODE) ?>;
-                if (!q || !q.length) return;
-                var idx = 0;
-                var card = document.getElementById('focused-decision-card');
-                var colors = {red:'var(--sem-red)', amber:'var(--sem-amber)', blue:'var(--sem-blue)', teal:'var(--sem-teal)'};
-                var badgeCls = {red:'badge badge-error', amber:'badge badge-review', blue:'badge badge-ready', teal:'badge badge-approved'};
-                function render(){
-                    var it = q[idx];
-                    card.style.borderRightColor = colors[it.tone] || 'var(--brand)';
-                    document.getElementById('dq-counter').textContent = (idx + 1) + ' من ' + q.length;
-                    var b = document.getElementById('dq-badge');
-                    b.textContent = it.badge;
-                    b.className = badgeCls[it.tone] || 'badge badge-neutral';
-                    document.getElementById('dq-title').textContent = it.title;
-                    document.getElementById('dq-now').textContent = it.now;
-                    document.getElementById('dq-target').textContent = it.target;
-                    document.getElementById('dq-impact').textContent = it.impact;
-                    document.getElementById('dq-why').textContent = it.why;
-                    var cta = document.getElementById('dq-cta');
-                    cta.href = it.jump;
-                    cta.textContent = it.cta;
-                }
-                document.getElementById('dq-next').addEventListener('click', function(){ idx = (idx + 1) % q.length; render(); });
-                document.getElementById('dq-prev').addEventListener('click', function(){ idx = (idx - 1 + q.length) % q.length; render(); });
-            })();
-            </script>
-        <?php endif; ?>
-
-        <!-- Rule Version Recalculation Proposals Banner (قديم ← جديد — Spec §8 / AC-08) -->
-        <?php if (!$isLocked && $pendingProposals !== [] && Auth::can('orders.edit')): ?>
-            <div class="sub-card" style="border-right:4px solid #d97706; background:#fffbeb; margin-bottom:1rem;">
-                <h2 class="card-title" style="color:#92400e; margin-bottom:0.4rem;">
-                    اقتراحات إعادة حساب بعد تحديث سجل القواعد (<?= Security::e(count($pendingProposals)) ?>)
-                </h2>
-                <p class="form-hint" style="margin:0 0 0.6rem;">لا يُعاد الحساب بصمت أبداً — راجع الفارق (قديم ← جديد) ثم اقبل أو ارفض التحديث.</p>
-                <?php foreach ($pendingProposals as $pp): ?>
-                    <?php $df = (array)($pp['diff'] ?? []); ?>
-                    <div style="border:1px solid #fde68a; background:#fff; border-radius:8px; padding:0.65rem; margin-bottom:0.5rem;">
-                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
-                            <div>
-                                <span class="badge badge-review num"><?= Security::e((string)$pp['rule_id']) ?> · v<?= (int)$pp['from_version'] ?> ← v<?= (int)$pp['to_version'] ?></span>
-                                <strong style="margin-right:0.35rem;"><?= Security::e((string)($df['title'] ?? '')) ?></strong>
-                            </div>
-                            <div style="display:flex; gap:0.35rem;">
-                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/proposals/' . (int)$pp['id'] . '/decide')) ?>" style="margin:0;">
-                                    <?= Security::csrfField() ?>
-                                    <input type="hidden" name="decision" value="accepted">
-                                    <button type="submit" class="btn btn-primary btn-sm">قبول وإعادة التقييم</button>
-                                </form>
-                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/proposals/' . (int)$pp['id'] . '/decide')) ?>" style="margin:0;">
-                                    <?= Security::csrfField() ?>
-                                    <input type="hidden" name="decision" value="rejected">
-                                    <button type="submit" class="btn btn-secondary btn-sm">رفض</button>
-                                </form>
-                            </div>
-                        </div>
-                        <div class="form-hint" style="margin-top:0.35rem;">
-                            <strong>قديم:</strong> <?= Security::e((string)($df['old_formula'] ?? '—')) ?>
-                            · <strong>جديد:</strong> <?= Security::e((string)($df['new_formula'] ?? '—')) ?>
-                            <?php if (!empty($df['change_note'])): ?>
-                                · <em>(<?= Security::e((string)$df['change_note']) ?>)</em>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
             </div>
-        <?php endif; ?>
 
-        <!-- ================================================================= -->
-        <!-- الصندوق (أ): تنبيهات تمنع الاعتماد (V / D-09 / V-20..V-34)        -->
-        <!-- ================================================================= -->
-        <div id="box-a-warnings" class="sub-card" style="border-right:4px solid <?= $blockingWarnings !== [] ? 'var(--danger-text,#b91c1c)' : 'var(--brand)' ?>; margin-bottom:1rem;">
+            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/drawing-counts/save')) ?>">
+                <?= Security::csrfField() ?>
+                <div class="table-wrap">
+                    <table class="table rn040-compact-table">
+                        <thead>
+                            <tr>
+                                <th>العنصر</th>
+                                <th style="width:96px;">العدد</th>
+                                <th>المصدر والثقة</th>
+                                <th style="width:120px;">القاعدة</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($drawingRows as $dr): ?>
+                                <tr>
+                                    <td><strong><?= Security::e($dr['label']) ?></strong></td>
+                                    <td>
+                                        <input class="input input-compact num"
+                                               type="text"
+                                               inputmode="decimal"
+                                               name="<?= Security::e($dr['name']) ?>"
+                                               value="<?= Security::e((string)$dr['val']) ?>"
+                                               dir="ltr"
+                                               style="width:76px;"
+                                               <?= $isLocked ? 'readonly' : '' ?>>
+                                    </td>
+                                    <td>
+                                        <span class="conf-pill conf-<?= strtolower($dr['tier']) ?>"><?= Security::e($dr['tier']) ?></span>
+                                        <span class="form-hint"><?= Security::e($dr['src']) ?></span>
+                                    </td>
+                                    <td><span class="code"><?= Security::e($dr['rule']) ?></span></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+
+                <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                    <div style="display:flex; justify-content:flex-end; margin-top:0.65rem;">
+                        <button type="submit" class="btn btn-primary btn-sm">صحّح وأعد الحساب</button>
+                    </div>
+                <?php endif; ?>
+            </form>
+
+            <!-- الكميات الناتجة بالمعادلة + ميزات MI PRO الهادئة (RN-040 §2.3-أ + §2.5) -->
+            <div class="rn040-derived">
+                <div class="rn040-derived-title">الكميات الناتجة بالمعادلة</div>
+                <ul class="rn040-eq-list">
+                    <li>
+                        <span class="conf-pill conf-a">A</span>
+                        <strong>نهايات LV (حسب الطرف الموصّل — RN-038):</strong>
+                        <span class="num">70: <?= Security::e($lv70) ?> · 185: <?= Security::e($lv185) ?> · 300: <?= Security::e($lv300) ?></span>
+                        ← سماح K-08: <span class="num"><?= Security::e($lvTotalFeeders) ?> × <?= Security::e(number_format($lvAllowRate, 0)) ?>م = <?= Security::e(number_format((float)($cableAllowances['lv_ends_m'] ?? ($lvTotalFeeders * $lvAllowRate)), 1)) ?>م</span>
+                        <span class="form-hint">(بلا رقم بند)</span>
+                    </li>
+                    <li>
+                        <span class="conf-pill conf-a">A</span>
+                        <strong>لحامات ونهايات MV 500:</strong>
+                        <span class="num">SP <?= Security::e($spCnt) ?>×2م + نهايات <?= Security::e($mvTerms) ?>×3م = <?= Security::e(number_format((float)($cableAllowances['sp_m'] ?? 0) + (float)($cableAllowances['mv_ends_m'] ?? 0), 1)) ?>م</span>
+                        · إجمالي السماحات: <strong class="num"><?= Security::e(number_format((float)($cableAllowances['total_allowance_m'] ?? 0), 1)) ?>م</strong>
+                    </li>
+                    <li>
+                        <span class="conf-pill conf-b">B</span>
+                        <strong>اختبارات MV (K-07):</strong>
+                        <span class="num"><?= Security::e($mvTests > 0 ? $mvTests : (int)floor($mvTerms / 2)) ?> مسار (VLF + PD)</span>
+                    </li>
+                    <?php if ($olapLabor !== null): ?>
+                        <li>
+                            <span class="conf-pill conf-a">A</span>
+                            <strong>مقارنة أولاب (OLAP):</strong>
+                            أجور أولاب <span class="num"><?= Security::e(number_format($olapLabor, 2)) ?></span> مقابل المقايسة <span class="num"><?= Security::e(number_format($contractorTot, 2)) ?></span>
+                            (فارق <span class="num"><?= Security::e(($olapDiff >= 0 ? '+' : '') . number_format((float)$olapDiff, 2)) ?> ر.س / <?= Security::e((string)$olapDiffPct) ?>%</span>)
+                        </li>
+                    <?php endif; ?>
+                    <?php if ($returnMatSuggestions !== [] || $discrepancies !== []): ?>
+                        <li>
+                            <span class="conf-pill conf-b">B</span>
+                            <strong>تسوية المواد والكميات بعد UDS:</strong>
+                            <?php if ($returnMatSuggestions !== []): ?>
+                                <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=materials')) ?>"><?= Security::e(count($returnMatSuggestions)) ?> مرتجع مستودع مقترح ↗</a>
+                            <?php endif; ?>
+                            <?php if ($discrepancies !== []): ?>
+                                · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=quantities')) ?>"><?= Security::e(count($discrepancies)) ?> اختلاف حصر مقابل المقايسة ↗</a>
+                            <?php endif; ?>
+                        </li>
+                    <?php endif; ?>
+                </ul>
+            </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- البطاقة (ب): التنبيهات والقرارات (مانع أولاً ثم تنبيه + أسئلة)  -->
+        <!-- =============================================================== -->
+        <section class="sub-card rn040-card">
             <div class="section-toolbar" style="margin-bottom:0.65rem;">
                 <div>
                     <h2 class="card-title">
-                        (أ) تنبيهات تمنع الاعتماد (<?= Security::e(count($blockingWarnings)) ?> حرج · <?= Security::e(count($advisoryWarnings)) ?> تنبيه)
+                        التنبيهات والقرارات
+                        <span class="badge <?= count($blockingWarnings) > 0 ? 'badge-error' : 'badge-approved' ?> num" style="margin-right:0.35rem;">
+                            <?= Security::e(count($blockingWarnings)) ?> مانع · <?= Security::e(count($advisoryWarnings)) ?> تنبيه
+                        </span>
                     </h2>
-                    <span class="form-hint">عالج الأخطاء الحرجة أو سجّل قراراً هندسياً موثقاً — يُمنع الاعتماد حتى تصبح الأخطاء الحرجة صفراً.</span>
+                    <span class="form-hint">كل تنبيه مرتبط بمكان الحل مباشرة مع إمكانية تسجيل قرار موثّق.</span>
                 </div>
                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/review/run')) ?>" style="margin:0;">
                     <?= Security::csrfField() ?>
-                    <button type="submit" class="btn btn-secondary btn-sm">إعادة فحص القواعد</button>
+                    <button type="submit" class="btn btn-secondary btn-sm">إعادة فحص</button>
                 </form>
             </div>
 
-            <?php if ($warnings === []): ?>
-                <div class="alert alert-success" style="margin:0;">ممتاز! لا توجد أي أخطاء أو تنبيهات مفتوحة على أمر العمل.</div>
+            <?php if ($warnings === [] && $blockingUnansweredQs === []): ?>
+                <div class="alert alert-success" style="margin:0;">✓ لا توجد موانع أو تنبيهات مفتوحة على هذا الأمر.</div>
             <?php else: ?>
-                <div class="warning-list">
+                <div class="rn040-alert-list">
                     <?php foreach (array_merge($blockingWarnings, $advisoryWarnings) as $w): ?>
                         <?php
                         $wCode = (string)$w['rule_code'];
-                        $sevClass = match ($w['severity']) {
-                            'error'   => 'warn-error',
-                            'warning' => 'warn-warning',
-                            default   => 'warn-info',
-                        };
-                        $sevLabel = match ($w['severity']) {
-                            'error'   => 'يمنع الاعتماد',
-                            'warning' => 'تنبيه للمراجعة',
-                            default   => 'ملاحظة',
-                        };
+                        $isErr = ($w['severity'] ?? '') === 'error';
+                        $fix = $warningFixTarget($wCode);
                         ?>
-                        <article class="warning-item <?= $sevClass ?>">
-                            <div class="warning-head" style="justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
-                                <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                                    <span class="badge <?= $w['severity'] === 'error' ? 'badge-error' : ($w['severity'] === 'warning' ? 'badge-review' : 'badge-ready') ?>">
-                                        <?= Security::e($wCode) ?> · <?= Security::e($sevLabel) ?>
-                                    </span>
+                        <article class="rn040-alert-row <?= $isErr ? 'is-blocker' : 'is-advisory' ?>">
+                            <div class="rn040-alert-body">
+                                <div class="rn040-alert-head">
+                                    <span class="badge <?= $isErr ? 'badge-error' : 'badge-review' ?>"><?= Security::e($wCode) ?> · <?= $isErr ? 'مانع' : 'تنبيه' ?></span>
                                     <strong><?= Security::e((string)$w['title']) ?></strong>
                                 </div>
-                                <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                                    <div style="display:flex; gap:0.35rem;">
-                                        <?php if ($wCode === 'D-01'): ?>
-                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/autofill')) ?>" style="margin:0;">
-                                                <?= Security::csrfField() ?>
-                                                <button type="submit" class="btn btn-secondary btn-sm">✨ إكمال تلقائي</button>
-                                            </form>
-                                        <?php elseif ($wCode === 'D-03B' || $wCode === 'V-26'): ?>
-                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/reprice')) ?>" style="margin:0;">
-                                                <?= Security::csrfField() ?>
-                                                <button type="submit" class="btn btn-secondary btn-sm">🔄 إعادة تسعير</button>
-                                            </form>
-                                        <?php elseif ($wCode === 'D-09' && Auth::can('orders.verify')): ?>
-                                            <a class="btn btn-primary btn-sm" href="#box-d-verify">تأكيد بالجملة ↓</a>
-                                        <?php elseif (in_array($wCode, ['D-10', 'D-10B', 'V-20', 'V-24', 'V-27', 'V-28', 'V-30'], true)): ?>
-                                            <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=boq')) ?>">فتح بيان الأعمال ←</a>
-                                        <?php elseif (in_array($wCode, ['D-11', 'D-11B', 'D-13', 'D-02A', 'D-02B', 'V-33'], true)): ?>
-                                            <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=documents')) ?>">فتح المرفقات ←</a>
-                                        <?php elseif (in_array($wCode, ['D-12A', 'D-12B', 'V-21', 'V-31'], true)): ?>
-                                            <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=materials')) ?>">فتح موازنة المواد ←</a>
-                                        <?php elseif ($wCode === 'V-38'): ?>
-                                            <a class="btn btn-secondary btn-sm" href="#box-b-questions">أسئلة الموقع ↓</a>
-                                        <?php endif; ?>
-                                    </div>
+                                <div class="form-hint rn040-alert-msg"><?= Security::e((string)$w['message']) ?></div>
+                            </div>
+                            <div class="rn040-alert-actions">
+                                <a class="action-link" href="<?= Security::e($fix['url']) ?>"><?= Security::e($fix['label']) ?> ↗</a>
+                                <?php if (!$isLocked): ?>
+                                    <a class="action-link action-link-muted" href="#decision-modal" data-open-decision="<?= Security::e($wCode) ?>" data-decision-title="<?= Security::e((string)$w['title']) ?>">سجّل قرارًا</a>
                                 <?php endif; ?>
                             </div>
-                            <p class="warning-msg"><?= Security::e((string)$w['message']) ?></p>
-
-                            <details style="margin-top:0.4rem;">
-                                <summary class="form-hint" style="cursor:pointer; font-weight:600; color:var(--brand);">سجّل قرارًا موثّقًا للقاعدة <?= Security::e($wCode) ?></summary>
-                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/decisions/add')) ?>" style="display:flex; gap:0.45rem; margin-top:0.45rem; flex-wrap:wrap;">
-                                    <?= Security::csrfField() ?>
-                                    <input type="hidden" name="rule_code" value="<?= Security::e($wCode) ?>">
-                                    <input class="input" type="text" name="decision_note" placeholder="اكتب قرار المراجع وسببه (يُسجّل باسمك وتاريخه)..." style="flex:1 1 240px;" required>
-                                    <button type="submit" class="btn btn-primary btn-sm">تأكيد القرار</button>
-                                </form>
-                            </details>
                         </article>
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
-        </div>
 
-        <!-- ================================================================= -->
-        <!-- الصندوق (ب): أسئلة الموقع بلا إجابة (Q-01..Q-15 — لا يمر بند بالسكوت) -->
-        <!-- ================================================================= -->
-        <div id="box-b-questions" class="sub-card" style="border-right:4px solid <?= $unansweredQs !== [] ? '#2563eb' : 'var(--brand)' ?>; margin-bottom:1rem;">
-            <div class="section-toolbar" style="margin-bottom:0.7rem; flex-wrap:wrap; gap:0.5rem;">
-                <div>
-                    <h2 class="card-title">
-                        (ب) أسئلة الموقع (بقي <?= Security::e(count($unansweredQs)) ?> بلا إجابة · حُسم <?= Security::e(count($answeredQs)) ?>)
-                    </h2>
-                    <span class="form-hint">بوابة إلزامية قبل الاعتماد (AC-09): كل سؤال يُحسم بكمية أو «لا» مع تسجيل المجيب والوقت.</span>
-                </div>
-                <?php if ($unansweredQs !== [] && !$isLocked && Auth::can('orders.edit')): ?>
-                    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-                        <?php if ($suggestedABCount > 0): ?>
-                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/accept-suggested')) ?>" style="margin:0;">
-                                <?= Security::csrfField() ?>
-                                <button type="submit" class="btn btn-primary btn-sm">✓ اقبل كل الإجابات المقترحة A/B (<?= Security::e($suggestedABCount) ?>)</button>
-                            </form>
-                        <?php endif; ?>
-                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/bulk-no')) ?>" style="margin:0;">
-                            <?= Security::csrfField() ?>
-                            <button type="submit" class="btn btn-secondary btn-sm">كل ما ليس له كمية مقترحة: لا</button>
-                        </form>
+            <!-- الأسئلة المتبقية فقط (النظام يخفي ما استطاع الإجابة عنه تلقائياً من المخطط/SAP) -->
+            <?php if (!$isLocked && ($autoSuggestedQs !== [] || $openManualQs !== [])): ?>
+                <div id="rn040-open-questions" class="rn040-q-section">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+                        <strong style="font-size:0.9rem;">أسئلة موقع تحتاج تأكيدك (<span class="num"><?= Security::e(count($blockingUnansweredQs)) ?></span>)</strong>
+                        <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+                            <?php if ($autoSuggestedQs !== [] && Auth::can('orders.edit')): ?>
+                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/accept-suggested')) ?>" style="margin:0;">
+                                    <?= Security::csrfField() ?>
+                                    <button type="submit" class="btn btn-primary btn-sm">اقبل <?= Security::e(count($autoSuggestedQs)) ?> إجابة من المخطط/SAP</button>
+                                </form>
+                            <?php endif; ?>
+                            <?php if (count($openManualQs) > 3 && Auth::can('orders.edit')): ?>
+                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/bulk-no')) ?>" style="margin:0;">
+                                    <?= Security::csrfField() ?>
+                                    <button type="submit" class="btn btn-secondary btn-sm">الباقي: لا</button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
                     </div>
-                <?php endif; ?>
-            </div>
 
-            <?php if ($unansweredQs === []): ?>
-                <div class="alert alert-success" style="margin-bottom:0.6rem;">✓ تم حسم جميع أسئلة الموقع المنطبقة على هذا الأمر.</div>
-            <?php else: ?>
-                <?php foreach ($unansweredQs as $sq): ?>
-                    <div class="site-q-item">
-                        <div class="site-q-row">
-                            <div style="flex:1 1 280px;">
-                                <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                                    <span class="badge badge-neutral num"><?= Security::e((string)$sq['q_id']) ?></span>
-                                    <span class="code"><?= Security::e((string)$sq['item_code']) ?></span>
-                                    <?php if (!empty($sq['suggested_tier'])): ?>
-                                        <span class="badge <?= $sq['suggested_tier'] === 'A' ? 'badge-approved' : ($sq['suggested_tier'] === 'B' ? 'badge-ready' : 'badge-review') ?>">
-                                            مقترح فئة <?= Security::e((string)$sq['suggested_tier']) ?>: <?= Security::e((string)$sq['suggested_qty']) ?>
-                                        </span>
+                    <?php foreach ($visibleOpenQs as $sq): ?>
+                        <div class="rn040-alert-row is-question">
+                            <div class="rn040-alert-body">
+                                <div class="rn040-alert-head">
+                                    <span class="badge badge-ready num"><?= Security::e((string)$sq['q_id']) ?></span>
+                                    <?php if (!empty($sq['item_code'])): ?>
+                                        <span class="code"><?= Security::e((string)$sq['item_code']) ?></span>
                                     <?php endif; ?>
                                     <strong><?= Security::e((string)$sq['question_text']) ?></strong>
-                                    <?php if (empty($sq['blocking'])): ?>
-                                        <span class="badge badge-neutral">اختياري</span>
-                                    <?php endif; ?>
                                 </div>
-                                <span class="form-hint">
-                                    <?= Security::e((string)$sq['source_hint']) ?>
-                                    <?php if (!empty($sq['evidence'])): ?>
-                                        · <strong><?= Security::e((string)$sq['evidence']) ?></strong>
-                                    <?php endif; ?>
-                                    <?php if (!empty($sq['suggested_basis'])): ?>
-                                        · <strong><?= Security::e((string)$sq['suggested_basis']) ?></strong>
-                                    <?php endif; ?>
-                                </span>
+                                <div class="form-hint"><?= Security::e((string)($sq['source_hint'] ?? '')) ?></div>
                             </div>
-
-                            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" style="display:flex; gap:0.4rem; align-items:center; margin:0; flex-wrap:wrap;">
+                            <?php if (Auth::can('orders.edit')): ?>
+                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" class="rn040-q-form">
                                     <?= Security::csrfField() ?>
                                     <input type="hidden" name="question_key" value="<?= Security::e((string)$sq['q_id']) ?>">
-                                    <input type="hidden" name="item_code" value="<?= Security::e((string)$sq['item_code']) ?>">
-                                    <input class="input input-compact" type="text" inputmode="decimal" step="0.01" min="0" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '' ?>" placeholder="الكمية" dir="ltr" style="width:76px;">
-                                    <span class="form-hint"><?= Security::e((string)$sq['unit']) ?></span>
-                                    <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">تطبيق</button>
+                                    <input type="hidden" name="item_code" value="<?= Security::e((string)($sq['item_code'] ?? '')) ?>">
+                                    <input class="input input-compact num" type="text" inputmode="decimal" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '1' ?>" style="width:58px;" dir="ltr" aria-label="الكمية">
+                                    <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">نعم</button>
                                     <?php if (!empty($sq['allows_no'])): ?>
                                         <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm">لا</button>
                                     <?php endif; ?>
                                 </form>
                             <?php endif; ?>
                         </div>
-                    </div>
-                <?php endforeach; ?>
-            <?php endif; ?>
+                    <?php endforeach; ?>
 
-            <?php if ($answeredQs !== []): ?>
-                <details style="margin-top:0.65rem;">
-                    <summary class="form-hint" style="cursor:pointer; font-weight:700; color:var(--brand);">
-                        ما تم حسمه (<?= Security::e(count($answeredQs)) ?> سؤال) — اضغط للعرض أو التغيير
-                    </summary>
-                    <div style="margin-top:0.5rem;">
-                        <?php foreach ($answeredQs as $aq): ?>
-                            <div class="site-q-item" style="opacity:0.9;">
-                                <div class="site-q-row">
-                                    <div style="flex:1 1 240px;">
-                                        <span class="badge badge-neutral num"><?= Security::e((string)$aq['q_id']) ?></span>
-                                        <strong><?= Security::e((string)$aq['question_text']) ?></strong>
-                                        <span class="form-hint" style="display:block;">
-                                            المجيب: <?= Security::e((string)($aq['answered_by'] ?? '—')) ?>
-                                            <?= !empty($aq['answered_at']) ? (' · ' . Security::e((string)$aq['answered_at'])) : '' ?>
-                                        </span>
-                                    </div>
-                                    <div style="display:flex; align-items:center; gap:0.4rem;">
-                                        <span class="badge <?= $aq['answer'] === 'yes' ? 'badge-approved' : 'badge-neutral' ?>">
-                                            <?= $aq['answer'] === 'yes' ? ('نعم · ' . Security::e((string)$aq['quantity']) . ' ' . Security::e((string)$aq['unit'])) : 'لا' ?>
-                                        </span>
-                                        <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                                            <details>
-                                                <summary class="btn btn-secondary btn-sm" style="cursor:pointer;list-style:none;">تغيير</summary>
-                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" style="display:flex; gap:0.35rem; margin-top:0.35rem; align-items:center;">
-                                                    <?= Security::csrfField() ?>
-                                                    <input type="hidden" name="question_key" value="<?= Security::e((string)$aq['q_id']) ?>">
-                                                    <input type="hidden" name="item_code" value="<?= Security::e((string)$aq['item_code']) ?>">
-                                                    <input class="input input-compact" type="text" inputmode="decimal" step="0.01" min="0" name="quantity" value="<?= Security::e((string)($aq['quantity'] ?? 0)) ?>" dir="ltr" style="width:68px;">
-                                                    <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">نعم</button>
-                                                    <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm">لا</button>
-                                                </form>
-                                            </details>
+                    <?php if ($extraOpenQs !== []): ?>
+                        <details style="margin-top:0.45rem;">
+                            <summary class="form-hint" style="cursor:pointer; font-weight:700;">عرض <?= Security::e(count($extraOpenQs)) ?> أسئلة أخرى متبقية</summary>
+                            <div style="margin-top:0.4rem; display:flex; flex-direction:column; gap:0.35rem;">
+                                <?php foreach ($extraOpenQs as $sq): ?>
+                                    <div class="rn040-alert-row is-question">
+                                        <div class="rn040-alert-body">
+                                            <span class="badge badge-ready num"><?= Security::e((string)$sq['q_id']) ?></span>
+                                            <strong><?= Security::e((string)$sq['question_text']) ?></strong>
+                                        </div>
+                                        <?php if (Auth::can('orders.edit')): ?>
+                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" class="rn040-q-form">
+                                                <?= Security::csrfField() ?>
+                                                <input type="hidden" name="question_key" value="<?= Security::e((string)$sq['q_id']) ?>">
+                                                <input type="hidden" name="item_code" value="<?= Security::e((string)($sq['item_code'] ?? '')) ?>">
+                                                <input type="hidden" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '1' ?>">
+                                                <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">نعم</button>
+                                                <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm">لا</button>
+                                            </form>
                                         <?php endif; ?>
                                     </div>
-                                </div>
+                                <?php endforeach; ?>
                             </div>
-                        <?php endforeach; ?>
+                        </details>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+
+            <!-- تفاصيل متقدمة مطوية بهدوء (اقتراحات إضافية + قائمة 155) — 0 أزرار ظاهرة -->
+            <?php if (!$isLocked && $smartSuggestions !== []): ?>
+                <details class="rn040-fold">
+                    <summary>اقتراحات إضافية من المواد والأرشيف (<span class="num"><?= Security::e(count($smartSuggestions)) ?></span>)</summary>
+                    <div class="table-wrap" style="margin-top:0.55rem;">
+                        <table class="table rn040-compact-table">
+                            <thead><tr><th>البند</th><th>الوصف والسبب</th><th>الكمية</th><th>الأثر (ر.س)</th></tr></thead>
+                            <tbody>
+                                <?php foreach (array_slice($smartSuggestions, 0, 10) as $sg): ?>
+                                    <tr>
+                                        <td><span class="code"><?= Security::e((string)$sg['item_code']) ?></span> <span class="conf-pill conf-<?= strtolower((string)($sg['confidence_tier'] ?? 'b')) ?>"><?= Security::e((string)($sg['confidence_tier'] ?? 'B')) ?></span></td>
+                                        <td><strong><?= Security::e((string)$sg['description']) ?></strong><div class="form-hint"><?= Security::e((string)$sg['reason']) ?></div></td>
+                                        <td class="num"><?= Security::e((string)$sg['quantity']) ?> <?= Security::e((string)$sg['unit']) ?></td>
+                                        <td class="num"><?= Security::e(number_format((float)$sg['estimated_total'], 2)) ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                    <?php if (Auth::can('orders.edit')): ?>
+                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/suggestions/apply')) ?>" style="margin-top:0.5rem;">
+                            <?= Security::csrfField() ?>
+                            <button type="submit" class="btn btn-secondary btn-sm">تطبيق الاقتراحات (<?= Security::e(count($smartSuggestions)) ?>)</button>
+                        </form>
+                    <?php endif; ?>
+                </details>
+            <?php endif; ?>
+
+            <?php if ($pre155Audit !== []): ?>
+                <?php
+                $appTotal = 0; $appReady = 0;
+                foreach ($pre155Audit as $p155) {
+                    if (!empty($p155['applicable'])) {
+                        $appTotal++;
+                        if (!empty($p155['ready'])) { $appReady++; }
+                    }
+                }
+                ?>
+                <details class="rn040-fold">
+                    <summary>قائمة تدقيق حزمة ما قبل إجراء 155 (23 مستنداً — <span class="num"><?= Security::e($appReady) ?>/<?= Security::e($appTotal) ?></span> مكتمل)</summary>
+                    <div class="table-wrap" style="margin-top:0.55rem;">
+                        <table class="table rn040-compact-table">
+                            <thead><tr><th style="width:40px;">م</th><th>المستند</th><th>الحالة</th><th>ملاحظة</th></tr></thead>
+                            <tbody>
+                                <?php foreach ($pre155Audit as $p155): ?>
+                                    <?php $pBadge = empty($p155['applicable']) ? 'badge-neutral' : (!empty($p155['ready']) ? 'badge-approved' : 'badge-review'); ?>
+                                    <tr>
+                                        <td class="num"><?= Security::e($p155['num']) ?></td>
+                                        <td><?= Security::e($p155['label']) ?></td>
+                                        <td><span class="badge <?= $pBadge ?>"><?= Security::e($p155['status']) ?></span></td>
+                                        <td class="form-hint"><?= Security::e($p155['note']) ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
                     </div>
                 </details>
             <?php endif; ?>
-        </div>
-
-        <!-- ================================================================= -->
-        <!-- الصندوق (ج): اقتراحات الفئة B / C ببطاقة الاقتراح الموحدة (§4.2)  -->
-        <!-- ================================================================= -->
-        <?php if (!$isLocked && $smartSuggestions !== [] && Auth::can('orders.edit')): ?>
-            <?php
-            $suggTotalValue = 0.0;
-            foreach ($smartSuggestions as $sg) {
-                $suggTotalValue += (float)($sg['estimated_total'] ?? 0);
-            }
-            $renderSuggRow = static function (array $sg) use ($orderId): void {
-                $tier = (string)($sg['confidence_tier'] ?? 'B');
-                $tierCls = $tier === 'A' ? 'badge-approved' : ($tier === 'B' ? 'badge-ready' : 'badge-review');
-                $srcLink = (string)($sg['source_ref_link'] ?? '?tab=review');
-                ?>
-                <tr>
-                    <td>
-                        <span class="code"><?= Security::e((string)$sg['item_code']) ?></span>
-                        <div style="margin-top:0.2rem; display:flex; gap:0.25rem; flex-wrap:wrap;">
-                            <span class="badge <?= $tierCls ?>">فئة <?= Security::e($tier) ?></span>
-                            <span class="badge badge-neutral num"><?= Security::e((string)($sg['source_id'] ?? 'S-01')) ?></span>
-                            <?php if (!empty($sg['small_sample_badge'])): ?>
-                                <span class="badge badge-review">عينة صغيرة</span>
-                            <?php endif; ?>
-                        </div>
-                    </td>
-                    <td>
-                        <strong><?= Security::e((string)$sg['description']) ?></strong>
-                        <span class="wo-sub">
-                            <?= Security::e((string)$sg['reason']) ?>
-                            · <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . $srcLink)) ?>">عرض المصدر ↗</a>
-                        </span>
-                    </td>
-                    <td class="num"><strong><?= Security::e((string)$sg['quantity']) ?></strong> <span class="form-hint"><?= Security::e((string)$sg['unit']) ?></span></td>
-                    <td class="num"><strong><?= Security::e(number_format((float)$sg['estimated_total'], 2)) ?></strong></td>
-                    <td>
-                        <div style="display:flex; flex-direction:column; gap:0.35rem;">
-                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/suggestions/apply')) ?>" style="margin:0; display:flex; gap:0.3rem; align-items:center;">
-                                <?= Security::csrfField() ?>
-                                <input type="hidden" name="item_code" value="<?= Security::e((string)$sg['item_code']) ?>">
-                                <input class="input input-compact" type="text" inputmode="decimal" step="0.01" min="0.01" name="custom_qty" value="<?= Security::e((string)$sg['quantity']) ?>" style="width:70px;" dir="ltr" title="عدّل الكمية قبل التطبيق">
-                                <button type="submit" class="btn btn-primary btn-sm">تطبيق</button>
-                            </form>
-                            <details>
-                                <summary class="form-hint" style="cursor:pointer; color:var(--danger-text,#b91c1c); font-weight:600;">رفض (مع السبب)</summary>
-                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/suggestions/reject')) ?>" style="margin:0.3rem 0 0; display:flex; gap:0.25rem; flex-wrap:wrap;">
-                                    <?= Security::csrfField() ?>
-                                    <input type="hidden" name="item_code" value="<?= Security::e((string)$sg['item_code']) ?>">
-                                    <input type="hidden" name="source_id" value="<?= Security::e((string)($sg['source_id'] ?? 'S-01')) ?>">
-                                    <input type="hidden" name="confidence_tier" value="<?= Security::e($tier) ?>">
-                                    <input type="hidden" name="suggested_qty" value="<?= Security::e((string)$sg['quantity']) ?>">
-                                    <input type="hidden" name="source_hash" value="<?= Security::e((string)($sg['source_hash'] ?? '')) ?>">
-                                    <select name="rejection_reason" class="select" style="font-size:0.78rem; padding:0.2rem 0.4rem;" required>
-                                        <option value="">اختر السبب...</option>
-                                        <?php foreach (SmartSuggestionEngine::REJECTION_REASONS as $rr): ?>
-                                            <option value="<?= Security::e($rr) ?>"><?= Security::e($rr) ?></option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                    <button type="submit" class="btn btn-secondary btn-sm">رفض</button>
-                                </form>
-                            </details>
-                        </div>
-                    </td>
-                </tr>
-                <?php
-            };
-            ?>
-            <div id="box-c-suggestions" class="sub-card" style="border-right:4px solid var(--brand); margin-bottom:1rem;">
-                <div class="section-toolbar" style="margin-bottom:0.7rem;">
-                    <div>
-                        <h2 class="card-title">(ج) اقتراحات ذكية مرتّبة بالأولوية (<?= Security::e(count($smartSuggestions)) ?> بند · <?= Security::e(number_format($suggTotalValue, 2)) ?> ر.س)</h2>
-                        <span class="form-hint">مرتّبة حسب الأثر المالي × (1 − الثقة) · كل رفض مع سبب يُغذّي محرك التعلم المستمر ولا يتكرر.</span>
-                    </div>
-                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/suggestions/apply')) ?>" style="margin:0;">
-                        <?= Security::csrfField() ?>
-                        <button type="submit" class="btn btn-primary btn-sm">⚡ تطبيق الكل (<?= Security::e(count($smartSuggestions)) ?>)</button>
-                    </form>
-                </div>
-                <div class="table-wrap">
-                    <table class="table">
-                        <thead>
-                            <tr>
-                                <th>البند والفئة</th>
-                                <th>الوصف وسبب الاقتراح والمصدر</th>
-                                <th>الكمية</th>
-                                <th>الأثر المالي (ر.س)</th>
-                                <th>تطبيق / رفض</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($topSuggestions as $sg) { $renderSuggRow($sg); } ?>
-                        </tbody>
-                    </table>
-                </div>
-                <?php if ($extraSuggestions !== []): ?>
-                    <details style="margin-top:0.65rem;">
-                        <summary class="btn btn-secondary btn-sm" style="cursor:pointer;list-style:none;">عرض الكل (+<?= Security::e(count($extraSuggestions)) ?> اقتراح إضافي)</summary>
-                        <div class="table-wrap" style="margin-top:0.55rem;">
-                            <table class="table">
-                                <tbody>
-                                    <?php foreach ($extraSuggestions as $sg) { $renderSuggRow($sg); } ?>
-                                </tbody>
-                            </table>
-                        </div>
-                    </details>
-                <?php endif; ?>
-            </div>
-        <?php endif; ?>
-
-        <!-- ================================================================= -->
-        <!-- الصندوق (د): بنود الفئة A المستخرجة آلياً للتأكيد بالجملة (D-09)  -->
-        <!-- ================================================================= -->
-        <div id="box-d-verify" class="sub-card" style="border-right:4px solid var(--brand); background:<?= $unverifiedBoqItems !== [] ? 'var(--brand-soft, #e4f2ee)' : 'var(--surface)' ?>; margin-bottom:1rem;">
-            <div class="section-toolbar" style="margin-bottom:0.45rem;">
-                <div>
-                    <h2 class="card-title" style="color:var(--brand);">(د) التأكيد بالجملة للبنود المستخرجة آلياً (<?= Security::e(count($unverifiedBoqItems)) ?> بانتظار التأكيد — D-09)</h2>
-                    <span class="form-hint">بوابة D-09 ثابتة: لا يدخل أي بند الإصدار المعتمد بدون تأكيد بشري — اضغط Enter في المراجعة السريعة أو أكّد الكل بضغطة واحدة.</span>
-                </div>
-                <?php if (!$isLocked && $unverifiedBoqItems !== [] && Auth::can('orders.verify')): ?>
-                    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
-                        <button type="button" id="open-guided-review" class="btn btn-primary btn-sm">⚡ مراجعة بجانب المصدر (<?= Security::e(count($unverifiedBoqItems)) ?>)</button>
-                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
-                            <?= Security::csrfField() ?>
-                            <button type="submit" class="btn btn-secondary btn-sm">تأكيد الكل بالجملة ✓</button>
-                        </form>
-                    </div>
-                <?php elseif ($unverifiedBoqItems === []): ?>
-                    <span class="badge badge-approved">✓ جميع البنود مؤكدة بشرياً</span>
-                <?php endif; ?>
-            </div>
-        </div>
-
-        <!-- Discrepancies + Drawing Counts (K-01..K-07) + Readiness Gate + Pre-155 Checklist -->
-        <?php if ($discrepancies !== []): ?>
-            <div class="sub-card" style="border-right:4px solid var(--review-text); margin-bottom:1rem;">
-                <h2 class="card-title" style="margin-bottom:0.5rem;">اختلافات الكميات بين «حصر الكميات» و«بيان الأعمال» (<?= Security::e(count($discrepancies)) ?>)</h2>
-                <div class="table-wrap">
-                    <table class="table">
-                        <thead><tr><th>البند</th><th>الوصف</th><th>كمية الحصر</th><th>كمية المقايسة</th><th>الفرق</th><th>قرار الحسم</th></tr></thead>
-                        <tbody>
-                            <?php foreach ($discrepancies as $dc): ?>
-                                <tr>
-                                    <td><span class="code"><?= Security::e($dc['item_code']) ?></span></td>
-                                    <td><?= Security::e($dc['description']) ?></td>
-                                    <td class="num"><strong><?= Security::e((string)$dc['calc_qty']) ?></strong></td>
-                                    <td class="num"><?= Security::e((string)$dc['boq_qty']) ?></td>
-                                    <td class="num"><span class="badge badge-review"><?= Security::e((string)$dc['diff']) ?></span></td>
-                                    <td>
-                                        <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/discrepancies/apply-calc')) ?>" style="margin:0;">
-                                                <?= Security::csrfField() ?>
-                                                <input type="hidden" name="item_code" value="<?= Security::e($dc['item_code']) ?>">
-                                                <input type="hidden" name="target_qty" value="<?= Security::e((string)$dc['calc_qty']) ?>">
-                                                <button type="submit" class="btn btn-primary btn-sm">اعتماد كمية الحصر</button>
-                                            </form>
-                                        <?php endif; ?>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        <?php endif; ?>
-
-        <details class="sub-card" style="margin-bottom:1rem;">
-            <summary style="cursor:pointer; font-weight:700;">أعداد الكروكي المشتقة بقواعد العقد (K-01..K-07 / D-01..D-07)</summary>
-            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/drawing-counts/save')) ?>" style="margin-top:0.75rem;">
-                <?= Security::csrfField() ?>
-                <div class="form-grid-4">
-                    <div class="form-group"><label class="form-label">مغذيات LV 70</label><input class="input" type="text" inputmode="decimal" min="0" name="lv_70_feeders" value="<?= Security::e($drawingCounts['lv_70_feeders'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">مغذيات LV 185</label><input class="input" type="text" inputmode="decimal" min="0" name="lv_185_feeders" value="<?= Security::e($drawingCounts['lv_185_feeders'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">مغذيات LV 300</label><input class="input" type="text" inputmode="decimal" min="0" name="lv_300_feeders" value="<?= Security::e($drawingCounts['lv_300_feeders'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">عدد الكبائن</label><input class="input" type="text" inputmode="decimal" min="0" name="pillars_count" value="<?= Security::e($drawingCounts['pillars_count'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">لحامات MV 500 SP</label><input class="input" type="text" inputmode="decimal" min="0" name="mv_500_joints" value="<?= Security::e($drawingCounts['mv_500_joints'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">نهايات MV 500</label><input class="input" type="text" inputmode="decimal" min="0" name="mv_500_terms" value="<?= Security::e($drawingCounts['mv_500_terms'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group"><label class="form-label">اختبارات مسارات MV (K-07)</label><input class="input" type="text" inputmode="decimal" min="0" name="mv_tests_count" value="<?= Security::e($drawingCounts['mv_tests_count'] ?? 0) ?>" dir="ltr"></div>
-                    <div class="form-group" style="justify-content:flex-end;">
-                        <?php if (!$isLocked): ?><button type="submit" class="btn btn-primary btn-sm">احسب وطبّق (K-02..K-07)</button><?php endif; ?>
-                    </div>
-                </div>
-            </form>
-        </details>
-
-        <!-- Readiness Gate & Pre-155 23-Item Checklist -->
-        <?php
-        $pre155Audit = $pre155Audit ?? [];
-        if ($pre155Audit !== []):
-            $appTotal = 0; $appReady = 0;
-            foreach ($pre155Audit as $p155) {
-                if (!empty($p155['applicable'])) {
-                    $appTotal++;
-                    if (!empty($p155['ready'])) { $appReady++; }
-                }
-            }
-        ?>
-            <details class="sub-card">
-                <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:0.75rem; font-weight:700;">
-                    <span>قائمة تدقيق حزمة ما قبل إجراء 155 (23 مستنداً رسمياً — <?= Security::e($appReady) ?>/<?= Security::e($appTotal) ?> منطبق ومكتمل)</span>
-                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">طباعة نموذج 155 ↗</a>
-                </summary>
-                <div class="table-wrap" style="margin-top:0.75rem;">
-                    <table class="table">
-                        <thead><tr><th style="width:45px;">م</th><th>المستند / النموذج</th><th>الحالة التلقائية</th><th>توجيه التدقيق</th></tr></thead>
-                        <tbody>
-                            <?php foreach ($pre155Audit as $p155): ?>
-                                <?php $pBadge = empty($p155['applicable']) ? 'badge-neutral' : (!empty($p155['ready']) ? 'badge-approved' : 'badge-review'); ?>
-                                <tr>
-                                    <td class="num"><?= Security::e($p155['num']) ?></td>
-                                    <td><strong><?= Security::e($p155['label']) ?></strong></td>
-                                    <td><span class="badge <?= $pBadge ?>"><?= Security::e($p155['status']) ?></span></td>
-                                    <td class="form-hint"><?= Security::e($p155['note']) ?></td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </details>
-        <?php endif; ?>
-
-        <!-- K-08: كشف النهايات والسماحات — للعرض بس، قاعدة ثابتة 5 م لكل وصلة (2.5 م لكل طرف) بقرار المالك (RN-020)، بلا رقم بند -->
-        <?php
-        $lvAllowRate = (float)($cableAllowances['rates']['lv_feeder_m'] ?? ($order['lv_allowance_m'] ?? 5.0));
-        ?>
-        <details class="sub-card" style="margin-bottom:1rem; border-right:4px solid var(--sem-blue, #3B82F6);" <?= ($cableAllowances['total_allowance_m'] ?? 0) > 0 ? 'open' : '' ?>>
-            <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
-                <span><?= Helpers::icon('reel') ?> كشف النهايات والسماحات (K-08) — <span class="num"><?= Security::e(number_format((float)($cableAllowances['total_allowance_m'] ?? 0), 2)) ?> م</span></span>
-                <span class="badge badge-neutral">حسب تعليمات المهندس — بلا رقم بند</span>
-            </summary>
-            <div style="margin-top:0.75rem;">
-                <p class="form-hint" style="margin:0 0 0.65rem;">
-                    <?= Security::e((string)($cableAllowances['billing_note'] ?? 'حسب تعليمات المهندس — بلا رقم بند (خارج البنود المفوترة)')) ?> ·
-                    لحام SP = <strong class="num">2م</strong> · لحام MV = <strong class="num">3م</strong> · نهاية 500 = <strong class="num">3م</strong> · مغذي LV = <strong class="num"><?= Security::e($lvAllowRate) ?>م</strong> (قاعدة المالك).
-                </p>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:0.55rem; margin-bottom:0.75rem;">
-                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
-                        <div class="form-hint">نهايات LV (= وصلات×2)</div>
-                        <strong class="num"><?= Security::e((int)($cableAllowances['lv_ends_count'] ?? 0)) ?> نهاية</strong>
-                        <div class="form-hint num"><?= Security::e(number_format((float)($cableAllowances['lv_ends_m'] ?? 0), 2)) ?> م</div>
-                    </div>
-                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
-                        <div class="form-hint">نهايات 500 (×3م)</div>
-                        <strong class="num"><?= Security::e((float)($cableAllowances['mv_500_ends'] ?? 0)) ?></strong>
-                        <div class="form-hint num"><?= Security::e(number_format((float)($cableAllowances['mv_ends_m'] ?? 0), 2)) ?> م</div>
-                    </div>
-                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--border); border-radius:var(--radius-sm);">
-                        <div class="form-hint">نقاط لحام SP (×2م)</div>
-                        <strong class="num"><?= Security::e((int)($cableAllowances['sp_count'] ?? 0)) ?></strong>
-                        <div class="form-hint num"><?= Security::e(number_format((float)($cableAllowances['sp_m'] ?? 0), 2)) ?> م</div>
-                    </div>
-                    <div class="stat-mini" style="padding:0.55rem; border:1px solid var(--brand-line); background:var(--brand-soft); border-radius:var(--radius-sm);">
-                        <div class="form-hint">إجمالي السماحات</div>
-                        <strong class="num" style="color:var(--brand); font-size:1.05rem;"><?= Security::e(number_format((float)($cableAllowances['total_allowance_m'] ?? 0), 2)) ?> م</strong>
-                    </div>
-                </div>
-                <p class="form-hint" style="margin:0;">
-                    سماح مغذي LV = <strong class="num"><?= Security::e(number_format($lvAllowRate, 2)) ?> م</strong> لكل وصلة (2.5 م لكل طرف) — بقاعدة المالك
-                    (<span class="code">docs/MASTER_PROMPT.md</span> المرحلة 4-أ، الخطوة 5)، تلقائي ولا يُدخل لكل أمر.
-                </p>
-            </div>
-        </details>
-
-        <!-- مراجعة ما قبل الطباعة (6 بنود — §13) -->
-        <?php if (!empty($prePrintChecks)): ?>
-            <?php $ppPassed = count(array_filter($prePrintChecks, static fn(array $c): bool => !empty($c['ok']))); ?>
-            <details class="sub-card" style="margin-bottom:1rem;">
-                <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center;">
-                    <span><?= Helpers::icon('audit') ?> مراجعة ما قبل الطباعة (6 بنود إلزامية — §13)</span>
-                    <span class="badge <?= $ppPassed === 6 ? 'badge-approved' : 'badge-review' ?> num"><?= Security::e($ppPassed) ?> / 6</span>
-                </summary>
-                <div style="margin-top:0.65rem; display:flex; flex-direction:column; gap:0.4rem;">
-                    <?php foreach ($prePrintChecks as $pp): ?>
-                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.6rem; padding:0.45rem 0.6rem; border-radius:8px; border:1px solid var(--border); background:var(--surface-muted);">
-                            <div>
-                                <strong><?= Security::e($pp['num']) ?>. <?= Security::e($pp['title']) ?></strong>
-                                <div class="form-hint"><?= Security::e($pp['detail']) ?></div>
-                            </div>
-                            <span class="badge <?= !empty($pp['ok']) ? 'badge-approved' : 'badge-error' ?>"><?= !empty($pp['ok']) ? '✓ سليم' : 'يحتاج مراجعة' ?></span>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            </details>
-        <?php endif; ?>
+        </section>
     </div>
 
-    <!-- Sticky Side Card: Live «متبقٍّ N عناصر» Readiness Counter + Exports -->
-    <aside class="readiness-aside">
-        <h3 class="card-title" style="margin-bottom:0.85rem;">جاهزية المقايسة</h3>
+    <!-- =================================================================== -->
+    <!-- البطاقة (ج): جانبي — دائرة الجاهزية % + قائمة ✓ + D-09 + زر واحد   -->
+    <!-- =================================================================== -->
+    <aside class="readiness-aside rn040-aside">
+        <h3 class="card-title" style="margin-bottom:0.75rem;">جاهزية المقايسة</h3>
 
         <div class="donut-wrap">
             <svg class="donut-svg" viewBox="0 0 76 76" aria-hidden="true">
@@ -718,25 +401,109 @@ if ($unverifiedBoqItems !== []) {
                 <text x="38" y="42" text-anchor="middle" fill="currentColor" font-size="16" font-weight="700"><?= Security::e($readinessScore) ?>%</text>
             </svg>
             <div>
-                <strong style="display:block; font-size:1rem; color:<?= $remainingItemsCount === 0 ? 'var(--brand)' : 'var(--danger-text,#b91c1c)' ?>;">
-                    <?= $remainingItemsCount === 0 ? '✓ جاهز للاعتماد الفوري' : ('متبقٍّ ' . Security::e($remainingItemsCount) . ' عناصر') ?>
+                <strong style="display:block; font-size:0.96rem; color:<?= $approveBlockers === 0 ? 'var(--brand)' : 'var(--danger-text)' ?>;">
+                    <?= $isLocked ? '✓ معتمدة' : ($approveBlockers === 0 ? '✓ جاهز للاعتماد' : ('بقي ' . Security::e($approveBlockers) . ' مانع')) ?>
                 </strong>
-                <span class="form-hint"><?= Security::e($statusMeta['label']) ?> · v<?= Security::e($versionNo) ?></span>
+                <span class="form-hint">الإصدار <span class="num">v<?= Security::e($versionNo) ?></span></span>
             </div>
         </div>
 
         <div class="check-list">
-            <div class="check-row"><span>(أ) أخطاء حرجة</span><strong style="color:<?= count($blockingWarnings) > 0 ? 'var(--danger-text)' : 'var(--brand)' ?>;"><?= count($blockingWarnings) ?></strong></div>
-            <div class="check-row"><span>(ب) أسئلة بلا إجابة</span><strong class="num"><?= count($unansweredQs) ?> / <?= count($siteQuestionsCatalog) ?></strong></div>
-            <div class="check-row"><span>(ج) اقتراحات B/C</span><strong class="num"><?= count($smartSuggestions) ?></strong></div>
-            <div class="check-row"><span>(د) بنود بلا تأكيد (D-09)</span><strong class="num"><?= count($unverifiedBoqItems) ?></strong></div>
-            <div class="check-row"><span>المواد (SAP)</span><strong><?= count($materials) + count($sapMatched) ?></strong></div>
+            <div class="check-row">
+                <span>بيان الأعمال</span>
+                <strong class="num" style="color:<?= $boqItems !== [] ? 'var(--brand)' : 'var(--danger-text)' ?>;"><?= $boqItems !== [] ? ('✓ ' . count($boqItems)) : 'فارغ' ?></strong>
+            </div>
+            <div class="check-row">
+                <span>الأسئلة</span>
+                <strong class="num" style="color:<?= $blockingUnansweredQs === [] ? 'var(--brand)' : 'var(--review-text)' ?>;"><?= $blockingUnansweredQs === [] ? '✓ مكتمل' : ('بقي ' . count($blockingUnansweredQs)) ?></strong>
+            </div>
+            <div class="check-row">
+                <span>المواد (SAP)</span>
+                <strong class="num"><?= count($materials) + count($sapMatched) ?></strong>
+            </div>
+            <div class="check-row">
+                <span>الأخطاء</span>
+                <strong class="num" style="color:<?= count($blockingWarnings) === 0 ? 'var(--brand)' : 'var(--danger-text)' ?>;"><?= count($blockingWarnings) === 0 ? '✓ 0' : count($blockingWarnings) ?></strong>
+            </div>
+            <div class="check-row">
+                <span>الاعتماد</span>
+                <strong style="color:<?= $isLocked ? 'var(--brand)' : 'var(--text-soft)' ?>;"><?= $isLocked ? '✓ معتمد' : 'مسودة' ?></strong>
+            </div>
         </div>
 
-        <div style="display:flex; flex-direction:column; gap:0.5rem;">
-            <a class="btn btn-primary btn-block" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">حساب كميات 2026 (12 ورقة)</a>
-            <a class="btn btn-secondary btn-block" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">حزمة التسليم الكاملة (7 نماذج)</a>
-            <a class="btn btn-secondary btn-block" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">بيان الأعمال PDF / طباعة</a>
+        <!-- D-09: زر واحد داخل بطاقة الجاهزية لتأكيد البنود الآلية (RN-040 §2.3) -->
+        <?php if (!$isLocked && $unverifiedBoqItems !== [] && Auth::can('orders.verify')): ?>
+            <div style="margin-bottom:0.65rem; padding-top:0.55rem; border-top:1px solid var(--border);">
+                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
+                    <?= Security::csrfField() ?>
+                    <button type="submit" class="btn btn-secondary btn-block">أكّد <?= Security::e(count($unverifiedBoqItems)) ?> بنود (D-09)</button>
+                </form>
+                <div style="text-align:center; margin-top:0.35rem;">
+                    <a href="javascript:void(0)" id="open-guided-review" class="action-link" style="font-size:0.8rem;">أو راجعها بجانب المصدر ↗</a>
+                </div>
+            </div>
+        <?php endif; ?>
+
+        <!-- الزر الأساسي الواحد (يتغير حسب الحالة: جهّز المقايسة ← اعتمد ← نزّل ملفات التسليم) -->
+        <div style="margin-top:0.5rem;">
+            <?php if ($isLocked): ?>
+                <a class="btn btn-primary btn-block" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=log')) ?>">نزّل ملفات التسليم</a>
+            <?php elseif ($boqItems === [] && Auth::can('orders.edit')): ?>
+                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/auto-prepare')) ?>" style="margin:0;">
+                    <?= Security::csrfField() ?>
+                    <button type="submit" class="btn btn-primary btn-block">جهّز المقايسة</button>
+                </form>
+            <?php elseif (Auth::can('orders.approve')): ?>
+                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/status')) ?>" style="margin:0;">
+                    <?= Security::csrfField() ?>
+                    <input type="hidden" name="to_status" value="approved">
+                    <input type="hidden" name="note" value="اعتماد وإصدار نسخة v<?= Security::e($versionNo) ?>">
+                    <button type="submit"
+                            class="btn btn-primary btn-block"
+                            <?= $approveBlockers > 0 ? 'disabled style="opacity:0.55; cursor:not-allowed;" title="أغلق الموانع المتبقية قبل الاعتماد"' : '' ?>>
+                        اعتمد
+                    </button>
+                </form>
+            <?php endif; ?>
         </div>
     </aside>
 </div>
+
+<!-- Shared single Decision Modal (avoids repeating a form/button per warning!) -->
+<?php if (!$isLocked): ?>
+<dialog id="decision-modal" style="border:1px solid var(--border); border-radius:14px; padding:1.2rem; width:min(92vw, 480px); background:var(--surface); color:var(--text); box-shadow:0 20px 48px rgba(0,0,0,0.25);">
+    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/decisions/add')) ?>" style="margin:0;">
+        <?= Security::csrfField() ?>
+        <input type="hidden" name="rule_code" id="dm-rule-code" value="">
+        <h3 style="margin:0 0 0.35rem; font-size:1rem;">تسجيل قرار موثّق — <span id="dm-rule-label" class="code"></span></h3>
+        <p id="dm-rule-title" class="form-hint" style="margin:0 0 0.75rem;"></p>
+        <div class="form-group" style="margin-bottom:0.85rem;">
+            <label class="form-label" for="dm-note">سبب القرار (يُسجّل باسمك وتاريخه)</label>
+            <input class="input" id="dm-note" type="text" name="decision_note" required placeholder="اكتب مبرر القرار الهندسي...">
+        </div>
+        <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('decision-modal').close()">إلغاء</button>
+            <button type="submit" class="btn btn-primary btn-sm">حفظ القرار</button>
+        </div>
+    </form>
+</dialog>
+<script>
+(function(){
+    var dlg = document.getElementById('decision-modal');
+    if (!dlg) return;
+    document.querySelectorAll('[data-open-decision]').forEach(function(el){
+        el.addEventListener('click', function(e){
+            e.preventDefault();
+            var code = el.getAttribute('data-open-decision') || '';
+            var title = el.getAttribute('data-decision-title') || '';
+            document.getElementById('dm-rule-code').value = code;
+            document.getElementById('dm-rule-label').textContent = code;
+            document.getElementById('dm-rule-title').textContent = title;
+            document.getElementById('dm-note').value = '';
+            if (typeof dlg.showModal === 'function') dlg.showModal();
+            document.getElementById('dm-note').focus();
+        });
+    });
+})();
+</script>
+<?php endif; ?>

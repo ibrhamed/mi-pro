@@ -1048,3 +1048,76 @@ input[type="file"].input::file-selector-button {
 @media (max-width: 640px) {
     .boq-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* ============================================================================
+   RN-040: Simplified Order Page (3-Card Review, Action Links, Quiet Confidence)
+   ============================================================================ */
+.rn040-header { margin-bottom: 0.85rem; }
+.rn040-crumb { font-size: 0.82rem; color: var(--faint); display: flex; gap: 0.4rem; margin-bottom: 0.25rem; }
+.rn040-card { margin-bottom: 1rem; }
+.rn040-compact-table th,
+.rn040-compact-table td { padding: 0.45rem 0.6rem; font-size: 0.88rem; }
+
+.conf-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    margin-left: 0.25rem;
+}
+.conf-a { background: var(--approved-bg); color: var(--approved-text); border: 1px solid var(--approved-border); }
+.conf-b { background: var(--ready-bg);    color: var(--ready-text);    border: 1px solid var(--ready-border); }
+.conf-c { background: var(--review-bg);   color: var(--review-text);   border: 1px solid var(--review-border); }
+
+.rn040-derived {
+    margin-top: 0.85rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    border: 1px solid var(--border);
+}
+.rn040-derived-title { font-weight: 700; font-size: 0.88rem; margin-bottom: 0.4rem; color: var(--text); }
+.rn040-eq-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.85rem; }
+
+.rn040-alert-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.rn040-alert-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    border-right: 4px solid var(--border-strong);
+    background: var(--surface);
+    flex-wrap: wrap;
+}
+.rn040-alert-row.is-blocker  { border-right-color: var(--sem-red); background: var(--danger-bg); }
+.rn040-alert-row.is-advisory { border-right-color: var(--sem-amber); }
+.rn040-alert-row.is-question { border-right-color: var(--sem-blue); }
+.rn040-alert-body { flex: 1 1 280px; min-width: 0; }
+.rn040-alert-head { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; font-size: 0.9rem; }
+.rn040-alert-msg { margin-top: 0.2rem; font-size: 0.83rem; }
+.rn040-alert-actions { display: flex; align-items: center; gap: 0.75rem; flex-shrink: 0; padding-top: 0.15rem; }
+
+.action-link {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--brand);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.action-link:hover { text-decoration: underline; }
+.action-link-muted { color: var(--text-soft); font-weight: 600; }
+
+.rn040-q-section { margin-top: 0.9rem; padding-top: 0.8rem; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 0.45rem; }
+.rn040-q-form { display: flex; align-items: center; gap: 0.35rem; margin: 0; flex-shrink: 0; }
+
+.rn040-fold { margin-top: 0.75rem; padding-top: 0.65rem; border-top: 1px dashed var(--border); }
+.rn040-fold > summary { cursor: pointer; font-weight: 700; font-size: 0.86rem; color: var(--text-muted); }

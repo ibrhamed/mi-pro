@@ -29,27 +29,71 @@ $lcDate = ' inputmode="numeric" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder
 $lcNum = ' inputmode="decimal"';
 ?>
             <!-- ========================================================= -->
-            <!-- TAB 6: التسليم والسجل (Delivery + Versions + Decisions + Log) -->
+            <!-- TAB 6: التسليم والسجل (RN-040 §2.4: جدول الإصدارات + مسودة) -->
             <!-- ========================================================= -->
-            <div class="sub-card">
+            <div class="sub-card" style="margin-bottom:1.1rem;">
                 <div class="section-toolbar" style="margin-bottom:0.75rem;">
                     <div>
-                        <h2 class="card-title">
-                            <?= $isLocked ? 'ملفات التسليم — النسخة المعتمدة (v' . $versionNo . ')' : 'ملفات التسليم — مسودة (عليها علامة «غير معتمدة»)' ?>
+                        <h2 class="card-title" style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                            <span>إصدارات وملفات التسليم</span>
+                            <?php if ($isLocked): ?>
+                                <span class="badge badge-approved">معتمد v<?= Security::e($versionNo) ?></span>
+                            <?php else: ?>
+                                <span class="badge badge-review">مسودة غير معتمدة (v<?= Security::e($versionNo) ?>)</span>
+                            <?php endif; ?>
                         </h2>
-                        <span class="form-hint">تصدير مباشر من البيانات المعتمدة بدون حسابات منفصلة.</span>
+                        <span class="form-hint">كل إصدار معتمد يحتفظ بإجمالياته وروابط تنزيله الرسمية؛ غير المعتمد يحمل علامة «مسودة».</span>
                     </div>
                 </div>
-                <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
-                    <a class="btn btn-primary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">ملف «حساب كميات عقد 2026» الرسمي (7 أوراق)</a>
-                    <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">بيان الأعمال PDF / للطباعة</a>
-                    <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">نموذج 155 + قائمة التدقيق (23) + بطاقة الموقع</a>
-                    <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/certificate')) ?>" target="_blank" rel="noopener">شهادة المقايسة والمستخلص (PDF)</a>
+
+                <div class="table-wrap">
+                    <table class="table rn040-compact-table">
+                        <thead>
+                            <tr>
+                                <th>الإصدار</th>
+                                <th>المعتمِد</th>
+                                <th>التاريخ</th>
+                                <th>إجمالي المقاول</th>
+                                <th>ملفات التسليم</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (!$isLocked): ?>
+                                <tr>
+                                    <td><span class="code">v<?= Security::e($versionNo) ?></span> <span class="badge badge-review">مسودة</span></td>
+                                    <td>—</td>
+                                    <td class="num"><?= Security::e(Helpers::formatDateTime((string)$order['updated_at'])) ?></td>
+                                    <td class="num"><?= Security::e(Helpers::formatMoney($contractorTotal)) ?></td>
+                                    <td>
+                                        <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">النموذج الرسمي</a>
+                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
+                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
+                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">معاينة 155</a>
+                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/certificate')) ?>" target="_blank" rel="noopener">الشهادة</a>
+                                    </td>
+                                </tr>
+                            <?php endif; ?>
+                            <?php foreach ($versions as $ver): ?>
+                                <tr>
+                                    <td><span class="code">v<?= Security::e((int)$ver['version_no']) ?></span> <span class="badge badge-approved">معتمد</span></td>
+                                    <td><?= Security::e((string)($ver['approver_name'] ?: '—')) ?></td>
+                                    <td class="num"><?= Security::e(Helpers::formatDateTime((string)$ver['approved_at'])) ?></td>
+                                    <td class="num"><?= Security::e(Helpers::formatMoney($ver['contractor_total'])) ?></td>
+                                    <td>
+                                        <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">النموذج الرسمي</a>
+                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
+                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
+                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">معاينة 155</a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
                 </div>
+
                 <?php if (is_array($approvalAuthority)): ?>
-                    <div style="margin-top:0.85rem; padding:0.65rem 0.85rem; border-radius:8px; background:var(--surface-2, #fafaf8); border:1px solid var(--border); font-size:0.86rem;">
-                        <strong>صلاحية الاعتماد (إجراء 3-2-2):</strong> <?= Security::e((string)$approvalAuthority['level']) ?>
-                        <span class="form-hint"> — <?= Security::e((string)$approvalAuthority['note']) ?></span>
+                    <div class="form-hint" style="margin-top:0.65rem;">
+                        <strong>صلاحية الاعتماد (3-2-2):</strong> <?= Security::e((string)$approvalAuthority['level']) ?> — <?= Security::e((string)$approvalAuthority['note']) ?>
                     </div>
                 <?php endif; ?>
             </div>
@@ -217,44 +261,6 @@ $lcNum = ' inputmode="decimal"';
                     </form>
                 <?php endif; ?>
             </div>
-
-            <?php if ($versions !== []): ?>
-                <div class="sub-card">
-                    <h3 class="card-title" style="margin-bottom:0.7rem;">الإصدارات المعتمدة (<?= Security::e(count($versions)) ?>)</h3>
-                    <div class="table-wrap">
-                        <table class="table">
-                            <thead>
-                                <tr>
-                                    <th>الإصدار</th>
-                                    <th>اعتمده</th>
-                                    <th>إجمالي المقاول</th>
-                                    <th>إجمالي الاستشاري</th>
-                                    <th>البنود</th>
-                                    <th>التاريخ</th>
-                                    <th>تنزيل</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php foreach ($versions as $ver): ?>
-                                    <tr>
-                                        <td><span class="code">v<?= Security::e((int)$ver['version_no']) ?></span></td>
-                                        <td><?= Security::e((string)($ver['approver_name'] ?: '—')) ?></td>
-                                        <td class="num"><?= Security::e(Helpers::formatMoney($ver['contractor_total'])) ?></td>
-                                        <td class="num"><?= Security::e(Helpers::formatMoney($ver['consultant_total'])) ?></td>
-                                        <td class="num"><?= Security::e((int)$ver['items_count']) ?></td>
-                                        <td class="num"><?= Security::e(Helpers::formatDateTime((string)$ver['approved_at'])) ?></td>
-                                        <td>
-                                            <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
-                                            ·
-                                            <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            <?php endif; ?>
 
             <?php if ($decisions !== []): ?>
                 <div class="sub-card">
