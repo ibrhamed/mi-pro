@@ -16,7 +16,150 @@ use MiPro\TrenchCalcEngine;
 /** @var array{scenario:string, status:string, notes:string}|null $typeScenario scenario of the type in the dictionary */
 $olapJob = $olapJob ?? null;
 $typeScenario = $typeScenario ?? null;
+
+// RN-056 §3: Load cached drawing_reader JSON (horus-asbuilt-review/1) when present — data-only, ZERO template math
+$readerCacheData = null;
+$woNoForCache = preg_replace('/[^0-9A-Za-z_-]/', '', (string)($order['wo_number'] ?? ''));
+if ($woNoForCache !== '') {
+    $cachePath = dirname(__DIR__, 3) . '/storage/reader_cache/' . $woNoForCache . '.json';
+    if (is_file($cachePath)) {
+        $rawCache = (string)file_get_contents($cachePath);
+        $rawCache = preg_replace('/^\xEF\xBB\xBF/', '', $rawCache) ?? $rawCache;
+        $decodedCache = json_decode($rawCache, true);
+        if (is_array($decodedCache) && ($decodedCache['schema'] ?? '') === 'horus-asbuilt-review/1') {
+            $readerCacheData = $decodedCache;
+        }
+    }
+}
 ?>
+            <?php if ($readerCacheData !== null): ?>
+                <?php
+                $rcSum   = $readerCacheData['network_summary'] ?? [];
+                $rcNodes = $rcSum['nodes'] ?? [];
+                $rcLv    = $rcSum['lv_ends_by_size'] ?? [];
+                $rcEnts  = $readerCacheData['entities'] ?? [];
+                ?>
+                <div class="sub-card" id="rn056-takeoff-viewer" style="border-right:4px solid var(--sem-teal); margin-bottom:1rem;">
+                    <div class="section-toolbar" style="margin-bottom:0.65rem;">
+                        <div>
+                            <h2 class="card-title" style="color:var(--navy);">عارض مخطط الأزبلت التفاعلي <span class="badge badge-approved num"><?= Security::e((string)($rcSum['total_segments'] ?? 0)) ?> نقطة</span></h2>
+                            <span class="form-hint">المصدر: قارئ المخطط المتجه (<code><?= Security::e((string)($readerCacheData['rule_version'] ?? 'drawing_reader')) ?></code>) · اضغط على أي نقطة لعرض القراءة والدليل</span>
+                        </div>
+                        <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center; font-size:0.78rem;">
+                            <span class="badge badge-neutral num">الإجمالي: <strong><?= Security::e((string)($rcSum['total_length_m'] ?? '—')) ?> م</strong></span>
+                            <span class="badge badge-ready num">محطات: <strong><?= Security::e((string)($rcNodes['substations_count'] ?? '—')) ?></strong></span>
+                            <span class="badge badge-approved num">كبائن: <strong><?= Security::e((string)($rcNodes['cabinets_count'] ?? '—')) ?></strong></span>
+                            <span class="badge badge-review num">مشكوك (B): <strong><?= Security::e((string)($rcSum['doubt_segments'] ?? '—')) ?></strong></span>
+                            <span class="badge badge-neutral num">70: <strong><?= Security::e((string)($rcLv['4x70']['terminations_rn038'] ?? '—')) ?></strong> · 185: <strong><?= Security::e((string)($rcLv['4x185']['terminations_rn038'] ?? '—')) ?></strong> · 300: <strong><?= Security::e((string)($rcLv['4x300']['terminations_rn038'] ?? '—')) ?></strong> · SP: <strong><?= Security::e((string)($rcNodes['joints_500'] ?? '—')) ?></strong></span>
+                        </div>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:minmax(0,2fr) minmax(260px,1fr); gap:0.85rem; align-items:start;">
+                        <div style="background:#0B1F3A; border-radius:14px; padding:0.6rem; position:relative; overflow:hidden;">
+                            <svg id="rn056-map-svg" viewBox="0 0 1000 620" style="width:100%; height:360px; display:block; background:radial-gradient(circle at 50% 50%, #12305A 0%, #0B1F3A 100%); border-radius:10px;" role="img" aria-label="خريطة مقاطع مخطط الأزبلت"></svg>
+                            <div style="display:flex; gap:0.85rem; flex-wrap:wrap; margin-top:0.5rem; font-size:0.74rem; color:#CBD5E1;">
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#E5484D;margin-left:4px;"></i>متوسط MV (500)</span>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#3B82F6;margin-left:4px;"></i>منخفض LV (300/185)</span>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#14B8A6;margin-left:4px;"></i>مؤكد</span>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;border:2px solid #F5A623;margin-left:4px;"></i>إطار عنبري = يحتاج مراجعة (doubt)</span>
+                            </div>
+                        </div>
+                        <div id="rn056-inspector" style="background:var(--surface-muted); border:1px solid var(--border); border-radius:14px; padding:0.85rem; min-height:220px;">
+                            <div style="font-weight:800; font-size:0.95rem; color:var(--navy); margin-bottom:0.4rem;">تفاصيل النقطة المحددة</div>
+                            <p id="rn056-ins-empty" class="form-hint" style="margin:0;">اضغط على أي نقطة في المخطط لعرض الطول، والسطح، وعدد الكابلات، والأطراف، والدليل الحرفي.</p>
+                            <div id="rn056-ins-body" style="display:none; font-size:0.84rem; line-height:1.7;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; margin-bottom:0.35rem;">
+                                    <strong id="rn056-ins-label" class="num" style="font-size:1.05rem;"></strong>
+                                    <span id="rn056-ins-badge" class="badge badge-neutral"></span>
+                                </div>
+                                <div>الطول والسطح: <strong id="rn056-ins-len" class="num"></strong> · الجهد/المقاس: <strong id="rn056-ins-volt" class="num"></strong></div>
+                                <div>الكابلات: <strong id="rn056-ins-cables" class="num"></strong></div>
+                                <div>الأطراف: <span id="rn056-ins-ends"></span></div>
+                                <div style="margin-top:0.4rem; padding:0.45rem 0.6rem; background:var(--surface); border-radius:8px; border:1px solid var(--border); font-size:0.78rem; color:var(--text-muted);" id="rn056-ins-ev"></div>
+                                <div style="display:flex; gap:0.45rem; margin-top:0.65rem;">
+                                    <button type="button" class="btn btn-primary btn-sm" id="rn056-btn-confirm" style="background:var(--sem-teal); color:#05332E; border:none;">✓ أكّد</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="rn056-btn-flag">صحّح (قريباً)</button>
+                                </div>
+                                <div id="rn056-ins-status" class="form-hint" style="margin-top:0.35rem;"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <script>
+                    (function () {
+                        var ents = <?= json_encode($rcEnts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+                        var svg = document.getElementById('rn056-map-svg');
+                        if (!svg || !Array.isArray(ents)) return;
+                        var NS = 'http://www.w3.org/2000/svg';
+                        var activeIdx = -1;
+                        var circles = [];
+                        ents.forEach(function (ent, idx) {
+                            var p = ent.payload || {};
+                            var pt = (p.points && p.points[0]) ? p.points[0] : [0.5, 0.5];
+                            var cx = Math.max(14, Math.min(986, pt[0] * 1000));
+                            var cy = Math.max(14, Math.min(606, pt[1] * 620));
+                            var len = Number(p.length || 1);
+                            var r = Math.max(4, Math.min(13, 3.5 + Math.sqrt(len) * 0.7));
+                            var fill = (p.voltage === 'MV') ? '#E5484D' : '#3B82F6';
+                            var c = document.createElementNS(NS, 'circle');
+                            c.setAttribute('cx', cx.toFixed(1));
+                            c.setAttribute('cy', cy.toFixed(1));
+                            c.setAttribute('r', r.toFixed(1));
+                            c.setAttribute('fill', fill);
+                            c.setAttribute('fill-opacity', '0.85');
+                            if (p.doubt) {
+                                c.setAttribute('stroke', '#F5A623');
+                                c.setAttribute('stroke-width', '2.4');
+                            } else {
+                                c.setAttribute('stroke', '#FFFFFF');
+                                c.setAttribute('stroke-width', '0.8');
+                            }
+                            c.style.cursor = 'pointer';
+                            c.addEventListener('click', function () { selectPoint(idx); });
+                            svg.appendChild(c);
+                            circles.push(c);
+                        });
+
+                        function selectPoint(idx) {
+                            activeIdx = idx;
+                            var ent = ents[idx];
+                            var p = ent.payload || {};
+                            document.getElementById('rn056-ins-empty').style.display = 'none';
+                            document.getElementById('rn056-ins-body').style.display = 'block';
+                            document.getElementById('rn056-ins-label').textContent = p.label || '—';
+                            var b = document.getElementById('rn056-ins-badge');
+                            b.textContent = p.doubt ? 'مشكوك (B)' : 'مؤكد من المخطط';
+                            b.className = 'badge ' + (p.doubt ? 'badge-review' : 'badge-approved');
+                            document.getElementById('rn056-ins-len').textContent = (p.length ?? '—') + ' م (' + (p.surface || '—') + ')';
+                            document.getElementById('rn056-ins-volt').textContent = (p.voltage || '—') + (p.size ? ' · ' + p.size : '');
+                            var cabTxt = String(p.cables ?? '—');
+                            if (p.lv_cables) cabTxt += ' + ' + p.lv_cables + ' (' + (p.lv_size || 'LV') + ')';
+                            document.getElementById('rn056-ins-cables').textContent = cabTxt;
+                            document.getElementById('rn056-ins-ends').textContent = (p.from || '—') + ' ← ' + (p.to || '—');
+                            document.getElementById('rn056-ins-ev').textContent = p.evidence || '—';
+                            document.getElementById('rn056-ins-status').textContent = '';
+                        }
+
+                        var btnOk = document.getElementById('rn056-btn-confirm');
+                        var btnFix = document.getElementById('rn056-btn-flag');
+                        if (btnOk) {
+                            btnOk.addEventListener('click', function () {
+                                if (activeIdx < 0) return;
+                                circles[activeIdx].setAttribute('fill', '#14B8A6');
+                                circles[activeIdx].setAttribute('stroke', '#FFFFFF');
+                                document.getElementById('rn056-ins-status').textContent = 'تم تعليم النقطة كمؤكدة بصرياً (الحفظ في القاعدة فور دمج Ultra للقارئ).';
+                            });
+                        }
+                        if (btnFix) {
+                            btnFix.addEventListener('click', function () {
+                                if (activeIdx < 0) return;
+                                document.getElementById('rn056-ins-status').textContent = 'قريباً — تعديل القراءة مباشرة يُفعّل مع دمج DrawingReaderService.';
+                            });
+                        }
+                        if (ents.length > 0) selectPoint(0);
+                    })();
+                    </script>
+                </div>
+            <?php endif; ?>
             <!-- Creative One-Click Smart Scenario BOQ Builder (بناء مقايسة كاملة بضغطة واحدة) -->
             <!-- 1.11 (USER_INPUT_AUDIT #8): only for an order WITHOUT attachments (with attachments the BOQ comes from them);
                  scenario preselected from the type dictionary, no guessed length / cables -->

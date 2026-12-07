@@ -122,6 +122,52 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
     <div class="rn040-main-col">
 
         <!-- =============================================================== -->
+        <!-- بطاقة «راجعت الأمر» (المراجع الآلي — RN-044 / RN-055 / RN-056)  -->
+        <!-- =============================================================== -->
+        <?php
+        $autoAudit = $autoAudit ?? null; // Contract for Ultra OrderAuditor::reconcile()
+        $auFixed   = is_array($autoAudit) ? ($autoAudit['fixed_count'] ?? '—') : '—';
+        $auDecide  = is_array($autoAudit) ? ($autoAudit['need_decision_count'] ?? '—') : '—';
+        $auNoSrc   = is_array($autoAudit) ? ($autoAudit['no_source_count'] ?? '—') : '—';
+        $auItems   = is_array($autoAudit) && is_array($autoAudit['items'] ?? null) ? $autoAudit['items'] : [];
+        ?>
+        <section class="sub-card rn040-card" style="border-right:4px solid var(--sem-teal); margin-bottom:0.85rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                <div>
+                    <h2 class="card-title" style="margin:0; font-size:1rem;">
+                        راجعت الأمر:
+                        <span class="badge badge-approved num" style="margin-right:0.35rem;">صحّحت <?= Security::e((string)$auFixed) ?></span>
+                        <span class="badge badge-review num">محتاج قرارك <?= Security::e((string)$auDecide) ?></span>
+                        <span class="badge badge-ready num">بدون مصدر <?= Security::e((string)$auNoSrc) ?></span>
+                    </h2>
+                    <span class="form-hint">
+                        <?= $autoAudit === null
+                            ? 'المراجع الآلي (OrderAuditor — RN-044): يعرض التصحيحات التلقائية (A) مع زر تراجع فور تفعيل المحرك من Ultra.'
+                            : 'كل تصحيح تلقائي قابل للتراجع وموثّق بمصدره ومعادلته.' ?>
+                    </span>
+                </div>
+            </div>
+            <?php if ($auItems !== []): ?>
+                <div style="margin-top:0.6rem; display:flex; flex-direction:column; gap:0.4rem;">
+                    <?php foreach ($auItems as $ai): ?>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.45rem 0.65rem; background:var(--surface-muted); border-radius:10px; font-size:0.83rem;">
+                            <span>
+                                <span class="conf-pill conf-<?= strtolower((string)($ai['tier'] ?? 'b')) ?>"><?= Security::e((string)($ai['tier'] ?? 'B')) ?></span>
+                                <strong><?= Security::e((string)($ai['summary'] ?? '')) ?></strong>
+                                <?php if (!empty($ai['source'])): ?>
+                                    <span class="form-hint">· المصدر: <?= Security::e((string)$ai['source']) ?></span>
+                                <?php endif; ?>
+                            </span>
+                            <?php if (!empty($ai['undo_url'])): ?>
+                                <a class="btn btn-secondary btn-sm" href="<?= Security::e((string)$ai['undo_url']) ?>">تراجع</a>
+                            <?php endif; ?>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <!-- =============================================================== -->
         <!-- البطاقة (أ): أعداد من المخطط والكميات الناتجة (RN-040 §2.3-أ)   -->
         <!-- =============================================================== -->
         <section class="sub-card rn040-card">

@@ -168,6 +168,50 @@ $onTrackPct   = (int)($pipeline['on_track_pct'] ?? 0);
     </div>
 </section>
 
+<?php
+// RN-057 (05:20 addition): Lifecycle pipeline strip above «عملي» (displays engine stages if provided, or real pipeline totals — ZERO invented numbers)
+$pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : [];
+?>
+<section class="card" style="padding:0.7rem 0.9rem; margin-bottom:1rem; overflow-x:auto;" aria-label="شريط دورة حياة الأوامر">
+    <div style="display:flex; gap:0.5rem; align-items:stretch; min-width:max-content;">
+        <?php if ($pipelineStages !== []): ?>
+            <?php foreach ($pipelineStages as $st): ?>
+                <a href="<?= Security::e(Helpers::url('/orders?status=' . urlencode((string)($st['key'] ?? '')))) ?>"
+                   style="text-decoration:none; color:inherit; background:var(--surface-muted); border:1px solid var(--border); border-radius:11px; padding:0.45rem 0.75rem; min-width:118px;">
+                    <div style="font-size:0.74rem; color:var(--text-soft); font-weight:700;"><?= Security::e((string)($st['label'] ?? '—')) ?></div>
+                    <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--navy);"><?= Security::e((string)($st['count'] ?? '—')) ?></div>
+                    <?php if (isset($st['overdue']) || isset($st['value_m'])): ?>
+                        <div class="num" style="font-size:0.7rem; color:var(--text-muted);">
+                            <?php if (isset($st['overdue'])): ?><span style="color:var(--sem-red);">متأخر <?= Security::e((string)$st['overdue']) ?></span><?php endif; ?>
+                            <?php if (isset($st['value_m'])): ?> · <?= Security::e((string)$st['value_m']) ?>م<?php endif; ?>
+                        </div>
+                    <?php endif; ?>
+                </a>
+            <?php endforeach; ?>
+        <?php else: ?>
+            <a href="<?= Security::e(Helpers::url('/orders')) ?>" style="text-decoration:none; color:inherit; background:var(--surface-muted); border:1px solid var(--border); border-radius:11px; padding:0.45rem 0.8rem;">
+                <div style="font-size:0.74rem; color:var(--text-soft); font-weight:700;">إجمالي الأوامر</div>
+                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--navy);"><?= Security::e($totalOrders) ?></div>
+            </a>
+            <a href="<?= Security::e(Helpers::url('/orders?filter=blockers')) ?>" style="text-decoration:none; color:inherit; background:var(--danger-bg); border:1px solid var(--danger-border); border-radius:11px; padding:0.45rem 0.8rem;">
+                <div style="font-size:0.74rem; color:var(--danger-text); font-weight:700;">موانع حرجة</div>
+                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--danger-text);"><?= Security::e($blockerCount) ?></div>
+            </a>
+            <a href="<?= Security::e(Helpers::url('/orders?filter=review')) ?>" style="text-decoration:none; color:inherit; background:var(--review-bg); border:1px solid var(--review-border); border-radius:11px; padding:0.45rem 0.8rem;">
+                <div style="font-size:0.74rem; color:var(--review-text); font-weight:700;">محتاج قرارك</div>
+                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--review-text);"><?= Security::e($needDecisionCount) ?></div>
+            </a>
+            <a href="<?= Security::e(Helpers::url('/orders?filter=ready')) ?>" style="text-decoration:none; color:inherit; background:var(--approved-bg); border:1px solid var(--approved-border); border-radius:11px; padding:0.45rem 0.8rem;">
+                <div style="font-size:0.74rem; color:var(--approved-text); font-weight:700;">جاهز للاعتماد</div>
+                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--approved-text);"><?= Security::e($readyCount) ?></div>
+            </a>
+            <div style="background:var(--surface-muted); border:1px dashed var(--border-strong); border-radius:11px; padding:0.45rem 0.8rem; display:flex; align-items:center;">
+                <span class="form-hint" style="margin:0;">تفصيل المراحل الـ 12 (العدد · المتأخر · القيمة بالملايين) يظهر تلقائياً عند تزويد <code>$pipeline['stages']</code> من أولاب (RN-057)</span>
+            </div>
+        <?php endif; ?>
+    </div>
+</section>
+
 <div class="today-search-bar">
     <input type="search" id="today-filter-input" class="input" placeholder="ابحث فوراً برقم أمر العمل أو الموقع أو القاعدة... (Ctrl+K)" autocomplete="off">
     <button type="button" class="btn btn-primary" style="min-height:44px;" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">
