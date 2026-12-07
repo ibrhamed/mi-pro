@@ -50,25 +50,31 @@ $extraOpenQs     = array_slice($openManualQs, 3);
 
 $approveBlockers = count($blockingWarnings) + count($blockingUnansweredQs) + count($unverifiedBoqItems);
 
-// Drawing counts & quiet derived equations (RN-040 §2.3-أ + §2.5)
-$lv70  = (int)($drawingCounts['lv_70_feeders'] ?? 0);
-$lv185 = (int)($drawingCounts['lv_185_feeders'] ?? 0);
-$lv300 = (int)($drawingCounts['lv_300_feeders'] ?? 0);
-$pillars = (int)($drawingCounts['pillars_count'] ?? 0);
-$spCnt = (int)($drawingCounts['mv_500_joints'] ?? 0);
-$mvTerms = (int)($drawingCounts['mv_500_terms'] ?? 0);
-$mvTests = (int)($drawingCounts['mv_tests_count'] ?? 0);
-$lvTotalFeeders = $lv70 + $lv185 + $lv300;
-$lvAllowRate = (float)($cableAllowances['rates']['lv_feeder_m'] ?? ($order['lv_allowance_m'] ?? 5.0));
+// RN-040 v2: القالب لا يحسب أي معادلة ولا يعرض 0 بثقة A — أي عدد بلا مصدر فعلي يظهر «—» + «لم يُستورد المخطط بعد» بثقة C
+$hasDrawingRow = static function (string $key) use ($drawingCounts): bool {
+    return isset($drawingCounts[$key]) && (int)$drawingCounts[$key] > 0;
+};
+$drawingRowMeta = static function (string $key, string $label, string $rule, string $activeSrc, string $activeTier) use ($drawingCounts, $hasDrawingRow): array {
+    $hasVal = $hasDrawingRow($key);
+    return [
+        'name'  => $key,
+        'label' => $label,
+        'val'   => $hasVal ? (string)(int)$drawingCounts[$key] : '',
+        'has'   => $hasVal,
+        'src'   => $hasVal ? $activeSrc : 'لم يُستورد المخطط بعد',
+        'tier'  => $hasVal ? $activeTier : 'C',
+        'rule'  => $rule,
+    ];
+};
 
 $drawingRows = [
-    ['name' => 'lv_70_feeders',  'label' => 'مغذيات LV 70 مم²',        'val' => $lv70,    'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-02 / RN-038'],
-    ['name' => 'lv_185_feeders', 'label' => 'مغذيات LV 185 مم²',       'val' => $lv185,   'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-02 / RN-038'],
-    ['name' => 'lv_300_feeders', 'label' => 'مغذيات LV 300 مم²',       'val' => $lv300,   'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-02 / RN-038'],
-    ['name' => 'pillars_count',  'label' => 'كبائن التوزيع الفرعية',    'val' => $pillars, 'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-01'],
-    ['name' => 'mv_500_joints',  'label' => 'لحامات MV 500 (SP)',       'val' => $spCnt,   'src' => 'رموز SP بالكروكي', 'tier' => 'A', 'rule' => 'K-03'],
-    ['name' => 'mv_500_terms',   'label' => 'نهايات MV 500',            'val' => $mvTerms, 'src' => 'الكروكي / SAP', 'tier' => 'A', 'rule' => 'K-04'],
-    ['name' => 'mv_tests_count', 'label' => 'اختبارات مسارات MV',       'val' => $mvTests, 'src' => 'المسارات / VLF+PD', 'tier' => 'B', 'rule' => 'K-07'],
+    $drawingRowMeta('lv_70_feeders',  'مغذيات LV 70 مم²',     'K-02 / RN-038', 'الكروكي / SAP',     'A'),
+    $drawingRowMeta('lv_185_feeders', 'مغذيات LV 185 مم²',    'K-02 / RN-038', 'الكروكي / SAP',     'A'),
+    $drawingRowMeta('lv_300_feeders', 'مغذيات LV 300 مم²',    'K-02 / RN-038', 'الكروكي / SAP',     'A'),
+    $drawingRowMeta('pillars_count',  'كبائن التوزيع الفرعية', 'K-01',          'الكروكي / SAP',     'A'),
+    $drawingRowMeta('mv_500_joints',  'لحامات MV 500 (SP)',    'K-03',          'رموز SP بالكروكي',  'A'),
+    $drawingRowMeta('mv_500_terms',   'نهايات MV 500',         'K-04',          'الكروكي / SAP',     'A'),
+    $drawingRowMeta('mv_tests_count', 'اختبارات مسارات MV',    'K-07',          'المسارات / VLF+PD', 'B'),
 ];
 
 // Map EVERY warning rule_code to its exact fix destination (RN-040 Acceptance: «كل تنبيه فيه زر يودي لمكان الحل»)
@@ -93,8 +99,7 @@ $warningFixTarget = static function (string $code) use ($orderId): array {
 
 $olapLabor = is_array($olapJob) && isset($olapJob['labor_cost']) && $olapJob['labor_cost'] !== null ? (float)$olapJob['labor_cost'] : null;
 $contractorTot = (float)($order['contractor_total'] ?? 0);
-$olapDiff = ($olapLabor !== null && $olapLabor > 0) ? round($contractorTot - $olapLabor, 2) : null;
-$olapDiffPct = ($olapDiff !== null && $olapLabor > 0) ? round(($olapDiff / $olapLabor) * 100.0, 1) : null;
+$allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
 ?>
 
 <div class="review-layout rn040-review">
@@ -107,7 +112,7 @@ $olapDiffPct = ($olapDiff !== null && $olapLabor > 0) ? round(($olapDiff / $olap
             <div class="section-toolbar" style="margin-bottom:0.65rem;">
                 <div>
                     <h2 class="card-title">أعداد من المخطط والكميات الناتجة</h2>
-                    <span class="form-hint">الأعداد المقروءة بقاعدة العقد مع مصدرها ومستوى الثقة — عدّل أي رقم واضغط «صحّح وأعد الحساب».</span>
+                    <span class="form-hint">الأعداد المقروءة من المحرك مع مصدرها ومستوى الثقة — عدّل أي رقم واضغط «صحّح وأعد الحساب».</span>
                 </div>
             </div>
 
@@ -132,7 +137,8 @@ $olapDiffPct = ($olapDiff !== null && $olapLabor > 0) ? round(($olapDiff / $olap
                                                type="text"
                                                inputmode="decimal"
                                                name="<?= Security::e($dr['name']) ?>"
-                                               value="<?= Security::e((string)$dr['val']) ?>"
+                                               value="<?= Security::e($dr['val']) ?>"
+                                               placeholder="—"
                                                dir="ltr"
                                                style="width:76px;"
                                                <?= $isLocked ? 'readonly' : '' ?>>
@@ -155,34 +161,31 @@ $olapDiffPct = ($olapDiff !== null && $olapLabor > 0) ? round(($olapDiff / $olap
                 <?php endif; ?>
             </form>
 
-            <!-- الكميات الناتجة بالمعادلة + ميزات MI PRO الهادئة (RN-040 §2.3-أ + §2.5) -->
+            <!-- قيم المحرك فقط (بلا أي حساب داخل القالب — RN-040 v2) -->
             <div class="rn040-derived">
-                <div class="rn040-derived-title">الكميات الناتجة بالمعادلة</div>
+                <div class="rn040-derived-title">مخرجات المحرك والمقارنات</div>
                 <ul class="rn040-eq-list">
-                    <li>
-                        <span class="conf-pill conf-a">A</span>
-                        <strong>نهايات LV (حسب الطرف الموصّل — RN-038):</strong>
-                        <span class="num">70: <?= Security::e($lv70) ?> · 185: <?= Security::e($lv185) ?> · 300: <?= Security::e($lv300) ?></span>
-                        ← سماح K-08: <span class="num"><?= Security::e($lvTotalFeeders) ?> × <?= Security::e(number_format($lvAllowRate, 0)) ?>م = <?= Security::e(number_format((float)($cableAllowances['lv_ends_m'] ?? ($lvTotalFeeders * $lvAllowRate)), 1)) ?>م</span>
-                        <span class="form-hint">(بلا رقم بند)</span>
-                    </li>
-                    <li>
-                        <span class="conf-pill conf-a">A</span>
-                        <strong>لحامات ونهايات MV 500:</strong>
-                        <span class="num">SP <?= Security::e($spCnt) ?>×2م + نهايات <?= Security::e($mvTerms) ?>×3م = <?= Security::e(number_format((float)($cableAllowances['sp_m'] ?? 0) + (float)($cableAllowances['mv_ends_m'] ?? 0), 1)) ?>م</span>
-                        · إجمالي السماحات: <strong class="num"><?= Security::e(number_format((float)($cableAllowances['total_allowance_m'] ?? 0), 1)) ?>م</strong>
-                    </li>
-                    <li>
-                        <span class="conf-pill conf-b">B</span>
-                        <strong>اختبارات MV (K-07):</strong>
-                        <span class="num"><?= Security::e($mvTests > 0 ? $mvTests : (int)floor($mvTerms / 2)) ?> مسار (VLF + PD)</span>
-                    </li>
+                    <?php if ($allowTotalM > 0): ?>
+                        <li>
+                            <span class="conf-pill conf-b">B</span>
+                            <strong>كشف السماحات من المحرك (K-08 — بلا رقم بند):</strong>
+                            وصلات LV: <span class="num"><?= Security::e((string)($cableAllowances['lv_joints'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['lv_ends_m'] ?? 0), 1)) ?>م</span>)
+                            · لحامات SP: <span class="num"><?= Security::e((string)($cableAllowances['sp_count'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['sp_m'] ?? 0), 1)) ?>م</span>)
+                            · نهايات 500: <span class="num"><?= Security::e((string)($cableAllowances['mv_500_ends'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['mv_ends_m'] ?? 0), 1)) ?>م</span>)
+                            ← الإجمالي: <strong class="num"><?= Security::e(number_format($allowTotalM, 1)) ?>م</strong>
+                        </li>
+                    <?php else: ?>
+                        <li>
+                            <span class="conf-pill conf-c">C</span>
+                            <span class="form-hint">لم تُحسب سماحات كابلات بعد (بانتظار استيراد المخطط أو بنود الوصلات).</span>
+                        </li>
+                    <?php endif; ?>
                     <?php if ($olapLabor !== null): ?>
                         <li>
                             <span class="conf-pill conf-a">A</span>
                             <strong>مقارنة أولاب (OLAP):</strong>
-                            أجور أولاب <span class="num"><?= Security::e(number_format($olapLabor, 2)) ?></span> مقابل المقايسة <span class="num"><?= Security::e(number_format($contractorTot, 2)) ?></span>
-                            (فارق <span class="num"><?= Security::e(($olapDiff >= 0 ? '+' : '') . number_format((float)$olapDiff, 2)) ?> ر.س / <?= Security::e((string)$olapDiffPct) ?>%</span>)
+                            أجور أولاب المسجّلة: <span class="num"><?= Security::e(number_format($olapLabor, 2)) ?> ر.س</span>
+                            · إجمالي المقايسة الحالي: <span class="num"><?= Security::e(number_format($contractorTot, 2)) ?> ر.س</span>
                         </li>
                     <?php endif; ?>
                     <?php if ($returnMatSuggestions !== [] || $discrepancies !== []): ?>
