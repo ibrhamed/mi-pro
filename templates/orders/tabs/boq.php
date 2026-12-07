@@ -4,320 +4,457 @@ declare(strict_types=1);
 use MiPro\Auth;
 use MiPro\CalculationEngine;
 use MiPro\CatalogRepository;
-use MiPro\DocumentRepository;
 use MiPro\Helpers;
-use MiPro\LifecycleRepository;
 use MiPro\Security;
-use MiPro\TrenchCalcEngine;
 
 // P1-8: price-list year of this order (from its contract), shown next to every unit price
 $boqYearInfo = CatalogRepository::priceYearInfo($order);
 $boqYearLabel = match ($boqYearInfo['source']) {
     'contract' => 'أسعار ' . $boqYearInfo['year'],
-    'unknown'  => 'سنة الأسعار غير معروفة (العقد مش معروف) — الأسعار المعروضة مؤقتة على 2026، حدّد عقد الأمر',
-    default    => 'أسعار ' . $boqYearInfo['year'] . ' (من حقل الأمر — أكّد العقد)',
+    'unknown'  => 'سنة الأسعار غير معروفة — حدّد عقد الأمر',
+    default    => 'أسعار ' . $boqYearInfo['year'],
 };
 ?>
-            <!-- ========================================================= -->
-            <!-- TAB 4: بيان الأعمال (Interactive Provenance + 935 Catalog) -->
-            <!-- ========================================================= -->
-            <div class="section-toolbar">
-                <div>
-                    <h2 class="card-title">بيان بالأعمال المنفذة (الإصدار v<?= Security::e($versionNo) ?> · محرك <?= Security::e(CalculationEngine::ENGINE_VERSION) ?>)</h2>
-                    <span class="form-hint">البنود المستخرجة آلياً تحتاج تأكيداً بشرياً قبل الاعتماد (قاعدة D-09). اضغط «المصدر» لعرض المعادلة.</span>
+<!-- ========================================================= -->
+<!-- TAB 4: بيان الأعمال (RN-040: تعديل بالضغط + قائمة ⋯ + ≤10 أزرار) -->
+<!-- ========================================================= -->
+<div class="section-toolbar">
+    <div>
+        <h2 class="card-title">بيان بالأعمال المنفذة <span class="badge badge-neutral num">v<?= Security::e($versionNo) ?></span></h2>
+        <span class="form-hint">
+            <?= $isLocked
+                ? 'النسخة معتمدة ومقفلة ضد التعديل المباشر.'
+                : 'اضغط على أي سطر لتعديل الكمية (Enter حفظ · Esc إلغاء) · الحذف من قائمة ⋯ أو مفتاح Delete.' ?>
+        </span>
+    </div>
+    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+        <?php if (!$isLocked && $boqItems !== [] && Auth::can('orders.edit')): ?>
+            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/reprice')) ?>" style="margin:0;">
+                <?= Security::csrfField() ?>
+                <button type="submit" class="btn btn-secondary btn-sm">إعادة تسعير (<?= Security::e(CatalogRepository::detectPriceYear($order)) ?>)</button>
+            </form>
+        <?php endif; ?>
+        <?php if (!$isLocked && ($finSummary['unverified_count'] ?? 0) > 0 && Auth::can('orders.verify')): ?>
+            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
+                <?= Security::csrfField() ?>
+                <button type="submit" class="btn btn-primary btn-sm">أكّد الكل (<?= Security::e((int)$finSummary['unverified_count']) ?>)</button>
+            </form>
+        <?php endif; ?>
+    </div>
+</div>
+
+<?php if ($isLocked): ?>
+    <div class="alert alert-info" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+        <span>هذه النسخة (v<?= Security::e($versionNo) ?>) <strong>معتمدة ومقفلة</strong>. لفتح إصدار جديد:</span>
+        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/new-version')) ?>" style="display:flex; gap:0.4rem; margin:0; flex-wrap:wrap;">
+            <?= Security::csrfField() ?>
+            <input class="input" type="text" name="reason" placeholder="سبب فتح الإصدار الجديد..." style="width:220px; padding:0.38rem 0.65rem;">
+            <button type="submit" class="btn btn-primary btn-sm">إنشاء إصدار v<?= Security::e($versionNo + 1) ?></button>
+        </form>
+    </div>
+<?php elseif (Auth::can('orders.edit')): ?>
+    <details class="sub-card rn040-add-fold" style="margin-bottom:0.85rem;">
+        <summary style="cursor:pointer; font-weight:700; color:var(--brand);">+ إضافة بند جديد من الكتالوج</summary>
+        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/add')) ?>" style="margin-top:0.75rem;">
+            <?= Security::csrfField() ?>
+            <div class="form-grid">
+                <div class="form-group full">
+                    <label class="form-label" for="catalog_search_box">بحث سريع في كتالوج العقد الموحد</label>
+                    <input class="input" type="search" id="catalog_search_box" placeholder="اكتب كود البند مثل 301010213 أو كلمة مثل حفر / كابل / بلاط..." autocomplete="off">
+                    <select class="select" id="contract_item_id" name="contract_item_id" style="margin-top:0.45rem;">
+                        <option value="0">— أو أدخل بنداً مخصصاً بالأسفل —</option>
+                        <?php foreach ($catalog as $ci): ?>
+                            <option value="<?= Security::e((int)$ci['id']) ?>">
+                                <?= Security::e((string)$ci['item_code']) ?> — <?= Security::e((string)$ci['description']) ?>
+                                (<?= Security::e((string)$ci['unit']) ?> | مقاول: <?= Security::e((string)$ci['contractor_price']) ?> / استشاري: <?= Security::e((string)$ci['consultant_price']) ?> ر.س)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
-                <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
-                    <?php if (!$isLocked && $boqItems !== [] && Auth::can('orders.edit')): ?>
-                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/reprice')) ?>" style="margin:0;">
-                            <?= Security::csrfField() ?>
-                            <button type="submit" class="btn btn-secondary btn-sm">إعادة تسعير حسب قائمة <?= Security::e(\MiPro\CatalogRepository::detectPriceYear($order)) ?></button>
-                        </form>
-                    <?php endif; ?>
-                    <?php if (!$isLocked && ($finSummary['unverified_count'] ?? 0) > 0 && Auth::can('orders.verify')): ?>
-                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
-                            <?= Security::csrfField() ?>
-                            <button type="submit" class="btn btn-primary btn-sm">تأكيد جميع البنود المستخرجة آلياً (<?= Security::e((int)$finSummary['unverified_count']) ?>)</button>
-                        </form>
-                    <?php endif; ?>
+                <div class="form-group">
+                    <label class="form-label" for="boq_qty">الكمية <span class="required">*</span></label>
+                    <input class="input" type="text" inputmode="decimal" id="boq_qty" name="quantity" dir="ltr" value="1" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="boq_notes">ملاحظات البند</label>
+                    <input class="input" type="text" id="boq_notes" name="notes" placeholder="اختياري...">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">سعر المقاول (اختياري)</label>
+                    <input class="input" type="text" inputmode="decimal" name="contractor_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">سعر الاستشاري (اختياري)</label>
+                    <input class="input" type="text" inputmode="decimal" name="consultant_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">كود بند مخصص</label>
+                    <input class="input" type="text" name="custom_code" dir="ltr" placeholder="مثال: SP-01">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">وصف البند المخصص + الوحدة</label>
+                    <div style="display:flex; gap:0.5rem;">
+                        <input class="input" type="text" name="custom_description" placeholder="وصف البند المخصص..." style="flex:1;">
+                        <input class="input" type="text" name="custom_unit" placeholder="الوحدة" value="EA" style="width:95px;">
+                    </div>
                 </div>
             </div>
-
-            <?php if ($isLocked): ?>
-                <div class="alert alert-info" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
-                    <span>هذه النسخة (v<?= Security::e($versionNo) ?>) <strong>معتمدة ومقفلة ضد التعديل المباشر</strong>. لإجراء تعديلات، افتح إصداراً جديداً مع توثيق السبب.</span>
-                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/new-version')) ?>" style="display:flex; gap:0.4rem; margin:0; flex-wrap:wrap;">
-                        <?= Security::csrfField() ?>
-                        <input class="input" type="text" name="reason" placeholder="سبب فتح الإصدار الجديد..." style="width:220px; padding:0.38rem 0.65rem;">
-                        <button type="submit" class="btn btn-primary btn-sm">إنشاء إصدار جديد v<?= Security::e($versionNo + 1) ?></button>
-                    </form>
-                </div>
-            <?php else: ?>
-                <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/add')) ?>">
-                    <?= Security::csrfField() ?>
-                    <div class="form-grid">
-                        <div class="form-group full">
-                            <label class="form-label" for="catalog_search_box">بحث سريع في كتالوج العقد الموحد (935 بند) ثم اختيار البند</label>
-                            <input class="input" type="search" id="catalog_search_box" placeholder="اكتب كود البند مثل 301010213 أو كلمة مثل حفر / كابل / بلاط / عداد..." autocomplete="off">
-                            <select class="select" id="contract_item_id" name="contract_item_id" style="margin-top:0.45rem;">
-                                <option value="0">— أو أدخل بنداً مخصصاً بالأسفل —</option>
-                                <?php foreach ($catalog as $ci): ?>
-                                    <option value="<?= Security::e((int)$ci['id']) ?>">
-                                        <?= Security::e((string)$ci['item_code']) ?> — <?= Security::e((string)$ci['description']) ?>
-                                        (<?= Security::e((string)$ci['unit']) ?> | مقاول: <?= Security::e((string)$ci['contractor_price']) ?> / استشاري: <?= Security::e((string)$ci['consultant_price']) ?> ر.س)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label" for="boq_qty">الكمية <span class="required">*</span></label>
-                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0.001" id="boq_qty" name="quantity" dir="ltr" value="1" required>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label" for="boq_notes">ملاحظات البند</label>
-                            <input class="input" type="text" id="boq_notes" name="notes" placeholder="اختياري...">
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">سعر المقاول (اختياري للتعديل)</label>
-                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="contractor_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">سعر الاستشاري (اختياري للتعديل)</label>
-                            <input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="consultant_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">كود بند مخصص</label>
-                            <input class="input" type="text" name="custom_code" dir="ltr" placeholder="مثال: SP-01">
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">وصف البند المخصص + الوحدة</label>
-                            <div style="display:flex; gap:0.5rem;">
-                                <input class="input" type="text" name="custom_description" placeholder="وصف البند المخصص..." style="flex:1;">
-                                <input class="input" type="text" name="custom_unit" placeholder="الوحدة" value="EA" style="width:95px;">
-                            </div>
-                        </div>
-                    </div>
-                    <div class="form-actions">
-                        <button type="submit" class="btn btn-primary">+ إضافة بند</button>
-                    </div>
-                </form>
-                <script>
-                (function () {
-                    var box = document.getElementById('catalog_search_box');
-                    var sel = document.getElementById('contract_item_id');
-                    if (!box || !sel) return;
-                    var timer = null;
-                    var apiBase = <?= json_encode(Helpers::url('/api/catalog/search'), JSON_UNESCAPED_SLASHES) ?>;
-                    box.addEventListener('input', function () {
-                        clearTimeout(timer);
-                        var q = box.value.trim();
-                        timer = setTimeout(function () {
-                            fetch(apiBase + '?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
-                                .then(function (r) { return r.json(); })
-                                .then(function (rows) {
-                                    if (!Array.isArray(rows)) return;
-                                    sel.innerHTML = '';
-                                    var def = document.createElement('option');
-                                    def.value = '0';
-                                    def.textContent = rows.length ? '— اختر من النتائج (' + rows.length + ') —' : '— لا توجد نتائج مطابقة —';
-                                    sel.appendChild(def);
-                                    rows.forEach(function (ci) {
-                                        var opt = document.createElement('option');
-                                        opt.value = String(ci.id);
-                                        opt.textContent = ci.item_code + ' — ' + ci.description + ' (' + ci.unit + ' | مقاول: ' + ci.contractor_price + ' / استشاري: ' + ci.consultant_price + ' ر.س)';
-                                        sel.appendChild(opt);
-                                    });
-                                    if (rows.length === 1) sel.selectedIndex = 1;
-                                })
-                                .catch(function () {});
-                        }, 180);
-                    });
-                })();
-                </script>
-            <?php endif; ?>
-
-            <?php if ($boqItems === []): ?>
-                <div class="empty-state" style="padding:1.75rem;">
-                    <h3>لا توجد بنود في بيان الأعمال بعد</h3>
-                    <p>أضف البنود من الكتالوج أعلاه أو احسبها تلقائياً من تبويب «حساب الكميات».</p>
-                </div>
-            <?php else: ?>
-                <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-top:1rem; margin-bottom:0.55rem;">
-                    <input class="input" type="search" id="boq-live-filter" placeholder="🔍 تصفية فورية لجدول بيان الأعمال (كود البند، الوصف، أو غير مؤكد)..." style="flex:1 1 260px;">
-                    <span class="form-hint" id="boq-filter-count">إجمالي البنود: <strong class="num"><?= Security::e(count($boqItems)) ?></strong></span>
-                </div>
-                <div class="table-wrap">
-                    <table class="table" id="boq-main-table">
-                        <thead>
-                            <tr>
-                                <th>م</th>
-                                <th>رقم البند</th>
-                                <th>الوصف</th>
-                                <th>الوحدة</th>
-                                <th>الكمية</th>
-                                <th>سعر المقاول</th>
-                                <th>إجمالي المقاول</th>
-                                <th>سعر الاستشاري</th>
-                                <th>إجمالي الاستشاري</th>
-                                <th>المصدر / المطابقة</th>
-                                <th>إجراءات</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($boqItems as $bIdx => $bi): ?>
-                                <?php
-                                $formId = 'boq-upd-' . (int)$bi['id'];
-                                $provId = 'prov-' . (int)$bi['id'];
-                                $matchMeta = Helpers::boqMatchMeta($bi);
-                                $srcLabel = match ((string)$bi['source']) {
-                                    'rules'      => 'حساب القواعد',
-                                    'calc_excel' => 'حساب الكميات',
-                                    'sap'        => 'SAP',
-                                    'ocr'        => 'OCR',
-                                    default      => 'يدوي',
-                                };
-                                ?>
-                                <tr>
-                                    <td class="num"><?= Security::e($bIdx + 1) ?></td>
-                                    <td><span class="code"><?= Security::e((string)$bi['item_code']) ?></span></td>
-                                    <td><?= Security::e((string)$bi['description']) ?></td>
-                                    <td><?= Security::e((string)$bi['unit']) ?></td>
-                                    <td>
-                                        <?php if ($isLocked): ?>
-                                            <span class="num"><?= Security::e((string)$bi['quantity']) ?></span>
-                                        <?php else: ?>
-                                            <form id="<?= Security::e($formId) ?>" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/' . (int)$bi['id'] . '/update')) ?>" style="margin:0;">
-                                                <?= Security::csrfField() ?>
-                                                <input type="hidden" name="notes" value="<?= Security::e((string)($bi['notes'] ?? '')) ?>">
-                                            </form>
-                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="text" inputmode="decimal" step="0.001" min="0.001" name="quantity" value="<?= Security::e((string)$bi['quantity']) ?>" dir="ltr">
-                                        <?php endif; ?>
-                                    </td>
-                                    <td>
-                                        <?php if ($isLocked): ?>
-                                            <span class="num"><?= Security::e(number_format((float)$bi['contractor_unit_price'], 2)) ?></span>
-                                        <?php else: ?>
-                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="text" inputmode="decimal" step="0.01" min="0" name="contractor_unit_price" value="<?= Security::e((string)$bi['contractor_unit_price']) ?>" dir="ltr">
-                                        <?php endif; ?>
-                                        <div class="muted" style="font-size:11px;" title="سنة قائمة الأسعار حسب عقد الأمر"><?= Security::e($boqYearLabel) ?></div>
-                                    </td>
-                                    <td class="num"><strong><?= Security::e(number_format((float)$bi['contractor_line_total'], 2)) ?></strong></td>
-                                    <td>
-                                        <?php if ($isLocked): ?>
-                                            <span class="num"><?= Security::e(number_format((float)$bi['consultant_unit_price'], 2)) ?></span>
-                                        <?php else: ?>
-                                            <input class="input input-compact" form="<?= Security::e($formId) ?>" type="text" inputmode="decimal" step="0.01" min="0" name="consultant_unit_price" value="<?= Security::e((string)$bi['consultant_unit_price']) ?>" dir="ltr">
-                                        <?php endif; ?>
-                                    </td>
-                                    <td class="num"><strong><?= Security::e(number_format((float)$bi['consultant_line_total'], 2)) ?></strong></td>
-                                    <td>
-                                        <?php
-                                        $vState = (string)($bi['verification_state'] ?? 'user_reviewed');
-                                        $vLabel = match ($vState) {
-                                            'auto_extracted'  => 'مستخرج آلياً',
-                                            'approved_locked' => 'مقفل بالاعتماد',
-                                            default           => 'مؤكّد بشرياً ✓',
-                                        };
-                                        $vClass = match ($vState) {
-                                            'auto_extracted'  => 'badge-review',
-                                            'approved_locked' => 'badge-approved',
-                                            default           => 'badge-ready',
-                                        };
-                                        ?>
-                                        <div style="display:flex; flex-direction:column; gap:0.25rem; align-items:flex-start;">
-                                            <span class="badge <?= Security::e($matchMeta['class']) ?>"><?= Security::e($matchMeta['label']) ?></span>
-                                            <span class="badge <?= Security::e($vClass) ?>"><?= Security::e($vLabel) ?></span>
-                                            <button type="button" class="btn btn-secondary btn-sm" style="font-size:0.75rem; padding:0.18rem 0.45rem; white-space:nowrap;" onclick="var el=document.getElementById('<?= Security::e($provId) ?>'); el.style.display=el.style.display==='none'?'table-row':'none';">
-                                                <?= Security::e($srcLabel) ?> ▾
-                                            </button>
-                                        </div>
-                                    </td>
-                                    <td>
-                                        <?php if ($isLocked): ?>
-                                            <span class="form-hint">مقفل</span>
-                                        <?php else: ?>
-                                            <div style="display:flex; gap:0.3rem; flex-wrap:wrap;">
-                                                <?php if ($vState === 'auto_extracted' && Auth::can('orders.verify')): ?>
-                                                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/' . (int)$bi['id'] . '/verify')) ?>" style="margin:0;">
-                                                        <?= Security::csrfField() ?>
-                                                        <button type="submit" class="btn btn-primary btn-sm">تأكيد</button>
-                                                    </form>
-                                                <?php endif; ?>
-                                                <button type="submit" form="<?= Security::e($formId) ?>" class="btn btn-secondary btn-sm">حفظ</button>
-                                                <?php if (Auth::can('orders.edit')): ?>
-                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/' . (int)$bi['id'] . '/delete')) ?>" style="margin:0;" onsubmit="return confirm('البند هيتأرشف (مش هيتمسح نهائياً). تكمل؟');">
-                                                    <?= Security::csrfField() ?>
-                                                    <input type="text" name="reason" maxlength="500" class="input input-compact" style="margin-bottom:0.2rem;" placeholder="سبب الحذف (اختياري)" aria-label="سبب الحذف (اختياري)">
-                                                    <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
-                                                </form>
-                                                <?php endif; ?>
-                                            </div>
-                                        <?php endif; ?>
-                                    </td>
-                                </tr>
-                                <tr id="<?= Security::e($provId) ?>" class="provenance-row" style="display:none;">
-                                    <td colspan="11">
-                                        <strong>مصدر ومعادلة الكمية:</strong>
-                                        <?= Security::e((string)($bi['notes'] ?: ('إدخال (' . $srcLabel . ') — الكمية ' . $bi['quantity'] . ' × سعر المقاول ' . $bi['contractor_unit_price']))) ?>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                        <tfoot>
-                            <tr class="totals-row">
-                                <td colspan="6"><strong>إجمالي المقاول قبل الضريبة (الخصم: <?= Security::e(Helpers::formatMoney($finSummary['deduction_amount'] ?? 0)) ?> · ضريبة <?= Security::e($finSummary['vat_rate'] ?? 15) ?>%: <?= Security::e(Helpers::formatMoney($finSummary['vat_amount'] ?? 0)) ?>)</strong></td>
-                                <td class="num"><strong><?= Security::e(number_format($contractorTotal, 2)) ?></strong></td>
-                                <td></td>
-                                <td class="num"><strong><?= Security::e(number_format($consultantTotal, 2)) ?></strong></td>
-                                <td colspan="2" class="num"><strong>الشامل: <?= Security::e(number_format((float)($finSummary['contractor_grand_total'] ?? 0), 2)) ?></strong></td>
-                            </tr>
-                        </tfoot>
-                    </table>
-                </div>
-                <script>
-                (function () {
-                    var inp = document.getElementById('boq-live-filter');
-                    var tbl = document.getElementById('boq-main-table');
-                    var cnt = document.getElementById('boq-filter-count');
-                    if (!inp || !tbl) return;
-                    inp.addEventListener('input', function () {
-                        var q = inp.value.trim().toLowerCase();
-                        var rows = tbl.querySelectorAll('tbody tr');
-                        var visible = 0;
-                        rows.forEach(function (tr) {
-                            if (tr.classList.contains('provenance-row')) return;
-                            var txt = (tr.textContent || '').toLowerCase();
-                            var show = (q === '' || txt.indexOf(q) !== -1);
-                            tr.style.display = show ? '' : 'none';
-                            if (show) visible++;
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm">+ إضافة بند</button>
+            </div>
+        </form>
+    </details>
+    <script>
+    (function () {
+        var box = document.getElementById('catalog_search_box');
+        var sel = document.getElementById('contract_item_id');
+        if (!box || !sel) return;
+        var timer = null;
+        var apiBase = <?= json_encode(Helpers::url('/api/catalog/search'), JSON_UNESCAPED_SLASHES) ?>;
+        box.addEventListener('input', function () {
+            clearTimeout(timer);
+            var q = box.value.trim();
+            timer = setTimeout(function () {
+                fetch(apiBase + '?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (rows) {
+                        if (!Array.isArray(rows)) return;
+                        sel.innerHTML = '';
+                        var def = document.createElement('option');
+                        def.value = '0';
+                        def.textContent = rows.length ? '— اختر من النتائج (' + rows.length + ') —' : '— لا توجد نتائج مطابقة —';
+                        sel.appendChild(def);
+                        rows.forEach(function (ci) {
+                            var opt = document.createElement('option');
+                            opt.value = String(ci.id);
+                            opt.textContent = ci.item_code + ' — ' + ci.description + ' (' + ci.unit + ' | مقاول: ' + ci.contractor_price + ' / استشاري: ' + ci.consultant_price + ' ر.س)';
+                            sel.appendChild(opt);
                         });
-                        if (cnt) cnt.innerHTML = 'البنود الظاهرة: <strong class="num">' + visible + '</strong>';
-                    });
-                })();
-                </script>
+                        if (rows.length === 1) sel.selectedIndex = 1;
+                    })
+                    .catch(function () {});
+            }, 180);
+        });
+    })();
+    </script>
+<?php endif; ?>
 
-                <?php if (($cableAllowances['total_allowance_m'] ?? 0) > 0): ?>
-                    <div class="sub-card" style="margin-top:1rem; border-right:4px solid var(--info, #1f4fb8);">
-                        <h3 class="card-title" style="margin-bottom:0.35rem;">كشف سماحات الكابلات والنهايات (حسب تعليمات المهندس — بلا رقم بند)</h3>
-                        <p class="form-hint" style="margin:0 0 0.6rem;">تنبيه الدليل: كمية تمديد الكابل المفوترة = المنفذ تماماً بلا سماحية؛ وتُعرض هذه السماحات للمراجعة الميدانية ومقارنة المستودع فقط.</p>
-                        <div style="display:flex; gap:1rem; flex-wrap:wrap; font-size:0.88rem;">
-                            <?php if (($cableAllowances['lv_ends_m'] ?? 0) > 0): ?>
-                                <span>سماح توصيلات LV (5م/وصلة): <strong class="num"><?= Security::e($cableAllowances['lv_ends_m']) ?> م</strong></span>
+<?php if ($boqItems === []): ?>
+    <div class="empty-state" style="padding:1.75rem;">
+        <h3>لا توجد بنود في بيان الأعمال بعد</h3>
+        <p>أضف البنود من «+ إضافة بند جديد» أعلاه أو جهّز المقايسة من تبويب «المراجعة».</p>
+    </div>
+<?php else: ?>
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.55rem;">
+        <input class="input" type="search" id="boq-live-filter" placeholder="تصفية فورية لجدول بيان الأعمال (الكود أو الوصف)..." style="flex:1 1 260px;">
+        <span class="form-hint" id="boq-filter-count">إجمالي البنود: <strong class="num"><?= Security::e(count($boqItems)) ?></strong> · <span class="badge badge-neutral"><?= Security::e($boqYearLabel) ?></span></span>
+    </div>
+
+    <div class="table-wrap">
+        <table class="table rn040-compact-table" id="boq-main-table">
+            <thead>
+                <tr>
+                    <th style="width:36px;">م</th>
+                    <th>رقم البند</th>
+                    <th>الوصف</th>
+                    <th>الوحدة</th>
+                    <th style="width:96px;">الكمية</th>
+                    <th>سعر المقاول</th>
+                    <th>إجمالي المقاول</th>
+                    <th>سعر الاستشاري</th>
+                    <th>إجمالي الاستشاري</th>
+                    <th>المصدر</th>
+                    <?php if (!$isLocked): ?><th style="width:36px;"></th><?php endif; ?>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($boqItems as $bIdx => $bi): ?>
+                    <?php
+                    $bid = (int)$bi['id'];
+                    $provId = 'prov-' . $bid;
+                    $matchMeta = Helpers::boqMatchMeta($bi);
+                    $srcTag = match ((string)$bi['source']) {
+                        'rules'      => 'قاعدة',
+                        'calc_excel' => 'حصر',
+                        'sap'        => 'SAP',
+                        'ocr'        => 'OCR',
+                        default      => 'يدوي',
+                    };
+                    $vState = (string)($bi['verification_state'] ?? 'user_reviewed');
+                    $provText = (string)($bi['notes'] ?: ($bi['source_ref'] ?? ('المصدر: ' . $srcTag)));
+                    ?>
+                    <tr class="boq-editable-row <?= $vState === 'auto_extracted' ? 'is-unverified' : '' ?>"
+                        tabindex="0"
+                        data-id="<?= Security::e($bid) ?>"
+                        data-code="<?= Security::e((string)$bi['item_code']) ?>"
+                        data-qty="<?= Security::e((string)$bi['quantity']) ?>"
+                        data-cprice="<?= Security::e((string)($bi['contractor_unit_price'] ?? '')) ?>"
+                        data-sprice="<?= Security::e((string)($bi['consultant_unit_price'] ?? '')) ?>"
+                        data-notes="<?= Security::e((string)($bi['notes'] ?? '')) ?>"
+                        data-vstate="<?= Security::e($vState) ?>"
+                        data-prov-id="<?= Security::e($provId) ?>">
+                        <td class="num"><?= Security::e($bIdx + 1) ?></td>
+                        <td>
+                            <span class="code"><?= Security::e((string)$bi['item_code']) ?></span>
+                            <?php if (($bi['price_source'] ?? 'contract') === 'external_supplier'): ?>
+                                <span class="badge badge-review" style="font-size:0.68rem;">مورد خارجي</span>
                             <?php endif; ?>
-                            <?php if (($cableAllowances['mv_ends_m'] ?? 0) > 0): ?>
-                                <span>سماح نهايات MV 500 (3م/نهاية): <strong class="num"><?= Security::e($cableAllowances['mv_ends_m']) ?> م</strong></span>
+                        </td>
+                        <td>
+                            <?= Security::e((string)$bi['description']) ?>
+                            <?php if ($vState === 'auto_extracted'): ?>
+                                <span class="badge badge-review" style="font-size:0.68rem; margin-right:0.25rem;" title="بانتظار التأكيد البشري (D-09)">D-09</span>
                             <?php endif; ?>
-                            <?php if (($cableAllowances['sp_m'] ?? 0) > 0): ?>
-                                <span>سماح لحامات SP (2م/نقطة × <?= Security::e($cableAllowances['sp_count']) ?>): <strong class="num"><?= Security::e($cableAllowances['sp_m']) ?> م</strong></span>
+                        </td>
+                        <td><?= Security::e((string)$bi['unit']) ?></td>
+                        <td class="boq-qty-cell num" title="<?= $isLocked ? '' : 'اضغط لتعديل الكمية (Enter حفظ · Esc إلغاء)' ?>">
+                            <span class="boq-qty-display"><strong><?= Security::e((string)$bi['quantity']) ?></strong></span>
+                        </td>
+                        <td class="num">
+                            <?= $bi['contractor_unit_price'] !== null ? Security::e(number_format((float)$bi['contractor_unit_price'], 2)) : '<span class="badge badge-error">NULL</span>' ?>
+                        </td>
+                        <td class="num"><strong><?= Security::e(number_format((float)$bi['contractor_line_total'], 2)) ?></strong></td>
+                        <td class="num">
+                            <?= $bi['consultant_unit_price'] !== null ? Security::e(number_format((float)$bi['consultant_unit_price'], 2)) : '—' ?>
+                        </td>
+                        <td class="num"><strong><?= Security::e(number_format((float)$bi['consultant_line_total'], 2)) ?></strong></td>
+                        <td>
+                            <span class="boq-src-tag" data-toggle-prov="<?= Security::e($provId) ?>" title="<?= Security::e($provText) ?>">
+                                <?= Security::e($srcTag) ?>
+                            </span>
+                            <?php if ($matchMeta['label'] !== 'تطابق كامل'): ?>
+                                <span class="badge <?= Security::e($matchMeta['class']) ?>" style="font-size:0.68rem;"><?= Security::e($matchMeta['label']) ?></span>
                             <?php endif; ?>
-                            <span>الإجمالي المرجعي للسماحات: <strong class="num"><?= Security::e($cableAllowances['total_allowance_m']) ?> م</strong></span>
-                        </div>
-                    </div>
-                <?php endif; ?>
+                        </td>
+                        <?php if (!$isLocked): ?>
+                            <td style="text-align:center;">
+                                <a href="javascript:void(0)" class="boq-row-menu" data-row-menu="<?= Security::e($bid) ?>" title="إجراءات السطر (تعديل / تأكيد / حذف)" aria-label="إجراءات السطر">⋯</a>
+                            </td>
+                        <?php endif; ?>
+                    </tr>
+                    <tr id="<?= Security::e($provId) ?>" class="provenance-row" style="display:none;">
+                        <td colspan="<?= $isLocked ? '10' : '11' ?>" class="form-hint" style="background:var(--surface-muted);">
+                            <strong>المصدر والمعادلة (<?= Security::e($srcTag) ?>):</strong> <?= Security::e($provText) ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+            <tfoot>
+                <tr class="totals-row">
+                    <td colspan="6"><strong>إجمالي المقاول قبل الضريبة (الخصم: <?= Security::e(Helpers::formatMoney($finSummary['deduction_amount'] ?? 0)) ?> · ضريبة <?= Security::e($finSummary['vat_rate'] ?? 15) ?>%: <?= Security::e(Helpers::formatMoney($finSummary['vat_amount'] ?? 0)) ?>)</strong></td>
+                    <td class="num"><strong><?= Security::e(number_format($contractorTotal, 2)) ?></strong></td>
+                    <td></td>
+                    <td class="num"><strong><?= Security::e(number_format($consultantTotal, 2)) ?></strong></td>
+                    <td colspan="<?= $isLocked ? '1' : '2' ?>" class="num"><strong>الشامل: <?= Security::e(number_format((float)($finSummary['contractor_grand_total'] ?? 0), 2)) ?></strong></td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <!-- Single Shared Hidden Forms + Tiny Row Popover (ZERO per-row buttons!) -->
+    <?php if (!$isLocked): ?>
+        <form id="boq-shared-update-form" method="post" action="" style="display:none;">
+            <?= Security::csrfField() ?>
+            <input type="hidden" name="quantity" id="bsu-qty">
+            <input type="hidden" name="contractor_unit_price" id="bsu-cprice">
+            <input type="hidden" name="consultant_unit_price" id="bsu-sprice">
+            <input type="hidden" name="notes" id="bsu-notes">
+        </form>
+        <form id="boq-shared-delete-form" method="post" action="" style="display:none;">
+            <?= Security::csrfField() ?>
+        </form>
+        <form id="boq-shared-verify-form" method="post" action="" style="display:none;">
+            <?= Security::csrfField() ?>
+        </form>
+
+        <div id="boq-row-popover" class="boq-popover" role="menu" style="display:none;">
+            <a href="javascript:void(0)" class="boq-pop-item" id="bpop-edit">تعديل الكمية (Enter)</a>
+            <?php if (Auth::can('orders.verify')): ?>
+                <a href="javascript:void(0)" class="boq-pop-item" id="bpop-verify" style="display:none; color:var(--brand); font-weight:700;">تأكيد البند (D-09) ✓</a>
             <?php endif; ?>
+            <a href="javascript:void(0)" class="boq-pop-item" id="bpop-prov">عرض المصدر والمعادلة</a>
+            <a href="javascript:void(0)" class="boq-pop-item" id="bpop-del" style="color:var(--danger-text);">حذف البند (Delete)</a>
+        </div>
+    <?php endif; ?>
 
+    <script>
+    (function () {
+        var inp = document.getElementById('boq-live-filter');
+        var tbl = document.getElementById('boq-main-table');
+        var cnt = document.getElementById('boq-filter-count');
+        var isLocked = <?= $isLocked ? 'true' : 'false' ?>;
+        var baseBoqUrl = <?= json_encode(Helpers::url('/orders/' . $orderId . '/boq/'), JSON_UNESCAPED_SLASHES) ?>;
+
+        if (inp && tbl) {
+            inp.addEventListener('input', function () {
+                var q = inp.value.trim().toLowerCase();
+                var rows = tbl.querySelectorAll('tbody tr.boq-editable-row');
+                var visible = 0;
+                rows.forEach(function (tr) {
+                    var txt = (tr.textContent || '').toLowerCase();
+                    var show = (q === '' || txt.indexOf(q) !== -1);
+                    tr.style.display = show ? '' : 'none';
+                    var pid = tr.getAttribute('data-prov-id');
+                    var pr = pid ? document.getElementById(pid) : null;
+                    if (pr && !show) pr.style.display = 'none';
+                    if (show) visible++;
+                });
+                if (cnt) cnt.innerHTML = 'البنود الظاهرة: <strong class="num">' + visible + '</strong>';
+            });
+        }
+
+        // Toggle provenance line when clicking the quiet source tag
+        document.querySelectorAll('[data-toggle-prov]').forEach(function (tag) {
+            tag.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var pr = document.getElementById(tag.getAttribute('data-toggle-prov'));
+                if (pr) pr.style.display = (pr.style.display === 'none' ? 'table-row' : 'none');
+            });
+        });
+
+        if (isLocked || !tbl) return;
+
+        var updForm = document.getElementById('boq-shared-update-form');
+        var delForm = document.getElementById('boq-shared-delete-form');
+        var verForm = document.getElementById('boq-shared-verify-form');
+        var pop     = document.getElementById('boq-row-popover');
+        var activeEditRow = null;
+        var activeMenuRow = null;
+
+        function cancelInlineEdit() {
+            if (!activeEditRow) return;
+            var cell = activeEditRow.querySelector('.boq-qty-cell');
+            if (cell) {
+                cell.innerHTML = '<span class="boq-qty-display"><strong>' + activeEditRow.getAttribute('data-qty') + '</strong></span>';
+            }
+            activeEditRow.classList.remove('is-editing');
+            activeEditRow = null;
+        }
+
+        function startInlineEdit(tr) {
+            if (!tr || tr === activeEditRow) return;
+            cancelInlineEdit();
+            closePopover();
+            activeEditRow = tr;
+            tr.classList.add('is-editing');
+            var cell = tr.querySelector('.boq-qty-cell');
+            if (!cell) return;
+            var curQty = tr.getAttribute('data-qty') || '1';
+            var ed = document.createElement('input');
+            ed.type = 'text';
+            ed.inputMode = 'decimal';
+            ed.dir = 'ltr';
+            ed.className = 'input input-compact num';
+            ed.style.width = '82px';
+            ed.value = curQty;
+            ed.addEventListener('click', function (e) { e.stopPropagation(); });
+            ed.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelInlineEdit();
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    var val = ed.value.trim();
+                    if (!val || parseFloat(val) <= 0) {
+                        cancelInlineEdit();
+                        return;
+                    }
+                    updForm.action = baseBoqUrl + tr.getAttribute('data-id') + '/update';
+                    document.getElementById('bsu-qty').value = val;
+                    document.getElementById('bsu-cprice').value = tr.getAttribute('data-cprice') || '0';
+                    document.getElementById('bsu-sprice').value = tr.getAttribute('data-sprice') || '0';
+                    document.getElementById('bsu-notes').value  = tr.getAttribute('data-notes') || '';
+                    updForm.submit();
+                }
+            });
+            cell.innerHTML = '';
+            cell.appendChild(ed);
+            ed.focus();
+            ed.select();
+        }
+
+        function deleteRow(tr) {
+            if (!tr) return;
+            var code = tr.getAttribute('data-code') || '';
+            if (!confirm('حذف البند ' + code + ' من بيان الأعمال؟')) return;
+            delForm.action = baseBoqUrl + tr.getAttribute('data-id') + '/delete';
+            delForm.submit();
+        }
+
+        function closePopover() {
+            if (pop) pop.style.display = 'none';
+            activeMenuRow = null;
+        }
+
+        tbl.querySelectorAll('tbody tr.boq-editable-row').forEach(function (tr) {
+            tr.addEventListener('click', function (e) {
+                if (e.target.closest('.boq-row-menu') || e.target.closest('[data-toggle-prov]')) return;
+                startInlineEdit(tr);
+            });
+            tr.addEventListener('keydown', function (e) {
+                if (activeEditRow === tr) return;
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    startInlineEdit(tr);
+                } else if (e.key === 'Delete') {
+                    e.preventDefault();
+                    deleteRow(tr);
+                }
+            });
+        });
+
+        tbl.querySelectorAll('.boq-row-menu').forEach(function (trigger) {
+            trigger.addEventListener('click', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                var tr = trigger.closest('tr.boq-editable-row');
+                if (!tr || !pop) return;
+                if (activeMenuRow === tr && pop.style.display === 'block') {
+                    closePopover();
+                    return;
+                }
+                activeMenuRow = tr;
+                var bVer = document.getElementById('bpop-verify');
+                if (bVer) {
+                    bVer.style.display = (tr.getAttribute('data-vstate') === 'auto_extracted') ? 'block' : 'none';
+                }
+                var rect = trigger.getBoundingClientRect();
+                pop.style.top  = (window.scrollY + rect.bottom + 4) + 'px';
+                pop.style.left = Math.max(12, window.scrollX + rect.left) + 'px';
+                pop.style.display = 'block';
+            });
+        });
+
+        if (pop) {
+            document.getElementById('bpop-edit').addEventListener('click', function () {
+                var r = activeMenuRow; closePopover(); startInlineEdit(r);
+            });
+            var bVer = document.getElementById('bpop-verify');
+            if (bVer) {
+                bVer.addEventListener('click', function () {
+                    if (!activeMenuRow) return;
+                    verForm.action = baseBoqUrl + activeMenuRow.getAttribute('data-id') + '/verify';
+                    verForm.submit();
+                });
+            }
+            document.getElementById('bpop-prov').addEventListener('click', function () {
+                if (!activeMenuRow) return;
+                var pr = document.getElementById(activeMenuRow.getAttribute('data-prov-id'));
+                if (pr) pr.style.display = (pr.style.display === 'none' ? 'table-row' : 'none');
+                closePopover();
+            });
+            document.getElementById('bpop-del').addEventListener('click', function () {
+                var r = activeMenuRow; closePopover(); deleteRow(r);
+            });
+            document.addEventListener('click', function (e) {
+                if (!e.target.closest('#boq-row-popover') && !e.target.closest('.boq-row-menu')) {
+                    closePopover();
+                }
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') { closePopover(); cancelInlineEdit(); }
+            });
+        }
+    })();
+    </script>
+<?php endif; ?>

@@ -1121,3 +1121,54 @@ input[type="file"].input::file-selector-button {
 
 .rn040-fold { margin-top: 0.75rem; padding-top: 0.65rem; border-top: 1px dashed var(--border); }
 .rn040-fold > summary { cursor: pointer; font-weight: 700; font-size: 0.86rem; color: var(--text-muted); }
+
+/* RN-040 BOQ Inline Edit & Quiet Source Tag */
+.boq-editable-row { cursor: pointer; transition: background 0.12s ease; }
+.boq-editable-row:hover { background: var(--surface-muted); }
+.boq-editable-row.is-editing { background: var(--brand-soft); }
+.boq-editable-row:focus { outline: 2px solid var(--brand-line); outline-offset: -2px; }
+
+.boq-src-tag {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.1rem 0.42rem;
+    border-radius: 6px;
+    background: var(--surface-muted);
+    color: var(--text-soft);
+    border: 1px solid var(--border);
+    cursor: help;
+    white-space: nowrap;
+}
+.boq-row-menu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    color: var(--text-soft);
+    font-size: 1.1rem;
+    font-weight: 800;
+    text-decoration: none;
+}
+.boq-row-menu:hover { background: var(--border); color: var(--text); text-decoration: none; }
+.boq-popover {
+    position: absolute;
+    z-index: 80;
+    min-width: 175px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 0.3rem;
+}
+.boq-pop-item {
+    display: block;
+    padding: 0.42rem 0.65rem;
+    border-radius: 7px;
+    font-size: 0.84rem;
+    color: var(--text);
+    text-decoration: none;
+}
+.boq-pop-item:hover { background: var(--surface-muted); text-decoration: none; }
