@@ -7,6 +7,7 @@ use MiPro\CatalogRepository;
 use MiPro\DocumentRepository;
 use MiPro\Helpers;
 use MiPro\LifecycleRepository;
+use MiPro\MaterialCatalog;
 use MiPro\Security;
 use MiPro\TrenchCalcEngine;
 ?>
@@ -44,20 +45,10 @@ use MiPro\TrenchCalcEngine;
                             <?php foreach ($frameMatRows as $mIdx => $mat): ?>
                                 <?php
                                 $mCode   = trim((string)($mat['material_code'] ?? ''));
-                                $mDesc   = strtoupper(trim((string)($mat['description'] ?? '')));
-                                $rawUnit = trim((string)($mat['unit'] ?? ''));
-                                if ($rawUnit === '' || $rawUnit === 'عدد' || strtoupper($rawUnit) === 'EA') {
-                                    if (str_starts_with($mDesc, 'CABLE') || str_starts_with($mDesc, 'COND') || str_starts_with($mCode, '8111') || str_starts_with($mCode, '8113') || str_starts_with($mCode, '8114')) {
-                                        $dispUnit = 'متر (M)';
-                                    } elseif (str_starts_with($mDesc, 'TERM KIT') || str_starts_with($mDesc, 'SPLICE KIT') || str_starts_with($mDesc, 'JOINT KIT') || str_starts_with($mCode, '8121')) {
-                                        $dispUnit = 'طقم (KIT)';
-                                    } else {
-                                        $dispUnit = $rawUnit !== '' ? $rawUnit : '—';
-                                    }
-                                } else {
-                                    $dispUnit = $rawUnit;
-                                }
-                                $grpCode = trim((string)($mat['group_code'] ?? $mat['material_group'] ?? '')) ?: '—';
+                                // group code + unit come from the owner's materials catalog by material code (never from the description)
+                                $cat      = MaterialCatalog::lookup($mCode);
+                                $dispUnit = $cat['unit'] ?? '—';
+                                $grpCode  = $cat['group_code'] ?? '—';
                                 // H3 (RN-061 §4): EXEC comes ONLY from drawing reader (horus-asbuilt-review/1), NEVER from SAP net_qty
                                 $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
                                 $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
@@ -73,9 +64,12 @@ use MiPro\TrenchCalcEngine;
                                 <tr>
                                     <td class="num" style="text-align:center;"><?= Security::e($mIdx + 1) ?></td>
                                     <td class="num" style="text-align:center; font-weight:700;"><?= Security::e($mCode ?: '—') ?></td>
-                                    <td class="num" style="text-align:center; color:#475569;"><?= Security::e($grpCode) ?></td>
+                                    <td class="num<?= $cat === null ? ' rn061-cell-blue' : '' ?>" style="text-align:center; color:#475569;">
+                                        <?= Security::e($grpCode) ?>
+                                        <?php if ($cat === null): ?><span class="rn061-cell-note"><?= Security::e(MaterialCatalog::NOT_FOUND_NOTE) ?></span><?php endif; ?>
+                                    </td>
                                     <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
-                                    <td style="text-align:center;"><?= Security::e($dispUnit) ?></td>
+                                    <td class="<?= $cat === null ? 'rn061-cell-blue' : '' ?>" style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                     <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
                                     <td class="num" style="text-align:center; background:#F8FAFC;" title="من SAP / كشف الأمر (للقراءة فقط)"><?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?></td>
                                     <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;">
