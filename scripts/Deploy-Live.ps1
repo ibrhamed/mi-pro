@@ -54,6 +54,11 @@ $sha = (Git-Dev rev-parse --verify --quiet "$Commit^{commit}")
 if (-not $sha) { Refuse "unknown commit '$Commit'" }
 $sha = $sha.Trim()
 
+# The live copy must be the ROOT of its own worktree: it sits inside D:\mi-pro, so with a lost or broken live\.git
+# every "git -C <live>" would silently climb up to the dev repository (and the checkout below would hit it).
+$liveTop = "$(Git-Live rev-parse --show-toplevel)".Trim() -replace '/', '\'
+if ($liveTop.TrimEnd('\') -ne $LiveRoot) { Refuse "$LiveRoot is not the root of its own worktree (git sees '$liveTop')" }
+
 # The live copy must be a worktree of the same repository.
 $devCommon  = (Resolve-Path -LiteralPath (Join-Path $DevRoot (Git-Dev rev-parse --git-common-dir).Trim())).Path
 $liveCommonRaw = (Git-Live rev-parse --git-common-dir).Trim()

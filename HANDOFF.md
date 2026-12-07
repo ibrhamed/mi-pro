@@ -19,6 +19,8 @@
 - **اللينك العام شغال** (المالك مشغّل `cloudflared`، وقفله بيقفل اللينك). العنوان من `http://127.0.0.1:20241/quicktunnel`. اتفحص من غير دخول: الصفحات المحمية = 302.
 - **GitHub اتعمل:** `github.com/ibrhamed/mi-pro` (Private)، 327 ملف، commit واحد من `75e5eda`. **ده استثناء بموافقة المالك من «git push ممنوع»** للمرة دي بس، من فولدر منفصل، و`D:\mi-pro` من غير remote. أي رفع تاني محتاج موافقة جديدة.
 - **تنظيم الفولدرات اتعمل (15:45):** كل حاجة تحت `D:\mi-pro\_workspace\` (`live` · `ui` · `reader` · `deploy-ui` · `backups` · `inbox` · `bridge`). المهمتين المجدولتين ورابط Laragon اتحدثوا. باك أب قبل النقل `storage/backups/mi_pro_before_workspace_move_20261207_154317.sql`. **راجع `storage\backups\scheduler.log` بعد 02:00** (أول تشغيل للنسخ المجدول من المكان الجديد).
+- **⚠ `_workspace\` فيه الباك أب والـ inbox والجسر، وهو متجاهل في git:** أي `git clean -x` أو `-X` هيمسحه نهائي، و`git stash --all` هيسحبه. ممنوع.
+- **تقارير `migration011_mi_pro_apply.md` مرجع للاختبارات:** أي إعادة تشغيل لـ 011 بتكتب فوقه. تقرير إعادة الدفعة 2 محفوظ في `migration011_mi_pro_apply_batch2_rerun.md`.
 - **رجوع النقل (لو لزم):** وقّف 8085، و`git worktree move` بالعكس، ورجّع مسار المهمتين والرابط.
 - **الخطوة الجاية بالظبط:** الدفعة 3 (B-005 في ملف الجسر `_workspace\bridge\BRIDGE.md` وROADMAP).
 - **قرارات مستنية المالك:** `docs/reports/order172_owner_decisions_batch2_spec.md` §4 (فايض نهايات LV، أطوال كابل 300 و≤185، 304010201، الرقم المتوقع لـ172، التصريح المكرر).

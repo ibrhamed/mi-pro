@@ -122,6 +122,9 @@ if ($Mode -eq 'apply') {
     $dirty = @(& git -C $root status --porcelain -- src scripts database templates public config tools)
     if ($LASTEXITCODE -ne 0) { throw "Refused: git status failed in $root (exit $LASTEXITCODE) - cannot prove the batch commit is the running code." }
     if ($dirty.Count -gt 0) { throw "Refused: uncommitted changes in the code folders of $root - the batch commit would not be the code that runs:`n$($dirty -join "`n")" }
+    # the live copy sits inside this repository: without its own .git, "git -C" would answer for the dev tree
+    $liveTop = "$(& git -C $LiveRoot rev-parse --show-toplevel)".Trim() -replace '/', '\'
+    if ($liveTop.TrimEnd('\') -ne "$LiveRoot".TrimEnd('\')) { throw "Refused: $LiveRoot is not the root of its own worktree (git sees '$liveTop')." }
     $livePrev = "$(& git -C $LiveRoot rev-parse HEAD)".Trim()
     if ($LASTEXITCODE -ne 0 -or $livePrev -eq '') { throw "Refused: cannot read the live copy's commit ($LiveRoot)." }
 }
