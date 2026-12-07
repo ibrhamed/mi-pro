@@ -94,7 +94,10 @@ $pendingSteps = @(
     # batch 2 (owner 2026-12-07): archive the 4 test lines of order 252042997 - like 017, its --dry-run runs in 2d only
     'database\migrations\018_archive_test_rows_order4.php',
     # batch 2 (owner 2026-12-07): users.disabled_at + login_throttle, the 4 trial accounts disabled
-    'database\migrations\019_account_lock_login_throttle.php'
+    'database\migrations\019_account_lock_login_throttle.php',
+    # batch 3 (owner 2026-12-07): earthing questions Q-12 / Q-12B + the owner's answers on order 172 - written for the
+    # state of live mi_pro (no --dry-run entry here, like 017: its --dry-run runs in 2d on the clone, $notYetLive)
+    'database\migrations\020_earthing_questions_order172.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -119,7 +122,7 @@ $pendingSteps = @(
 #   Batch 2 was applied to live mi_pro on 2026-12-07 15:11 (docs\reports\batch2_mi_pro_apply.md): 011 and 017-019 are
 #   removed from this list - the clone carries them, so they only re-run for idempotency. Their first-apply dry-runs on
 #   the clone stay recorded in docs\reports\migration01*_mipro_test_dryrun.md.
-$notYetLive = @()
+$notYetLive = @('database\migrations\020_earthing_questions_order172.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

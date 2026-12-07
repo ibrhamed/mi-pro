@@ -32,7 +32,11 @@
 #   4c. migration 019 (owner: users.disabled_at + login_throttle, the trial accounts engineer1 / reviewer1 / approver1 /
 #      finance1 disabled - never deleted)
 #   5. scripts\recalc_all.php --apply (same gates; a gate on 172 needs -Reasons with expected_before / expected_after)
-#   -HorusFile is a batch-1 parameter only (batch 2 reads no review file).
+#   -HorusFile is a batch-1 parameter only (batches 2 and 3 read no review file).
+#
+# Batch 3 (earthing, owner 2026-12-07), same frame: one step, migration 020 (site questions Q-12 / Q-12B + the owner's
+#   answers 9 / 5 on order 262089911). GATE money: 172 = 1,099,961.74 / 74,293.66 before, 1,093,923.74 / 73,848.46
+#   after; GATE scope: no other order changes totals or status. No recalc_all (nothing else is recalculated).
 #
 #   dryrun : the target is mipro_preapply = a FRESH copy of mi_pro: byte-exact mysqldump of mi_pro (read only) restored
 #            into the check schema and compared table by table, then mipro_preapply loaded from that same verified file.
@@ -68,7 +72,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2')]
+    [ValidateSet('1', '2', '3')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -96,8 +100,8 @@ $confirmText = 'APPLY-MI_PRO'
 $horusWo  = '262089911'
 $horusSha = '7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d'
 
-if (-not $Batch) { throw 'Choose -Batch 1 or -Batch 2.' }
-$usesHorusFile = ($Batch -eq '1')   # batch 2 reads no review file (the -HorusFile parameter is ignored)
+if (-not $Batch) { throw 'Choose -Batch 1, 2 or 3.' }
+$usesHorusFile = ($Batch -eq '1')   # batches 2 / 3 read no review file (the -HorusFile parameter is ignored)
 if (-not $Mode) { throw 'Choose -Mode dryrun or -Mode apply.' }
 if ($Mode -eq 'apply' -and $Confirm -cne $confirmText) {
     throw "Refused: apply mode changes the LIVE database $liveDb. Re-run with -Confirm `"$confirmText`" (exact text)."
@@ -144,7 +148,7 @@ $dbTag = $targetDb.ToLower()
 $state = [ordered]@{
     mode = $Mode; db = $targetDb; source_db = $liveDb; cloned_at = $null
     title = $(if ($Mode -eq 'apply') { "Batch $Batch - apply on the live DB" } else { "Batch $Batch - dry run on a fresh copy of the live DB ($copyDb)" })
-    steps_source = $(if ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
+    steps_source = $(if ($Batch -eq '3') { 'Batch 3 steps (scripts\apply_batch.ps1): migration 020 (earthing site questions + the owner answers on order 262089911).' } elseif ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
     focus_orders = $(if ($Batch -eq '1') { @(172, 74) } else { @(172, 74, 173, 4) })
     started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
     log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
@@ -302,6 +306,10 @@ try {
             @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
+    } elseif ($Batch -eq '3') {
+        $steps = @(
+            @{ name = 'migration 020'; file = 'database\migrations\020_earthing_questions_order172.php'; args = @() }
+        )
     } else {
         $steps = @(
             @{ name = 'migration 011 (re-run)'; file = 'database\migrations\011_site_answer_rows.php'; args = @() },
@@ -315,7 +323,8 @@ try {
     # the steps (else nothing is applied) and after every step (else the batch stops there - FAILED, full rollback on
     # live). 'changedBy' = the one step that moves them (018 archives the 4 test lines): from that step on the expected
     # figures are 'then'. Read straight from the target DB.
-    $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; totals = '4573617.02 / 548819.91'; changedBy = 'migration 018'; then = '4573114.02 / 548773.69' }) } else { @() })
+    $moneyNeutral = $(if ($Batch -eq '2') { @(@{ id = 4; wo = '252042997'; totals = '4573617.02 / 548819.91'; changedBy = 'migration 018'; then = '4573114.02 / 548773.69' }) }
+        elseif ($Batch -eq '3') { @(@{ id = 172; wo = '262089911'; totals = '1099961.74 / 74293.66'; changedBy = 'migration 020'; then = '1093923.74 / 73848.46' }) } else { @() })
     $readTotal = {
         param([int]$oid)
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
@@ -326,12 +335,13 @@ try {
     # or status differ from before the steps stops the batch (#4: status here, its totals by the money gate above and by
     # migration 018). Empty list = gate off (batch 1).
     $readOthers = {
-        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id = 4, 'money-gate', contractor_total), IF(id = 4, 'money-gate', consultant_total) FROM work_orders WHERE id <> 172 ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        $moneyGated = $(if ($Batch -eq '2') { 4 } else { 0 })   # the order whose totals the money gate follows instead
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id = $moneyGated, 'money-gate', contractor_total), IF(id = $moneyGated, 'money-gate', consultant_total) FROM work_orders WHERE id <> 172 ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
         return , $v
     }
     $othersBefore = $null
-    if ($Batch -eq '2') {
+    if ($Batch -ne '1') {
         $othersBefore = & $readOthers
         Write-Log "GATE scope: $($othersBefore.Count) orders other than #172 recorded before the steps"
     }

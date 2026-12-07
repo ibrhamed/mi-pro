@@ -102,6 +102,15 @@ final class SmartSuggestionEngine
     }
 
     /**
+     * An SAP material description (upper-case) that is a ring main unit. A «CPT SET FOR SRMU» (control power transformer
+     * set, material 7110090) is an accessory of the unit, not a unit. Shared by the suggestion engine and Q-09 / Q-12.
+     */
+    public static function isRmuMaterial(string $descUpper): bool
+    {
+        return (str_contains($descUpper, 'RMU') || str_contains($descUpper, 'RING MAIN')) && !str_contains($descUpper, 'CPT SET');
+    }
+
+    /**
      * An SAP material line that is low-voltage cable: LV cable material codes (8111005 / 8111006 / 8111007, as in
      * RulesEngine V-20/V-21), or a CABLE description with an LV marker (1KV / 600V / 4X / 4C, as in the description
      * fallback below) and no MV marker. Evidence for the LV insulation-test question Q-03B (RN-015).
@@ -799,7 +808,7 @@ final class SmartSuggestionEngine
                 $addCandidate($txCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): تركيب محول/محطة ({$net})", 'sap', 'S-01', 'B', '?tab=materials');
                 $addCandidate($grdCode, $net, 'حزمة بنود متلازمة (S-03 / تأريض SEC-08)', "تأريض {$net} محطة/محول وفق نموذج SEC-08", 'rules', 'S-03', 'B', '?tab=materials');
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} محطة/محول أرضي", 'rules', 'S-06', 'B', '?tab=materials');
-            } elseif (str_contains($desc, 'RMU') || str_contains($desc, 'RING MAIN')) {
+            } elseif (self::isRmuMaterial($desc)) {
                 $rmuCode = $priceYear === 2021 ? '309020101' : '308020101';
                 $baseCode = $priceYear === 2021 ? '308020101' : '307020101';
                 $grdCode = $priceYear === 2021 ? '310020001' : '309020001';

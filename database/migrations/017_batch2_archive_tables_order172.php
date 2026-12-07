@@ -289,10 +289,13 @@ try {
     }
     $r['totals_after'] = $totals();
     $ta = $r['totals_after'];
-    if (!$near($ta['contractor'], M017_TOTALS_AFTER['contractor']) || !$near($ta['consultant'], M017_TOTALS_AFTER['consultant'])
-        || !$near($ta['sum_contractor'], M017_TOTALS_AFTER['contractor']) || !$near($ta['sum_consultant'], M017_TOTALS_AFTER['consultant'])) {
-        throw new RuntimeException('order ' . M017_ORDER['wo_number'] . ': totals after ' . json_encode($ta) . ' ≠ expected ' . json_encode(M017_TOTALS_AFTER)
-            . ' (contractor diff ' . round((float)$ta['contractor'] - M017_TOTALS_AFTER['contractor'], 2) . ', consultant diff ' . round((float)$ta['consultant'] - M017_TOTALS_AFTER['consultant'], 2) . ') — rolled back.');
+    // the spec's figures are required when 017 itself applies. On a re-run (state=already) later decisions (migration
+    // 020, earthing) or the owner's own edits legitimately move the order: only stored totals = row sums is required
+    $want = $r['state'] === 'before' ? M017_TOTALS_AFTER : ['contractor' => (float)$ta['sum_contractor'], 'consultant' => (float)$ta['sum_consultant']];
+    if (!$near($ta['contractor'], $want['contractor']) || !$near($ta['consultant'], $want['consultant'])
+        || !$near($ta['sum_contractor'], $want['contractor']) || !$near($ta['sum_consultant'], $want['consultant'])) {
+        throw new RuntimeException('order ' . M017_ORDER['wo_number'] . ': totals after ' . json_encode($ta) . ' ≠ expected ' . json_encode($want)
+            . ' (contractor diff ' . round((float)$ta['contractor'] - $want['contractor'], 2) . ', consultant diff ' . round((float)$ta['consultant'] - $want['consultant'], 2) . ') — rolled back.');
     }
     if ($r['state'] === 'before') {
         (new RulesEngine($pdo))->evaluate(M017_ORDER['id']);

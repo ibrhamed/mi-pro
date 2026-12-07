@@ -653,7 +653,8 @@ $adOrd = ['id' => $adWo, 'wo_type' => '430', 'contract_no' => '4400023690', 'pri
 $adMats = [['material_code' => '8140001', 'description' => 'MINI PILLAR,STEEL,400A', 'net_qty' => 3], ['material_code' => '8140002', 'description' => 'MINI PILLAR,GRP FIBERGLASS,400A', 'net_qty' => 2]];
 $adS1 = array_column($acSvc->listForOrder($adOrd, [], $adMats, [], [], [], ['pillars_count' => 5]), null, 'q_id');
 $adS2 = array_column($acSvc->listForOrder($adOrd, [], [], [], [], [], ['pillars_count' => 5]), null, 'q_id');
-assertTrue((float)$adS1['Q-08']['suggested_qty'] === 3.0 && (float)$adS1['Q-08B']['suggested_qty'] === 2.0 && (float)$adS1['Q-12']['suggested_qty'] === 5.0
+// cabinets are earthed under their own item (Q-12B): they no longer count in the ground-equipment suggestion (Q-12)
+assertTrue((float)$adS1['Q-08']['suggested_qty'] === 3.0 && (float)$adS1['Q-08B']['suggested_qty'] === 2.0 && $adS1['Q-12']['suggested_qty'] === null
     && (float)$adS2['Q-08']['suggested_qty'] === 5.0 && $adS2['Q-08B']['suggested_qty'] === null,
     'RN-015: suggestions split by cabinet type — SAP GRP/fiberglass → Q-08B (2), steel → Q-08 (3); no fiberglass in SAP → the sketch count (5) stays on steel');
 // RN-013: Q-08B blocks only when SAP issues a fiberglass cabinet; Q-03B (2026) only when SAP issues LV cable.
@@ -3014,7 +3015,7 @@ $amEditEv = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.ro
 $amManual = $amBoq->manualEditedRowIds(172);
 $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id = 172 AND rule_code LIKE 'MAT-%' ORDER BY rule_code")->fetchAll(PDO::FETCH_COLUMN);
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1099961.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 74293.66) < 0.005
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1093923.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 73848.46) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3024,7 +3025,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 109
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017: 172 = 1,099,961.74 / 74,293.66; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing): 172 = 1,093,923.74 / 73,848.46; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3070,9 +3071,9 @@ foreach ($amSugg as $amS) {
 }
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1099961.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 74293.66) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1093923.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 73848.46) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,099,961.74 / 74,293.66) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,093,923.74 / 73,848.46) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3186,7 +3187,7 @@ assertTrue(abs((float)$pdo->query("SELECT quantity FROM wo_boq_items WHERE id = 
     && str_contains($am9Out, 'APPLIED MIGRATION 011') && str_contains($am9Now, 'محتاج قرار المالك') && str_contains($am9Now, '2026555592'),
     '011 re-run: a differing accepted answer (45) leaves the existing row (31) and is listed as an exception (' . trim($am9Out) . ')');
 
-echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,099,961.74 / 74,293.66 kept by every recalculation.\n";
+echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,093,923.74 / 73,848.46 kept by every recalculation.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AN: excavation form rows grouped (owner 2026-12-07) - display only
@@ -3236,6 +3237,43 @@ $pdo->rollBack();
 assertTrue($apCarried && mb_strlen($apNote, 'UTF-8') === 500 && str_ends_with($apNote, ' [المراجعة منقولة من الصف #999999 — نفس البند والكمية والسعر]'),
     'carried review: the note stays within 500 characters and ends with the whole marker (' . mb_substr($apNote, -80, null, 'UTF-8') . ')');
 echo "PASS [Suite AP - Carried review marker]: marker kept whole on a full note.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AQ: earthing — Q-12 (ground equipment) / Q-12B (distribution panel), migration 020, CPT sets are not RMUs
+// -------------------------------------------------------------------------
+$aqQs = array_column($pdo->query("SELECT * FROM site_questions WHERE q_id IN ('Q-12', 'Q-12B')")->fetchAll(), null, 'q_id');
+assertTrue(count($aqQs) === 2 && $aqQs['Q-12']['item_code_2026'] === '309020001' && $aqQs['Q-12']['item_code_2021'] === '310020001'
+    && $aqQs['Q-12B']['item_code_2026'] === '309010001' && $aqQs['Q-12B']['item_code_2021'] === '310010001'
+    && $aqQs['Q-12B']['default_source'] === 'panel_earthing' && (int)$aqQs['Q-12B']['sort_order'] === 121,
+    '020: Q-12 = ground equipment (309020001 / 310020001), Q-12B = distribution panel (309010001 / 310010001)');
+$aqMats = [['material_code' => '8321012', 'description' => 'RMU,SF6,13.8KV,400A,CB,3WAY,NON-EXT,OTDR', 'net_qty' => 5],
+    ['material_code' => '8321135', 'description' => 'SWGR,SMRT RMU OD,2LBS+1CB,13.8KV,400A', 'net_qty' => 4],
+    ['material_code' => '7110090', 'description' => '13.8 KV,CPT SET FOR SRMU AS APS 220VAC', 'net_qty' => 4]];
+$aqPillar = ['material_code' => '8312027', 'description' => 'PILLAR,STL,400A,5WAY,W/O BASE,BEIGE', 'net_qty' => 32];
+$aqS1 = array_column($acSvc->listForOrder($adOrd, [], array_merge($aqMats, [$aqPillar]), [], [], [], []), null, 'q_id');
+$aqS2 = array_column($acSvc->listForOrder($adOrd, [], $aqMats, [], [], [], []), null, 'q_id');
+assertTrue((float)$aqS1['Q-12']['suggested_qty'] === 9.0 && (float)$aqS1['Q-09']['suggested_qty'] === 9.0
+    && $aqS1['Q-12B']['suggested_qty'] === null && $aqS1['Q-12B']['blocking'] === true && str_contains((string)$aqS1['Q-12B']['evidence'], '32')
+    && $aqS2['Q-12B']['blocking'] === false && $aqS2['Q-12B']['evidence'] === null,
+    'Q-12 counts the 9 RMUs (not the CPT sets, not the cabinets); Q-12B blocks only with a cabinet in SAP and suggests no quantity');
+assertTrue(SmartSuggestionEngine::isRmuMaterial('SWGR,SMRT RMU OD,2LBS+1CB') && !SmartSuggestionEngine::isRmuMaterial('13.8 KV,CPT SET FOR SRMU AS APS 220VAC'),
+    'a CPT set for an SRMU is not a ring main unit');
+$aqRows = array_column($pdo->query("SELECT item_code, quantity, contractor_unit_price, source_ref, verification_state, notes FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('309010001', '309020001')")->fetchAll(), null, 'item_code');
+$aqAns = $pdo->query("SELECT question_key, quantity FROM wo_site_answers WHERE work_order_id = 172 AND question_key IN ('Q-12', 'Q-12B') ORDER BY question_key")->fetchAll(PDO::FETCH_KEY_PAIR);
+$aqArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND item_code = '309020001' AND quantity = 31")->fetchColumn();
+$aqEv = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_020'")->fetchColumn();
+assertTrue(count($aqRows) === 2 && (float)$aqRows['309020001']['quantity'] === 9.0 && (float)$aqRows['309020001']['contractor_unit_price'] === 319.0
+    && $aqRows['309020001']['source_ref'] === 'أسئلة الموقع (Q-12)' && str_contains((string)$aqRows['309020001']['notes'], '31 ← 9]')
+    && (float)$aqRows['309010001']['quantity'] === 5.0 && (float)$aqRows['309010001']['contractor_unit_price'] === 196.0
+    && $aqRows['309010001']['source_ref'] === 'أسئلة الموقع (Q-12B)' && (float)($aqAns['Q-12'] ?? 0) === 9.0 && (float)($aqAns['Q-12B'] ?? 0) === 5.0
+    && $aqArch >= 1 && $aqEv === 1,
+    '020 on 172: 309020001 31 → 9 (copy archived) as the Q-12 row, 309010001 × 5 added as the Q-12B row, answers and audit recorded (' . json_encode([$aqRows, $aqAns, $aqArch, $aqEv], JSON_UNESCAPED_UNICODE) . ')');
+$aqOut = [];
+$aqCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/020_earthing_questions_order172.php') . ' --dry-run 2>&1', $aqOut, $aqCode);
+assertTrue($aqCode === 0 && str_contains(implode("\n", $aqOut), 'changed=0') && str_contains(implode("\n", $aqOut), 'state=already'),
+    '020 re-run: changed=0, state already (' . implode(' ', $aqOut) . ')');
+echo "PASS [Suite AQ - Earthing]: Q-12 / Q-12B, 172 earthing 9 / 5, CPT sets not counted as RMUs.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)

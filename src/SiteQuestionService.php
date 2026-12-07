@@ -53,16 +53,19 @@ final class SiteQuestionService
         ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
         ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
         ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
-        ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU / كبينة) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المعدات الأرضية ونموذج قياس المقاومة SEC-08 (<5 أوم)', 'equipment_total', 1, 120],
+        // Q-12 / Q-12B (owner 2026-12-07): two contract items — ground equipment (stations / RMU) and distribution panels.
+        ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المحطات ووحدات RMU ونموذج قياس المقاومة SEC-08 (<5 أوم) — تأريض لوحات التوزيع له السؤال Q-12B', 'equipment_total', 1, 120],
+        ['Q-12B', 'هل نُفِّذ تأريض للوحة توزيع رئيسية/فرعية؟', '310010001', '309010001', 'EA', '430,441,450,460', 'تُعرف من محاضر قياس التأريض وصور الموقع — المحطات ووحدات RMU لها السؤال Q-12. اختياري، وبيبقى إلزامي لو صرفية SAP فيها لوحة/كبينة توزيع', 'panel_earthing', 1, 121],
         ['Q-14', 'هل تم تنفيذ إزاحة/تعديل صندوق عداد أو كبينة؟', '503010001', '503010001', 'EA', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير الاستشاري', 'manual', 1, 140],
     ];
 
     /**
      * default_source values of optional questions (RN-013 «يقلل إدخال» / RN-015): shown on every applicable order but
      * blocking approval only when the order's own evidence points to the item — Q-08B when SAP issues a fiberglass
-     * cabinet, Q-03B when SAP issues LV cable. Without evidence they stay optional (non-blocking).
+     * cabinet, Q-03B when SAP issues LV cable, Q-12B when SAP issues a distribution cabinet. Without evidence they stay
+     * optional (non-blocking).
      */
-    public const EVIDENCE_GATED_SOURCES = ['pillars_fiber', 'lv_cable'];
+    public const EVIDENCE_GATED_SOURCES = ['pillars_fiber', 'lv_cable', 'panel_earthing'];
 
     public function seedDefaultQuestions(): int
     {
@@ -211,7 +214,7 @@ final class SiteQuestionService
                     $pillarsFiberMat += $net;
                 }
             }
-            if (str_contains($desc, 'RMU') || str_contains($desc, 'RING MAIN')) {
+            if (SmartSuggestionEngine::isRmuMaterial($desc)) {
                 $rmuMat += $net;
             }
             if (str_contains($desc, 'TRANSFORMER') || str_contains($desc, 'PACKAGE SUB') || str_contains($desc, 'محول')) {
@@ -237,7 +240,7 @@ final class SiteQuestionService
         // RN-015 (Q-08 steel / Q-08B fiberglass): the sketch count does not tell the cabinet type → it goes to steel
         // (the owner's default) only while SAP shows no fiberglass cabinet; SAP fiberglass cabinets go to Q-08B.
         $pillarsSteel = $pillarsFiberMat > 0 ? $pillarsMat - $pillarsFiberMat : $pillarsTotal;
-        $equipTotal = $pillarsTotal + $rmuMat + $stationMat;
+        $equipTotal = $rmuMat + $stationMat; // distribution cabinets are earthed under their own item (Q-12B)
 
         $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
         $result = [];
@@ -325,7 +328,7 @@ final class SiteQuestionService
                     if ($equipTotal > 0) {
                         $suggestedQty = $equipTotal;
                         $suggestedTier = 'B';
-                        $suggestedBasis = "مجموع المعدات الأرضية ({$equipTotal})";
+                        $suggestedBasis = "المحطات ووحدات RMU في صرفية SAP ({$equipTotal})";
                     }
                     break;
                 case 'lv_cable':
@@ -337,6 +340,10 @@ final class SiteQuestionService
             }
             if ((string)$q['default_source'] === 'pillars_fiber' && $pillarsFiberMat > 0) {
                 $evidence = "صرفية SAP فيها {$pillarsFiberMat} كبينة ألياف زجاجية";
+            }
+            // evidence only: how many panels were earthed cannot be derived from the cabinets issued
+            if ((string)$q['default_source'] === 'panel_earthing' && $pillarsMat > 0) {
+                $evidence = "صرفية SAP فيها {$pillarsMat} لوحة/كبينة توزيع";
             }
             $gated = in_array((string)$q['default_source'], self::EVIDENCE_GATED_SOURCES, true);
 
