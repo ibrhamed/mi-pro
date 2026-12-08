@@ -183,7 +183,11 @@ try {
             $why[] = "#{$id}: الكود/السعر/ربط الكتالوج مش زي المواصفة (" . $x['item_code'] . ' ' . $x['contractor_unit_price'] . '/' . $x['consultant_unit_price'] . ' ci ' . ($x['contract_item_id'] ?? 'NULL') . ')';
             continue;
         }
-        if (abs($q3($x['quantity']) - $e['before']) < 0.0005) {
+        // migration 026 (owner 2026-12-08) set a newer figure on a batch-2 row (3221: 62 → 64): a later decision on an
+        // applied step, never «before» again
+        if (str_starts_with((string)$x['source_ref'], 'owner_decision_drawing | was: ' . M017_SOURCE_REF)) {
+            $states["edit:{$id}"] = 'already';
+        } elseif (abs($q3($x['quantity']) - $e['before']) < 0.0005) {
             $states["edit:{$id}"] = 'before';
         } elseif (abs($q3($x['quantity']) - $e['after']) < 0.0005 && m017IsOwnerRef($x['source_ref'])) {
             $states["edit:{$id}"] = 'already';

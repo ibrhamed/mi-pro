@@ -2998,7 +2998,7 @@ assertTrue($amPerm('/materials/([0-9]+)/delete$#') && $amPerm('/quantities/([0-9
 $am172 = static fn(): array => $pdo->query('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price, source, source_ref, verification_state, contract_item_id FROM wo_boq_items WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
 $am172Rows = $am172();
 $am172Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
-$amEdits = [3250 => ['304010202', 6818], 3221 => ['305010302', 62], 3223 => ['305010301', 31], 1157 => ['305020102', 19], 3251 => ['305020402', 18], 3253 => ['307020101', 9]];
+$amEdits = [3250 => ['304010202', 6818], 3221 => ['305010302', 64], 3223 => ['305010301', 31], 1157 => ['305020102', 19], 3251 => ['305020402', 18], 3253 => ['307020101', 9]];
 // review M-4: the row's old provenance is kept — boq.item_edited before_json.source_ref = the old value, and the row
 // reads «owner_decision_batch2 | was: <old>»
 $amEditWas = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.row_id')) AS UNSIGNED) rid, JSON_UNQUOTE(JSON_EXTRACT(before_json, '$.source_ref')) FROM audit_events WHERE work_order_id = 172 AND event_type = 'boq.item_edited' AND reason LIKE 'قرار المالك 2026-12-07 (الدفعة 2)%'")->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -3007,7 +3007,7 @@ foreach ($amEdits as $amRid => [$amC, $amQ]) {
     $amR = $am172Rows[$amRid] ?? null;
     $amWas = (string)($amEditWas[$amRid] ?? '');
     $amEditOk = $amEditOk && is_array($amR) && $amR['item_code'] === $amC && abs((float)$amR['quantity'] - $amQ) < 0.0005
-        && $amWas !== '' && $amWas !== 'null' && $amR['source_ref'] === 'owner_decision_batch2 | was: ' . $amWas && $amR['verification_state'] === 'user_reviewed';
+        && $amWas !== '' && $amWas !== 'null' && $amR['source_ref'] === ($amRid === 3221 ? 'owner_decision_drawing | was: ' : '') . 'owner_decision_batch2 | was: ' . $amWas && $amR['verification_state'] === 'user_reviewed';
 }
 $amAdded = array_values(array_filter($am172Rows, static fn(array $r): bool => $r['item_code'] === '305020401'));
 $amArch3243 = $pdo->query("SELECT reason, migration, archived_by FROM wo_boq_items_archive WHERE original_id = 3243 AND work_order_id = 172 ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
@@ -3015,7 +3015,7 @@ $amEditEv = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.ro
 $amManual = $amBoq->manualEditedRowIds(172);
 $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id = 172 AND rule_code LIKE 'MAT-%' ORDER BY rule_code")->fetchAll(PDO::FETCH_COLUMN);
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1140222.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 77358.56) < 0.005
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1150377.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 78115.56) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3025,7 +3025,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 114
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017 (+ 020 earthing, 025 B-007): 172 = 1,140,222.74 / 77,358.56; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing): 172 = 1,150,377.74 / 78,115.56; 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3048,7 +3048,7 @@ assertTrue($amRe['code'] === 0 && str_contains($amRe['out'], 'changed=0') && str
 // --- the owner's figures survive every recalculation path (M3 «اليدوي يحكم»): calculateAndSyncBoq, recalc_all --apply,
 //     buildSuggestions — none brings back 6860 / 36 / 13 / 64 / 60 nor the archived 3243
 $amOwnerSig = static function () use ($pdo): string {
-    $r = $pdo->query("SELECT id, item_code, quantity FROM wo_boq_items WHERE work_order_id = 172 AND (source_ref LIKE 'owner\_decision\_batch2%' OR id = 3243) ORDER BY id")->fetchAll(PDO::FETCH_NUM);
+    $r = $pdo->query("SELECT id, item_code, quantity FROM wo_boq_items WHERE work_order_id = 172 AND (source_ref LIKE 'owner\_decision\_batch2%' OR source_ref LIKE 'owner\_decision\_drawing%' OR id = 3243) ORDER BY id")->fetchAll(PDO::FETCH_NUM);
     return (string)json_encode($r);
 };
 $amSig = $amOwnerSig();
@@ -3065,15 +3065,15 @@ $amSuggBad = [];
 foreach ($amSugg as $amS) {
     $amSc = (string)($amS['code'] ?? $amS['item_code'] ?? '');
     $amSq = round((float)($amS['qty'] ?? $amS['quantity'] ?? 0), 3);
-    if (in_array($amSc, ['304010202', '305010302', '305010301', '305020102', '305020402', '307020101', '305020401'], true)) {
+    if (in_array($amSc, ['304010101', '304010102', '304010202', '305010302', '305010301', '305020102', '305020402', '307020101', '305020401'], true)) {
         $amSuggBad[] = [$amSc, $amSq];
     }
 }
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1140222.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 77358.56) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1150377.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 78115.56) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,140,222.74 / 77,358.56) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,150,377.74 / 78,115.56) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3187,7 +3187,7 @@ assertTrue(abs((float)$pdo->query("SELECT quantity FROM wo_boq_items WHERE id = 
     && str_contains($am9Out, 'APPLIED MIGRATION 011') && str_contains($am9Now, 'محتاج قرار المالك') && str_contains($am9Now, '2026555592'),
     '011 re-run: a differing accepted answer (45) leaves the existing row (31) and is listed as an exception (' . trim($am9Out) . ')');
 
-echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,140,222.74 / 77,358.56 kept by every recalculation.\n";
+echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,150,377.74 / 78,115.56 kept by every recalculation.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AN: excavation form rows grouped (owner 2026-12-07) - display only
@@ -3480,8 +3480,8 @@ assertTrue(array_column($auRows, 'item_code') === ['102000002', '307020105', '30
     && (float)$auBy['308010101']['quantity'] === 32.0 && (int)$auBy['308010101']['contract_item_id'] === 453 && (float)$auBy['308010101']['contractor_unit_price'] === 336.0 && (float)$auBy['308010101']['consultant_unit_price'] === 26.4
     && (float)$auBy['102000002']['quantity'] === 50.0 && str_starts_with((string)$auBy['102000002']['source_ref'], 'owner_decision_b007')
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '025' AND original_id IN (2375, 2376)")->fetchColumn() === 2
-    && abs((float)$auTot['contractor_total'] - 1140222.74) < 0.005 && abs((float)$auTot['consultant_total'] - 77358.56) < 0.005,
-    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added, 172 = 1,140,222.74 / 77,358.56 (' . json_encode([$auRows, $auTot]) . ')');
+    && abs((float)$auTot['contractor_total'] - 1150377.74) < 0.005 && abs((float)$auTot['consultant_total'] - 78115.56) < 0.005,
+    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added, 172 = 1,150,377.74 / 78,115.56 with 026 (' . json_encode([$auRows, $auTot]) . ')');
 $auOut = [];
 $auCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/025_b007_order172_missing_items.php') . ' --dry-run 2>&1', $auOut, $auCode);
@@ -3570,7 +3570,25 @@ $auEngine->evaluate(172);
 assertTrue(isset($auArabic['V-42:308010101:32']), 'V-42: the pillar is still seen when its row has an Arabic description (' . json_encode($auArabic) . ')');
 assertTrue((int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id = 'V-42' AND severity = 'block_approve' AND is_active = 1")->fetchColumn() === 1,
     'V-42 is registered as block_approve');
-echo "PASS [Suite AU - B-007 + V-42]: 172 = 1,140,222.74 / 77,358.56, issued equipment and cables must have their items, the held cable blocks until decided.\n";
+echo "PASS [Suite AU - B-007 + V-42]: issued equipment and cables must have their items, the held cable blocks until decided.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AV: migration 026 — the as-built drawing quantities of order 172 (owner 2026-12-08)
+// -------------------------------------------------------------------------
+$avRows = $pdo->query('SELECT id, item_code, quantity, source_ref, verification_state FROM wo_boq_items WHERE work_order_id = 172 AND id IN (3220, 3221, 3223, 3225)')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+$avManual = (new \MiPro\BoqRepository($pdo))->manualEditedRowIds(172);
+$avOk = count($avRows) === 4 && (float)$avRows[3223]['quantity'] === 31.0;
+foreach ([3220 => 8192.0, 3225 => 1036.0, 3221 => 64.0] as $avId => $avQ) {
+    $avOk = $avOk && (float)$avRows[$avId]['quantity'] === $avQ && str_starts_with((string)$avRows[$avId]['source_ref'], 'owner_decision_drawing | was: ')
+        && $avRows[$avId]['verification_state'] === 'user_reviewed' && in_array($avId, $avManual, true);
+}
+assertTrue($avOk && str_contains((string)$avRows[3221]['source_ref'], 'owner_decision_batch2'),
+    '026: 304010102 = 8192, 304010101 = 1036, 305010302 = 64 (the batch-2 provenance kept), 305010301 stays 31, all «manual» (' . json_encode($avRows, JSON_UNESCAPED_UNICODE) . ')');
+$avOut = [];
+$avCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/026_order172_drawing_quantities.php') . ' --dry-run 2>&1', $avOut, $avCode);
+assertTrue($avCode === 0 && str_contains(implode("\n", $avOut), 'changed=0 state=already'), '026 re-run: nothing to do (' . implode(' ', $avOut) . ')');
+echo "PASS [Suite AV - drawing quantities]: order 172 carries the as-built lengths and 64 LV terminations, kept as the owner's figures.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
