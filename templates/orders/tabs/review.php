@@ -736,7 +736,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
         <!-- الزر الأساسي الواحد (يتغير حسب الحالة: جهّز المقايسة ← اعتمد ← نزّل ملفات التسليم) -->
         <div style="margin-top:0.5rem;">
             <?php if ($isLocked): ?>
-                <a class="btn btn-primary btn-block" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=log')) ?>">نزّل ملفات التسليم</a>
+                <a class="btn btn-primary btn-block" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=log#delivery-files')) ?>">نزّل ملفات التسليم</a>
             <?php elseif ($boqItems === [] && Auth::can('orders.edit')): ?>
                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/auto-prepare')) ?>" style="margin:0;">
                     <?= Security::csrfField() ?>

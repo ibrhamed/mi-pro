@@ -3166,12 +3166,21 @@ foreach ([172, 4] as $amRid) {
 assertTrue($amTabBad === [], 'track-ui frames: the four frame tabs (+ the old ?tab=certificate link → BOQ) + the printout of orders 172 and #4 answer 200 with no PHP error (' . implode(', ', $amTabBad) . ')');
 // the merged BOQ tab: the OLAP row of the old certificate tab + exactly one «طباعة الشهادة»; the frame footer has no export
 $amBoq172 = hReq($baseUrl . '/orders/172?tab=boq', $amCk)['body'];
-$amOlap172 = $pdo->query("SELECT o.wo_status FROM olap_work_orders o JOIN work_orders w ON w.wo_number = o.wo_number AND w.id = 172 LIMIT 1")->fetchColumn();
+$amOlapJob172 = $woRepo->findOlapJob((array)$woRepo->findById(172)); // the page's own lookup, not a raw wo_number match
+$amOlap172 = is_array($amOlapJob172) && trim((string)($amOlapJob172['wo_status'] ?? '')) !== '' ? htmlspecialchars((string)$amOlapJob172['wo_status'], ENT_QUOTES, 'UTF-8') : false;
 assertTrue(substr_count($amBoq172, '/orders/172/export/certificate') === 1 && str_contains($amBoq172, 'طباعة الشهادة')
     && str_contains($amBoq172, 'حالة الأمر في الموقف (أولاب)') && ($amOlap172 === false || str_contains($amBoq172, (string)$amOlap172))
-    && preg_match('#<div class="rn061-action-bar no-print">.*?/export/#su', $amBoq172) !== 1
+    && preg_match('#<div class="rn061-action-bar no-print">(?:(?!</div>).)*?/export/#su', $amBoq172) !== 1
     && !str_contains($amBoq172, '?tab=certificate'),
     'owner 2026-12-08: «المقايسة» carries the OLAP row + one «طباعة الشهادة»; no «شهادة المقايسة» tab; no export in the frame footer');
+// review 2026-12-08 HIGH-1: an order with an EMPTY BOQ still shows the OLAP row + «طباعة الشهادة» (no feature lost)
+$amEmptyId = (int)$pdo->query("SELECT w.id FROM work_orders w WHERE NOT EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = w.id) ORDER BY w.id LIMIT 1")->fetchColumn();
+if ($amEmptyId > 0) {
+    $amEmptyBoq = hReq($baseUrl . '/orders/' . $amEmptyId . '?tab=boq', $amCk)['body'];
+    assertTrue(str_contains($amEmptyBoq, 'لا توجد بنود في بيان الأعمال بعد') && substr_count($amEmptyBoq, '/orders/' . $amEmptyId . '/export/certificate') === 1
+        && str_contains($amEmptyBoq, 'حالة الأمر في الموقف (أولاب)'),
+        'empty BOQ (order ' . $amEmptyId . '): the OLAP row + one «طباعة الشهادة» still show');
+}
 // on screen and in print: the service markers; «اعتمد» of the frame footer locked by an open amber / red, not by blue
 // the M3 recalc_all --apply above put the blue order's LV line back to the trench length: set the 10 m gap again
 $pdo->prepare("UPDATE wo_boq_items SET quantity = 90 WHERE work_order_id = :id AND item_code = '301010101'")->execute([':id' => $am1]);
