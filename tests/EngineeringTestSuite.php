@@ -68,6 +68,7 @@ require_once $root . '/src/SmartSuggestionEngine.php';
 use MiPro\AuditLogger;
 use MiPro\Auth;
 use MiPro\BackupService;
+use MiPro\BoqChangeGuard;
 use MiPro\BoqPreparationService;
 use MiPro\BoqRepository;
 use MiPro\CalculationEngine;
@@ -813,7 +814,7 @@ preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $adLg['body'], $adMl);
 hReq($baseUrl . '/login', $adCk, ['_csrf_token' => $adMl[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
 $adPage = hReq($baseUrl . '/orders/' . $adWo21 . '?tab=review', $adCk);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $adPage['body'], $adMc);
-$adPost13 = hReq($baseUrl . '/orders/' . $adWo21 . '/site-questions/answer', $adCk, ['_csrf_token' => $adMc[1] ?? '', 'question_key' => 'Q-13', 'item_code' => '', 'answer' => 'yes', 'quantity' => '1']);
+$adPost13 = hReqConfirm($baseUrl . '/orders/' . $adWo21 . '/site-questions/answer', $adCk, ['_csrf_token' => $adMc[1] ?? '', 'question_key' => 'Q-13', 'item_code' => '', 'answer' => 'yes', 'quantity' => '1']);
 $adA13 = $pdo->query("SELECT answer FROM wo_site_answers WHERE work_order_id = {$adWo21} AND question_key = 'Q-13'")->fetchColumn();
 $adPostMissing = hReq($baseUrl . '/orders/999999999/site-questions/answer', $adCk, ['_csrf_token' => $adMc[1] ?? '', 'question_key' => 'Q-02', 'item_code' => '310000020', 'answer' => 'yes', 'quantity' => '1']);
 @unlink($adCk);
@@ -1580,7 +1581,7 @@ $ahLog2 = hReq($baseUrl . '/orders/' . $ahWo . '?tab=log', $ahAdmCk);
 $ahDeliv0 = $pdo->query('SELECT delivery_date FROM work_orders WHERE id = ' . $ahWo)->fetchColumn();
 $ahMeta = hReq($baseUrl . '/orders/' . $ahWo . '/meta/update', $ahAdmCk, ['_csrf_token' => $ahTok, 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'تغيير', 'delivery_date' => '2026-13-01']);
 $ahW = $pdo->query('SELECT delivery_date, location FROM work_orders WHERE id = ' . $ahWo)->fetch();
-$ahMetaOk = hReq($baseUrl . '/orders/' . $ahWo . '/meta/update', $ahAdmCk, ['_csrf_token' => $ahTok, 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار المدخلات', 'delivery_date' => '2026-12-06']);
+$ahMetaOk = hReqConfirm($baseUrl . '/orders/' . $ahWo . '/meta/update', $ahAdmCk, ['_csrf_token' => $ahTok, 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار المدخلات', 'delivery_date' => '2026-12-06']);
 $ahW2 = $pdo->query('SELECT delivery_date FROM work_orders WHERE id = ' . $ahWo)->fetchColumn();
 assertTrue($ahLcBad['code'] === 302 && $ahLcBad2['code'] === 302 && $ahLcRows === 0 && str_contains($ahLog2['body'], 'تاريخ «تاريخ الشهادة» غير صحيح')
     && $ahMeta['code'] === 302 && $ahW['delivery_date'] === $ahDeliv0 && $ahW['location'] === 'اختبار المدخلات' && $ahMetaOk['code'] === 302 && $ahW2 === '2026-12-06',
@@ -1791,7 +1792,7 @@ assertTrue($aiPage['code'] === 200 && str_contains($aiPage['body'], 'A «جاه�
     'RN-031 UI: the quantities tab shows the tier badge and source of every row, the include toggle only on tier-B rows, no external product name, no PHP warnings');
 $aiTok = $ahCsrf($aiPage['body']);
 $aiQ1 = $aiGenQty();
-$aiInc = hReq($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '1']);
+$aiInc = hReqConfirm($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '1']);
 $aiQ2 = $aiGenQty();
 $aiIncOk = $aiInc['code'] === 302 && (int)$pdo->query('SELECT calc_excluded FROM wo_trench_rows WHERE id = ' . (int)$aiBRow['id'])->fetchColumn() === 0 && $aiBAdd !== [];
 foreach (array_unique(array_merge(array_keys($aiQ1), array_keys($aiBAdd))) as $c) {
@@ -1802,7 +1803,7 @@ $aiReInc = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TES
 $aiKeptInc = (int)$pdo->query('SELECT calc_excluded FROM wo_trench_rows WHERE id = ' . (int)$aiBRow['id'])->fetchColumn() === 0; // the re-import kept the user's choice
 $aiAOnA = hReq($baseUrl . '/orders/172/trench/' . (int)$aiARow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '0']);
 $aiQ3 = $aiGenQty();
-$aiExc = hReq($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '0']);
+$aiExc = hReqConfirm($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['_csrf_token' => $aiTok, 'include' => '0']);
 $aiNoCsrf = hReq($baseUrl . '/orders/172/trench/' . (int)$aiBRow['id'] . '/include', $aiCk, ['include' => '1']);
 $aiQ4 = $aiGenQty();
 $aiExcAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_row_excluded'")->fetchColumn();
@@ -4229,6 +4230,26 @@ function hReq(string $url, string $cookie, ?array $post = null, array $headers =
     return ['code' => $code, 'headers' => substr($raw, 0, $hs), 'body' => substr($raw, $hs)];
 }
 
+/**
+ * Spec «preview before dangerous buttons» (Suite BE): a POST to a button that changes the BOQ first returns the preview
+ * page (HTML, one-time `_confirm_token`) or JSON `needs_confirm` (quick review). This posts the request and, when a
+ * preview comes back, confirms it with the token (acknowledging the banners) — the caller's asserts keep their meaning.
+ * Any other answer (a redirect: refused / validation / nothing to change) is returned as it is.
+ */
+function hReqConfirm(string $url, string $cookie, array $post, array $headers = [], int $timeout = 30): array
+{
+    $r = hReq($url, $cookie, $post, $headers, $timeout);
+    if ($r['code'] === 200 && preg_match('/name="_confirm_token" value="([0-9a-f]+)"/', $r['body'], $t) === 1) {
+        $c = preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $r['body'], $cm) === 1 ? $cm[1] : (string)($post['_csrf_token'] ?? '');
+        return hReq($url, $cookie, ['_csrf_token' => $c, '_confirm_token' => $t[1], '_ack_big' => '1', '_ack_human' => '1'], $headers, $timeout);
+    }
+    $j = json_decode($r['body'], true);
+    if (is_array($j) && !empty($j['needs_confirm']) && !empty($j['token'])) {
+        return hReq($url, $cookie, $post + ['_confirm_token' => (string)$j['token'], '_ack_big' => '1', '_ack_human' => '1'], $headers, $timeout);
+    }
+    return $r;
+}
+
 $engCookie = tempnam(sys_get_temp_dir(), 'eng_ck_');
 $g1 = hReq($baseUrl . '/login', $engCookie);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $g1['body'], $m1);
@@ -4679,7 +4700,7 @@ $mPage = hReq($baseUrl . '/orders/' . $mWoId . '?tab=review', $admCkM);
 assertTrue($mPage['code'] === 200 && str_contains($mPage['body'], 'guided-review-modal'), 'Guided step-by-step review modal rendered on unverified order');
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $mPage['body'], $csrfM);
 
-$qrResp = hReq($baseUrl . '/orders/' . $mWoId . '/boq/' . $autoItemId . '/quick-review', $admCkM, [
+$qrResp = hReqConfirm($baseUrl . '/orders/' . $mWoId . '/boq/' . $autoItemId . '/quick-review', $admCkM, [
     '_csrf_token' => $csrfM[1] ?? '',
     'quantity'    => '125',
     'notes'       => 'تم تعديل وتأكيد الكمية من المراجعة السريعة',
@@ -5687,9 +5708,338 @@ $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $baWo
 @unlink($baCk);
 echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,157,761.74) and 033 refuses cleanly (its real run: run_tests 2e); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
 
+// =====================================================================================================================
+// Suite BE — preview before the buttons that change the BOQ (docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md §5;
+// named BE: BB / BC / BD are taken). A button runs first in a shadow (transaction → snapshot → ROLLBACK) and shows the
+// change; only a POST with its one-time token (15 min, bound to user + session + order + route + inputs) writes. Every
+// preview here is proven to write nothing (CHECKSUM of every table, the order's state hash) and every confirmation
+// without a valid token is refused. Real orders (172 / 74 / 173) are only previewed; the confirmations run on test
+// orders (contract 4400023690).
+// =====================================================================================================================
+$beGuard = new BoqChangeGuard($pdo, new AuditLogger($pdo));
+$beBoq = new BoqRepository($pdo);
+$beTrench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), $beBoq);
+$_SESSION = [];
+$beSums = static function () use ($pdo): array {
+    $o = [];
+    foreach ($pdo->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")->fetchAll(PDO::FETCH_COLUMN) as $t) {
+        $o[$t] = (string)$pdo->query("CHECKSUM TABLE `{$t}` EXTENDED")->fetch(PDO::FETCH_NUM)[1];
+    }
+    return $o;
+};
+$beChanged = static fn(array $a, array $b): array => array_keys(array_diff_assoc($b, $a));
+$beHash = static fn(int $wo): string => BoqChangeGuard::stateHash($beGuard->snapshot($wo));
+$beAudit = static fn(int $wo, string $ev): int => (int)$pdo->query('SELECT COUNT(*) FROM audit_events WHERE work_order_id = ' . $wo . ' AND event_type = ' . $pdo->quote($ev))->fetchColumn();
+$beRows = static fn(int $wo): array => $pdo->query("SELECT id, item_code, quantity, contractor_line_total, verification_state FROM wo_boq_items WHERE work_order_id = {$wo} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$beTok = static fn(string $body): string => preg_match('/name="_confirm_token" value="([0-9a-f]+)"/', $body, $m) === 1 ? $m[1] : '';
+$beCsrf = static fn(string $body): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
+$beTotal = static fn(int $wo): float => (float)$pdo->query("SELECT contractor_total FROM work_orders WHERE id = {$wo}")->fetchColumn();
+$beNewOrder = static function (string $no, float $lengthM) use ($pdo, $abWoRepo, $abAdminId, $beTrench): int {
+    $pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => $no]);
+    $wo = $abWoRepo->create(['wo_number' => $no, 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار المعاينة قبل التنفيذ'], $abAdminId);
+    if ($lengthM > 0) {
+        $beTrench->addTrenchRow($wo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '1', 'mv_cables' => '0', 'length_m' => (string)$lengthM, 'protected_width' => '0', 'tile_width' => '0']);
+    }
+    return $wo;
+};
+$beDrop = static function (int $wo) use ($pdo): void {
+    foreach (['wo_boq_items_archive', 'wo_trench_rows_archive'] as $t) {
+        $pdo->prepare("DELETE FROM {$t} WHERE work_order_id = :id")->execute([':id' => $wo]);
+    }
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $wo]);
+};
+$beCalc = static fn(int $wo): callable => static fn() => $beTrench->calculateAndSyncBoq($wo, $abAdminId);
+
+// --- BE-1 incident 19:22 on 172 (class level): the sketch push (7,971 m ترابي + 4 / 9 m بلاط) and the recalculation
+//     run in the shadow — the preview shows 301010201 2,604 → 10,588 and Δ +527,827.06 (migration 031 header), big and
+//     human; 172 and every table are exactly as before, no transaction left open, the token is stored
+$be1Sums = $beSums();
+$be1Snap = $beGuard->snapshot(172);
+$be1Rows = OcrService::suggestTrenchRows([['code' => 'NG', 'qty' => '7971', 'context' => 'NG: 7971m'], ['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'], ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m']])['rows'];
+$be1T = microtime(true);
+$be1 = $beGuard->preview(172, 'trench.calculate', '/orders/172/trench/calculate', [], static function () use ($beTrench, $be1Rows, $abAdminId): array {
+    foreach ($be1Rows as $r) {
+        $beTrench->addTrenchRow(172, $r);
+    }
+    return $beTrench->calculateAndSyncBoq(172, $abAdminId);
+}, $abAdminId, 'admin', '/orders/172?tab=boq');
+$be1Secs = microtime(true) - $be1T;
+$be1Codes = array_column($be1['diff']['by_code'] ?? [], null, 'item_code');
+$be1D = $be1['diff']['totals']['contractor_total'] ?? [];
+assertTrue($be1['status'] === 'ready' && ($be1['token'] ?? '') !== '' && isset($_SESSION[BoqChangeGuard::SESSION_KEY][$be1['token']])
+    && abs((float)$be1D['before'] - 1157761.74) < 0.005 && abs((float)$be1D['delta'] - 527827.06) < 0.01 && $be1['diff']['big'] === true && $be1['diff']['human'] === true
+    && isset($be1Codes['301010201']) && abs((float)$be1Codes['301010201']['qty_before'] - 2604) < 0.0005 && abs((float)$be1Codes['301010201']['qty_after'] - 10588) < 0.0005
+    && $be1Codes['301010201']['human'] === true && (int)$be1['diff']['trench']['added'] === 3
+    && !$pdo->inTransaction() && $beGuard->snapshot(172) == $be1Snap && $beChanged($be1Sums, $beSums()) === [],
+    'BE-1 incident 19:22 (172, class level): the shadow push + recalculation shows 301010201 2,604 → 10,588 and Δ +527,827.06 (big, human), 3 trench rows; 172 and every table unchanged, no open transaction, token stored (' . json_encode([$be1['status'], $be1D, round($be1Secs, 2)], JSON_UNESCAPED_UNICODE) . ')');
+echo 'INFO [Suite BE]: shadow preview of the 19:22 incident on 172 took ' . round($be1Secs, 2) . " s (alarm at 20 s)\n";
+assertTrue($be1Secs < 20.0, 'BE-12 the preview of the 172 incident runs under 20 s (' . round($be1Secs, 2) . ' s)');
+
+// --- BE-9 the shadow agrees with boqSyncPlan: 172 / 74 / 173 untouched → nothing would change (noop, no token)
+$be9 = [];
+foreach ([172, 74, 173] as $beWo) {
+    $bePlan = $beTrench->boqSyncPlan($beWo);
+    $beS = $beSums();
+    $beP = $beGuard->preview($beWo, 'trench.calculate', '/orders/' . $beWo . '/trench/calculate', [], $beCalc($beWo), $abAdminId, 'admin', '/');
+    $be9[$beWo] = [$bePlan['differs'], $beP['status'], $beP['diff']['by_code'] ?? null, isset($beP['token']), $beChanged($beS, $beSums())];
+}
+assertTrue(array_map(static fn(array $r): array => [$r[0], $r[1], $r[2], $r[3], $r[4]], $be9) === [172 => [false, 'noop', [], false, []], 74 => [false, 'noop', [], false, []], 173 => [false, 'noop', [], false, []]],
+    'BE-9 the shadow of «احسب المقايسة» on 172 / 74 / 173 agrees with boqSyncPlan (differs = false): noop, no line, no token, no table changed (' . json_encode($be9, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- HTTP session
+$beCk = tempnam(sys_get_temp_dir(), 'beCk_');
+$beLg = hReq($baseUrl . '/login', $beCk);
+hReq($baseUrl . '/login', $beCk, ['_csrf_token' => $beCsrf($beLg['body']), 'username' => 'admin', 'password' => 'admin123']);
+$beT = $beCsrf(hReq($baseUrl . '/orders/172?tab=boq', $beCk)['body']);
+
+// --- BE-2 route A1 on 172 without a token: the preview page (nothing to change → no confirm button), zero writes
+$be2S = $beSums();
+$be2H = $beHash(172);
+$be2 = hReq($baseUrl . '/orders/172/trench/calculate', $beCk, ['_csrf_token' => $beT]);
+assertTrue($be2['code'] === 200 && str_contains($be2['body'], 'معاينة قبل التنفيذ') && str_contains($be2['body'], '1,157,761.74') && str_contains($be2['body'], 'id="change-preview-noop"')
+    && $beTok($be2['body']) === '' && $beChanged($be2S, $beSums()) === [] && $beHash(172) === $be2H,
+    'BE-2 POST /orders/172/trench/calculate without a token → 200 preview page (1,157,761.74, «مفيش أي بند هيتغير», no confirm token); every table and 172 unchanged (' . $be2['code'] . ')');
+
+// --- BE-3 incident 19:07 on #74: a single removed suggestion is still refused (no token); «تطبيق الكل» is a preview
+//     that writes nothing and never lists 307020002
+$be3S = $beSums();
+$be3a = hReq($baseUrl . '/orders/74/suggestions/apply', $beCk, ['_csrf_token' => $beT, 'item_code' => '307020002']);
+$be3aF = hReq($baseUrl . '/orders/74?tab=review', $beCk);
+$be3b = hReq($baseUrl . '/orders/74/suggestions/apply', $beCk, ['_csrf_token' => $beCsrf($be3aF['body'])]);
+$be3Lines = $be3b['code'] === 200 && preg_match('#<table class="rn061-frame-table" id="change-preview-lines">(.*?)</table>#su', $be3b['body'], $be3m) === 1 ? $be3m[1] : '';
+assertTrue($be3a['code'] === 302 && str_contains($be3aF['body'], 'البند 307020002 اتشال من الأمر قبل كده')
+    && in_array($be3b['code'], [200, 302], true) && !str_contains($be3Lines, '307020002') && ($be3b['code'] === 302 || str_contains($be3b['body'], '2,576,651.26'))
+    && $beChanged($be3S, $beSums()) === [] && abs($beTotal(74) - 2576651.26) < 0.005,
+    'BE-3 incident 19:07 (#74): suggestion 307020002 alone is refused as before (removed from the order); «تطبيق الكل» is only a preview without 307020002; no table changed, #74 stays 2,576,651.26 (' . json_encode([$be3a['code'], $be3b['code']]) . ')');
+
+// --- BE-4 incident 22:04 on 172: a confirmed zero save of the drawing counts changes nothing (1157 is not a rule line):
+//     no token, no write; without the confirmation the batch-9 refusal is unchanged
+$be4Zero = array_fill_keys(TrenchCalcEngine::DRAWING_COUNT_FIELDS, '0');
+$be4S = $beSums();
+$be4 = hReq($baseUrl . '/orders/172/drawing-counts/save', $beCk, ['_csrf_token' => $beT] + $be4Zero + [TrenchCalcEngine::CONFIRM_ZERO_FIELD => '1']);
+$be4F = hReq($baseUrl . '/orders/172?tab=review', $beCk);
+$be4b = hReq($baseUrl . '/orders/172/drawing-counts/save', $beCk, ['_csrf_token' => $beCsrf($be4F['body'])] + $be4Zero);
+$be4bF = hReq($baseUrl . '/orders/172?tab=review', $beCk);
+assertTrue($be4['code'] === 302 && $beTok($be4['body']) === '' && str_contains($be4F['body'], 'ما اتأرشفش ولا اتضاف أي بند')
+    && $be4b['code'] === 302 && str_contains($be4bF['body'], 'الحفظ اترفض') && $beChanged($be4S, $beSums()) === [] && abs($beTotal(172) - 1157761.74) < 0.005,
+    'BE-4 incident 22:04 (172): a confirmed zero save of the drawing counts changes nothing (1157 kept, no token, no write); without the confirmation the batch-9 refusal stands; 172 = 1,157,761.74 (' . json_encode([$be4['code'], $be4b['code']]) . ')');
+$beT = $beCsrf($be4bF['body']);
+
+// --- BE-5 / BE-14 a successful confirmation on a test order: the preview page (columns, big banner, CSRF + token),
+//     a confirmation without the acknowledgement is shown again (nothing written), with it the change is written once
+//     (= the preview: totals, boq.change_confirmed), a reuse of the token is refused
+$be5Wo = $beNewOrder('2026555571', 100.0);
+$be5S = $beSums();
+$be5 = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beT]);
+$be5Tok = $beTok($be5['body']);
+$be5Sa = $beSums();
+$be5NoAck = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5['body']), BoqChangeGuard::TOKEN_FIELD => $be5Tok]);
+$be5Sb = $beSums();
+$be5Ok = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5NoAck['body']), BoqChangeGuard::TOKEN_FIELD => $be5Tok, BoqChangeGuard::ACK_BIG => '1']);
+$be5F = hReq($baseUrl . '/orders/' . $be5Wo . '?tab=boq', $beCk);
+$be5Rows = $beRows($be5Wo);
+$be5Again = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5F['body']), BoqChangeGuard::TOKEN_FIELD => $be5Tok, BoqChangeGuard::ACK_BIG => '1']);
+$be5F2 = hReq($baseUrl . '/orders/' . $be5Wo . '?tab=boq', $beCk);
+assertTrue($be5['code'] === 200 && $be5Tok !== '' && $beChanged($be5S, $be5Sa) === []
+    && str_contains($be5['body'], 'الكمية قبل ← بعد') && str_contains($be5['body'], 'إجمالي السطر قبل ← بعد') && str_contains($be5['body'], 'id="change-preview-big"')
+    && str_contains($be5['body'], 'name="' . BoqChangeGuard::ACK_BIG . '"') && str_contains($be5['body'], 'name="_csrf_token"') && str_contains($be5['body'], '6,500.00')
+    && $be5NoAck['code'] === 200 && str_contains($be5NoAck['body'], BoqChangeGuard::MSG_NEED_ACK) && $beTok($be5NoAck['body']) === $be5Tok && $beChanged($be5Sa, $be5Sb) === []
+    && $be5Ok['code'] === 302 && count($be5Rows) === 1 && abs($beTotal($be5Wo) - 6500.0) < 0.005 && $beAudit($be5Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1
+    && str_contains($be5F['body'], 'اتنفذ بعد المعاينة') && str_contains($be5F['body'], '6,500.00')
+    && $be5Again['code'] === 302 && str_contains($be5F2['body'], BoqChangeGuard::MSG_EXPIRED) && $beRows($be5Wo) == $be5Rows && $beAudit($be5Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1,
+    'BE-5 / BE-14 test order: the preview page has the columns, the big banner with its required box and the CSRF + token form (nothing written); a confirmation without the box shows the preview again (nothing written); with it the change is written once (1 line, 6,500.00 as previewed, one boq.change_confirmed, the flash says so); the same token again is refused («انتهت أو اتستخدمت») (' . json_encode([$be5['code'], $be5NoAck['code'], $be5Ok['code'], $be5Again['code']]) . ')');
+
+// --- BE-8 forged / reused / other order / other user / other inputs
+$be8Wo = $beNewOrder('2026555572', 50.0);
+$be8S = $beSums();
+$be8Forged = hReq($baseUrl . '/orders/' . $be8Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beT, BoqChangeGuard::TOKEN_FIELD => str_repeat('ab', 16), BoqChangeGuard::ACK_BIG => '1']);
+$be8ForgedF = hReq($baseUrl . '/orders/' . $be8Wo . '?tab=boq', $beCk);
+$be8A = hReq($baseUrl . '/orders/' . $be8Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be8ForgedF['body'])]);
+$be8ATok = $beTok($be8A['body']);
+$be8Cross = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be8A['body']), BoqChangeGuard::TOKEN_FIELD => $be8ATok, BoqChangeGuard::ACK_BIG => '1']); // … posted on order B
+$be8CrossF = hReq($baseUrl . '/orders/' . $be5Wo . '?tab=boq', $beCk);
+$be8After = hReq($baseUrl . '/orders/' . $be8Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be8CrossF['body']), BoqChangeGuard::TOKEN_FIELD => $be8ATok, BoqChangeGuard::ACK_BIG => '1']);
+$be8NoWrite = $beChanged($be8S, $beSums());
+assertTrue($be8Forged['code'] === 302 && str_contains($be8ForgedF['body'], BoqChangeGuard::MSG_EXPIRED) && $beRows($be8Wo) === []
+    && $be8ATok !== '' && $be8Cross['code'] === 302 && str_contains($be8CrossF['body'], BoqChangeGuard::MSG_MISMATCH) && $beRows($be5Wo) == $be5Rows
+    && $be8After['code'] === 302 && $beRows($be8Wo) === [] && $beAudit($be8Wo, BoqChangeGuard::EVENT_REFUSED) >= 2
+    && array_values(array_diff($be8NoWrite, ['audit_events'])) === [],
+    'BE-8 a forged token is refused («انتهت»), a token of order A posted on order B is refused («مش لنفس الأمر») and is gone after (A confirmed later is refused too); no BOQ line written anywhere, only the refusals audited (' . json_encode([$be8Forged['code'], $be8Cross['code'], $be8After['code'], $be8NoWrite]) . ')');
+// other user / other session (class level: the token is bound to the user id)
+$be8Other = (int)$pdo->query("SELECT id FROM users WHERE id <> {$abAdminId} ORDER BY id LIMIT 1")->fetchColumn();
+$be8U = $beGuard->preview($be8Wo, 'trench.calculate', '/orders/' . $be8Wo . '/trench/calculate', [], $beCalc($be8Wo), $abAdminId, 'admin', '/');
+$be8UH = $beHash($be8Wo);
+$be8URes = $beGuard->confirm((string)($be8U['token'] ?? ''), $be8Wo, 'trench.calculate', '/orders/' . $be8Wo . '/trench/calculate', $beCalc($be8Wo), $be8Other, 'engineer', [BoqChangeGuard::ACK_BIG => '1']);
+assertTrue($be8Other > 0 && $be8U['status'] === 'ready' && $be8URes['status'] === 'refused' && $be8URes['message'] === BoqChangeGuard::MSG_MISMATCH && $beHash($be8Wo) === $be8UH
+    && !isset($_SESSION[BoqChangeGuard::SESSION_KEY][$be8U['token']]) && !$pdo->inTransaction(),
+    'BE-8 a token confirmed by another user is refused («مش لنفس الأمر»), nothing written, and the token is gone (' . json_encode($be8URes, JSON_UNESCAPED_UNICODE) . ')');
+// other inputs: the confirmation runs with the inputs stored at preview time (drawing counts 3 previewed, 9 posted)
+$be8Counts = array_fill_keys(TrenchCalcEngine::DRAWING_COUNT_FIELDS, '0');
+$be8P = hReq($baseUrl . '/orders/' . $be8Wo . '/drawing-counts/save', $beCk, ['_csrf_token' => $beT] + ['mv_500_joints' => '3'] + $be8Counts);
+$be8PTok = $beTok($be8P['body']);
+$be8Pc = hReq($baseUrl . '/orders/' . $be8Wo . '/drawing-counts/save', $beCk, ['_csrf_token' => $beCsrf($be8P['body']), BoqChangeGuard::TOKEN_FIELD => $be8PTok, BoqChangeGuard::ACK_BIG => '1', BoqChangeGuard::ACK_HUMAN => '1', 'mv_500_joints' => '9'] + $be8Counts);
+$be8Joints = (int)$pdo->query("SELECT mv_500_joints FROM wo_drawing_counts WHERE work_order_id = {$be8Wo}")->fetchColumn();
+$be8JLine = (float)$pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM wo_boq_items WHERE work_order_id = {$be8Wo} AND item_code = '305020102'")->fetchColumn();
+assertTrue($be8P['code'] === 200 && $be8PTok !== '' && $be8Pc['code'] === 302 && $be8Joints === 3 && abs($be8JLine - 3.0) < 0.0005,
+    'BE-8 a confirmation posting other inputs (SP 9) runs with the inputs stored at preview time (SP 3): counts 3, line 305020102 ×3 (' . json_encode([$be8P['code'], $be8Pc['code'], $be8Joints, $be8JLine]) . ')');
+
+// --- BE-6 the BOQ changed after the preview → refused «المقايسة اتغيرت»; the order is as the manual edit left it
+$be6Wo = $beNewOrder('2026555573', 80.0);
+$beTrench->calculateAndSyncBoq($be6Wo, $abAdminId);
+$beTrench->addTrenchRow($be6Wo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '1', 'mv_cables' => '0', 'length_m' => '20', 'protected_width' => '0', 'tile_width' => '0']);
+$be6P = $beGuard->preview($be6Wo, 'trench.calculate', '/orders/' . $be6Wo . '/trench/calculate', [], $beCalc($be6Wo), $abAdminId, 'admin', '/');
+$be6Line = $pdo->query("SELECT id, contractor_unit_price, consultant_unit_price FROM wo_boq_items WHERE work_order_id = {$be6Wo} ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$beBoq->updateItem($be6Wo, (int)$be6Line['id'], 81.0, (float)$be6Line['contractor_unit_price'], (float)$be6Line['consultant_unit_price'], 'تعديل يدوي بعد المعاينة (اختبار BE-6)', $abAdminId);
+$be6Manual = $beRows($be6Wo);
+$be6Ref = $beAudit($be6Wo, BoqChangeGuard::EVENT_REFUSED);
+$be6C = $beGuard->confirm((string)($be6P['token'] ?? ''), $be6Wo, 'trench.calculate', '/orders/' . $be6Wo . '/trench/calculate', $beCalc($be6Wo), $abAdminId, 'admin', [BoqChangeGuard::ACK_BIG => '1', BoqChangeGuard::ACK_HUMAN => '1']);
+assertTrue($be6P['status'] === 'ready' && $be6C['status'] === 'refused' && $be6C['message'] === BoqChangeGuard::MSG_STATE_CHANGED && $beRows($be6Wo) == $be6Manual
+    && abs((float)$be6Manual[0]['quantity'] - 81.0) < 0.0005 && $beAudit($be6Wo, BoqChangeGuard::EVENT_REFUSED) === $be6Ref + 1 && !$pdo->inTransaction(),
+    'BE-6 a manual edit of a line after the preview → the confirmation is refused («المقايسة اتغيرت»), the order keeps only the manual edit (×81), one boq.change_refused (' . json_encode($be6C, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- BE-7 the result changed but not the BOQ (a trench row added after the preview) → refused «النتيجة مختلفة»
+$be7P = $beGuard->preview($be8Wo, 'trench.calculate', '/orders/' . $be8Wo . '/trench/calculate', [], $beCalc($be8Wo), $abAdminId, 'admin', '/');
+$be7H = $beHash($be8Wo);
+$beTrench->addTrenchRow($be8Wo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '1', 'mv_cables' => '0', 'length_m' => '7', 'protected_width' => '0', 'tile_width' => '0']);
+$be7C = $beGuard->confirm((string)($be7P['token'] ?? ''), $be8Wo, 'trench.calculate', '/orders/' . $be8Wo . '/trench/calculate', $beCalc($be8Wo), $abAdminId, 'admin', [BoqChangeGuard::ACK_BIG => '1', BoqChangeGuard::ACK_HUMAN => '1']);
+assertTrue($be7P['status'] === 'ready' && $be7C['status'] === 'refused' && $be7C['message'] === BoqChangeGuard::MSG_RESULT_DIFFERS && $beHash($be8Wo) === $be7H && !$pdo->inTransaction(),
+    'BE-7 a trench row added after the preview (the BOQ itself unchanged) → the confirmation is refused («نتيجة التنفيذ طلعت مختلفة»), nothing written (' . json_encode($be7C, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- BE-11 a run that would touch an approved_locked line → ROLLBACK, boq.guard_violation, the line stays
+$be11Line = (int)$be6Manual[0]['id'];
+$pdo->prepare("UPDATE wo_boq_items SET verification_state = 'approved_locked' WHERE id = :id")->execute([':id' => $be11Line]);
+$be11H = $beHash($be6Wo);
+$be11V = $beAudit($be6Wo, BoqChangeGuard::EVENT_VIOLATION);
+$be11 = $beGuard->preview($be6Wo, 'boq.delete', '/orders/' . $be6Wo . '/boq/' . $be11Line . '/delete', [], static fn() => $beBoq->archiveItem($be6Wo, $be11Line, 'اختبار BE-11', $abAdminId), $abAdminId, 'admin', '/');
+assertTrue($be11['status'] === 'refused' && $be11['message'] === BoqChangeGuard::MSG_LOCKED_LINE && !isset($be11['token']) && $beHash($be6Wo) === $be11H
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE id = {$be11Line}")->fetchColumn() === 1 && $beAudit($be6Wo, BoqChangeGuard::EVENT_VIOLATION) === $be11V + 1 && !$pdo->inTransaction(),
+    'BE-11 archiving an approved_locked line in the shadow → refused, rolled back, the line stays, one boq.guard_violation, no token (' . json_encode($be11, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- BE-12 shadow hygiene: a run that throws leaves no transaction and no change; the guard refuses to nest
+$be12H = $beHash($be6Wo);
+$be12Err = '';
+try {
+    $beGuard->preview($be6Wo, 'boq.add', '/x', [], static function () use ($beTrench, $be6Wo): void {
+        $beTrench->addTrenchRow($be6Wo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '1', 'mv_cables' => '0', 'length_m' => '5', 'protected_width' => '0', 'tile_width' => '0']);
+        throw new \RuntimeException('BE-12 run failed');
+    }, $abAdminId, 'admin', '/');
+} catch (\RuntimeException $e) {
+    $be12Err = $e->getMessage();
+}
+$be12Trench = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$be6Wo}")->fetchColumn();
+$be12Nest = '';
+$pdo->beginTransaction();
+try {
+    $beGuard->preview($be6Wo, 'boq.add', '/x', [], static fn() => null, $abAdminId, 'admin', '/');
+} catch (\LogicException $e) {
+    $be12Nest = $e->getMessage();
+} finally {
+    $pdo->rollBack();
+}
+assertTrue($be12Err === 'BE-12 run failed' && !$pdo->inTransaction() && $beHash($be6Wo) === $be12H && $be12Trench === 2 && $be12Nest !== '',
+    'BE-12 a run that throws: the exception reaches the route, the shadow is rolled back (no trench row, no open transaction); a preview inside a transaction is refused (' . json_encode([$be12Err, $be12Trench, $be12Nest], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- BE-10 approved orders: every BOQ button is refused before any preview (no token, no write); a token made before
+//     the approval is refused after it
+$be10Cnt = $beGuard->preview($be5Wo, 'trench.calculate', '/orders/' . $be5Wo . '/trench/calculate', [], static function () use ($beTrench, $be5Wo, $abAdminId): array {
+    $beTrench->addTrenchRow($be5Wo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '1', 'mv_cables' => '0', 'length_m' => '10', 'protected_width' => '0', 'tile_width' => '0']);
+    return $beTrench->calculateAndSyncBoq($be5Wo, $abAdminId);
+}, $abAdminId, 'admin', '/');
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $be5Wo]);
+$be10Lock = $beGuard->confirm((string)($be10Cnt['token'] ?? ''), $be5Wo, 'trench.calculate', '/orders/' . $be5Wo . '/trench/calculate', $beCalc($be5Wo), $abAdminId, 'admin', [BoqChangeGuard::ACK_BIG => '1', BoqChangeGuard::ACK_HUMAN => '1']);
+$be10Shadow = $beGuard->preview($be5Wo, 'trench.calculate', '/orders/' . $be5Wo . '/trench/calculate', [], $beCalc($be5Wo), $abAdminId, 'admin', '/');
+$be10Item = (int)$be5Rows[0]['id'];
+$be10Routes = [
+    'trench/calculate' => [], 'trench/save' => ['rows' => []], 'drawing-counts/save' => ['mv_500_joints' => '2'] + $be4Zero, 'boq/reprice' => [],
+    'meta/update' => ['wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'تغيير', 'delivery_date' => ''], 'extras/save' => ['extras' => ['301010101' => '5']],
+    'lab-tests/save' => [], 'site-questions/bulk-no' => [], 'site-questions/accept-suggested' => [], 'site-questions/answer' => ['question_key' => 'Q-13', 'answer' => 'yes', 'quantity' => '1'],
+    'quantities/sync-boq' => [], 'scenario/apply' => ['scenario' => 'trench_only'], 'auto-prepare' => [], 'suggestions/apply' => [], 'discrepancies/apply-calc' => ['item_code' => '301010101'],
+    'drawing/propose' => ['item_code' => '301010101', 'quantity' => '3'], 'boq/add' => ['item_code' => '301010101', 'quantity' => '2'],
+    'boq/' . $be10Item . '/update' => ['quantity' => '99', 'contractor_unit_price' => '', 'consultant_unit_price' => '', 'notes' => ''], 'boq/' . $be10Item . '/delete' => ['reason' => ''],
+    'boq/' . $be10Item . '/quick-review' => ['quantity' => '99', 'notes' => ''],
+];
+$be10S = $beSums();
+$be10Res = [];
+foreach ($be10Routes as $beR => $beBody) {
+    $beX = hReq($baseUrl . '/orders/' . $be5Wo . '/' . $beR, $beCk, ['_csrf_token' => $beT] + $beBody);
+    $be10Res[$beR] = [$beX['code'], $beTok($beX['body']) !== '' || str_contains($beX['body'], 'needs_confirm')];
+}
+$be10Changed = array_values(array_diff($beChanged($be10S, $beSums()), ['audit_events']));
+assertTrue(($be10Cnt['status'] ?? '') === 'ready' && $be10Lock['status'] === 'refused' && $be10Lock['message'] === TrenchCalcEngine::APPROVED_LOCK_MESSAGE
+    && $be10Shadow['status'] === 'refused' && !isset($be10Shadow['token']) && $beRows($be5Wo) == $be5Rows
+    && array_filter($be10Res, static fn(array $r): bool => $r[1]) === [] && $be10Changed === [],
+    'BE-10 approved order: a token made before the approval is refused after it (APPROVED_LOCK_MESSAGE); the shadow refuses; every A/B button posted on it gives no preview / token and changes no table (audit only) (' . json_encode([$be10Lock, $be10Res, $be10Changed], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- BE-15 quick review (JSON): a new quantity answers needs_confirm + preview (nothing written), then the token writes
+$be15Wo = $beNewOrder('2026555574', 40.0);
+$beTrench->calculateAndSyncBoq($be15Wo, $abAdminId);
+$be15Item = (int)$beRows($be15Wo)[0]['id'];
+$be15S = $beSums();
+$be15 = hReq($baseUrl . '/orders/' . $be15Wo . '/boq/' . $be15Item . '/quick-review', $beCk, ['_csrf_token' => $beT, 'quantity' => '33', 'notes' => 'BE-15'], ['X-Requested-With: XMLHttpRequest']);
+$be15J = json_decode($be15['body'], true);
+$be15Sa = $beSums();
+$be15C = hReq($baseUrl . '/orders/' . $be15Wo . '/boq/' . $be15Item . '/quick-review', $beCk, ['_csrf_token' => $beT, 'quantity' => '33', 'notes' => 'BE-15', BoqChangeGuard::TOKEN_FIELD => (string)($be15J['token'] ?? ''), BoqChangeGuard::ACK_BIG => '1', BoqChangeGuard::ACK_HUMAN => '1'], ['X-Requested-With: XMLHttpRequest']);
+$be15CJ = json_decode($be15C['body'], true);
+assertTrue(is_array($be15J) && ($be15J['ok'] ?? null) === false && ($be15J['needs_confirm'] ?? null) === true && (string)($be15J['token'] ?? '') !== ''
+    && str_contains((string)($be15J['preview']['summary'] ?? ''), 'إجمالي المقاول') && $beChanged($be15S, $be15Sa) === []
+    && is_array($be15CJ) && ($be15CJ['ok'] ?? null) === true && abs((float)$beRows($be15Wo)[0]['quantity'] - 33.0) < 0.0005 && $beAudit($be15Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1,
+    'BE-15 quick review: a new quantity answers {needs_confirm, token, preview} and writes nothing; posted again with the token it is written (×33, one boq.change_confirmed) (' . json_encode([$be15J, $be15CJ], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- BE-16 ق-1 upload: an upload on an open order reads the files and shows the auto-prepare preview — the BOQ is
+//     not built until the token is posted to /auto-prepare
+$be16Wo = $beNewOrder('2026555575', 60.0);
+$be16Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_be16.csv';
+file_put_contents($be16Tmp, "a,b\nx,y\n");
+$be16Ch = curl_init($baseUrl . '/orders/' . $be16Wo . '/documents/upload-batch');
+curl_setopt_array($be16Ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $beCk, CURLOPT_COOKIEFILE => $beCk, CURLOPT_TIMEOUT => 60, CURLOPT_POST => true,
+    CURLOPT_POSTFIELDS => ['_csrf_token' => $beT, 'batch_files[0]' => new CURLFile($be16Tmp, 'text/csv', 'be16.csv')]]);
+$be16Body = (string)curl_exec($be16Ch);
+$be16Code = (int)curl_getinfo($be16Ch, CURLINFO_HTTP_CODE);
+curl_close($be16Ch);
+@unlink($be16Tmp);
+$be16Docs = (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$be16Wo}")->fetchColumn();
+$be16Before = $beRows($be16Wo);
+$be16C = hReq($baseUrl . '/orders/' . $be16Wo . '/auto-prepare', $beCk, ['_csrf_token' => $beCsrf($be16Body), BoqChangeGuard::TOKEN_FIELD => $beTok($be16Body), BoqChangeGuard::ACK_BIG => '1', BoqChangeGuard::ACK_HUMAN => '1']);
+assertTrue($be16Code === 200 && $beTok($be16Body) !== '' && str_contains($be16Body, 'action="' . '/orders/' . $be16Wo . '/auto-prepare"') && $be16Docs === 1 && $be16Before === []
+    && $be16C['code'] === 302 && count($beRows($be16Wo)) > 0 && $beAudit($be16Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1,
+    'BE-16 ق-1: an upload on an open order stores and reads the file, then shows the auto-prepare preview (form to /auto-prepare) with no BOQ line written; the token posted to /auto-prepare builds it (one boq.change_confirmed) (' . json_encode([$be16Code, $be16Docs, $be16C['code']]) . ')');
+
+// --- BE-13 static coverage: every route of public/index.php that calls a BOQ-changing engine goes through
+//     $guardedBoqAction; the catalog routes (A16 / A17, phase 3 of the spec) are the only known exceptions
+$be13Src = (string)file_get_contents($root . '/public/index.php');
+$be13Engines = '/calculateAndSyncBoq\(|autoPrepareRun\(|->autoPrepare\(|->buildBoq\(|saveAndApplyDrawingCounts\(|applySuggestions\(|applyScenarioPreset\(|syncQtyCalcToBoq\(|repriceForOrderContract\('
+    . '|->addItem\(|->updateItem\(|archiveRowFromUi\(\'wo_boq_items\'|applyCalcQtyToBoq\(|addQuickSecExtras\(|addLabTestItems\(|saveSiteAnswer\(|->saveAnswer\(|acceptAllSuggested\(|bulkAnswerNo\('
+    . '|addExtractedRows\(|editTrenchRows\(|setCalcExcluded\(|autoRepriceForCatalog\(/';
+$be13Head = '/^if \((?:\$method === \'POST\' && preg_match\(\'#\^([^#]+)\$#\'|\$routePath === \'([^\']+)\')/';
+$be13Guarded = [];
+$be13Open = [];
+foreach (preg_split('/^(?=if \((?:\$method === \'POST\' && preg_match\(\'#\^|\$routePath === \'))/m', $be13Src) as $beBlock) {
+    if (preg_match($be13Head, $beBlock, $beH) !== 1) {
+        continue;
+    }
+    $beBlock = preg_split('/\R}\R/', $beBlock, 2)[0]; // the route's own block, not the closures defined after it
+    if (preg_match($be13Engines, $beBlock) === 1) {
+        $beRoute = $beH[1] !== '' ? $beH[1] : $beH[2];
+        if (str_contains($beBlock, '$guardedBoqAction(')) {
+            $be13Guarded[] = $beRoute;
+        } else {
+            $be13Open[] = $beRoute;
+        }
+    }
+}
+assertTrue(count($be13Guarded) === 24 && $be13Open === ['/catalog/save', '/catalog/import'],
+    'BE-13 static coverage: the 24 BOQ-changing order routes (A1–A15, B1–B9) all go through $guardedBoqAction; only /catalog/save and /catalog/import (A16 / A17, spec phase 3) call an engine directly (' . json_encode([$be13Guarded, $be13Open]) . ')');
+
+foreach ([$be5Wo, $be6Wo, $be8Wo, $be15Wo, $be16Wo] as $beWo) {
+    $beDrop($beWo);
+}
+@unlink($beCk);
+$_SESSION = [];
+echo "PASS [Suite BE - preview before the BOQ buttons]: the 19:22 incident shows Δ +527,827.06 in the shadow with nothing written; 172 / 74 / 173 agree with boqSyncPlan (noop); every preview leaves every table unchanged; confirmations need the one-time token (forged, reused, other order / user, changed state or result, approved order → refused) and run with the previewed inputs; approved_locked lines are never touched; quick review and uploads (ق-1) stop at the preview; 24 routes guarded (catalog = phase 3).\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 30 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 31 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 31 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 32 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

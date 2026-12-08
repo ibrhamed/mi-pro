@@ -89,6 +89,18 @@ function httpCall(string $url, string $cookie, ?array $post = null): array
     return ['code' => $code, 'headers' => substr($raw, 0, $hs), 'body' => substr($raw, $hs)];
 }
 
+// Spec «preview before dangerous buttons»: a BOQ-changing button first answers with the preview page; this confirms it
+// with its one-time token (banners acknowledged). Any other answer (a redirect) is returned as it is.
+function httpCallConfirm(string $url, string $cookie, array $post): array
+{
+    $r = httpCall($url, $cookie, $post);
+    if ($r['code'] === 200 && preg_match('/name="_confirm_token" value="([0-9a-f]+)"/', $r['body'], $t) === 1) {
+        $c = preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $r['body'], $cm) === 1 ? $cm[1] : (string)($post['_csrf_token'] ?? '');
+        return httpCall($url, $cookie, ['_csrf_token' => $c, '_confirm_token' => $t[1], '_ack_big' => '1', '_ack_human' => '1']);
+    }
+    return $r;
+}
+
 // =========================================================================
 // AC-01: SEC Handbook Page 8 Golden Example (3 rows -> 6 items · 74,302.00 / 5,131.20 SAR)
 // =========================================================================
@@ -624,7 +636,7 @@ $ac15aOk = $ac15P1['code'] === 302 && str_contains($ac15QBody, 'name="reason"') 
     && str_contains((string)$ac15TE[0]['after_json'], 'wo_trench_rows_archive');
 // (b) BOQ item, reason left empty → «حذف من الواجهة»; totals recalculated
 [$ac15Tok] = $ac15Csrf('boq');
-$ac15P2 = httpCall($baseUrl . '/orders/' . $ac15Id . '/boq/' . $ac15Bi . '/delete', $ac15Ck, ['_csrf_token' => $ac15Tok, 'reason' => '']);
+$ac15P2 = httpCallConfirm($baseUrl . '/orders/' . $ac15Id . '/boq/' . $ac15Bi . '/delete', $ac15Ck, ['_csrf_token' => $ac15Tok, 'reason' => '']);
 $ac15BA = $ac15Arch('wo_boq_items', $ac15Bi);
 $ac15BE = $ac15Aud($ac15Bi, 'wo_boq_items');
 $ac15Total = (float)$pdo->query("SELECT contractor_total FROM work_orders WHERE id = {$ac15Id}")->fetchColumn();

@@ -225,12 +225,19 @@ final class BoqChangeGuard
         $locked = false;
         $regenerated = 0;
         foreach (array_keys($touched) as $code) {
+            $code = (string)$code; // a numeric code is an int array key
             $bOf = array_filter($bRows, static fn(array $r): bool => self::codeKey($r) === $code);
             $aOf = array_filter($aRows, static fn(array $r): bool => self::codeKey($r) === $code);
             $bSig = self::contentSet($bOf);
             $aSig = self::contentSet($aOf);
             $codeHuman = false;
             $codeLocked = false;
+            $inPlace = false; // a line edited in place (same id) is always a change — engines regenerate with new ids
+            foreach ($bOf as $id => $r) {
+                if (isset($changed[$id])) {
+                    $inPlace = true;
+                }
+            }
             foreach ($bOf as $id => $r) {
                 $gone = isset($removed[$id]);
                 $edited = isset($changed[$id]);
@@ -244,11 +251,11 @@ final class BoqChangeGuard
                     $codeHuman = true;
                 }
             }
-            if ($bSig === $aSig && !$codeLocked) {
+            if ($bSig === $aSig && !$codeLocked && !$inPlace) {
                 $regenerated++; // archived and written again with the same content (new ids): no effective change
                 continue;
             }
-            $codeHuman = $codeHuman && $bSig !== $aSig;
+            $codeHuman = $codeHuman && ($bSig !== $aSig || $inPlace);
             $human = $human || $codeHuman;
             $locked = $locked || $codeLocked;
             $bQty = self::sum($bOf, 'quantity');
@@ -691,10 +698,22 @@ final class BoqChangeGuard
         return BoqRepository::normCode((string)($r['item_code'] ?? ''));
     }
 
-    /** content of a set of lines without ids (sorted) — equal sets = no effective change */
+    /**
+     * content of a set of lines without ids (sorted) — equal sets = no effective change for lines the engine archived
+     * and wrote again. The review-inheritance marker («[المراجعة منقولة من الصف #3355 …]», BoqRepository::carryReview)
+     * and the calculation text of generated ('rules') lines are left out. A line edited in place (same id) is always a
+     * change (see diff()).
+     */
     private static function contentSet(array $rows): array
     {
-        $o = array_map(static fn(array $r): string => (string)json_encode($r, JSON_UNESCAPED_UNICODE), array_values($rows));
+        $o = array_map(static function (array $r): string {
+            if (($r['source'] ?? '') === 'rules') {
+                unset($r['notes']); // the engine's calculation text (shortened to fit the review marker); its inputs are compared as trench rows
+            } elseif (isset($r['notes'])) {
+                $r['notes'] = trim((string)preg_replace('/\s*\[المراجعة منقولة من الصف #\d+[^\]]*\]/u', '', (string)$r['notes']));
+            }
+            return (string)json_encode($r, JSON_UNESCAPED_UNICODE);
+        }, array_values($rows));
         sort($o);
         return $o;
     }
