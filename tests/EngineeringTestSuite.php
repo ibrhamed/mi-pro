@@ -5690,9 +5690,11 @@ echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is ac
 // -------------------------------------------------------------------------
 // SUITE BF: permission gaps G1 / G2 (docs/codex_A_permissions.md, docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md
 // §2-ج). G2: POST /orders/{id}/boq/add and /boq/{itemId}/update need orders.edit (as boq/{id}/delete) — finance and
-// rule_owner get 403 and the BOQ does not change. G1: POST /orders/intake needs orders.edit (as /auto-prepare) and never
-// auto-prepares an approved order: the files are kept, the BOQ and totals do not change, no boq.auto_prepared event.
-// A user with orders.edit (engineer) keeps add / update / intake + auto-prepare on an open order.
+// rule_owner get 403 and the BOQ does not change. G1 (owner 2026-12-09 «الرفع مسموح، التجهيز لأ»): POST /orders/intake
+// stays open for the upload (and a new order from the file number) to finance / rule_owner, but the BOQ auto-prepare
+// needs orders.edit (as /auto-prepare) and never runs on an approved order: the files are kept, the BOQ and totals do
+// not change, no boq.auto_prepared event. A user with orders.edit (engineer) keeps add / update / intake + auto-prepare
+// on an open order.
 // -------------------------------------------------------------------------
 $bfCsrf = static fn(string $body): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
 $bfUsers = ['bf_fin' => 'finance', 'bf_owner' => 'rule_owner', 'bf_eng' => 'engineer'];
@@ -5704,7 +5706,7 @@ foreach ($bfUsers as $bfUser => $bfRole) {
     $bfLg = hReq($baseUrl . '/login', $bfCk[$bfUser]);
     hReq($baseUrl . '/login', $bfCk[$bfUser], ['_csrf_token' => $bfCsrf($bfLg['body']), 'username' => $bfUser, 'password' => 'BfPass#2026x']);
 }
-$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555601', '2026555602', '2026555603')");
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555601', '2026555602', '2026555603', '2026555604')");
 $bfOpen = $abWoRepo->create(['wo_number' => '2026555601', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF مفتوح'], $abAdminId);
 $bfAppr = $abWoRepo->create(['wo_number' => '2026555602', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF معتمد'], $abAdminId);
 $bfLine = static fn(int $wo): int => (new BoqRepository($pdo))->addItem($wo, ['contract_item_id' => null, 'item_code' => '305020102', 'description' => 'بند اختبار BF', 'unit' => 'EA',
@@ -5761,14 +5763,31 @@ $bfEngNew = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order
 assertTrue($bfEngAdd['code'] === 302 && $bfEngUpd['code'] === 302 && $bfEngNew === 1 && abs((float)$bfEngRow - 5.0) < 0.0005,
     'G2: an engineer (orders.edit) still adds a line (BF-ENG-1) and updates a quantity (2 → 5) (' . json_encode([$bfEngAdd['code'], $bfEngUpd['code'], $bfEngNew, $bfEngRow]) . ')');
 
-// --- G1: finance / rule_owner → 403 on /orders/intake; no order is created for the number in the file name
+// --- G1: finance / rule_owner (no orders.edit) still use the intake for a new number: the order is created and the file
+//     saved, but no auto-prepare runs (no boq.auto_prepared, no BOQ line) and the Arabic note is shown
 $bfG1 = [];
-foreach (['bf_fin', 'bf_owner'] as $bfUser) {
+$bfNewWos = [];
+foreach (['bf_fin' => '2026555603', 'bf_owner' => '2026555604'] as $bfUser => $bfNum) {
     $bfTok = $bfCsrf(hReq($baseUrl . '/orders', $bfCk[$bfUser])['body']);
-    $bfG1[$bfUser] = $bfIntake($bfCk[$bfUser], $bfTok, 'BF_2026555603_402.csv')['code'];
+    $bfRes = $bfIntake($bfCk[$bfUser], $bfTok, 'BF_' . $bfNum . '_402.csv');
+    $bfNewId = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '{$bfNum}' AND deleted_at IS NULL")->fetchColumn();
+    if ($bfNewId > 0) {
+        $bfNewWos[] = $bfNewId;
+    }
+    $bfPage = $bfNewId > 0 ? hReq($baseUrl . '/orders/' . $bfNewId, $bfCk[$bfUser])['body'] : '';
+    $bfG1[$bfUser] = [
+        'code'     => $bfRes['code'],
+        'to_order' => $bfNewId > 0 && str_contains($bfRes['headers'], '/orders/' . $bfNewId),
+        'orders'   => (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '{$bfNum}'")->fetchColumn(),
+        'docs'     => $bfNewId > 0 ? $bfDocs($bfNewId) : 0,
+        'prepared' => $bfNewId > 0 ? $bfPrepared($bfNewId) : -1,
+        'boq'      => $bfNewId > 0 ? (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$bfNewId}")->fetchColumn() : -1,
+        'note'     => str_contains($bfPage, 'اتحفظت الملفات. تجهيز المقايسة تلقائياً للمهندس بس.'),
+    ];
 }
-assertTrue($bfG1 === ['bf_fin' => 403, 'bf_owner' => 403] && (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '2026555603'")->fetchColumn() === 0,
-    'G1: finance and rule_owner (no orders.edit) get 403 on /orders/intake and no order 2026555603 is created (' . json_encode($bfG1) . ')');
+$bfG1Want = ['code' => 302, 'to_order' => true, 'orders' => 1, 'docs' => 1, 'prepared' => 0, 'boq' => 0, 'note' => true];
+assertTrue($bfG1 === ['bf_fin' => $bfG1Want, 'bf_owner' => $bfG1Want],
+    'G1: finance and rule_owner (no orders.edit) still upload through /orders/intake — a new order is created from the file number and the file saved, with no auto-prepare (0 boq.auto_prepared, 0 BOQ lines) and the note shown (' . json_encode($bfG1) . ')');
 
 // --- G1: an engineer's intake on an APPROVED order keeps the file but does not auto-prepare: BOQ / totals / archive
 //     unchanged, no boq.auto_prepared event, the Arabic refusal is shown
@@ -5786,7 +5805,7 @@ $bfOpenRes = $bfIntake($bfCk['bf_eng'], $bfEngTokO, 'BF_2026555601_402.csv');
 assertTrue($bfOpenRes['code'] === 302 && str_contains($bfOpenRes['headers'], '/orders/' . $bfOpen) && $bfPrepared($bfOpen) === 1,
     'G1: an engineer (orders.edit) still runs the intake + auto-prepare on an open order (boq.auto_prepared = ' . $bfPrepared($bfOpen) . ')');
 
-foreach ([$bfOpen, $bfAppr] as $bfWo) {
+foreach (array_merge([$bfOpen, $bfAppr], $bfNewWos) as $bfWo) {
     $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $bfWo]);
     $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $bfWo]);
 }
@@ -5799,7 +5818,7 @@ foreach ($bfCk as $bfUser => $bfFile) {
     }
     @unlink($bfFile);
 }
-echo "PASS [Suite BF - permission gaps G1 / G2]: boq/add and boq/{id}/update need orders.edit (finance / rule_owner 403, BOQ unchanged; engineer unchanged); /orders/intake needs orders.edit (finance / rule_owner 403, no order created) and never auto-prepares an approved order (file kept, BOQ / totals unchanged, no boq.auto_prepared); an engineer's intake on an open order still auto-prepares.\n";
+echo "PASS [Suite BF - permission gaps G1 / G2]: boq/add and boq/{id}/update need orders.edit (finance / rule_owner 403, BOQ unchanged; engineer unchanged); /orders/intake keeps the upload for everyone (finance / rule_owner: new order + file, no auto-prepare) and never auto-prepares an approved order (file kept, BOQ / totals unchanged, no boq.auto_prepared); an engineer's intake on an open order still auto-prepares.\n";
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {

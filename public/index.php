@@ -570,9 +570,6 @@ if ($routePath === '/sap/import' && $method === 'POST') {
 // Unified Multi-File / Folder Intake (POST /orders/intake)
 // -------------------------------------------------------------------------
 if ($routePath === '/orders/intake' && $method === 'POST') {
-    // G1 (docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md §2-ج): the intake builds the BOQ (auto-prepare), so it needs the
-    // permission of every BOQ-changing route (same as POST /orders/{id}/auto-prepare).
-    Auth::requirePermission('orders.edit');
     $requirePostCsrf('/orders');
     $files = $_FILES['intake_files'] ?? null;
     if (!is_array($files) || empty($files['name']) || !is_array($files['name'])) {
@@ -683,8 +680,14 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         $msg .= " (تم تجاهل {$skippedDup} ملف مكرر مرفوع مسبقاً).";
     }
 
-    // G1: an approved version is locked — the files are kept (attachments, as in documents/upload) but the BOQ is not
-    // rebuilt; same refusal as POST /orders/{id}/auto-prepare.
+    // G1 (docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md §2-ج; owner 2026-12-09 «الرفع مسموح، التجهيز لأ»): the upload
+    // (and a new order from the file number) stays open to every role that could use it; the BOQ auto-prepare needs
+    // orders.edit (as POST /orders/{id}/auto-prepare) and never runs on an approved (locked) version — files only.
+    if (!Auth::can('orders.edit')) {
+        Security::flash('success', $msg);
+        Security::flash('info', 'اتحفظت الملفات. تجهيز المقايسة تلقائياً للمهندس بس.');
+        Helpers::redirect('/orders/' . $orderId);
+    }
     $intakeOrder = $woRepo->findById($orderId);
     if ($intakeOrder !== null && (string)$intakeOrder['status'] === 'approved') {
         Security::flash('success', $msg);
