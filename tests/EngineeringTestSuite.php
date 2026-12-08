@@ -3803,7 +3803,7 @@ $a2Rows = [];
 $a2Post = [];
 foreach ([172, 16] as $a2Id) {
     preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/orders/' . $a2Id . '?tab=quantities', $a2Ck)['body'], $a2T);
-    $a2Post[$a2Id] = hReq($baseUrl . '/orders/' . $a2Id . '/drawing/read', $a2Ck, ['_csrf_token' => $a2T[1] ?? ''])['code'];
+    $a2Post[$a2Id] = hReq($baseUrl . '/orders/' . $a2Id . '/drawing/read', $a2Ck, ['_csrf_token' => $a2T[1] ?? ''], [], 120)['code']; // the reader runs Python on the as-built PDF: 10 s timed out once (code 0) on 172
     $a2Order = $abWoRepo->findById($a2Id);
     $a2Data = $a2Reader->latest($a2Order);
     $a2Rows[$a2Id] = [];
@@ -4206,7 +4206,7 @@ echo "PASS [Suite C - Governance & Lifecycle]: D-09 human-verification gate, lif
 $pdo->prepare("DELETE FROM users WHERE username = 'qa_engineer_tmp'")->execute();
 $engUid = Auth::createUser($pdo, 'مهندس اختبار', 'qa_engineer_tmp', 'EngPass123!', 'engineer');
 
-function hReq(string $url, string $cookie, ?array $post = null, array $headers = []): array
+function hReq(string $url, string $cookie, ?array $post = null, array $headers = [], int $timeout = 10): array
 {
     $ch = curl_init($url);
     if ($headers !== []) {
@@ -4217,7 +4217,7 @@ function hReq(string $url, string $cookie, ?array $post = null, array $headers =
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
     curl_setopt($ch, CURLOPT_COOKIEJAR, $cookie);
     curl_setopt($ch, CURLOPT_COOKIEFILE, $cookie);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
     if ($post !== null) {
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
