@@ -675,12 +675,28 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         }
     }
 
-    // Run unified auto-prepare pipeline
-    $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
     $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح.";
     if ($skippedDup > 0) {
         $msg .= " (تم تجاهل {$skippedDup} ملف مكرر مرفوع مسبقاً).";
     }
+
+    // G1 (docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md §2-ج; owner 2026-12-09 «الرفع مسموح، التجهيز لأ»): the upload
+    // (and a new order from the file number) stays open to every role that could use it; the BOQ auto-prepare needs
+    // orders.edit (as POST /orders/{id}/auto-prepare) and never runs on an approved (locked) version — files only.
+    if (!Auth::can('orders.edit')) {
+        Security::flash('success', $msg);
+        Security::flash('info', 'اتحفظت الملفات. تجهيز المقايسة تلقائياً للمهندس بس.');
+        Helpers::redirect('/orders/' . $orderId);
+    }
+    $intakeOrder = $woRepo->findById($orderId);
+    if ($intakeOrder !== null && (string)$intakeOrder['status'] === 'approved') {
+        Security::flash('success', $msg);
+        Security::flash('error', 'النسخة معتمدة ومقفلة: اتحفظت الملفات بس، وما اتعملش تجهيز تلقائي للمقايسة. افتح إصداراً جديداً لإعادة التجهيز.');
+        Helpers::redirect('/orders/' . $orderId);
+    }
+
+    // Run unified auto-prepare pipeline
+    $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
     Security::flash('success', $msg);
     Helpers::redirect('/orders/' . $orderId);
 }
@@ -2379,6 +2395,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/new-version$#', $routeP
 
 // Task 3: BOQ Add / Update / Delete (locked when approved)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // G2: as boq/{id}/delete
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
 
@@ -2471,6 +2488,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/allowances/rate$#', $ro
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // G2: as boq/{id}/delete
     $orderId = (int)$m[1];
     $itemId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
