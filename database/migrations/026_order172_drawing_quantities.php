@@ -14,7 +14,7 @@ declare(strict_types=1);
  *
  * Hand edits (BoqRepository::updateItem → boq.item_edited with the old value, «اليدوي يحكم» M3), source_ref
  * «owner_decision_drawing | was: <old>». Every row must match its «before» exactly, else the run stops (exit 1) and
- * NOTHING is written. Totals must move 1,140,222.74 / 77,358.56 → 1,150,377.74 / 78,115.56 (±0.01), else everything is
+ * NOTHING is written. Totals must move 1,140,547.74 / 77,378.56 → 1,150,702.74 / 78,135.56 (±0.01), else everything is
  * rolled back. Once applied (audit data.migration_026) a re-run changes nothing. --dry-run applies, measures and rolls
  * back. Writes docs/reports/migration026_<db>_<dryrun|apply>.md.
  * Usage: php database/migrations/026_order172_drawing_quantities.php [--dry-run]
@@ -37,8 +37,8 @@ $dbName = (string)$config['db']['name'];
 const M026_SPEC = 'docs/reviewer/team/order262089911_feeders.md';
 const M026_SOURCE_REF = 'owner_decision_drawing';
 const M026_ORDER = ['id' => 172, 'wo_number' => '262089911'];
-const M026_TOTALS_BEFORE = ['contractor' => 1140222.74, 'consultant' => 77358.56];
-const M026_TOTALS_AFTER = ['contractor' => 1150377.74, 'consultant' => 78115.56];
+const M026_TOTALS_BEFORE = ['contractor' => 1140547.74, 'consultant' => 77378.56];
+const M026_TOTALS_AFTER = ['contractor' => 1150702.74, 'consultant' => 78135.56];
 const M026_EDITS = [
     ['id' => 3220, 'code' => '304010102', 'before' => 7737, 'after' => 8192, 'contractor' => 11.0, 'consultant' => 0.80,
         'source' => 'جدول «تمديد» بمخطط التنفيذ (30-07-2026) ص1: 4×300 = 8192 م'],

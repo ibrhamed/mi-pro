@@ -164,7 +164,7 @@ function Get-DataSignature([string]$db) {
 #         docs\reports\phase1_step9_apply.md), then every step up to the last --dry-run of the list. Suites AC / AD compare these dry-run reports with the recorded live
 #         apply reports (docs\reports\migration011_mi_pro_apply.md, migration012_mi_pro_apply.md). Dropped afterwards.
 $preApplyDb     = 'mipro_preapply'
-$preApplyDump   = Join-Path $root 'storage\backups\mi_pro_phase1_step9_20261206_181829.sql'
+$preApplyDump   = Join-Path $root 'storage\backups\keep\mi_pro_phase1_step9_20261206_181829.sql'
 $preApplySha256 = '5fc5f7c2aad6c2742c2e63122d9a3b57c968390388c31509d8e86121c89bf4a3'
 if ($preApplyDb -eq $liveDb -or $preApplyDb -eq $testDb) { throw 'The pre-apply DB must be its own schema.' }
 if (-not (Test-Path $preApplyDump)) { throw "Pre-apply dump missing: $preApplyDump" }
