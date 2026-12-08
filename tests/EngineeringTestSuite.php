@@ -3324,8 +3324,10 @@ echo "PASS [Suite AQ - Earthing]: Q-12 / Q-12B, 172 earthing 9 / 32, CPT sets no
 // -------------------------------------------------------------------------
 $arLocal = ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_HOST' => '127.0.0.1:8085'];
 $arAllowed = static fn(array $s): bool => \MiPro\Auth::isOwnerQuickLoginAllowed($s);
-assertTrue($arAllowed($arLocal) && $arAllowed(['REMOTE_ADDR' => '::1', 'HTTP_HOST' => 'localhost:8085']), 'quick sign-in: allowed on this machine');
-$arDenied = [['HTTP_HOST' => 'abc.trycloudflare.com'], ['HTTP_HOST' => '127.0.0.1:8087'], ['HTTP_HOST' => 'localhost'], ['HTTP_HOST' => '127.0.0.1:8085.evil.test'],
+assertTrue($arAllowed($arLocal) && $arAllowed(['REMOTE_ADDR' => '::1', 'HTTP_HOST' => 'localhost:8085'])
+    && $arAllowed(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_HOST' => '127.0.0.1:8087']) && $arAllowed(['REMOTE_ADDR' => '::1', 'HTTP_HOST' => 'localhost:8087']),
+    'quick sign-in: allowed on this machine (live 8085 and the tryout copy 8087)');
+$arDenied = [['HTTP_HOST' => 'abc.trycloudflare.com'], ['HTTP_HOST' => '127.0.0.1:8086'], ['HTTP_HOST' => '127.0.0.1:8089'], ['HTTP_HOST' => '127.0.0.1:8087.evil.test'], ['HTTP_HOST' => 'localhost'], ['HTTP_HOST' => '127.0.0.1:8085.evil.test'],
     ['REMOTE_ADDR' => '192.168.1.5'], ['HTTP_CF_CONNECTING_IP' => '1.2.3.4'], ['HTTP_X_FORWARDED_FOR' => '1.2.3.4'], ['HTTP_X_FORWARDED_PROTO' => 'https'],
     ['HTTP_X_FORWARDED_HOST' => 'x'], ['HTTP_CF_RAY' => 'x'], ['HTTP_FORWARDED' => 'for=1.2.3.4'], ['HTTP_X_REAL_IP' => '1.2.3.4']];
 assertTrue(array_filter($arDenied, static fn(array $o): bool => $arAllowed(array_merge($arLocal, $o))) === [], 'quick sign-in: refused for a public Host, a remote peer or any proxy header');
@@ -5554,10 +5556,10 @@ $baRefused = static function (int $wo, array $post) use ($baTrench, $abAdminId):
     }
 };
 
-// --- migration 033 on the clone = the fixed snapshot mipro_golden (live after batch 8, tests/golden/GOLDEN.md), which is
-//     BEFORE the 22:04:53 save: line 1157 (305020102 ×19, user_reviewed) is active there and 172 = 1,157,761.74 / 78,666.86
-//     (docs/reports/batch8_mi_pro_apply.md). 033 is written for live after that save, so on this state it must refuse
-//     cleanly and write nothing. Its real run (dry-run, changed=1, re-run changed=0 state=already) is checked by
+// --- migration 033 on the clone = the fixed snapshot mipro_golden, refreshed from live AFTER batch 9 (2026-12-09 02:01,
+//     tests/golden/GOLDEN.md): 033 is applied there (line 1157 = 305020102 ×19, user_reviewed, active; 172 = 1,157,761.74 /
+//     78,666.86 - docs/reports/batch9_mi_pro_apply.md). A re-run must report state=already, changed=0 and write nothing.
+//     (Before the refresh the snapshot was pre-22:04 and 033 refused there - git history of this test.) Its real run (dry-run, changed=1, re-run changed=0 state=already) is checked by
 //     tests/run_tests.ps1 step 2e on the fixed live-state dump (storage/backups/golden/mi_pro_livestate_20261208_234301.sql).
 $ba172 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 $ba1157 = $pdo->query('SELECT * FROM wo_boq_items WHERE id = 1157 AND work_order_id = 172')->fetch(PDO::FETCH_ASSOC);
@@ -5570,9 +5572,9 @@ exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrat
 $ba033Line = implode(' ', preg_grep('/MIGRATION 033/', $ba033Run) ?: $ba033Run);
 assertTrue(is_array($ba1157) && $ba1157['item_code'] === '305020102' && abs((float)$ba1157['quantity'] - 19.0) < 0.0005 && $ba1157['verification_state'] === 'user_reviewed'
     && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 78666.86) < 0.005
-    && $ba033Code !== 0 && str_contains($ba033Line, 'MIGRATION 033 FAILED') && str_contains($ba033Line, 'nothing written')
-    && $baState(172) == $ba033Before && $ba033EventsBefore === 0 && $ba033All() === 0,
-    'migration 033 on the snapshot (before the 22:04:53 save): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 78,666.86; 033 refuses cleanly (exit ≠ 0, «nothing written») — 172 counts, BOQ, archive, audit and totals unchanged, no data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
+    && $ba033Code === 0 && str_contains($ba033Line, 'changed=0') && str_contains($ba033Line, 'state=already')
+    && $baState(172) == $ba033Before && $ba033EventsBefore > 0 && $ba033All() === $ba033EventsBefore,
+    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 78,666.86; a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- (b) on 172 through the route: a zero save is refused with an Arabic message, nothing changes; the form has the box
 $baCk = tempnam(sys_get_temp_dir(), 'baCk_');
@@ -5685,7 +5687,7 @@ assertTrue(count($baJoints) === 1 && (int)$baJoints[0]['id'] === (int)$baSug && 
 $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $baWo]);
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $baWo]);
 @unlink($baCk);
-echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,157,761.74) and 033 refuses cleanly (its real run: run_tests 2e); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
+echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,157,761.74) and a re-run of 033 is a no-op (state=already); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {

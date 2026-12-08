@@ -234,8 +234,9 @@ final class Auth
         $_SESSION['_csrf_token'] = bin2hex(random_bytes(32));
     }
 
-    /** The only addresses «دخول سريع للمالك» answers to: the live server addressed directly on this machine. */
-    public const QUICK_LOGIN_HOSTS = ['127.0.0.1:8085', 'localhost:8085'];
+    /** The only addresses «دخول سريع للمالك» answers to: the live server (8085) and the tryout copy (8087, its own DB
+     *  mipro_tryout - owner 2026-12-09 «اعمله زر دخول سريع للمالك/المطور») addressed directly on this machine. */
+    public const QUICK_LOGIN_HOSTS = ['127.0.0.1:8085', 'localhost:8085', '127.0.0.1:8087', 'localhost:8087'];
 
     /**
      * The one condition of the owner's quick sign-in (B-006, owner 2026-12-07), used to draw the button and to serve it:

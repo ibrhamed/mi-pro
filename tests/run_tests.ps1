@@ -191,7 +191,7 @@ $pendingSteps = @(
 #   (tests\run_tests.ps1 -RefreshGolden); then they re-run on the clone for idempotency like every step.
 #   Batch 9 (033) is written for live after the 22:04:53 save on 172 (the snapshot still has line 1157 active and 172 at
 #   1,157,761.74): it runs in 2e only, on mi_pro_livestate_20261208_234301.sql.
-$notYetLive = @('database\migrations\033_restore_drawing_counts_save_order172.php')
+$notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) - now part of the golden snapshot
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
