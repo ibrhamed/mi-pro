@@ -2909,8 +2909,12 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         exit;
     }
 
-    $allowedTabs = ['review', 'documents', 'quantities', 'boq', 'materials', 'certificate', 'form155', 'log'];
+    $allowedTabs = ['review', 'documents', 'quantities', 'boq', 'materials', 'form155', 'log'];
     $activeTab = trim((string)($_GET['tab'] ?? 'review'));
+    // owner 2026-12-08: «شهادة المقايسة» is part of «المقايسة» now — an old ?tab=certificate link opens the BOQ tab
+    if ($activeTab === 'certificate') {
+        $activeTab = 'boq';
+    }
     if (!in_array($activeTab, $allowedTabs, true)) {
         $activeTab = 'review';
     }

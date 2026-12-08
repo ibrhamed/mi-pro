@@ -42,8 +42,18 @@ $lcNum = ' inputmode="decimal"';
                                 <span class="badge badge-review">مسودة غير معتمدة (v<?= Security::e($versionNo) ?>)</span>
                             <?php endif; ?>
                         </h2>
-                        <span class="form-hint">كل إصدار معتمد يحتفظ بإجمالياته وروابط تنزيله الرسمية؛ غير المعتمد يحمل علامة «مسودة».</span>
+                        <span class="form-hint">كل إصدار معتمد يحتفظ بإجمالياته؛ غير المعتمد يحمل علامة «مسودة».</span>
                     </div>
+                </div>
+
+                <!-- owner 2026-12-08 (قاعدة البساطة): every export has ONE place — here, once (not per version row: the
+                     links always export the order's current state). «طباعة الشهادة» lives in tab «المقايسة». -->
+                <div class="form-hint" id="delivery-files" style="margin-bottom:0.65rem;">
+                    <strong>ملفات التسليم (v<?= Security::e($versionNo) ?><?= $isLocked ? '' : ' — مسودة' ?>):</strong>
+                    <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">النموذج الرسمي</a>
+                    · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
+                    · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
+                    · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">معاينة 155</a>
                 </div>
 
                 <div class="table-wrap">
@@ -54,7 +64,6 @@ $lcNum = ' inputmode="decimal"';
                                 <th>المعتمِد</th>
                                 <th>التاريخ</th>
                                 <th>إجمالي المقاول</th>
-                                <th>ملفات التسليم</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -64,13 +73,6 @@ $lcNum = ' inputmode="decimal"';
                                     <td>—</td>
                                     <td class="num"><?= Security::e(Helpers::formatDateTime((string)$order['updated_at'])) ?></td>
                                     <td class="num"><?= Security::e(Helpers::formatMoney($contractorTotal)) ?></td>
-                                    <td>
-                                        <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">النموذج الرسمي</a>
-                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
-                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
-                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">معاينة 155</a>
-                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/certificate')) ?>" target="_blank" rel="noopener">الشهادة</a>
-                                    </td>
                                 </tr>
                             <?php endif; ?>
                             <?php foreach ($versions as $ver): ?>
@@ -79,12 +81,6 @@ $lcNum = ' inputmode="decimal"';
                                     <td><?= Security::e((string)($ver['approver_name'] ?: '—')) ?></td>
                                     <td class="num"><?= Security::e(Helpers::formatDateTime((string)$ver['approved_at'])) ?></td>
                                     <td class="num"><?= Security::e(Helpers::formatMoney($ver['contractor_total'])) ?></td>
-                                    <td>
-                                        <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">النموذج الرسمي</a>
-                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
-                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
-                                        · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">معاينة 155</a>
-                                    </td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>

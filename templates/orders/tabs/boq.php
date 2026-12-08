@@ -269,6 +269,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
         </table>
     </div>
 
+
     <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
 
     <!-- Single Shared Hidden Forms + Tiny Row Popover (ZERO per-row buttons!) -->
@@ -500,3 +501,19 @@ $boqYearLabel = match ($boqYearInfo['source']) {
     })();
     </script>
 <?php endif; ?>
+
+    <?php
+    // owner 2026-12-08: «شهادة المقايسة» merged here — only what the totals above do not already show: the OLAP row
+    // (shown with an empty BOQ too, outside the items branch; status, assignment date, labour estimate; a missing field shows «—», never guessed) + the one certificate print
+    $boqOlap = is_array($olapJob ?? null) ? $olapJob : null;
+    $boqOlapStatus = $boqOlap !== null && trim((string)($boqOlap['wo_status'] ?? '')) !== '' ? (string)$boqOlap['wo_status'] : '—';
+    $boqOlapAssign = $boqOlap !== null && !empty($boqOlap['delivered_to_contractor_at']) ? substr((string)$boqOlap['delivered_to_contractor_at'], 0, 10) : '—';
+    $boqOlapLabor  = $boqOlap !== null && isset($boqOlap['labor_cost']) && $boqOlap['labor_cost'] !== null
+        ? number_format((float)$boqOlap['labor_cost'], 2) . ' ر.س' : '—';
+    ?>
+    <div class="boq-olap-strip form-hint no-print" style="display:flex; gap:0.4rem 1.1rem; flex-wrap:wrap; align-items:center; margin:0.45rem 0;">
+        <span>حالة الأمر في الموقف (أولاب): <strong><?= Security::e($boqOlapStatus) ?></strong></span>
+        <span>تاريخ الإسناد (أولاب): <strong class="num"><?= Security::e($boqOlapAssign) ?></strong></span>
+        <span>تقدير العمالة (أولاب): <strong class="num"><?= Security::e($boqOlapLabor) ?></strong></span>
+        <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/certificate')) ?>" target="_blank" rel="noopener">طباعة الشهادة ↗</a>
+    </div>

@@ -154,6 +154,11 @@ use MiPro\TrenchCalcEngine;
             <?php endforeach; ?>
 
             <?php if ($ocrResults !== []): ?>
+                <?php
+                // owner 2026-12-08: the order already has the detailed drawing segments (imported rows carry ext_key) —
+                // pushing the sketch lengths too would double the trench table (order 172), so the push button is hidden
+                $hasDrawingSegments = array_filter($trenchRows ?? [], static fn(array $r): bool => trim((string)($r['ext_key'] ?? '')) !== '') !== [];
+                ?>
                 <div style="margin-top:1.5rem;">
                     <h3 class="card-title" style="margin-bottom:0.85rem;">نتائج قراءة الكروكي والمستندات (OCR)</h3>
                     <?php foreach ($ocrResults as $ocr): ?>
@@ -186,7 +191,9 @@ use MiPro\TrenchCalcEngine;
                                             <?= !empty($di['qty']) ? ': ' . Security::e((string)$di['qty']) : '' ?>
                                         </span>
                                     <?php endforeach; ?>
-                                    <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                    <?php if (!$isLocked && Auth::can('orders.edit') && $hasDrawingSegments): ?>
+                                        <span class="form-hint" data-kroki-push-hidden>جدول الحفريات فيه مقاطع الرسم التفصيلية بالفعل — نقل أطوال الكروكي مقفول عشان ما تتكررش.</span>
+                                    <?php elseif (!$isLocked && Auth::can('orders.edit')): ?>
                                         <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$ocr['document_id'] . '/ocr-to-trench')) ?>" style="margin:0;">
                                             <?= Security::csrfField() ?>
                                             <button type="submit" class="btn btn-primary btn-sm">نقل أطوال الكروكي إلى جدول الحفريات ←</button>
