@@ -408,7 +408,7 @@ final class HorusReviewImporter
         // the importer's archive rows always carry SYSTEM_RUN (archived_by = the user when one runs it) → the review
         // inheritance reads them as a system archive; the recalculation keeps the user as actor when there is one
         $migration = $userId === null ? self::SYSTEM_RUN : null;
-        $res = ['archived' => [], 'inserted_a' => 0, 'inserted_b' => 0, 'updated' => 0, 'unchanged' => 0, 'recalculated' => false, 'calc' => null, 'user_excluded' => []];
+        $res = ['archived' => [], 'inserted_a' => 0, 'inserted_b' => 0, 'updated' => 0, 'unchanged' => 0, 'recalculated' => false, 'calc' => null, 'user_excluded' => [], 'user_edited' => []];
         $manualList = [];
 
         if ($this->pdo->inTransaction()) {
@@ -428,10 +428,11 @@ final class HorusReviewImporter
             $imported = [];
             $auto = [];
             $manual = [];
+            $userEdited = $this->trench->userEditedFields($orderId);
             foreach ($this->trench->listTrenchRows($orderId) as $r) {
                 if (self::isImportedRow($r)) {
                     $imported[(string)$r['ext_key']] = $r;
-                } elseif (TrenchCalcEngine::isAutoExtracted($r)) {
+                } elseif (TrenchCalcEngine::isAutoExtracted($r) && !isset($userEdited[(int)$r['id']])) {
                     $auto[] = $r;
                 } else {
                     $manual[] = $r;
@@ -463,7 +464,10 @@ final class HorusReviewImporter
             }
             foreach ($imported as $key => $r) {
                 if (!isset($planned[$key])) {
-                    $archive($r, "RN-031: المقطع مش موجود في مراجعة الكروكي rev {$rev}");
+                    if (isset($userEdited[(int)$r['id']])) {
+                        $res['user_edited'][] = ['row_id' => (int)$r['id'], 'ext_key' => $key, 'archived' => true];
+                    }
+                    $archive($r, "RN-031: المقطع مش موجود في مراجعة الكروكي rev {$rev}" . (isset($userEdited[(int)$r['id']]) ? ' (كان عليه تعديل يدوي)' : ''));
                 }
             }
             foreach ($plan['rows'] as $p) {
@@ -482,6 +486,13 @@ final class HorusReviewImporter
                     $res[$p['tier'] === 'A' ? 'inserted_a' : 'inserted_b']++;
                     $calcChanged = $calcChanged || $defaultExcluded === 0;
                     continue;
+                }
+                // the cells a user corrected on the frame keep the correction; the rest follows the source
+                if (isset($userEdited[(int)$old['id']])) {
+                    foreach (array_keys($userEdited[(int)$old['id']]) as $field) {
+                        $p['data'][$field] = $old[$field] ?? ($p['data'][$field] ?? null);
+                    }
+                    $res['user_edited'][] = ['row_id' => (int)$old['id'], 'ext_key' => $key, 'archived' => false];
                 }
                 // same tier → the user's include / exclude choice stays; a changed tier → the new tier's default
                 $excluded = (string)($old['confidence_tier'] ?? '') === $p['tier'] ? (int)TrenchCalcEngine::isCalcExcluded($old) : $defaultExcluded;
@@ -693,6 +704,7 @@ final class HorusReviewImporter
         $L[] = "| صفوف اتضافت A / B | — | {$r['inserted_a']} / {$r['inserted_b']} |";
         $L[] = "| صفوف اتحدّثت / زي ما هي | — | {$r['updated']} / {$r['unchanged']} |";
         $L[] = '| مقاطع مستبعدة بقرار المستخدم (ما اترجعتش) | — | ' . count($r['user_excluded'] ?? []) . ' |';
+        $L[] = '| مقاطع عدّلها المستخدم (ما اتكتبش فوقها) | — | ' . count($r['user_edited'] ?? []) . ' |';
         $codes = array_unique(array_merge(array_keys($report['before']['items']), array_keys($report['after']['items'])));
         sort($codes);
         foreach ($codes as $c) {

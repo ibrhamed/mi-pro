@@ -85,15 +85,17 @@ $totalSiteCount = count($siteQuestions);
 // empty default — no check is computed in a template
 require __DIR__ . '/partials/frame_checks.php';
 
+// tabs follow the work order (owner 2026-12-08): sources → quantities → statements → exceptions → the output forms
+$missing155 = count(array_filter($pre155Audit ?? [], static fn(array $c): bool => !empty($c['applicable']) && empty($c['ready'])));
 $tabs = [
+    'documents'   => ['title' => 'المستندات', 'count' => count($documents)],
+    'quantities'  => ['title' => 'الحفريات', 'count' => count($trenchRows) + count($qtyRows)],
     'boq'         => ['title' => 'المقايسة', 'count' => count($boqItems)],
     'materials'   => ['title' => 'موازنة المواد', 'count' => count($materials) + count($sapMatched)],
-    'quantities'  => ['title' => 'الحفريات', 'count' => count($trenchRows) + count($qtyRows)],
-    'certificate' => ['title' => 'شهادة المقايسة', 'count' => 1],
-    'form155'     => ['title' => 'نموذج 155', 'count' => count($pre155Audit ?? [])],
     'review'      => ['title' => 'المراجعة', 'count' => $errorCount + $warnCount], // RN-045: information is not counted as an exception
-    'documents'   => ['title' => 'المستندات', 'count' => count($documents)],
-    'log'         => ['title' => 'التسليم والسجل', 'count' => count($logs)],
+    'certificate' => ['title' => 'شهادة المقايسة', 'count' => null],
+    'form155'     => ['title' => 'نموذج 155', 'count' => $missing155 > 0 ? $missing155 : null], // missing documents only
+    'log'         => ['title' => 'التسليم والسجل', 'count' => null],
 ];
 $unansweredSiteCount = count(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered']) && ($q['blocking'] ?? true)));
 $approveBlockers = $errorCount + count($unverifiedBoqItems) + $unansweredSiteCount;
@@ -149,7 +151,7 @@ $prePrintChecks = $prePrintChecks ?? [];
                 href="<?= Security::e(Helpers::url('/orders/' . $orderId) . '?tab=' . $key) ?>"
             >
                 <?= Security::e($tab['title']) ?>
-                <span class="tab-count num"><?= Security::e($tab['count']) ?></span>
+                <?php if ($tab['count'] !== null): ?><span class="tab-count num"><?= Security::e($tab['count']) ?></span><?php endif; ?>
             </a>
         <?php endforeach; ?>
     </nav>
