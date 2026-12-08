@@ -7,6 +7,7 @@ declare(strict_types=1);
  * Also copies the attachment files (storage/uploads) to another disk: MIPRO_UPLOADS_BACKUP_DIR, default
  * C:/mi-pro-backups/uploads. `--uploads-only` copies the files and does nothing else (no dump, no retention).
  * An isolated run (MIPRO_BACKUP_DIR set) copies files only when MIPRO_UPLOADS_BACKUP_DIR is given too.
+ * The dump is named <db>_daily_<time>.sql; the retention deletes only such files (BackupService::pruneDailyBackups).
  */
 
 $rootDir = dirname(__DIR__);
@@ -63,7 +64,7 @@ try {
     $backupSvc = new BackupService($pdo, $config['db'], $rootDir);
     $auditLogger = new AuditLogger($pdo);
 
-    $run = $backupSvc->createBackup($adminId);
+    $run = $backupSvc->createBackup($adminId, true);
     $verify = $backupSvc->verifyRestore((int)$run['id']);
 
     $auditLogger->log(
@@ -81,16 +82,9 @@ try {
         'نسخ احتياطي مجدول يومي: ' . $verify['report']
     );
 
-    // Retention policy: keep latest 30 SQL dumps on disk
-    $keepMax = 30;
-    $sqlFiles = glob($backupDir . '/*.sql') ?: [];
-    usort($sqlFiles, static fn(string $a, string $b): int => (int)filemtime($b) <=> (int)filemtime($a));
-    $pruned = 0;
-    foreach (array_slice($sqlFiles, $keepMax) as $oldFile) {
-        if (@unlink($oldFile)) {
-            $pruned++;
-        }
-    }
+    // Retention policy: keep the latest 30 DAILY dumps (<db>_daily_<time>.sql). Apply / dry-run / deploy / manual
+    // backups are never deleted here.
+    $pruned = $backupSvc->pruneDailyBackups(30);
 
     $log("SUCCESS: {$run['filename']} | SHA256=" . substr((string)$run['sha256'], 0, 12) . "... | RestoreOK=" . ($verify['ok'] ? 'YES' : 'NO') . " | Pruned={$pruned} | {$verify['report']}");
     exit($verify['ok'] ? ($uploadsOk ? 0 : 3) : 2);

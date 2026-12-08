@@ -46,7 +46,7 @@ final class RulesEngine
 
         $matStmt = $this->pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :id');
         $matStmt->execute([':id' => $workOrderId]);
-        $materials = $matStmt->fetchAll();
+        $materials = ExcelParserService::withPlannedEstimate($matStmt->fetchAll()); // م-5: an estimate row counts planned
 
         $qtyStmt = $this->pdo->prepare('SELECT * FROM wo_qty_calc_rows WHERE work_order_id = :id');
         $qtyStmt->execute([':id' => $workOrderId]);
@@ -1171,7 +1171,7 @@ final class RulesEngine
                     $isCableCode = str_starts_with($mappedBoq, '3040');
                     $threshold = $isCableCode ? max(15.0, $boqQtyByCode[$mappedBoq] * 0.12) : 0.5;
                     if ($excessMat > $threshold) {
-                        $sapMatUnreturned[] = "{$mc} (مصروف {$disb} / منفذ {$boqQtyByCode[$mappedBoq]}، مرتجع متوقع {$excessMat})";
+                        $sapMatUnreturned[] = "{$mc} (" . (empty($m['from_estimate']) ? 'مصروف' : 'مخطط') . " {$disb} / منفذ {$boqQtyByCode[$mappedBoq]}، مرتجع متوقع {$excessMat})";
                         $sapMatReturnQty[$mc] = $excessMat;
                     }
                 }

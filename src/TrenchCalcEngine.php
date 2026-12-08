@@ -670,15 +670,20 @@ final class TrenchCalcEngine
     {
         $lv = 0.0;
         $mv = 0.0;
-        $stmt = $this->pdo->prepare('SELECT material_code, SUM(net_qty) q FROM wo_materials WHERE work_order_id = :id GROUP BY material_code');
+        $stmt = $this->pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :id');
         $stmt->execute([':id' => $workOrderId]);
-        foreach ($stmt->fetchAll() as $r) {
-            $mc = ltrim(strtoupper(trim((string)$r['material_code'])), '0');
+        $byCode = [];
+        foreach (ExcelParserService::withPlannedEstimate($stmt->fetchAll()) as $r) { // م-5: a UDS estimate counts planned
+            $code = (string)$r['material_code'];
+            $byCode[$code] = ($byCode[$code] ?? 0.0) + (float)$r['net_qty'];
+        }
+        foreach ($byCode as $code => $q) {
+            $mc = ltrim(strtoupper(trim((string)$code)), '0');
             $boq = SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP[$mc]['boq_code'] ?? '';
             if (str_starts_with($boq, '3040101')) {
-                $lv += max(0.0, (float)$r['q']);
+                $lv += max(0.0, $q);
             } elseif (str_starts_with($boq, '3040102')) {
-                $mv += max(0.0, (float)$r['q']);
+                $mv += max(0.0, $q);
             }
         }
         if ($lv > 0 || $mv > 0) {
@@ -2192,6 +2197,11 @@ final class TrenchCalcEngine
         return ['added' => $added];
     }
 
+    /**
+     * The approved snapshot: totals in wo_versions + every BOQ line as approved in wo_version_items (migration 029), so
+     * the approved lines stay readable after a new revision changes them. Called by WorkOrderRepository::changeStatus
+     * inside the approval transaction.
+     */
     public function recordApprovedVersion(array $order, int $userId, string $note = ''): void
     {
         $stmt = $this->pdo->prepare("
@@ -2211,5 +2221,15 @@ final class TrenchCalcEngine
             ':uid'   => $userId,
             ':note'  => $note !== '' ? $note : null,
         ]);
+        $items = $this->pdo->prepare('
+            INSERT INTO wo_version_items (
+                version_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price,
+                contractor_line_total, consultant_line_total, source, source_ref, rule_version
+            )
+            SELECT :vid, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price,
+                   contractor_line_total, consultant_line_total, source, source_ref, rule_version
+            FROM wo_boq_items WHERE work_order_id = :wo_id ORDER BY id
+        ');
+        $items->execute([':vid' => (int)$this->pdo->lastInsertId(), ':wo_id' => (int)$order['id']]);
     }
 }

@@ -148,7 +148,8 @@ final class ExportService
                 (float)$m['returned_qty'],
                 (float)$m['net_qty'],
                 $m['unit_cost'] === null ? 'ناقصة' : (float)$m['unit_cost'],
-                (string)($m['notes'] ?? ''),
+                // UDS estimate: its quantity is planned, not disbursed (م-5) — kept in the notes of the sheet
+                (string)($m['notes'] ?? '') . ((float)($m['planned_qty'] ?? 0) > 0 ? ' · الكمية المخططة: ' . (float)$m['planned_qty'] : ''),
             ];
         }
 

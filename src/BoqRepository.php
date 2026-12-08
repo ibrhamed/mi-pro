@@ -782,9 +782,10 @@ final class BoqRepository
     /**
      * Owner rule 2026-12-08 (order 74, migrations 021 / 028): a smart-suggestion row that was archived from an order is a
      * rejection. Returns the normalized codes (upper case, leading zeros trimmed) of every archived row of this order
-     * whose source_ref says it came from a smart suggestion, so «إعداد المقايسة التلقائي» never stages it again. A
-     * person can still add the item on purpose. A row archived by an engine re-sync (RESYNC_ARCHIVE_PREFIXES) does
-     * not count, whatever its source_ref.
+     * whose source_ref says it came from a smart suggestion: «إعداد المقايسة التلقائي» never stages it again, the
+     * suggestions list does not offer it, and applying it as a suggestion (one or all) is refused. A person can still
+     * add the item on purpose from the catalog / manual add (the record stays: removing that row again changes nothing).
+     * A row archived by an engine re-sync (RESYNC_ARCHIVE_PREFIXES) does not count, whatever its source_ref.
      *
      * @return array<string, true>
      */

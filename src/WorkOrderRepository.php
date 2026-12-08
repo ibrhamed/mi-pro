@@ -560,8 +560,13 @@ final class WorkOrderRepository
      * The ONE status write. Review of track-ui H2 (RN-061 §6): a move to «approved» is refused here too — on every path
      * (route, script) — while a red frame marker or an amber one without a recorded decision remains
      * (OrderFrameChecks::approvalGate, checked inside the transaction with the order row locked).
+     * DB audit 2026-12-08 (م-1 / م-2): the approval is ONE transaction — status + status log, the line lock
+     * (BoqRepository::lockAllForApproval) and the version snapshot with its lines (TrenchCalcEngine::recordApprovedVersion,
+     * wo_versions + wo_version_items). Any failure rolls all of it back. An approved snapshot is never overwritten: when
+     * this version_no already has one (status moved back without «إصدار جديد»), the order takes the next number.
      *
-     * @throws \DomainException when the approval is blocked by the frame markers (nothing written)
+     * @throws \DomainException when the approval is blocked by the frame markers, or the order is already approved
+     *         (nothing written)
      */
     public function changeStatus(
         int $workOrderId,
@@ -575,7 +580,11 @@ final class WorkOrderRepository
 
         try {
             if ($toStatus === 'approved') {
-                $this->pdo->prepare('SELECT id FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $workOrderId]);
+                $lockStmt = $this->pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
+                $lockStmt->execute([':id' => $workOrderId]);
+                if ((string)$lockStmt->fetchColumn() === 'approved') { // a second «اعتمد» of the same moment
+                    throw new \DomainException('الأمر معتمد بالفعل.');
+                }
                 $gate = (new OrderFrameChecks($this->pdo))->approvalGate($workOrderId);
                 if ($gate['blocked']) {
                     $blockedGate = $gate;
@@ -616,6 +625,10 @@ final class WorkOrderRepository
                 ':note'          => $note !== '' ? $note : null,
             ]);
 
+            if ($toStatus === 'approved') {
+                $this->snapshotApproval($workOrderId, $userId, $note);
+            }
+
             $this->pdo->commit();
         } catch (Throwable $e) {
             if ($this->pdo->inTransaction()) {
@@ -632,6 +645,26 @@ final class WorkOrderRepository
             }
             throw $e;
         }
+    }
+
+    /** Line lock + version snapshot of an approval; runs inside changeStatus's transaction only. */
+    private function snapshotApproval(int $workOrderId, int $userId, string $note): void
+    {
+        $order = $this->findById($workOrderId);
+        if ($order === null) {
+            throw new \RuntimeException('أمر العمل غير موجود: الاعتماد ما اتسجلش.');
+        }
+        $taken = $this->pdo->prepare('SELECT MAX(version_no), SUM(version_no = :v) FROM wo_versions WHERE work_order_id = :wo');
+        $taken->execute([':v' => (int)($order['version_no'] ?? 1), ':wo' => $workOrderId]);
+        [$lastNo, $sameNo] = $taken->fetch(\PDO::FETCH_NUM);
+        if ((int)$sameNo > 0) {
+            $order['version_no'] = (int)$lastNo + 1;
+            $this->pdo->prepare('UPDATE work_orders SET version_no = :v WHERE id = :id')
+                ->execute([':v' => $order['version_no'], ':id' => $workOrderId]);
+        }
+        $boqRepo = new BoqRepository($this->pdo);
+        $boqRepo->lockAllForApproval($workOrderId);
+        (new TrenchCalcEngine($this->pdo, new CatalogRepository($this->pdo), $boqRepo))->recordApprovedVersion($order, $userId, $note);
     }
 
     public function createNewVersion(int $workOrderId, int $userId, string $reason = ''): int

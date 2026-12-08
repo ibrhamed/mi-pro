@@ -166,6 +166,65 @@ final class ExcelParserService
     }
 
     /**
+     * DB audit 2026-12-08 (م-4): a re-import replaces rows — each one is archived (archiveRow → RowArchive) before it is
+     * removed, then one data.row_archived event lists them. Runs inside the import's transaction.
+     *
+     * @param array<string, mixed> $params parameters of `$where`
+     */
+    private function archiveReplacedRows(string $table, int $workOrderId, string $where, array $params, string $reason): void
+    {
+        $st = $this->pdo->prepare("SELECT id FROM {$table} WHERE work_order_id = :wo AND {$where} ORDER BY id");
+        $st->execute([':wo' => $workOrderId] + $params);
+        $ids = [];
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            if ($this->archiveRow($table, $workOrderId, (int)$id, $reason, null) !== null) {
+                $ids[] = (int)$id;
+            }
+        }
+        if ($ids !== []) {
+            (new AuditLogger($this->pdo))->log($workOrderId, 'data.row_archived', null, 'system', null,
+                ['table' => $table, 'archived_to' => RowArchive::archiveTableOf($table), 'original_ids' => $ids, 'count' => count($ids)], $reason);
+        }
+    }
+
+    /**
+     * What the RULES count for each material row (م-5). A UDS estimate is stored as planned_qty with disbursed / net = 0;
+     * in this view only (never stored) such a row counts with its planned quantity, so suggestions, site questions and
+     * material rules keep working before the real disbursement arrives (`from_estimate` marks it for the messages).
+     * When the same code has a real disbursed / returned row (here or in `$also`, e.g. the central SAP movements) the
+     * estimate row is left out — the two are never added together. Screens and exports read the stored rows.
+     *
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $also
+     * @return array<int, array<string, mixed>>
+     */
+    public static function withPlannedEstimate(array $materials, array $also = []): array
+    {
+        $norm = static fn(array $m): string => ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+        $moved = static fn(array $m): bool => (float)($m['disbursed_qty'] ?? 0) != 0.0 || (float)($m['returned_qty'] ?? 0) != 0.0;
+        $real = [];
+        foreach (array_merge($materials, $also) as $m) {
+            if (empty($m['from_estimate']) && $moved($m)) {
+                $real[$norm($m)] = true;
+            }
+        }
+        $out = [];
+        foreach ($materials as $m) {
+            $planned = (float)($m['planned_qty'] ?? 0);
+            if ($planned > 0 && !$moved($m)) {
+                if (isset($real[$norm($m)])) {
+                    continue;
+                }
+                $m['disbursed_qty'] = $planned;
+                $m['net_qty'] = $planned;
+                $m['from_estimate'] = true;
+            }
+            $out[] = $m;
+        }
+        return $out;
+    }
+
+    /**
      * Parses a SAP Excel/CSV disbursement sheet into wo_materials (columns mapped by header name, see mapSapRows).
      *
      * @return array{imported:int,skipped:int,rejected?:list<string>,missing?:list<string>}
@@ -199,8 +258,8 @@ final class ExcelParserService
 
         $this->pdo->beginTransaction();
         try {
-            $del = $this->pdo->prepare('DELETE FROM wo_materials WHERE work_order_id = :wo_id AND document_id = :doc_id');
-            $del->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
+            $this->archiveReplacedRows('wo_materials', $workOrderId, 'document_id = :doc_id', [':doc_id' => $docId],
+                'إعادة استيراد صرفية SAP لنفس المستند — الصفوف القديمة اتأرشفت');
 
             $ins = $this->pdo->prepare("
                 INSERT INTO wo_materials (
@@ -557,8 +616,8 @@ final class ExcelParserService
 
         $this->pdo->beginTransaction();
         try {
-            $del = $this->pdo->prepare('DELETE FROM wo_qty_calc_rows WHERE work_order_id = :wo_id AND document_id = :doc_id');
-            $del->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
+            $this->archiveReplacedRows('wo_qty_calc_rows', $workOrderId, 'document_id = :doc_id', [':doc_id' => $docId],
+                'إعادة استيراد نموذج حساب الكميات لنفس المستند — الصفوف القديمة اتأرشفت');
 
             $ins = $this->pdo->prepare("
                 INSERT INTO wo_qty_calc_rows (
@@ -670,8 +729,8 @@ final class ExcelParserService
 
         $this->pdo->beginTransaction();
         try {
-            $del = $this->pdo->prepare('DELETE FROM wo_qty_calc_rows WHERE work_order_id = :wo_id AND document_id = :doc_id');
-            $del->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
+            $this->archiveReplacedRows('wo_qty_calc_rows', $workOrderId, 'document_id = :doc_id', [':doc_id' => $docId],
+                'إعادة استيراد نموذج حساب الكميات الرسمي لنفس المستند — الصفوف القديمة اتأرشفت');
 
             $ins = $this->pdo->prepare("
                 INSERT INTO wo_qty_calc_rows (
@@ -915,8 +974,9 @@ final class ExcelParserService
     }
 
     /**
-     * Imports a real SEC UDS Estimate Excel/CSV file directly into wo_materials (planned materials)
-     * and wo_qty_calc_rows (planned contractor baseline works tagged [UDS]) + updates contract year if blank.
+     * Imports a real SEC UDS Estimate Excel/CSV file directly into wo_materials (planned materials: planned_qty only —
+     * nothing was disbursed, م-5) and wo_qty_calc_rows (planned contractor baseline works tagged [UDS]) + updates
+     * contract year if blank.
      *
      * @return array{materials:int,works:int,wo_type:?string,price_year:int,uds_contractor_total:float}
      */
@@ -938,10 +998,10 @@ final class ExcelParserService
             $insMat = $this->pdo->prepare("
                 INSERT INTO wo_materials (
                     work_order_id, document_id, material_code, description, unit,
-                    disbursed_qty, returned_qty, net_qty, unit_cost, notes
+                    disbursed_qty, returned_qty, net_qty, planned_qty, unit_cost, notes
                 ) VALUES (
                     :wo_id, :doc_id, :code, :desc, :unit,
-                    :disb, 0, :net, :cost, :notes
+                    0, 0, 0, :planned, :cost, :notes
                 )
             ");
             foreach ($parsed['materials'] as $m) {
@@ -955,8 +1015,7 @@ final class ExcelParserService
                     ':code'   => $m['code'],
                     ':desc'   => Helpers::strSub($m['description'], 0, 500),
                     ':unit'   => Helpers::strSub($m['unit'], 0, 40),
-                    ':disb'   => $m['qty'],
-                    ':net'    => $m['qty'],
+                    ':planned' => $m['qty'],
                     ':cost'   => $m['unit_cost'],
                     ':notes'  => 'مستورد تلقائياً من مقايسة UDS التقديرية',
                 ]);
@@ -964,9 +1023,9 @@ final class ExcelParserService
                 $matCount++;
             }
 
-            // Replace previous [UDS] qty_calc_rows cleanly
-            $this->pdo->prepare("DELETE FROM wo_qty_calc_rows WHERE work_order_id = :wo AND notes LIKE '[UDS]%'")
-                ->execute([':wo' => $workOrderId]);
+            // Replace previous [UDS] qty_calc_rows cleanly (archived first, م-4)
+            $this->archiveReplacedRows('wo_qty_calc_rows', $workOrderId, "notes LIKE '[UDS]%'", [],
+                'إعادة استيراد مقايسة UDS التقديرية — الصفوف القديمة اتأرشفت');
             $insQty = $this->pdo->prepare("
                 INSERT INTO wo_qty_calc_rows (
                     work_order_id, document_id, item_code, description, unit,

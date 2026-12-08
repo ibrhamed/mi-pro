@@ -178,7 +178,8 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
                         <td class="num"><?= Security::e((string)$m['material_code']) ?></td>
                         <td><?= Security::e((string)$m['description']) ?></td>
                         <td class="ctr"><?= Security::e((string)$m['unit']) ?></td>
-                        <td class="num"><?= Security::e(number_format((float)$m['disbursed_qty'], 2)) ?></td>
+                        <?php $plannedOnly = (float)$m['disbursed_qty'] == 0.0 && (float)($m['planned_qty'] ?? 0) > 0; // UDS estimate: planned, nothing disbursed ?>
+                        <td class="num"><?= Security::e(number_format((float)($plannedOnly ? $m['planned_qty'] : $m['disbursed_qty']), 2)) ?><?= $plannedOnly ? ' (مخطط)' : '' ?></td>
                         <td class="num"><?= Security::e(number_format((float)$m['returned_qty'], 2)) ?></td>
                         <td class="num"><strong><?= Security::e(number_format((float)$m['net_qty'], 2)) ?></strong></td>
                         <td><?= Security::e((string)($m['notes'] ?? '')) ?></td>

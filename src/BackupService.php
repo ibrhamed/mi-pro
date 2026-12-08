@@ -48,10 +48,12 @@ final class BackupService
 
     /**
      * Creates a full SQL backup of mi_pro (excluding backup_runs recursion noise is fine; includes all tables).
+     * `$daily` = the scheduled nightly run: the file is named <db>_daily_<time>.sql, the only name pruneDailyBackups
+     * may delete (an apply / dry-run / deploy / manual backup never carries it).
      *
      * @return array<string, mixed>
      */
-    public function createBackup(?int $userId): array
+    public function createBackup(?int $userId, bool $daily = false): array
     {
         if (!is_dir($this->backupDir) && !mkdir($this->backupDir, 0755, true) && !is_dir($this->backupDir)) {
             throw new RuntimeException('تعذر إنشاء مجلد النسخ الاحتياطي.');
@@ -59,7 +61,7 @@ final class BackupService
 
         $tables = $this->pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
         // the file names its DB: mi_pro_<time>.sql for live, mipro_preapply_<time>.sql for a dry-run copy (batch-1 review, LOW)
-        $filename = ApplyGuard::fileTag((string)($this->dbConfig['name'] ?? 'mi_pro') ?: 'mi_pro') . '_' . date('Ymd_His') . '.sql';
+        $filename = $this->dbTag() . ($daily ? '_daily' : '') . '_' . date('Ymd_His') . '.sql';
         $path = $this->backupDir . DIRECTORY_SEPARATOR . $filename;
 
         $fh = fopen($path, 'wb');
@@ -215,6 +217,35 @@ final class BackupService
     public function getBackupPath(string $filename): string
     {
         return $this->backupDir . DIRECTORY_SEPARATOR . basename($filename);
+    }
+
+    /**
+     * Retention of the nightly run (DB audit 2026-12-08, م-7): deletes ONLY the daily dumps of this DB — basename exactly
+     * <db>_daily_<Ymd_His>.sql — beyond the newest `$keep` (newest = by the time in the name). Every other file in the
+     * folder is never touched. Returns how many were deleted.
+     */
+    public function pruneDailyBackups(int $keep = 30): int
+    {
+        $pattern = '/^' . preg_quote($this->dbTag(), '/') . '_daily_\d{8}_\d{6}\.sql$/D';
+        $daily = [];
+        foreach (is_dir($this->backupDir) ? (scandir($this->backupDir) ?: []) : [] as $name) {
+            if (preg_match($pattern, $name) === 1 && is_file($this->getBackupPath($name))) {
+                $daily[] = $name;
+            }
+        }
+        rsort($daily, SORT_STRING);
+        $pruned = 0;
+        foreach (array_slice($daily, max(0, $keep)) as $name) {
+            if (@unlink($this->getBackupPath($name))) {
+                $pruned++;
+            }
+        }
+        return $pruned;
+    }
+
+    private function dbTag(): string
+    {
+        return ApplyGuard::fileTag((string)($this->dbConfig['name'] ?? 'mi_pro') ?: 'mi_pro');
     }
 
     /**

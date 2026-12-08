@@ -1260,17 +1260,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/status$#', $routePath, 
     }
 
     try {
+        // an approval = status + line lock + version snapshot in ONE transaction (WorkOrderRepository::changeStatus)
         $woRepo->changeStatus($orderId, $fromStatus, $toStatus, $currentUser['id'], $note);
     } catch (\DomainException $e) { // the frame gate inside the status write (a decision / change in between)
         Security::flash('error', $e->getMessage());
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     if ($toStatus === 'approved') {
-        $boqRepo->lockAllForApproval($orderId);
-        $freshOrder = $woRepo->findById($orderId);
-        if ($freshOrder !== null) {
-            $trenchCalc->recordApprovedVersion($freshOrder, $currentUser['id'], $note);
-        }
         $learningSvc->onOrderApproved($orderId);
     }
     $auditLogger->log($orderId, 'status.changed', $currentUser['id'], Auth::role(), ['status' => $fromStatus], ['status' => $toStatus], $note);
@@ -1341,6 +1337,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     $customQtyRaw = trim((string)($_POST['custom_qty'] ?? ''));
     $customQty = $postNumber('custom_qty', 'الكمية', '/orders/' . $orderId . '?tab=review');
     $customQty = $customQty !== null && $customQty > 0 ? $customQty : null;
+    // a line removed from this order does not come back as a suggestion (owner 2026-12-08); the catalog / manual add
+    // stays open for adding it on purpose
+    $rejectedCodes = $boqRepo->rejectedSuggestionCodes($orderId);
+    if ($onlyCode !== '' && isset($rejectedCodes[\MiPro\BoqRepository::normCode($onlyCode)])) {
+        Security::flash('error', "البند {$onlyCode} اتشال من الأمر قبل كده، فمش هيرجع من الاقتراحات. لو محتاجه ضيفه من بيان الأعمال.");
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     $suggestions = $smartEngine->buildSuggestions(
         $order,
         $boqRepo->listByOrder($orderId),
@@ -1349,11 +1352,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
         $trenchCalc->listCalcTrenchRows($orderId),
         $ocrService->listByOrder($orderId)
     );
-    // «تطبيق الكل» never brings back an item removed from this order; naming one item is a deliberate add
-    $skippedRejected = [];
-    if ($onlyCode === '') {
-        [$suggestions, $skippedRejected] = \MiPro\BoqPreparationService::withoutRejected($suggestions, $boqRepo->rejectedSuggestionCodes($orderId));
-    }
+    // «تطبيق الكل» never brings back an item removed from this order
+    [$suggestions, $skippedRejected] = \MiPro\BoqPreparationService::withoutRejected($suggestions, $rejectedCodes);
     $res = $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty);
     $rulesEngine->evaluate($orderId);
     if ($skippedRejected !== []) {
@@ -1776,7 +1776,7 @@ $archiveRowFromUi = static function (string $table, int $orderId, int $rowId, st
     $snapKeys = match ($table) {
         'wo_trench_rows'   => ['id', 'street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'notes', 'source_ref', 'confidence_tier', 'calc_excluded'],
         'wo_boq_items'     => ['id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price', 'source', 'source_ref', 'verification_state'],
-        'wo_materials'     => ['id', 'document_id', 'material_code', 'description', 'unit', 'disbursed_qty', 'returned_qty', 'net_qty', 'unit_cost', 'notes'],
+        'wo_materials'     => ['id', 'document_id', 'material_code', 'description', 'unit', 'disbursed_qty', 'returned_qty', 'net_qty', 'planned_qty', 'unit_cost', 'notes'],
         'wo_qty_calc_rows' => ['id', 'document_id', 'item_code', 'description', 'unit', 'sketch_qty', 'calc_qty', 'notes'],
     };
     $pdo->beginTransaction();
@@ -2955,7 +2955,11 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         $lifecycle
     );
     $discrepancies         = BoqPreparationService::detectDiscrepancies($qtyRows, $boqItems);
-    $smartSuggestions      = $smartEngine->buildSuggestions($order, $boqItems, $materials, $sapMatched, $calcTrenchRows, $ocrResults);
+    // a line removed from this order is not offered again (BoqRepository::rejectedSuggestionCodes)
+    [$smartSuggestions]    = BoqPreparationService::withoutRejected(
+        $smartEngine->buildSuggestions($order, $boqItems, $materials, $sapMatched, $calcTrenchRows, $ocrResults),
+        $boqRepo->rejectedSuggestionCodes($orderId)
+    );
     $reverseMatSuggestions = SmartSuggestionEngine::buildReverseMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
     $returnMatSuggestions  = SmartSuggestionEngine::buildReturnMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
     $siteQuestionsCatalog  = $siteQService->listForOrder($order, $boqItems, array_merge($materials, $sapMatched), $calcTrenchRows, $ocrResults, $qtyRows, $drawingCounts);

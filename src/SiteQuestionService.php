@@ -201,7 +201,7 @@ final class SiteQuestionService
         $stationMat = 0.0;
         $mvSingleM = 0.0;
         $lvCableM = 0.0;
-        foreach ($materials as $m) {
+        foreach (ExcelParserService::withPlannedEstimate($materials) as $m) { // م-5
             $mc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
             $desc = strtoupper((string)($m['description'] ?? ''));
             $net = (float)($m['net_qty'] ?? 0);

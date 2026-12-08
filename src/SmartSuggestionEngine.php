@@ -345,7 +345,7 @@ final class SmartSuggestionEngine
             $boqByCode[$c] = round(($boqByCode[$c] ?? 0.0) + (float)$b['quantity'], 3);
         }
         $out = [];
-        foreach ($materials as $m) {
+        foreach (ExcelParserService::withPlannedEstimate($materials) as $m) {
             $mc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
             $disb = (float)($m['disbursed_qty'] ?? 0);
             $ret = (float)($m['returned_qty'] ?? 0);
@@ -369,7 +369,7 @@ final class SmartSuggestionEngine
                     'suggested_return_qty' => $diff,
                     'confidence_tier'      => 'B',
                     'source_id'            => 'S-12',
-                    'reason'               => "المصروف ({$disb}) − المنفذ بالبند {$boqCode} ({$exec}) = مرتجع مقترح ({$diff})",
+                    'reason'               => (empty($m['from_estimate']) ? 'المصروف' : 'المخطط') . " ({$disb}) − المنفذ بالبند {$boqCode} ({$exec}) = مرتجع مقترح ({$diff})",
                 ];
             }
         }
@@ -554,7 +554,7 @@ final class SmartSuggestionEngine
             $parts = [];
             $totalCableM = 0.0;
             $totalKits = 0.0;
-            foreach ($materials as $m) {
+            foreach (ExcelParserService::withPlannedEstimate($materials) as $m) {
                 $descUp = strtoupper((string)($m['description'] ?? ''));
                 $net = (float)($m['net_qty'] ?? 0);
                 if ($net <= 0) {
@@ -726,7 +726,7 @@ final class SmartSuggestionEngine
 
         // Merge order materials + central SAP matched movements (avoid duplicate material codes)
         $allMats = [];
-        foreach ($materials as $m) {
+        foreach (ExcelParserService::withPlannedEstimate($materials, $sapMatched) as $m) {
             $mc = strtoupper(trim((string)($m['material_code'] ?? '')));
             if ($mc !== '') {
                 $allMats[$mc] = $m;

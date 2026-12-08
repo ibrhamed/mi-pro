@@ -156,6 +156,10 @@ final class RowArchive
                 $cols['ext_key'] = $row['ext_key'];
             }
         }
+        // migration 029: the UDS planned quantity of an archived material is queryable too
+        if ($sourceTable === 'wo_materials' && array_key_exists('planned_qty', $row) && $this->archiveHasColumn($archive, 'planned_qty')) {
+            $cols['planned_qty'] = $row['planned_qty'];
+        }
         $cols += [
             'row_json'    => $json,
             'reason'      => Helpers::strSub(trim($reason), 0, 500),
