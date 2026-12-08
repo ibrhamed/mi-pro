@@ -27,6 +27,7 @@ require_once $rootDir . '/src/bootstrap.php';
 use MiPro\AuditLogger;
 use MiPro\Auth;
 use MiPro\BackupService;
+use MiPro\BoqChangeGuard;
 use MiPro\BoqPreparationService;
 use MiPro\BoqRepository;
 use MiPro\CalculationEngine;
@@ -354,6 +355,99 @@ if (Auth::role() === 'viewer' && !in_array($method, ['GET', 'HEAD'], true)) {
     Auth::requirePermission('orders.edit'); // not granted to «viewer»: renders 403 and exits
 }
 
+// -------------------------------------------------------------------------
+// Preview before every button that changes the BOQ (docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md, owner
+// «موافق انجز» 2026-12-09). The first POST of such a button runs the very same code inside a transaction that is rolled
+// back (BoqChangeGuard shadow run) and shows the before → after page; only a second POST carrying the one-time
+// confirmation token executes — with the inputs STORED at preview time (they replace $_POST here, before routing).
+// $guardedBoqAction returns the run's result only after a confirmed commit; a preview renders and exits; exceptions of
+// the run propagate (after the rollback) to the route's own catch blocks, so the route keeps its messages.
+// opts: route (the confirm route, default this one), json (AJAX), lock_message, projection (display-only run after the
+// action), on_noop (callable(result): a «nothing changes» outcome flashed by the route instead of the empty preview),
+// preview_only (upload routes: never confirm here).
+// -------------------------------------------------------------------------
+$boqGuard = new BoqChangeGuard($pdo, $auditLogger);
+if ($method === 'POST' && isset($_POST[BoqChangeGuard::TOKEN_FIELD])) {
+    $_POST = $boqGuard->confirmInput($routePath, (int)$currentUser['id'], $_POST);
+}
+$guardedBoqAction = static function (string $actionKey, int $orderId, string $back, callable $run, array $opts = []) use ($boqGuard, $currentUser, $routePath, $renderPage, $woRepo): mixed {
+    $json = !empty($opts['json']);
+    $route = (string)($opts['route'] ?? $routePath);
+    $lockMessage = (string)($opts['lock_message'] ?? TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+    $userId = (int)$currentUser['id'];
+    $token = empty($opts['preview_only']) ? trim((string)($_POST[BoqChangeGuard::TOKEN_FIELD] ?? '')) : '';
+    $refuse = static function (string $msg) use ($json, $back): void {
+        if ($json) {
+            http_response_code(409);
+            echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        Security::flash('error', $msg);
+        Helpers::redirect($back);
+    };
+    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back): void {
+        $renderPage('orders/change_preview', [
+            'pageTitle'   => 'معاينة قبل التنفيذ',
+            'order'       => $woRepo->findById($orderId),
+            'orderId'     => $orderId,
+            'actionKey'   => $actionKey,
+            'actionLabel' => BoqChangeGuard::ACTION_LABELS[$actionKey] ?? $actionKey,
+            'diff'        => $diff,
+            'projection'  => $projection,
+            'token'       => $tok,
+            'route'       => $route,
+            'back'        => $back,
+            'error'       => $error,
+        ], 'orders');
+        exit;
+    };
+    if ($token === '') {
+        $pv = $boqGuard->preview($orderId, $actionKey, $route, BoqChangeGuard::paramsOf($_POST), $run, $userId, Auth::role(), $back,
+            $opts['projection'] ?? null, $lockMessage);
+        if ($pv['status'] === 'refused') {
+            $refuse((string)$pv['message']);
+        }
+        if ($pv['status'] === 'noop' && isset($opts['on_noop'])) {
+            ($opts['on_noop'])($pv['result'] ?? null); // the route flashes its own «nothing changed» message and redirects
+        }
+        if ($json) {
+            echo json_encode($pv['status'] === 'noop'
+                ? ['ok' => false, 'error' => 'مفيش أي بند هيتغير.']
+                : ['ok' => false, 'needs_confirm' => true, 'token' => $pv['token'], 'preview' => [
+                    'summary' => BoqChangeGuard::summaryLine($pv['diff']), 'big' => $pv['diff']['big'], 'human' => $pv['diff']['human'],
+                    'by_code' => array_slice($pv['diff']['by_code'], 0, 20), 'totals' => $pv['diff']['totals']]], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null);
+    }
+    $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
+    if ($res['status'] === 'needs_ack') {
+        if ($json) {
+            $refuse((string)$res['message']);
+        }
+        $show($res['entry']['diff'], $res['entry']['projection'] ?? null, (string)$res['token'], (string)$res['message']);
+    }
+    if ($res['status'] !== 'ok') {
+        $refuse((string)$res['message']);
+    }
+    if (!$json) {
+        Security::flash('info', 'اتنفذ بعد المعاينة: ' . BoqChangeGuard::summaryLine($res['diff']));
+    }
+    return $res['result'];
+};
+// A5 / A6 / A7: the BOQ-building half of the auto-prepare (BoqPreparationService::buildBoq + the empty header fields),
+// one guarded run; the document reading (parsePendingDocuments) happens before the guard.
+$autoPrepareRun = static function (int $orderId, int $parsedDocs = 0) use ($prepService, $smartEngine, $woRepo, $ocrService, $excelParser, $trenchCalc, $currentUser): callable {
+    return static function () use ($orderId, $parsedDocs, $prepService, $smartEngine, $woRepo, $ocrService, $excelParser, $trenchCalc, $currentUser): array {
+        $res = $prepService->buildBoq($orderId, (int)$currentUser['id'], Auth::role(), $parsedDocs);
+        $fresh = $woRepo->findById($orderId);
+        $res['auto_meta'] = $fresh !== null
+            ? $smartEngine->autoFillOrderMetadata($fresh, $ocrService->listByOrder($orderId), $excelParser->listMaterials($orderId), $trenchCalc->listCalcTrenchRows($orderId))
+            : ['updated_fields' => []];
+        return $res;
+    };
+};
+
 // Delegated Dashboard, /today, /health & /reports/daily-brief Controller
 if (\MiPro\Http\DashboardController::handle($routePath, $method, $pdo, $dashRepo, $woRepo, $rootDir, $renderPage, $sendXlsxDownload)) {
     exit;
@@ -675,13 +769,18 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         }
     }
 
-    // Run unified auto-prepare pipeline
-    $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
-    $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح.";
+    // ق-1 (spec «preview before dangerous buttons» §3-6): the files are read now (inputs, they never touch the BOQ); the
+    // BOQ is no longer built from an upload — the auto-prepare preview is shown and the build waits for the confirmation.
+    // An approved order is refused by the guard (G1): the files stay uploaded, the BOQ is not touched.
+    $prepService->parsePendingDocuments($orderId);
+    $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح. راجع معاينة تجهيز المقايسة وأكّدها.";
     if ($skippedDup > 0) {
         $msg .= " (تم تجاهل {$skippedDup} ملف مكرر مرفوع مسبقاً).";
     }
     Security::flash('success', $msg);
+    $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
+        ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true, 'lock_message' => 'النسخة معتمدة ومقفلة: الملفات اترفعت، لكن المقايسة ما اتلمستش. افتح إصداراً جديداً لإعادة التجهيز.',
+            'on_noop' => static fn() => Helpers::redirect('/orders/' . $orderId)]);
     Helpers::redirect('/orders/' . $orderId);
 }
 
@@ -1296,13 +1395,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التجهيز.');
         Helpers::redirect('/orders/' . $orderId);
     }
-    $res = $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
-    $autoMeta = $smartEngine->autoFillOrderMetadata(
-        $woRepo->findById($orderId) ?: $order,
-        $ocrService->listByOrder($orderId),
-        $excelParser->listMaterials($orderId),
-        $trenchCalc->listCalcTrenchRows($orderId)
-    );
+    // spec §3-6: the pending documents are read first (inputs, outside the guard), then the BOQ build is previewed /
+    // confirmed as ONE transaction (G4: no half-done preparation)
+    $parsedDocs = $prepService->parsePendingDocuments($orderId);
+    $res = $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId, $parsedDocs),
+        ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التجهيز.']);
+    $autoMeta = $res['auto_meta'];
     $metaSuffix = $autoMeta['updated_fields'] !== [] ? (' · تم إكمال ' . count($autoMeta['updated_fields']) . ' حقول تلقائياً') : '';
     if (!empty($res['ocr_trenches_rejected'])) {
         $metaSuffix .= ' · ⚠ أطوال كروكي مرفوضة لأنها أطول من الكابل المسحوب (راجعها من المستند وأدخلها يدوياً): ' . implode('، ', $res['ocr_trenches_rejected']);
@@ -1363,7 +1461,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     );
     // «تطبيق الكل» never brings back an item removed from this order
     [$suggestions, $skippedRejected] = \MiPro\BoqPreparationService::withoutRejected($suggestions, $rejectedCodes);
-    $res = $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty);
+    $res = $guardedBoqAction('suggestions.apply', $orderId, '/orders/' . $orderId . '?tab=review',
+        static fn() => $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty),
+        ['on_noop' => static function () use ($orderId, $skippedRejected): void {
+            if ($skippedRejected !== []) {
+                Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
+            }
+            Security::flash('info', 'كل المقترحات مطبّقة مسبقاً على بيان الأعمال.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=review');
+        }]);
     $rulesEngine->evaluate($orderId);
     if ($skippedRejected !== []) {
         Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
@@ -1461,6 +1567,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
         exit;
     }
     $qtyRaw = trim((string)($_POST['quantity'] ?? ''));
+    $newQty = null;
+    $curItem = null;
     if ($qtyRaw !== '') {
         try {
             $newQty = Helpers::parseUserNumber($qtyRaw, 'الكمية');
@@ -1469,13 +1577,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
             echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
             exit;
         }
-        $curItem = null;
         foreach ($boqRepo->listByOrder($orderId) as $bi) {
             if ((int)$bi['id'] === $itemId) {
                 $curItem = $bi;
                 break;
             }
         }
+    }
+    $reviewItem = static function () use ($boqRepo, $orderId, $itemId, $curItem, $newQty, $currentUser): void {
         if ($curItem !== null && $newQty !== null && $newQty > 0) {
             $boqRepo->updateItem(
                 $orderId,
@@ -1487,8 +1596,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
                 $currentUser['id']
             );
         }
+        $boqRepo->verifyItem($orderId, $itemId, $currentUser['id']);
+    };
+    // spec B4: a quick review that CHANGES the quantity is previewed (JSON needs_confirm + token) and confirmed; a plain
+    // confirmation of the line as it is stays one click
+    if ($curItem !== null && $newQty !== null && $newQty > 0 && abs($newQty - (float)$curItem['quantity']) >= 0.0005) {
+        $guardedBoqAction('boq.quick-review', $orderId, '/orders/' . $orderId . '?tab=review', $reviewItem, ['json' => true]);
+    } else {
+        $reviewItem();
     }
-    $boqRepo->verifyItem($orderId, $itemId, $currentUser['id']);
     $eval = $rulesEngine->evaluate($orderId);
     $freshOrder = $woRepo->findById($orderId);
     $remaining = 0;
@@ -1548,18 +1664,18 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload-batch$
             // Continue with remaining files
         }
     }
-    if ((string)$order['status'] !== 'approved') {
-        $prepService->autoPrepare($orderId, $currentUser['id'], Auth::role());
-        $smartEngine->autoFillOrderMetadata(
-            $woRepo->findById($orderId) ?: $order,
-            $ocrService->listByOrder($orderId),
-            $excelParser->listMaterials($orderId),
-            $trenchCalc->listCalcTrenchRows($orderId)
-        );
-    }
-    $msg = "تم رفع وقراءة {$uploaded} ملف وتحديث المقايسة والمقترحات الذكية تلقائياً.";
+    $msg = "تم رفع {$uploaded} ملف.";
     if ($skippedDup > 0) {
         $msg .= " (تجاهل {$skippedDup} ملف مكرر).";
+    }
+    if ((string)$order['status'] !== 'approved') {
+        // ق-1 (spec §3-6): the files are read now; the BOQ is no longer rebuilt from an upload — the auto-prepare
+        // preview is shown and the build waits for the confirmation
+        $prepService->parsePendingDocuments($orderId);
+        Security::flash('success', $msg . ' اتقرت الملفات. راجع معاينة تجهيز المقايسة وأكّدها.');
+        $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
+            ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true,
+                'on_noop' => static fn() => Helpers::redirect('/orders/' . $orderId . '?tab=review')]);
     }
     Security::flash('success', $msg);
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -1580,7 +1696,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/discrepancies/apply-cal
     $rowId = (int)($_POST['boq_item_id'] ?? 0);
     if ($code !== '' && $qty !== null && $qty > 0) {
         try {
-            $prepService->applyCalcQtyToBoq($orderId, $code, $qty, $currentUser['id'], Auth::role(), $rowId > 0 ? $rowId : null);
+            $guardedBoqAction('discrepancies.apply-calc', $orderId, '/orders/' . $orderId . '?tab=review',
+                static fn() => $prepService->applyCalcQtyToBoq($orderId, $code, $qty, $currentUser['id'], Auth::role(), $rowId > 0 ? $rowId : null),
+                ['lock_message' => 'النسخة معتمدة ومقفلة.']);
             Security::flash('success', "تم حسم الفارق واعتماد كمية الحصر ({$qty}) للبند {$code}.");
         } catch (\InvalidArgumentException $e) {
             Security::flash('error', $e->getMessage());
@@ -1699,22 +1817,25 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/propose$#', $ro
     $pricingSvc = new PricingService($catalogRepo);
     $resolved = $pricingSvc->resolveItemForOrder($itemCode, $order, "مقترح من قارئ الرسم ({$entityTag})", 'EA');
     try {
-        $boqRepo->addItem($orderId, [
-            'contract_item_id'      => $resolved['catalog_id'],
-            'item_code'             => $resolved['target_code'] !== '' ? $resolved['target_code'] : $itemCode,
-            'description'           => $resolved['description'] ?? "بند مقترح {$itemCode}",
-            'unit'                  => $resolved['unit'] ?? 'EA',
-            'quantity'              => $qty,
-            'contractor_unit_price' => $resolved['contractor_price'],
-            'consultant_unit_price' => $resolved['consultant_price'],
-            'source'                => 'ocr',
-            'confidence_tier'       => 'B',
-            'verification_state'    => 'auto_extracted',
-            'source_ref'            => 'قارئ الرسم التفاعلي (proposal_only) — ' . $entityTag,
-            'notes'                 => "مقترح من رمز الكروكي [{$entityTag}] بانتظار تأكيدك البشري (D-09)",
-        ], $currentUser['id']);
+        // codex review §1: this route adds a BOQ line too — previewed like the other single-line changes (B6)
+        $guardedBoqAction('drawing.propose', $orderId, '/orders/' . $orderId . '?tab=quantities', static function () use ($boqRepo, $auditLogger, $orderId, $resolved, $itemCode, $qty, $entityTag, $currentUser): void {
+            $boqRepo->addItem($orderId, [
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'] !== '' ? $resolved['target_code'] : $itemCode,
+                'description'           => $resolved['description'] ?? "بند مقترح {$itemCode}",
+                'unit'                  => $resolved['unit'] ?? 'EA',
+                'quantity'              => $qty,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
+                'source'                => 'ocr',
+                'confidence_tier'       => 'B',
+                'verification_state'    => 'auto_extracted',
+                'source_ref'            => 'قارئ الرسم التفاعلي (proposal_only) — ' . $entityTag,
+                'notes'                 => "مقترح من رمز الكروكي [{$entityTag}] بانتظار تأكيدك البشري (D-09)",
+            ], $currentUser['id']);
+            $auditLogger->log($orderId, 'drawing.proposal_added', $currentUser['id'], Auth::role(), null, ['item_code' => $itemCode, 'qty' => $qty, 'entity' => $entityTag], "إضافة مقترح من قارئ الرسم ({$entityTag}) تحت بوابة D-09");
+        });
         $rulesEngine->evaluate($orderId);
-        $auditLogger->log($orderId, 'drawing.proposal_added', $currentUser['id'], Auth::role(), null, ['item_code' => $itemCode, 'qty' => $qty, 'entity' => $entityTag], "إضافة مقترح من قارئ الرسم ({$entityTag}) تحت بوابة D-09");
         Security::flash('success', "تمت إضافة المقترح {$itemCode} (كمية {$qty}) من رمز الكروكي [{$entityTag}] بحالة «مستخرج آلياً» بانتظار تأكيدك البشري (D-09).");
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage());
@@ -1788,13 +1909,19 @@ $archiveRowFromUi = static function (string $table, int $orderId, int $rowId, st
         'wo_materials'     => ['id', 'document_id', 'material_code', 'description', 'unit', 'disbursed_qty', 'returned_qty', 'net_qty', 'planned_qty', 'unit_cost', 'notes'],
         'wo_qty_calc_rows' => ['id', 'document_id', 'item_code', 'description', 'unit', 'sketch_qty', 'calc_qty', 'notes'],
     };
-    $pdo->beginTransaction();
+    // nested in the caller's transaction when there is one (the BOQ line removal runs inside the preview guard)
+    $ownTx = !$pdo->inTransaction();
+    if ($ownTx) {
+        $pdo->beginTransaction();
+    }
     try {
         $st = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
         $st->execute([':id' => $orderId]);
         $status = $st->fetchColumn();
         if ($status === false) {
-            $pdo->rollBack();
+            if ($ownTx) {
+                $pdo->rollBack();
+            }
             return null;
         }
         if ((string)$status === 'approved') {
@@ -1810,10 +1937,12 @@ $archiveRowFromUi = static function (string $table, int $orderId, int $rowId, st
             $auditLogger->log($orderId, 'data.row_archived', $userId, Auth::role(), array_intersect_key($row, array_flip($snapKeys)),
                 ['table' => $table, 'archived_to' => RowArchive::archiveTableOf($table), 'original_id' => $rowId], $reason);
         }
-        $pdo->commit();
+        if ($ownTx) {
+            $pdo->commit();
+        }
         return $row;
     } catch (\Throwable $e) {
-        if ($pdo->inTransaction()) {
+        if ($ownTx && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
         throw $e;
@@ -1875,18 +2004,25 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
     }
     $include = (string)($_POST['include'] ?? '') === '1';
     try {
-        $pdo->beginTransaction();
-        $changed = $trenchCalc->setCalcExcluded($orderId, $rowId, !$include);
-        $generated = 0;
-        if ($changed) {
-            $generated = (int)$trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id'])['generated'];
-            $rulesEngine->evaluate($orderId);
-            $auditLogger->log($orderId, $include ? 'data.trench_row_included' : 'data.trench_row_excluded', $currentUser['id'], Auth::role(),
-                ['row_id' => $rowId, 'calc_excluded' => $include ? 1 : 0],
-                ['row_id' => $rowId, 'calc_excluded' => $include ? 0 : 1, 'length_m' => (float)$tRow['length_m'], 'source_ref' => $tRow['source_ref'] ?? null],
-                ($include ? 'RN-031: مقطع B اتضاف للحساب' : 'RN-031: مقطع B اتشال من الحساب') . ' — ' . Helpers::strSub((string)($tRow['notes'] ?? ''), 0, 200));
-        }
-        $pdo->commit();
+        // one transaction = the preview guard's (spec A3: previewed, then confirmed)
+        [$changed, $generated] = $guardedBoqAction('trench.include', $orderId, '/orders/' . $orderId . '?tab=quantities',
+            static function () use ($trenchCalc, $rulesEngine, $auditLogger, $orderId, $rowId, $include, $tRow, $currentUser): array {
+                $changed = $trenchCalc->setCalcExcluded($orderId, $rowId, !$include);
+                $generated = 0;
+                if ($changed) {
+                    $generated = (int)$trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id'])['generated'];
+                    $rulesEngine->evaluate($orderId);
+                    $auditLogger->log($orderId, $include ? 'data.trench_row_included' : 'data.trench_row_excluded', $currentUser['id'], Auth::role(),
+                        ['row_id' => $rowId, 'calc_excluded' => $include ? 1 : 0],
+                        ['row_id' => $rowId, 'calc_excluded' => $include ? 0 : 1, 'length_m' => (float)$tRow['length_m'], 'source_ref' => $tRow['source_ref'] ?? null],
+                        ($include ? 'RN-031: مقطع B اتضاف للحساب' : 'RN-031: مقطع B اتشال من الحساب') . ' — ' . Helpers::strSub((string)($tRow['notes'] ?? ''), 0, 200));
+                }
+                return [$changed, $generated];
+            },
+            ['on_noop' => static function () use ($orderId, $include): void {
+                Security::flash('success', 'الصف كان بالفعل ' . ($include ? 'داخل في الحساب.' : 'برّه الحساب.'));
+                Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+            }]);
         Security::flash('success', !$changed ? 'الصف كان بالفعل ' . ($include ? 'داخل في الحساب.' : 'برّه الحساب.')
             : ($include ? 'المقطع دخل في الحساب' : 'المقطع اتشال من الحساب') . " واتعاد حساب المقايسة ({$generated} بند من صفوف الحفر).");
     } catch (PDOException $e) {
@@ -1917,51 +2053,56 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routeP
         Helpers::redirect($back);
     }
     try {
-        $pdo->beginTransaction();
-        $st = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
-        $st->execute([':id' => $orderId]);
-        $status = $st->fetchColumn();
-        if ($status === false) {
-            throw new RuntimeException('أمر العمل مش موجود.');
-        }
-        if ((string)$status === 'approved') {
-            throw new RuntimeException(TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
-        }
-        $before = [];
-        $after = [];
-        foreach ($posted as $line) {
-            if (!is_array($line)) {
-                continue;
+        // one transaction = the preview guard's (spec A2: previewed, then confirmed); the lock check below stays
+        [$after, $generated] = $guardedBoqAction('trench.save', $orderId, $back, static function () use ($pdo, $trenchCalc, $rulesEngine, $auditLogger, $orderId, $posted, $currentUser): array {
+            $st = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
+            $st->execute([':id' => $orderId]);
+            $status = $st->fetchColumn();
+            if ($status === false) {
+                throw new RuntimeException('أمر العمل مش موجود.');
             }
-            $changes = [];
-            foreach (array_keys(TrenchCalcEngine::EDITABLE_FIELDS) as $f) {
-                if (isset($line[$f]) && is_string($line[$f]) && $line[$f] !== (string)($line['was_' . $f] ?? '')) {
-                    $changes[$f] = $line[$f];
+            if ((string)$status === 'approved') {
+                throw new RuntimeException(TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+            }
+            $before = [];
+            $after = [];
+            foreach ($posted as $line) {
+                if (!is_array($line)) {
+                    continue;
+                }
+                $changes = [];
+                foreach (array_keys(TrenchCalcEngine::EDITABLE_FIELDS) as $f) {
+                    if (isset($line[$f]) && is_string($line[$f]) && $line[$f] !== (string)($line['was_' . $f] ?? '')) {
+                        $changes[$f] = $line[$f];
+                    }
+                }
+                if ($changes === []) {
+                    continue;
+                }
+                $res = $trenchCalc->editTrenchRows($orderId, array_filter(explode(',', (string)($line['ids'] ?? ''))), $changes);
+                foreach ($res['after'] as $id => $cells) {
+                    $before[$id] = ($before[$id] ?? []) + $res['before'][$id];
+                    $after[$id] = array_merge($after[$id] ?? [], $cells);
                 }
             }
-            if ($changes === []) {
-                continue;
+            $generated = null;
+            if ($after !== []) {
+                $counted = array_filter($trenchCalc->listTrenchRows($orderId),
+                    static fn(array $r): bool => isset($after[(int)$r['id']]) && !TrenchCalcEngine::isCalcExcluded($r));
+                $has = $pdo->prepare('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id AND source_ref LIKE :ref');
+                $has->execute([':id' => $orderId, ':ref' => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%']);
+                if ($counted !== [] && (int)$has->fetchColumn() > 0) {
+                    $generated = (int)$trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id'])['generated'];
+                    $rulesEngine->evaluate($orderId);
+                }
+                $auditLogger->log($orderId, TrenchCalcEngine::EDIT_AUDIT_EVENT, $currentUser['id'], Auth::role(),
+                    ['rows' => $before], ['row_ids' => array_keys($after), 'rows' => $after], 'تعديل من فريم الحفريات');
             }
-            $res = $trenchCalc->editTrenchRows($orderId, array_filter(explode(',', (string)($line['ids'] ?? ''))), $changes);
-            foreach ($res['after'] as $id => $cells) {
-                $before[$id] = ($before[$id] ?? []) + $res['before'][$id];
-                $after[$id] = array_merge($after[$id] ?? [], $cells);
-            }
-        }
-        $generated = null;
-        if ($after !== []) {
-            $counted = array_filter($trenchCalc->listTrenchRows($orderId),
-                static fn(array $r): bool => isset($after[(int)$r['id']]) && !TrenchCalcEngine::isCalcExcluded($r));
-            $has = $pdo->prepare('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id AND source_ref LIKE :ref');
-            $has->execute([':id' => $orderId, ':ref' => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%']);
-            if ($counted !== [] && (int)$has->fetchColumn() > 0) {
-                $generated = (int)$trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id'])['generated'];
-                $rulesEngine->evaluate($orderId);
-            }
-            $auditLogger->log($orderId, TrenchCalcEngine::EDIT_AUDIT_EVENT, $currentUser['id'], Auth::role(),
-                ['rows' => $before], ['row_ids' => array_keys($after), 'rows' => $after], 'تعديل من فريم الحفريات');
-        }
-        $pdo->commit();
+            return [$after, $generated];
+        }, ['on_noop' => static function () use ($back): void {
+            Security::flash('success', 'مفيش خانة اتغيرت.');
+            Helpers::redirect($back);
+        }]);
         Security::flash('success', $after === [] ? 'مفيش خانة اتغيرت.'
             : 'اتحفظ التعديل على ' . count($after) . ' مقطع' . ($generated === null
                 ? '. اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.'
@@ -1990,7 +2131,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/calculate$#', $r
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
     try {
-        $res = $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']);
+        $res = $guardedBoqAction('trench.calculate', $orderId, '/orders/' . $orderId . '?tab=boq',
+            static fn() => $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.']);
         $rulesEngine->evaluate($orderId);
         Security::flash('success', "تم حساب المقايسة بقواعد العقد الموحد (R-04..R-11) وتوليد {$res['generated']} بند مسعّر في بيان الأعمال.");
     } catch (PDOException $e) {
@@ -2019,7 +2161,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/answer$#
     // contract-year code is empty (Q-13, Q-03B on a 2021 order, any question on an unknown-year order).
     if ($qKey !== '' && ($code !== '' || $siteQService->findQuestion($qKey) !== null)) {
         try {
-            $res = $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role());
+            $res = $guardedBoqAction('site-questions.answer', $orderId, '/orders/' . $orderId . '?tab=review',
+                static fn() => $siteQService->saveAnswer($orderId, $qKey, $code, $ans, $qty, (int)$currentUser['id'], Auth::role()),
+                ['on_noop' => static function ($r) use ($orderId): void {
+                    Security::flash(is_array($r) && in_array($r['action'] ?? '', ['unknown_year', 'unresolved', 'kept_no_archive'], true) ? 'error' : 'info',
+                        is_array($r) ? (string)($r['message'] ?? '') . ' (مفيش أي تغيير)' : 'مفيش أي تغيير.');
+                    Helpers::redirect('/orders/' . $orderId . '?tab=review');
+                }]);
             $rulesEngine->evaluate($orderId);
             Security::flash(in_array($res['action'], ['unknown_year', 'unresolved', 'kept_no_archive'], true) ? 'error' : 'success', (string)$res['message']);
         } catch (PDOException $e) {
@@ -2041,7 +2189,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/accept-s
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     try {
-        $accepted = $siteQService->acceptAllSuggested($orderId, (int)$currentUser['id'], Auth::role());
+        $accepted = $guardedBoqAction('site-questions.accept', $orderId, '/orders/' . $orderId . '?tab=review',
+            static fn() => $siteQService->acceptAllSuggested($orderId, (int)$currentUser['id'], Auth::role()),
+            ['on_noop' => static function () use ($orderId): void {
+                Security::flash('success', 'لا توجد أسئلة مفتوحة ذات إجابات مقترحة A/B.');
+                Helpers::redirect('/orders/' . $orderId . '?tab=review');
+            }]);
         $rulesEngine->evaluate($orderId);
         Security::flash('success', $accepted > 0 ? "تم قبول {$accepted} إجابة مقترحة من المستندات (الفئة A/B)." : 'لا توجد أسئلة مفتوحة ذات إجابات مقترحة A/B.');
     } catch (PDOException $e) {
@@ -2063,7 +2216,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$
     }
     $onlyNoSugg = ((string)($_POST['all_remaining'] ?? '0') !== '1');
     try {
-        $cnt = $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg);
+        $cnt = $guardedBoqAction('site-questions.bulk-no', $orderId, '/orders/' . $orderId . '?tab=review',
+            static fn() => $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg),
+            ['on_noop' => static function () use ($orderId): void {
+                Security::flash('success', 'تم تسجيل «لا» لعدد 0 سؤال موقع بلا كمية مقترحة.');
+                Helpers::redirect('/orders/' . $orderId . '?tab=review');
+            }]);
         $rulesEngine->evaluate($orderId);
         Security::flash('success', "تم تسجيل «لا» لعدد {$cnt} سؤال موقع بلا كمية مقترحة.");
     } catch (PDOException $e) {
@@ -2085,16 +2243,32 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/update$#', $routeP
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     try {
-        $woRepo->updateMetadata($orderId, [
-            'wo_type'       => (string)($_POST['wo_type'] ?? ''),
-            'contract_no'   => (string)($_POST['contract_no'] ?? ''),
-            'price_year'    => (string)($_POST['price_year'] ?? '2026'),
-            'location'      => (string)($_POST['location'] ?? ''),
-            'project_name'  => (string)($_POST['project_name'] ?? ''),
-            'station_no'    => (string)($_POST['station_no'] ?? ''),
-            'region'        => (string)($_POST['region'] ?? 'جدة'),
-            'delivery_date' => (string)($_POST['delivery_date'] ?? ''),
-        ]);
+        // spec A12: the header save and the automatic repricing are previewed / confirmed as one transaction
+        $rp = $guardedBoqAction('meta.update', $orderId, '/orders/' . $orderId . '?tab=quantities', static function () use ($woRepo, $boqRepo, $auditLogger, $orderId, $before, $currentUser): ?array {
+            $woRepo->updateMetadata($orderId, [
+                'wo_type'       => (string)($_POST['wo_type'] ?? ''),
+                'contract_no'   => (string)($_POST['contract_no'] ?? ''),
+                'price_year'    => (string)($_POST['price_year'] ?? '2026'),
+                'location'      => (string)($_POST['location'] ?? ''),
+                'project_name'  => (string)($_POST['project_name'] ?? ''),
+                'station_no'    => (string)($_POST['station_no'] ?? ''),
+                'region'        => (string)($_POST['region'] ?? 'جدة'),
+                'delivery_date' => (string)($_POST['delivery_date'] ?? ''),
+            ]);
+            $after = $woRepo->findById($orderId);
+            $auditLogger->log($orderId, 'order.meta_updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات أمر العمل والعقد وسنة الأسعار');
+            // إعادة تسعير تلقائية حسب عقد الأمر وقائمة أسعاره عند تغيّر العقد أو السنة (لا اختيار يدوي)
+            $rp = null;
+            if ($after !== null && $before !== null && (string)$after['status'] !== 'approved'
+                && ((string)($before['contract_no'] ?? '') !== (string)($after['contract_no'] ?? '') || (int)($before['price_year'] ?? 0) !== (int)($after['price_year'] ?? 0))) {
+                $rp = $boqRepo->repriceForOrderContract($orderId, $after);
+                $auditLogger->log($orderId, 'boq.repriced', $currentUser['id'], Auth::role(), null, $rp, "إعادة تسعير تلقائية بعد تغيير العقد إلى قائمة أسعار {$rp['year']}");
+            }
+            return $rp;
+        }, ['on_noop' => static function () use ($orderId): void {
+            Security::flash('success', 'تم تحديث بيانات أمر العمل والعقد بنجاح (مفيش أي حقل اتغير).');
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        }]);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتحفظتش بيانات الأمر.'); // invalid date (Helpers::parseUserDate)
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
@@ -2102,16 +2276,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/update$#', $routeP
         $flashDbError($e, 'orders/meta/update', 'ما اتحفظتش بيانات الأمر: ');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
-    $after = $woRepo->findById($orderId);
-    $auditLogger->log($orderId, 'order.meta_updated', $currentUser['id'], Auth::role(), $before, $after, 'تحديث بيانات أمر العمل والعقد وسنة الأسعار');
-    // إعادة تسعير تلقائية حسب عقد الأمر وقائمة أسعاره عند تغيّر العقد أو السنة (لا اختيار يدوي)
-    $repricedMsg = '';
-    if ($after !== null && $before !== null && (string)$after['status'] !== 'approved'
-        && ((string)($before['contract_no'] ?? '') !== (string)($after['contract_no'] ?? '') || (int)($before['price_year'] ?? 0) !== (int)($after['price_year'] ?? 0))) {
-        $rp = $boqRepo->repriceForOrderContract($orderId, $after);
-        $auditLogger->log($orderId, 'boq.repriced', $currentUser['id'], Auth::role(), null, $rp, "إعادة تسعير تلقائية بعد تغيير العقد إلى قائمة أسعار {$rp['year']}");
-        $repricedMsg = " وأُعيد تسعير {$rp['updated']} بند تلقائياً حسب قائمة أسعار عقد الأمر ({$rp['year']}).";
-    }
+    $repricedMsg = $rp !== null ? " وأُعيد تسعير {$rp['updated']} بند تلقائياً حسب قائمة أسعار عقد الأمر ({$rp['year']})." : '';
     $rulesEngine->evaluate($orderId);
     Security::flash('success', 'تم تحديث بيانات أمر العمل والعقد بنجاح.' . $repricedMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
@@ -2130,9 +2295,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/reprice$#', $routeP
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التسعير.');
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
-    $res = $boqRepo->repriceForOrderContract($orderId, $order);
+    $res = $guardedBoqAction('boq.reprice', $orderId, '/orders/' . $orderId . '?tab=boq', static function () use ($boqRepo, $auditLogger, $orderId, $order, $currentUser): array {
+        $res = $boqRepo->repriceForOrderContract($orderId, $order);
+        $auditLogger->log($orderId, 'boq.repriced', $currentUser['id'], Auth::role(), null, $res, "إعادة تسعير المقايسة حسب قائمة أسعار {$res['year']}");
+        return $res;
+    }, ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التسعير.', 'on_noop' => static function ($r) use ($orderId): void {
+        Security::flash('info', 'كل البنود على سعر قائمة ' . (is_array($r) ? (string)($r['year'] ?? '') : '') . ' بالفعل — ما اتغيرش أي سعر.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }]);
     $rulesEngine->evaluate($orderId);
-    $auditLogger->log($orderId, 'boq.repriced', $currentUser['id'], Auth::role(), null, $res, "إعادة تسعير المقايسة حسب قائمة أسعار {$res['year']}");
     $msg = "تمت إعادة تسعير {$res['updated']} بند حسب قائمة أسعار {$res['year']}.";
     if ($res['missing_price'] > 0) {
         $msg .= " (تنبيه: {$res['missing_price']} بند غير مسعّر في قائمة {$res['year']} وأُبقي فارغاً).";
@@ -2152,7 +2323,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing-counts/save$#',
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     try {
-        $res = $trenchCalc->saveAndApplyDrawingCounts($orderId, $_POST, $currentUser['id']);
+        // spec A4: previewed (the zero-save rule of batch 9 still refuses first, with its message), then confirmed
+        $res = $guardedBoqAction('drawing-counts.save', $orderId, '/orders/' . $orderId . '?tab=review',
+            static fn() => $trenchCalc->saveAndApplyDrawingCounts($orderId, $_POST, $currentUser['id']),
+            ['on_noop' => static function () use ($orderId): void {
+                Security::flash('info', 'أعداد الكروكي هي هي، وبنود قواعد D-02..D-07 هي هي من غير تغيير (ما اتأرشفش ولا اتضاف أي بند).');
+                Helpers::redirect('/orders/' . $orderId . '?tab=review');
+            }]);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتحفظتش أعداد الكروكي.');
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -2190,7 +2367,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/extras/save$#', $routeP
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     try {
-        $res = $trenchCalc->addQuickSecExtras($orderId, $_POST, $currentUser['id']);
+        $res = $guardedBoqAction('extras.save', $orderId, '/orders/' . $orderId . '?tab=quantities',
+            static fn() => $trenchCalc->addQuickSecExtras($orderId, $_POST, $currentUser['id']),
+            ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
+                Security::flash('success', 'لم يتم إدخال أي كميات موجبة.');
+                Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+            }]);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتضافش أي بند.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
@@ -2214,14 +2396,22 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $rou
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     try {
-        $res = $trenchCalc->addLabTestItems($orderId, $_POST, $currentUser['id']);
+        $res = $guardedBoqAction('lab-tests.save', $orderId, '/orders/' . $orderId . '?tab=quantities', static function () use ($trenchCalc, $auditLogger, $orderId, $currentUser): array {
+            $res = $trenchCalc->addLabTestItems($orderId, $_POST, $currentUser['id']);
+            if ($res['added'] > 0) {
+                $auditLogger->log($orderId, 'boq.lab_tests_added', $currentUser['id'], Auth::role(), null, $res, 'إضافة بنود شهادة اختبارات التربة والإسفلت والدك');
+            }
+            return $res;
+        }, ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
+            Security::flash('info', 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }]);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتضافش أي بند.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     $rulesEngine->evaluate($orderId);
     if ($res['added'] > 0) {
-        $auditLogger->log($orderId, 'boq.lab_tests_added', $currentUser['id'], Auth::role(), null, $res, 'إضافة بنود شهادة اختبارات التربة والإسفلت والدك');
         Security::flash('success', "تمت إضافة {$res['added']} بند من شهادة اختبارات التربة والإسفلت إلى بيان الأعمال.");
     } else {
         Security::flash('info', 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
@@ -2414,7 +2604,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         $resolvedCPrice = $cOverride ?? $resolved['contractor_price'];
         $resolvedSPrice = $sOverride ?? $resolved['consultant_price'];
 
-        $boqRepo->addItem($orderId, [
+        $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $boqRepo->addItem($orderId, [
             'contract_item_id'      => $resolved['catalog_id'],
             'item_code'             => $resolved['target_code'],
             'description'           => $resolved['description'] ?? '',
@@ -2424,7 +2614,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
             'consultant_unit_price' => $resolvedSPrice,
             'source'                => 'manual',
             'notes'                 => $notes,
-        ], $currentUser['id']);
+        ], $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
     } else {
         $code = trim((string)($_POST['custom_code'] ?? ''));
         $desc = trim((string)($_POST['custom_description'] ?? ''));
@@ -2438,7 +2628,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         }
 
         try {
-            $boqRepo->addItem($orderId, [
+            $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $boqRepo->addItem($orderId, [
                 'contract_item_id'      => null,
                 'item_code'             => Helpers::strSub($code, 0, 40),
                 'description'           => Helpers::strSub($desc, 0, 500),
@@ -2449,7 +2639,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
                 'source'                => 'manual',
                 'price_source'          => 'external_supplier',
                 'notes'                 => $notes,
-            ], $currentUser['id']);
+            ], $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
         } catch (\InvalidArgumentException $e) {
             Security::flash('error', $e->getMessage());
             Helpers::redirect('/orders/' . $orderId . '?tab=boq');
@@ -2492,7 +2682,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#',
     }
 
     try {
-        $boqRepo->updateItem($orderId, $itemId, $qty, max(0.0, $cPrice), max(0.0, $sPrice), $notes, $currentUser['id']);
+        $guardedBoqAction('boq.update', $orderId, '/orders/' . $orderId . '?tab=boq', // spec B2: previewed
+            static fn() => $boqRepo->updateItem($orderId, $itemId, $qty, max(0.0, $cPrice), max(0.0, $sPrice), $notes, $currentUser['id']),
+            ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
+                Security::flash('info', 'البند هو هو من غير تغيير.');
+                Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+            }]);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage());
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
@@ -2509,8 +2704,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/delete$#',
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
 
     try {
-        // totals recalculated inside; the approved lock is checked inside the transaction
-        $archived = $archiveRowFromUi('wo_boq_items', $orderId, $itemId, $uiDeleteReason(), 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.');
+        // totals recalculated inside; the approved lock is checked inside the transaction (spec B3: previewed first)
+        $delReason = $uiDeleteReason();
+        $archived = $guardedBoqAction('boq.delete', $orderId, '/orders/' . $orderId . '?tab=boq',
+            static fn() => $archiveRowFromUi('wo_boq_items', $orderId, $itemId, $delReason, 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.'),
+            ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
+                Security::flash('error', 'البند مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
+                Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+            }]);
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/boq/delete', 'ما اتأرشفش البند: ');
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
@@ -2694,16 +2895,38 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     if (is_array($ocrRow)) {
         $items = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
         $suggested = OcrService::suggestTrenchRows($items);
-        // P0-1: idempotent (pushing the same sketch twice adds nothing) + plausibility check against the cable pulled
-        $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId);
-        if ($ext['refused'] !== null) { // the order has detailed drawing segments: nothing written (migration 031 rule)
-            Security::flash('error', $ext['refused']);
+        // spec A15 (incident 19:22): previewed — the change itself is trench rows only (that is what is confirmed);
+        // the preview ALSO shows, for display only, what «احسب المقايسة» would do right after the push (projection)
+        $pushRun = static function () use ($trenchCalc, $auditLogger, $orderId, $docId, $suggested, $currentUser): array {
+            // P0-1: idempotent (pushing the same sketch twice adds nothing) + plausibility check against the cable pulled
+            $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId);
+            if ($ext['refused'] !== null) { // the order has detailed drawing segments: nothing written (migration 031 rule)
+                throw new \DomainException($ext['refused']);
+            }
+            $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $ext['added'], 'duplicates_skipped' => $ext['duplicates'], 'rejected_lengths' => $ext['implausible'], 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
+            return $ext;
+        };
+        $noopMsg = static function ($ext) use ($orderId): void {
+            $dup = is_array($ext) ? (int)$ext['duplicates'] : 0;
+            $rej = is_array($ext) ? (array)$ext['implausible'] : [];
+            Security::flash($rej !== [] ? 'error' : 'info', ($dup > 0 || $rej !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')
+                . ($dup > 0 ? " · تم تجاهل {$dup} صف موجود مسبقاً (منع التكرار)" : '')
+                . ($rej !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rej) : ''));
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        };
+        try {
+            $ext = $guardedBoqAction('ocr-to-trench', $orderId, '/orders/' . $orderId . '?tab=documents', $pushRun, [
+                'lock_message' => 'النسخة معتمدة ومقفلة.',
+                'on_noop'      => $noopMsg,
+                'projection'   => static fn() => $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']),
+            ]);
+        } catch (\DomainException $e) {
+            Security::flash('error', $e->getMessage());
             Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
         }
         $addedRows = $ext['added'];
         $skippedDup = $ext['duplicates'];
         $rejectedLen = $ext['implausible'];
-        $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $addedRows, 'duplicates_skipped' => $skippedDup, 'rejected_lengths' => $rejectedLen, 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
     }
 
     $extraMsg = ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
@@ -2844,7 +3067,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/sync-boq$#',
     }
 
     try {
-        $res = $excelParser->syncQtyCalcToBoq($orderId, $currentUser['id']);
+        $res = $guardedBoqAction('quantities.sync-boq', $orderId, '/orders/' . $orderId . '?tab=quantities',
+            static fn() => $excelParser->syncQtyCalcToBoq($orderId, $currentUser['id']),
+            ['on_noop' => static function ($r) use ($orderId): void {
+                Security::flash('info', is_array($r) && empty($r['unchanged']) && (int)($r['added'] ?? 0) === 0
+                    ? 'لا توجد سطور بكميات موجبة لترحيلها إلى بيان الأعمال.'
+                    : 'بنود نموذج حساب الكميات المرحّلة هي هي من غير تغيير (ما اتأرشفش ولا اتضاف أي بند).');
+                Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+            }]);
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/quantities/sync-boq', 'ما اترحّلش نموذج حساب الكميات: ');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
@@ -2905,7 +3135,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/scenario/apply$#', $rou
         Security::flash('error', 'اختر سيناريو أمر العمل وأدخل طول المسار وعدد الكابلات — لا يبني النظام مقايسة بقيم افتراضية.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
-    $res = $smartEngine->applyScenarioPreset($order, $scenario, $_POST, $trenchCalc, $currentUser['id'], Auth::role());
+    $res = $guardedBoqAction('scenario.apply', $orderId, '/orders/' . $orderId . '?tab=quantities', // spec A9: previewed
+        static fn() => $smartEngine->applyScenarioPreset($order, $scenario, $_POST, $trenchCalc, $currentUser['id'], Auth::role()));
     $rulesEngine->evaluate($orderId);
     Security::flash(
         'success',

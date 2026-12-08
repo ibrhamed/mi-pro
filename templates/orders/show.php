@@ -310,15 +310,22 @@ $prePrintChecks = $prePrintChecks ?? [];
         elQty.select();
     }
 
-    function confirmCurrent() {
+    // spec «preview before dangerous buttons» B4: a new quantity comes back first as a preview (needs_confirm + token);
+    // the change is shown and only an explicit OK sends it again with the one-time token
+    function confirmCurrent(confirmToken, acks) {
         var it = items[idx];
         if (!it) return;
         btnConfirm.disabled = true;
-        elStatus.textContent = 'جاري الحفظ والتأكيد...';
+        elStatus.textContent = confirmToken ? 'جاري التأكيد بعد المعاينة...' : 'جاري الحفظ والتأكيد...';
         var body = new URLSearchParams();
         body.append('_csrf_token', csrfToken);
         body.append('quantity', elQty.value);
         body.append('notes', it.notes);
+        if (confirmToken) {
+            body.append('_confirm_token', confirmToken);
+            if (acks && acks.big) body.append('_ack_big', '1');
+            if (acks && acks.human) body.append('_ack_human', '1');
+        }
 
         fetch(baseUrl + it.id + '/quick-review', {
             method: 'POST',
@@ -329,6 +336,21 @@ $prePrintChecks = $prePrintChecks ?? [];
         .then(function (r) { return r.json(); })
         .then(function (data) {
             btnConfirm.disabled = false;
+            if (data && data.needs_confirm && data.token && !confirmToken) {
+                var p = data.preview || {};
+                var lines = (p.by_code || []).map(function (c) {
+                    return c.item_code + ': ' + c.qty_before + ' ← ' + c.qty_after;
+                }).join('\n');
+                var msg = 'معاينة قبل التنفيذ:\n' + (p.summary || '') + (lines ? '\n' + lines : '')
+                    + (p.big ? '\n⚠ تغيير كبير في الإجمالي.' : '') + (p.human ? '\n⚠ سطر متراجع من إنسان هيتغير.' : '')
+                    + '\n\nأكّد التنفيذ؟';
+                if (window.confirm(msg)) {
+                    confirmCurrent(data.token, { big: !!p.big, human: !!p.human });
+                } else {
+                    elStatus.textContent = 'اتلغى — ما اتغيرش حاجة.';
+                }
+                return;
+            }
             if (!data || !data.ok) {
                 elStatus.textContent = (data && data.error) ? data.error : 'تعذر التأكيد';
                 return;
@@ -360,7 +382,7 @@ $prePrintChecks = $prePrintChecks ?? [];
         }
     });
     elQty.addEventListener('input', updatePreview);
-    btnConfirm.addEventListener('click', confirmCurrent);
+    btnConfirm.addEventListener('click', function () { confirmCurrent(); });
     btnPrev.addEventListener('click', function () { idx = (idx - 1 + items.length) % items.length; render(); });
     btnSkip.addEventListener('click', function () { idx = (idx + 1) % items.length; render(); });
     btnClose.addEventListener('click', function () { modal.close(); if (changedAny) window.location.reload(); });
