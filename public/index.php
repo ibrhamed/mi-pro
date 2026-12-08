@@ -2928,6 +2928,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $sapMatched    = $sapRepo->listByWoNumber((string)$order['wo_number']);
     $qtyRows       = $excelParser->listQtyCalcRows($orderId);
     $trenchRows    = $trenchCalc->listTrenchRows($orderId);
+    $detailedSegments = $trenchCalc->detailedSegmentCount($orderId); // one rule with the server-side refusal of the sketch push
     $calcTrenchRows = TrenchCalcEngine::calcRows($trenchRows); // migration 015: the rows that count in the quantities
     $siteAnswers   = $trenchCalc->getSiteAnswers($orderId);
     $warnings      = $rulesEngine->listWarnings($orderId);

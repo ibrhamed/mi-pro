@@ -155,9 +155,10 @@ use MiPro\TrenchCalcEngine;
 
             <?php if ($ocrResults !== []): ?>
                 <?php
-                // owner 2026-12-08: the order already has the detailed drawing segments (imported rows carry ext_key) —
+                // owner 2026-12-08: the order already has the detailed drawing segments (imported rows carry ext_key / source_ref / from_ref) —
                 // pushing the sketch lengths too would double the trench table (order 172), so the push button is hidden
-                $hasDrawingSegments = array_filter($trenchRows ?? [], static fn(array $r): bool => trim((string)($r['ext_key'] ?? '')) !== '') !== [];
+                // same rule as the server-side refusal (TrenchCalcEngine::detailedSegmentCount: ext_key / source_ref / from_ref)
+                $hasDrawingSegments = (int)($detailedSegments ?? 0) > 0;
                 ?>
                 <div style="margin-top:1.5rem;">
                     <h3 class="card-title" style="margin-bottom:0.85rem;">نتائج قراءة الكروكي والمستندات (OCR)</h3>
