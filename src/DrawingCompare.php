@@ -6,8 +6,8 @@ namespace MiPro;
 /**
  * Drawing vs BOQ comparison — READ ONLY (owner 2026-12-08, docs/reviewer/team/task_reader_compare_mode.md step 2).
  *
- * Compares what the drawing reader (tools/drawing_reader/read_drawing.py, schema horus-asbuilt-review/1, cached in
- * storage/reader_cache/<wo_number>.json) read from the as-built drawing with the order's BOQ lines and counted trench
+ * Compares what the drawing reader (tools/drawing_reader/read_drawing.py, schema horus-asbuilt-review/1; saved by
+ * DrawingReader, or the older storage/reader_cache/<wo_number>.json) read from the as-built drawing with the order's BOQ lines and counted trench
  * rows. It never writes anything (no wo_boq_items, no wo_drawing_counts, no audit): it only receives data already read
  * and returns rows for display. Whatever the reader did not read is «ما اتقراش» (status not_read) — never 0, never an
  * error (CLAUDE.md «لا تخمين»).
@@ -74,18 +74,21 @@ final class DrawingCompare
         $nodes = is_array($summary['nodes'] ?? null) ? $summary['nodes'] : [];
         $num = static fn(mixed $v): ?float => is_int($v) || is_float($v) || (is_string($v) && is_numeric($v)) ? (float)$v : null;
 
+        // a reader count of 0 means «found none», which can also be a missed symbol: shown as not read, never as 0
+        $count = static fn(mixed $v): ?float => ($n = $num($v)) !== null && $n > 0 ? $n : null;
+
         $rows = [];
 
         // 1-2. MV 500 joints (SP) and terminations: the kits table of the drawing
-        $joints = $summary === null ? null : $num($nodes['joints_500'] ?? null);
+        $joints = $summary === null ? null : $count($nodes['joints_500'] ?? null);
         $rows[] = $this->countRow('joints_500', 'وصلات 500 (SP)', $joints,
             $joints === null ? '' : 'أطقم وصلات 500 في جدول المخطط = ' . self::fmt($joints), '305020102', $boqByCode, $cacheNote);
-        $terms = $summary === null ? null : $num($nodes['terminations_500'] ?? null);
+        $terms = $summary === null ? null : $count($nodes['terminations_500'] ?? null);
         $rows[] = $this->countRow('terminations_500', 'نهايات 500', $terms,
             $terms === null ? '' : 'أطقم نهايات 500 في جدول المخطط = ' . self::fmt($terms), '305020402', $boqByCode, $cacheNote);
 
         // 3. LV 300 terminations: the new cabinets are the far ends of the 300 feeders (one feeder each) → × 2 (R2)
-        $cab = $summary === null ? null : $num($nodes['cabinets_count'] ?? null);
+        $cab = $summary === null ? null : $count($nodes['cabinets_count'] ?? null);
         $lv300Drawing = null;
         $lv300Evidence = '';
         if ($cab !== null) {
@@ -93,6 +96,10 @@ final class DrawingCompare
             $vec = $num($nodes['cabinets_vector_count'] ?? null);
             $lv300Evidence = 'كبائن متجهة ' . self::fmt($vec ?? $cab) . ($vec !== null && abs($vec - $cab) > 0.0001 ? ' (الإجمالي ' . self::fmt($cab) . ')' : '')
                 . ' = مغذيات 300 محطة↔كبينة × طرفين = ' . self::fmt($lv300Drawing);
+            $open = $num($summary['lv_ends_by_size']['4x300']['unconnected_customer_ends'] ?? null);
+            if ($open !== null && $open > 0) {
+                $lv300Evidence .= ' · ' . self::fmt($open) . ' طرف 300 مش واضح على الرسم (محتاج مراجعة)';
+            }
         }
         $rows[] = $this->countRow('lv_terminations_300', 'نهايات 300 (مغذيات × طرفين)', $lv300Drawing, $lv300Evidence, '305010302', $boqByCode, $cacheNote);
 
@@ -103,7 +110,7 @@ final class DrawingCompare
         $t185 = is_array($lvEnds['4x185'] ?? null) ? $num($lvEnds['4x185']['terminations_rn038'] ?? null) : null;
         $lvSmall = null;
         $lvSmallEvidence = '';
-        if ($summary !== null && ($t70 !== null || $t185 !== null)) {
+        if ($summary !== null && ($t70 ?? 0) + ($t185 ?? 0) > 0) {
             $lvSmall = (float)TrenchCalcEngine::lvTerminationsExpected((int)round($t70 ?? 0), (int)round($t185 ?? 0), 0, 0)['305010301'];
             $parts = [];
             foreach (['4x70' => $t70, '4x185' => $t185] as $size => $t) {
@@ -126,28 +133,84 @@ final class DrawingCompare
             }
             $trenchSum = round($trenchSum, 3);
         }
-        $excRow = [
-            'key' => 'excavation_length', 'label' => 'طول الحفر', 'drawing' => $len,
-            'drawing_evidence' => $len === null ? '' : 'إجمالي أطوال مقاطع المخطط = ' . self::fmt($len) . ' م',
-            'boq' => $trenchSum, 'boq_code' => 'صفوف الحفر الداخلة في الحساب (' . count($counted) . ' صف)',
-            'status' => 'match', 'note' => '',
-        ];
+        $trenchCode = 'صفوف الحفر الداخلة في الحساب (' . count($counted) . ' صف)';
+        $rows[] = $this->excavationRow('excavation_length', 'طول الحفر (مجموع المقاطع)', $len,
+            $len === null ? '' : 'إجمالي أطوال مقاطع المخطط = ' . self::fmt($len) . ' م', $trenchSum, $trenchCode, $cacheNote);
+
+        // 6-9. the drawing's own summary table («تمديد» / «حفرية») — only for results read since the table is parsed
+        if ($summary !== null && array_key_exists('length_table', $summary)) {
+            array_push($rows, ...$this->tableRows($summary['length_table'], $boqByCode, $trenchSum, $trenchCode));
+        }
+
+        return $rows;
+    }
+
+    /** Excavation: a drawing length against the counted trench rows, within the frame tolerance. */
+    private function excavationRow(string $key, string $label, ?float $len, string $evidence, ?float $trenchSum, string $trenchCode, string $notReadNote): array
+    {
+        $row = ['key' => $key, 'label' => $label, 'drawing' => $len, 'drawing_evidence' => $evidence,
+            'boq' => $trenchSum, 'boq_code' => $trenchCode, 'status' => 'match', 'note' => ''];
         if ($len === null) {
-            $excRow['status'] = 'not_read';
-            $excRow['note'] = $cacheNote;
+            $row['status'] = 'not_read';
+            $row['note'] = $notReadNote;
         } elseif ($trenchSum === null) {
-            $excRow['status'] = 'no_boq';
-            $excRow['note'] = 'مفيش صفوف حفر داخلة في الحساب';
+            $row['status'] = 'no_boq';
+            $row['note'] = 'مفيش صفوف حفر داخلة في الحساب';
         } else {
             $base = $trenchSum > 0 ? $trenchSum : $len;
             $pct = $base > 0 ? abs($len - $trenchSum) / $base * 100 : 0.0;
-            $within = $pct <= OrderFrameChecks::EXCAVATION_TOLERANCE_PCT;
-            $excRow['status'] = $within ? 'match' : 'diff';
-            $excRow['note'] = 'فرق ' . self::fmt(round($len - $trenchSum, 3)) . ' م (' . number_format($pct, 1) . '%) — السماح '
+            $row['status'] = $pct <= OrderFrameChecks::EXCAVATION_TOLERANCE_PCT ? 'match' : 'diff';
+            $row['note'] = 'فرق ' . self::fmt(round($len - $trenchSum, 3)) . ' م (' . number_format($pct, 1) . '%) — السماح '
                 . self::fmt(OrderFrameChecks::EXCAVATION_TOLERANCE_PCT) . '%';
         }
-        $rows[] = $excRow;
+        return $row;
+    }
 
+    /**
+     * Rule R1: cable lengths come from the as-built's table. 300 → 304010102, 185 + 70 → 304010101, 3×500 → 304010202.
+     *
+     * @param array<string, mixed>|null $table
+     * @param array<string, float>      $boqByCode
+     * @return array<int, array<string, mixed>>
+     */
+    private function tableRows(?array $table, array $boqByCode, ?float $trenchSum, string $trenchCode): array
+    {
+        $noTable = 'مفيش جدول «تمديد» مقروء في المخطط';
+        $rows = [];
+        foreach ([['cable_300', 'تمديد 300', ['300'], '304010102'],
+            ['cable_185_70', 'تمديد 185 + 70', ['185', '70'], '304010101'],
+            ['cable_500', 'تمديد 500', ['500'], '304010202']] as [$key, $label, $sizes, $code]) {
+            $sum = null;
+            $unclear = false;
+            $parts = [];
+            foreach ($sizes as $size) {
+                $cell = $table['cables'][$size] ?? null;
+                if (!is_array($cell) || ($cell['status'] ?? '') === 'blank') {
+                    $parts[] = $size . ': فاضي';
+                } elseif (($cell['status'] ?? '') !== 'ok' || !is_numeric($cell['value'] ?? null)) {
+                    $unclear = true;
+                    $parts[] = $size . ': أرقام مش واضحة (' . implode(' / ', array_map(static fn($v) => self::fmt((float)$v), (array)($cell['figures'] ?? []))) . ')';
+                } else {
+                    $sum = ($sum ?? 0.0) + (float)$cell['value'];
+                    $parts[] = $size . ': ' . self::fmt((float)$cell['value']) . ' م';
+                }
+            }
+            $evidence = $table === null ? '' : 'جدول المخطط ص' . (int)($table['page'] ?? 0) . ' — ' . implode(' · ', $parts);
+            $note = $table === null ? $noTable : ($unclear ? 'أرقام الخانة مش واضحة' : 'الخانة فاضية في جدول المخطط');
+            $row = $this->countRow($key, $label, $unclear ? null : $sum, $evidence, $code, $boqByCode, $note);
+            $rows[] = $row;
+        }
+
+        $dug = is_numeric($table['excavation_dug_m'] ?? null) ? (float)$table['excavation_dug_m'] : null;
+        $names = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سراميك', 'CONC' => 'صبة', 'CP' => 'سحب (مش حفر)', 'CURB' => 'فك وتركيب (مش حفر)'];
+        $parts = [];
+        foreach ((array)($table['excavation'] ?? []) as $cell) {
+            if (is_numeric($cell['value'] ?? null)) {
+                $parts[] = ($names[$cell['surface'] ?? ''] ?? (string)($cell['label'] ?? '')) . ' ' . self::fmt((float)$cell['value']);
+            }
+        }
+        $rows[] = $this->excavationRow('excavation_table', 'الحفر (جدول المخطط)', $dug,
+            $parts === [] ? '' : 'خانات «حفرية»: ' . implode(' · ', $parts), $trenchSum, $trenchCode, $table === null ? $noTable : 'خانات الحفر فاضية أو مش واضحة');
         return $rows;
     }
 

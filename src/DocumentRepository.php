@@ -102,6 +102,12 @@ final class DocumentRepository
         return is_array($row) ? $row : null;
     }
 
+    /** Folder of an order's files (uploads and what the system derives from them, e.g. drawing reader results). */
+    public function orderDir(int $workOrderId): string
+    {
+        return $this->storageBase . DIRECTORY_SEPARATOR . 'wo_' . $workOrderId;
+    }
+
     public function getFilePath(array $doc): string
     {
         return $this->storageBase

@@ -3752,6 +3752,52 @@ $pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => 
 echo "PASS [Suite AW - R2 connected ends + drawing vs BOQ (read only) + S1]: one LV termination formula (31 / 64 on 172, cabinets 5 → 10), comparison rows match / diff / no_boq / «ما اتقراش» with zero writes, S1 info only.\n";
 
 // -------------------------------------------------------------------------
+// SUITE AW2: the drawing reader runs from the order page (compare mode) and reads the as-built's «تمديد» / «حفرية»
+//            table — checked on two orders (S4); nothing but its own result file and one audit line is written
+// -------------------------------------------------------------------------
+assertTrue(\MiPro\DrawingReader::pythonPath() !== null, 'drawing reader: a Python with pymupdf is configured on this machine');
+$a2Ck = tempnam(sys_get_temp_dir(), 'a2Ck_');
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/login', $a2Ck)['body'], $a2M);
+hReq($baseUrl . '/login', $a2Ck, ['_csrf_token' => $a2M[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$a2Sig = static function () use ($pdo): string {
+    $s = [];
+    foreach (['wo_boq_items', 'wo_drawing_counts', 'wo_trench_rows', 'work_orders', 'wo_documents'] as $tbl) {
+        $s[$tbl] = (string)$pdo->query("CHECKSUM TABLE {$tbl} EXTENDED")->fetch(PDO::FETCH_NUM)[1];
+    }
+    return json_encode($s);
+};
+$a2Before = $a2Sig();
+$a2Reader = new \MiPro\DrawingReader(new DocumentRepository($pdo, $root), $root);
+$a2Rows = [];
+$a2Post = [];
+foreach ([172, 16] as $a2Id) {
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/orders/' . $a2Id . '?tab=quantities', $a2Ck)['body'], $a2T);
+    $a2Post[$a2Id] = hReq($baseUrl . '/orders/' . $a2Id . '/drawing/read', $a2Ck, ['_csrf_token' => $a2T[1] ?? ''])['code'];
+    $a2Order = $abWoRepo->findById($a2Id);
+    $a2Data = $a2Reader->latest($a2Order);
+    $a2Rows[$a2Id] = [];
+    foreach ((new \MiPro\DrawingCompare())->compare($a2Order, (new BoqRepository($pdo))->listByOrder($a2Id), $awTrenchEngine->listTrenchRows($a2Id), $a2Data) as $r) {
+        $a2Rows[$a2Id][$r['key']] = $r['drawing'];
+    }
+}
+assertTrue($a2Post[172] === 302 && $a2Post[16] === 302 && $a2Sig() === $a2Before,
+    'drawing/read answers with a redirect and changes no BOQ line, drawing count, trench row, order or document (' . json_encode($a2Post) . ')');
+assertTrue(($a2Rows[172]['cable_300'] ?? null) === 8192.0 && ($a2Rows[172]['cable_185_70'] ?? null) === 1036.0
+    && ($a2Rows[172]['cable_500'] ?? null) === 6818.0 && ($a2Rows[172]['excavation_table'] ?? null) === 7904.0
+    && ($a2Rows[172]['lv_terminations_300'] ?? null) === 64.0,
+    'order 172 as-built table: 300 = 8,192 · 185 + 70 = 760 + 276 · 500 = 6,818 · excavation 7,904 (' . json_encode($a2Rows[172]) . ')');
+// order 16 has two versions of its drawing: the newest upload wins (500 = 3,070, excavation 13 + 1,518)
+assertTrue(($a2Rows[16]['cable_500'] ?? null) === 3070.0 && ($a2Rows[16]['excavation_table'] ?? null) === 1531.0
+    && array_key_exists('cable_300', $a2Rows[16]) && $a2Rows[16]['cable_300'] === null,
+    'order 16: newest drawing version read, 500 = 3,070, excavation 1,531, a blank 300 cell stays «ما اتقراش» (' . json_encode($a2Rows[16]) . ')');
+$a2Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck);
+assertTrue($a2Page['code'] === 200 && str_contains($a2Page['body'], 'id="drawing-compare-table"') && str_contains($a2Page['body'], 'data-compare-key="cable_300"')
+    && str_contains($a2Page['body'], '/orders/172/drawing/read'),
+    'quantities tab of 172 shows the comparison with the table rows and the read button');
+@unlink($a2Ck);
+echo "PASS [Suite AW2 - drawing reader from the order page]: table lengths read on 172 and 16, compare only, no data change.\n";
+
+// -------------------------------------------------------------------------
 // SUITE AX: an archived smart suggestion is a rejection — «إعداد المقايسة التلقائي» never stages it again
 //           (owner 2026-12-08 on order 74: the two lines of 021 came back at 16:24:52 → migration 028 + this rule)
 // -------------------------------------------------------------------------

@@ -94,6 +94,62 @@ $drawingCompareRows = $drawingCompareRows ?? [];
             <!-- ========================================================= -->
             <!-- TAB 3: حساب الكميات (Trench Excavation Rules R-04..R-11)  -->
             <!-- ========================================================= -->
+            <?php
+            // rows with nothing on either side say nothing: left out of the screen
+            $dcShown = array_values(array_filter($drawingCompareRows, static fn(array $r): bool => $r['drawing'] !== null || $r['boq'] !== null));
+            $dcSource = $readerCacheData['mipro'] ?? null;
+            $dcHasDrawing = array_filter($documents, static fn(array $d): bool => ($d['doc_type'] ?? '') === 'sketch') !== [];
+            ?>
+            <?php if ($dcShown !== [] || ($dcHasDrawing && Auth::can('orders.edit'))): ?>
+                <div class="sub-card" id="drawing-compare" style="margin-bottom:1rem;">
+                    <div class="section-toolbar" style="margin-bottom:0.5rem;">
+                        <div>
+                            <h2 class="card-title">المخطط مقابل المقايسة</h2>
+                            <span class="form-hint">للمراجعة بس — ما بيغيرش المقايسة.<?php if (is_array($dcSource)): ?> آخر قراءة <span class="num"><?= Security::e((string)($dcSource['read_at'] ?? '')) ?></span> من «<?= Security::e((string)($dcSource['original_name'] ?? '')) ?>».<?php endif; ?></span>
+                        </div>
+                        <?php if ($dcHasDrawing && Auth::can('orders.edit')): ?>
+                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/drawing/read')) ?>" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'بيقرا…';">
+                                <?= Security::csrfField() ?>
+                                <button type="submit" class="btn btn-secondary"><?= $dcShown === [] ? 'اقرا المخطط' : 'اقرا المخطط تاني' ?></button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                    <?php if ($dcShown !== []): ?>
+                        <div class="table-wrap">
+                            <table class="table rn040-compact-table" id="drawing-compare-table">
+                                <thead>
+                                    <tr><th>البند</th><th>المخطط (الدليل)</th><th>المقايسة (الكود)</th><th>الحالة</th></tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($dcShown as $dcRow): ?>
+                                        <?php $dcStatus = (string)($dcRow['status'] ?? 'not_read'); ?>
+                                        <tr data-compare-key="<?= Security::e((string)($dcRow['key'] ?? '')) ?>">
+                                            <td><strong><?= Security::e((string)($dcRow['label'] ?? '')) ?></strong></td>
+                                            <td>
+                                                <strong class="num"><?= Security::e($dcRow['drawing'] === null ? '—' : (string)$dcRow['drawing']) ?></strong>
+                                                <?php if ((string)($dcRow['drawing_evidence'] ?? '') !== ''): ?>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['drawing_evidence']) ?></span>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td>
+                                                <strong class="num"><?= Security::e($dcRow['boq'] === null ? '—' : (string)$dcRow['boq']) ?></strong>
+                                                <span class="form-hint num" style="display:block;"><?= Security::e((string)($dcRow['boq_code'] ?? '')) ?></span>
+                                            </td>
+                                            <td>
+                                                <span class="badge <?= Security::e(\MiPro\DrawingCompare::statusBadge($dcStatus)) ?>"><?= Security::e(\MiPro\DrawingCompare::statusLabel($dcStatus)) ?></span>
+                                                <?php if ((string)($dcRow['note'] ?? '') !== ''): ?>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['note']) ?></span>
+                                                <?php endif; ?>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+
             <?php if ($readerCacheData !== null): ?>
                 <?php
                 $rcSum   = $readerCacheData['network_summary'] ?? [];
@@ -200,45 +256,6 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                         if (ents.length > 0) selectPoint(0);
                     })();
                     </script>
-                    <?php if ($drawingCompareRows !== []): ?>
-                        <h3 class="card-title" style="font-size:0.92rem; margin:0.85rem 0 0.4rem;">مقارنة المخطط بالمقايسة (قراءة بس — ما بيغيرش المقايسة)</h3>
-                        <div class="table-wrap">
-                            <table class="table rn040-compact-table" id="drawing-compare-table">
-                                <thead>
-                                    <tr>
-                                        <th>البند</th>
-                                        <th>المخطط (الدليل)</th>
-                                        <th>المقايسة (الكود)</th>
-                                        <th>الحالة</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php foreach ($drawingCompareRows as $dcRow): ?>
-                                        <?php $dcStatus = (string)($dcRow['status'] ?? 'not_read'); ?>
-                                        <tr data-compare-key="<?= Security::e((string)($dcRow['key'] ?? '')) ?>">
-                                            <td><strong><?= Security::e((string)($dcRow['label'] ?? '')) ?></strong></td>
-                                            <td>
-                                                <strong class="num"><?= Security::e($dcRow['drawing'] === null ? '—' : (string)$dcRow['drawing']) ?></strong>
-                                                <?php if ((string)($dcRow['drawing_evidence'] ?? '') !== ''): ?>
-                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['drawing_evidence']) ?></span>
-                                                <?php endif; ?>
-                                            </td>
-                                            <td>
-                                                <strong class="num"><?= Security::e($dcRow['boq'] === null ? '—' : (string)$dcRow['boq']) ?></strong>
-                                                <span class="form-hint num" style="display:block;"><?= Security::e((string)($dcRow['boq_code'] ?? '')) ?></span>
-                                            </td>
-                                            <td>
-                                                <span class="badge <?= Security::e(\MiPro\DrawingCompare::statusBadge($dcStatus)) ?>"><?= Security::e(\MiPro\DrawingCompare::statusLabel($dcStatus)) ?></span>
-                                                <?php if ((string)($dcRow['note'] ?? '') !== ''): ?>
-                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['note']) ?></span>
-                                                <?php endif; ?>
-                                            </td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                </tbody>
-                            </table>
-                        </div>
-                    <?php endif; ?>
                 </div>
                 </details>
             <?php endif; ?>

@@ -35,6 +35,7 @@ use MiPro\DashboardRepository;
 use MiPro\Database;
 use MiPro\DocumentRepository;
 use MiPro\DrawingCompare;
+use MiPro\DrawingReader;
 use MiPro\ExcelParserService;
 use MiPro\ExportService;
 use MiPro\Helpers;
@@ -1649,6 +1650,23 @@ if ($method === 'POST' && $routePath === '/collections/import') {
     Helpers::redirect('/dashboard');
 }
 
+// Drawing compare mode — run the reader on the order's uploaded drawing (POST /orders/{id}/drawing/read). Reads only:
+// no BOQ line, drawing count or order field changes, so it is allowed on an approved order too.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    set_time_limit(300);
+    $readResult = (new DrawingReader($docRepo, $rootDir))->read($order);
+    $auditLogger->log($orderId, 'drawing.read', $currentUser['id'], Auth::role(), null, ['ok' => $readResult['ok']], $readResult['message']);
+    Security::flash($readResult['ok'] ? 'success' : 'error', $readResult['message']);
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities#drawing-compare');
+}
+
 // Interactive As-Built Drawing Viewer — Proposal-Only Item Insertion (POST /orders/{id}/drawing/propose)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/propose$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
@@ -2956,7 +2974,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $frameChecksResult     = $frameChecks->evaluate($orderId);
     // owner 2026-12-08 (task_reader_compare_mode.md step 2): the drawing reader's cache and the drawing vs BOQ comparison —
     // read only (DrawingCompare writes nothing); the quantities tab only shows them
-    $readerCacheData       = DrawingCompare::loadReaderCache((string)$order['wo_number']);
+    $readerCacheData       = (new DrawingReader($docRepo, $rootDir))->latest($order);
     $drawingCompareRows    = $readerCacheData !== null ? (new DrawingCompare())->compare($order, $boqItems, $trenchRows, $readerCacheData) : [];
 
     $renderPage('orders/show', [
