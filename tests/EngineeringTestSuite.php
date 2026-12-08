@@ -5476,6 +5476,215 @@ assertTrue($aaK1 !== $aaK2 && $woRepo->findIdByKey('2026555503', '802') === $aaK
 $pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555503'")->execute();
 echo "PASS [Suite AA - 2021 Catalog Complete & Strict Per-Contract Lookup (Phase 1)]: all 2021 file codes resolvable, shifted prices fixed, 2021-only rows never priced for 2026, search by 2021 code.\n";
 
+// -------------------------------------------------------------------------
+// SUITE AZ: Tryout copy (PLAN_FINISH ب-1) - scripts\Refresh-Tryout.ps1 only ever targets mipro_tryout, the orange
+// banner follows MIPRO_ENV_LABEL (absent on this :8086 server), the attachments folder follows MIPRO_UPLOADS_DIR.
+// Light: the refusal path exits before any database or file is touched (no dump, no server started).
+// -------------------------------------------------------------------------
+$azScript = $root . '\\scripts\\Refresh-Tryout.ps1';
+foreach (['mi_pro', 'mipro_test', 'MIPRO_TRYOUT'] as $azTarget) {
+    $azOut = [];
+    $azCode = -1;
+    exec('powershell -NoProfile -ExecutionPolicy Bypass -File ' . escapeshellarg($azScript) . ' -TargetDb ' . $azTarget . ' 2>&1', $azOut, $azCode);
+    assertTrue($azCode === 2 && str_contains(implode(' ', $azOut), 'REFRESH-TRYOUT REFUSED'), "Tryout: Refresh-Tryout.ps1 refuses target {$azTarget} (exit {$azCode}: " . implode(' ', $azOut) . ')');
+}
+$azSrc = (string)file_get_contents($azScript);
+$azGuard = strpos($azSrc, 'exit 2');
+assertTrue($azGuard !== false && $azGuard < (int)strpos($azSrc, 'mysqldump.exe') && $azGuard < (int)strpos($azSrc, 'Import-DumpInto $tryoutDb')
+    && preg_match('/^\s*\$Port\s*=\s*8087\b/m', $azSrc) === 1 && !str_contains($azSrc, '[int]$Port'),
+    'Tryout: the target guard runs before the dump / import, and the port is fixed to 8087 (not a parameter)');
+
+$azLabelWas = getenv('MIPRO_ENV_LABEL');
+putenv('MIPRO_ENV_LABEL');
+assertTrue(\MiPro\Helpers::envBanner() === '', 'Tryout: no MIPRO_ENV_LABEL = no banner');
+putenv('MIPRO_ENV_LABEL=tryout');
+putenv('MIPRO_ENV_REFRESHED_AT=2026-12-08 23:30');
+$azBanner = \MiPro\Helpers::envBanner();
+assertTrue(str_contains($azBanner, 'id="mipro-env-banner"') && str_contains($azBanner, 'نسخة تجارب') && str_contains($azBanner, '2026-12-08 23:30'),
+    'Tryout: MIPRO_ENV_LABEL set = the orange banner with the copy time');
+putenv($azLabelWas === false ? 'MIPRO_ENV_LABEL' : 'MIPRO_ENV_LABEL=' . $azLabelWas);
+putenv('MIPRO_ENV_REFRESHED_AT');
+foreach (['layout.php', 'login.php'] as $azTpl) {
+    assertTrue(str_contains((string)file_get_contents($root . '/templates/' . $azTpl), 'Helpers::envBanner()'), "Tryout: templates/{$azTpl} draws the banner");
+}
+$azLogin = hReq($baseUrl . '/login', tempnam(sys_get_temp_dir(), 'az_ck_'));
+assertTrue($azLogin['code'] === 200 && !str_contains($azLogin['body'], 'mipro-env-banner'), "Tryout: the test server (no label) shows no banner on /login ({$azLogin['code']})");
+
+$azUpWas = getenv('MIPRO_UPLOADS_DIR');
+$azDir = $root . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'tryout_uploads';
+putenv('MIPRO_UPLOADS_DIR=' . $azDir);
+$azWith = (new DocumentRepository($pdo, $root))->orderDir(172);
+putenv('MIPRO_UPLOADS_DIR');
+$azDefault = (new DocumentRepository($pdo, $root))->orderDir(172);
+putenv($azUpWas === false ? 'MIPRO_UPLOADS_DIR' : 'MIPRO_UPLOADS_DIR=' . $azUpWas);
+assertTrue($azWith === $azDir . DIRECTORY_SEPARATOR . 'wo_172'
+    && $azDefault === rtrim($root, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'wo_172',
+    "Tryout: attachments follow MIPRO_UPLOADS_DIR ({$azWith}), default storage/uploads unchanged ({$azDefault})");
+echo "PASS [Suite AZ - Tryout copy (PLAN_FINISH ب-1)]: Refresh-Tryout.ps1 refuses any target but mipro_tryout before touching anything, port fixed 8087; banner only with MIPRO_ENV_LABEL (none on :8086); attachments follow MIPRO_UPLOADS_DIR.\n";
+
+// -------------------------------------------------------------------------
+// SUITE BA: batch 9 — the drawing-counts save of 2026-12-08 22:04:53 on 172 (all counts 0) archived the reviewed line
+// 1157 (305020102 ×19). Owner 23:30 «رجّعه + صلّح القاعدة»: migration 033 brings it back (172 = 1,157,761.74 /
+// 78,666.86) and TrenchCalcEngine::saveAndApplyDrawingCounts gets the rule — (a) a human-decided line is never archived
+// by the regeneration and never gets a second line of its code on top; (b) a zero save over counts / rule lines, or a
+// count of a reviewed line going to 0, is refused (nothing written) without the explicit confirmation; (G-1,
+// docs/B2_ENGINE_FIXES_SPEC_2026-12-08.md §8) the save replaces only the lines the rules made (source_ref mark), never
+// every 'ocr' line. Checked on 172, on another real order with a suggestion 'ocr' line (#173) and on a test order. The
+// real orders are only changed inside a transaction that is rolled back.
+// -------------------------------------------------------------------------
+$baTrench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$baZero = array_fill_keys(TrenchCalcEngine::DRAWING_COUNT_FIELDS, '0');
+$baState = static function (int $wo) use ($pdo): array {
+    return [
+        'counts'  => $pdo->query("SELECT * FROM wo_drawing_counts WHERE work_order_id = {$wo}")->fetch(PDO::FETCH_ASSOC) ?: null,
+        'boq'     => $pdo->query("SELECT id, item_code, quantity, source, verification_state FROM wo_boq_items WHERE work_order_id = {$wo} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC),
+        'archive' => (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = {$wo}")->fetchColumn(),
+        'audit'   => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$wo}")->fetchColumn(),
+        'totals'  => $pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE id = {$wo}")->fetch(PDO::FETCH_ASSOC),
+    ];
+};
+$baRefused = static function (int $wo, array $post) use ($baTrench, $abAdminId): string {
+    try {
+        $baTrench->saveAndApplyDrawingCounts($wo, $post, $abAdminId);
+        return '';
+    } catch (\RuntimeException $e) {
+        return $e->getMessage();
+    }
+};
+
+// --- migration 033 on the clone = the fixed snapshot mipro_golden (live after batch 8, tests/golden/GOLDEN.md), which is
+//     BEFORE the 22:04:53 save: line 1157 (305020102 ×19, user_reviewed) is active there and 172 = 1,157,761.74 / 78,666.86
+//     (docs/reports/batch8_mi_pro_apply.md). 033 is written for live after that save, so on this state it must refuse
+//     cleanly and write nothing. Its real run (dry-run, changed=1, re-run changed=0 state=already) is checked by
+//     tests/run_tests.ps1 step 2e on the fixed live-state dump (storage/backups/golden/mi_pro_livestate_20261208_234301.sql).
+$ba172 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+$ba1157 = $pdo->query('SELECT * FROM wo_boq_items WHERE id = 1157 AND work_order_id = 172')->fetch(PDO::FETCH_ASSOC);
+$ba033Before = $baState(172);
+$ba033All = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_033'
+    OR (event_type = 'data.row_restored' AND JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.migration')) = '033')")->fetchColumn();
+$ba033EventsBefore = $ba033All();
+$ba033Run = [];
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/033_restore_drawing_counts_save_order172.php') . ' 2>&1', $ba033Run, $ba033Code);
+$ba033Line = implode(' ', preg_grep('/MIGRATION 033/', $ba033Run) ?: $ba033Run);
+assertTrue(is_array($ba1157) && $ba1157['item_code'] === '305020102' && abs((float)$ba1157['quantity'] - 19.0) < 0.0005 && $ba1157['verification_state'] === 'user_reviewed'
+    && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 78666.86) < 0.005
+    && $ba033Code !== 0 && str_contains($ba033Line, 'MIGRATION 033 FAILED') && str_contains($ba033Line, 'nothing written')
+    && $baState(172) == $ba033Before && $ba033EventsBefore === 0 && $ba033All() === 0,
+    'migration 033 on the snapshot (before the 22:04:53 save): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 78,666.86; 033 refuses cleanly (exit ≠ 0, «nothing written») — 172 counts, BOQ, archive, audit and totals unchanged, no data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- (b) on 172 through the route: a zero save is refused with an Arabic message, nothing changes; the form has the box
+$baCk = tempnam(sys_get_temp_dir(), 'baCk_');
+$baLg = hReq($baseUrl . '/login', $baCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $baLg['body'], $baLm);
+hReq($baseUrl . '/login', $baCk, ['_csrf_token' => $baLm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$baPage = hReq($baseUrl . '/orders/172?tab=review', $baCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $baPage['body'], $baMc);
+$ba172Before = $baState(172);
+$baPost = hReq($baseUrl . '/orders/172/drawing-counts/save', $baCk, ['_csrf_token' => $baMc[1] ?? ''] + $baZero);
+$baFlash = hReq($baseUrl . '/orders/172?tab=review', $baCk);
+$ba172After = $baState(172);
+assertTrue(str_contains($baPage['body'], 'name="' . TrenchCalcEngine::CONFIRM_ZERO_FIELD . '"') && str_contains($baPage['body'], TrenchCalcEngine::CONFIRM_ZERO_LABEL)
+    && $baPost['code'] === 302 && str_contains($baFlash['body'], 'الحفظ اترفض') && str_contains($baFlash['body'], '305020102 ×19 (متراجع من إنسان، من مصدر تاني: هيفضل زي ما هو حتى مع التأكيد)')
+    && $ba172After == $ba172Before,
+    'Rule (b) on 172 (route): saving all-zero drawing counts without the confirmation is refused with an Arabic message naming 305020102 ×19 — wo_drawing_counts, BOQ, archive, audit and totals unchanged; the form carries the confirmation box (' . $baPost['code'] . ')');
+
+// --- (a) on 172 (rolled back): new counts never archive the reviewed 1157 nor add a 305020102 / 305010301 line on top;
+//     even a confirmed zero save leaves 1157 — it is not a line the drawing rules made (G-1: source_ref mark, not source)
+$pdo->beginTransaction();
+try {
+    $baKeep = $baTrench->saveAndApplyDrawingCounts(172, ['mv_500_joints' => '20', 'lv_70_feeders' => '1'] + $baZero, $abAdminId);
+    $baKeepRows = $pdo->query("SELECT id, quantity, source FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('305020102', '305010301') ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $baKeepArch = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172')->fetchColumn();
+    $baConf = $baTrench->saveAndApplyDrawingCounts(172, $baZero + [TrenchCalcEngine::CONFIRM_ZERO_FIELD => '1'], $abAdminId);
+    $baConf1157 = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 1157')->fetchColumn();
+    $baConfArch = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172')->fetchColumn();
+} finally {
+    $pdo->rollBack();
+}
+$baKeptCodes = array_column($baKeep['kept'], 'item_code');
+sort($baKeptCodes);
+assertTrue($baKeptCodes === ['305010301', '305020102'] && $baKeep['applied'] === 0
+    && array_map(static fn(array $r): array => [(int)$r['id'], (string)$r['source']], $baKeepRows) === [[1157, 'ocr'], [3223, 'sap']]
+    && $baKeepArch === $ba172Before['archive'] && $baConf1157 === 1 && $baConfArch === $ba172Before['archive'] && $baState(172) == $ba172Before,
+    'Rule (a) / G-1 on 172: counts SP 20 / LV70 1 keep the reviewed 1157 (×19) and the owner line 3223 — nothing archived, no second 305020102 / 305010301 line; a confirmed zero save archives nothing either (1157 was not made by the drawing rules); all rolled back (' . json_encode([$baKeep, $baKeepRows, $baConf], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- G-1 on a second real order with an 'ocr' line that is not a drawing-rule line (252107706 / #173: 302010002, a
+//     suggestion S-10): a zero save and a D-07 save never touch it (rolled back)
+$baRuleRefs = array_map(static fn(string $c): string => $pdo->quote($c), ['305010301', '305010302', '305020102', '305020402', '310000020', '311000016']);
+$baOtherLine = $pdo->query("SELECT * FROM wo_boq_items WHERE source = 'ocr' AND work_order_id <> 172 AND (source_ref IS NULL OR source_ref <> " . $pdo->quote(TrenchCalcEngine::DRAWING_RULES_SOURCE_REF) . ')
+    AND item_code NOT IN (' . implode(',', $baRuleRefs) . ') ORDER BY work_order_id, id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$baOther = is_array($baOtherLine) ? (int)$baOtherLine['work_order_id'] : 0;
+$baOtherBefore = $baOther > 0 ? $baState($baOther) : null;
+$baOtherLineAfter = [];
+$baOtherD07 = [];
+if ($baOther > 0) {
+    $pdo->beginTransaction();
+    try {
+        $baOtherErr = $baRefused($baOther, $baZero);
+        $baOtherLineAfter[] = $pdo->query('SELECT * FROM wo_boq_items WHERE id = ' . (int)$baOtherLine['id'])->fetch(PDO::FETCH_ASSOC);
+        $baOtherErr2 = $baRefused($baOther, ['mv_tests_count' => '2'] + $baZero);
+        $baOtherLineAfter[] = $pdo->query('SELECT * FROM wo_boq_items WHERE id = ' . (int)$baOtherLine['id'])->fetch(PDO::FETCH_ASSOC);
+        $baOtherD07 = $pdo->query("SELECT item_code, quantity FROM wo_boq_items WHERE work_order_id = {$baOther} AND source_ref = " . $pdo->quote(TrenchCalcEngine::DRAWING_RULES_SOURCE_REF))->fetchAll(PDO::FETCH_ASSOC);
+    } finally {
+        $pdo->rollBack();
+    }
+}
+assertTrue($baOther > 0 && count($baOtherLineAfter) === 2 && $baOtherLineAfter[0] == $baOtherLine && $baOtherLineAfter[1] == $baOtherLine && $baOtherErr2 === ''
+    && count($baOtherD07) === 1 && abs((float)$baOtherD07[0]['quantity'] - 2.0) < 0.0005 && in_array($baOtherD07[0]['item_code'], ['310000020', '311000016'], true)
+    && $baState($baOther) == $baOtherBefore,
+    "G-1 on a second real order (#{$baOther}): its 'ocr' line #" . (is_array($baOtherLine) ? $baOtherLine['id'] . ' ' . $baOtherLine['item_code'] : '-') . ' (not a drawing-rule line) is untouched by a zero save and by mv_tests_count = 2 (only the D-07 line is added); rolled back (' . json_encode([$baOtherErr ?? null, $baOtherD07], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- the whole rule on a test order: only the rule's own lines are replaced (a suggestion 'ocr' line stays), reviewed /
+//     owner-decision lines kept, zero of a reviewed count refused, the confirmed zero save archives the rule's own line only
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555597'")->execute();
+$baWo = $abWoRepo->create(['wo_number' => '2026555597', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار قاعدة حفظ أعداد الكروكي'], $abAdminId);
+$baForeign = (new BoqRepository($pdo))->addItem($baWo, ['contract_item_id' => null, 'item_code' => '302010002', 'description' => 'اقتراح اختبار', 'unit' => 'M', 'quantity' => 5.0,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'ocr', 'verification_state' => 'auto_extracted',
+    'source_ref' => 'استنتاج تلقائي من المرفقات (اختبار BA — S-10)'], $abAdminId);
+$baTrench->saveAndApplyDrawingCounts($baWo, ['mv_500_joints' => '3', 'mv_500_terms' => '2'] + $baZero, $abAdminId);
+$baTrench->saveAndApplyDrawingCounts($baWo, ['mv_500_joints' => '4', 'mv_500_terms' => '2'] + $baZero, $abAdminId);
+$baG1Arch = $pdo->query("SELECT item_code, quantity FROM wo_boq_items_archive WHERE work_order_id = {$baWo} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$baMark = $pdo->quote(TrenchCalcEngine::DRAWING_RULES_SOURCE_REF);
+$baIds = $pdo->query("SELECT item_code, id FROM wo_boq_items WHERE work_order_id = {$baWo} AND source_ref = {$baMark}")->fetchAll(PDO::FETCH_KEY_PAIR);
+$pdo->prepare("UPDATE wo_boq_items SET verification_state = 'user_reviewed' WHERE id = :id")->execute([':id' => (int)($baIds['305020102'] ?? 0)]);
+$pdo->prepare("UPDATE wo_boq_items SET source_ref = 'owner_decision_test_ba' WHERE id = :id")->execute([':id' => (int)($baIds['305020402'] ?? 0)]);
+$baR1 = $baTrench->saveAndApplyDrawingCounts($baWo, ['mv_500_joints' => '5', 'mv_500_terms' => '6'] + $baZero, $abAdminId);
+$baAfter1 = $pdo->query("SELECT item_code, id, quantity FROM wo_boq_items WHERE work_order_id = {$baWo} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$baS1 = $baState($baWo);
+$baErrOne = $baRefused($baWo, ['mv_500_joints' => '0', 'mv_500_terms' => '6'] + $baZero);
+$baS2 = $baState($baWo);
+$baErrAll = $baRefused($baWo, $baZero);
+$baS3 = $baState($baWo);
+$baR2 = $baTrench->saveAndApplyDrawingCounts($baWo, $baZero + [TrenchCalcEngine::CONFIRM_ZERO_FIELD => '1'], $abAdminId);
+$baS4 = $baState($baWo);
+$baLeft = array_map(static fn(array $r): array => [(int)$r['id'], (string)$r['item_code']], $baS4['boq']);
+assertTrue(array_map(static fn(array $r): array => [(string)$r['item_code'], (float)$r['quantity']], $baG1Arch) === [['305020102', 3.0], ['305020402', 2.0]]
+    && count($baIds) === 2 && count($baR1['kept']) === 2 && $baR1['applied'] === 0
+    && array_map(static fn(array $r): array => [(string)$r['item_code'], (int)$r['id'], (float)$r['quantity']], $baAfter1) === [['302010002', $baForeign, 5.0], ['305020102', (int)$baIds['305020102'], 4.0], ['305020402', (int)$baIds['305020402'], 2.0]]
+    && (int)$baS1['counts']['mv_500_joints'] === 5 && $baS1['archive'] === 2
+    && str_contains($baErrOne, 'العدد اللي بيولّد بند متراجع من إنسان بقى صفر') && str_contains($baErrOne, '305020102 ×4') && $baS2 == $baS1
+    && str_contains($baErrAll, 'أعداد الكروكي كلها صفر') && str_contains($baErrAll, TrenchCalcEngine::CONFIRM_ZERO_LABEL) && !str_contains($baErrAll, '302010002') && $baS3 == $baS1
+    && $baLeft === [[$baForeign, '302010002'], [(int)$baIds['305020402'], '305020402']] && $baS4['archive'] === 3
+    && array_sum(array_map('intval', array_intersect_key((array)$baS4['counts'], array_flip(TrenchCalcEngine::DRAWING_COUNT_FIELDS)))) === 0,
+    'G-1 + rule on a test order: re-saving replaces only the rule\'s own lines (305020102 ×3 / 305020402 ×2 archived), the suggestion \'ocr\' line 302010002 ×5 stays through every save; the reviewed 305020102 (×4) and the owner-decision 305020402 (×2) survive a new save (5 / 6) with no line on top; SP → 0 with the reviewed line is refused, the all-zero save is refused (unchanged); with the confirmation only the rule\'s own reviewed line is archived, the owner-decision and suggestion lines stay, counts 0 (' . json_encode([$baR1, $baAfter1, $baErrOne, $baR2, $baLeft], JSON_UNESCAPED_UNICODE) . ')');
+// --- batch 9 review HIGH-1: an active 'ocr' line of a rule code the rule did not make (a suggestion S-01 K-03
+//     305020102, auto_extracted) is never doubled by a save — it is kept (not archived, G-1) and no rule line is added
+$baSug = (new BoqRepository($pdo))->addItem($baWo, ['contract_item_id' => null, 'item_code' => '305020102', 'description' => 'اقتراح اختبار لحامات', 'unit' => 'EA', 'quantity' => 7.0,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'ocr', 'verification_state' => 'auto_extracted',
+    'source_ref' => 'استنتاج تلقائي من المرفقات (اختبار BA — S-01 K-03)'], $abAdminId);
+$baR3 = $baTrench->saveAndApplyDrawingCounts($baWo, ['mv_500_joints' => '4', 'mv_500_terms' => '6'] + $baZero, $abAdminId);
+$baJoints = $pdo->query("SELECT id, quantity FROM wo_boq_items WHERE work_order_id = {$baWo} AND item_code = '305020102' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$baKept3 = array_column($baR3['kept'], null, 'item_code');
+$baErrSug = $baRefused($baWo, $baZero);
+assertTrue(count($baJoints) === 1 && (int)$baJoints[0]['id'] === (int)$baSug && abs((float)$baJoints[0]['quantity'] - 7.0) < 0.0005
+    && isset($baKept3['305020102']) && (int)$baKept3['305020102']['rows'][0]['id'] === (int)$baSug && abs((float)$baKept3['305020102']['derived_qty'] - 4.0) < 0.0005
+    && str_contains($baErrSug, '305020102 ×7 (من مصدر تاني: هيفضل زي ما هو حتى مع التأكيد)'),
+    'HIGH-1: a suggestion line 305020102 ×7 (ocr, auto_extracted, not the rule mark) + a save of SP = 4 → one 305020102 line only (the suggestion, kept, derived 4 shown), no second rule line; the zero-save refusal says it stays (' . json_encode([$baR3, $baJoints, $baErrSug], JSON_UNESCAPED_UNICODE) . ')');
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $baWo]);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $baWo]);
+@unlink($baCk);
+echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,157,761.74) and 033 refuses cleanly (its real run: run_tests 2e); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
     echo "=== ALL 30 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";

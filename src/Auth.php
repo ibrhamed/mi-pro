@@ -174,10 +174,11 @@ final class Auth
         if ($user === null) {
             return false;
         }
-        $stmt = $pdo->prepare('SELECT role, disabled_at FROM users WHERE id = :id');
+        $stmt = $pdo->prepare('SELECT username, role, disabled_at FROM users WHERE id = :id');
         $stmt->execute([':id' => $user['id']]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($row) || $row['disabled_at'] !== null) {
+        // batch 9 review MED-2: the same id must be the same person (a session made on another database is never adopted)
+        if (!is_array($row) || $row['disabled_at'] !== null || (string)$row['username'] !== (string)$user['username']) {
             self::logout();
             return false;
         }

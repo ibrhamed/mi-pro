@@ -8,8 +8,9 @@
 #   Get-RowCounts <db>               exact COUNT(*) per base table (scripts\phase_compare.php rowcounts) -> ordered map
 #   Compare-RowCounts <a> <b>        "table: x -> y" differences (empty = identical)
 #   Get-RowTotal <counts>            sum of the counts
-#   Invoke-DumpCheck <db> [<tag>]    byte-exact mysqldump of <db> + real restore into $checkDb + per-table row counts
-#                                    (read-only for <db>); file storage\backups\<db>_<tag>_<timestamp>.sql
+#   Invoke-DumpCheck <db> [<tag>] [<dir>]  byte-exact mysqldump of <db> + real restore into $checkDb + per-table row
+#                                    counts (read-only for <db>); file <dir>\<db>_<tag>_<timestamp>.sql (default
+#                                    <dir> = storage\backups)
 #   Import-DumpInto <db> <dump>      (re)creates <db> from a verified dump (cmd redirection = byte-exact) and checks
 #                                    its row counts against the dump check's counts
 #   Invoke-PhaseBackup [<label>]     BackupService backup + restore test of the DB in MIPRO_DB_NAME
@@ -53,9 +54,10 @@ function Compare-RowCounts($a, $b) {
 function Get-RowTotal($counts) { $s = [long]0; foreach ($v in $counts.Values) { $s += $v }; return $s }
 
 # Byte-exact mysqldump of $sourceDb + real restore into $checkDb + per-table row-count comparison (read-only for $sourceDb).
-function Invoke-DumpCheck([string]$sourceDb, [string]$tag = 'phase1_step9') {
+# $dir = folder of the dump file (default storage\backups; scripts\golden_snapshot.ps1 keeps its dumps in storage\backups\golden).
+function Invoke-DumpCheck([string]$sourceDb, [string]$tag = 'phase1_step9', [string]$dir = '') {
     $res = [ordered]@{ ok = $false; file = $null; sha256 = $null; check_db = $checkDb; tables = 0; rows = 0; detail = ''; counts = $null }
-    $dir = Join-Path $root 'storage\backups'
+    if ($dir -eq '') { $dir = Join-Path $root 'storage\backups' }
     New-Item -ItemType Directory -Force $dir | Out-Null
     $file = Join-Path $dir ('{0}_{1}_{2}.sql' -f $sourceDb, $tag, (Get-Date -Format 'yyyyMMdd_HHmmss'))
     $res.file = $file

@@ -6,6 +6,7 @@ use MiPro\Helpers;
 use MiPro\RulesEngine;
 use MiPro\Security;
 use MiPro\SmartSuggestionEngine;
+use MiPro\TrenchCalcEngine;
 
 /** @var int $orderId */
 /** @var array<string, mixed> $order */
@@ -217,7 +218,12 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 </div>
 
                 <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                    <div style="display:flex; justify-content:flex-end; margin-top:0.65rem;">
+                    <div style="display:flex; justify-content:flex-end; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-top:0.65rem;">
+                        <!-- قاعدة 2026-12-08 (أمر 172): حفظ أصفار فوق أعداد أو بنود موجودة بيترفض من غير التأكيد ده -->
+                        <label class="form-hint" style="display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer;">
+                            <input type="checkbox" name="<?= Security::e(TrenchCalcEngine::CONFIRM_ZERO_FIELD) ?>" value="1">
+                            <?= Security::e(TrenchCalcEngine::CONFIRM_ZERO_LABEL) ?>
+                        </label>
                         <button type="submit" class="btn btn-primary btn-sm">صحّح وأعد الحساب</button>
                     </div>
                 <?php endif; ?>

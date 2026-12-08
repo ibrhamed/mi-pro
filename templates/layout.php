@@ -30,6 +30,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
     <link rel="stylesheet" href="<?= Security::e(Helpers::asset('css/app.css')) ?>">
 </head>
 <body>
+    <?= Helpers::envBanner() ?>
     <div class="shell">
         <?php if ($currentUser !== null): ?>
             <header class="mobile-topbar">

@@ -20,8 +20,8 @@ if (!preg_match('/^[A-Za-z0-9_]+$/', $db)) {
     fwrite(STDERR, "Usage: php tests/TableChecksums.php <db>\n");
     exit(1);
 }
-if ($db !== MIPRO_TEST_DB && $db !== MIPRO_PREAPPLY_DB) {
-    fwrite(STDERR, "ABORT: checksums only for '" . MIPRO_TEST_DB . "' / '" . MIPRO_PREAPPLY_DB . "', not '{$db}'.\n");
+if (!in_array($db, [MIPRO_TEST_DB, MIPRO_PREAPPLY_DB, MIPRO_LIVESTATE_DB], true)) {
+    fwrite(STDERR, "ABORT: checksums only for '" . MIPRO_TEST_DB . "' / '" . MIPRO_PREAPPLY_DB . "' / '" . MIPRO_LIVESTATE_DB . "', not '{$db}'.\n");
     exit(1);
 }
 $config = require $root . '/config/config.php';

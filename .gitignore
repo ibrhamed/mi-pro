@@ -10,6 +10,10 @@ storage/reports/daily_brief_*.json
 Thumbs.db
 storage/test_backups/
 storage/test_uploads/
+# tryout copy (scripts/Refresh-Tryout.ps1): copied attachments, dump and backups of mipro_tryout
+storage/tryout_uploads/
+storage/tryout_backups/
+storage/tryout_sessions/
 storage/logs/*.json
 
 # Local working folders (live runtime copy, worktrees, backups, inbox, bridge) - never commit or upload

@@ -1988,12 +1988,47 @@ final class TrenchCalcEngine
         ];
     }
 
+    /** The explicit confirmation of the drawing-counts form (incident 2026-12-08 22:04:53, order 172, migration 033). */
+    public const CONFIRM_ZERO_FIELD = 'confirm_zero_counts';
+    public const CONFIRM_ZERO_LABEL = 'أيوه، صفّر الأعداد وأرشف البنود المرتبطة';
+
+    /** G-1: the source_ref mark of the BOQ lines the drawing-count rules make (the only lines their save replaces). */
+    public const DRAWING_RULES_SOURCE_REF = 'أعداد الكروكي K-01..K-07 (D-01..D-07)';
+
+    /** The drawing-count fields of wo_drawing_counts (D-01..D-07), in form order. */
+    public const DRAWING_COUNT_FIELDS = ['lv_70_feeders', 'lv_185_feeders', 'lv_300_feeders', 'pillars_count', 'mv_500_joints', 'mv_500_terms', 'mv_tests_count'];
+
+    /**
+     * A BOQ row a person decided (owner decision 2026-12-08 «رجّعه + صلّح القاعدة», docs/RECON_172_2026-12-08.md):
+     * reviewed / approved by a user, or carrying an owner decision (source_ref «owner_decision…»). An automatic
+     * regeneration never archives such a row and never adds a second row of the same code on top of it.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function isHumanDecidedBoqRow(array $row): bool
+    {
+        return in_array((string)($row['verification_state'] ?? ''), ['user_reviewed', 'approved_locked'], true)
+            || str_starts_with(trim((string)($row['source_ref'] ?? '')), 'owner_decision');
+    }
+
     /**
      * Saves drawing counts and applies rules D-02, D-03, D-04, D-07 into BOQ items. `unchanged` = the rule rows were
      * already exactly these (nothing archived / added).
      *
+     * Rule (owner 2026-12-08, after the zero save of 22:04:53 on 172 archived the reviewed 305020102 ×19 line):
+     *   (G-1) the save replaces only the lines this rule made (source_ref = DRAWING_RULES_SOURCE_REF), never every
+     *       'ocr' line: a suggestion line (S-xx, also 'ocr') is never touched;
+     *   (a) a rule line a person decided (isHumanDecidedBoqRow) is never archived by the regeneration, and no rule row
+     *       is added for a code that already has a human-decided row on the order (any source), or an active 'ocr'
+     *       line of that code the rule did not make (a suggestion; batch 9 review HIGH-1) — `kept` lists them;
+     *   (b) without the explicit confirmation CONFIRM_ZERO_FIELD the save is refused (RuntimeException, Arabic message,
+     *       wo_drawing_counts and the BOQ untouched) when every count is 0 and the order already had counts or rule
+     *       lines (marked, or 'ocr' of a rule code), or when the counts change and a human-decided rule line would lose
+     *       its count (0). With the confirmation the linked human-decided lines the rule made (marked) are archived;
+     *       a human-decided line from elsewhere (e.g. 1157 on 172, a suggestion the owner decided) stays (G-1).
+     *
      * @param array<string, mixed> $post
-     * @return array{applied:int, unchanged:bool}
+     * @return array{applied:int, unchanged:bool, kept:list<array{item_code:string, derived_qty:?float, rows:list<array{id:int, quantity:float, source:string}>}>}
      */
     public function saveAndApplyDrawingCounts(int $workOrderId, array $post, int $userId): array
     {
@@ -2006,6 +2041,8 @@ final class TrenchCalcEngine
         $mvSp   = $cnt('mv_500_joints', 'لحامات MV 500 SP');
         $mvTerm = $cnt('mv_500_terms', 'نهايات MV 500');
         $mvTest = $cnt('mv_tests_count', 'اختبارات مسارات MV');
+        $confirmZero = in_array(strtolower(trim((string)($post[self::CONFIRM_ZERO_FIELD] ?? ''))), ['1', 'on', 'yes', 'true'], true);
+        $newCounts = array_combine(self::DRAWING_COUNT_FIELDS, [$lv70, $lv185, $lv300, $pil, $mvSp, $mvTerm, $mvTest]);
 
         // M4 (RN-043 §3 review): the counts, the archive of the old rows and the new rows = ONE transaction (or the
         // caller's) — all saved together or nothing
@@ -2014,6 +2051,139 @@ final class TrenchCalcEngine
             $this->pdo->beginTransaction();
         }
         try {
+            $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+            $orderStmt->execute([':id' => $workOrderId]);
+            $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
+            $pricing = new PricingService($this->catalogRepo);
+            $mvTestCode = PricingService::resolveMvTestCodeForOrder($order, false);
+
+            // what the order holds before this save: the stored counts and the 'ocr' rows the save replaces
+            $prevStmt = $this->pdo->prepare('SELECT * FROM wo_drawing_counts WHERE work_order_id = :wo LIMIT 1 FOR UPDATE');
+            $prevStmt->execute([':wo' => $workOrderId]);
+            $prevRow = $prevStmt->fetch(PDO::FETCH_ASSOC);
+            $prevCounts = [];
+            foreach (self::DRAWING_COUNT_FIELDS as $f) {
+                $prevCounts[$f] = is_array($prevRow) ? (int)($prevRow[$f] ?? 0) : 0;
+            }
+            // G-1 (docs/B2_ENGINE_FIXES_SPEC_2026-12-08.md §8): the regeneration replaces only the lines this rule made —
+            // known by their source_ref mark (DRAWING_RULES_SOURCE_REF), never by source = 'ocr' alone (the suggestion
+            // engine writes 'ocr' too: S-01 / S-05 / S-07 / S-10, e.g. 302010002 on 252107706). 'ocr' lines are read as
+            // well, only to tell a human-decided line of a rule code (like 1157 on 172) — never to archive them.
+            $ocrStmt = $this->pdo->prepare("SELECT id, item_code, quantity, source, verification_state, source_ref FROM wo_boq_items
+                WHERE work_order_id = :wo AND (source_ref = :mark OR source = 'ocr') ORDER BY id FOR UPDATE");
+            $ocrStmt->execute([':wo' => $workOrderId, ':mark' => self::DRAWING_RULES_SOURCE_REF]);
+            $ocrRows = $ocrStmt->fetchAll(PDO::FETCH_ASSOC);
+            $humStmt = $this->pdo->prepare("SELECT id, item_code, quantity, source, verification_state, source_ref FROM wo_boq_items WHERE work_order_id = :wo
+                AND (verification_state IN ('user_reviewed', 'approved_locked') OR source_ref LIKE 'owner\\_decision%') ORDER BY id");
+            $humStmt->execute([':wo' => $workOrderId]);
+            $humanRows = $humStmt->fetchAll(PDO::FETCH_ASSOC);
+            // rule code (D-02 / D-03 / D-04 / D-07) of a stored item code: the code itself or the order's contract-year code
+            $ruleOf = [];
+            foreach (['305010301', '305010302', '305020102', '305020402', $mvTestCode] as $rc) {
+                $ruleOf[$rc] = $rc;
+                $ruleOf[(string)$pricing->resolveItemForOrder($rc, $order)['target_code']] = $rc;
+            }
+
+            $derived = [];
+            // D-02 / K-02 (rule R2, owner decision 2026-12-08 «النهاية للطرف الموصّل بس»): a termination counts at a
+            // connected end only — one formula for D-02, V-24 and DrawingCompare (self::lvTerminationsExpected)
+            $lvTerms = self::lvTerminationsExpected($lv70, $lv185, $lv300, $pil);
+            if ($lvTerms['305010301'] > 0) {
+                $q = $lvTerms['305010301'];
+                $derived['305010301'] = [$q, "[D-02] نهايات جهد منخفض (70/185): " . ($lv70 + $lv185) . " كابل × طرف واحد موصّل (طرف المشترك على أمر العدادات، RN-038) = {$q}"];
+            }
+            if ($lvTerms['305010302'] > 0) {
+                $q = $lvTerms['305010302'];
+                $f300 = $lv300 > 0 ? $lv300 : $pil;
+                $f300Src = $lv300 > 0 ? 'مغذي 300' : 'مغذي 300 (عدد الكبائن الجديدة — مغذيات 300 مش مدخلة)';
+                $derived['305010302'] = [$q, "[D-02] نهايات جهد منخفض (300): {$f300} {$f300Src} محطة↔كبينة × طرفين = {$q}"];
+            }
+            // D-03: MV 13.8kV 500 joints
+            if ($mvSp > 0) {
+                $derived['305020102'] = [$mvSp, "[D-03] لحامات جهد متوسط 13.8 ك.ف (500) من خانة SP بالرسم = {$mvSp}"];
+            }
+            // D-04: MV 13.8kV 500 terminations
+            if ($mvTerm > 0) {
+                $derived['305020402'] = [$mvTerm, "[D-04] نهايات جهد متوسط 13.8 ك.ف (500) من أطقم النهايات = {$mvTerm}"];
+            }
+            // D-07 / K-07: MV cable testing (VLF / PD) — contract-year official code (310000020/2026 or 311000016/2021)
+            if ($mvTest > 0) {
+                $derived[$mvTestCode] = [$mvTest, "[K-07/D-07] اختبارات مسارات كابلات الجهد المتوسط المتصلة على الرسم = {$mvTest}"];
+            }
+
+            // the rule lines of the order: the lines the rule made (G-1 mark) + 'ocr' lines of a rule code. Only the
+            // marked, not human-decided ones are replaced; (a) the human-decided ones stay; (b) a human-decided rule line
+            // whose count is now 0 needs the explicit confirmation — and even then only a marked one is archived (G-1)
+            $replaceIds = [];
+            $ruleLines = [];
+            $zeroedDecided = [];
+            foreach ($ocrRows as $r) {
+                $marked = (string)($r['source_ref'] ?? '') === self::DRAWING_RULES_SOURCE_REF;
+                $rule = $ruleOf[(string)$r['item_code']] ?? null;
+                if (!$marked && $rule === null) {
+                    continue;   // an 'ocr' line of another engine (suggestion S-xx): not this rule's line, never touched
+                }
+                $ruleLines[] = $r;
+                if (!self::isHumanDecidedBoqRow($r)) {
+                    if ($marked) {
+                        $replaceIds[] = (int)$r['id'];
+                    }
+                    continue;
+                }
+                if ($rule !== null && !isset($derived[$rule])) {
+                    $zeroedDecided[] = $r + ['marked' => $marked];
+                }
+            }
+            $fmtRow = static fn(array $r): string => (string)$r['item_code'] . ' ×' . rtrim(rtrim(number_format((float)$r['quantity'], 3, '.', ''), '0'), '.');
+            $allZero = array_sum($newCounts) === 0;
+            $hadSomething = array_sum($prevCounts) > 0 || $ruleLines !== [];
+            $countsChanged = $newCounts !== $prevCounts;
+            if (!$confirmZero && (($allZero && $hadSomething) || ($zeroedDecided !== [] && $countsChanged))) {
+                $what = [];
+                if (array_sum($prevCounts) > 0) {
+                    $what[] = 'أعداد محفوظة قبل كده (' . implode('، ', array_map(static fn(string $f, int $v): string => "{$f}={$v}", array_keys(array_filter($prevCounts)), array_filter($prevCounts))) . ')';
+                }
+                if ($ruleLines !== []) {
+                    $what[] = 'بنود من قواعد الكروكي: ' . implode('، ', array_map(static fn(array $r): string => $fmtRow($r)
+                        . ((string)($r['source_ref'] ?? '') !== self::DRAWING_RULES_SOURCE_REF
+                            ? ' (' . (self::isHumanDecidedBoqRow($r) ? 'متراجع من إنسان، ' : '') . 'من مصدر تاني: هيفضل زي ما هو حتى مع التأكيد)'
+                            : (self::isHumanDecidedBoqRow($r) ? ' (متراجع من إنسان)' : '')), $ruleLines));
+                }
+                $head = $allZero
+                    ? 'أعداد الكروكي كلها صفر، والأمر عليه ' . implode('، و', $what)
+                    : 'العدد اللي بيولّد بند متراجع من إنسان بقى صفر: ' . implode('، ', array_map($fmtRow, $zeroedDecided));
+                throw new \RuntimeException($head . '. الحفظ اترفض علشان ما تتصفّرش الأعداد وبنودها من غير قصد. لو ده مقصود، علّم «'
+                    . self::CONFIRM_ZERO_LABEL . '» واحفظ تاني');
+            }
+            if ($confirmZero) {
+                foreach ($zeroedDecided as $r) {
+                    if ($r['marked']) {
+                        $replaceIds[] = (int)$r['id'];
+                    }
+                }
+                sort($replaceIds);
+            }
+
+            // (a) no second row on top of a human-decided row of the same code (any source) that stays on the order —
+            //     nor on top of an active 'ocr' line of a rule code this rule did not make (a suggestion S-01 K-03
+            //     305020102, auto_extracted): G-1 never archives it, so adding the rule line too would count it twice
+            $keepRows = $humanRows;
+            foreach ($ruleLines as $r) {
+                if ((string)($r['source_ref'] ?? '') !== self::DRAWING_RULES_SOURCE_REF && !self::isHumanDecidedBoqRow($r)) {
+                    $keepRows[] = $r;
+                }
+            }
+            $kept = [];
+            foreach ($keepRows as $r) {
+                $rule = $ruleOf[(string)$r['item_code']] ?? null;
+                if ($rule === null || in_array((int)$r['id'], $replaceIds, true) || !isset($derived[$rule])) {
+                    continue;
+                }
+                $kept[$rule] ??= ['item_code' => $rule, 'derived_qty' => (float)$derived[$rule][0], 'rows' => []];
+                $kept[$rule]['rows'][] = ['id' => (int)$r['id'], 'quantity' => (float)$r['quantity'], 'source' => (string)$r['source']];
+            }
+            $toAdd = array_diff_key($derived, $kept);
+
             $stmt = $this->pdo->prepare("
                 INSERT INTO wo_drawing_counts (
                     work_order_id, lv_70_feeders, lv_185_feeders, lv_300_feeders,
@@ -2041,46 +2211,17 @@ final class TrenchCalcEngine
                 ':tst'  => $mvTest,
             ]);
 
-            $derived = [];
-            // D-02 / K-02 (rule R2, owner decision 2026-12-08 «النهاية للطرف الموصّل بس»): a termination counts at a
-            // connected end only — one formula for D-02, V-24 and DrawingCompare (self::lvTerminationsExpected)
-            $lvTerms = self::lvTerminationsExpected($lv70, $lv185, $lv300, $pil);
-            if ($lvTerms['305010301'] > 0) {
-                $q = $lvTerms['305010301'];
-                $derived['305010301'] = [$q, "[D-02] نهايات جهد منخفض (70/185): " . ($lv70 + $lv185) . " كابل × طرف واحد موصّل (طرف المشترك على أمر العدادات، RN-038) = {$q}"];
-            }
-            if ($lvTerms['305010302'] > 0) {
-                $q = $lvTerms['305010302'];
-                $f300 = $lv300 > 0 ? $lv300 : $pil;
-                $f300Src = $lv300 > 0 ? 'مغذي 300' : 'مغذي 300 (عدد الكبائن الجديدة — مغذيات 300 مش مدخلة)';
-                $derived['305010302'] = [$q, "[D-02] نهايات جهد منخفض (300): {$f300} {$f300Src} محطة↔كبينة × طرفين = {$q}"];
-            }
-            // D-03: MV 13.8kV 500 joints
-            if ($mvSp > 0) {
-                $derived['305020102'] = [$mvSp, "[D-03] لحامات جهد متوسط 13.8 ك.ف (500) من خانة SP بالرسم = {$mvSp}"];
-            }
-            // D-04: MV 13.8kV 500 terminations
-            if ($mvTerm > 0) {
-                $derived['305020402'] = [$mvTerm, "[D-04] نهايات جهد متوسط 13.8 ك.ف (500) من أطقم النهايات = {$mvTerm}"];
-            }
-            $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
-            $orderStmt->execute([':id' => $workOrderId]);
-            $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
-
-            // D-07 / K-07: MV cable testing (VLF / PD) — contract-year official code (310000020/2026 or 311000016/2021)
-            if ($mvTest > 0) {
-                $mvTestCode = PricingService::resolveMvTestCodeForOrder($order, false);
-                $derived[$mvTestCode] = [$mvTest, "[K-07/D-07] اختبارات مسارات كابلات الجهد المتوسط المتصلة على الرسم = {$mvTest}"];
-            }
-
             // Replace previous drawing-rule ('ocr') BOQ items — RN-043 §3: each one archived first (never a raw delete), one
-            // audit event data.row_archived with the ids; the same set again = nothing archived / added (replaceRows)
-            $ocrStmt = $this->pdo->prepare("SELECT id FROM wo_boq_items WHERE work_order_id = :wo AND source = 'ocr' ORDER BY id");
-            $ocrStmt->execute([':wo' => $workOrderId]);
-            $pricing = new PricingService($this->catalogRepo);
-            $rep = $this->boqRepo->replaceRows($workOrderId, array_map('intval', $ocrStmt->fetchAll(PDO::FETCH_COLUMN)), function () use ($derived, $pricing, $order, $workOrderId, $userId): array {
+            // audit event data.row_archived with the ids; the same set again = nothing archived / added (replaceRows).
+            // Only the marked lines of this rule (G-1); a human-decided one (rule (a)) only when the zero save was confirmed.
+            $reason = 'D-01..D-07: حفظ أعداد الكروكي — بنود قواعد الكروكي (ocr) القديمة اتأرشفت قبل التوليد من جديد';
+            $zeroedMarked = array_values(array_filter($zeroedDecided, static fn(array $r): bool => $r['marked']));
+            if ($confirmZero && $zeroedMarked !== []) {
+                $reason .= ' (بتأكيد صريح «' . self::CONFIRM_ZERO_LABEL . '»: ' . implode('، ', array_map($fmtRow, $zeroedMarked)) . ')';
+            }
+            $rep = $this->boqRepo->replaceRows($workOrderId, $replaceIds, function () use ($toAdd, $pricing, $order, $workOrderId, $userId): array {
                 $ids = [];
-                foreach ($derived as $code => [$qty, $note]) {
+                foreach ($toAdd as $code => [$qty, $note]) {
                     $codeStr = (string)$code;
                     $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند قاعدة كروكي {$codeStr}", 'EA');
                     $ids[] = $this->boqRepo->addItem($workOrderId, [
@@ -2092,18 +2233,18 @@ final class TrenchCalcEngine
                         'contractor_unit_price' => $resolved['contractor_price'],
                         'consultant_unit_price' => $resolved['consultant_price'],
                         'source'                => 'ocr',
-                        'source_ref'            => 'أعداد الكروكي K-01..K-07 (D-01..D-07)',
+                        'source_ref'            => self::DRAWING_RULES_SOURCE_REF,
                         'notes'                 => $note,
                     ], $userId);
                 }
                 return $ids;
-            }, 'D-01..D-07: حفظ أعداد الكروكي — بنود قواعد الكروكي (ocr) القديمة اتأرشفت قبل التوليد من جديد', $userId);
-            $applied = $rep['unchanged'] ? count($derived) : count($rep['added_ids']);
+            }, $reason, $userId);
+            $applied = $rep['unchanged'] ? count($toAdd) : count($rep['added_ids']);
 
             if ($ownTx) {
                 $this->pdo->commit();
             }
-            return ['applied' => $applied, 'unchanged' => $rep['unchanged']];
+            return ['applied' => $applied, 'unchanged' => $rep['unchanged'], 'kept' => array_values($kept)];
         } catch (Throwable $e) {
             if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();

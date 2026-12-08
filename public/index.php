@@ -67,6 +67,15 @@ $config = require $configPath;
 
 // timezone: set once for web and CLI in src/bootstrap.php (config app.timezone)
 Helpers::init($config['app']);
+// batch 9 review MED-3 (fail-closed): the tryout copy (MIPRO_ENV_LABEL or port 8087) never runs on the live database —
+// a server started without MIPRO_DB_NAME falls back to mi_pro (config.php) and would write there with no banner
+if ((trim(\MiPro\Env::get('MIPRO_ENV_LABEL')) !== '' || (int)($_SERVER['SERVER_PORT'] ?? 0) === 8087)
+    && strtolower(trim((string)($config['db']['name'] ?? ''))) === 'mi_pro') {
+    http_response_code(503);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo 'نسخة التجارب متوصّلة بقاعدة الموقع الحقيقي (mi_pro)، فاترفض التشغيل. شغّلها من scripts/Refresh-Tryout.ps1.';
+    exit;
+}
 Security::startSession();
 Security::sendHeaders();
 // B7: Western digits (0-9) only — whatever keyboard the user typed on (passwords untouched).
@@ -2155,11 +2164,18 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing-counts/save$#',
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
     $rulesEngine->evaluate($orderId);
+    // rule (a): the human-decided lines of a rule code stay as they are (not archived, no second line on top)
+    $keptMsg = '';
+    if (!empty($res['kept'])) {
+        $keptMsg = ' البنود دي فضلت زي ما هي لأنها متراجعة من إنسان (ما اتأرشفتش وما اتضافش فوقها سطر تاني — لو عايز تغيّرها، عدّلها من المقايسة): '
+            . implode('، ', array_map(static fn(array $k): string => $k['item_code'] . ' (الموجود ' . implode(' + ', array_map(static fn(array $r): string => rtrim(rtrim(number_format((float)$r['quantity'], 3, '.', ''), '0'), '.'), $k['rows']))
+                . '، من الكروكي ' . rtrim(rtrim(number_format((float)$k['derived_qty'], 3, '.', ''), '0'), '.') . ')', $res['kept'])) . '.';
+    }
     if (!empty($res['unchanged'])) {
-        Security::flash('info', 'تم حفظ أعداد الكروكي. بنود قواعد D-02..D-07 هي هي من غير تغيير (ما اتأرشفش ولا اتضاف أي بند).');
+        Security::flash('info', 'تم حفظ أعداد الكروكي. بنود قواعد D-02..D-07 هي هي من غير تغيير (ما اتأرشفش ولا اتضاف أي بند).' . $keptMsg);
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
-    Security::flash('success', "تم حفظ أعداد الكروكي وتطبيق قواعد D-02..D-07 ({$res['applied']} بند مضاف إلى بيان الأعمال).");
+    Security::flash('success', "تم حفظ أعداد الكروكي وتطبيق قواعد D-02..D-07 ({$res['applied']} بند مضاف إلى بيان الأعمال)." . $keptMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
 }
 

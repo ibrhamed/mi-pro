@@ -11,6 +11,9 @@ const MIPRO_TEST_DB = 'mipro_test';
 // Throw-away DB restored by tests/run_tests.ps1 from the byte-exact pre-apply dump of Phase 1 step 9, so the
 // pre-apply dry-run checks (011 / 012) still run on the state they were written for. Dropped after those checks.
 const MIPRO_PREAPPLY_DB = 'mipro_preapply';
+// Throw-away DB restored by tests/run_tests.ps1 step 2e from the fixed live-state dump (its own schema, never
+// apply_batch's mipro_preapply — batch 9 review LOW-8). Dropped after those checks.
+const MIPRO_LIVESTATE_DB = 'mipro_livestate';
 
 /**
  * Aborts unless the configured DB is the isolated test DB (or, when $allowPreapply, the pre-apply DB);

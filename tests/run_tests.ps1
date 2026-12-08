@@ -1,15 +1,25 @@
 # MI PRO - isolated test runner.
-# 1) Clones the live DB (read-only dump) into a fresh `mipro_test` database.
+# 1) Copies the FIXED test snapshot `mipro_golden` (plan principle B-2, tests\golden\GOLDEN.md) into a fresh
+#    `mipro_test` database - never a copy of live, so a click on live cannot fail a test with fixed figures. Before the
+#    copy, scripts\golden_snapshot.ps1 -Mode verify proves `mipro_golden` carries its recorded data signature (missing
+#    or changed -> reloaded from the recorded golden dump). Live mi_pro is not read at all in a normal run.
+#    -RefreshGolden (with -GoldenReason): `mipro_golden` is first made again from live mi_pro (read-only verified dump,
+#    scripts\golden_snapshot.ps1 -Mode refresh) and one line is added to tests\golden\GOLDEN.md - ONLY right after an
+#    apply batch (then commit GOLDEN.md / golden.json and run the tests again without the switch for the deploy gate).
+#    Live changes against the snapshot: scripts\drift_report.php (a report, not a test).
 # 2) Phase 1 (applied on live 2026-12-06): the 011 / 012 pre-apply dry-run checks run on `mipro_preapply` (restored
 #    from the byte-exact pre-apply dump, dropped afterwards); every Phase 1 migration re-runs on `mipro_test` and must
 #    change no data (idempotent on the applied state).
 # 3) Serves the app on 127.0.0.1:8086 against `mipro_test` (the live :8085 server is never touched).
 # 4) Runs EngineeringTestSuite then AcceptanceTestSuite with the test environment.
 # Usage: powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 [-Suite engineering|acceptance|all]
+#        powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 -RefreshGolden -GoldenReason "after batch N (...)"
 param(
     [ValidateSet('all', 'engineering', 'acceptance')]
     [string]$Suite = 'all',
-    [int]$Port = 8086
+    [int]$Port = 8086,
+    [switch]$RefreshGolden,
+    [string]$GoldenReason = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,12 +28,14 @@ $php     = 'C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe'
 $mysqlBin = 'C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin'
 $liveDb  = if ($env:MIPRO_LIVE_DB_NAME) { $env:MIPRO_LIVE_DB_NAME } else { 'mi_pro' }
 $testDb  = 'mipro_test'
+$goldenDb = 'mipro_golden'   # the fixed snapshot the clone is made from (scripts\golden_snapshot.ps1)
 $dbUser  = if ($env:MIPRO_DB_USER) { $env:MIPRO_DB_USER } else { 'root' }
 $auth    = @('-u', $dbUser)
 if ($env:MIPRO_DB_PASS) { $auth += "-p$($env:MIPRO_DB_PASS)" }
 $authStr = $auth -join ' '
 
 if ($Port -eq 8085) { throw 'Port 8085 is the live server; choose another port.' }
+if ($RefreshGolden -and $GoldenReason.Trim() -eq '') { throw '-RefreshGolden needs -GoldenReason "after batch N (docs/reports/batchN_mi_pro_apply.md)" (one line in tests\golden\GOLDEN.md).' }
 
 # Full output also goes to storage\logs\tests_latest.log (UTF-8), so a run can be read back after the console is gone.
 $logFile = Join-Path $root 'storage\logs\tests_latest.log'
@@ -42,12 +54,19 @@ function Invoke-Logged([string]$exe, [string[]]$argList) {
     return $LASTEXITCODE
 }
 
-# --- 1. fresh clone (cmd pipe keeps the dump byte-exact; PowerShell pipes would re-encode it)
+# --- 1. the fixed snapshot: refreshed from live only with -RefreshGolden, verified on every run, then copied
+$goldenScript = Join-Path $root 'scripts\golden_snapshot.ps1'
+if ($RefreshGolden) {
+    Write-Log "=== -RefreshGolden: $goldenDb made again from $liveDb (read only) - reason: $GoldenReason ==="
+    if ((Invoke-Logged 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $goldenScript, '-Mode', 'refresh', '-Reason', $GoldenReason)) -ne 0) { throw "Refreshing $goldenDb from $liveDb failed." }
+}
+if ((Invoke-Logged 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $goldenScript, '-Mode', 'verify')) -ne 0) { throw "$goldenDb is not the recorded snapshot (tests\golden\GOLDEN.md) - see storage\logs\golden_snapshot_verify.log." }
+# fresh clone of the snapshot (cmd pipe keeps the dump byte-exact; PowerShell pipes would re-encode it)
 & "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$testDb``; CREATE DATABASE ``$testDb`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 if ($LASTEXITCODE -ne 0) { throw 'Could not create the test database.' }
-cmd /c "`"$mysqlBin\mysqldump.exe`" $authStr --single-transaction --routines --no-tablespaces $liveDb | `"$mysqlBin\mysql.exe`" $authStr $testDb"
-if ($LASTEXITCODE -ne 0) { throw 'Cloning the live DB into the test DB failed.' }
-Write-Log "Cloned $liveDb -> $testDb"
+cmd /c "`"$mysqlBin\mysqldump.exe`" $authStr --single-transaction --routines --no-tablespaces $goldenDb | `"$mysqlBin\mysql.exe`" $authStr $testDb"
+if ($LASTEXITCODE -ne 0) { throw 'Cloning the golden snapshot into the test DB failed.' }
+Write-Log "Cloned $goldenDb -> $testDb (fixed snapshot, tests\golden\GOLDEN.md; live $liveDb not read)"
 # The suites sign in with the project's test password: set it on the CLONE only, so the live owner password stays
 # private and can be anything (tests\SetTestAdminPassword.php refuses any DB but a mipro_test one).
 if ((Invoke-Logged $php @((Join-Path $PSScriptRoot 'SetTestAdminPassword.php'), $testDb)) -ne 0) { throw 'Could not set the test admin password on the clone.' }
@@ -63,7 +82,7 @@ $env:MIPRO_UPLOADS_DIR   = Join-Path $root 'storage\test_uploads'
 if ((Invoke-Logged $php @((Join-Path $PSScriptRoot 'PrepareTestUploads.php'))) -ne 0) { throw 'Could not prepare the test attachments folder.' }
 
 # --- 2b. Phase 1 (master plan) step list, in the step-9 order. It was APPLIED to live mi_pro on 2026-12-06 18:19
-#         (docs\reports\phase1_step9_apply.md), so the clone already carries it. scripts\apply_phase1.ps1 still parses
+#         (docs\reports\phase1_step9_apply.md), so the clone (of mipro_golden) already carries it. scripts\apply_phase1.ps1 still parses
 #         this array by name ($pendingSteps; it skips the tests\ and --dry-run entries) - keep the name.
 #         RN-001: 010 (OLAP headers: contract, type, year) runs BEFORE 005/008, so their code and price corrections
 #         are made on the order's corrected contract. 010 needs the staged OLAP data (007 + import) and the 009 key.
@@ -129,7 +148,10 @@ $pendingSteps = @(
     # the trench calculation run again - 172 back to 1,150,702.74 / 78,135.56
     'database\migrations\031_archive_sketch_push_order172.php',
     # batch 8 (owner «Apply all three», docs\RECON_172_2026-12-08.md): 304010201 x81, 304010203 x48, 305020407 x12 on 172
-    'database\migrations\032_order172_recon_lines.php'
+    'database\migrations\032_order172_recon_lines.php',
+    # batch 9 (owner 2026-12-08 23:30 «رجّعه + صلّح القاعدة»): line 1157 (305020102 x19) back on 172 after the all-zero
+    # drawing-counts save of 22:04:53 - 172 back to 1,157,761.74 / 78,666.86 - its --dry-run runs in 2e only (live-state dump)
+    'database\migrations\033_restore_drawing_counts_save_order172.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -159,8 +181,17 @@ $pendingSteps = @(
 #   Batch 5 was applied to live mi_pro on 2026-12-08 (docs\reports\batch5_mi_pro_apply.md): 025 is removed.
 #   Batch 6 was applied to live mi_pro on 2026-12-08 16:05 (docs\reports\batch6_mi_pro_apply.md): 026 is removed.
 #   Batch 7 was applied to live mi_pro on 2026-12-08 17:31 (docs\reports\batch7_mi_pro_apply.md): 027 and 028 are removed.
-$notYetLive = @('database\migrations\029_version_items_planned_qty.php', 'database\migrations\030_archive_readded_307020002_order74.php',
-    'database\migrations\031_archive_sketch_push_order172.php', 'database\migrations\032_order172_recon_lines.php')
+#   Batch 8 was applied to live mi_pro on 2026-12-08 21:23 (docs\reports\batch8_mi_pro_apply.md): 029, 030, 031 and 032
+#   are removed - the snapshot carries them, so they only re-run for idempotency.
+#   From batch 8 on, the clone is made from the fixed snapshot `mipro_golden` (= live right after the last applied batch,
+#   tests\golden\GOLDEN.md), not from live. A step listed here is written for the state of live mi_pro, which can be
+#   AFTER the snapshot (a click on live - scripts\drift_report.php lists them): it is skipped on the clone and runs in 2e
+#   (--dry-run, first apply, re-run) on a FIXED dump of live taken for it (scripts\golden_snapshot.ps1 -Mode capture,
+#   $liveStateDump / $liveStateSha256). After a batch is applied: remove its steps here AND refresh the snapshot
+#   (tests\run_tests.ps1 -RefreshGolden); then they re-run on the clone for idempotency like every step.
+#   Batch 9 (033) is written for live after the 22:04:53 save on 172 (the snapshot still has line 1157 active and 172 at
+#   1,157,761.74): it runs in 2e only, on mi_pro_livestate_20261208_234301.sql.
+$notYetLive = @('database\migrations\033_restore_drawing_counts_save_order172.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
@@ -214,7 +245,8 @@ try {
 #          (011 / 013) report calendar drift as a change. Same-day findings keep their rows.
 $null = Invoke-Step 'tests\RefreshClockRules.php' $testDb
 
-# --- 2d. Applied state: every migration of the list re-runs on the clone of live and must change NO data
+# --- 2d. Applied state: every migration of the list re-runs on the clone of mipro_golden (= live after the last
+#         applied batch) and must change NO data
 #         (per-table checksum before/after, and every change counter in its summary line = 0). import_olap upserts the
 #         same rows, so only the checksum applies to it.
 $changeCounters = @('changed', 'inserted', 'refreshed', 'corrected', 'no-contract-item', 'deactivated', 're-coded',
@@ -222,24 +254,26 @@ $changeCounters = @('changed', 'inserted', 'refreshed', 'corrected', 'no-contrac
     'totals_fixed', 'rules_changed', 'review_carried', 'questions_updated', 'questions_added', 'rule_registered',
     'v38_flagged', 'orders_reevaluated', 'skipped', 'inherited', 'backfilled', 'recalculated')
 $firstReports = @{}
-foreach ($step in @($pendingSteps | Where-Object { $_ -notmatch '^tests[\\/]' -and $_ -notmatch '--dry-run' })) {
-    if ($notYetLive -contains $step) {
-        $dry0 = Get-DataSignature $testDb
-        $null = Invoke-Step "$step --dry-run" $testDb
-        $dry1 = Get-DataSignature $testDb
+# One step on one DB: (when $firstApply) --dry-run must change no data, then the first real run; then the re-run must
+# change no data (per-table checksum before / after, change counters 0).
+function Test-StepIdempotent([string]$step, [string]$db, [bool]$firstApply) {
+    if ($firstApply) {
+        $dry0 = Get-DataSignature $db
+        $null = Invoke-Step "$step --dry-run" $db
+        $dry1 = Get-DataSignature $db
         $dryDiff = @(@($dry0.Keys) + @($dry1.Keys) | Sort-Object -Unique | Where-Object { $dry0[$_] -ne $dry1[$_] })
-        if ($dryDiff.Count -gt 0) { Write-Log "DRY-RUN CHANGED DATA on ${testDb}: $step ($($dryDiff -join ', '))"; throw "Phase 1 step $step --dry-run changed data." }
-        $firstLines = Invoke-Step $step $testDb
-        Write-Log "FIRST APPLY on ${testDb}: $step (not on live yet; its --dry-run changed no data)"
+        if ($dryDiff.Count -gt 0) { Write-Log "DRY-RUN CHANGED DATA on ${db}: $step ($($dryDiff -join ', '))"; throw "Phase 1 step $step --dry-run changed data." }
+        $firstLines = Invoke-Step $step $db
+        Write-Log "FIRST APPLY on ${db}: $step (not on live yet; its --dry-run changed no data)"
         # the idempotency re-run below writes the same report file: keep the first-apply report (the real counters)
         foreach ($rl in @($firstLines | Where-Object { $_ -match '^report:\s*(.+)$' })) {
             $rp = ($rl -replace '^report:\s*', '').Trim()
             if (Test-Path -LiteralPath $rp) { $firstReports[$rp] = [System.IO.File]::ReadAllBytes($rp) }
         }
     }
-    $before = Get-DataSignature $testDb
-    $lines = Invoke-Step $step $testDb
-    $after = Get-DataSignature $testDb
+    $before = Get-DataSignature $db
+    $lines = Invoke-Step $step $db
+    $after = Get-DataSignature $db
     foreach ($rp in @($firstReports.Keys)) {
         [System.IO.File]::WriteAllBytes($rp, $firstReports[$rp])
         Write-Log "KEPT first-apply report $rp (the idempotency re-run's report is in this log only)"
@@ -262,10 +296,43 @@ foreach ($step in @($pendingSteps | Where-Object { $_ -notmatch '^tests[\\/]' -a
     }
     if (@($lines | Where-Object { $_ -match '^(APPLIED|IMPORTED)' }).Count -eq 0) { $diff.Add('no APPLIED / IMPORTED summary line') }
     if ($diff.Count -gt 0) {
-        Write-Log "NOT IDEMPOTENT on ${testDb}: $step would change data: $($diff -join '; ')"
+        Write-Log "NOT IDEMPOTENT on ${db}: $step would change data: $($diff -join '; ')"
         throw "Phase 1 step $step is not idempotent on the applied state."
     }
-    Write-Log "IDEMPOTENT on ${testDb}: $step changed no data ($($after.Count) tables checksummed, change counters 0)"
+    Write-Log "IDEMPOTENT on ${db}: $step changed no data ($($after.Count) tables checksummed, change counters 0)"
+}
+$runSteps = @($pendingSteps | Where-Object { $_ -notmatch '^tests[\\/]' -and $_ -notmatch '--dry-run' })
+foreach ($step in $runSteps) {
+    if ($notYetLive -contains $step) { Write-Log "SKIPPED on ${testDb}: $step (written for the live state after the snapshot - checked in 2e on the fixed live-state dump)"; continue }
+    Test-StepIdempotent $step $testDb $false
+}
+
+# --- 2e. Steps written for a live change made AFTER the snapshot ($notYetLive, e.g. 033 = the 22:04:53 save on 172):
+#         --dry-run (no data change), first apply, re-run (no data change) on `mipro_livestate` restored from a FIXED dump
+#         of live (scripts\golden_snapshot.ps1 -Mode capture; SHA-256 recorded here and in tests\golden\GOLDEN.md) - the
+#         state they were written for, which later clicks on live cannot move. Dropped afterwards. With $notYetLive
+#         empty (after the batch is applied and the snapshot refreshed) this part does nothing.
+$liveStateDb     = 'mipro_livestate'   # own schema: never apply_batch's mipro_preapply (batch 9 review LOW-8)
+$liveStateDump   = Join-Path $root 'storage\backups\golden\mi_pro_livestate_20261208_234301.sql'
+$liveStateSha256 = '6b6c6bc9e1938bb9ca14a5fe5992a9b8117e15cbd675a46413f96404c7cfe625'
+$liveStateSteps  = @($runSteps | Where-Object { $notYetLive -contains $_ })
+if ($liveStateSteps.Count -gt 0) {
+    if ($liveStateDb -eq $liveDb -or $liveStateDb -eq $testDb) { throw 'The live-state DB must be its own schema.' }
+    if (-not (Test-Path $liveStateDump)) { throw "Live-state dump missing: $liveStateDump (scripts\golden_snapshot.ps1 -Mode capture)" }
+    if ((Get-FileHash -Algorithm SHA256 $liveStateDump).Hash.ToLower() -ne $liveStateSha256) { throw "Live-state dump SHA-256 differs from the recorded one: $liveStateDump" }
+    try {
+        & "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$liveStateDb``; CREATE DATABASE ``$liveStateDb`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the live-state database.' }
+        cmd /c "`"$mysqlBin\mysql.exe`" $authStr --default-character-set=utf8mb4 $liveStateDb < `"$liveStateDump`""
+        if ($LASTEXITCODE -ne 0) { throw 'Restoring the live-state dump failed.' }
+        Write-Log "Restored $liveStateDump (SHA-256 $liveStateSha256) -> $liveStateDb"
+        $env:MIPRO_DB_NAME = $liveStateDb
+        foreach ($step in $liveStateSteps) { Test-StepIdempotent $step $liveStateDb $true }
+        Write-Log "LIVE-STATE checks on ${liveStateDb}: $($liveStateSteps.Count) step(s) of `$notYetLive passed (dry-run, first apply, re-run)."
+    } finally {
+        $env:MIPRO_DB_NAME = $testDb
+        & "$mysqlBin\mysql.exe" @auth -e "DROP DATABASE IF EXISTS ``$liveStateDb``;"
+    }
 }
 New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null
 # Known failures waiting on a business decision (reported as KNOWN-FAIL, exit code 3, never hidden):

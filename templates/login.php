@@ -76,6 +76,7 @@ button{cursor:pointer}
 </style>
 </head>
 <body>
+<?= Helpers::envBanner() ?>
 <div class="bg-lines" aria-hidden="true">
 <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice"><g>
 <path d="M720 125 995 400 720 675 445 400 720 125Z"/><path d="M720 157 963 400 720 643 477 400 720 157Z"/><path d="M720 190 930 400 720 610 510 400 720 190Z"/>

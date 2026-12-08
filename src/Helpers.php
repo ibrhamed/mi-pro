@@ -46,6 +46,23 @@ final class Helpers
     }
 
     /**
+     * Tryout-copy banner (docs/PLAN_FINISH_2026-12-08.md, principle ب-1): a fixed orange bar on top of every page, only
+     * when MIPRO_ENV_LABEL is set - scripts\Refresh-Tryout.ps1 sets it on the :8087 server, with MIPRO_ENV_REFRESHED_AT
+     * = when mi_pro was copied. Live (:8085) and the test server (:8086) do not set it: '' and the page is unchanged.
+     */
+    public static function envBanner(): string
+    {
+        if (trim(Env::get('MIPRO_ENV_LABEL')) === '') {
+            return '';
+        }
+        $at = trim(Env::get('MIPRO_ENV_REFRESHED_AT'));
+        $text = 'نسخة تجارب — أي تغيير هنا ما بيوصلش للموقع الحقيقي (آخر تحديث: ' . ($at !== '' ? $at : 'غير معروف') . ')';
+        return '<div id="mipro-env-banner" role="status" style="position:sticky;top:0;z-index:2147483000;background:#f97316;'
+            . 'color:#fff;font-weight:700;text-align:center;padding:8px 12px;font-size:15px;line-height:1.5;'
+            . 'box-shadow:0 2px 6px rgba(0,0,0,.25);direction:rtl">' . Security::e($text) . '</div>';
+    }
+
+    /**
      * Renders one of the 12 official MI PRO Brand v2 SVG icons.
      */
     public static function icon(string $name, string $class = 'ui-icon'): string

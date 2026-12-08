@@ -16,7 +16,19 @@ final class Security
         ini_set('session.use_strict_mode', '1');
         ini_set('session.use_only_cookies', '1');
 
-        session_name('mipro_session');
+        // batch 9 review MED-2: the tryout copy (MIPRO_ENV_LABEL, 8087) has its own session cookie and its own session
+        // files — a sign-in there is never a sign-in on the live site (both run on 127.0.0.1 with the same php.exe)
+        $tryout = trim(Env::get('MIPRO_ENV_LABEL')) !== '';
+        session_name($tryout ? 'mipro_tryout_session' : 'mipro_session');
+        if ($tryout) {
+            $dir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'tryout_sessions';
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0700, true);
+            }
+            if (is_dir($dir)) {
+                session_save_path($dir);
+            }
+        }
         session_set_cookie_params([
             'lifetime' => 0,
             'path'     => '/',
