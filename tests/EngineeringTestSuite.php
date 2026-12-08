@@ -3504,14 +3504,16 @@ $auDec = $pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, deci
 $auDec->execute([':c' => 'V-42']);
 $auBare = $auV42();
 $auDec->execute([':c' => 'V-42:304010201']);
+$auNoQty = $auV42();
+$auDec->execute([':c' => 'V-42:304010201:81']);
 $auClosed = $auV42();
 $pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('307020105', '308010101')");
 $auGone = $auV42();
 $pdo->rollBack();
 $auEngine->evaluate(172);
-assertTrue($auOpen === ['V-42:304010201' => 'error'] && $auBare === $auOpen && $auClosed === []
-    && array_keys($auGone) === ['V-42:308010101', 'V-42:307020105'],
-    'V-42 on 172: the held cable 8113004 is the one blocker; its own decision closes it; removing the base / installation rows blocks again (' . json_encode([$auOpen, $auBare, $auClosed, $auGone]) . ')');
+assertTrue($auOpen === ['V-42:304010201:81' => 'error'] && $auBare === $auOpen && $auNoQty === $auOpen && $auClosed === []
+    && array_keys($auGone) === ['V-42:308010101:32', 'V-42:307020105:9'],
+    'V-42 on 172: the held cable 8113004 is the one blocker; only the decision on that item and quantity closes it; removing the base / installation rows blocks again (' . json_encode([$auOpen, $auBare, $auNoQty, $auClosed, $auGone]) . ')');
 
 // the pure rule: nothing is asked for accessories, replacements and meter orders are respected, 2021 codes do not collide
 $auKeys = static fn(array $mats, array $boq, array $cat = [], int $year = 2026, string $type = '430'): array
@@ -3536,8 +3538,35 @@ $auCat = ['307010101' => ['ids' => [439], 'code_2021' => '308010101'], '30801010
 $au2021 = $auKeys([$auM('8312027', 'PILLAR,STL,400A', 2)], [$auB('308010101', 2), $auB('310010001', 2), $auB('102000002', 2)], $auCat, 2021);
 $au2021Linked = $auKeys([$auM('8312027', 'PILLAR,STL,400A', 2)], [['item_code' => '308010101', 'quantity' => 2, 'contract_item_id' => 439],
     ['item_code' => '309010101', 'quantity' => 2, 'contract_item_id' => 453], $auB('310010001', 2), $auB('102000002', 2)], $auCat, 2021);
-assertTrue($au2021 === ['308010101'] && $au2021Linked === [],
-    'V-42 on 2021: «308010101» is the 2021 pillar base, never counted as its installation (' . json_encode([$au2021, $au2021Linked]) . ')');
+assertTrue($au2021 === ['309010101'] && $au2021Linked === [],
+    'V-42 on 2021: «308010101» is the 2021 pillar base, never counted as its installation, and the finding names the 2021 installation code (' . json_encode([$au2021, $au2021Linked]) . ')');
+// review of de5b017: false blocks on other cable / pillar forms, and net quantity per material
+$auQuad = [$auM('908112120', 'CABLE,PWR,600V/1KV,QUADRUPLEX,3X120MM2', 100)];
+$auOne = [$auM('908111001', 'CABLE,PWR,600V/1KV,CU,1C,35MM2,XLPE', 40)];
+$auMv = [$auM('999', 'CABLE,PWR,15KV,CU,1C,300MM2', 10)];
+assertTrue($auKeys($auQuad, []) === ['204010101'] && $auKeys($auQuad, [$auB('204010101', 100)]) === []
+    && $auKeys($auOne, []) === ['304010103'] && $auKeys($auOne, [$auB('304010103', 40)]) === []
+    && $auKeys($auMv, [$auB('304010204', 10)]) === []
+    && $auKeys([$auM('8113005', 'CABLE,PWR,15KV,CU,1C,50/16MM2', 48)], [$auB('304040101', 48)]) === []
+    && $auKeys([$auM('8111006', 'CABLE,PWR,600V/1KV,AL,4C,185MM2', 20)], [$auB('204010201', 20)]) === [],
+    'V-42: overhead, single-core, on-support and transformer-feeder laying items cover their cable');
+assertTrue($auKeys([$auM('908312010', 'PILLAR,FIBERGLASS,400A', 1)], [$auB('308010102', 1), $auB('309010001', 1), $auB('102000002', 1)]) === [],
+    'V-42: a fibre pillar does not require a separate base');
+assertTrue($auKeys([$auM('908321125', 'SRMU,SF6,13.8KV,400A', 1)], []) === ['307020101', '308020101', '309020001', '102000002'],
+    'V-42: SRMU forms are ring main units');
+$auSplit = [$auM('8312027', 'PILLAR,STL,400A', 40), $auM('08312027', 'PILLAR,STL,400A', -8)];
+assertTrue($auKeys($auSplit, [$auB('307010101', 32), $auB('308010101', 32), $auB('309010001', 1), $auB('102000002', 1)]) === []
+    && array_column(\MiPro\RulesEngine::missingExecutionItems($auSplit, [$auB('307010101', 31)], [], 2026, '430'), 'qty') === [1.0, 32.0, 32.0, 32.0]
+    && $auKeys([$auM('8111007', 'CABLE,PWR,600V/1KV,AL,4C,300MM2', 50), $auM('8111007', 'CABLE,PWR,600V/1KV,AL,4C,300MM2', -50)], []) === [],
+    'V-42: issue and return rows of one material are summed before anything is asked for');
+// a screen-read row with an Arabic description is recognised through the SEC catalog description of its code
+$pdo->beginTransaction();
+$pdo->exec("UPDATE wo_materials SET description = 'مادة من شاشة' WHERE work_order_id = 172 AND material_code LIKE '%8312027'");
+$pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '308010101'");
+$auArabic = $auV42();
+$pdo->rollBack();
+$auEngine->evaluate(172);
+assertTrue(isset($auArabic['V-42:308010101:32']), 'V-42: the pillar is still seen when its row has an Arabic description (' . json_encode($auArabic) . ')');
 assertTrue((int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id = 'V-42' AND severity = 'block_approve' AND is_active = 1")->fetchColumn() === 1,
     'V-42 is registered as block_approve');
 echo "PASS [Suite AU - B-007 + V-42]: 172 = 1,140,222.74 / 77,358.56, issued equipment and cables must have their items, the held cable blocks until decided.\n";
