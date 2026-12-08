@@ -4425,7 +4425,9 @@ echo "PASS [Suite I - Dashboard & Materials API]: /dashboard, /dashboard/export.
 // -------------------------------------------------------------------------
 // SUITE J: Complete End-to-End BOQ Preparation Pipeline on REAL horus_master.csv
 // -------------------------------------------------------------------------
-$horusCsv = 'C:\\Users\\ibrha\\.gemini\\antigravity\\brain\\bf5f3f4b-5cf8-4c4f-89fc-8cbb9137aa40\\scratch\\horus_master.csv';
+// the real SEC qty-calc sheet (252042997): kept in the repo — the old copy in an Antigravity scratch folder
+// (under C:/Users/<user>/.gemini/antigravity/brain/.../scratch) was removed from the machine on 2026-12-09
+$horusCsv = __DIR__ . '/fixtures/horus_master.csv';
 assertTrue(is_file($horusCsv), 'Real horus_master.csv present for E2E test');
 
 $docRepoJ = new DocumentRepository($pdo, $root);
