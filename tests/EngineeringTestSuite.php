@@ -3487,6 +3487,38 @@ foreach (array_merge($atDumps, [$atDir . DIRECTORY_SEPARATOR . 'scheduler.log'])
     @unlink($f);
 }
 @rmdir($atDir);
+// attachments copy (DB audit 2026-12-08: storage/uploads had no backup): incremental, never loses a file
+$atBase = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_at_uploads_' . getmypid();
+$atSrc = $atBase . DIRECTORY_SEPARATOR . 'src';
+$atDst = $atBase . DIRECTORY_SEPARATOR . 'dst';
+mkdir($atSrc . DIRECTORY_SEPARATOR . 'wo_1', 0755, true);
+$atA = $atSrc . DIRECTORY_SEPARATOR . 'wo_1' . DIRECTORY_SEPARATOR . 'مخطط.pdf';
+$atB = $atSrc . DIRECTORY_SEPARATOR . 'b.txt';
+file_put_contents($atA, 'first');
+file_put_contents($atB, 'second');
+$atR1 = \MiPro\BackupService::mirrorFiles($atSrc, $atDst);
+$atR2 = \MiPro\BackupService::mirrorFiles($atSrc, $atDst);
+file_put_contents($atA, 'changed content');
+unlink($atB);
+$atR3 = \MiPro\BackupService::mirrorFiles($atSrc, $atDst);
+$atCopyA = $atDst . DIRECTORY_SEPARATOR . 'wo_1' . DIRECTORY_SEPARATOR . 'مخطط.pdf';
+$atPrev = glob($atCopyA . '.*.prev') ?: [];
+$atInside = false;
+try {
+    \MiPro\BackupService::mirrorFiles($atSrc, $atSrc . DIRECTORY_SEPARATOR . 'copy');
+} catch (RuntimeException $e) {
+    $atInside = true;
+}
+assertTrue($atR1['copied'] === 2 && $atR1['failed'] === [] && $atR2['copied'] === 0 && $atR3['copied'] === 1 && $atR3['versioned'] === 1
+    && file_get_contents($atCopyA) === 'changed content' && count($atPrev) === 1 && file_get_contents($atPrev[0]) === 'first'
+    && file_get_contents($atDst . DIRECTORY_SEPARATOR . 'b.txt') === 'second' && $atInside,
+    'attachments copy: incremental, a changed file keeps its previous version, a removed file stays, a destination inside the source is refused (' . json_encode([$atR1, $atR2, $atR3, count($atPrev), $atInside]) . ')');
+foreach (array_merge($atPrev, [$atCopyA, $atDst . DIRECTORY_SEPARATOR . 'b.txt', $atA]) as $f) {
+    @unlink($f);
+}
+foreach ([$atSrc . '/copy', $atSrc . '/wo_1', $atSrc, $atDst . '/wo_1', $atDst, $atBase] as $d) {
+    @rmdir($d);
+}
 echo "PASS [Suite AT - Trial taken back + material links]: 024 archived the trial, earthing 9 not 18, links table off, /material-links guarded.\n";
 
 // -------------------------------------------------------------------------

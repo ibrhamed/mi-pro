@@ -216,4 +216,75 @@ final class BackupService
     {
         return $this->backupDir . DIRECTORY_SEPARATOR . basename($filename);
     }
+
+    /**
+     * Copies the attachment files into $dest (incremental). The copy never loses anything: a file removed from $source
+     * stays in $dest, and a file whose content changed is kept as «<name>.<time>.prev» before the new one is written.
+     * Every copied file is compared by SHA-256.
+     *
+     * @return array{files:int, copied:int, versioned:int, bytes:int, failed:list<string>}
+     */
+    public static function mirrorFiles(string $source, string $dest): array
+    {
+        $src = realpath($source);
+        if ($src === false || !is_dir($src)) {
+            throw new RuntimeException("مجلد المرفقات مش موجود: {$source}");
+        }
+        if (!is_dir($dest) && !mkdir($dest, 0755, true) && !is_dir($dest)) {
+            throw new RuntimeException("تعذر إنشاء مجلد نسخ المرفقات: {$dest}");
+        }
+        $dst = (string)realpath($dest);
+        $norm = static fn(string $p): string => strtolower(rtrim(str_replace('\\', '/', $p), '/')) . '/';
+        if (str_starts_with($norm($dst), $norm($src)) || str_starts_with($norm($src), $norm($dst))) {
+            throw new RuntimeException('مجلد النسخ لازم يكون بره مجلد المرفقات.');
+        }
+
+        $out = ['files' => 0, 'copied' => 0, 'versioned' => 0, 'bytes' => 0, 'failed' => []];
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($src, \FilesystemIterator::SKIP_DOTS));
+        foreach ($it as $file) {
+            if (!$file->isFile()) {
+                continue;
+            }
+            $out['files']++;
+            $path = $file->getPathname();
+            $rel = ltrim(substr($path, strlen($src)), '\\/');
+            $target = $dst . DIRECTORY_SEPARATOR . $rel;
+            clearstatcache(true, $target);
+            $exists = is_file($target);
+            if ($exists && filesize($target) === $file->getSize() && filemtime($target) === $file->getMTime()) {
+                continue;
+            }
+            $sha = hash_file('sha256', $path);
+            if ($exists && $sha !== false && hash_file('sha256', $target) === $sha) {
+                touch($target, $file->getMTime());
+                continue;
+            }
+            $dir = dirname($target);
+            $part = $target . '.part';
+            if ($sha === false || (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir))
+                || !copy($path, $part) || hash_file('sha256', $part) !== $sha) {
+                $out['failed'][] = $rel;
+                continue;
+            }
+            if ($exists) {
+                $prev = $target . '.' . date('Ymd_His') . '.prev';
+                for ($n = 2; is_file($prev); $n++) {
+                    $prev = $target . '.' . date('Ymd_His') . "-{$n}.prev";
+                }
+                if (!rename($target, $prev)) {
+                    $out['failed'][] = $rel;
+                    continue;
+                }
+                $out['versioned']++;
+            }
+            if (!rename($part, $target)) {
+                $out['failed'][] = $rel;
+                continue;
+            }
+            touch($target, $file->getMTime());
+            $out['copied']++;
+            $out['bytes'] += $file->getSize();
+        }
+        return $out;
+    }
 }

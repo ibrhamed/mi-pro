@@ -4,6 +4,9 @@ declare(strict_types=1);
 /**
  * MI PRO — Automated Daily Backup, Live Restore Verification & Retention Runner
  * Executed by Windows Task Scheduler ("MI-PRO-DailyBackup") or manually via CLI.
+ * Also copies the attachment files (storage/uploads) to another disk: MIPRO_UPLOADS_BACKUP_DIR, default
+ * C:/mi-pro-backups/uploads. `--uploads-only` copies the files and does nothing else (no dump, no retention).
+ * An isolated run (MIPRO_BACKUP_DIR set) copies files only when MIPRO_UPLOADS_BACKUP_DIR is given too.
  */
 
 $rootDir = dirname(__DIR__);
@@ -26,6 +29,33 @@ $log = static function (string $msg) use ($logFile): void {
     @file_put_contents($logFile, $line, FILE_APPEND);
     echo $line;
 };
+
+$uploadsEnv = trim((string)getenv('MIPRO_UPLOADS_BACKUP_DIR'));
+$uploadsDest = $uploadsEnv !== '' ? $uploadsEnv : ($override === '' ? 'C:/mi-pro-backups/uploads' : '');
+$uploadsSource = trim((string)getenv('MIPRO_UPLOADS_DIR')) ?: $rootDir . '/storage/uploads';
+// runs on its own, so a failed dump never stops the files copy and the other way round
+$copyUploads = static function () use ($uploadsDest, $uploadsSource, $log): bool {
+    if ($uploadsDest === '') {
+        $log('UPLOADS: skipped (isolated run without MIPRO_UPLOADS_BACKUP_DIR)');
+        return true;
+    }
+    try {
+        $r = BackupService::mirrorFiles($uploadsSource, $uploadsDest);
+        $ok = $r['failed'] === [];
+        $log(($ok ? 'UPLOADS OK' : 'UPLOADS ERROR') . ": {$r['files']} files | copied={$r['copied']} (" . number_format($r['bytes'] / 1048576, 1)
+            . " MB) | kept previous={$r['versioned']} | failed=" . count($r['failed']) . ($ok ? '' : ' [' . implode(', ', array_slice($r['failed'], 0, 10)) . ']')
+            . " | dest={$uploadsDest}");
+        return $ok;
+    } catch (Throwable $e) {
+        $log('UPLOADS ERROR: ' . $e->getMessage());
+        return false;
+    }
+};
+
+if (in_array('--uploads-only', $argv ?? [], true)) {
+    exit($copyUploads() ? 0 : 3);
+}
+$uploadsOk = $copyUploads();
 
 try {
     $pdo = Database::connect($config['db']);
@@ -63,7 +93,7 @@ try {
     }
 
     $log("SUCCESS: {$run['filename']} | SHA256=" . substr((string)$run['sha256'], 0, 12) . "... | RestoreOK=" . ($verify['ok'] ? 'YES' : 'NO') . " | Pruned={$pruned} | {$verify['report']}");
-    exit($verify['ok'] ? 0 : 2);
+    exit($verify['ok'] ? ($uploadsOk ? 0 : 3) : 2);
 } catch (Throwable $e) {
     $log('ERROR: ' . $e->getMessage());
     exit(1);
