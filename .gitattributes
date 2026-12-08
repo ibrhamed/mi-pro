@@ -1,0 +1,3 @@
+# RN-042: the vendored drawing reader files are pinned by SHA-256 (tools/drawing_reader/SOURCE.md): no line-ending conversion
+tools/drawing_reader/engine/** -text
+tools/drawing_reader/data/** -text
