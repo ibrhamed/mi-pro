@@ -1304,6 +1304,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     if (!empty($res['trench_duplicates_skipped'])) {
         $metaSuffix .= ' · تم تجاهل ' . (int)$res['trench_duplicates_skipped'] . ' صف حفرية مكرر من نفس الكروكي';
     }
+    if (!empty($res['smart_skipped_rejected'])) {
+        $metaSuffix .= ' · ما رجعتش بنود شلتها قبل كده: ' . implode('، ', $res['smart_skipped_rejected']);
+    }
     Security::flash(
         'success',
         sprintf(
@@ -1345,8 +1348,16 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
         $trenchCalc->listCalcTrenchRows($orderId),
         $ocrService->listByOrder($orderId)
     );
+    // «تطبيق الكل» never brings back an item removed from this order; naming one item is a deliberate add
+    $skippedRejected = [];
+    if ($onlyCode === '') {
+        [$suggestions, $skippedRejected] = \MiPro\BoqPreparationService::withoutRejected($suggestions, $boqRepo->rejectedSuggestionCodes($orderId));
+    }
     $res = $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty);
     $rulesEngine->evaluate($orderId);
+    if ($skippedRejected !== []) {
+        Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
+    }
     if ($res['applied'] > 0) {
         Security::flash('success', "تم تطبيق {$res['applied']} مقترحاً ذكياً بقيمة " . number_format($res['total_value'], 2) . " ر.س وتحديث بيان الأعمال والجاهزية.");
     } else {

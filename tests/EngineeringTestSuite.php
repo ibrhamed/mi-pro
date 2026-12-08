@@ -3731,7 +3731,7 @@ $axHas = static fn(array $set, array $codes): bool => array_diff($codes, array_k
 // trench re-sync archives (R-04..R-11, «الصف القديم اتأرشف») are not rejections: 301010216 is regenerated on 74 by every sync
 assertTrue($axHas($axRej74, ['309010515', '307020002']) && !isset($axRej74['301010216'])
     && $axHas($axRej4, ['305010101', '506000007', '307030001', '301010206', '311000016'])
-    && $axHas($axRej172, ['307020001', '307020002', '309020001'])
+    && $axHas($axRej172, ['307020001', '307020002']) && !isset($axRej172['309020001']) // RN-008 copy, the row stayed in the BOQ
     && $axRepo->rejectedSuggestionCodes(999999999) === [],
     'Rejected suggestions: 74 → 309010515 / 307020002 (021 / 028), not the trench re-sync 301010216; 4 → the owner trial lines (018 / 024); 172 → the B-007 lab estimates (025); unknown order → none (' . json_encode([array_keys($axRej74), array_keys($axRej4), array_keys($axRej172)]) . ')');
 [$axKept, $axSkipped] = \MiPro\BoqPreparationService::withoutRejected(
@@ -3749,6 +3749,30 @@ $axLeft = array_intersect(array_map(static fn(array $x): string => (string)($x['
 assertTrue(array_intersect($axRaw, ['309010515', '307020002']) !== [] && $axLeft === []
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('309010515', '307020002')")->fetchColumn() === 0,
     'Order 74: buildSuggestions offers the archived 309010515 / 307020002 again, autoPrepare\'s filter drops them, and the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft)]) . ')');
+// H1 (batch 7 review): the engine's own re-sync archives are not rejections, a person's removal is
+$axSrc = (new ReflectionClass(\MiPro\BoqRepository::class))->getConstant('RESYNC_ARCHIVE_PREFIXES');
+$axPick = $pdo->query("SELECT id, work_order_id, item_code, reason, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr FROM wo_boq_items_archive
+    WHERE JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) LIKE 'استنتاج تلقائي%' ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+assertTrue(is_array($axPick), 'H1: an archived smart suggestion exists to test with');
+$axRepo = new \MiPro\BoqRepository($pdo);
+$axSet = $pdo->prepare('UPDATE wo_boq_items_archive SET reason = :r WHERE work_order_id = :wo AND item_code = :c');
+$axOld = $pdo->prepare('SELECT id, reason FROM wo_boq_items_archive WHERE work_order_id = :wo AND item_code = :c');
+$axOld->execute([':wo' => $axPick['work_order_id'], ':c' => $axPick['item_code']]);
+$axKeep = $axOld->fetchAll(PDO::FETCH_ASSOC);
+$axKey = \MiPro\BoqRepository::normCode((string)$axPick['item_code']);
+$axBad = [];
+foreach ($axSrc as $axPrefix) {
+    $axSet->execute([':r' => $axPrefix . ': اختبار', ':wo' => $axPick['work_order_id'], ':c' => $axPick['item_code']]);
+    if (isset($axRepo->rejectedSuggestionCodes((int)$axPick['work_order_id'])[$axKey])) {
+        $axBad[] = $axPrefix;
+    }
+}
+$axSet->execute([':r' => 'حذف من المستخدم', ':wo' => $axPick['work_order_id'], ':c' => $axPick['item_code']]);
+$axByHand = isset($axRepo->rejectedSuggestionCodes((int)$axPick['work_order_id'])[$axKey]);
+foreach ($axKeep as $axRow) {
+    $pdo->prepare('UPDATE wo_boq_items_archive SET reason = :r WHERE id = :id')->execute([':r' => $axRow['reason'], ':id' => $axRow['id']]);
+}
+assertTrue($axBad === [] && $axByHand, 'H1: re-sync archives do not reject an item, a removal by a person does (' . json_encode($axBad, JSON_UNESCAPED_UNICODE) . ')');
 echo "PASS [Suite AX - rejected suggestions]: an archived smart suggestion is never re-staged by auto-prepare (74, 4, 172), trench re-sync archives do not count.\n";
 
 // -------------------------------------------------------------------------

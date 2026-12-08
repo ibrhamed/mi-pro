@@ -774,11 +774,17 @@ final class BoqRepository
     public const SUGGESTION_SOURCE_REF_PREFIXES = ['استنتاج تلقائي من المرفقات', 'مقترح ذكي مؤكد بشرياً'];
 
     /**
+     * Reason prefixes of the engine's own re-syncs (trench recalculation, drawing counts, quantities-sheet re-posting,
+     * site-answer sync). Such an archive replaces a row, it is not a person saying «no» to the item.
+     */
+    public const RESYNC_ARCHIVE_PREFIXES = ['R-04', 'D-01..D-07', 'RN-008', 'نموذج حساب الكميات: إعادة ترحيل'];
+
+    /**
      * Owner rule 2026-12-08 (order 74, migrations 021 / 028): a smart-suggestion row that was archived from an order is a
      * rejection. Returns the normalized codes (upper case, leading zeros trimmed) of every archived row of this order
      * whose source_ref says it came from a smart suggestion, so «إعداد المقايسة التلقائي» never stages it again. A
-     * person can still add the item on purpose. Rows archived by a trench / calc re-sync have other source_refs and
-     * do not count.
+     * person can still add the item on purpose. A row archived by an engine re-sync (RESYNC_ARCHIVE_PREFIXES) does
+     * not count, whatever its source_ref.
      *
      * @return array<string, true>
      */
@@ -788,12 +794,17 @@ final class BoqRepository
         if ($tbl === false) {
             return [];
         }
-        $st = $this->pdo->prepare("SELECT item_code, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr
+        $st = $this->pdo->prepare("SELECT item_code, reason, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr
             FROM wo_boq_items_archive WHERE work_order_id = :wo AND item_code IS NOT NULL");
         $st->execute([':wo' => $workOrderId]);
         $out = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $sr = (string)($r['sr'] ?? '');
+            foreach (self::RESYNC_ARCHIVE_PREFIXES as $p) {
+                if (str_starts_with((string)($r['reason'] ?? ''), $p)) {
+                    continue 2;
+                }
+            }
             foreach (self::SUGGESTION_SOURCE_REF_PREFIXES as $p) {
                 if (str_starts_with($sr, $p)) {
                     $out[self::normCode((string)$r['item_code'])] = true;

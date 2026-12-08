@@ -12,7 +12,9 @@ declare(strict_types=1);
  *   - K-08: «نهايات LV = وصلات×2» → «نهايات LV = الأطراف الموصّلة (K-02)» — the same way when the row holds the old text;
  *     registered (v1, like migrations 014 / 016) when the DB never had the row.
  *
- * The new text is RuleRegistry::canonicalDefinition (one source). Only the rules / rule_versions rows of K-02 and K-08
+ *   - V-24: «نهايات LV = 2 × المغذيات» → «الأطراف الموصّلة بس (K-02)».
+ *
+ * The new text is RuleRegistry::canonicalDefinition (one source). Only the rules / rule_versions rows of K-02, K-08, V-24
  * (+ one audit event data.migration_027) are written: no order, no BOQ line, no money. A row that holds neither the old
  * nor the new text (edited from the registry panel) stops the run (exit 1) and NOTHING is written. Once applied, a
  * re-run changes nothing. --dry-run applies, measures and rolls back. Writes docs/reports/migration027_<db>_<dryrun|apply>.md.
@@ -44,6 +46,11 @@ const M027_OLD = [
         'title'      => 'كشف النهايات والسماحات (حسب تعليمات المهندس — بلا رقم بند)',
         'formula'    => 'نهايات LV = وصلات×2 · سماح مغذي LV = 5م ثابت (2.5م لكل طرف) · لحام SP = 2م · لحام MV = 3م · نهاية 500 = 3م — خارج البنود المفوترة',
         'source_ref' => 'القواعد العامة للنهايات والسماحات (4–5 ديسمبر 2026) + MASTER_PROMPT 4A.5 (2.5م لكل طرف = 5م للوصلة، ثابت بقرار المالك 2026-12-07)',
+    ],
+    'V-24' => [
+        'title'      => 'تكافؤ نهايات الجهد المنخفض والمتوسط مع المغذيات والمسارات',
+        'formula'    => 'نهايات LV = 2 × المغذيات · نهايات MV متسقة مع المسارات والاختبارات (قرار المرحلة 0 رقم 1)',
+        'source_ref' => 'الدليل الإرشادي — §5-2 و§5-4 (V-24)',
     ],
 ];
 const M027_NOTE = 'قرار المالك 2026-12-08: النهاية للطرف الموصّل بس (قاعدة R2) — ' . M027_SPEC;
@@ -174,5 +181,5 @@ if ($changed > 0 || !is_file($reportFile)) {
 }
 
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 027 on DB={$dbName}: changed={$changed} state={$state} rules_updated={$r['rules_updated']} rule_registered={$r['rule_registered']}"
-    . ' K-02=' . ($r['rules']['K-02']['action'] ?? '?') . ' K-08=' . ($r['rules']['K-08']['action'] ?? '?') . " ({$seconds}s)\n";
+    . ' K-02=' . ($r['rules']['K-02']['action'] ?? '?') . ' K-08=' . ($r['rules']['K-08']['action'] ?? '?') . ' V-24=' . ($r['rules']['V-24']['action'] ?? '?') . " ({$seconds}s)\n";
 echo 'report: ' . $reportFile . "\n";
