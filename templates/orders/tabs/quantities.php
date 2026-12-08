@@ -96,7 +96,7 @@ $drawingCompareRows = $drawingCompareRows ?? [];
             <!-- ========================================================= -->
             <?php
             // rows with nothing on either side say nothing: left out of the screen
-            $dcShown = array_values(array_filter($drawingCompareRows, static fn(array $r): bool => $r['drawing'] !== null || $r['boq'] !== null));
+            $dcShown = array_values(array_filter($drawingCompareRows, static fn(array $r): bool => $r['drawing'] !== null || $r['boq'] !== null || str_contains((string)$r['note'], 'مش واضح')));
             $dcSource = $readerCacheData['mipro'] ?? null;
             $dcHasDrawing = array_filter($documents, static fn(array $d): bool => ($d['doc_type'] ?? '') === 'sketch') !== [];
             ?>

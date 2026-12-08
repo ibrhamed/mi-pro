@@ -123,7 +123,7 @@ final class DrawingCompare
         $rows[] = $this->countRow('lv_terminations_70_185', 'نهايات 70/185 (طرف واحد)', $lvSmall, $lvSmallEvidence, '305010301', $boqByCode, $cacheNote);
 
         // 5. excavation length: the reader's total vs the trench rows that count (calc_excluded = 0)
-        $len = $summary === null ? null : $num($summary['total_length_m'] ?? null);
+        $len = $summary === null ? null : $count($summary['total_length_m'] ?? null);
         $counted = TrenchCalcEngine::calcRows($trenchRows);
         $trenchSum = null;
         if ($counted !== []) {

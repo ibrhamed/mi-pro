@@ -3790,6 +3790,12 @@ assertTrue(($a2Rows[172]['cable_300'] ?? null) === 8192.0 && ($a2Rows[172]['cabl
 assertTrue(($a2Rows[16]['cable_500'] ?? null) === 3070.0 && ($a2Rows[16]['excavation_table'] ?? null) === 1531.0
     && array_key_exists('cable_300', $a2Rows[16]) && $a2Rows[16]['cable_300'] === null,
     'order 16: newest drawing version read, 500 = 3,070, excavation 1,531, a blank 300 cell stays «ما اتقراش» (' . json_encode($a2Rows[16]) . ')');
+// parser rules on made-up cells: two equal figures are not a total; a figure under an unknown header hides the sum
+$a2Py = 'import sys; sys.path.insert(0, sys.argv[1]); import read_drawing as r; '
+    . 'print(r._cell_value([500.0, 500.0])[1], r._cell_value([203.0, 196.0, 7.0])[0], r._cell_value([])[1])';
+$a2Out = [];
+exec(escapeshellarg((string)\MiPro\DrawingReader::pythonPath()) . ' -I -B -c ' . escapeshellarg($a2Py) . ' ' . escapeshellarg($root . '/tools/drawing_reader'), $a2Out);
+assertTrue(trim(implode('', $a2Out)) === 'unclear 203.0 blank', 'table cells: [500, 500] unclear, [203, 196, 7] = 203, empty = blank (' . implode(' ', $a2Out) . ')');
 $a2Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck);
 assertTrue($a2Page['code'] === 200 && str_contains($a2Page['body'], 'id="drawing-compare-table"') && str_contains($a2Page['body'], 'data-compare-key="cable_300"')
     && str_contains($a2Page['body'], '/orders/172/drawing/read'),

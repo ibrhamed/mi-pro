@@ -266,7 +266,7 @@ def _cell_value(figures: list[float]) -> tuple[float | None, str]:
     if len(figures) == 1:
         return figures[0], "ok"
     top = max(figures)
-    if abs(sum(figures) - 2 * top) <= 0.5:  # parts and their total
+    if len(figures) >= 3 and abs(sum(figures) - 2 * top) <= 0.5:  # parts and their total
         return top, "ok"
     return None, "unclear"
 
@@ -301,20 +301,24 @@ def parse_length_table(page) -> dict | None:
             edges = sorted({round(rx, 1) for rx, top, bottom in rules
                             if top - 1 <= y <= bottom + 1 and rx < dig[0] and dig[0] - rx <= 420})
             for left, right in zip(edges, edges[1:]):
-                inside = [w for w in words if left < (w[0] + w[2]) / 2 < right and abs((w[1] + w[3]) / 2 - y) <= 6
-                          and w[4] != "م" and any(ch.isalpha() for ch in w[4])]
-                if not inside:
-                    continue
+                inside = [w for w in words if left < (w[0] + w[2]) / 2 < right and abs((w[1] + w[3]) / 2 - y) <= 9
+                          and w[4] != "م" and any(ch.isalpha() for ch in w[4])
+                          # joint notes such as «8X500-500» are content, not a column header
+                          and not any(ch.isdigit() for ch in w[4])]
                 label = "".join(w[4] for w in sorted(inside, key=lambda w: -(w[0] + w[2])))
                 surface = next((key for token, key in SURFACE_HEADERS if token in label), None)
-                if surface is None:
-                    continue
-                head = (left, min(w[1] for w in inside), right, max(w[3] for w in inside))
+                head = (left, min(w[1] for w in inside), right, max(w[3] for w in inside)) if inside \
+                    else (left, dig[1] - 6, right, dig[3] - 4)
                 value, status = _cell_value(_cell_figures(words, (left, right), head))
+                if surface is None:
+                    if status == "blank":
+                        continue
+                    surface = "UNKNOWN"
                 excavation.append({"surface": surface, "label": label, "value": value, "status": status})
         if cables:
             dug = [c["value"] for c in excavation if c["surface"] in DUG_SURFACES and c["value"] is not None]
-            unclear = any(c["status"] == "unclear" for c in excavation if c["surface"] in DUG_SURFACES)
+            unclear = any(c["surface"] == "UNKNOWN" or (c["status"] == "unclear" and c["surface"] in DUG_SURFACES)
+                          for c in excavation)
             return {
                 "cables": cables,
                 "excavation": excavation,
@@ -400,7 +404,7 @@ def read_drawing(pdf_path: Path, pages_arg: str = "all", wo_override: str | None
         selected_pages = set(parse_pages_arg(pages_arg, total_pages))
         wo_no = (wo_override or "").strip() or detect_wo_from_name_or_pdf(pdf_path, pdf_bytes)
 
-        all_labels = network.length_labels(pdf_bytes)
+        all_labels = network.length_labels(pdf_bytes, ocr=lambda: None)  # no OCR module is vendored
         labels_by_page: dict[int, list[dict]] = {}
         for item in all_labels:
             if item["page"] in selected_pages:

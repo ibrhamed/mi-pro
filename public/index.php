@@ -1660,7 +1660,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $route
     if ($order === null) {
         Helpers::redirect('/orders');
     }
-    set_time_limit(300);
+    set_time_limit(180);
     $readResult = (new DrawingReader($docRepo, $rootDir))->read($order);
     $auditLogger->log($orderId, 'drawing.read', $currentUser['id'], Auth::role(), null, ['ok' => $readResult['ok']], $readResult['message']);
     Security::flash($readResult['ok'] ? 'success' : 'error', $readResult['message']);

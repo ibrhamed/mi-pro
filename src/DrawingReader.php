@@ -13,7 +13,9 @@ final class DrawingReader
 {
     public const RESULT_DIR = 'drawing_reader';
 
-    private const TIMEOUT_SECONDS = 90;
+    // the local server answers one request at a time: the whole read has one time budget
+    private const FILE_TIMEOUT_SECONDS = 60;
+    private const TOTAL_TIMEOUT_SECONDS = 100;
 
     public function __construct(private readonly DocumentRepository $docs, private readonly string $rootDir)
     {
@@ -64,11 +66,30 @@ final class DrawingReader
         $best = null;
         $bestScore = 0;
         $bestDoc = null;
+        $failed = false;
+        $otherOrder = '';
+        $deadline = microtime(true) + self::TOTAL_TIMEOUT_SECONDS;
         foreach ($drawings as $doc) {
-            $data = $this->runReader($python, $this->docs->getFilePath($doc), (string)$order['wo_number']);
+            $seconds = min(self::FILE_TIMEOUT_SECONDS, $deadline - microtime(true));
+            if ($seconds < 1) {
+                $failed = true;
+                break;
+            }
+            $data = $this->runReader($python, $this->docs->getFilePath($doc), $seconds);
+            if ($data === false) {
+                $failed = true;
+                continue;
+            }
             if ($data === null) {
                 continue;
             }
+            // the order number printed on the drawing; 000000000 = none found
+            $printed = (string)($data['identity']['work_order'] ?? '');
+            if ($printed !== '' && $printed !== '000000000' && $printed !== (string)$order['wo_number']) {
+                $otherOrder = $printed;
+                continue;
+            }
+            $data['identity']['work_order'] = (string)$order['wo_number'];
             $summary = $data['network_summary'] ?? [];
             // drawings come newest first: among those with the summary table the newest version wins
             $score = is_array($summary['length_table'] ?? null) ? 1000000 : (int)($summary['total_segments'] ?? 0);
@@ -77,7 +98,11 @@ final class DrawingReader
             }
         }
         if ($best === null) {
-            return ['ok' => false, 'message' => 'ما اتقراش: المخطط المرفوع مش رسم متجه (PDF مصوّر أو كروكي يدوي)، أو مفيهوش مقاسات.'];
+            return ['ok' => false, 'message' => match (true) {
+                $otherOrder !== '' => 'ما اتقراش: المخطط المرفوع مكتوب عليه أمر تاني (' . $otherOrder . ').',
+                $failed            => 'ما اتقراش: القراءة فشلت أو أخدت وقت أطول من اللازم. جرّب تاني.',
+                default            => 'ما اتقراش: المخطط المرفوع مش رسم متجه (PDF مصوّر أو كروكي يدوي)، أو مفيهوش مقاسات.',
+            }];
         }
 
         $best['mipro'] = [
@@ -105,35 +130,38 @@ final class DrawingReader
     {
         $files = glob($this->docs->orderDir((int)$order['id']) . DIRECTORY_SEPARATOR . self::RESULT_DIR . DIRECTORY_SEPARATOR . '*.json') ?: [];
         rsort($files);
+        // a result read from a drawing that was since deleted is not shown
+        $present = $files === [] ? [] : array_map('intval', array_column($this->docs->listByOrder((int)$order['id']), 'id'));
         foreach ($files as $file) {
             $data = json_decode((string)file_get_contents($file), true);
-            if (is_array($data) && ($data['schema'] ?? '') === DrawingCompare::SCHEMA) {
+            if (is_array($data) && ($data['schema'] ?? '') === DrawingCompare::SCHEMA
+                && in_array((int)($data['mipro']['document_id'] ?? 0), $present, true)) {
                 return $data;
             }
         }
         return DrawingCompare::loadReaderCache((string)$order['wo_number']);
     }
 
-    /** @return array<string, mixed>|null the reader's JSON, null when it failed or found nothing */
-    private function runReader(string $python, string $pdfPath, string $woNumber): ?array
+    /** @return array<string, mixed>|false|null the reader's JSON; null when it found nothing; false when it failed */
+    private function runReader(string $python, string $pdfPath, float $seconds): array|false|null
     {
         $out = tempnam(sys_get_temp_dir(), 'mipro_dr');
         $err = tempnam(sys_get_temp_dir(), 'mipro_dr');
         if ($out === false || $err === false) {
-            return null;
+            return false;
         }
         try {
             // -I: no user site / environment hooks; -B: no __pycache__ in the code folder; no shell (argument array)
             $process = proc_open(
-                [$python, '-I', '-B', $this->rootDir . '/tools/drawing_reader/read_drawing.py', $pdfPath, '--wo', $woNumber],
+                [$python, '-I', '-B', $this->rootDir . '/tools/drawing_reader/read_drawing.py', $pdfPath],
                 [0 => ['pipe', 'r'], 1 => ['file', $out, 'w'], 2 => ['file', $err, 'w']],
                 $pipes
             );
             if (!is_resource($process)) {
-                return null;
+                return false;
             }
             fclose($pipes[0]);
-            $deadline = microtime(true) + self::TIMEOUT_SECONDS;
+            $deadline = microtime(true) + $seconds;
             while (($status = proc_get_status($process))['running'] && microtime(true) < $deadline) {
                 usleep(100000);
             }
@@ -141,12 +169,12 @@ final class DrawingReader
                 proc_terminate($process);
                 proc_close($process);
                 error_log('drawing reader timed out on ' . basename($pdfPath));
-                return null;
+                return false;
             }
             proc_close($process);
             if ($status['exitcode'] !== 0) {
                 error_log('drawing reader failed on ' . basename($pdfPath) . ': ' . substr((string)file_get_contents($err), -500));
-                return null;
+                return false;
             }
             $data = json_decode((string)file_get_contents($out), true);
             if (!is_array($data) || ($data['schema'] ?? '') !== DrawingCompare::SCHEMA) {
