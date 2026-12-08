@@ -3015,7 +3015,7 @@ $amEditEv = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.ro
 $amManual = $amBoq->manualEditedRowIds(172);
 $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id = 172 AND rule_code LIKE 'MAT-%' ORDER BY rule_code")->fetchAll(PDO::FETCH_COLUMN);
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1099215.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 74248.06) < 0.005
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1140222.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 77358.56) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3025,7 +3025,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 109
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017 (+ 020 earthing): 172 = 1,099,215.74 / 74,248.06; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing, 025 B-007): 172 = 1,140,222.74 / 77,358.56; 3250/3221/3223/1157/3251/3253 = 6818/62/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3071,9 +3071,9 @@ foreach ($amSugg as $amS) {
 }
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1099215.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 74248.06) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1140222.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 77358.56) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,099,215.74 / 74,248.06) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 64 / 60, 3243 not back, 172 still 1,140,222.74 / 77,358.56) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3187,7 +3187,7 @@ assertTrue(abs((float)$pdo->query("SELECT quantity FROM wo_boq_items WHERE id = 
     && str_contains($am9Out, 'APPLIED MIGRATION 011') && str_contains($am9Now, 'محتاج قرار المالك') && str_contains($am9Now, '2026555592'),
     '011 re-run: a differing accepted answer (45) leaves the existing row (31) and is listed as an exception (' . trim($am9Out) . ')');
 
-echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,099,215.74 / 74,248.06 kept by every recalculation.\n";
+echo "PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,140,222.74 / 77,358.56 kept by every recalculation.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AN: excavation form rows grouped (owner 2026-12-07) - display only
@@ -3468,6 +3468,109 @@ foreach (array_merge($atDumps, [$atDir . DIRECTORY_SEPARATOR . 'scheduler.log'])
 }
 @rmdir($atDir);
 echo "PASS [Suite AT - Trial taken back + material links]: 024 archived the trial, earthing 9 not 18, links table off, /material-links guarded.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AU: B-007 (migration 025) and the blocking completeness rule V-42
+// -------------------------------------------------------------------------
+$auRows = $pdo->query("SELECT item_code, quantity, contract_item_id, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('307020105', '308010101', '102000002', '307020001', '307020002', '304010201') ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+$auBy = array_column($auRows, null, 'item_code');
+$auTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+assertTrue(array_column($auRows, 'item_code') === ['102000002', '307020105', '308010101']
+    && (float)$auBy['307020105']['quantity'] === 9.0 && (int)$auBy['307020105']['contract_item_id'] === 449 && (float)$auBy['307020105']['contractor_unit_price'] === 3389.0 && (float)$auBy['307020105']['consultant_unit_price'] === 267.3
+    && (float)$auBy['308010101']['quantity'] === 32.0 && (int)$auBy['308010101']['contract_item_id'] === 453 && (float)$auBy['308010101']['contractor_unit_price'] === 336.0 && (float)$auBy['308010101']['consultant_unit_price'] === 26.4
+    && (float)$auBy['102000002']['quantity'] === 50.0 && str_starts_with((string)$auBy['102000002']['source_ref'], 'owner_decision_b007')
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '025' AND original_id IN (2375, 2376)")->fetchColumn() === 2
+    && abs((float)$auTot['contractor_total'] - 1140222.74) < 0.005 && abs((float)$auTot['consultant_total'] - 77358.56) < 0.005,
+    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added, 172 = 1,140,222.74 / 77,358.56 (' . json_encode([$auRows, $auTot]) . ')');
+$auOut = [];
+$auCode = 0;
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/025_b007_order172_missing_items.php') . ' --dry-run 2>&1', $auOut, $auCode);
+assertTrue($auCode === 0 && str_contains(implode("\n", $auOut), 'changed=0 state=already'), '025 re-run: nothing to do (' . implode(' ', $auOut) . ')');
+
+// V-42 on the real order: only the held cable blocks; a decision recorded for that item closes it, a bare «V-42» does not
+$auEngine = new \MiPro\RulesEngine($pdo);
+$auV42 = static function () use ($auEngine): array {
+    $out = [];
+    foreach ($auEngine->evaluate(172)['items'] as $f) {
+        if (str_starts_with($f['rule_code'], 'V-42')) {
+            $out[$f['rule_code']] = $f['severity'];
+        }
+    }
+    return $out;
+};
+$pdo->beginTransaction();
+$auOpen = $auV42();
+$auDec = $pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id) VALUES (172, :c, 'اختبار Suite AU', (SELECT MIN(id) FROM users))");
+$auDec->execute([':c' => 'V-42']);
+$auBare = $auV42();
+$auDec->execute([':c' => 'V-42:304010201']);
+$auNoQty = $auV42();
+$auDec->execute([':c' => 'V-42:304010201:81']);
+$auClosed = $auV42();
+$pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('307020105', '308010101')");
+$auGone = $auV42();
+$pdo->rollBack();
+$auEngine->evaluate(172);
+assertTrue($auOpen === ['V-42:304010201:81' => 'error'] && $auBare === $auOpen && $auNoQty === $auOpen && $auClosed === []
+    && array_keys($auGone) === ['V-42:308010101:32', 'V-42:307020105:9'],
+    'V-42 on 172: the held cable 8113004 is the one blocker; only the decision on that item and quantity closes it; removing the base / installation rows blocks again (' . json_encode([$auOpen, $auBare, $auNoQty, $auClosed, $auGone]) . ')');
+
+// the pure rule: nothing is asked for accessories, replacements and meter orders are respected, 2021 codes do not collide
+$auKeys = static fn(array $mats, array $boq, array $cat = [], int $year = 2026, string $type = '430'): array
+    => array_column(\MiPro\RulesEngine::missingExecutionItems($mats, $boq, $cat, $year, $type), 'key');
+$auM = static fn(string $code, string $desc, float $q): array => ['material_code' => $code, 'description' => $desc, 'net_qty' => $q];
+$auB = static fn(string $code, float $q): array => ['item_code' => $code, 'quantity' => $q, 'contract_item_id' => null];
+assertTrue($auKeys([$auM('908312002', 'BASE,PILLAR DIST LV,GLASS REINF', 5), $auM('7110090', '13.8 KV,CPT SET FOR SRMU AS APS 220VAC', 4),
+        $auM('90850', 'TFMR,CT,LV,200/5A,10VA', 3), $auM('8111011', 'CABLE,CNTRL,750V,CU,2CORE,2.5SQMM,PVC', 10), $auM('8113005', 'CABLE,PWR,15KV,CU,1C,50/16MM2', 0)], []) === [],
+    'V-42: a pillar base, a CPT set, a current transformer, a control cable and a zero-net cable ask for nothing');
+$auPil = [$auM('8312027', 'PILLAR,STL,400A,5WAY,W/O BASE,BEIGE', 32)];
+$auPilBoq = [$auB('307010101', 32), $auB('308010101', 31), $auB('309010001', 1), $auB('102000002', 1)];
+assertTrue($auKeys($auPil, $auPilBoq) === ['308010101']
+    && $auKeys($auPil, []) === ['307010101', '308010101', '309010001', '102000002']
+    && $auKeys([$auM('8569114', 'TFMR,U/S,1MVA,AL,13.8KV', 2)], [$auB('308020404', 2)]) === []
+    && $auKeys([$auM('908567020', 'TFMR,UNIT SUB,1.5MVA,13.8KV', 1)], []) === ['307020106', '308020204', '309020001', '102000002']
+    && $auKeys([$auM('08111005', 'CABLE,PWR,600V/1KV,AL,4C,70MM2', 100)], [], [], 2026, '401') === []
+    && $auKeys([$auM('08111005', 'CABLE,PWR,600V/1KV,AL,4C,70MM2', 100), $auM('8111006', 'CABLE,PWR,600V/1KV,AL,4C,185MM2', 50)], []) === ['304010101']
+    && $auKeys([$auM('999', 'CABLE,PWR,15KV,AL,3C,240', 10)], [$auB('304010202', 10)]) === [],
+    'V-42: quantity of base / installation, presence of earthing / survey / laying, replacement covers a unit, meter orders skip LV laying');
+$auCat = ['307010101' => ['ids' => [439], 'code_2021' => '308010101'], '308010101' => ['ids' => [453], 'code_2021' => '309010101'],
+    '309010001' => ['ids' => [570], 'code_2021' => '310010001']];
+$au2021 = $auKeys([$auM('8312027', 'PILLAR,STL,400A', 2)], [$auB('308010101', 2), $auB('310010001', 2), $auB('102000002', 2)], $auCat, 2021);
+$au2021Linked = $auKeys([$auM('8312027', 'PILLAR,STL,400A', 2)], [['item_code' => '308010101', 'quantity' => 2, 'contract_item_id' => 439],
+    ['item_code' => '309010101', 'quantity' => 2, 'contract_item_id' => 453], $auB('310010001', 2), $auB('102000002', 2)], $auCat, 2021);
+assertTrue($au2021 === ['309010101'] && $au2021Linked === [],
+    'V-42 on 2021: «308010101» is the 2021 pillar base, never counted as its installation, and the finding names the 2021 installation code (' . json_encode([$au2021, $au2021Linked]) . ')');
+// review of de5b017: false blocks on other cable / pillar forms, and net quantity per material
+$auQuad = [$auM('908112120', 'CABLE,PWR,600V/1KV,QUADRUPLEX,3X120MM2', 100)];
+$auOne = [$auM('908111001', 'CABLE,PWR,600V/1KV,CU,1C,35MM2,XLPE', 40)];
+$auMv = [$auM('999', 'CABLE,PWR,15KV,CU,1C,300MM2', 10)];
+assertTrue($auKeys($auQuad, []) === ['204010101'] && $auKeys($auQuad, [$auB('204010101', 100)]) === []
+    && $auKeys($auQuad, [$auB('505010001', 100)], [], 2026, '401') === [] && $auKeys($auQuad, [$auB('505010002', 100)], [], 2026, '801') === []
+    && $auKeys($auOne, []) === ['304010103'] && $auKeys($auOne, [$auB('304010103', 40)]) === []
+    && $auKeys($auMv, [$auB('304010204', 10)]) === []
+    && $auKeys([$auM('8113005', 'CABLE,PWR,15KV,CU,1C,50/16MM2', 48)], [$auB('304040101', 48)]) === []
+    && $auKeys([$auM('8111006', 'CABLE,PWR,600V/1KV,AL,4C,185MM2', 20)], [$auB('204010201', 20)]) === [],
+    'V-42: overhead, single-core, on-support and transformer-feeder laying items cover their cable');
+assertTrue($auKeys([$auM('908312010', 'PILLAR,FIBERGLASS,400A', 1)], [$auB('308010102', 1), $auB('309010001', 1), $auB('102000002', 1)]) === [],
+    'V-42: a fibre pillar does not require a separate base');
+assertTrue($auKeys([$auM('908321125', 'SRMU,SF6,13.8KV,400A', 1)], []) === ['307020101', '308020101', '309020001', '102000002'],
+    'V-42: SRMU forms are ring main units');
+$auSplit = [$auM('8312027', 'PILLAR,STL,400A', 40), $auM('08312027', 'PILLAR,STL,400A', -8)];
+assertTrue($auKeys($auSplit, [$auB('307010101', 32), $auB('308010101', 32), $auB('309010001', 1), $auB('102000002', 1)]) === []
+    && array_column(\MiPro\RulesEngine::missingExecutionItems($auSplit, [$auB('307010101', 31)], [], 2026, '430'), 'qty') === [1.0, 32.0, 32.0, 32.0]
+    && $auKeys([$auM('8111007', 'CABLE,PWR,600V/1KV,AL,4C,300MM2', 50), $auM('8111007', 'CABLE,PWR,600V/1KV,AL,4C,300MM2', -50)], []) === [],
+    'V-42: issue and return rows of one material are summed before anything is asked for');
+// a screen-read row with an Arabic description is recognised through the SEC catalog description of its code
+$pdo->beginTransaction();
+$pdo->exec("UPDATE wo_materials SET description = 'مادة من شاشة' WHERE work_order_id = 172 AND material_code LIKE '%8312027'");
+$pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '308010101'");
+$auArabic = $auV42();
+$pdo->rollBack();
+$auEngine->evaluate(172);
+assertTrue(isset($auArabic['V-42:308010101:32']), 'V-42: the pillar is still seen when its row has an Arabic description (' . json_encode($auArabic) . ')');
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id = 'V-42' AND severity = 'block_approve' AND is_active = 1")->fetchColumn() === 1,
+    'V-42 is registered as block_approve');
+echo "PASS [Suite AU - B-007 + V-42]: 172 = 1,140,222.74 / 77,358.56, issued equipment and cables must have their items, the held cable blocks until decided.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)

@@ -105,7 +105,9 @@ $pendingSteps = @(
     # batch 4 (owner 2026-12-08): take back the owner's trial on live, then 023 restores the link statuses from the seed
     # file - 024 must stay before 023 here (023 alone cannot restore rows the trial marked as confirmed)
     'database\migrations\024_revert_owner_test_2026_12_08.php',
-    'database\migrations\023_seed_material_links_csv.php'
+    'database\migrations\023_seed_material_links_csv.php',
+    # batch 5 (B-007, owner 2026-12-08): the missing items of order 172 + rule V-42 - its --dry-run runs in 2d only
+    'database\migrations\025_b007_order172_missing_items.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -131,7 +133,8 @@ $pendingSteps = @(
 #   removed from this list - the clone carries them, so they only re-run for idempotency. Their first-apply dry-runs on
 #   the clone stay recorded in docs\reports\migration01*_mipro_test_dryrun.md.
 #   Batch 3 was applied to live mi_pro on 2026-12-07 23:39 (docs\reports\batch3_mi_pro_apply.md): 020 and 021 are removed.
-$notYetLive = @('database\migrations\024_revert_owner_test_2026_12_08.php', 'database\migrations\023_seed_material_links_csv.php')
+#   Batch 4 was applied to live mi_pro on 2026-12-08 02:50 (docs\reports\batch4_mi_pro_apply.md): 024 and 023 are removed.
+$notYetLive = @('database\migrations\025_b007_order172_missing_items.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
