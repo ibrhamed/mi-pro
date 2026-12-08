@@ -34,6 +34,10 @@
 #   5. scripts\recalc_all.php --apply (same gates; a gate on 172 needs -Reasons with expected_before / expected_after)
 #   -HorusFile is a batch-1 parameter only (batches 2 and 3 read no review file).
 #
+# Batch 5 (B-007, owner 2026-12-08), same frame, one step: migration 025 (order 262089911: add 307020105 x9 and
+#   308010101 x32, 102000002 54 -> 50, archive the two unreferenced lab lines; rule V-42 registered). GATE money: 172 =
+#   1,099,215.74 / 74,248.06 -> 1,140,222.74 / 77,358.56; GATE scope: no other order changes totals or status.
+#
 # Batch 4 (owner 2026-12-08), same frame: migration 024 (archive the 6 BOQ rows + 3 site answers the owner added while
 #   trying the site, clear the link confirmations) then 023 again (link statuses from the seed file). GATE money: 4 =
 #   4,579,686.02 / 549,548.19 -> 4,573,114.02 / 548,773.69; 172 unchanged at 1,099,215.74 / 74,248.06. GATE scope.
@@ -78,7 +82,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4')]
+    [ValidateSet('1', '2', '3', '4', '5')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -106,7 +110,7 @@ $confirmText = 'APPLY-MI_PRO'
 $horusWo  = '262089911'
 $horusSha = '7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d'
 
-if (-not $Batch) { throw 'Choose -Batch 1, 2, 3 or 4.' }
+if (-not $Batch) { throw 'Choose -Batch 1, 2, 3, 4 or 5.' }
 $usesHorusFile = ($Batch -eq '1')   # batches 2 / 3 read no review file (the -HorusFile parameter is ignored)
 if (-not $Mode) { throw 'Choose -Mode dryrun or -Mode apply.' }
 if ($Mode -eq 'apply' -and $Confirm -cne $confirmText) {
@@ -154,7 +158,7 @@ $dbTag = $targetDb.ToLower()
 $state = [ordered]@{
     mode = $Mode; db = $targetDb; source_db = $liveDb; cloned_at = $null
     title = $(if ($Mode -eq 'apply') { "Batch $Batch - apply on the live DB" } else { "Batch $Batch - dry run on a fresh copy of the live DB ($copyDb)" })
-    steps_source = $(if ($Batch -eq '4') { 'Batch 4 steps (scripts\apply_batch.ps1): migration 024 (take back the owner trial of 2026-12-08 on 252042997 and the link confirmations), migration 023 re-run (link statuses from the seed file).' } elseif ($Batch -eq '3') { 'Batch 3 steps (scripts\apply_batch.ps1): migration 020 (earthing site questions + the owner answers on order 262089911), migration 021 (archive the 2 unwanted lines of 252065378, #74 -> 2,576,651.26).' } elseif ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
+    steps_source = $(if ($Batch -eq '5') { 'Batch 5 steps (scripts\apply_batch.ps1): migration 025 (B-007: the missing items of order 262089911, 172 -> 1,140,222.74, and rule V-42).' } elseif ($Batch -eq '4') { 'Batch 4 steps (scripts\apply_batch.ps1): migration 024 (take back the owner trial of 2026-12-08 on 252042997 and the link confirmations), migration 023 re-run (link statuses from the seed file).' } elseif ($Batch -eq '3') { 'Batch 3 steps (scripts\apply_batch.ps1): migration 020 (earthing site questions + the owner answers on order 262089911), migration 021 (archive the 2 unwanted lines of 252065378, #74 -> 2,576,651.26).' } elseif ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
     focus_orders = $(if ($Batch -eq '1') { @(172, 74) } else { @(172, 74, 173, 4) })
     started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
     log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
@@ -312,6 +316,10 @@ try {
             @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
+    } elseif ($Batch -eq '5') {
+        $steps = @(
+            @{ name = 'migration 025'; file = 'database\migrations\025_b007_order172_missing_items.php'; args = @() }
+        )
     } elseif ($Batch -eq '4') {
         $steps = @(
             @{ name = 'migration 024'; file = 'database\migrations\024_revert_owner_test_2026_12_08.php'; args = @() },
@@ -339,7 +347,8 @@ try {
         elseif ($Batch -eq '3') { @(@{ id = 172; wo = '262089911'; totals = '1099961.74 / 74293.66'; changedBy = 'migration 020'; then = '1099215.74 / 74248.06' },
             @{ id = 74; wo = '252065378'; totals = '2577353.26 / 307601.85'; changedBy = 'migration 021'; then = '2576651.26 / 307523.85' }) }
         elseif ($Batch -eq '4') { @(@{ id = 4; wo = '252042997'; totals = '4579686.02 / 549548.19'; changedBy = 'migration 024'; then = '4573114.02 / 548773.69' },
-            @{ id = 172; wo = '262089911'; totals = '1099215.74 / 74248.06'; changedBy = ''; then = '' }) } else { @() })
+            @{ id = 172; wo = '262089911'; totals = '1099215.74 / 74248.06'; changedBy = ''; then = '' }) }
+        elseif ($Batch -eq '5') { @(@{ id = 172; wo = '262089911'; totals = '1099215.74 / 74248.06'; changedBy = 'migration 025'; then = '1140222.74 / 77358.56' }) } else { @() })
     $readTotal = {
         param([int]$oid)
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })

@@ -741,6 +741,15 @@ final class RulesEngine
                 implode(' · ', array_slice($v47, 0, 6)) . (count($v47) > 6 ? '…' : '') . '. اتساب زي ما المستخدم عدّله؛ راجعه في «بيان الأعمال».', 2);
         }
 
+        // V-42 (RN-039 F-10, owner B-007 — blocks): issued equipment without its execution items, or issued cable without
+        // its laying item. One finding per missing item; a recorded decision «V-42:<item>» closes that item only.
+        foreach (self::missingExecutionItems($materials, $boqItems, $this->v42Catalog(), $priceYear, $woType) as $v42) {
+            $v42Code = 'V-42:' . $v42['key'];
+            if (!isset($decidedRules[$v42Code])) {
+                $addFinding($v42Code, 'error', 'مادة مصروفة من غير بند تنفيذها', $v42['message'], 5);
+            }
+        }
+
         $score = max(0, min(100, $score));
 
         // Persist warnings and score (inside the caller's transaction when one is open, e.g. migration 011)
@@ -1726,6 +1735,185 @@ final class RulesEngine
                 . ' (سعر ' . $n($m['engine_contractor']) . ')';
         }
         return $out;
+    }
+
+    /** V-42: SAP cable material => laying item (2026 list code). 8113004 is 15KV 3C 70 (UDS materials manual). */
+    private const V42_CABLE_ITEMS = [
+        '8111005' => '304010101', '8111006' => '304010101', '8111007' => '304010102',
+        '8113004' => '304010201', '8113005' => '304010203', '8113010' => '304010202', '8114004' => '304010202',
+    ];
+
+    /**
+     * V-42: ground equipment => base and installation items (2026 list codes); `replace` = replacement items, each of
+     * which covers one issued unit (no new base / installation for it).
+     */
+    private const V42_EQUIPMENT = [
+        'pillar_steel'  => ['label' => 'لوحة توزيع فرعية حديد', 'base' => '307010101', 'install' => '308010101', 'earth' => 'pillar', 'replace' => ['308010201']],
+        'pillar_fiber'  => ['label' => 'لوحة توزيع فرعية ألياف', 'base' => '307010102', 'install' => '308010102', 'earth' => 'pillar', 'replace' => ['308010201', '308010202', '308010205']],
+        'rmu'           => ['label' => 'وحدة حلقية RMU', 'base' => '307020101', 'install' => '308020101', 'earth' => 'ground', 'replace' => ['308020301']],
+        'station'       => ['label' => 'محطة وحدة حتى 1000', 'base' => '307020105', 'install' => '308020203', 'earth' => 'ground', 'replace' => ['308020403', '308020404', '308020406']],
+        'station_large' => ['label' => 'محطة وحدة أكبر من 1000', 'base' => '307020106', 'install' => '308020204', 'earth' => 'ground', 'replace' => ['308020403', '308020405', '308020406']],
+    ];
+
+    /** V-42: any one of the earthing items of the group satisfies it (per site: presence, not quantity). */
+    private const V42_EARTHING = [
+        'pillar' => ['309010001', '309010002'],
+        'ground' => ['309020001', '309020002', '309020004', '309020005'],
+    ];
+
+    private const V42_SURVEY = '102000002';
+
+    /** @return array<string, array{ids:list<int>, code_2021:string}> every catalog item V-42 may ask for, by 2026 code */
+    private function v42Catalog(): array
+    {
+        $codes = array_values(self::V42_CABLE_ITEMS);
+        foreach (self::V42_EQUIPMENT as $e) {
+            array_push($codes, $e['base'], $e['install'], ...$e['replace']);
+        }
+        array_push($codes, self::V42_SURVEY, ...self::V42_EARTHING['pillar'], ...self::V42_EARTHING['ground']);
+        $codes = array_values(array_unique($codes));
+        $st = $this->pdo->prepare('SELECT id, item_code, code_2021 FROM contract_items WHERE item_code IN (' . implode(',', array_fill(0, count($codes), '?')) . ')');
+        $st->execute($codes);
+        $out = [];
+        foreach ($st->fetchAll() as $c) {
+            $k = (string)$c['item_code'];
+            $out[$k]['ids'][] = (int)$c['id'];
+            $out[$k]['code_2021'] = trim((string)($c['code_2021'] ?? ''));
+        }
+        return $out;
+    }
+
+    /**
+     * V-42 (pure). Materials with net_qty > 0 only. Equipment is read from the SEC catalog description forms («PILLAR,»
+     * / «RMU,» / «SWGR,… RMU» / «TFMR,U/S»), so a base, a fuse or a CPT set is never counted as a unit. Base and
+     * installation are compared by quantity; earthing, survey and cable laying by presence.
+     *
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<string, array{ids:list<int>, code_2021:string}> $catalog
+     * @return list<array{key:string, message:string}>
+     */
+    public static function missingExecutionItems(array $materials, array $boqItems, array $catalog, int $priceYear, string $woType): array
+    {
+        $yearCode = static fn(string $c): string => $priceYear === 2021 && ($catalog[$c]['code_2021'] ?? '') !== '' ? $catalog[$c]['code_2021'] : $c;
+        // a BOQ row is the item when it is linked to its catalog row, or (unlinked) carries its code of the order's year
+        $has = static function (string $c) use ($boqItems, $catalog, $yearCode): float {
+            $sum = 0.0;
+            foreach ($boqItems as $b) {
+                $cid = (int)($b['contract_item_id'] ?? 0);
+                $same = $cid > 0 ? in_array($cid, $catalog[$c]['ids'] ?? [], true) : trim((string)($b['item_code'] ?? '')) === $yearCode($c);
+                $sum += $same ? (float)($b['quantity'] ?? 0) : 0.0;
+            }
+            return round($sum, 3);
+        };
+        $n = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+
+        $units = [];   // equipment kind => issued quantity
+        $unitMats = []; // equipment kind => material codes
+        $cables = [];  // laying item => [material code => quantity]
+        $mvCables = []; // unknown 15KV cable codes: any MV laying item covers them
+        $lvCables = [];
+        foreach ($materials as $m) {
+            $net = (float)($m['net_qty'] ?? 0);
+            if ($net <= 0) {
+                continue;
+            }
+            $mc = ltrim(trim((string)($m['material_code'] ?? '')), '0');
+            $desc = strtoupper(trim((string)($m['description'] ?? '')));
+            if (isset(self::V42_CABLE_ITEMS[$mc])) {
+                $item = self::V42_CABLE_ITEMS[$mc];
+                $cables[$item][$mc] = ($cables[$item][$mc] ?? 0.0) + $net;
+                continue;
+            }
+            if (preg_match('#^CABLE,PWR,15KV#', $desc) === 1) {
+                $mvCables[$mc] = ($mvCables[$mc] ?? 0.0) + $net;
+                continue;
+            }
+            if (preg_match('#^CABLE,PWR,600V/1KV#', $desc) === 1) {
+                $lvCables[$mc] = ($lvCables[$mc] ?? 0.0) + $net;
+                continue;
+            }
+            $kind = null;
+            if (preg_match('#^PILLAR,#', $desc) === 1) {
+                $kind = SmartSuggestionEngine::isFiberPillar($desc) ? 'pillar_fiber' : 'pillar_steel';
+            } elseif (preg_match('#^(RMU,|SWGR,[^,]*\bRMU\b)#', $desc) === 1) {
+                $kind = 'rmu';
+            } elseif (preg_match('#^TFMR,\s*(U/S|UNIT SUB)#', $desc) === 1) {
+                $kind = SmartSuggestionEngine::isLargeStation($desc) ? 'station_large' : 'station';
+            }
+            if ($kind !== null) {
+                $units[$kind] = ($units[$kind] ?? 0.0) + $net;
+                $unitMats[$kind][$mc] = true;
+            }
+        }
+
+        $out = [];
+        $replaceUsed = []; // a replacement item covers one unit only, once across the kinds that share it
+        $needEarth = [];
+        $surveyFor = 0.0;
+        foreach (self::V42_EQUIPMENT as $kind => $e) {
+            $issued = $units[$kind] ?? 0.0;
+            if ($issued <= 0) {
+                continue;
+            }
+            $new = $issued;
+            foreach ($e['replace'] as $r) {
+                $take = min($new, max(0.0, $has($r) - ($replaceUsed[$r] ?? 0.0)));
+                $replaceUsed[$r] = ($replaceUsed[$r] ?? 0.0) + $take;
+                $new -= $take;
+            }
+            if ($new <= 0.0005) {
+                continue;
+            }
+            $mats = implode('، ', array_map('strval', array_keys($unitMats[$kind])));
+            foreach (['base' => 'القاعدة', 'install' => 'التركيب'] as $part => $partLabel) {
+                $q = $has($e[$part]);
+                if ($q + 0.0005 < $new) {
+                    $out[] = ['key' => $e[$part], 'message' => "{$e['label']} ({$mats}): المطلوب {$n($new)} وبند {$partLabel} " . $yearCode($e[$part]) . ' فيه ' . $n($q) . '. ضيف البند أو سجّل قرارًا بالسبب.'];
+                }
+            }
+            $needEarth[$e['earth']][] = $e['label'] . ' ×' . $n($new);
+            $surveyFor += $new;
+        }
+        foreach ($needEarth as $group => $labels) {
+            $codes = self::V42_EARTHING[$group];
+            if (array_sum(array_map($has, $codes)) <= 0) {
+                $out[] = ['key' => $codes[0], 'message' => implode('، ', $labels) . ': مفيش بند تأريض (' . implode(' / ', array_map($yearCode, $codes)) . '). ضيف البند أو سجّل قرارًا بالسبب.'];
+            }
+        }
+        if ($surveyFor > 0 && $has(self::V42_SURVEY) <= 0) {
+            $out[] = ['key' => self::V42_SURVEY, 'message' => 'معدات أرضية متصرفة (' . $n($surveyFor) . ') ومفيش بند الرفع المساحي ' . $yearCode(self::V42_SURVEY) . '. ضيف البند أو سجّل قرارًا بالسبب.'];
+        }
+
+        foreach (self::V42_CABLE_ITEMS as $item) {
+            if (!isset($cables[$item])) {
+                continue;
+            }
+            // meter orders (401 / 801) never bill the LV laying item 304010101 (V-30)
+            if (!($item === '304010101' && in_array($woType, ['401', '801'], true)) && $has($item) <= 0) {
+                $parts = [];
+                foreach ($cables[$item] as $mc => $q) {
+                    $parts[] = $mc . ' (' . $n((float)$q) . ' م)';
+                }
+                $out[] = ['key' => $item, 'message' => 'كابل مصروف ' . implode('، ', $parts) . ' ومفيش بند تمديده ' . $yearCode($item) . '. ضيف البند أو سجّل قرارًا بالسبب.'];
+            }
+            unset($cables[$item]); // each laying item once, even when two materials map to it
+        }
+        $families = [
+            ['cables' => $mvCables, 'items' => ['304010201', '304010202', '304010203'], 'label' => 'ج.متوسط', 'skip' => false],
+            ['cables' => $lvCables, 'items' => ['304010101', '304010102'], 'label' => 'ج.منخفض', 'skip' => in_array($woType, ['401', '801'], true)],
+        ];
+        foreach ($families as $f) {
+            if ($f['cables'] !== [] && !$f['skip'] && array_sum(array_map($has, $f['items'])) <= 0) {
+                $out[] = ['key' => $f['items'][0], 'message' => "كابل {$f['label']} مصروف (" . implode('، ', array_map('strval', array_keys($f['cables']))) . ') ومفيش أي بند تمديد له. ضيف البند أو سجّل قرارًا بالسبب.'];
+            }
+        }
+        // one finding per item (a decision is recorded per item)
+        $byKey = [];
+        foreach ($out as $o) {
+            $byKey[$o['key']] = isset($byKey[$o['key']]) ? ['key' => $o['key'], 'message' => $byKey[$o['key']]['message'] . ' · ' . $o['message']] : $o;
+        }
+        return array_values($byKey);
     }
 
     /**
