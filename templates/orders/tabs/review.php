@@ -702,7 +702,6 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             <span class="badge <?= !empty($ppc['ok']) ? 'badge-approved' : 'badge-error' ?>"><?= !empty($ppc['ok']) ? '✓ سليم' : 'يحتاج مراجعة' ?></span>
                         </div>
                     <?php endforeach; ?>
-                    <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">بيان الأعمال للطباعة ↗</a>
                 </div>
             </details>
         <?php endif; ?>
@@ -716,7 +715,8 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                         <li><?= Security::e((string)$poLine) ?></li>
                     <?php endforeach; ?>
                 </ol>
-                <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">حزمة النماذج الكاملة ↗</a>
+                <!-- owner 2026-12-08 (قاعدة البساطة): the print / full-pack links live once, in tab «التسليم والسجل» -->
+                <span class="form-hint">الطباعة وتنزيل الحزمة من تبويب «التسليم والسجل».</span>
             </details>
         <?php endif; ?>
 

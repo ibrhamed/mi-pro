@@ -93,7 +93,7 @@ $tabs = [
     'boq'         => ['title' => 'المقايسة', 'count' => count($boqItems)],
     'materials'   => ['title' => 'موازنة المواد', 'count' => count($materials) + count($sapMatched)],
     'review'      => ['title' => 'المراجعة', 'count' => $errorCount + $warnCount], // RN-045: information is not counted as an exception
-    'certificate' => ['title' => 'شهادة المقايسة', 'count' => null],
+    // owner 2026-12-08: «شهادة المقايسة» merged into «المقايسة» (its OLAP row + «طباعة الشهادة» live in tabs/boq.php)
     'form155'     => ['title' => 'نموذج 155', 'count' => $missing155 > 0 ? $missing155 : null], // missing documents only
     'log'         => ['title' => 'التسليم والسجل', 'count' => null],
 ];
@@ -167,8 +167,6 @@ $prePrintChecks = $prePrintChecks ?? [];
             <?php require __DIR__ . '/tabs/boq.php'; ?>
         <?php elseif ($activeTab === 'materials'): ?>
             <?php require __DIR__ . '/tabs/materials.php'; ?>
-        <?php elseif ($activeTab === 'certificate'): ?>
-            <?php require __DIR__ . '/tabs/certificate.php'; ?>
         <?php elseif ($activeTab === 'form155'): ?>
             <?php require __DIR__ . '/tabs/form155.php'; ?>
         <?php else: ?>

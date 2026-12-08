@@ -70,9 +70,7 @@ $canApproveNow = !$isLocked && $approveBlockers === 0 && empty($rn061Markers['ha
             <?php endif; ?>
         <?php endif; ?>
     </div>
-    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
-        <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank">تصدير PDF (نفس الفريم)</a>
-        <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">تصدير XLSX</a>
-    </div>
+    <!-- owner 2026-12-08 (قاعدة البساطة): PDF / XLSX were repeated under every frame tab; each export has one place now —
+         tab «التسليم والسجل» (ملفات التسليم) -->
 </div>
 <?php endif; ?>

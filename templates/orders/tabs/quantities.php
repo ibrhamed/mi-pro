@@ -346,9 +346,9 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                     <?= Security::csrfField() ?>
                     <div class="section-toolbar" style="margin-bottom:0.7rem;">
                         <div>
-                            <span class="form-hint">أدخل الكميات المنفذة فقط واضغط «إضافة إلى بيان الأعمال» ليتم تسعيرها تلقائياً من كتالوج العقد.</span>
+                            <span class="form-hint">أدخل الكميات المنفذة فقط واضغط «أضف البنود اليدوية إلى بيان الأعمال» ليتم تسعيرها تلقائياً من كتالوج العقد.</span>
                         </div>
-                        <button type="submit" class="btn btn-secondary btn-sm">إضافة إلى بيان الأعمال</button>
+                        <button type="submit" class="btn btn-secondary btn-sm">أضف البنود اليدوية إلى بيان الأعمال</button>
                     </div>
                     <div class="form-grid-4">
                         <div class="form-group"><label class="form-label">حفرية دقيقة LV (301020001)</label><input class="input" type="text" inputmode="decimal" step="0.01" min="0" name="extra_301020001" placeholder="متر" dir="ltr"></div>
@@ -403,7 +403,7 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                 <?php if ($qtyRows !== [] && !$isLocked): ?>
                     <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/quantities/sync-boq')) ?>" style="margin:0;">
                         <?= Security::csrfField() ?>
-                        <button type="submit" class="btn btn-secondary btn-sm">ترحيل إلى بيان الأعمال</button>
+                        <button type="submit" class="btn btn-secondary btn-sm">رحّل سطور الحصر إلى بيان الأعمال</button>
                     </form>
                 <?php endif; ?>
             </div>

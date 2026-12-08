@@ -2605,11 +2605,13 @@ $alFeatOk['apply_one'] = $alOne->length > 0;
 foreach ($alOne as $alF) {
     $alFeatOk['apply_one'] = $alFeatOk['apply_one'] && $alFolded($alF);
 }
-$alPre = $alX->query('//details[@id="rn040-preprint"]//a[contains(@href, "/orders/' . $alUi . '/export/print")]');
+// owner 2026-12-08 (قاعدة البساطة): every export has ONE place — tab «التسليم والسجل»; the review folds keep their
+// checks / file order but no export link
+$alPre = $alX->query('//details[@id="rn040-preprint"]');
 $alPkg = $alX->query('//details[@id="rn040-package-order"]');
 $alFeatOk['preprint'] = $alPre->length === 1 && $alX->query('//details[@id="rn040-preprint"]//div[contains(@class, "check-row")]')->length === 6;
-$alFeatOk['package'] = $alPkg->length === 1 && $alX->query('.//li', $alPkg->item(0))->length === count(\MiPro\SubmissionPackDataBuilder::packageOrderForType('430'))
-    && $alX->query('.//a[contains(@href, "/orders/' . $alUi . '/export/full-pack")]', $alPkg->item(0))->length === 1;
+$alFeatOk['package'] = $alPkg->length === 1 && $alX->query('.//li', $alPkg->item(0))->length === count(\MiPro\SubmissionPackDataBuilder::packageOrderForType('430'));
+$alFeatOk['no_export_on_review'] = $alX->query('//div[contains(@class, "tab-panel")]//a[contains(@href, "/export/")]')->length === 0;
 $alBtn1 = $alVisibleButtons($alX);
 $pdo->prepare('DELETE FROM wo_rule_recalc_proposals WHERE id = :id')->execute([':id' => $alPropId]);
 $pdo->prepare('DELETE FROM wo_qty_calc_rows WHERE work_order_id = :id')->execute([':id' => $alUi]);
@@ -3140,12 +3142,14 @@ assertTrue(!$amTmBlue['has_red'] && !$amTmBlue['has_amber'] && in_array('blue', 
 $amTplDef = (string)file_get_contents($root . '/templates/orders/partials/frame_checks.php');
 assertTrue(!str_contains($amTplDef, 'foreach') && !str_contains($amTplDef, '306010') && !str_contains($amTplDef, '0.02')
     && !str_contains((string)file_get_contents($root . '/templates/orders/show.php'), '$_GET')
-    && str_contains((string)file_get_contents($root . '/public/index.php'), "'materials', 'certificate', 'form155', 'log']"),
-    'review H2 / M1: frame_checks.php computes nothing; certificate / form155 are allowed tabs of the router');
+    && str_contains((string)file_get_contents($root . '/public/index.php'), "'materials', 'form155', 'log']")
+    && !str_contains((string)file_get_contents($root . '/templates/orders/show.php'), "'certificate'"),
+    'review H2 / M1: frame_checks.php computes nothing; form155 is an allowed tab of the router; «شهادة المقايسة» is no tab any more (merged into «المقايسة», owner 2026-12-08)');
 // the five frame tabs of the real orders 172 and #4: HTTP 200, the requested frame, no PHP diagnostics
 $amPhpErr = '#(Fatal error|Parse error|Uncaught |<b>(Warning|Notice|Deprecated)</b>|(Warning|Notice|Deprecated): [^<\n]+ in [^<\n]+\.php)#';
+// owner 2026-12-08: «شهادة المقايسة» merged into «المقايسة» — an old ?tab=certificate link lands on the BOQ frame
 $amTitles = ['boq' => 'المقايسة الفعلية — موازنة الاعمال', 'materials' => 'قائمة المواد (Material List) - موازنة المواد', 'quantities' => 'نموذج أعمال الحفريات — حساب الكميات',
-    'certificate' => 'شهادة المقايسة — شهادة إنجاز الأعمال', 'form155' => 'نموذج 155 — إقرار المقاول وموازنة الاستشاري'];
+    'certificate' => 'المقايسة الفعلية — موازنة الاعمال', 'form155' => 'نموذج 155 — إقرار المقاول وموازنة الاستشاري'];
 $amTabBad = [];
 foreach ([172, 4] as $amRid) {
     foreach ($amTitles as $amTab => $amTitle) {
@@ -3159,7 +3163,15 @@ foreach ([172, 4] as $amRid) {
         $amTabBad[] = $amRid . ':print:' . $amR['code'];
     }
 }
-assertTrue($amTabBad === [], 'track-ui frames: the five tabs + the printout of orders 172 and #4 answer 200 with no PHP error (' . implode(', ', $amTabBad) . ')');
+assertTrue($amTabBad === [], 'track-ui frames: the four frame tabs (+ the old ?tab=certificate link → BOQ) + the printout of orders 172 and #4 answer 200 with no PHP error (' . implode(', ', $amTabBad) . ')');
+// the merged BOQ tab: the OLAP row of the old certificate tab + exactly one «طباعة الشهادة»; the frame footer has no export
+$amBoq172 = hReq($baseUrl . '/orders/172?tab=boq', $amCk)['body'];
+$amOlap172 = $pdo->query("SELECT o.wo_status FROM olap_work_orders o JOIN work_orders w ON w.wo_number = o.wo_number AND w.id = 172 LIMIT 1")->fetchColumn();
+assertTrue(substr_count($amBoq172, '/orders/172/export/certificate') === 1 && str_contains($amBoq172, 'طباعة الشهادة')
+    && str_contains($amBoq172, 'حالة الأمر في الموقف (أولاب)') && ($amOlap172 === false || str_contains($amBoq172, (string)$amOlap172))
+    && preg_match('#<div class="rn061-action-bar no-print">.*?/export/#su', $amBoq172) !== 1
+    && !str_contains($amBoq172, '?tab=certificate'),
+    'owner 2026-12-08: «المقايسة» carries the OLAP row + one «طباعة الشهادة»; no «شهادة المقايسة» tab; no export in the frame footer');
 // on screen and in print: the service markers; «اعتمد» of the frame footer locked by an open amber / red, not by blue
 // the M3 recalc_all --apply above put the blue order's LV line back to the trench length: set the 10 m gap again
 $pdo->prepare("UPDATE wo_boq_items SET quantity = 90 WHERE work_order_id = :id AND item_code = '301010101'")->execute([':id' => $am1]);
@@ -4293,7 +4305,14 @@ assertTrue($cert4['code'] === 200 && str_contains($cert4['body'], 'شهادة ا
 $wo74Qty = hReq($baseUrl . '/orders/74?tab=quantities', $admCk3);
 assertTrue($wo74Qty['code'] === 200 && str_contains($wo74Qty['body'], 'lab-tests/save') && str_contains($wo74Qty['body'], '2,576,651.26'), 'WO 252065378 (id=74) shows true 2021 submitted total 2,576,651.26 SAR & Lab Tests form');
 $wo74Log = hReq($baseUrl . '/orders/74?tab=log', $admCk3);
-assertTrue($wo74Log['code'] === 200 && str_contains($wo74Log['body'], '/export/form155') && str_contains($wo74Log['body'], '/export/certificate'), 'WO 252065378 (id=74) Tab 6 shows Form 155 & Certificate buttons');
+$wo74Boq = hReq($baseUrl . '/orders/74?tab=boq', $admCk3);
+$wo74One = true;
+foreach (['full-pack', 'xlsx', 'print', 'form155'] as $wo74Exp) {
+    $wo74One = $wo74One && substr_count($wo74Log['body'], '/orders/74/export/' . $wo74Exp . '"') === 1 && !str_contains($wo74Boq['body'], '/orders/74/export/' . $wo74Exp . '"');
+}
+assertTrue($wo74Log['code'] === 200 && $wo74Boq['code'] === 200 && $wo74One && !str_contains($wo74Log['body'], '/export/certificate')
+    && substr_count($wo74Boq['body'], '/orders/74/export/certificate"') === 1,
+    'WO 252065378 (id=74): each export has one place — Tab 6 «ملفات التسليم» (full-pack / Excel / PDF / Form 155, once each), «طباعة الشهادة» on tab «المقايسة»');
 @unlink($admCk3);
 
 echo "PASS [Suite K - Lab Tests, Form 155, Certificate & Quick Modal]: Lab pricing (1,648.00 SAR), Form 155, Certificate parity ({$expectedGrand} SAR), WO 252065378 (2,576,651.26 SAR), and Quick Create Modal verified.\n";
