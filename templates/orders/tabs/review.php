@@ -604,25 +604,10 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     }
                 }
                 ?>
-                <details class="rn040-fold">
-                    <summary>قائمة تدقيق حزمة ما قبل إجراء 155 (23 مستنداً — <span class="num"><?= Security::e($appReady) ?>/<?= Security::e($appTotal) ?></span> مكتمل)</summary>
-                    <div class="table-wrap" style="margin-top:0.55rem;">
-                        <table class="table rn040-compact-table">
-                            <thead><tr><th style="width:40px;">م</th><th>المستند</th><th>الحالة</th><th>ملاحظة</th></tr></thead>
-                            <tbody>
-                                <?php foreach ($pre155Audit as $p155): ?>
-                                    <?php $pBadge = empty($p155['applicable']) ? 'badge-neutral' : (!empty($p155['ready']) ? 'badge-approved' : 'badge-review'); ?>
-                                    <tr>
-                                        <td class="num"><?= Security::e($p155['num']) ?></td>
-                                        <td><?= Security::e($p155['label']) ?></td>
-                                        <td><span class="badge <?= $pBadge ?>"><?= Security::e($p155['status']) ?></span></td>
-                                        <td class="form-hint"><?= Security::e($p155['note']) ?></td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                </details>
+                <p class="form-hint" style="margin:0.5rem 0 0;">
+                    قائمة تدقيق حزمة ما قبل إجراء 155: <span class="num"><?= Security::e($appReady) ?>/<?= Security::e($appTotal) ?></span> مكتمل —
+                    <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=form155')) ?>">افتح نموذج 155</a>
+                </p>
             <?php endif; ?>
         </section>
     </div>

@@ -200,19 +200,22 @@ final class TrenchCalcEngine
      *
      * @param array<int, array<string, mixed>> $rows
      * @return list<array{street_layer:string, soil_type:string, lv:int, mv:int, length_m:float, tile_width:?float,
-     *                    tile_type:string, curb_qty:string, use_paver:bool, protected_width:float, segments:int}>
+     *                    tile_type:string, curb_qty:string, use_paver:bool, protected_width:float, segments:int, ids:list<int>}>
      */
-    public static function formRows(array $rows): array
+    public static function formRows(array $rows, bool $effective = false): array
     {
         $groups = [];
         foreach (self::calcRows($rows) as $r) {
             $layer = (string)($r['street_layer'] ?? '');
             $earth = $layer === 'ترابي';
             $tileType = trim((string)($r['tile_type'] ?? ''));
-            if ($earth || ($tileType === '306020003' && $layer !== 'بلاط')) {
+            $tileWidth = (float)($r['tile_width'] ?? 0);
+            if ($effective) { // the editable screen: exactly what the quantities compute, nothing hidden
+                $tileType = self::tileComputes($r) ? $tileType : '';
+                $earth = false;
+            } elseif ($earth || ($tileType === '306020003' && $layer !== 'بلاط')) {
                 $tileType = '';
             }
-            $tileWidth = (float)($r['tile_width'] ?? 0);
             $cells = [
                 'street_layer'    => $layer,
                 'soil_type'       => (string)($r['soil_type'] ?? ''),
@@ -225,7 +228,8 @@ final class TrenchCalcEngine
                 'protected_width' => (float)($r['protected_width'] ?? 0),
             ];
             $key = (string)json_encode(array_values($cells), JSON_UNESCAPED_UNICODE);
-            $groups[$key] ??= $cells + ['length_m' => 0.0, 'segments' => 0];
+            $groups[$key] ??= $cells + ['length_m' => 0.0, 'segments' => 0, 'ids' => []];
+            $groups[$key]['ids'][] = (int)($r['id'] ?? 0);
             $groups[$key]['length_m'] = round($groups[$key]['length_m'] + (float)($r['length_m'] ?? 0), 3);
             $groups[$key]['segments']++;
         }
@@ -244,6 +248,29 @@ final class TrenchCalcEngine
         };
         $out = array_values($groups);
         usort($out, static fn(array $a, array $b): int => $rank($a) <=> $rank($b));
+        return $out;
+    }
+
+    /** A row's tile type produces a tile quantity: a type, and a width or a «بلاط» surface (see accumulate()). */
+    public static function tileComputes(array $row): bool
+    {
+        return trim((string)($row['tile_type'] ?? '')) !== ''
+            && ((float)($row['tile_width'] ?? 0) > 0 || (string)($row['street_layer'] ?? '') === 'بلاط');
+    }
+
+    /** @return array<int, array<string, true>> row id => the fields a user corrected on the frame (audit trail) */
+    public function userEditedFields(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT after_json FROM audit_events WHERE work_order_id = :wo AND event_type = :ev');
+        $stmt->execute([':wo' => $workOrderId, ':ev' => self::EDIT_AUDIT_EVENT]);
+        $out = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $json) {
+            foreach ((array)(json_decode((string)$json, true)['rows'] ?? []) as $id => $cells) {
+                foreach (array_keys((array)$cells) as $field) {
+                    $out[(int)$id][(string)$field] = true;
+                }
+            }
+        }
         return $out;
     }
 
@@ -390,6 +417,98 @@ final class TrenchCalcEngine
         $stmt = $this->pdo->prepare("UPDATE wo_trench_rows SET {$set} WHERE id = :id AND work_order_id = :wo");
         $stmt->execute($params);
         return $stmt->rowCount() > 0;
+    }
+
+    /** Audit event of a manual edit on the screen frame; the source importer never overwrites a row listed in it. */
+    public const EDIT_AUDIT_EVENT = 'data.trench_rows_edited';
+
+    /** The columns the excavation frame can change (RN-061 §1), with their on-screen names. */
+    public const EDITABLE_FIELDS = [
+        'street_layer'    => 'طبقة الشارع',
+        'soil_type'       => 'نوع التربة',
+        'lv_cables'       => 'عدد كابلات المنخفض',
+        'mv_cables'       => 'عدد كابلات المتوسط',
+        'length_m'        => 'الطول (م)',
+        'tile_width'      => 'عرض البلاط (م)',
+        'tile_type'       => 'نوع البلاط',
+        'use_paver'       => 'استخدام الفرادة',
+        'protected_width' => 'عرض الشارع المصان (م)',
+    ];
+
+    /**
+     * Applies the changed cells of the excavation frame to one row, or to every segment of a grouped row. Only the given
+     * fields change, every other column keeps its stored value. A list value must be one of the official form's lists
+     * (or the row's own stored value); a grouped row cannot set a length. Nothing is written unless every value is good.
+     * The caller holds the transaction, locks the order, recalculates and logs the audit event.
+     *
+     * @param array<int, int> $rowIds
+     * @param array<string, mixed> $changes field => typed value (EDITABLE_FIELDS)
+     * @return array{before: array<int, array<string, string>>, after: array<int, array<string, string>>} changed cells only
+     */
+    public function editTrenchRows(int $workOrderId, array $rowIds, array $changes): array
+    {
+        $changes = array_intersect_key($changes, self::EDITABLE_FIELDS);
+        $rowIds = array_values(array_unique(array_map('intval', $rowIds)));
+        $out = ['before' => [], 'after' => []];
+        if ($changes === [] || $rowIds === []) {
+            return $out;
+        }
+        if (count($rowIds) > 1 && array_key_exists('length_m', $changes)) {
+            throw new \InvalidArgumentException('الطول بيتعدّل لكل مقطع لوحده، مش للصف المجمّع.');
+        }
+        foreach (['lv_cables', 'mv_cables'] as $f) {
+            if (array_key_exists($f, $changes)) {
+                $changes[$f] = (string)(int)(Helpers::parseUserNumber($changes[$f], self::EDITABLE_FIELDS[$f], false, true) ?? 0);
+            }
+        }
+        foreach (['length_m', 'tile_width', 'protected_width'] as $f) {
+            if (array_key_exists($f, $changes)) {
+                $changes[$f] = number_format((float)(Helpers::parseUserNumber($changes[$f], self::EDITABLE_FIELDS[$f]) ?? 0), 2, '.', '');
+            }
+        }
+        if (array_key_exists('length_m', $changes) && (float)$changes['length_m'] <= 0) {
+            throw new \InvalidArgumentException('الطول (م) لازم يكون أكبر من صفر. لو المقطع مش موجود أرشِفه.');
+        }
+
+        $rows = [];
+        foreach ($this->listTrenchRows($workOrderId) as $r) {
+            $rows[(int)$r['id']] = $r;
+        }
+        $lists = ['street_layer' => self::STREET_LAYERS, 'soil_type' => self::SOIL_TYPES,
+            'tile_type' => array_map('strval', array_keys(self::TILE_TYPES)), 'use_paver' => ['0', '1']];
+        $plan = [];
+        foreach ($rowIds as $id) {
+            if (!isset($rows[$id])) {
+                throw new \InvalidArgumentException("صف الحفرية #{$id} مش موجود على الأمر ده.");
+            }
+            $row = $rows[$id];
+            $diff = [];
+            foreach ($changes as $f => $v) {
+                $v = (string)$v;
+                $old = (string)($row[$f] ?? '');
+                if (isset($lists[$f]) && $v !== $old && !in_array($v, $lists[$f], true)) {
+                    throw new \InvalidArgumentException('قيمة مش من قائمة «' . self::EDITABLE_FIELDS[$f] . "»: {$v}");
+                }
+                $numeric = !in_array($f, ['street_layer', 'soil_type', 'tile_type'], true);
+                if ($numeric ? abs((float)$old - (float)$v) > 0.0001 : $old !== $v) {
+                    $diff[$f] = $v;
+                }
+            }
+            // a stored type that computes nothing was shown as «بدون بلاط»: another cell must not switch it on
+            if ($diff !== [] && !array_key_exists('tile_type', $changes) && trim((string)($row['tile_type'] ?? '')) !== ''
+                && !self::tileComputes($row) && self::tileComputes(array_merge($row, $diff))) {
+                $diff['tile_type'] = '';
+            }
+            if ($diff !== []) {
+                $plan[$id] = $diff;
+            }
+        }
+        foreach ($plan as $id => $diff) {
+            $this->updateTrenchRow($workOrderId, $id, array_merge($rows[$id], $diff));
+            $out['before'][$id] = array_map('strval', array_intersect_key($rows[$id], $diff));
+            $out['after'][$id] = $diff;
+        }
+        return $out;
     }
 
     /**

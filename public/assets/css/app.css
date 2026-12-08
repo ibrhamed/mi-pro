@@ -1124,6 +1124,21 @@ input[type="file"].input::file-selector-button {
 .qty-fold { margin-bottom: 0.75rem; }
 .qty-fold > summary { cursor: pointer; font-weight: 700; color: var(--navy); padding: 0.25rem 0; }
 .qty-fold[open] > summary { margin-bottom: 0.75rem; }
+/* excavation frame: the cells are the editors (RN-061 §1) */
+.tf-table .tf-in { width: 100%; min-width: 3.2rem; font: inherit; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; padding: 0.15rem 0.1rem; text-align: center; }
+.tf-table select.tf-in { min-width: 5.5rem; border-color: #E2E8F0; background: #fff; text-align: right; }
+.tf-table input.tf-in { border-color: #E2E8F0; background: #fff; }
+.tf-table .tf-in:focus { border-color: var(--brand); outline: 2px solid var(--brand); outline-offset: -1px; }
+.tf-table tr.is-dirty > td { background: #FEF9C3; }
+.tf-table tr.tf-seg > td { background: #F8FAFC; }
+.tf-table tr.tf-seg.is-dirty > td { background: #FEF9C3; }
+.tf-table .tf-toggle { display: block; margin: 0.15rem auto 0; border: 0; background: none; color: var(--brand); cursor: pointer; font: inherit; font-size: 0.75rem; }
+.tf-table .tf-section { text-align: right; padding: 0.4rem 0.6rem; }
+.tf-meta-line { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: flex-start; font-size: 0.78rem; }
+.tf-meta-line form { margin: 0; }
+.tf-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; justify-content: space-between; margin: 0.6rem 0; }
+@media print { .tf-table .tf-in { border: 0 !important; background: transparent !important; -webkit-appearance: none; appearance: none; min-width: 0; } }
+
 .row-del > summary { list-style: none; cursor: pointer; }
 .row-del[open] > summary { margin-bottom: 0.3rem; }
 
