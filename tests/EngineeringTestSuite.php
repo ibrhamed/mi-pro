@@ -274,7 +274,7 @@ $acArchIds = static function (array $ids) use ($pdo): array {
 };
 $acOldGen = [2359, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367];
 $acTplIds = [2368, 2369, 2372, 2373];
-$acGen = $pdo->query("SELECT item_code, quantity, verification_state, notes FROM wo_boq_items WHERE work_order_id = 172 AND source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll();
+$acGen = $pdo->query("SELECT id, item_code, quantity, verification_state, verified_by, verified_at, notes FROM wo_boq_items WHERE work_order_id = 172 AND source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll();
 // Where the review of a trench-generated row of 172 comes from — never a review out of nowhere:
 //  - inherited (RN-016 item 3, migration 013 / the engine): notes start with «مؤكد بالمرجع: موروث من صف #…»;
 //  - carried (BoqRepository::carryReview, a later recalculation with the same item, quantity and price — e.g. the user
@@ -290,6 +290,17 @@ $acReviewTraced = static function (array $g) use ($pdo): bool {
     $qr->execute([':c' => (string)$g['item_code'], ':q' => (float)$g['quantity']]);
     if ($qr->fetchColumn()) {
         return true;
+    }
+    // confirmed by the user on the live screen with «اعتمد الكل» (BoqRepository::verifyAllAutoItems stamps verified_by /
+    // verified_at; audit boq.verify_all on the same order at that second) — e.g. 301010101 = 4,652 on 2026-12-08 14:45:06,
+    // after the owner included trench row 454 (5 m)
+    if (($g['verified_by'] ?? null) !== null && ($g['verified_at'] ?? null) !== null) {
+        $va = $pdo->prepare("SELECT 1 FROM audit_events WHERE work_order_id = 172 AND event_type = 'boq.verify_all'
+            AND actor_id = :u AND ABS(TIMESTAMPDIFF(SECOND, created_at, :t)) <= 2 LIMIT 1");
+        $va->execute([':u' => (int)$g['verified_by'], ':t' => (string)$g['verified_at']]);
+        if ($va->fetchColumn()) {
+            return true;
+        }
     }
     // rows carried before the fix (user recalculated 172 on live 2026-12-07 16:54) have the marker cut at 500 chars
     // after the dash: the row id is whole, and the archive lookup below still has to prove it
@@ -772,7 +783,7 @@ foreach ($pdo->query("SELECT row_json FROM wo_boq_items_archive WHERE work_order
 }
 $ad172Carry = true;
 // a changed row is reviewed only through the RN-016 inheritance (migration 013 / the engine: same source and rule)
-foreach ($pdo->query("SELECT item_code, quantity, verification_state, notes FROM wo_boq_items WHERE work_order_id = 172 AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll() as $g) {
+foreach ($pdo->query("SELECT item_code, quantity, verification_state, verified_by, verified_at, notes FROM wo_boq_items WHERE work_order_id = 172 AND source_ref LIKE 'توليد آلي بقواعد الحفريات%'")->fetchAll() as $g) {
     $adInherited = $acReviewTraced($g); // inherited (013) or carried on from an archived reviewed row (later recalculation)
     $ad172Carry = $ad172Carry && ((isset($ad172Arch[$g['item_code'] . '|' . round((float)$g['quantity'], 3)]) || $adInherited) === ($g['verification_state'] === 'user_reviewed'));
 }
@@ -1697,10 +1708,10 @@ $aiTot0 = $aiTotal();
 $aiDry = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB]);
 assertTrue($aiDry['code'] === 0 && str_contains($aiDry['out'], 'DRY-RUN (rolled back) segment review import on DB=mipro_test wo=262089911 order=172 rev=2455: archived=0 inserted_a=0 inserted_b=0 updated=0 unchanged=198 recalculated=0 changes=0')
     && (int)($aiB1['revision'] ?? 0) === 2455 && ($aiB1['inserted_a'] ?? 0) === 172 && ($aiB1['inserted_b'] ?? 0) === 26
-    && str_contains($aiDry['out'], '| 301010101 (كمية = قيمة) | 4,647 = 302,055.00 | 4,647 = 302,055.00 |') && str_contains($aiDry['out'], '| 301010201 (كمية = قيمة) | 2,604 = 171,864.00 | 2,604 = 171,864.00 |') && $aiOld !== [] && count($aiOld) <= 4
+    && str_contains($aiDry['out'], '| 301010101 (كمية = قيمة) | 4,652 = 302,380.00 | 4,652 = 302,380.00 |') && str_contains($aiDry['out'], '| 301010201 (كمية = قيمة) | 2,604 = 171,864.00 | 2,604 = 171,864.00 |') && $aiOld !== [] && count($aiOld) <= 4
     && str_contains($aiDry['out'], 'مستند مطابق (SHA-256): Extracted pages from H.T-262089911-FINAL (1).pdf = مستند الأمر #66') && str_contains($aiDry['out'], 'H.T-262089911.dwg (مستبدل / مش داخل)')
     && $aiSig() === $aiSig0 && $aiGenQty() === $aiGen0,
-    'RN-031: after batch 1 the dry-run of the same rev 2455 is a re-run: 198 rows unchanged, nothing archived / added / recalculated, 301010101 4,647 and 301010201 2,604 before = after, document 66 matched by SHA-256, the superseded .dwg flagged, batch 1 audit = 172 A + 26 B, and no data changes — ' . $aiDry['out']);
+    'RN-031: after batch 1 the dry-run of the same rev 2455 is a re-run: 198 rows unchanged, nothing archived / added / recalculated, 301010101 4,652 (4,647 + B segment 454 = 5 m the owner included on live 2026-12-08 14:43, kept by the re-run) and 301010201 2,604 before = after, document 66 matched by SHA-256, the superseded .dwg flagged, batch 1 audit = 172 A + 26 B, and no data changes — ' . $aiDry['out']);
 
 // apply on order 172: excavation per segment with the engine's own rules (§9-2: a shared LV+MV segment = an LV and an MV item).
 // After batch 1 this is the re-run of the live import: the same golden quantities, the 198 rows, batch 1's archive of
@@ -1709,17 +1720,24 @@ $aiOtherSql = "SELECT id, item_code, quantity, contractor_unit_price, source, so
 $aiOther0 = $pdo->query($aiOtherSql)->fetchAll(PDO::FETCH_ASSOC);
 $aiApp = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--apply']);
 $aiQ = $aiGenQty();
-$aiExpect = ['301010101' => 4647.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035];
+// 301010101: 4,647 from the 172 A segments + 5 m of B segment 454 the owner included on live (2026-12-08 14:43, audit
+// data.trench_row_included, owner: «أيوه، سيبه») — a re-import of the same revision keeps that decision
+$aiExpect = ['301010101' => 4652.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035];
 $aiQtyOk = array_keys($aiQ) === array_keys($aiExpect);
 foreach ($aiExpect as $c => $q) {
     $aiQtyOk = $aiQtyOk && abs(($aiQ[$c] ?? -1) - $q) < 0.0005;
 }
 assertTrue($aiApp['code'] === 0 && str_contains($aiApp['out'], 'APPLIED segment review import') && $aiQtyOk,
-    'RN-031 golden: 172 per segment = 301010101 4,647 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035 and no asphalt / tile item left (got ' . json_encode($aiQ) . ') — ' . $aiApp['out']);
+    'RN-031 golden: 172 per segment = 301010101 4,652 (incl. segment 454) / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035 and no asphalt / tile item left (got ' . json_encode($aiQ) . ') — ' . $aiApp['out']);
 $aiRows = $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $aiTierA = array_filter($aiRows, static fn(array $r): bool => $r['confidence_tier'] === 'A' && (int)$r['calc_excluded'] === 0);
 $aiTierB = array_filter($aiRows, static fn(array $r): bool => $r['confidence_tier'] === 'B' && (int)$r['calc_excluded'] === 1);
-$aiAIds = array_map(static fn(array $r): int => (int)$r['id'], $aiTierA);
+// a tier-B segment counts only by a user decision on the screen (audit data.trench_row_included names the row): on live
+// the owner included segment 454 (5 m) on 2026-12-08 14:43 («أيوه، سيبه») — the generated rows may derive from it too
+$aiTierBIncl = array_values(array_filter($aiRows, static fn(array $r): bool => $r['confidence_tier'] === 'B' && (int)$r['calc_excluded'] === 0));
+$aiInclAudited = array_map('intval', $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.row_id')) AS UNSIGNED) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_row_included'")->fetchAll(PDO::FETCH_COLUMN));
+$aiBInclOk = array_diff(array_map(static fn(array $r): int => (int)$r['id'], $aiTierBIncl), $aiInclAudited) === [];
+$aiAIds = array_merge(array_map(static fn(array $r): int => (int)$r['id'], $aiTierA), array_map(static fn(array $r): int => (int)$r['id'], $aiTierBIncl));
 $aiDfOk = true;
 foreach ($aiGen() as $g) {
     $df = json_decode((string)$g['derived_from'], true);
@@ -1729,13 +1747,13 @@ $aiArch = $pdo->query("SELECT original_id, migration, reason FROM wo_trench_rows
 $aiNotReady = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172 AND source_ref LIKE 'horus:rev2455:%#not-ready'")->fetchColumn();
 $aiAudit = $pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_imported_horus' ORDER BY id DESC")->fetchAll(PDO::FETCH_COLUMN);
 $aiAuditAfter = json_decode((string)($aiAudit[0] ?? ''), true);
-assertTrue(count($aiRows) === 198 && count($aiTierA) === 172 && count($aiTierB) === 26 && $aiNotReady === 198 && $aiDfOk
+assertTrue(count($aiRows) === 198 && count($aiTierA) === 172 && count($aiTierB) + count($aiTierBIncl) === 26 && count($aiTierBIncl) <= 1 && $aiBInclOk && $aiNotReady === 198 && $aiDfOk
     && array_map('intval', array_column($aiArch, 'original_id')) === $aiOld && str_contains((string)$aiArch[0]['reason'], 'RN-031')
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE id IN ({$aiOldIn})")->fetchColumn() === 0
     && count($aiAudit) === 1 && (int)($aiAuditAfter['revision'] ?? 0) === 2455 && ($aiAuditAfter['inserted_a'] ?? 0) === 172 && ($aiAuditAfter['inserted_b'] ?? 0) === 26
     && ($aiAuditAfter['ready_for_engineering_review'] ?? null) === false && ($aiAuditAfter['documents_unmatched'] ?? []) === ['H.T-262089911.dwg']
     && abs(($aiTotal() - $aiTot0) - ($aiGenVal() - $aiVal0)) < 0.05 && $aiOther0 !== [] && $pdo->query($aiOtherSql)->fetchAll(PDO::FETCH_ASSOC) === $aiOther0,
-    'RN-031: 198 rows (172 A counted, 26 B excluded, all marked not-ready), generated rows derive from tier-A rows only, the old sketch rows (' . implode('/', $aiOld) . ') archived (not deleted, migration import_horus), one audit event, order total moved by exactly the trench items, every other BOQ row of 172 (site answers, confirmed suggestions, the drawing-reader proposal 305020102) untouched');
+    'RN-031: 198 rows (172 A counted, 26 B excluded except a B segment the user included on the screen with its audit event — 454 on live, all marked not-ready), generated rows derive from the counted rows only, the old sketch rows (' . implode('/', $aiOld) . ') archived (not deleted, migration import_horus), one audit event, order total moved by exactly the trench items, every other BOQ row of 172 (site answers, confirmed suggestions, the drawing-reader proposal 305020102) untouched');
 
 // RN-038: every imported row keeps its segment endpoints exactly as the file names them (the network of ends later)
 $aiEnds = [];
@@ -1865,7 +1883,7 @@ $pdo->prepare('DELETE FROM wo_boq_items WHERE work_order_id = :id')->execute([':
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $aiT]);
 @unlink($aiTmp . '/schema.json');
 @rmdir($aiTmp);
-echo "PASS [Suite AI - Segment review import (RN-023 / RN-031, migration 015)]: 172 = 172 A rows counted + 26 B excluded, 301010101 4,647 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035, old sketch rows archived, dry-run changes nothing, re-run = 0, B include/exclude moves the totals, manual rows refused, new revision by ext_key, mi_pro guarded, schema / WO mismatch refused.\n";
+echo "PASS [Suite AI - Segment review import (RN-023 / RN-031, migration 015)]: 172 = 172 A rows counted + 26 B excluded (one B, 454, included by the owner), 301010101 4,652 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035, old sketch rows archived, dry-run changes nothing, re-run = 0, B include/exclude moves the totals, manual rows refused, new revision by ext_key, mi_pro guarded, schema / WO mismatch refused.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AJ: RN-043 §3 — removing a trench / BOQ row = ARCHIVE (row 237 on live was removed with no archive, no audit)
@@ -2723,14 +2741,15 @@ assertTrue($am1Any($am1Ok) === [] && $am1Any($am1Small) === []
     && $amNotRun($am0Ev, 'RN061-1') && $am1Any($am0Ev) === [],
     'RN-061 §5 check 1 per voltage: a shared LV+MV trench (100 m) + an MV-only trench (40 m) → LV 100 = 100, MV 140 = 140, no marker; LV line 99 (1 %) = none; LV line 90 (11 %) = one blue RN061-1-LV keyed 301010101 (+10 m), MV untouched, does not block; no trench rows = «not run» (' . json_encode([$am1Sides, $am1Bad['markers'], $am0Ev['not_run']], JSON_UNESCAPED_UNICODE) . ')');
 // order 172 (the live case that the single Σ flagged: 7,954 m of segments vs 9,970 m of LV + MV lines): per voltage LV
-// 5,179 = 5,179 and MV 4,791 = 4,791 → no RN061-1 marker (owner 2026-12-07)
+// 5,184 = 5,184 (5,179 + segment 454, LV 1 × 5 m, the owner included on live 2026-12-08 14:43) and MV 4,791 = 4,791
+// → no RN061-1 marker (owner 2026-12-07)
 if ((int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172')->fetchColumn() > 0) {
     $am172Sides = \MiPro\OrderFrameChecks::excavationSides(
         $pdo->query('SELECT id, item_code, quantity, contractor_line_total FROM wo_boq_items WHERE work_order_id = 172')->fetchAll(PDO::FETCH_ASSOC),
         TrenchCalcEngine::calcRows($pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172')->fetchAll(PDO::FETCH_ASSOC)));
-    assertTrue($am172Sides['LV']['frame'] === 5179.0 && $am172Sides['LV']['boq'] === 5179.0 && $am172Sides['MV']['frame'] === 4791.0 && $am172Sides['MV']['boq'] === 4791.0
+    assertTrue($am172Sides['LV']['frame'] === 5184.0 && $am172Sides['LV']['boq'] === 5184.0 && $am172Sides['MV']['frame'] === 4791.0 && $am172Sides['MV']['boq'] === 4791.0
         && $am1Any($amFc->evaluate(172)) === [],
-        'RN-061 §5 check 1 on 172: LV 5,179 = 5,179, MV 4,791 = 4,791 → no excavation marker (' . json_encode($am172Sides) . ')');
+        'RN-061 §5 check 1 on 172: LV 5,184 = 5,184 (incl. segment 454), MV 4,791 = 4,791 → no excavation marker (' . json_encode($am172Sides) . ')');
 }
 
 // --- check 2: EXEC of 8114004 from the READER only vs 304010202; no reader figure = «not run» (never SAP net)
@@ -3206,10 +3225,11 @@ assertTrue($anKeys === ['1,0,ترابي=12.5::', '1,0,بلاط=7:306020003:1.5',
     'excavation form: grouped by layer / soil / LV / MV with summed length, excluded rows out, no tile cells on «ترابي», 306020003 on «بلاط» only, different widths stay apart, single-voltage rows first (LV before MV) then mixed (' . json_encode($anKeys, JSON_UNESCAPED_UNICODE) . ')');
 $an172Rows = $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $an172 = array_map(static fn(array $r): string => $r['lv'] . ',' . $r['mv'] . '=' . number_format($r['length_m'], 1, '.', ''), TrenchCalcEngine::formRows($an172Rows));
-assertTrue($an172 === explode(' ', '1,0=2090.0 0,1=1968.0 2,0=807.0 0,2=807.0 3,0=142.0 4,0=101.0 5,0=9.0 7,0=14.0 1,1=313.0 1,2=658.0 2,1=139.0 2,2=264.0 3,1=122.0 3,2=112.0 4,1=62.0 4,2=258.0 5,2=88.0')
-    && abs(array_sum(array_column(TrenchCalcEngine::formRows($an172Rows), 'length_m')) - 7954.0) < 0.001,
-    'excavation form on 262089911: the 17 owner rows in the owner order, total 7,954.0 (' . implode(' | ', $an172) . ')');
-echo "PASS [Suite AN - Excavation form grouping]: 17 rows / 7,954.0 m on order 172, no data or BOQ written.\n";
+// 1,0 = 2,090 + segment 454 (LV 1, ترابي, 5 m) the owner included on live 2026-12-08 14:43 → total 7,954 + 5 = 7,959
+assertTrue($an172 === explode(' ', '1,0=2095.0 0,1=1968.0 2,0=807.0 0,2=807.0 3,0=142.0 4,0=101.0 5,0=9.0 7,0=14.0 1,1=313.0 1,2=658.0 2,1=139.0 2,2=264.0 3,1=122.0 3,2=112.0 4,1=62.0 4,2=258.0 5,2=88.0')
+    && abs(array_sum(array_column(TrenchCalcEngine::formRows($an172Rows), 'length_m')) - 7959.0) < 0.001,
+    'excavation form on 262089911: the 17 owner rows in the owner order, total 7,959.0 (7,954 tier A + segment 454) (' . implode(' | ', $an172) . ')');
+echo "PASS [Suite AN - Excavation form grouping]: 17 rows / 7,959.0 m on order 172 (incl. segment 454), no data or BOQ written.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AO: session cookie Secure behind the local tunnel, no X-Powered-By
