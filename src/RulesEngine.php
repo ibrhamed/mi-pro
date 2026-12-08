@@ -1756,13 +1756,14 @@ final class RulesEngine
 
     /**
      * V-42: cables outside V42_CABLE_ITEMS, read by their SEC description; any one item of the family covers them and
-     * the first is the one asked for. Quadruplex is overhead (stringing, UDS), single-core LV has its own two items.
+     * the first is the one asked for. Quadruplex is overhead (stringing, UDS; the service cable to a meter box is
+     * 505010001 / 505010002, appendix R766-R767), single-core LV has its own two items.
      */
     private const V42_CABLE_FAMILIES = [
         'mv'       => ['label' => 'ج.متوسط', 'items' => ['304010201', '304010202', '304010203', '304010204', '304040101', '304040102']],
         'lv'       => ['label' => 'ج.منخفض', 'items' => ['304010101', '304010102', '304040101', '304040102', '204010201']],
         'lv1'      => ['label' => 'ج.منخفض أحادي', 'items' => ['304010103', '304010104', '304040101', '304040102', '204010201']],
-        'overhead' => ['label' => 'مجدول هوائي', 'items' => ['204010101', '204010102', '204010201', '204010202']],
+        'overhead' => ['label' => 'مجدول هوائي', 'items' => ['204010101', '204010102', '204010201', '204010202', '505010001', '505010002']],
     ];
 
     /**

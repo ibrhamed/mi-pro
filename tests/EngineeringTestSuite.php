@@ -3545,6 +3545,7 @@ $auQuad = [$auM('908112120', 'CABLE,PWR,600V/1KV,QUADRUPLEX,3X120MM2', 100)];
 $auOne = [$auM('908111001', 'CABLE,PWR,600V/1KV,CU,1C,35MM2,XLPE', 40)];
 $auMv = [$auM('999', 'CABLE,PWR,15KV,CU,1C,300MM2', 10)];
 assertTrue($auKeys($auQuad, []) === ['204010101'] && $auKeys($auQuad, [$auB('204010101', 100)]) === []
+    && $auKeys($auQuad, [$auB('505010001', 100)], [], 2026, '401') === [] && $auKeys($auQuad, [$auB('505010002', 100)], [], 2026, '801') === []
     && $auKeys($auOne, []) === ['304010103'] && $auKeys($auOne, [$auB('304010103', 40)]) === []
     && $auKeys($auMv, [$auB('304010204', 10)]) === []
     && $auKeys([$auM('8113005', 'CABLE,PWR,15KV,CU,1C,50/16MM2', 48)], [$auB('304040101', 48)]) === []
