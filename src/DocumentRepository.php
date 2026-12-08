@@ -58,7 +58,12 @@ final class DocumentRepository
 
     public function __construct(private readonly PDO $pdo, string $rootDir)
     {
-        $this->storageBase = rtrim($rootDir, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'uploads';
+        // MIPRO_UPLOADS_DIR (same name scripts/scheduled_backup.php reads) moves the files elsewhere: the test runner
+        // points it at its own folder so test uploads never land among the real attachments.
+        $override = trim((string)getenv('MIPRO_UPLOADS_DIR'));
+        $this->storageBase = $override !== ''
+            ? rtrim($override, '\\/')
+            : rtrim($rootDir, '\\/') . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'uploads';
     }
 
     /**

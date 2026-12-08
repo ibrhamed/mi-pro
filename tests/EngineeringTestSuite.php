@@ -2283,7 +2283,7 @@ assertTrue(($akE2a['D-08B']['severity'] ?? '') === 'info' && ($akE2a['D-08B']['m
 
 // --- E3 (RN-044 / RN-045): identical copies (same SHA-256) hidden at display time with one line, no D-13 for them;
 //     the same name with other content stays a warning; a page read by two OCR engines counts a permit once
-$akDir = $root . '/storage/uploads/wo_' . $akRc;
+$akDir = mipro_test_uploads_dir() . '/wo_' . $akRc;
 @mkdir($akDir, 0775, true);
 file_put_contents($akDir . '/ak_copy1.pdf', str_repeat('A', 2048));
 file_put_contents($akDir . '/ak_copy2.pdf', str_repeat('A', 2048));
@@ -4135,6 +4135,10 @@ $docJ = $docRepoJ->storeUpload($e2eWoId, 'qty_calc_excel', [
     'size'     => filesize($horusCsv),
     'error'    => UPLOAD_ERR_OK,
 ], $adminId);
+$docJPath = str_replace('\\', '/', $docRepoJ->getFilePath($docJ));
+assertTrue(is_file($docJPath) && str_starts_with($docJPath, str_replace('\\', '/', mipro_test_uploads_dir()) . '/')
+    && !is_dir($root . '/storage/uploads/wo_' . $e2eWoId . '/') && !is_file($root . '/storage/uploads/wo_' . $e2eWoId . '/' . basename($docJPath)),
+    'a test upload lands in the test attachments folder, not among the real documents (' . $docJPath . ')');
 
 // 2. Run one-click Auto-Prepare BOQ pipeline
 $prepRes = $prepJ->autoPrepare($e2eWoId, $adminId, 'admin');
@@ -4188,7 +4192,7 @@ assertTrue($stepper[0]['state'] === 'done' && $stepper[4]['state'] === 'done' &&
 
 // Clean up temporary E2E test order & file
 $docRepoJ->delete($e2eWoId, (int)$docJ['id']);
-@rmdir($root . '/storage/uploads/wo_' . $e2eWoId);
+@rmdir(mipro_test_uploads_dir() . '/wo_' . $e2eWoId);
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $e2eWoId]);
 echo "PASS [Suite J - Real SEC BOQ Preparation E2E]: Parsed real horus_master.csv ({$prepRes['qty_items']} SEC items), auto-prepared BOQ, detected & resolved discrepancy, cleared D-09, and advanced 7-step workflow!\n";
 

@@ -32,5 +32,21 @@ function mipro_test_guard(array $dbConfig, bool $allowPreapply = false): string
         fwrite(STDERR, "ABORT: MIPRO_TEST_BASE_URL must point to the test server (not the live :8085 server).\n");
         exit(2);
     }
+    mipro_test_uploads_dir();
     return rtrim($baseUrl, '/');
+}
+
+/**
+ * Aborts unless MIPRO_UPLOADS_DIR is set and lies outside the real attachments folder (storage/uploads), so a suite
+ * can never write its files among the user's documents; returns it.
+ */
+function mipro_test_uploads_dir(): string
+{
+    $dir = rtrim(trim((string)getenv('MIPRO_UPLOADS_DIR')), '\\/');
+    $norm = static fn(string $p): string => strtolower(rtrim(str_replace('\\', '/', realpath($p) ?: $p), '/')) . '/';
+    if ($dir === '' || str_starts_with($norm($dir), $norm(dirname(__DIR__) . '/storage/uploads'))) {
+        fwrite(STDERR, "ABORT: MIPRO_UPLOADS_DIR must point to a test folder outside storage/uploads. Run: powershell -File tests/run_tests.ps1\n");
+        exit(2);
+    }
+    return $dir;
 }

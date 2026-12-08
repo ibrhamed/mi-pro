@@ -9,6 +9,7 @@ storage/reports/daily_brief_*.json
 .DS_Store
 Thumbs.db
 storage/test_backups/
+storage/test_uploads/
 storage/logs/*.json
 
 # Local working folders (live runtime copy, worktrees, backups, inbox, bridge) - never commit or upload

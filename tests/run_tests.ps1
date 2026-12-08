@@ -57,6 +57,10 @@ $env:MIPRO_DB_NAME       = $testDb
 $env:MIPRO_TEST_BASE_URL = "http://127.0.0.1:$Port"
 $env:MIPRO_BACKUP_DIR    = Join-Path $root 'storage\test_backups'
 $env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics so tests can catch them
+# attachments of the suites and the test server go to their own folder, never among the real documents; it gets a copy
+# of the files the clone's documents point to (tests\PrepareTestUploads.php reads storage\uploads, never writes it)
+$env:MIPRO_UPLOADS_DIR   = Join-Path $root 'storage\test_uploads'
+if ((Invoke-Logged $php @((Join-Path $PSScriptRoot 'PrepareTestUploads.php'))) -ne 0) { throw 'Could not prepare the test attachments folder.' }
 
 # --- 2b. Phase 1 (master plan) step list, in the step-9 order. It was APPLIED to live mi_pro on 2026-12-06 18:19
 #         (docs\reports\phase1_step9_apply.md), so the clone already carries it. scripts\apply_phase1.ps1 still parses
@@ -276,7 +280,7 @@ try {
     }
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL, Env:MIPRO_ENV -ErrorAction SilentlyContinue
+    Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL, Env:MIPRO_ENV, Env:MIPRO_UPLOADS_DIR -ErrorAction SilentlyContinue
 }
 Write-Log "=== RUN EXIT $failed ==="
 $logWriter.Dispose()
