@@ -3034,7 +3034,9 @@ $amEditEv = $pdo->query("SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.ro
 $amManual = $amBoq->manualEditedRowIds(172);
 $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id = 172 AND rule_code LIKE 'MAT-%' ORDER BY rule_code")->fetchAll(PDO::FETCH_COLUMN);
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1150702.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 78135.56) < 0.005
+// 172 = 1,150,702.74 / 78,135.56 (after 031) + the three lines of migration 032 (owner 2026-12-08 «Apply all three»,
+// docs/RECON_172_2026-12-08.md: 891.00 / 72.90 + 384.00 / 28.80 + 5,784.00 / 429.60 at the catalog prices)
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 78666.86) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3044,7 +3046,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 115
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing): 172 = 1,150,702.74 / 78,135.56; 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing, 031 sketch push archived, 032 three owner lines): 172 = 1,157,761.74 / 78,666.86; 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3089,10 +3091,11 @@ foreach ($amSugg as $amS) {
     }
 }
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+// 1,157,761.74 / 78,666.86 = 1,150,702.74 / 78,135.56 + the three owner lines of migration 032 (owner 2026-12-08)
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1150702.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 78135.56) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1157761.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 78666.86) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,150,702.74 / 78,135.56) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,157,761.74 / 78,666.86 after 032) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3527,13 +3530,16 @@ echo "PASS [Suite AT - Trial taken back + material links]: 024 archived the tria
 $auRows = $pdo->query("SELECT item_code, quantity, contract_item_id, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('307020105', '308010101', '102000002', '307020001', '307020002', '304010201') ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
 $auBy = array_column($auRows, null, 'item_code');
 $auTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
-assertTrue(array_column($auRows, 'item_code') === ['102000002', '307020105', '308010101']
+// 304010201 was held by the owner at B-007 (025 added nothing for it); migration 032 adds it ×81 on the owner decision of
+// 2026-12-08 («Apply all three», docs/RECON_172_2026-12-08.md). 172 = 1,150,702.74 / 78,135.56 + the three 032 lines.
+assertTrue(array_column($auRows, 'item_code') === ['102000002', '304010201', '307020105', '308010101']
+    && (float)$auBy['304010201']['quantity'] === 81.0 && $auBy['304010201']['source_ref'] === 'owner_decision_recon172'
     && (float)$auBy['307020105']['quantity'] === 9.0 && (int)$auBy['307020105']['contract_item_id'] === 449 && (float)$auBy['307020105']['contractor_unit_price'] === 3389.0 && (float)$auBy['307020105']['consultant_unit_price'] === 267.3
     && (float)$auBy['308010101']['quantity'] === 32.0 && (int)$auBy['308010101']['contract_item_id'] === 453 && (float)$auBy['308010101']['contractor_unit_price'] === 336.0 && (float)$auBy['308010101']['consultant_unit_price'] === 26.4
     && (float)$auBy['102000002']['quantity'] === 50.0 && str_starts_with((string)$auBy['102000002']['source_ref'], 'owner_decision_b007')
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '025' AND original_id IN (2375, 2376)")->fetchColumn() === 2
-    && abs((float)$auTot['contractor_total'] - 1150702.74) < 0.005 && abs((float)$auTot['consultant_total'] - 78135.56) < 0.005,
-    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added, 172 = 1,150,702.74 / 78,135.56 with 026 (' . json_encode([$auRows, $auTot]) . ')');
+    && abs((float)$auTot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$auTot['consultant_total'] - 78666.86) < 0.005,
+    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added by 025 (×81 by 032), 172 = 1,157,761.74 / 78,666.86 with 026 / 031 / 032 (' . json_encode([$auRows, $auTot]) . ')');
 $auOut = [];
 $auCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/025_b007_order172_missing_items.php') . ' --dry-run 2>&1', $auOut, $auCode);
@@ -3551,6 +3557,10 @@ $auV42 = static function () use ($auEngine): array {
     return $out;
 };
 $pdo->beginTransaction();
+// migration 032 (owner 2026-12-08 «Apply all three») put 304010201 ×81 on 172, so V-42 has no blocker there any more; the
+// rule is checked on the pre-032 state by taking that line out inside this rolled-back transaction
+$auAfter032 = $auV42();
+$pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '304010201' AND source_ref = 'owner_decision_recon172'");
 $auOpen = $auV42();
 $auDec = $pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id) VALUES (172, :c, 'اختبار Suite AU', (SELECT MIN(id) FROM users))");
 $auDec->execute([':c' => 'V-42']);
@@ -3563,9 +3573,9 @@ $pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN 
 $auGone = $auV42();
 $pdo->rollBack();
 $auEngine->evaluate(172);
-assertTrue($auOpen === ['V-42:304010201:81' => 'error'] && $auBare === $auOpen && $auNoQty === $auOpen && $auClosed === []
+assertTrue($auAfter032 === [] && $auOpen === ['V-42:304010201:81' => 'error'] && $auBare === $auOpen && $auNoQty === $auOpen && $auClosed === []
     && array_keys($auGone) === ['V-42:308010101:32', 'V-42:307020105:9'],
-    'V-42 on 172: the held cable 8113004 is the one blocker; only the decision on that item and quantity closes it; removing the base / installation rows blocks again (' . json_encode([$auOpen, $auBare, $auNoQty, $auClosed, $auGone]) . ')');
+    'V-42 on 172: no blocker after 032 (304010201 ×81 on the BOQ); without that line the held cable 8113004 is the one blocker; only the decision on that item and quantity closes it; removing the base / installation rows blocks again (' . json_encode([$auAfter032, $auOpen, $auBare, $auNoQty, $auClosed, $auGone]) . ')');
 
 // the pure rule: nothing is asked for accessories, replacements and meter orders are respected, 2021 codes do not collide
 $auKeys = static fn(array $mats, array $boq, array $cat = [], int $year = 2026, string $type = '430'): array
@@ -3858,6 +3868,236 @@ foreach ($axKeep as $axRow) {
 }
 assertTrue($axBad === [] && $axByHand, 'H1: re-sync archives do not reject an item, a removal by a person does (' . json_encode($axBad, JSON_UNESCAPED_UNICODE) . ')');
 echo "PASS [Suite AX - rejected suggestions]: an archived smart suggestion is never re-staged by auto-prepare (74, 4, 172), trench re-sync archives do not count.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AY: batch 8 — DB audit 2026-12-08 §8 steps 1-4 (owner «نفّذ 1-4»), migrations 029-032, and the rule «a sketch
+//           push is refused on an order with detailed drawing segments» (S4: tested on 172, 74 and a new order)
+// -------------------------------------------------------------------------
+$ayTag = \MiPro\ApplyGuard::fileTag((string)$config['db']['name']);
+// --- step 1 (م-7): the nightly dump is <db>_daily_<time>.sql and the retention deletes only those, beyond the newest 30
+$ayPrevDir = getenv('MIPRO_BACKUP_DIR');
+$ayDir = $root . '/storage/test_backups/ay_prune_' . getmypid();
+@mkdir($ayDir, 0775, true);
+putenv('MIPRO_BACKUP_DIR=' . $ayDir);
+$ayDaily = [];
+for ($i = 1; $i <= 33; $i++) {
+    $ayDaily[] = $ayTag . '_daily_' . date('Ymd', strtotime('2026-10-01 +' . $i . ' days')) . '_020000.sql';
+}
+$ayOthers = [$ayTag . '_20261001_020000.sql', $ayTag . '_batch8_apply_20261001_020000.sql', 'mi_pro_daily_20261001_020000.sql',
+    'x' . $ayTag . '_daily_20261001_020000.sql', $ayTag . '_daily_20261001_020000.sql.prev', 'scheduler.log'];
+foreach (array_merge($ayDaily, $ayOthers) as $f) {
+    file_put_contents($ayDir . '/' . $f, '-- test');
+}
+$aySvc = new BackupService($pdo, $config['db'], $root);
+$ayPruned = $aySvc->pruneDailyBackups(30);
+$ayLeft = array_values(array_diff(scandir($ayDir) ?: [], ['.', '..']));
+$ayDailyLeft = array_values(array_intersect($ayLeft, $ayDaily));
+sort($ayDailyLeft);
+$ayRun = $aySvc->createBackup($adminId, true);
+$aySched = (string)file_get_contents($root . '/scripts/scheduled_backup.php');
+foreach (array_diff(scandir($ayDir) ?: [], ['.', '..']) as $f) {
+    @unlink($ayDir . '/' . $f);
+}
+@rmdir($ayDir);
+putenv($ayPrevDir === false ? 'MIPRO_BACKUP_DIR' : 'MIPRO_BACKUP_DIR=' . $ayPrevDir);
+assertTrue($ayPruned === 3 && $ayDailyLeft === array_slice($ayDaily, 3) && array_diff($ayOthers, $ayLeft) === []
+    && preg_match('/^' . preg_quote($ayTag, '/') . '_daily_\d{8}_\d{6}\.sql$/', (string)$ayRun['filename']) === 1
+    && str_contains($aySched, 'createBackup($adminId, true)') && str_contains($aySched, 'pruneDailyBackups(30)') && !str_contains($aySched, "glob(\$backupDir . '/*.sql')"),
+    'DB audit step 1 (م-7): the nightly dump is named <db>_daily_<time>.sql; retention keeps the newest 30 daily dumps and never touches an apply / manual / other-DB / non-matching file (' . json_encode([$ayPruned, count($ayDailyLeft), $ayRun['filename'] ?? null, array_values(array_diff($ayOthers, $ayLeft))]) . ')');
+
+// --- step 2 (م-1 / م-2, migration 029): an approval = status + line lock + version snapshot with its lines, ONE transaction
+$ayHas = static fn(string $sql): bool => (bool)$pdo->query($sql)->fetch();
+assertTrue($ayHas("SHOW TABLES LIKE 'wo_version_items'") && $ayHas("SHOW COLUMNS FROM wo_version_items LIKE 'boq_item_id'")
+    && $ayHas("SHOW INDEX FROM wo_versions WHERE Key_name = 'uq_wo_versions_order_version'")
+    && $ayHas("SHOW COLUMNS FROM wo_materials LIKE 'planned_qty'") && $ayHas("SHOW COLUMNS FROM wo_materials_archive LIKE 'planned_qty'")
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_029'")->fetchColumn() === 1,
+    'migration 029: wo_version_items (with the line id), unique (order, version number), planned_qty on the materials and their archive, one data.migration_029 event');
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555593', '2026555594', '2026555595', '2026555596')")->execute();
+$ay2 = $abWoRepo->create(['wo_number' => '2026555593', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار الاعتماد في عملية واحدة'], $abAdminId);
+$ayLine = static fn(int $wo, string $code, float $q, float $c, float $s): int => $amBoq->addItem($wo, ['contract_item_id' => null, 'item_code' => $code, 'description' => 'اختبار AY ' . $code,
+    'unit' => 'M', 'quantity' => $q, 'contractor_unit_price' => $c, 'consultant_unit_price' => $s, 'source' => 'manual'], $abAdminId);
+$ayL1 = $ayLine($ay2, 'AYTEST1', 10, 12.5, 1.5);
+$ayL2 = $ayLine($ay2, 'AYTEST2', 3, 100, 8);
+$abWoRepo->changeStatus($ay2, 'review', 'approved', $abAdminId, 'اختبار AY v1');
+$ayV = $pdo->query("SELECT * FROM wo_versions WHERE work_order_id = {$ay2} ORDER BY version_no")->fetchAll(PDO::FETCH_ASSOC);
+$ayVi = $pdo->query("SELECT vi.* FROM wo_version_items vi JOIN wo_versions v ON v.id = vi.version_id WHERE v.work_order_id = {$ay2} ORDER BY vi.boq_item_id")->fetchAll(PDO::FETCH_ASSOC);
+$ayLocked = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$ay2} AND verification_state = 'approved_locked'")->fetchColumn();
+assertTrue(count($ayV) === 1 && (int)$ayV[0]['version_no'] === 1 && abs((float)$ayV[0]['contractor_total'] - 425.0) < 0.005 && abs((float)$ayV[0]['consultant_total'] - 39.0) < 0.005
+    && array_map('intval', array_column($ayVi, 'boq_item_id')) === [$ayL1, $ayL2] && array_column($ayVi, 'item_code') === ['AYTEST1', 'AYTEST2']
+    && abs((float)$ayVi[0]['contractor_line_total'] - 125.0) < 0.005 && abs((float)$ayVi[1]['consultant_line_total'] - 24.0) < 0.005
+    && abs(array_sum(array_map('floatval', array_column($ayVi, 'contractor_line_total'))) - (float)$ayV[0]['contractor_total']) < 0.005
+    && $ayLocked === 2 && (string)$abWoRepo->findById($ay2)['status'] === 'approved',
+    'DB audit step 2: the approval records the version (425.00 / 39.00) AND every approved line in wo_version_items (row id, code, totals = the version total) and locks the lines (' . json_encode([$ayV, $ayVi]) . ')');
+$ayTwice = '';
+try {
+    $abWoRepo->changeStatus($ay2, 'approved', 'approved', $abAdminId, 'اعتماد تاني');
+} catch (\DomainException $e) {
+    $ayTwice = $e->getMessage();
+}
+// back to review without «إصدار جديد», a line changed, approved again: the v1 snapshot stays, the order takes number 2
+$abWoRepo->changeStatus($ay2, 'approved', 'review', $abAdminId, 'رجوع للمراجعة');
+$pdo->prepare("UPDATE wo_boq_items SET verification_state = 'user_reviewed' WHERE work_order_id = :wo")->execute([':wo' => $ay2]);
+$amBoq->updateItem($ay2, $ayL1, 20, 12.5, 1.5, 'اختبار AY v2', $abAdminId);
+$abWoRepo->changeStatus($ay2, 'review', 'approved', $abAdminId, 'اختبار AY v2');
+$ayV2 = $pdo->query("SELECT version_no, contractor_total FROM wo_versions WHERE work_order_id = {$ay2} ORDER BY version_no")->fetchAll(PDO::FETCH_ASSOC);
+$ayV1Items = $pdo->query("SELECT vi.quantity FROM wo_version_items vi JOIN wo_versions v ON v.id = vi.version_id WHERE v.work_order_id = {$ay2} AND v.version_no = 1 AND vi.boq_item_id = {$ayL1}")->fetchColumn();
+$ayV2Items = $pdo->query("SELECT vi.quantity FROM wo_version_items vi JOIN wo_versions v ON v.id = vi.version_id WHERE v.work_order_id = {$ay2} AND v.version_no = 2 AND vi.boq_item_id = {$ayL1}")->fetchColumn();
+$ayDup = '';
+try {
+    $pdo->prepare("INSERT INTO wo_versions (work_order_id, version_no, approved_by) VALUES (:wo, 1, :u)")->execute([':wo' => $ay2, ':u' => $abAdminId]);
+} catch (\PDOException $e) {
+    $ayDup = (string)$e->getCode();
+}
+assertTrue($ayTwice === 'الأمر معتمد بالفعل.' && array_column($ayV2, 'version_no') === [1, 2] && abs((float)$ayV2[1]['contractor_total'] - 550.0) < 0.005
+    && abs((float)$ayV1Items - 10) < 0.0005 && abs((float)$ayV2Items - 20) < 0.0005 && (int)$abWoRepo->findById($ay2)['version_no'] === 2 && $ayDup === '23000',
+    'DB audit step 2: a second «اعتمد» is refused; a re-approval without «إصدار جديد» takes version 2 and never overwrites the v1 lines; (order, version number) is unique (' . json_encode([$ayTwice, $ayV2, $ayV1Items, $ayV2Items, $ayDup], JSON_UNESCAPED_UNICODE) . ')');
+// a failure inside the snapshot rolls the whole approval back (status, status log, line lock, version)
+$ay3 = $abWoRepo->create(['wo_number' => '2026555594', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار رجوع الاعتماد'], $abAdminId);
+$ayLine($ay3, 'AYFAIL', 1, 10, 1);
+$pdo->exec("DROP TRIGGER IF EXISTS ay_fail_version_item");
+$pdo->exec("CREATE TRIGGER ay_fail_version_item BEFORE INSERT ON wo_version_items FOR EACH ROW BEGIN
+    IF NEW.item_code = 'AYFAIL' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'AY forced failure'; END IF; END");
+$ayFail = '';
+try {
+    $abWoRepo->changeStatus($ay3, 'review', 'approved', $abAdminId, 'اختبار رجوع');
+} catch (\Throwable $e) {
+    $ayFail = $e->getMessage();
+}
+$pdo->exec("DROP TRIGGER IF EXISTS ay_fail_version_item");
+$ayAfterFail = [(string)$abWoRepo->findById($ay3)['status'],
+    (int)$pdo->query("SELECT COUNT(*) FROM wo_versions WHERE work_order_id = {$ay3}")->fetchColumn(),
+    (int)$pdo->query("SELECT COUNT(*) FROM wo_status_log WHERE work_order_id = {$ay3} AND to_status = 'approved'")->fetchColumn(),
+    (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$ay3} AND verification_state = 'approved_locked'")->fetchColumn()];
+assertTrue(str_contains($ayFail, 'AY forced failure') && $ayAfterFail === ['review', 0, 0, 0],
+    'DB audit step 2 (م-1): a failure while recording the approved lines rolls back the status, the status log, the line lock and the version — no «approved» order without its snapshot (' . json_encode([$ayFail, $ayAfterFail], JSON_UNESCAPED_UNICODE) . ')');
+$ayIdxSrc = (string)file_get_contents($root . '/public/index.php');
+$ayStatusRoute = substr($ayIdxSrc, (int)strpos($ayIdxSrc, "'#^/orders/([0-9]+)/status$#'"), 6000);
+assertTrue(!str_contains($ayStatusRoute, 'lockAllForApproval(') && !str_contains($ayStatusRoute, 'recordApprovedVersion('),
+    'DB audit step 2: the status route no longer locks / snapshots after the status commit (WorkOrderRepository::changeStatus does it inside the transaction)');
+
+// --- step 3 (م-3, migration 030): a line removed from the order does not come back as a suggestion (list, one, all)
+$ay74Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 74')->fetch(PDO::FETCH_ASSOC);
+$ay74Arch = $pdo->query("SELECT item_code, migration FROM wo_boq_items_archive WHERE work_order_id = 74 AND original_id = 3336")->fetch(PDO::FETCH_ASSOC);
+// AY signs in with its own cookie jar (Suite AM's $amCk is removed at the end of AM)
+$ayCk = tempnam(sys_get_temp_dir(), 'ayCk_');
+$ayLg = hReq($baseUrl . '/login', $ayCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ayLg['body'], $ayLm);
+hReq($baseUrl . '/login', $ayCk, ['_csrf_token' => $ayLm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$ay74Page = hReq($baseUrl . '/orders/74?tab=review', $ayCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ay74Page['body'], $ay74Mc);
+$ay74One = hReq($baseUrl . '/orders/74/suggestions/apply', $ayCk, ['_csrf_token' => $ay74Mc[1] ?? '', 'item_code' => '307020002', 'custom_qty' => '1']);
+$ay74After = hReq($baseUrl . '/orders/74?tab=review', $ayCk);
+$ay74Back = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('307020002', '309010515')")->fetchColumn();
+$ay74Tot2 = $pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
+assertTrue(abs((float)$ay74Tot['contractor_total'] - 2576651.26) < 0.005 && abs((float)$ay74Tot['consultant_total'] - 307523.85) < 0.005
+    && is_array($ay74Arch) && $ay74Arch['item_code'] === '307020002' && $ay74Arch['migration'] === '030'
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 74 AND event_type = 'data.migration_030'")->fetchColumn() === 1
+    && $ay74Page['code'] === 200 && !str_contains($ay74Page['body'], 'name="item_code" value="307020002"') && !str_contains($ay74Page['body'], 'name="item_code" value="309010515"')
+    && $ay74One['code'] === 302 && $ay74Back === 0 && abs((float)$ay74Tot2 - 2576651.26) < 0.005 && str_contains($ay74After['body'], 'اتشال من الأمر قبل كده'),
+    'DB audit step 3 + 030: 307020002 archived again on 74 (2,576,651.26 / 307,523.85); the review page does not offer 307020002 / 309010515; applying 307020002 by name is refused with a message and adds nothing (' . json_encode([$ay74Tot, $ay74Arch, $ay74One['code'], $ay74Back]) . ')');
+
+// --- step 4 (م-4 / م-5): a re-import archives the replaced rows; a UDS estimate is planned_qty, never disbursed
+$ay4 = $abWoRepo->create(['wo_number' => '2026555595', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار إعادة الاستيراد'], $abAdminId);
+$ayUdsFile = 'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات\\252065378\\252065378 مقايسة uds.xlsx';
+assertTrue(is_file($ayUdsFile), 'step 4: the real UDS estimate file exists');
+$ayU1 = $amExcel->parseUdsFile($ay4, 0, $ayUdsFile, 'xlsx');
+$ayMat1 = $pdo->query("SELECT material_code, disbursed_qty, net_qty, planned_qty FROM wo_materials WHERE work_order_id = {$ay4} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$ayU2 = $amExcel->parseUdsFile($ay4, 0, $ayUdsFile, 'xlsx');
+$ayQtyNow = (int)$pdo->query("SELECT COUNT(*) FROM wo_qty_calc_rows WHERE work_order_id = {$ay4} AND notes LIKE '[UDS]%'")->fetchColumn();
+$ayQtyArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_qty_calc_rows_archive WHERE work_order_id = {$ay4}")->fetchColumn();
+$ayQtyEv = $pdo->query("SELECT JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.count')) FROM audit_events WHERE work_order_id = {$ay4} AND event_type = 'data.row_archived' AND JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.table')) = 'wo_qty_calc_rows'")->fetchAll(PDO::FETCH_COLUMN);
+$ayMatEst = true;
+foreach ($ayMat1 as $m) {
+    $ayMatEst = $ayMatEst && (float)$m['disbursed_qty'] === 0.0 && (float)$m['net_qty'] === 0.0 && (float)$m['planned_qty'] > 0;
+}
+assertTrue($ayU1['materials'] === 5 && $ayU1['works'] === 12 && count($ayMat1) === 5 && $ayMatEst && $ayU2['materials'] === 0 && $ayU2['works'] === 12
+    && $ayQtyNow === 12 && $ayQtyArch === 12 && $ayQtyEv === ['12'],
+    'DB audit step 4: a UDS estimate writes planned_qty only (disbursed / net 0); importing it again archives the 12 old [UDS] rows (one data.row_archived event) and adds no material twice (' . json_encode([$ayU1, $ayU2, $ayQtyNow, $ayQtyArch, $ayQtyEv]) . ')');
+$ayEst = ExcelParserService::withPlannedEstimate($pdo->query("SELECT * FROM wo_materials WHERE work_order_id = {$ay4} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC));
+$ayCode = (string)$ayMat1[0]['material_code'];
+$ayEstReal = ExcelParserService::withPlannedEstimate($pdo->query("SELECT * FROM wo_materials WHERE work_order_id = {$ay4} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC),
+    [['material_code' => '0' . $ayCode, 'disbursed_qty' => 7, 'returned_qty' => 0, 'net_qty' => 7]]);
+assertTrue(count($ayEst) === 5 && !empty($ayEst[0]['from_estimate']) && abs((float)$ayEst[0]['disbursed_qty'] - (float)$ayMat1[0]['planned_qty']) < 0.0005
+    && abs((float)$ayEst[0]['net_qty'] - (float)$ayMat1[0]['planned_qty']) < 0.0005
+    && count($ayEstReal) === 4 && !in_array($ayCode, array_column($ayEstReal, 'material_code'), true),
+    'DB audit step 4 (م-5): the rules count an estimate row with its planned quantity (marked from_estimate, never stored), and leave it out when a real disbursement of the same code exists (leading zeros ignored)');
+$pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sap_excel', 'sap_issue_arabic.csv', 'ay_test.csv', 'text/csv', 1, 'parsed', :u)")
+    ->execute([':wo' => $ay4, ':u' => $abAdminId]);
+$ayDoc = (int)$pdo->lastInsertId();
+$sapFxAy = __DIR__ . '/fixtures/sap/sap_issue_arabic.csv';
+$ayS1 = $amExcel->parseSapFile($ay4, $ayDoc, $sapFxAy, 'csv');
+$aySapIds1 = $pdo->query("SELECT id FROM wo_materials WHERE work_order_id = {$ay4} AND document_id = {$ayDoc} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$ayS2 = $amExcel->parseSapFile($ay4, $ayDoc, $sapFxAy, 'csv');
+$aySapNow = (int)$pdo->query("SELECT COUNT(*) FROM wo_materials WHERE work_order_id = {$ay4} AND document_id = {$ayDoc}")->fetchColumn();
+$aySapArch = $pdo->query("SELECT original_id FROM wo_materials_archive WHERE work_order_id = {$ay4} ORDER BY original_id")->fetchAll(PDO::FETCH_COLUMN);
+assertTrue($ayS1['imported'] > 0 && $ayS2['imported'] === $ayS1['imported'] && $aySapNow === $ayS1['imported']
+    && array_map('intval', $aySapArch) === array_map('intval', $aySapIds1),
+    'DB audit step 4 (م-4): re-importing the same SAP document archives its old material rows (each one, full row) before writing the new ones — nothing deleted unarchived, nothing doubled (' . json_encode([$ayS1['imported'], $ayS2['imported'], $aySapNow, count($aySapArch)]) . ')');
+
+// --- migration 031: the sketch push of 2026-12-08 19:22:38 on 172 archived, the trench calculation back at the owner's figures
+$ay172Rows = $pdo->query('SELECT COUNT(*) n, SUM(length_m) m FROM wo_trench_rows WHERE work_order_id = 172')->fetch(PDO::FETCH_ASSOC);
+$ay172Arch = $pdo->query("SELECT original_id, length_m, migration FROM wo_trench_rows_archive WHERE work_order_id = 172 AND original_id IN (649, 650, 651) ORDER BY original_id")->fetchAll(PDO::FETCH_ASSOC);
+$ay172Lines = $pdo->query("SELECT item_code, quantity, verification_state FROM wo_boq_items WHERE work_order_id = 172 AND source = 'rules' AND source_ref LIKE 'توليد آلي بقواعد الحفريات%' ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+$ay172Q = array_map('floatval', array_column($ay172Lines, 'quantity', 'item_code'));
+assertTrue((int)$ay172Rows['n'] === 198 && abs((float)$ay172Rows['m'] - 8081.0) < 0.005
+    && array_column($ay172Arch, 'original_id') === [649, 650, 651] && array_column($ay172Arch, 'migration') === ['031', '031', '031']
+    && $ay172Q === ['301010101' => 4652.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035]
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_031'")->fetchColumn() === 1,
+    'migration 031: 172 keeps its 198 drawing segments (8,081 m); 649 / 650 / 651 archived (031); the trench lines are again 4,652 / 532 / 2,604 / 2,187 / 9.035, no tile / 301010308 line (' . json_encode([$ay172Rows, $ay172Arch, $ay172Lines]) . ')');
+// the review state is checked on what 031 itself recorded: earlier suites in this run add and remove trench rows on 172,
+// and a line whose quantity moved goes back to auto_extracted (the engine's normal rule), so the live state here is not
+// 031's. 031 restored the review of the one line it regenerated (301010201, from the pre-push line 3312).
+$ay031Ev = json_decode((string)$pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_031'")->fetchColumn(), true);
+$ay031Rest = is_array($ay031Ev) ? ($ay031Ev['review_restored'] ?? null) : null;
+assertTrue(is_array($ay031Rest) && count($ay031Rest) === 1 && (int)$ay031Rest[0]['old_id'] === 3312 && (string)$ay031Rest[0]['item_code'] === '301010201'
+    && $ay031Ev['archived_trench_rows'] === [649, 650, 651]
+    && abs((float)$ay031Ev['totals']['contractor'] - 1150702.74) < 0.005 && abs((float)$ay031Ev['totals']['consultant'] - 78135.56) < 0.005,
+    'migration 031 audit: the 3 sketch rows archived, the review of the regenerated 301010201 restored from the pre-push line 3312, 172 left at 1,150,702.74 / 78,135.56 (' . json_encode($ay031Ev) . ')');
+
+// --- rule (S4): a sketch push is refused on an order with detailed drawing segments (172), allowed on one without (74, new)
+$aySketch = OcrService::suggestTrenchRows([['code' => 'NG', 'qty' => '7971', 'context' => 'NG: 7971m'], ['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'], ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m']])['rows'];
+$ayPush172 = $amTrench->addExtractedRows(172, $aySketch, 66);
+$ayPage172 = hReq($baseUrl . '/orders/172?tab=documents', $ayCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ayPage172['body'], $ayMc172);
+$ayRoute172 = hReq($baseUrl . '/orders/172/documents/66/ocr-to-trench', $ayCk, ['_csrf_token' => $ayMc172[1] ?? '']);
+$ayFlash172 = hReq($baseUrl . '/orders/172?tab=quantities', $ayCk);
+$ay172After = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172')->fetchColumn();
+$ay5 = $abWoRepo->create(['wo_number' => '2026555596', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار نقل الكروكي'], $abAdminId);
+$ayPushNew = $amTrench->addExtractedRows($ay5, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'], ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m']])['rows'], 9101);
+assertTrue($ayPush172['refused'] !== null && $ayPush172['added'] === 0 && str_contains($ayPush172['refused'], '198 مقطع حفر مفصّل')
+    && $amTrench->detailedSegmentCount(172) === 198 && $amTrench->detailedSegmentCount(74) === 0 && $amTrench->detailedSegmentCount($ay5) === 0
+    && $ayRoute172['code'] === 302 && str_contains($ayFlash172['body'], 'مقطع حفر مفصّل من المخطط') && $ay172After === 198
+    && $ayPushNew['refused'] === null && $ayPushNew['added'] === 2 && count($amTrench->listTrenchRows($ay5)) === 2,
+    'Rule: the sketch push is refused with an Arabic message and writes nothing on 172 (198 detailed drawing segments — engine and route); 74 has none; an order without detailed segments still takes the sketch rows (' . json_encode([$ayPush172, $ayRoute172['code'], $ay172After, $ayPushNew], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- migration 032: the three owner lines on 172, priced from the order's contract catalog
+$ayOrder172 = $abWoRepo->findById(172);
+$ayPricing = new PricingService(new CatalogRepository($pdo));
+$ay032 = $pdo->query("SELECT item_code, quantity, contract_item_id, contractor_unit_price, consultant_unit_price, contractor_line_total, source, source_ref, verification_state FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('304010201', '304010203', '305020407') ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+$ay032Ok = count($ay032) === 3;
+$ay032Sum = [0.0, 0.0];
+foreach ($ay032 as $x) {
+    $p = $ayPricing->resolveItemForOrder((string)$x['item_code'], $ayOrder172);
+    $ay032Ok = $ay032Ok && $p['found'] && (int)$x['contract_item_id'] === (int)$p['catalog_id'] && abs((float)$x['contractor_unit_price'] - (float)$p['contractor_price']) < 0.005
+        && abs((float)$x['consultant_unit_price'] - (float)$p['consultant_price']) < 0.005 && $x['source'] === 'manual' && $x['source_ref'] === 'owner_decision_recon172' && $x['verification_state'] === 'user_reviewed';
+    $ay032Sum[0] += (float)$x['quantity'] * (float)$p['contractor_price'];
+    $ay032Sum[1] += (float)$x['quantity'] * (float)$p['consultant_price'];
+}
+$ay172Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+assertTrue($ay032Ok && array_map('floatval', array_column($ay032, 'quantity', 'item_code')) === ['304010201' => 81.0, '304010203' => 48.0, '305020407' => 12.0]
+    && abs((float)$ay172Tot['contractor_total'] - (1150702.74 + $ay032Sum[0])) < 0.005 && abs((float)$ay172Tot['consultant_total'] - (78135.56 + $ay032Sum[1])) < 0.005
+    && abs((float)$ay172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ay172Tot['consultant_total'] - 78666.86) < 0.005
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_032'")->fetchColumn() === 1,
+    'migration 032 (owner «Apply all three», RECON_172): 304010201 ×81, 304010203 ×48, 305020407 ×12 priced from the order\'s catalog rows, manual / user_reviewed / owner_decision_recon172; 172 = 1,150,702.74 + the three lines = 1,157,761.74 / 78,666.86 (' . json_encode([$ay032, $ay032Sum, $ay172Tot]) . ')');
+
+foreach ([$ay2, $ay3, $ay4, $ay5] as $ayWo) {
+    foreach (['wo_trench_rows_archive', 'wo_boq_items_archive', 'wo_materials_archive', 'wo_qty_calc_rows_archive'] as $ayT) {
+        $pdo->prepare("DELETE FROM {$ayT} WHERE work_order_id = :id")->execute([':id' => $ayWo]);
+    }
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ayWo]);
+}
+@unlink($ayCk);
+echo "PASS [Suite AY - batch 8: DB audit steps 1-4, 029-032, sketch push refused on drawing segments]: daily-only retention, one-transaction approval with its lines, removed lines never re-offered, re-imports archived and estimates planned, 172 back to the owner's trench figures plus the three owner lines.\n";
 
 // -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)

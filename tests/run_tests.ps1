@@ -119,7 +119,17 @@ $pendingSteps = @(
     'database\migrations\027_k02_connected_ends.php',
     # batch 7 (owner 2026-12-08 «مش أنا — أرشفهم»): archive again the two lines auto-prepare re-added to order 74 on live
     # at 16:24:52 (same as 021) - written for the state of live mi_pro, its --dry-run runs in 2d only
-    'database\migrations\028_rearchive_unwanted_rows_order74.php'
+    'database\migrations\028_rearchive_unwanted_rows_order74.php',
+    # batch 8 (owner 2026-12-08, DB audit §8 steps 1-4): schema only - approved-version lines, unique version number,
+    # planned material quantity - its --dry-run runs in 2d only
+    'database\migrations\029_version_items_planned_qty.php',
+    # batch 8: archive line 307020002 re-added to order 74 on live at 19:07:55 by applying the suggestion again
+    'database\migrations\030_archive_readded_307020002_order74.php',
+    # batch 8 (owner «Not intended - archive»): the sketch push of 19:22:38 on order 172 (trench rows 649-651) archived and
+    # the trench calculation run again - 172 back to 1,150,702.74 / 78,135.56
+    'database\migrations\031_archive_sketch_push_order172.php',
+    # batch 8 (owner «Apply all three», docs\RECON_172_2026-12-08.md): 304010201 x81, 304010203 x48, 305020407 x12 on 172
+    'database\migrations\032_order172_recon_lines.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -148,7 +158,9 @@ $pendingSteps = @(
 #   Batch 4 was applied to live mi_pro on 2026-12-08 02:50 (docs\reports\batch4_mi_pro_apply.md): 024 and 023 are removed.
 #   Batch 5 was applied to live mi_pro on 2026-12-08 (docs\reports\batch5_mi_pro_apply.md): 025 is removed.
 #   Batch 6 was applied to live mi_pro on 2026-12-08 16:05 (docs\reports\batch6_mi_pro_apply.md): 026 is removed.
-$notYetLive = @('database\migrations\027_k02_connected_ends.php', 'database\migrations\028_rearchive_unwanted_rows_order74.php')
+#   Batch 7 was applied to live mi_pro on 2026-12-08 17:31 (docs\reports\batch7_mi_pro_apply.md): 027 and 028 are removed.
+$notYetLive = @('database\migrations\029_version_items_planned_qty.php', 'database\migrations\030_archive_readded_307020002_order74.php',
+    'database\migrations\031_archive_sketch_push_order172.php', 'database\migrations\032_order172_recon_lines.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

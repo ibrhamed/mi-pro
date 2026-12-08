@@ -2680,6 +2680,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         $suggested = OcrService::suggestTrenchRows($items);
         // P0-1: idempotent (pushing the same sketch twice adds nothing) + plausibility check against the cable pulled
         $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId);
+        if ($ext['refused'] !== null) { // the order has detailed drawing segments: nothing written (migration 031 rule)
+            Security::flash('error', $ext['refused']);
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        }
         $addedRows = $ext['added'];
         $skippedDup = $ext['duplicates'];
         $rejectedLen = $ext['implausible'];

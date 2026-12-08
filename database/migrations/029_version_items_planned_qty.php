@@ -4,7 +4,8 @@ declare(strict_types=1);
 /**
  * MI PRO Migration 029 — batch 8 (owner approved steps 1-4 of docs/DB_ARCHITECTURE_AUDIT_2026-12-08.md §8). Schema only:
  *  1. wo_version_items: the lines of every approved BOQ version (م-2) — filled by the approval itself
- *     (WorkOrderRepository::changeStatus → TrenchCalcEngine::recordApprovedVersion), in the same transaction.
+ *     (WorkOrderRepository::changeStatus → TrenchCalcEngine::recordApprovedVersion), in the same transaction. Each line
+ *     keeps its row id and catalog id, so the approved lines can be read back exactly after a new revision.
  *  2. wo_versions: one row per (work_order_id, version_no) (م-3).
  *  3. wo_materials.planned_qty (+ wo_materials_archive): the UDS estimate quantity, no longer written as disbursed (م-5).
  * No data row is changed. --dry-run writes nothing (DDL cannot be rolled back, so it only reports the plan).
@@ -32,6 +33,8 @@ try {
         $schema['wo_version_items'] = 'CREATE TABLE wo_version_items (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
             version_id INT UNSIGNED NOT NULL,
+            boq_item_id INT UNSIGNED NULL COMMENT \'wo_boq_items.id of the line when it was approved\',
+            contract_item_id INT UNSIGNED NULL,
             item_code VARCHAR(40) NOT NULL,
             description VARCHAR(500) NOT NULL,
             unit VARCHAR(40) NOT NULL,

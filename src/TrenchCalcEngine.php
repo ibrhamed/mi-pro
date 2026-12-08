@@ -706,11 +706,19 @@ final class TrenchCalcEngine
      * Idempotent: a segment already present (same source tag, or an identical legacy auto row) is skipped.
      * Implausible lengths (longer than the cable pulled) are NOT inserted; they are returned for human review.
      *
+     * Refused (nothing written, `refused` = the Arabic message) when the order already has detailed trench segments from
+     * a drawing (detailedSegmentCount): the sketch totals are the same lengths again (order 172, 2026-12-08 19:22 —
+     * owner: «Not intended — archive», migration 031).
+     *
      * @param array<int, array<string, mixed>> $rows rows from OcrService::suggestTrenchRows()
-     * @return array{added: int, duplicates: int, implausible: array<int, string>}
+     * @return array{added: int, duplicates: int, implausible: array<int, string>, refused: ?string}
      */
     public function addExtractedRows(int $workOrderId, array $rows, ?int $docId): array
     {
+        $detailed = $this->detailedSegmentCount($workOrderId);
+        if ($detailed > 0) {
+            return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => self::detailedSegmentsRefusal($detailed)];
+        }
         // Tags of already-inserted segments, plus (only) the fingerprints of untagged legacy auto rows,
         // so a sketch pushed before P0-1 is not pushed a second time. Rows of this batch are matched by tag only.
         $existingKeys = [];
@@ -739,7 +747,30 @@ final class TrenchCalcEngine
             $existingKeys[$tag] = true;
             $added++;
         }
-        return ['added' => $added, 'duplicates' => $dups, 'implausible' => $implausible];
+        return ['added' => $added, 'duplicates' => $dups, 'implausible' => $implausible, 'refused' => null];
+    }
+
+    /**
+     * Trench rows of the order that are detailed segments of a drawing: a source key / source reference / segment start
+     * is set (the segment-review import, HorusReviewImporter — migration 015 columns). Excluded segments count too: they
+     * are still the drawing's segments. 0 before migration 015.
+     */
+    public function detailedSegmentCount(int $workOrderId): int
+    {
+        if (!$this->hasSourceColumns()) {
+            return 0;
+        }
+        $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = :wo
+            AND (COALESCE(ext_key, '') <> '' OR COALESCE(source_ref, '') <> '' OR COALESCE(from_ref, '') <> '')");
+        $stmt->execute([':wo' => $workOrderId]);
+        return (int)$stmt->fetchColumn();
+    }
+
+    /** The message of a refused sketch push (addExtractedRows). */
+    public static function detailedSegmentsRefusal(int $detailed): string
+    {
+        return "الأمر عليه {$detailed} مقطع حفر مفصّل من المخطط، فنقل أطوال الكروكي المجمّعة هيكرر نفس الأطوال. ما اتضافش أي صف. "
+            . 'لو فيه طول ناقص أو غلط، عدّله أو ضيفه يدوي في جدول الحفريات.';
     }
 
     /**
@@ -2223,11 +2254,11 @@ final class TrenchCalcEngine
         ]);
         $items = $this->pdo->prepare('
             INSERT INTO wo_version_items (
-                version_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price,
-                contractor_line_total, consultant_line_total, source, source_ref, rule_version
+                version_id, boq_item_id, contract_item_id, item_code, description, unit, quantity, contractor_unit_price,
+                consultant_unit_price, contractor_line_total, consultant_line_total, source, source_ref, rule_version
             )
-            SELECT :vid, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price,
-                   contractor_line_total, consultant_line_total, source, source_ref, rule_version
+            SELECT :vid, id, contract_item_id, item_code, description, unit, quantity, contractor_unit_price,
+                   consultant_unit_price, contractor_line_total, consultant_line_total, source, source_ref, rule_version
             FROM wo_boq_items WHERE work_order_id = :wo_id ORDER BY id
         ');
         $items->execute([':vid' => (int)$this->pdo->lastInsertId(), ':wo_id' => (int)$order['id']]);
