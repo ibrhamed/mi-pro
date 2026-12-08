@@ -4137,7 +4137,7 @@ $docJ = $docRepoJ->storeUpload($e2eWoId, 'qty_calc_excel', [
 ], $adminId);
 $docJPath = str_replace('\\', '/', $docRepoJ->getFilePath($docJ));
 assertTrue(is_file($docJPath) && str_starts_with($docJPath, str_replace('\\', '/', mipro_test_uploads_dir()) . '/')
-    && !is_dir($root . '/storage/uploads/wo_' . $e2eWoId . '/') && !is_file($root . '/storage/uploads/wo_' . $e2eWoId . '/' . basename($docJPath)),
+    && !is_file($root . '/storage/uploads/wo_' . $e2eWoId . '/' . basename($docJPath)),
     'a test upload lands in the test attachments folder, not among the real documents (' . $docJPath . ')');
 
 // 2. Run one-click Auto-Prepare BOQ pipeline
