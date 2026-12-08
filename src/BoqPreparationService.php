@@ -108,6 +108,31 @@ final class BoqPreparationService
     }
 
     /**
+     * Drops every suggestion whose code is in $rejected (BoqRepository::rejectedSuggestionCodes, normalized codes).
+     *
+     * @param list<array<string, mixed>> $suggestions
+     * @param array<string, true> $rejected
+     * @return array{0: list<array<string, mixed>>, 1: list<string>} [kept suggestions, skipped codes]
+     */
+    public static function withoutRejected(array $suggestions, array $rejected): array
+    {
+        if ($rejected === []) {
+            return [$suggestions, []];
+        }
+        $kept = [];
+        $skipped = [];
+        foreach ($suggestions as $s) {
+            $code = (string)($s['item_code'] ?? '');
+            if (isset($rejected[BoqRepository::normCode($code)])) {
+                $skipped[] = $code;
+                continue;
+            }
+            $kept[] = $s;
+        }
+        return [$kept, $skipped];
+    }
+
+    /**
      * One-click Auto-Prepare BOQ pipeline:
      * parses pending docs, calculates trenches, syncs qty calc rows, applies drawing counts,
      * and evaluates all rules (D-01..D-09).
@@ -255,6 +280,7 @@ final class BoqPreparationService
 
         // Lightning Step 5: Auto-stage high-confidence attachment-derived technical items (strictly auto_extracted under D-09!)
         $smartStaged = 0;
+        $smartRejected = [];
         if ($this->smartEngine !== null && $orderRow !== []) {
             $suggList = $this->smartEngine->buildSuggestions(
                 $orderRow,
@@ -264,6 +290,9 @@ final class BoqPreparationService
                 TrenchCalcEngine::calcRows($trenchRows), // migration 015: excluded rows count in nothing
                 $ocrResults
             );
+            // Owner rule 2026-12-08 (order 74, migrations 021 / 028): a suggestion archived from this order was
+            // rejected — the automatic run never stages it again (a person can still add it on purpose).
+            [$suggList, $smartRejected] = self::withoutRejected($suggList, $this->boqRepo->rejectedSuggestionCodes($workOrderId));
             if ($suggList !== []) {
                 $stRes = $this->smartEngine->applySuggestions(
                     $orderRow,
@@ -289,6 +318,7 @@ final class BoqPreparationService
             'qty_items'      => $qtyRes['added'],
             'drawing_items'  => $drawingApplied,
             'smart_staged'   => $smartStaged,
+            'smart_skipped_rejected' => $smartRejected,
             'score'          => $eval['score'],
             'errors'         => $eval['errors'],
         ];

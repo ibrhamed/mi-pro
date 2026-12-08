@@ -190,13 +190,48 @@ foreach ($boqRepo->listByOrder($ac3Id) as $b) {
     $boq3ByCode[(string)$b['item_code']] = (float)$b['quantity'];
 }
 $k06Check = RulesEngine::evaluateCableLengthTolerance(762.0, 760.0, 0.03);
-$ac3Ok = abs(($boq3ByCode['305010301'] ?? 0) - 62.0) < 0.01
+// Rule R2 / K-02 (owner decision 2026-12-08, docs/reviewer/team/task_reader_compare_mode.md — «النهاية للطرف الموصّل بس»,
+// replaces «× 2»): 31 small LV cables (11 × 70 + 20 × 185) × 1 connected end = 31 (the subscriber end is on the meters
+// order, RN-038); 32 LV 300 feeders substation↔cabinet × 2 ends = 64. The old «× 2» gave 62 for 305010301.
+$ac3Ok = abs(($boq3ByCode['305010301'] ?? 0) - 31.0) < 0.01
     && abs(($boq3ByCode['305010302'] ?? 0) - 64.0) < 0.01
     && abs(($boq3ByCode['305020102'] ?? 0) - 19.0) < 0.01
+    && !in_array('V-24', $codes3, true)
+    && !in_array('S1-DRAWING', $codes3, true)
     && in_array('V-22', $codes3, true)
     && in_array('V-21', $codes3, true)
     && $k06Check['status'] === 'ضمن السماح، المعتمد: الجدول';
-reportAc('AC-03', $ac3Ok, sprintf('LV_terms=(62,64) SP=19 V-22=%s V-21=%s K-06(762/760)=«%s»', in_array('V-22', $codes3, true) ? 'YES' : 'NO', in_array('V-21', $codes3, true) ? 'YES' : 'NO', $k06Check['status']));
+// V-24 on the same order: a BOQ that still carries the old «× 2» figure (62) is flagged against the new expected 31
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 62 WHERE work_order_id = :id AND item_code = '305010301'")->execute([':id' => $ac3Id]);
+$ac3V24 = array_column($rulesEngine->evaluate($ac3Id)['items'], 'message', 'rule_code')['V-24'] ?? '';
+$ac3Ok = $ac3Ok && str_contains($ac3V24, '305010301 = 62') && str_contains($ac3V24, '= 31') && !str_contains($ac3V24, '305010302');
+// Second order (build system rules, not order fixes — every correction on 2+ orders): no 300 feeder count entered, 5 new
+// cabinets → the cabinets stand in for the feeders (5 × 2 = 10, never feeders + cabinets); 3 × 70 → 3 × 1 = 3
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '99262089912'")->execute();
+$ac3bId = $woRepo->create(['wo_number' => '99262089912', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'جدة — AC-03 (R2)'], $adminId);
+$trenchCalc->saveAndApplyDrawingCounts($ac3bId, [
+    'lv_70_feeders'  => 3,
+    'lv_185_feeders' => 0,
+    'lv_300_feeders' => 0,
+    'pillars_count'  => 5,
+    'mv_500_joints'  => 0,
+    'mv_500_terms'   => 0,
+    'mv_tests_count' => 0,
+], $adminId);
+$boq3b = [];
+$boq3bNotes = [];
+foreach ($boqRepo->listByOrder($ac3bId) as $b) {
+    $boq3b[(string)$b['item_code']] = (float)$b['quantity'];
+    $boq3bNotes[(string)$b['item_code']] = (string)$b['notes'];
+}
+$codes3b = array_column($rulesEngine->evaluate($ac3bId)['items'], 'rule_code');
+$ac3bOk = abs(($boq3b['305010302'] ?? 0) - 10.0) < 0.01 && abs(($boq3b['305010301'] ?? 0) - 3.0) < 0.01
+    && str_contains($boq3bNotes['305010301'] ?? '', 'طرف واحد موصّل') && str_contains($boq3bNotes['305010302'] ?? '', 'محطة↔كبينة × طرفين')
+    && !in_array('V-24', $codes3b, true);
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac3bId]);
+reportAc('AC-03', $ac3Ok && $ac3bOk, sprintf('R2 connected ends: 172-like LV_terms=(%s,%s) exp (31,64) · cabinets-only order (%s,%s) exp (3,10) · old 62 → V-24 «%s» · SP=19 V-22=%s V-21=%s K-06(762/760)=«%s»',
+    (string)($boq3ByCode['305010301'] ?? '-'), (string)($boq3ByCode['305010302'] ?? '-'), (string)($boq3b['305010301'] ?? '-'), (string)($boq3b['305010302'] ?? '-'),
+    $ac3V24, in_array('V-22', $codes3, true) ? 'YES' : 'NO', in_array('V-21', $codes3, true) ? 'YES' : 'NO', $k06Check['status']));
 
 $ac4Ok = abs(($boq3ByCode['310000020'] ?? 0) - 15.0) < 0.01 && !in_array('D-10', $codes3, true);
 reportAc('AC-04', $ac4Ok, sprintf('K-07 MV test code 310000020=%.0f (exp 15) | V-10/D-10 false conflict=%s', (float)($boq3ByCode['310000020'] ?? 0), in_array('D-10', $codes3, true) ? 'YES' : 'NONE'));

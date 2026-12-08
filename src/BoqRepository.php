@@ -770,6 +770,46 @@ final class BoqRepository
         }
     }
 
+    /** source_ref prefixes SmartSuggestionEngine::applySuggestions writes (auto-staged / confirmed by a person). */
+    public const SUGGESTION_SOURCE_REF_PREFIXES = ['استنتاج تلقائي من المرفقات', 'مقترح ذكي مؤكد بشرياً'];
+
+    /**
+     * Owner rule 2026-12-08 (order 74, migrations 021 / 028): a smart-suggestion row that was archived from an order is a
+     * rejection. Returns the normalized codes (upper case, leading zeros trimmed) of every archived row of this order
+     * whose source_ref says it came from a smart suggestion, so «إعداد المقايسة التلقائي» never stages it again. A
+     * person can still add the item on purpose. Rows archived by a trench / calc re-sync have other source_refs and
+     * do not count.
+     *
+     * @return array<string, true>
+     */
+    public function rejectedSuggestionCodes(int $workOrderId): array
+    {
+        $tbl = $this->pdo->query("SHOW TABLES LIKE 'wo_boq_items_archive'")->fetchColumn();
+        if ($tbl === false) {
+            return [];
+        }
+        $st = $this->pdo->prepare("SELECT item_code, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr
+            FROM wo_boq_items_archive WHERE work_order_id = :wo AND item_code IS NOT NULL");
+        $st->execute([':wo' => $workOrderId]);
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $sr = (string)($r['sr'] ?? '');
+            foreach (self::SUGGESTION_SOURCE_REF_PREFIXES as $p) {
+                if (str_starts_with($sr, $p)) {
+                    $out[self::normCode((string)$r['item_code'])] = true;
+                    break;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** Upper case, leading zeros trimmed — the code form rejectedSuggestionCodes keys by. */
+    public static function normCode(string $code): string
+    {
+        return ltrim(strtoupper(trim($code)), '0');
+    }
+
     /**
      * RN-008 / RN-043 §3: the ONLY way to remove a BOQ row — it is first copied in full into wo_boq_items_archive
      * (RowArchive), then removed (totals recalculated). No archive table → RuntimeException, nothing removed.

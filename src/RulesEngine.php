@@ -1277,26 +1277,48 @@ final class RulesEngine
             );
         }
 
-        // V-24: تكافؤ نهايات LV = 2 × المغذيات واتساق نهايات/اختبارات MV
+        // V-24: نهايات LV = الأطراف الموصّلة بس (K-02 / قاعدة R2، قرار المالك 2026-12-08): مغذي 300 محطة↔كبينة × طرفين،
+        // وكابل 70/185 لمشترك × طرف واحد (طرف المشترك على أمر العدادات، RN-038) — نفس معادلة D-02
+        // (TrenchCalcEngine::lvTerminationsExpected)
         $lv70  = (int)($drawingCounts['lv_70_feeders'] ?? 0);
         $lv185 = (int)($drawingCounts['lv_185_feeders'] ?? 0);
         $lv300 = (int)($drawingCounts['lv_300_feeders'] ?? 0);
         $pil   = (int)($drawingCounts['pillars_count'] ?? 0);
+        $lvTermsExp = TrenchCalcEngine::lvTerminationsExpected($lv70, $lv185, $lv300, $pil);
         $v24Issues = [];
-        if (($lv70 + $lv185) > 0 && isset($boqQtyByCode['305010301'])) {
-            $exp185 = ($lv70 + $lv185) * 2;
+        if ($lvTermsExp['305010301'] > 0 && isset($boqQtyByCode['305010301'])) {
+            $exp185 = $lvTermsExp['305010301'];
             if (abs($boqQtyByCode['305010301'] - $exp185) > 0.01) {
-                $v24Issues[] = "نهايات 305010301 = {$boqQtyByCode['305010301']} بينما المتوقع (2×مغذيات) = {$exp185}";
+                $v24Issues[] = "نهايات 305010301 = {$boqQtyByCode['305010301']} بينما المتوقع (كابلات 70/185 × طرف واحد موصّل، RN-038) = {$exp185}";
             }
         }
-        if (($lv300 + $pil) > 0 && isset($boqQtyByCode['305010302'])) {
-            $exp300 = ($lv300 + $pil) * 2;
+        if ($lvTermsExp['305010302'] > 0 && isset($boqQtyByCode['305010302'])) {
+            $exp300 = $lvTermsExp['305010302'];
             if (abs($boqQtyByCode['305010302'] - $exp300) > 0.01) {
-                $v24Issues[] = "نهايات 305010302 = {$boqQtyByCode['305010302']} بينما المتوقع (2×مغذيات/كبائن) = {$exp300}";
+                $v24Issues[] = "نهايات 305010302 = {$boqQtyByCode['305010302']} بينما المتوقع (مغذيات 300 محطة↔كبينة × طرفين) = {$exp300}";
             }
         }
         if ($v24Issues !== []) {
-            $addFinding('V-24', 'error', 'عدم تكافؤ نهايات الجهد المنخفض مع أعداد المغذيات (K-02)', implode(' · ', $v24Issues), 10);
+            $addFinding('V-24', 'error', 'عدم تكافؤ نهايات الجهد المنخفض مع الأطراف الموصّلة (K-02)', implode(' · ', $v24Issues), 10);
+        }
+
+        // S1 (قرار المالك 2026-12-08، system_rules_from_owner_2026-12-08.md): قاعدة من غير مدخلات تقول «ما اتفحصتش» بدل ما
+        // تعدّي ساكتة. V-22 / V-24 محتاجين أعداد المخطط (wo_drawing_counts)؛ لو مفيش صف أو كله أصفار، والأمر فيه بند
+        // نهايات / وصلات LV أو MV ⇒ معلومة بس (info، penalty 0): ما بتتعدّش استثناء ولا بتمنع الاعتماد (RN-045) — المنع
+        // قرار مالك لاحق بعد القياس. V-23 ما بيعتمدش على أعداد المخطط (أطوال جدول الكميات) فمش جوه الفحص ده.
+        $s1Counts = 0;
+        foreach (['lv_70_feeders', 'lv_185_feeders', 'lv_300_feeders', 'pillars_count', 'mv_500_joints', 'mv_500_terms', 'mv_tests_count'] as $s1Field) {
+            $s1Counts += (int)($drawingCounts[$s1Field] ?? 0);
+        }
+        $s1HasTermLines = false;
+        foreach (['305010301', '305010302', '305020102', '305020402'] as $s1Code) {
+            if (isset($boqQtyByCode[$s1Code])) {
+                $s1HasTermLines = true;
+                break;
+            }
+        }
+        if ($s1Counts === 0 && $s1HasTermLines) {
+            $addFinding('S1-DRAWING', 'info', 'ما اتفحصتش: مفيش أعداد من المخطط', 'ما اتفحصتش: مفيش أعداد من المخطط (V-22 / V-24) — القاعدة محتاجة مدخلات', 0);
         }
 
         // V-25: اتساق الخندق × عدد الكابلات مع إجمالي التمديد

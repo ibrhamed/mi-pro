@@ -17,20 +17,12 @@ use MiPro\TrenchCalcEngine;
 $olapJob = $olapJob ?? null;
 $typeScenario = $typeScenario ?? null;
 
-// RN-056 §3: Load cached drawing_reader JSON (horus-asbuilt-review/1) when present — data-only, ZERO template math
-$readerCacheData = null;
-$woNoForCache = preg_replace('/[^0-9A-Za-z_-]/', '', (string)($order['wo_number'] ?? ''));
-if ($woNoForCache !== '') {
-    $cachePath = dirname(__DIR__, 3) . '/storage/reader_cache/' . $woNoForCache . '.json';
-    if (is_file($cachePath)) {
-        $rawCache = (string)file_get_contents($cachePath);
-        $rawCache = preg_replace('/^\xEF\xBB\xBF/', '', $rawCache) ?? $rawCache;
-        $decodedCache = json_decode($rawCache, true);
-        if (is_array($decodedCache) && ($decodedCache['schema'] ?? '') === 'horus-asbuilt-review/1') {
-            $readerCacheData = $decodedCache;
-        }
-    }
-}
+// RN-056 §3: cached drawing_reader JSON (horus-asbuilt-review/1) — read by the controller (DrawingCompare::loadReaderCache),
+// data-only, ZERO template math. The drawing vs BOQ comparison rows come from DrawingCompare::compare (read only).
+/** @var array<string, mixed>|null $readerCacheData */
+/** @var array<int, array<string, mixed>> $drawingCompareRows */
+$readerCacheData = $readerCacheData ?? null;
+$drawingCompareRows = $drawingCompareRows ?? [];
 ?>
             <!-- ========================================================= -->
             <!-- FRAME 3 (RN-061): نموذج أعمال الحفريات / حساب الكميات     -->
@@ -208,6 +200,45 @@ if ($woNoForCache !== '') {
                         if (ents.length > 0) selectPoint(0);
                     })();
                     </script>
+                    <?php if ($drawingCompareRows !== []): ?>
+                        <h3 class="card-title" style="font-size:0.92rem; margin:0.85rem 0 0.4rem;">مقارنة المخطط بالمقايسة (قراءة بس — ما بيغيرش المقايسة)</h3>
+                        <div class="table-wrap">
+                            <table class="table rn040-compact-table" id="drawing-compare-table">
+                                <thead>
+                                    <tr>
+                                        <th>البند</th>
+                                        <th>المخطط (الدليل)</th>
+                                        <th>المقايسة (الكود)</th>
+                                        <th>الحالة</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($drawingCompareRows as $dcRow): ?>
+                                        <?php $dcStatus = (string)($dcRow['status'] ?? 'not_read'); ?>
+                                        <tr data-compare-key="<?= Security::e((string)($dcRow['key'] ?? '')) ?>">
+                                            <td><strong><?= Security::e((string)($dcRow['label'] ?? '')) ?></strong></td>
+                                            <td>
+                                                <strong class="num"><?= Security::e($dcRow['drawing'] === null ? '—' : (string)$dcRow['drawing']) ?></strong>
+                                                <?php if ((string)($dcRow['drawing_evidence'] ?? '') !== ''): ?>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['drawing_evidence']) ?></span>
+                                                <?php endif; ?>
+                                            </td>
+                                            <td>
+                                                <strong class="num"><?= Security::e($dcRow['boq'] === null ? '—' : (string)$dcRow['boq']) ?></strong>
+                                                <span class="form-hint num" style="display:block;"><?= Security::e((string)($dcRow['boq_code'] ?? '')) ?></span>
+                                            </td>
+                                            <td>
+                                                <span class="badge <?= Security::e(\MiPro\DrawingCompare::statusBadge($dcStatus)) ?>"><?= Security::e(\MiPro\DrawingCompare::statusLabel($dcStatus)) ?></span>
+                                                <?php if ((string)($dcRow['note'] ?? '') !== ''): ?>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['note']) ?></span>
+                                                <?php endif; ?>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
                 </div>
                 </details>
             <?php endif; ?>

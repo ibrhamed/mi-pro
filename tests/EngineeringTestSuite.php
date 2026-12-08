@@ -3611,6 +3611,147 @@ assertTrue($avCode === 0 && str_contains(implode("\n", $avOut), 'changed=0 state
 echo "PASS [Suite AV - drawing quantities]: order 172 carries the as-built lengths and 64 LV terminations, kept as the owner's figures.\n";
 
 // -------------------------------------------------------------------------
+// SUITE AW: rule R2 (owner decision 2026-12-08 «النهاية للطرف الموصّل بس», task_reader_compare_mode.md) + the drawing vs
+//           BOQ comparison (read only) + S1 «ما اتفحصتش» (system_rules_from_owner_2026-12-08.md)
+// -------------------------------------------------------------------------
+// R2: one formula (D-02 / V-24 / DrawingCompare) — 300 feeders × 2, cabinets only when no feeder count, 70/185 × 1
+$awR2 = [
+    \MiPro\TrenchCalcEngine::lvTerminationsExpected(11, 20, 32, 0),
+    \MiPro\TrenchCalcEngine::lvTerminationsExpected(3, 0, 0, 5),
+    \MiPro\TrenchCalcEngine::lvTerminationsExpected(0, 0, 32, 32),
+    \MiPro\TrenchCalcEngine::lvTerminationsExpected(0, 0, 0, 0),
+];
+assertTrue($awR2[0]['305010301'] === 31 && $awR2[0]['305010302'] === 64 && $awR2[1]['305010301'] === 3 && $awR2[1]['305010302'] === 10
+    && $awR2[2]['305010302'] === 64 && $awR2[3]['305010301'] === 0 && $awR2[3]['305010302'] === 0,
+    'R2: (11, 20, 32, 0) → 31 / 64; (3, 0, 0, 5) → 3 / 10; feeders 32 + cabinets 32 → 64 (never 128); nothing → 0 / 0 (' . json_encode($awR2) . ')');
+
+$awCompare = new \MiPro\DrawingCompare();
+$awSchema = \MiPro\DrawingCompare::SCHEMA;
+$awBoq172 = [
+    ['item_code' => '305020102', 'quantity' => '19.000'], ['item_code' => '305020402', 'quantity' => '18.000'],
+    ['item_code' => '305010302', 'quantity' => '64.000'], ['item_code' => '305010301', 'quantity' => '31.000'],
+];
+$awTrench172 = [
+    ['length_m' => '5000.00', 'calc_excluded' => 0], ['length_m' => '2959.00', 'calc_excluded' => 0], ['length_m' => '120.00', 'calc_excluded' => 1],
+];
+$awCache172 = ['schema' => $awSchema, 'identity' => ['work_order' => '262089911'], 'network_summary' => [
+    'total_length_m' => 7953.0,
+    'nodes' => ['cabinets_count' => 32, 'cabinets_vector_count' => 32, 'joints_500' => 19, 'terminations_500' => 18],
+]];
+$awByKey = static function (array $rows): array {
+    $o = [];
+    foreach ($rows as $row) {
+        $o[$row['key']] = $row;
+    }
+    return $o;
+};
+// (a) order-172-like fixture: joints 19/19, terms 18/18, cabinets 32 → 64 vs 64, 70/185 not read (absent), 7953 vs 7959 (< 2 %)
+$awA = $awByKey($awCompare->compare(['wo_number' => '262089911'], $awBoq172, $awTrench172, $awCache172));
+assertTrue(count($awA) === 5
+    && $awA['joints_500']['status'] === 'match' && $awA['joints_500']['drawing'] === 19.0 && $awA['joints_500']['boq'] === 19.0 && $awA['joints_500']['boq_code'] === '305020102'
+    && $awA['terminations_500']['status'] === 'match' && $awA['terminations_500']['drawing'] === 18.0 && $awA['terminations_500']['boq_code'] === '305020402'
+    && $awA['lv_terminations_300']['status'] === 'match' && $awA['lv_terminations_300']['drawing'] === 64.0 && $awA['lv_terminations_300']['boq'] === 64.0
+    && str_contains($awA['lv_terminations_300']['drawing_evidence'], 'كبائن متجهة 32')
+    && $awA['lv_terminations_70_185']['status'] === 'not_read' && $awA['lv_terminations_70_185']['drawing'] === null && $awA['lv_terminations_70_185']['note'] === 'ما اتقراش'
+    && $awA['excavation_length']['status'] === 'match' && $awA['excavation_length']['drawing'] === 7953.0 && $awA['excavation_length']['boq'] === 7959.0,
+    'DrawingCompare (a): 172-like fixture — joints 19/19, terms 18/18, 32 cabinets × 2 = 64 vs 64 match, 70/185 «ما اتقراش», 7953 vs 7959 within 2 % (' . json_encode($awA, JSON_UNESCAPED_UNICODE) . ')');
+// (b) differences: joints 20 vs 19 → diff; a missing BOQ code → no_boq; 70/185 read (11 + 20 connected ends = 31) vs 62
+//     (the old «× 2») → diff; excavation 9000 vs 7959 → diff; no cache / another order's cache → every row not read
+$awCacheB = $awCache172;
+$awCacheB['network_summary']['nodes']['joints_500'] = 20;
+$awCacheB['network_summary']['total_length_m'] = 9000;
+$awCacheB['network_summary']['lv_ends_by_size'] = ['4x70' => ['runs' => 11, 'terminations_rn038' => 11], '4x185' => ['runs' => 20, 'terminations_rn038' => 20]];
+$awBoqB = [['item_code' => '305020102', 'quantity' => 19], ['item_code' => '305010302', 'quantity' => 64], ['item_code' => '305010301', 'quantity' => 62]];
+$awB = $awByKey($awCompare->compare(['wo_number' => '262089911'], $awBoqB, $awTrench172, $awCacheB));
+$awNone = $awCompare->compare(['wo_number' => '262089911'], $awBoq172, $awTrench172, null);
+$awOther = $awCompare->compare(['wo_number' => '252042997'], $awBoq172, $awTrench172, $awCache172);
+$awAllNotRead = static fn(array $rows): bool => count($rows) === 5 && array_unique(array_column($rows, 'status')) === ['not_read']
+    && array_filter(array_column($rows, 'drawing'), static fn($v): bool => $v !== null) === [];
+assertTrue($awB['joints_500']['status'] === 'diff' && $awB['terminations_500']['status'] === 'no_boq' && $awB['terminations_500']['boq'] === null
+    && $awB['lv_terminations_70_185']['status'] === 'diff' && $awB['lv_terminations_70_185']['drawing'] === 31.0 && $awB['lv_terminations_70_185']['boq'] === 62.0
+    && $awB['excavation_length']['status'] === 'diff' && $awB['lv_terminations_300']['status'] === 'match'
+    && $awAllNotRead($awNone) && $awAllNotRead($awOther) && str_contains((string)$awOther[0]['note'], '262089911'),
+    'DrawingCompare (b): joints 20 vs 19 diff, no BOQ line no_boq, 70/185 = 31 vs old 62 diff, 9000 vs 7959 diff; no cache / another order\'s cache → all «ما اتقراش» (' . json_encode([$awB, $awNone, $awOther], JSON_UNESCAPED_UNICODE) . ')');
+// (c) compare() writes nothing: wo_boq_items / wo_drawing_counts identical before and after, on order 172's real rows
+$awSig = static function () use ($pdo): string {
+    $s = [];
+    foreach (['wo_boq_items', 'wo_drawing_counts', 'audit_events'] as $t) {
+        $s[$t] = (int)$pdo->query("SELECT COUNT(*) FROM {$t}")->fetchColumn() . ':' . (string)$pdo->query("CHECKSUM TABLE {$t} EXTENDED")->fetch(PDO::FETCH_NUM)[1];
+    }
+    return json_encode($s);
+};
+$awBoqRepo = new BoqRepository($pdo);
+$awTrenchEngine = new \MiPro\TrenchCalcEngine($pdo, new CatalogRepository($pdo), $awBoqRepo);
+$aw172 = $abWoRepo->findById(172);
+$awSig0 = $awSig();
+$awLiveCache = \MiPro\DrawingCompare::loadReaderCache('262089911');
+$awReal = $awByKey($awCompare->compare($aw172, $awBoqRepo->listByOrder(172), $awTrenchEngine->listTrenchRows(172), $awLiveCache ?? $awCache172));
+$awSig1 = $awSig();
+assertTrue($awSig0 === $awSig1 && count($awReal) === 5, 'DrawingCompare (c): compare() on order 172 writes nothing — wo_boq_items / wo_drawing_counts / audit_events signature unchanged (' . $awSig0 . ' / ' . $awSig1 . ')');
+// (d) the live reader cache of 172 (storage/reader_cache/262089911.json, BOM allowed) when present: joints 19 vs the
+//     clone's BOQ 305020102; 32 cabinets → 64; 70/185 = 11 + 20 = 31 (owner-approved figures)
+if ($awLiveCache !== null) {
+    $aw172Joints = (float)$pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '305020102'")->fetchColumn();
+    assertTrue($awReal['joints_500']['drawing'] === 19.0 && $awReal['joints_500']['boq'] === $aw172Joints
+        && $awReal['joints_500']['status'] === (abs($aw172Joints - 19.0) < 0.0005 ? 'match' : 'diff')
+        && $awReal['lv_terminations_300']['drawing'] === 64.0 && $awReal['lv_terminations_70_185']['drawing'] === 31.0,
+        'DrawingCompare (d): live reader cache of 172 — joints 19 vs BOQ ' . $aw172Joints . ', 300 ends 64, 70/185 ends 31 (' . json_encode($awReal, JSON_UNESCAPED_UNICODE) . ')');
+} else {
+    echo "NOTE [Suite AW]: storage/reader_cache/262089911.json not present — (d) skipped.\n";
+}
+// S1: an order with an LV/MV termination or joint line and no drawing counts gets ONE info finding (never an exception,
+// penalty 0); an order without such lines stays quiet; once counts are saved it goes away
+$awRules = new RulesEngine($pdo);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('99000000271', '99000000272')")->execute();
+$awS1 = $abWoRepo->create(['wo_number' => '99000000271', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار S1'], $abAdminId);
+$awQuiet = $abWoRepo->create(['wo_number' => '99000000272', 'wo_type' => '801', 'contract_no' => '4400023690', 'location' => 'اختبار S1 (عدادات)'], $abAdminId);
+$awBoqRepo->addItem($awS1, ['contract_item_id' => null, 'item_code' => '305020102', 'description' => 'x', 'unit' => 'EA', 'quantity' => 2.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual', 'source_ref' => 'اختبار S1'], $abAdminId);
+$awBoqRepo->addItem($awQuiet, ['contract_item_id' => null, 'item_code' => '102000002', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0, 'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual', 'source_ref' => 'اختبار S1'], $abAdminId);
+$awEval = $awRules->evaluate($awS1);
+$awS1F = array_values(array_filter($awEval['items'], static fn(array $f): bool => $f['rule_code'] === 'S1-DRAWING'));
+$awQuietCodes = array_column($awRules->evaluate($awQuiet)['items'], 'rule_code');
+$awTrenchEngine->saveAndApplyDrawingCounts($awS1, ['mv_500_joints' => '2'], $abAdminId);
+$awAfterCodes = array_column($awRules->evaluate($awS1)['items'], 'rule_code');
+assertTrue(count($awS1F) === 1 && $awS1F[0]['severity'] === 'info' && str_contains($awS1F[0]['message'], 'ما اتفحصتش') && str_contains($awS1F[0]['message'], 'V-22 / V-24')
+    && !in_array('S1-DRAWING', $awQuietCodes, true) && !in_array('S1-DRAWING', $awAfterCodes, true),
+    'S1: one info finding «ما اتفحصتش» on an order with a 305020102 line and no drawing counts; quiet on an order without termination / joint lines and after the counts are saved (' . json_encode([$awS1F, $awQuietCodes, $awAfterCodes], JSON_UNESCAPED_UNICODE) . ')');
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b)')->execute([':a' => $awS1, ':b' => $awQuiet]);
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $awS1, ':b' => $awQuiet]);
+echo "PASS [Suite AW - R2 connected ends + drawing vs BOQ (read only) + S1]: one LV termination formula (31 / 64 on 172, cabinets 5 → 10), comparison rows match / diff / no_boq / «ما اتقراش» with zero writes, S1 info only.\n";
+
+// -------------------------------------------------------------------------
+// SUITE AX: an archived smart suggestion is a rejection — «إعداد المقايسة التلقائي» never stages it again
+//           (owner 2026-12-08 on order 74: the two lines of 021 came back at 16:24:52 → migration 028 + this rule)
+// -------------------------------------------------------------------------
+$axRepo = new BoqRepository($pdo);
+$axRej74 = $axRepo->rejectedSuggestionCodes(74);
+$axRej4 = $axRepo->rejectedSuggestionCodes(4);
+$axRej172 = $axRepo->rejectedSuggestionCodes(172);
+$axHas = static fn(array $set, array $codes): bool => array_diff($codes, array_keys($set)) === [];
+// trench re-sync archives (R-04..R-11, «الصف القديم اتأرشف») are not rejections: 301010216 is regenerated on 74 by every sync
+assertTrue($axHas($axRej74, ['309010515', '307020002']) && !isset($axRej74['301010216'])
+    && $axHas($axRej4, ['305010101', '506000007', '307030001', '301010206', '311000016'])
+    && $axHas($axRej172, ['307020001', '307020002', '309020001'])
+    && $axRepo->rejectedSuggestionCodes(999999999) === [],
+    'Rejected suggestions: 74 → 309010515 / 307020002 (021 / 028), not the trench re-sync 301010216; 4 → the owner trial lines (018 / 024); 172 → the B-007 lab estimates (025); unknown order → none (' . json_encode([array_keys($axRej74), array_keys($axRej4), array_keys($axRej172)]) . ')');
+[$axKept, $axSkipped] = \MiPro\BoqPreparationService::withoutRejected(
+    [['item_code' => '309010515'], ['item_code' => '0307020002'], ['item_code' => '304010102']], ['309010515' => true, '307020002' => true]);
+[$axKeptNone, $axSkippedNone] = \MiPro\BoqPreparationService::withoutRejected([['item_code' => '309010515']], []);
+assertTrue(array_column($axKept, 'item_code') === ['304010102'] && $axSkipped === ['309010515', '0307020002'] && count($axKeptNone) === 1 && $axSkippedNone === [],
+    'withoutRejected: drops rejected codes (leading zeros ignored), keeps the rest; empty rejected set keeps all (' . json_encode([$axKept, $axSkipped]) . ')');
+// order 74 as autoPrepare sees it: buildSuggestions offers the two archived lines again (the gap), the filter drops them
+$axOrder74 = $abWoRepo->findById(74);
+$axSugg74 = (new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), $amBoq, new AuditLogger($pdo)))->buildSuggestions(
+    $axOrder74, $amBoq->listByOrder(74), $amExcel->listMaterials(74), [], $amTrench->listCalcTrenchRows(74), (new OcrService($pdo))->listByOrder(74));
+$axRaw = array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''), $axSugg74);
+[$axKept74] = \MiPro\BoqPreparationService::withoutRejected($axSugg74, $axRej74);
+$axLeft = array_intersect(array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''), $axKept74), ['309010515', '307020002']);
+assertTrue(array_intersect($axRaw, ['309010515', '307020002']) !== [] && $axLeft === []
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('309010515', '307020002')")->fetchColumn() === 0,
+    'Order 74: buildSuggestions offers the archived 309010515 / 307020002 again, autoPrepare\'s filter drops them, and the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft)]) . ')');
+echo "PASS [Suite AX - rejected suggestions]: an archived smart suggestion is never re-staged by auto-prepare (74, 4, 172), trench re-sync archives do not count.\n";
+
+// -------------------------------------------------------------------------
 // SUITE B: Engineering & Financial Golden Vectors (Principles 4 & 6)
 // -------------------------------------------------------------------------
 assertTrue(CalculationEngine::parseNullableNumber('') === null, 'Blank must parse as NULL, not 0');

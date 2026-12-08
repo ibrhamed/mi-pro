@@ -1931,6 +1931,28 @@ final class TrenchCalcEngine
     }
 
     /**
+     * Rule R2 / K-02 (owner decision 2026-12-08, docs/reviewer/team/task_reader_compare_mode.md): an LV termination is
+     * counted at a CONNECTED end only.
+     *   305010302 = LV 300 feeders × 2 (substation ↔ new cabinet: both ends connected). The new cabinets are the far end
+     *               of those feeders (number of new cabinets = number of feeders), so the cabinets stand in for the
+     *               feeders only when no feeder count was entered — never both (the old (feeders + cabinets) × 2
+     *               counted every feeder twice).
+     *   305010301 = small LV cables (70 / 185) × 1: the cabinet end only; the subscriber end belongs to the meters
+     *               order (RN-038).
+     * The ONE formula used by D-02 (saveAndApplyDrawingCounts), V-24 (RulesEngine) and DrawingCompare.
+     *
+     * @return array{305010301:int, 305010302:int}
+     */
+    public static function lvTerminationsExpected(int $lv70, int $lv185, int $lv300, int $pillars): array
+    {
+        $feeders300 = $lv300 > 0 ? $lv300 : max(0, $pillars);
+        return [
+            '305010301' => max(0, $lv70) + max(0, $lv185),
+            '305010302' => $feeders300 * 2,
+        ];
+    }
+
+    /**
      * Saves drawing counts and applies rules D-02, D-03, D-04, D-07 into BOQ items. `unchanged` = the rule rows were
      * already exactly these (nothing archived / added).
      *
@@ -1984,14 +2006,18 @@ final class TrenchCalcEngine
             ]);
 
             $derived = [];
-            // D-02: LV terminations = count × 2
-            if ($lv70 + $lv185 > 0) {
-                $q = ($lv70 + $lv185) * 2;
-                $derived['305010301'] = [$q, "[D-02] نهايات جهد منخفض (70/185): (" . ($lv70 + $lv185) . ") × 2 نهاية = {$q}"];
+            // D-02 / K-02 (rule R2, owner decision 2026-12-08 «النهاية للطرف الموصّل بس»): a termination counts at a
+            // connected end only — one formula for D-02, V-24 and DrawingCompare (self::lvTerminationsExpected)
+            $lvTerms = self::lvTerminationsExpected($lv70, $lv185, $lv300, $pil);
+            if ($lvTerms['305010301'] > 0) {
+                $q = $lvTerms['305010301'];
+                $derived['305010301'] = [$q, "[D-02] نهايات جهد منخفض (70/185): " . ($lv70 + $lv185) . " كابل × طرف واحد موصّل (طرف المشترك على أمر العدادات، RN-038) = {$q}"];
             }
-            if ($lv300 + $pil > 0) {
-                $q = ($lv300 + $pil) * 2;
-                $derived['305010302'] = [$q, "[D-02] نهايات جهد منخفض (300/كبائن): (" . ($lv300 + $pil) . ") × 2 نهاية = {$q}"];
+            if ($lvTerms['305010302'] > 0) {
+                $q = $lvTerms['305010302'];
+                $f300 = $lv300 > 0 ? $lv300 : $pil;
+                $f300Src = $lv300 > 0 ? 'مغذي 300' : 'مغذي 300 (عدد الكبائن الجديدة — مغذيات 300 مش مدخلة)';
+                $derived['305010302'] = [$q, "[D-02] نهايات جهد منخفض (300): {$f300} {$f300Src} محطة↔كبينة × طرفين = {$q}"];
             }
             // D-03: MV 13.8kV 500 joints
             if ($mvSp > 0) {

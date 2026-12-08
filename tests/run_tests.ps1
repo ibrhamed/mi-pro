@@ -109,7 +109,13 @@ $pendingSteps = @(
     # batch 5 (B-007, owner 2026-12-08): the missing items of order 172 + rule V-42 - its --dry-run runs in 2d only
     'database\migrations\025_b007_order172_missing_items.php',
     # batch 6 (owner 2026-12-08): the as-built drawing quantities of order 172 - its --dry-run runs in 2d only
-    'database\migrations\026_order172_drawing_quantities.php'
+    'database\migrations\026_order172_drawing_quantities.php',
+    # batch 7 (owner 2026-12-08, rule R2 - a termination counts at a connected end only): the registry text of K-02 / K-08 only (no order
+    # data, no money) - its --dry-run runs in 2d only
+    'database\migrations\027_k02_connected_ends.php',
+    # batch 7 (owner 2026-12-08 «مش أنا — أرشفهم»): archive again the two lines auto-prepare re-added to order 74 on live
+    # at 16:24:52 (same as 021) - written for the state of live mi_pro, its --dry-run runs in 2d only
+    'database\migrations\028_rearchive_unwanted_rows_order74.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -137,7 +143,8 @@ $pendingSteps = @(
 #   Batch 3 was applied to live mi_pro on 2026-12-07 23:39 (docs\reports\batch3_mi_pro_apply.md): 020 and 021 are removed.
 #   Batch 4 was applied to live mi_pro on 2026-12-08 02:50 (docs\reports\batch4_mi_pro_apply.md): 024 and 023 are removed.
 #   Batch 5 was applied to live mi_pro on 2026-12-08 (docs\reports\batch5_mi_pro_apply.md): 025 is removed.
-$notYetLive = @('database\migrations\026_order172_drawing_quantities.php')
+#   Batch 6 was applied to live mi_pro on 2026-12-08 16:05 (docs\reports\batch6_mi_pro_apply.md): 026 is removed.
+$notYetLive = @('database\migrations\027_k02_connected_ends.php', 'database\migrations\028_rearchive_unwanted_rows_order74.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
