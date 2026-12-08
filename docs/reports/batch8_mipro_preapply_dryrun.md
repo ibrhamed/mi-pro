@@ -1,11 +1,11 @@
 # Batch 8 - dry run on a fresh copy of the live DB (mipro_preapply)
 
-- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-08 20:29:01)
-- البداية: 2026-12-08 20:28:35 — النهاية: 2026-12-08 20:32:01 — النتيجة: **OK - every step exited 0 and the recalc gates passed**
+- القاعدة: `mipro_preapply` (نسخة من `mi_pro` اتعملت 2026-12-08 21:16:32)
+- البداية: 2026-12-08 21:16:06 — النهاية: 2026-12-08 21:19:28 — النتيجة: **OK - every step exited 0 and the recalc gates passed**
 - Batch 8 steps (scripts\apply_batch.ps1): migration 029 (schema only: approved-version lines, unique version number, planned material quantity), migration 030 (archive line 307020002 that came back on 252065378, #74 -> 2,576,651.26), migration 031 (archive the sketch push on 262089911, 172 -> 1,150,702.74), migration 032 (three owner lines on 262089911, 172 -> 1,157,761.74).
-- لقطة قبل: `D:\mi-pro\docs\reports\batch8_mipro_preapply_dryrun_before_snapshot.md` (2026-12-08 20:31) — لقطة بعد: `D:\mi-pro\docs\reports\batch8_mipro_preapply_dryrun_after_snapshot.md` (2026-12-08 20:32)
+- لقطة قبل: `D:\mi-pro\docs\reports\batch8_mipro_preapply_dryrun_before_snapshot.md` (2026-12-08 21:18) — لقطة بعد: `D:\mi-pro\docs\reports\batch8_mipro_preapply_dryrun_after_snapshot.md` (2026-12-08 21:19)
 - السجل الكامل: `D:\mi-pro\storage\logs\batch8_dryrun.log`
-- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch8_dryrun_20261208_202835.sql` — SHA-256 `36f001e205ccfd14b7ac77cce01d4566bcc7094377bdae5ecd616768ea42d84e` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (36 tables / 49090 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
+- **نسخة mysqldump (بايت بايت، فيها routines وtriggers):** `D:\mi-pro\storage\backups\mi_pro_batch8_dryrun_20261208_211606.sql` — SHA-256 `0c88685fd1350a07c134241fab176abaf1244395fb4446a519bfff8309fa0666` — اتسترجعت في `mipro_restore_check` وعدد الصفوف اتقارن جدول جدول: **مطابق** (36 tables / 49090 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time)
 
 ## الملخص
 
@@ -110,10 +110,10 @@
 
 | # | الخطوة | كود الخروج | الوقت (ث) | سطر النتيجة | تقرير الخطوة |
 |---|---|---|---|---|---|
-| 1 | `migration 029` | 0 | 0.3 | APPLIED MIGRATION 029 on DB=mipro_preapply: changed=4 | `D:\mi-pro\docs\reports\migration029_mipro_preapply_apply.md` |
-| 2 | `migration 030` | 0 | 0.3 | APPLIED MIGRATION 030 on DB=mipro_preapply: changed=1 state=before order74_contractor=2,576,651.26 order74_consultant=307,523.85 | `D:\mi-pro\docs\reports\migration030_mipro_preapply_apply.md` |
-| 3 | `migration 031` | 0 | 0.6 | APPLIED MIGRATION 031 on DB=mipro_preapply: changed=3 state=before trench_archived=3 review_restored=1 order172_contractor=1,150,702.74 order172_consultant=78,135.56 | `D:\mi-pro\docs\reports\migration031_mipro_preapply_apply.md` |
-| 4 | `migration 032` | 0 | 0.4 | APPLIED MIGRATION 032 on DB=mipro_preapply: changed=3 state=before money_gate=1,157,761.74/78,666.86 order172_contractor=1,157,761.74 order172_consultant=78,666.86 | `D:\mi-pro\docs\reports\migration032_mipro_preapply_apply.md` |
+| 1 | `migration 029` | 0 | 0.2 | APPLIED MIGRATION 029 on DB=mipro_preapply: changed=4 | `D:\mi-pro\docs\reports\migration029_mipro_preapply_apply.md` |
+| 2 | `migration 030` | 0 | 0.6 | APPLIED MIGRATION 030 on DB=mipro_preapply: changed=1 state=before order74_contractor=2,576,651.26 order74_consultant=307,523.85 | `D:\mi-pro\docs\reports\migration030_mipro_preapply_apply.md` |
+| 3 | `migration 031` | 0 | 0.8 | APPLIED MIGRATION 031 on DB=mipro_preapply: changed=3 state=before trench_archived=3 review_restored=1 order172_contractor=1,150,702.74 order172_consultant=78,135.56 | `D:\mi-pro\docs\reports\migration031_mipro_preapply_apply.md` |
+| 4 | `migration 032` | 0 | 0.6 | APPLIED MIGRATION 032 on DB=mipro_preapply: changed=3 state=before money_gate=1,157,761.74/78,666.86 order172_contractor=1,157,761.74 order172_consultant=78,666.86 | `D:\mi-pro\docs\reports\migration032_mipro_preapply_apply.md` |
 
 ## الأوامر اللي اتغيرت (2)
 
