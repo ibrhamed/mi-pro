@@ -1709,8 +1709,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
 
 // Trench Excavation Rows & Rules Calculation (R-04 .. R-11)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     try {
         $trenchCalc->addTrenchRow($orderId, $_POST);
     } catch (\InvalidArgumentException $e) {
@@ -1859,6 +1865,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/calculate$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
     $order = $woRepo->findById($orderId);
@@ -1953,9 +1960,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$
 
 // Order Metadata Update (POST /orders/{id}/meta/update)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/update$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
     $before = $woRepo->findById($orderId);
+    if ($before !== null && (string)$before['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     try {
         $woRepo->updateMetadata($orderId, [
             'wo_type'       => (string)($_POST['wo_type'] ?? ''),
@@ -2636,8 +2648,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/materials/([0-9]+)/dele
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/add$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $order = $woRepo->findById($orderId);
+    if ($order !== null && (string)$order['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
 
     $code = trim((string)($_POST['item_code'] ?? ''));
     $desc = trim((string)($_POST['description'] ?? ''));

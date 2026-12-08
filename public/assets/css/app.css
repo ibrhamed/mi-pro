@@ -1121,6 +1121,11 @@ input[type="file"].input::file-selector-button {
 
 .rn040-fold { margin-top: 0.75rem; padding-top: 0.65rem; border-top: 1px dashed var(--border); }
 .rn040-fold > summary { cursor: pointer; font-weight: 700; font-size: 0.86rem; color: var(--text-muted); }
+.qty-fold { margin-bottom: 0.75rem; }
+.qty-fold > summary { cursor: pointer; font-weight: 700; color: var(--navy); padding: 0.25rem 0; }
+.qty-fold[open] > summary { margin-bottom: 0.75rem; }
+.row-del > summary { list-style: none; cursor: pointer; }
+.row-del[open] > summary { margin-bottom: 0.3rem; }
 
 /* RN-040 BOQ Inline Edit & Quiet Source Tag */
 .boq-editable-row { cursor: pointer; transition: background 0.12s ease; }
