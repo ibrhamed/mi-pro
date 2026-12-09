@@ -1440,14 +1440,21 @@ final class OcrService
             }
         }
         // Must look like a Contractor Warehouse Balance Report
-        if (!preg_match('/(?:موازن[ةه]|المصروف|المسنحدم|المستخدم|TOTAL\s+[89]\d{6})/iu', $norm)) {
+        if (!preg_match('/(?:موازن[ةه]|المصروف|المسنحدم|المستخدم|TOTAL\s+[89]\d{6}|^WHGRID\|)/imu', $norm)) {
             return [];
         }
 
-        $byCode = [];
+        // the statement read cell by cell (scripts/extract_pdf.py «WAREHOUSE GRID»): its rows come first; the whole-page
+        // OCR lines below only add a code the grid did not read
+        // (a grid row that does not add up does not hide an OCR line of the same code that does — it is kept only when no
+        // line reads the code)
+        $byCode = self::warehouseGridRows($norm);
+        $gridFaults = array_filter($byCode, static fn(array $g): bool => $g['check'] === 'fault');
+        $byCode = array_diff_key($byCode, $gridFaults);
+        $fromGrid = array_fill_keys(array_keys(array_filter($byCode, static fn(array $g): bool => $g['check'] === 'ok')), true); // reviewer batch 12 M2
         foreach (preg_split('/\r?\n/', $norm) ?: [] as $rawLine) {
             $line = trim($rawLine);
-            if ($line === '') {
+            if ($line === '' || str_starts_with($line, 'WHGRID|')) {
                 continue;
             }
             if (!preg_match('/(TOTAL|\b2\d{8}\b)\s+([89]\d{6})\b/i', $line, $cm)) {
@@ -1457,6 +1464,9 @@ final class OcrService
             // Correct common Tesseract 8->9 slip on SEC 81xxxx cable/joint/term codes
             if (str_starts_with($code, '911') || str_starts_with($code, '912')) {
                 $code = '8' . substr($code, 1);
+            }
+            if (isset($fromGrid[$code])) {
+                continue;
             }
             $isTotal = strtoupper($cm[1]) === 'TOTAL';
             // a material shows its TOTAL row (and, when expanded, per-issue detail rows above it): the TOTAL row wins
@@ -1474,6 +1484,7 @@ final class OcrService
                 $byCode[$code] = ['material_code' => $code] + $row + ['total_row' => $isTotal];
             }
         }
+        $byCode += $gridFaults;
 
         $out = [];
         foreach ($byCode as $r) {
@@ -1508,6 +1519,91 @@ final class OcrService
         }
         return abs(abs((float)$remaining) - abs((float)$issued - (float)$used - (float)$returned)) < 0.0005 ? 'ok' : 'fault';
     }
+
+    /**
+     * The statement rows read cell by cell by scripts/extract_pdf.py («--- WAREHOUSE GRID (cells) ---» block, one line per
+     * table row: «WHGRID|code|TOTAL / WO / |المصروف|المستخدم|الرجيع|المتبقي|description»). Each cell sits in its own column,
+     * so nothing is placed by guessing: «» = a blank cell (nothing printed = 0), «?» or anything that is not a number = a
+     * cell that was not read (null, the row stays unchecked), «المتبقي» unsigned. The same identity (warehouseIdentity) and
+     * the same keep rule as the OCR lines; a material's TOTAL row wins over its detail rows. A code is a 7-digit SEC code
+     * (8xxxxxx — the Tesseract 911 / 912 slip read back to 811 / 812, as for the OCR lines) or an 8 / 9-digit one; anything
+     * else is not a code (the row is skipped).
+     *
+     * @return array<string, array<string, mixed>> material code => row (the shape parseWarehouseReportScreen collects)
+     */
+    private static function warehouseGridRows(string $text): array
+    {
+        $byCode = [];
+        $fmt = static fn(?float $v): string => $v === null ? '—' : rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+        foreach (preg_split('/\r?\n/', $text) ?: [] as $rawLine) {
+            $g = explode('|', trim($rawLine));
+            if (count($g) < 7 || $g[0] !== 'WHGRID') {
+                continue;
+            }
+            $code = trim($g[1]);
+            if (strlen($code) === 7 && (str_starts_with($code, '911') || str_starts_with($code, '912'))) {
+                $code = '8' . substr($code, 1);
+            }
+            if (preg_match('/^(?:[89]\d{6}|\d{8,9})$/', $code) !== 1) {
+                continue;
+            }
+            $isTotal = strtoupper(trim($g[2])) === 'TOTAL';
+            if (isset($byCode[$code]) && ($byCode[$code]['total_row'] || !$isTotal)) {
+                continue;
+            }
+            $cell = static function (string $c, bool $signed): ?float {
+                $c = trim($c);
+                if ($c === '') {
+                    return 0.0; // a blank cell: nothing printed
+                }
+                if (preg_match($signed ? '/^-?\d+(?:\.\d+)?$/' : '/^\d+(?:\.\d+)?$/', $c) !== 1) {
+                    return null; // «?» / a garbled cell: not read
+                }
+                return abs((float)$c);
+            };
+            $iss = $cell($g[3], false);
+            $used = $cell($g[4], false);
+            $ret = $cell($g[5], false);
+            $bal = $cell($g[6], true);
+            $check = self::warehouseIdentity($iss, $used, $ret, $bal);
+            $fault = $check === 'fault'
+                ? 'صف بيان المستودع مش متسق مع صفّه: المصروف ' . $fmt($iss) . ' − المستخدم ' . $fmt($used) . ' − الرجيع ' . $fmt($ret)
+                    . ' ≠ المتبقي ' . $fmt($bal) . ' — خلية مقروءة غلط (OCR)'
+                : '';
+            if ((float)$used > 0 || $check === 'fault' || ($check === 'ok' && (float)$iss > 0)) {
+                $byCode[$code] = ['material_code' => $code, 'used_qty' => $used, 'issued_qty' => $iss, 'returned_qty' => $ret,
+                    'balance_qty' => $bal, 'check' => $check, 'fault' => $fault, 'desc_hint' => Helpers::strSub(trim((string)($g[7] ?? '')), 0, 120),
+                    'total_row' => $isTotal];
+            }
+        }
+        return $byCode;
+    }
+
+    /**
+     * The statement grid block of a stored warehouse statement (image, or the scanned pages of a PDF), read again from the
+     * file by scripts/extract_pdf.py --warehouse-grid — without OCR-ing the whole page again. '' when the file is not that
+     * table or the reader is not installed. Used by the batch-12 re-read of the stored statements (migration 060).
+     */
+    public function warehouseGridText(string $filePath): string
+    {
+        $script = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'scripts' . DIRECTORY_SEPARATOR . 'extract_pdf.py';
+        if (!is_file($script) || !is_file($filePath)) {
+            return '';
+        }
+        $py = $this->findBinary([
+            'python',
+            'python.exe',
+            'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python312\\python.exe',
+        ]);
+        if ($py === null) {
+            return '';
+        }
+        $decoded = json_decode(trim($this->runCli([$py, $script, '--warehouse-grid', $filePath])), true);
+        return is_array($decoded) && !empty($decoded['ok']) ? trim((string)($decoded['text'] ?? '')) : '';
+    }
+
+    /** The marker line of the grid block (scripts/extract_pdf.py WH_GRID_HEADER). */
+    public const WAREHOUSE_GRID_HEADER = '--- WAREHOUSE GRID (cells) ---';
 
     /**
      * The cells of one statement line (the text before «TOTAL code» / «WO code»): the numbers before the description, read

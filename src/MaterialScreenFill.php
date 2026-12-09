@@ -40,6 +40,9 @@ final class MaterialScreenFill
     public const NOTE_ISSUED_YSMS = 'كمية المستودع من عمود الكمية المصروفة — موازنة مواد UDS، مستند #%d';
     /** Why ISSUED is empty (the cell shows «—» with this). */
     public const ISSUED_EMPTY_REASON = 'لا يوجد بيان مستودع مرفق';
+    /** Why ISSUED is empty when the order HAS a warehouse statement (the cell's tooltip; issuedEmptyReason). */
+    public const ISSUED_BLANK_IN_STATEMENT = 'بيان المستودع مرفق — خانة «المستخدم بالموقع» للمادة دي فاضية فيه';
+    public const ISSUED_NOT_IN_STATEMENT = 'بيان المستودع مرفق — مفيش «المستخدم بالموقع» مقروء للمادة دي فيه';
     /** Note on a row whose UDS value was moved out of ISSUED (%s = old value, %s = its column). */
     public const NOTE_ISSUED_MOVED = 'كمية المستودع فاضية: لا يوجد بيان مستودع مرفق — القيمة القديمة %s (%s) في أرشيف المواد';
     /** Note on a UDS-sourced row whose ISSUED was already 0 (nothing to move): marks it empty. */
@@ -93,6 +96,40 @@ final class MaterialScreenFill
             }
         }
         return ['ysms' => $ysms, 'warehouse' => $wh];
+    }
+
+    /**
+     * What the order's warehouse statements say per material code, for the reason of an empty ISSUED cell (the materials
+     * tab's tooltip, owner 2026-12-09: numbers only in the cells): null = no warehouse statement read on the order; else
+     * norm(code) => 'used' («المستخدم بالموقع» read), 'blank' (the row is read, its «المستخدم بالموقع» cell is blank) or
+     * 'unread' (the row does not add up). Only the statement parser runs (OcrService::parseWarehouseReportScreen).
+     *
+     * @param array<int, array<string, mixed>> $ocrRows wo_ocr_results rows (extracted_text)
+     * @return array<string, string>|null
+     */
+    public static function statementCodes(array $ocrRows): ?array
+    {
+        $out = null;
+        foreach ($ocrRows as $o) {
+            foreach (OcrService::parseWarehouseReportScreen((string)($o['extracted_text'] ?? '')) as $w) {
+                $out ??= [];
+                $n = self::norm((string)$w['material_code']);
+                $st = ($w['check'] ?? '') === 'fault' ? 'unread' : ((float)($w['used_qty'] ?? 0) > 0 ? 'used' : 'blank');
+                if (($out[$n] ?? '') !== 'used') {
+                    $out[$n] = $st;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** The tooltip of an empty ISSUED cell: no statement on the order / the statement's cell is blank / not read in it. */
+    public static function issuedEmptyReason(string $code, ?array $statementCodes): string
+    {
+        if ($statementCodes === null) {
+            return self::ISSUED_EMPTY_REASON;
+        }
+        return ($statementCodes[self::norm($code)] ?? '') === 'blank' ? self::ISSUED_BLANK_IN_STATEMENT : self::ISSUED_NOT_IN_STATEMENT;
     }
 
     /**

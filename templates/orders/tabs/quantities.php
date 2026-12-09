@@ -23,6 +23,9 @@ $typeScenario = $typeScenario ?? null;
 /** @var array<int, array<string, mixed>> $drawingCompareRows */
 $readerCacheData = $readerCacheData ?? null;
 $drawingCompareRows = $drawingCompareRows ?? [];
+// HORUS port P1: DrawingCompare::readersSideBySide — the current reader's counts next to the HORUS reader's (show only)
+/** @var array<int, array<string, mixed>> $horusReaderRows */
+$horusReaderRows = $horusReaderRows ?? [];
 ?>
             <!-- ========================================================= -->
             <!-- FRAME 3 (RN-061): نموذج أعمال الحفريات / حساب الكميات     -->
@@ -243,6 +246,33 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                             </table>
                         </div>
                     <?php endif; ?>
+                    <?php if ($horusReaderRows !== []): ?>
+                        <details class="qty-fold" data-fold="horus-reader" style="margin-top:0.75rem;">
+                            <summary>القارئ الحالي مقابل قارئ HORUS (عرض بس، مقترحات)</summary>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="horus-reader-table">
+                                    <thead>
+                                        <tr><th>العدّ</th><th>القارئ الحالي</th><th>قارئ HORUS</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($horusReaderRows as $hrRow): ?>
+                                            <tr data-horus-key="<?= Security::e((string)($hrRow['key'] ?? '')) ?>">
+                                                <td><strong><?= Security::e((string)($hrRow['label'] ?? '')) ?></strong></td>
+                                                <?php foreach (['current', 'horus'] as $hrSide): ?>
+                                                    <td>
+                                                        <strong class="num"><?= Security::e($hrRow[$hrSide] === null ? '—' : (string)$hrRow[$hrSide]) ?></strong>
+                                                        <?php if ((string)($hrRow[$hrSide . '_note'] ?? '') !== ''): ?>
+                                                            <span class="form-hint" style="display:block;"><?= Security::e((string)$hrRow[$hrSide . '_note']) ?></span>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                <?php endforeach; ?>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
 
@@ -307,8 +337,12 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                         <div style="background:#0B1F3A; border-radius:14px; padding:0.6rem; position:relative; overflow:hidden;">
                             <svg id="rn056-map-svg" viewBox="0 0 1000 620" style="width:100%; height:360px; display:block; background:radial-gradient(circle at 50% 50%, #12305A 0%, #0B1F3A 100%); border-radius:10px;" role="img" aria-label="خريطة مقاطع مخطط الأزبلت"></svg>
                             <div style="display:flex; gap:0.85rem; flex-wrap:wrap; margin-top:0.5rem; font-size:0.74rem; color:#CBD5E1;">
-                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#E5484D;margin-left:4px;"></i>متوسط MV (500)</span>
-                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#3B82F6;margin-left:4px;"></i>منخفض LV (300/185)</span>
+                                <?php /* نفس مفتاح ألوان المخطط: أحمر 500، أزرق 300، وردي 185، أسود 70 (مفاتيح_ورموز_المخطط §4) */ ?>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#E5484D;margin-left:4px;"></i>متوسط 3x500</span>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#3B82F6;margin-left:4px;"></i>منخفض 4x300</span>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#EC4899;margin-left:4px;"></i>منخفض 4x185</span>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#0F172A;border:1px solid #FFFFFF;margin-left:4px;"></i>منخفض 4x70</span>
+                                <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#94A3B8;margin-left:4px;"></i>مقاس غير مقروء</span>
                                 <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#14B8A6;margin-left:4px;"></i>مؤكد</span>
                                 <span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;border:2px solid #F5A623;margin-left:4px;"></i>إطار عنبري = يحتاج مراجعة (doubt)</span>
                             </div>
@@ -344,7 +378,8 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                             var cy = Math.max(14, Math.min(606, pt[1] * 620));
                             var len = Number(p.length || 1);
                             var r = Math.max(4, Math.min(13, 3.5 + Math.sqrt(len) * 0.7));
-                            var fill = (p.voltage === 'MV') ? '#E5484D' : '#3B82F6';
+                            var SIZE_FILL = {'3x500': '#E5484D', '4x300': '#3B82F6', '4x185': '#EC4899', '4x70': '#0F172A'};
+                            var fill = SIZE_FILL[p.size] || ((p.voltage === 'MV') ? '#E5484D' : '#94A3B8');
                             var c = document.createElementNS(NS, 'circle');
                             c.setAttribute('cx', cx.toFixed(1));
                             c.setAttribute('cy', cy.toFixed(1));

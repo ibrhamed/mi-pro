@@ -186,6 +186,8 @@ $pendingSteps = @(
     'database\migrations\056_equipment_questions_802_804.php',
     # batch 11 (owner 2026-12-09 «وصف المادة ... بيجي من الكتالوج»): the system-written material descriptions -> the catalog's
     'database\migrations\057_material_catalog_descriptions.php',
+    # batch 12 (owner 2026-12-09, 262089911 «كل كمية من مصدرها»): the stored warehouse statements read again cell by cell
+    'database\migrations\060_batch12_reread_warehouse_statements.php',
     # last step of batch 10 and batch 11: recalc_all after the steps above (rules re-evaluated; the money gate expects no change)
     'scripts\recalc_all_step.php'
 )
@@ -240,7 +242,9 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   035, 037, 038, 039 and recalc_all_step.php are removed from this list - the snapshot carries them, so they only
 #   re-run for idempotency like every step.
 #   Batch 11 (scripts\apply_batch.ps1 -Batch 11): 045, 046, 050, 055, 056, 057 and the recalc_all after them - first applied on the clone.
-$firstApplyOnClone = @('database\migrations\045_trench_curbs_flag.php', 'database\migrations\046_sketch_check_rules.php', 'database\migrations\050_material_exec_links.php', 'database\migrations\055_asbuilt_source_rules.php', 'database\migrations\056_equipment_questions_802_804.php', 'database\migrations\057_material_catalog_descriptions.php', 'scripts\recalc_all_step.php')
+#   (batch 11 is live since 2026-12-09 18:48; the golden is refreshed after batch 12, then 045..057 leave this list)
+#   Batch 12 (scripts\apply_batch.ps1 -Batch 12): 060 - first applied on the clone.
+$firstApplyOnClone = @('database\migrations\045_trench_curbs_flag.php', 'database\migrations\046_sketch_check_rules.php', 'database\migrations\050_material_exec_links.php', 'database\migrations\055_asbuilt_source_rules.php', 'database\migrations\056_equipment_questions_802_804.php', 'database\migrations\057_material_catalog_descriptions.php', 'database\migrations\060_batch12_reread_warehouse_statements.php', 'scripts\recalc_all_step.php')
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -

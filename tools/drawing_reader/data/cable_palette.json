@@ -1,0 +1,37 @@
+{
+  "version": "owner-palette-20261109",
+  "evidence": "Latest owner instruction and codex-clipboard-760d278d-bf63-4dc7-a240-82b6e33b7938.png",
+  "precedence": [
+    "explicit_current_measurement_or_route_decision",
+    "source_drawing_override",
+    "source_color_rule",
+    "owner_default_palette"
+  ],
+  "colors": {
+    "red": {
+      "voltage": "MV",
+      "size": "500",
+      "basis": "owner_default_palette_20261109",
+      "display_color": "#ef2929"
+    },
+    "blue": {
+      "voltage": "LV",
+      "size": "300",
+      "basis": "owner_default_palette_20261109",
+      "display_color": "#184dff"
+    },
+    "magenta": {
+      "voltage": "LV",
+      "size": "185",
+      "basis": "owner_default_palette_20261109",
+      "display_color": "#df00da"
+    },
+    "black": {
+      "voltage": "LV",
+      "size": "70",
+      "basis": "owner_default_palette_20261109",
+      "display_color": "#161616"
+    }
+  },
+  "black_requires_conductor_evidence": true
+}

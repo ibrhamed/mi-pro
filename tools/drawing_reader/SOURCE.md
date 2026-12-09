@@ -19,3 +19,40 @@
 - Python المعتمد للتشغيل (قراءة وتشغيل فقط، بدون تثبيت حزم): `%USERPROFILE%\.venvs\maqawelona\Scripts\python.exe` (يحتوي على `pymupdf` و`numpy`).
 - واجهة التشغيل: `read_drawing.py <pdf> [--pages all] [--wo <wo>] --out json`
 - صيغة المخرج: `horus-asbuilt-review/1` (متوافق مع `src/HorusReviewImporter.php`).
+
+---
+
+# HORUS as-built reader (port step P1, 2026-12-09) — show only
+
+- **المصدر:** HORUS المحلي `C:\laragon\www\horus` (قراءة بس). الحزمة `scripts/render/xc/` نسخة «متقلّمة» من غير قاعدة بيانات من `D:\HORUS ACOS\apps\xcutor\app` (المواصفة `docs/horus_asbuilt_port_spec_2026-12-09.md` §0-§1).
+- **قاعدة التعديل:** الملفات دي **منسوخة من غير تعديل**؛ الفرق الوحيد 3 سطور تعليق في أول كل ملف `.py`/`.ps1` بتسمّي المصدر. ملفات JSON منسوخة بايت ببايت (JSON ما بيقبلش تعليق). أي تحديث = نسخ تاني من المصدر وتحديث الجدول ده.
+- **البصمة:** SHA-256 لملف **المصدر** في HORUS (قبل سطور التعليق).
+
+| الملف في `tools/drawing_reader/` | المصدر | SHA-256 (المصدر) |
+|---|---|---|
+| `xc/__init__.py` | `scripts\render\xc\__init__.py` | `6A219BC371701A5791554338E5AD36F1E90284C906F771B52CC5B4D67611AAAC` |
+| `xc/asbuilt.py` | `scripts\render\xc\asbuilt.py` | `6F95EEA1F09CB1652CD2FECB5C8689D4B593E176995D4FC85D3F02393F88C662` |
+| `xc/asbuilt_segments.py` | `scripts\render\xc\asbuilt_segments.py` | `53DB38C15DEC4EB76E19983F06472BBABC88480F878E78D364555D9DB4B9623E` |
+| `xc/horus_marks.py` | `scripts\render\xc\horus_marks.py` | `D9199D5244CE917BE515EC1E25298681ABDFE25A15CB4F44E1D6B3A609589BBB` |
+| `xc/drawing_layout.py` | `scripts\render\xc\drawing_layout.py` | `D58FE39A50C21C95C11CDA5992D569E8643E12D9B5F997B656E9C7298BE4F023` |
+| `xc/confirmed_lengths.py` | `scripts\render\xc\confirmed_lengths.py` | `0BC0E94C01977F154EAB416B9A7FB581FD7F86C633976044BD4B8CF75555DFFE` |
+| `xc/scan_reader.py` | `scripts\render\xc\scan_reader.py` | `284E7EFFF94D0A4B54341956A927A623665EF81E531272EB6F5CF4E7148A53F2` |
+| `xc/drawing_colors.py` | `scripts\render\xc\drawing_colors.py` | `FE669090777485FDA217C704146A22269DF1E99BDD6655283AD6931325493D35` |
+| `xc/black_conductors.py` | `scripts\render\xc\black_conductors.py` | `7D75CB94AF8F9AB214288718CC02AADEE0BB177B66A8A4E511DDAFED9DA5582A` |
+| `xc/accessory_reader.py` | `scripts\render\xc\accessory_reader.py` | `B3B95051456ED4B1995382B6D266E111DC234ECC1E062A7E31C2E507D8CFA8FB` |
+| `xc/equipment_symbols.py` | `scripts\render\xc\equipment_symbols.py` | `164E6DDC85E123E0CB9309E9398FA209FF7EF92D460D97E9C4F523E5BE08060F` |
+| `xc/equipment_inventory.py` | `scripts\render\xc\equipment_inventory.py` | `7ADA72AA723EE975126F302015351F0B67A70F294DBE52CB2E07508D30CD6C5D` |
+| `xc/terminal_frames.py` | `scripts\render\xc\terminal_frames.py` | `11C1166F48DE3DDE12D39ABBB42DF26921B668D8B5A896B2BA1CEF81ECF42C57` |
+| `xc/pmt_symbols.py` | `scripts\render\xc\pmt_symbols.py` | `B8D770520ACA11FD0A95627C62ACE6FF36B47F9AE3E7AC14D87582FC0157D749` |
+| `xc/route_contacts.py` | `scripts\render\xc\route_contacts.py` | `9D09FCC6D2FB5A5FD8A7B7FB101D5C64F1F42CA3CB11439550BB521EFB6503F8` |
+| `xc/cable_routes.py` | `scripts\render\xc\cable_routes.py` | `F6EDBAA56CFDBBC2FDE2087A3782E94E686452500A2B41A59AA0139B9C610D85` |
+| `windows_ocr.ps1` | `scripts\render\windows_ocr.ps1` | `638CA40B86DF2718D66081A8C45D372BB3F8D4ABBFC91A26EA559769A4737D8B` |
+| `data/cable_palette.json` | `database\source-cable-palette.json` | `D8B48F87FF3A90DF1BD768C7C60BD9A4710212167545572877E3905C92B611DB` |
+| `data/drawing_symbol_rules.json` | `database\source-drawing-symbol-rules.json` | `7A45948867472173186AE3EF8ABB08E768691B37DA6F5F46F417953D89D058EB` |
+
+- الـ 16 ملف `xc/` = كل اللي `asbuilt.extract` بيستورده (المواصفة §1 بتقول «15 ملف» + `__init__.py`). `windows_ocr.ps1` في نفس المكان النسبي اللي `xc/__init__.py` بيدوّر فيه (`<xc>/../windows_ocr.ps1`)، وبيتستخدم بس لو Tesseract مش موجود.
+- **مش منسوخ (عمداً):** ملفات المالك الخاصة (`verified_cable_counts.json`، `confirmed_lengths.json`، …): القراءة «عمياء» زي golden بتاع HORUS (`AsbuiltGolden.php` BLIND_DATA). من غيرها `confirmed_lengths.apply` ما بيعملش حاجة.
+- **`horus_extract.py`** (مش نسخة حرفية): غلاف متكيّف من `scripts\render\commands\asbuilt_extract.py` (SHA-256 `88318F55E45D199594E67DB6960AFB341DB691A4D6559FCE2B2E0E69766C0281`): نفس `extraction` و`accessory_insert` و`reader`، وزيادة `equipment_inventory` (`xc.equipment_inventory.detect` لكل صفحة) و`cable_ends` (أطراف `xc.route_contacts.terminals` حسب رمز المعدة اللي بتلمسه). واجهة: `horus_extract.py <pdf> [--pages 1,2] [--out file]`، والصيغة `horus-xc-extract/1`.
+- **`horus_golden.py`**: ترجمة Python لـ `score()`/`totals()` من `app\Console\Commands\AsbuiltGolden.php` (القياس بس، من غير `--capture`). التشغيل: `horus_golden.py D:\Deskt\HORUS_LARAVEL_DATA\test-fixtures\asbuilt-golden --out <report.json>`.
+- **parity (2026-12-09، venv MI PRO: Python 3.12.10 + pymupdf 2.1 / MuPDF 1.28.6):** golden أعمى 8 رسومات / 691 قراءة: التطابق 690/691 (99.9%)، الطول 689/691 (99.7%)، السطح 689/691 (99.7%)، عدد الكابلات 575/691 (83.2%) — **نفس أرقام HORUS بالظبط** (`D:\Deskt\HORUS_LARAVEL_DATA\inventory\ASBUILT_GOLDEN_20261126.md`)، ولكل أمر كمان.
+- **عرض بس:** `src/DrawingReader.php` بيشغّله في الخلفية بعد القراءة الحالية ويحفظ `<time>.horus.json` جنب النتيجة، و`DrawingCompare::readersSideBySide` بيعرض العدّ جنب القارئ الحالي في تبويب الكميات. **مفيش كتابة في المقايسة ولا قاعدة البيانات.**

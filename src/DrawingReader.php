@@ -8,6 +8,12 @@ namespace MiPro;
  * result next to the order's files (<uploads>/wo_<id>/drawing_reader/<time>.json). Compare mode only (owner
  * 2026-12-08): nothing is written to the BOQ, the drawing counts or any other table — DrawingCompare only displays it.
  * Earlier results are never overwritten. Whatever cannot be read gives a plain message, never an exception.
+ *
+ * HORUS port P1 (docs/horus_asbuilt_port_spec_2026-12-09.md §4): the same drawing is also read by the HORUS pymupdf reader
+ * (tools/drawing_reader/horus_extract.py over the copied xc package), saved beside the result as <time>.horus.json.
+ * Show only, like HORUS itself (authority 'proposal_only'): its counts are displayed next to the current reader and are
+ * never written anywhere else. It runs detached (about a minute and a half on a 7-page drawing with scanned pages): the
+ * request does not wait for it, and the file says 'running' until the reader replaces it with 'done' or 'failed'.
  */
 final class DrawingReader
 {
@@ -16,6 +22,12 @@ final class DrawingReader
     // the local server answers one request at a time: the whole read has one time budget
     private const FILE_TIMEOUT_SECONDS = 60;
     private const TOTAL_TIMEOUT_SECONDS = 100;
+
+    /** Suffix of the HORUS reader file beside a result (<time>.json → <time>.horus.json). */
+    public const HORUS_SUFFIX = '.horus.json';
+    public const HORUS_SCHEMA = 'horus-xc-extract/1';
+    // a HORUS read still 'running' after this many seconds is shown as not finished (its process ended without a file)
+    private const HORUS_STALE_SECONDS = 900;
 
     public function __construct(private readonly DocumentRepository $docs, private readonly string $rootDir)
     {
@@ -117,7 +129,73 @@ final class DrawingReader
             || file_put_contents($dir . DIRECTORY_SEPARATOR . $name, $json) === false) {
             return ['ok' => false, 'message' => 'اتقرا المخطط بس النتيجة ما اتحفظتش.'];
         }
-        return ['ok' => true, 'message' => 'اتقرا المخطط «' . $bestDoc['original_name'] . '». المقارنة للعرض بس، والمقايسة ما اتغيرتش.'];
+        $horus = $this->startHorus($python, $this->docs->getFilePath($bestDoc), $dir . DIRECTORY_SEPARATOR . substr($name, 0, -5) . self::HORUS_SUFFIX)
+            ? ' وقارئ HORUS شغال عليه في الخلفية (حوالي دقيقة ونص)، وأرقامه بتظهر جنب القارئ الحالي لما يخلص.'
+            : '';
+        return ['ok' => true, 'message' => 'اتقرا المخطط «' . $bestDoc['original_name'] . '». المقارنة للعرض بس، والمقايسة ما اتغيرتش.' . $horus];
+    }
+
+    /**
+     * Starts the HORUS reader on the chosen drawing, detached (the request returns at once). A placeholder marks it
+     * 'running'; horus_extract.py replaces the file in one rename with its result or its failure. Nothing else is written.
+     */
+    private function startHorus(string $python, string $pdfPath, string $target): bool
+    {
+        $script = $this->rootDir . '/tools/drawing_reader/horus_extract.py';
+        $placeholder = json_encode(['schema' => self::HORUS_SCHEMA, 'status' => 'running', 'started_at' => date('Y-m-d H:i:s')]);
+        if (!is_file($script) || $placeholder === false || file_put_contents($target, $placeholder) === false) {
+            return false;
+        }
+        $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+        // -I / -B and no shell, as runReader. The handle is left open on purpose: without proc_close PHP does not wait for it.
+        $process = @proc_open(
+            [$python, '-I', '-B', $script, $pdfPath, '--out', $target],
+            [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']],
+            $pipes,
+            null,
+            null,
+            ['bypass_shell' => true, 'create_process_group' => true]
+        );
+        if (!is_resource($process)) {
+            file_put_contents($target, json_encode(['schema' => self::HORUS_SCHEMA, 'status' => 'failed', 'error' => 'ما اشتغلش']));
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * The HORUS reader file beside the result latest() shows (same <time> name), or null when there is none (an older
+     * result, or the shared reader_cache). status: done (data = the reader's output) / running / failed / stale.
+     *
+     * @param array<string, mixed> $order
+     * @return array{status:string, started_at:string, error:string, data:array<string, mixed>|null}|null
+     */
+    public function latestHorus(array $order): ?array
+    {
+        $file = $this->latestFile($order)[0];
+        if ($file === null) {
+            return null;
+        }
+        $path = substr($file, 0, -5) . self::HORUS_SUFFIX;
+        if (!is_file($path)) {
+            return null;
+        }
+        $data = json_decode((string)file_get_contents($path), true);
+        if (!is_array($data) || ($data['schema'] ?? '') !== self::HORUS_SCHEMA) {
+            return null;
+        }
+        $status = (string)($data['status'] ?? '');
+        $started = (string)($data['started_at'] ?? '');
+        if ($status === 'running' && ($started === '' || time() - (int)strtotime($started) > self::HORUS_STALE_SECONDS)) {
+            $status = 'stale';
+        }
+        $done = $status === 'done' && is_array($data['extraction']['observations'] ?? null);
+        return [
+            'status'     => $done ? 'done' : ($status === 'done' ? 'failed' : $status),
+            'started_at' => $started,
+            'error'      => (string)($data['error'] ?? ''),
+            'data'       => $done ? $data : null,
+        ];
     }
 
     /**
@@ -128,18 +206,32 @@ final class DrawingReader
      */
     public function latest(array $order): ?array
     {
+        return $this->latestFile($order)[1] ?? DrawingCompare::loadReaderCache((string)$order['wo_number']);
+    }
+
+    /**
+     * The newest saved result file of the order and its data, or [null, null].
+     *
+     * @param array<string, mixed> $order
+     * @return array{0: string|null, 1: array<string, mixed>|null}
+     */
+    private function latestFile(array $order): array
+    {
         $files = glob($this->docs->orderDir((int)$order['id']) . DIRECTORY_SEPARATOR . self::RESULT_DIR . DIRECTORY_SEPARATOR . '*.json') ?: [];
         rsort($files);
         // a result read from a drawing that was since deleted is not shown
         $present = $files === [] ? [] : array_map('intval', array_column($this->docs->listByOrder((int)$order['id']), 'id'));
         foreach ($files as $file) {
+            if (str_ends_with($file, self::HORUS_SUFFIX)) {
+                continue;
+            }
             $data = json_decode((string)file_get_contents($file), true);
             if (is_array($data) && ($data['schema'] ?? '') === DrawingCompare::SCHEMA
                 && in_array((int)($data['mipro']['document_id'] ?? 0), $present, true)) {
-                return $data;
+                return [$file, $data];
             }
         }
-        return DrawingCompare::loadReaderCache((string)$order['wo_number']);
+        return [null, null];
     }
 
     /** @return array<string, mixed>|false|null the reader's JSON; null when it found nothing; false when it failed */
