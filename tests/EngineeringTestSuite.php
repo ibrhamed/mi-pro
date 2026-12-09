@@ -2318,7 +2318,7 @@ foreach ($ak016 as $r) {
 }
 $ak74 = (float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
 // 064 (decision ق4) put the 2021 EA price of 311000030 on its own row «21/311000030» (650): the M row 610 stays empty
-$akCat = $pdo->query("SELECT code_2021, price_2021 FROM contract_items WHERE code_2021 IN ('901210000', '311000030', '311000031') AND item_code NOT LIKE '21/%' ORDER BY code_2021")->fetchAll(PDO::FETCH_KEY_PAIR);
+$akCat = $pdo->query("SELECT code_2021, price_2021 FROM contract_items WHERE code_2021 IN ('901210000', '311000030', '311000031') AND item_code <> '21/311000030' ORDER BY code_2021")->fetchAll(PDO::FETCH_KEY_PAIR);
 $akAud = $pdo->query("SELECT event_type, COUNT(*) FROM audit_events WHERE event_type IN ('data.boq_linked_to_catalog', 'data.catalog_price_2021_set') GROUP BY event_type")->fetchAll(PDO::FETCH_KEY_PAIR);
 assertTrue($ak016Ok && abs($ak74 - 2576651.26) < 0.005 && abs((float)$akCat['901210000'] - 21.25) < 0.001 && $akCat['311000030'] === null
     // 311000031 (row 611, EA) = 450 since migration 037 (PriceList212.csv record 595 = 2021 contract Sheet1!K594); 311000030 (row 610, M vs EA) stays empty
@@ -8724,7 +8724,9 @@ $bmHas = array_map(static fn(string $c): bool => CatalogRepository::hasConsultan
     ['4400008652', '4400001618', '0020841015', '4400008718', '4400014762', '4400014765', '4400023690', '4400023704', '']);
 assertTrue($bmHas === [false, false, false, false, true, true, true, true, true]
     && CatalogRepository::resolveConsultantPriceForOrder($bmRowP, ['contract_no' => '4400008652', 'price_year' => 2021]) === 0.0
-    && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618']) === 0.0,
+    && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618', 'price_year' => 2021]) === 0.0
+    // ق-هـ (refs, isPriced first): the same old contract with no stored year is «عقد خارج التسعير» — unpriced (null), never 0
+    && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618']) === null,
     'BM-8: hasConsultant = false before 4400014762 (4400008652 / 4400001618 / 0020841015 / 4400008718), true from it on and for an unknown contract; the resolver gives 0 on a no-consultant order (' . json_encode($bmHas) . ')');
 $bmWo4 = $woRepo->create(['wo_number' => '2026990040', 'wo_type' => '444', 'contract_no' => '4400008652', 'location' => 'اختبار قبل 2021'], $adminId);
 $bmL4a = $bmBoq->addItem($bmWo4, ['contract_item_id' => null, 'item_code' => '102000003', 'description' => 'x', 'unit' => 'EA', 'quantity' => 5.0, 'source' => 'manual'], $adminId);
@@ -9896,7 +9898,9 @@ assertTrue(($brB['codes']['306020003'] ?? 0) > 0 && ($brB['codes']['306020012'] 
 // --- ق-ط (2): a quick-add / lab item already on the order is never a 2nd line and never summed onto the existing one
 //     (the stronger source stays): skipped with a message naming the line; a double submit changes nothing; an
 //     owner-decision line is untouched
-$brM = $brB['id'];
+// on a 2021-contract order: decision ق1 refuses lab items (307…) on a 2026 order (cancelled in the 2026 contract)
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '99000000653'")->execute();
+$brM = $brWo->create(['wo_number' => '99000000653', 'wo_type' => '441', 'contract_no' => '4400014765', 'location' => 'اختبار ق-ط (2)'], $brAdmin);
 $brLineSig = static fn(int $wo): string => md5(json_encode($pdo->query("SELECT id, item_code, quantity, contractor_unit_price, source, source_ref, verification_state, notes FROM wo_boq_items WHERE work_order_id = {$wo} ORDER BY id")->fetchAll(PDO::FETCH_NUM)));
 $brL1 = $brTrench->addLabTestItems($brM, ['lab_307010005' => '2'], $brAdmin);
 $brSig1 = $brLineSig($brM);
@@ -9953,8 +9957,8 @@ if (is_array($br172) && $brCache !== null) {
 } else {
     echo "NOTE [Suite BR]: order 172 or storage/reader_cache/262089911.json not present — the 172 reader check skipped.\n";
 }
-$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b)')->execute([':a' => $brB['id'], ':b' => $brN['id']]);
-$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $brB['id'], ':b' => $brN['id']]);
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b, :c)')->execute([':a' => $brB['id'], ':b' => $brN['id'], ':c' => $brM]);
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b, :c)')->execute([':a' => $brB['id'], ':b' => $brN['id'], ':c' => $brM]);
 
 // --- data after migrations 065 / 066 / 067 (run by tests/run_tests.ps1 on the clone; skipped where the orders are absent)
 $brTypes = $pdo->query('SELECT id, wo_type FROM work_orders WHERE id IN (49, 51, 58, 61)')->fetchAll(PDO::FETCH_KEY_PAIR);
