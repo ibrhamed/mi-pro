@@ -7068,6 +7068,16 @@ assertTrue(is_array($be15J) && ($be15J['ok'] ?? null) === false && ($be15J['need
     && is_array($be15CJ) && ($be15CJ['ok'] ?? null) === true && abs((float)$beRows($be15Wo)[0]['quantity'] - 33.0) < 0.0005 && $beAudit($be15Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1,
     'BE-15 quick review: a new quantity answers {needs_confirm, token, preview} and writes nothing; posted again with the token it is written (×33, one boq.change_confirmed) (' . json_encode([$be15J, $be15CJ], JSON_UNESCAPED_UNICODE) . ')');
 
+// --- BE-15D ق-ط (2) on the drawing reader (#172 2026-12-10: «SP count=19» doubled 305020102 to 38): a drawing proposal
+//     whose item is already on the order adds no second line, sums nothing and gives no preview — the line stays as is
+$be15dRows = $beRows($be15Wo);
+$be15dCode = (string)$be15dRows[0]['item_code'];
+$be15dS = $beSums();
+$be15d = hReq($baseUrl . '/orders/' . $be15Wo . '/drawing/propose', $beCk, ['_csrf_token' => $beT, 'item_code' => $be15dCode, 'quantity' => '19', 'entity_tag' => 'SP: count=19']);
+$be15dLines = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = ' . (int)$be15Wo . " AND item_code = " . $pdo->quote($be15dCode))->fetchColumn();
+assertTrue($beRows($be15Wo) == $be15dRows && $be15dLines === 1 && $beTok($be15d['body']) === '' && array_values(array_diff($beChanged($be15dS, $beSums()), ['audit_events'])) === [],
+    'BE-15D a drawing proposal of an item already on the order adds no 2nd line and sums nothing (' . $be15dCode . ' stays one line, ×' . $be15dRows[0]['quantity'] . ')');
+
 // --- BE-16 ق-1 upload: an upload on an open order reads the files and shows the auto-prepare preview — the BOQ is
 //     not built until the token is posted to /auto-prepare
 $be16Wo = $beNewOrder('2026555575', 60.0);

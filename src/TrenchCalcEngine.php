@@ -2970,11 +2970,13 @@ final class TrenchCalcEngine
      * existing one — the same piece of work keeps the stronger source, whatever that line's source is (manual, owner
      * decision, user_reviewed, engine / rules, lab). The entry is skipped and reported, the line is not touched (no
      * updateItem); the person changes the line from the BOQ if needed. A second submit of the same form changes nothing.
+     * The drawing reader's proposal (POST /orders/{id}/drawing/propose) uses the same check: a symbol count whose item is
+     * already on the order is not a second line (#172 2026-12-10: SP count=19 doubled 305020102 to 38).
      *
      * @param array<string, mixed> $resolved PricingService::resolveItemForOrder result
      * @return array{id:int, item_code:string, quantity:float, message:string}|null null = no line of that item on the order
      */
-    private function existingLineFor(int $workOrderId, array $resolved): ?array
+    public function existingLineFor(int $workOrderId, array $resolved): ?array
     {
         $st = $this->pdo->prepare('SELECT id, item_code, quantity FROM wo_boq_items WHERE work_order_id = :wo
             AND (item_code = :c OR (:cid IS NOT NULL AND contract_item_id = :cid2)) ORDER BY id LIMIT 1');

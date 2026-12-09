@@ -2221,6 +2221,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/propose$#', $ro
     }
     $pricingSvc = new PricingService($catalogRepo);
     $resolved = $pricingSvc->resolveItemForOrder($itemCode, $order, "مقترح من قارئ الرسم ({$entityTag})", 'EA');
+    // ق-ط (2): a drawing proposal whose item is already on the order is never a second line nor summed onto it (the
+    // existing line keeps its stronger source; the person changes it from the BOQ) — skipped and reported
+    $drawExisting = $trenchCalc->existingLineFor($orderId, $resolved);
+    if ($drawExisting !== null) {
+        Security::flash('error', 'المقترح ما اتضافش: ' . $drawExisting['message'] . '.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    }
     try {
         // codex review §1: this route adds a BOQ line too — previewed like the other single-line changes (B6)
         $guardedBoqAction('drawing.propose', $orderId, '/orders/' . $orderId . '?tab=quantities', static function () use ($boqRepo, $auditLogger, $orderId, $resolved, $itemCode, $qty, $entityTag, $currentUser): void {
