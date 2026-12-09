@@ -147,4 +147,55 @@ foreach ($expect as $id => $t) {
 check($code === 0 && str_contains($out, 'changed=0 state=already'), 'T1: 061 re-run changes nothing: ' . $out);
 pass('T1', 'orders 172 / 74 / 173 / 4 as expected; 061 re-run = already');
 
+// ---------------------------------------------------------------------------------------------------------------
+// T2 — the 20 annex «do not use with» pairs, resolved per edition (CatalogRepository::ANNEX_EXCLUSION_PAIRS)
+// ---------------------------------------------------------------------------------------------------------------
+$pairs = CatalogRepository::ANNEX_EXCLUSION_PAIRS;
+$ev = json_decode((string)file_get_contents($root . '/database/data/annex_exclusion_pairs_2026-12-09.json'), true);
+check(count($pairs) === 20 && is_array($ev) && count($ev['pairs']) === 20, 'T2: 20 pairs in the constant and in the evidence file');
+foreach ($pairs as $i => $p) {
+    $e = $ev['pairs'][$i];
+    check($p['item'] === $e['item'] && $p['status'] === $e['status'] && $p['annex_row'] === $e['annex_row']
+        && $p['with']['2021'] === $e['with_codes']['2021'] && $p['with']['2026'] === $e['with_codes']['2026'],
+        "T2: pair {$p['item']} = its evidence (status, annex row, partner codes per edition)");
+    check(($p['with']['2026'] !== []) === in_array('2026', $e['editions'], true), "T2: pair {$p['item']} 2026 partners iff the 2026 edition applies");
+    check($e['status'] !== 'owner' || str_contains((string)$e['owner_question'], 'O53'), "T2: owner pair {$p['item']} states the conflicting source");
+}
+$owners = array_values(array_map(static fn(array $p): string => $p['item'], array_filter($pairs, static fn(array $p): bool => $p['status'] === 'owner')));
+check($owners === ['306020001', '306020002'], 'T2: exactly 306020001 / 306020002 (× 301010308) wait for the owner');
+$annexFile = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_الملحق التفصيلي لشرح بنود العقد الموحد.xlsx';
+if (is_file($annexFile)) {
+    check(hash_file('sha256', $annexFile) === $ev['_meta']['sources']['annex_2021']['sha256'], 'T2: the official annex file is the one the evidence was built from');
+    $rows = \MiPro\SimpleXlsx::readFile($annexFile, 'xlsx');
+    $nrm = static fn(string $s): string => (string)preg_replace('/\s+/u', '', $s);
+    $byCode = [];
+    foreach ($rows as $r) { // SimpleXlsx skips empty sheet rows, so the real row numbers (annex_row) come from the evidence builder
+        $byCode[trim((string)($r[0] ?? ''))] = $r;
+    }
+    foreach ($ev['pairs'] as $e) {
+        $r = $byCode[$e['item']] ?? [];
+        check(str_contains($nrm((string)($r[7] ?? '')), $nrm($e['annex_text'])), "T2: annex item {$e['item']} — its column H holds the pair sentence");
+    }
+    pass('T2', 'every pair sentence read back from the official annex (column H)');
+}
+$cf = static fn(array $codes, int $y): array => CatalogRepository::annexExclusionConflicts($codes, $y);
+check($cf(['306020004', '301010308'], 2026) === [['item' => '306020004', 'with' => ['301010308'], 'status' => 'applies', 'annex_row' => 468]], 'T2: 306020004 × 301010308 applies (2026)');
+check(($cf(['0306020002', '301010308'], 2021)[0]['status'] ?? '') === 'owner', 'T2: 306020002 × 301010308 = owner (leading zero dropped)');
+check(count($cf(['401000008', '501010001'], 2021)) === 1 && $cf(['401000008', '501010001'], 2026) === [], 'T2: 401000008 × 501 = 2021 only (2026 401000008 is a generator)');
+check($cf(['305010401', '501010009', '501010013'], 2026) === [] && count($cf(['305010401', '501010009', '501010001'], 2026)) === 1, 'T2: 2026 501 replacement items are not «new installation»');
+check($cf(['401000004', '401000002'], 2021) !== [] && $cf(['401000004', '401000002'], 2026) === [], 'T2: 401000004 × 401000001/2 = 2021 only');
+check($cf(['601000009', '601000002'], 2026)[0]['with'] === ['601000002'] && $cf(['601000003', '601000002'], 2026) === [], 'T2: 601 pairs by their exact partners');
+check($cf(['504020001', '504010003'], 2026) !== [] && $cf(['504020001', '504020002'], 2026) === [], 'T2: 504020001 × 50401 box removal only');
+pass('T2', 'annexExclusionConflicts by edition, partners and status');
+$seen = [];
+foreach ($pdo->query('SELECT DISTINCT wo.* FROM work_orders wo JOIN wo_boq_items b ON b.work_order_id = wo.id WHERE wo.deleted_at IS NULL')->fetchAll(PDO::FETCH_ASSOC) as $o) {
+    $codes = $pdo->query('SELECT item_code FROM wo_boq_items WHERE work_order_id = ' . (int)$o['id'])->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($cf($codes, CatalogRepository::detectPriceYear($o)) as $c) {
+        $seen[] = $o['id'] . ':' . $c['item'] . ':' . $c['status'];
+    }
+}
+sort($seen);
+check($seen === ['173:306020002:owner', '22696:306020002:owner'], 'T2: on the clone only 173 / 22696 carry a pair (306020002 × 301010308, owner), got ' . json_encode($seen));
+pass('T2', 'orders with a pair on the clone: 173 and 22696 (both the owner pair)');
+
 echo "ALL PASS (team prices)\n";

@@ -760,6 +760,24 @@ final class RulesEngine
             );
         }
 
+        // V-59 (team prices task 2 — review warning «خطر خصم», never blocks, never changes a figure): two items the official
+        // 2021 annex says are not used together, per edition (CatalogRepository::ANNEX_EXCLUSION_PAIRS, ADR-223). A pair whose
+        // status is «owner» (the official quantity model combines it) is only named as waiting for the owner (info)
+        $v59 = CatalogRepository::annexExclusionConflicts(array_map(static fn(array $b): string => (string)($b['item_code'] ?? ''), $boqItems), $priceYear);
+        if ($v59 !== [] && !isset($decidedRules['V-59'])) {
+            $fmt = static fn(array $c): string => $c['item'] . ' مع ' . implode(' / ', $c['with']) . ' (الملحق صف ' . $c['annex_row'] . ')';
+            $applies = array_map($fmt, array_values(array_filter($v59, static fn(array $c): bool => $c['status'] === 'applies')));
+            $owner = array_map($fmt, array_values(array_filter($v59, static fn(array $c): bool => $c['status'] !== 'applies')));
+            $addFinding(
+                'V-59',
+                $applies !== [] ? 'warning' : 'info',
+                'بنود الملحق التفصيلي بيقول ما تتستخدمش مع بعض',
+                ($applies !== [] ? 'خطر خصم — راجع: ' . implode('، ', $applies) . '. ' : '')
+                    . ($owner !== [] ? 'مستني قرار المالك (الملحق بيمنع ونموذج حساب الكميات بيجمع): ' . implode('، ', $owner) . '.' : ''),
+                $applies !== [] ? 3 : 0
+            );
+        }
+
         // D-12D (B2 item 7 rule B, owner 2026-12-08): an item whose alternative of the same kit is on the order is not
         // suggested (SmartSuggestionEngine::REPLACEMENT_SETS) — the quantity difference is shown here
         $d12d = SmartSuggestionEngine::materialLinkAlerts(new MaterialLinkRepository($this->pdo), $materials, $boqItems, $priceYear, $woType);

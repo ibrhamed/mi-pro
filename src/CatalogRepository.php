@@ -181,6 +181,77 @@ final class CatalogRepository
         return $own === $c21 || $own === '21/' . $c21;
     }
 
+    /** «التركيب الجديد» of the annex = the 501 meter-installation items (HORUS ADR-223): 2021 — every 501 item … */
+    private const ANNEX_501_2021 = ['501010001', '501010002', '501010003', '501010004', '501010005', '501010006', '501010007',
+        '501020001', '501020002', '501020003', '501020004'];
+    /** … 2026 — every 501 item except the two whose official description is a replacement («استبدال»: 501010009, 501010013) */
+    private const ANNEX_501_2026 = ['501010001', '501010002', '501010003', '501010004', '501010005', '501010006', '501010007',
+        '501010008', '501010010', '501010011', '501010012', '501010014', '501010015', '501020001', '501020002', '501020003',
+        '501020004', '501020005'];
+    private const ANNEX_50401 = ['504010001', '504010002', '504010003', '504010004'];
+
+    /**
+     * The 20 «do not use with» pairs of the official 2021 annex («2021_الملحق التفصيلي لشرح بنود العقد الموحد.xlsx», sheet
+     * «الملف الشامل», column H; the row is annex_row), resolved per edition by the source hierarchy (team prices task 2,
+     * evidence and hierarchy: database/data/annex_exclusion_pairs_2026-12-09.json): 2021 always; 2026 only when the item and
+     * every code the sentence names keep their number and description in «المقارنة» (ADR-223). status «owner» = another
+     * official source (the quantity model, O53) combines the pair, so the hierarchy does not settle it: not applied —
+     * listed for the owner. A finding is a review warning («خطر خصم»), never a block and never a changed figure.
+     */
+    public const ANNEX_EXCLUSION_PAIRS = [
+        ['item' => '305010401', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 424],
+        ['item' => '305010402', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 425],
+        ['item' => '506000003', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 777],
+        ['item' => '506000004', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 778],
+        ['item' => '401000008', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => []], 'status' => 'applies', 'annex_row' => 683],
+        ['item' => '401000009', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => []], 'status' => 'applies', 'annex_row' => 684],
+        ['item' => '305010501', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 427],
+        ['item' => '305010502', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 428],
+        ['item' => '305020503', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 456],
+        ['item' => '504020001', 'with' => ['2021' => self::ANNEX_50401, '2026' => self::ANNEX_50401], 'status' => 'applies', 'annex_row' => 761],
+        ['item' => '306020001', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'owner', 'annex_row' => 465],
+        ['item' => '306020002', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'owner', 'annex_row' => 466],
+        ['item' => '306020004', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'applies', 'annex_row' => 468],
+        ['item' => '601000003', 'with' => ['2021' => ['601000001'], '2026' => ['601000001']], 'status' => 'applies', 'annex_row' => 808],
+        ['item' => '601000004', 'with' => ['2021' => ['601000001'], '2026' => ['601000001']], 'status' => 'applies', 'annex_row' => 809],
+        ['item' => '601000010', 'with' => ['2021' => ['601000001'], '2026' => ['601000001']], 'status' => 'applies', 'annex_row' => 815],
+        ['item' => '601000007', 'with' => ['2021' => ['601000001', '601000002'], '2026' => ['601000001', '601000002']], 'status' => 'applies', 'annex_row' => 812],
+        ['item' => '601000008', 'with' => ['2021' => ['601000001', '601000002'], '2026' => ['601000001', '601000002']], 'status' => 'applies', 'annex_row' => 813],
+        ['item' => '601000009', 'with' => ['2021' => ['601000001', '601000002'], '2026' => ['601000001', '601000002']], 'status' => 'applies', 'annex_row' => 814],
+        ['item' => '401000004', 'with' => ['2021' => ['401000001', '401000002'], '2026' => []], 'status' => 'applies', 'annex_row' => 679],
+    ];
+
+    /**
+     * The annex pairs present together among an order's BOQ codes for its price-list year (2021 = the 2021 codes, else
+     * 2026): item + the partner codes found + status («applies» → the engine's review warning V-59; «owner» → listed as
+     * waiting for the owner, never applied) + the annex row. Codes are compared as 9 digits (leading zeros dropped).
+     *
+     * @param list<string> $codes
+     * @return list<array{item:string, with:list<string>, status:string, annex_row:int}>
+     */
+    public static function annexExclusionConflicts(array $codes, int $year): array
+    {
+        $ed = $year === 2021 ? '2021' : '2026';
+        $have = [];
+        foreach ($codes as $c) {
+            $c = ltrim(trim((string)$c), '0');
+            if ($c !== '') {
+                $have[str_pad($c, 9, '0', STR_PAD_LEFT)] = true;
+            }
+        }
+        $out = [];
+        foreach (self::ANNEX_EXCLUSION_PAIRS as $p) {
+            if (!isset($have[$p['item']])) {
+                continue;
+            }
+            $with = array_values(array_filter($p['with'][$ed], static fn(string $w): bool => isset($have[$w])));
+            if ($with !== []) {
+                $out[] = ['item' => $p['item'], 'with' => $with, 'status' => $p['status'], 'annex_row' => $p['annex_row']];
+            }
+        }
+        return $out;
+    }
+
     public function __construct(private readonly PDO $pdo)
     {
     }
