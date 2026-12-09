@@ -388,10 +388,14 @@ final class OcrService
         if ($ysms !== []) {
             foreach ($ysms as $ym) {
                 // AG-5: an unread quantity stays on its row, empty in the context and marked for review (never 0)
+                // UDS materials (2026-12-09): the context gains a 4th field, the «الكمية الفعلية» cell (empty = not read);
+                // a stored context with 3 fields still parses (ysmsContext)
                 $items[] = [
                     'code'    => 'YSMS0H9 مادة ' . $ym['material_code'],
-                    'qty'     => ($ym['qty'] === null ? 'الكمية ما اتقراتش — راجع' : (string)$ym['qty']) . ($ym['mat_group'] !== '' ? (' · مجموعة ' . $ym['mat_group']) : ''),
-                    'context' => "YSMS0H9: {$ym['material_code']}|{$ym['mat_group']}|" . ($ym['qty'] === null ? '' : (string)$ym['qty']),
+                    'qty'     => ($ym['qty'] === null ? 'الكمية ما اتقراتش — راجع' : (string)$ym['qty']) . ($ym['mat_group'] !== '' ? (' · مجموعة ' . $ym['mat_group']) : '')
+                        . ($ym['actual'] !== null ? (' · الفعلية ' . $ym['actual']) : ''),
+                    'context' => "YSMS0H9: {$ym['material_code']}|{$ym['mat_group']}|" . ($ym['qty'] === null ? '' : (string)$ym['qty'])
+                        . '|' . ($ym['actual'] === null ? '' : (string)$ym['actual']),
                 ];
             }
         }
@@ -723,6 +727,13 @@ final class OcrService
             return [];
         }
 
+        // the whole text (both OCR passes) — its table lines «… MAT_GROUP 08xxxxxx» check the column alignment (ysmsColumns)
+        $fullText = $norm;
+        // a PDF page after the screen (e.g. the warehouse statement of order 173) is not part of the screen's table
+        if (preg_match('/YSMS[0O]H9/i', $fullText, $fh, PREG_OFFSET_CAPTURE)
+            && ($nextPage = strpos($fullText, '--- PAGE', (int)$fh[0][1])) !== false) {
+            $fullText = substr($fullText, 0, $nextPage);
+        }
         // If hybrid OCR (WinRT-AR + Tesseract) concatenated two passes of the same YSMS0H9 screen,
         // keep only the clean primary pass before the second YSMS0H9 header!
         if (preg_match_all('/YSMS[0O]H9/i', $norm, $hdrPos, PREG_OFFSET_CAPTURE) && count($hdrPos[0]) >= 2) {
@@ -775,18 +786,240 @@ final class OcrService
             }
         }
 
+        // UDS materials (2026-12-09): every one of the 5 columns read as its own block, same null / review rule per cell
+        $cols = self::ysmsColumns($norm, $fullText, $matCodes);
+        $found = $cols['_found'];
+
         $out = [];
         foreach ($matCodes as $idx => $mc) {
             $q = $qtys[$idx] ?? null;
-            $out[] = [
+            $row = [
                 'material_code' => $mc,
                 'mat_group'     => $matGroups[$idx] ?? '',
                 // not read (garbled cell, or the column is shorter than the codes) = null + needs_review, never 0 or a neighbour's value
                 'qty'           => $q === null ? null : round($q, 3),
                 'needs_review'  => $q === null,
             ];
+            $review = [];
+            foreach (array_keys(self::YSMS_COLUMNS) as $ck) {
+                $v = $cols[$ck][$idx] ?? null;
+                $row[$ck] = $v === null ? null : round($v, 3);
+                if ($v === null) {
+                    $review[] = $ck;
+                }
+            }
+            // the columns whose cell of this row was not read (null) — each one is reviewed, never filled by a guess
+            $row['columns_review'] = $review;
+            // the columns whose header is on the screen (found + null cell = not read; not found = the column is absent)
+            $row['columns_found'] = $found;
+            $out[] = $row;
         }
         return $out;
+    }
+
+    /**
+     * The five quantity columns of the UDS «عرض موازنة المواد YSMS0H9» screen. The OCR lists each column as its header
+     * («الكمية X», Arabic words often reversed: «X الكمية») followed by its cells, one per material row.
+     *
+     * @var array<string, string> key => header word (regex alternatives)
+     */
+    public const YSMS_COLUMNS = [
+        'remaining' => 'المتبقية',
+        'returned'  => 'المعادة',
+        'disbursed' => 'المصروفة',
+        'actual'    => 'الفعلية|الفعطية',
+        'estimated' => 'التقديرية',
+    ];
+
+    /**
+     * Reads every YSMS0H9 quantity column as its own block (UDS materials 2026-12-09). A block runs from its header to the
+     * next header / MAT GROUP / Update / a code; its cells go through ysmsQtyCell (an unreadable cell = null on its row).
+     * A short garbled line (≤ 10 characters with a digit) is a cell read as null; any other text ends the block.
+     * When a block has as many cells as there are codes, cell i is row i. When it has fewer (the OCR dropped a cell), the
+     * cells are placed only through the table lines of the screen («… 1010101007 08111007»: each line lists that row's
+     * numbers): the one and only order-keeping placement where every cell is on a line that has its value is used; none or
+     * more than one = the whole column is null (review). A cell never moves onto a neighbour's row by guess.
+     *
+     * @param list<string> $matCodes
+     * @return array<string, list<?float>|list<string>> column key => one value (or null) per code; '_found' => the keys whose header was found
+     */
+    private static function ysmsColumns(string $primary, string $full, array $matCodes): array
+    {
+        $n = count($matCodes);
+        $hdr = [];
+        foreach (self::YSMS_COLUMNS as $key => $word) {
+            if (preg_match('/(?:الكمية\h*(?:' . $word . ')|(?:' . $word . ')\h*الكمية)/u', $primary, $hm, PREG_OFFSET_CAPTURE)) {
+                $hdr[$key] = [(int)$hm[0][1], (int)$hm[0][1] + strlen($hm[0][0])];
+            }
+        }
+        $stops = array_column($hdr, 0);
+        if (preg_match_all('/MAT\s*GROUP|Update|الاتشاءات|الانشاءات|الاشاعات|الالشاعات|(?<!\d)08\d{6}(?!\d)|(?<!\d)10\d{8}(?!\d)/u', $primary, $sm, PREG_OFFSET_CAPTURE)) {
+            foreach ($sm[0] as $s) {
+                $stops[] = (int)$s[1];
+            }
+        }
+        $rowNums = null; // the table lines, read once when a block needs them
+
+        $out = ['_found' => array_keys($hdr)];
+        foreach (array_keys(self::YSMS_COLUMNS) as $key) {
+            $out[$key] = array_fill(0, $n, null);
+            if (!isset($hdr[$key])) {
+                continue;
+            }
+            $start = $hdr[$key][1];
+            $end = strlen($primary);
+            foreach ($stops as $s) {
+                if ($s >= $start && $s < $end) {
+                    $end = $s;
+                }
+            }
+            $cells = [];
+            foreach (preg_split('/\r?\n/', substr($primary, $start, $end - $start)) ?: [] as $ln) {
+                $ln = trim($ln);
+                if ($ln === '' || preg_match('/^[|!\s]+$/u', $ln) === 1) {
+                    continue; // empty, or a line of table borders only (reviewer M-2) — not a cell
+                }
+                if (count($cells) >= $n) {
+                    break;
+                }
+                if (preg_match('/^[\d\s,.\x{066B}\x{066C}IlOo|!]+$/u', $ln) === 1) {
+                    $cells[] = self::ysmsQtyCell($ln);
+                    continue;
+                }
+                if (mb_strlen($ln) <= 10 && preg_match('/[\d,.]/u', $ln) === 1 && preg_match('/\s/u', $ln) !== 1) {
+                    $cells[] = null; // a garbled cell (a stray letter in it): kept on its row, not read
+                    continue;
+                }
+                break; // other text = the column ended
+            }
+            $k = count($cells);
+            if ($k === $n) {
+                // as many cells as codes: cell i = row i, unless a table line disagrees (a code the screen shows but the
+                // code list missed, e.g. 07xxxxxx, shifts every cell) — then only the line-checked placement is used
+                $rowNums ??= self::ysmsRowNumbers($full, $matCodes);
+                $agree = true;
+                foreach ($cells as $i => $c) {
+                    if ($c !== null && isset($rowNums[$i]) && array_filter($rowNums[$i], static fn(float $v): bool => abs($v - $c) < 0.0005) === []) {
+                        $agree = false;
+                        break;
+                    }
+                }
+                $out[$key] = $agree ? $cells : (self::ysmsAlign($cells, $rowNums, $n) ?? $out[$key]);
+            } elseif ($k > 0) {
+                $rowNums ??= self::ysmsRowNumbers($full, $matCodes);
+                $placed = self::ysmsAlign($cells, $rowNums, $n);
+                if ($placed !== null) {
+                    $out[$key] = $placed;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The numbers of each material row on the table lines of a YSMS0H9 screen (the Tesseract pass prints a row as
+     * «0,00 0,00 13050,00 13050,00 13050,00 1010102003 08114004»). Row = the code on the line (a line with two codes is
+     * not used); a number = a token read by ysmsQtyCell (codes and groups are longer, never a quantity).
+     *
+     * @param list<string> $matCodes
+     * @return array<int, list<float>> row index => numbers on its line (rows without a line are absent)
+     */
+    private static function ysmsRowNumbers(string $full, array $matCodes): array
+    {
+        $idx = array_flip($matCodes);
+        $out = [];
+        foreach (preg_split('/\r?\n/', $full) ?: [] as $ln) {
+            if (preg_match_all('/(?<!\d)0?(8\d{6})(?!\d)/', $ln, $cm) !== 1) {
+                continue;
+            }
+            $code = '0' . $cm[1][0];
+            if (!isset($idx[$code]) || isset($out[$idx[$code]])) {
+                continue;
+            }
+            $nums = [];
+            if (preg_match_all('/\d[\d,.]*/', $ln, $tm)) {
+                foreach ($tm[0] as $tok) {
+                    $v = self::ysmsQtyCell(rtrim($tok, ',.'));
+                    if ($v !== null) {
+                        $nums[] = $v;
+                    }
+                }
+            }
+            if ($nums !== []) {
+                $out[$idx[$code]] = $nums; // a bare code line (the WinRT pass lists the codes alone) is not a table line
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Places k < n cells of one column on their rows: the unique order-keeping placement where every read cell is on a
+     * row whose table line has that value (an unread cell fits any row that has a line). Null = none or ambiguous.
+     *
+     * @param list<?float> $cells
+     * @param array<int, list<float>> $rowNums
+     * @return list<?float>|null
+     */
+    private static function ysmsAlign(array $cells, array $rowNums, int $n): ?array
+    {
+        $k = count($cells);
+        $fits = static function (int $i, int $j) use ($cells, $rowNums): bool {
+            if (!isset($rowNums[$i])) {
+                return false;
+            }
+            if ($cells[$j] === null) {
+                return true;
+            }
+            foreach ($rowNums[$i] as $v) {
+                if (abs($v - $cells[$j]) < 0.0005) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // ways[i][j] = number of placements of cells j.. on rows i.. (capped at 2: one or «more than one»)
+        $ways = [];
+        for ($i = $n; $i >= 0; $i--) {
+            for ($j = $k; $j >= 0; $j--) {
+                if ($j === $k) {
+                    $ways[$i][$j] = 1;
+                } elseif ($i === $n) {
+                    $ways[$i][$j] = 0;
+                } else {
+                    $ways[$i][$j] = min(2, $ways[$i + 1][$j] + ($fits($i, $j) ? $ways[$i + 1][$j + 1] : 0));
+                }
+            }
+        }
+        if ($ways[0][0] !== 1) {
+            return null;
+        }
+        $out = array_fill(0, $n, null);
+        for ($i = 0, $j = 0; $j < $k && $i < $n; $i++) {
+            if ($fits($i, $j) && $ways[$i + 1][$j + 1] === 1) {
+                $out[$i] = $cells[$j];
+                $j++;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Reads a stored YSMS0H9 OCR item context: «YSMS0H9: code|group|qty» (before 2026-12-09) or
+     * «YSMS0H9: code|group|qty|actual». An empty qty / actual = that cell was not read (null).
+     *
+     * @return array{material_code:string,mat_group:string,qty:?float,actual:?float}|null
+     */
+    public static function ysmsContext(string $context): ?array
+    {
+        if (preg_match('/^YSMS0H9:\s*([0-9]+)\|([0-9]*)\|([\d.]*)(?:\|([\d.]*))?$/', $context, $ym) !== 1) {
+            return null;
+        }
+        return [
+            'material_code' => $ym[1],
+            'mat_group'     => $ym[2],
+            'qty'           => $ym[3] === '' ? null : (float)$ym[3],
+            'actual'        => ($ym[4] ?? '') === '' ? null : (float)$ym[4],
+        ];
     }
 
     /**
@@ -836,11 +1069,17 @@ final class OcrService
             '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
         ]);
 
-        // Must look like a Contractor Warehouse Balance Report (NOT YSMS0H9)
-        if (!preg_match('/(?:موازن[ةه]|المصروف|المسنحدم|المستخدم|TOTAL\s+[89]\d{6})/iu', $norm)) {
-            return [];
-        }
+        // NOT a YSMS0H9 screen. UDS materials (2026-12-09): a PDF that holds both (order 173: page 1 = YSMS0H9, page 2 =
+        // the warehouse statement) is read page by page — only the pages without a YSMS0H9 header are the statement.
         if (preg_match('/YSMS[0O]H9/i', $norm)) {
+            $pages = preg_split('/^(?=--- PAGE \d+)/m', $norm) ?: [];
+            $norm = implode("\n", array_filter($pages, static fn(string $p): bool => str_starts_with($p, '--- PAGE') && preg_match('/YSMS[0O]H9/i', $p) !== 1));
+            if (trim($norm) === '') {
+                return [];
+            }
+        }
+        // Must look like a Contractor Warehouse Balance Report
+        if (!preg_match('/(?:موازن[ةه]|المصروف|المسنحدم|المستخدم|TOTAL\s+[89]\d{6})/iu', $norm)) {
             return [];
         }
 
@@ -878,6 +1117,12 @@ final class OcrService
                 // 2 numeric columns (e.g., issued column OCR'd as token): balance, used
                 $used = (float)$nm[2];
                 $desc = trim($nm[3]);
+            } elseif (preg_match('/\b(\d{1,5})\s+(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm) && (float)$nm[1] <= (float)$nm[2]) {
+                // UDS materials (2026-12-09): «2B 3011 3024 CABLE…» (the balance cell garbled) — the two numbers before the
+                // description are [used] [issued] (order 16: 13 + 3011 = 3024); the used one is never larger than the issued
+                $used   = (float)$nm[1];
+                $issued = (float)$nm[2];
+                $desc   = trim(substr($prefix, (int)strpos($prefix, $nm[3])));
             } elseif (preg_match('/\b(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm)) {
                 // Single-row item like "CABLE slo ZH 1 joint kt 185/500 252065378 8121156"
                 $used = (float)$nm[1];

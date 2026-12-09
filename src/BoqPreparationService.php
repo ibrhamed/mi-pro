@@ -210,55 +210,60 @@ final class BoqPreparationService
         foreach ($materials as $em) {
             $existingMatNorms[ltrim(strtoupper((string)$em['material_code']), '0')] = true;
         }
+        // UDS materials (owner 2026-12-09, MaterialScreenFill): PLANNED ← the UDS «الكمية الفعلية», ISSUED (disbursed) ← the
+        // warehouse «المستخدم بالموقع» (no statement for the code = the UDS «المصروفة», as before); new codes are added,
+        // existing rows the system made from a screen are filled too (a value a person entered is never overwritten)
+        $screenValues = MaterialScreenFill::valuesByCode(MaterialScreenFill::screensFromOcr($ocrResults));
         $ysmsImported = 0;
-        foreach ($ocrResults as $ocrRow) {
-            $oItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
-            foreach ($oItems as $oi) {
-                if (preg_match('/^YSMS0H9:\s*([0-9]+)\|([0-9]*)\|([\d.]*)$/', (string)($oi['context'] ?? ''), $ym)) {
-                    $mc = $ym[1];
-                    $mg = $ym[2];
-                    // AG-5: an empty quantity = the OCR cell was not read — the row is kept (0, flagged for review), never dropped
-                    $unread = $ym[3] === '';
-                    $mq = $unread ? 0.0 : (float)$ym[3];
-                    $normMc = ltrim($mc, '0');
-                    if (($mq > 0 || $unread) && !isset($existingMatNorms[$normMc])) {
-                        $this->excelParser->addManualMaterial(
-                            $workOrderId,
-                            $mc,
-                            'مادة مستخرجة من شاشة YSMS0H9' . ($mg !== '' ? " (مجموعة {$mg})" : ''),
-                            MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the screen has no unit column
-                            $mq,
-                            0.0,
-                            0.0,
-                            ($unread ? 'راجع: الكمية ما اتقراتش من لقطة YSMS0H9 (OCR) · ' : '')
-                            . 'مستخرج آلياً من لقطة شاشة YSMS0H9' . ($mg !== '' ? " · MAT_GROUP={$mg}" : '')
-                        );
-                        $existingMatNorms[$normMc] = true;
-                        $ysmsImported++;
-                    }
-                } elseif (preg_match('/^WAREHOUSE:\s*([0-9]+)\|([\d.]+)\|([\d.]+)$/', (string)($oi['context'] ?? ''), $wm)) {
-                    $mc = $wm[1];
-                    $usedQ = (float)$wm[2];
-                    $issQ  = (float)$wm[3];
-                    $normMc = ltrim($mc, '0');
-                    $effQ = $usedQ > 0 ? $usedQ : $issQ;
-                    if ($effQ > 0 && !isset($existingMatNorms[$normMc])) {
-                        $this->excelParser->addManualMaterial(
-                            $workOrderId,
-                            $mc,
-                            'مادة مستخرجة من تقرير موازنة المستودع',
-                            MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the report has no unit column
-                            $issQ > 0 ? $issQ : $usedQ,
-                            0.0,
-                            0.0,
-                            "مستخرج آلياً من تقرير المستودع · منفذ={$usedQ} · مصروف={$issQ}"
-                        );
-                        $existingMatNorms[$normMc] = true;
-                        $ysmsImported++;
-                    }
-                }
+        foreach ($screenValues as $normMc => $sv) {
+            if (isset($existingMatNorms[$normMc])) {
+                continue;
             }
+            $mc = $sv['code'];
+            $mg = $sv['group'];
+            if ($sv['in_ysms']) {
+                // AG-5: an unread quantity = the OCR cell was not read — the row is kept (0, flagged for review), never dropped
+                $unread = $sv['issued'] === null;
+                $mq = $unread ? 0.0 : (float)$sv['issued'];
+                if (!($mq > 0 || $unread)) {
+                    continue;
+                }
+                $this->excelParser->addManualMaterial(
+                    $workOrderId,
+                    $mc,
+                    'مادة مستخرجة من شاشة YSMS0H9' . ($mg !== '' ? " (مجموعة {$mg})" : ''),
+                    MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the screen has no unit column
+                    $mq,
+                    0.0,
+                    0.0,
+                    ($unread ? 'راجع: الكمية ما اتقراتش من لقطة YSMS0H9 (OCR) · ' : '')
+                    . MaterialScreenFill::MARK_YSMS . ($mg !== '' ? " · MAT_GROUP={$mg}" : '')
+                    . ($unread ? '' : ' · ' . sprintf($sv['issued_src'] === 'warehouse' ? MaterialScreenFill::NOTE_ISSUED_WAREHOUSE : MaterialScreenFill::NOTE_ISSUED_YSMS, (int)$sv['issued_doc']))
+                );
+            } else {
+                $usedQ = (float)($sv['wh_used'] ?? 0);
+                $issQ  = (float)($sv['wh_issued'] ?? 0);
+                if (!($usedQ > 0 || $issQ > 0)) {
+                    continue;
+                }
+                $this->excelParser->addManualMaterial(
+                    $workOrderId,
+                    $mc,
+                    'مادة مستخرجة من تقرير موازنة المستودع',
+                    MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the report has no unit column
+                    $usedQ > 0 ? $usedQ : $issQ, // «كمية المستودع» = المستخدم بالموقع (owner 2026-12-09)
+                    0.0,
+                    0.0,
+                    MaterialScreenFill::MARK_WAREHOUSE . " · منفذ={$usedQ} · مصروف={$issQ}"
+                    . ($usedQ > 0 ? ' · ' . sprintf(MaterialScreenFill::NOTE_ISSUED_WAREHOUSE, (int)$sv['wh_doc']) : '')
+                );
+            }
+            $existingMatNorms[$normMc] = true;
+            $ysmsImported++;
         }
+        // every row of a screen code (the new ones get their PLANNED here): fill what is empty / made by the system
+        $screenPlan = MaterialScreenFill::plan($this->excelParser->listMaterials($workOrderId), $screenValues);
+        $ysmsImported += MaterialScreenFill::applyUpdates($this->pdo, $workOrderId, $screenPlan['updates']);
         if ($ysmsImported > 0) {
             $materials = $this->excelParser->listMaterials($workOrderId);
         }
