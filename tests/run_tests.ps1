@@ -83,6 +83,7 @@ if ((Invoke-Logged $php @((Join-Path $PSScriptRoot 'SetTestAdminPassword.php'), 
 
 # --- 2. test environment (inherited by the test server and the suites)
 $env:MIPRO_DB_NAME       = $testDb
+$env:MIPRO_FIXED_NOW     = [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()   # one «now» for the whole run (D-14 day count; a run across midnight stays stable)
 $env:MIPRO_TEST_BASE_URL = "http://127.0.0.1:$Port"
 $env:MIPRO_BACKUP_DIR    = Join-Path $root 'storage\test_backups'
 $env:MIPRO_ENV           = 'development'   # test server prints PHP diagnostics so tests can catch them
