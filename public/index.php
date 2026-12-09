@@ -728,6 +728,7 @@ if ($routePath === '/sap' && $method === 'GET') {
 }
 
 if ($routePath === '/sap/import' && $method === 'POST') {
+    Auth::requirePermission('orders.edit'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $requirePostCsrf('/sap');
     $file = $_FILES['sap_file'] ?? null;
     if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
@@ -755,6 +756,7 @@ if ($routePath === '/sap/import' && $method === 'POST') {
 // Unified Multi-File / Folder Intake (POST /orders/intake)
 // -------------------------------------------------------------------------
 if ($routePath === '/orders/intake' && $method === 'POST') {
+    Auth::requirePermission('orders.create'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $requirePostCsrf('/orders');
     $files = $_FILES['intake_files'] ?? null;
     if (!is_array($files) || empty($files['name']) || !is_array($files['name'])) {
@@ -1321,6 +1323,7 @@ if ($routePath === '/orders' && $method === 'GET') {
 }
 
 if ($routePath === '/orders/create') {
+    Auth::requirePermission('orders.create'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $errors = [];
     $old = [
         'wo_number'   => '',
@@ -3131,6 +3134,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/delete$#',
 
 // Task 4, 5 & 8: Documents Upload, Download, Parse/OCR, Delete
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
 
@@ -3214,6 +3218,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/(down
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/parse$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $orderId = (int)$m[1];
     $docId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
@@ -3260,6 +3265,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/pars
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-manual$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $orderId = (int)$m[1];
     $docId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
@@ -3337,6 +3343,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/delete$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $orderId = (int)$m[1];
     $docId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
@@ -3352,6 +3359,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/dele
 
 // Task 5: Manual Materials & Qty Calc + Sync to BOQ
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/materials/add$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=materials');
 
@@ -3501,6 +3509,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/sync-boq$#',
 
 // Task 6: Re-run Rules Engine
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePath, $m)) {
+    Auth::requirePermission('orders.verify'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
 
