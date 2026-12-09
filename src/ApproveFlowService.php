@@ -125,7 +125,7 @@ final class ApproveFlowService
                 ['label' => 'العقد', 'text' => self::blankToNull($order['contract_no'] ?? null), 'num' => true],
                 ['label' => 'سنة الأسعار (من العقد)', 'text' => $priceYear !== null ? (string)$priceYear : null, 'num' => true],
                 ['label' => 'المحطة', 'text' => self::blankToNull($order['station_no'] ?? null), 'num' => true],
-                ['label' => 'وصف أمر العمل', 'text' => self::blankToNull($order['project_name'] ?? null), 'num' => false],
+                ['label' => 'اسم المشروع (وصف رمز أمر العمل)', 'text' => self::blankToNull(WorkOrderRepository::effectiveProjectName($order)), 'num' => false],
                 ['label' => 'الموقع', 'text' => self::blankToNull($order['location'] ?? null), 'num' => false],
                 ['label' => 'تاريخ التسليم', 'text' => RadarService::fmtDate($order['delivery_date'] ?? null), 'num' => true],
                 ['label' => 'الجاهزية', 'text' => isset($order['readiness_score']) ? RadarService::fmtInt((int)$order['readiness_score']) . '%' : null, 'num' => true],

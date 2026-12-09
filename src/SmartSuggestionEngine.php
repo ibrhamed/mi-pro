@@ -548,40 +548,19 @@ final class SmartSuggestionEngine
             }
         }
 
-        // 5. Auto-synthesized Engineering Project Name (if blank and we have trenches or materials)
+        // 5. Project name = the description of the type code (owner 2026-12-09 «دا بيبقي وصف رمز امر العمل»), from the
+        //    OLAP type dictionary — no more «حفريات بطول …» wording (that is a quantity, not a name)
         $curProj = trim((string)($order['project_name'] ?? ''));
-        if ($curProj === '') {
-            $parts = [];
-            $totalCableM = 0.0;
-            $totalKits = 0.0;
-            foreach (ExcelParserService::withPlannedEstimate($materials) as $m) {
-                $descUp = strtoupper((string)($m['description'] ?? ''));
-                $net = (float)($m['net_qty'] ?? 0);
-                if ($net <= 0) {
-                    continue;
+        if ($curProj === '' || preg_match(WorkOrderRepository::AUTO_PROJECT_NAME_RE, $curProj) === 1) {
+            $typeCode = trim((string)($updates['wo_type'] ?? $order['wo_type'] ?? ''));
+            if ($typeCode !== '') {
+                $tn = $this->pdo->prepare('SELECT type_name FROM olap_wo_types WHERE type_code = :t LIMIT 1');
+                $tn->execute([':t' => $typeCode]);
+                $typeName = trim((string)($tn->fetchColumn() ?: ''));
+                if ($typeName !== '' && $typeName !== $curProj) {
+                    $updates['project_name'] = Helpers::strSub($typeName, 0, 200);
+                    $provenance['project_name'] = 'وصف رمز أمر العمل ' . $typeCode . ' (تقرير أولاب)';
                 }
-                if (str_contains($descUp, 'CABLE') || str_contains($descUp, 'كابل') || str_contains($descUp, 'كيبل')) {
-                    $totalCableM += $net;
-                } elseif (str_contains($descUp, 'JOINT') || str_contains($descUp, 'SPLICE') || str_contains($descUp, 'TERM')) {
-                    $totalKits += $net;
-                }
-            }
-            $totalTrenchM = 0.0;
-            foreach ($trenchRows as $tr) {
-                $totalTrenchM += (float)($tr['length_m'] ?? 0);
-            }
-            if ($totalCableM > 0) {
-                $parts[] = 'تمديد كابلات بطول ' . number_format($totalCableM, 0) . 'م';
-            }
-            if ($totalTrenchM > 0) {
-                $parts[] = 'حفريات بطول ' . number_format($totalTrenchM, 0) . 'م';
-            }
-            if ($totalKits > 0) {
-                $parts[] = number_format($totalKits, 0) . ' وصلة/نهاية';
-            }
-            if ($parts !== []) {
-                $updates['project_name'] = Helpers::strSub(implode(' · ', $parts), 0, 200);
-                $provenance['project_name'] = 'صياغة تلقائية من المواد والحفريات';
             }
         }
 

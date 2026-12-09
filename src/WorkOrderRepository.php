@@ -266,12 +266,32 @@ final class WorkOrderRepository
     /**
      * @return array<string, mixed>|null
      */
+    /** Old auto-wording of SmartSuggestionEngine (before 2026-12-09) — never a project name (owner). */
+    public const AUTO_PROJECT_NAME_RE = '/^(تمديد كابلات بطول|حفريات بطول|[\d,]+ وصلة\/نهاية)/u';
+
+    /**
+     * «اسم المشروع» of the excavation form and every export (owner 2026-12-09: «دا بيبقي وصف رمز امر العمل»):
+     * the description of the order's type code (olap_wo_types.type_name, from the OLAP report). A name typed by a
+     * user stays; the old auto-wording («حفريات بطول …» / «تمديد كابلات بطول …») counts as empty. '' when neither.
+     *
+     * @param array<string, mixed> $order a findById() row (carries wo_type_name)
+     */
+    public static function effectiveProjectName(array $order): string
+    {
+        $stored = trim((string)($order['project_name'] ?? ''));
+        if ($stored !== '' && preg_match(self::AUTO_PROJECT_NAME_RE, $stored) !== 1) {
+            return $stored;
+        }
+        return trim((string)($order['wo_type_name'] ?? ''));
+    }
+
     public function findById(int $id): ?array
     {
         $stmt = $this->pdo->prepare("
             SELECT wo.*,
                    u.name AS creator_name,
-                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count
+                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count,
+                   (SELECT t.type_name FROM olap_wo_types t WHERE t.type_code = wo.wo_type LIMIT 1) AS wo_type_name
             FROM work_orders wo
             LEFT JOIN users u ON u.id = wo.created_by
             WHERE wo.id = :id AND wo.deleted_at IS NULL

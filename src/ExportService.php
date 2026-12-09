@@ -260,7 +260,7 @@ final class ExportService
         $s11 = [
             [['v' => 'برنامج العمل اليومي للمقاول (DAILY REPORT) + نموذج فريق العمل', 's' => 2]],
             ['الرقم', 'رقم أمر العمل', 'الموقع', 'رقم المحطة', 'طول الحفر (م)', 'رمز العمل', 'وصف العمل'],
-            [1, (string)$order['wo_number'], (string)($order['location'] ?: '—'), (string)($order['station_no'] ?: '—'), $totalTrenchLen, $woTypeStr, (string)($order['project_name'] ?: 'حفر وتمديد كابلات')],
+            [1, (string)$order['wo_number'], (string)($order['location'] ?: '—'), (string)($order['station_no'] ?: '—'), $totalTrenchLen, $woTypeStr, (WorkOrderRepository::effectiveProjectName($order) ?: '—')],
             [],
             ['دليل رموز الأعمال اليومية', '1: تمديد كابلات | 2: توصيلات ولحامات | 3: أعمال داخل المحطة | 4: صب خرسانة | 5: تركيب معدات | 6: زيارة موقع | 7: حفريات'],
             [],

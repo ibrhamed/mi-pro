@@ -92,7 +92,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             <div class="meta-cell"><strong>المقاول / Contractor</strong><?= Security::e(Helpers::contractorName()) ?></div>
             <div class="meta-cell"><strong>المحطة / المغذي</strong><span class="num"><?= Security::e((string)($order['station_no'] ?: '—')) ?></span></div>
             <div class="meta-cell"><strong>تاريخ الإسناد / التسليم</strong><span class="num"><?= Security::e((string)($order['delivery_date'] ?: '—')) ?></span></div>
-            <div class="meta-cell"><strong>وصف أمر العمل / Project</strong><?= Security::e((string)($order['project_name'] ?: '—')) ?></div>
+            <div class="meta-cell"><strong>اسم المشروع / Project</strong><?= Security::e(\MiPro\WorkOrderRepository::effectiveProjectName($order) ?: '—') ?></div>
         </div>
         <table>
             <thead>
