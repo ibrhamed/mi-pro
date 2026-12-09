@@ -173,7 +173,20 @@ $pendingSteps = @(
     # plan B2 port (owner 2026-12-08 «اعتمد السبعة»): site questions Q-10B / Q-10C, rule V-12D (D-12D), V-47 v2 (R-04 / ق-و) -
     # no money; NOT on live yet and written for the snapshot state: first applied on the clone in 2d ($firstApplyOnClone)
     'database\migrations\039_b2_station_questions_rules.php',
-    # batch 10 last step: the consultant unit price with 4 decimals (038) reprices the % line 301010308 of #74 / #173
+    # batch 11 (team qty, owner 2026-12-09): wo_trench_rows.curbs - R-11 bills curbs 306020012 only on a tile row flagged
+    # «بردورات» (the rows billed today are flagged, no money change); the trench frame edits it. NOT on live yet: $firstApplyOnClone
+    'database\migrations\045_trench_curbs_flag.php',
+    # batch 11 (team qty): sketch check rules V-53..V-57 in the rule registry (warnings only, no money)
+    'database\migrations\046_sketch_check_rules.php',
+    # batch 11 (team materials): material -> execution item links from the SEC assembly tables, no money
+    'database\migrations\050_material_exec_links.php',
+    # batch 11 (team rules): rules V-48 / V-49 (304 / 305 from the package material list), no money
+    'database\migrations\055_asbuilt_source_rules.php',
+    # batch 11 (team rules): equipment site questions on 802 / 804, no money
+    'database\migrations\056_equipment_questions_802_804.php',
+    # batch 11 (owner 2026-12-09 «وصف المادة ... بيجي من الكتالوج»): the system-written material descriptions -> the catalog's
+    'database\migrations\057_material_catalog_descriptions.php',
+    # last step of batch 10 and batch 11: recalc_all after the steps above (rules re-evaluated; the money gate expects no change)
     'scripts\recalc_all_step.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
@@ -226,7 +239,8 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   Batch 10 was applied to live mi_pro on 2026-12-09 14:14 (docs\reports\batch10_mi_pro_apply.md): 034, import_olap.php,
 #   035, 037, 038, 039 and recalc_all_step.php are removed from this list - the snapshot carries them, so they only
 #   re-run for idempotency like every step.
-$firstApplyOnClone = @()
+#   Batch 11 (scripts\apply_batch.ps1 -Batch 11): 045, 046, 050, 055, 056, 057 and the recalc_all after them - first applied on the clone.
+$firstApplyOnClone = @('database\migrations\045_trench_curbs_flag.php', 'database\migrations\046_sketch_check_rules.php', 'database\migrations\050_material_exec_links.php', 'database\migrations\055_asbuilt_source_rules.php', 'database\migrations\056_equipment_questions_802_804.php', 'database\migrations\057_material_catalog_descriptions.php', 'scripts\recalc_all_step.php')
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
@@ -379,6 +393,12 @@ New-Item -ItemType Directory -Force $env:MIPRO_BACKUP_DIR | Out-Null
 #  - Lightning 2021 pillar/transformer codes: pending P0-2 contract code review (ROADMAP).
 $env:MIPRO_TEST_XFAIL = 'Lightning pipeline inferred crossing pipes'
 
+# A server left on the port by an earlier run would answer instead of this one (other code, other uploads folder):
+# 2026-12-09 a leftover 8086 from the main checkout made the worktree's HTTP tests read the old code. Refuse, never reuse.
+if (@(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue).Count -gt 0) {
+    Write-Host "ABORT: port $Port is already in use (a test server from another run / checkout?). Stop it, then run again."
+    exit 2
+}
 $server = Start-Process -FilePath $php -ArgumentList '-S', "127.0.0.1:$Port", '-t', (Join-Path $root 'public'), (Join-Path $root 'public\index.php') `
     -WorkingDirectory $root -WindowStyle Hidden -PassThru
 for ($i = 0; $i -lt 50; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', $Port); $c.Close(); break } catch { Start-Sleep -Milliseconds 200 } }

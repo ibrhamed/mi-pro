@@ -91,7 +91,7 @@ use MiPro\TrenchCalcEngine;
                                         <?= Security::e($grpCode) ?>
                                         <?php if ($cat === null): ?><span class="rn061-cell-note"><?= Security::e(MaterialCatalog::NOT_FOUND_NOTE) ?></span><?php endif; ?>
                                     </td>
-                                    <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
+                                    <td style="text-align:left; direction:ltr;"><?= Security::e(MaterialCatalog::descriptionOf($mat)) ?></td>
                                     <td class="<?= $cat === null ? 'rn061-cell-blue' : '' ?>" style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                     <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
                                     <td class="num rn061-col-issued" style="text-align:center; background:#F8FAFC;" title="من بيان المستودع (المستخدم بالموقع) — للقراءة فقط"><?php if ($issued !== null): ?><?= Security::e(number_format($issued, 2)) ?><?php else: ?>—<span class="rn061-cell-note"><?= Security::e(\MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) ?></span><?php endif; ?></td>
@@ -217,7 +217,7 @@ use MiPro\TrenchCalcEngine;
                                 <?php foreach ($returnMatSuggestions as $retS): ?>
                                     <tr>
                                         <td><span class="code"><?= Security::e(Helpers::formatMaterialCode((string)$retS['material_code'])) ?></span></td>
-                                        <td><?= Security::e((string)$retS['description']) ?></td>
+                                        <td><?= Security::e(MaterialCatalog::descriptionOf($retS)) ?></td>
                                         <td class="num"><?= Security::e((string)$retS['disbursed_qty']) ?></td>
                                         <td class="num"><?= Security::e((string)$retS['executed_qty']) ?></td>
                                         <td class="num"><strong><?= Security::e((string)$retS['suggested_return_qty']) ?></strong></td>
@@ -326,7 +326,7 @@ use MiPro\TrenchCalcEngine;
                             <?php foreach ($materials as $mat): ?>
                                 <tr>
                                     <td><span class="code"><?= Security::e(Helpers::formatMaterialCode((string)$mat['material_code'])) ?></span></td>
-                                    <td><?= Security::e((string)$mat['description']) ?></td>
+                                    <td><?= Security::e(MaterialCatalog::descriptionOf($mat)) ?></td>
                                     <td><?= Security::e(MaterialCatalog::unitOf($mat)) ?></td>
                                     <td class="num"><?= Security::e((string)$mat['disbursed_qty']) ?></td>
                                     <td class="num"><?= Security::e((string)$mat['returned_qty']) ?></td>
@@ -367,7 +367,7 @@ use MiPro\TrenchCalcEngine;
                                 <?php foreach ($sapMatched as $sm): ?>
                                     <tr>
                                         <td><span class="code"><?= Security::e(Helpers::formatMaterialCode((string)$sm['material_code'])) ?></span></td>
-                                        <td><?= Security::e((string)$sm['description']) ?></td>
+                                        <td><?= Security::e(MaterialCatalog::descriptionOf($sm)) ?></td>
                                         <td><?= Security::e(MaterialCatalog::unitOf($sm)) ?></td>
                                         <td class="num"><?= Security::e((string)$sm['disbursed_qty']) ?></td>
                                         <td class="num"><?= Security::e((string)$sm['returned_qty']) ?></td>

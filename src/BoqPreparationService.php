@@ -253,7 +253,7 @@ final class BoqPreparationService
                 $this->excelParser->addManualMaterial(
                     $workOrderId,
                     $mc,
-                    'مادة مستخرجة من شاشة YSMS0H9' . ($mg !== '' ? " (مجموعة {$mg})" : ''),
+                    MaterialCatalog::catalogDescription($mc), // the catalog's text only (owner 2026-12-09), '' when not in it
                     MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the screen has no unit column
                     (float)($issued ?? 0.0),
                     0.0,
@@ -269,7 +269,7 @@ final class BoqPreparationService
                 $this->excelParser->addManualMaterial(
                     $workOrderId,
                     $mc,
-                    'مادة مستخرجة من تقرير موازنة المستودع',
+                    MaterialCatalog::catalogDescription($mc), // the catalog's text only (owner 2026-12-09), '' when not in it
                     MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the report has no unit column
                     (float)$issued, // «كمية المستودع» = المستخدم بالموقع (owner 2026-12-09)
                     0.0,

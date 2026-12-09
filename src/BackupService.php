@@ -120,7 +120,7 @@ final class BackupService
     }
 
     /**
-     * Performs a REAL restore test into a temporary schema `mi_pro_restore_verify`,
+     * Performs a REAL restore test into a temporary schema `mi_pro_restore_verify_<pid>_<random>`,
      * asserts table-by-table & row-count parity, logs the result, and drops only the temp schema.
      *
      * @return array{ok:bool,report:string,tables_matched:int}
@@ -147,7 +147,8 @@ final class BackupService
             return ['ok' => false, 'report' => $report, 'tables_matched' => 0];
         }
 
-        $tempDb = 'mi_pro_restore_verify';
+        // one schema per run, so two restore tests at the same time (a dry-run and a tryout refresh) never drop each other's schema
+        $tempDb = 'mi_pro_restore_verify_' . getmypid() . '_' . bin2hex(random_bytes(3));
         $serverPdo = new PDO(
             sprintf('mysql:host=%s;port=%d;charset=%s', $this->dbConfig['host'], $this->dbConfig['port'], $this->dbConfig['charset']),
             $this->dbConfig['user'],

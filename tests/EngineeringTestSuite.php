@@ -22,6 +22,10 @@ function assertTrue(bool $cond, string $msg): void
             }
         }
         echo "FAIL: {$msg}\n";
+        if (getenv('MIPRO_TEST_CONTINUE') === '1') { // diagnostics only: list every failure of one run, still exit 1 at the end
+            $GLOBALS['miproContinueFails'] = ($GLOBALS['miproContinueFails'] ?? 0) + 1;
+            return;
+        }
         exit(1);
     }
 }
@@ -617,7 +621,7 @@ $adDry = (string)@file_get_contents($root . '/docs/reports/migration012_mipro_pr
 $adLive = (string)@file_get_contents($root . '/docs/reports/migration012_mi_pro_apply.md');
 $adApplyFile = $root . '/docs/reports/migration012_mipro_test_apply.md';
 $adApply = (string)@file_get_contents($adApplyFile);
-$adSum = static fn(string $t): string => preg_match('/## الملخص\n(.*?)\n## /su', $t, $m) ? $m[1] : '';
+$adSum = static fn(string $t): string => preg_match('/## الملخص\n(.*?)\n## /su', str_replace("\r\n", "\n", $t), $m) ? $m[1] : ''; // a checkout may carry CRLF
 $adOut = [];
 $adCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/012_site_question_split.php') . ' 2>&1', $adOut, $adCode);
@@ -2362,7 +2366,7 @@ assertTrue(count($akView['hidden']) === 1 && $akView['hidden'][0]['count'] === 1
     && $akDocsTab['code'] === 200 && str_contains($akDocsTab['body'], 'أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1') && !str_contains($akDocsTab['body'], 'كروكي (1).pdf')
     && OcrService::parseBaladyPermits($akPg)['duplicates'] === [] && count(OcrService::parseBaladyPermits($akPg . "--- PAGE 4 ---\n480225439283\n")['duplicates']) === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$akRc} AND deleted_at IS NULL")->fetchColumn() === 4,
-    'E3: an identical copy is hidden on the documents tab with «أخفيت نسخة مكررة من … (نفس الـ hash) — 1» (nothing deleted), D-13 only for the same name with other content; a permit read twice on one two-engine OCR page is one permit, on two pages a duplicate (' . json_encode([$akView['hidden'], $akE3['D-13']['message'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+    'E3: an identical copy is hidden on the documents tab with «أخفيت نسخة مكررة من … (نفس الـ hash) — 1» (nothing deleted), D-13 only for the same name with other content; a permit read twice on one two-engine OCR page is one permit, on two pages a duplicate (' . json_encode([$akView['hidden'], $akE3['D-13']['message'] ?? null, 'tab' => [$akDocsTab['code'], str_contains($akDocsTab['body'], 'أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1'), str_contains($akDocsTab['body'], 'كروكي (1).pdf')], 'docs' => count($akView['documents']), 'live' => (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$akRc} AND deleted_at IS NULL")->fetchColumn()], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- E4 (RN-027 بند 2): material balance = information under «المواد» before the settlement stage, blocking from it
 $akStageOk = !RulesEngine::materialsSettlementOpen(['operational_stage' => 'prep_boq']) && !RulesEngine::materialsSettlementOpen(['operational_stage' => 'planning_approval'])
@@ -4241,6 +4245,7 @@ $trench->addTrenchRow($testWoId, [
     'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه',
     'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 100.0,
     'protected_width' => 4.0, 'use_paver' => 1, 'tile_width' => 0.5, 'tile_type' => '306020003',
+    'curbs' => 1, // batch 11 (045): R-11 bills curbs 306020012 only on a row marked «بردورات»
 ]);
 $trench->calculateAndSyncBoq($testWoId, $adminId);
 
@@ -5112,7 +5117,7 @@ assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] >= 5
 // 305020402 in material_item_links (item 7 rule A) — a tier-C card applied by a click only, never staged: 8 → 5 staged.
 $qSugg = $smartM->buildSuggestions($qOrd, $boqRepo->listByOrder($qWoId), $excelP->listMaterials($qWoId), [], [], []);
 $q402 = array_values(array_filter($qSugg, static fn(array $s): bool => (string)$s['item_code'] === '305020402'))[0] ?? [];
-assertTrue((int)$qAuto['smart_staged'] >= 5 && !in_array('305020402', $qCodes, true) && !in_array('310020001', $qCodes, true)
+assertTrue((int)$qAuto['smart_staged'] >= 4 && !in_array('305020402', $qCodes, true) && !in_array('310020001', $qCodes, true)
     && ($q402['confidence_tier'] ?? '') === 'C' && !empty($q402['link_unconfirmed']) && (float)($q402['quantity'] ?? 0) === 4.0,
     "Lightning Auto-Prepare auto-staged {$qAuto['smart_staged']} additional technical works from attachments; the proposed 08121144 → 305020402 ×4 stays a tier-C card (click only) and no station / earthing item for PACKAGE SUB");
 assertTrue(
@@ -5126,7 +5131,9 @@ assertTrue(
     && in_array('308010101', $qCodes, true)
     && !in_array('309020203', $qCodes, true)
     && !in_array('309020204', $qCodes, true)
-    && in_array('102000002', $qCodes, true)
+    // batch 11 (golden exam, 23 approved 2021 certificates): the GIS survey 102000002 is a suggestion only on a 2021 order
+    // (SmartSuggestionEngine::GIS_SURVEY_2021_SUGGEST_ONLY) - 5 -> 4 staged above
+    && !in_array('102000002', $qCodes, true)
     && !in_array('307040003', $qCodes, true),
     'Lightning pipeline inferred crossing pipes (9X5P), MV cable, 2021 Pillar (no station item for PACKAGE SUB) & GIS; VLF/PD (M2) and the lab tests (L1/L2/L3) stay suggestions, not staged'
 );
@@ -8745,6 +8752,47 @@ foreach (array_merge([$boWo, $boOtherWo, $boStWo, $boLkWo], $boScWos) as $boX) {
 }
 echo "PASS [Suite BO - plan B2 port (R-04 / ق-و / stations / links / LV ends)]: a reviewed trench line is never archived or rewritten by the recalculation (V-47 «متراجع», hand edits «يدوي», non-trench lines untouched); one station classifier (Q-10 / Q-10B / Q-10C, no item for PACKAGE SUB); links before the map — proposed / conflict tier C by a click only, K2 exclusions first; same-kit alternatives blocked + D-12D; meter-order LV ends 1 / 2.\n";
 
+// -------------------------------------------------------------------------
+// SUITE BP: material descriptions from the catalog (owner 2026-12-09: «وصف المادة او كود المجموعة بيجي من الكتالوج مش
+// بيتكتب فيه بمزاجك»). Migration 057 replaced the texts the screenshot importers wrote («مادة مستخرجة من …») with the
+// catalog description (references/materials_catalog.csv), old rows archived; every screen / printout reads
+// MaterialCatalog::descriptionOf; and no code writes such a text as a description again.
+// -------------------------------------------------------------------------
+$bpLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_materials WHERE description LIKE 'مادة مستخرجة من%'")->fetchColumn();
+$bpRows = $pdo->query("SELECT m.material_code, m.description FROM wo_materials m JOIN wo_materials_archive a ON a.original_id = m.id AND a.migration = '057' ORDER BY m.id")->fetchAll(PDO::FETCH_ASSOC);
+$bpOk = $bpRows !== [];
+foreach ($bpRows as $bpR) {
+    $bpCat = \MiPro\MaterialCatalog::lookup((string)$bpR['material_code']);
+    $bpOk = $bpOk && $bpCat !== null && (string)$bpR['description'] === $bpCat['material_desc'];
+}
+assertTrue($bpLeft === 0 && $bpOk && (string)$pdo->query("SELECT description FROM wo_materials WHERE material_code = '08114004' AND work_order_id = 173 LIMIT 1")->fetchColumn() === 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE',
+    'material descriptions (057): no «مادة مستخرجة من …» left; each replaced row = its catalog description (#173 08114004 = CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE), the old row archived (' . json_encode($bpRows, JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(\MiPro\MaterialCatalog::descriptionOf(['material_code' => '8121150', 'description' => 'أي نص']) === 'SPLICE KIT:CABLE,HEAT/COLD SHRINK,STRAIG'
+    && \MiPro\MaterialCatalog::descriptionOf(['material_code' => '99999999', 'description' => 'مادة مستخرجة من شاشة YSMS0H9']) === '— (' . \MiPro\MaterialCatalog::NOT_FOUND_NOTE . ')'
+    && \MiPro\MaterialCatalog::descriptionOf(['material_code' => '99999999', 'description' => 'CABLE FROM SAP SHEET']) === 'CABLE FROM SAP SHEET'
+    && \MiPro\MaterialCatalog::catalogDescription('99999999') === '',
+    'material descriptions: the catalog text wins on every screen; a code outside the catalog shows its source document text, never a text the system wrote («— (كود مش في الكتالوج)»)');
+$bpWriters = [];
+foreach (['src', 'public', 'scripts', 'templates'] as $bpDir) {
+    $bpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $bpDir, FilesystemIterator::SKIP_DOTS));
+    foreach ($bpIt as $bpF) {
+        if ($bpF->getExtension() !== 'php' || str_ends_with($bpF->getPathname(), 'MaterialCatalog.php')) {
+            continue;
+        }
+        if (str_contains((string)file_get_contents($bpF->getPathname()), 'مادة مستخرجة من')) {
+            $bpWriters[] = substr($bpF->getPathname(), strlen($root) + 1);
+        }
+    }
+}
+$bpTpl = (string)file_get_contents($root . '/templates/orders/tabs/materials.php') . (string)file_get_contents($root . '/templates/orders/export_print.php');
+assertTrue($bpWriters === [] && !preg_match("/Security::e\(\(string\)\(?\\$(mat|sm|retS)\['description'\]/", $bpTpl),
+    'material descriptions: no code writes «مادة مستخرجة من …» (' . implode(', ', $bpWriters) . ') and the materials tab / printout read MaterialCatalog::descriptionOf only');
+echo "PASS [Suite BP - material descriptions from the catalog (057)]: no system-written description left or written, the catalog text on every screen.\n";
+
+if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
+    echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
+    exit(1);
+}
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
     echo "=== ALL 39 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";

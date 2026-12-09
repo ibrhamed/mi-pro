@@ -180,7 +180,7 @@ $showIssued = (bool)($showIssued ?? false);
                                     <?= Security::e($grpCode) ?>
                                     <?php if ($cat === null): ?><span class="rn061-cell-note"><?= Security::e(MaterialCatalog::NOT_FOUND_NOTE) ?></span><?php endif; ?>
                                 </td>
-                                <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
+                                <td style="text-align:left; direction:ltr;"><?= Security::e(MaterialCatalog::descriptionOf($mat)) ?></td>
                                 <td class="<?= $cat === null ? 'rn061-cell-blue' : '' ?>" style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                 <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
                                 <?php if ($showIssued): ?>

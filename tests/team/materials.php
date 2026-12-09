@@ -182,7 +182,8 @@ check(!in_array('تنفيذ', $sugg, true) && count($sugg) === 4 && count($state
 
 // ---- M4. the five orders
 $docs = new DocumentRepository($pdo, $root);
-$money = ['172' => [1157761.74, 76916.86], '74' => [2576651.26, 307523.85], '173' => [2146587.40, 256502.05], '4' => [4573114.02, 548773.69], '16' => [302521.90, 35828.98]];
+$money = ['172' => [1159951.74, 77084.86], '74' => [2576651.26, 307518.75], '173' => [2146587.40, 256498.37], // live after batch 10 (golden 2026-12-09 14:21)
+        '4' => [4573114.02, 548773.69], '16' => [302521.90, 35828.98]];
 foreach ($money as $id => [$cTot, $kTot]) {
     $id = (int)$id;
     $ocr = $pdo->query("SELECT document_id, extracted_text, extracted_items_json FROM wo_ocr_results WHERE work_order_id = {$id}")->fetchAll(PDO::FETCH_ASSOC);
