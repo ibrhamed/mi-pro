@@ -391,6 +391,18 @@ final class OcrService
             }
         }
 
+        // The lab's visual inspection form (الفحص البصري, e.g. AAM) with the result «ناجح» = the site test of an earth
+        // trench 307020003 = 1 (الاختبار النظري للمواقع الترابية) — the certificate wins over the S-05 estimate. A blank
+        // quality form (no test row filled, no PASS / FAIL ticked) gives nothing: blank = 0.
+        $visual = self::parseLabVisualInspection($norm);
+        if ($visual !== null && !isset($labCert['items']['307020003'])) {
+            $items[] = [
+                'code'    => 'مختبر (الفحص البصري — ص ' . $visual['page'] . ') 307020003',
+                'qty'     => '1',
+                'context' => 'LAB_CERT: 307020003=1',
+            ];
+        }
+
         // Scanned YSMS0H9 Material Balance Screenshot Auto-Parser:
         $ysms = self::parseYsms0h9Screen($norm);
         if ($ysms !== []) {
@@ -901,6 +913,29 @@ final class OcrService
             'max_milling_m'  => $maxMill,
             'contract_no'    => $contractNo,
         ];
+    }
+
+    /**
+     * The lab's visual inspection form (الفحص البصري — e.g. AAM, 262089911 doc 65 page 11): the page with that title and
+     * «نتيجة الاختبار … ناجح» (no «راسب») is the site test of an earth trench, 307020003 = 1 («الاختبار النظري للمواقع
+     * الترابية»). A blank quality form (no row filled, no PASS / FAIL ticked) is never read as a test: blank = 0.
+     *
+     * @return ?array{page:int, code:string, qty:int} the first passed visual inspection page, or null
+     */
+    public static function parseLabVisualInspection(string $text): ?array
+    {
+        $pages = preg_split('/^(?=--- PAGE \d+)/mu', $text) ?: [$text];
+        foreach ($pages as $pg) {
+            // the title in either word order (the Arabic OCR may reverse a line) and ي / ى
+            if (preg_match('/الفحص\s+البصر[يى]|البصر[يى]\s+الفحص/u', $pg) !== 1) {
+                continue;
+            }
+            if (preg_match('/نتيجة\s+الاختبار|الاختبار\s+نتيجة/u', $pg) !== 1 || !str_contains($pg, 'ناجح') || str_contains($pg, 'راسب')) {
+                continue;
+            }
+            return ['page' => preg_match('/^--- PAGE (\d+)/u', $pg, $m) === 1 ? (int)$m[1] : 1, 'code' => '307020003', 'qty' => 1];
+        }
+        return null;
     }
 
     /**

@@ -7713,6 +7713,56 @@ assertTrue(($biCard($biS802c, '307010005')['quantity'] ?? null) === 7.0 && array
     && $biCard($biS802c26, '307010005') === null,
     'BI-4 a lab certificate read from the documents (LAB_CERT, class B) wins over L1 for its item (2021 order); on a 2026 order it is not proposed (decision ق1)');
 
+// --- BI-4V owner 2026-12-10 (262089911, doc 65): the lab's visual inspection (الفحص البصري, page 11 of 11, result «ناجح») is
+//     read as 307020003 = 1; the blank quality form (page 2: PASS / FAIL labels, no row filled) gives nothing; a failed
+//     inspection gives nothing; every scanned page is OCR-read (the old cap of 6 pages never reached page 11)
+$bivPage11 = "--- PAGE 11 (OCR:winrt-ar+tesseract) ---
+Laboratory Of
+المنصور عبدالله عبدالكريم
+Contractor
+Location
+الحفرية مخلفات ازالة
+السفلتة اعمال اكتمال
+"
+    . "بلاط تركيب
+الاختبار نتيجة
+البصرى الفحص
+16/08/2026
+262089911
+يوجد لا
+يوجد لا
+ناجح
+Lab Mana er
+";
+$bivForm2 = "--- PAGE 2 (OCR:winrt-ar+tesseract) ---
+: الحفرية طول
+المختبر
+FAIL / راسب
+الاختبار
+PASS نجح
+الاختبار نوع
+١ الطبقة دك
+٢ الطبقة دك
+RC2
+الاسفلت عينة
+";
+$bivV = OcrService::parseLabVisualInspection($bivForm2 . "
+" . $bivPage11);
+$bivEnt = array_values(array_filter($ocrL->detectEntities($bivForm2 . "
+" . $bivPage11), static fn(array $e): bool => str_starts_with((string)($e['context'] ?? ''), 'LAB_CERT:')));
+$bivFail = OcrService::parseLabVisualInspection(str_replace('ناجح', 'راسب', $bivPage11));
+$bivSrc = (string)file_get_contents($root . '/scripts/extract_pdf.py');
+$bivNoCap = preg_match('/max_ocr_pages\s*=\s*6(?!\d)/', $bivSrc) !== 1;
+$bivWo21 = $biNew('2026771831', '802', '4400014765');
+$bivS21 = $biEngine->buildSuggestions($abWoRepo->findById($bivWo21), [], [], [], $biRows(0, 995, 0), [['extracted_items_json' => json_encode($bivEnt, JSON_UNESCAPED_UNICODE)]]);
+$bivS26 = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(0, 995, 0), [['extracted_items_json' => json_encode($bivEnt, JSON_UNESCAPED_UNICODE)]]);
+$bivC21 = $biCard($bivS21, '307020003') ?? [];
+assertTrue(($bivV['page'] ?? null) === 11 && ($bivV['code'] ?? '') === '307020003' && OcrService::parseLabVisualInspection($bivForm2) === null && $bivFail === null
+    && count($bivEnt) === 1 && ($bivEnt[0]['context'] ?? '') === 'LAB_CERT: 307020003=1' && str_contains((string)($bivEnt[0]['code'] ?? ''), 'ص 11')
+    && $bivNoCap && ($bivC21['quantity'] ?? null) === 1.0 && ($bivC21['confidence_tier'] ?? '') === 'B' && ($bivC21['source_id'] ?? '') === 'S-05'
+    && $biCard($bivS26, '307020003') === null,
+    'BI-4V the visual inspection page (الفحص البصري … ناجح, page 11) = LAB_CERT 307020003=1; the blank quality form and a failed inspection = nothing; extract_pdf.py reads every scanned page; class B on a 2021 earth order (995 m), not proposed on a 2026 order (ق1) (' . json_encode([$bivV, $bivEnt, $bivC21], JSON_UNESCAPED_UNICODE) . ')');
+
 // --- BI-5 P2 wins over P1; on 402 / 430 / 441 / 460 it stays stageable as before (no rule change), elsewhere a
 //     suggestion only; 402 + asphalt = 5 «استرشادية»; 801 without trench = 1; 460 without documents = no card
 $biPermits = [['extracted_items_json' => json_encode([['context' => 'PERMITS: unique=3, total_m=10, max_mill=none, dups=']])]];

@@ -416,7 +416,9 @@ def main() -> None:
         vector_pages = 0
         ocr_pages = 0
         used_ocr_engine = ""
-        max_ocr_pages = 6
+        # every scanned page is read (owner 2026-12-10: the lab visual inspection of 262089911 was page 11 of 11 and the old
+        # cap of 6 OCR pages never read it) — no page is skipped
+        max_ocr_pages = 10**6
 
         for idx, page in enumerate(doc):
             txt = (page.get_text("text") or "").strip()
