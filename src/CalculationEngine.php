@@ -207,6 +207,25 @@ final class CalculationEngine
     }
 
     /**
+     * The figures of the certificate print (/export/certificate): summarizeBoq() with the lifecycle's VAT rate and
+     * deduction (else the order's), the collected amount (null = 0) and what remains (never below 0). Moved out of
+     * templates/orders/export_certificate.php (review of batch 2: no calculation in a template) — same formulas.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<string, mixed> $order
+     * @param array<string, mixed>|null $lifecycle
+     * @return array{fin:array<string, mixed>, collected:float, remaining:float}
+     */
+    public static function certificateSummary(array $boqItems, array $order, ?array $lifecycle): array
+    {
+        $vatRate = (float)($lifecycle['vat_rate'] ?? ($order['vat_rate'] ?? self::DEFAULT_VAT_RATE));
+        $deduction = (float)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0.0));
+        $fin = self::summarizeBoq($boqItems, $vatRate, $deduction);
+        $collected = isset($lifecycle['collected_amount']) && $lifecycle['collected_amount'] !== null ? (float)$lifecycle['collected_amount'] : 0.0;
+        return ['fin' => $fin, 'collected' => $collected, 'remaining' => round(max(0.0, $fin['contractor_grand_total'] - $collected), 2)];
+    }
+
+    /**
      * Proactive Smart Next-Step Advisor (Principles 1 & 13).
      * Inspects live order state and returns the exact next action for the engineer.
      *

@@ -36,7 +36,8 @@ $asRow = static fn(array $g): array => [
     'protected_width' => $g['protected_width'],
     'seg_count'       => $g['segments'],
 ];
-$excavMergedList = array_map($asRow, TrenchCalcEngine::formRows($trenchRows));
+$excavGroups = TrenchCalcEngine::formRows($trenchRows);
+$excavMergedList = array_map($asRow, $excavGroups);
 $excavRawList = [];
 foreach ($trenchRows as $tr) {
     foreach (TrenchCalcEngine::formRows([$tr]) as $g) {
@@ -44,7 +45,7 @@ foreach ($trenchRows as $tr) {
     }
 }
 $excavRawCount = count($excavRawList);
-$excavSumLen = array_sum(array_column($excavMergedList, 'length_m'));
+$excavSumLen = TrenchCalcEngine::formTotals($excavGroups)['length_m']; // review of batch 2: the engine sums
 $excavRowShown = count($excavMergedList);
 $excavMicro = TrenchCalcEngine::microTrenchLengths($boqItems ?? []);
 ?>

@@ -11,15 +11,15 @@ use MiPro\Security;
 /** @var array<string, mixed> $order */
 /** @var array<int, array<string, mixed>> $boqItems */
 /** @var array<string, mixed>|null $lifecycle */
+/** @var array{fin:array<string, mixed>, collected:float, remaining:float} $certificate */
 
 // AG-5: the label reads the same blocker count as «اعتمد» (OrderExportController → RulesEngine::approvalBlockersForOrder)
 $statusMeta = Helpers::statusMeta((string)$order['status'], isset($statusBlockers) ? (int)$statusBlockers : null);
 $isDraft = ((string)$order['status'] !== 'approved');
-$vatRate = (float)($lifecycle['vat_rate'] ?? ($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE));
-$deduction = (float)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0.0));
-$fin = CalculationEngine::summarizeBoq($boqItems, $vatRate, $deduction);
-$collected = isset($lifecycle['collected_amount']) && $lifecycle['collected_amount'] !== null ? (float)$lifecycle['collected_amount'] : 0.0;
-$remaining = round(max(0.0, $fin['contractor_grand_total'] - $collected), 2);
+// review of batch 2: the figures come from CalculationEngine::certificateSummary() (OrderExportController) — display only
+$fin = $certificate['fin'];
+$collected = $certificate['collected'];
+$remaining = $certificate['remaining'];
 ?>
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">

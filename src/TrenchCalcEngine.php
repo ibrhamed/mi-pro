@@ -187,6 +187,44 @@ final class TrenchCalcEngine
         return array_filter($rows, static fn(array $r): bool => !self::isCalcExcluded($r));
     }
 
+    /**
+     * Totals of the excavation form rows (formRows()): summed length and the number of segments behind them. Display
+     * only (review of batch 2: no calculation in the frame templates).
+     *
+     * @param array<int, array<string, mixed>> $groups formRows() output
+     * @return array{length_m:float, segments:int, rows:int}
+     */
+    public static function formTotals(array $groups): array
+    {
+        return ['length_m' => (float)array_sum(array_column($groups, 'length_m')), 'segments' => (int)array_sum(array_column($groups, 'segments')), 'rows' => count($groups)];
+    }
+
+    /**
+     * The segments left out of the quantities (isCalcExcluded) and why, for the frame's «N مقطع مش داخلين في الحساب»
+     * button (owner 2026-12-09 «ليه بقي؟»): their ids, total length, and the count per reason
+     * (HorusReviewImporter::excludedReason; a duplicate copy is named «نسخة مكررة من مقطع محسوب»). Display only.
+     *
+     * @param array<int, array<string, mixed>> $rowsById trench rows keyed by id
+     * @return array{ids:list<int>, length_m:float, reasons:array<string, int>}
+     */
+    public static function excludedSummary(array $rowsById): array
+    {
+        $ids = [];
+        $len = 0.0;
+        $why = [];
+        foreach ($rowsById as $id => $r) {
+            if (!self::isCalcExcluded($r)) {
+                continue;
+            }
+            $ids[] = (int)$id;
+            $len += (float)($r['length_m'] ?? 0);
+            $reason = HorusReviewImporter::excludedReason($r);
+            $reason = str_starts_with($reason, 'مقطع مكرر') ? 'نسخة مكررة من مقطع محسوب' : $reason;
+            $why[$reason] = ($why[$reason] ?? 0) + 1;
+        }
+        return ['ids' => $ids, 'length_m' => $len, 'reasons' => $why];
+    }
+
     /** The micro-trench lines of the excavation form (RN-061 §3): BOQ code => the form's two labels. */
     public const MICRO_TRENCH_ITEMS = [
         '301020001' => ['label' => 'حفريات دقيقة جهد منخفض', 'col' => 'بنود الحفر للحفريات الدقيقة'],

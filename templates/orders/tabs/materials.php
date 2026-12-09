@@ -73,15 +73,15 @@ use MiPro\TrenchCalcEngine;
                                 // owner 2026-12-09: PLANNED = the UDS «الكمية الفعلية»; ISSUED = the warehouse «المستخدم بالموقع»;
                                 // EXEC = the surveyed BOQ quantity through the material keys (SmartSuggestionEngine::withMaterialExec —
                                 // never SAP net_qty, never a guess: no / ambiguous key = «—» with the reason); VAR = EXEC − PLANNED
-                                $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
                                 // ISSUED = the warehouse «المستخدم بالموقع» only — no statement = empty «—» (never the UDS «المصروفة»)
-                                $issuedEmpty = \MiPro\MaterialScreenFill::issuedEmpty($mat);
-                                $issued  = !$issuedEmpty && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
-                                $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
+                                // review of batch 2: the cell values come from SmartSuggestionEngine::materialFrameValues (no calculation here)
+                                $mVals   = \MiPro\SmartSuggestionEngine::materialFrameValues($mat, $dispUnit);
+                                $planned = $mVals['planned'];
+                                $issued  = $mVals['issued'];
+                                $execVal = $mVals['exec'];
                                 $execHint = (string)($mat['exec_hint'] ?? '');
-                                $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
-                                $varVal  = $varRes['value'] ?? null;
-                                $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
+                                $varRes  = $mVals['var'];
+                                $varCls  = \MiPro\SmartSuggestionEngine::varianceTone($varRes);
                                 $mMark   = $rn061Markers['mat_cells'][$mCode] ?? null;
                                 $mMarkCls = $mMark ? ('rn061-cell-' . $mMark['tone']) : '';
                                 ?>

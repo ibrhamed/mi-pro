@@ -153,11 +153,14 @@ final class OrderExportController
             return true;
         }
 
+        $certBoq = $boqRepo->listByOrder($orderId);
+        $certLife = $lifecycleRp->findByOrder($orderId);
         Helpers::render('orders/export_certificate', [
             'pageTitle' => 'شهادة المقايسة والمستخلص — أمر عمل #' . $order['wo_number'],
             'order'     => $order,
-            'boqItems'  => $boqRepo->listByOrder($orderId),
-            'lifecycle' => $lifecycleRp->findByOrder($orderId),
+            'boqItems'  => $certBoq,
+            'lifecycle' => $certLife,
+            'certificate' => CalculationEngine::certificateSummary($certBoq, $order, $certLife), // the figures: no calculation in the template
             'statusBlockers' => $statusBlockers,
         ], false);
         return true;

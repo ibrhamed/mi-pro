@@ -893,6 +893,37 @@ final class SmartSuggestionEngine
         return $v > 0 ? ['value' => $v, 'text' => '+' . $num, 'sign' => 1] : ['value' => $v, 'text' => '−' . $num, 'sign' => -1];
     }
 
+    /**
+     * The quantity cells of one row of the materials frame (screen tabs/materials.php and the printout — review of
+     * batch 2: no calculation in the templates): PLANNED = the UDS «الكمية الفعلية» (planned_qty); ISSUED = the
+     * warehouse «المستخدم بالموقع» only (MaterialScreenFill::issuedEmpty → null, never the UDS «المصروفة»); RETURNED;
+     * EXEC = the surveyed BOQ quantity through the material keys (exec_qty of withMaterialExec); VAR = EXEC − PLANNED
+     * (materialVariance). A blank / missing value is null («—»), never 0.
+     *
+     * @param array<string, mixed> $mat
+     * @return array{planned:?float, issued:?float, returned:?float, exec:?float, var:?array{value:float, text:string, sign:int}}
+     */
+    public static function materialFrameValues(array $mat, string $unit = ''): array
+    {
+        $num = static fn(string $k): ?float => isset($mat[$k]) && $mat[$k] !== null && $mat[$k] !== '' ? (float)$mat[$k] : null;
+        $planned = $num('planned_qty');
+        $exec = $num('exec_qty');
+        return [
+            'planned'  => $planned,
+            'issued'   => MaterialScreenFill::issuedEmpty($mat) ? null : $num('disbursed_qty'),
+            'returned' => $num('returned_qty'),
+            'exec'     => $exec,
+            'var'      => self::materialVariance($exec, $planned, $unit),
+        ];
+    }
+
+    /** The CSS tone of a VAR cell by its sign (materialFrameValues()['var']; null = no figure). */
+    public static function varianceTone(?array $var): string
+    {
+        $sign = $var === null ? 0 : (int)$var['sign'];
+        return $sign > 0 ? 'rn061-var-pos' : ($sign < 0 ? 'rn061-var-neg' : 'rn061-var-zero');
+    }
+
     /** The item families whose quantity is the material's as-built (ADR-154): cable laying 304*, joints / terminations 305*. */
     public const ASBUILT_ITEM_PREFIXES = ['304', '305'];
 

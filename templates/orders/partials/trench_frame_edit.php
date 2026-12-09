@@ -141,8 +141,11 @@ $tfSegmentRows = static function (array $ids, string $parent) use ($tfById, $tfC
 };
 
 $tfGroups = TrenchCalcEngine::formRows($trenchRows, true);
-$tfExcluded = array_keys(array_filter($tfById, static fn(array $r): bool => TrenchCalcEngine::isCalcExcluded($r)));
-$tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
+// review of batch 2: the totals and the excluded segments come from the engine (display only, nothing summed here)
+$tfTotals = TrenchCalcEngine::formTotals($tfGroups);
+$tfOut = TrenchCalcEngine::excludedSummary($tfById);
+$tfExcluded = $tfOut['ids'];
+$tfSumLen = $tfTotals['length_m'];
 ?>
 <?php if ($tfEdit): ?>
     <form method="post" id="trench-add-form" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/add')) ?>"><?= Security::csrfField() ?></form>
@@ -208,7 +211,7 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                 <tr><td colspan="12" style="padding:1rem; color:#64748B;">لا توجد صفوف حفر مسجّلة لهذا الأمر بعد.</td></tr>
             <?php else: ?>
                 <tr class="rn061-excav-subhead">
-                    <td colspan="6">إجمالي أطوال الحفرية (<?= Security::e((string)count($tfGroups)) ?> صف مجمّع من <?= Security::e((string)array_sum(array_column($tfGroups, 'segments'))) ?> مقطع)</td>
+                    <td colspan="6">إجمالي أطوال الحفرية (<?= Security::e((string)count($tfGroups)) ?> صف مجمّع من <?= Security::e((string)$tfTotals['segments']) ?> مقطع)</td>
                     <td class="num"><strong><?= Security::e(number_format($tfSumLen, 1)) ?></strong></td>
                     <td colspan="5"></td>
                 </tr>
@@ -225,16 +228,8 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                     <?php if ($tfExcluded !== []): ?>
                         <button type="button" class="tf-toggle" data-target="out" aria-expanded="false"><?php
                             // owner 2026-12-09 «ليه بقي؟»: the button says why (duplicate copy / not Confirmed / reader doubt) and how long
-                            $tfWhy = [];
-                            $tfOutM = 0.0;
-                            foreach ($tfExcluded as $tfXid) {
-                                $tfOutM += (float)($tfById[$tfXid]['length_m'] ?? 0);
-                                $tfR = HorusReviewImporter::excludedReason($tfById[$tfXid]);
-                                $tfR = str_starts_with($tfR, 'مقطع مكرر') ? 'نسخة مكررة من مقطع محسوب' : $tfR;
-                                $tfWhy[$tfR] = ($tfWhy[$tfR] ?? 0) + 1;
-                            }
-                            $tfWhyText = implode('، ', array_map(static fn(string $k, int $v): string => $v . ' ' . $k, array_keys($tfWhy), $tfWhy));
-                            ?><?= Security::e((string)count($tfExcluded)) ?> مقطع مش داخلين في الحساب (<span dir="ltr"><?= Security::e(number_format($tfOutM, 1)) ?></span> م): <?= Security::e($tfWhyText) ?> ▾</button>
+                            $tfWhyText = implode('، ', array_map(static fn(string $k, int $v): string => $v . ' ' . $k, array_keys($tfOut['reasons']), $tfOut['reasons']));
+                            ?><?= Security::e((string)count($tfExcluded)) ?> مقطع مش داخلين في الحساب (<span dir="ltr"><?= Security::e(number_format($tfOut['length_m'], 1)) ?></span> م): <?= Security::e($tfWhyText) ?> ▾</button>
                     <?php endif; ?>
                 </td>
             </tr>

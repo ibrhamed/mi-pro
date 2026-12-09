@@ -19,7 +19,7 @@ require dirname(__DIR__) . '/partials/frame_header.php';
 $deductionAmt = (float)($finSummary['deduction_amount'] ?? 0);
 $vatRate      = (float)($finSummary['vat_rate'] ?? 15);
 $vatAmt       = (float)($finSummary['vat_amount'] ?? 0);
-$grandTotal   = (float)($finSummary['contractor_grand_total'] ?? ($contractorTotal + $vatAmt));
+$grandTotal   = (float)($finSummary['contractor_grand_total'] ?? 0); // review of batch 2: from the one summary, no fallback sum here
 $olapLabor    = is_array($olapJob) && isset($olapJob['labor_cost']) && $olapJob['labor_cost'] !== null
     ? number_format((float)$olapJob['labor_cost'], 2) . ' ر.س'
     : '—';

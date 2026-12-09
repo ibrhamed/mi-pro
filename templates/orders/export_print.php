@@ -22,9 +22,7 @@ $lifecycle     = $lifecycle ?? null;
 $sapMatched    = $sapMatched ?? [];
 $trenchRows    = $trenchRows ?? [];
 $orderId       = (int)$order['id'];
-$vatRate       = (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE);
-$deduction     = (float)($order['deduction_amount'] ?? 0.0);
-$fin           = CalculationEngine::summarizeBoq($boqItems, $vatRate, $deduction);
+$fin           = $finSummary; // review of batch 2: the one summary from OrderExportController, not computed here
 $cTotal        = $fin['contractor_subtotal'];
 $sTotal        = $fin['consultant_subtotal'];
 $rn061Markers  = $rn061Markers ?? ['banners' => [], 'boq_cells' => [], 'mat_cells' => [], 'has_red' => false, 'has_amber' => false];
@@ -168,13 +166,14 @@ $showIssued = (bool)($showIssued ?? false);
                             $cat      = MaterialCatalog::lookup($mCode);
                             $dispUnit = MaterialCatalog::unitOf($mat); // AG-5: the one unit resolver (SAP document, else catalog)
                             $grpCode  = $cat['group_code'] ?? '—';
-                            $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
-                            $issued  = !\MiPro\MaterialScreenFill::issuedEmpty($mat) && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
-                            $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
-                            $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
-                            $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
-                            $varVal  = $varRes['value'] ?? null;
-                            $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
+                            // review of batch 2: the same cell values as the screen (SmartSuggestionEngine::materialFrameValues)
+                            $mVals   = \MiPro\SmartSuggestionEngine::materialFrameValues($mat, $dispUnit);
+                            $planned = $mVals['planned'];
+                            $issued  = $mVals['issued'];
+                            $retQty  = $mVals['returned'];
+                            $execVal = $mVals['exec'];
+                            $varRes  = $mVals['var'];
+                            $varCls  = \MiPro\SmartSuggestionEngine::varianceTone($varRes);
                             ?>
                             <tr>
                                 <td class="num" style="text-align:center;"><?= Security::e($mIdx + 1) ?></td>
