@@ -16,6 +16,13 @@ declare(strict_types=1);
  * by exactly the archived line totals and every other order's totals stay — else everything is rolled back. The rules are
  * evaluated again on each touched order.
  *
+ * (2) Owner 2026-12-10 on #172 too (asked: «what adds 884.00 / 66.30?»): auto-prepare of 00:54 wrote line 3422 =
+ * 305020201 ×1 (884.00 / 66.30) from S-11 «two MV cable sizes on the order» (185 + 500 mm²). The official quantity is the
+ * count of transition-joint kits (owner formula «وصلات انتقالية», material 8121015 / 8121156 — docs/audits/
+ * owner_material_links.csv) and 172 has none, so the line has no source: archived when its source_ref is exactly the S-11
+ * size inference, it was never confirmed by a person (auto_extracted) and the order has no such kit. The engine keeps
+ * that card a site question only since this batch (SmartSuggestionEngine S-11: tier C, suggest_only).
+ *
  * Idempotent (no such line left = changed 0; audit data.migration_070 once). --dry-run applies, measures and rolls back.
  * Writes docs/reports/migration070_<db>_<dryrun|apply>.md.
  * Usage: php database/migrations/070_drawing_proposal_duplicates.php [--dry-run]
@@ -36,6 +43,8 @@ $dryRun = in_array('--dry-run', $argv ?? [], true);
 $dbName = (string)$config['db']['name'];
 
 const M070_REF_PREFIX = 'قارئ الرسم التفاعلي (proposal_only)';
+const M070_S11_REF = 'استنتاج تلقائي من المرفقات (وصلة انتقالية (S-11))';
+const M070_REASON_S11 = 'وصلة انتقالية 305020201 اتكتبت من مقاسين كابل بس (S-11) من غير كيت وصلة انتقالية (8121015) في المواد — مالهاش مصدر؛ السطر اتأرشف، مش اتمسح، والكارت بقى سؤال للموقع';
 const M070_REASON = 'مقترح قارئ الرسم لبند موجود في المقايسة (القرار ق-ط (2): سطر واحد لكل بند) — السطر التاني اتأرشف، مش اتمسح؛ السطر الأقدم فضل';
 
 foreach (['work_orders', 'wo_boq_items', 'wo_boq_items_archive', 'audit_events', 'wo_versions', 'wo_financial_lifecycle', 'users'] as $t) {
@@ -70,6 +79,18 @@ try {
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $b) {
         $plan[(int)$b['work_order_id']][(int)$b['id']] ??= $b; // the oldest kept line is the first one
     }
+    // (2) the S-11 «two MV cable sizes» line auto-prepare wrote with no transition-joint kit on the order (no source: the
+    // official quantity is the count of 8121015 / 8121156 kits, mapped from the materials; never confirmed by a person)
+    $st2 = $pdo->prepare("SELECT b.*, NULL AS kept_id, NULL AS kept_qty, '' AS kept_ref, w.wo_number, w.status AS wo_status
+        FROM wo_boq_items b
+        JOIN work_orders w ON w.id = b.work_order_id AND w.deleted_at IS NULL
+        WHERE b.item_code = '305020201' AND b.source_ref = :ref AND b.verification_state = 'auto_extracted'
+          AND NOT EXISTS (SELECT 1 FROM wo_materials m WHERE m.work_order_id = b.work_order_id AND TRIM(LEADING '0' FROM m.material_code) IN ('8121015', '8121156'))
+        ORDER BY b.work_order_id, b.id FOR UPDATE");
+    $st2->execute([':ref' => M070_S11_REF]);
+    foreach ($st2->fetchAll(PDO::FETCH_ASSOC) as $b) {
+        $plan[(int)$b['work_order_id']][(int)$b['id']] ??= $b;
+    }
     $lk = $pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
         + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
     foreach ($plan as $woId => $lines) {
@@ -99,18 +120,19 @@ try {
             $dc = 0.0;
             $ds = 0.0;
             foreach ($lines as $b) {
-                $row = $boqRepo->archiveItem($woId, (int)$b['id'], M070_REASON, $ownerId, '070');
+                $why = $b['kept_id'] === null ? M070_REASON_S11 : M070_REASON;
+                $row = $boqRepo->archiveItem($woId, (int)$b['id'], $why, $ownerId, '070');
                 if ($row === null) {
                     throw new RuntimeException("order {$woId} line #{$b['id']} was not archived.");
                 }
                 $audit->log($woId, 'data.row_archived', $ownerId, 'admin',
                     array_intersect_key($row, array_flip(['id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price', 'contractor_line_total', 'consultant_line_total', 'source', 'source_ref'])),
-                    ['table' => 'wo_boq_items', 'archived_to' => RowArchive::archiveTableOf('wo_boq_items'), 'original_id' => (int)$b['id'], 'migration' => '070', 'kept_line' => (int)$b['kept_id']], M070_REASON);
+                    ['table' => 'wo_boq_items', 'archived_to' => RowArchive::archiveTableOf('wo_boq_items'), 'original_id' => (int)$b['id'], 'migration' => '070', 'kept_line' => $b['kept_id'] === null ? null : (int)$b['kept_id']], $why);
                 $dc += (float)$row['contractor_line_total'];
                 $ds += (float)$row['consultant_line_total'];
                 $r['lines'][] = ['order' => $woId, 'id' => (int)$b['id'], 'item_code' => (string)$b['item_code'], 'qty' => (float)$b['quantity'],
                     'c' => (float)$row['contractor_line_total'], 's' => (float)$row['consultant_line_total'], 'ref' => (string)$b['source_ref'],
-                    'kept' => (int)$b['kept_id'], 'kept_qty' => (float)$b['kept_qty'], 'kept_ref' => (string)$b['kept_ref']];
+                    'kept' => $b['kept_id'] === null ? null : (int)$b['kept_id'], 'kept_qty' => (float)$b['kept_qty'], 'kept_ref' => (string)$b['kept_ref']];
             }
             $boqRepo->recalculateTotals($woId);
             $now = $totalsAll()[$woId];
@@ -168,7 +190,8 @@ if ($changed > 0 || !is_file($reportFile)) {
     $L[] = '| الأمر | السطر اللي اتأرشف | البند | الكمية | قيمة المقاول | قيمة الاستشاري | مصدره | السطر اللي فضل (الكمية — المصدر) |';
     $L[] = '|---:|---:|---|---:|---:|---:|---|---|';
     foreach ($r['lines'] as $l) {
-        $L[] = "| {$l['order']} | {$l['id']} | {$l['item_code']} | {$l['qty']} | {$n($l['c'])} | {$n($l['s'])} | {$l['ref']} | #{$l['kept']} ({$l['kept_qty']} — {$l['kept_ref']}) |";
+        $kept = $l['kept'] === null ? 'مفيش (S-11 من غير كيت — الكارت بقى سؤال للموقع)' : "#{$l['kept']} ({$l['kept_qty']} — {$l['kept_ref']})";
+        $L[] = "| {$l['order']} | {$l['id']} | {$l['item_code']} | {$l['qty']} | {$n($l['c'])} | {$n($l['s'])} | {$l['ref']} | {$kept} |";
     }
     $L[] = '';
     $L[] = '- كل الأوامر التانية: الإجماليات زي ما هي (اتقاست قبل وبعد).';
