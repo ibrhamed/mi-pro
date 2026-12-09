@@ -134,8 +134,94 @@ final class CatalogRepository
         return in_array($code, self::CONSULTANT_2026_OFFICIAL_ZERO, true) || self::isNoConsultantGroup($code, 2026, $catalogItem);
     }
 
+    /**
+     * The 2021 work items SEC cancelled from the 2026 contract (official list: UDSMtrlMnl2026D.xlsx sheet «بنود عمل ملغية
+     * من العقد», rows 1-82, column F = «ملغي»; SHA-256 d1f95a6f…b20; HORUS ADR-125 data/uds_cancelled_items.json). 77 codes
+     * have no 2026 counterpart (column G = #N/A) …
+     */
+    public const CANCELLED_2021_CODES = [
+        '301010225', '301010226', '301010227', '301010228', '301010229', '301010230', '301010231', '301010232', '301010233',
+        '301010234', '301010235', '301010236', '301010237', '301010238', '301010239', '301010240', '301010241', '301010242',
+        '301010243', '301010244', '301010245', '301010246', '301010247', '301010248', '301010249', '301010250', '301010251',
+        '301010252', '301010253', '301010254', '301010255', '301010256', '301010257', '301010258', '301010259', '301010260',
+        '301010261', '301010262', '301010263', '301010264', '301010265', '301010266', '301010267', '301010268', '301010269',
+        '301010270', '301010271', '301010272',
+        '307010001', '307010002', '307010003', '307010004', '307010005', '307020001', '307020002', '307020003', '307020004',
+        '307030001', '307030002', '307040001', '307040002', '307040003', '307050001', '307050002', '307050003',
+        '707000011', '707000012', '707000015', '707000018', '707000024', '707000025', '707000029', '707000033', '707000034',
+        '707000037', '707000040', '707000042',
+    ];
+    /**
+     * … and 5 more whose NUMBER lives on in 2026 for another work (column G = the same code): the 2021 item is cancelled,
+     * the 2026 item with that number is a different, valid 2026 item (e.g. 2021 steel pole 201040003 vs 2026 concrete pole).
+     */
+    public const REUSED_2021_CODES = ['201040003', '206000003', '707000001', '707000002', '707000007'];
+
+    /**
+     * Whether this catalog row IS a 2021 item cancelled from the 2026 contract (migration 061): its mark
+     * (contract_items.cancelled_in_2026 = 1), or — for a caller that selected only some columns — its 2021 identity: the
+     * row's 2021 code is in the official cancelled list AND the row carries that 2021 item itself (a 2021-only «21/…» row,
+     * or a row whose own code is the 2021 code, like the 17 lab rows). A 2026 row that merely shares a reused number
+     * (row 201040003 ← 2021 201040004) is NOT cancelled. A cancelled row is never priced on a 2026 (or unknown-year)
+     * order; a 2021 order prices it as before.
+     *
+     * @param array<string, mixed> $catalogItem
+     */
+    public static function isCancelledIn2026(array $catalogItem): bool
+    {
+        if (isset($catalogItem['cancelled_in_2026']) && (int)$catalogItem['cancelled_in_2026'] === 1) {
+            return true;
+        }
+        $c21 = trim((string)($catalogItem['code_2021'] ?? ''));
+        if ($c21 === '' || (!in_array($c21, self::CANCELLED_2021_CODES, true) && !in_array($c21, self::REUSED_2021_CODES, true))) {
+            return false;
+        }
+        // repriceForOrderContract selects the catalog code as code_2026 (item_code there is the BOQ line's code)
+        $own = trim((string)($catalogItem['code_2026'] ?? $catalogItem['item_code'] ?? ''));
+        return $own === $c21 || $own === '21/' . $c21;
+    }
+
     public function __construct(private readonly PDO $pdo)
     {
+    }
+
+    /**
+     * The BOQ rows of a 2026 order that carry a 2021 item cancelled from the 2026 contract (isCancelledIn2026) — the
+     * linked row (contract_item_id), or for an unlinked row (not an external-supplier price) its code: a row the code
+     * resolves to for 2026 that is cancelled, or a code of the official cancelled list (CANCELLED_2021_CODES; a reused
+     * number is a valid 2026 item). «code (catalog item_code)»; [] = none. For the engine's tier-B warning (V-58).
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return list<string>
+     */
+    public function cancelledIn2026Items(array $boqItems): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(static fn(array $b): int => (int)($b['contract_item_id'] ?? 0), $boqItems))));
+        $byId = [];
+        if ($ids !== []) {
+            foreach ($this->pdo->query('SELECT * FROM contract_items WHERE id IN (' . implode(',', $ids) . ')')->fetchAll(PDO::FETCH_ASSOC) as $c) {
+                $byId[(int)$c['id']] = $c;
+            }
+        }
+        $out = [];
+        foreach ($boqItems as $b) {
+            $code = trim((string)($b['item_code'] ?? ''));
+            $cid = (int)($b['contract_item_id'] ?? 0);
+            if ($cid > 0) {
+                $cat = $byId[$cid] ?? null;
+                $hit = is_array($cat) && self::isCancelledIn2026($cat);
+            } elseif ((string)($b['price_source'] ?? '') === 'external_supplier' || $code === '') {
+                $cat = null;
+                $hit = false;
+            } else {
+                $cat = $this->findByCodeForYear($code, 2026);
+                $hit = (is_array($cat) && self::isCancelledIn2026($cat)) || in_array(preg_replace('/^21\//', '', $code), self::CANCELLED_2021_CODES, true);
+            }
+            if ($hit) {
+                $out[$code] = $code . (is_array($cat) && (string)$cat['item_code'] !== $code ? ' (' . $cat['item_code'] . ')' : '');
+            }
+        }
+        return array_values($out);
     }
 
     /**
@@ -207,7 +293,10 @@ final class CatalogRepository
                 ? round((float)$catalogItem['price_2021'], 2)
                 : null;
         }
-        $p26 = isset($catalogItem['contractor_price']) && $catalogItem['contractor_price'] !== null
+        if (self::isCancelledIn2026($catalogItem)) {
+            return null; // a 2021 item cancelled from the 2026 contract has no 2026 price (migration 061)
+        }
+        $p26 =isset($catalogItem['contractor_price']) && $catalogItem['contractor_price'] !== null
             ? (float)$catalogItem['contractor_price']
             : null;
         return ($p26 !== null && $p26 > 0) ? round($p26, 2) : null;
@@ -241,6 +330,9 @@ final class CatalogRepository
             }
             $code21 = trim((string)($catalogItem['code_2021'] ?? '')) !== '' ? (string)$catalogItem['code_2021'] : (string)($catalogItem['item_code'] ?? '');
             return self::isNoConsultantGroup($code21, 2021, $catalogItem) ? 0.0 : round(self::CONSULTANT_RATE_2021 * (float)$catalogItem['price_2021'], 4);
+        }
+        if (self::isCancelledIn2026($catalogItem)) {
+            return null; // cancelled from the 2026 contract (migration 061): unpriced on a 2026 order, like its contractor price
         }
         if (isset($catalogItem['consultant_price']) && $catalogItem['consultant_price'] !== null) {
             return round((float)$catalogItem['consultant_price'], 4);

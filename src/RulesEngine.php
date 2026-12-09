@@ -746,6 +746,20 @@ final class RulesEngine
                 implode(' · ', array_slice($v47, 0, 6)) . (count($v47) > 6 ? '…' : '') . '. اتساب زي ما المستخدم عدّله أو راجعه؛ راجعه في «بيان الأعمال».', 2);
         }
 
+        // V-58 (team prices task 1, migration 061 — warning, tier B, never blocks): on a 2026 order a line whose item is a
+        // 2021 work item SEC cancelled from the 2026 contract («المقارنة» column A; UDSMtrlMnl2026D.xlsx «بنود عمل ملغية من
+        // العقد»). Such a line has no 2026 price (CatalogRepository::isCancelledIn2026); an existing priced line is named here
+        $v58 = $priceYear === 2026 ? (new CatalogRepository($this->pdo))->cancelledIn2026Items($boqItems) : [];
+        if ($v58 !== [] && !isset($decidedRules['V-58'])) {
+            $addFinding(
+                'V-58',
+                'warning',
+                'بند من عقد 2021 ملغي في عقد 2026',
+                'بنود على أمر عقد 2026 ملغية من العقد (قائمة SEC «بنود عمل ملغية من العقد»): ' . implode('، ', array_slice($v58, 0, 8)) . (count($v58) > 8 ? '…' : '') . '. البند ملهوش سعر في 2026 — شيله أو اختار بند 2026 المقابل، أو وثّق قرار المالك.',
+                3
+            );
+        }
+
         // D-12D (B2 item 7 rule B, owner 2026-12-08): an item whose alternative of the same kit is on the order is not
         // suggested (SmartSuggestionEngine::REPLACEMENT_SETS) — the quantity difference is shown here
         $d12d = SmartSuggestionEngine::materialLinkAlerts(new MaterialLinkRepository($this->pdo), $materials, $boqItems, $priceYear, $woType);
