@@ -3673,7 +3673,9 @@ $auGone = $auV42();
 $pdo->rollBack();
 $auEngine->evaluate(172);
 assertTrue($auAfter032 === [] && $auOpen === ['V-42:304010201:81' => 'error'] && $auBare === $auOpen && $auNoQty === $auOpen && $auClosed === []
-    && array_keys($auGone) === ['V-42:308010101:32', 'V-42:307020105:9'],
+    // batch 12 (060): the warehouse statement of 172 (document #64) read cell by cell gives «المستخدم بالموقع» 8312027 = 1 and
+    // 8569114 = 2 (issued 32 / 9) — V-42 asks the base / installation rows for what was used on site
+    && array_map('strval', $auGone) === ['V-42:308010101:1' => 'error', 'V-42:307020105:2' => 'error'],
     'V-42 on 172: no blocker after 032 (304010201 ×81 on the BOQ); without that line the held cable 8113004 is the one blocker; only the decision on that item and quantity closes it; removing the base / installation rows blocks again (' . json_encode([$auAfter032, $auOpen, $auBare, $auNoQty, $auClosed, $auGone]) . ')');
 
 // the pure rule: nothing is asked for accessories, replacements and meter orders are respected, 2021 codes do not collide

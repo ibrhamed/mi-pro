@@ -37,6 +37,16 @@ $authStr = $auth -join ' '
 if ($Port -eq 8085) { throw 'Port 8085 is the live server; choose another port.' }
 if ($RefreshGolden -and $GoldenReason.Trim() -eq '') { throw '-RefreshGolden needs -GoldenReason "after batch N (docs/reports/batchN_mi_pro_apply.md)" (one line in tests\golden\GOLDEN.md).' }
 
+# One run at a time on this machine (any checkout): every run re-clones mipro_test / mipro_preapply, so a second run
+# started while the first is in its acceptance suite wipes the first one's data (2026-12-09: two failures that were only
+# that). The mutex is released when this process ends, even if it is killed.
+$runMutex = New-Object System.Threading.Mutex($false, 'Global\mipro_run_tests')
+$runOwned = try { $runMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $true }   # an earlier run was killed: ours now
+if (-not $runOwned) {
+    Write-Host 'ABORT: another run_tests is still running on this machine (it shares mipro_test / mipro_preapply / the test port). Wait for it to end, then run again.'
+    exit 2
+}
+
 # Full output also goes to storage\logs\tests_latest.log (UTF-8), so a run can be read back after the console is gone.
 $logFile = Join-Path $root 'storage\logs\tests_latest.log'
 New-Item -ItemType Directory -Force (Split-Path $logFile) | Out-Null
