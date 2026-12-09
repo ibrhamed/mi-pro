@@ -92,10 +92,12 @@ final class RulesEngine
         // D-01: اكتمال البيانات الأساسية لأمر العمل
         // -----------------------------------------------------------------
         $missingMeta = [];
+        // ق-هـ (docs/owner_questions_from_refs_2026-12-09.md، دليل الموظف :14): عقد مش من العقود المسعّرة = «عقد خارج التسعير»
+        // ← البنود من غير سعر (CatalogRepository::isPriced)، مش 2026 افتراضي
         if (trim((string)$order['contract_no']) === '') {
-            $missingMeta[] = 'رقم العقد (سنة الأسعار غير معروفة — الأسعار مؤقتة على 2026)';
+            $missingMeta[] = 'رقم العقد (سنة الأسعار غير معروفة — ' . (CatalogRepository::isPriced($order) ? 'الأسعار على سنة الأمر المسجلة' : 'البنود من غير سعر') . ')';
         } elseif (CatalogRepository::contractPriceYear($order) === null) {
-            $missingMeta[] = 'سنة أسعار العقد ' . trim((string)$order['contract_no']) . ' (عقد غير معروف — الأسعار مؤقتة على 2026، وإجابات أسئلة الموقع ما بتضيفش بنود)';
+            $missingMeta[] = 'سنة أسعار العقد ' . trim((string)$order['contract_no']) . ' (' . CatalogRepository::OUT_OF_PRICING_LABEL . ' — البنود من غير سعر، وإجابات أسئلة الموقع ما بتضيفش بنود)';
         }
         if (trim((string)$order['location']) === '') {
             $missingMeta[] = 'الموقع';
@@ -1585,6 +1587,20 @@ final class RulesEngine
         }
         if ($v29Missing !== []) {
             $addFinding('V-29', 'warning', 'بنود متلازمة ناقصة (حزم S-03)', implode(' · ', $v29Missing), 5);
+        }
+
+        // T-06 (R-11) ملاحظة ظاهرة — ق-ط (docs/owner_questions_from_refs_2026-12-09.md): نموذج حساب الكميات الرسمي للعقدين
+        // (T21 / T26: J9 وBO9 وBQ9) بيحسب إعادة البلاط والبردورات على صف البلاط اللي تربته «باستخدام نواتج الحفريه» بس.
+        // الصف اللي تربته غير كده ما بيتحسبش عليه بلاط ولا بردورات — وده بيظهر هنا عشان «لا يتغير رقم بصمت» (HORUS ADR-059 §4).
+        $t06Rows = [];
+        foreach ($trenchRows as $tr) {
+            if (TrenchCalcEngine::tileSkippedBySoil($tr)) {
+                $t06Rows[] = 'صف الحفر ' . (int)($tr['id'] ?? 0) . ' (' . (string)$tr['street_layer'] . ' / ' . (string)$tr['soil_type'] . '، ' . round((float)$tr['length_m'], 2) . ' م، بلاط ' . (string)$tr['tile_type'] . ')';
+            }
+        }
+        if ($t06Rows !== []) {
+            $addFinding('T-06', 'info', 'بلاط على تربة مش «باستخدام نواتج الحفريه» — إعادة البلاط والبردورات ما اتحسبتش',
+                implode(' · ', $t06Rows) . ' — نموذج حساب الكميات الرسمي (2021 و2026، الخلايا J9 / BO9 / BQ9) بيحسب إعادة البلاط والبردورات 306020012 على صف البلاط اللي تربته «باستخدام نواتج الحفريه» بس (البردورات = عرض الخندق). لو التربة غلط صحّحها في جدول الحفر.', 0);
         }
 
         // V-30: بنود متنافية حسب سنة العقد ونوع الأمر (يمنع الاعتماد)

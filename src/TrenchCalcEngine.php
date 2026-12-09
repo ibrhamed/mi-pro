@@ -329,6 +329,96 @@ final class TrenchCalcEngine
             && ((float)($row['tile_width'] ?? 0) > 0 || (string)($row['street_layer'] ?? '') === 'بلاط');
     }
 
+    /** R-11 item codes: the tile reinstatement types (TILE_TYPES) and the curbs 306020012 (ق-ط). */
+    public static function r11Codes(): array
+    {
+        return array_merge(array_values(array_filter(array_map('strval', array_keys(self::TILE_TYPES)), static fn(string $c): bool => $c !== '')), ['306020012']);
+    }
+
+    /**
+     * ق-ط (docs/owner_questions_from_refs_2026-12-09.md, execution step 5): the order's R-11 lines (tile reinstatement /
+     * curbs) that this engine generated (source_ref TRENCH_ROWS_SOURCE_REF) and that the current R-11 rule no longer
+     * produces from the order's trench rows (accumulate(): tile layer + soil «باستخدام نواتج الحفريه» — T21 / T26 J9 / BO9 /
+     * BQ9). Read-only. A line a person changed by hand or decided (manualEditedRowIds / isHumanDecidedBoqRow) is never
+     * listed (V-47 «اليدوي يحكم»). An R-11 line the engine still produces with another quantity is in `differs` (left to
+     * the order's recalculation / re-extraction, RN-059 §1) — only the R-11 family is looked at, never the order's other
+     * lines, so a pre-git order (RN-059 §1) keeps every other number as it is.
+     *
+     * @return array{stale:list<array<string, mixed>>, differs:list<array{row:array<string, mixed>, engine_qty:float}>}
+     */
+    public function r11StaleLines(int $workOrderId): array
+    {
+        $out = ['stale' => [], 'differs' => []];
+        $orderStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
+        $orderStmt->execute([':id' => $workOrderId]);
+        $order = $orderStmt->fetch();
+        if (!is_array($order)) {
+            return $out;
+        }
+        $priceYear = CatalogRepository::detectPriceYear($order);
+        $rows = $this->listTrenchRows($workOrderId);
+        $acc = $rows === [] ? [] : self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear);
+        $pricing = new PricingService($this->catalogRepo);
+        $engineQty = []; // target code => quantity the engine produces now
+        $targets = [];
+        foreach (self::r11Codes() as $code) {
+            $t = (string)$pricing->resolveItemForOrder($code, $order, "بند عقد موحد {$code}", 'M')['target_code'];
+            $targets[$t] = true;
+            if (isset($acc[$code])) {
+                $engineQty[$t] = round(($engineQty[$t] ?? 0.0) + (float)$acc[$code]['qty'], 3);
+            }
+        }
+        $manualIds = array_flip($this->boqRepo->manualEditedRowIds($workOrderId));
+        $st = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :wo AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
+        $st->execute([':wo' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $line) {
+            $code = (string)$line['item_code'];
+            if (!isset($targets[$code]) || isset($manualIds[(int)$line['id']]) || self::isHumanDecidedBoqRow($line)) {
+                continue;
+            }
+            if (!isset($engineQty[$code])) {
+                $out['stale'][] = $line;
+            } elseif (abs($engineQty[$code] - round((float)$line['quantity'], 3)) > 0.0005) {
+                $out['differs'][] = ['row' => $line, 'engine_qty' => $engineQty[$code]];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * ق-ط: a tile row whose tile type computes (tileComputes) but whose soil is not «باستخدام نواتج الحفريه» — R-11 bills
+     * neither its tile reinstatement nor its curbs (official models T21 / T26 J9 / BO9 / BQ9, see accumulate()). Pure; the
+     * visible note of RulesEngine (T-06) lists these rows.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function tileSkippedBySoil(array $row): bool
+    {
+        return trim((string)($row['tile_type'] ?? '')) !== '' && self::isTileLayer((string)($row['street_layer'] ?? ''))
+            && !self::isBackfillSoil((string)($row['soil_type'] ?? '')) && !self::isCalcExcluded($row);
+    }
+
+    /**
+     * ق-ط: the text the official model compares (T21 / T26 J9 / BQ9: A9 = "بلاط", B9 = "باستخدام نواتج الحفريه") —
+     * trimmed, inner spaces collapsed, ة read as ه, so «نواتج الحفرية» or a stray space is the same soil.
+     */
+    private static function arabicKey(string $v): string
+    {
+        return str_replace('ة', 'ه', (string)preg_replace('/\s+/u', ' ', trim($v)));
+    }
+
+    /** ق-ط: the row's layer is tile (A9 = "بلاط"). */
+    public static function isTileLayer(string $layer): bool
+    {
+        return self::arabicKey($layer) === 'بلاط';
+    }
+
+    /** ق-ط: the row's soil is «باستخدام نواتج الحفريه» (B9). */
+    public static function isBackfillSoil(string $soil): bool
+    {
+        return self::arabicKey($soil) === 'باستخدام نواتج الحفريه';
+    }
+
     /** @return array<int, array<string, true>> row id => the fields a user corrected on the frame (audit trail) */
     public function userEditedFields(int $workOrderId): array
     {
@@ -1715,9 +1805,9 @@ final class TrenchCalcEngine
             $isProtected  = ($layer === 'إسفلتي مصان');
             $isMain       = ($layer === 'إسفلتي رئيسي / فرعي');
             $isAlley      = ($layer === 'إسفلتي ممرات');
-            $isTile       = ($layer === 'بلاط');
+            $isTile       = self::isTileLayer($layer);
             $isConcrete   = ($layer === 'صبات' || $soil === 'صبة خرسانية');
-            $useBackfill  = ($soil === 'باستخدام نواتج الحفريه');
+            $useBackfill  = self::isBackfillSoil($soil);
             $isManual     = ($soil === 'يدوية');
             $isRocky      = ($soil === 'صخرية');
 
@@ -1838,8 +1928,15 @@ final class TrenchCalcEngine
             }
 
             // §9-6: Tile Reinstatement + Curbs (306020012 = trenchWidth per official model) — curbs only on a row whose
-            // curbs flag is set (curbsBilled, migration 045; the approved certificates bill nothing on the others)
-            if ($tType !== '' && ($tWidth > 0 || $isTile)) {
+            // curbs flag is set (curbsBilled, migration 045; the approved certificates bill nothing on the others).
+            // ق-ط (docs/owner_questions_from_refs_2026-12-09.md, type A): both only on a row whose soil is «باستخدام نواتج
+            // الحفريه» ($useBackfill) — the official quantity models of both contracts: T21 «2021_نموذج حساب الكميات نسخة
+            // 2025.xlsx» Sheet1 and T26 «2026_حساب كميات عقد 2026 النهائي.xlsx» «حساب الكميات»: J9 (tile width) =
+            // IF(AND(A9="بلاط", B9="باستخدام نواتج الحفريه", H9>0), V9, ""), BO9 (306020003, K59) = J9×H9 (0 when J9 is
+            // blank), BQ9 (306020012, K61 = BQ30 = Σ BQ9:BQ29) = IF(AND(A9="بلاط", B9="باستخدام نواتج الحفريه",
+            // NOT(ISBLANK(K9)), N9="نعم"), J9, 0) — the trench width, never the length. A tile row on any other soil
+            // bills neither (the visible note: RulesEngine T-06, HORUS ADR-059 §4 «لا يتغير رقم بصمت»).
+            if ($tType !== '' && $isTile && $useBackfill) {
                 $effTileW = $tWidth > 0 ? $tWidth : $trenchWidth;
                 $tileArea = round($effTileW * $len, 2);
                 $push($tid, $tType, $tileArea, 'R-11', "R-11 · صف {$rowNum}: إعادة بلاط عرض {$effTileW} × {$len} = {$tileArea} م2");
@@ -2237,6 +2334,75 @@ final class TrenchCalcEngine
             'mv_500_terms'   => (int)($row['mv_500_terms'] ?? 0),
             'mv_tests_count' => (int)($row['mv_tests_count'] ?? 0),
         ];
+    }
+
+    /** Audit event of a drawing-counts row filled from the drawing reader (fillDrawingCountsFromReader). */
+    public const DRAWING_COUNTS_FROM_READER_EVENT = 'data.drawing_counts_from_reader';
+
+    /**
+     * ق-س (2) (docs/owner_questions_from_refs_2026-12-09.md, type A — SR:33 / system_rules_from_owner_2026-12-08.md §4.1
+     * «ربط القارئ بالرفع: يملا wo_drawing_counts … في وضع مقارنة», task_reader_compare_mode.md): the order's drawing counts
+     * filled from the drawing reader's result (DrawingCompare::readerCounts) in COMPARE mode — wo_drawing_counts only: no
+     * BOQ line is written (never saveAndApplyDrawingCounts / D-02..D-07), the rules (V-22 / V-24 / D-10 / S1) then read
+     * the counts. Only when the order has no counts yet: no row, or a row of zeros (zeros are not data — the all-zero save
+     * of 172 on 2026-12-08 22:04:53, migration 033 found no earlier values). A count the person saved is never
+     * overwritten, and nothing is typed by hand (ممنوع إدخال يدوي): a count the reader did not read stays 0 (= not counted
+     * for the rules). One audit event (DRAWING_COUNTS_FROM_READER_EVENT) with the reader's document / read time.
+     *
+     * @param array{points:int, read_at:string, document:string, counts:array<string, float|null>}|null $reader DrawingCompare::readerCounts
+     * @return array{written:bool, reason:string, before:array<string, int>, after:array<string, int>}
+     */
+    public function fillDrawingCountsFromReader(int $workOrderId, ?array $reader, ?string $migration = null, ?int $userId = null): array
+    {
+        $before = $this->getDrawingCounts($workOrderId);
+        $out = ['written' => false, 'reason' => '', 'before' => $before, 'after' => $before];
+        if ($reader === null) {
+            $out['reason'] = 'المخطط ما اتقراش';
+            return $out;
+        }
+        if (array_sum($before) > 0) {
+            $out['reason'] = 'الأمر عليه أعداد محفوظة — ما بتتكتبش فوقها';
+            return $out;
+        }
+        $after = [];
+        foreach (self::DRAWING_COUNT_FIELDS as $f) {
+            $v = $reader['counts'][$f] ?? null;
+            $after[$f] = $v === null ? 0 : max(0, (int)round((float)$v));
+        }
+        if (array_sum($after) === 0) {
+            $out['reason'] = 'القارئ ما قراش أي عدد';
+            return $out;
+        }
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $cols = implode(', ', self::DRAWING_COUNT_FIELDS);
+            $ph = implode(', ', array_map(static fn(string $f): string => ':' . $f, self::DRAWING_COUNT_FIELDS));
+            $upd = implode(', ', array_map(static fn(string $f): string => "{$f} = VALUES({$f})", self::DRAWING_COUNT_FIELDS));
+            $params = [':wo' => $workOrderId];
+            foreach ($after as $f => $v) {
+                $params[':' . $f] = $v;
+            }
+            $this->pdo->prepare("INSERT INTO wo_drawing_counts (work_order_id, {$cols}) VALUES (:wo, {$ph}) ON DUPLICATE KEY UPDATE {$upd}")->execute($params);
+            $actor = $migration === null && $userId !== null && $userId > 0 ? $userId : null;
+            (new AuditLogger($this->pdo))->log($workOrderId, self::DRAWING_COUNTS_FROM_READER_EVENT, $actor, $actor === null ? 'system' : 'engineer',
+                $before, $after + ['reader_points' => (int)($reader['points'] ?? 0), 'reader_document' => (string)($reader['document'] ?? ''),
+                    'reader_read_at' => (string)($reader['read_at'] ?? ''), 'not_read' => array_keys(array_filter($reader['counts'] ?? [], static fn($v): bool => $v === null))],
+                'ق-س: أعداد المخطط من قارئ المخطط (وضع المقارنة) — مفيش كتابة في المقايسة' . ($migration !== null ? " (migration {$migration})" : ''));
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+        $out['written'] = true;
+        $out['after'] = $after;
+        return $out;
     }
 
     /**
@@ -2663,7 +2829,7 @@ final class TrenchCalcEngine
      * Quick-entry for cables, HDD horizontal drilling, micro-trenching, joints & terminations (Tab 3).
      *
      * @param array<string, mixed> $post
-     * @return array{added:int}
+     * @return array{added:int, existing:array<int, array{id:int, item_code:string, quantity:float, message:string}>}
      */
     public function addQuickSecExtras(int $workOrderId, array $post, int $userId): array
     {
@@ -2693,6 +2859,7 @@ final class TrenchCalcEngine
         }
         $pricing = new PricingService($this->catalogRepo);
         $added = 0;
+        $existing = [];
         foreach ($map as $code => $label) {
             $qty = $qtys[$code];
             if ($qty === null || $qty <= 0) {
@@ -2700,6 +2867,12 @@ final class TrenchCalcEngine
             }
             $codeStr = (string)$code;
             $resolved = $pricing->resolveItemForOrder($codeStr, $order, $label, 'M');
+            // ق-ط (2): one line per item — an item already on the order is skipped and reported, its line untouched
+            $found = $this->existingLineFor($workOrderId, $resolved);
+            if ($found !== null) {
+                $existing[] = $found;
+                continue;
+            }
             $this->boqRepo->addItem($workOrderId, [
                 'contract_item_id'      => $resolved['catalog_id'],
                 'item_code'             => $resolved['target_code'],
@@ -2715,14 +2888,15 @@ final class TrenchCalcEngine
             $added++;
         }
 
-        return ['added' => $added];
+        return ['added' => $added, 'existing' => $existing];
     }
 
     /**
      * Quick-entry for SEC Soil, Asphalt & Compaction Lab Tests Certificate (شهادة اختبارات التربة والإسفلت).
+     * ق-ط (2): an item already on the order is not added a second time nor summed — skipped and reported (existingLineFor).
      *
      * @param array<string, mixed> $post
-     * @return array{added:int}
+     * @return array{added:int, existing:array<int, array{id:int, item_code:string, quantity:float, message:string}>}
      */
     public function addLabTestItems(int $workOrderId, array $post, int $userId): array
     {
@@ -2758,6 +2932,7 @@ final class TrenchCalcEngine
         }
         $pricing = new PricingService($this->catalogRepo);
         $added = 0;
+        $existing = [];
         foreach ($labMap as $code => $label) {
             $qty = $qtys[$code];
             if ($qty === null || $qty <= 0) {
@@ -2765,6 +2940,11 @@ final class TrenchCalcEngine
             }
             $codeStr = (string)$code;
             $resolved = $pricing->resolveItemForOrder($codeStr, $order, $label, 'EA');
+            $found = $this->existingLineFor($workOrderId, $resolved);
+            if ($found !== null) {
+                $existing[] = $found;
+                continue;
+            }
 
             $this->boqRepo->addItem($workOrderId, [
                 'contract_item_id'      => $resolved['catalog_id'],
@@ -2781,7 +2961,32 @@ final class TrenchCalcEngine
             $added++;
         }
 
-        return ['added' => $added];
+        return ['added' => $added, 'existing' => $existing];
+    }
+
+    /**
+     * ق-ط (2) (docs/owner_questions_from_refs_2026-12-09.md, type A — «سطر واحد لكل بند»; RN-008 / RN-020, V-27 stays the
+     * guard): a quick-add / lab entry whose item is already on the order is never a second line, and never summed onto the
+     * existing one — the same piece of work keeps the stronger source, whatever that line's source is (manual, owner
+     * decision, user_reviewed, engine / rules, lab). The entry is skipped and reported, the line is not touched (no
+     * updateItem); the person changes the line from the BOQ if needed. A second submit of the same form changes nothing.
+     *
+     * @param array<string, mixed> $resolved PricingService::resolveItemForOrder result
+     * @return array{id:int, item_code:string, quantity:float, message:string}|null null = no line of that item on the order
+     */
+    private function existingLineFor(int $workOrderId, array $resolved): ?array
+    {
+        $st = $this->pdo->prepare('SELECT id, item_code, quantity FROM wo_boq_items WHERE work_order_id = :wo
+            AND (item_code = :c OR (:cid IS NOT NULL AND contract_item_id = :cid2)) ORDER BY id LIMIT 1');
+        $cid = $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id'];
+        $st->execute([':wo' => $workOrderId, ':c' => (string)$resolved['target_code'], ':cid' => $cid, ':cid2' => $cid]);
+        $line = $st->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($line)) {
+            return null;
+        }
+        $q = rtrim(rtrim(number_format((float)$line['quantity'], 3, '.', ''), '0'), '.');
+        return ['id' => (int)$line['id'], 'item_code' => (string)$line['item_code'], 'quantity' => (float)$line['quantity'],
+            'message' => "البند {$line['item_code']} موجود في المقايسة (سطر #{$line['id']}، الكمية {$q}) — عدّله من المقايسة لو محتاج"];
     }
 
     /**

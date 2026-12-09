@@ -2775,8 +2775,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/extras/save$#', $routeP
     try {
         $res = $guardedBoqAction('extras.save', $orderId, '/orders/' . $orderId . '?tab=quantities',
             static fn() => $trenchCalc->addQuickSecExtras($orderId, $_POST, $currentUser['id']),
-            ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
-                Security::flash('success', 'لم يتم إدخال أي كميات موجبة.');
+            ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function ($r) use ($orderId): void {
+                // review of 851eee5 (M): every item already on the order → added 0 = noop; name the existing lines
+                $exMsg = implode(' · ', array_column(is_array($r) ? ($r['existing'] ?? []) : [], 'message'));
+                Security::flash($exMsg !== '' ? 'info' : 'success', $exMsg !== '' ? $exMsg : 'لم يتم إدخال أي كميات موجبة.');
                 Helpers::redirect('/orders/' . $orderId . '?tab=boq');
             }]);
     } catch (\InvalidArgumentException $e) {
@@ -2784,7 +2786,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/extras/save$#', $routeP
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', $res['added'] > 0 ? "تمت إضافة {$res['added']} بند تمديد/حفر أفقي إلى بيان الأعمال." : 'لم يتم إدخال أي كميات موجبة.');
+    // ق-ط (2): an item already on the order is not added nor summed — its line is named, the person edits it from the BOQ
+    $existingMsg = implode(' · ', array_column($res['existing'] ?? [], 'message'));
+    if ($res['added'] > 0) {
+        Security::flash('success', "تمت إضافة {$res['added']} بند تمديد/حفر أفقي إلى بيان الأعمال." . ($existingMsg !== '' ? ' ' . $existingMsg : ''));
+    } else {
+        Security::flash('info', $existingMsg !== '' ? $existingMsg : 'لم يتم إدخال أي كميات موجبة.');
+    }
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -2808,8 +2816,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $rou
                 $auditLogger->log($orderId, 'boq.lab_tests_added', $currentUser['id'], Auth::role(), null, $res, 'إضافة بنود شهادة اختبارات التربة والإسفلت والدك');
             }
             return $res;
-        }, ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
-            Security::flash('info', 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
+        }, ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function ($r) use ($orderId): void {
+            // review of 851eee5 (M): every lab item already on the order → added 0 = noop; name the existing lines
+            $exMsg = implode(' · ', array_column(is_array($r) ? ($r['existing'] ?? []) : [], 'message'));
+            Security::flash('info', $exMsg !== '' ? $exMsg : 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
             Helpers::redirect('/orders/' . $orderId . '?tab=boq');
         }]);
     } catch (\InvalidArgumentException $e) {
@@ -2817,10 +2827,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $rou
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     $rulesEngine->evaluate($orderId);
+    // ق-ط (2): a lab item already on the order is not added nor summed — its line is named
+    $existingMsg = implode(' · ', array_column($res['existing'] ?? [], 'message'));
     if ($res['added'] > 0) {
-        Security::flash('success', "تمت إضافة {$res['added']} بند من شهادة اختبارات التربة والإسفلت إلى بيان الأعمال.");
+        Security::flash('success', "تمت إضافة {$res['added']} بند من شهادة اختبارات التربة والإسفلت إلى بيان الأعمال." . ($existingMsg !== '' ? ' ' . $existingMsg : ''));
     } else {
-        Security::flash('info', 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
+        Security::flash('info', $existingMsg !== '' ? $existingMsg : 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }

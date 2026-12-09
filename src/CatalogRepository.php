@@ -445,6 +445,9 @@ final class CatalogRepository
      */
     public static function resolvePriceForOrder(array $catalogItem, array $order): ?float
     {
+        if (!self::isPriced($order)) {
+            return null; // ق-هـ: «عقد خارج التسعير» — no price, never the 2026 default
+        }
         $year = self::detectPriceYear($order);
         if ($year === 2021) {
             return isset($catalogItem['price_2021']) && $catalogItem['price_2021'] !== null
@@ -475,6 +478,9 @@ final class CatalogRepository
      */
     public static function resolveConsultantPriceForOrder(array $catalogItem, array $order): ?float
     {
+        if (!self::isPriced($order)) {
+            return null; // ق-هـ: «عقد خارج التسعير» — no price (before the no-consultant 0 of the old contracts)
+        }
         if (!self::hasConsultant($order)) {
             return 0.0; // no consultant before the 2021 unified contract: 0 on every line, no percentage
         }
@@ -587,6 +593,12 @@ final class CatalogRepository
     /**
      * Price-list year of each known contract (P1-8). The contract decides the year — never a blanket 2026.
      * Source: sec_contracts labels («العقد الموحد 2021», «عقد العدادات (أسعار 2021)», «العقد الموحد 2026»).
+     * ق-هـ (docs/owner_questions_from_refs_2026-12-09.md, type A): these three are the ONLY priced contracts — دليل الموظف
+     * (docs/دليل_الموظف_إعداد_المقايسة.md:14 «أي عقد غير دول ما بيتسعّرش تلقائياً»). 4400008652 (the previous contract
+     * 2016-11 → 2021-05) = PriceList212 (the 2021 list), «رسمي تشغيلي» per RN-035 §1 (docs/REVIEW_NOTES.md:769). The old
+     * contracts (0020841015, 0020841012, 4400001618 — RN-033 §2, docs/REVIEW_NOTES.md:728) and every other contract are
+     * «خارج التسعير»: never priced automatically (isPriced()), no 2026 default (HORUS ADR-217 prices them with
+     * PriceList212, but the employee guide ranks above it and ADR-217 itself says it does not prove the list applied).
      */
     public const CONTRACT_PRICE_YEARS = [
         '4400014765' => 2021,
@@ -619,17 +631,37 @@ final class CatalogRepository
         };
     }
 
+    /** ق-هـ: the label of an order whose contract is not priced (isPriced() false) — D-01 and the BOQ tab show it. */
+    public const OUT_OF_PRICING_LABEL = 'عقد خارج التسعير';
+
+    /**
+     * Whether the order's lines get a price at all (ق-هـ, docs/owner_questions_from_refs_2026-12-09.md, type A — دليل الموظف
+     * :14, RN-033 §2, RN-035 §1). True for a contract of CONTRACT_PRICE_YEARS. A contract number outside it (the old
+     * contracts 0020841015 / 0020841012 / 4400001618, the small contracts, any typo) = «عقد خارج التسعير»: every price
+     * NULL (resolvePriceForOrder / resolveConsultantPriceForOrder), whatever work_orders.price_year says — never the old
+     * 2026 default. Without any contract number, a stored 2021 / 2026 year is the pricing context the code itself passes
+     * (['contract_no' => '', 'price_year' => Y], e.g. TrenchCalcEngine::reviewInheritance) — priced; no year = NULL.
+     *
+     * @param array<string, mixed> $order
+     */
+    public static function isPriced(array $order): bool
+    {
+        return self::priceYearInfo($order)['priced'];
+    }
+
     /**
      * Resolves the price-list year of a work order and where it came from:
      *  - 'contract'    : the order's contract is in CONTRACT_PRICE_YEARS (authoritative, overrides the order field)
      *  - 'order_field' : unknown contract — falls back to work_orders.price_year (needs confirmation)
-     *  - 'unknown'     : unknown contract and no stored year (NULL): `year` = 2026 only as the provisional legacy
-     *                    pricing value — callers must show it as unknown (BOQ tab label, D-01) and never write a
-     *                    guessed year (site answers / migrations use contractPriceYear()).
+     *  - 'unknown'     : unknown contract and no stored year (NULL): `year` = 2026 only to map item codes for display —
+     *                    callers must show it as unknown (BOQ tab label, D-01) and never write a guessed year (site
+     *                    answers / migrations use contractPriceYear()).
+     * `priced` (ق-هـ): false for a contract outside CONTRACT_PRICE_YEARS («عقد خارج التسعير», even with a stored year) and
+     * for an order with no contract and no year — its prices are NULL; `year` is then never a price year.
      * `mismatch` is true when the order's stored price_year disagrees with its contract.
      *
      * @param array<string, mixed> $order
-     * @return array{year:int, source:string, mismatch:bool}
+     * @return array{year:int, source:string, mismatch:bool, priced:bool}
      */
     public static function priceYearInfo(array $order): array
     {
@@ -637,12 +669,12 @@ final class CatalogRepository
         $field = (int)($order['price_year'] ?? 0);
         if (isset(self::CONTRACT_PRICE_YEARS[$cno])) {
             $year = self::CONTRACT_PRICE_YEARS[$cno];
-            return ['year' => $year, 'source' => 'contract', 'mismatch' => $field !== 0 && $field !== $year];
+            return ['year' => $year, 'source' => 'contract', 'mismatch' => $field !== 0 && $field !== $year, 'priced' => true];
         }
         if ($field !== 2021 && $field !== 2026) {
-            return ['year' => 2026, 'source' => 'unknown', 'mismatch' => false];
+            return ['year' => 2026, 'source' => 'unknown', 'mismatch' => false, 'priced' => false];
         }
-        return ['year' => $field, 'source' => 'order_field', 'mismatch' => false];
+        return ['year' => $field, 'source' => 'order_field', 'mismatch' => false, 'priced' => $cno === ''];
     }
 
     /**
