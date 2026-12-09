@@ -193,15 +193,15 @@ $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : 
                 <div style="font-size:0.74rem; color:var(--text-soft); font-weight:700;">إجمالي الأوامر</div>
                 <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--navy);"><?= Security::e($totalOrders) ?></div>
             </a>
-            <a href="<?= Security::e(Helpers::url('/orders?filter=blockers')) ?>" style="text-decoration:none; color:inherit; background:var(--danger-bg); border:1px solid var(--danger-border); border-radius:11px; padding:0.45rem 0.8rem;">
+            <a href="<?= Security::e(Helpers::url('/orders?stage=decide_red')) ?>" style="text-decoration:none; color:inherit; background:var(--danger-bg); border:1px solid var(--danger-border); border-radius:11px; padding:0.45rem 0.8rem;">
                 <div style="font-size:0.74rem; color:var(--danger-text); font-weight:700;">موانع حرجة</div>
                 <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--danger-text);"><?= Security::e($blockerCount) ?></div>
             </a>
-            <a href="<?= Security::e(Helpers::url('/orders?filter=review')) ?>" style="text-decoration:none; color:inherit; background:var(--review-bg); border:1px solid var(--review-border); border-radius:11px; padding:0.45rem 0.8rem;">
+            <a href="<?= Security::e(Helpers::url('/orders?stage=decide')) ?>" style="text-decoration:none; color:inherit; background:var(--review-bg); border:1px solid var(--review-border); border-radius:11px; padding:0.45rem 0.8rem;">
                 <div style="font-size:0.74rem; color:var(--review-text); font-weight:700;">محتاج قرارك</div>
                 <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--review-text);"><?= Security::e($needDecisionCount) ?></div>
             </a>
-            <a href="<?= Security::e(Helpers::url('/orders?filter=ready')) ?>" style="text-decoration:none; color:inherit; background:var(--approved-bg); border:1px solid var(--approved-border); border-radius:11px; padding:0.45rem 0.8rem;">
+            <a href="<?= Security::e(Helpers::url('/orders?stage=decide_ready')) ?>" style="text-decoration:none; color:inherit; background:var(--approved-bg); border:1px solid var(--approved-border); border-radius:11px; padding:0.45rem 0.8rem;">
                 <div style="font-size:0.74rem; color:var(--approved-text); font-weight:700;">جاهز للاعتماد</div>
                 <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--approved-text);"><?= Security::e($readyCount) ?></div>
             </a>

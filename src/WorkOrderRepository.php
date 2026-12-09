@@ -15,6 +15,16 @@ final class WorkOrderRepository
      */
     public const STAGE_OLAP_HEADER = 'olap_header';
 
+    /**
+     * /orders?stage= values of the «عملي اليوم» count cards (review of batch 2): stage => [label, tone of
+     * DashboardRepository::toneWhereSql() or null = every order that needs a decision].
+     */
+    public const DECISION_STAGES = [
+        'decide'       => ['label' => 'محتاج قرارك', 'tone' => null],
+        'decide_red'   => ['label' => 'موانع حرجة', 'tone' => 'red'],
+        'decide_ready' => ['label' => 'جاهز للاعتماد', 'tone' => 'teal'],
+    ];
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -140,6 +150,12 @@ final class WorkOrderRepository
                 $clauses[] = "EXISTS (SELECT 1 FROM wo_financial_lifecycle lc WHERE lc.work_order_id = wo.id AND lc.collection_status = 'collected')";
             } elseif ($stage === 'alerts') {
                 $clauses[] = "(EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') OR (wo.delivery_date IS NOT NULL AND wo.status <> 'approved' AND DATEDIFF(CURDATE(), wo.delivery_date) > 60))";
+            } elseif (isset(self::DECISION_STAGES[$stage])) {
+                // the same orders the «عملي اليوم» cards count (DashboardRepository::getTodayDecisionSummary)
+                $clauses[] = DashboardRepository::needDecisionWhereSql('wo');
+                if (self::DECISION_STAGES[$stage]['tone'] !== null) {
+                    $clauses[] = DashboardRepository::toneWhereSql(self::DECISION_STAGES[$stage]['tone'], 'wo');
+                }
             }
         }
         $where = $clauses !== [] ? (' WHERE ' . implode(' AND ', $clauses)) : '';

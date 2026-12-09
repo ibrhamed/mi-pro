@@ -326,6 +326,10 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
     <div class="card-header" style="flex-wrap:wrap; gap:0.5rem;">
         <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
             <h2 class="card-title">سجل أوامر العمل (<?= Security::e($total) ?> — صفحة <?= Security::e($page) ?> من <?= Security::e($pages) ?>)</h2>
+            <?php if (isset(\MiPro\WorkOrderRepository::DECISION_STAGES[$stage])): ?>
+                <span class="badge badge-review">من «عملي اليوم»: <?= Security::e(\MiPro\WorkOrderRepository::DECISION_STAGES[$stage]['label']) ?></span>
+                <a class="action-link" href="<?= Security::e(Helpers::url('/orders')) ?>">إلغاء الفلتر</a>
+            <?php endif; ?>
             <a class="btn btn-sm <?= $onlyStarred ? 'btn-primary' : 'btn-secondary' ?>" href="<?= Security::e(Helpers::url($onlyStarred ? '/orders' : '/orders?starred=1')) ?>">
                 ★ المفضلة (<span id="starred-total-badge" class="num"><?= Security::e($starredCount) ?></span>)
             </a>

@@ -1237,7 +1237,7 @@ if ($routePath === '/orders/export.csv' && $method === 'GET') {
     if (!in_array($priceYear, ['2026', '2021'], true)) {
         $priceYear = '';
     }
-    if (!in_array($stage, ['no_docs', 'prep', 'review_boq', 'certified', 'collected', 'alerts'], true)) {
+    if (!in_array($stage, ['no_docs', 'prep', 'review_boq', 'certified', 'collected', 'alerts'], true) && !isset(WorkOrderRepository::DECISION_STAGES[$stage])) {
         $stage = '';
     }
     $paged = $woRepo->listPaginated($search, $status, 1, 200, $priceYear, $stage, $onlyStarred);
@@ -1295,7 +1295,7 @@ if ($routePath === '/orders' && $method === 'GET') {
     if (!in_array($priceYear, ['2026', '2021'], true)) {
         $priceYear = '';
     }
-    if (!in_array($stage, ['no_docs', 'prep', 'review_boq', 'certified', 'collected', 'alerts'], true)) {
+    if (!in_array($stage, ['no_docs', 'prep', 'review_boq', 'certified', 'collected', 'alerts'], true) && !isset(WorkOrderRepository::DECISION_STAGES[$stage])) {
         $stage = '';
     }
 

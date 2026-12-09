@@ -245,6 +245,27 @@ final class DashboardRepository
         return "{$p}deleted_at IS NULL AND {$p}status <> 'approved' AND " . WorkOrderRepository::boqScopeSql($alias);
     }
 
+    /**
+     * One card tone of getTodayDecisionSummary() as a WHERE condition on work_orders (`$alias`), on top of
+     * needDecisionWhereSql(): red = a blocking error, amber = auto-extracted rows awaiting confirmation, blue = no BOQ
+     * yet, teal = ready for approval. The /orders list filters by it (review of batch 2: the «عملي اليوم» count cards
+     * link to the same orders they count).
+     */
+    public static function toneWhereSql(string $tone, string $alias = 'wo'): string
+    {
+        $p = $alias !== '' ? $alias . '.' : '';
+        $err = "EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = {$p}id AND w.severity = 'error')";
+        $unv = "EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = {$p}id AND b.verification_state = 'auto_extracted')";
+        $boq = "EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = {$p}id)";
+        return match ($tone) {
+            'red'   => $err,
+            'amber' => "NOT {$err} AND {$unv}",
+            'blue'  => "NOT {$err} AND NOT {$unv} AND NOT {$boq}",
+            'teal'  => "NOT {$err} AND NOT {$unv} AND {$boq}",
+            default => throw new \InvalidArgumentException("unknown decision tone {$tone}"),
+        };
+    }
+
     /** Number of orders that need the user's decision (needDecisionWhereSql) — sidebar badge and /today headline. */
     public function countNeedDecision(): int
     {
@@ -515,6 +536,16 @@ final class DashboardRepository
         ");
         $stmt->bindValue(':lim', max(1, min(30, $limit)), PDO::PARAM_INT);
         $stmt->execute();
-        return $stmt->fetchAll();
+        // review of batch 2: no developer text on «عملي اليوم» — the backup tool's technical reason (labels, file
+        // names, minutes) and a bare event code are shown as one plain sentence; the full reason stays in audit_events
+        return array_map(static function (array $ev): array {
+            $type = (string)$ev['event_type'];
+            if (str_starts_with($type, 'backup.')) {
+                $ev['note'] = 'نسخة احتياطية متحقق منها قبل تحديث بيانات النظام';
+            } elseif (trim((string)($ev['note'] ?? '')) === '') {
+                $ev['note'] = 'تحديث تلقائي من النظام';
+            }
+            return $ev;
+        }, $stmt->fetchAll());
     }
 }
