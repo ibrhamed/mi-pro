@@ -110,6 +110,7 @@ $val = static fn(?string $text, string $missing = RadarService::MISSING_TEXT): s
                             <dt>مجموعة أولاب</dt><dd><?= RadarService::valueHtml($pick['text']['group_label'], false) ?></dd>
                             <dt>حالة أولاب</dt><dd><?= RadarService::valueHtml($pick['olap_status'], false) ?></dd>
                             <dt>آخر إجراء</dt><dd><?= RadarService::valueHtml($pick['last_action'], false) ?></dd>
+                            <dt>الموقف الرسمي (SEC / أولاب)</dt><dd><?= RadarService::valueHtml($pick['text']['official'] ?? null, false) ?></dd>
                             <dt>أيام التأخير</dt><dd><?= $val($pick['text']['days']) ?> <span class="mp-src"><?= Security::e((string)($pick['text']['days_source'] ?? '')) ?></span></dd>
                             <dt>تاريخ التسليم</dt><dd><?= $val($pick['text']['delivery']) ?></dd>
                             <dt>الاستشاري</dt><dd><?= RadarService::valueHtml($pick['text']['consultant'], false) ?></dd>

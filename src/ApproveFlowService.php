@@ -131,6 +131,8 @@ final class ApproveFlowService
                 ['label' => 'تاريخ التسليم', 'text' => RadarService::fmtDate($order['delivery_date'] ?? null), 'num' => true],
                 ['label' => 'الجاهزية', 'text' => isset($order['readiness_score']) ? RadarService::fmtInt((int)$order['readiness_score']) . '%' : null, 'num' => true],
                 ['label' => 'الحالة', 'text' => Helpers::statusMeta((string)$order['status'])['label'], 'num' => false],
+                // owner 2026-12-09: the SEC state + certificate amount from أولاب (OlapRepository, read only, via RadarService)
+                ['label' => 'الموقف الرسمي (SEC / أولاب)', 'text' => $this->radar->officialState($order)['text'], 'num' => false],
             ],
             'steps'      => $steps,
             'steps_total_text' => RadarService::fmtInt(count($steps)),
