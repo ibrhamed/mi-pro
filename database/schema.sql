@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS work_orders (
     wo_type          VARCHAR(20)  NOT NULL,
     contract_no      VARCHAR(60)  NOT NULL DEFAULT '',
     location         VARCHAR(255) NOT NULL DEFAULT '',
+    consultant_name  VARCHAR(120) NULL DEFAULT NULL,  -- «الاستشاري» (migration 034: سجل الإنشاءات، HORUS MASTER)
     department       VARCHAR(80)  NOT NULL DEFAULT '',
     status           ENUM('review', 'ready', 'approved') NOT NULL DEFAULT 'review',
     version_no       INT UNSIGNED NOT NULL DEFAULT 1,

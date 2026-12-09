@@ -33,7 +33,7 @@ $kindLabel = [
 ];
 $headerLabels = [
     'wo_type' => 'نوع الأمر', 'contract_no' => 'العقد', 'price_year' => 'سنة الأسعار', 'price_list_ref' => 'قائمة الأسعار', 'location' => 'الموقع',
-    'project_name' => 'المشروع', 'station_no' => 'المحطة', 'region' => 'المنطقة', 'office_name' => 'المكتب', 'delivery_date' => 'تاريخ التسليم',
+    'project_name' => 'المشروع', 'consultant_name' => 'الاستشاري', 'station_no' => 'المحطة', 'region' => 'المنطقة', 'office_name' => 'المكتب', 'delivery_date' => 'تاريخ التسليم',
     'department' => 'الإدارة', 'status' => 'الحالة', 'version_no' => 'الإصدار', 'vat_rate' => 'الضريبة', 'deduction_amount' => 'الخصم',
     'lv_allowance_m' => 'السماح', 'wo_number' => 'رقم الأمر', 'deleted_at' => 'الحذف',
 ];

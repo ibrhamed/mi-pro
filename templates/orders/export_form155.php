@@ -63,6 +63,7 @@ $isDraft = ((string)$order['status'] !== 'approved');
             <div class="cell"><span>الإدارة / المنطقة</span><strong><?= Security::e((string)($order['region'] ?: 'جدة')) ?></strong></div>
             <div class="cell"><span>الموقع / الحي</span><strong><?= Security::e((string)($order['location'] ?: '—')) ?></strong></div>
             <div class="cell"><span>رقم المحطة</span><strong dir="ltr"><?= Security::e((string)($order['station_no'] ?: '—')) ?></strong></div>
+            <div class="cell" style="grid-column: 1 / -1;"><span>الاستشاري</span><strong><?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></strong></div>
         </div>
 
         <h2>بنود التحقق الميداني (إجراء 155)</h2>

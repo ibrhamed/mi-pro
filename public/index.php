@@ -468,6 +468,15 @@ if (\MiPro\Http\DashboardController::handle($routePath, $method, $pdo, $dashRepo
     exit;
 }
 
+// «الرادار» (GET /radar) + «الاعتماد» (GET /orders/{id}/approve-flow), owner decision 2026-12-09: read-only screens; every
+// number from RadarService / ApproveFlowService (the same services the order tabs use), forms post to the existing routes
+$radarSvc = new \MiPro\RadarService($pdo, $dashRepo, $siteQService, $frameChecks);
+$approveFlowSvc = new \MiPro\ApproveFlowService($woRepo, $boqRepo, $docRepo, $excelParser, $ocrService, $trenchCalc, $rulesEngine,
+    $siteQService, $frameChecks, $sapRepo, $catalogRepo, $radarSvc, $rootDir);
+if (\MiPro\Http\RadarController::handle($routePath, $method, $radarSvc, $approveFlowSvc)) {
+    exit;
+}
+
 // -------------------------------------------------------------------------
 // Sample Excel Templates Download
 // -------------------------------------------------------------------------
@@ -2276,7 +2285,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/update$#', $routeP
     try {
         // spec A12: the header save and the automatic repricing are previewed / confirmed as one transaction
         $rp = $guardedBoqAction('meta.update', $orderId, '/orders/' . $orderId . '?tab=quantities', static function () use ($woRepo, $boqRepo, $auditLogger, $orderId, $before, $currentUser): ?array {
-            $woRepo->updateMetadata($orderId, [
+            // «الاستشاري» (migration 034) only when the form sent it: a post without the field keeps the stored name
+            $woRepo->updateMetadata($orderId, (isset($_POST['consultant_name']) ? ['consultant_name' => (string)$_POST['consultant_name']] : []) + [
                 'wo_type'       => (string)($_POST['wo_type'] ?? ''),
                 'contract_no'   => (string)($_POST['contract_no'] ?? ''),
                 'price_year'    => (string)($_POST['price_year'] ?? '2026'),

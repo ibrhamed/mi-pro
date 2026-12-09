@@ -359,6 +359,141 @@ final class DashboardRepository
         return $cards;
     }
 
+    // -------------------------------------------------------------------------
+    // «الرادار» (/radar): the rows RadarService turns into dots and stats. SQL only here — the urgency, the colours and
+    // the positions are computed in RadarService (one place), never in a template.
+    // -------------------------------------------------------------------------
+
+    /**
+     * Every OLAP job that is not finished (wo_status <> RadarService::OLAP_FINISHED_STATUS), with its OLAP group
+     * (RadarService::olapGroupCaseSql), the work order it belongs to (joined on wo_number; the row whose type + contract
+     * match the job first) and whether ANY work order of that number has BOQ lines. Days late: OLAP delay_days when
+     * present, else DATEDIFF(CURDATE(), work_orders.delivery_date) (both from MySQL, one clock).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function getRadarOlapRows(string $groupCaseSql, string $finishedStatus): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT t.*, w.wo_type AS wo_wo_type, w.status, w.operational_stage, w.readiness_score, w.delivery_date,
+                   w.contractor_total, w.consultant_name, DATEDIFF(CURDATE(), w.delivery_date) AS delivery_days
+            FROM (
+                SELECT o.wo_number, o.wo_type_code, o.contract_no, o.wo_status, o.last_action, o.delay_days,
+                       {$groupCaseSql} AS olap_group,
+                       (SELECT w1.id FROM work_orders w1 WHERE w1.wo_number = o.wo_number AND w1.deleted_at IS NULL
+                         ORDER BY (w1.wo_type = o.wo_type_code AND w1.contract_no = o.contract_no) DESC, w1.id ASC LIMIT 1) AS wo_id,
+                       EXISTS (SELECT 1 FROM wo_boq_items b INNER JOIN work_orders w2 ON w2.id = b.work_order_id
+                               WHERE w2.wo_number = o.wo_number AND w2.deleted_at IS NULL) AS has_boq
+                FROM olap_work_orders o
+                WHERE o.wo_status <> :fin
+            ) t
+            LEFT JOIN work_orders w ON w.id = t.wo_id
+            ORDER BY t.wo_number, t.wo_type_code, t.contract_no
+        ");
+        $stmt->execute([':fin' => $finishedStatus]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * The live BOQ work orders that need a decision (needDecisionWhereSql — the /today definition), with the fields the
+     * radar needs.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function getRadarDecisionOrders(): array
+    {
+        return $this->pdo->query("
+            SELECT wo.id AS wo_id, wo.wo_number, wo.wo_type AS wo_wo_type, wo.contract_no, wo.status, wo.operational_stage,
+                   wo.readiness_score, wo.delivery_date, wo.contractor_total, wo.consultant_name,
+                   DATEDIFF(CURDATE(), wo.delivery_date) AS delivery_days
+            FROM work_orders wo
+            WHERE " . self::needDecisionWhereSql('wo') . "
+            ORDER BY wo.id
+        ")->fetchAll();
+    }
+
+    /**
+     * The blocker counters that exist today (the /today card tones): stored rule findings of severity «error» and BOQ
+     * lines still «auto_extracted» (D-09), per work order. Read through RadarService::openBlockers only.
+     *
+     * @param list<int> $orderIds
+     * @return array<int, array{rule_errors:int, unverified:int}>
+     */
+    public function blockerSourceCounts(array $orderIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $orderIds), static fn(int $i): bool => $i > 0)));
+        $out = [];
+        foreach ($ids as $id) {
+            $out[$id] = ['rule_errors' => 0, 'unverified' => 0];
+        }
+        if ($ids === []) {
+            return $out;
+        }
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $in = implode(',', $chunk);
+            foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_warnings WHERE severity = 'error' AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
+                $out[(int)$r['work_order_id']]['rule_errors'] = (int)$r['c'];
+            }
+            foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_boq_items WHERE verification_state = 'auto_extracted' AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
+                $out[(int)$r['work_order_id']]['unverified'] = (int)$r['c'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Counts of the stat cards that come from work_orders: all live orders + the newest OLAP sync, and the orders whose
+     * operational stage is the technical-forms stage (222 / 155) + the newest stage update.
+     *
+     * @return array{total:int, olap_synced_at:?string, stage155:int, stage155_at:?string, today:string}
+     */
+    public function getRadarWorkOrderCounts(string $stage155): array
+    {
+        $r = $this->pdo->query('SELECT COUNT(*) AS total, MAX(olap_synced_at) AS synced, CURDATE() AS today FROM work_orders WHERE deleted_at IS NULL')->fetch();
+        $s = $this->pdo->prepare('SELECT COUNT(*) AS c, MAX(stage_updated_at) AS at FROM work_orders WHERE deleted_at IS NULL AND operational_stage = :st');
+        $s->execute([':st' => $stage155]);
+        $st = $s->fetch();
+        return [
+            'total'          => (int)($r['total'] ?? 0),
+            'olap_synced_at' => $r['synced'] !== null ? (string)$r['synced'] : null,
+            'stage155'       => (int)($st['c'] ?? 0),
+            'stage155_at'    => ($st['at'] ?? null) !== null ? (string)$st['at'] : null,
+            'today'          => (string)($r['today'] ?? date('Y-m-d')),
+        ];
+    }
+
+    /**
+     * Job counts of the OLAP groups (A / B without any BOQ line, C, D) over olap_work_orders + MAX(imported_at).
+     *
+     * @return array{A_no_boq:int, B_no_boq:int, C:int, D:int, imported_at:?string}
+     */
+    public function getRadarOlapGroupCounts(string $groupCaseSql, string $finishedStatus): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT COALESCE(SUM(t.g = 'A' AND t.has_boq = 0), 0) AS a_nb,
+                   COALESCE(SUM(t.g = 'B' AND t.has_boq = 0), 0) AS b_nb,
+                   COALESCE(SUM(t.g = 'C'), 0) AS c,
+                   COALESCE(SUM(t.g = 'D'), 0) AS d
+            FROM (
+                SELECT {$groupCaseSql} AS g,
+                       EXISTS (SELECT 1 FROM wo_boq_items b INNER JOIN work_orders w2 ON w2.id = b.work_order_id
+                               WHERE w2.wo_number = o.wo_number AND w2.deleted_at IS NULL) AS has_boq
+                FROM olap_work_orders o
+                WHERE o.wo_status <> :fin
+            ) t
+        ");
+        $stmt->execute([':fin' => $finishedStatus]);
+        $r = $stmt->fetch();
+        $at = $this->pdo->query('SELECT MAX(imported_at) FROM olap_work_orders')->fetchColumn();
+        return [
+            'A_no_boq'    => (int)($r['a_nb'] ?? 0),
+            'B_no_boq'    => (int)($r['b_nb'] ?? 0),
+            'C'           => (int)($r['c'] ?? 0),
+            'D'           => (int)($r['d'] ?? 0),
+            'imported_at' => $at !== false && $at !== null ? (string)$at : null,
+        ];
+    }
+
     /**
      * Returns recent automated actions for the "اتعمل تلقائي" feed on /today.
      *

@@ -62,6 +62,7 @@ final class ExportService
             ['رقم أمر العمل', (string)$order['wo_number'], 'نوع أمر العمل', (string)$order['wo_type']],
             ['رقم العقد', (string)($order['contract_no'] ?: '—'), 'الإدارة / المنطقة', (string)($order['region'] ?: '—')],
             ['الموقع', (string)($order['location'] ?: '—'), 'سنة قائمة الأسعار', $order['price_year'] !== null ? (string)$order['price_year'] : 'غير محددة'],
+            ['الاستشاري', WorkOrderRepository::consultantName($order) ?: '—', 'المقاول', Helpers::contractorName()],
             ['الحالة', $statusMeta['label'], 'رقم الإصدار', 'v' . $versionNo],
             ['نسبة الجاهزية', (int)($order['readiness_score'] ?? 0) . '%', 'إصدار محرك الحساب', CalculationEngine::ENGINE_VERSION],
             ['إجمالي المقاول قبل الضريبة (ر.س)', $cTotal, 'إجمالي إشراف الاستشاري (ر.س)', $sTotal],
@@ -223,7 +224,7 @@ final class ExportService
             $s8[] = [$step['code'], $step['label'], '', '', $step['note']];
         }
         $s8[] = [];
-        $s8[] = ['اسم الاستشاري', '....................', 'التوقيع والختم', '....................'];
+        $s8[] = ['اسم الاستشاري', WorkOrderRepository::consultantName($order) ?: '....................', 'التوقيع والختم', '....................'];
 
         // 9. قائمة تدقيق ما قبل إجراء 155 (23 مستنداً — محسوبة تلقائياً)
         $s9 = [
@@ -261,7 +262,7 @@ final class ExportService
         $s11 = [
             [['v' => 'برنامج العمل اليومي للمقاول (DAILY REPORT) + نموذج فريق العمل', 's' => 2]],
             ['الرقم', 'رقم أمر العمل', 'الموقع', 'رقم المحطة', 'طول الحفر (م)', 'رمز العمل', 'وصف العمل'],
-            [1, (string)$order['wo_number'], (string)($order['location'] ?: '—'), (string)($order['station_no'] ?: '—'), $totalTrenchLen, $woTypeStr, (string)($order['project_name'] ?: 'حفر وتمديد كابلات')],
+            [1, (string)$order['wo_number'], (string)($order['location'] ?: '—'), (string)($order['station_no'] ?: '—'), $totalTrenchLen, $woTypeStr, (WorkOrderRepository::effectiveProjectName($order) ?: '—')],
             [],
             ['دليل رموز الأعمال اليومية', '1: تمديد كابلات | 2: توصيلات ولحامات | 3: أعمال داخل المحطة | 4: صب خرسانة | 5: تركيب معدات | 6: زيارة موقع | 7: حفريات'],
             [],

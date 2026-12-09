@@ -398,6 +398,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
                                                 <?php endif; ?>
                                             </span>
                                         <?php endif; ?>
+                                        <span class="wo-sub">الاستشاري: <?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></span>
                                     </div>
                                 </div>
                             </td>
@@ -438,6 +439,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
                         <span class="badge <?= Security::e($meta['class']) ?>"><?= Security::e($meta['label']) ?></span>
                     </div>
                     <div class="form-hint"><?= Security::e((string)($order['location'] ?: '—')) ?> · نوع <strong class="num"><?= Security::e((string)$order['wo_type']) ?></strong></div>
+                    <div class="form-hint">الاستشاري: <?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></div>
                     <div style="display:flex; justify-content:space-between; align-items:center; padding-top:0.35rem; border-top:1px solid var(--border);">
                         <strong class="num" style="color:var(--brand);"><?= Security::e(number_format((float)$order['contractor_total'], 2)) ?> ر.س</strong>
                         <span class="form-hint num"><?= Security::e((int)($order['items_count'] ?? 0)) ?> بند · <?= Security::e((int)($order['readiness_score'] ?? 0)) ?>%</span>

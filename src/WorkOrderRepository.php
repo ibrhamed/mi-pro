@@ -266,12 +266,85 @@ final class WorkOrderRepository
     /**
      * @return array<string, mixed>|null
      */
+    /** Old auto-wording of SmartSuggestionEngine (before 2026-12-09) — never a project name (owner). */
+    public const AUTO_PROJECT_NAME_RE = '/^(تمديد كابلات بطول|حفريات بطول|[\d,]+ وصلة\/نهاية)/u';
+
+    /**
+     * «اسم المشروع» of the excavation form and every export (owner 2026-12-09: «دا بيبقي وصف رمز امر العمل»):
+     * the description of the order's type code (olap_wo_types.type_name, from the OLAP report). A name typed by a
+     * user stays; the old auto-wording («حفريات بطول …» / «تمديد كابلات بطول …») counts as empty. '' when neither.
+     *
+     * @param array<string, mixed> $order a findById() row (carries wo_type_name)
+     */
+    public static function effectiveProjectName(array $order): string
+    {
+        $stored = trim((string)($order['project_name'] ?? ''));
+        if ($stored !== '' && preg_match(self::AUTO_PROJECT_NAME_RE, $stored) !== 1) {
+            return $stored;
+        }
+        return trim((string)($order['wo_type_name'] ?? ''));
+    }
+
+    /** work_orders.consultant_name width (migration 034). */
+    public const CONSULTANT_NAME_MAX = 120;
+
+    /**
+     * «الاستشاري» of an order (owner 2026-12-09: «ليه مش بتكتب اسم الاستشاري في كل البيانات») — the ONE reader of
+     * work_orders.consultant_name for every screen and export (filled by migration 034 from the owner's sheet «HORUS
+     * MASTER - أوامر السهلي» › «سجل الإنشاءات», editable next to «اسم المشروع»). '' when unknown: each place shows its
+     * own empty mark («—» on the forms / exports, «غير موجود» on the radar / approve-flow through RadarService::valueHtml).
+     *
+     * @param array<string, mixed> $order
+     */
+    public static function consultantName(array $order): string
+    {
+        return trim((string)($order['consultant_name'] ?? ''));
+    }
+
+    /**
+     * The consultant of each order from the sheet rows (migration 034; Suite BJ feeds it planted rows too). Match key:
+     * wo_number + type («النوع م») when both carry a type; a sheet row without a type, or an order without one, matches
+     * on wo_number alone. Two different names on the key = «conflict»: nothing is set (never a guess).
+     *
+     * @param list<array{sheet_row:int|string, wo_number:string, wo_type:string, consultant:string}> $sheetRows
+     * @param list<array{id:int|string, wo_number:string, wo_type:string}> $orders
+     * @return array<int, array{status:string, name:?string, rows:list<int>, names:list<string>}> by order id; status =
+     *         matched | conflict | empty_in_sheet | type_mismatch | not_found
+     */
+    public static function matchConsultantSheet(array $sheetRows, array $orders): array
+    {
+        $untyped = static fn(string $t): bool => $t === '' || $t === 'غير محدد';
+        $byNumber = [];
+        foreach ($sheetRows as $r) {
+            $wo = trim((string)$r['wo_number']);
+            if ($wo !== '') {
+                $byNumber[$wo][] = ['row' => (int)$r['sheet_row'], 'type' => trim((string)$r['wo_type']),
+                    'name' => preg_replace('/\s+/u', ' ', trim((string)$r['consultant'])) ?? ''];
+            }
+        }
+        $out = [];
+        foreach ($orders as $o) {
+            $rows = $byNumber[trim((string)$o['wo_number'])] ?? [];
+            $type = trim((string)$o['wo_type']);
+            $cand = $untyped($type) ? $rows
+                : array_values(array_filter($rows, static fn(array $x): bool => $x['type'] === $type || $untyped($x['type'])));
+            $names = array_values(array_unique(array_filter(array_column($cand, 'name'), static fn(string $n): bool => $n !== '')));
+            $status = $rows === [] ? 'not_found' : ($cand === [] ? 'type_mismatch'
+                : (count($names) > 1 ? 'conflict' : ($names === [] ? 'empty_in_sheet' : 'matched')));
+            $shown = $cand !== [] ? $cand : $rows; // a type mismatch still lists the sheet rows / names of that number
+            $out[(int)$o['id']] = ['status' => $status, 'name' => $status === 'matched' ? $names[0] : null, 'rows' => array_column($shown, 'row'),
+                'names' => $cand !== [] ? $names : array_values(array_unique(array_filter(array_column($rows, 'name'), static fn(string $n): bool => $n !== '')))];
+        }
+        return $out;
+    }
+
     public function findById(int $id): ?array
     {
         $stmt = $this->pdo->prepare("
             SELECT wo.*,
                    u.name AS creator_name,
-                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count
+                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count,
+                   (SELECT t.type_name FROM olap_wo_types t WHERE t.type_code = wo.wo_type LIMIT 1) AS wo_type_name
             FROM work_orders wo
             LEFT JOIN users u ON u.id = wo.created_by
             WHERE wo.id = :id AND wo.deleted_at IS NULL
@@ -767,6 +840,12 @@ final class WorkOrderRepository
             ':delivery_date' => ($deliv !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $deliv)) ? $deliv : null,
             ':id'            => $workOrderId,
         ]);
+        // «الاستشاري» (migration 034): written only when the form sent it, so a caller without the field keeps it; '' = NULL
+        if (array_key_exists('consultant_name', $data)) {
+            $cons = Helpers::strSub(trim((string)$data['consultant_name']), 0, self::CONSULTANT_NAME_MAX);
+            $this->pdo->prepare('UPDATE work_orders SET consultant_name = :c WHERE id = :id')
+                ->execute([':c' => $cons !== '' ? $cons : null, ':id' => $workOrderId]);
+        }
     }
 
     /**

@@ -32,6 +32,8 @@ final class DocumentRepository
             'application/octet-stream',
         ],
         'csv'  => ['text/plain', 'text/csv', 'application/csv', 'application/vnd.ms-excel'],
+        // As-Built drawing exported from AutoCAD (owner decision 2026-12-09, «الاعتماد» upload slot): stored, never parsed
+        'dxf'  => ['text/plain', 'application/dxf', 'image/vnd.dxf', 'image/x-dxf', 'application/octet-stream'],
     ];
 
     /**
@@ -212,7 +214,7 @@ final class DocumentRepository
 
         $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
         if (!isset(self::ALLOWED_EXTENSIONS[$ext])) {
-            throw new RuntimeException('امتداد الملف غير مسموح. الامتدادات المسموحة: PDF, PNG, JPG, WEBP, XLSX, CSV.');
+            throw new RuntimeException('امتداد الملف غير مسموح. الامتدادات المسموحة: PDF, PNG, JPG, WEBP, XLSX, CSV, DXF.');
         }
 
         $detectedMime = 'application/octet-stream';
