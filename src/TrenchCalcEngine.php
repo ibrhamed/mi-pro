@@ -200,7 +200,7 @@ final class TrenchCalcEngine
      *
      * @param array<int, array<string, mixed>> $rows
      * @return list<array{street_layer:string, soil_type:string, lv:int, mv:int, length_m:float, tile_width:?float,
-     *                    tile_type:string, curb_qty:string, use_paver:bool, protected_width:float, segments:int, ids:list<int>}>
+     *                    tile_type:string, curb_qty:string, curbs:?bool, use_paver:bool, protected_width:float, segments:int, ids:list<int>}>
      */
     public static function formRows(array $rows, bool $effective = false): array
     {
@@ -224,6 +224,10 @@ final class TrenchCalcEngine
                 'tile_width'      => $earth || $tileWidth <= 0 ? null : $tileWidth,
                 'tile_type'       => $tileType,
                 'curb_qty'        => (string)($r['curb_qty'] ?? ''),
+                // migration 045 curbs flag (null = no column): the editable screen keeps flagged and unflagged rows apart
+                // (one grouped row edits all its segments); the printout shows it on tile rows only
+                'curbs'           => !array_key_exists('curbs', $r) || $r['curbs'] === null || (!$effective && $tileType === '')
+                    ? null : (int)$r['curbs'] === 1,
                 'use_paver'       => !empty($r['use_paver']),
                 'protected_width' => (float)($r['protected_width'] ?? 0),
             ];
@@ -477,6 +481,7 @@ final class TrenchCalcEngine
         'length_m'        => 'الطول (م)',
         'tile_width'      => 'عرض البلاط (م)',
         'tile_type'       => 'نوع البلاط',
+        'curbs'           => 'بردورات', // migration 045: only on a database that has the column (editTrenchRows drops it otherwise)
         'use_paver'       => 'استخدام الفرادة',
         'protected_width' => 'عرض الشارع المصان (م)',
     ];
@@ -494,6 +499,9 @@ final class TrenchCalcEngine
     public function editTrenchRows(int $workOrderId, array $rowIds, array $changes): array
     {
         $changes = array_intersect_key($changes, self::EDITABLE_FIELDS);
+        if (!$this->hasCurbsColumn()) {
+            unset($changes['curbs']); // a database before migration 045 has no curbs flag to change
+        }
         $rowIds = array_values(array_unique(array_map('intval', $rowIds)));
         $out = ['before' => [], 'after' => []];
         if ($changes === [] || $rowIds === []) {
@@ -521,7 +529,7 @@ final class TrenchCalcEngine
             $rows[(int)$r['id']] = $r;
         }
         $lists = ['street_layer' => self::STREET_LAYERS, 'soil_type' => self::SOIL_TYPES,
-            'tile_type' => array_map('strval', array_keys(self::TILE_TYPES)), 'use_paver' => ['0', '1']];
+            'tile_type' => array_map('strval', array_keys(self::TILE_TYPES)), 'use_paver' => ['0', '1'], 'curbs' => ['0', '1']];
         $plan = [];
         foreach ($rowIds as $id) {
             if (!isset($rows[$id])) {

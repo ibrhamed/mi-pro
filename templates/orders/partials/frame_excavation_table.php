@@ -29,7 +29,8 @@ $asRow = static fn(array $g): array => [
     'length_m'        => $g['length_m'],
     'tile_width'      => (float)($g['tile_width'] ?? 0),
     'tile_type'       => $g['tile_type'],
-    'curb_qty'        => $g['curb_qty'],
+    // بردورات الأرصفة: a stored quantity, else «نعم» on a tile row whose curbs flag is set (migration 045)
+    'curb_qty'        => $g['curb_qty'] !== '' ? $g['curb_qty'] : ($g['curbs'] === true ? 'نعم' : ''),
     'use_paver'       => $g['use_paver'] ? 1 : 0,
     'protected_width' => $g['protected_width'],
     'seg_count'       => $g['segments'],

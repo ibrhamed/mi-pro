@@ -3321,6 +3321,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'qtyRows'               => $qtyRows,
         'trenchRows'            => $trenchRows,
         'trenchEdited'          => $trenchCalc->userEditedFields($orderId),
+        'trenchCurbs'           => $trenchCalc->hasCurbsColumn(), // migration 045: the frame's «بردورات» cell
         'siteAnswers'           => $siteAnswers,
         'siteQuestionsCatalog'  => $siteQuestionsCatalog,
         'pendingProposals'      => $pendingProposals,
