@@ -6575,6 +6575,44 @@ assertTrue(count($bl5Pkg) === 3 && $bl5Pkg[0]['code'] === '301010107' && abs($bl
     && !in_array('309020203', $bl5Codes, true) && !in_array('301010107', $bl5Codes, true),
     'BL-5b the stored OCR result keeps the 3 package lines (packageBoqLines) and auto-prepare writes none of them to the BOQ (read-only comparison) (' . json_encode($bl5Codes) . ')');
 
+// --- BL-6 the sketch readers read only the sketch / legend page of a document of several pages (242139214: T 3,801.82 m
+//     + I 8,418.7 m summed from «742t», «6i», «23232 T» … of 50+ package pages → tile rows of 12 km)
+$bl6Mat = "--- PAGE 1 ---\nCONN,ELEC,TERM,CU,70SQMM CNDCTR 6\n742t 6i 23232 T 15 i 2 t 4 M\n";
+$bl6Sketch = "--- PAGE 2 ---\n70LT 185LT 300LT 500 SQMM 185 SQMM 70\nS/17609 1.0AS 18.5AS 1.0AS 6.5 7.0NG 1.0 4.0CP 2.0CP SP\n";
+$bl6Noise = "--- PAGE 3 ---\n5i 1t 82t 124t SP 9X5P\n";
+$bl6Ctx = static function (string $text) use ($blOcr): array {
+    $out = [];
+    foreach ($blOcr->detectEntities($text)['items'] as $it) {
+        if (preg_match('/^(AS|NG|T|I|CP|CONC|SP|CROSSING|WIDTHS):\s*(.*)$/', (string)$it['context'], $cm) === 1) {
+            $out[$cm[1]] = $cm[2];
+        }
+    }
+    return $out;
+};
+$bl6Pkg = $bl6Ctx($bl6Mat . $bl6Sketch . $bl6Noise);
+$bl6None = $bl6Ctx($bl6Mat . $bl6Noise);
+$bl6Hv = $bl6Ctx($bl6Mat . "--- PAGE 2 ---\nROSHN S/13635 6.5T 56.0AS 75.0AS 500.0CP 14.5T\n" . $bl6Noise); // 110 kV template, no legend boxes
+$bl6One = $bl6Ctx("45.0AS 3+1AS 18.0NG 5.0T 1.5I 12CP\n"); // a sketch image / typed text: read whole, as before
+$bl6Only = OcrService::sketchPagesText($bl6Mat . $bl6Sketch . $bl6Noise);
+assertTrue(str_contains($bl6Only, '18.5AS') && !str_contains($bl6Only, '742t') && !str_contains($bl6Only, '82t') && !str_contains($bl6Only, '70SQMM')
+    && $bl6Pkg === ['AS' => '20.5m', 'NG' => '7m', 'CP' => '6m', 'SP' => 'count=1'] && $bl6None === [] && ($bl6Hv['T'] ?? '') === '21m' && ($bl6Hv['AS'] ?? '') === '131m'
+    && !isset($bl6Hv['I']) && ($bl6One['AS'] ?? '') === '48m' && ($bl6One['T'] ?? '') === '5m' && ($bl6One['I'] ?? '') === '1.5m',
+    'BL-6 sketch quantities come only from the sketch / legend page (SQMM / 70LT legend, or decimal «18.5AS»-style labels): the material list («70SQMM», «742t 6i») and other pages give no T / I / SP / crossing / width; several pages with no sketch page = no sketch quantity; a one-page sketch is read whole as before ('
+    . json_encode([$bl6Pkg, $bl6None, $bl6Hv, $bl6One]) . ')');
+
+// --- BL-7 D-17: the approved package's priced table next to the draft (warning only: never blocks, no point, no line)
+$bl7All = $blRules->listWarnings($bl5Wo);
+$bl7Block = RulesEngine::approvalBlockers($bl7All, [], [], null);
+$bl7BlockNo17 = RulesEngine::approvalBlockers(array_filter($bl7All, static fn(array $w): bool => (string)$w['rule_code'] !== 'D-17'), [], [], null);
+$bl7W = $blWarn($bl5Wo);
+$bl7Sev = (string)($pdo->query("SELECT severity FROM wo_warnings WHERE work_order_id = {$bl5Wo} AND rule_code = 'D-17'")->fetchColumn() ?: '');
+$bl7NoPkg = $blWarn($bl1Wo2);
+assertTrue(isset($bl7W['D-17']) && $bl7Sev === 'warning' && str_contains($bl7W['D-17'], '301010107 (جدول الباكدج المعتمد: 20.5 / المسودة: 0)')
+    && str_contains($bl7W['D-17'], '309020203 (جدول الباكدج المعتمد: 1 / المسودة: 0)') && str_contains($bl7W['D-17'], 'جدول الباكدج المعتمد 3,064.6')
+    && str_contains($bl7W['D-17'], 'مرجع مقارنة بس') && !isset($bl7NoPkg['D-17']) && array_intersect(array_column($blLines($bl5Wo), 'item_code'), ['301010107', '301010308', '309020203']) === []
+    && $bl7Block['total'] === $bl7BlockNo17['total'] && $bl7Block['advisories'] === $bl7BlockNo17['advisories'] + 1,
+    'BL-7 D-17 shows the package table per code («جدول الباكدج المعتمد: X / المسودة: Y») and the contractor-total difference as a warning (no error, no blocker), and only on an order that has a package table (' . ($bl7W['D-17'] ?? 'none') . ')');
+
 foreach ([$bl1Wo, $bl1Wo2, $bl2Wo, $bl2Wo2, $bl3Wo801, $bl3Wo802, $bl5Wo] as $blWo) {
     foreach ($blDocs->listByOrder($blWo) as $blD) {
         $blDocs->delete($blWo, (int)$blD['id']);
@@ -6583,7 +6621,7 @@ foreach ([$bl1Wo, $bl1Wo2, $bl2Wo, $bl2Wo2, $bl3Wo801, $bl3Wo802, $bl5Wo] as $bl
     $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $blWo]);
 }
 $_SESSION = [];
-echo "PASS [Suite BL - draft-BOQ run engine / reader bugs]: «%» lines are a SAR base under V-35 (catalog unit before the check, updateItem too); trench rules write the 301 / 306 work and the quantity sheet's rows of it are comparison only (D-05 shows both, no V-27); both upload routes name every failed file; the type in the file name picks the 801 / 802 order; the package BOQ table is read (arithmetic-checked) as evidence only.\n";
+echo "PASS [Suite BL - draft-BOQ run engine / reader bugs]: «%» lines are a SAR base under V-35 (catalog unit before the check, updateItem too); trench rules write the 301 / 306 work and the quantity sheet's rows of it are comparison only (D-05 shows both, no V-27); both upload routes name every failed file; the type in the file name picks the 801 / 802 order; the package BOQ table is read (arithmetic-checked) as evidence only and shown next to the draft (D-17, warning); sketch quantities come only from the sketch / legend page.\n";
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {

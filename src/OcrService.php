@@ -219,11 +219,16 @@ final class OcrService
 
         $items = [];
 
+        // The AutoCAD sketch readers below (surface segments, SP, crossings / cable codes, street widths) read ONLY the
+        // sketch / legend page(s) of a document of several pages (sketchPagesText): an approved package of 50+ pages summed
+        // «742t», «6i», «23232 T» … of every page into kilometres of tiles (242139214: T 3,801.82 m + I 8,418.7 m)
+        $sketch = self::sketchPagesText($norm);
+
         // AutoCAD SEC Sketch surface segment aggregation (Official As-Built Legend):
         // Handles 3+1AS (= 3m trench + 1m splice allowance), 45.0AS, 18.0NG, 5.0T, 1.5I, 12CP (existing duct, NO trench!), CONC
         $surfaceTotals = ['AS' => 0.0, 'NG' => 0.0, 'T' => 0.0, 'I' => 0.0, 'CP' => 0.0, 'CONC' => 0.0];
         $surfaceCounts = ['AS' => 0, 'NG' => 0, 'T' => 0, 'I' => 0, 'CP' => 0, 'CONC' => 0];
-        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $norm, $sm, PREG_SET_ORDER)) {
+        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $sketch, $sm, PREG_SET_ORDER)) {
             foreach ($sm as $seg) {
                 $len = (float)$seg[1];
                 $surf = strtoupper($seg[2]);
@@ -253,7 +258,7 @@ final class OcrService
         }
 
         // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp)
-        if (preg_match_all('/(?:(\d+)\s*-\s*SP\b|\bSP(?:-(\d+))?\b)/i', $norm, $spMatches, PREG_SET_ORDER)) {
+        if (preg_match_all('/(?:(\d+)\s*-\s*SP\b|\bSP(?:-(\d+))?\b)/i', $sketch, $spMatches, PREG_SET_ORDER)) {
             $spCount = 0;
             foreach ($spMatches as $spm) {
                 if (!empty($spm[1]) && (int)$spm[1] > 0 && (int)$spm[1] <= 20) {
@@ -277,7 +282,7 @@ final class OcrService
         $crossingCount = 0;
         $mvFreq = [];
         $lvFreq = [];
-        if (preg_match_all('/\b(\d+(?:\.\d+)?)\s*[xX×]\s*(\d{1,2})\s*P\b/u', $norm, $cm, PREG_SET_ORDER)) {
+        if (preg_match_all('/\b(\d+(?:\.\d+)?)\s*[xX×]\s*(\d{1,2})\s*P\b/u', $sketch, $cm, PREG_SET_ORDER)) {
             foreach ($cm as $cRow) {
                 $crossLen = (float)$cRow[1];
                 $pipes = (int)$cRow[2];
@@ -324,7 +329,7 @@ final class OcrService
 
         // Deep AutoCAD protected street widths: e.g. "2 M", "4 M", "1.3M", "3 M", "6 M"
         $widthFreq = [];
-        if (preg_match_all('/(?<!\d)(1\.3|1\.5|2|2\.5|3|4|5|6)\s*M\b/i', $norm, $wm, PREG_SET_ORDER)) {
+        if (preg_match_all('/(?<!\d)(1\.3|1\.5|2|2\.5|3|4|5|6)\s*M\b/i', $sketch, $wm, PREG_SET_ORDER)) {
             foreach ($wm as $wRow) {
                 $wKey = (string)((float)$wRow[1]);
                 $widthFreq[$wKey] = ($widthFreq[$wKey] ?? 0) + 1;
@@ -519,6 +524,34 @@ final class OcrService
             $i += 7;
         }
         return $out;
+    }
+
+    /**
+     * The text the sketch readers of detectEntities read. A text without page breaks, or with one page (a sketch image,
+     * a single-page PDF, text typed by hand) is the sketch itself and is read whole. A document of several pages
+     * («--- PAGE n ---», scripts/extract_pdf.py) is read ONLY on its sketch / legend page(s), a page that carries either
+     * - the legend of the SEC sketch template: «SQMM» as a word (the cable-size boxes «SQMM 185 / SQMM 70 …»; a material
+     *   list prints «70SQMM» glued to the size, which is not a legend) or «70LT / 185LT / 300LT», or
+     * - at least two as-built segment labels written the sketch's way: a decimal length glued to an upper-case surface
+     *   code («18.5AS», «7.0NG», «6.5T», «2,5NG» — a 110 kV template without the legend boxes, 252107706 p.3).
+     * Other pages (material lists, permits, lab sheets, photos, the priced BOQ table) never feed a sketch quantity, and
+     * a document of several pages with no such page gives no sketch quantity at all (never a sum over every page).
+     */
+    public static function sketchPagesText(string $text): string
+    {
+        $parts = preg_split('/^--- PAGE (\d+)[^\n]*---[ \t]*\R/m', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (!is_array($parts) || count($parts) < 5) { // 0 or 1 page break: the whole text is the sketch
+            return $text;
+        }
+        $pages = [];
+        for ($i = 1, $n = count($parts); $i + 1 < $n; $i += 2) {
+            $page = (string)$parts[$i + 1];
+            if (preg_match('/(?<![A-Za-z0-9])SQMM(?![A-Za-z])|(?<![A-Za-z0-9])(?:70|185|300)LT(?![A-Za-z])/', $page) === 1
+                || preg_match_all('/(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I)(?![A-Za-z])/', $page) >= 2) { // one line: «1238.0⏎I» of a lab sheet is no label
+                $pages[] = $page;
+            }
+        }
+        return implode("\n", $pages);
     }
 
     /**
