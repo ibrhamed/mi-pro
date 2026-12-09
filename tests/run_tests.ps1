@@ -286,7 +286,9 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   (batch 11 is live since 2026-12-09 18:48; the golden is refreshed after batch 12, then 045..057 leave this list)
 #   Batch 12 (scripts\apply_batch.ps1 -Batch 12): 060 - first applied on the clone.
 #   Batch 13 (scripts\apply_batch.ps1 -Batch 13): 040 - first applied on the clone (its --dry-run only lists the DDL).
-$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\061_catalog_cancelled_2026.php', 'database\migrations\062_register_price_rules.php', 'database\migrations\063_archive_cancelled_2021_lines_2026.php', 'database\migrations\070_drawing_proposal_duplicates.php', 'database\migrations\064_catalog_2021_unit_rows.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php')   # RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
+#   Batch 14 (061, 062, 063, 070, 064 + recalc_all) is live since 2026-12-10 02:18 (docs\reports\batch14_mi_pro_apply.md); the golden
+#   is refreshed after it: 061..064 / 070 only re-run for idempotency.
+$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php')   # RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
