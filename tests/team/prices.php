@@ -217,8 +217,10 @@ try {
     $res = $cat->apply2021PriceList(['311000030' => 650.0], true, []);
     check($res['updated'] === 0 && ($res['refused_unit'][0]['unit_2021'] ?? 'x') === '', 'T3: a code without a 2021 unit is refused, never written blind');
     $p141 = $row(141)['price_2021']; // 334.00 before 064, NULL after it (decision ق4)
+    // after 064 the 2021 code 204010201 also has its own EA row «21/204010201» (EA = EA): that one is written, 141 never
+    $m064 = (int)$pdo->query("SELECT COUNT(*) FROM contract_items WHERE item_code = '21/204010201' AND unit = 'EA'")->fetchColumn() === 1;
     $res = $cat->apply2021PriceList(['204010201' => 999.0], false, ['204010201' => 'EA']);
-    check($res['updated'] === 0 && ($res['refused_unit'][0]['catalog_id'] ?? 0) === 141 && $row(141)['price_2021'] === $p141, 'T3: a price on a differing unit (141: M vs EA) is never written');
+    check($res['updated'] === ($m064 ? 1 : 0) && array_column($res['refused_unit'], 'catalog_id') === [141] && $row(141)['price_2021'] === $p141, 'T3: a price on a differing unit (141: M vs EA) is never written' . ($m064 ? ' (the EA row «21/204010201» is)' : ''));
     $res = $cat->apply2021PriceList(['311000031' => 450.0], false, ['311000031' => 'EA']);
     check($res['updated'] === 0 && $res['refused_unit'] === [], 'T3: 611 (EA = EA, already 450) — nothing to write, nothing refused');
     $pdo->exec("INSERT INTO contract_items (item_code, code_2021, description, unit, category, contractor_price, consultant_price, is_active) VALUES ('T-PR-U1', 'T-PR-U1', 'اختبار وحدة', 'M', 'اختبار', 0, 0, 1)");
@@ -270,4 +272,37 @@ if ($rulesBefore === 2) {
     check($code === 1 && str_contains($out, 'rule ID collision'), 'T5: 062 refuses V-58 with another title: ' . $out);
 }
 pass('T5', '062 (rule registration): V-58 / V-59, a title collision is refused; dry-run leaves no trace');
+
+// ---------------------------------------------------------------------------------------------------------------
+// T6 — 063 archived 172's three 2021 lab lines (with audit), 064 moved the 2021 EA price of 204010201 / 311000030 to
+//      their own «21/…» rows; a 2021 order resolves the code to the priced row, a 2026 order never to a «21/…» row
+// ---------------------------------------------------------------------------------------------------------------
+if ($m063) {
+    $a063 = $pdo->query("SELECT original_id FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '063' ORDER BY original_id")->fetchAll(PDO::FETCH_COLUMN);
+    $e063 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.row_archived' AND JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.migration')) = '063'")->fetchColumn();
+    check(array_map('intval', $a063) === [2374, 3244, 3252] && $e063 === 3
+        && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id IN (2374, 3244, 3252)')->fetchColumn() === 0, 'T6: 063 archived 2374 / 3244 / 3252 of 172 with one audit event each (' . json_encode([$a063, $e063]) . ')');
+    [$code, $out] = $runMigration('063_archive_cancelled_2021_lines_2026.php', true);
+    check($code === 0 && str_contains($out, 'changed=0') && str_contains($out, 'state=already'), 'T6: 063 re-run = already: ' . $out);
+}
+$m064 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_064'")->fetchColumn() > 0;
+if ($m064) {
+    $r141 = $row(141);
+    $n21 = $pdo->query("SELECT item_code, code_2021, unit, price_2021, consultant_price_2021, contractor_price, consultant_price FROM contract_items WHERE item_code IN ('21/204010201', '21/311000030') ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+    $old141 = $pdo->query("SELECT before_json FROM audit_events WHERE event_type = 'data.catalog_price_2021_corrected' AND JSON_EXTRACT(before_json, '$.catalog_id') = 141 ORDER BY id DESC LIMIT 1")->fetchColumn();
+    check($r141['price_2021'] === null && $r141['consultant_price_2021'] === null && is_string($old141)
+        && abs((float)(json_decode($old141, true)['price_2021'] ?? 0) - 334.0) < 0.005, 'T6: row 141 price_2021 / consultant NULL, the old 334.00 kept in the audit event');
+    check(array_map(static fn(array $c): string => implode('|', [$c['item_code'], $c['code_2021'], $c['unit'], $c['price_2021'], $c['consultant_price_2021'], $c['contractor_price'], $c['consultant_price']]), $n21)
+        === ['21/204010201|204010201|EA|334.00|40.0800|0.00|0.0000', '21/311000030|311000030|EA|650.00|78.0000|0.00|0.0000'], 'T6: «21/204010201» EA 334 / 40.08 and «21/311000030» EA 650 / 78 (' . json_encode($n21) . ')');
+    foreach (['204010201' => '21/204010201', '311000030' => '21/311000030'] as $c21 => $ic) {
+        $c21 = (string)$c21;
+        $f21 = $cat->findByCodeForYear($c21, 2021);
+        $f26 = $cat->findByCodeForYear($c21, 2026);
+        check(($f21['item_code'] ?? '') === $ic && !str_starts_with((string)($f26['item_code'] ?? ''), '21/') && $cat->ambiguousRowsForCode($c21, 2021) === [],
+            "T6: 2021 {$c21} → {$ic}; 2026 never a «21/» row; not ambiguous");
+    }
+    [$code, $out] = $runMigration('064_catalog_2021_unit_rows.php', true);
+    check($code === 0 && str_contains($out, 'changed=0') && str_contains($out, 'state=already'), 'T6: 064 re-run = already: ' . $out);
+}
+pass('T6', '063 / 064: ' . ($m063 ? '172 lab lines archived' : '063 not applied') . '; ' . ($m064 ? 'the 2021 EA rows priced, 141 cleared' : '064 not applied'));
 echo "ALL PASS (team prices)\n";

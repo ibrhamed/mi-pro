@@ -444,8 +444,10 @@ final class CatalogRepository
         // with the 2026 item carrying the same number (e.g. 2021 steel pole 201040003 → 2026 concrete pole 201040003).
         // The only fallback kept: a row with NO 2021 code at all whose 2026 code equals the code (lab tests before
         // migration 008 linked them) — never a row whose 2021 code is a different one.
+        // Decisions ق3 / ق4 (migration 064): a 2021 code shared by a 2026 row without a 2021 price (unit M ≠ the 2021 unit EA)
+        // and its «21/…» row with the 2021 price resolves to the row that HAS the 2021 price.
         if ($priceYear === 2021) {
-            $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND (code_2021 = :c1 OR (item_code = :c2 AND (code_2021 IS NULL OR code_2021 = ''))) ORDER BY (code_2021 = :c3) DESC, id LIMIT 1");
+            $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND (code_2021 = :c1 OR (item_code = :c2 AND (code_2021 IS NULL OR code_2021 = ''))) ORDER BY (code_2021 = :c3) DESC, (price_2021 IS NOT NULL) DESC, id LIMIT 1");
             $stmt->execute([':c1' => $code, ':c2' => $code, ':c3' => $code]);
         } else {
             $stmt = $this->pdo->prepare("SELECT * FROM contract_items WHERE is_active = 1 AND item_code = :c1 AND item_code NOT LIKE '21/%' LIMIT 1");
@@ -459,7 +461,8 @@ final class CatalogRepository
      * Review of the batch-1 gate (HIGH 1): the active catalog rows a code resolves to for a price year when there is MORE
      * THAN ONE and their prices for that year differ (contractor or consultant) — e.g. 2021 code 306010004 → rows 422
      * (86) and 423 (112). [] = the code is unambiguous. 2021: rows whose code_2021 = the code (findByCodeForYear picks
-     * the first); 2026: item_code is unique, so never ambiguous.
+     * the first); 2026: item_code is unique, so never ambiguous. A row with no 2021 price is not a competing price
+     * (findByCodeForYear prefers the priced row — decisions ق3 / ق4, e.g. 204010201 → row 141 NULL / «21/204010201» 334).
      *
      * @return list<array{id:int, item_code:string, code_2021:?string, contractor:?float, consultant:?float}>
      */
@@ -469,7 +472,7 @@ final class CatalogRepository
         if ($code === '' || $priceYear !== 2021) {
             return [];
         }
-        $stmt = $this->pdo->prepare('SELECT id, item_code, code_2021, price_2021, consultant_price_2021 FROM contract_items WHERE is_active = 1 AND code_2021 = :c ORDER BY id');
+        $stmt = $this->pdo->prepare('SELECT id, item_code, code_2021, price_2021, consultant_price_2021 FROM contract_items WHERE is_active = 1 AND code_2021 = :c AND price_2021 IS NOT NULL ORDER BY id');
         $stmt->execute([':c' => $code]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if (count($rows) < 2) {
