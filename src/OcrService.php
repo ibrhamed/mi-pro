@@ -224,19 +224,19 @@ final class OcrService
         // «742t», «6i», «23232 T» … of every page into kilometres of tiles (242139214: T 3,801.82 m + I 8,418.7 m)
         $sketch = self::sketchPagesText($norm);
 
+        // Owner projects (L asbuilt_reading.py / asbuilt_owner_rules.py): a label the OCR bent is read the one way it can
+        // be read — «45.0A5» = AS, «7.0N6» / «7.0NQ» = NG, «2,5NG» = 2.5 NG, «127.5.0AS» = 127.5 AS — and every such
+        // correction is listed (item «تصحيح قراءة الكروكي», context SKETCH_FIX; SketchChecks V-52 warns), never silent
+        $sketchFix = self::normalizeSketchLabels($sketch);
+        $sketch = $sketchFix['text'];
+
         // AutoCAD SEC Sketch surface segment aggregation (Official As-Built Legend):
         // Handles 3+1AS (= 3m trench + 1m splice allowance), 45.0AS, 18.0NG, 5.0T, 1.5I, 12CP (existing duct, NO trench!), CONC
         $surfaceTotals = ['AS' => 0.0, 'NG' => 0.0, 'T' => 0.0, 'I' => 0.0, 'CP' => 0.0, 'CONC' => 0.0];
         $surfaceCounts = ['AS' => 0, 'NG' => 0, 'T' => 0, 'I' => 0, 'CP' => 0, 'CONC' => 0];
-        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $sketch, $sm, PREG_SET_ORDER)) {
-            foreach ($sm as $seg) {
-                $len = (float)$seg[1];
-                $surf = strtoupper($seg[2]);
-                if ($len > 0 && $len < 5000 && isset($surfaceTotals[$surf])) {
-                    $surfaceTotals[$surf] = round($surfaceTotals[$surf] + $len, 2);
-                    $surfaceCounts[$surf]++;
-                }
-            }
+        foreach (self::sketchLabels($sketch) as $seg) {
+            $surfaceTotals[$seg['surface']] = round($surfaceTotals[$seg['surface']] + $seg['length'], 2);
+            $surfaceCounts[$seg['surface']]++;
         }
         $surfLabels = [
             'AS'   => 'إسفلت كروكي (AS)',
@@ -257,23 +257,25 @@ final class OcrService
             }
         }
 
-        // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp)
-        if (preg_match_all('/(?:(\d+)\s*-\s*SP\b|\bSP(?:-(\d+))?\b)/i', $sketch, $spMatches, PREG_SET_ORDER)) {
-            $spCount = 0;
-            foreach ($spMatches as $spm) {
-                if (!empty($spm[1]) && (int)$spm[1] > 0 && (int)$spm[1] <= 20) {
-                    $spCount += (int)$spm[1];
-                } else {
-                    $spCount++;
-                }
-            }
-            if ($spCount > 0) {
-                $items[] = [
-                    'code'    => 'نقاط لحام SP بالكروكي',
-                    'qty'     => (string)$spCount,
-                    'context' => "SP: count={$spCount}",
-                ];
-            }
+        // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp, SP2, 6SP — sketchJoints). The «SP» of the
+        // drawing's summary table / legend («SP 19-500», «لحامات … 27 SP») is NOT a joint (owner FIX_262089911_OPTION1):
+        // it is the table's own count. The item counts the SP marks on the drawing (as before, without the table's «SP»)
+        // and names the table cell when it was read; SketchChecks V-49 warns when they differ
+        $joints = self::sketchJoints($sketch);
+        $spCount = $joints['drawn'];
+        if ($spCount > 0) {
+            $items[] = [
+                'code'    => 'نقاط لحام SP بالكروكي' . ($joints['table'] !== null ? ' (خلية SP في جدول المخطط = ' . $joints['table'] . ')' : ''),
+                'qty'     => (string)$spCount,
+                'context' => "SP: count={$spCount}" . ($joints['table'] !== null ? " table={$joints['table']}" : ''),
+            ];
+        }
+        if ($sketchFix['fixes'] !== []) {
+            $items[] = [
+                'code'    => 'تصحيح قراءة الكروكي',
+                'qty'     => count($sketchFix['fixes']) . ' ملصق — راجعها على الرسم',
+                'context' => 'SKETCH_FIX: ' . implode('|', array_map(static fn(array $f): string => $f['raw'] . '→' . $f['fixed'], array_slice($sketchFix['fixes'], 0, 20))),
+            ];
         }
 
         // Official As-Built Crossing Pipes & Cable/Duct annotations:
@@ -546,19 +548,188 @@ final class OcrService
      */
     public static function sketchPagesText(string $text): string
     {
-        $parts = preg_split('/^--- PAGE (\d+)[^\n]*---[ \t]*\R/m', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
-        if (!is_array($parts) || count($parts) < 5) { // 0 or 1 page break: the whole text is the sketch
-            return $text;
+        return implode("\n", array_column(self::sketchPages($text), 'text'));
+    }
+
+    /**
+     * The sketch / legend pages of a text (the page rule of sketchPagesText), one by one — a check compares a drawing's
+     * labels with the table on the SAME page (owner projects, WH asbuilt_rules.py table_check). page = the «--- PAGE n»
+     * number (0 = a text without page breaks, read whole); scanned = the page was read by OCR («(OCR:…)» in its header),
+     * null when the text says nothing about it.
+     *
+     * @return list<array{page:int, scanned:?bool, text:string}>
+     */
+    public static function sketchPages(string $text): array
+    {
+        $parts = preg_split('/^--- PAGE (\d+)([^\n]*)---[ \t]*\R/m', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (!is_array($parts) || count($parts) < 7) { // 0 or 1 page break: the whole text is the sketch
+            $one = preg_match('/^--- PAGE (\d+)([^\n]*)---/m', $text, $h) === 1;
+            return [['page' => $one ? (int)$h[1] : 0, 'scanned' => $one ? str_contains($h[2], 'OCR') : null, 'text' => $text]];
         }
         $pages = [];
-        for ($i = 1, $n = count($parts); $i + 1 < $n; $i += 2) {
-            $page = (string)$parts[$i + 1];
+        for ($i = 1, $n = count($parts); $i + 2 < $n; $i += 3) {
+            $page = (string)$parts[$i + 2];
             if (preg_match('/(?<![A-Za-z0-9])SQMM(?![A-Za-z])|(?<![A-Za-z0-9])(?:70|185|300)LT(?![A-Za-z])/', $page) === 1
-                || preg_match_all('/(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I)(?![A-Za-z])/', $page) >= 2) { // one line: «1238.0⏎I» of a lab sheet is no label
-                $pages[] = $page;
+                // one line: «1238.0⏎I» of a lab sheet is no label; the OCR spellings A5 / N6 / NQ (SKETCH_SURFACE_ALIASES) count
+                || preg_match_all('/(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I|A5|N6|NQ)(?![A-Za-z])/', $page) >= 2) {
+                $pages[] = ['page' => (int)$parts[$i], 'scanned' => str_contains((string)$parts[$i + 1], 'OCR'), 'text' => $page];
             }
         }
-        return implode("\n", $pages);
+        return $pages;
+    }
+
+    /** The surface codes of a sketch segment label (the official as-built legend; CP = pulled in an existing duct, not dug). */
+    public const SKETCH_SURFACES = ['CONC', 'AS', 'NG', 'CP', 'T', 'I'];
+
+    /**
+     * OCR spellings of a surface code that can be read only one way (owner projects: L asbuilt_reading.py `_SYMBOLS`).
+     * A trailing «7» is never read as T, a «1» never as I: only these.
+     */
+    public const SKETCH_SURFACE_ALIASES = ['A5' => 'AS', 'N6' => 'NG', 'NQ' => 'NG'];
+
+    /**
+     * Repairs the sketch labels the OCR bent in a way that has only one reading (owner projects: L asbuilt_reading.py
+     * `_normalize_token` / asbuilt_owner_rules.py `source_correction`), each one listed:
+     *  - alias   «45.0A5» → «45.0AS», «7.0N6» / «7.0NQ» → «7.0NG» (SKETCH_SURFACE_ALIASES);
+     *  - comma   «2,5NG» → «2.5NG» (a decimal comma: read before as «5NG» = 5 m);
+     *  - double  «127.5.0AS» → «127.5AS» (the template's «.0» glued after a decimal length: read before as «5.0AS»).
+     * Only a whole token (between spaces / line ends) is touched; the length itself is never invented.
+     *
+     * @return array{text:string, fixes:list<array{raw:string, fixed:string, rule:string, surface:string, length:float}>}
+     */
+    public static function normalizeSketchLabels(string $text): array
+    {
+        $fixes = [];
+        $codes = implode('|', array_merge(self::SKETCH_SURFACES, array_keys(self::SKETCH_SURFACE_ALIASES)));
+        $out = preg_replace_callback(
+            '/(?<![^\s])(\d{1,4})(?:(\.\d{1,2})\.0|,(\d{1,2})|(\.\d{1,2})?)[ ]?(' . $codes . ')(?![^\s])/i',
+            static function (array $m) use (&$fixes): string {
+                $double = ($m[2] ?? '') !== '';
+                $comma = ($m[3] ?? '') !== '';
+                $code = strtoupper($m[5]);
+                $surface = self::SKETCH_SURFACE_ALIASES[$code] ?? $code;
+                $number = $m[1] . ($double ? $m[2] : ($comma ? '.' . $m[3] : ($m[4] ?? '')));
+                $rule = $double ? 'double' : ($comma ? 'comma' : ($surface !== $code ? 'alias' : ''));
+                if ($rule === '') {
+                    return $m[0];
+                }
+                $fixed = $number . $surface;
+                $fixes[] = ['raw' => $m[0], 'fixed' => $fixed, 'rule' => $rule, 'surface' => $surface, 'length' => (float)$number];
+                return $fixed;
+            },
+            $text
+        );
+        return ['text' => is_string($out) ? $out : $text, 'fixes' => $fixes];
+    }
+
+    /**
+     * The segment labels of a sketch text (the regex detectEntities has always summed): «45.0AS», «3+1AS» (= 3 m — the
+     * «+1» splice allowance is not trench), «12CP», «18.0NG», «5.0T», «1.5I», «CONC». A length of 0 or ≥ 5000 is no label.
+     * decimal = the length was written with a decimal point (a sketch writes «127.0AS»; «1275AS» on a scanned page can be
+     * a lost decimal point — SketchChecks V-48).
+     *
+     * @return list<array{raw:string, length:float, surface:string, decimal:bool}>
+     */
+    public static function sketchLabels(string $sketch): array
+    {
+        $out = [];
+        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $sketch, $sm, PREG_SET_ORDER)) {
+            foreach ($sm as $seg) {
+                $len = (float)$seg[1];
+                if ($len > 0 && $len < 5000) {
+                    $out[] = ['raw' => trim($seg[0]), 'length' => $len, 'surface' => strtoupper($seg[2]), 'decimal' => str_contains($seg[1], '.')];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The splice points (SP) of a sketch text (owner projects: WH data/drawing_key.json «SP» = 1, «SP-2» / «2-sp» / «SP2»
+     * = 2; WH asbuilt_rules.py sp_count / sp_check):
+     *  - drawn  = the SP marks on the drawing: «SP» = 1, «SP-n» / «SPn» / «n-SP» / «nSP» / «n SP» = n (n ≤ 20, else 1);
+     *  - table  = the SP cell of the drawing's summary table, NOT a joint (owner FIX_262089911_OPTION1: the table's «SP»
+     *             read as a joint) — an «SP» followed by count-size pairs («SP 19-500», «SP 4-500 2-300» = Σ counts), or an
+     *             «n SP» that follows the table's «لحامات» header or precedes its «Terminations» cell (252107706: «27 SP»).
+     *             null = no table cell read;
+     *  - excluded = the SP marks taken as the table cell (not counted in drawn).
+     *
+     * @return array{drawn:int, table:?int, table_text:?string, marks:int, excluded:list<string>}
+     */
+    public static function sketchJoints(string $sketch): array
+    {
+        $plain = self::plainArabic($sketch);
+        $drawn = 0;
+        $marks = 0;
+        $table = null;
+        $tableText = null;
+        $excluded = [];
+        if (preg_match_all('/(?<![A-Za-z0-9.])(?:(\d{1,2})(?:[ \t]*-[ \t]*|[ \t]?))?SP(?:-(\d{1,2})|(\d{1,2}))?(?![A-Za-z0-9.])/i', $plain, $m, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+            foreach ($m as $mk) {
+                [$tok, $at] = $mk[0];
+                $lead = isset($mk[1]) && $mk[1][1] >= 0 ? (int)$mk[1][0] : 0;
+                $trail = isset($mk[2]) && $mk[2][1] >= 0 ? (int)$mk[2][0] : (isset($mk[3]) && $mk[3][1] >= 0 ? (int)$mk[3][0] : 0);
+                $after = substr($plain, $at + strlen($tok), 60);
+                $before = substr($plain, max(0, $at - 160), min(160, $at));
+                // the table cell: «SP» + count-size pairs
+                if ($lead === 0 && $trail === 0 && preg_match('/^\s*((?:\d{1,3}\s*[-–]\s*\d{2,3}(?!\d)[ \t]*)+)/u', $after, $pm) === 1) {
+                    $table = 0;
+                    preg_match_all('/(\d{1,3})\s*[-–]\s*\d{2,3}/u', $pm[1], $pairs);
+                    foreach ($pairs[1] as $c) {
+                        $table += (int)$c;
+                    }
+                    $tableText = trim($tok . ' ' . trim($pm[1]));
+                    $excluded[] = $tableText;
+                    continue;
+                }
+                // the table cell: «n SP» right after the «لحامات» header / before the «Terminations» cell
+                if ($lead > 0 && $trail === 0 && preg_match('/^\d+[ \t]+SP$/i', $tok) === 1
+                    && (str_contains($before, 'لحامات') || preg_match('/^\s*\d{1,3}\s*Termination/i', $after) === 1)) {
+                    $table = $lead;
+                    $tableText = trim($tok);
+                    $excluded[] = $tableText;
+                    continue;
+                }
+                $n = $lead > 0 ? $lead : $trail;
+                $drawn += $n > 0 && $n <= 20 ? $n : 1;
+                $marks++;
+            }
+        }
+        return ['drawn' => $drawn, 'table' => $table, 'table_text' => $tableText, 'marks' => $marks, 'excluded' => $excluded];
+    }
+
+    /**
+     * The drawing's summary table as the text gives it: the «حفرية» (excavation dug) cell, in metres — «حفرية2638.5م»
+     * (252107706), «ةѧѧحفري7904م» (262089911, stretched letters). null = not read. The per-surface cells are not aligned
+     * in the OCR text, so only the total is read here (the drawing reader's length_table gives the cells).
+     *
+     * @return array{dug:?float, dug_text:?string}
+     */
+    public static function sketchTable(string $sketch): array
+    {
+        $plain = self::plainArabic($sketch);
+        if (preg_match('/حفري[ةه]?[ \t]*(\d{1,5}(?:[.,]\d{1,2})?)[ \t]*م(?!\d)/u', $plain, $m) === 1
+            || preg_match('/(\d{1,5}(?:[.,]\d{1,2})?)[ \t]*م[ \t]*[ةه]?حفري/u', $plain, $m) === 1) {
+            return ['dug' => (float)str_replace(',', '.', $m[1]), 'dug_text' => trim($m[0])];
+        }
+        return ['dug' => null, 'dug_text' => null];
+    }
+
+    /**
+     * Arabic as plain letters: presentation forms («ﺣﻔﺮﻳﺔ») → letters (NFKC when intl is there), tatweel and the stretch
+     * glyph «ѧ» of the SEC template font and control characters removed («ةѧѧѧحفري» → «ةحفري»; the PDF text of
+     * 252107706 carries «\x03» between the letters of «حفرية»).
+     */
+    private static function plainArabic(string $text): string
+    {
+        if (class_exists(\Normalizer::class)) {
+            $n = \Normalizer::normalize($text, \Normalizer::FORM_KC);
+            if (is_string($n)) {
+                $text = $n;
+            }
+        }
+        $text = str_replace(["\u{0640}", "\u{0467}"], '', $text);
+        return (string)(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $text) ?? $text);
     }
 
     /**
