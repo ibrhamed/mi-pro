@@ -182,7 +182,9 @@ check(!in_array('تنفيذ', $sugg, true) && count($sugg) === 4 && count($state
 
 // ---- M4. the five orders
 $docs = new DocumentRepository($pdo, $root);
-$money = ['172' => [1159951.74, 77084.86], '74' => [2576651.26, 307518.75], '173' => [2146587.40, 256498.37], // live after batch 10 (golden 2026-12-09 14:21)
+// 172 after migration 063 (team prices, decision ق1): the three 2021 lab lines archived, −8,423.00
+$m063 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_063'")->fetchColumn() > 0;
+$money = ['172' => [$m063 ? 1151528.74 : 1159951.74, 77084.86], '74' => [2576651.26, 307518.75], '173' => [2146587.40, 256498.37], // live after batch 10 (golden 2026-12-09 14:21)
         '4' => [4573114.02, 548773.69], '16' => [302521.90, 35828.98]];
 foreach ($money as $id => [$cTot, $kTot]) {
     $id = (int)$id;
