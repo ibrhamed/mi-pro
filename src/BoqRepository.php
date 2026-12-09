@@ -628,8 +628,9 @@ final class BoqRepository
                 $oldS = $chg['before'] !== null ? CatalogRepository::resolveConsultantPriceForOrder($chg['before'], $order) : null;
                 $newC = CatalogRepository::resolvePriceForOrder($chg['after'], $order);
                 $newS = CatalogRepository::resolveConsultantPriceForOrder($chg['after'], $order);
-                $oldS = $oldS !== null && $oldS > 0 ? round($oldS, 4) : null;
-                $newS = $newS !== null && $newS > 0 ? round($newS, 4) : null;
+                // a 0 consultant price is «not priced» — unless it is the official value (owner «القايمة الرسمية = صفر»)
+                $oldS = $oldS !== null && ($oldS > 0 || ($chg['before'] !== null && CatalogRepository::isConsultantZeroByRule($chg['before'], $order))) ? round($oldS, 4) : null;
+                $newS = $newS !== null && ($newS > 0 || CatalogRepository::isConsultantZeroByRule($chg['after'], $order)) ? round($newS, 4) : null;
                 $curC = $r['contractor_unit_price'] !== null ? round((float)$r['contractor_unit_price'], 2) : null;
                 $curS = $r['consultant_unit_price'] !== null ? round((float)$r['consultant_unit_price'], 4) : null;
 

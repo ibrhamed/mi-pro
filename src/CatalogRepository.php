@@ -79,6 +79,61 @@ final class CatalogRepository
         return self::isLabItem($catalogItem) || trim((string)($catalogItem['category'] ?? '')) === self::TEST_CATEGORY_2026;
     }
 
+    /**
+     * Owner decision 2026-12-09 «القايمة الرسمية = صفر»: the 22 items with an EXPLICIT 0 in the official 2026 consultant
+     * list (Cnslt26.csv, horus-maqawelona csv_export; migration 038 refuses unless this set equals the list's zero items
+     * in the catalog). «عقد الأستشاري» has no line for 21 of them and 10.3 for 306010006 — Cnslt26 (0) wins there, as the
+     * 2027 workbook's «عقد الأستشاري» (row 1257, no price) does.
+     */
+    public const CONSULTANT_2026_OFFICIAL_ZERO = [
+        '101000001', '101000002', '102000001', '102000002', '102000003', '102000006', '306010006',
+        '401000002', '401000003', '401000004', '401000005', '401000021', '401000022', '401000023', '401000024', '401000025',
+        '404000001', '404000002', '801000001', '801000002', '801000003', '900000001',
+    ];
+
+    /**
+     * The groups with no consultant (owner decision 2026-12-09 «القايمة الرسمية = صفر») for an item that has NO value in
+     * the year's official list: 2026 — survey 101 / 102, services 401, tests 404, distance 801, 900000001 (absent ones:
+     * 102000004, 102000005, 401000020, 404000003); 2021 (by the 2021 code) — the 17 lab items, survey 101 / 102,
+     * services 401, 801000001-4, 900000001. Any other item without a list value takes the year's rate (2021 12 %, 2026 8 %).
+     *
+     * @param array<string, mixed> $catalogItem
+     */
+    public static function isNoConsultantGroup(string $code, int $year, array $catalogItem = []): bool
+    {
+        $code = trim($code);
+        if (self::isNoSupervisionItem($catalogItem) || $code === '900000001' || preg_match('/^(101|102|401)/', $code) === 1) {
+            return true;
+        }
+        if ($year === 2021) {
+            return in_array($code, ['801000001', '801000002', '801000003', '801000004'], true);
+        }
+        return preg_match('/^(404|801)/', $code) === 1;
+    }
+
+    /**
+     * Whether a consultant price of 0 for this item on this order is the official value (and not «no price»): no consultant
+     * on the order's contract, an explicit 2021 value (consultant_price_2021 is nullable, so 0 is deliberate) or a 2021
+     * no-consultant group, a 2026 explicit 0 of the official list (CONSULTANT_2026_OFFICIAL_ZERO) or a 2026 no-consultant
+     * group. Used by the catalog-change repricer, which otherwise reads a 0 consultant price as «not priced».
+     *
+     * @param array<string, mixed> $catalogItem
+     * @param array<string, mixed> $order
+     */
+    public static function isConsultantZeroByRule(array $catalogItem, array $order): bool
+    {
+        if (!self::hasConsultant($order)) {
+            return true;
+        }
+        $code = (string)($catalogItem['item_code'] ?? '');
+        if (self::detectPriceYear($order) === 2021) {
+            $code21 = trim((string)($catalogItem['code_2021'] ?? '')) !== '' ? (string)$catalogItem['code_2021'] : $code;
+            return (isset($catalogItem['consultant_price_2021']) && $catalogItem['consultant_price_2021'] !== null && (float)$catalogItem['consultant_price_2021'] == 0.0)
+                || self::isNoConsultantGroup($code21, 2021, $catalogItem);
+        }
+        return in_array($code, self::CONSULTANT_2026_OFFICIAL_ZERO, true) || self::isNoConsultantGroup($code, 2026, $catalogItem);
+    }
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -163,8 +218,9 @@ final class CatalogRepository
      * (backed by official contract consultant rate tables).
      * «كل أمر بعقده» (docs/audit_102000003_prices_2026-12-09.md): a 2021 order takes the 2021 columns ONLY — never the
      * 2026 consultant price. The consultant price is a percentage of the contractor price (owner 2026-12-09): a 2021
-     * item without consultant_price_2021 (no line in Cnslt21) = CONSULTANT_RATE_2021 × price_2021, a lab item 0
-     * (isNoSupervisionItem: lab + 2026 test items); no 2021 contractor price = NULL (unpriced). Never the contractor price.
+     * item without consultant_price_2021 (no line in Cnslt21) = CONSULTANT_RATE_2021 × price_2021, except the no-consultant
+     * groups = 0 (isNoConsultantGroup: lab, survey 101 / 102, services 401, 801000001-4, 900000001 — owner «القايمة الرسمية
+     * = صفر»); no 2021 contractor price = NULL (unpriced). Never the contractor price.
      * 4 decimals (contract_items.consultant_price is DECIMAL(14,4) since migration 038: 301010310 = 0.075).
      *
      * @param array<string, mixed> $catalogItem
@@ -183,7 +239,8 @@ final class CatalogRepository
             if (!isset($catalogItem['price_2021']) || $catalogItem['price_2021'] === null) {
                 return null;
             }
-            return self::isNoSupervisionItem($catalogItem) ? 0.0 : round(self::CONSULTANT_RATE_2021 * (float)$catalogItem['price_2021'], 4);
+            $code21 = trim((string)($catalogItem['code_2021'] ?? '')) !== '' ? (string)$catalogItem['code_2021'] : (string)($catalogItem['item_code'] ?? '');
+            return self::isNoConsultantGroup($code21, 2021, $catalogItem) ? 0.0 : round(self::CONSULTANT_RATE_2021 * (float)$catalogItem['price_2021'], 4);
         }
         if (isset($catalogItem['consultant_price']) && $catalogItem['consultant_price'] !== null) {
             return round((float)$catalogItem['consultant_price'], 4);

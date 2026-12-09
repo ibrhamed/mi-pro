@@ -3039,7 +3039,7 @@ $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id 
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
 // 172 = 1,150,702.74 / 78,135.56 (after 031) + the three lines of migration 032 (owner 2026-12-08 «Apply all three»,
 // docs/RECON_172_2026-12-08.md: 891.00 / 72.90 + 384.00 / 28.80 + 5,784.00 / 429.60 at the catalog prices)
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 77056.86) < 0.005
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 76916.86) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3049,7 +3049,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 115
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing, 031 sketch push archived, 032 three owner lines): 172 = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80); 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing, 031 sketch push archived, 032 three owner lines): 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3096,9 +3096,9 @@ foreach ($amSugg as $amS) {
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 // 1,157,761.74 / 78,666.86 = 1,150,702.74 / 78,135.56 + the three owner lines of migration 032 (owner 2026-12-08)
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1157761.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 77056.86) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1157761.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 76916.86) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80) after 032) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) after 032) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3562,8 +3562,8 @@ assertTrue(array_column($auRows, 'item_code') === ['102000002', '304010201', '30
     && (float)$auBy['308010101']['quantity'] === 32.0 && (int)$auBy['308010101']['contract_item_id'] === 453 && (float)$auBy['308010101']['contractor_unit_price'] === 336.0 && (float)$auBy['308010101']['consultant_unit_price'] === 26.4
     && (float)$auBy['102000002']['quantity'] === 50.0 && str_starts_with((string)$auBy['102000002']['source_ref'], 'owner_decision_b007')
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '025' AND original_id IN (2375, 2376)")->fetchColumn() === 2
-    && abs((float)$auTot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$auTot['consultant_total'] - 77056.86) < 0.005,
-    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added by 025 (×81 by 032), 172 = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80) with 026 / 031 / 032 (' . json_encode([$auRows, $auTot]) . ')');
+    && abs((float)$auTot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$auTot['consultant_total'] - 76916.86) < 0.005,
+    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added by 025 (×81 by 032), 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) with 026 / 031 / 032 (' . json_encode([$auRows, $auTot]) . ')');
 $auOut = [];
 $auCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/025_b007_order172_missing_items.php') . ' --dry-run 2>&1', $auOut, $auCode);
@@ -4110,9 +4110,9 @@ foreach ($ay032 as $x) {
 $ay172Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 assertTrue($ay032Ok && array_map('floatval', array_column($ay032, 'quantity', 'item_code')) === ['304010201' => 81.0, '304010203' => 48.0, '305020407' => 12.0]
     && abs((float)$ay172Tot['contractor_total'] - (1150702.74 + $ay032Sum[0])) < 0.005 && abs((float)$ay172Tot['consultant_total'] - (78135.56 + $ay032Sum[1])) < 0.005
-    && abs((float)$ay172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ay172Tot['consultant_total'] - 77056.86) < 0.005
+    && abs((float)$ay172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ay172Tot['consultant_total'] - 76916.86) < 0.005
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_032'")->fetchColumn() === 1,
-    'migration 032 (owner «Apply all three», RECON_172): 304010201 ×81, 304010203 ×48, 305020407 ×12 priced from the order\'s catalog rows, manual / user_reviewed / owner_decision_recon172; 172 = 1,150,702.74 + the three lines = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80) (' . json_encode([$ay032, $ay032Sum, $ay172Tot]) . ')');
+    'migration 032 (owner «Apply all three», RECON_172): 304010201 ×81, 304010203 ×48, 305020407 ×12 priced from the order\'s catalog rows, manual / user_reviewed / owner_decision_recon172; 172 = 1,150,702.74 + the three lines = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) (' . json_encode([$ay032, $ay032Sum, $ay172Tot]) . ')');
 
 foreach ([$ay2, $ay3, $ay4, $ay5] as $ayWo) {
     foreach (['wo_trench_rows_archive', 'wo_boq_items_archive', 'wo_materials_archive', 'wo_qty_calc_rows_archive'] as $ayT) {
@@ -5592,10 +5592,10 @@ $ba033Run = [];
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/033_restore_drawing_counts_save_order172.php') . ' 2>&1', $ba033Run, $ba033Code);
 $ba033Line = implode(' ', preg_grep('/MIGRATION 033/', $ba033Run) ?: $ba033Run);
 assertTrue(is_array($ba1157) && $ba1157['item_code'] === '305020102' && abs((float)$ba1157['quantity'] - 19.0) < 0.0005 && $ba1157['verification_state'] === 'user_reviewed'
-    && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 77056.86) < 0.005
+    && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 76916.86) < 0.005
     && $ba033Code === 0 && str_contains($ba033Line, 'changed=0') && str_contains($ba033Line, 'state=already')
     && $baState(172) == $ba033Before && $ba033EventsBefore > 0 && $ba033All() === $ba033EventsBefore,
-    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80); a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- (b) on 172 through the route: a zero save is refused with an Arabic message, nothing changes; the form has the box
 $baCk = tempnam(sys_get_temp_dir(), 'baCk_');

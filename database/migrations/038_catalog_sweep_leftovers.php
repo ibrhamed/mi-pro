@@ -18,6 +18,15 @@ declare(strict_types=1);
  *      (owner's lab rule — CatalogRepository::isNoSupervisionItem).
  *   ب5 data: 301010310 (319) consultant_price 0.08 → 0.075 and 801000005 (932) 0.13 → 0.128 («عقد الأستشاري» rows 297 / 894).
  *   ب10 the unit text of the 17 lab rows → EA (PriceList212.csv, every lab code = EA). Display only: no price, no order line.
+ *   «القايمة الرسمية = صفر» (owner decision 2026-12-09) — a sweep of the whole catalog against the official lists:
+ *      2026 consultant_price = Cnslt26.csv (an explicit 0 stays 0: the 22 items of CatalogRepository::CONSULTANT_2026_OFFICIAL_ZERO,
+ *      checked against the file), else «عقد الأستشاري», else 0 for the no-consultant groups (CatalogRepository::isNoConsultantGroup:
+ *      102000004 / 102000005 / 401000020 / 404000003), else 8 % (listed; none). 306010006: «عقد الأستشاري» row 402 = 10.3
+ *      but Cnslt26 = 0 and the 2027 workbook's «عقد الأستشاري» row 1257 has no price → 0 (the disagreement is in the source
+ *      text of the cell). 2021 consultant_price_2021 = Cnslt21 (sheet of the 2026 workbook, column F), else 0 for the groups
+ *      (lab, 101 / 102, 401, 801000001-4, 900000001), else 12 % × price_2021. A cell is written only while it holds what
+ *      037 left (8 % / the contractor price / the «عقد الأستشاري» value in 2026, 12 % × price_2021 in 2021), and the set of
+ *      changed rows must be exactly M038_ZERO_2026_IDS / M038_ZERO_2021_IDS — anything else = nothing written.
  *   Not touched (owner decision pending): the lab contractor_price of rows 1856-1872 and the lab lines of order 172.
  *
  * Orders: the lines of the re-priced rows (not the unit-only rows) on open orders go through the catalog-change repricer
@@ -47,7 +56,14 @@ $pdo = Database::connect($config['db']);
 $dryRun = in_array('--dry-run', $argv ?? [], true);
 $dbName = (string)$config['db']['name'];
 
-const M038_REASON = 'بقايا مسح الكتالوج بعد 037 (الجولة 4، 2026-12-09): بنود جديدة 2026 بلا سعر 2021، 611، بنود الاختبار 404 = صفر، دقة 4 أرقام للاستشاري، وحدة المختبر';
+const M038_REASON = 'بقايا مسح الكتالوج بعد 037 (الجولة 4، 2026-12-09): بنود جديدة 2026 بلا سعر 2021، 611، بنود الاختبار 404 = صفر، دقة 4 أرقام للاستشاري، وحدة المختبر، «القايمة الرسمية = صفر»';
+const M038_CNSLT26 = 'C:\\Users\\ibrha\\OneDrive\\horus-maqawelona-fresh\\csv_export\\Cnslt26.csv';
+const M038_CNSLT26_SHA256 = '3aeaf9b71c2144c94368ccb3ebbbf5102bf92c716442da84e5564658f055e0c1';
+const M038_BOOK27 = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\حساب كميات 2027.xlsx';
+const M038_BOOK27_SHA256 = '41e5003dd0a7aeb97474e25134f76d332860a29b89b59fa8fe67bca03d680dba';
+/** «القايمة الرسمية = صفر»: the rows whose consultant price the sweep sets to 0 (2026 / 2021) — exactly, else refused */
+const M038_ZERO_2026_IDS = [16, 17, 18, 19, 20, 21, 22, 23, 424, 622, 623, 624, 625, 640, 641, 642, 643, 644, 645, 928, 929, 930, 935];
+const M038_ZERO_2021_IDS = [16, 17, 18, 19, 20, 21, 22, 23, 622, 623, 624, 625, 626, 627, 628, 629, 630, 634, 635, 640, 641, 642, 643, 644, 928, 929, 930, 931, 935];
 const M038_PRICELIST = 'C:\\Users\\ibrha\\OneDrive\\horus-maqawelona-fresh\\csv_export\\PriceList212.csv';
 const M038_PRICELIST_SHA256 = '3866beea46b65d43f4c5154abd307ec01fa608d89a799b298f507a31fcc8485a';
 const M038_CONTRACT = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_عقد الكهرباء.xlsx';
@@ -113,8 +129,8 @@ $readPriceList = static function () use ($norm, $sha): array {
     fclose($fh);
     return $out;
 };
-/** @return array<int, array<string, string>> the wanted rows (real row numbers) of a named sheet: row => [column letter => value] */
-$readSheetRows = static function (string $file, string $sheet, array $rows): array {
+/** @return array<int, array<string, string>> the wanted rows (real row numbers; null = every row) of a named sheet: row => [column letter => value] */
+$readSheetRows = static function (string $file, string $sheet, ?array $rows): array {
     $zip = new ZipArchive();
     if ($zip->open($file) !== true) {
         throw new RuntimeException("cannot open {$file} — nothing written.");
@@ -151,7 +167,7 @@ $readSheetRows = static function (string $file, string $sheet, array $rows): arr
     }
     $xml = (string)$zip->getFromName($target);
     $zip->close();
-    $want = array_flip($rows);
+    $want = $rows === null ? null : array_flip($rows);
     $out = [];
     $x = new XMLReader();
     $x->XML($xml);
@@ -159,7 +175,7 @@ $readSheetRows = static function (string $file, string $sheet, array $rows): arr
     }
     while ($x->nodeType === XMLReader::ELEMENT && $x->localName === 'row') { // every <row> of sheetData, by its real number r
         $rn = (int)$x->getAttribute('r');
-        if (isset($want[$rn])) {
+        if ($want === null || isset($want[$rn])) {
             $row = simplexml_load_string($x->readOuterXml());
             $cells = [];
             foreach ($row->c as $c) {
@@ -311,7 +327,8 @@ try {
                 continue;
             }
             $snap[$id] = $c;
-            $srcRef = 'owner lab rule 2026-12-09 («بنود المختبر الاستشاري مش بياخد عليها نسبه»): 404000001-3 اختبارات (بور هول / مقاومة أرضية / مقاومة نوعية) = 0';
+            $srcRef = 'owner lab rule 2026-12-09 («بنود المختبر الاستشاري مش بياخد عليها نسبه»): 404000001-3 اختبارات (بور هول / مقاومة أرضية / مقاومة نوعية) = 0'
+                . ' · «القايمة الرسمية = صفر»: Cnslt26.csv 404000001-2 = 0 صريح، 404000003 مش في القائمة (مجموعة الاختبارات 404)';
             $want($id, 'consultant_price', $c['consultant_price'], round(CatalogRepository::CONSULTANT_RATE_2026_NO_LINE * (float)$c['contractor_price'], 2), 0.0, $srcRef);
             $want($id, 'consultant_price_2021', $c['consultant_price_2021'], null, 0.0, $srcRef);
         }
@@ -326,6 +343,128 @@ try {
             }
             $snap[$id] = $c;
             $want($id, 'consultant_price', $c['consultant_price'], round($v, 2), round($v, 4), "2026_حساب كميات عقد 2026 النهائي.xlsx «عقد الأستشاري» صف {$srcRow} عمود C = " . round($v, 4));
+        }
+        // «القايمة الرسمية = صفر» (owner decision 2026-12-09): the whole catalog against the official consultant lists
+        $sha(M038_CNSLT26, M038_CNSLT26_SHA256);
+        $c26 = [];
+        $fh = fopen(M038_CNSLT26, 'rb');
+        $rec = 0;
+        while (($cr = fgetcsv($fh, 0, ',', '"', '')) !== false) {
+            $rec++;
+            $code = trim((string)preg_replace('/^\xEF\xBB\xBF/', '', (string)($cr[0] ?? '')));
+            $v = str_replace(',', '', trim((string)end($cr)));
+            if (preg_match('/^\d{9}$/', $code) === 1 && is_numeric($v)) {
+                $c26[$code] = ['record' => $rec, 'value' => (float)$v];
+            }
+        }
+        fclose($fh);
+        if (count($c26) < 1000) {
+            throw new RuntimeException('Cnslt26.csv not as expected — nothing written.');
+        }
+        $s26 = [];
+        foreach ($readSheetRows(M038_BOOK26, 'عقد الأستشاري', null) as $rn => $x) {
+            $code = trim((string)($x['A'] ?? ''));
+            if (preg_match('/^\d{9}$/', $code) === 1 && is_numeric(trim((string)($x['C'] ?? '')))) {
+                $s26[$code] = ['row' => $rn, 'value' => round((float)$x['C'], 4)];
+            }
+        }
+        $c21 = [];
+        foreach ($readSheetRows(M038_BOOK26, 'Cnslt21', null) as $rn => $x) {
+            $code = trim((string)($x['A'] ?? ''));
+            if (preg_match('/^\d{9}$/', $code) === 1 && trim((string)($x['B'] ?? '')) !== 'Description' && is_numeric(trim((string)($x['F'] ?? '')))) {
+                $c21[$code] = ['row' => $rn, 'value' => round((float)$x['F'], 4)];
+            }
+        }
+        $sha(M038_BOOK27, M038_BOOK27_SHA256);
+        $b27 = $readSheetRows(M038_BOOK27, 'عقد الأستشاري', [1257])[1257] ?? [];
+        if (trim((string)($b27['A'] ?? '')) !== '306010006' || trim((string)($b27['C'] ?? '')) !== '' || count($s26) < 800 || count($c21) < 700) {
+            throw new RuntimeException('«عقد الأستشاري» / Cnslt21 / 2027 row 1257 not as expected — nothing written.');
+        }
+        $all = $pdo->query('SELECT * FROM contract_items WHERE is_active = 1 ORDER BY id FOR UPDATE')->fetchAll(PDO::FETCH_ASSOC);
+        $zeroCat = [];
+        foreach ($all as $c) {
+            if (isset($c26[(string)$c['item_code']]) && $c26[(string)$c['item_code']]['value'] == 0.0) {
+                $zeroCat[] = (string)$c['item_code'];
+            }
+        }
+        sort($zeroCat);
+        $zeroConst = CatalogRepository::CONSULTANT_2026_OFFICIAL_ZERO;
+        sort($zeroConst);
+        if ($zeroCat !== $zeroConst) {
+            $why[] = 'الأصفار الصريحة في Cnslt26.csv مش هي CONSULTANT_2026_OFFICIAL_ZERO (' . implode(',', array_diff($zeroCat, $zeroConst)) . ' / ' . implode(',', array_diff($zeroConst, $zeroCat)) . ')';
+        }
+        $sweep26 = [];
+        $sweep21 = [];
+        foreach ($all as $c) {
+            $id = (int)$c['id'];
+            $code = (string)$c['item_code'];
+            // 2026 (a 2021-only lab row is not a 2026 item)
+            $is26 = !CatalogRepository::isLabItem($c) && (isset($c26[$code]) || isset($s26[$code]) || (float)$c['contractor_price'] > 0);
+            if ($is26 && !isset($plan[$id]['consultant_price'])) {
+                $l = $s26[$code] ?? null;
+                $lTxt = $l === null ? 'لا سطر في «عقد الأستشاري»' : "«عقد الأستشاري» صف {$l['row']} = " . $l['value'];
+                if (isset($c26[$code])) {
+                    $new = round($c26[$code]['value'], 4);
+                    if ($l !== null && !$eq($l['value'], $new) && $new != 0.0) {
+                        $why[] = "{$code}: Cnslt26 = {$new} و«عقد الأستشاري» = {$l['value']} (تعارض بقيمة مش صفر)";
+                        continue;
+                    }
+                    $srcRef = "Cnslt26.csv record {$c26[$code]['record']} = {$new} · {$lTxt}"
+                        . ($l !== null && !$eq($l['value'], $new) ? ' (Cnslt26 = 0 يحكم، و«حساب كميات 2027.xlsx» «عقد الأستشاري» صف 1257 بلا سعر)' : '')
+                        . ($new == 0.0 ? ' — «القايمة الرسمية = صفر» (المالك 2026-12-09)' : '');
+                } elseif ($l !== null) {
+                    $new = $l['value'];
+                    $srcRef = $lTxt . ' (مش في Cnslt26.csv)';
+                } elseif (CatalogRepository::isNoConsultantGroup($code, 2026, $c)) {
+                    $new = 0.0;
+                    $srcRef = 'مش في Cnslt26.csv ولا «عقد الأستشاري»، ومن مجموعات بلا استشاري (101/102 مسح، 401 خدمات، 404 اختبارات، 801 مسافة، 900000001) = 0 — «القايمة الرسمية = صفر» (المالك 2026-12-09)';
+                } else {
+                    $new = round(CatalogRepository::CONSULTANT_RATE_2026_NO_LINE * (float)$c['contractor_price'], 2);
+                    $srcRef = 'مش في Cnslt26.csv ولا «عقد الأستشاري»: 8% × سعر المقاول 2026';
+                    $r['notes'][] = "بند 2026 مش في القايمة الرسمية وخارج مجموعات الصفر: صف {$id} ({$code}) = 8% × {$c['contractor_price']} = {$new}.";
+                }
+                if (!$eq($c['consultant_price'], $new)) {
+                    $old037 = array_filter([$l['value'] ?? null, round(CatalogRepository::CONSULTANT_RATE_2026_NO_LINE * (float)$c['contractor_price'], 2), (float)$c['contractor_price']],
+                        static fn($v): bool => $v !== null && $eq($c['consultant_price'], $v, 0.005));
+                    if ($old037 === []) {
+                        $why[] = "صف {$id} ({$code}): consultant_price الحالي {$c['consultant_price']} مش قيمة 037 ولا {$new}";
+                        continue;
+                    }
+                    $snap[$id] ??= $c;
+                    $plan[$id]['consultant_price'] = [(float)$c['consultant_price'], $new, $srcRef];
+                    $sweep26[] = $id;
+                }
+            }
+            // 2021: the effective price_2021 (after this migration's own changes above)
+            $p21 = isset($plan[$id]) && array_key_exists('price_2021', $plan[$id]) ? $plan[$id]['price_2021'][1] : $c['price_2021'];
+            if ($p21 !== null && !isset($plan[$id]['consultant_price_2021'])) {
+                $k = trim((string)($c['code_2021'] ?? '')) !== '' ? (string)$c['code_2021'] : $code;
+                if (isset($c21[$k])) {
+                    $new = $c21[$k]['value'];
+                    $srcRef = "2026_حساب كميات عقد 2026 النهائي.xlsx Cnslt21 صف {$c21[$k]['row']} عمود F = {$new}";
+                } elseif (CatalogRepository::isNoConsultantGroup($k, 2021, $c)) {
+                    $new = 0.0;
+                    $srcRef = "كود 2021 {$k} مش في Cnslt21، ومن مجموعات بلا استشاري (المختبر، 101/102 مسح، 401 خدمات، 801000001-4، 900000001) = 0 — «القايمة الرسمية = صفر» (المالك 2026-12-09)";
+                } else {
+                    $new = round(CatalogRepository::CONSULTANT_RATE_2021 * (float)$p21, 4);
+                    $srcRef = 'derived: 12% × contractor 2021';
+                }
+                $cur = $c['consultant_price_2021'];
+                if ($cur === null || !$eq($cur, $new)) {
+                    if ($cur !== null && !$eq($cur, round(CatalogRepository::CONSULTANT_RATE_2021 * (float)$p21, 4), 0.005)) {
+                        $why[] = "صف {$id} ({$code} ← 2021 {$k}): consultant_price_2021 الحالي {$cur} مش قيمة 037 (12%) ولا {$new}";
+                        continue;
+                    }
+                    $snap[$id] ??= $c;
+                    $plan[$id]['consultant_price_2021'] = [$cur === null ? null : (float)$cur, $new, $srcRef];
+                    $sweep21[] = $id;
+                }
+            }
+        }
+        sort($sweep26);
+        sort($sweep21);
+        if ($why === [] && ($sweep26 !== M038_ZERO_2026_IDS || $sweep21 !== M038_ZERO_2021_IDS)) {
+            $why[] = 'صفوف «القايمة الرسمية = صفر» مش المتوقعة: 2026 [' . implode(',', $sweep26) . '] و2021 [' . implode(',', $sweep21) . ']';
         }
         // ب10 lab unit text = PriceList212 (display only)
         foreach ($pdo->query('SELECT * FROM contract_items WHERE category = ' . $pdo->quote(CatalogRepository::LAB_CATEGORY) . ' ORDER BY id FOR UPDATE')->fetchAll(PDO::FETCH_ASSOC) as $c) {
