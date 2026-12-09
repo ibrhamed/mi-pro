@@ -52,6 +52,12 @@ final class SiteQuestionService
         ['Q-08B', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية من «الألياف الزجاجية» (فايبر)؟', '308010102', '307010102', 'EA', '430,441,450,460', 'تُعرف من نوع الكبينة في صرفية SAP (GLASS / FIBER / GRP) وصور الموقع — الكبائن الحديدية لها السؤال Q-08. اختياري، وبيبقى إلزامي لو صرفية SAP فيها كبينة فايبر', 'pillars_fiber', 1, 81],
         ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
         ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
+        // B2 item 5 (owner 2026-12-08 «اعتمد السبعة», decision 7): one station classifier (stationKind) — a unit substation
+        // above 1000 kVA (1250 / 1500 kVA, 1.25 / 1.5 MVA) has its own item (contract list: 308020204 «تركيب محطة وحدة
+        // >1000<=1500ك.ف.أ», 2021 309020204); a «TRANSFORMER / محول / PACKAGE SUB» issue that is not a TFMR,U/S unit
+        // substation has NO item until a source names it — the engineer answers what was installed (Q-10C, answer only).
+        ['Q-10B', 'هل تم تركيب محطة وحدة أكبر من 1000 حتى 1500 ك.ف.أ؟', '309020204', '308020204', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP (TFMR,U/S أو UNIT SUB بقدرة 1250/1500 ك.ف.أ = 1.25/1.5MVA) ومحضر تسليم المحطة — المحطات ≤1000 ك.ف.أ لها السؤال Q-10. اختياري، وبيبقى إلزامي لو الصرفية فيها محطة كبيرة', 'station_large', 1, 101],
+        ['Q-10C', 'صرفية SAP فيها محول / محطة نوعها مش واضح (TRANSFORMER / محول / PACKAGE SUB): اتركّب في الموقع؟', '', '', 'EA', '*', 'مش محطة وحدة TFMR,U/S ولا محول أرضي معروف المادة — ما لوش بند تعاقدي لحد ما يجي مصدر (قرار المالك 2026-12-08 رقم 7). الإجابة بتتسجل بس، والبند (محطة وحدة / محول أرضي 308020201/202) يتضاف يدوي بعد التأكد. بيبقى إلزامي لو الصرفية فيها المادة دي', 'station_unknown', 1, 102],
         ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
         // Q-12 / Q-12B (owner 2026-12-07): two contract items — ground equipment (stations / RMU) and distribution panels.
         ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المحطات ووحدات RMU ونموذج قياس المقاومة SEC-08 (<5 أوم) — تأريض لوحات التوزيع له السؤال Q-12B', 'equipment_total', 1, 120],
@@ -65,7 +71,42 @@ final class SiteQuestionService
      * cabinet, Q-03B when SAP issues LV cable, Q-12B when SAP or the sketch shows a distribution cabinet. Without evidence they stay
      * optional (non-blocking).
      */
-    public const EVIDENCE_GATED_SOURCES = ['pillars_fiber', 'lv_cable', 'panel_earthing'];
+    public const EVIDENCE_GATED_SOURCES = ['pillars_fiber', 'lv_cable', 'panel_earthing', 'station_large', 'station_unknown'];
+
+    /**
+     * default_source values of questions WITHOUT a contract item that still block approval when the order's own evidence
+     * points to them (B2 item 5, owner decision 7): an unclassified transformer / package substation in the SAP issue must
+     * be answered by the engineer — the answer is recorded only (TrenchCalcEngine::saveSiteAnswer, P0-2 «بدون بند تعاقدي»).
+     */
+    public const NO_ITEM_EVIDENCE_BLOCKING_SOURCES = ['station_unknown'];
+
+    /** stationKind() results */
+    public const STATION_UNIT_SMALL = 'unit_small';
+    public const STATION_UNIT_LARGE = 'unit_large';
+    public const STATION_UNKNOWN = 'unknown';
+
+    /**
+     * B2 item 5 — the ONE classifier of a station material (SAP description, upper-case), for the site questions
+     * (Q-10 / Q-10B / Q-10C / Q-12), the suggestions (SmartSuggestionEngine::isStationMaterial) and RulesEngine V-42:
+     *  - unit_small: a unit substation «TFMR,U/S,…» / «TFMR,UNIT SUB,…» up to 1000 kVA → 308020203 (2021 309020203);
+     *  - unit_large: the same above 1000 kVA (SmartSuggestionEngine::isLargeStation: 1250 / 1500 kVA, 1.25 / 1.5 MVA)
+     *    → 308020204 (2021 309020204);
+     *  - unknown: «TRANSFORMER» / «محول» / «PACKAGE SUB» that is not a unit substation → no item (owner decision 7:
+     *    a question to the engineer until a source names the item; the SEC materials catalog has no ground-transformer
+     *    form for 308020201/202);
+     *  - null: not a station — the other «TFMR» lines of the SEC materials catalog (current transformers CT / CUR, pole
+     *    transformers PF / PL, the mounting channel «TFMR MTG») and everything else.
+     */
+    public static function stationKind(string $descUpper): ?string
+    {
+        if (preg_match('#\bTFMR,\s*(U/S|UNIT SUB)#', $descUpper) === 1) {
+            return SmartSuggestionEngine::isLargeStation($descUpper) ? self::STATION_UNIT_LARGE : self::STATION_UNIT_SMALL;
+        }
+        if (str_contains($descUpper, 'TRANSFORMER') || str_contains($descUpper, 'PACKAGE SUB') || str_contains($descUpper, 'محول')) {
+            return self::STATION_UNKNOWN;
+        }
+        return null;
+    }
 
     public function seedDefaultQuestions(): int
     {
@@ -194,7 +235,9 @@ final class SiteQuestionService
         $pillarsMat = 0.0;
         $pillarsFiberMat = 0.0;
         $rmuMat = 0.0;
-        $stationMat = 0.0;
+        $stationMat = 0.0;      // unit substations ≤1000 kVA (Q-10)
+        $stationLargeMat = 0.0; // unit substations >1000 ≤1500 kVA (Q-10B)
+        $stationUnknown = [];   // material code => net qty of unclassified transformers / package substations (Q-10C)
         $mvSingleM = 0.0;
         $lvCableM = 0.0;
         foreach (ExcelParserService::withPlannedEstimate($materials) as $m) { // م-5
@@ -213,8 +256,16 @@ final class SiteQuestionService
             if (SmartSuggestionEngine::isRmuMaterial($desc)) {
                 $rmuMat += $net;
             }
-            if (SmartSuggestionEngine::isStationMaterial($desc)) {
-                $stationMat += $net;
+            switch (self::stationKind($desc)) { // B2 item 5: the one station classifier
+                case self::STATION_UNIT_SMALL:
+                    $stationMat += $net;
+                    break;
+                case self::STATION_UNIT_LARGE:
+                    $stationLargeMat += $net;
+                    break;
+                case self::STATION_UNKNOWN:
+                    $stationUnknown[$mc] = ($stationUnknown[$mc] ?? 0.0) + $net;
+                    break;
             }
             if ($mc === '8113005') {
                 $mvSingleM += $net;
@@ -244,7 +295,9 @@ final class SiteQuestionService
         // one ground-equipment earthing covers the equipment standing in one place (309020001: «equipment or equipments inside
         // inset/room»; owner 2026-12-07: 9 for 9 RMUs + 9 transformers) = the larger count, never the sum.
         // Distribution cabinets are earthed under their own item (Q-12B)
-        $equipTotal = max($rmuMat, $stationMat);
+        // (stations = unit substations of both sizes; an unclassified transformer is not counted until the engineer answers Q-10C)
+        $equipTotal = max($rmuMat, $stationMat + $stationLargeMat);
+        $stationUnknownQty = array_sum($stationUnknown);
 
         $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
         $result = [];
@@ -320,7 +373,28 @@ final class SiteQuestionService
                     if ($stationMat > 0) {
                         $suggestedQty = $stationMat;
                         $suggestedTier = 'B';
-                        $suggestedBasis = "من صرفية المواد SAP ({$stationMat} محطة/محول)";
+                        $suggestedBasis = "من صرفية المواد SAP ({$stationMat} محطة وحدة ≤1000 ك.ف.أ)";
+                    }
+                    break;
+                case 'station_large':
+                    if ($stationLargeMat > 0) {
+                        $suggestedQty = $stationLargeMat;
+                        $suggestedTier = 'B';
+                        $suggestedBasis = "من صرفية المواد SAP ({$stationLargeMat} محطة وحدة >1000 ك.ف.أ)";
+                        $evidence = "صرفية SAP فيها {$stationLargeMat} محطة وحدة أكبر من 1000 ك.ف.أ";
+                    }
+                    break;
+                case 'station_unknown':
+                    // tier C: the quantity is the issue, not what was installed — never auto-accepted
+                    if ($stationUnknownQty > 0) {
+                        $suggestedQty = $stationUnknownQty;
+                        $suggestedTier = 'C';
+                        $mats = [];
+                        foreach ($stationUnknown as $uMc => $uNet) {
+                            $mats[] = $uMc . ' ×' . $uNet;
+                        }
+                        $suggestedBasis = 'مادة محول/محطة مش متصنفة في صرفية SAP (' . implode('، ', $mats) . ') — من غير بند لحد ما يجي مصدر';
+                        $evidence = 'صرفية SAP فيها محول/محطة نوعها مش واضح: ' . implode('، ', $mats);
                     }
                     break;
                 case 'mv_single':
@@ -365,7 +439,8 @@ final class SiteQuestionService
             $gated = in_array((string)$q['default_source'], self::EVIDENCE_GATED_SOURCES, true);
 
             $saved = $savedAnswers[$qid] ?? null;
-            $blocking = $hasItem && (!$gated || $evidence !== null);
+            $blocking = ($hasItem && (!$gated || $evidence !== null))
+                || (in_array((string)$q['default_source'], self::NO_ITEM_EVIDENCE_BLOCKING_SOURCES, true) && $evidence !== null);
             // If item is already present in BOQ and not yet answered, treat as suggested from BOQ
             $alreadyInBoq = isset($boqCodes[$itemCode]) && $boqCodes[$itemCode] > 0;
             if ($alreadyInBoq && $suggestedQty === null) {

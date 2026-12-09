@@ -109,15 +109,17 @@ final class BoqPreparationService
 
     /**
      * The suggestions auto-prepare may stage by itself: never a derived supplementary rule (suggest_only — L1 / L2 / L3 /
-     * P1 / M2 / D1 / T2, docs/supplementary_rules_derivation_2026-12-09.md: «suggestions only, never auto-written») and
-     * never a card without a quantity (M2 site question). A person still applies them with one click.
+     * P1 / M2 / D1 / T2, docs/supplementary_rules_derivation_2026-12-09.md: «suggestions only, never auto-written»), never
+     * a card without a quantity (M2 site question), and never a card from an unconfirmed material link (B2 item 7 rule A,
+     * owner 2026-12-08: a «proposed» / «conflict» link = tier C, `link_unconfirmed`). A person still applies them with one click.
      *
      * @param list<array<string, mixed>> $suggestions
      * @return list<array<string, mixed>>
      */
     public static function stageable(array $suggestions): array
     {
-        return array_values(array_filter($suggestions, static fn(array $s): bool => empty($s['suggest_only']) && (float)($s['quantity'] ?? 0) > 0));
+        return array_values(array_filter($suggestions, static fn(array $s): bool => empty($s['suggest_only']) && empty($s['link_unconfirmed'])
+            && (float)($s['quantity'] ?? 0) > 0));
     }
 
     /**

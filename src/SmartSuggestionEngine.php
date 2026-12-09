@@ -77,6 +77,121 @@ final class SmartSuggestionEngine
     ];
 
     /**
+     * B2 item 7 rule B (owner 2026-12-08 «اعتمد السبعة»): alternatives for the SAME kit — one is installed instead of the
+     * other, never both. 305020405 = single-core 15 kV straight / right-angle termination, 305020407 = elbow termination
+     * per phase. Listed by code on purpose: a prefix family («3050204*») would also block 305020401 / 305020402, which sit
+     * on order 172 (18 + 18) for two different materials.
+     */
+    public const REPLACEMENT_SETS = [
+        ['305020405', '305020407'],
+    ];
+
+    /**
+     * Rule B: the alternatives of $code (REPLACEMENT_SETS) already on the order, code => quantity ([] = none).
+     *
+     * @param array<string, mixed> $existingCodes item code (upper case) => quantity on the order
+     * @return array<string, float>
+     */
+    public static function replacementOnOrder(string $code, array $existingCodes): array
+    {
+        $code = strtoupper(trim($code));
+        $out = [];
+        foreach (self::REPLACEMENT_SETS as $set) {
+            if (!in_array($code, $set, true)) {
+                continue;
+            }
+            foreach ($set as $alt) {
+                if ($alt !== $code && isset($existingCodes[$alt])) {
+                    $out[$alt] = (float)$existingCodes[$alt];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * B2 item 7 rule B — the lines of RulesEngine D-12D: an issued material whose item has an alternative of the same kit
+     * on the order (and not the item itself) with a different quantity → the alternative stays (rule B: never suggested on
+     * top of it), the difference is shown. The material's item = its active links when the links switch is on, else its
+     * proposed links when it has no active row, else the code map (MATERIAL_TO_BOQ_MAP) — the same order as
+     * buildSuggestions. Materials are summed by code without leading zeros. (No «link not settled» line: owner 2026-12-09
+     * «كل مادة ليها بند تنفيذ» — a material is never reported as having no item.)
+     *
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return list<string>
+     */
+    public static function materialLinkAlerts(MaterialLinkRepository $links, array $materials, array $boqItems, int $priceYear, string $woType): array
+    {
+        $onOrder = [];
+        foreach ($boqItems as $b) {
+            $bc = strtoupper(trim((string)($b['item_code'] ?? '')));
+            $onOrder[$bc] = round(($onOrder[$bc] ?? 0.0) + (float)($b['quantity'] ?? 0), 3);
+        }
+        $netByCode = [];
+        foreach ($materials as $m) {
+            $norm = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+            if ($norm !== '') {
+                $netByCode[$norm] = ($netByCode[$norm] ?? 0.0)
+                    + (float)($m['net_qty'] ?? ((float)($m['disbursed_qty'] ?? 0) - (float)($m['returned_qty'] ?? 0)));
+            }
+        }
+        $n = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+        $out = [];
+        foreach ($netByCode as $norm => $net) {
+            $norm = (string)$norm;
+            if ($net <= 0) {
+                continue;
+            }
+            $state = $links->linkState($norm, $priceYear, $woType);
+            $targets = []; // item code => quantity
+            if ($state['active'] !== [] && self::$useMaterialLinks) {
+                $use = $state['active'];
+            } elseif ($state['active'] === [] && $state['proposed'] !== []) {
+                $use = $state['proposed'];
+            } else {
+                $use = [];
+                if (($state['active'] !== [] || !$state['decided'] || $state['conflict'] !== []) && isset(self::MATERIAL_TO_BOQ_MAP[$norm])
+                    && !in_array($woType, self::MATERIAL_TO_BOQ_MAP[$norm]['exclude_wo_types'] ?? [], true)) {
+                    $targets[self::MATERIAL_TO_BOQ_MAP[$norm]['boq_code']] = round($net, 3);
+                }
+            }
+            foreach ($use as $r) {
+                $ic = strtoupper(trim((string)$r['item_code']));
+                $mult = (float)($r['qty_multiplier'] ?? 1.0);
+                if ($ic !== '' && $ic !== 'NONE') {
+                    $targets[$ic] = round($net * ($mult > 0 ? $mult : 1.0), 3);
+                }
+            }
+            foreach ($targets as $ic => $q) {
+                if (isset($onOrder[(string)$ic])) {
+                    continue;
+                }
+                $alts = self::replacementOnOrder((string)$ic, $onOrder);
+                $altQty = array_sum($alts);
+                if ($alts !== [] && abs($altQty - $q) > 0.0005) {
+                    $out[] = "مادة {$norm} × {$n($net)} ← {$ic}، والأمر فيه "
+                        . implode(' + ', array_map(static fn(int|string $a, float $v): string => "{$a} × {$n($v)}", array_keys($alts), $alts))
+                        . ' (بديل لنفس الطقم): الفرق ' . $n($q - $altQty);
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * B2 item 4 (owner 2026-12-08 decision 5, rule R2 MASTER_PROMPT §146 / RN-038): LV terminations 305010301 of a METERS
+     * order (template lv_service_402: types 401 / 402 / 801) = the ends connected IN the order, per cable: the cabinet end
+     * (the cable is laid here: 402) — from the one formula TrenchCalcEngine::lvTerminationsExpected — + the meter end
+     * (always connected in a meters order). 402 (laid from the cabinet) = 2 per cable · 401 / 801 (cable not laid here) = 1.
+     */
+    public static function meterOrderLvTerminations(int $cables, bool $laidHere): int
+    {
+        $cables = max(0, $cables);
+        return TrenchCalcEngine::lvTerminationsExpected($laidHere ? $cables : 0, 0, 0, 0)['305010301'] + $cables;
+    }
+
+    /**
      * SEC YSMS0H9 MAT GROUP (كود المجموعة) -> Default Execution BOQ Code Fallback Map.
      * Enables mapping even previously unseen SAP material codes via their SEC MAT GROUP prefix!
      *
@@ -276,8 +391,10 @@ final class SmartSuggestionEngine
      */
     public static function isStationMaterial(string $descUpper): bool
     {
-        return preg_match('#\bTFMR,\s*(U/S|UNIT SUB)#', $descUpper) === 1
-            || str_contains($descUpper, 'TRANSFORMER') || str_contains($descUpper, 'PACKAGE SUB') || str_contains($descUpper, 'محول');
+        // B2 item 5 (owner decision 7): the ONE classifier SiteQuestionService::stationKind — only a unit substation (≤1000
+        // or >1000 kVA) is a station with an item; «TRANSFORMER» / «محول» / «PACKAGE SUB» that is not «TFMR,U/S» gets no
+        // item (the engineer answers Q-10C)
+        return in_array(SiteQuestionService::stationKind($descUpper), [SiteQuestionService::STATION_UNIT_SMALL, SiteQuestionService::STATION_UNIT_LARGE], true);
     }
 
     /** A station above 1000 kVA (1250 / 1500 kVA, also written 1.25MVA / 1.5MVA) — it has its own installation item. */
@@ -819,10 +936,16 @@ final class SmartSuggestionEngine
             string $sourceId = 'S-01',
             string $tier = 'B',
             string $sourceRefLink = '',
-            array $rule = []
+            array $rule = [],
+            bool $unconfirmed = false
         ) use (&$candidates, $existingCodes, $typeStatsByCode): void {
             $code = strtoupper(trim($code));
             if ($qty <= 0 || isset($existingCodes[$code])) {
+                return;
+            }
+            // B2 item 7 rule B: an alternative of the same kit already on the order — the other one is not suggested
+            // (the difference is a warning, RulesEngine D-12D)
+            if (self::replacementOnOrder($code, $existingCodes) !== []) {
                 return;
             }
             if ($rule !== []) {
@@ -872,6 +995,13 @@ final class SmartSuggestionEngine
                     $candidates[$code]['reason'] .= ' + ' . $reason;
                 }
             }
+            // B2 item 7 rule A: a quantity from an unconfirmed material link (status «proposed» / «conflict» in
+            // material_item_links) keeps the whole card at tier C, applied by a click only — never staged automatically
+            // (BoqPreparationService::autoPrepare)
+            if ($unconfirmed || !empty($candidates[$code]['link_unconfirmed'])) {
+                $candidates[$code]['link_unconfirmed'] = true;
+                $candidates[$code]['confidence_tier'] = 'C';
+            }
         };
 
         // Merge order materials + central SAP matched movements (avoid duplicate material codes)
@@ -920,6 +1050,29 @@ final class SmartSuggestionEngine
                 }
             }
 
+            // B2 item 7 rule A (owner 2026-12-08): the links table decides before any fallback. A material with no active row:
+            // «proposed» → its proposed item at tier C, by a click only, never «ready»; «conflict» → the code map below, also
+            // at tier C by a click only (owner 2026-12-09 «كل مادة ليها بند تنفيذ»: the material keeps an item — no «no item»
+            // warning); any other non-retired row («unlinked») → the code map is not used. The code map is the fallback for
+            // a material with no non-retired row.
+            $linkState = $matLinkRepo->linkState($normCode, $priceYear, $woType);
+            $linkUnsettled = $linkState['active'] === [] && $linkState['conflict'] !== [];
+            if ($linkState['active'] === [] && $linkState['proposed'] !== []) {
+                foreach ($linkState['proposed'] as $pl) {
+                    $boqCode = trim((string)$pl['item_code']);
+                    if ($boqCode === '' || strtoupper($boqCode) === 'NONE') {
+                        continue;
+                    }
+                    $mult = (float)($pl['qty_multiplier'] ?? 1.0);
+                    $qtyVal = round($net * ($mult > 0 ? $mult : 1.0), 3);
+                    if (in_array($boqCode, ['305020402', '305020405', '305020407'], true)) {
+                        $mvTermCountFromSap += $qtyVal;
+                    }
+                    $addCandidate($boqCode, $qtyVal, 'ربط مادة مقترح مش مؤكد (درجة C — بضغطة بس)', "مادة {$mcStr} × {$qtyVal} ← {$boqCode} (ربط مقترح لسه ما اتأكدش في جدول ربط المواد)", 'sap', 'S-01', 'C', '?tab=materials', [], true);
+                }
+                continue;
+            }
+
             // 1A-0. Data-driven DB table `material_item_links` (DB-1) — falls back cleanly to MATERIAL_TO_BOQ_MAP
             $dbLinks = self::$useMaterialLinks ? $matLinkRepo->findActiveLinks($normCode, $priceYear, $woType) : [];
             if ($dbLinks !== []) {
@@ -944,7 +1097,8 @@ final class SmartSuggestionEngine
             }
 
             // 1A. Official SEC Handbook §6 Exact Material-Code Mapping (S-01 / S-11) — fallback when DB table absent
-            if (isset(self::MATERIAL_TO_BOQ_MAP[$normCode])) {
+            // (an active row with the links switch off keeps the map: the table drives the codes only once it is on)
+            if (isset(self::MATERIAL_TO_BOQ_MAP[$normCode]) && ($linkState['active'] !== [] || !$linkState['decided'] || $linkUnsettled)) {
                 $mapEntry = self::MATERIAL_TO_BOQ_MAP[$normCode];
                 $excludedTypes = $mapEntry['exclude_wo_types'] ?? [];
                 if (in_array($woType, $excludedTypes, true)) {
@@ -958,10 +1112,12 @@ final class SmartSuggestionEngine
                 if ($boqCode === '304010201' || $boqCode === '304010202') {
                     $hasMv3Core = true;
                 }
-                if ($boqCode === '305020402' || $boqCode === '305020405') {
+                if ($boqCode === '305020402' || $boqCode === '305020405' || $boqCode === '305020407') {
                     $mvTermCountFromSap += $net;
                 }
-                $addCandidate($boqCode, $net, 'ربط رسمي من كشف المواد (SAP)', "مادة {$mcStr} × {$net} ← {$mapEntry['label']} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $net));
+                $addCandidate($boqCode, $net, $linkUnsettled ? 'ربط مادة مش محسوم (درجة C — بضغطة بس)' : 'ربط رسمي من كشف المواد (SAP)',
+                    "مادة {$mcStr} × {$net} ← {$mapEntry['label']} ({$boqCode})" . ($linkUnsettled ? ' (ربط المادة في جدول ربط المواد لسه مش محسوم)' : ''),
+                    'sap', $srcId, $linkUnsettled ? 'C' : 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $net), $linkUnsettled);
                 continue;
             }
 
@@ -1296,6 +1452,7 @@ final class SmartSuggestionEngine
                 'source_ref_link'       => $cand['source_ref_link'],
                 'source_hash'           => $sourceHash,
                 'small_sample_badge'    => str_contains((string)$cand['category'], 'عينة صغيرة'),
+                'link_unconfirmed'      => !empty($cand['link_unconfirmed']),
             ] + self::ruleFields($cand['rule'] ?? []);
         }
 
@@ -1505,14 +1662,18 @@ final class SmartSuggestionEngine
             $itemsToAdd[] = [$vlfCode, (float)$mvCount, "اختبار موجة VLF مطابق لعدد المسارات ({$mvCount} — عقد {$priceYear})"];
             $itemsToAdd[] = [$pdCode, (float)$mvCount, "اختبار تفريغ جزئي PD مطابق لعدد المسارات ({$mvCount} — عقد {$priceYear})"];
         } elseif ($scenario === 'lv_service_402') {
-            if (!in_array($woType, ['401', '801'], true)) {
+            $laidHere = !in_array($woType, ['401', '801'], true);
+            if ($laidHere) {
                 $itemsToAdd[] = ['304010101', round($lengthM * $lvCount, 2), "تمديد كابل ج.منخفض ({$lvCount} × {$lengthM}م)"];
             }
-            $itemsToAdd[] = ['305010301', (float)(2 * $lvCount), 'نهايات كابل ج.منخفض'];
+            // B2 item 4 (owner decision 5): 402 = 2 ends per cable, 401 / 801 = 1 (the meter end — the cable is not laid here)
+            $lvEnds = self::meterOrderLvTerminations($lvCount, $laidHere);
+            $itemsToAdd[] = ['305010301', (float)$lvEnds, 'نهايات كابل ج.منخفض (' . ($laidHere ? "{$lvCount} كابل × طرفين: الكبينة + العداد" : "{$lvCount} كابل × طرف العداد بس — الكابل مش ممدود في الأمر") . ')'];
             $itemsToAdd[] = ['102000003', 1.0, 'الرفع المساحي (GIS) للعداد'];
         } elseif ($scenario === 'lv_feeder_430') {
             $itemsToAdd[] = ['304010102', round($lengthM * $lvCount, 2), "تمديد كابل ج.منخفض 300مم² ({$lvCount} × {$lengthM}م)"];
-            $itemsToAdd[] = ['305010302', (float)(2 * $lvCount), 'نهايات كابل ج.منخفض أكبر من 185'];
+            // R2 / K-02: the one formula — a 300 feeder substation ↔ cabinet is connected at both ends
+            $itemsToAdd[] = ['305010302', (float)TrenchCalcEngine::lvTerminationsExpected(0, 0, $lvCount, 0)['305010302'], 'نهايات كابل ج.منخفض أكبر من 185'];
             if ($lengthM >= 150.0) {
                 $itemsToAdd[] = ['305010102', (float)$lvCount, 'وصلة كابل ج.منخفض أكبر من 185'];
             }

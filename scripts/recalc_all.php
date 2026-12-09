@@ -479,12 +479,14 @@ if ($res['catalog'] === []) {
 }
 if ($res['manual_kept'] !== []) {
     $L[] = '';
-    $L[] = '## بنود معدّلة يدوياً اتسابت زي ما هي (اليدوي يحكم — M3)';
+    $L[] = '## بنود معدّلة يدوياً أو متراجعة اتسابت زي ما هي (اليدوي يحكم — M3، والمتراجع — R-04 قرار المالك 1 على ب2؛ سنة العقد بتحدد الكود والسعر — ق-و)';
     $L[] = '';
-    $L[] = '| الأمر | البند (صف) | يدوي: كمية / سعر | المحرك: كمية / سعر | مختلف؟ |';
+    $L[] = '| الأمر | البند (صف) | المحفوظ (يدوي / متراجع): كمية / سعر | المحرك: كمية / سعر | مختلف؟ |';
     $L[] = '|---|---|---|---|---|';
     foreach ($res['manual_kept'] as $mk) {
-        $L[] = '| ' . $mk['wo_number'] . ' (#' . $mk['order_id'] . ') | `' . $mk['item_code'] . '` (#' . $mk['row_id'] . ') | ' . $mk['quantity'] . ' / ' . ($mk['contractor'] ?? '—')
+        $L[] = '| ' . $mk['wo_number'] . ' (#' . $mk['order_id'] . ') | `' . $mk['item_code'] . '` (#' . $mk['row_id'] . ')'
+            . (is_array($mk['year_realigned'] ?? null) ? ' — سنة العقد: كان `' . $mk['year_realigned']['from_code'] . '` بسعر ' . ($mk['year_realigned']['from_contractor'] ?? '—') : '')
+            . ' | ' . (($mk['kept_by'] ?? 'manual') === 'reviewed' ? 'متراجع ' : 'يدوي ') . $mk['quantity'] . ' / ' . ($mk['contractor'] ?? '—')
             . ' | ' . $mk['engine_quantity'] . ' / ' . ($mk['engine_contractor'] ?? '—') . ' | ' . ($mk['differs'] ? 'أيوه (V-47)' : 'لأ') . ' |';
     }
 }

@@ -814,10 +814,21 @@ final class RulesEngine
 
         // V-47 (M3 «اليدوي يحكم», RN-050 — warning): a generated BOQ row the user changed by hand is kept as it is by the
         // recalculation; the engine's value differs → shown here (the user decides)
+        // R-04 (owner decision 1, plan B2): the same for a generated row a person reviewed / approved
+        // (TrenchCalcEngine::isHumanDecidedBoqRow) — «متراجع»; ق-و: a kept row a contract-year change re-coded / re-priced
+        // (the year governs code and price, the person the quantity) is listed too
         $v47 = self::manualOverrideIssues($this->manualOverrides($workOrderId));
         if ($v47 !== [] && !isset($decidedRules['V-47'])) {
             $addFinding('V-47', 'warning', 'بند معدّل يدوياً والمحرك بيحسبه بقيمة تانية (اليدوي يحكم)',
-                implode(' · ', array_slice($v47, 0, 6)) . (count($v47) > 6 ? '…' : '') . '. اتساب زي ما المستخدم عدّله؛ راجعه في «بيان الأعمال».', 2);
+                implode(' · ', array_slice($v47, 0, 6)) . (count($v47) > 6 ? '…' : '') . '. اتساب زي ما المستخدم عدّله أو راجعه؛ راجعه في «بيان الأعمال».', 2);
+        }
+
+        // D-12D (B2 item 7 rule B, owner 2026-12-08): an item whose alternative of the same kit is on the order is not
+        // suggested (SmartSuggestionEngine::REPLACEMENT_SETS) — the quantity difference is shown here
+        $d12d = SmartSuggestionEngine::materialLinkAlerts(new MaterialLinkRepository($this->pdo), $materials, $boqItems, $priceYear, $woType);
+        if ($d12d !== [] && !isset($decidedRules['D-12D'])) {
+            $addFinding('D-12D', 'warning', 'بند بديل لنفس الطقم على الأمر بكمية تانية',
+                implode(' · ', array_slice($d12d, 0, 6)) . (count($d12d) > 6 ? '…' : '') . '. راجع بيان الأعمال.', 2);
         }
 
         // V-42 (RN-039 F-10, owner B-007 — blocks): issued equipment without its execution items, or issued cable without
@@ -1854,13 +1865,21 @@ final class RulesEngine
     {
         $boq = new BoqRepository($this->pdo);
         if ($boq->manualEditedRowIds($workOrderId) === []) {
-            return [];
+            // R-04 (owner decision 1, plan B2): a generated trench row a person decided is kept the same way
+            $gen = $this->pdo->prepare("SELECT verification_state, source_ref FROM wo_boq_items WHERE work_order_id = :wo AND source = 'rules' AND source_ref LIKE :pfx");
+            $gen->execute([':wo' => $workOrderId, ':pfx' => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%']);
+            if (array_filter($gen->fetchAll(PDO::FETCH_ASSOC), [TrenchCalcEngine::class, 'isHumanDecidedBoqRow']) === []) {
+                return [];
+            }
         }
         return (new TrenchCalcEngine($this->pdo, new CatalogRepository($this->pdo), $boq))->boqSyncPlan($workOrderId)['manual'];
     }
 
     /**
-     * V-47 lines (pure): «code: يدوي Q (سعر P) ← المحرك Q' (سعر P')» for each kept hand-edited row whose engine value differs.
+     * V-47 lines (pure): «code: يدوي Q (سعر P) ← المحرك Q' (سعر P')» for each kept hand-edited row whose engine value differs
+     * («متراجع» for a row kept because a person decided it — R-04, owner decision 1 on plan B2). ق-و: a kept row a
+     * contract-year change re-coded / re-priced — «code: سنة العقد غيّرت الكود والسعر (old سعر P ← code سعر P')، الكمية …
+     * Q اتسابت» — is listed even when its engine value is now the same.
      *
      * @param list<array<string, mixed>> $manual
      * @return list<string>
@@ -1870,10 +1889,18 @@ final class RulesEngine
         $n = static fn($v): string => $v === null ? '—' : rtrim(rtrim(number_format((float)$v, 3, '.', ','), '0'), '.');
         $out = [];
         foreach ($manual as $m) {
+            $who = ($m['kept_by'] ?? 'manual') === 'reviewed' ? 'متراجع' : 'يدوي';
+            $ry = $m['year_realigned'] ?? null;
+            if (is_array($ry)) {
+                $out[] = $m['item_code'] . ': سنة العقد غيّرت الكود والسعر (' . $ry['from_code'] . ' سعر ' . $n($ry['from_contractor']) . ' ← '
+                    . $m['item_code'] . ' سعر ' . $n($m['contractor']) . ')، الكمية (' . $who . ') ' . $n($m['quantity']) . ' اتسابت'
+                    . (!empty($m['differs']) ? ' ← المحرك ' . $n($m['engine_quantity']) . ' (سعر ' . $n($m['engine_contractor']) . ')' : '');
+                continue;
+            }
             if (empty($m['differs'])) {
                 continue;
             }
-            $out[] = $m['item_code'] . ': يدوي ' . $n($m['quantity']) . ' (سعر ' . $n($m['contractor']) . ') ← المحرك ' . $n($m['engine_quantity'])
+            $out[] = $m['item_code'] . ': ' . $who . ' ' . $n($m['quantity']) . ' (سعر ' . $n($m['contractor']) . ') ← المحرك ' . $n($m['engine_quantity'])
                 . ' (سعر ' . $n($m['engine_contractor']) . ')';
         }
         return $out;
@@ -2055,8 +2082,14 @@ final class RulesEngine
                 $kind = SmartSuggestionEngine::isFiberPillar($desc) ? 'pillar_fiber' : 'pillar_steel';
             } elseif (preg_match('#^(RMU,|[A-Z]{1,4}RMU,|SWGR,[^,]*RMU\b)#', $desc) === 1) {
                 $kind = 'rmu';
-            } elseif (preg_match('#^TFMR,\s*(U/S|UNIT SUB)#', $desc) === 1) {
-                $kind = SmartSuggestionEngine::isLargeStation($desc) ? 'station_large' : 'station';
+            } else {
+                // B2 item 5: the one station classifier (an unclassified TRANSFORMER / PACKAGE SUB has no item → no V-42;
+                // the engineer answers Q-10C)
+                $kind = match (SiteQuestionService::stationKind($desc)) {
+                    SiteQuestionService::STATION_UNIT_SMALL => 'station',
+                    SiteQuestionService::STATION_UNIT_LARGE => 'station_large',
+                    default => null,
+                };
             }
             if ($kind !== null) {
                 $units[$kind] = ($units[$kind] ?? 0.0) + $net;
