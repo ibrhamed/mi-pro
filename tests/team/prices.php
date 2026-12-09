@@ -198,4 +198,55 @@ sort($seen);
 check($seen === ['173:306020002:owner', '22696:306020002:owner'], 'T2: on the clone only 173 / 22696 carry a pair (306020002 × 301010308, owner), got ' . json_encode($seen));
 pass('T2', 'orders with a pair on the clone: 173 and 22696 (both the owner pair)');
 
+// ---------------------------------------------------------------------------------------------------------------
+// T3 — never a 2021 price on a row whose unit differs (row 610: 2026 310000032 «M» ← 2021 311000030 «EA»)
+// ---------------------------------------------------------------------------------------------------------------
+check(CatalogRepository::sameUnit('EA', 'العدد') && CatalogRepository::sameUnit(' ea ', 'EA') && CatalogRepository::sameUnit('م', 'M'), 'T3: unit aliases (العدد = EA, م = M)');
+check(!CatalogRepository::sameUnit('M', 'EA') && !CatalogRepository::sameUnit('ST', 'EA') && !CatalogRepository::sameUnit('M2', 'M') && !CatalogRepository::sameUnit('', ''), 'T3: different units are different');
+$r610 = $row(610);
+check((string)$r610['item_code'] === '310000032' && (string)$r610['code_2021'] === '311000030' && (string)$r610['unit'] === 'M' && $r610['price_2021'] === null, 'T3: row 610 = 310000032 ← 311000030, unit M, price_2021 NULL');
+$auditBefore = (int)$pdo->query('SELECT COUNT(*) FROM audit_events')->fetchColumn();
+$pdo->beginTransaction();
+try {
+    $res = $cat->apply2021PriceList(['311000030' => 650.0], true, ['311000030' => 'EA']);
+    check($res['updated'] === 0 && count($res['refused_unit']) === 1 && $res['refused_unit'][0]['catalog_id'] === 610
+        && $res['refused_unit'][0]['unit'] === 'M' && $res['refused_unit'][0]['unit_2021'] === 'EA', 'T3: fill-only refuses row 610 explicitly (M ≠ EA)');
+    check($row(610)['price_2021'] === null, 'T3: row 610 price_2021 stays NULL');
+    $res = $cat->apply2021PriceList(['311000030' => 650.0], false, ['311000030' => 'EA']);
+    check($res['updated'] === 0 && count($res['refused_unit']) === 1 && $row(610)['price_2021'] === null, 'T3: --overwrite refuses it too');
+    $res = $cat->apply2021PriceList(['311000030' => 650.0], true, []);
+    check($res['updated'] === 0 && ($res['refused_unit'][0]['unit_2021'] ?? 'x') === '', 'T3: a code without a 2021 unit is refused, never written blind');
+    $p141 = $row(141)['price_2021']; // 334.00 before 064, NULL after it (decision ق4)
+    $res = $cat->apply2021PriceList(['204010201' => 999.0], false, ['204010201' => 'EA']);
+    check($res['updated'] === 0 && ($res['refused_unit'][0]['catalog_id'] ?? 0) === 141 && $row(141)['price_2021'] === $p141, 'T3: a price on a differing unit (141: M vs EA) is never written');
+    $res = $cat->apply2021PriceList(['311000031' => 450.0], false, ['311000031' => 'EA']);
+    check($res['updated'] === 0 && $res['refused_unit'] === [], 'T3: 611 (EA = EA, already 450) — nothing to write, nothing refused');
+    $pdo->exec("INSERT INTO contract_items (item_code, code_2021, description, unit, category, contractor_price, consultant_price, is_active) VALUES ('T-PR-U1', 'T-PR-U1', 'اختبار وحدة', 'M', 'اختبار', 0, 0, 1)");
+    $res = $cat->apply2021PriceList(['T-PR-U1' => 12.5], true, ['T-PR-U1' => 'م']);
+    check($res['updated'] === 1 && $res['refused_unit'] === [], 'T3: same unit (M = م) is written');
+    $res = $cat->apply2021PriceList(['T-PR-U1' => 13.0], true, ['T-PR-U1' => 'م']);
+    check($res['updated'] === 0, 'T3: fill-only keeps an existing price');
+    $res = $cat->apply2021PriceList(['T-PR-U1' => 13.0]);
+    check($res['updated'] === 0 && $res['refused_unit'] === [], 'T3: the legacy call (no units) keeps its old behaviour');
+} finally {
+    $pdo->rollBack();
+}
+check($row(610)['price_2021'] === null && (int)$pdo->query("SELECT COUNT(*) FROM contract_items WHERE item_code = 'T-PR-U1'")->fetchColumn() === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM audit_events')->fetchColumn() === $auditBefore, 'T3: rolled back, nothing left');
+$imp = (string)file_get_contents($root . '/scripts/import_2021_prices.php');
+check(str_contains($imp, "\$units2021[\$code] = \$cells['E']") && str_contains($imp, 'apply2021PriceList($prices2021, !in_array(\'--overwrite\', $argv ?? [], true), $units2021)')
+    && str_contains($imp, 'REFUSED (unit)'), 'T3: scripts/import_2021_prices.php passes the PriceList212 units and prints every refusal');
+pass('T3', 'apply2021PriceList / import_2021_prices.php: a differing unit is refused explicitly (row 610), never filled or overwritten');
+
+// ---------------------------------------------------------------------------------------------------------------
+// T4 — 505020002 stays as the owner left it (decision pending): reported, never changed by this team
+// ---------------------------------------------------------------------------------------------------------------
+$r505 = $pdo->query("SELECT * FROM contract_items WHERE code_2021 = '505020002' OR item_code = '505020002' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+check(count($r505) >= 1, 'T4: 505020002 is in the catalog');
+foreach ($r505 as $c) {
+    check((int)$pdo->query('SELECT COUNT(*) FROM audit_events WHERE event_type IN (\'data.catalog_cancelled_2026_set\') AND JSON_EXTRACT(before_json, \'$.catalog_id\') = ' . (int)$c['id'])->fetchColumn() === 0
+        && (int)($c['cancelled_in_2026'] ?? 0) === 0, "T4: 505020002 (row {$c['id']}) untouched by 061");
+}
+pass('T4', '505020002 untouched (owner deciding)');
+
 echo "ALL PASS (team prices)\n";

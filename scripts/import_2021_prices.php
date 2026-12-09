@@ -117,6 +117,8 @@ if (!$sh || !isset($sh->sheetData)) {
 // P0-2/B root-cause fix: a 2021 price is keyed by the 2021 code (code_2021), NEVER by the 2026 item_code.
 // The keying rule lives in CatalogRepository::apply2021PriceList (covered by a regression test).
 $prices2021 = [];
+$rowOf = [];
+$units2021 = []; // PriceList212 column E «الوحدة»: a price is written only on a row of the same unit (row 610: M ≠ EA)
 
 $pdo->beginTransaction();
 try {
@@ -144,10 +146,18 @@ try {
         $p21 = CalculationEngine::parseNullableNumber($cells['F'] ?? null);
         if (preg_match('/^[0-9]{6,12}$/', $code) && $p21 !== null && $p21 > 0) {
             $prices2021[$code] = $p21;
+            $units2021[$code] = $cells['E'] ?? '';
+            $rowOf[$code] = $rowNum;
         }
     }
     // Fill-only by default: never overwrite an existing 2021 price (e.g. rows awaiting owner review); --overwrite to replace.
-    $updated = (new CatalogRepository($pdo))->apply2021PriceList($prices2021, !in_array('--overwrite', $argv ?? [], true))['updated'];
+    // Unit guard (team prices task 3): never a 2021 price on a row whose unit differs from the 2021 list's unit — refused, named.
+    $res = (new CatalogRepository($pdo))->apply2021PriceList($prices2021, !in_array('--overwrite', $argv ?? [], true), $units2021);
+    $updated = $res['updated'];
+    foreach ($res['refused_unit'] as $x) {
+        echo "REFUSED (unit): 2021 {$x['code']} (PriceList212 row " . ($rowOf[$x['code']] ?? '?') . ", {$x['price']} per «{$x['unit_2021']}») → catalog row {$x['catalog_id']} ({$x['item_code']}) unit «{$x['unit']}»"
+            . ' — price_2021 NOT written, stays ' . ($x['price_2021'] === null ? 'NULL' : $x['price_2021']) . ". A unit decision is needed first.\n";
+    }
     $pdo->commit();
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
@@ -156,5 +166,15 @@ try {
     throw $e;
 }
 
+// Report (no change): rows that already carry a 2021 price although the 2021 list's unit differs from theirs
+$mismatch = 0;
+foreach ($pdo->query('SELECT id, item_code, code_2021, unit, price_2021 FROM contract_items WHERE price_2021 IS NOT NULL AND code_2021 IS NOT NULL ORDER BY id')->fetchAll() as $c) {
+    $u21 = $units2021[(string)$c['code_2021']] ?? null;
+    if ($u21 !== null && $u21 !== '' && !CatalogRepository::sameUnit((string)$c['unit'], $u21)) {
+        $mismatch++;
+        echo "UNIT MISMATCH (existing, not changed): catalog row {$c['id']} ({$c['item_code']} ← 2021 {$c['code_2021']}) unit «{$c['unit']}» carries price_2021 {$c['price_2021']}"
+            . ' but PriceList212 row ' . ($rowOf[(string)$c['code_2021']] ?? '?') . " gives it per «{$u21}».\n";
+    }
+}
 $with2021 = (int)$pdo->query('SELECT COUNT(*) FROM contract_items WHERE price_2021 IS NOT NULL')->fetchColumn();
-echo "=== IMPORTED 2021 PRICES: updated={$updated}, total_items_with_2021_price={$with2021} ===\n";
+echo "=== IMPORTED 2021 PRICES: updated={$updated}, refused_unit=" . count($res['refused_unit']) . ", existing_unit_mismatch={$mismatch}, total_items_with_2021_price={$with2021} ===\n";

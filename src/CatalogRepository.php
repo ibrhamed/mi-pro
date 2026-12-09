@@ -940,30 +940,87 @@ final class CatalogRepository
      * the price of a DIFFERENT 2021 item onto the row — 102 rows looked "shifted". A 2021 price must only
      * ever be matched on `code_2021`.
      *
+     * Unit guard (team prices task 3, row 610 = 2026 310000032 «M» ← 2021 311000030 «EA»): with $units2021 (2021 code =>
+     * the 2021 list's unit) a price is written on a row ONLY when the 2021 unit is the row's unit (sameUnit). A row whose
+     * unit differs — or a code the list gives no unit for — is never filled or overwritten: it is returned in
+     * `refused_unit` (explicit, per row) and keeps its price_2021. A 2021 price per EA is not a price per M.
+     * $units2021 = null keeps the legacy behaviour (no unit given at all — not used by scripts/import_2021_prices.php).
+     *
      * @param array<string, float> $pricesByCode2021 2021 code => contractor price
      * @param bool $onlyMissing true = fill NULL prices only; false = also overwrite differing prices
-     * @return array{updated:int, unmatched:array<int,string>}
+     * @param array<string, string>|null $units2021 2021 code => 2021 unit (PriceList212 column «الوحدة»)
+     * @return array{updated:int, unmatched:array<int,string>, refused_unit:list<array{code:string, catalog_id:int, item_code:string, unit:string, unit_2021:string, price_2021:?float, price:float}>}
      */
-    public function apply2021PriceList(array $pricesByCode2021, bool $onlyMissing = true): array
+    public function apply2021PriceList(array $pricesByCode2021, bool $onlyMissing = true, ?array $units2021 = null): array
     {
         $upd = $this->pdo->prepare('UPDATE contract_items SET price_2021 = :p WHERE code_2021 = :c'
             . ($onlyMissing ? ' AND price_2021 IS NULL' : ' AND (price_2021 IS NULL OR price_2021 <> :p2)'));
+        $updRow = $this->pdo->prepare('UPDATE contract_items SET price_2021 = :p WHERE id = :id'
+            . ($onlyMissing ? ' AND price_2021 IS NULL' : ' AND (price_2021 IS NULL OR price_2021 <> :p2)'));
+        $rowsOf = $this->pdo->prepare('SELECT id, item_code, unit, price_2021 FROM contract_items WHERE code_2021 = :c ORDER BY id');
         $exists = $this->pdo->prepare('SELECT COUNT(*) FROM contract_items WHERE code_2021 = :c');
         $updated = 0;
         $unmatched = [];
+        $refused = [];
         foreach ($pricesByCode2021 as $code => $price) {
             $code = (string)$code;
-            $params = [':p' => round((float)$price, 2), ':c' => $code];
-            if (!$onlyMissing) {
-                $params[':p2'] = round((float)$price, 2);
+            $p = round((float)$price, 2);
+            if ($units2021 === null) {
+                $params = [':p' => $p, ':c' => $code];
+                if (!$onlyMissing) {
+                    $params[':p2'] = $p;
+                }
+                $upd->execute($params);
+                $updated += $upd->rowCount();
+                $exists->execute([':c' => $code]);
+                if ((int)$exists->fetchColumn() === 0) {
+                    $unmatched[] = $code;
+                }
+                continue;
             }
-            $upd->execute($params);
-            $updated += $upd->rowCount();
-            $exists->execute([':c' => $code]);
-            if ((int)$exists->fetchColumn() === 0) {
+            $rowsOf->execute([':c' => $code]);
+            $rows = $rowsOf->fetchAll(PDO::FETCH_ASSOC);
+            if ($rows === []) {
                 $unmatched[] = $code;
+                continue;
+            }
+            $u21 = trim((string)($units2021[$code] ?? ''));
+            foreach ($rows as $r) {
+                $wouldWrite = $r['price_2021'] === null || (!$onlyMissing && abs((float)$r['price_2021'] - $p) >= 0.005);
+                if (!$wouldWrite) {
+                    continue; // nothing to write on this row: neither filled nor overwritten
+                }
+                if ($u21 === '' || !self::sameUnit((string)$r['unit'], $u21)) {
+                    $refused[] = ['code' => $code, 'catalog_id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'unit' => (string)$r['unit'],
+                        'unit_2021' => $u21, 'price_2021' => $r['price_2021'] === null ? null : (float)$r['price_2021'], 'price' => $p];
+                    continue;
+                }
+                $params = [':p' => $p, ':id' => (int)$r['id']];
+                if (!$onlyMissing) {
+                    $params[':p2'] = $p;
+                }
+                $updRow->execute($params);
+                $updated += $updRow->rowCount();
             }
         }
-        return ['updated' => $updated, 'unmatched' => $unmatched];
+        return ['updated' => $updated, 'unmatched' => $unmatched, 'refused_unit' => $refused];
+    }
+
+    /**
+     * Whether two unit texts of the contract lists are the same unit: case and spaces ignored, «العدد» / «عدد» = EA and
+     * «م» / «متر» = M (PriceList212 writes 506000006 / 506000007 as «العدد»). Anything else must match exactly
+     * (ST ≠ EA, M ≠ EA, M2 ≠ M).
+     */
+    public static function sameUnit(string $a, string $b): bool
+    {
+        $k = static function (string $u): string {
+            $u = mb_strtoupper((string)preg_replace('/\s+/u', '', $u), 'UTF-8');
+            return match ($u) {
+                'العدد', 'عدد' => 'EA',
+                'م', 'متر' => 'M',
+                default => $u,
+            };
+        };
+        return $k($a) !== '' && $k($a) === $k($b);
     }
 }
