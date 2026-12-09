@@ -3607,7 +3607,9 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         $smartEngine->buildSuggestions($order, $boqItems, $materials, $sapMatched, $calcTrenchRows, $ocrResults),
         $boqRepo->rejectedSuggestionCodes($orderId)
     );
-    $reverseMatSuggestions = SmartSuggestionEngine::buildReverseMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
+    // ROADMAP 3.0B / RN-011: item → material with three levels (جاهز / بضغطة / سؤال) from material_item_links + the code map
+    $reverseMatSuggestions = SmartSuggestionEngine::buildReverseMaterialSuggestions($boqItems, array_merge($materials, $sapMatched),
+        new \MiPro\MaterialLinkRepository($pdo), (int)($order['price_year'] ?? 2026), (string)($order['wo_type'] ?? ''));
     $returnMatSuggestions  = SmartSuggestionEngine::buildReturnMaterialSuggestions($boqItems, array_merge($materials, $sapMatched));
     $siteQuestionsCatalog  = $siteQService->listForOrder($order, $boqItems, array_merge($materials, $sapMatched), $calcTrenchRows, $ocrResults, $qtyRows, $drawingCounts);
     $pendingProposals      = $ruleRegistry->listPendingProposalsForOrder($orderId);

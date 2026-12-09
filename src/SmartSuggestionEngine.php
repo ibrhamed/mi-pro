@@ -87,6 +87,49 @@ final class SmartSuggestionEngine
     ];
 
     /**
+     * ROADMAP ب2 (reviewer of batch 8, M2): the single-core MV termination family — one kit is billed as ONE of these
+     * (straight / right-angle 15 kV 305020405, 36 kV 305020406, elbow per phase 305020407; catalog descriptions). Order 172
+     * (owner 2026-12-08 «Apply all three»): 8121037 × 12 billed 305020407 × 12, not 305020405. Three-core terminations are
+     * not a family (305020401 / 305020402 are two sizes, both on 172 for two materials).
+     */
+    public const END_FAMILY_MV_1C = ['305020405', '305020406', '305020407'];
+
+    /** A single-core MV termination kit by its SAP description (TERM + 15 / 36 kV + «1X…»). */
+    public static function isMv1cTermMaterial(string $descUpper): bool
+    {
+        $d = strtoupper($descUpper);
+        return str_contains($d, 'TERM')
+            && (str_contains($d, '15KV') || str_contains($d, '13.8') || str_contains($d, '36KV') || str_contains($d, '35KV') || str_contains($d, '33KV'))
+            && preg_match('/(?<![\dX])1\s*X\s*\d/', $d) === 1;
+    }
+
+    /**
+     * ROADMAP ب2: a termination proposed by a FALLBACK / unconfirmed link (the code map of an unsettled or undecided
+     * material — 8121037 → 305020405, material_item_links #48/#49 «conflict» —, a «proposed» row, the MAT GROUP map, the
+     * description) is not proposed when the order already holds a code of its end family (END_FAMILY_MV_1C): the item is in
+     * the family, or the material is a single-core MV termination kit whatever item the fallback gives it (e.g. a 1×50
+     * elbow the MAT GROUP map sends to 305020402). Returns the family codes on the order, code => quantity ([] = proposed).
+     * A confirmed link keeps rule B only (REPLACEMENT_SETS).
+     *
+     * @param array<string, mixed> $existingCodes item code (upper case) => quantity on the order
+     * @return array<string, float>
+     */
+    public static function fallbackEndFamilyOnOrder(string $itemCode, string $descUpper, array $existingCodes): array
+    {
+        $item = strtoupper(trim($itemCode));
+        if (!str_starts_with($item, '3050204') || (!in_array($item, self::END_FAMILY_MV_1C, true) && !self::isMv1cTermMaterial($descUpper))) {
+            return [];
+        }
+        $out = [];
+        foreach (self::END_FAMILY_MV_1C as $c) {
+            if ($c !== $item && isset($existingCodes[$c])) {
+                $out[$c] = (float)$existingCodes[$c];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Rule B: the alternatives of $code (REPLACEMENT_SETS) already on the order, code => quantity ([] = none).
      *
      * @param array<string, mixed> $existingCodes item code (upper case) => quantity on the order
@@ -572,13 +615,27 @@ final class SmartSuggestionEngine
     }
 
     /**
-     * Reverse Suggestion Engine (العكس: اقتراح مواد SAP المتوقعة من بنود بيان الأعمال).
+     * Reverse Suggestion Engine (العكس: اقتراح مواد SAP المتوقعة من بنود بيان الأعمال) — ROADMAP 3.0B / RN-011, three
+     * levels. The candidates of an item on the order: the materials tied to it in material_item_links
+     * (MaterialLinkRepository::reverseLinks — the material's own work only, active / proposed / conflict) + the code map
+     * (MATERIAL_TO_BOQ_MAP, its excluded WO types respected) for a material the table has not decided for that item.
+     * No candidate, or one of them already in the order's materials = no line (the item is covered or has no material).
+     *   - «ready»    (جاهز): one candidate, its link active in the table, ×1 (the quantity is the item's), and the material
+     *                         has no other unsettled item (MaterialLinkRepository::otherItemsOf);
+     *   - «click»    (بضغطة): one candidate otherwise (proposed / conflict / code map only / ×≠1 / another item) — the
+     *                         person confirms it by the add button;
+     *   - «question» (سؤال):  more than one candidate (e.g. 304010101 ← 8111005 70 mm² or 8111006 185 mm²): never a guess —
+     *                         material_code '' and the candidates listed, no add button.
+     * Every line carries its source (the link's source / «خريطة الأكواد») and the reason of its level. Without a links
+     * repository the code map alone is read (one material = «click», several = «question»). A review aid only: nothing is
+     * written by it.
      *
      * @param array<int, array<string, mixed>> $boqItems
      * @param array<int, array<string, mixed>> $materials
-     * @return array<int, array{material_code:string,boq_code:string,expected_qty:float,label:string}>
+     * @return array<int, array{material_code:string,boq_code:string,expected_qty:float,label:string,level:string,level_label:string,reason:string,source:string,candidates:list<string>}>
      */
-    public static function buildReverseMaterialSuggestions(array $boqItems, array $materials): array
+    public static function buildReverseMaterialSuggestions(array $boqItems, array $materials, ?MaterialLinkRepository $links = null,
+        int $priceYear = 2026, string $woType = ''): array
     {
         $presentMats = [];
         foreach ($materials as $m) {
@@ -587,30 +644,83 @@ final class SmartSuggestionEngine
                 $presentMats[$norm] = true;
             }
         }
-        $boqToMat = [];
+        $mapByItem = []; // item => material => label
         foreach (self::MATERIAL_TO_BOQ_MAP as $matCode => $info) {
-            $matCodeStr = (string)$matCode;
-            if (!isset($boqToMat[$info['boq_code']])) {
-                $boqToMat[$info['boq_code']] = ['material_code' => $matCodeStr, 'label' => $info['label']];
+            if ($woType !== '' && in_array($woType, $info['exclude_wo_types'] ?? [], true)) {
+                continue;
+            }
+            $mapByItem[(string)$info['boq_code']][ltrim((string)$matCode, '0')] = (string)$info['label'];
+        }
+        $qtyByItem = [];
+        foreach ($boqItems as $bi) {
+            $bc = strtoupper(trim((string)($bi['item_code'] ?? '')));
+            if ($bc !== '') {
+                $qtyByItem[$bc] = round(($qtyByItem[$bc] ?? 0.0) + (float)($bi['quantity'] ?? 0), 3);
             }
         }
+        $levelLabels = ['ready' => 'جاهز', 'click' => 'بضغطة', 'question' => 'سؤال'];
+        $n = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
         $out = [];
-        foreach ($boqItems as $bi) {
-            $bc = strtoupper(trim((string)$bi['item_code']));
-            if (!isset($boqToMat[$bc])) {
+        foreach ($qtyByItem as $bc => $qty) {
+            $bc = (string)$bc;
+            if ($qty <= 0) {
                 continue;
             }
-            $mc = $boqToMat[$bc]['material_code'];
-            if (isset($presentMats[$mc])) {
+            $cands = []; // material => [status, mult, source, label, relation]
+            foreach ($links?->reverseLinks($bc, $priceYear, $woType) ?? [] as $r) {
+                $mc = ltrim((string)$r['material_code'], '0');
+                $st = (string)$r['status'];
+                // one material, several rows (e.g. «تمديد» + «تنفيذ»): an unsettled row keeps it unsettled
+                if (!isset($cands[$mc]) || ($cands[$mc]['status'] === 'active' && $st !== 'active')) {
+                    $cands[$mc] = ['status' => $st, 'mult' => (float)$r['qty_multiplier'], 'relation' => (string)$r['relation'],
+                        'source' => trim((string)$r['source']), 'label' => trim((string)$r['material_desc']) !== '' ? (string)$r['material_desc'] : (string)$r['item_desc']];
+                }
+            }
+            foreach ($mapByItem[$bc] ?? [] as $mc => $label) {
+                if (isset($cands[$mc])) {
+                    continue;
+                }
+                // the table governs a material it has settled (an active / proposed row for any item): the map is its fallback only
+                $state = $links?->linkState((string)$mc, $priceYear, $woType);
+                if ($state === null || ($state['active'] === [] && $state['proposed'] === [])) {
+                    $cands[$mc] = ['status' => 'map', 'mult' => 1.0, 'relation' => 'خريطة الأكواد', 'source' => 'خريطة الأكواد (SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP)', 'label' => $label];
+                }
+            }
+            if ($cands === []) {
                 continue;
             }
-            $out[] = [
-                'material_code' => $mc,
-                'boq_code'      => $bc,
-                'expected_qty'  => round((float)$bi['quantity'], 3),
-                'label'         => $boqToMat[$bc]['label'],
-            ];
-            $presentMats[$mc] = true;
+            $covered = array_values(array_filter(array_keys($cands), static fn($mc): bool => isset($presentMats[(string)$mc])));
+            if ($covered !== []) {
+                continue;
+            }
+            ksort($cands, SORT_STRING);
+            $codes = array_map('strval', array_keys($cands));
+            if (count($cands) > 1) {
+                $out[] = ['material_code' => '', 'boq_code' => $bc, 'expected_qty' => $qty,
+                    'label' => 'أكتر من مادة مربوطة بالبند: ' . implode(' / ', $codes),
+                    'level' => 'question', 'level_label' => $levelLabels['question'],
+                    'reason' => 'البند ' . $bc . ' مربوط بـ ' . count($cands) . ' مواد (' . implode('، ', $codes) . ') — اسأل المهندس أي مادة اتصرفت، من غير تخمين',
+                    'source' => implode(' · ', array_map(static fn(string $mc, array $c): string => $mc . ': ' . mb_substr($c['source'], 0, 80, 'UTF-8'), $codes, $cands)),
+                    'candidates' => $codes];
+                continue;
+            }
+            $mc = $codes[0];
+            $c = $cands[$mc];
+            $mult = $c['mult'] > 0 ? $c['mult'] : 1.0;
+            $expected = round($qty / $mult, 3);
+            $other = ($links !== null && $c['status'] !== 'map') ? $links->otherItemsOf($mc, $bc, $priceYear) : [];
+            $ready = $c['status'] === 'active' && abs($mult - 1.0) < 0.00005 && $other === [];
+            $why = $ready
+                ? 'ربط مؤكد في جدول ربط المواد (' . $c['relation'] . ') والكمية = كمية البند'
+                : match (true) {
+                    $c['status'] === 'map' => 'من خريطة الأكواد بس (مش في جدول ربط المواد) — أكّده',
+                    $c['status'] !== 'active' => 'الربط في الجدول «' . $c['status'] . '» لسه ما اتأكدش — أكّده',
+                    $other !== [] => 'المادة مربوطة كمان ببند تاني (' . implode('، ', array_unique(array_map(static fn(array $o): string => (string)$o['item_code'], $other))) . ') — أكّد',
+                    default => 'المعامل ×' . $n($mult) . ' (الكمية = كمية البند ÷ المعامل) — أكّد',
+                };
+            $out[] = ['material_code' => $mc, 'boq_code' => $bc, 'expected_qty' => $expected, 'label' => $c['label'],
+                'level' => $ready ? 'ready' : 'click', 'level_label' => $levelLabels[$ready ? 'ready' : 'click'],
+                'reason' => $why, 'source' => mb_substr($c['source'], 0, 240, 'UTF-8'), 'candidates' => [$mc]];
         }
         return $out;
     }
@@ -1459,6 +1569,9 @@ final class SmartSuggestionEngine
                     if (in_array($boqCode, ['305020402', '305020405', '305020407'], true)) {
                         $mvTermCountFromSap += $qtyVal;
                     }
+                    if (self::fallbackEndFamilyOnOrder($boqCode, $desc, $existingCodes) !== []) {
+                        continue; // ROADMAP ب2: an unconfirmed termination is not proposed over its end family on the order
+                    }
                     $addCandidate($boqCode, $qtyVal, 'ربط مادة مقترح مش مؤكد (درجة C — بضغطة بس)', "مادة {$mcStr} × {$qtyVal} ← {$boqCode} (ربط مقترح لسه ما اتأكدش في جدول ربط المواد)" . $billNote($b), 'sap', 'S-01', 'C', '?tab=materials', [], true);
                 }
                 continue;
@@ -1515,6 +1628,10 @@ final class SmartSuggestionEngine
                 if ($boqCode === '305020402' || $boqCode === '305020405' || $boqCode === '305020407') {
                     $mvTermCountFromSap += $mapQty;
                 }
+                // ROADMAP ب2: the code map of an unsettled / undecided material is a fallback — not over its end family
+                if (($linkUnsettled || !$linkState['decided']) && self::fallbackEndFamilyOnOrder($boqCode, $desc, $existingCodes) !== []) {
+                    continue;
+                }
                 $addCandidate($boqCode, $mapQty, $linkUnsettled ? 'ربط مادة مش محسوم (درجة C — بضغطة بس)' : $billCat($b, 'ربط رسمي من كشف المواد (SAP)'),
                     "مادة {$mcStr} × {$mapQty} ← {$mapEntry['label']} ({$boqCode})" . ($linkUnsettled ? ' (ربط المادة في جدول ربط المواد لسه مش محسوم)' : '') . $billNote($b),
                     $b['status'] === 'asbuilt' ? 'ocr' : 'sap', $srcId, $linkUnsettled ? 'C' : 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $mapQty), $linkUnsettled);
@@ -1526,7 +1643,8 @@ final class SmartSuggestionEngine
             if (preg_match('/(1010[1-3]0[12])\d{3}/', $matNoteStr, $mgm) && isset(self::MAT_GROUP_TO_BOQ_MAP[$mgm[1]])) {
                 $mgEntry = self::MAT_GROUP_TO_BOQ_MAP[$mgm[1]];
                 $b = $bill($mgEntry['boq_code'], $net);
-                if (!(in_array($woType, ['401', '801'], true) && $mgEntry['boq_code'] === '304010101') && $b['qty'] !== null) {
+                if (!(in_array($woType, ['401', '801'], true) && $mgEntry['boq_code'] === '304010101') && $b['qty'] !== null
+                    && self::fallbackEndFamilyOnOrder($mgEntry['boq_code'], $desc, $existingCodes) === []) { // ROADMAP ب2
                     $addCandidate($mgEntry['boq_code'], $b['qty'], $billCat($b, 'ربط تلقائي عبر كود المجموعة (MAT GROUP)'), "مادة {$mcStr} · مجموعة {$mgm[0]} ← {$mgEntry['label']} (" . ($b['status'] === 'asbuilt' ? 'المنفذ' : 'صافي') . " {$b['qty']})" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
                 }
                 continue;
@@ -1561,6 +1679,8 @@ final class SmartSuggestionEngine
                 $b = $bill('305020402', $net);
                 if ($b['qty'] !== null) {
                     $mvTermCountFromSap += $b['qty'];
+                }
+                if ($b['qty'] !== null && self::fallbackEndFamilyOnOrder('305020402', $desc, $existingCodes) === []) { // ROADMAP ب2
                     $addCandidate('305020402', $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): نهاية ج.متوسط بصافي {$b['qty']}" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
                 }
             } elseif ((str_contains($desc, 'DUCT') || str_contains($desc, 'PVC') || str_contains($desc, 'CONDUIT')) && str_contains($desc, '6')) {

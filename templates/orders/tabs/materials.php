@@ -165,11 +165,12 @@ use MiPro\TrenchCalcEngine;
             <?php if ($reverseMatSuggestions !== []): ?>
                 <div class="sub-card" style="border-right:4px solid var(--brand); margin-bottom:1rem;">
                     <h3 class="card-title" style="margin-bottom:0.35rem;">مواد SAP مقترحة عكسياً من بنود بيان الأعمال (<?= Security::e(count($reverseMatSuggestions)) ?>)</h3>
-                    <p class="form-hint" style="margin:0 0 0.65rem;">رصد النظام بنود أعمال في المقايسة دون مواد SAP مطابقة لها في كشف المواد — اضغط «+ إضافة للمواد» لتسجيلها ومراجعة الصافي مع المستودع.</p>
+                    <p class="form-hint" style="margin:0 0 0.65rem;">رصد النظام بنود أعمال في المقايسة دون مواد SAP مطابقة لها في كشف المواد — اضغط «+ إضافة للمواد» لتسجيلها ومراجعة الصافي مع المستودع. الدرجة: «جاهز» = ربط مؤكد والكمية = كمية البند · «بضغطة» = مرشح واحد محتاج تأكيدك · «سؤال» = أكتر من مادة، اسأل المهندس (من غير تخمين).</p>
                     <div class="table-wrap">
                         <table class="table">
                             <thead>
                                 <tr>
+                                    <th>الدرجة</th>
                                     <th>كود المادة (SAP)</th>
                                     <th>البند المقابل</th>
                                     <th>الوصف</th>
@@ -179,12 +180,21 @@ use MiPro\TrenchCalcEngine;
                             </thead>
                             <tbody>
                                 <?php foreach ($reverseMatSuggestions as $rm): ?>
+                                    <?php $rmLevel = (string)($rm['level'] ?? 'click'); ?>
                                     <tr>
-                                        <td><span class="code"><?= Security::e(Helpers::formatMaterialCode((string)$rm['material_code'])) ?></span></td>
+                                        <td><span class="badge <?= $rmLevel === 'ready' ? 'badge-approved' : ($rmLevel === 'question' ? 'badge-review' : 'badge-neutral') ?>"><?= Security::e((string)($rm['level_label'] ?? $rmLevel)) ?></span></td>
+                                        <td><span class="code"><?= Security::e($rm['material_code'] !== '' ? Helpers::formatMaterialCode((string)$rm['material_code']) : implode(' / ', array_map(static fn($c): string => Helpers::formatMaterialCode((string)$c), $rm['candidates'] ?? []))) ?></span></td>
                                         <td><span class="code"><?= Security::e((string)$rm['boq_code']) ?></span></td>
-                                        <td><?= Security::e((string)$rm['label']) ?></td>
+                                        <td><?= Security::e((string)$rm['label']) ?>
+                                            <?php if (($rm['reason'] ?? '') !== '' || ($rm['source'] ?? '') !== ''): ?>
+                                                <div class="form-hint" style="margin:0.2rem 0 0;"><?= Security::e((string)($rm['reason'] ?? '')) ?><?= ($rm['source'] ?? '') !== '' ? ' — المصدر: ' . Security::e((string)$rm['source']) : '' ?></div>
+                                            <?php endif; ?>
+                                        </td>
                                         <td class="num"><strong><?= Security::e((string)$rm['expected_qty']) ?></strong></td>
                                         <td>
+                                            <?php if ($rmLevel === 'question'): ?>
+                                            <span class="form-hint">سؤال للمهندس: أي مادة اتصرفت؟</span>
+                                            <?php else: ?>
                                             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/materials/add')) ?>" style="margin:0;">
                                                 <?= Security::csrfField() ?>
                                                 <input type="hidden" name="material_code" value="<?= Security::e((string)$rm['material_code']) ?>">
@@ -196,6 +206,7 @@ use MiPro\TrenchCalcEngine;
                                                 <input type="hidden" name="notes" value="مقترح عكسي من بند <?= Security::e((string)$rm['boq_code']) ?> — راجع صافي المستودع">
                                                 <button type="submit" class="btn btn-secondary btn-sm">+ إضافة للمواد</button>
                                             </form>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

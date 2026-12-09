@@ -18,6 +18,13 @@ final class MaterialLinkRepository
      */
     public const RELATION_EXEC = 'تنفيذ';
 
+    /**
+     * Relations whose item is the material's own work (laying, joint, termination, installation, the code-map baseline,
+     * execution) — the ones a reverse line item → material reads (reverseLinks). Accessory items shared by several
+     * materials (قاعدة, تأريض, رفع مساحي, ملحق) are left out: their quantity is not the material's.
+     */
+    public const REVERSE_RELATIONS = ['أساسي', 'تمديد', 'وصلة', 'نهاية', 'تركيب', self::RELATION_EXEC];
+
     private ?bool $hasTable = null;
 
     public function __construct(private readonly PDO $pdo)
@@ -182,6 +189,67 @@ SQL);
         return ['id' => (int)$r['id'], 'material_code' => (string)$r['material_code'], 'price_year' => (int)$r['price_year'],
             'item_code' => strtoupper(trim((string)$r['item_code'])), 'item_desc' => (string)$r['item_desc'],
             'qty_multiplier' => $mult > 0 ? $mult : 1.0, 'source' => (string)$r['source']];
+    }
+
+    /**
+     * ROADMAP 3.0B / RN-011 (reverse link item → material): the non-retired rows that tie a material to $itemCode as the
+     * item that lays / joins / terminates / installs / executes the material itself (REVERSE_RELATIONS — not an accessory
+     * item shared by several materials: base, earthing, GIS survey), for the order's price year (an exact-year row of a
+     * material is preferred over its all-years row, 0) and WO type (exclude_wo_types respected). Read whatever the links
+     * switch says: a reverse line is a review aid, never an item.
+     *
+     * @return list<array<string, mixed>> rows with material_code, relation, item_code, qty_multiplier, status, source
+     */
+    public function reverseLinks(string $itemCode, int $priceYear, string $woType): array
+    {
+        $item = strtoupper(trim($itemCode));
+        if ($item === '' || !$this->tableExists()) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count(self::REVERSE_RELATIONS), '?'));
+        $stmt = $this->pdo->prepare(<<<SQL
+SELECT id, material_code, material_desc, price_year, relation, item_code, item_desc, qty_multiplier, exclude_wo_types, status, source
+FROM material_item_links
+WHERE UPPER(item_code) = ? AND status IN ('active', 'proposed', 'conflict') AND relation IN ({$in})
+  AND (price_year = ? OR price_year = 0)
+ORDER BY material_code ASC, id ASC
+SQL);
+        $stmt->execute(array_merge([$item], self::REVERSE_RELATIONS, [$priceYear]));
+        $rows = array_values(array_filter($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], static function (array $r) use ($woType): bool {
+            $excl = trim((string)($r['exclude_wo_types'] ?? ''));
+            return $excl === '' || !in_array($woType, array_map('trim', explode(',', $excl)), true);
+        }));
+        $exactMats = [];
+        foreach ($rows as $r) {
+            if ((int)$r['price_year'] === $priceYear) {
+                $exactMats[(string)$r['material_code']] = true;
+            }
+        }
+        return array_values(array_filter($rows, static fn(array $r): bool
+            => (int)$r['price_year'] === $priceYear || !isset($exactMats[(string)$r['material_code']])));
+    }
+
+    /**
+     * The material's non-retired rows of the reverse relations that point to ANOTHER item than $itemCode (same year rule):
+     * a material whose link is not settled on one item is never «ready» (RN-011 «ولا تعارض»).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function otherItemsOf(string $normMaterialCode, string $itemCode, int $priceYear): array
+    {
+        $norm = ltrim(trim($normMaterialCode), '0');
+        if ($norm === '' || !$this->tableExists()) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count(self::REVERSE_RELATIONS), '?'));
+        $stmt = $this->pdo->prepare(<<<SQL
+SELECT id, item_code, status, relation FROM material_item_links
+WHERE material_code = ? AND status IN ('active', 'proposed', 'conflict') AND relation IN ({$in})
+  AND item_code <> '' AND UPPER(item_code) <> ? AND (price_year = ? OR price_year = 0)
+ORDER BY id ASC
+SQL);
+        $stmt->execute(array_merge([$norm], self::REVERSE_RELATIONS, [strtoupper(trim($itemCode)), $priceYear]));
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
     /**
