@@ -5524,6 +5524,8 @@ assertTrue(array_map('strval', array_keys($zTypes)) === ['430', '801', '802'] &&
 
 $zOlap = new OlapReportImporter($pdo);
 $zOlap->ensureSchema();
+// the real OLAP job of 262089911 (#172) is put back after the fixture (Suite BN reads it later on this clone)
+$zReal = $pdo->query("SELECT * FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')")->fetchAll(PDO::FETCH_ASSOC);
 $pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
 $zWoBefore = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
 assertTrue($zOlap->importToStaging($zMap['records'], 'fixture', true) === 4 && $zOlap->findStaged('262000002') === [], 'OLAP: dry-run staging import rolls back');
@@ -5531,6 +5533,10 @@ $zOlap->importToStaging($zMap['records'], 'fixture');
 $zOlap->importToStaging($zMap['records'], 'fixture');
 assertTrue(count($zOlap->findStaged('262000002')) === 2 && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $zWoBefore, 'OLAP: staging import is idempotent, keeps both jobs of one number, never touches work_orders');
 $pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
+foreach ($zReal as $zRow) {
+    $pdo->prepare('INSERT INTO olap_work_orders (' . implode(', ', array_map(static fn(string $c): string => '`' . $c . '`', array_keys($zRow))) . ') VALUES (' . implode(', ', array_fill(0, count($zRow), '?')) . ')')->execute(array_values($zRow));
+}
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')")->fetchColumn() === count($zReal), 'OLAP: the real jobs the fixture replaced are back (' . count($zReal) . ')');
 $zSeed = array_map('str_getcsv', file($root . '/database/migrations/data/007_olap_wo_types_mapping.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
 array_shift($zSeed);
 $zSeedBy = array_column($zSeed, null, 0);
