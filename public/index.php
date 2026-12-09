@@ -402,8 +402,15 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
         exit;
     };
     if ($token === '') {
-        $pv = $boqGuard->preview($orderId, $actionKey, $route, BoqChangeGuard::paramsOf($_POST), $run, $userId, Auth::role(), $back,
-            $opts['projection'] ?? null, $lockMessage);
+        try {
+            $pv = $boqGuard->preview($orderId, $actionKey, $route, BoqChangeGuard::paramsOf($_POST), $run, $userId, Auth::role(), $back,
+                $opts['projection'] ?? null, $lockMessage);
+        } catch (\LogicException | \RuntimeException $e) {
+            // reviewer L5 (2026-12-09): a guard failure (broken shadow / leftover after rollback) or a refusal thrown by
+            // the run itself is a message on the page, never a 500; nothing was written (the preview always rolls back)
+            error_log('MI PRO guard preview ' . $actionKey . ' #' . $orderId . ': ' . $e->getMessage());
+            $refuse($e->getMessage());
+        }
         if ($pv['status'] === 'refused') {
             $refuse((string)$pv['message']);
         }
@@ -420,7 +427,12 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
         }
         $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null);
     }
-    $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
+    try {
+        $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
+    } catch (\LogicException | \RuntimeException $e) {
+        error_log('MI PRO guard confirm ' . $actionKey . ' #' . $orderId . ': ' . $e->getMessage());
+        $refuse($e->getMessage());
+    }
     if ($res['status'] === 'needs_ack') {
         if ($json) {
             $refuse((string)$res['message']);
