@@ -171,7 +171,10 @@ final class DrawingCompare
      * nothing is written to wo_drawing_counts or the BOQ (compare mode, owner 2026-12-08).
      * Keys follow wo_drawing_counts; a count the reader did not read is null (never 0):
      *   mv_500_joints  = joints_500, mv_500_terms = terminations_500,
-     *   pillars_count  = cabinets_count, lv_300_feeders = cabinets_count (one 300 feeder per new cabinet — rule R2, as in compare()).
+     *   pillars_count  = cabinets_count, lv_300_feeders = cabinets_count (one 300 feeder per new cabinet — rule R2, as in compare()),
+     *   lv_70_feeders / lv_185_feeders = the cable runs the reader counted per size (lv_ends_by_size 4x70 / 4x185 «runs» —
+     *   the same reading compare() takes the 70 / 185 terminations from; ق-س, docs/owner_questions_from_refs_2026-12-09.md:
+     *   172 = 11 / 20, AC-03). mv_tests_count (the tested MV paths, K-07) is not read: null.
      *
      * @param array<string, mixed>      $order
      * @param array<string, mixed>|null $readerCache
@@ -185,13 +188,15 @@ final class DrawingCompare
         }
         $nodes = is_array($summary['nodes'] ?? null) ? $summary['nodes'] : [];
         $cab = self::count($nodes['cabinets_count'] ?? null);
+        $lvEnds = is_array($summary['lv_ends_by_size'] ?? null) ? $summary['lv_ends_by_size'] : [];
+        $runs = static fn(string $size): ?float => is_array($lvEnds[$size] ?? null) ? self::count($lvEnds[$size]['runs'] ?? null) : null;
         return [
             'points'   => (int)($summary['total_segments'] ?? 0),
             'read_at'  => (string)($readerCache['mipro']['read_at'] ?? ''),
             'document' => (string)($readerCache['mipro']['original_name'] ?? ''),
             'counts'   => [
-                'lv_70_feeders'  => null,
-                'lv_185_feeders' => null,
+                'lv_70_feeders'  => $runs('4x70'),
+                'lv_185_feeders' => $runs('4x185'),
                 'lv_300_feeders' => $cab,
                 'pillars_count'  => $cab,
                 'mv_500_joints'  => self::count($nodes['joints_500'] ?? null),

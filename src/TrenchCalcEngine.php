@@ -2247,6 +2247,75 @@ final class TrenchCalcEngine
         ];
     }
 
+    /** Audit event of a drawing-counts row filled from the drawing reader (fillDrawingCountsFromReader). */
+    public const DRAWING_COUNTS_FROM_READER_EVENT = 'data.drawing_counts_from_reader';
+
+    /**
+     * ق-س (2) (docs/owner_questions_from_refs_2026-12-09.md, type A — SR:33 / system_rules_from_owner_2026-12-08.md §4.1
+     * «ربط القارئ بالرفع: يملا wo_drawing_counts … في وضع مقارنة», task_reader_compare_mode.md): the order's drawing counts
+     * filled from the drawing reader's result (DrawingCompare::readerCounts) in COMPARE mode — wo_drawing_counts only: no
+     * BOQ line is written (never saveAndApplyDrawingCounts / D-02..D-07), the rules (V-22 / V-24 / D-10 / S1) then read
+     * the counts. Only when the order has no counts yet: no row, or a row of zeros (zeros are not data — the all-zero save
+     * of 172 on 2026-12-08 22:04:53, migration 033 found no earlier values). A count the person saved is never
+     * overwritten, and nothing is typed by hand (ممنوع إدخال يدوي): a count the reader did not read stays 0 (= not counted
+     * for the rules). One audit event (DRAWING_COUNTS_FROM_READER_EVENT) with the reader's document / read time.
+     *
+     * @param array{points:int, read_at:string, document:string, counts:array<string, float|null>}|null $reader DrawingCompare::readerCounts
+     * @return array{written:bool, reason:string, before:array<string, int>, after:array<string, int>}
+     */
+    public function fillDrawingCountsFromReader(int $workOrderId, ?array $reader, ?string $migration = null, ?int $userId = null): array
+    {
+        $before = $this->getDrawingCounts($workOrderId);
+        $out = ['written' => false, 'reason' => '', 'before' => $before, 'after' => $before];
+        if ($reader === null) {
+            $out['reason'] = 'المخطط ما اتقراش';
+            return $out;
+        }
+        if (array_sum($before) > 0) {
+            $out['reason'] = 'الأمر عليه أعداد محفوظة — ما بتتكتبش فوقها';
+            return $out;
+        }
+        $after = [];
+        foreach (self::DRAWING_COUNT_FIELDS as $f) {
+            $v = $reader['counts'][$f] ?? null;
+            $after[$f] = $v === null ? 0 : max(0, (int)round((float)$v));
+        }
+        if (array_sum($after) === 0) {
+            $out['reason'] = 'القارئ ما قراش أي عدد';
+            return $out;
+        }
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $cols = implode(', ', self::DRAWING_COUNT_FIELDS);
+            $ph = implode(', ', array_map(static fn(string $f): string => ':' . $f, self::DRAWING_COUNT_FIELDS));
+            $upd = implode(', ', array_map(static fn(string $f): string => "{$f} = VALUES({$f})", self::DRAWING_COUNT_FIELDS));
+            $params = [':wo' => $workOrderId];
+            foreach ($after as $f => $v) {
+                $params[':' . $f] = $v;
+            }
+            $this->pdo->prepare("INSERT INTO wo_drawing_counts (work_order_id, {$cols}) VALUES (:wo, {$ph}) ON DUPLICATE KEY UPDATE {$upd}")->execute($params);
+            $actor = $migration === null && $userId !== null && $userId > 0 ? $userId : null;
+            (new AuditLogger($this->pdo))->log($workOrderId, self::DRAWING_COUNTS_FROM_READER_EVENT, $actor, $actor === null ? 'system' : 'engineer',
+                $before, $after + ['reader_points' => (int)($reader['points'] ?? 0), 'reader_document' => (string)($reader['document'] ?? ''),
+                    'reader_read_at' => (string)($reader['read_at'] ?? ''), 'not_read' => array_keys(array_filter($reader['counts'] ?? [], static fn($v): bool => $v === null))],
+                'ق-س: أعداد المخطط من قارئ المخطط (وضع المقارنة) — مفيش كتابة في المقايسة' . ($migration !== null ? " (migration {$migration})" : ''));
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+        $out['written'] = true;
+        $out['after'] = $after;
+        return $out;
+    }
+
     /**
      * Rule R2 / K-02 (owner decision 2026-12-08, docs/reviewer/team/task_reader_compare_mode.md): an LV termination is
      * counted at a CONNECTED end only.

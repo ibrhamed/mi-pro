@@ -201,6 +201,16 @@ $pendingSteps = @(
     # batch 13 (HORUS port P6a, spec §2.4 / §5.4): the five network tables (routes, links, nodes, ports, connections) - new
     # tables only, no row of an existing table, no money. NOT on live yet: $firstApplyOnClone
     'database\migrations\040_wo_network_nodes.php',
+    # refs type A (docs/owner_questions_from_refs_2026-12-09.md, ق-هـ): the 4 hand-typed 402 orders (#49 / #51 / #58 / #61)
+    # take their OLAP job by scope (V-30: no meter job 801 for an order with line work); header only, no money.
+    # NOT on live yet: $firstApplyOnClone
+    'database\migrations\065_olap_header_by_scope.php',
+    # refs type A (ق-ط, RN-059): the tile / curbs R-11 lines of the 8 pre-git orders #44-#63 whose row soil is not
+    # «باستخدام نواتج الحفريه» archived (T21 / T26 BQ9): -2,072.64 / -150.54. NOT on live yet: $firstApplyOnClone
+    'database\migrations\066_r11_tile_curbs_soil.php',
+    # refs type A (ق-س): wo_drawing_counts of 172 from the drawing reader, compare mode (no BOQ write, no money).
+    # NOT on live yet: $firstApplyOnClone
+    'database\migrations\067_drawing_counts_from_reader.php',
     # last step of batch 10 and batch 11: recalc_all after the steps above (rules re-evaluated; the money gate expects no change)
     'scripts\recalc_all_step.php'
 )
@@ -258,7 +268,7 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   (batch 11 is live since 2026-12-09 18:48; the golden is refreshed after batch 12, then 045..057 leave this list)
 #   Batch 12 (scripts\apply_batch.ps1 -Batch 12): 060 - first applied on the clone.
 #   Batch 13 (scripts\apply_batch.ps1 -Batch 13): 040 - first applied on the clone (its --dry-run only lists the DDL).
-$firstApplyOnClone = @()   # batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
+$firstApplyOnClone = @('database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\067_drawing_counts_from_reader.php')   # refs type A (ق-هـ / ق-ط / ق-س, not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -

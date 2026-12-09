@@ -9253,6 +9253,132 @@ assertTrue($bpWriters === [] && !preg_match("/Security::e\(\(string\)\(?\\$(mat|
     'material descriptions: no code writes «مادة مستخرجة من …» (' . implode(', ', $bpWriters) . ') and the materials tab / printout read MaterialCatalog::descriptionOf only');
 echo "PASS [Suite BP - material descriptions from the catalog (057)]: no system-written description left or written, the catalog text on every screen.\n";
 
+// -------------------------------------------------------------------------
+// SUITE BQ: type-A decisions from the references (docs/owner_questions_from_refs_2026-12-09.md) — ق-هـ (an unknown
+// contract stays unpriced; the 402 orders take their OLAP job by scope, migration 065), ق-ط (tile / curbs only on a
+// «باستخدام نواتج الحفريه» row, T21 / T26 J9 / BO9 / BQ9, migration 066; quick-add and lab lines merge into the existing
+// line) and ق-س (wo_drawing_counts from the drawing reader in compare mode, migration 067).
+// -------------------------------------------------------------------------
+$bqAdmin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$bqCat = new CatalogRepository($pdo);
+$bqBoq = new BoqRepository($pdo);
+$bqWo = new WorkOrderRepository($pdo);
+$bqTrench = new TrenchCalcEngine($pdo, $bqCat, $bqBoq);
+$bqRules = new RulesEngine($pdo);
+
+// --- ق-هـ (1): pricing only on a contract of CONTRACT_PRICE_YEARS; never the 2026 default
+$bqItem = ['price_2021' => 10.0, 'contractor_price' => 12.0];
+$bqOld = ['contract_no' => '4400001618', 'price_year' => 2026];
+$bqInfoOld = CatalogRepository::priceYearInfo($bqOld);
+$bqInfoNone = CatalogRepository::priceYearInfo(['contract_no' => '', 'price_year' => null]);
+assertTrue(!CatalogRepository::isPriced($bqOld) && CatalogRepository::resolvePriceForOrder($bqItem, $bqOld) === null
+    && CatalogRepository::resolveConsultantPriceForOrder($bqItem + ['consultant_price' => 1.0], $bqOld) === null
+    && CatalogRepository::resolvePriceForOrder($bqItem, ['contract_no' => '0020841015']) === null
+    && CatalogRepository::resolvePriceForOrder($bqItem, ['contract_no' => '4400008652', 'price_year' => 2026]) === 10.0
+    && CatalogRepository::resolvePriceForOrder($bqItem, ['contract_no' => '4400023690']) === 12.0
+    && CatalogRepository::resolvePriceForOrder($bqItem, ['contract_no' => '', 'price_year' => 2021]) === 10.0
+    && $bqInfoOld['priced'] === false && $bqInfoNone['priced'] === false && $bqInfoNone['source'] === 'unknown'
+    && CatalogRepository::contractPriceYear(['contract_no' => '4400001618']) === null,
+    'ق-هـ: a contract outside CONTRACT_PRICE_YEARS (4400001618 / 0020841015) and an order with no contract and no year are «' . CatalogRepository::OUT_OF_PRICING_LABEL . '» (NULL prices, never 2026); 4400008652 = 2021 price, 4400023690 = 2026');
+
+// --- ق-هـ (2): the OLAP job by scope (V-30) — pure cases of pickJobByScope
+$bqJob = static fn(string $type, string $cno): array => ['wo_type_code' => $type, 'contract_no' => $cno];
+$bqOrd = ['contract_no' => '4400023690'];
+$bqPick = OlapReportImporter::pickJobByScope($bqOrd, [$bqJob('801', '4400023690'), $bqJob('804', '4400023690')], true);
+assertTrue(($bqPick['wo_type_code'] ?? '') === '804'
+    && OlapReportImporter::pickJobByScope($bqOrd, [$bqJob('801', '4400023690'), $bqJob('804', '4400023690')], false) === null
+    && OlapReportImporter::pickJobByScope($bqOrd, [$bqJob('801', '4400023690'), $bqJob('802', '4400008652')], true) === null
+    && OlapReportImporter::pickJobByScope($bqOrd, [$bqJob('802', '4400023690'), $bqJob('804', '4400023690')], true) === null
+    && OlapReportImporter::pickJobByScope($bqOrd, [$bqJob('804', '4400023690')], true) === null,
+    'ق-هـ (V-30): an order with line work takes the one non-meter OLAP job on its own contract (801 + 804 → 804); no line work, a job on another contract, two non-meter jobs or a single job stay ambiguous (NULL)');
+
+// --- ق-ط (1): tile reinstatement and curbs only on a row whose soil is «باستخدام نواتج الحفريه»
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('99000000651', '99000000652')")->execute();
+$bqCodesOf = static function (int $wo) use ($pdo): array {
+    $s = $pdo->prepare('SELECT item_code, SUM(quantity) q FROM wo_boq_items WHERE work_order_id = :w GROUP BY item_code');
+    $s->execute([':w' => $wo]);
+    return array_map('floatval', $s->fetchAll(PDO::FETCH_KEY_PAIR));
+};
+$bqTile = [];
+foreach (['99000000651' => 'باستخدام نواتج الحفريه', '99000000652' => 'عاديه'] as $bqNo => $bqSoil) {
+    $bqId = $bqWo->create(['wo_number' => $bqNo, 'wo_type' => '441', 'contract_no' => '4400023690', 'location' => 'اختبار ق-ط'], $bqAdmin);
+    $bqTrench->addTrenchRow($bqId, ['street_layer' => 'بلاط', 'soil_type' => $bqSoil, 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 20.0,
+        'tile_width' => 0.6, 'tile_type' => '306020003', 'curbs' => 1]);
+    $bqTrench->calculateAndSyncBoq($bqId, $bqAdmin);
+    $bqRow = $pdo->query("SELECT * FROM wo_trench_rows WHERE work_order_id = {$bqId} LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    $bqTile[$bqSoil] = ['id' => $bqId, 'codes' => $bqCodesOf($bqId), 'skipped' => TrenchCalcEngine::tileSkippedBySoil($bqRow),
+        'rules' => array_column($bqRules->evaluate($bqId)['items'], 'rule_code')];
+}
+$bqB = $bqTile['باستخدام نواتج الحفريه'];
+$bqN = $bqTile['عاديه'];
+assertTrue(($bqB['codes']['306020003'] ?? 0) > 0 && ($bqB['codes']['306020012'] ?? 0) > 0 && !$bqB['skipped'] && !in_array('T-06', $bqB['rules'], true)
+    && !isset($bqN['codes']['306020003']) && !isset($bqN['codes']['306020012']) && $bqN['skipped'] && in_array('T-06', $bqN['rules'], true)
+    && $bqTrench->r11StaleLines($bqB['id'])['stale'] === [],
+    'ق-ط: a tile row with curbs bills 306020003 / 306020012 only with soil «باستخدام نواتج الحفريه» (T21 / T26 BQ9); on «عاديه» none and one T-06 info note (' . json_encode([$bqB['codes'], $bqN['codes']]) . ')');
+
+// --- ق-ط (2): a quick-add / lab item already on the order goes on its line (quantity added, both sources), never a 2nd line
+$bqM = $bqB['id'];
+$bqL1 = $bqTrench->addLabTestItems($bqM, ['lab_307010005' => '2'], $bqAdmin);
+$bqL2 = $bqTrench->addLabTestItems($bqM, ['lab_307010005' => '1'], $bqAdmin);
+$bqE1 = $bqTrench->addQuickSecExtras($bqM, ['extra_305020102' => '2'], $bqAdmin);
+$bqE2 = $bqTrench->addQuickSecExtras($bqM, ['extra_305020102' => '3'], $bqAdmin);
+$bqLines = static fn(string $code): array => $pdo->query("SELECT quantity, source_ref FROM wo_boq_items WHERE work_order_id = {$bqM} AND item_code = '{$code}'")->fetchAll(PDO::FETCH_ASSOC);
+$bqLab = $bqLines('307010005');
+$bqSp = $bqLines('305020102');
+assertTrue($bqL1 === ['added' => 1, 'merged' => 0] && $bqL2 === ['added' => 0, 'merged' => 1] && $bqE1 === ['added' => 1, 'merged' => 0] && $bqE2 === ['added' => 0, 'merged' => 1]
+    && count($bqLab) === 1 && abs((float)$bqLab[0]['quantity'] - 3.0) < 0.0005
+    && count($bqSp) === 1 && abs((float)$bqSp[0]['quantity'] - 5.0) < 0.0005,
+    'ق-ط (2): a second lab entry / quick-add of the same item merges into its line (307010005 = 2 + 1, 305020102 = 2 + 3, one line each) (' . json_encode([$bqLab, $bqSp], JSON_UNESCAPED_UNICODE) . ')');
+
+// --- ق-س: the drawing counts from the reader (compare mode): only into an empty row, never over saved counts, no BOQ write
+$bqD = $bqN['id'];
+$bqBoqSig = static fn(int $wo): string => md5(json_encode($pdo->query("SELECT id, item_code, quantity FROM wo_boq_items WHERE work_order_id = {$wo} ORDER BY id")->fetchAll(PDO::FETCH_NUM)));
+$bqReader = ['points' => 5, 'read_at' => '', 'document' => 'x.pdf', 'counts' => ['lv_70_feeders' => 2.0, 'lv_185_feeders' => null, 'lv_300_feeders' => 3.0,
+    'pillars_count' => 3.0, 'mv_500_joints' => 4.0, 'mv_500_terms' => null, 'mv_tests_count' => null]];
+$bqSig0 = $bqBoqSig($bqD);
+$bqNull = $bqTrench->fillDrawingCountsFromReader($bqD, null);
+$bqF1 = $bqTrench->fillDrawingCountsFromReader($bqD, $bqReader);
+$bqF2 = $bqTrench->fillDrawingCountsFromReader($bqD, ['counts' => ['mv_500_joints' => 9.0]] + $bqReader);
+$bqEv = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$bqD} AND event_type = '" . TrenchCalcEngine::DRAWING_COUNTS_FROM_READER_EVENT . "'")->fetchColumn();
+assertTrue(!$bqNull['written'] && $bqF1['written'] && !$bqF2['written']
+    && $bqTrench->getDrawingCounts($bqD) === ['lv_70_feeders' => 2, 'lv_185_feeders' => 0, 'lv_300_feeders' => 3, 'pillars_count' => 3, 'mv_500_joints' => 4, 'mv_500_terms' => 0, 'mv_tests_count' => 0]
+    && $bqBoqSig($bqD) === $bqSig0 && $bqEv === 1,
+    'ق-س: fillDrawingCountsFromReader fills an empty row from the reader (a count not read stays 0), never over saved counts, writes no BOQ line, one audit event');
+$bq172 = $pdo->query('SELECT * FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+$bqCache = \MiPro\DrawingCompare::loadReaderCache('262089911');
+if (is_array($bq172) && $bqCache !== null) {
+    $bqRc = \MiPro\DrawingCompare::readerCounts($bq172, $bqCache)['counts'] ?? [];
+    assertTrue($bqRc === ['lv_70_feeders' => 11.0, 'lv_185_feeders' => 20.0, 'lv_300_feeders' => 32.0, 'pillars_count' => 32.0, 'mv_500_joints' => 19.0, 'mv_500_terms' => 18.0, 'mv_tests_count' => null],
+        'ق-س: the reader result of 172 gives 11 / 20 / 32 feeders, 19 SP, 18 MV ends (AC-03); the MV paths are not read (null) (' . json_encode($bqRc) . ')');
+} else {
+    echo "NOTE [Suite BQ]: order 172 or storage/reader_cache/262089911.json not present — the 172 reader check skipped.\n";
+}
+$pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id IN (:a, :b)')->execute([':a' => $bqB['id'], ':b' => $bqN['id']]);
+$pdo->prepare('DELETE FROM work_orders WHERE id IN (:a, :b)')->execute([':a' => $bqB['id'], ':b' => $bqN['id']]);
+
+// --- data after migrations 065 / 066 / 067 (run by tests/run_tests.ps1 on the clone; skipped where the orders are absent)
+$bqTypes = $pdo->query('SELECT id, wo_type FROM work_orders WHERE id IN (49, 51, 58, 61)')->fetchAll(PDO::FETCH_KEY_PAIR);
+$bqApplied065 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 49 AND event_type = 'data.wo_header_from_olap' AND reason LIKE '%migration 065%'")->fetchColumn() > 0;
+if (count($bqTypes) === 4 && $bqApplied065) {
+    assertTrue($bqTypes == [49 => '804', 51 => '802', 58 => '802', 61 => '802'],
+        'migration 065: #49 → 804, #51 / #58 / #61 → 802 from their OLAP job by scope (' . json_encode($bqTypes) . ')');
+}
+$bqR11 = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE migration = '066'")->fetchColumn();
+if ($bqR11 > 0) {
+    $bqLeft = [];
+    foreach ([44, 47, 54, 56, 57, 58, 59, 63] as $bqO) {
+        $bqLeft[$bqO] = count($bqTrench->r11StaleLines($bqO)['stale']);
+    }
+    assertTrue(array_sum($bqLeft) === 0, 'migration 066: the 8 orders #44–#63 keep no R-11 tile / curbs line their soil does not bill (' . json_encode($bqLeft) . ')');
+}
+if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = '" . TrenchCalcEngine::DRAWING_COUNTS_FROM_READER_EVENT . "'")->fetchColumn() > 0) {
+    $bq172c = $bqTrench->getDrawingCounts(172);
+    assertTrue($bq172c === ['lv_70_feeders' => 11, 'lv_185_feeders' => 20, 'lv_300_feeders' => 32, 'pillars_count' => 32, 'mv_500_joints' => 19, 'mv_500_terms' => 18, 'mv_tests_count' => 0]
+        && abs((float)$bq172['contractor_total'] - (float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 172')->fetchColumn()) < 0.005,
+        'migration 067: 172 counts = 11 / 20 / 32 / 32 / 19 / 18 from the reader, MV paths 0 (not read), totals unchanged (' . json_encode($bq172c) . ')');
+}
+echo "PASS [Suite BQ - type-A decisions from the references]: ق-هـ unknown contract unpriced + OLAP job by scope (065); ق-ط tile / curbs by soil (066) + one line per quick-add / lab item; ق-س drawing counts from the reader, compare mode (067).\n";
+
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
