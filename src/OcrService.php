@@ -1109,20 +1109,24 @@ final class OcrService
             $prefix = preg_replace('/(?:TOTAL|\b2\d{8}\b)\s+[89]\d{6}.*$/i', '', $line) ?? $line;
             $used = 0.0;
             $issued = 0.0;
+            $balance = null; // «متبقي موازنة» (its minus sign is often read as a quote: compared without sign)
             $desc = '';
 
             if (preg_match('/^[^0-9A-Za-z]*[\-“"”]?(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(.+)$/u', $prefix, $nm)) {
                 // 3 numeric columns: balance, used, issued
+                $balance = (float)$nm[1];
                 $used   = (float)$nm[2];
                 $issued = (float)$nm[3];
                 $desc   = trim($nm[4]);
             } elseif (preg_match('/^[^0-9A-Za-z]*[\-“"”]?(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(?:[A-Za-z]{2,4}\s+)?(.+)$/u', $prefix, $nm)) {
                 // 2 numeric columns (e.g., issued column OCR'd as token): balance, used
+                $balance = (float)$nm[1];
                 $used = (float)$nm[2];
                 $desc = trim($nm[3]);
-            } elseif (preg_match('/\b(\d{1,5})\s+(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm) && (float)$nm[1] <= (float)$nm[2]) {
+            } elseif (preg_match('/\b(\d{1,5})\s+(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm)) {
                 // UDS materials (2026-12-09): «2B 3011 3024 CABLE…» (the balance cell garbled) — the two numbers before the
-                // description are [used] [issued] (order 16: 13 + 3011 = 3024); the used one is never larger than the issued
+                // description are [used] [issued] (order 16: 13 + 3011 = 3024). Used may be more or less than issued (owner
+                // 2026-12-09: «المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط») — never a reason to read it otherwise
                 $used   = (float)$nm[1];
                 $issued = (float)$nm[2];
                 $desc   = trim(substr($prefix, (int)strpos($prefix, $nm[3])));
@@ -1138,6 +1142,7 @@ final class OcrService
                     'material_code' => $code,
                     'used_qty'      => round($used, 3),
                     'issued_qty'    => round($issued, 3),
+                    'balance_qty'   => $balance === null ? null : round($balance, 3),
                     'desc_hint'     => Helpers::strSub($desc, 0, 120),
                 ];
             }

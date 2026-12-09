@@ -16,7 +16,10 @@ declare(strict_types=1);
  * --dry-run (default): lists only, writes nothing. --apply: copies the file into the order's documents through
  * DocumentRepository::storeUpload (a copy; the source is never moved or edited), then runs OcrService::processDocument.
  * A file whose name says neither UDS / YSMS0H9 nor warehouse is listed, not attached, unless --include-unknown.
- * Usage: php scripts/harvest_material_screens.php [--dry-run|--apply] [--include-unknown] [--evidence=<evidence.json>] [--wo=<wo_number>]
+ * --file=<ysms|warehouse>:<path> (repeatable): one more file whose kind its name does not say (e.g. «لتجهيز المعاملات\
+ * 252065378\252065378.jpeg» = the warehouse statement of order 74), the kind given after a visual check of the image;
+ * matched to its order like every other file (number in the name).
+ * Usage: php scripts/harvest_material_screens.php [--dry-run|--apply] [--include-unknown] [--evidence=<evidence.json>] [--wo=<wo_number>] [--file=<kind>:<path>]
  */
 
 $rootDir = dirname(__DIR__);
@@ -34,17 +37,21 @@ $apply = in_array('--apply', $args, true);
 $includeUnknown = in_array('--include-unknown', $args, true);
 $evidence = 'C:\\Users\\ibrha\\AppData\\Local\\Temp\\claude\\s\\163539922086\\scratchpad\\inv\\evidence.json';
 $onlyWo = null;
+$forcedKind = []; // path => kind (--file=)
 foreach ($args as $a) {
     if (str_starts_with($a, '--evidence=')) {
         $evidence = substr($a, 11);
     } elseif (str_starts_with($a, '--wo=')) {
         $onlyWo = substr($a, 5);
+    } elseif (preg_match('/^--file=(ysms|warehouse):(.+)$/u', $a, $fm) === 1) {
+        $forcedKind[$fm[2]] = $fm[1];
     }
 }
 $horus = 'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\صور وملفات لاعداد المقايسات';
 $dirs = [$horus . '\\موازنة مواد UDS', $horus . '\\بيانات المستودع'];
 
-$candidates = array_values(array_unique(array_merge(H::listFiles($dirs), H::evidenceFiles($evidence))));
+$candidates = array_values(array_unique(array_merge(H::listFiles($dirs), H::evidenceFiles($evidence), array_keys($forcedKind))));
+$kindOf = static fn(string $p): string => $forcedKind[$p] ?? H::kindOf($p);
 $secret = array_values(array_filter($candidates, [H::class, 'isSecretName']));
 $candidates = array_values(array_diff($candidates, $secret));
 $attrs = H::fileAttributes($candidates);
@@ -102,7 +109,7 @@ foreach ($candidates as $path) {
             $orderHashes[$oid]['name:' . mb_strtolower((string)$d['original_name']) . '|' . (int)$d['file_size']] = (int)$d['id'];
         }
     }
-    if (H::kindOf($path) === 'unknown' && !$includeUnknown) {
+    if ($kindOf($path) === 'unknown' && !$includeUnknown) {
         // the name says neither UDS / YSMS0H9 nor warehouse (e.g. a map in the same folder): listed, not attached
         $rows[$m['wo_number']]['order_id'] = $oid;
         $rows[$m['wo_number']]['files'][] = ['unknown', $path, 'ما اترفقش: نوعه مش واضح من الاسم (--include-unknown بعد المراجعة)'];
@@ -122,7 +129,7 @@ foreach ($candidates as $path) {
         }
     }
     $rows[$m['wo_number']]['order_id'] = $oid;
-    $rows[$m['wo_number']]['files'][] = [H::kindOf($path), $path, $status];
+    $rows[$m['wo_number']]['files'][] = [$kindOf($path) . (isset($forcedKind[$path]) ? ' (--file)' : ''), $path, $status];
 }
 
 ksort($rows);

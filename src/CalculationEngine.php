@@ -71,8 +71,7 @@ final class CalculationEngine
         }
 
         $u = strtoupper(trim($unit));
-        $countUnits = ['EA', 'KIT', 'NO', 'SET', 'LOT', 'عدد', 'قطعة', 'طقم'];
-        if ($u !== '' && in_array($u, $countUnits, true) && $qty > 10000.0) {
+        if ($u !== '' && in_array($u, self::COUNT_UNITS, true) && $qty > 10000.0) {
             $ctx = $code !== '' ? " للبند {$code}" : '';
             return "قاعدة V-35: الكمية ({$qty} {$unit}){$ctx} تتجاوز الحد الأقصى المعقول للوحدات العددية (10,000) — راجع القراءة.";
         }
@@ -84,6 +83,9 @@ final class CalculationEngine
 
         return null;
     }
+
+    /** Units counted in whole pieces (V-35; the materials-tab VAR shows them with no decimals). Upper-cased. */
+    public const COUNT_UNITS = ['EA', 'KIT', 'NO', 'SET', 'LOT', 'عدد', 'قطعة', 'طقم'];
 
     /**
      * Single unified financial aggregation used identically by Web UI, Excel, and PDF.

@@ -376,10 +376,8 @@ final class SmartSuggestionEngine
         return $out;
     }
 
-    /** «الفارق / VAR.» labels of the materials tab (owner 2026-12-09): EXEC − PLANNED. */
-    public const VAR_LABEL_MORE = 'زيادة: صرف إضافي من المستودع';
-    public const VAR_LABEL_LESS = 'نقص: إرجاع للمستودع';
-    public const VAR_LABEL_EQUAL = 'مطابق';
+    /** The «الفارق / VAR.» column-header tooltip of the materials tab, print and Excel (owner 2026-12-09). */
+    public const VAR_TOOLTIP = 'المنفذة − الفعلية (UDS)';
 
     /**
      * «الكمية المنفذة / EXEC.» of every material row (owner 2026-12-09): the order's surveyed BOQ quantity (الحصر =
@@ -389,6 +387,9 @@ final class SmartSuggestionEngine
      * Never guessed: no key, more than one key, an item shared by two materials of the order (its quantity cannot be
      * split) or an item not in the survey = exec_qty null + exec_hint saying why. The one source of exec_qty: the screen,
      * the print and the Excel all read the rows this returns.
+     * Owner 2026-12-09 («كل مادة ليها بند تنفيذ في العقد الموحد»): no key / more than one key is OUR key-table gap, not a
+     * fact about the order — exec_hint stays empty (the cell shows «—» only) and the code goes to the developer list
+     * (logUnmappedMaterial: error_log «مادة بدون ربط في جدول المفاتيح: <code>»); never a note on the order.
      *
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $boqItems
@@ -432,9 +433,12 @@ final class SmartSuggestionEngine
             $m['exec_boq_code'] = null;
             $k = $keys[$i];
             if ($k === []) {
-                $m['exec_hint'] = 'مفيش مفتاح ربط للمادة ببند في الحصر';
+                $m['exec_hint'] = '';
+                self::logUnmappedMaterial((string)($m['material_code'] ?? ''), 'مادة بدون ربط في جدول المفاتيح');
             } elseif (count($k) > 1) {
-                $m['exec_hint'] = 'المادة مربوطة بأكتر من بند (' . implode('، ', array_column($k, 'item')) . ') — مش معروف أنهي';
+                $m['exec_hint'] = '';
+                self::logUnmappedMaterial((string)($m['material_code'] ?? ''), 'مادة مربوطة بأكتر من بند في جدول المفاتيح ('
+                    . implode('، ', array_column($k, 'item')) . ')');
             } elseif (count($itemOwners[$k[0]['item']]) > 1) {
                 $m['exec_boq_code'] = $k[0]['item'];
                 $m['exec_hint'] = 'البند ' . $k[0]['item'] . ' مربوط بأكتر من مادة على الأمر (' . implode('، ', array_keys($itemOwners[$k[0]['item']])) . ') — كميته المحصورة ما بتتقسمش';
@@ -451,23 +455,42 @@ final class SmartSuggestionEngine
         return $materials;
     }
 
+    /** Codes already logged by logUnmappedMaterial in this request (one line per code). */
+    private static array $unmappedLogged = [];
+
     /**
-     * «الفارق / VAR.» of a material row (owner 2026-12-09): EXEC − PLANNED (the UDS «الكمية الفعلية»), with its label —
-     * more executed than planned = extra issue from the warehouse, less = a return to the warehouse. Null when either
-     * side is not known.
-     *
-     * @return array{value:float,label:string,sign:int}|null
+     * The developer list of material codes the key table cannot place (owner 2026-12-09: a mapping gap is ours, never a
+     * warning on the order): one error_log line per code and request, «<why>: <code>».
      */
-    public static function materialVariance(?float $exec, ?float $planned): ?array
+    public static function logUnmappedMaterial(string $code, string $why): void
+    {
+        $code = trim($code);
+        if ($code === '' || isset(self::$unmappedLogged[$code])) {
+            return;
+        }
+        self::$unmappedLogged[$code] = true;
+        error_log('MI PRO ' . $why . ': ' . $code);
+    }
+
+    /**
+     * «الفارق / VAR.» of a material row (owner 2026-12-09: «يكفي، في مقارنة أعمدة المواد في نموذج موازنة المواد بـ + أو -»):
+     * EXEC − PLANNED (the UDS «الكمية الفعلية») as a signed number only — «+12», «−5», «0»; no wording. The unit's
+     * decimals: a count unit (CalculationEngine::COUNT_UNITS) whole, anything else 2. Null when either side is not known.
+     *
+     * @return array{value:float,text:string,sign:int}|null
+     */
+    public static function materialVariance(?float $exec, ?float $planned, string $unit = ''): ?array
     {
         if ($exec === null || $planned === null) {
             return null;
         }
         $v = round($exec - $planned, 3);
         if (abs($v) < 0.0005) {
-            return ['value' => 0.0, 'label' => self::VAR_LABEL_EQUAL, 'sign' => 0];
+            return ['value' => 0.0, 'text' => '0', 'sign' => 0];
         }
-        return $v > 0 ? ['value' => $v, 'label' => self::VAR_LABEL_MORE, 'sign' => 1] : ['value' => $v, 'label' => self::VAR_LABEL_LESS, 'sign' => -1];
+        $whole = in_array(mb_strtoupper(trim($unit)), CalculationEngine::COUNT_UNITS, true) && abs($v - round($v)) < 0.0005;
+        $num = number_format(abs($v), $whole ? 0 : 2, '.', ',');
+        return $v > 0 ? ['value' => $v, 'text' => '+' . $num, 'sign' => 1] : ['value' => $v, 'text' => '−' . $num, 'sign' => -1];
     }
 
     /**

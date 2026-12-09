@@ -151,7 +151,12 @@ $pendingSteps = @(
     'database\migrations\032_order172_recon_lines.php',
     # batch 9 (owner 2026-12-08 23:30 «رجّعه + صلّح القاعدة»): line 1157 (305020102 x19) back on 172 after the all-zero
     # drawing-counts save of 22:04:53 - 172 back to 1,157,761.74 / 78,666.86 - its --dry-run runs in 2e only (live-state dump)
-    'database\migrations\033_restore_drawing_counts_save_order172.php'
+    'database\migrations\033_restore_drawing_counts_save_order172.php',
+    # UDS materials (owner 2026-12-09 «لا ماياخدش المصروفه من uds لان العمود خاص بكمية المستودع»): PLANNED <- the UDS
+    # «الكمية الفعلية», ISSUED <- the warehouse «المستخدم بالموقع» only; UDS values found in ISSUED archived
+    # (wo_materials_archive) then moved out, no totals change - NOT on live yet and written for the snapshot state: first
+    # applied on the clone in 2d ($firstApplyOnClone)
+    'database\migrations\035_fill_planned_and_issued.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -192,6 +197,13 @@ $pendingSteps = @(
 #   Batch 9 (033) is written for live after the 22:04:53 save on 172 (the snapshot still has line 1157 active and 172 at
 #   1,157,761.74): it runs in 2e only, on mi_pro_livestate_20261208_234301.sql.
 $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) - now part of the golden snapshot
+# Steps NOT on live yet that do not depend on a live change after the snapshot (the snapshot IS the state they are
+# written for): in 2d they get the full first-apply check ON THE CLONE - --dry-run (no data change), first apply, re-run
+# (no data change) - so the suites run on the clone with them applied. After the batch is applied on live: remove the step
+# here AND refresh the snapshot (-RefreshGolden); then it only re-runs for idempotency like every step.
+#   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
+#   Suite BK checks it on the clone.
+$firstApplyOnClone = @('database\migrations\035_fill_planned_and_issued.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
@@ -304,7 +316,7 @@ function Test-StepIdempotent([string]$step, [string]$db, [bool]$firstApply) {
 $runSteps = @($pendingSteps | Where-Object { $_ -notmatch '^tests[\\/]' -and $_ -notmatch '--dry-run' })
 foreach ($step in $runSteps) {
     if ($notYetLive -contains $step) { Write-Log "SKIPPED on ${testDb}: $step (written for the live state after the snapshot - checked in 2e on the fixed live-state dump)"; continue }
-    Test-StepIdempotent $step $testDb $false
+    Test-StepIdempotent $step $testDb ($firstApplyOnClone -contains $step)
 }
 
 # --- 2e. Steps written for a live change made AFTER the snapshot ($notYetLive, e.g. 033 = the 22:04:53 save on 172):

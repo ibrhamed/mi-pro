@@ -2314,18 +2314,16 @@ $akE4a = $akCodes((new RulesEngine($pdo))->evaluate(172));
 $pdo->prepare("UPDATE work_orders SET operational_stage = 'tech_forms' WHERE id = 172")->execute();
 $akE4b = $akCodes((new RulesEngine($pdo))->evaluate(172));
 $pdo->rollBack();
-$akMatInfoOk = true;
-foreach (RulesEngine::MATERIAL_INFO_CODES as $akMc) {
-    if (isset($akE4a[$akMc])) {
-        $akMatInfoOk = $akMatInfoOk && $akE4a[$akMc]['severity'] === 'info' && ($akE4b[$akMc]['severity'] ?? '') === 'error';
-    }
-}
+// owner 2026-12-09 («يكفي، في مقارنة أعمدة المواد في نموذج موازنة المواد بـ + أو -»): the material-column comparisons
+// (V-31 / D-12A / D-12B) produce no note at any stage — the difference is the signed VAR column of the materials tab only
+$akMatInfoOk = array_intersect_key($akE4a, array_flip(RulesEngine::MATERIAL_INFO_CODES)) === []
+    && array_intersect_key($akE4b, array_flip(RulesEngine::MATERIAL_INFO_CODES)) === [];
 $akRev172 = hReq($baseUrl . '/orders/172?tab=review', $akCk);
 $akMat172 = hReq($baseUrl . '/orders/172?tab=materials', $akCk);
-assertTrue($akStageOk && isset($akE4a['V-31']) && $akMatInfoOk && preg_match('/^مرتجع متوقع \d+(\.\d+)? \(\d+\)(، \d+(\.\d+)? \(\d+\))*\. بيتسوّى بعد اعتماد تعديل المقايسة$/u', $akE4a['V-31']['message']) === 1
+assertTrue($akStageOk && $akMatInfoOk
     && $akRev172['code'] === 200 && !str_contains($akRev172['body'], 'V-31 · ') && !str_contains($akRev172['body'], 'D-12A · ')
-    && $akMat172['code'] === 200 && str_contains($akMat172['body'], 'V-31 · معلومة'),
-    'E4: before the settlement stage (operational_stage < tech_forms) V-31 / D-12A / D-12B are information under «المواد» («مرتجع متوقع N (المادة). بيتسوّى بعد اعتماد تعديل المقايسة»), not in the review exceptions; from tech_forms on they block (' . json_encode([$akE4a['V-31']['message'] ?? null, $akE4b['V-31']['severity'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+    && $akMat172['code'] === 200 && !str_contains($akMat172['body'], 'V-31 · ') && !str_contains($akMat172['body'], 'D-12B · '),
+    'E4 (owner 2026-12-09): V-31 / D-12A / D-12B (material-column differences) produce no note before or after the settlement stage (the signed VAR column only) — «مرتجع متوقع» gone from the review and materials tabs; materialsSettlementOpen still reads the stage. Was: «بيتسوّى بعد اعتماد تعديل المقايسة»), not in the review exceptions; from tech_forms on they block (' . json_encode([$akE4a['V-31']['message'] ?? null, $akE4b['V-31']['severity'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
 
 // cleanup (test orders and the test files only)
 foreach (['ak_copy1.pdf', 'ak_copy2.pdf', 'ak_other.pdf'] as $akS) {
@@ -4845,9 +4843,11 @@ assertTrue(abs($bParsed['total_length_m'] - 631.17) < 0.01 && abs((float)$bParse
 $rulesO = new RulesEngine($pdo);
 $eval74 = $rulesO->evaluate(74);
 $codes74 = array_column($eval74['items'], 'rule_code');
-foreach (['D-10', 'D-11', 'D-11B', 'D-12A', 'D-12B', 'D-13', 'D-14'] as $reqRule) {
+// D-12A / D-12B removed (owner 2026-12-09: a difference between material columns is a signed VAR only, never a note)
+foreach (['D-10', 'D-11', 'D-11B', 'D-13', 'D-14'] as $reqRule) {
     assertTrue(in_array($reqRule, $codes74, true), "WO 252065378 MUST trigger real-world audit rule {$reqRule}");
 }
+assertTrue(array_intersect(RulesEngine::MATERIAL_INFO_CODES, $codes74) === [], 'WO 252065378: no D-12A / D-12B / V-31 note (material-column differences are the VAR column only)');
 
 // Verify Pre-155 23-Item Auto-Checklist renders live on /orders/74/export/form155 with ☑ auto-ticks
 $admCkO = tempnam(sys_get_temp_dir(), 'admO_');
@@ -5203,8 +5203,10 @@ assertTrue($rmu['planned'] === 5.0 && $rmu['disbursed'] === 0.0 && $rmu['returne
 assertTrue($mr['rows'][1]['planned'] === 7737.0 && $mr['rows'][1]['disbursed'] === 0.0 && $mr['rows'][1]['returned'] === 120.0, 'SAP P0-4: documented_returned -> returned qty');
 assertTrue($mr['rows'][2]['disbursed'] === 0.0 && $mr['rows'][2]['planned'] === null, 'SAP P0-4: blank quantity is 0 (ISSUED) / not given (PLANNED), not a shifted value');
 $negNet = array_keys(array_filter($mr['rows'], static fn(array $r): bool => $r['returned'] > $r['disbursed']));
-assertTrue($negNet === [1] && str_contains($mr['rows'][1]['notes'], 'المرتجع أكبر'),
-    'SAP P0-4: returned > ISSUED only on 8111007 (120 returned, «المستخدم بالموقع» blank in the file) — flagged in its notes, never filled from uds_actual');
+// decision 2026-12-09 #4: a return with no «المستخدم بالموقع» = ISSUED empty, never a negative net (the rules count PLANNED)
+assertTrue($negNet === [1] && $mr['rows'][1]['net'] === 0.0 && str_contains($mr['rows'][1]['notes'], \MiPro\MaterialScreenFill::NOTE_ISSUED_NONE)
+    && !str_contains($mr['rows'][1]['notes'], 'المرتجع أكبر') && min(array_column($mr['rows'], 'net')) >= 0.0,
+    'SAP P0-4: 8111007 has a return (120) and a blank «المستخدم بالموقع» — ISSUED stays empty («' . \MiPro\MaterialScreenFill::NOTE_ISSUED_NONE . '»), its net is 0, never −120; no row has a negative net');
 assertTrue(count($mr['rejected']) === 3 && str_contains(implode(' ', $mr['rejected']), '8202053'), 'SAP P0-4: non-numeric qty row rejected with a reason (3 rejected rows)');
 assertTrue(in_array('cost', $mr['missing'], true) && $mr['rows'][0]['unit_cost'] === null && str_contains($mr['rows'][0]['notes'], 'التكلفة ناقصة'), 'SAP P0-4: missing cost is NULL («ناقصة»), never 0.00');
 $wmCol = $pdo->query("SHOW COLUMNS FROM wo_materials LIKE 'unit_cost'")->fetch();
@@ -6381,8 +6383,8 @@ echo "PASS [Suite BE - preview before the BOQ buttons]: the 19:22 incident shows
 //     uds لان العمود خاص بكمية المستودع» — no statement = ISSUED empty «—», never the UDS «المصروفة»), on new and existing
 //     rows; a UDS value found in ISSUED is archived (wo_materials_archive) then moved out; a value a person entered is
 //     never overwritten; a re-run changes nothing;
-//  3. EXEC ← the survey (BOQ) through the material keys, «—» + reason when there is no / an ambiguous key; VAR = EXEC −
-//     PLANNED with its label; 4. the final print / Excel has two quantity columns, «كمية المستودع» only on request, and
+//  3. EXEC ← the survey (BOQ) through the material keys, «—» when there is no / an ambiguous key (developer log, never a
+//     note on the order); VAR = EXEC − PLANNED as a signed number only; 4. the final print / Excel has two quantity columns, «كمية المستودع» only on request, and
 //     the tab has the show / hide button; 5. the harvester's matching (tests/fixtures/material_screens).
 // Code only: no order's BOQ total changes.
 // -------------------------------------------------------------------------
@@ -6409,6 +6411,23 @@ assertTrue(in_array('YSMS0H9: 08121144|1010302007|1|1', $bkCtx, true)
 $bk173Wh = OcrService::parseWarehouseReportScreen($bk173Text);
 assertTrue(array_column($bk173Wh, 'used_qty', 'material_code') === ['8114004' => 2982.0, '8121150' => 10.0] && array_column($bk173Wh, 'issued_qty', 'material_code') === ['8114004' => 13050.0, '8121150' => 20.0],
     'BK-1: the warehouse statement on page 2 of the same 173 PDF is read (page 1 = YSMS0H9 is left out): 8114004 used 2982 / issued 13050, 8121150 used 10 / issued 20 (' . json_encode($bk173Wh) . ')');
+// owner 2026-12-09 («المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط»): a ratio between columns never drops a reading —
+// order 74's statement (OCR lines of 252065378.jpeg, checked against the image): used 15507 > issued 11932 is taken; only a
+// row that does not add up (المتبقي ≠ المصروف − المستخدم: «31 2 53» where the image says 22) is a misread cell, not taken
+$bk74WhText = "تقرير موازنة مواد امر عمل\nالمسنحدم الموقع\n“3575 15507 11932 CABLE,PWR,15KV,AL,3X500/35M TOTAL 8114004\n31 2 53 TERM TOTAL 9121144\n"
+    . "“19 30 Fry JOINT KIT 500*500MM AL TOTAL 8121150\n3 10 2B TERM TOTAL 9121152\nCABLE slo ZH 1 joint kt 185/500 252065378 8121156\n";
+$bk74Wh = OcrService::parseWarehouseReportScreen($bk74WhText);
+$bk74V = \MiPro\MaterialScreenFill::valuesByCode(['ysms' => [
+        ['code' => '08114004', 'group' => '', 'disbursed' => 11932.0, 'actual' => 11932.0, 'doc' => 2],
+        ['code' => '08121144', 'group' => '', 'disbursed' => 53.0, 'actual' => 53.0, 'doc' => 2],
+        ['code' => '08121150', 'group' => '', 'disbursed' => 11.0, 'actual' => 11.0, 'doc' => 2],
+        ['code' => '08121152', 'group' => '', 'disbursed' => 13.0, 'actual' => 13.0, 'doc' => 2],
+    ], 'warehouse' => array_map(static fn(array $w): array => ['code' => $w['material_code'], 'used' => $w['used_qty'], 'issued' => $w['issued_qty'], 'balance' => $w['balance_qty'], 'doc' => 1], $bk74Wh)]);
+assertTrue(array_column($bk74Wh, 'used_qty', 'material_code') === ['8114004' => 15507.0, '8121144' => 2.0, '8121150' => 30.0, '8121152' => 10.0, '8121156' => 1.0]
+    && array_column($bk74Wh, 'balance_qty', 'material_code') === ['8114004' => 3575.0, '8121144' => 31.0, '8121150' => 19.0, '8121152' => 3.0, '8121156' => null]
+    && array_map(static fn(array $v): ?float => $v['issued'], $bk74V) === ['8114004' => 15507.0, '8121144' => null, '8121150' => 30.0, '8121152' => 10.0, '8121156' => 1.0]
+    && $bk74V['8114004']['conflicts'] === [] && count($bk74V['8121144']['conflicts']) === 1 && str_contains($bk74V['8121144']['conflicts'][0], 'مش متسق مع صفّه'),
+    'BK-1: order 74 statement — «المستخدم بالموقع» 15507 (> المصروف 11932), 30 (> 11), 10, 1 are taken: a ratio is never an OCR error; «31 2 53» does not add up (53 − 2 ≠ 31; the image says 22) = a misread cell, not taken (' . json_encode($bk74V, JSON_UNESCAPED_UNICODE) . ')');
 
 // --- 1. a synthetic screen: a garbled cell, a stray-letter cell, a column with a dropped cell, a shifted column
 $bkSynth = "YSMS0H9\nالمتبقية الكمية\n0,00\n0,00\n0,00\n0,00\nالمواد موازنة عرض\nالمعادة الكمية\n0,00\n0,00\n0,00\n0,00\n"
@@ -6481,6 +6500,19 @@ assertTrue(count($bkNw) === 3 && array_map('floatval', array_column($bkNw, 'disb
     && array_map('floatval', $bkNwRules) === ['08114004' => 280.0, '08121144' => 2.0, '08121150' => 6.0],
     'BK-2: a YSMS0H9 screen with no warehouse statement — ISSUED stays empty on every row (0, «—» لا يوجد بيان مستودع مرفق; the UDS «المصروفة» 300 / 4 / 6 is never taken), PLANNED = «الفعلية» (280 / 2 / 6) and the rules count PLANNED (' . json_encode($bkNw, JSON_UNESCAPED_UNICODE) . ')');
 
+// decision 2026-12-09 #4: a return with no «المستخدم بالموقع» (ISSUED empty) never makes a negative net — with PLANNED the
+// rules count PLANNED, without it 0 (an old stored −N included); never D-06 «مرتجع SAP أكبر من المصروف»
+$pdo->prepare("INSERT INTO wo_materials (work_order_id, material_code, description, unit, disbursed_qty, returned_qty, net_qty, planned_qty, notes) VALUES
+    (:wo, '8111007', 'BK RET', 'M', 0, 120, 0, 7737, :n), (:wo2, '8111011', 'BK RET OLD', 'M', 0, 5, -5, NULL, NULL)")
+    ->execute([':wo' => $bkNoWh, ':wo2' => $bkNoWh, ':n' => \MiPro\MaterialScreenFill::NOTE_ISSUED_NONE]);
+$bkRet = array_column(ExcelParserService::withPlannedEstimate($pdo->query("SELECT * FROM wo_materials WHERE work_order_id = {$bkNoWh} AND material_code IN ('8111007', '8111011')")->fetchAll(PDO::FETCH_ASSOC)), null, 'material_code');
+$bkRetCodes = array_column((new RulesEngine($pdo))->evaluate($bkNoWh)['items'], 'rule_code');
+$bkRetRow = $pdo->query("SELECT * FROM wo_materials WHERE work_order_id = {$bkNoWh} AND material_code = '8111007'")->fetch(PDO::FETCH_ASSOC);
+assertTrue((float)$bkRet['8111007']['net_qty'] === 7737.0 && (float)$bkRet['8111011']['net_qty'] === 0.0
+    && min(array_map('floatval', array_column($bkRet, 'net_qty'))) >= 0.0 && !in_array('D-06', $bkRetCodes, true)
+    && \MiPro\MaterialScreenFill::issuedEmpty($bkRetRow),
+    'BK-2: a return with no «المستخدم بالموقع» — ISSUED empty («—»), the rules count PLANNED (7737, not −120) or 0 (an old stored −5), no negative net and no D-06 (' . json_encode([$bkRet, $bkRetCodes], JSON_UNESCAPED_UNICODE) . ')');
+
 // --- 2. the plan on existing rows: a screen row the system made follows the warehouse; without a statement it is moved out
 $bkVals = \MiPro\MaterialScreenFill::valuesByCode(['ysms' => [
         ['code' => '08114004', 'group' => '', 'disbursed' => 300.0, 'actual' => 280.0, 'doc' => 1],
@@ -6496,11 +6528,11 @@ $bkPlan = \MiPro\MaterialScreenFill::plan([
 $bkU = array_column($bkPlan['updates'], null, 'id');
 assertTrue(($bkU[1]['after'] ?? []) == ['planned_qty' => 280.0, 'disbursed_qty' => 280.0, 'net_qty' => 280.0, 'notes' => ($bkU[1]['after']['notes'] ?? '')] && $bkU[1]['rules'] === true
     && $bkU[1]['source'] === 'ysms' && is_string($bkU[1]['archive'])
-    && ($bkU[2]['after']['disbursed_qty'] ?? null) === 0.0 && ($bkU[2]['after']['net_qty'] ?? null) === 0.0 && ($bkU[2]['after']['planned_qty'] ?? null) === 2.0
-    && is_string($bkU[2]['archive']) && str_contains((string)$bkU[2]['notes'], \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) && !str_contains((string)$bkU[2]['notes'], 'من عمود الكمية المصروفة')
-    && !isset($bkU[3]) && $bkVals['8121150']['planned'] === null && $bkVals['8121152']['wh_used'] === null && $bkVals['8121152']['issued'] === null
-    && isset($bkPlan['conflicts']['08121150']) && isset($bkPlan['conflicts']['08121152']),
-    'BK-2: an existing screen row takes the warehouse «المستخدم بالموقع» (300 → 280, rules count it, the UDS value archived) or, without a usable statement, ISSUED becomes empty (12 → 0, archived — never the UDS «المصروفة» 2; PLANNED = «الفعلية» 2); two screens that disagree on «الفعلية» fill nothing; a «used» larger than every issued quantity is an OCR misread (not used) (' . json_encode($bkPlan, JSON_UNESCAPED_UNICODE) . ')');
+    && ($bkU[2]['after']['disbursed_qty'] ?? null) === 99.0 && ($bkU[2]['after']['net_qty'] ?? null) === 99.0 && ($bkU[2]['after']['planned_qty'] ?? null) === 2.0
+    && is_string($bkU[2]['archive']) && str_contains((string)$bkU[2]['notes'], sprintf(\MiPro\MaterialScreenFill::NOTE_ISSUED_WAREHOUSE, 2))
+    && !isset($bkU[3]) && $bkVals['8121150']['planned'] === null && $bkVals['8121152']['wh_used'] === 99.0 && $bkVals['8121152']['issued'] === 99.0
+    && isset($bkPlan['conflicts']['08121150']) && !isset($bkPlan['conflicts']['08121152']) && !isset($bkPlan['conflicts']['8121152']),
+    'BK-2: an existing screen row takes the warehouse «المستخدم بالموقع» (300 → 280, rules count it, the UDS value archived); a «المستخدم بالموقع» far from «الفعلية» / «المصروف» is a normal reading, never an OCR error (owner 2026-12-09: «طبيعي يكون اكتر او اقل من المخطط» — 8121152: used 99 vs 2 is taken, 12 → 99, PLANNED 2) — only a structural OCR fault drops a reading (BK-1); two screens that disagree on «الفعلية» fill nothing; was: «used» larger than every issued quantity is an OCR misread (not used) (' . json_encode($bkPlan, JSON_UNESCAPED_UNICODE) . ')');
 
 // --- 2. existing data (migration 035's plan): UDS values in ISSUED are archived then moved out; warehouse / typed / SAP stay
 $bkMv = $abWoRepo->create(['wo_number' => '2026555623', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار BK أرشفة كمية المستودع'], $abAdminId);
@@ -6518,6 +6550,8 @@ foreach ([
     ['8121150', $bkSapDoc, 'KIT', 9.0, 'group: 1010202002'],
     ['8121152', null, 'KIT', 4.0, 'مقترح عكسي من بند 305020402 — راجع صافي المستودع'],
     ['8113005', null, 'M', 48.0, \MiPro\MaterialScreenFill::MARK_WAREHOUSE . ' · منفذ=48 · مصروف=50 · ' . sprintf(\MiPro\MaterialScreenFill::NOTE_ISSUED_WAREHOUSE, 9)],
+    // decision 2026-12-09 #2 (order 74 / 08122045): «بيان المواد» gives مخطط / منفذ — planned, not a warehouse value
+    ['08122045', null, 'EA', 39.0, 'بيان المواد ص4 — مخطط=39 · منفذ=7 (نسبة 0.18 خارج نطاق 0.5–1.5، يلزم إرجاع 32 أو مبرر خطي)'],
 ] as [$bkC, $bkD, $bkUnit, $bkQ, $bkN]) {
     $bkIns->execute([':wo' => $bkMv, ':doc' => $bkD, ':c' => $bkC, ':d' => 'BK ' . $bkC, ':u' => $bkUnit, ':q' => $bkQ, ':q2' => $bkQ, ':n' => $bkN]);
 }
@@ -6531,15 +6565,28 @@ $bkMvAfter = array_column($pdo->query("SELECT * FROM wo_materials WHERE work_ord
 $bkArch = $pdo->query("SELECT original_id, material_code, net_qty, row_json, reason, migration FROM wo_materials_archive WHERE work_order_id = {$bkMv} ORDER BY original_id")->fetchAll(PDO::FETCH_ASSOC);
 $bkArchOld = array_map(static fn(array $a): float => (float)(json_decode((string)$a['row_json'], true)['disbursed_qty'] ?? -1), array_column($bkArch, null, 'material_code'));
 $bkQ = static fn(array $rows, string $col): array => array_map(static fn($v) => $v === null ? null : (float)$v, array_column($rows, $col, 'material_code'));
-assertTrue($bkUdsDocs === [$bkRevDoc => 'name'] && $bkMvApplied === 3
-    && $bkQ($bkMvAfter, 'disbursed_qty') === ['08114004' => 0.0, '08121144' => 0.0, '8111007' => 0.0, '8121150' => 9.0, '8121152' => 4.0, '8113005' => 48.0]
-    && $bkQ($bkMvAfter, 'planned_qty') === ['08114004' => null, '08121144' => null, '8111007' => 7737.0, '8121150' => null, '8121152' => null, '8113005' => null]
-    && $bkArchOld === ['08114004' => 11932.0, '08121144' => 20.0, '8111007' => 7737.0] && array_unique(array_column($bkArch, 'migration')) === ['035']
+assertTrue($bkUdsDocs === [$bkRevDoc => 'name'] && $bkMvApplied === 4
+    && $bkQ($bkMvAfter, 'disbursed_qty') === ['08114004' => 0.0, '08121144' => 0.0, '8111007' => 0.0, '8121150' => 9.0, '8121152' => 4.0, '8113005' => 48.0, '08122045' => 0.0]
+    && $bkQ($bkMvAfter, 'planned_qty') === ['08114004' => null, '08121144' => null, '8111007' => 7737.0, '8121150' => null, '8121152' => null, '8113005' => null, '08122045' => 39.0]
+    && $bkArchOld === ['08114004' => 11932.0, '08121144' => 20.0, '8111007' => 7737.0, '08122045' => 39.0] && array_unique(array_column($bkArch, 'migration')) === ['035']
+    && \MiPro\MaterialScreenFill::issuedEmpty($bkMvAfter['08122045']) && \MiPro\MaterialScreenFill::issuedSource($bkMvAfter['08122045']) === 'statement_planned'
     && $bkMvAfter['8121150'] == $bkMvBefore['8121150'] && $bkMvAfter['8121152'] == $bkMvBefore['8121152'] && $bkMvAfter['8113005'] == $bkMvBefore['8113005']
     && \MiPro\MaterialScreenFill::issuedEmpty($bkMvAfter['08114004']) && \MiPro\MaterialScreenFill::issuedEmpty($bkMvAfter['8111007'])
     && !\MiPro\MaterialScreenFill::issuedEmpty($bkMvAfter['8113005']) && !\MiPro\MaterialScreenFill::issuedEmpty($bkMvAfter['8121152'])
     && \MiPro\MaterialScreenFill::plan(array_values($bkMvAfter), [], $bkUdsDocs)['updates'] === [],
     'BK-2: existing UDS values in ISSUED (a YSMS0H9 «المصروفة» row 11932 / 20, a materials-review `uds_actual` row 7737 — decided by the document type / name when the file is not on disk) are archived in full (wo_materials_archive, migration 035) then moved out (ISSUED empty; the uds_actual value becomes PLANNED); a real SAP issue row, a reverse suggestion and a warehouse row are untouched; a second plan changes nothing (' . json_encode([$bkMvPlan, $bkArch], JSON_UNESCAPED_UNICODE) . ')');
+// decision 2026-12-09 #1: a material with no quantity source (no «الفعلية», no «المستخدم بالموقع») = a missing input —
+// «مستند ناقص: موازنة مواد UDS / بيان مستودع» on the materials tab, the D-02D blocker and the readiness gate; not a number
+$bkMiss = \MiPro\MaterialScreenFill::missingSource(array_values($bkMvAfter));
+$bkMvEval = array_column((new RulesEngine($pdo))->evaluate($bkMv)['items'], null, 'rule_code');
+$bkGate = array_column(RulesEngine::buildReadinessGate(['contract_no' => '1', 'location' => 'x'], [], [], [], array_values($bkMvAfter)), null, 'name');
+$bkNoMiss = \MiPro\MaterialScreenFill::missingSource([$bkMvAfter['8111007'], $bkMvAfter['8113005'], $bkMvAfter['08122045']]);
+assertTrue($bkMiss === ['08114004', '08121144'] && $bkNoMiss === []
+    && ($bkMvEval['D-02D']['severity'] ?? '') === 'error' && ($bkMvEval['D-02D']['title'] ?? '') === \MiPro\MaterialScreenFill::MISSING_DOC_TITLE
+    && str_contains((string)$bkMvEval['D-02D']['message'], '08114004')
+    && ($bkGate['صرفية المواد (SAP)']['status'] ?? '') === \MiPro\MaterialScreenFill::MISSING_DOC_TITLE && ($bkGate['صرفية المواد (SAP)']['class'] ?? '') === 'badge-error'
+    && RulesEngine::approvalBlockers(array_values($bkMvEval), [], [], null)['rule_errors'] >= 1,
+    'BK-2: a material with neither «الفعلية» (UDS) nor «المستخدم بالموقع» (warehouse) is «' . \MiPro\MaterialScreenFill::MISSING_DOC_TITLE . '» — a D-02D blocker (error) and the readiness gate row, never a number; a row with PLANNED or a warehouse ISSUED is not (' . json_encode([$bkMiss, $bkMvEval['D-02D'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
 $bkRevRow = ExcelParserService::mapSapRows([['code', 'description', 'uds_actual', 'site_used', 'documented_returned'], ['8111007', 'CABLE', '7737', '', ''], ['8114004', 'CABLE MV', '300', '280', '']]);
 assertTrue(array_column($bkRevRow['rows'], 'planned') === [7737.0, 300.0] && array_column($bkRevRow['rows'], 'disbursed') === [0.0, 280.0],
     'BK-2: the SAP upload of a materials-review export puts `uds_actual` in PLANNED and only `site_used` («المستخدم بالموقع») in ISSUED (' . json_encode($bkRevRow['rows'], JSON_UNESCAPED_UNICODE) . ')');
@@ -6554,15 +6601,18 @@ $bkExec = SmartSuggestionEngine::withMaterialExec([
 ], '401');
 assertTrue($bkExec[0]['exec_qty'] === 100.0 && $bkExec[0]['exec_boq_code'] === '304010202' && $bkExec[1]['exec_qty'] === 8.0
     && $bkExec[2]['exec_qty'] === null && str_contains($bkExec[2]['exec_hint'], 'أكتر من مادة') && $bkExec[3]['exec_qty'] === null
-    && $bkExec[4]['exec_qty'] === null && str_contains($bkExec[4]['exec_hint'], 'مفيش مفتاح')
+    && $bkExec[4]['exec_qty'] === null && $bkExec[4]['exec_hint'] === ''
     && $bkExec[5]['exec_qty'] === null && str_contains($bkExec[5]['exec_hint'], 'مش موجود في الحصر')
-    && $bkExec[6]['exec_qty'] === null && str_contains($bkExec[6]['exec_hint'], 'مفيش مفتاح'),
-    'BK-3: EXEC = the surveyed BOQ quantity of the material\'s key item (cable 100, joints 5 + 3 = 8); two materials on one item, no key, a key item not in the survey, or a key excluded for the WO type (LV cable on 401) = null with the reason (' . json_encode($bkExec, JSON_UNESCAPED_UNICODE) . ')');
-$bkV = [SmartSuggestionEngine::materialVariance(12.0, 10.0), SmartSuggestionEngine::materialVariance(8.0, 10.0), SmartSuggestionEngine::materialVariance(10.0, 10.0),
-    SmartSuggestionEngine::materialVariance(null, 10.0), SmartSuggestionEngine::materialVariance(4.0, null)];
-assertTrue($bkV[0] === ['value' => 2.0, 'label' => 'زيادة: صرف إضافي من المستودع', 'sign' => 1] && $bkV[1] === ['value' => -2.0, 'label' => 'نقص: إرجاع للمستودع', 'sign' => -1]
-    && $bkV[2] === ['value' => 0.0, 'label' => 'مطابق', 'sign' => 0] && $bkV[3] === null && $bkV[4] === null,
-    'BK-3: VAR = EXEC − PLANNED with its sign and label (+ زيادة: صرف إضافي من المستودع / − نقص: إرجاع للمستودع / 0 مطابق); unknown side = no VAR (' . json_encode($bkV, JSON_UNESCAPED_UNICODE) . ')');
+    && $bkExec[6]['exec_qty'] === null && $bkExec[6]['exec_hint'] === '',
+    'BK-3: EXEC = the surveyed BOQ quantity of the material\'s key item (cable 100, joints 5 + 3 = 8); two materials on one item or a key item not in the survey = null with the reason; no key / a key excluded for the WO type = our key-table gap (owner 2026-12-09 «كل مادة ليها بند تنفيذ في العقد الموحد»): null, NO hint on the order (developer log only) (' . json_encode($bkExec, JSON_UNESCAPED_UNICODE) . ')');
+$bkV = [SmartSuggestionEngine::materialVariance(12.0, 10.0, 'KIT'), SmartSuggestionEngine::materialVariance(8.0, 10.0, 'M'), SmartSuggestionEngine::materialVariance(10.0, 10.0, 'M'),
+    SmartSuggestionEngine::materialVariance(null, 10.0), SmartSuggestionEngine::materialVariance(4.0, null), SmartSuggestionEngine::materialVariance(12.5, 10.0, 'EA'),
+    SmartSuggestionEngine::materialVariance(2982.0, 13050.0, 'M')];
+assertTrue($bkV[0] === ['value' => 2.0, 'text' => '+2', 'sign' => 1] && $bkV[1] === ['value' => -2.0, 'text' => '−2.00', 'sign' => -1]
+    && $bkV[2] === ['value' => 0.0, 'text' => '0', 'sign' => 0] && $bkV[3] === null && $bkV[4] === null
+    && $bkV[5]['text'] === '+2.50' && $bkV[6]['text'] === '−10,068.00'
+    && SmartSuggestionEngine::VAR_TOOLTIP === 'المنفذة − الفعلية (UDS)',
+    'BK-3: VAR = EXEC − PLANNED as a signed number only (owner 2026-12-09 «بـ + أو -»): «+2» (count unit, whole), «−2.00» (metre), «0»; no wording; unknown side = no VAR (' . json_encode($bkV, JSON_UNESCAPED_UNICODE) . ')');
 
 // --- 4. the tab's toggle, the print and the Excel
 $bkCk = (string)tempnam(sys_get_temp_dir(), 'bkCk_');
@@ -6584,8 +6634,11 @@ $bkMvD = new DOMDocument();
 @$bkMvD->loadHTML('<?xml encoding="utf-8"?>' . $bkMvTab);
 $bkMvCells = array_map(static fn(DOMElement $td): string => trim((string)preg_replace('/\s+/u', ' ', $td->textContent)),
     iterator_to_array((new DOMXPath($bkMvD))->query('//table[@id="rn061-materials-table"]/tbody/tr/td[contains(@class,"rn061-col-issued")]')));
-assertTrue($bkMvCells === ['—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '9.00', '4.00', '48.00'],
-    'BK-4: the ISSUED cell shows «—» + «لا يوجد بيان مستودع مرفق» where ISSUED is empty, the stored warehouse / SAP / typed values elsewhere (' . json_encode($bkMvCells, JSON_UNESCAPED_UNICODE) . ')');
+assertTrue($bkMvCells === ['—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '9.00', '4.00', '48.00', '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON]
+    && str_contains($bkMvTab, 'id="mat-missing-doc"') && str_contains($bkMvTab, \MiPro\MaterialScreenFill::MISSING_DOC_TITLE)
+    && !str_contains($bkMvTab, 'زيادة: صرف إضافي من المستودع') && !str_contains($bkMvTab, 'نقص: إرجاع للمستودع') && !str_contains($bkMvTab, 'مفيش مفتاح ربط')
+    && str_contains($bkMvTab, 'title="' . SmartSuggestionEngine::VAR_TOOLTIP . '"'),
+    'BK-4: the ISSUED cell shows «—» + «لا يوجد بيان مستودع مرفق» where ISSUED is empty, the stored warehouse / SAP / typed values elsewhere; the missing-document banner is on the tab; VAR cells carry no wording and no «no key» hint, the header tooltip «المنفذة − الفعلية (UDS)» (' . json_encode($bkMvCells, JSON_UNESCAPED_UNICODE) . ')');
 $bkPrintHeads = static function (string $html): array {
     $d = new DOMDocument();
     @$d->loadHTML('<?xml encoding="utf-8"?>' . $html);
@@ -6657,10 +6710,18 @@ assertTrue($bkHarv === [
     && \MiPro\MaterialScreenHarvester::match('x/scan.pdf', $bkOrders, 'أمر العمل 252107706')['order_id'] === 173,
     'BK-5: the harvester matches a file by the WO number in its name (else its text), skips two numbers in one name, picks by the WO type in the name when two orders share the number, never opens a key / recovery file, lists screens only (no .txt) and treats a cloud-only OneDrive file as not readable (' . json_encode($bkHarv, JSON_UNESCAPED_UNICODE) . ')');
 
+// owner 2026-12-09: no rule note for a difference between material columns (D-12A / D-12B / V-31) nor «a material with no
+// BOQ item» (D-06A) on any order
+$bkSilent = [];
+foreach ([4, 16, 74, 172, 173, $bkMv, $bkNoWh] as $bkO) {
+    $bkSilent[$bkO] = array_values(array_intersect(array_column((new RulesEngine($pdo))->evaluate($bkO)['items'], 'rule_code'), ['D-12A', 'D-12B', 'V-31', 'D-06A']));
+}
+assertTrue(array_filter($bkSilent) === [], 'BK: no D-12A / D-12B / V-31 / D-06A on orders 4 / 16 / 74 / 172 / 173 and the BK orders (' . json_encode($bkSilent) . ')');
+
 $pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555621', '2026555622', '2026555623')");
 $pdo->prepare('DELETE FROM wo_materials_archive WHERE work_order_id = :wo')->execute([':wo' => $bkMv]);
 assertTrue($bkTotals() == $bkTotals0, 'BK: no BOQ total of 4 / 16 / 74 / 172 / 173 changed (' . json_encode($bkTotals(), JSON_UNESCAPED_UNICODE) . ')');
-echo "PASS [Suite BK - UDS materials]: YSMS0H9 read column by column (5 columns, garbled cell null on its row, a short column placed through the table lines, never shifted; context + «الفعلية», old contexts parse); PLANNED ← UDS «الفعلية», ISSUED ← warehouse «المستخدم بالموقع» ONLY (no statement = empty «—», never the UDS «المصروفة»; UDS values found in ISSUED archived then moved out; materials-review uds_actual → PLANNED) on new and existing rows, a typed value never overwritten, re-run idempotent; EXEC from the survey through the material keys (no / ambiguous key = «—» + reason); VAR = EXEC − PLANNED with its label; print / Excel = two quantity columns, «كمية المستودع» on request; the tab's show / hide button; harvester matching; no total changed.\n";
+echo "PASS [Suite BK - UDS materials]: YSMS0H9 read column by column (5 columns, garbled cell null on its row, a short column placed through the table lines, never shifted; context + «الفعلية», old contexts parse); PLANNED ← UDS «الفعلية», ISSUED ← warehouse «المستخدم بالموقع» ONLY (no statement = empty «—», never the UDS «المصروفة»; UDS values found in ISSUED archived then moved out; materials-review uds_actual → PLANNED) on new and existing rows, a typed value never overwritten, re-run idempotent; EXEC from the survey through the material keys (no / ambiguous key = «—», our key-table gap: developer log only); VAR = EXEC − PLANNED as a signed number only («+12» / «−5» / «0»); a ratio between columns never drops a reading (only a statement row that does not add up); no D-12A / D-12B / V-31 / D-06A note; a material with no quantity source = D-02D «مستند ناقص»; a return with no «المستخدم بالموقع» never a negative net; print / Excel = two quantity columns, «كمية المستودع» on request; the tab's show / hide button; harvester matching; no total changed.\n";
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {

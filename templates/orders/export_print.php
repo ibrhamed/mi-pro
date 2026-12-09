@@ -149,7 +149,7 @@ $showIssued = (bool)($showIssued ?? false);
                         <th style="width:92px;" class="rn061-q-planned">الكمية الفعلية (UDS)<br>PLANNED</th>
                         <?php if ($showIssued): ?><th style="width:92px;" class="rn061-q-issued">كمية المستودع<br>ISSUED</th><?php endif; ?>
                         <th style="width:96px;" class="rn061-q-exec">الكمية المنفذة<br>EXEC.</th>
-                        <th style="width:110px;">الفارق<br>VAR.</th>
+                        <th style="width:110px;" title="<?= Security::e(\MiPro\SmartSuggestionEngine::VAR_TOOLTIP) ?>">الفارق<br>VAR.</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -169,7 +169,7 @@ $showIssued = (bool)($showIssued ?? false);
                             $issued  = !\MiPro\MaterialScreenFill::issuedEmpty($mat) && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
                             $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
                             $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
-                            $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned);
+                            $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
                             $varVal  = $varRes['value'] ?? null;
                             $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
                             ?>
@@ -191,8 +191,8 @@ $showIssued = (bool)($showIssued ?? false);
                                     <?php endif; ?>
                                 </td>
                                 <?php endif; ?>
-                                <td class="num" style="text-align:center;"><?= $execVal !== null ? Security::e(number_format($execVal, 2)) : '—<span class="form-hint" style="display:block; font-size:0.68rem;">' . Security::e((string)($mat['exec_hint'] ?? '')) . '</span>' ?></td>
-                                <td class="num <?= Security::e($varCls) ?>"><?= $varRes !== null ? (($varRes['value'] > 0 ? '+' : '') . Security::e(number_format($varRes['value'], 2)) . '<span class="form-hint" style="display:block; font-size:0.68rem;">' . Security::e($varRes['label']) . '</span>') : '—' ?></td>
+                                <td class="num" style="text-align:center;"><?= $execVal !== null ? Security::e(number_format($execVal, 2)) : '—' . ((string)($mat['exec_hint'] ?? '') !== '' ? '<span class="form-hint" style="display:block; font-size:0.68rem;">' . Security::e((string)$mat['exec_hint']) . '</span>' : '') ?></td>
+                                <td class="num <?= Security::e($varCls) ?>"><?= $varRes !== null ? Security::e($varRes['text']) : '—' ?></td>
                             </tr>
                         <?php endforeach; ?>
                     <?php endif; ?>

@@ -28,8 +28,14 @@ use MiPro\TrenchCalcEngine;
             ?>
             <style>
                 #rn061-materials-table:not(.rn061-show-issued) .rn061-col-issued { display: none; }
-                .rn061-var-label { display: block; font-size: 0.68rem; font-weight: 400; }
             </style>
+            <?php $matMissingSrc = \MiPro\MaterialScreenFill::missingSource($materials); // D-02D: a missing input, not a number ?>
+            <?php if ($matMissingSrc !== []): ?>
+                <div class="alert alert-error" id="mat-missing-doc" style="margin:0 0 0.5rem;">
+                    <strong><?= Security::e(\MiPro\MaterialScreenFill::MISSING_DOC_TITLE) ?></strong> — المواد <?= Security::e(implode('، ', $matMissingSrc)) ?>
+                    من غير «الكمية الفعلية» ولا «المستخدم بالموقع».
+                </div>
+            <?php endif; ?>
             <div class="no-print" style="margin:0 0 0.4rem;">
                 <button type="button" class="btn btn-secondary btn-sm" id="rn061-issued-toggle" data-key="<?= Security::e($matIssuedKey) ?>"
                     data-show-label="+ كمية المستودع" data-hide-label="إخفاء كمية المستودع" aria-controls="rn061-materials-table">+ كمية المستودع</button>
@@ -46,7 +52,7 @@ use MiPro\TrenchCalcEngine;
                             <th style="width:92px;">الكمية المخططة<br>PLANNED</th>
                             <th style="width:92px;" class="rn061-col-issued">كمية المستودع<br>ISSUED</th>
                             <th style="width:96px;">الكمية المنفذة<br>EXEC.</th>
-                            <th style="width:110px;">الفارق<br>VAR.</th>
+                            <th style="width:110px;" title="<?= Security::e(\MiPro\SmartSuggestionEngine::VAR_TOOLTIP) ?>">الفارق<br>VAR.</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -72,7 +78,7 @@ use MiPro\TrenchCalcEngine;
                                 $issued  = !$issuedEmpty && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
                                 $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
                                 $execHint = (string)($mat['exec_hint'] ?? '');
-                                $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned);
+                                $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
                                 $varVal  = $varRes['value'] ?? null;
                                 $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
                                 $mMark   = $rn061Markers['mat_cells'][$mCode] ?? null;
@@ -93,19 +99,14 @@ use MiPro\TrenchCalcEngine;
                                         <?php if ($execVal !== null): ?>
                                             <strong><?= Security::e(number_format($execVal, 2)) ?></strong>
                                         <?php else: ?>
-                                            —<span class="rn061-cell-note"><?= Security::e($execHint !== '' ? $execHint : 'مفيش مفتاح ربط للمادة ببند في الحصر') ?></span>
+                                            —<?php if ($execHint !== ''): ?><span class="rn061-cell-note"><?= Security::e($execHint) ?></span><?php endif; ?>
                                         <?php endif; ?>
                                         <?php if ($mMark !== null): ?>
                                             <span class="rn061-cell-note"><?= Security::e($mMark['text']) ?></span>
                                         <?php endif; ?>
                                     </td>
                                     <td class="num <?= Security::e($varCls) ?>">
-                                        <?php if ($varRes !== null): ?>
-                                            <?= ($varRes['value'] > 0 ? '+' : '') . Security::e(number_format($varRes['value'], 2)) ?>
-                                            <span class="rn061-var-label"><?= Security::e($varRes['label']) ?></span>
-                                        <?php else: ?>
-                                            —
-                                        <?php endif; ?>
+                                        <?= $varRes !== null ? Security::e($varRes['text']) : '—' ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

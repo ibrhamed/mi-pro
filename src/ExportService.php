@@ -148,14 +148,14 @@ final class ExportService
         foreach ($materials as $m) {
             $planned = isset($m['planned_qty']) && $m['planned_qty'] !== null && $m['planned_qty'] !== '' ? (float)$m['planned_qty'] : null;
             $exec = isset($m['exec_qty']) && $m['exec_qty'] !== null && $m['exec_qty'] !== '' ? (float)$m['exec_qty'] : null;
-            $var = SmartSuggestionEngine::materialVariance($exec, $planned);
+            $var = SmartSuggestionEngine::materialVariance($exec, $planned, MaterialCatalog::unitOf($m));
             $s4[] = array_merge([
                 (string)$m['material_code'],
                 (string)$m['description'],
                 MaterialCatalog::unitOf($m), // AG-5: the one unit resolver (SAP document, else catalog)
                 $planned ?? '—',
                 $exec ?? '—',
-                $var === null ? '—' : (($var['value'] > 0 ? '+' : '') . $var['value'] . ' ' . $var['label']),
+                $var === null ? '—' : $var['text'], // signed only («+12» / «−5» / «0»), header note: VAR_TOOLTIP
             ], $withIssued ? (MaterialScreenFill::issuedEmpty($m) // ISSUED = the warehouse «المستخدم بالموقع» only
                 ? ['— ' . MaterialScreenFill::ISSUED_EMPTY_REASON, (float)$m['returned_qty'], '—']
                 : [(float)$m['disbursed_qty'], (float)$m['returned_qty'], (float)$m['net_qty']]) : [], [

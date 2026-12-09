@@ -193,6 +193,9 @@ final class ExcelParserService
      * material rules keep working before the real disbursement arrives (`from_estimate` marks it for the messages).
      * When the same code has a real disbursed / returned row (here or in `$also`, e.g. the central SAP movements) the
      * estimate row is left out — the two are never added together. Screens and exports read the stored rows.
+     * A row with no ISSUED (disbursed 0 — no «المستخدم بالموقع» in a warehouse statement) never counts a negative net from
+     * its return alone (executor decision 2026-12-09 #4): with a PLANNED it counts PLANNED, without one it counts 0 — so a
+     * bare return is never D-06 «مرتجع أكبر من المصروف».
      *
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $also
@@ -201,7 +204,7 @@ final class ExcelParserService
     public static function withPlannedEstimate(array $materials, array $also = []): array
     {
         $norm = static fn(array $m): string => ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
-        $moved = static fn(array $m): bool => (float)($m['disbursed_qty'] ?? 0) != 0.0 || (float)($m['returned_qty'] ?? 0) != 0.0;
+        $moved = static fn(array $m): bool => (float)($m['disbursed_qty'] ?? 0) != 0.0;
         $real = [];
         foreach (array_merge($materials, $also) as $m) {
             if (empty($m['from_estimate']) && $moved($m)) {
@@ -218,6 +221,8 @@ final class ExcelParserService
                 $m['disbursed_qty'] = $planned;
                 $m['net_qty'] = $planned;
                 $m['from_estimate'] = true;
+            } elseif (!$moved($m) && (float)($m['net_qty'] ?? 0) < 0) {
+                $m['net_qty'] = 0.0; // no ISSUED: a return alone is not a negative net
             }
             $out[] = $m;
         }
@@ -281,7 +286,7 @@ final class ExcelParserService
                     ':unit'      => Helpers::strSub($m['unit'], 0, 40),
                     ':disbursed' => $m['disbursed'],
                     ':returned'  => $m['returned'],
-                    ':net'       => round($m['disbursed'] - $m['returned'], 3),
+                    ':net'       => $m['net'],
                     ':planned'   => $m['planned'] ?? null,
                     ':cost'      => $m['unit_cost'],
                     ':notes'     => $m['notes'] !== '' ? Helpers::strSub($m['notes'], 0, 500) : null,
@@ -545,7 +550,10 @@ final class ExcelParserService
             if ($cost === null) {
                 $notes[] = 'التكلفة ناقصة في ملف المصدر';
             }
-            if ($returned > $disbursed) {
+            if ($disbursed < 0.0005 && $returned >= 0.0005) {
+                // a return with no «المستخدم بالموقع»: ISSUED stays empty, never a negative net (decision 2026-12-09 #4)
+                $notes[] = MaterialScreenFill::NOTE_ISSUED_NONE;
+            } elseif ($returned > $disbursed) {
                 $notes[] = 'تنبيه: المرتجع أكبر من المصروف في ملف المصدر';
             }
             $result['rows'][] = [
@@ -555,6 +563,7 @@ final class ExcelParserService
                 'unit'        => $cell($row, 'unit') ?: 'عدد',
                 'disbursed'   => round($disbursed, 3),
                 'returned'    => round($returned, 3),
+                'net'         => $disbursed < 0.0005 ? 0.0 : round($disbursed - $returned, 3),
                 'planned'     => $planned === null ? null : round($planned, 3),
                 'unit_cost'   => $cost === null ? null : round($cost, 2),
                 'notes'       => implode(' · ', $notes),

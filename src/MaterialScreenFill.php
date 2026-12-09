@@ -31,6 +31,11 @@ final class MaterialScreenFill
     public const NOTE_PLANNED = 'الكمية المخططة من عمود الكمية الفعلية — موازنة مواد UDS، مستند #%d';
     public const NOTE_PLANNED_REVIEW = 'الكمية المخططة من عمود uds_actual (الكمية الفعلية) — ملف مراجعة المواد، مستند #%d';
     public const NOTE_ISSUED_WAREHOUSE = 'كمية المستودع من عمود المستخدم بالموقع — بيان المستودع، مستند #%d';
+    /** A materials statement page that gives «مخطط=N · منفذ=M» (order 74's «بيان المواد ص4»): planned, not a warehouse value. */
+    public const STATEMENT_PLANNED_RE = '/بيان المواد[^·]*?—\s*مخطط=([\d.]+)/u';
+    public const NOTE_PLANNED_STATEMENT = 'الكمية المخططة من «بيان المواد» (مخطط=%s)';
+    /** The materials-tab / readiness message when an order has no source for its material quantities (a missing input). */
+    public const MISSING_DOC_TITLE = 'مستند ناقص: موازنة مواد UDS / بيان مستودع';
     /** Never written any more (the UDS «المصروفة» is not a warehouse quantity); recognised as a UDS provenance. */
     public const NOTE_ISSUED_YSMS = 'كمية المستودع من عمود الكمية المصروفة — موازنة مواد UDS، مستند #%d';
     /** Why ISSUED is empty (the cell shows «—» with this). */
@@ -49,7 +54,7 @@ final class MaterialScreenFill
     /**
      * The screens of an order, read from its OCR rows: the stored text is read again with the current parsers (so every
      * column is there); a row without text falls back to its stored item contexts (older contexts have no «الفعلية»).
-     * The YSMS0H9 «المصروفة» is kept as `disbursed` for the OCR sanity check only (valuesByCode), never as ISSUED.
+     * The YSMS0H9 «المصروفة» is kept as `disbursed` (reported only), never as ISSUED.
      *
      * @param array<int, array<string, mixed>> $ocrRows wo_ocr_results rows (document_id, extracted_text, extracted_items_json)
      * @return array{ysms:list<array{code:string,group:string,disbursed:?float,actual:?float,doc:int}>,warehouse:list<array{code:string,used:float,issued:float,doc:int}>}
@@ -68,7 +73,8 @@ final class MaterialScreenFill
                         'actual' => $y['actual'] ?? null, 'doc' => $doc];
                 }
                 foreach (OcrService::parseWarehouseReportScreen($text) as $w) {
-                    $wh[] = ['code' => (string)$w['material_code'], 'used' => (float)$w['used_qty'], 'issued' => (float)$w['issued_qty'], 'doc' => $doc];
+                    $wh[] = ['code' => (string)$w['material_code'], 'used' => (float)$w['used_qty'], 'issued' => (float)$w['issued_qty'],
+                        'balance' => $w['balance_qty'] ?? null, 'doc' => $doc];
                 }
                 continue;
             }
@@ -77,7 +83,7 @@ final class MaterialScreenFill
                 if (($y = OcrService::ysmsContext($ctx)) !== null) {
                     $ysms[] = ['code' => $y['material_code'], 'group' => $y['mat_group'], 'disbursed' => $y['qty'], 'actual' => $y['actual'], 'doc' => $doc];
                 } elseif (preg_match('/^WAREHOUSE:\s*([0-9]+)\|([\d.]+)\|([\d.]+)$/', $ctx, $wm) === 1) {
-                    $wh[] = ['code' => $wm[1], 'used' => (float)$wm[2], 'issued' => (float)$wm[3], 'doc' => $doc];
+                    $wh[] = ['code' => $wm[1], 'used' => (float)$wm[2], 'issued' => (float)$wm[3], 'balance' => null, 'doc' => $doc];
                 }
             }
         }
@@ -86,9 +92,10 @@ final class MaterialScreenFill
 
     /**
      * One set of values per material code (codes in the order the screens list them). Two screens that disagree on a
-     * value give no value for it (listed in `conflicts`), never one of the two. A warehouse «المستخدم بالموقع» larger than
-     * every issued quantity known for that code (the statement's own «المصروف», the UDS «المصروفة» / «الفعلية») is an OCR
-     * misread: not used, listed in `conflicts`. `issued` = the warehouse «المستخدم بالموقع» only (null = no statement for
+     * value give no value for it (listed in `conflicts`), never one of the two. A ratio between columns is never a reason
+     * to drop a reading (owner 2026-12-09: «المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط») — only a structural OCR
+     * fault does: a garbled cell (the parsers leave it out) or a statement row that does not add up («المتبقي» ≠
+     * «المصروف» − «المستخدم» — a misread or merged cell). `issued` = the warehouse «المستخدم بالموقع» only (null = no statement for
      * the code); `unread` = the UDS «الفعلية» of a YSMS0H9 code was not read.
      *
      * @param array{ysms:list<array<string,mixed>>,warehouse:list<array<string,mixed>>} $screens
@@ -134,6 +141,7 @@ final class MaterialScreenFill
             $out[$n] ??= $blank((string)$w['code']);
             $wh[$n]['used'][] = [(float)$w['used'] > 0 ? (float)$w['used'] : null, (int)$w['doc']];
             $wh[$n]['issued'][] = [(float)$w['issued'] > 0 ? (float)$w['issued'] : null, (int)$w['doc']];
+            $wh[$n]['balance'][] = [isset($w['balance']) && $w['balance'] !== null ? abs((float)$w['balance']) : null, (int)$w['doc']];
         }
 
         foreach ($out as $n => &$v) {
@@ -145,10 +153,16 @@ final class MaterialScreenFill
             if (isset($wh[$n])) {
                 [$v['wh_used'], $v['wh_doc']] = $agree($wh[$n]['used'], 'المستخدم بالموقع (المستودع)', $v['conflicts']);
                 [$v['wh_issued']] = $agree($wh[$n]['issued'], 'المصروف من الكهرباء (المستودع)', $v['conflicts']);
-                // OCR sanity only: the UDS quantities bound what the warehouse can say was used — never a fallback
-                $ceiling = max((float)($v['wh_issued'] ?? 0), (float)($v['ysms_disbursed'] ?? 0), (float)($v['planned'] ?? 0));
-                if ($v['wh_used'] !== null && $ceiling > 0 && $v['wh_used'] > $ceiling + 0.0005) {
-                    $v['conflicts'][] = "المستخدم بالموقع {$v['wh_used']} (مستند #{$v['wh_doc']}) أكبر من كل كمية مصروفة معروفة ({$ceiling}) — قراءة OCR غلط، ما اتاخدتش";
+                // structural check (not a ratio): the statement's own row must add up — «متبقي موازنة» = «المصروف من الكهرباء»
+                // − «المستخدم بالموقع» (the issued cell when read, else the UDS «المصروفة» = the same issue; sign not read).
+                // A row that does not add up has a misread / merged cell: its «المستخدم بالموقع» is not taken.
+                $bal = null;
+                foreach ($wh[$n]['balance'] ?? [] as [$bv]) {
+                    $bal ??= $bv;
+                }
+                $issuedRef = $v['wh_issued'] ?? $v['ysms_disbursed'];
+                if ($v['wh_used'] !== null && $bal !== null && $issuedRef !== null && abs(abs($issuedRef - $v['wh_used']) - $bal) >= 0.0005) {
+                    $v['conflicts'][] = "المستخدم بالموقع {$v['wh_used']} (مستند #{$v['wh_doc']}) مش متسق مع صفّه: المصروف {$issuedRef} − المستخدم ≠ المتبقي {$bal} — خلية مقروءة غلط (OCR)، ما اتاخدتش";
                     $v['wh_used'] = null;
                 }
             }
@@ -191,6 +205,8 @@ final class MaterialScreenFill
      *    or a cell this class once filled with NOTE_ISSUED_YSMS);
      *  - 'uds_actual': the UDS «الكمية الفعلية» imported through the SAP upload from a materials-review export
      *    (`uds_actual` column; see udsActualDocs);
+     *  - 'statement_planned': a materials statement page whose note gives «مخطط=N» (STATEMENT_PLANNED_RE) — the stored
+     *    value is its planned quantity, not a warehouse «المستخدم بالموقع»;
      *  - null: a warehouse statement, a SAP / manual entry, a reverse suggestion — kept as it is.
      *
      * @param array<int, string> $udsActualDocs document id => how it was decided (udsActualDocs)
@@ -209,7 +225,31 @@ final class MaterialScreenFill
         if ($doc > 0 && isset($udsActualDocs[$doc])) {
             return 'uds_actual';
         }
+        if (preg_match(self::STATEMENT_PLANNED_RE, $notes) === 1) {
+            return 'statement_planned';
+        }
         return null;
+    }
+
+    /**
+     * The order's material codes that have no source for their quantity (executor decision 2026-12-09 #1): ISSUED empty
+     * (issuedEmpty — no warehouse «المستخدم بالموقع») and no PLANNED (no UDS «الكمية الفعلية» read from a YSMS0H9 screen /
+     * materials statement). Not a number — a missing input: MISSING_DOC_TITLE on the materials tab, the D-02D blocker and
+     * the readiness gate. [] = nothing missing.
+     *
+     * @param array<int, array<string, mixed>> $materials stored wo_materials rows (not withPlannedEstimate)
+     * @return list<string>
+     */
+    public static function missingSource(array $materials): array
+    {
+        $codes = [];
+        foreach ($materials as $m) {
+            $planned = $m["planned_qty"] ?? null;
+            if (($planned === null || $planned === "") && self::issuedEmpty($m)) {
+                $codes[] = (string)$m["material_code"];
+            }
+        }
+        return $codes;
     }
 
     /**
@@ -271,14 +311,17 @@ final class MaterialScreenFill
      */
     public static function issuedEmpty(array $m): bool
     {
-        if (abs((float)($m['disbursed_qty'] ?? 0)) >= 0.0005 || abs((float)($m['returned_qty'] ?? 0)) >= 0.0005) {
+        if (abs((float)($m['disbursed_qty'] ?? 0)) >= 0.0005) {
             return false;
         }
         if (self::hasWarehouseIssued($m) || self::origin($m) === 'warehouse') {
             return false;
         }
         if (str_contains((string)($m['notes'] ?? ''), self::MOVED_PREFIX)) {
-            return true;
+            return true; // marked empty (a return on the row does not make it a warehouse quantity)
+        }
+        if (abs((float)($m['returned_qty'] ?? 0)) >= 0.0005) {
+            return false;
         }
         return in_array(self::origin($m), ['ysms', 'uds'], true);
     }
@@ -314,7 +357,7 @@ final class MaterialScreenFill
                 $res['missing'][$n] = $v;
             }
         }
-        $srcLabel = ['ysms' => 'الكمية المصروفة UDS', 'uds_actual' => 'الكمية الفعلية UDS — ملف مراجعة المواد'];
+        $srcLabel = ['ysms' => 'الكمية المصروفة UDS', 'uds_actual' => 'الكمية الفعلية UDS — ملف مراجعة المواد', 'statement_planned' => 'المخطط في بيان المواد'];
         foreach ($byNorm as $n => $rows) {
             $v = $values[$n] ?? null;
             $dup = count($rows) > 1;
@@ -343,6 +386,10 @@ final class MaterialScreenFill
                         $before['planned_qty'] = null;
                         $after['planned_qty'] = $disb;
                         $notes[] = sprintf(self::NOTE_PLANNED_REVIEW, (int)$m['document_id']);
+                    } elseif ($source === 'statement_planned' && preg_match(self::STATEMENT_PLANNED_RE, (string)$m['notes'], $pm) === 1) {
+                        $before['planned_qty'] = null;
+                        $after['planned_qty'] = (float)$pm[1];
+                        $notes[] = sprintf(self::NOTE_PLANNED_STATEMENT, $pm[1]);
                     }
                 }
                 // ISSUED (the warehouse «المستخدم بالموقع» only)
@@ -372,12 +419,16 @@ final class MaterialScreenFill
                     $before['disbursed_qty'] = $disb;
                     $before['net_qty'] = (float)$m['net_qty'];
                     $after['disbursed_qty'] = 0.0;
-                    $after['net_qty'] = round(0.0 - $ret, 3);
+                    $after['net_qty'] = 0.0; // never negative: ISSUED empty, the rules count PLANNED (withPlannedEstimate)
                     $notes[] = sprintf(self::NOTE_ISSUED_MOVED, rtrim(rtrim(number_format($disb, 3, '.', ''), '0'), '.'), $srcLabel[$source]);
                     $archive = "كمية المستودع {$disb} كانت من {$srcLabel[$source]} (مش من بيان المستودع) — اتشالت من ISSUED؛ الصف لسه موجود";
-                } elseif ($source !== null && abs($ret) < 0.0005 && !str_contains((string)($m['notes'] ?? ''), self::MOVED_PREFIX)) {
+                } elseif ($source !== null && !str_contains((string)($m['notes'] ?? ''), self::MOVED_PREFIX)) {
                     // a UDS row with nothing in ISSUED: marked empty (shown «—»), nothing to archive
                     $notes[] = self::NOTE_ISSUED_NONE;
+                    if ((float)$m["net_qty"] < 0) {
+                        $before["net_qty"] = (float)$m["net_qty"];
+                        $after["net_qty"] = 0.0; // a return alone is never a negative net
+                    }
                 }
                 if ($after === [] && $notes === []) {
                     continue;
