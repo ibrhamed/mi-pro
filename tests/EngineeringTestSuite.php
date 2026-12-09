@@ -1757,10 +1757,10 @@ $aiTot0 = $aiTotal();
 $aiDry = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB]);
 assertTrue($aiDry['code'] === 0 && str_contains($aiDry['out'], 'DRY-RUN (rolled back) segment review import on DB=mipro_test wo=262089911 order=172 rev=2455: archived=0 inserted_a=0 inserted_b=0 updated=0 unchanged=198 recalculated=0 changes=0')
     && (int)($aiB1['revision'] ?? 0) === 2455 && ($aiB1['inserted_a'] ?? 0) === 172 && ($aiB1['inserted_b'] ?? 0) === 26
-    && str_contains($aiDry['out'], '| 301010101 (كمية = قيمة) | 4,652 = 302,380.00 | 4,652 = 302,380.00 |') && str_contains($aiDry['out'], '| 301010201 (كمية = قيمة) | 2,604 = 171,864.00 | 2,604 = 171,864.00 |') && $aiOld !== [] && count($aiOld) <= 4
+    && str_contains($aiDry['out'], '| 301010101 (كمية = قيمة) | 4,658 = 302,770.00 | 4,658 = 302,770.00 |') && str_contains($aiDry['out'], '| 301010201 (كمية = قيمة) | 2,604 = 171,864.00 | 2,604 = 171,864.00 |') && $aiOld !== [] && count($aiOld) <= 4
     && str_contains($aiDry['out'], 'مستند مطابق (SHA-256): Extracted pages from H.T-262089911-FINAL (1).pdf = مستند الأمر #66') && str_contains($aiDry['out'], 'H.T-262089911.dwg (مستبدل / مش داخل)')
     && $aiSig() === $aiSig0 && $aiGenQty() === $aiGen0,
-    'RN-031: after batch 1 the dry-run of the same rev 2455 is a re-run: 198 rows unchanged, nothing archived / added / recalculated, 301010101 4,652 (4,647 + B segment 454 = 5 m the owner included on live 2026-12-08 14:43, kept by the re-run) and 301010201 2,604 before = after, document 66 matched by SHA-256, the superseded .dwg flagged, batch 1 audit = 172 A + 26 B, and no data changes — ' . $aiDry['out']);
+    'RN-031: after batch 1 the dry-run of the same rev 2455 is a re-run: 198 rows unchanged, nothing archived / added / recalculated, 301010101 4,658 (4,647 + B segments 454 = 5 m, included on live 2026-12-08 14:43, and 458 = 6 m, included on live 2026-12-09 03:39, kept by the re-run) and 301010201 2,604 before = after, document 66 matched by SHA-256, the superseded .dwg flagged, batch 1 audit = 172 A + 26 B, and no data changes — ' . $aiDry['out']);
 
 // apply on order 172: excavation per segment with the engine's own rules (§9-2: a shared LV+MV segment = an LV and an MV item).
 // After batch 1 this is the re-run of the live import: the same golden quantities, the 198 rows, batch 1's archive of
@@ -1770,14 +1770,15 @@ $aiOther0 = $pdo->query($aiOtherSql)->fetchAll(PDO::FETCH_ASSOC);
 $aiApp = $aiCli(['--file=' . $aiFixture, '--wo=262089911', '--db=' . MIPRO_TEST_DB, '--apply']);
 $aiQ = $aiGenQty();
 // 301010101: 4,647 from the 172 A segments + 5 m of B segment 454 the owner included on live (2026-12-08 14:43, audit
-// data.trench_row_included, owner: «أيوه، سيبه») — a re-import of the same revision keeps that decision
-$aiExpect = ['301010101' => 4652.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035];
+// data.trench_row_included, owner: «أيوه، سيبه») + 6 m of B segment 458 included on live 2026-12-09 03:39 (same audit event) —
+// a re-import of the same revision keeps those decisions
+$aiExpect = ['301010101' => 4658.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035];
 $aiQtyOk = array_keys($aiQ) === array_keys($aiExpect);
 foreach ($aiExpect as $c => $q) {
     $aiQtyOk = $aiQtyOk && abs(($aiQ[$c] ?? -1) - $q) < 0.0005;
 }
 assertTrue($aiApp['code'] === 0 && str_contains($aiApp['out'], 'APPLIED segment review import') && $aiQtyOk,
-    'RN-031 golden: 172 per segment = 301010101 4,652 (incl. segment 454) / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035 and no asphalt / tile item left (got ' . json_encode($aiQ) . ') — ' . $aiApp['out']);
+    'RN-031 golden: 172 per segment = 301010101 4,658 (incl. B segments 454 and 458) / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035 and no asphalt / tile item left (got ' . json_encode($aiQ) . ') — ' . $aiApp['out']);
 $aiRows = $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $aiTierA = array_filter($aiRows, static fn(array $r): bool => $r['confidence_tier'] === 'A' && (int)$r['calc_excluded'] === 0);
 $aiTierB = array_filter($aiRows, static fn(array $r): bool => $r['confidence_tier'] === 'B' && (int)$r['calc_excluded'] === 1);
@@ -1796,7 +1797,7 @@ $aiArch = $pdo->query("SELECT original_id, migration, reason FROM wo_trench_rows
 $aiNotReady = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172 AND source_ref LIKE 'horus:rev2455:%#not-ready'")->fetchColumn();
 $aiAudit = $pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.trench_imported_horus' ORDER BY id DESC")->fetchAll(PDO::FETCH_COLUMN);
 $aiAuditAfter = json_decode((string)($aiAudit[0] ?? ''), true);
-assertTrue(count($aiRows) === 198 && count($aiTierA) === 172 && count($aiTierB) + count($aiTierBIncl) === 26 && count($aiTierBIncl) <= 1 && $aiBInclOk && $aiNotReady === 198 && $aiDfOk
+assertTrue(count($aiRows) === 198 && count($aiTierA) === 172 && count($aiTierB) + count($aiTierBIncl) === 26 && count($aiTierBIncl) <= 2 && $aiBInclOk && $aiNotReady === 198 && $aiDfOk
     && array_map('intval', array_column($aiArch, 'original_id')) === $aiOld && str_contains((string)$aiArch[0]['reason'], 'RN-031')
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE id IN ({$aiOldIn})")->fetchColumn() === 0
     && count($aiAudit) === 1 && (int)($aiAuditAfter['revision'] ?? 0) === 2455 && ($aiAuditAfter['inserted_a'] ?? 0) === 172 && ($aiAuditAfter['inserted_b'] ?? 0) === 26
@@ -1940,7 +1941,7 @@ $pdo->prepare('DELETE FROM wo_boq_items WHERE work_order_id = :id')->execute([':
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $aiT]);
 @unlink($aiTmp . '/schema.json');
 @rmdir($aiTmp);
-echo "PASS [Suite AI - Segment review import (RN-023 / RN-031, migration 015)]: 172 = 172 A rows counted + 26 B excluded (one B, 454, included by the owner), 301010101 4,652 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035, old sketch rows archived, dry-run changes nothing, re-run = 0, B include/exclude moves the totals, manual rows refused, new revision by ext_key, mi_pro guarded, schema / WO mismatch refused.\n";
+echo "PASS [Suite AI - Segment review import (RN-023 / RN-031, migration 015)]: 172 = 172 A rows counted + 26 B (two, 454 and 458, included on live), 301010101 4,658 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035, old sketch rows archived, dry-run changes nothing, re-run = 0, B include/exclude moves the totals, manual rows refused, new revision by ext_key, mi_pro guarded, schema / WO mismatch refused.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AJ: RN-043 §3 — removing a trench / BOQ row = ARCHIVE (row 237 on live was removed with no archive, no audit)
@@ -2812,15 +2813,16 @@ assertTrue($am1Any($am1Ok) === [] && $am1Any($am1Small) === []
     && $amNotRun($am0Ev, 'RN061-1') && $am1Any($am0Ev) === [],
     'RN-061 §5 check 1 per voltage: a shared LV+MV trench (100 m) + an MV-only trench (40 m) → LV 100 = 100, MV 140 = 140, no marker; LV line 99 (1 %) = none; LV line 90 (11 %) = one blue RN061-1-LV keyed 301010101 (+10 m), MV untouched, does not block; no trench rows = «not run» (' . json_encode([$am1Sides, $am1Bad['markers'], $am0Ev['not_run']], JSON_UNESCAPED_UNICODE) . ')');
 // order 172 (the live case that the single Σ flagged: 7,954 m of segments vs 9,970 m of LV + MV lines): per voltage LV
-// 5,184 = 5,184 (5,179 + segment 454, LV 1 × 5 m, the owner included on live 2026-12-08 14:43) and MV 4,791 = 4,791
+// 5,190 = 5,190 (5,179 + segment 454, LV 1 × 5 m, the owner included on live 2026-12-08 14:43, + segment 458, LV 1 × 6 m,
+// included on live 2026-12-09 03:39) and MV 4,791 = 4,791
 // → no RN061-1 marker (owner 2026-12-07)
 if ((int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172')->fetchColumn() > 0) {
     $am172Sides = \MiPro\OrderFrameChecks::excavationSides(
         $pdo->query('SELECT id, item_code, quantity, contractor_line_total FROM wo_boq_items WHERE work_order_id = 172')->fetchAll(PDO::FETCH_ASSOC),
         TrenchCalcEngine::calcRows($pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172')->fetchAll(PDO::FETCH_ASSOC)));
-    assertTrue($am172Sides['LV']['frame'] === 5184.0 && $am172Sides['LV']['boq'] === 5184.0 && $am172Sides['MV']['frame'] === 4791.0 && $am172Sides['MV']['boq'] === 4791.0
+    assertTrue($am172Sides['LV']['frame'] === 5190.0 && $am172Sides['LV']['boq'] === 5190.0 && $am172Sides['MV']['frame'] === 4791.0 && $am172Sides['MV']['boq'] === 4791.0
         && $am1Any($amFc->evaluate(172)) === [],
-        'RN-061 §5 check 1 on 172: LV 5,184 = 5,184 (incl. segment 454), MV 4,791 = 4,791 → no excavation marker (' . json_encode($am172Sides) . ')');
+        'RN-061 §5 check 1 on 172: LV 5,190 = 5,190 (incl. segments 454 and 458), MV 4,791 = 4,791 → no excavation marker (' . json_encode($am172Sides) . ')');
 }
 
 // --- check 2: EXEC of 8114004 from the READER only vs 304010202; no reader figure = «not run» (never SAP net)
@@ -3107,7 +3109,7 @@ $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id 
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
 // 172 = 1,150,702.74 / 78,135.56 (after 031) + the three lines of migration 032 (owner 2026-12-08 «Apply all three»,
 // docs/RECON_172_2026-12-08.md: 891.00 / 72.90 + 384.00 / 28.80 + 5,784.00 / 429.60 at the catalog prices)
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 76916.86) < 0.005
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1159951.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 77084.86) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3117,7 +3119,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 115
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing, 031 sketch push archived, 032 three owner lines): 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing, 031 sketch push archived, 032 three owner lines): 172 = 1,159,951.74 / 77,084.86 (1,157,761.74 before the live edits of 2026-12-09: B segment 458 +6 m at 03:39, Q-03B 310000022 ×15 at 12:31; consultant 78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3164,9 +3166,9 @@ foreach ($amSugg as $amS) {
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 // 1,157,761.74 / 78,666.86 = 1,150,702.74 / 78,135.56 + the three owner lines of migration 032 (owner 2026-12-08)
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1157761.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 76916.86) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1159951.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 77084.86) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) after 032) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,159,951.74 / 77,084.86 (1,157,761.74 before the live edits of 2026-12-09: B segment 458 +6 m at 03:39, Q-03B 310000022 ×15 at 12:31; consultant 78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) after 032) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3318,11 +3320,12 @@ assertTrue($anKeys === ['1,0,ترابي=12.5::', '1,0,بلاط=7:306020003:1.5',
     'excavation form: grouped by layer / soil / LV / MV with summed length, excluded rows out, no tile cells on «ترابي», 306020003 on «بلاط» only, different widths stay apart, single-voltage rows first (LV before MV) then mixed (' . json_encode($anKeys, JSON_UNESCAPED_UNICODE) . ')');
 $an172Rows = $pdo->query('SELECT * FROM wo_trench_rows WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $an172 = array_map(static fn(array $r): string => $r['lv'] . ',' . $r['mv'] . '=' . number_format($r['length_m'], 1, '.', ''), TrenchCalcEngine::formRows($an172Rows));
-// 1,0 = 2,090 + segment 454 (LV 1, ترابي, 5 m) the owner included on live 2026-12-08 14:43 → total 7,954 + 5 = 7,959
-assertTrue($an172 === explode(' ', '1,0=2095.0 0,1=1968.0 2,0=807.0 0,2=807.0 3,0=142.0 4,0=101.0 5,0=9.0 7,0=14.0 1,1=313.0 1,2=658.0 2,1=139.0 2,2=264.0 3,1=122.0 3,2=112.0 4,1=62.0 4,2=258.0 5,2=88.0')
-    && abs(array_sum(array_column(TrenchCalcEngine::formRows($an172Rows), 'length_m')) - 7959.0) < 0.001,
-    'excavation form on 262089911: the 17 owner rows in the owner order, total 7,959.0 (7,954 tier A + segment 454) (' . implode(' | ', $an172) . ')');
-echo "PASS [Suite AN - Excavation form grouping]: 17 rows / 7,959.0 m on order 172 (incl. segment 454), no data or BOQ written.\n";
+// 1,0 = 2,090 + segment 454 (LV 1, ترابي, 5 m) the owner included on live 2026-12-08 14:43 + segment 458 (LV 1, 6 m) included
+// on live 2026-12-09 03:39 → total 7,954 + 5 + 6 = 7,965
+assertTrue($an172 === explode(' ', '1,0=2101.0 0,1=1968.0 2,0=807.0 0,2=807.0 3,0=142.0 4,0=101.0 5,0=9.0 7,0=14.0 1,1=313.0 1,2=658.0 2,1=139.0 2,2=264.0 3,1=122.0 3,2=112.0 4,1=62.0 4,2=258.0 5,2=88.0')
+    && abs(array_sum(array_column(TrenchCalcEngine::formRows($an172Rows), 'length_m')) - 7965.0) < 0.001,
+    'excavation form on 262089911: the 17 owner rows in the owner order, total 7,965.0 (7,954 tier A + segments 454 and 458) (' . implode(' | ', $an172) . ')');
+echo "PASS [Suite AN - Excavation form grouping]: 17 rows / 7,965.0 m on order 172 (incl. segments 454 and 458), no data or BOQ written.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AO: session cookie Secure behind the local tunnel, no X-Powered-By
@@ -3630,8 +3633,8 @@ assertTrue(array_column($auRows, 'item_code') === ['102000002', '304010201', '30
     && (float)$auBy['308010101']['quantity'] === 32.0 && (int)$auBy['308010101']['contract_item_id'] === 453 && (float)$auBy['308010101']['contractor_unit_price'] === 336.0 && (float)$auBy['308010101']['consultant_unit_price'] === 26.4
     && (float)$auBy['102000002']['quantity'] === 50.0 && str_starts_with((string)$auBy['102000002']['source_ref'], 'owner_decision_b007')
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '025' AND original_id IN (2375, 2376)")->fetchColumn() === 2
-    && abs((float)$auTot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$auTot['consultant_total'] - 76916.86) < 0.005,
-    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added by 025 (×81 by 032), 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) with 026 / 031 / 032 (' . json_encode([$auRows, $auTot]) . ')');
+    && abs((float)$auTot['contractor_total'] - 1159951.74) < 0.005 && abs((float)$auTot['consultant_total'] - 77084.86) < 0.005,
+    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added by 025 (×81 by 032), 172 = 1,159,951.74 / 77,084.86 (1,157,761.74 before the live edits of 2026-12-09: B segment 458 +6 m at 03:39, Q-03B 310000022 ×15 at 12:31; consultant 78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) with 026 / 031 / 032 (' . json_encode([$auRows, $auTot]) . ')');
 $auOut = [];
 $auCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/025_b007_order172_missing_items.php') . ' --dry-run 2>&1', $auOut, $auCode);
@@ -4133,9 +4136,9 @@ $ay172Lines = $pdo->query("SELECT item_code, quantity, verification_state FROM w
 $ay172Q = array_map('floatval', array_column($ay172Lines, 'quantity', 'item_code'));
 assertTrue((int)$ay172Rows['n'] === 198 && abs((float)$ay172Rows['m'] - 8081.0) < 0.005
     && array_column($ay172Arch, 'original_id') === [649, 650, 651] && array_column($ay172Arch, 'migration') === ['031', '031', '031']
-    && $ay172Q === ['301010101' => 4652.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035]
+    && $ay172Q === ['301010101' => 4658.0, '301010102' => 532.0, '301010201' => 2604.0, '301010202' => 2187.0, '301010301' => 9.035]
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_031'")->fetchColumn() === 1,
-    'migration 031: 172 keeps its 198 drawing segments (8,081 m); 649 / 650 / 651 archived (031); the trench lines are again 4,652 / 532 / 2,604 / 2,187 / 9.035, no tile / 301010308 line (' . json_encode([$ay172Rows, $ay172Arch, $ay172Lines]) . ')');
+    'migration 031: 172 keeps its 198 drawing segments (8,081 m); 649 / 650 / 651 archived (031); the trench lines are again 4,658 (B segment 458 included on live 2026-12-09 03:39) / 532 / 2,604 / 2,187 / 9.035, no tile / 301010308 line (' . json_encode([$ay172Rows, $ay172Arch, $ay172Lines]) . ')');
 // the review state is checked on what 031 itself recorded: earlier suites in this run add and remove trench rows on 172,
 // and a line whose quantity moved goes back to auto_extracted (the engine's normal rule), so the live state here is not
 // 031's. 031 restored the review of the one line it regenerated (301010201, from the pre-push line 3312).
@@ -4177,10 +4180,10 @@ foreach ($ay032 as $x) {
 }
 $ay172Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 assertTrue($ay032Ok && array_map('floatval', array_column($ay032, 'quantity', 'item_code')) === ['304010201' => 81.0, '304010203' => 48.0, '305020407' => 12.0]
-    && abs((float)$ay172Tot['contractor_total'] - (1150702.74 + $ay032Sum[0])) < 0.005 && abs((float)$ay172Tot['consultant_total'] - (76385.56 + $ay032Sum[1])) < 0.005
-    && abs((float)$ay172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ay172Tot['consultant_total'] - 76916.86) < 0.005
+    && abs((float)$ay172Tot['contractor_total'] - (1150702.74 + 2190.00 + $ay032Sum[0])) < 0.005 && abs((float)$ay172Tot['consultant_total'] - (76385.56 + 168.00 + $ay032Sum[1])) < 0.005
+    && abs((float)$ay172Tot['contractor_total'] - 1159951.74) < 0.005 && abs((float)$ay172Tot['consultant_total'] - 77084.86) < 0.005
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_032'")->fetchColumn() === 1,
-    'migration 032 (owner «Apply all three», RECON_172): 304010201 ×81, 304010203 ×48, 305020407 ×12 priced from the order\'s catalog rows, manual / user_reviewed / owner_decision_recon172; 172 = 1,150,702.74 + the three lines = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) (' . json_encode([$ay032, $ay032Sum, $ay172Tot]) . ')');
+    'migration 032 (owner «Apply all three», RECON_172): 304010201 ×81, 304010203 ×48, 305020407 ×12 priced from the order\'s catalog rows, manual / user_reviewed / owner_decision_recon172; 172 = 1,150,702.74 + the three lines + 2,190.00 / 168.00 of the live edits of 2026-12-09 = 1,159,951.74 / 77,084.86 (1,157,761.74 before the live edits of 2026-12-09: B segment 458 +6 m at 03:39, Q-03B 310000022 ×15 at 12:31; consultant 78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) (' . json_encode([$ay032, $ay032Sum, $ay172Tot]) . ')');
 
 foreach ([$ay2, $ay3, $ay4, $ay5] as $ayWo) {
     foreach (['wo_trench_rows_archive', 'wo_boq_items_archive', 'wo_materials_archive', 'wo_qty_calc_rows_archive'] as $ayT) {
@@ -5690,10 +5693,10 @@ $ba033Run = [];
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/033_restore_drawing_counts_save_order172.php') . ' 2>&1', $ba033Run, $ba033Code);
 $ba033Line = implode(' ', preg_grep('/MIGRATION 033/', $ba033Run) ?: $ba033Run);
 assertTrue(is_array($ba1157) && $ba1157['item_code'] === '305020102' && abs((float)$ba1157['quantity'] - 19.0) < 0.0005 && $ba1157['verification_state'] === 'user_reviewed'
-    && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 76916.86) < 0.005
+    && abs((float)$ba172['contractor_total'] - 1159951.74) < 0.005 && abs((float)$ba172['consultant_total'] - 77084.86) < 0.005
     && $ba033Code === 0 && str_contains($ba033Line, 'changed=0') && str_contains($ba033Line, 'state=already')
     && $baState(172) == $ba033Before && $ba033EventsBefore > 0 && $ba033All() === $ba033EventsBefore,
-    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,159,951.74 / 77,084.86 (1,157,761.74 before the live edits of 2026-12-09: B segment 458 +6 m at 03:39, Q-03B 310000022 ×15 at 12:31; consultant 78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- (b) on 172 through the route: a zero save is refused with an Arabic message, nothing changes; the form has the box
 $baCk = tempnam(sys_get_temp_dir(), 'baCk_');
@@ -5806,7 +5809,7 @@ assertTrue(count($baJoints) === 1 && (int)$baJoints[0]['id'] === (int)$baSug && 
 $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $baWo]);
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $baWo]);
 @unlink($baCk);
-echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,157,761.74) and a re-run of 033 is a no-op (state=already); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
+echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,159,951.74) and a re-run of 033 is a no-op (state=already); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
 
 // -------------------------------------------------------------------------
 // SUITE BF: permission gaps G1 / G2 (docs/codex_A_permissions.md, docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md
@@ -6187,7 +6190,7 @@ $be1D = $be1['diff']['totals']['contractor_total'] ?? [];
 // (the tile reinstatement of the 4 / 9 m rows) are added, and the engine's 10,588 is a V-47 «متراجع» warning instead
 $be1E = array_column((new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo)))->boqSyncPlan(172)['manual'], null, 'item_code');
 assertTrue($be1['status'] === 'ready' && ($be1['token'] ?? '') !== '' && isset($_SESSION[BoqChangeGuard::SESSION_KEY][$be1['token']])
-    && abs((float)$be1D['before'] - 1157761.74) < 0.005 && (float)$be1D['delta'] > 0.0 && (float)$be1D['delta'] < 527827.06
+    && abs((float)$be1D['before'] - 1159951.74) < 0.005 && (float)$be1D['delta'] > 0.0 && (float)$be1D['delta'] < 527827.06
     && (!isset($be1Codes['301010201']) || abs((float)$be1Codes['301010201']['qty_after'] - (float)$be1Codes['301010201']['qty_before']) < 0.0005)
     && (int)$be1['diff']['trench']['added'] === 3 && ($be1E['301010201']['kept_by'] ?? '') === 'reviewed'
     && !$pdo->inTransaction() && $beGuard->snapshot(172) == $be1Snap && $beChanged($be1Sums, $beSums()) === [],
@@ -6216,9 +6219,9 @@ $beT = $beCsrf(hReq($baseUrl . '/orders/172?tab=boq', $beCk)['body']);
 $be2S = $beSums();
 $be2H = $beHash(172);
 $be2 = hReq($baseUrl . '/orders/172/trench/calculate', $beCk, ['_csrf_token' => $beT]);
-assertTrue($be2['code'] === 200 && str_contains($be2['body'], 'معاينة قبل التنفيذ') && str_contains($be2['body'], '1,157,761.74') && str_contains($be2['body'], 'id="change-preview-noop"')
+assertTrue($be2['code'] === 200 && str_contains($be2['body'], 'معاينة قبل التنفيذ') && str_contains($be2['body'], '1,159,951.74') && str_contains($be2['body'], 'id="change-preview-noop"')
     && $beTok($be2['body']) === '' && $beChanged($be2S, $beSums()) === [] && $beHash(172) === $be2H,
-    'BE-2 POST /orders/172/trench/calculate without a token → 200 preview page (1,157,761.74, «مفيش أي بند هيتغير», no confirm token); every table and 172 unchanged (' . $be2['code'] . ')');
+    'BE-2 POST /orders/172/trench/calculate without a token → 200 preview page (1,159,951.74, «مفيش أي بند هيتغير», no confirm token); every table and 172 unchanged (' . $be2['code'] . ')');
 
 // --- BE-3 incident 19:07 on #74: a single removed suggestion is still refused (no token); «تطبيق الكل» is a preview
 //     that writes nothing and never lists 307020002
@@ -6241,7 +6244,7 @@ $be4F = hReq($baseUrl . '/orders/172?tab=review', $beCk);
 $be4b = hReq($baseUrl . '/orders/172/drawing-counts/save', $beCk, ['_csrf_token' => $beCsrf($be4F['body'])] + $be4Zero);
 $be4bF = hReq($baseUrl . '/orders/172?tab=review', $beCk);
 assertTrue($be4['code'] === 302 && $beTok($be4['body']) === '' && str_contains($be4F['body'], 'ما اتأرشفش ولا اتضاف أي بند')
-    && $be4b['code'] === 302 && str_contains($be4bF['body'], 'الحفظ اترفض') && $beChanged($be4S, $beSums()) === [] && abs($beTotal(172) - 1157761.74) < 0.005,
+    && $be4b['code'] === 302 && str_contains($be4bF['body'], 'الحفظ اترفض') && $beChanged($be4S, $beSums()) === [] && abs($beTotal(172) - 1159951.74) < 0.005,
     'BE-4 incident 22:04 (172): a confirmed zero save of the drawing counts changes nothing (1157 kept, no token, no write); without the confirmation the batch-9 refusal stands; 172 = 1,157,761.74 (' . json_encode([$be4['code'], $be4b['code']]) . ')');
 $beT = $beCsrf($be4bF['body']);
 
