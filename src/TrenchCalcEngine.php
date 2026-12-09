@@ -976,7 +976,8 @@ final class TrenchCalcEngine
                 if ($kept !== null) {
                     // ق-و: a contract-year change re-codes / re-prices the kept row; its quantity (the person's) stays
                     $realigned = null;
-                    if (self::keptYearRealign($kept, $priceYear, $resolved)) {
+                    // an approved_locked row is never re-coded / re-priced (same as repriceOrderForCatalogChanges)
+                    if (($kept['verification_state'] ?? '') !== 'approved_locked' && self::keptYearRealign($kept, $priceYear, $resolved)) {
                         [$kept, $realigned] = $this->realignKeptRow($workOrderId, $kept, $resolved, $priceYear, $userId, $migration);
                         $anyRealigned = true;
                     }
@@ -1198,6 +1199,8 @@ final class TrenchCalcEngine
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
         $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        // the consultant unit price has 4 decimals (migration 038: 12 % / 8 % of a % item, 0.0084): compared at 4 dp, as written
+        $price4 = static fn($v): ?float => $v === null ? null : round((float)$v, 4);
         // M3: hand-edited generated rows stay as they are — out of the comparison, listed against the engine in `manual`;
         // R-04 (owner decision 1, B2): so do the rows a person decided (isHumanDecidedBoqRow)
         $manualIds = array_flip($this->boqRepo->manualEditedRowIds($workOrderId));
@@ -1211,7 +1214,7 @@ final class TrenchCalcEngine
                     'item_code'  => (string)$resolved['target_code'],
                     'quantity'   => round((float)$info['qty'], 3),
                     'contractor' => $price($resolved['contractor_price']),
-                    'consultant' => $price($resolved['consultant_price']),
+                    'consultant' => $price4($resolved['consultant_price']),
                     'source_ref' => self::TRENCH_ROWS_SOURCE_REF . ' ' . implode(',', $info['rules']),
                     'engine_code' => (string)$code,
                     'catalog_id' => $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id'],
@@ -1232,13 +1235,13 @@ final class TrenchCalcEngine
                 'item_code'  => (string)$c['item_code'],
                 'quantity'   => round((float)$c['quantity'], 3),
                 'contractor' => $price($c['contractor_unit_price']),
-                'consultant' => $price($c['consultant_unit_price']),
+                'consultant' => $price4($c['consultant_unit_price']),
                 'source_ref' => (string)$c['source_ref'],
             ];
         }
         $sig = static function (array $list): array {
             $s = array_map(static fn(array $r): string => json_encode([$r['item_code'], sprintf('%.3f', $r['quantity']),
-                $r['contractor'] === null ? null : sprintf('%.2f', $r['contractor']), $r['consultant'] === null ? null : sprintf('%.2f', $r['consultant']), $r['source_ref']], JSON_UNESCAPED_UNICODE), $list);
+                $r['contractor'] === null ? null : sprintf('%.2f', $r['contractor']), $r['consultant'] === null ? null : sprintf('%.4f', $r['consultant']), $r['source_ref']], JSON_UNESCAPED_UNICODE), $list);
             sort($s);
             return $s;
         };

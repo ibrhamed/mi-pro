@@ -2254,9 +2254,11 @@ foreach ($ak016 as $r) {
 $ak74 = (float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
 $akCat = $pdo->query("SELECT code_2021, price_2021 FROM contract_items WHERE code_2021 IN ('901210000', '311000030', '311000031') ORDER BY code_2021")->fetchAll(PDO::FETCH_KEY_PAIR);
 $akAud = $pdo->query("SELECT event_type, COUNT(*) FROM audit_events WHERE event_type IN ('data.boq_linked_to_catalog', 'data.catalog_price_2021_set') GROUP BY event_type")->fetchAll(PDO::FETCH_KEY_PAIR);
-assertTrue($ak016Ok && abs($ak74 - 2576651.26) < 0.005 && abs((float)$akCat['901210000'] - 21.25) < 0.001 && $akCat['311000030'] === null && $akCat['311000031'] === null
+assertTrue($ak016Ok && abs($ak74 - 2576651.26) < 0.005 && abs((float)$akCat['901210000'] - 21.25) < 0.001 && $akCat['311000030'] === null
+    // 311000031 (row 611, EA) = 450 since migration 037 (PriceList212.csv record 595 = 2021 contract Sheet1!K594); 311000030 (row 610, M vs EA) stays empty
+    && abs((float)$akCat['311000031'] - 450) < 0.001
     && (int)($akAud['data.boq_linked_to_catalog'] ?? 0) === 2 && (int)($akAud['data.catalog_price_2021_set'] ?? 0) === 1 && is_file($root . '/docs/reports/migration016_mipro_test_apply.md'),
-    'RN-037 / 016: rows 862 → 598 and 863 → 601 linked (price_source contract, description + unit from the catalog, quantity 32 untouched, audited), order 74 = 2,576,651.26, 901210000 = 21.25 (PriceList212.csv record 871, audited), 310000032 / 310000033 untouched (' . json_encode([$ak016, $ak74, $akCat, $akAud], JSON_UNESCAPED_UNICODE) . ')');
+    'RN-037 / 016: rows 862 → 598 and 863 → 601 linked (price_source contract, description + unit from the catalog, quantity 32 untouched, audited), order 74 = 2,576,651.26, 901210000 = 21.25 (PriceList212.csv record 871, audited), 310000032 untouched, 310000033 = 450 from 037 (' . json_encode([$ak016, $ak74, $akCat, $akAud], JSON_UNESCAPED_UNICODE) . ')');
 // V-45 (RN-041 §3): an item without a 2021 price on a 2021 order blocks with the instruction to pick its 2021 counterpart
 $pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555546'")->execute();
 $akWo21 = $abWoRepo->create(['wo_number' => '2026555546', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار V-45'], $abAdminId);

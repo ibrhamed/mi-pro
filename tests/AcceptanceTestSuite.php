@@ -290,10 +290,11 @@ $boqRepo->addItem($ac6Id, [
     'quantity' => 2.0, 'contractor_unit_price' => $rMv26['contractor_price'], 'consultant_unit_price' => $rMv26['consultant_price'],
     'source' => 'manual', 'verification_state' => 'user_reviewed',
 ], $adminId);
-// 310000033 -> 311000031 has no price in the 2021 list (one of the rows still NULL after migration 006): must be flagged, never invented
-$rNo26 = $pricing->resolveItemForOrder('310000033', $ord6Init);
+// 206000030 -> 707000003 has no price in the 2021 list: must be flagged, never invented (310000033 -> 311000031 has one
+// since migration 037: PriceList212.csv record 595 = 450 EA)
+$rNo26 = $pricing->resolveItemForOrder('206000030', $ord6Init);
 $boqRepo->addItem($ac6Id, [
-    'contract_item_id' => $rNo26['catalog_id'], 'item_code' => '310000033',
+    'contract_item_id' => $rNo26['catalog_id'], 'item_code' => '206000030',
     'description' => $rNo26['description'] ?? 'تعريف كابل قائم', 'unit' => 'EA',
     'quantity' => 1.0, 'contractor_unit_price' => $rNo26['contractor_price'], 'consultant_unit_price' => $rNo26['consultant_price'],
     'source' => 'manual', 'verification_state' => 'user_reviewed',
@@ -312,12 +313,12 @@ $trenchConverted = isset($b6ByCode['301010213'])
 $mvCodeConvertedAndFlagged = isset($b6ByCode['311000016'])
     && abs((float)$b6ByCode['311000016']['contractor_unit_price'] - 2939.00) < 0.01
     && abs((float)$b6ByCode['311000016']['consultant_unit_price'] - 352.68) < 0.01
-    && isset($b6ByCode['311000031'])
-    && $b6ByCode['311000031']['contractor_unit_price'] === null
+    && isset($b6ByCode['707000003'])
+    && $b6ByCode['707000003']['contractor_unit_price'] === null
     && (int)$re6['missing_price'] === 1
     && in_array('D-03B', array_column($eval6['items'], 'rule_code'), true);
 $ac6Ok = $re6['year'] === 2021 && $trenchConverted && $mvCodeConvertedAndFlagged;
-reportAc('AC-06', $ac6Ok, sprintf('2026->2021: 301010213(99->69 / 6.20->8.28), 310000020->311000016(2939.00 / 352.68), 310000033->311000031 unpriced (missing_price=%d flagged by D-03B)', (int)$re6['missing_price']));
+reportAc('AC-06', $ac6Ok, sprintf('2026->2021: 301010213(99->69 / 6.20->8.28), 310000020->311000016(2939.00 / 352.68), 206000030->707000003 unpriced (missing_price=%d flagged by D-03B)', (int)$re6['missing_price']));
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $ac6Id]);
 
 // =========================================================================

@@ -1059,7 +1059,9 @@ final class BoqRepository
         $rows = $rowsStmt->fetchAll();
         if ($noConsultant) {
             foreach ($rows as &$r) {
-                $r['consultant_unit_price'] = 0.0;
+                if (($r['verification_state'] ?? '') !== 'approved_locked') {
+                    $r['consultant_unit_price'] = 0.0;
+                }
             }
             unset($r);
         }
