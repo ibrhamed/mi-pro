@@ -237,7 +237,8 @@ final class ExcelParserService
         }
         if (self::isUdsRows($rows)) {
             $uds = $this->parseUdsFile($workOrderId, $docId, $filePath, $extension);
-            return ['imported' => $uds['materials'] + $uds['works'], 'skipped' => 0];
+            // AG-5: 'uds' keeps materials and works apart — the summary of order 74 said «12 مادة» for 12 work lines
+            return ['imported' => $uds['materials'] + $uds['works'], 'skipped' => 0, 'uds' => $uds];
         }
 
         $mapped = self::mapSapRows($rows);
@@ -312,6 +313,15 @@ final class ExcelParserService
     public static function sapImportSummary(array $res): string
     {
         $rejected = $res['rejected'] ?? [];
+        // AG-5: a UDS estimate read through the SAP upload — its materials and its work lines are never added together
+        if (isset($res['uds']) && is_array($res['uds'])) {
+            $u = $res['uds'];
+            $inFile = (int)($u['materials_in_file'] ?? $u['materials'] ?? 0);
+            $new = (int)($u['materials'] ?? 0);
+            return "مقايسة UDS: {$inFile} مادة في الملف"
+                . ($new !== $inFile ? " ({$new} جديدة، " . ($inFile - $new) . ' مسجّلة قبل كده)' : '')
+                . ' + ' . (int)($u['works'] ?? 0) . ' بند أعمال تقديري.';
+        }
         if (!empty($res['failed'])) {
             return 'فشل استيراد صرفية SAP ولم تُستبدل المواد الحالية: ' . ($rejected[0] ?? 'لا توجد أسطر صالحة.')
                 . (count($rejected) > 1 ? ' (+' . (count($rejected) - 1) . ' سطر مرفوض)' : '');
@@ -978,14 +988,14 @@ final class ExcelParserService
      * nothing was disbursed, م-5) and wo_qty_calc_rows (planned contractor baseline works tagged [UDS]) + updates
      * contract year if blank.
      *
-     * @return array{materials:int,works:int,wo_type:?string,price_year:int,uds_contractor_total:float}
+     * @return array{materials:int,works:int,materials_in_file:int,wo_type:?string,price_year:int,uds_contractor_total:float}
      */
     public function parseUdsFile(int $workOrderId, int $docId, string $filePath, string $extension): array
     {
         $rows = SimpleXlsx::readFile($filePath, $extension);
         $parsed = self::parseUdsRows($rows);
         if ($parsed['materials'] === [] && $parsed['works'] === []) {
-            return ['materials' => 0, 'works' => 0, 'wo_type' => null, 'price_year' => 2026, 'uds_contractor_total' => 0.0];
+            return ['materials' => 0, 'works' => 0, 'wo_type' => null, 'price_year' => 2026, 'uds_contractor_total' => 0.0, 'materials_in_file' => 0];
         }
 
         $this->pdo->beginTransaction();
@@ -1061,6 +1071,7 @@ final class ExcelParserService
         return [
             'materials'            => $matCount,
             'works'                => $workCount,
+            'materials_in_file'    => count($parsed['materials']), // distinct codes in the file (AG-5: new + already on the order)
             'wo_type'              => $parsed['wo_type'],
             'price_year'           => $parsed['price_year'],
             'uds_contractor_total' => $parsed['uds_contractor_total'],

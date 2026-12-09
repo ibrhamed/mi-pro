@@ -8,6 +8,7 @@ use MiPro\Security;
 /** @var string $frameTitle */
 /** @var string $frameTypeLabel */
 /** @var array<string, mixed> $rn061Markers */
+/** @var int|null $statusBlockers RulesEngine::approvalBlockers()['total'] of the order (null = not known) */
 
 $frameTypeLabel = $frameTypeLabel ?? $frameTitle;
 $brandDir = dirname(__DIR__, 3) . '/public/assets/brand';
@@ -24,7 +25,8 @@ $consultantName  = trim((string)($order['consultant_name'] ?? '')) ?: '—';
 $locationTxt     = trim((string)($order['location'] ?? '')) ?: '—';
 $contractTxt     = trim((string)($order['contract_no'] ?? '')) ?: '—';
 $deliveryDateTxt = trim((string)($order['delivery_date'] ?? '')) ?: '—';
-$statusTxt       = Helpers::statusMeta((string)($order['status'] ?? ''))['label'] ?? '—';
+// AG-5: the status label reads the same blocker count as «اعتمد» ($statusBlockers: show.php / the export controller)
+$statusTxt       = Helpers::statusMeta((string)($order['status'] ?? ''), isset($statusBlockers) ? (int)$statusBlockers : null)['label'] ?? '—';
 $readinessTxt    = isset($order['readiness_score']) ? ((int)$order['readiness_score'] . '%') : '—';
 ?>
 <div class="rn061-sheet">

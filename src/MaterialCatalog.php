@@ -28,6 +28,34 @@ final class MaterialCatalog
         return $key === '' ? null : (self::$rows[$key] ?? null);
     }
 
+    /**
+     * AG-5: the ONE unit of a material row — every screen, printout and rule reads it here (the two materials tables of
+     * an order showed M and EA for the same cable).
+     *  1. the unit the SAP document itself carries: a row imported from an uploaded SAP / UDS sheet (document_id set) or a
+     *     central SAP movement (sap_movements row), when the sheet had a unit (the importers write «عدد» when it had none);
+     *  2. else the owner's materials catalog by code (screenshot / manual rows: YSMS0H9 and the warehouse report have no
+     *     unit column — their stored «EA» was a placeholder);
+     *  3. else the stored unit as it is.
+     *
+     * @param array<string, mixed> $row a wo_materials or sap_movements row (material_code, unit, document_id …)
+     */
+    public static function unitOf(array $row): string
+    {
+        $stored = trim((string)($row['unit'] ?? ''));
+        $fromSapDocument = !empty($row['document_id']) || array_key_exists('movement_date', $row);
+        if ($fromSapDocument && $stored !== '' && !in_array($stored, self::PLACEHOLDER_UNITS, true)) {
+            return $stored;
+        }
+        $cat = self::lookup((string)($row['material_code'] ?? ''));
+        if ($cat !== null && $cat['unit'] !== '') {
+            return $cat['unit'];
+        }
+        return $stored !== '' ? $stored : '—';
+    }
+
+    /** The default the importers store when the source has no unit (wo_materials.unit DEFAULT / addManualMaterial). */
+    private const PLACEHOLDER_UNITS = ['عدد'];
+
     /** SAP prints the same code with or without leading zeros (08114004 = 8114004). */
     private static function key(string $code): string
     {

@@ -12,6 +12,7 @@ use MiPro\LifecycleRepository;
 use MiPro\OrderFrameChecks;
 use MiPro\RulesEngine;
 use MiPro\SapRepository;
+use MiPro\SiteQuestionService;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
 
@@ -25,6 +26,8 @@ final class OrderExportController
      * @param callable(string, string): never $sendXlsxDownload
      * @param OrderFrameChecks|null $frameChecks RN-061 §5: the frame markers / approval blockers for the printout
      *                                           (the same service as the order screen and the approval gate)
+     * @param SiteQuestionService|null $siteQuestions AG-5: with it the status label of every export reads the order's
+     *                                           open blockers (RulesEngine::approvalBlockersForOrder); without it, the stored status
      */
     public static function handle(
         string $routePath,
@@ -38,7 +41,8 @@ final class OrderExportController
         TrenchCalcEngine $trenchCalc,
         callable $sendXlsxDownload,
         ?OrderFrameChecks $frameChecks = null,
-        ?SapRepository $sapRepo = null
+        ?SapRepository $sapRepo = null,
+        ?SiteQuestionService $siteQuestions = null
     ): bool {
         if ($method !== 'GET' || !preg_match('#^/orders/([0-9]+)/export/(xlsx|full-pack|print|form155|certificate)$#', $routePath, $m)) {
             return false;
@@ -53,6 +57,10 @@ final class OrderExportController
             return true;
         }
 
+        // AG-5: «جاهزة للاعتماد» only when nothing blocks «اعتمد» — the same count as the order screen (null = not known)
+        $statusBlockers = ($siteQuestions === null || (string)$order['status'] === 'approved') ? null
+            : $rulesEngine->approvalBlockersForOrder($orderId, $siteQuestions, $frameChecks)['total'];
+
         if ($kind === 'xlsx') {
             // RN-044 / RN-045 (D-13): identical copies (same SHA-256) hidden in the package too, with a line per group
             $xlsxDocs = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
@@ -66,7 +74,8 @@ final class OrderExportController
                 $xlsxDocs['documents'],
                 $lifecycleRp->findByOrder($orderId),
                 $trenchCalc->listCalcTrenchRows($orderId),
-                $xlsxDocs['hidden']
+                $xlsxDocs['hidden'],
+                $statusBlockers
             );
             $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
             $sendXlsxDownload($filename, $binary);
@@ -101,6 +110,7 @@ final class OrderExportController
                 'lifecycle' => $lifecycleRp->findByOrder($orderId),
                 // RN-061 §5/§6 (review H2): the approval blockers come from the service, never a constant in the template
                 'frameChecks' => $frameChecks?->evaluate($orderId),
+                'statusBlockers' => $statusBlockers,
             ];
             // the same markers the order screen shows, in the shape the frame templates read
             $printData['rn061Markers'] = $printData['frameChecks'] === null ? null : OrderFrameChecks::templateMarkers($printData['frameChecks']);
@@ -121,6 +131,7 @@ final class OrderExportController
                 'documents'   => $documents,
                 'hiddenDocCopies' => $docView['hidden'],
                 'pre155Audit' => RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $trenchRows, $materials),
+                'statusBlockers' => $statusBlockers,
             ], false);
             return true;
         }
@@ -130,6 +141,7 @@ final class OrderExportController
             'order'     => $order,
             'boqItems'  => $boqRepo->listByOrder($orderId),
             'lifecycle' => $lifecycleRp->findByOrder($orderId),
+            'statusBlockers' => $statusBlockers,
         ], false);
         return true;
     }

@@ -89,14 +89,22 @@ final class SubmissionPackDataBuilder
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $trenchRows
      * @param array<int, array<string, mixed>> $warnings
+     * @param array<string, mixed>|null $frameChecks OrderFrameChecks::evaluate() of the order — the same state as the
+     *                                               readiness box / «اعتمد» (AG-5); null = not given (the frame part is skipped)
      * @return array<int, array{num:int,title:string,ok:bool,detail:string}>
+     *
+     * AG-5 (order 252042997 showed 6/6 ✓ with 6,118.50 m asphalt excavation, 44,155.80 m² milling and no excavation rows):
+     * a check passes only on the data it checks. `$trenchRows` are the rows that count (the excavation tab), the BOQ lines
+     * are the order's lines: no excavation rows while the BOQ bills cable / excavation = not verified; asphalt comes from the
+     * rows OR the BOQ's asphalt excavation / milling lines (OrderFrameChecks::CODE_GROUPS); an open frame marker fails it.
      */
     public static function prePrintChecklist(
         array $order,
         array $boqItems,
         array $materials,
         array $trenchRows,
-        array $warnings
+        array $warnings,
+        ?array $frameChecks = null
     ): array {
         $warnByCode = [];
         foreach ($warnings as $w) {
@@ -111,6 +119,40 @@ final class SubmissionPackDataBuilder
                 break;
             }
         }
+        // the BOQ side of the same checks (one code list: OrderFrameChecks::CODE_GROUPS)
+        $boqQty = static function (array $codes) use ($boqItems): float {
+            $sum = 0.0;
+            foreach ($boqItems as $bi) {
+                if (in_array(trim((string)($bi['item_code'] ?? '')), $codes, true)) {
+                    $sum += (float)($bi['quantity'] ?? 0);
+                }
+            }
+            return round($sum, 3);
+        };
+        $boqAsphaltM = $boqQty(OrderFrameChecks::CODE_GROUPS['excavation_asphalt']);
+        $boqMillingM2 = $boqQty(OrderFrameChecks::CODE_GROUPS['milling']);
+        $boqLinearM = $boqQty(OrderFrameChecks::linearExcavationCodes());
+        $boqCable = false;
+        foreach ($boqItems as $bi) {
+            if (str_starts_with(trim((string)($bi['item_code'] ?? '')), '3040') && (float)($bi['quantity'] ?? 0) > 0) {
+                $boqCable = true;
+                break;
+            }
+        }
+        $noRows = $trenchRows === [];
+        $boqAsphalt = $boqAsphaltM > 0 || $boqMillingM2 > 0;
+        $unverifiedLengths = $noRows && ($boqCable || $boqLinearM > 0);
+        // open frame markers (red, or amber without a holding decision) — the ones that lock «اعتمد»
+        $openMarkers = [];
+        foreach ($frameChecks['markers'] ?? [] as $mk) {
+            if (($mk['tone'] ?? '') === 'red' || (($mk['tone'] ?? '') === 'amber' && ($mk['decision'] ?? null) === null)) {
+                $openMarkers[] = (string)$mk['code'];
+            }
+        }
+        $openMarkers = array_values(array_unique($openMarkers));
+        $openMilling = array_values(array_intersect($openMarkers, [OrderFrameChecks::CODE_MILLING_BASIS, OrderFrameChecks::CODE_MILLING_WIDTH]));
+        $asphaltUnverified = $boqAsphalt && ($noRows || $openMilling !== []);
+        $fmt = static fn(float $v): string => number_format($v, 2);
         $extSupplierCount = 0;
         foreach ($boqItems as $bi) {
             if (($bi['price_source'] ?? 'contract') === 'external_supplier') {
@@ -122,8 +164,11 @@ final class SubmissionPackDataBuilder
             [
                 'num'    => 1,
                 'title'  => 'أطوال الكابلات تطابق جدول الكروكي (K-06)',
-                'ok'     => !isset($warnByCode['V-23']) && !isset($warnByCode['K-06']),
-                'detail' => isset($warnByCode['V-23']) ? 'يوجد فارق خارج السماح (3%) يحتاج قرار مهندس.' : 'أطوال التمديد متسقة مع جدول الرسم.',
+                'ok'     => !isset($warnByCode['V-23']) && !isset($warnByCode['K-06']) && !$unverifiedLengths,
+                'detail' => isset($warnByCode['V-23']) ? 'يوجد فارق خارج السماح (3%) يحتاج قرار مهندس.'
+                    : ($unverifiedLengths
+                        ? 'ما اتراجعش: مفيش صفوف حفر / كروكي في الأمر، والمقايسة فيها تمديد أو حفر (' . $fmt($boqLinearM) . ' م حفر طولي).'
+                        : ($noRows ? 'لا توجد أطوال كابلات أو حفر في هذا الأمر.' : 'أطوال التمديد متسقة مع جدول الرسم.')),
             ],
             [
                 'num'    => 2,
@@ -134,8 +179,11 @@ final class SubmissionPackDataBuilder
             [
                 'num'    => 3,
                 'title'  => 'نوع الشارع الإسفلتي وعرض الكشط يطابق تصاريح بلدي (V-11)',
-                'ok'     => !isset($warnByCode['D-11']) && !isset($warnByCode['D-11B']) && !isset($warnByCode['V-11']),
-                'detail' => $hasAsphalt ? 'تم التحقق من طبقة الشارع وعرض الكشط مقابل التصاريح.' : 'لا توجد حفريات إسفلتية في هذا الأمر.',
+                'ok'     => !isset($warnByCode['D-11']) && !isset($warnByCode['D-11B']) && !isset($warnByCode['V-11']) && !$asphaltUnverified,
+                'detail' => $asphaltUnverified
+                    ? 'ما اتراجعش: المقايسة فيها حفر إسفلت ' . $fmt($boqAsphaltM) . ' م وكشط / سفلتة ' . $fmt($boqMillingM2) . ' م²'
+                        . ($noRows ? ' ومفيش صفوف حفر تثبتها' : '') . ($openMilling !== [] ? ' — علامات مفتوحة: ' . implode('، ', $openMilling) : '') . '.'
+                    : (($hasAsphalt || $boqAsphalt) ? 'تم التحقق من طبقة الشارع وعرض الكشط مقابل التصاريح.' : 'لا توجد حفريات إسفلتية في هذا الأمر.'),
             ],
             [
                 'num'    => 4,
@@ -155,9 +203,10 @@ final class SubmissionPackDataBuilder
             [
                 'num'    => 6,
                 'title'  => 'لكل رقم مصدر ومؤكد بشرياً ولا أسعار مفقودة أو كميات شاذة (D-09 / V-35)',
-                'ok'     => $fin['unpriced_count'] === 0 && $fin['unverified_count'] === 0 && !isset($warnByCode['V-35']),
+                'ok'     => $fin['unpriced_count'] === 0 && $fin['unverified_count'] === 0 && !isset($warnByCode['V-35']) && $openMarkers === [],
                 'detail' => ($fin['unpriced_count'] > 0 ? "غير مسعّر: {$fin['unpriced_count']} · " : '')
-                    . ($fin['unverified_count'] > 0 ? "غير مؤكد: {$fin['unverified_count']}" : 'كل البنود مؤكدة ومسعّرة وسليمة.'),
+                    . ($fin['unverified_count'] > 0 ? "غير مؤكد: {$fin['unverified_count']}"
+                        : ($openMarkers !== [] ? 'علامات مراجعة مفتوحة على الفريمات: ' . implode('، ', $openMarkers) . '.' : 'كل البنود مؤكدة ومسعّرة وسليمة.')),
             ],
         ];
     }

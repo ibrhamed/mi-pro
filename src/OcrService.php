@@ -387,10 +387,11 @@ final class OcrService
         $ysms = self::parseYsms0h9Screen($norm);
         if ($ysms !== []) {
             foreach ($ysms as $ym) {
+                // AG-5: an unread quantity stays on its row, empty in the context and marked for review (never 0)
                 $items[] = [
                     'code'    => 'YSMS0H9 مادة ' . $ym['material_code'],
-                    'qty'     => $ym['qty'] . ($ym['mat_group'] !== '' ? (' · مجموعة ' . $ym['mat_group']) : ''),
-                    'context' => "YSMS0H9: {$ym['material_code']}|{$ym['mat_group']}|{$ym['qty']}",
+                    'qty'     => ($ym['qty'] === null ? 'الكمية ما اتقراتش — راجع' : (string)$ym['qty']) . ($ym['mat_group'] !== '' ? (' · مجموعة ' . $ym['mat_group']) : ''),
+                    'context' => "YSMS0H9: {$ym['material_code']}|{$ym['mat_group']}|" . ($ym['qty'] === null ? '' : (string)$ym['qty']),
                 ];
             }
         }
@@ -754,30 +755,60 @@ final class OcrService
             }
         }
 
-        // Extract quantities from the first clean numeric column after الكمية المصروفة / التقديرية (e.g., 11932,0 / 53,0 / ,11)
+        // Extract quantities from the first clean numeric column after الكمية المصروفة / التقديرية (e.g., 11932,0 / 53,0 / ,11).
+        // AG-5 (order 173): every cell of the column keeps its row — an OCR-garbled cell («I,OO» for 1,00) is read through
+        // the OCR digit confusions (ysmsQtyCell); a cell that still cannot be read stays in its row as null, so the
+        // quantities below it never shift up onto the wrong material.
         $qtys = [];
         if (preg_match('/(?:المصروفة\s*الكمية|التقديرية\s*الكمية|الكمية\s*المصروفة|الكمية\s*التقديرية)(.*?)(?:الفعطية|الفعلية|Update|MAT\s*GROUP|الالشاعات)/su', $norm, $qBlock)) {
             foreach (preg_split('/\r?\n/', trim($qBlock[1])) ?: [] as $ql) {
                 $ql = trim($ql);
-                if (preg_match('/^,(\d{1,6})$/', $ql, $qm)) {
-                    $qtys[] = (float)$qm[1];
-                } elseif (preg_match('/^(\d{1,6}),(\d{1,2})$/', $ql, $qm)) {
-                    $qtys[] = (float)($qm[1] . '.' . $qm[2]);
-                } elseif (preg_match('/^(\d{1,6}(?:\.\d{1,2})?)$/', $ql, $qm)) {
-                    $qtys[] = (float)$qm[1];
+                // a cell of the column: digits, separators and the letters OCR confuses with digits — any other line is not a cell
+                if ($ql === '' || preg_match('/^[\d\s,.\x{066B}\x{066C}IlOo|!]+$/u', $ql) !== 1) {
+                    continue;
                 }
+                $qtys[] = self::ysmsQtyCell($ql);
             }
         }
 
         $out = [];
         foreach ($matCodes as $idx => $mc) {
+            $q = $qtys[$idx] ?? null;
             $out[] = [
                 'material_code' => $mc,
                 'mat_group'     => $matGroups[$idx] ?? '',
-                'qty'           => isset($qtys[$idx]) ? round($qtys[$idx], 3) : 0.0,
+                // not read (garbled cell, or the column is shorter than the codes) = null + needs_review, never 0 or a neighbour's value
+                'qty'           => $q === null ? null : round($q, 3),
+                'needs_review'  => $q === null,
             ];
         }
         return $out;
+    }
+
+    /**
+     * One quantity cell of the YSMS0H9 «الكمية المصروفة» column, read through the usual OCR digit confusions:
+     * I / l / | / ! → 1, O / o → 0, Arabic separators → , / . ; SAP prints «13050,00» (comma decimal) or «,11».
+     * Returns null when the cell is still not a number — the caller keeps the row and flags it, nothing is guessed.
+     */
+    public static function ysmsQtyCell(string $cell): ?float
+    {
+        $c = strtr(trim($cell), ['I' => '1', 'l' => '1', '|' => '1', '!' => '1', 'O' => '0', 'o' => '0',
+            "\u{066B}" => ',', "\u{066C}" => ',', ' ' => '']);
+        if (preg_match('/^,(\d{1,6})$/', $c, $qm)) {
+            return (float)$qm[1];
+        }
+        // SAP prints two decimals: «1,00» / «20.00»; «1,250» (thousands or 3 decimals?) is ambiguous → null, never guessed
+        if (preg_match('/^(\d{1,6})[,.](\d{1,2})$/', $c, $qm)) {
+            return (float)($qm[1] . '.' . $qm[2]);
+        }
+        if (preg_match('/^\d{1,6}$/', $c)) {
+            return (float)$c;
+        }
+        // thousands separator + two decimals, e.g. 13.050,00 or 13,050.00
+        if (preg_match('/^(\d{1,3})([.,])(\d{3})(?!\2)[,.](\d{1,2})$/', $c, $qm)) {
+            return (float)($qm[1] . $qm[3] . '.' . $qm[4]);
+        }
+        return null;
     }
 
     /**

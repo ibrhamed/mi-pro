@@ -12,7 +12,8 @@ use MiPro\Security;
 /** @var array<int, array<string, mixed>> $boqItems */
 /** @var array<string, mixed>|null $lifecycle */
 
-$statusMeta = Helpers::statusMeta((string)$order['status']);
+// AG-5: the label reads the same blocker count as «اعتمد» (OrderExportController → RulesEngine::approvalBlockersForOrder)
+$statusMeta = Helpers::statusMeta((string)$order['status'], isset($statusBlockers) ? (int)$statusBlockers : null);
 $isDraft = ((string)$order['status'] !== 'approved');
 $vatRate = (float)($lifecycle['vat_rate'] ?? ($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE));
 $deduction = (float)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0.0));

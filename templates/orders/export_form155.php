@@ -10,7 +10,8 @@ use MiPro\SubmissionPackDataBuilder;
 /** @var array<int, array<string, mixed>> $boqItems */
 /** @var array<int, array<string, mixed>> $documents */
 
-$statusMeta = Helpers::statusMeta((string)$order['status']);
+// AG-5: the label reads the same blocker count as «اعتمد» (OrderExportController → RulesEngine::approvalBlockersForOrder)
+$statusMeta = Helpers::statusMeta((string)$order['status'], isset($statusBlockers) ? (int)$statusBlockers : null);
 $isDraft = ((string)$order['status'] !== 'approved');
 ?>
 <!DOCTYPE html>

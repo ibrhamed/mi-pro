@@ -435,10 +435,14 @@ final class BoqChangeGuard
                     $projection();
                     $this->assertStillInShadow($actionKey);
                     $projSnap = $this->snapshot($woId);
-                } catch (LogicException $e) {
-                    throw $e;
                 } catch (Throwable $e) {
-                    $projSnap = null; // display only: a projection that fails is not shown
+                    // reviewer M1 (2026-12-09): only a broken guard (the shadow transaction ended from inside) stops the
+                    // preview; any other failure of the display-only projection (e.g. V-35 InvalidArgumentException,
+                    // a LogicException subclass) is simply not shown
+                    if (!$this->pdo->inTransaction()) {
+                        throw $e;
+                    }
+                    $projSnap = null;
                 }
             }
             $this->pdo->rollBack();

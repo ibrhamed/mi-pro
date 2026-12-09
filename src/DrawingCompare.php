@@ -60,22 +60,10 @@ final class DrawingCompare
             }
         }
 
-        $summary = null;
-        $cacheNote = self::NOT_READ_NOTE;
-        if (is_array($readerCache) && is_array($readerCache['network_summary'] ?? null)) {
-            $cacheWo = trim((string)($readerCache['identity']['work_order'] ?? ''));
-            $orderWo = trim((string)($order['wo_number'] ?? ''));
-            if ($cacheWo !== '' && $orderWo !== '' && $cacheWo !== $orderWo) {
-                $cacheNote = self::NOT_READ_NOTE . ' (ملف القارئ لأمر تاني: ' . $cacheWo . ')';
-            } else {
-                $summary = $readerCache['network_summary'];
-            }
-        }
+        [$summary, $cacheNote] = self::summaryOf($order, $readerCache);
         $nodes = is_array($summary['nodes'] ?? null) ? $summary['nodes'] : [];
-        $num = static fn(mixed $v): ?float => is_int($v) || is_float($v) || (is_string($v) && is_numeric($v)) ? (float)$v : null;
-
-        // a reader count of 0 means «found none», which can also be a missed symbol: shown as not read, never as 0
-        $count = static fn(mixed $v): ?float => ($n = $num($v)) !== null && $n > 0 ? $n : null;
+        $num = self::num(...);
+        $count = self::count(...);
 
         $rows = [];
 
@@ -143,6 +131,74 @@ final class DrawingCompare
         }
 
         return $rows;
+    }
+
+    /**
+     * The reader's network summary of THIS order, or null with the «not read» note (no cache, or a cache of another order).
+     *
+     * @param array<string, mixed>      $order
+     * @param array<string, mixed>|null $readerCache
+     * @return array{0: array<string, mixed>|null, 1: string}
+     */
+    private static function summaryOf(array $order, ?array $readerCache): array
+    {
+        if (is_array($readerCache) && is_array($readerCache['network_summary'] ?? null)) {
+            $cacheWo = trim((string)($readerCache['identity']['work_order'] ?? ''));
+            $orderWo = trim((string)($order['wo_number'] ?? ''));
+            if ($cacheWo !== '' && $orderWo !== '' && $cacheWo !== $orderWo) {
+                return [null, self::NOT_READ_NOTE . ' (ملف القارئ لأمر تاني: ' . $cacheWo . ')'];
+            }
+            return [$readerCache['network_summary'], self::NOT_READ_NOTE];
+        }
+        return [null, self::NOT_READ_NOTE];
+    }
+
+    private static function num(mixed $v): ?float
+    {
+        return is_int($v) || is_float($v) || (is_string($v) && is_numeric($v)) ? (float)$v : null;
+    }
+
+    /** A reader count of 0 means «found none», which can also be a missed symbol: not read, never 0. */
+    private static function count(mixed $v): ?float
+    {
+        $n = self::num($v);
+        return $n !== null && $n > 0 ? $n : null;
+    }
+
+    /**
+     * AG-5: the drawing state for the review tab's «أعداد من المخطط» — the SAME reader result the excavation tab shows
+     * (DrawingReader::latest), so the review tab never says «not imported» while the drawing was read. Display only:
+     * nothing is written to wo_drawing_counts or the BOQ (compare mode, owner 2026-12-08).
+     * Keys follow wo_drawing_counts; a count the reader did not read is null (never 0):
+     *   mv_500_joints  = joints_500, mv_500_terms = terminations_500,
+     *   pillars_count  = cabinets_count, lv_300_feeders = cabinets_count (one 300 feeder per new cabinet — rule R2, as in compare()).
+     *
+     * @param array<string, mixed>      $order
+     * @param array<string, mixed>|null $readerCache
+     * @return array{points:int, read_at:string, document:string, counts:array<string, float|null>}|null null = no read of this order
+     */
+    public static function readerCounts(array $order, ?array $readerCache): ?array
+    {
+        [$summary] = self::summaryOf($order, $readerCache);
+        if ($summary === null) {
+            return null;
+        }
+        $nodes = is_array($summary['nodes'] ?? null) ? $summary['nodes'] : [];
+        $cab = self::count($nodes['cabinets_count'] ?? null);
+        return [
+            'points'   => (int)($summary['total_segments'] ?? 0),
+            'read_at'  => (string)($readerCache['mipro']['read_at'] ?? ''),
+            'document' => (string)($readerCache['mipro']['original_name'] ?? ''),
+            'counts'   => [
+                'lv_70_feeders'  => null,
+                'lv_185_feeders' => null,
+                'lv_300_feeders' => $cab,
+                'pillars_count'  => $cab,
+                'mv_500_joints'  => self::count($nodes['joints_500'] ?? null),
+                'mv_500_terms'   => self::count($nodes['terminations_500'] ?? null),
+                'mv_tests_count' => null,
+            ],
+        ];
     }
 
     /** Excavation: a drawing length against the counted trench rows, within the frame tolerance. */

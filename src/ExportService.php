@@ -38,9 +38,10 @@ final class ExportService
         array $documents = [],
         ?array $lifecycle = null,
         array $trenchRows = [],
-        array $hiddenDocCopies = []
+        array $hiddenDocCopies = [],
+        ?int $statusBlockers = null
     ): string {
-        $statusMeta = Helpers::statusMeta((string)$order['status']);
+        $statusMeta = Helpers::statusMeta((string)$order['status'], $statusBlockers); // AG-5: same blocker count as «اعتمد»
         $vatRate = (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE);
         $deduction = (float)($order['deduction_amount'] ?? 0.0);
         $fin = CalculationEngine::summarizeBoq($boqItems, $vatRate, $deduction);
@@ -143,7 +144,7 @@ final class ExportService
             $s4[] = [
                 (string)$m['material_code'],
                 (string)$m['description'],
-                (string)$m['unit'],
+                MaterialCatalog::unitOf($m), // AG-5: the one unit resolver (SAP document, else catalog)
                 (float)$m['disbursed_qty'],
                 (float)$m['returned_qty'],
                 (float)$m['net_qty'],

@@ -510,7 +510,7 @@ a:hover {
 .alert-error   { background: var(--danger-bg);   color: var(--danger-text);   border-color: var(--danger-border); }
 .alert-info    { background: var(--ready-bg);    color: var(--ready-text);    border-color: var(--ready-border); }
 
-/* Unified Dropzone (ارمِ ملفات المعاملة هنا) */
+/* Unified Dropzone (ارفع ملفات أمر العمل هنا) */
 .dropzone {
     background: var(--surface);
     border: 2px dashed var(--border-strong);

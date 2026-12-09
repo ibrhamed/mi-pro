@@ -160,7 +160,7 @@ $frameMatRows = $materials !== [] ? $materials : $sapMatched;
                             $mCode   = trim((string)($mat['material_code'] ?? ''));
                             // group code + unit come from the owner's materials catalog by material code (same helper as the screen)
                             $cat      = MaterialCatalog::lookup($mCode);
-                            $dispUnit = $cat['unit'] ?? '—';
+                            $dispUnit = MaterialCatalog::unitOf($mat); // AG-5: the one unit resolver (SAP document, else catalog)
                             $grpCode  = $cat['group_code'] ?? '—';
                             $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
                             $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;

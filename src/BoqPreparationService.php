@@ -179,7 +179,7 @@ final class BoqPreparationService
                     $probeRows = SimpleXlsx::readFile($path, $ext);
                     if (ExcelParserService::isUdsRows($probeRows)) {
                         $uds = $this->excelParser->parseUdsFile($workOrderId, (int)$doc['id'], $path, $ext);
-                        $this->docRepo->updateParseStatus((int)$doc['id'], 'parsed', "مقايسة UDS: {$uds['materials']} مواد + {$uds['works']} بنود تقديرية.");
+                        $this->docRepo->updateParseStatus((int)$doc['id'], 'parsed', ExcelParserService::sapImportSummary(['imported' => 0, 'skipped' => 0, 'uds' => $uds]));
                         $parsedDocs++;
                     }
                 } elseif (($doc['doc_type'] === 'sketch' || $doc['doc_type'] === 'other') && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
@@ -214,21 +214,24 @@ final class BoqPreparationService
         foreach ($ocrResults as $ocrRow) {
             $oItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
             foreach ($oItems as $oi) {
-                if (preg_match('/^YSMS0H9:\s*([0-9]+)\|([0-9]*)\|([\d.]+)$/', (string)($oi['context'] ?? ''), $ym)) {
+                if (preg_match('/^YSMS0H9:\s*([0-9]+)\|([0-9]*)\|([\d.]*)$/', (string)($oi['context'] ?? ''), $ym)) {
                     $mc = $ym[1];
                     $mg = $ym[2];
-                    $mq = (float)$ym[3];
+                    // AG-5: an empty quantity = the OCR cell was not read — the row is kept (0, flagged for review), never dropped
+                    $unread = $ym[3] === '';
+                    $mq = $unread ? 0.0 : (float)$ym[3];
                     $normMc = ltrim($mc, '0');
-                    if ($mq > 0 && !isset($existingMatNorms[$normMc])) {
+                    if (($mq > 0 || $unread) && !isset($existingMatNorms[$normMc])) {
                         $this->excelParser->addManualMaterial(
                             $workOrderId,
                             $mc,
                             'مادة مستخرجة من شاشة YSMS0H9' . ($mg !== '' ? " (مجموعة {$mg})" : ''),
-                            'EA',
+                            MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the screen has no unit column
                             $mq,
                             0.0,
                             0.0,
-                            'مستخرج آلياً من لقطة شاشة YSMS0H9' . ($mg !== '' ? " · MAT_GROUP={$mg}" : '')
+                            ($unread ? 'راجع: الكمية ما اتقراتش من لقطة YSMS0H9 (OCR) · ' : '')
+                            . 'مستخرج آلياً من لقطة شاشة YSMS0H9' . ($mg !== '' ? " · MAT_GROUP={$mg}" : '')
                         );
                         $existingMatNorms[$normMc] = true;
                         $ysmsImported++;
@@ -244,7 +247,7 @@ final class BoqPreparationService
                             $workOrderId,
                             $mc,
                             'مادة مستخرجة من تقرير موازنة المستودع',
-                            'EA',
+                            MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the report has no unit column
                             $issQ > 0 ? $issQ : $usedQ,
                             0.0,
                             0.0,
