@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * MI PRO — team «prices & contracts» suite (standalone, 2026-12-09).
  * Bootstraps like tests/EngineeringTestSuite.php; runs ONLY on a mipro_test_* database (MIPRO_DB_NAME) brought to the
- * post-batch-10 state (034, import_olap, 035, 037, 038, 039) plus this team's migrations (061 …). Read-only: no row is
+ * post-batch-10 state (034, import_olap, 035, 037, 038, 039) plus this team's migrations (061 …). Read-only (T5 changes one rule title and restores it): no row is
  * written (migration runs are --dry-run on an already-applied DB). Prints PASS / FAIL; exits non-zero on the first failure.
  * Usage: MIPRO_DB_NAME=mipro_test_prices php tests/team/prices.php
  */
@@ -249,4 +249,25 @@ foreach ($r505 as $c) {
 }
 pass('T4', '505020002 untouched (owner deciding)');
 
+// ---------------------------------------------------------------------------------------------------------------
+// T5 — 062 registers V-58 / V-59 (renumbered from V-48 / V-49) and REFUSES an ID that exists with another title
+// ---------------------------------------------------------------------------------------------------------------
+check(\MiPro\RuleRegistry::canonicalDefinition('V-58') !== null && \MiPro\RuleRegistry::canonicalDefinition('V-59') !== null, 'T5: RuleRegistry carries V-58 / V-59');
+check(\MiPro\RuleRegistry::canonicalDefinition('V-48')['title'] !== \MiPro\RuleRegistry::canonicalDefinition('V-58')['title'], 'T5: V-48 stays the as-built rule of 055');
+$rulesBefore = (int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id IN ('V-58', 'V-59')")->fetchColumn();
+[$code, $out] = $runMigration('062_register_price_rules.php', true);
+check($code === 0 && (str_contains($out, 'registered=2') || str_contains($out, 'state=already')), 'T5: 062 dry-run: ' . $out);
+check((int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id IN ('V-58', 'V-59')")->fetchColumn() === $rulesBefore, 'T5: 062 dry-run leaves no rule row');
+if ($rulesBefore === 2) {
+    // a collision: the same ID with another title must be refused (simulated in a committed-then-restored title change)
+    $t58 = (string)$pdo->query("SELECT title FROM rules WHERE rule_id = 'V-58'")->fetchColumn();
+    $pdo->exec("UPDATE rules SET title = 'T5 another rule' WHERE rule_id = 'V-58'");
+    try {
+        [$code, $out] = $runMigration('062_register_price_rules.php', true);
+    } finally {
+        $pdo->prepare("UPDATE rules SET title = :t WHERE rule_id = 'V-58'")->execute([':t' => $t58]);
+    }
+    check($code === 1 && str_contains($out, 'rule ID collision'), 'T5: 062 refuses V-58 with another title: ' . $out);
+}
+pass('T5', '062 (rule registration): V-58 / V-59, a title collision is refused; dry-run leaves no trace');
 echo "ALL PASS (team prices)\n";
