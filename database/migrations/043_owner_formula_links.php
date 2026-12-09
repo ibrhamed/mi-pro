@@ -2,10 +2,10 @@
 declare(strict_types=1);
 
 /**
- * MI PRO Migration 061 — ROADMAP 3.0B (RN-011): material → contract item links from the FORMULAS of the owner's
+ * MI PRO Migration 043 — ROADMAP 3.0B (RN-011): material → contract item links from the FORMULAS of the owner's
  * certificate workbooks, with their cell-level source.
  *
- * Data: database/data/061_owner_formula_links.csv — written by scripts/extract_owner_formula_links.py (read only) from
+ * Data: database/data/043_owner_formula_links.csv — written by scripts/extract_owner_formula_links.py (read only) from
  * every sibling of «شهادة المقايسة السهلي تلقائي.xlsx» that has a «بنود الحساب» sheet (7 تلقائي / v1 workbooks + «السهلي
  * القيادة النهائية.xlsm»). One evidence row per (material, price year, workbook, calc cell): the item chain
  * «بنود الحساب!A/B<r> → the calc cell it sums → that cell's formula → its input rows (size / voltage labels)», and the
@@ -15,7 +15,7 @@ declare(strict_types=1);
  *
  * For each (material, price year) of the item chains (all its evidence rows must give ONE item):
  *   - its link row (same material, year, relation, item, not retired) exists → its source gets the formula provenance
- *     appended once (marker «صيغة المالك (061)»), status / item / multiplier untouched (the old source is archived in the
+ *     appended once (marker «صيغة المالك (043)»), status / item / multiplier untouched (the old source is archived in the
  *     audit event, never lost) — «provenance» / «already»;
  *   - no row of that material, year and relation → a new row, status active, ×1 («inserted»);
  *   - a non-retired row of that material, year and relation points to ANOTHER item → nothing written for it, listed as a
@@ -24,10 +24,10 @@ declare(strict_types=1);
  * multiplier stays 1 (SAP net) — listed in the report, an owner decision (phase3_0B_mapping.md §8.1).
  * The report also compares the result with SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP and MAT_GROUP_TO_BOQ_MAP.
  *
- * Writes nothing else: no order, no BOQ line, no money (one audit event data.migration_061). Idempotent: a re-run
+ * Writes nothing else: no order, no BOQ line, no money (one audit event data.migration_043). Idempotent: a re-run
  * changes nothing (state=already). --dry-run applies, measures and rolls back.
- * Writes docs/reports/migration061_<db>_<dryrun|apply>.md.
- * Usage: php database/migrations/061_owner_formula_links.php [--dry-run]
+ * Writes docs/reports/migration043_<db>_<dryrun|apply>.md.
+ * Usage: php database/migrations/043_owner_formula_links.php [--dry-run]
  */
 
 $rootDir = dirname(__DIR__, 2);
@@ -43,11 +43,11 @@ $pdo = Database::connect($config['db']);
 $dryRun = in_array('--dry-run', $argv ?? [], true);
 $dbName = (string)$config['db']['name'];
 
-const M061_FILE = 'database/data/061_owner_formula_links.csv';
-const M061_MARK = 'صيغة المالك (061)';
-const M061_PRIMARY = 'شهادة المقايسة السهلي تلقائي.xlsx';
-const M061_LEAD = 'السهلي القيادة النهائية.xlsm';
-const M061_QTY_BASIS = ['تمديد' => 'بالمتر', 'وصلة' => 'بالعدد', 'نهاية' => 'بالعدد'];
+const M043_FILE = 'database/data/043_owner_formula_links.csv';
+const M043_MARK = 'صيغة المالك (043)';
+const M043_PRIMARY = 'شهادة المقايسة السهلي تلقائي.xlsx';
+const M043_LEAD = 'السهلي القيادة النهائية.xlsm';
+const M043_QTY_BASIS = ['تمديد' => 'بالمتر', 'وصلة' => 'بالعدد', 'نهاية' => 'بالعدد'];
 
 foreach (['material_item_links', 'audit_events', 'users', 'contract_items'] as $t) {
     if (!(bool)$pdo->query('SHOW TABLES LIKE ' . $pdo->quote($t))->fetchColumn()) {
@@ -59,7 +59,7 @@ foreach (['material_item_links', 'audit_events', 'users', 'contract_items'] as $
 // ---- the file
 $want = ['material_code', 'material_desc', 'group_code', 'group_desc', 'price_year', 'relation', 'item_code', 'kind',
     'owner_file', 'owner_sha256', 'item_cell', 'item_formula', 'calc_cell', 'calc_formula', 'input_rows', 'calc_sheet_item', 'wo_type_gate'];
-$csvPath = $rootDir . '/' . M061_FILE;
+$csvPath = $rootDir . '/' . M043_FILE;
 $fh = is_file($csvPath) ? fopen($csvPath, 'r') : false;
 if ($fh === false) {
     fwrite(STDERR, "ERROR: {$csvPath} not found.\n");
@@ -67,7 +67,7 @@ if ($fh === false) {
 }
 $header = fgetcsv($fh, null, ',', '"', '');
 if ($header !== $want) {
-    fwrite(STDERR, 'ERROR: unexpected header in ' . M061_FILE . ': ' . json_encode($header, JSON_UNESCAPED_UNICODE) . "\n");
+    fwrite(STDERR, 'ERROR: unexpected header in ' . M043_FILE . ': ' . json_encode($header, JSON_UNESCAPED_UNICODE) . "\n");
     exit(2);
 }
 $chains = []; // "material|year" => list of evidence rows
@@ -80,7 +80,7 @@ while (($cols = fgetcsv($fh, null, ',', '"', '')) !== false) {
     $okCodes = preg_match('/^[1-9]\d{6}$/', $r['material_code']) === 1 && in_array($r['price_year'], ['2021', '2026'], true)
         && preg_match('/^\d{64}$|^[0-9a-f]{64}$/', $r['owner_sha256']) === 1 && $r['item_cell'] !== '' && $r['calc_cell'] !== '';
     if ($r['kind'] === 'item_chain') {
-        $okCodes = $okCodes && preg_match('/^30[45]\d{6}$/', $r['item_code']) === 1 && isset(M061_QTY_BASIS[$r['relation']]);
+        $okCodes = $okCodes && preg_match('/^30[45]\d{6}$/', $r['item_code']) === 1 && isset(M043_QTY_BASIS[$r['relation']]);
     } elseif ($r['kind'] !== 'direct') {
         $okCodes = false;
     }
@@ -115,7 +115,7 @@ foreach ($chains as $key => $ev) {
     }
     $parts = [];
     $copies = 0;
-    foreach ([M061_PRIMARY, M061_LEAD] as $pf) {
+    foreach ([M043_PRIMARY, M043_LEAD] as $pf) {
         if (!isset($byFile[$pf])) {
             continue;
         }
@@ -125,7 +125,7 @@ foreach ($chains as $key => $ev) {
             . ' [' . $es[0]['input_rows'] . ']' . ($es[0]['wo_type_gate'] !== '' ? ' (بوابة نوع الأمر)' : '');
     }
     foreach (array_keys($byFile) as $f) {
-        if (!in_array($f, [M061_PRIMARY, M061_LEAD], true)) {
+        if (!in_array($f, [M043_PRIMARY, M043_LEAD], true)) {
             $copies++;
         }
     }
@@ -133,7 +133,7 @@ foreach ($chains as $key => $ev) {
         $first = $ev[0];
         $parts[] = "«{$first['owner_file']}» sha256 " . substr($first['owner_sha256'], 0, 12) . " {$first['item_cell']} → {$first['calc_cell']} [{$first['input_rows']}]";
     }
-    $note = M061_MARK . ': ' . implode(' · ', $parts) . ($copies > 0 ? " · نفس البند في {$copies} نسخ تانية" : '');
+    $note = M043_MARK . ': ' . implode(' · ', $parts) . ($copies > 0 ? " · نفس البند في {$copies} نسخ تانية" : '');
     $plans[] = ['material' => $mc, 'year' => (int)$yr, 'relation' => $rels[0], 'item' => $items[0], 'note' => $note,
         'desc' => $ev[0]['material_desc'], 'group' => $ev[0]['group_code'], 'files' => array_keys($byFile),
         'calc_formulas' => array_values(array_unique(array_map(static fn(array $e): string => $e['calc_cell'] . ' ' . $e['calc_formula'], $ev)))];
@@ -177,7 +177,7 @@ try {
         }
         if ($same !== null) {
             $src = trim((string)$same['source']);
-            if (str_contains($src, M061_MARK)) {
+            if (str_contains($src, M043_MARK)) {
                 $p['action'] = 'already';
             } else {
                 $newSrc = ($src !== '' ? $src . ' · ' : '') . $p['note'];
@@ -222,7 +222,7 @@ SQL);
         } elseif ($p['action'] === 'insert') {
             $ins->execute([':mc' => $p['material'], ':mdesc' => mb_substr((string)$p['desc'], 0, 255, 'UTF-8'), ':yr' => $p['year'],
                 ':rel' => $p['relation'], ':ic' => $p['item'], ':idesc' => mb_substr($p['item_desc'], 0, 255, 'UTF-8'),
-                ':unit' => mb_substr($p['unit'], 0, 32, 'UTF-8'), ':qb' => M061_QTY_BASIS[$p['relation']], ':src' => $p['note']]);
+                ':unit' => mb_substr($p['unit'], 0, 32, 'UTF-8'), ':qb' => M043_QTY_BASIS[$p['relation']], ':src' => $p['note']]);
             $p['id'] = (int)$pdo->lastInsertId();
         }
         $res[$p['action'] === 'insert' ? 'inserted' : $p['action']]++;
@@ -231,11 +231,11 @@ SQL);
 
     $changedRows = array_values(array_filter($plans, static fn(array $p): bool => in_array($p['action'], ['insert', 'provenance'], true)));
     if ($changedRows !== []) {
-        (new AuditLogger($pdo))->log(null, 'data.migration_061', $ownerId, 'admin',
+        (new AuditLogger($pdo))->log(null, 'data.migration_043', $ownerId, 'admin',
             ['links' => array_map(static fn(array $p): array => ['id' => $p['id'], 'source' => $p['old_source'] ?? null], $changedRows)],
             ['links' => array_map(static fn(array $p): array => ['id' => $p['id'], 'action' => $p['action'], 'material' => $p['material'],
                 'year' => $p['year'], 'item' => $p['item'], 'source' => $p['new_source'] ?? $p['note']], $changedRows)],
-            'migration 061: material → item links from the owner certificate formulas (ROADMAP 3.0B) — ' . M061_FILE);
+            'migration 043: material → item links from the owner certificate formulas (ROADMAP 3.0B) — ' . M043_FILE);
     }
 
     if ($dryRun) {
@@ -247,7 +247,7 @@ SQL);
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    fwrite(STDERR, 'MIGRATION 061 FAILED, data rolled back: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() . "\n");
+    fwrite(STDERR, 'MIGRATION 043 FAILED, data rolled back: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() . "\n");
     exit(1);
 }
 $seconds = round(microtime(true) - $t0, 1);
@@ -301,15 +301,15 @@ $conflicts = array_values(array_filter($plans, static fn(array $p): bool => $p['
 
 // ---- markdown report (a re-run on the applied state keeps the report of the run that changed the data)
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration061_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = $reportDir . '/migration043_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
 if ($changed > 0 || !is_file($reportFile)) {
     $e = static fn(string $s): string => str_replace('|', '\|', $s);
     $actionLabel = ['insert' => 'اتضاف (active ×1)', 'provenance' => 'اتضاف المصدر بالخلية', 'already' => 'متطبق من قبل', 'conflict' => '⚠ تعارض — ما اتكتبش'];
     $L = [];
-    $L[] = '# Migration 061 — ربط المادة بالبند من صيغ ملفات شهادة المالك (ROADMAP 3.0B / RN-011)';
+    $L[] = '# Migration 043 — ربط المادة بالبند من صيغ ملفات شهادة المالك (ROADMAP 3.0B / RN-011)';
     $L[] = '';
     $L[] = '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " — {$seconds} ث.";
-    $L[] = '- الملف: `' . M061_FILE . '` (من `scripts/extract_owner_formula_links.py`، قراءة بس) — اتكتب: `material_item_links` بس (+ حدث تدقيق `data.migration_061` فيه المصدر القديم). ولا أمر، ولا بند مقايسة، ولا فلوس.';
+    $L[] = '- الملف: `' . M043_FILE . '` (من `scripts/extract_owner_formula_links.py`، قراءة بس) — اتكتب: `material_item_links` بس (+ حدث تدقيق `data.migration_043` فيه المصدر القديم). ولا أمر، ولا بند مقايسة، ولا فلوس.';
     $L[] = "- النتيجة: روابط " . count($plans) . " (مادة × سنة) — اتضاف {$res['inserted']} · اتضاف المصدر {$res['provenance']} · متطبق {$res['already']} · تعارض {$res['conflict']}.";
     $L[] = '';
     $L[] = '## 1. الروابط حسب الملف المصدر';
@@ -364,7 +364,7 @@ if ($changed > 0 || !is_file($reportFile)) {
     file_put_contents($reportFile, implode("\n", $L) . "\n");
 }
 
-echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 061 on DB={$dbName}: changed={$changed} state={$state} links=" . count($plans)
+echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 043 on DB={$dbName}: changed={$changed} state={$state} links=" . count($plans)
     . " inserted={$res['inserted']} provenance={$res['provenance']} already={$res['already']} conflict={$res['conflict']}"
     . " map_match={$mapCount['match']} map_mi_pro_only={$mapCount['mi_pro_only']} map_conflict={$mapCount['conflict']} ({$seconds}s)\n";
 echo 'report: ' . $reportFile . "\n";

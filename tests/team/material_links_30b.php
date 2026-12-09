@@ -3,12 +3,12 @@ declare(strict_types=1);
 
 /**
  * ROADMAP 3.0B suite (2026-12-09) — standalone: php tests/team/material_links_30b.php with MIPRO_DB_NAME = a clone of
- * mipro_golden («mipro_test_*» or «mipro_wt_*»). Refuses any other DB. Writes only through migration 061 (idempotent).
+ * mipro_golden («mipro_test_*» or «mipro_wt_*»). Refuses any other DB. Writes only through migration 043 (idempotent).
  *
- *  L1. the formula evidence (database/data/061_owner_formula_links.csv, scripts/extract_owner_formula_links.py): every
+ *  L1. the formula evidence (database/data/043_owner_formula_links.csv, scripts/extract_owner_formula_links.py): every
  *      (material, year) has ONE item in every workbook, and the set equals the analysis of 2f024e1
  *      (docs/audits/owner_material_links.csv «owner_calc_row»): 39 materials × 2021 / 2026;
- *  L2. migration 061: applied, then a re-run changes nothing; every formula link carries its cell-level source; no status,
+ *  L2. migration 043: applied, then a re-run changes nothing; every formula link carries its cell-level source; no status,
  *      item or multiplier moved; no row added beyond the file; 0 item conflict with MATERIAL_TO_BOQ_MAP;
  *  L3. reverse link item → material, three levels (RN-011): ready / click / question, the source on every line;
  *  L4. ROADMAP ب2: a fallback termination is not proposed over its single-core MV end family on the order.
@@ -52,7 +52,7 @@ function check(bool $cond, string $msg): void
     echo 'PASS: ' . mb_substr(strtok($msg, "\n") ?: $msg, 0, 160) . "\n";
 }
 
-foreach (['src/SmartSuggestionEngine.php', 'src/MaterialLinkRepository.php', 'database/migrations/061_owner_formula_links.php',
+foreach (['src/SmartSuggestionEngine.php', 'src/MaterialLinkRepository.php', 'database/migrations/043_owner_formula_links.php',
     'templates/orders/tabs/materials.php', 'public/index.php'] as $f) {
     $o = [];
     $c = 0;
@@ -74,7 +74,7 @@ $readCsv = static function (string $path): array {
     fclose($fh);
     return $rows;
 };
-$ev = $readCsv($root . '/database/data/061_owner_formula_links.csv');
+$ev = $readCsv($root . '/database/data/043_owner_formula_links.csv');
 $pairs = [];
 foreach ($ev as $r) {
     if ($r['kind'] === 'item_chain') {
@@ -104,25 +104,25 @@ check(count($direct) === 1 && $direct[0]['material_code'] === '8111006' && $dire
     && isset($pairs['8111006|2026']['304010101']),
     'L1 the one direct formula (تلقائي المواد!L10 → 304010102) is evidence only; the item chain keeps 8111006 → 304010101');
 
-// ---- L2. migration 061
+// ---- L2. migration 043
 $snap = static fn(): array => $pdo->query('SELECT id, material_code, price_year, relation, item_code, status, qty_multiplier, exclude_wo_types FROM material_item_links ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $before = $snap();
 $run = static function (string $flag = '') use ($phpBin, $root): array {
     $o = [];
     $c = 0;
-    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/061_owner_formula_links.php') . ($flag !== '' ? ' ' . $flag : '') . ' 2>&1', $o, $c);
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/043_owner_formula_links.php') . ($flag !== '' ? ' ' . $flag : '') . ' 2>&1', $o, $c);
     return [$c, implode("\n", $o)];
 };
 [$c1, $o1] = $run();
 [$c2, $o2] = $run();
 check($c1 === 0 && $c2 === 0 && str_contains($o2, 'changed=0 state=already') && str_contains($o2, 'links=78') && str_contains($o2, 'conflict=0'),
-    "L2 061 applied, then a re-run changes nothing:\n{$o1}\n{$o2}");
+    "L2 043 applied, then a re-run changes nothing:\n{$o1}\n{$o2}");
 check($snap() === $before, 'L2 no link row added / no status, item, multiplier or WO-type exclusion moved (source only)');
-$marked = (int)$pdo->query("SELECT COUNT(*) FROM material_item_links WHERE source LIKE '%صيغة المالك (061)%' AND status <> 'retired'")->fetchColumn();
-$cells = (int)$pdo->query("SELECT COUNT(*) FROM material_item_links WHERE source LIKE '%صيغة المالك (061)%' AND source REGEXP 'sha256 [0-9a-f]{12} بنود الحساب!B[0-9]+ → '")->fetchColumn();
+$marked = (int)$pdo->query("SELECT COUNT(*) FROM material_item_links WHERE source LIKE '%صيغة المالك (043)%' AND status <> 'retired'")->fetchColumn();
+$cells = (int)$pdo->query("SELECT COUNT(*) FROM material_item_links WHERE source LIKE '%صيغة المالك (043)%' AND source REGEXP 'sha256 [0-9a-f]{12} بنود الحساب!B[0-9]+ → '")->fetchColumn();
 check($marked === 78 && $cells === 78, "L2 the 78 formula links carry file + sha256 + sheet + cell ({$marked} / {$cells})");
 check(str_contains($o2, 'map_match=14 map_mi_pro_only=2 map_conflict=0'), 'L2 MATERIAL_TO_BOQ_MAP: 14 match, 2 MI PRO only (8113005, 8121037), 0 item conflict');
-check((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_061'")->fetchColumn() >= 1, 'L2 the audit event keeps the old sources');
+check((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_043'")->fetchColumn() >= 1, 'L2 the audit event keeps the old sources');
 
 // ---- L3. reverse link, three levels
 $links = new MaterialLinkRepository($pdo);
@@ -140,7 +140,7 @@ $rev = $byItem(SmartSuggestionEngine::buildReverseMaterialSuggestions($boq, [], 
 check(($rev['304010101']['level'] ?? '') === 'question' && $rev['304010101']['candidates'] === ['8111005', '8111006'],
     'L3 304010101 ← 8111005 (70) or 8111006 (185): «سؤال» ' . json_encode($rev['304010101'] ?? null, JSON_UNESCAPED_UNICODE));
 check(($rev['304010102']['level'] ?? '') === 'ready' && $rev['304010102']['material_code'] === '8111007' && $rev['304010102']['expected_qty'] === 80.0
-    && str_contains($rev['304010102']['source'], 'صيغة المالك (061)'),
+    && str_contains($rev['304010102']['source'], 'صيغة المالك (043)'),
     'L3 304010102 ← 8111007 only, active ×1: «جاهز», quantity = the item\'s, with the formula source ' . json_encode($rev['304010102'] ?? null, JSON_UNESCAPED_UNICODE));
 check(($rev['305020202']['level'] ?? '') === 'ready' && $rev['305020202']['material_code'] === '8121180',
     'L3 305020202 ← 8121180 (owner formula, the 36 kV transition joint): «جاهز»');
