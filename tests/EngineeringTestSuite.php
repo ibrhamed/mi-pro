@@ -4005,7 +4005,8 @@ $p6Tables = array_filter(['wo_cable_routes', 'wo_route_links', 'wo_network_nodes
 assertTrue(count($p6Tables) === 5, 'P6a migration 040: the five network tables exist on the test copy (' . implode(',', $p6Tables) . ')');
 $p6Order = $abWoRepo->findById(172);
 $p6Wait = microtime(true);
-while (($a2Reader->latestHorus($p6Order)['status'] ?? '') === 'running' && microtime(true) - $p6Wait < 240) {
+while ((($a2Reader->latestHorus($p6Order)['status'] ?? '') === 'running' || ($a2Reader->latestHorus($abWoRepo->findById(16))['status'] ?? '') === 'running')
+    && microtime(true) - $p6Wait < 240) {
     usleep(500000);
 }
 $p6H = $a2Reader->latestHorus($p6Order);
@@ -4063,6 +4064,33 @@ $p6Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
 assertTrue($p6Page['code'] === 200 && str_contains($p6Page['body'], 'id="network-feeders-table"') && str_contains($p6Page['body'], 'data-feeder="' . (int)($p6Row['id'] ?? 0) . '"')
     && str_contains($p6Page['body'], 'data-link-route="' . (int)($p6Row['id'] ?? 0) . '"') && str_contains($p6Page['body'], 'مربوط (2 مقطع)'),
     'P6a: the quantities tab lists the saved route as linked (2 segments) with its «اربط مقاطع» button');
+// one active route per place (page + run id): the same run read with another end is refused, not saved beside it
+$p6Moved = $p6Run;
+$p6Moved['to'] = 'S-999';
+$p6Moved['to_kind'] = 'substation';
+$p6SlotWhy = '';
+try {
+    (new \MiPro\NetworkRepository($pdo))->saveRoute(172, $p6Sha, $p6Moved, 1, null);
+} catch (\MiPro\NetworkConflict $e) {
+    $p6SlotWhy = $e->getMessage();
+}
+$p6Placeholder = \MiPro\HorusReviewImporter::NO_EQUIPMENT;
+assertTrue($p6SlotWhy !== '' && str_contains($p6SlotWhy, 'قراءة أقدم') && $p6Count() === 1
+    && \MiPro\FeederLinks::routeSlot(\MiPro\FeederLinks::routeKey($p6Moved)) === \MiPro\FeederLinks::routeSlot($p6Key) && \MiPro\FeederLinks::routeKey($p6Moved) !== $p6Key
+    && \MiPro\FeederLinks::routeSlot('1:r1:abc') === '1:r1:' && !str_starts_with('1:r12:abc', \MiPro\FeederLinks::routeSlot('1:r1:abc'))
+    && \MiPro\FeederLinks::endName(['to' => $p6Placeholder, 'to_kind' => 'unknown'], 'to') === '' && \MiPro\FeederLinks::endName(['to' => 'X-7', 'to_kind' => 'unknown'], 'to') === 'X-7'
+    && !str_contains($p6Page['body'], 'name="route_key" value="' . htmlspecialchars($p6Key, ENT_QUOTES) . '"')
+    && !str_contains($p6Page['body'], 'اتحفظ من قراءة أقدم للمخطط'),
+    'P6a slot: the same run with another end in the same place refused (' . $p6SlotWhy . '); its proposal hidden once saved; a route of the current reading carries no older-reading note; only the «no equipment» placeholder is dropped from an end');
+// a route saved from a reading whose run is no longer read the same way is shown with the older-reading note, then archived
+$p6Gone = $p6Moved;
+$p6Gone['id'] = 'r9999';
+$p6GoneRow = (new \MiPro\NetworkRepository($pdo))->saveRoute(172, $p6Sha, $p6Gone, 1, null);
+$p6GonePage = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+(new \MiPro\NetworkRepository($pdo))->archiveRoute(172, (int)($p6GoneRow['id'] ?? 0), 1, null, 'اختبار');
+assertTrue(($p6GoneRow['route_key'] ?? '') === \MiPro\FeederLinks::routeKey($p6Gone) && str_contains($p6GonePage['body'], 'data-feeder="' . (int)($p6GoneRow['id'] ?? 0) . '"')
+    && str_contains($p6GonePage['body'], 'اتحفظ من قراءة أقدم للمخطط'),
+    'P6a: a saved route whose run the current reading does not have is listed with the older-reading note');
 $p6Arch = hReq($baseUrl . '/orders/172/network/routes/' . (int)($p6Row['id'] ?? 0) . '/archive', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '2'], [], 60);
 $p6After = $pdo->query('SELECT archived_at IS NOT NULL a, (SELECT COUNT(*) FROM wo_route_links WHERE route_id = r.id) n, (SELECT COUNT(*) FROM wo_route_links WHERE route_id = r.id AND archived_at IS NULL) live FROM wo_cable_routes r WHERE id = ' . (int)($p6Row['id'] ?? 0))->fetch(PDO::FETCH_ASSOC) ?: [];
 assertTrue($p6Arch['code'] === 302 && (int)($p6After['a'] ?? 0) === 1 && (int)($p6After['n'] ?? 0) === 2 && (int)($p6After['live'] ?? 1) === 0 && $a2Sig() === $a2Before,
