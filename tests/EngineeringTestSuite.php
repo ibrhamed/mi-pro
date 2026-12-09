@@ -161,29 +161,29 @@ foreach ($pdo->query("SELECT wo_number, wo_type, contract_no, header_source FROM
 }
 $abHeld = 0;
 $abMissing = [];
-// migration 065 (ق-هـ) settled the 4 ambiguous orders (402 -> 802 / 804) by scope and inserts no header row by design (review
-// M3): their numbers' other OLAP job (801, meters) is a job of its own that the next regular OLAP sync inserts like any new job
+// migration 065 (ق-هـ) settled the 4 ambiguous orders (402 -> 802 / 804) by scope and, in the same run (review of batch 15,
+// M1), inserted the header-only row of their numbers' other OLAP job (801, meters): no job of those numbers is held back
 $ab065Numbers = [];
 foreach ($pdo->query("SELECT w.wo_number FROM audit_events a JOIN work_orders w ON w.id = a.work_order_id WHERE a.event_type = 'data.wo_header_from_olap' AND a.reason LIKE '%migration 065%'") as $ab65) {
     $ab065Numbers[(string)$ab65['wo_number']] = true;
 }
-$ab065Pending = 0;
+$ab065Jobs = 0;
 foreach ($abJobs as $j) {
     $k = $abKey($j['wo_number'], $j['wo_type_code'], $j['contract_no']);
+    $ab065Jobs += isset($ab065Numbers[$j['wo_number']]) && ($abPresent[$k] ?? null) === 'olap' ? 1 : 0;
     if (($abPresent[$k] ?? null) === 'olap') {
         continue;
     }
-    if (isset($ab065Numbers[$j['wo_number']]) && !isset($abPresent[$k])) {
-        $abHeld++;
-        $ab065Pending++;
-    } elseif (isset($abExceptionNumbers[$j['wo_number']])) {
+    if (isset($abExceptionNumbers[$j['wo_number']]) && !isset($ab065Numbers[$j['wo_number']])) {
         $abHeld++;
     } else {
         $abMissing[] = $k;
     }
 }
 $abOlapRows = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND header_source = 'olap'")->fetchColumn();
-assertTrue($abMissing === [] && $abOlapRows === count($abJobs) - $abHeld, 'Phase 1 / 010: header_source=olap rows (' . $abOlapRows . ') = OLAP jobs matched or inserted (' . count($abJobs) . ' jobs − ' . $abHeld . ' held back on unresolved orders); missing: ' . implode(', ', array_slice($abMissing, 0, 5)));
+assertTrue(count($ab065Numbers) === 4 && $ab065Jobs === 8,
+    'Phase 1 / 010: the 4 numbers 065 settled have every OLAP job as an olap row (the settled order + the header-only 801 row 065 inserted): ' . $ab065Jobs . ' of 8 jobs, numbers ' . implode(', ', array_keys($ab065Numbers)));
+assertTrue($abMissing === [] && $abOlapRows === count($abJobs) - $abHeld, 'Phase 1 / 010: header_source=olap rows (' . $abOlapRows . ') = OLAP jobs matched or inserted (' . count($abJobs) . ' jobs − ' . $abHeld . ' held back: the other jobs of a number whose order is still ambiguous); missing: ' . implode(', ', array_slice($abMissing, 0, 5)));
 $abDup = (int)$pdo->query('SELECT COUNT(*) FROM (SELECT 1 FROM work_orders GROUP BY wo_number, wo_type, contract_no HAVING COUNT(*) > 1) d')->fetchColumn();
 $abHdr = $pdo->query("SELECT COUNT(*) AS n, SUM(status <> 'review') AS bad_status, SUM(header_source <> 'olap') AS bad_src, SUM(contractor_total <> 0) AS bad_total,
     SUM(price_year IS NULL) AS unknown_year, SUM(price_year IS NULL AND price_list_ref <> '') AS bad_ref FROM work_orders WHERE operational_stage = 'olap_header'")->fetch();
@@ -214,11 +214,7 @@ assertTrue($abFind['code'] === 200 && str_contains($abFind['body'], (string)$abJ
 
 // Idempotent: a second run changes 0 rows
 $abSig = static fn(): string => (string)json_encode($pdo->query("SELECT COUNT(*), SUM(CRC32(CONCAT_WS('|', id, wo_number, wo_type, contract_no, COALESCE(price_year, 'N'), price_list_ref, COALESCE(delivery_date, 'N'), COALESCE(office_name, 'N'), header_source, COALESCE(olap_synced_at, 'N'), operational_stage, contractor_total, consultant_total))) FROM work_orders")->fetch(PDO::FETCH_NUM));
-// the first regular sync after 065 inserts exactly the pending 801 jobs of its 4 numbers (header-only, no BOQ); the run after
-// that changes nothing
-$abFirst = $abOlap->syncWorkOrderHeaders(false);
-assertTrue($abFirst['changed'] === [] && $abFirst['inserted'] === $ab065Pending && $abFirst['header_only_refreshed'] === 0,
-    'Phase 1 / 010: the first sync after 065 inserts only the ' . $ab065Pending . ' pending OLAP jobs of its numbers (' . json_encode([count($abFirst['changed']), $abFirst['inserted'], $abFirst['header_only_refreshed']]) . ')');
+// 065 already inserted the 801 jobs of its 4 numbers (M1): the first regular sync after it has nothing to insert either
 $abBefore = $abSig();
 $abAgain = $abOlap->syncWorkOrderHeaders(false);
 assertTrue($abAgain['changed'] === [] && $abAgain['inserted'] === 0 && $abAgain['header_only_refreshed'] === 0 && $abSig() === $abBefore, 'Phase 1 / 010: re-run is idempotent — 0 orders changed, 0 inserted, 0 refreshed (' . json_encode([count($abAgain['changed']), $abAgain['inserted'], $abAgain['header_only_refreshed']]) . ')');
@@ -5624,7 +5620,8 @@ assertTrue(
 );
 @unlink($admCkP);
 
-// Verify One-Click Smart Scenario Builder generates full priced BOQ (trench + cables + joints + VLF/PD + lab)
+// Verify One-Click Smart Scenario Builder generates full priced BOQ (trench + cables + joints + VLF/PD; no lab item on a
+// 2026 contract, decision ق1)
 $pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026333333'")->execute();
 $pWoId = $woRepo->create([
     'wo_number'   => '2026333333',
@@ -6225,13 +6222,13 @@ assertTrue($aaTrench !== null && abs((float)$aaTrench['price_2021'] - 46.0) < 0.
 $aaShift = (int)$pdo->query("SELECT COUNT(*) FROM contract_items c WHERE c.code_2021 = '309010101' AND ABS(c.price_2021 - 265) < 0.01")->fetchColumn();
 assertTrue($aaShift === 1, 'Phase 1: root-cause shifted price 309010101 corrected to the file price 265 (was 387 = price of 2021 code 308010101)');
 // RN-041 §3 / migration 016: 901210000 now carries its 2021 price from PriceList212.csv record 871 (column إدارة كهرباء
-// جدة = 21.25); 311000030 (310000032) stays without a 2021 price (not the same item) — present, unpriced, never 0
+// جدة = 21.25)
 $aaPriced = $catRepo->findByCodeForYear('901210000', 2021);
 assertTrue($aaPriced !== null && $aaPriced['price_2021'] !== null && abs((float)$aaPriced['price_2021'] - 21.25) < 0.001, 'RN-041 §3 / 016: 2021 code 901210000 (ساعة) priced 21.25 from PriceList212.csv record 871');
-// 064 (ق4): 311000030 now resolves to its own 2021 EA row «21/311000030» (650); the code without a 2021 price is 708000001
-// (row 910, 2026 code 707000001)
+// 064 (ق4): 311000030 no longer stays without a 2021 price — it resolves to its own 2021 EA row «21/311000030» (650); the
+// code without a 2021 price checked here is 708000001 (row 910, 2026 code 707000001) — present, unpriced, never 0
 $aaNoPrice = $catRepo->findByCodeForYear('708000001', 2021);
-assertTrue($aaNoPrice !== null && $aaNoPrice['price_2021'] === null, 'Phase 1: a code without a price in the contract file is present but unpriced (flagged, never 0)');
+assertTrue($aaNoPrice !== null && (int)$aaNoPrice['id'] === 910 && $aaNoPrice['price_2021'] === null, 'Phase 1: a code without a price in the contract file (708000001, row 910) is present but unpriced (flagged, never 0)');
 $aaDemo = $pdo->query("SELECT COUNT(*) FROM contract_items WHERE item_code REGEXP '^D-[0-9]{2}$' AND (is_active = 1 OR wo_types <> '')")->fetchColumn();
 assertTrue((int)$aaDemo === 0, 'Phase 1: demo items D-01..D-15 inactive and unlinked from every work-order type (still present, not deleted)');
 // V-36 / V-37: BOQ total vs OLAP labor of the same job (run_tests.ps1 imports OLAP into the test staging)
@@ -7428,15 +7425,13 @@ assertTrue($bjRows === 2763 && $bjNoType === 0 && (int)$bjC['sheet_rows'] === $b
 $bjExpect = [];
 $bjStored = [];
 $bjTwoNames = 0;
-// migration 065 (ق-هـ, after 034) moved the type of the 4 ambiguous orders (#49 / #51 / #58 / #61, 402 -> 802 / 804) by scope;
-// 034 matched their name on the type they had then — the expectation uses that type (audit before_json)
-$bj065Type = [];
-foreach ($pdo->query("SELECT work_order_id, JSON_UNQUOTE(JSON_EXTRACT(before_json, '$.wo_type')) t FROM audit_events WHERE event_type = 'data.wo_header_from_olap' AND reason LIKE '%migration 065%'") as $bj65) {
-    $bj065Type[(int)$bj65['work_order_id']] = (string)$bj65['t'];
-}
+// migration 065 (ق-هـ, after 034) moved the type of the 4 ambiguous orders (#49 / #51 / #58 / #61, 402 -> 802 / 804) by scope
+// and filled their consultant from the same sheet on the NEW type (review of batch 15, H1: 034 ran once, on 402, which has no
+// sheet row) — so every order's expectation is the sheet name on its CURRENT type; the 065 names are counted apart below
+$bj065Set = array_map('intval', $pdo->query("SELECT DISTINCT work_order_id FROM audit_events WHERE event_type = 'data.consultant_from_sheet' AND reason LIKE 'migration 065%' AND work_order_id <= " . (int)$bjA['max_order_id'] . ' ORDER BY work_order_id')->fetchAll(PDO::FETCH_COLUMN));
 foreach ($pdo->query('SELECT id, wo_number, wo_type, consultant_name FROM work_orders WHERE id <= ' . (int)$bjA['max_order_id'] . ' ORDER BY id') as $bjO) {
     $bjStored[(int)$bjO['id']] = $bjO['consultant_name'];
-    $bjT = trim((string)($bj065Type[(int)$bjO['id']] ?? $bjO['wo_type']));
+    $bjT = trim((string)$bjO['wo_type']);
     $bjNames = array_keys(($bjT === '' || $bjT === 'غير محدد') ? ($bjNum[$bjO['wo_number']] ?? []) : ($bjKey[$bjO['wo_number'] . '|' . $bjT] ?? []));
     if (count($bjNames) === 1) {
         $bjExpect[(int)$bjO['id']] = (string)$bjNames[0];
@@ -7454,10 +7449,21 @@ foreach ($bjStored as $bjId => $bjV) {
     }
 }
 $bjGone = count($bjA['set_ids']) - count($bjSetIds);
-assertTrue(array_keys($bjExpect) === $bjSetIds && (int)$bjC['set'] === count($bjExpect) + $bjGone && $bjGone <= 1 && (int)$bjC['matched'] === (int)$bjC['set'] && (int)$bjC['kept_existing'] === 0
+$bjAllSet = array_values(array_unique(array_merge($bjSetIds, $bj065Set)));
+sort($bjAllSet);
+assertTrue(array_intersect($bj065Set, $bjSetIds) === [] && array_keys($bjExpect) === $bjAllSet && (int)$bjC['set'] === count($bjExpect) - count($bj065Set) + $bjGone && $bjGone <= 1 && (int)$bjC['matched'] === (int)$bjC['set'] && (int)$bjC['kept_existing'] === 0
     && $bjBad === [] && $bjTwoNames > 0,
     'BJ-a: the ' . count($bjExpect) . ' names set = the sheet recomputed here (wo_number + type), every other order empty; ' . $bjTwoNames
     . ' orders of numbers with two names got their own type\'s name (' . json_encode(['counts' => $bjC, 'bad' => array_slice($bjBad, 0, 5)], JSON_UNESCAPED_UNICODE) . ')');
+// H1 (065): the 4 settled orders carry the sheet name of their new type (sheet rows 603 / 604 / 685 / 693), one audit each
+$bj065Want = [49 => ['262069331', '804', 'شركة تطوير المشاريع PDC'], 51 => ['262076513', '802', 'عصف - PDC'],
+    58 => ['262088399', '802', 'عصف - PDC'], 61 => ['262091405', '802', 'عصف - PDC']];
+$bj065Got = [];
+foreach ($pdo->query('SELECT id, wo_number, wo_type, consultant_name FROM work_orders WHERE id IN (49, 51, 58, 61) ORDER BY id') as $bjO) {
+    $bj065Got[(int)$bjO['id']] = [(string)$bjO['wo_number'], (string)$bjO['wo_type'], (string)$bjO['consultant_name']];
+}
+assertTrue($bj065Got === $bj065Want && $bj065Set === [49, 51, 58, 61],
+    'BJ-a / 065 H1: #49 / #51 / #58 / #61 = the sheet name on their new type, set by 065 (' . json_encode(['got' => $bj065Got, 'audited' => $bj065Set], JSON_UNESCAPED_UNICODE) . ')');
 
 // (b) order 262089911 (#172)
 $bj172 = $pdo->query('SELECT wo_number, wo_type, consultant_name FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
@@ -7466,8 +7472,9 @@ assertTrue($bj172['wo_number'] === '262089911' && count($bj172Sheet) === 1 && $b
     'BJ-b: order 262089911 (#172, type ' . $bj172['wo_type'] . ') consultant = its «سجل الإنشاءات» row: ' . (string)$bj172['consultant_name']);
 $bjName = (string)$bj172['consultant_name'];
 
-// (c) conflicts / type mismatches stay empty; the matcher on planted rows
-$bjLeft = array_merge(array_column($bjA['conflicts'], 'id'), array_column($bjA['type_mismatch'], 'id'));
+// (c) conflicts / type mismatches stay empty (except the 4 type mismatches on 402 that 065 settled and filled on the new
+// type, H1 above); the matcher on planted rows
+$bjLeft = array_diff(array_merge(array_column($bjA['conflicts'], 'id'), array_column($bjA['type_mismatch'], 'id')), $bj065Set);
 $bjFilled = array_filter($bjLeft, static fn($id): bool => trim((string)($bjStored[(int)$id] ?? '')) !== '');
 assertTrue(count($bjA['conflicts']) === (int)$bjC['conflicts'] && count($bjA['type_mismatch']) === (int)$bjC['type_mismatch'] && $bjFilled === []
     && (int)$bjC['matched'] + (int)$bjC['conflicts'] + (int)$bjC['empty_in_sheet'] + (int)$bjC['type_mismatch'] + (int)$bjC['not_found'] === (int)$bjC['orders'],
@@ -8728,8 +8735,9 @@ assertTrue(abs((float)$bmT2['contractor_total'] - 5940.0) < 0.01 && abs((float)$
     'BM-7: 205020207 ×5 on a 2021 order (not in Cnslt21) = 5,940.00 / 712.80 (12 %, not the 2026 price), no D-04; a lab-only order = 204.00 / 0 → D-04 warning only (' . json_encode([$bmT2, $bmD2, $bmT3, $bmD3]) . ')');
 
 // BM-8 no consultant before the 2021 unified contract (owner «مكنش في استشاري قبل 2021»): hasConsultant() is false for
-// the old contracts (4400008652 → 2021-05-30, 4400001618, 0020841015), true from 4400014762 on; such an order gets 0 on
-// every line at pricing time AND in the recalculation (even a typed price), and no D-04 «غير مسعّر»
+// the old contracts (4400008652 → 2021-05-30, 4400001618, 0020841015), true from 4400014762 on; an order on a PRICED old
+// contract (4400008652) gets 0 on every line at pricing time AND in the recalculation (even a typed price), and no D-04
+// «غير مسعّر»; an order on a contract outside CONTRACT_PRICE_YEARS (4400001618, 0020841015) gets null («عقد خارج التسعير»), not 0
 $bmHas = array_map(static fn(string $c): bool => CatalogRepository::hasConsultant(['contract_no' => $c]),
     ['4400008652', '4400001618', '0020841015', '4400008718', '4400014762', '4400014765', '4400023690', '4400023704', '']);
 assertTrue($bmHas === [false, false, false, false, true, true, true, true, true]
@@ -8738,7 +8746,7 @@ assertTrue($bmHas === [false, false, false, false, true, true, true, true, true]
     // without a stored year, never 0 (the 0 of a no-consultant order is for a priced old contract such as 4400008652)
     && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618', 'price_year' => 2021]) === null
     && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618']) === null,
-    'BM-8: hasConsultant = false before 4400014762 (4400008652 / 4400001618 / 0020841015 / 4400008718), true from it on and for an unknown contract; the resolver gives 0 on a no-consultant order (' . json_encode($bmHas) . ')');
+    'BM-8: hasConsultant = false before 4400014762 (4400008652 / 4400001618 / 0020841015 / 4400008718), true from it on and for an unknown contract; the resolver gives 0 on a no-consultant order of a priced old contract (4400008652) and null on 4400001618 («عقد خارج التسعير») (' . json_encode($bmHas) . ')');
 $bmWo4 = $woRepo->create(['wo_number' => '2026990040', 'wo_type' => '444', 'contract_no' => '4400008652', 'location' => 'اختبار قبل 2021'], $adminId);
 $bmL4a = $bmBoq->addItem($bmWo4, ['contract_item_id' => null, 'item_code' => '102000003', 'description' => 'x', 'unit' => 'EA', 'quantity' => 5.0, 'source' => 'manual'], $adminId);
 $bmL4b = $bmBoq->addItem($bmWo4, ['contract_item_id' => null, 'item_code' => '301010201', 'description' => 'x', 'unit' => 'M', 'quantity' => 10.0, 'consultant_unit_price' => 5.52, 'source' => 'manual'], $adminId);

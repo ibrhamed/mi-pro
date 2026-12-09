@@ -36,39 +36,18 @@ $pdo = Database::connect($config['db']);
 $dryRun = in_array('--dry-run', $argv ?? [], true);
 $dbName = (string)$config['db']['name'];
 
-const M034_CSV = 'database/data/consultants_horus_sheet_2026-12-09.csv';
+const M034_CSV = WorkOrderRepository::CONSULTANT_SHEET_CSV;
 const M034_SOURCE = 'Google Sheet «HORUS MASTER - أوامر السهلي» › تبويب «سجل الإنشاءات» (مستخرج _workspace/horus_sheet/construction_log.csv، 2,763 صف)';
 const M034_REASON = 'المالك 2026-12-09: «ليه مش بتكتب اسم الاستشاري في كل البيانات» — الاستشاري لكل أمر من «سجل الإنشاءات»';
-const M034_COLS = ['sheet_row' => 'sheet_row', 'wo_number' => 'أمر العمل', 'wo_type' => 'النوع م', 'consultant' => 'اسم الاستشاري'];
 
-// ---- the sheet (committed copy)
+// ---- the sheet (committed copy; the one reader shared with migration 065)
 $csvPath = $rootDir . '/' . M034_CSV;
-$fh = is_file($csvPath) ? fopen($csvPath, 'r') : false;
-if ($fh === false) {
-    fwrite(STDERR, 'MIGRATION 034 FAILED: ' . M034_CSV . " not found — nothing written.\n");
+try {
+    $sheet = WorkOrderRepository::readConsultantSheet($csvPath);
+} catch (RuntimeException $e) {
+    fwrite(STDERR, 'MIGRATION 034 FAILED: ' . $e->getMessage() . " — nothing written.\n");
     exit(2);
 }
-$head = fgetcsv($fh, null, ',', '"', '') ?: [];
-$head[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string)($head[0] ?? '')) ?? '';
-$ix = array_flip(array_map('trim', $head));
-foreach (M034_COLS as $col) {
-    if (!isset($ix[$col])) {
-        fwrite(STDERR, 'MIGRATION 034 FAILED: column «' . $col . '» missing in ' . M034_CSV . " — nothing written.\n");
-        exit(2);
-    }
-}
-$sheet = [];
-while (($c = fgetcsv($fh, null, ',', '"', '')) !== false) {
-    if ($c === [null]) {
-        continue;
-    }
-    $row = [];
-    foreach (M034_COLS as $k => $col) {
-        $row[$k] = trim((string)($c[$ix[$col]] ?? ''));
-    }
-    $sheet[] = $row;
-}
-fclose($fh);
 $csvSha = (string)hash_file('sha256', $csvPath);
 
 $hasColumn = static fn(): bool => (bool)$pdo->query("SHOW COLUMNS FROM work_orders LIKE 'consultant_name'")->fetch();

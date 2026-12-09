@@ -317,6 +317,50 @@ final class WorkOrderRepository
         return trim((string)($order['consultant_name'] ?? ''));
     }
 
+    /** The committed copy of the owner's sheet «HORUS MASTER - أوامر السهلي» › «سجل الإنشاءات» (migrations 034 / 065). */
+    public const CONSULTANT_SHEET_CSV = 'database/data/consultants_horus_sheet_2026-12-09.csv';
+
+    /** Its columns: key in the rows readConsultantSheet() returns => header in the CSV. */
+    public const CONSULTANT_SHEET_COLS = ['sheet_row' => 'sheet_row', 'wo_number' => 'أمر العمل', 'wo_type' => 'النوع م', 'consultant' => 'اسم الاستشاري'];
+
+    /**
+     * The rows of the consultant sheet CSV (migration 034, and 065 for the orders whose type it settles), in the shape
+     * matchConsultantSheet() reads. Throws when the file or a column is missing (the caller writes nothing then).
+     *
+     * @return list<array{sheet_row:string, wo_number:string, wo_type:string, consultant:string}>
+     */
+    public static function readConsultantSheet(string $csvPath): array
+    {
+        $fh = is_file($csvPath) ? fopen($csvPath, 'r') : false;
+        if ($fh === false) {
+            throw new \RuntimeException(self::CONSULTANT_SHEET_CSV . ' not found');
+        }
+        try {
+            $head = fgetcsv($fh, null, ',', '"', '') ?: [];
+            $head[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string)($head[0] ?? '')) ?? '';
+            $ix = array_flip(array_map('trim', $head));
+            foreach (self::CONSULTANT_SHEET_COLS as $col) {
+                if (!isset($ix[$col])) {
+                    throw new \RuntimeException('column «' . $col . '» missing in ' . self::CONSULTANT_SHEET_CSV);
+                }
+            }
+            $sheet = [];
+            while (($c = fgetcsv($fh, null, ',', '"', '')) !== false) {
+                if ($c === [null]) {
+                    continue;
+                }
+                $row = [];
+                foreach (self::CONSULTANT_SHEET_COLS as $k => $col) {
+                    $row[$k] = trim((string)($c[$ix[$col]] ?? ''));
+                }
+                $sheet[] = $row;
+            }
+            return $sheet;
+        } finally {
+            fclose($fh);
+        }
+    }
+
     /**
      * The consultant of each order from the sheet rows (migration 034; Suite BJ feeds it planted rows too). Match key:
      * wo_number + type («النوع م») when both carry a type; a sheet row without a type, or an order without one, matches

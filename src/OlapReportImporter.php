@@ -553,14 +553,18 @@ final class OlapReportImporter
      * without them, unknown-year updates and the inserts are counted, not executed. Idempotent: a second run changes 0 rows.
      *
      * $onlyOrderIds (migration 065, ق-هـ — review M3): only those existing orders are looked at in step 1, and steps 2 / 3
-     * (header-only rows) are skipped — the targeted run touches nothing else. $beforeCommit(array $report) runs inside
+     * (header-only rows) are skipped — the targeted run touches nothing else — unless $headerRowNumbers is given: then
+     * steps 2 / 3 run on the OLAP jobs of those work-order numbers only (065: the other job of each number it settled gets
+     * its header-only row in the same run, as the full sync of 010 would insert it; a number still held back stays held).
+     * $headerRowNumbers = null keeps the full steps 2 / 3 of a full run. $beforeCommit(array $report) runs inside
      * the same transaction just before the commit / dry-run rollback (money and rules are measured there, in a dry-run
      * too); throwing from it rolls everything back.
      *
      * @param list<int>|null $onlyOrderIds
+     * @param list<string>|null $headerRowNumbers
      * @return array<string, mixed> report (see migration 010 for the markdown rendering)
      */
-    public function syncWorkOrderHeaders(bool $dryRun = false, bool $resolveByScope = false, ?array $onlyOrderIds = null, ?callable $beforeCommit = null): array
+    public function syncWorkOrderHeaders(bool $dryRun = false, bool $resolveByScope = false, ?array $onlyOrderIds = null, ?callable $beforeCommit = null, ?array $headerRowNumbers = null): array
     {
         $t0 = microtime(true);
         $schemaReady = $this->workOrderHeaderSchemaPlan() === [];
@@ -724,8 +728,14 @@ final class OlapReportImporter
                 ];
             }
 
-            // steps 2 / 3 (header-only rows) only in a full run; a targeted run ($onlyOrderIds) touches its orders only
-            if ($onlyOrderIds === null) {
+            // steps 2 / 3 (header-only rows) in a full run; a targeted run ($onlyOrderIds) touches its orders only, plus the
+            // header-only rows of $headerRowNumbers when given (065: the other OLAP jobs of the numbers it settled)
+            $rowJobs = $jobs;
+            if ($headerRowNumbers !== null) {
+                $rowNumbers = array_flip(array_map(static fn($n): string => trim((string)$n), $headerRowNumbers));
+                $rowJobs = array_values(array_filter($jobs, static fn(array $j): bool => isset($rowNumbers[trim((string)$j['wo_number'])])));
+            }
+            if ($onlyOrderIds === null || $headerRowNumbers !== null) {
                 // keys present after step 1 (every row, deleted included — the unique key covers them all)
                 $present = [];
                 $headerOnly = [];
@@ -733,7 +743,8 @@ final class OlapReportImporter
                     . ($schemaReady ? ', office_name' : '') . ' FROM work_orders')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                     $k = $keyOf((string)$r['wo_number'], (string)$r['wo_type'], (string)$r['contract_no']);
                     $present[$k] = true;
-                    if ((string)$r['operational_stage'] === $headerStage && $r['deleted_at'] === null) {
+                    if ((string)$r['operational_stage'] === $headerStage && $r['deleted_at'] === null
+                        && ($headerRowNumbers === null || isset($rowNumbers[trim((string)$r['wo_number'])]))) {
                         $headerOnly[$k] = $r;
                     }
                 }
@@ -742,7 +753,7 @@ final class OlapReportImporter
                 $olapKeys = [];
                 if ($schemaReady) {
                     $ref = $this->pdo->prepare('UPDATE work_orders SET price_year = :y, price_list_ref = :ref, delivery_date = :d, office_name = :o, olap_synced_at = :at WHERE id = :id');
-                    foreach ($jobs as $j) {
+                    foreach ($rowJobs as $j) {
                         $k = $keyOf((string)$j['wo_number'], (string)$j['wo_type_code'], (string)$j['contract_no']);
                         $olapKeys[$k] = true;
                         if (!isset($headerOnly[$k])) {
@@ -763,7 +774,7 @@ final class OlapReportImporter
 
                 // ---- 3. header-only rows for every other OLAP job (batch insert)
                 $rows = [];
-                foreach ($jobs as $j) {
+                foreach ($rowJobs as $j) {
                     $num = (string)$j['wo_number'];
                     $k = $keyOf($num, (string)$j['wo_type_code'], (string)$j['contract_no']);
                     if (isset($present[$k])) {
@@ -803,8 +814,10 @@ final class OlapReportImporter
                 }
                 if ($rows !== [] && $schemaReady) {
                     $audit->log(null, 'data.wo_headers_inserted_from_olap', null, 'system', null,
-                        ['inserted' => count($rows), 'by_contract' => $report['inserted_by_contract'], 'operational_stage' => $headerStage, 'held_back_jobs' => $report['held_back_jobs']],
-                        'المرحلة 1 الخطوة 2 (migration 010): رؤوس كل أوامر المقاول من أولاب (OLAP) — صفوف رأس فقط بدون مقايسة');
+                        ['inserted' => count($rows), 'by_contract' => $report['inserted_by_contract'], 'operational_stage' => $headerStage, 'held_back_jobs' => $report['held_back_jobs']]
+                            + ($headerRowNumbers !== null ? ['wo_numbers' => array_values(array_unique(array_column($rows, 0)))] : []),
+                        $headerRowNumbers === null ? 'المرحلة 1 الخطوة 2 (migration 010): رؤوس كل أوامر المقاول من أولاب (OLAP) — صفوف رأس فقط بدون مقايسة'
+                            : 'migration 065 (ق-هـ): رؤوس شغلات أولاب التانية لأرقام الأوامر اللي اتحسمت بالشغل — صفوف رأس فقط بدون مقايسة، زي ما المزامنة الكاملة (010) بتضيفها');
                 }
                 if ($report['header_only_refreshed'] > 0) {
                     $audit->log(null, 'data.wo_headers_refreshed_from_olap', null, 'system', null, ['refreshed' => $report['header_only_refreshed']],
