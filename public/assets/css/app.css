@@ -1125,8 +1125,8 @@ input[type="file"].input::file-selector-button {
 .qty-fold > summary { cursor: pointer; font-weight: 700; color: var(--navy); padding: 0.25rem 0; }
 .qty-fold[open] > summary { margin-bottom: 0.75rem; }
 /* excavation frame: the cells are the editors (RN-061 §1) */
-.tf-table .tf-in { width: 100%; min-width: 3.2rem; font: inherit; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; padding: 0.15rem 0.1rem; text-align: center; }
-.tf-table select.tf-in { min-width: 5.5rem; border-color: #E2E8F0; background: #fff; text-align: right; }
+.tf-table .tf-in { width: 100%; min-width: 2.6rem; font: inherit; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; padding: 0.15rem 0.1rem; text-align: center; }
+.tf-table select.tf-in { min-width: 4.6rem; border-color: #E2E8F0; background: #fff; text-align: right; }
 .tf-table input.tf-in { border-color: #E2E8F0; background: #fff; }
 .tf-table .tf-in:focus { border-color: var(--brand); outline: 2px solid var(--brand); outline-offset: -1px; }
 .tf-table tr.is-dirty > td { background: #FEF9C3; }
@@ -1399,3 +1399,19 @@ input[type="file"].input::file-selector-button {
     .no-print, .sidebar, .mobile-topbar, .tabs-nav, .rn040-header, .kpi-3 { display: none !important; }
     .rn061-sheet { border: 1px solid #000; box-shadow: none; }
 }
+
+/* quantities tab clean-up (owner 2026-12-09): one header, one action line under the totals, merged folds, no sideways scroll */
+.qty-meta-edit { margin: 0; padding: 0.3rem 0.75rem; border-bottom: 1px solid #CBD5E1; background: #F8FAFC; }
+.qty-meta-edit > summary { display: inline-block; font-size: 0.8rem; color: var(--brand); padding: 0.1rem 0; }
+.qty-meta-edit[open] { padding-bottom: 0.75rem; }
+.qty-sub-title { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; font-size: 0.92rem; font-weight: 700; color: var(--navy); margin: 0.75rem 0 0.5rem; }
+.qty-sub-toggle { margin-top: 0.75rem; }
+.qty-sub-toggle > summary { display: inline-block; cursor: pointer; font-size: 0.82rem; font-weight: 700; color: var(--brand); }
+.qty-sub-toggle[open] > summary { margin-bottom: 0.5rem; }
+.tf-table .tf-section .tf-toggle { display: inline-block; margin: 0 0 0 1.2rem; }
+#tf-save[hidden] { display: none; }
+.tf-actions { padding: 0 0.6rem; }
+.tf-actions > .form-hint { flex: 1 1 22rem; min-width: 0; }
+.tf-table.rn061-excav-table tbody td { padding: 0.26rem 0.22rem; }
+.tf-table.rn061-excav-table thead th { padding: 0.32rem 0.22rem; }
+@media print { .qty-meta-edit, .qty-sub-toggle { display: none !important; } }

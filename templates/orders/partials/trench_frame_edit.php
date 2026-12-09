@@ -18,6 +18,7 @@ use MiPro\TrenchCalcEngine;
  * @var array<int, array<string, mixed>> $trenchRows
  * @var bool $isLocked
  * @var array<int, array<string, true>> $trenchEdited cells a user corrected, per row id
+ * @var array<int, array<string, mixed>> $boqItems the order's BOQ — read only, for the micro-trench lengths (301020001/2)
  */
 $tfEdit = !$isLocked && Auth::can('orders.edit');
 
@@ -146,11 +147,8 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
 <div class="table-wrap">
     <table class="rn061-excav-table tf-table" id="rn061-excavation-table">
         <thead>
-            <tr>
-                <th colspan="2">رقم أمر العمل: <span class="num"><?= Security::e((string)($order['wo_number'] ?? '—')) ?></span><br>تاريخ التسليم: <span class="num"><?= Security::e((string)($order['delivery_date'] ?? '—')) ?></span></th>
-                <th colspan="4">النوع: <span class="num"><?= Security::e((string)($order['wo_type'] ?? '—')) ?></span><br>الحي / الموقع: <?= Security::e((string)($order['location'] ?? '—')) ?></th>
-                <th colspan="6">المقاول: مؤسسة السهلي للمقاولات<br>العقد: <span class="num"><?= Security::e((string)($order['contract_no'] ?? '—')) ?></span><br>الاستشاري: <?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></th>
-            </tr>
+            <!-- owner 2026-12-09 (one header): the order data (رقم الأمر، التسليم، النوع، الموقع، المقاول، العقد) is the form
+                 header above (frame_header.php) — not repeated here. The printout (frame_excavation_table.php) is unchanged. -->
             <tr>
                 <th rowspan="3" style="width:11%;">طبقة الشارع</th>
                 <th rowspan="3" style="width:13%;">نوع التربة</th>
@@ -211,9 +209,15 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                 </tr>
             <?php endif; ?>
 
-            <?php if ($tfExcluded !== []): ?>
-                <tr class="no-print">
-                    <td colspan="12" class="tf-section">
+            <!-- owner 2026-12-09: under the totals only one line: the excluded segments (closed), the add-segment line and the
+                 welding box each open on click -->
+            <tr class="no-print">
+                <td colspan="12" class="tf-section tf-links">
+                    <?php if ($tfEdit): ?>
+                        <button type="button" class="tf-toggle" data-target="add" aria-expanded="false">+ مقطع جديد</button>
+                    <?php endif; ?>
+                    <button type="button" class="tf-toggle" data-target="weld" aria-expanded="false">+ مربع لحام</button>
+                    <?php if ($tfExcluded !== []): ?>
                         <button type="button" class="tf-toggle" data-target="out" aria-expanded="false"><?php
                             // owner 2026-12-09 «ليه بقي؟»: the button says why (duplicate copy / not Confirmed / reader doubt) and how long
                             $tfWhy = [];
@@ -226,16 +230,15 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                             }
                             $tfWhyText = implode('، ', array_map(static fn(string $k, int $v): string => $v . ' ' . $k, array_keys($tfWhy), $tfWhy));
                             ?><?= Security::e((string)count($tfExcluded)) ?> مقطع مش داخلين في الحساب (<span dir="ltr"><?= Security::e(number_format($tfOutM, 1)) ?></span> م): <?= Security::e($tfWhyText) ?> ▾</button>
-                    </td>
-                </tr>
+                    <?php endif; ?>
+                </td>
+            </tr>
+            <?php if ($tfExcluded !== []): ?>
                 <?= $tfSegmentRows($tfExcluded, 'out') ?>
             <?php endif; ?>
 
             <?php if ($tfEdit): ?>
-                <tr class="tf-add no-print">
-                    <td colspan="12" class="tf-section"><strong>+ مقطع جديد</strong> (اكتب 0 لو مفيش كابلات)</td>
-                </tr>
-                <tr class="tf-add no-print">
+                <tr class="tf-add no-print" data-parent="add" hidden>
                     <td><select class="tf-in" form="trench-add-form" name="street_layer" aria-label="طبقة الشارع"><?php foreach ($tfListLayer as $v): ?><option value="<?= Security::e($v) ?>"><?= Security::e($v) ?></option><?php endforeach; ?></select></td>
                     <td><select class="tf-in" form="trench-add-form" name="soil_type" aria-label="نوع التربة"><?php foreach ($tfListSoil as $v): ?><option value="<?= Security::e($v) ?>"><?= Security::e($v) ?></option><?php endforeach; ?></select></td>
                     <td class="num">0.65</td>
@@ -249,30 +252,41 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                     <td><select class="tf-in" form="trench-add-form" name="use_paver" aria-label="استخدام الفرادة"><option value="0">—</option><option value="1">نعم</option></select></td>
                     <td><input class="tf-in" form="trench-add-form" type="text" inputmode="decimal" dir="ltr" name="protected_width" value="" aria-label="عرض الشارع المصان (م)"></td>
                 </tr>
-                <tr class="tf-add no-print">
-                    <td colspan="12" class="tf-section"><button type="submit" form="trench-add-form" class="btn btn-secondary btn-sm">+ أضف المقطع</button></td>
+                <tr class="tf-add no-print" data-parent="add" hidden>
+                    <td colspan="12" class="tf-section"><button type="submit" form="trench-add-form" class="btn btn-secondary btn-sm">+ أضف المقطع</button> <span class="form-hint">(اكتب 0 لو مفيش كابلات)</span></td>
                 </tr>
             <?php endif; ?>
 
-            <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3) -->
-            <tr class="rn061-excav-subhead">
-                <td>إسفلتي رئيسي</td>
-                <td colspan="2">حفريات دقيقة جهد منخفض</td>
-                <td rowspan="2">الطول</td>
-                <td colspan="2">بنود الحفر للحفريات الدقيقة</td>
-                <td class="num">301020001</td>
-                <td colspan="5" class="num">—</td>
-            </tr>
-            <tr class="rn061-excav-subhead">
-                <td>إسفلتي رئيسي</td>
-                <td colspan="2">حفريات دقيقة جهد متوسط</td>
-                <td colspan="2">طول الحفرية الدقيقة (HT)</td>
-                <td class="num">301020002</td>
-                <td colspan="5" class="num">—</td>
-            </tr>
+            <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3): a row shows only when the order has that length; it is
+                 entered once, in «إضافات يدوية» (extra_301020001 / extra_301020002 → بيان الأعمال), and read back from there -->
+            <?php
+            $tfMicro = [
+                '301020001' => ['label' => 'حفريات دقيقة جهد منخفض', 'col' => 'بنود الحفر للحفريات الدقيقة', 'len' => 0.0],
+                '301020002' => ['label' => 'حفريات دقيقة جهد متوسط', 'col' => 'طول الحفرية الدقيقة (HT)', 'len' => 0.0],
+            ];
+            foreach ($boqItems ?? [] as $tfBi) {
+                $tfCode = (string)($tfBi['item_code'] ?? '');
+                if (isset($tfMicro[$tfCode])) {
+                    $tfMicro[$tfCode]['len'] += (float)($tfBi['quantity'] ?? 0);
+                }
+            }
+            $tfMicro = array_filter($tfMicro, static fn(array $m): bool => $m['len'] > 0);
+            $tfMicroFirst = true;
+            ?>
+            <?php foreach ($tfMicro as $tfCode => $tfM): ?>
+                <tr class="rn061-excav-subhead">
+                    <td>إسفلتي رئيسي</td>
+                    <td colspan="2"><?= Security::e($tfM['label']) ?></td>
+                    <?php if ($tfMicroFirst): ?><td rowspan="<?= count($tfMicro) ?>">الطول</td><?php endif; ?>
+                    <td colspan="2"><?= Security::e($tfM['col']) ?></td>
+                    <td class="num"><?= Security::e($tfCode) ?></td>
+                    <td colspan="5" class="num"><?= Security::e(number_format($tfM['len'], 2)) ?></td>
+                </tr>
+                <?php $tfMicroFirst = false; ?>
+            <?php endforeach; ?>
 
-            <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3 / M4: بدون بيانات ثابتة) -->
-            <tr class="rn061-excav-subhead">
+            <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3 / M4: بدون بيانات ثابتة) — no data is stored yet: opens on «+ مربع لحام» -->
+            <tr class="rn061-excav-subhead" data-parent="weld" hidden>
                 <td>نوع الشارع</td>
                 <td>نوع التربة</td>
                 <td>النوع</td>
@@ -283,7 +297,7 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                 <td colspan="2">أبعاد الشارع المصان</td>
                 <td colspan="2">الإجمالي للشارع المصان</td>
             </tr>
-            <tr>
+            <tr data-parent="weld" hidden>
                 <td colspan="12" class="form-hint" style="padding:0.55rem;">— لا توجد بيانات مربع لحام مسجّلة —</td>
             </tr>
         </tbody>
