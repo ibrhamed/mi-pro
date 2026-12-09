@@ -72,7 +72,7 @@ try {
         FROM wo_boq_items b
         JOIN work_orders w ON w.id = b.work_order_id AND w.deleted_at IS NULL
         JOIN wo_boq_items o ON o.work_order_id = b.work_order_id AND o.item_code = b.item_code AND o.id < b.id
-        WHERE b.source_ref LIKE :p
+        WHERE b.source_ref LIKE :p AND b.verification_state = 'auto_extracted'
         ORDER BY b.work_order_id, b.id, o.id FOR UPDATE");
     $st->execute([':p' => M070_REF_PREFIX . '%']);
     $plan = [];

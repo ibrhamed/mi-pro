@@ -7096,10 +7096,10 @@ $be15eDry = $be15eRun(true);
 $be15eAfterDry = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = ' . (int)$be15eId)->fetchColumn();
 $be15eApply = $be15eRun(false);
 $be15eT1 = $be15eTot();
-$be15eArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id = " . (int)$be15eId . " AND migration = '070'")->fetchColumn();
+$be15eArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id IN (" . (int)$be15eId . ", " . (int)$be15eS11 . ") AND migration = '070'")->fetchColumn();
 $be15eAgain = $be15eRun(false);
 assertTrue($be15eDry[0] === 0 && str_contains($be15eDry[1], 'changed=2') && $be15eAfterDry === 1
-    && $be15eApply[0] === 0 && str_contains($be15eApply[1], 'changed=2') && $be15eArch === 1
+    && $be15eApply[0] === 0 && str_contains($be15eApply[1], 'changed=2') && $be15eArch === 2
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id IN (' . (int)$be15eId . ', ' . (int)$be15eS11 . ')')->fetchColumn() === 0
     && abs($be15eT0[0] - (float)$be15eLine[0] - $be15eT1[0]) < 0.005 && abs($be15eT0[1] - (float)$be15eLine[1] - $be15eT1[1]) < 0.005 && $beRows($be15Wo) == $be15dRows
     && $be15eAgain[0] === 0 && str_contains($be15eAgain[1], 'changed=0'),

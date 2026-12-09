@@ -18,7 +18,8 @@ declare(strict_types=1);
  * Refused (nothing written) when ANY order in the set is approved / has an approved version / a certificate or
  * collection (locked), or when a line is approved_locked. Each line goes to wo_boq_items_archive (RowArchive, migration
  * '063') with one data.row_archived audit event; each order's totals must drop by exactly the archived line totals and
- * #172 must land on M063_EXPECT_172; every other order's totals must be unchanged — else everything is rolled back.
+ * #172 must land on M063_EXPECT_172 when its set is exactly the three named lines (a fourth line is allowed only by name,
+ * M063_EXTRA_172); every other order's totals must be unchanged — else everything is rolled back.
  * The rules are evaluated again on each touched order. A 2021 order keeps these items (they are priced as before).
  * A line the owner entered or decided (source 'manual', or source_ref 'owner_decision…') is HELD — listed in the report
  * and the data.migration_063 event with its reason, never archived — unless the decision names it (M063_EXPECT_172:
@@ -47,6 +48,8 @@ $dbName = (string)$config['db']['name'];
 const M063_REASON = 'بند عقد 2021 ملغي من عقد 2026 (القرار ق1): أمر عقد 2026 ما بيسعّروش — السطر اتأرشف، مش اتمسح';
 const M063_SOURCE = '«العقد الموحد» 2026 (920 بند: الكود مش موجود) + «المقارنة» العمود A (ولا كود من الـ 82) في 2026_حساب كميات عقد 2026 النهائي.xlsx؛ تأكيد UDSMtrlMnl2026D «بنود عمل ملغية من العقد»';
 /** decision ق1: order 172 (262089911) before → after, the lines it names */
+// owner 2026-12-10 («archive the lab line»): the one extra line on 172 allowed with the three named ones — item => max qty
+const M063_EXTRA_172 = ['307020003' => 1.0];
 const M063_EXPECT_172 = ['wo_number' => '262089911', 'before' => [1159951.74, 77084.86], 'after' => [1151528.74, 77084.86], 'lines' => [2374, 3244, 3252]];
 
 foreach (['work_orders', 'wo_boq_items', 'wo_boq_items_archive', 'audit_events', 'wo_versions', 'wo_financial_lifecycle', 'users'] as $t) {
@@ -93,6 +96,16 @@ try {
             if ((string)$plan[172]['order']['wo_number'] !== M063_EXPECT_172['wo_number'] || array_diff(M063_EXPECT_172['lines'], $ids172) !== []) {
                 $why[] = 'الأمر 172: السطور [' . implode(',', $ids172) . '] مش [' . implode(',', M063_EXPECT_172['lines']) . '] (القرار ق1)';
             }
+            // any other line on 172 only by name: item and at most the quantity the owner named (review 2026-12-10 M1)
+            foreach ($plan[172]['lines'] as $b) {
+                if (in_array((int)$b['id'], M063_EXPECT_172['lines'], true)) {
+                    continue;
+                }
+                $code = (string)$b['item_code'];
+                if (!isset(M063_EXTRA_172[$code]) || (float)$b['quantity'] > M063_EXTRA_172[$code] + 0.0005) {
+                    $why[] = "الأمر 172: سطر زيادة #{$b['id']} ({$code} × {$b['quantity']}) مش من اللي المالك سمّاه (" . json_encode(M063_EXTRA_172) . ')';
+                }
+            }
         }
         if ($why !== []) {
             throw new RuntimeException('refused, nothing written: ' . implode(' | ', $why));
@@ -104,7 +117,7 @@ try {
         }
         $totalsBefore = $totalsAll();
         // M063_EXPECT_172 before / after = the snapshot state (three lines); with a later line in the set the exact figures are
-        // the generic «before − archived lines» check below plus the batch gate (scriptspply_batch.ps1)
+        // the generic «before − archived lines» check below plus the batch gate (scripts/apply_batch.ps1)
         $exact172 = isset($plan[172]) && array_map(static fn(array $b): int => (int)$b['id'], $plan[172]['lines']) === M063_EXPECT_172['lines'];
         if ($exact172 && $totalsBefore[172] !== M063_EXPECT_172['before']) {
             throw new RuntimeException('order 172 totals before ' . json_encode($totalsBefore[172]) . ' ≠ ' . json_encode(M063_EXPECT_172['before']) . ' — nothing written.');
