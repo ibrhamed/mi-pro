@@ -198,13 +198,41 @@ foreach ($argv ?? [] as $arg) {
         $rate2026 = $v === 'none' ? null : (float)$v;
     }
 }
+// Owner decision 2026-12-09 «القايمة الرسمية = صفر»: the official per-item 2026 list Cnslt26.csv (horus-maqawelona
+// csv_export) comes first — an explicit 0 there stays 0 (306010006: «عقد الأستشاري» says 10.3, Cnslt26 0). Without the
+// file, CatalogRepository::CONSULTANT_2026_OFFICIAL_ZERO keeps those zeros. --cnslt26=<path> overrides the default path.
+$cnslt26Path = 'C:\\Users\\ibrha\\OneDrive\\horus-maqawelona-fresh\\csv_export\\Cnslt26.csv';
+foreach ($argv ?? [] as $arg) {
+    if (str_starts_with((string)$arg, '--cnslt26=')) {
+        $cnslt26Path = substr((string)$arg, 10);
+    }
+}
+$cnslt26 = [];
+if (is_file($cnslt26Path) && ($fh = fopen($cnslt26Path, 'rb')) !== false) {
+    while (($cr = fgetcsv($fh, 0, ',', '"', '')) !== false) {
+        $code = trim((string)preg_replace('/^\xEF\xBB\xBF/', '', (string)($cr[0] ?? '')));
+        $v = str_replace(',', '', trim((string)end($cr)));
+        if (preg_match('/^\d{9}$/', $code) === 1 && is_numeric($v)) {
+            $cnslt26[$code] = round((float)$v, 4);
+        }
+    }
+    fclose($fh);
+    echo 'Loaded ' . count($cnslt26) . " official 2026 consultant prices from Cnslt26.csv.\n";
+}
 /** @return array{0:float, 1:bool} the consultant price and whether it is written */
-$consultantFor = static function (string $code, float $cPrice, string $unit, string $category = '') use (&$consultantPrices, &$noConsultantLine, &$derivedConsultant, $rate2026, &$calc2026Path): array {
+$consultantFor = static function (string $code, float $cPrice, string $unit, string $category = '') use (&$consultantPrices, &$noConsultantLine, &$derivedConsultant, $rate2026, &$calc2026Path, $cnslt26): array {
+    if (isset($cnslt26[$code])) {
+        return [$cnslt26[$code], true];
+    }
+    if (in_array($code, CatalogRepository::CONSULTANT_2026_OFFICIAL_ZERO, true)) {
+        $derivedConsultant[$code] = 'official list: explicit 0 (Cnslt26, owner «القايمة الرسمية = صفر»)';
+        return [0.0, true];
+    }
     if (isset($consultantPrices[$code])) {
         return [$consultantPrices[$code], true];
     }
-    if (CatalogRepository::isNoSupervisionItem(['category' => $category])) {
-        $derivedConsultant[$code] = 'lab / test item: no supervision % (owner 2026-12-09)';
+    if (CatalogRepository::isNoConsultantGroup($code, 2026, ['category' => $category])) {
+        $derivedConsultant[$code] = 'no-consultant group (lab / tests / survey / services / distance / 900000001): 0 (owner 2026-12-09)';
         return [0.0, true];
     }
     if ($calc2026Path !== '' && trim($unit) === '%') {

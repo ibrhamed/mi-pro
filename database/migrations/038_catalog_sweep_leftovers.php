@@ -461,6 +461,12 @@ try {
                 }
             }
         }
+        foreach ($all as $c) {
+            if ((string)$c['code_2021'] === '505020002') { // reported only — owner deciding (coordinator 2026-12-09)
+                $r['notes'][] = "505020002 (صف {$c['id']}) مش في Cnslt21 ومش من مجموعات الصفر، فاستشاري 2021 فضل 12% = {$c['consultant_price_2021']} زي ما هو؛"
+                    . ' بس الشهادة المعتمدة 252031455 (CV\\tests\\golden\\252031455.json) استشاريها 91.9، وده ما يطلعش غير لو 505020002 = 0 (لو 12% كانت 102.0). مستني قرار المالك، و038 ما غيرتهوش.';
+            }
+        }
         sort($sweep26);
         sort($sweep21);
         if ($why === [] && ($sweep26 !== M038_ZERO_2026_IDS || $sweep21 !== M038_ZERO_2021_IDS)) {
@@ -593,7 +599,7 @@ $n = static fn($v, int $d = 2): string => $v === null ? 'NULL' : (is_numeric($v)
 $reportDir = $rootDir . '/docs/reports';
 $reportFile = $reportDir . '/migration038_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
 if ($changed > 0 || !is_file($reportFile)) {
-    $L = ['# Migration 038 — بقايا مسح الكتالوج بعد 037', '',
+    $L = ['# Migration 038 — بقايا مسح الكتالوج بعد 037 + «القايمة الرسمية = صفر»', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (الأعمدة اتوسعت، البيانات اتطبقت واتقاست واترجعت، والأعمدة رجعت زي ما كانت)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),
         '- حالة القاعدة قبل التشغيل: ' . ($r['state'] === 'before' ? 'قبل 038' : 'متطبق من قبل (ولا تغيير)'),
         '- الأعمدة: ' . ($r['schema'] === [] ? 'مفيش تغيير (decimal(14,4) من قبل)' : implode('، ', $r['schema'])) . '. إجمالي السطر فضل decimal(14,2) (الكمية × السعر متقرب لرقمين).', ''];
