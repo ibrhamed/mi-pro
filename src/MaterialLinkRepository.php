@@ -11,6 +11,13 @@ use PDO;
  */
 final class MaterialLinkRepository
 {
+    /**
+     * Relation of an «execution» link (migration 050): the contract item that installs / lays the material itself, taken
+     * from the official SEC assembly tables — the key of the materials tab's EXEC column (execLink). It is never a
+     * suggestion: findActiveLinks / linkState leave it out, so the suggestions, D-12D and the rules read the table as before.
+     */
+    public const RELATION_EXEC = 'تنفيذ';
+
     private ?bool $hasTable = null;
 
     public function __construct(private readonly PDO $pdo)
@@ -55,10 +62,11 @@ WHERE material_code = :mc
   AND status = 'active'
   AND item_code <> ''
   AND UPPER(item_code) <> 'NONE'
+  AND relation <> :exec
   AND (price_year = :yr OR price_year = 0)
 ORDER BY (price_year = :yr2) DESC, id ASC
 SQL);
-        $stmt->execute([':mc' => $norm, ':yr' => $priceYear, ':yr2' => $priceYear]);
+        $stmt->execute([':mc' => $norm, ':yr' => $priceYear, ':yr2' => $priceYear, ':exec' => self::RELATION_EXEC]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
         // If exact price_year rows exist, prefer them over generic price_year=0 rows for the same item_code
@@ -114,10 +122,10 @@ SQL);
         $stmt = $this->pdo->prepare(<<<'SQL'
 SELECT id, material_code, price_year, relation, item_code, item_desc, qty_multiplier, exclude_wo_types, status
 FROM material_item_links
-WHERE material_code = :mc AND status <> 'retired' AND (price_year = :yr OR price_year = 0)
+WHERE material_code = :mc AND status <> 'retired' AND relation <> :exec AND (price_year = :yr OR price_year = 0)
 ORDER BY id ASC
 SQL);
-        $stmt->execute([':mc' => $norm, ':yr' => $priceYear]);
+        $stmt->execute([':mc' => $norm, ':yr' => $priceYear, ':exec' => self::RELATION_EXEC]);
         $rows = array_values(array_filter($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], static function (array $r) use ($woType): bool {
             $excl = trim((string)($r['exclude_wo_types'] ?? ''));
             return $excl === '' || !in_array($woType, array_map('trim', explode(',', $excl)), true);
@@ -134,6 +142,46 @@ SQL);
             }
         }
         return $out;
+    }
+
+    /**
+     * The material's execution item (RELATION_EXEC, migration 050) for the order's price year (an exact-year row is
+     * preferred over an all-years one, 0) and WO type (exclude_wo_types respected): the one active row, or null when there
+     * is none or more than one (never a pick between two). Read whatever the links switch says: it is the EXEC key of the
+     * materials tab (owner 2026-12-09: «كل مادة ليها بند تنفيذ في العقد الموحد»), not a suggestion.
+     *
+     * @return array{id:int,material_code:string,price_year:int,item_code:string,item_desc:string,qty_multiplier:float,source:string}|null
+     */
+    public function execLink(string $normMaterialCode, int $priceYear, string $woType): ?array
+    {
+        $norm = ltrim(trim($normMaterialCode), '0');
+        if ($norm === '' || !$this->tableExists()) {
+            return null;
+        }
+        $stmt = $this->pdo->prepare(<<<'SQL'
+SELECT id, material_code, price_year, item_code, item_desc, qty_multiplier, exclude_wo_types, source
+FROM material_item_links
+WHERE material_code = :mc AND relation = :exec AND status = 'active'
+  AND item_code <> '' AND UPPER(item_code) <> 'NONE'
+  AND (price_year = :yr OR price_year = 0)
+ORDER BY id ASC
+SQL);
+        $stmt->execute([':mc' => $norm, ':exec' => self::RELATION_EXEC, ':yr' => $priceYear]);
+        $rows = array_values(array_filter($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], static function (array $r) use ($woType): bool {
+            $excl = trim((string)($r['exclude_wo_types'] ?? ''));
+            return $excl === '' || !in_array($woType, array_map('trim', explode(',', $excl)), true);
+        }));
+        $exact = array_values(array_filter($rows, static fn(array $r): bool => (int)$r['price_year'] === $priceYear));
+        $use = $exact !== [] ? $exact : $rows;
+        $items = array_unique(array_map(static fn(array $r): string => strtoupper(trim((string)$r['item_code'])), $use));
+        if (count($items) !== 1) {
+            return null;
+        }
+        $r = $use[0];
+        $mult = (float)$r['qty_multiplier'];
+        return ['id' => (int)$r['id'], 'material_code' => (string)$r['material_code'], 'price_year' => (int)$r['price_year'],
+            'item_code' => strtoupper(trim((string)$r['item_code'])), 'item_desc' => (string)$r['item_desc'],
+            'qty_multiplier' => $mult > 0 ? $mult : 1.0, 'source' => (string)$r['source']];
     }
 
     /**
