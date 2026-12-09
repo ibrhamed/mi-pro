@@ -1,9 +1,9 @@
 {
     "db":  "mipro_golden",
-    "built_at":  "2026-12-09 20:50:03",
+    "built_at":  "2026-12-09 22:00:32",
     "mode":  "refresh",
-    "as_of":  "2026-12-09 20:49:43",
-    "reason":  "after batch 12 (docs/reports/batch12_mi_pro_apply.md)",
+    "as_of":  "2026-12-09 22:00:05",
+    "reason":  "after batch 13 (docs/reports/batch13_mi_pro_apply.md)",
     "source":  {
                    "dump":  null,
                    "sha256":  null,
@@ -14,12 +14,12 @@
                    "live_db":  "mi_pro"
                },
     "golden_dump":  {
-                        "file":  "D:\\mi-pro\\storage\\backups\\golden\\mi_pro_golden_20261209_204943.sql",
-                        "sha256":  "078a901e7b6fa46ac65910e4471398aed04bddca773e97a434e288f15b20f537"
+                        "file":  "D:\\mi-pro\\storage\\backups\\golden\\mi_pro_golden_20261209_220005.sql",
+                        "sha256":  "06cdba67929ad5f9b0590b4addbfe8b025a21f70551eb6897b9b03ca4bc1788f"
                     },
-    "tables":  37,
-    "rows":  49528,
-    "audit_max_id":  2036,
+    "tables":  42,
+    "rows":  49531,
+    "audit_max_id":  2038,
     "key_totals":  {
                        "172":  "1159951.74/77084.86",
                        "74":  "2576651.26/307518.75",
@@ -28,10 +28,10 @@
                        "46":  "5715.00/364.00",
                        "173":  "2146587.40/256498.37"
                    },
-    "signature_sha256":  "069658168aaea6698d9534cb54468600f7650697c4d5b24e21c97b4895efd547",
+    "signature_sha256":  "b5a20bcd312b767c9d04d5f68aa1b5bac0fdfaf3324749bee148079dba45fd10",
     "signature":  {
-                      "audit_events":  "1837:3610482023",
-                      "backup_runs":  "67:80167943",
+                      "audit_events":  "1839:248642487",
+                      "backup_runs":  "68:3657855548",
                       "contract_items":  "1003:1771453889",
                       "login_throttle":  "1:2945320613",
                       "material_item_links":  "157:3902809935",
@@ -47,15 +47,20 @@
                       "users":  "6:3104075370",
                       "wo_boq_items":  "173:2142933644",
                       "wo_boq_items_archive":  "179:2452153295",
+                      "wo_cable_connections":  "0:0",
+                      "wo_cable_routes":  "0:0",
                       "wo_decisions":  "2:342101872",
                       "wo_documents":  "43:1693976106",
                       "wo_drawing_counts":  "3:264035855",
                       "wo_financial_lifecycle":  "0:0",
                       "wo_materials":  "43:153068454",
                       "wo_materials_archive":  "62:1868604897",
+                      "wo_network_nodes":  "0:0",
+                      "wo_network_ports":  "0:0",
                       "wo_ocr_results":  "41:1228960361",
                       "wo_qty_calc_rows":  "12:2504616901",
                       "wo_qty_calc_rows_archive":  "0:0",
+                      "wo_route_links":  "0:0",
                       "wo_rule_recalc_proposals":  "0:0",
                       "wo_site_answers":  "16:4263149039",
                       "wo_site_answers_archive":  "3:4286223808",
