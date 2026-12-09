@@ -265,17 +265,7 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
             <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3): a row shows only when the order has that length; it is
                  entered once, in «إضافات يدوية» (extra_301020001 / extra_301020002 → بيان الأعمال), and read back from there -->
             <?php
-            $tfMicro = [
-                '301020001' => ['label' => 'حفريات دقيقة جهد منخفض', 'col' => 'بنود الحفر للحفريات الدقيقة', 'len' => 0.0],
-                '301020002' => ['label' => 'حفريات دقيقة جهد متوسط', 'col' => 'طول الحفرية الدقيقة (HT)', 'len' => 0.0],
-            ];
-            foreach ($boqItems ?? [] as $tfBi) {
-                $tfCode = (string)($tfBi['item_code'] ?? '');
-                if (isset($tfMicro[$tfCode])) {
-                    $tfMicro[$tfCode]['len'] += (float)($tfBi['quantity'] ?? 0);
-                }
-            }
-            $tfMicro = array_filter($tfMicro, static fn(array $m): bool => $m['len'] > 0);
+            $tfMicro = array_filter(TrenchCalcEngine::microTrenchLengths($boqItems ?? []), static fn(array $m): bool => (float)$m['len'] > 0);
             $tfMicroFirst = true;
             ?>
             <?php foreach ($tfMicro as $tfCode => $tfM): ?>

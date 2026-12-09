@@ -187,6 +187,35 @@ final class TrenchCalcEngine
         return array_filter($rows, static fn(array $r): bool => !self::isCalcExcluded($r));
     }
 
+    /** The micro-trench lines of the excavation form (RN-061 §3): BOQ code => the form's two labels. */
+    public const MICRO_TRENCH_ITEMS = [
+        '301020001' => ['label' => 'حفريات دقيقة جهد منخفض', 'col' => 'بنود الحفر للحفريات الدقيقة'],
+        '301020002' => ['label' => 'حفريات دقيقة جهد متوسط', 'col' => 'طول الحفرية الدقيقة (HT)'],
+    ];
+
+    /**
+     * Micro-trench lengths of the excavation form, read from the order's BOQ (they are entered once, in «إضافات يدوية»
+     * extra_301020001 / extra_301020002 → بيان الأعمال). Display only — the screen frame and the printout read the same
+     * figure (review of batch 2: the printout showed «—» always). A code with no BOQ line has length null.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<string, array{label:string, col:string, len:?float}>
+     */
+    public static function microTrenchLengths(array $boqItems): array
+    {
+        $out = [];
+        foreach (self::MICRO_TRENCH_ITEMS as $code => $m) {
+            $out[$code] = $m + ['len' => null];
+        }
+        foreach ($boqItems as $bi) {
+            $code = trim((string)($bi['item_code'] ?? ''));
+            if (isset($out[$code])) {
+                $out[$code]['len'] = (float)($out[$code]['len'] ?? 0.0) + (float)($bi['quantity'] ?? 0);
+            }
+        }
+        return $out;
+    }
+
     /**
      * Rows of the on-screen excavation form «نموذج أعمال الحفريات» (owner 2026-12-07): one per (طبقة الشارع، نوع التربة،
      * عدد كابلات المنخفض، عدد كابلات المتوسط) with the summed length. Display only: nothing is written and no BOQ figure

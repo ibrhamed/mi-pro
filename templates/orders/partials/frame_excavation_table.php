@@ -15,6 +15,7 @@ use MiPro\TrenchCalcEngine;
  *
  * @var array<string, mixed> $order
  * @var array<int, array<string, mixed>> $trenchRows
+ * @var array<int, array<string, mixed>> $boqItems the order's BOQ — read only, for the micro-trench lengths (301020001/2)
  * @var bool $rn061PrintMode
  */
 $trenchRows     = $trenchRows ?? [];
@@ -45,6 +46,7 @@ foreach ($trenchRows as $tr) {
 $excavRawCount = count($excavRawList);
 $excavSumLen = array_sum(array_column($excavMergedList, 'length_m'));
 $excavRowShown = count($excavMergedList);
+$excavMicro = TrenchCalcEngine::microTrenchLengths($boqItems ?? []);
 ?>
 <?php if (!$rn061PrintMode && $excavRawCount > $excavRowShown): ?>
     <div class="no-print" style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem; padding:0.45rem 0.7rem; background:#F8FAFC; border:1px solid #CBD5E1; border-bottom:0; font-size:0.8rem;">
@@ -148,22 +150,20 @@ $excavRowShown = count($excavMergedList);
                 </tr>
             <?php endif; ?>
 
-            <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3) -->
-            <tr class="rn061-excav-subhead">
-                <td>إسفلتي رئيسي</td>
-                <td colspan="2">حفريات دقيقة جهد منخفض</td>
-                <td rowspan="2">الطول</td>
-                <td colspan="2">بنود الحفر للحفريات الدقيقة</td>
-                <td class="num">301020001</td>
-                <td colspan="5" class="num">—</td>
-            </tr>
-            <tr class="rn061-excav-subhead">
-                <td>إسفلتي رئيسي</td>
-                <td colspan="2">حفريات دقيقة جهد متوسط</td>
-                <td colspan="2">طول الحفرية الدقيقة (HT)</td>
-                <td class="num">301020002</td>
-                <td colspan="5" class="num">—</td>
-            </tr>
+            <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3): both lines of the official form; the length is the
+                 order's BOQ line (TrenchCalcEngine::microTrenchLengths, the same figure as the screen), «—» when none -->
+            <?php $excavMicroFirst = true; ?>
+            <?php foreach ($excavMicro as $exCode => $exM): ?>
+                <tr class="rn061-excav-subhead">
+                    <td>إسفلتي رئيسي</td>
+                    <td colspan="2"><?= Security::e($exM['label']) ?></td>
+                    <?php if ($excavMicroFirst): ?><td rowspan="<?= count($excavMicro) ?>">الطول</td><?php endif; ?>
+                    <td colspan="2"><?= Security::e($exM['col']) ?></td>
+                    <td class="num"><?= Security::e((string)$exCode) ?></td>
+                    <td colspan="5" class="num"><?= $exM['len'] !== null ? Security::e(number_format((float)$exM['len'], 2)) : '—' ?></td>
+                </tr>
+                <?php $excavMicroFirst = false; ?>
+            <?php endforeach; ?>
 
             <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3 / M4: بدون بيانات ثابتة) -->
             <tr class="rn061-excav-subhead">
