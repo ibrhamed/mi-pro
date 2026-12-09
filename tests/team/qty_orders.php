@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * MI PRO — team qty: prints the sketch-reading checks (SketchChecks V-48..V-52) of the verification orders, read only.
+ * MI PRO — team qty: prints the sketch-reading checks (SketchChecks V-53..V-57) of the verification orders, read only.
  *   MIPRO_DB_NAME=mipro_test_<x> php tests/team/qty_orders.php [wo_number …]
  * Default orders: 262089911 (172), 252065378 (74), 252107706 (173), 242139214. Refuses any non mipro_test_* database.
  * Also prints the contractor / consultant totals of each order before and after the checks (the checks write nothing).

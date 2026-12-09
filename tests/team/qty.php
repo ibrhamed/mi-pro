@@ -9,7 +9,7 @@ declare(strict_types=1);
  *
  *  Q1  R-11 curbs flag (migration 045): curbs 306020012 only on a flagged tile row; a row without the column keeps the
  *      old behaviour; addTrenchRow / updateTrenchRow store the flag; the migration changed no order's curbs quantity.
- *  Q2  sketch-reading checks (SketchChecks V-48..V-52) and the sketch label / joint / table readers of OcrService.
+ *  Q2  sketch-reading checks (SketchChecks V-53..V-57) and the sketch label / joint / table readers of OcrService.
  */
 
 $root = dirname(__DIR__, 2);

@@ -3178,7 +3178,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePa
 }
 
 // Task 7: Delegated Order Export Controller (/xlsx, /full-pack, /print, /form155, /certificate)
-if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks, $sapRepo, $siteQService)) {
+if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks, $sapRepo, $siteQService, new \MiPro\MaterialLinkRepository($pdo))) {
     exit;
 }
 

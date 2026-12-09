@@ -226,7 +226,7 @@ final class OcrService
 
         // Owner projects (L asbuilt_reading.py / asbuilt_owner_rules.py): a label the OCR bent is read the one way it can
         // be read — «45.0A5» = AS, «7.0N6» / «7.0NQ» = NG, «2,5NG» = 2.5 NG, «127.5.0AS» = 127.5 AS — and every such
-        // correction is listed (item «تصحيح قراءة الكروكي», context SKETCH_FIX; SketchChecks V-52 warns), never silent
+        // correction is listed (item «تصحيح قراءة الكروكي», context SKETCH_FIX; SketchChecks V-57 warns), never silent
         $sketchFix = self::normalizeSketchLabels($sketch);
         $sketch = $sketchFix['text'];
 
@@ -260,7 +260,7 @@ final class OcrService
         // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp, SP2, 6SP — sketchJoints). The «SP» of the
         // drawing's summary table / legend («SP 19-500», «لحامات … 27 SP») is NOT a joint (owner FIX_262089911_OPTION1):
         // it is the table's own count. The item counts the SP marks on the drawing (as before, without the table's «SP»)
-        // and names the table cell when it was read; SketchChecks V-49 warns when they differ
+        // and names the table cell when it was read; SketchChecks V-54 warns when they differ
         $joints = self::sketchJoints($sketch);
         $spCount = $joints['drawn'];
         if ($spCount > 0) {
@@ -637,7 +637,7 @@ final class OcrService
      * The segment labels of a sketch text (the regex detectEntities has always summed): «45.0AS», «3+1AS» (= 3 m — the
      * «+1» splice allowance is not trench), «12CP», «18.0NG», «5.0T», «1.5I», «CONC». A length of 0 or ≥ 5000 is no label.
      * decimal = the length was written with a decimal point (a sketch writes «127.0AS»; «1275AS» on a scanned page can be
-     * a lost decimal point — SketchChecks V-48).
+     * a lost decimal point — SketchChecks V-53).
      *
      * @return list<array{raw:string, length:float, surface:string, decimal:bool}>
      */

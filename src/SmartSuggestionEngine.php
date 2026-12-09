@@ -688,6 +688,11 @@ final class SmartSuggestionEngine
             $boqQty[$c] = round(($boqQty[$c] ?? 0.0) + (float)($b['quantity'] ?? 0), 3);
         }
         $keysOf = static function (string $norm) use ($links, $woType, $priceYear): array {
+            // the official execution item (migration 050, relation «تنفيذ») is the EXEC key whatever the links switch says
+            $exec = $links?->execLink($norm, $priceYear, $woType);
+            if ($exec !== null) {
+                return [['item' => $exec['item_code'], 'mult' => (float)$exec['qty_multiplier']]];
+            }
             if ($links !== null && self::$useMaterialLinks) {
                 $db = [];
                 foreach ($links->findActiveLinks($norm, $priceYear, $woType) as $dl) {
@@ -902,6 +907,11 @@ final class SmartSuggestionEngine
     public static function asbuiltIssues(array $materials, array $list, string $woType, ?MaterialLinkRepository $links = null, int $priceYear = 2026): array
     {
         $keysOf = static function (string $norm) use ($links, $woType, $priceYear): array {
+            // the official execution item (migration 050, relation «تنفيذ») is the EXEC key whatever the links switch says
+            $exec = $links?->execLink($norm, $priceYear, $woType);
+            if ($exec !== null) {
+                return [['item' => $exec['item_code'], 'mult' => (float)$exec['qty_multiplier']]];
+            }
             if ($links !== null && self::$useMaterialLinks) {
                 $db = [];
                 foreach ($links->findActiveLinks($norm, $priceYear, $woType) as $dl) {

@@ -8,22 +8,22 @@ use PDO;
 /**
  * Sketch-reading checks, ported from the owner's projects (docs/knowledge_harvest_other_projects_2026-12-09.md #14,
  * docs/knowledge_harvest_horus_maqawelona_2026-12-09.md §5.2). Every failing check is a tier-B WARNING on the order
- * (rules V-48..V-52, registered by migration 046). A check only reads: it never writes, never changes a quantity, never
+ * (rules V-53..V-57, registered by migration 046). A check only reads: it never writes, never changes a quantity, never
  * picks a number for the user — it says what differs and where to look («لا تخمين»).
  *
- *  V-48 lost decimal point (B-004, WH app/asbuilt_rules.py:220-257 lost_decimal): on a SCANNED page whose labels and
+ *  V-53 lost decimal point (B-004, WH app/asbuilt_rules.py:220-257 lost_decimal): on a SCANNED page whose labels and
  *       table disagree, a whole number (a table cell, or a label written without a decimal point) that ÷10 or ÷100 makes
  *       them agree within 0.05 m («1275» read for «127.5»).
- *  V-49 SP cell vs joints (WH asbuilt_rules.py:264-282 sp_count / sp_check; HORUS_LARAVEL_DATA inventory
+ *  V-54 SP cell vs joints (WH asbuilt_rules.py:264-282 sp_count / sp_check; HORUS_LARAVEL_DATA inventory
  *       FIX_262089911_OPTION1.md): the table's SP cell («SP 19-500», «27 SP») against the SP marks on the drawing; the SP
  *       of the legend / table is NOT a joint — a reader joint on a run with no segment label and no equipment at either
  *       end (a stroke of the legend / table, not of the network — 262089911: r390), is the legend's and is left out.
- *  V-50 labels vs table (ADR-017 / ADR-025, WH asbuilt_rules.py:287-318): Σ segment labels against the drawing's own
+ *  V-55 labels vs table (ADR-017 / ADR-025, WH asbuilt_rules.py:287-318): Σ segment labels against the drawing's own
  *       summary table on the same page — more than 0.5 m apart warns (the table is the drawing's statement).
- *  V-51 executed cable ÷ drawn length (CV app/asbuilt_rules.py:1036): the BOQ cable laying lines (304 01 01 * LV,
+ *  V-56 executed cable ÷ drawn length (CV app/asbuilt_rules.py:1036): the BOQ cable laying lines (304 01 01 * LV,
  *       304 01 02 * MV — the cable the order bills as executed) ÷ Σ(trench row length × cables) of the rows that count,
  *       per voltage, outside [0.9, 1.15] warns.
- *  V-52 OCR corrections (L asbuilt_reading.py:126, asbuilt_owner_rules.py:35-40): the labels the sketch reader repaired
+ *  V-57 OCR corrections (L asbuilt_reading.py:126, asbuilt_owner_rules.py:35-40): the labels the sketch reader repaired
  *       (A5→AS, N6 / NQ→NG, «2,5NG»→2.5, «127.5.0AS»→127.5AS — OcrService::normalizeSketchLabels), listed so the
  *       repair is never silent.
  *
@@ -32,22 +32,22 @@ use PDO;
  */
 final class SketchChecks
 {
-    public const RULE_LOST_DECIMAL = 'V-48';
-    public const RULE_JOINTS = 'V-49';
-    public const RULE_TABLE = 'V-50';
-    public const RULE_CABLE = 'V-51';
-    public const RULE_OCR_FIX = 'V-52';
+    public const RULE_LOST_DECIMAL = 'V-53';
+    public const RULE_JOINTS = 'V-54';
+    public const RULE_TABLE = 'V-55';
+    public const RULE_CABLE = 'V-56';
+    public const RULE_OCR_FIX = 'V-57';
 
-    /** V-50: labels vs table, per surface / total (ADR-025, WH TABLE_DIFF_LIMIT_M). */
+    /** V-55: labels vs table, per surface / total (ADR-025, WH TABLE_DIFF_LIMIT_M). */
     public const TABLE_DIFF_LIMIT_M = 0.5;
-    /** V-48: how close ÷10 / ÷100 must bring the two sides (WH lost_decimal). */
+    /** V-53: how close ÷10 / ÷100 must bring the two sides (WH lost_decimal). */
     public const LOST_DECIMAL_TOLERANCE_M = 0.05;
-    /** V-51: executed ÷ drawn within this band is the same route (CV: «as-built adds the ends and loops: within 10 %»). */
+    /** V-56: executed ÷ drawn within this band is the same route (CV: «as-built adds the ends and loops: within 10 %»). */
     public const CABLE_RATIO_MIN = 0.9;
     public const CABLE_RATIO_MAX = 1.15;
-    /** V-51: cable laying item prefixes per voltage (contract items 304010101-104 LV, 304010201-204 MV, unit M). */
+    /** V-56: cable laying item prefixes per voltage (contract items 304010101-104 LV, 304010201-204 MV, unit M). */
     public const CABLE_PREFIXES = ['LV' => '3040101', 'MV' => '3040102'];
-    /** The MV joint kit item (K-03 / V-22), shown next to V-49 for reference. */
+    /** The MV joint kit item (K-03 / V-22), shown next to V-54 for reference. */
     public const JOINT_ITEM = '305020102';
 
     public const STATUS_PASS = 'pass';
@@ -140,7 +140,7 @@ final class SketchChecks
         $pages = self::sketchPages($docs, $ocrResults);
         $tableSp = []; // stored_name => table SP of the text (for the reader's joints)
 
-        // ---- V-52 OCR corrections / V-50 labels vs table (text) / V-48 lost decimal (text) / V-49 joints (text)
+        // ---- V-57 OCR corrections / V-55 labels vs table (text) / V-53 lost decimal (text) / V-54 joints (text)
         $anyLabels = false;
         foreach ($pages as $p) {
             $where = $p['doc'] . ($p['page'] > 0 ? ' ص' . $p['page'] : '');
@@ -179,7 +179,7 @@ final class SketchChecks
             $out[self::RULE_OCR_FIX]['status'] = $out[self::RULE_OCR_FIX]['lines'] === [] ? self::STATUS_PASS : self::STATUS_WARN;
         }
 
-        // ---- the drawing reader: its joints (V-49, legend SP) and its table cells per surface (V-50 / V-48)
+        // ---- the drawing reader: its joints (V-54, legend SP) and its table cells per surface (V-55 / V-53)
         if (is_array($reader)) {
             self::readerJoints($out[self::RULE_JOINTS], $reader, $tableSp);
             self::readerTable($out, $reader);
@@ -200,7 +200,7 @@ final class SketchChecks
             $out[self::RULE_OCR_FIX]['lines'][] = 'مفيش ملصقات كروكي مقروءة على الأمر';
         }
 
-        // ---- V-51 executed cable ÷ drawn length, per voltage
+        // ---- V-56 executed cable ÷ drawn length, per voltage
         self::cableRatio($out[self::RULE_CABLE], $boqItems, $trenchRows);
         return $out;
     }
@@ -265,7 +265,7 @@ final class SketchChecks
     }
 
     /**
-     * V-48 on one comparison: only a scanned page (a vector page's text is exact — WH: «on a page that is not printed»).
+     * V-53 on one comparison: only a scanned page (a vector page's text is exact — WH: «on a page that is not printed»).
      *
      * @param array{status:string, title:string, lines:list<string>} $res
      * @param list<array{0:string, 1:float, 2:string}> $tableCells candidates on the table side
@@ -305,7 +305,7 @@ final class SketchChecks
     }
 
     /**
-     * V-49 from the reader: its joints per page, the legend / table SP left out (owner FIX_262089911_OPTION1), against the
+     * V-54 from the reader: its joints per page, the legend / table SP left out (owner FIX_262089911_OPTION1), against the
      * table's SP cell read from the text of the same drawing.
      *
      * @param array{status:string, title:string, lines:list<string>} $res
@@ -354,7 +354,7 @@ final class SketchChecks
     }
 
     /**
-     * V-50 / V-48 from the reader's own table (length_table, newer reader results): per surface cell vs the reader's
+     * V-55 / V-53 from the reader's own table (length_table, newer reader results): per surface cell vs the reader's
      * segments (not rejected) on the table page.
      *
      * @param array<string, array{status:string, title:string, lines:list<string>}> $out
@@ -405,7 +405,7 @@ final class SketchChecks
     }
 
     /**
-     * V-51 per voltage: BOQ cable laying ÷ Σ(row length × cables).
+     * V-56 per voltage: BOQ cable laying ÷ Σ(row length × cables).
      *
      * @param array{status:string, title:string, lines:list<string>} $res
      */

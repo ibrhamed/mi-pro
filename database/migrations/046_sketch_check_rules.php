@@ -3,8 +3,8 @@ declare(strict_types=1);
 
 /**
  * MI PRO Migration 046 — the five sketch-reading checks in the rule registry (team qty, 2026-12-09):
- * V-48 lost decimal point · V-49 SP cell vs joints (the legend SP is not a joint) · V-50 labels vs the drawing table
- * (0.5 m) · V-51 executed cable ÷ drawn length (0.9–1.15) · V-52 OCR label corrections — all tier B, severity warning
+ * V-53 lost decimal point · V-54 SP cell vs joints (the legend SP is not a joint) · V-55 labels vs the drawing table
+ * (0.5 m) · V-56 executed cable ÷ drawn length (0.9–1.15) · V-57 OCR label corrections — all tier B, severity warning
  * (src/SketchChecks.php, SketchChecks::ruleDefinitions — the one definition). rules + rule_versions v1, INSERT IGNORE
  * (the same columns as migrations 016 / 039).
  *
@@ -66,7 +66,7 @@ try {
     if ($added !== []) {
         $ownerId = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
         (new AuditLogger($pdo))->log(null, 'data.migration_046', $ownerId > 0 ? $ownerId : null, 'system', null, ['rules_added' => $added],
-            'migration 046: فحوص قراءة الكروكي V-48..V-52 (تحذير B، ما بتغيّرش كمية) — src/SketchChecks.php');
+            'migration 046: فحوص قراءة الكروكي V-53..V-57 (تحذير B، ما بتغيّرش كمية) — src/SketchChecks.php');
     }
     $dryRun ? $pdo->rollBack() : $pdo->commit();
 } catch (Throwable $e) {
@@ -83,7 +83,7 @@ $reportDir = $rootDir . '/docs/reports';
 $reportFile = $reportDir . '/migration046_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
 if ($added !== [] || !is_file($reportFile)) {
     $L = [];
-    $L[] = '# Migration 046 — فحوص قراءة الكروكي V-48..V-52';
+    $L[] = '# Migration 046 — فحوص قراءة الكروكي V-53..V-57';
     $L[] = '';
     $L[] = '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " — {$seconds} ث.";
     $L[] = '- اتكتب: `rules` و`rule_versions` بس (+ حدث تدقيق `data.migration_046`). ولا أمر، ولا بند مقايسة، ولا فلوس.';

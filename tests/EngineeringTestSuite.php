@@ -8179,7 +8179,7 @@ assertTrue($bkCol(OcrService::parseYsms0h9Screen($bkShift), 'estimated') === ['0
 // --- 2. the mapping on a fresh order: YSMS0H9 page + warehouse page; a typed row and a typed planned stay
 $pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555621')");
 $bkWo = $abWoRepo->create(['wo_number' => '2026555621', 'wo_type' => '450', 'contract_no' => '4400014765', 'location' => 'اختبار BK موازنة المواد'], $abAdminId);
-$bkScreen = "--- PAGE 1 ---\nYSMS0H9\nالمتبقية الكمية\n0,00\n0,00\n0,00\nالمعادة الكمية\n0,00\n0,00\n0,00\n"
+$bkScreen = "--- PAGE 1 ---\nYSMS0H9\nالمتبقية الكمية\n20,00-\n2,00-\n0,00\nالمعادة الكمية\n0,00\n0,00\n0,00\n"
     . "المصروفة الكمية\n300,00\n4,00\n6,00\nالفعلية الكمية\n280,00\n2,00\n6,00\nالتقديرية الكمية\n300,00\n4,00\n6,00\n"
     . "MAT GROUP\n1010102003\n1010302007\n1010202002\nالانشاءات أعمال\n08114004\n08121144\n08121150\n"
     . "--- PAGE 2 ---\nتقرير موازنة مواد أمر عمل\nالمستخدم بالموقع\n20 280 300 CABLE,PWR,15KV,AL,3X500/35M TOTAL 8114004\n";
