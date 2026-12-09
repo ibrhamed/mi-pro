@@ -175,7 +175,8 @@ final class OcrService
             ':text'       => $text,
             ':wo_num'     => $entities['wo_number'],
             ':wo_type'    => $entities['wo_type'],
-            ':items_json' => json_encode($entities['items'], JSON_UNESCAPED_UNICODE),
+            // one bad byte in one item must never drop every item of the document (json_encode → false → '')
+            ':items_json' => json_encode($entities['items'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             ':confidence' => $confidence,
         ]);
 
@@ -218,11 +219,16 @@ final class OcrService
 
         $items = [];
 
+        // The AutoCAD sketch readers below (surface segments, SP, crossings / cable codes, street widths) read ONLY the
+        // sketch / legend page(s) of a document of several pages (sketchPagesText): an approved package of 50+ pages summed
+        // «742t», «6i», «23232 T» … of every page into kilometres of tiles (242139214: T 3,801.82 m + I 8,418.7 m)
+        $sketch = self::sketchPagesText($norm);
+
         // AutoCAD SEC Sketch surface segment aggregation (Official As-Built Legend):
         // Handles 3+1AS (= 3m trench + 1m splice allowance), 45.0AS, 18.0NG, 5.0T, 1.5I, 12CP (existing duct, NO trench!), CONC
         $surfaceTotals = ['AS' => 0.0, 'NG' => 0.0, 'T' => 0.0, 'I' => 0.0, 'CP' => 0.0, 'CONC' => 0.0];
         $surfaceCounts = ['AS' => 0, 'NG' => 0, 'T' => 0, 'I' => 0, 'CP' => 0, 'CONC' => 0];
-        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $norm, $sm, PREG_SET_ORDER)) {
+        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $sketch, $sm, PREG_SET_ORDER)) {
             foreach ($sm as $seg) {
                 $len = (float)$seg[1];
                 $surf = strtoupper($seg[2]);
@@ -252,7 +258,7 @@ final class OcrService
         }
 
         // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp)
-        if (preg_match_all('/(?:(\d+)\s*-\s*SP\b|\bSP(?:-(\d+))?\b)/i', $norm, $spMatches, PREG_SET_ORDER)) {
+        if (preg_match_all('/(?:(\d+)\s*-\s*SP\b|\bSP(?:-(\d+))?\b)/i', $sketch, $spMatches, PREG_SET_ORDER)) {
             $spCount = 0;
             foreach ($spMatches as $spm) {
                 if (!empty($spm[1]) && (int)$spm[1] > 0 && (int)$spm[1] <= 20) {
@@ -276,7 +282,7 @@ final class OcrService
         $crossingCount = 0;
         $mvFreq = [];
         $lvFreq = [];
-        if (preg_match_all('/\b(\d+(?:\.\d+)?)\s*[xX×]\s*(\d{1,2})\s*P\b/u', $norm, $cm, PREG_SET_ORDER)) {
+        if (preg_match_all('/\b(\d+(?:\.\d+)?)\s*[xX×]\s*(\d{1,2})\s*P\b/u', $sketch, $cm, PREG_SET_ORDER)) {
             foreach ($cm as $cRow) {
                 $crossLen = (float)$cRow[1];
                 $pipes = (int)$cRow[2];
@@ -323,7 +329,7 @@ final class OcrService
 
         // Deep AutoCAD protected street widths: e.g. "2 M", "4 M", "1.3M", "3 M", "6 M"
         $widthFreq = [];
-        if (preg_match_all('/(?<!\d)(1\.3|1\.5|2|2\.5|3|4|5|6)\s*M\b/i', $norm, $wm, PREG_SET_ORDER)) {
+        if (preg_match_all('/(?<!\d)(1\.3|1\.5|2|2\.5|3|4|5|6)\s*M\b/i', $sketch, $wm, PREG_SET_ORDER)) {
             foreach ($wm as $wRow) {
                 $wKey = (string)((float)$wRow[1]);
                 $widthFreq[$wKey] = ($widthFreq[$wKey] ?? 0) + 1;
@@ -396,6 +402,17 @@ final class OcrService
             }
         }
 
+        // Approved-package «بيان بالأعمال المنفذة» (priced BOQ table, SEC «WS.xlsx» print): every line read is evidence for
+        // COMPARISON only (context PKG_BOQ) — no engine writes a BOQ line from it
+        foreach (self::parsePackageBoqTable($norm) as $pk) {
+            $items[] = [
+                'code'    => 'بيان الأعمال بالمعاملة ' . $pk['code'],
+                'qty'     => $pk['qty'] . ' ' . $pk['unit'] . ' × ' . $pk['contractor_price'] . ' = ' . $pk['contractor_total'] . ' (ص' . $pk['page'] . ')',
+                'context' => 'PKG_BOQ: ' . implode('|', [$pk['code'], $pk['unit'], $pk['qty'], $pk['contractor_price'], $pk['contractor_total'],
+                    $pk['consultant_price'], $pk['consultant_total'], $pk['page'], $pk['sn']]),
+            ];
+        }
+
         // Contractor Warehouse Material Balance Report Screenshot Auto-Parser (تقرير موازنة مواد أمر عمل):
         $whRows = self::parseWarehouseReportScreen($norm);
         if ($whRows !== []) {
@@ -416,7 +433,9 @@ final class OcrService
                     continue;
                 }
                 $seenCodes[$code] = true;
-                $snippet = trim($match[0]);
+                // the 60-byte window can end inside an Arabic letter: an invalid UTF-8 snippet made json_encode of ALL the
+                // document's items fail in saveResult (stored empty — 242139214: 109,271 chars read, 0 items kept)
+                $snippet = mb_scrub(trim($match[0]), 'UTF-8');
                 $qty = '';
                 if (preg_match('/(\d+(?:\.\d+)?)\s*(?:م\.ط|متر|م2|عدد|m\b|pcs\b)?/u', substr($snippet, strlen($code)), $qm)) {
                     $qty = $qm[1];
@@ -445,6 +464,116 @@ final class OcrService
             'wo_type'   => $woType,
             'items'     => $items,
         ];
+    }
+
+    /**
+     * The priced «بيان بالأعمال المنفذة» table of an approved package (SEC «… WS.xlsx» printed to PDF; vector text read by
+     * scripts/extract_pdf.py one cell per line). Each line comes as 8 cells, right to left:
+     *   consultant total · contractor total · consultant unit price · contractor unit price · UNIT · QUANTITY · ITEM NO. (9 digits) · S/N
+     * (e.g. 242139214 p.4: «177.1 / 1476 / 8.64 / 72 / M / 20.5 / 301010107 / 1»). A run is a line only when its own
+     * arithmetic holds — qty × contractor price = contractor total (±0.5 %, min 0.05) and qty × consultant price =
+     * consultant total (±1 %, min 0.1, the print rounds it to one decimal) — so nothing is guessed: a cell read wrong
+     * drops the line. The description column is printed apart from the cells (not aligned), so it is not read. A copy of
+     * the same line (same S/N, code, quantity, price) on a later page is kept once. Read-only comparison evidence.
+     *
+     * @return list<array{code:string, unit:string, qty:float, contractor_price:float, contractor_total:float, consultant_price:float, consultant_total:float, sn:int, page:int}>
+     */
+    public static function parsePackageBoqTable(string $text): array
+    {
+        $cells = [];
+        $page = 0;
+        foreach (preg_split('/\R/u', $text) ?: [] as $line) {
+            $t = trim($line);
+            if (preg_match('/^--- PAGE (\d+)/', $t, $pm) === 1) {
+                $page = (int)$pm[1];
+                continue;
+            }
+            if ($t !== '') {
+                $cells[] = [$t, $page];
+            }
+        }
+        $num = static function (string $s): ?float {
+            return preg_match('/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/', $s) === 1 ? (float)str_replace(',', '', $s) : null;
+        };
+        $out = [];
+        $seen = [];
+        $n = count($cells);
+        for ($i = 0; $i + 7 < $n; $i++) {
+            $code = $cells[$i + 6][0];
+            $sn = $cells[$i + 7][0];
+            if (preg_match('/^[1-9]\d{8}$/', $code) !== 1 || preg_match('/^[1-9]\d{0,2}$/', $sn) !== 1) {
+                continue;
+            }
+            $unit = $cells[$i + 4][0];
+            if (preg_match('/^(?:%|٪|[A-Za-z][A-Za-z0-9]{0,4}|\p{Arabic}[\p{Arabic}.]{0,8})$/u', $unit) !== 1) {
+                continue;
+            }
+            [$sTot, $cTot, $sPr, $cPr, $qty] = [$num($cells[$i][0]), $num($cells[$i + 1][0]), $num($cells[$i + 2][0]), $num($cells[$i + 3][0]), $num($cells[$i + 5][0])];
+            if ($sTot === null || $cTot === null || $sPr === null || $cPr === null || $qty === null || $qty <= 0 || $cPr <= 0) {
+                continue;
+            }
+            if (abs($qty * $cPr - $cTot) > max(0.05, 0.005 * $cTot) || abs($qty * $sPr - $sTot) > max(0.1, 0.01 * $sTot)) {
+                continue;
+            }
+            $key = $sn . '|' . $code . '|' . $qty . '|' . $cPr;
+            if (!isset($seen[$key])) {
+                $seen[$key] = true;
+                $out[] = ['code' => $code, 'unit' => $unit, 'qty' => $qty, 'contractor_price' => $cPr, 'contractor_total' => $cTot,
+                    'consultant_price' => $sPr, 'consultant_total' => $sTot, 'sn' => (int)$sn, 'page' => (int)$cells[$i + 6][1]];
+            }
+            $i += 7;
+        }
+        return $out;
+    }
+
+    /**
+     * The text the sketch readers of detectEntities read. A text without page breaks, or with one page (a sketch image,
+     * a single-page PDF, text typed by hand) is the sketch itself and is read whole. A document of several pages
+     * («--- PAGE n ---», scripts/extract_pdf.py) is read ONLY on its sketch / legend page(s), a page that carries either
+     * - the legend of the SEC sketch template: «SQMM» as a word (the cable-size boxes «SQMM 185 / SQMM 70 …»; a material
+     *   list prints «70SQMM» glued to the size, which is not a legend) or «70LT / 185LT / 300LT», or
+     * - at least two as-built segment labels written the sketch's way: a decimal length glued to an upper-case surface
+     *   code («18.5AS», «7.0NG», «6.5T», «2,5NG» — a 110 kV template without the legend boxes, 252107706 p.3).
+     * Other pages (material lists, permits, lab sheets, photos, the priced BOQ table) never feed a sketch quantity, and
+     * a document of several pages with no such page gives no sketch quantity at all (never a sum over every page).
+     */
+    public static function sketchPagesText(string $text): string
+    {
+        $parts = preg_split('/^--- PAGE (\d+)[^\n]*---[ \t]*\R/m', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (!is_array($parts) || count($parts) < 5) { // 0 or 1 page break: the whole text is the sketch
+            return $text;
+        }
+        $pages = [];
+        for ($i = 1, $n = count($parts); $i + 1 < $n; $i += 2) {
+            $page = (string)$parts[$i + 1];
+            if (preg_match('/(?<![A-Za-z0-9])SQMM(?![A-Za-z])|(?<![A-Za-z0-9])(?:70|185|300)LT(?![A-Za-z])/', $page) === 1
+                || preg_match_all('/(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I)(?![A-Za-z])/', $page) >= 2) { // one line: «1238.0⏎I» of a lab sheet is no label
+                $pages[] = $page;
+            }
+        }
+        return implode("\n", $pages);
+    }
+
+    /**
+     * The package BOQ lines (parsePackageBoqTable, context «PKG_BOQ: …») stored on an order's OCR results — read only,
+     * for comparison with the order's BOQ.
+     *
+     * @param array<int, array<string, mixed>> $ocrResults wo_ocr_results rows
+     * @return list<array{document_id:int, code:string, unit:string, qty:float, contractor_price:float, contractor_total:float, consultant_price:float, consultant_total:float, page:int, sn:int}>
+     */
+    public static function packageBoqLines(array $ocrResults): array
+    {
+        $out = [];
+        foreach ($ocrResults as $o) {
+            foreach (json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [] as $it) {
+                if (preg_match('/^PKG_BOQ: (\d{9})\|([^|]*)\|([\d.]+)\|([\d.]+)\|([\d.]+)\|([\d.]+)\|([\d.]+)\|(\d+)\|(\d+)$/u', (string)($it['context'] ?? ''), $m) === 1) {
+                    $out[] = ['document_id' => (int)($o['document_id'] ?? 0), 'code' => $m[1], 'unit' => $m[2], 'qty' => (float)$m[3],
+                        'contractor_price' => (float)$m[4], 'contractor_total' => (float)$m[5], 'consultant_price' => (float)$m[6],
+                        'consultant_total' => (float)$m[7], 'page' => (int)$m[8], 'sn' => (int)$m[9]];
+                }
+            }
+        }
+        return $out;
     }
 
     /**

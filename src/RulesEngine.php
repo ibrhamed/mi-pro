@@ -210,17 +210,42 @@ final class RulesEngine
                 $boqByCode[$code] = ($boqByCode[$code] ?? 0.0) + (float)$b['quantity'];
             }
 
+            // Source precedence (TrenchCalcEngine::TRENCH_RULE_FAMILIES, RN-027 §1): with trench-rule lines on the order, the
+            // sheet's excavation / reinstatement rows (301 / 306) are a comparison only — both numbers are shown here
+            $trenchWins = false;
+            foreach ($boqItems as $b) {
+                if ((string)($b['source'] ?? '') === 'rules' && str_starts_with((string)($b['source_ref'] ?? ''), TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF)) {
+                    $trenchWins = true;
+                    break;
+                }
+            }
             $mismatchCodes = [];
+            $comparisonList = []; // the sheet's rows left as a comparison (ExcelParserService::syncQtyCalcToBoq), all shown
             foreach ($qtyRows as $q) {
                 $code = strtoupper(trim((string)$q['item_code']));
                 $calcQty = (float)$q['calc_qty'];
                 $boqQty = $boqByCode[$code] ?? 0.0;
                 if (abs($calcQty - $boqQty) > 0.01) {
-                    $mismatchCodes[] = $code . " (محسوب: {$calcQty} / بيان الأعمال: {$boqQty})";
+                    if ($trenchWins && TrenchCalcEngine::isTrenchRuleFamily($code) && !str_starts_with((string)($q['notes'] ?? ''), '[UDS]')) {
+                        $comparisonList[] = $code . " (الحصر المرفوع: {$calcQty} / بيان الأعمال من صفوف الحفر: {$boqQty})";
+                    } else {
+                        $mismatchCodes[] = $code . " (محسوب: {$calcQty} / بيان الأعمال: {$boqQty})";
+                    }
                 }
             }
 
-            if ($mismatchCodes !== []) {
+            if ($comparisonList !== []) {
+                $all = array_merge($comparisonList, $mismatchCodes);
+                $shown = max(8, count($comparisonList));
+                $addFinding(
+                    'D-05',
+                    'warning',
+                    'فروقات بين حساب الكميات وبيان الأعمال',
+                    'توجد فروقات كميات في البنود: ' . implode('، ', array_slice($all, 0, $shown)) . (count($all) > $shown ? '… (' . count($all) . ' بند)' : '.')
+                        . ' بنود الحفر والسفلتة (301 / 306) اتكتبت من صفوف الحفر (R-04..R-11)، والحصر المرفوع مصدر مقارنة بس (RN-027): راجع الرقمين قبل التأكيد.',
+                    10
+                );
+            } elseif ($mismatchCodes !== []) {
                 $addFinding(
                     'D-05',
                     'warning',
@@ -294,6 +319,47 @@ final class RulesEngine
         foreach ($boqItems as $b) {
             $bc = strtoupper(trim((string)$b['item_code']));
             $boqQtyByCode[$bc] = round(($boqQtyByCode[$bc] ?? 0.0) + (float)$b['quantity'], 3);
+        }
+
+        // -----------------------------------------------------------------
+        // D-17: the approved package's own priced BOQ («بيان بالأعمال المنفذة», OcrService::packageBoqLines) next to
+        // the draft — per code and in total. A reference only: a warning that never blocks, costs no readiness point and
+        // writes no line (the package is read as evidence, never as a source of BOQ lines)
+        // -----------------------------------------------------------------
+        $pkgByCode = [];
+        $pkgTotal = 0.0;
+        $pkgSeen = [];
+        foreach (OcrService::packageBoqLines($ocrResults) as $pl) {
+            $pKey = $pl['sn'] . '|' . $pl['code'] . '|' . $pl['qty'] . '|' . $pl['contractor_price']; // the same package read twice counts once
+            if (isset($pkgSeen[$pKey])) {
+                continue;
+            }
+            $pkgSeen[$pKey] = true;
+            $pkgByCode[$pl['code']] = round(($pkgByCode[$pl['code']] ?? 0.0) + $pl['qty'], 3);
+            $pkgTotal = round($pkgTotal + $pl['contractor_total'], 3);
+        }
+        if ($pkgByCode !== []) {
+            $pkgDiffs = [];
+            foreach (array_unique(array_merge(array_map('strval', array_keys($pkgByCode)), array_map('strval', array_keys($boqQtyByCode)))) as $pc) {
+                $pq = $pkgByCode[$pc] ?? 0.0;
+                $dq = $boqQtyByCode[$pc] ?? 0.0;
+                if (abs($pq - $dq) > 0.01) {
+                    $pkgDiffs[] = "{$pc} (جدول الباكدج المعتمد: {$pq} / المسودة: {$dq})";
+                }
+            }
+            $totalDiff = round($cTotal - $pkgTotal, 2);
+            if ($pkgDiffs !== [] || abs($totalDiff) > 0.01) {
+                $addFinding(
+                    'D-17',
+                    'warning',
+                    'فروقات بين جدول الباكدج المعتمد والمسودة',
+                    ($pkgDiffs !== [] ? 'توجد فروقات كميات في البنود: ' . implode('، ', array_slice($pkgDiffs, 0, 8)) . (count($pkgDiffs) > 8 ? '… (' . count($pkgDiffs) . ' بند)' : '') . '. ' : '')
+                        . sprintf('إجمالي المقاول: جدول الباكدج المعتمد %s ر.س / المسودة %s ر.س (الفرق %s%s ر.س%s).', number_format($pkgTotal, 2), number_format($cTotal, 2),
+                            $totalDiff >= 0 ? '+' : '-', number_format(abs($totalDiff), 2), $pkgTotal > 0 ? sprintf('، %+.1f%%', $totalDiff / $pkgTotal * 100.0) : '')
+                        . ' جدول الباكدج مرجع مقارنة بس، ومنه ما بيتكتبش أي سطر.',
+                    0
+                );
+            }
         }
 
         // RN-044 / RN-045 (D-13): copies of the SAME file (same SHA-256) are one document — the extra copies are hidden on

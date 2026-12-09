@@ -60,6 +60,17 @@ final class CalculationEngine
             return 'قاعدة V-35: يجب أن تكون الكمية رقماً موجباً أكبر من صفر.';
         }
 
+        // A «%» line (301010307 / 301010308 / 801000001 … «النسبة الإضافية …») carries the SAR base amount as its quantity
+        // (TrenchCalcEngine R-09: quantity = base in riyals, price = the rate) — a money base, not a count or a length: none
+        // of the 100,000 / count-unit / code-pattern limits apply, only a positive finite amount up to PERCENT_BASE_MAX_SAR.
+        if (self::isPercentUnit($unit)) {
+            if ($qty > self::PERCENT_BASE_MAX_SAR) {
+                $ctx = $code !== '' ? " للبند {$code}" : '';
+                return "قاعدة V-35: أساس النسبة ({$qty} ر.س){$ctx} يتجاوز الحد المعقول (100,000,000 ر.س) — يُرجى التحقق من الرقم.";
+            }
+            return null;
+        }
+
         $intVal = (int)round($qty);
         $isNearInt = abs($qty - (float)$intVal) < 0.0001;
         $strInt = (string)$intVal;
@@ -83,6 +94,15 @@ final class CalculationEngine
         }
 
         return null;
+    }
+
+    /** V-35: cap of the SAR base amount a «%» line carries as its quantity (100,000,000 SAR). */
+    public const PERCENT_BASE_MAX_SAR = 100000000.0;
+
+    /** A percentage line: catalog unit «%» (contract_items.unit; Arabic «٪» accepted). */
+    public static function isPercentUnit(string $unit): bool
+    {
+        return in_array(trim($unit), ['%', '٪'], true);
     }
 
     /**

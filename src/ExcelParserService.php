@@ -783,8 +783,10 @@ final class ExcelParserService
      * Pushes all wo_qty_calc_rows into wo_boq_items priced from contract_items according to order contract year (2026/2021).
      * Deduplicates previous 'calc_excel' rows so re-running never creates duplicate lines (archived, RN-043 §3).
      * `unchanged` = the unverified calc_excel rows were already exactly these (nothing archived / added).
+     * `comparison_only` = the sheet's rows of the trench-rule families (301 / 306) NOT written because the order's trench
+     * rows already wrote them (TrenchCalcEngine::TRENCH_RULE_FAMILIES — source precedence; RulesEngine D-05 shows both).
      *
-     * @return array{added:int,unmatched:int,unchanged?:bool}
+     * @return array{added:int,unmatched:int,unchanged?:bool,comparison_only?:list<array{item_code:string,qty:float}>}
      */
     public function syncQtyCalcToBoq(int $workOrderId, int $userId): array
     {
@@ -810,7 +812,12 @@ final class ExcelParserService
             $pricing = new PricingService($this->catalogRepo);
             $added = 0;
             $unmatched = 0;
-            $rep = $this->boqRepo->replaceRows($workOrderId, array_map('intval', $oldStmt->fetchAll(PDO::FETCH_COLUMN)), function () use ($qtyRows, $pricing, $order, $workOrderId, $userId, &$added, &$unmatched): array {
+            // Source precedence (TrenchCalcEngine::TRENCH_RULE_FAMILIES, owner RN-027 §1 / RN-028): the order's trench rows
+            // already wrote the excavation / reinstatement lines → the sheet's lines of those families are a comparison only
+            // (never a second line of the same work; D-05 shows both numbers). Listed in `comparison_only`.
+            $trenchWins = TrenchCalcEngine::orderHasTrenchRuleLines($this->pdo, $workOrderId);
+            $comparisonOnly = [];
+            $rep = $this->boqRepo->replaceRows($workOrderId, array_map('intval', $oldStmt->fetchAll(PDO::FETCH_COLUMN)), function () use ($qtyRows, $pricing, $order, $workOrderId, $userId, $trenchWins, &$added, &$unmatched, &$comparisonOnly): array {
                 $ids = [];
                 foreach ($qtyRows as $row) {
                     // [UDS] rows represent the planned estimate baseline (used by D-16/D-16B), never duplicate executed BOQ items
@@ -824,6 +831,10 @@ final class ExcelParserService
 
                     $code = (string)$row['item_code'];
                     $resolved = $pricing->resolveItemForOrder($code, $order, (string)$row['description'], (string)$row['unit']);
+                    if ($trenchWins && (TrenchCalcEngine::isTrenchRuleFamily($code) || TrenchCalcEngine::isTrenchRuleFamily((string)($resolved['target_code'] ?? '')))) {
+                        $comparisonOnly[] = ['item_code' => (string)($resolved['target_code'] ?? $code), 'qty' => round($qty, 3)];
+                        continue;
+                    }
 
                     if ($resolved['found']) {
                         $ids[] = $this->boqRepo->addItem($workOrderId, [
@@ -860,7 +871,7 @@ final class ExcelParserService
             if ($ownTx) {
                 $this->pdo->commit();
             }
-            return ['added' => $added, 'unmatched' => $unmatched, 'unchanged' => $rep['unchanged']];
+            return ['added' => $added, 'unmatched' => $unmatched, 'unchanged' => $rep['unchanged'], 'comparison_only' => $comparisonOnly];
         } catch (Throwable $e) {
             if ($ownTx && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
