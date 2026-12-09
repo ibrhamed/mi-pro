@@ -3105,7 +3105,7 @@ $am172Dec = $pdo->query("SELECT rule_code FROM wo_decisions WHERE work_order_id 
 $amRep = (string)@file_get_contents($root . '/docs/reports/migration017_mi_pro_apply.md');
 // 172 = 1,150,702.74 / 78,135.56 (after 031) + the three lines of migration 032 (owner 2026-12-08 «Apply all three»,
 // docs/RECON_172_2026-12-08.md: 891.00 / 72.90 + 384.00 / 28.80 + 5,784.00 / 429.60 at the catalog prices)
-assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 77056.86) < 0.005
+assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$am172Tot['consultant_total'] - 76916.86) < 0.005
     && $amEditOk && !isset($am172Rows[3243]) && is_array($amArch3243) && str_contains((string)$amArch3243['reason'], 'قرار المالك 2') && $amArch3243['migration'] === '017'
     && count($amAdded) === 1 && abs((float)$amAdded[0]['quantity'] - 18) < 0.0005 && (int)$amAdded[0]['contract_item_id'] === 409
     && abs((float)$amAdded[0]['contractor_unit_price'] - 814) < 0.005 && abs((float)$amAdded[0]['consultant_unit_price'] - 54.20) < 0.005
@@ -3115,7 +3115,7 @@ assertTrue(is_array($am172Tot) && abs((float)$am172Tot['contractor_total'] - 115
     && str_contains($amRep, 'قبل القرارات (اتطبقت)') && str_contains($amRep, '1,099,961.74') && is_file($root . '/docs/reports/migration017_mipro_test_dryrun.md')
     && str_contains($amRep, '| 3250 | 304010202 |') && str_contains($amRep, '» ← «owner_decision_batch2 | was: ')
     && (bool)$pdo->query("SHOW TABLES LIKE 'wo_materials_archive'")->fetchColumn() && (bool)$pdo->query("SHOW TABLES LIKE 'wo_qty_calc_rows_archive'")->fetchColumn(),
-    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing, 031 sketch push archived, 032 three owner lines): 172 = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80); 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 017 (+ 020 earthing, 025 B-007, 026 drawing, 031 sketch push archived, 032 three owner lines): 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); 3250/3221/3223/1157/3251/3253 = 6818/64/31/19/18/9 (boq.item_edited with the owner reason and the old source_ref in before_json → «manual», user_reviewed, «owner_decision_batch2 | was: <old>» on the row and in the report); 3243 archived (017, reason); 305020401 ×18 from ci 409 (814 / 54.20); MAT-8114004 / MAT-8121150 recorded; the two archive tables exist (' . json_encode([$am172Tot, $amAdded, $amArch3243, $am172Dec], JSON_UNESCAPED_UNICODE) . ')');
 
 // a 017 re-run changes nothing; a state that is neither «before» nor «after» is refused with nothing written
 $amM017 = static function (array $args) use ($phpBin, $root): array {
@@ -3162,9 +3162,9 @@ foreach ($amSugg as $amS) {
 $amTot2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 // 1,157,761.74 / 78,666.86 = 1,150,702.74 / 78,135.56 + the three owner lines of migration 032 (owner 2026-12-08)
 assertTrue($amAfterSync === $amSig && $amAfterRecalc === $amSig && in_array($amRecalcCode, [0, 3, 4], true) && $amSuggBad === []
-    && abs((float)$amTot2['contractor_total'] - 1157761.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 77056.86) < 0.005
+    && abs((float)$amTot2['contractor_total'] - 1157761.74) < 0.005 && abs((float)$amTot2['consultant_total'] - 76916.86) < 0.005
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = 3243')->fetchColumn() === 0,
-    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80) after 032) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
+    'M3 «اليدوي يحكم»: calculateAndSyncBoq(172), recalc_all --apply and buildSuggestions keep the owner figures (no 6860 / 36 / 13 / 60, no 540 / 7737 / 62 after 026, 3243 not back, 172 still 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) after 032) (' . json_encode([$amRecalcCode, end($amRecalc), $amSuggBad], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- «اقبل كل الإجابات المقترحة» on an item already in the BOQ (review of batch 2, H-2): the behaviour is kept — the
 //     answer is stored, the BOQ row is NOT touched (routing it through saveAnswer would move money on live orders) — and
@@ -3628,8 +3628,8 @@ assertTrue(array_column($auRows, 'item_code') === ['102000002', '304010201', '30
     && (float)$auBy['308010101']['quantity'] === 32.0 && (int)$auBy['308010101']['contract_item_id'] === 453 && (float)$auBy['308010101']['contractor_unit_price'] === 336.0 && (float)$auBy['308010101']['consultant_unit_price'] === 26.4
     && (float)$auBy['102000002']['quantity'] === 50.0 && str_starts_with((string)$auBy['102000002']['source_ref'], 'owner_decision_b007')
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172 AND migration = '025' AND original_id IN (2375, 2376)")->fetchColumn() === 2
-    && abs((float)$auTot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$auTot['consultant_total'] - 77056.86) < 0.005,
-    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added by 025 (×81 by 032), 172 = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80) with 026 / 031 / 032 (' . json_encode([$auRows, $auTot]) . ')');
+    && abs((float)$auTot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$auTot['consultant_total'] - 76916.86) < 0.005,
+    '025: 307020105 ×9 and 308010101 ×32 priced from the catalog, 102000002 = 50, the two lab lines archived, the held cable 304010201 not added by 025 (×81 by 032), 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) with 026 / 031 / 032 (' . json_encode([$auRows, $auTot]) . ')');
 $auOut = [];
 $auCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/025_b007_order172_missing_items.php') . ' --dry-run 2>&1', $auOut, $auCode);
@@ -4175,10 +4175,10 @@ foreach ($ay032 as $x) {
 }
 $ay172Tot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 assertTrue($ay032Ok && array_map('floatval', array_column($ay032, 'quantity', 'item_code')) === ['304010201' => 81.0, '304010203' => 48.0, '305020407' => 12.0]
-    && abs((float)$ay172Tot['contractor_total'] - (1150702.74 + $ay032Sum[0])) < 0.005 && abs((float)$ay172Tot['consultant_total'] - (78135.56 + $ay032Sum[1])) < 0.005
-    && abs((float)$ay172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ay172Tot['consultant_total'] - 77056.86) < 0.005
+    && abs((float)$ay172Tot['contractor_total'] - (1150702.74 + $ay032Sum[0])) < 0.005 && abs((float)$ay172Tot['consultant_total'] - (76385.56 + $ay032Sum[1])) < 0.005
+    && abs((float)$ay172Tot['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ay172Tot['consultant_total'] - 76916.86) < 0.005
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_032'")->fetchColumn() === 1,
-    'migration 032 (owner «Apply all three», RECON_172): 304010201 ×81, 304010203 ×48, 305020407 ×12 priced from the order\'s catalog rows, manual / user_reviewed / owner_decision_recon172; 172 = 1,150,702.74 + the three lines = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80) (' . json_encode([$ay032, $ay032Sum, $ay172Tot]) . ')');
+    'migration 032 (owner «Apply all three», RECON_172): 304010201 ×81, 304010203 ×48, 305020407 ×12 priced from the order\'s catalog rows, manual / user_reviewed / owner_decision_recon172; 172 = 1,150,702.74 + the three lines = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80) (' . json_encode([$ay032, $ay032Sum, $ay172Tot]) . ')');
 
 foreach ([$ay2, $ay3, $ay4, $ay5] as $ayWo) {
     foreach (['wo_trench_rows_archive', 'wo_boq_items_archive', 'wo_materials_archive', 'wo_qty_calc_rows_archive'] as $ayT) {
@@ -5682,10 +5682,10 @@ $ba033Run = [];
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/033_restore_drawing_counts_save_order172.php') . ' 2>&1', $ba033Run, $ba033Code);
 $ba033Line = implode(' ', preg_grep('/MIGRATION 033/', $ba033Run) ?: $ba033Run);
 assertTrue(is_array($ba1157) && $ba1157['item_code'] === '305020102' && abs((float)$ba1157['quantity'] - 19.0) < 0.0005 && $ba1157['verification_state'] === 'user_reviewed'
-    && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 77056.86) < 0.005
+    && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 76916.86) < 0.005
     && $ba033Code === 0 && str_contains($ba033Line, 'changed=0') && str_contains($ba033Line, 'state=already')
     && $baState(172) == $ba033Before && $ba033EventsBefore > 0 && $ba033All() === $ba033EventsBefore,
-    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 77,056.86 (78,666.86 before 037: 102000002 ×50 consultant 35 → 8 % = 2.80); a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
+    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 76,916.86 (78,666.86 before 037, 77,056.86 before 038: 102000002 ×50 consultant 35 → 8 % = 2.80); a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- (b) on 172 through the route: a zero save is refused with an Arabic message, nothing changes; the form has the box
 $baCk = tempnam(sys_get_temp_dir(), 'baCk_');
@@ -7751,7 +7751,7 @@ echo "PASS [Suite BL - draft-BOQ run engine / reader bugs]: «%» lines are a SA
 // owner's decisions of 2026-12-09: the consultant price is a percentage of the contractor price — 2021 = Cnslt21 = 12 %
 // on every listed item, an unlisted item 12 % × price_2021; a 2026 item without a line in «عقد الأستشاري» = 8 % ×
 // contractor_price; a lab item gets NO supervision % in either year = 0; never the contractor price of a priced item).
-// run_tests.ps1 applies 037 on the clone first ($firstApplyOnClone).
+// run_tests.ps1 applies 037 and then 038 (the catalog sweep leftovers) on the clone first ($firstApplyOnClone).
 // -------------------------------------------------------------------------
 $bmSig = static function () use ($pdo): array {
     $o = [];
@@ -7774,18 +7774,25 @@ $bmRowL = ['price_2021' => '102.00', 'contractor_price' => 102.0, 'consultant_pr
 assertTrue(CatalogRepository::resolvePriceForOrder($bmRow, $bm21) === null && CatalogRepository::resolveConsultantPriceForOrder($bmRow, $bm21) === null
     && CatalogRepository::resolvePriceForOrder($bmRow, $bm26) === 46.0 && CatalogRepository::resolveConsultantPriceForOrder($bmRow, $bm26) === 46.0
     && CatalogRepository::resolveConsultantPriceForOrder($bmRowP, $bm21) === 4.8 && CatalogRepository::resolveConsultantPriceForOrder($bmRowL, $bm21) === 0.0
-    && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price_2021' => '5.5200', 'price_2021' => '99.00', 'consultant_price' => 4.2], $bm21) === 5.52,
-    'BM-1: a 2021 order never takes a 2026 price (no price_2021 = unpriced); no consultant_price_2021 = 12 % × price_2021 (40 → 4.80), a lab item 0; an explicit 2021 consultant price wins; 2026 unchanged');
+    && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price_2021' => '5.5200', 'price_2021' => '99.00', 'consultant_price' => 4.2], $bm21) === 5.52
+    && CatalogRepository::resolveConsultantPriceForOrder(['item_code' => '102000003', 'code_2021' => '102000003', 'price_2021' => '40.00', 'consultant_price_2021' => null, 'category' => 'x'], $bm21) === 0.0
+    && CatalogRepository::resolveConsultantPriceForOrder(['item_code' => '401000020', 'code_2021' => '401000017', 'price_2021' => '968.00', 'consultant_price_2021' => null, 'category' => 'x'], $bm21) === 0.0
+    && CatalogRepository::resolveConsultantPriceForOrder(['item_code' => '205020207', 'code_2021' => '205020207', 'price_2021' => '1188.00', 'consultant_price_2021' => null, 'category' => 'x'], $bm21) === 142.56
+    && CatalogRepository::isNoConsultantGroup('801000004', 2021) && !CatalogRepository::isNoConsultantGroup('801000005', 2021) && CatalogRepository::isNoConsultantGroup('404000003', 2026)
+    && !CatalogRepository::isNoConsultantGroup('505020002', 2021) && count(CatalogRepository::CONSULTANT_2026_OFFICIAL_ZERO) === 22,
+    'BM-1: a 2021 order never takes a 2026 price (no price_2021 = unpriced); no consultant_price_2021 = 12 % × price_2021 (40 → 4.80, 205020207 1188 → 142.56), a lab item 0, the no-consultant groups 0 (102000003, 2021 401000017 — owner «القايمة الرسمية = صفر»); an explicit 2021 consultant price wins; 2026 unchanged');
 $bmP = new PricingService(new CatalogRepository($pdo));
 $bmR21 = $bmP->resolveItemForOrder('102000003', $bm21);
 $bmR26 = $bmP->resolveItemForOrder('102000003', $bm26);
+$bmR21b = $bmP->resolveItemForOrder('205020207', $bm21);
 $bmL21 = $bmP->resolveItemForOrder('307010005', $bm21);
 $bmL26 = $bmP->resolveItemForOrder('307010005', $bm26);
 $bmN307 = $pdo->query('SELECT * FROM contract_items WHERE is_active = 1 AND item_code LIKE \'307%\' AND category <> ' . $pdo->quote($bmLab) . ' AND consultant_price > 0 ORDER BY id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
-assertTrue($bmR21['contractor_price'] === 40.0 && $bmR21['consultant_price'] === 4.8 && $bmR26['contractor_price'] === 46.0 && $bmR26['consultant_price'] === 3.68
+assertTrue($bmR21['contractor_price'] === 40.0 && $bmR21['consultant_price'] === 0.0 && $bmR26['contractor_price'] === 46.0 && $bmR26['consultant_price'] === 0.0
+    && $bmR21b['contractor_price'] === 1188.0 && $bmR21b['consultant_price'] === 142.56
     && $bmL21['contractor_price'] === 102.0 && $bmL21['consultant_price'] === 0.0 && $bmL26['contractor_price'] === 102.0 && $bmL26['consultant_price'] === 0.0
     && is_array($bmN307) && !CatalogRepository::isLabItem($bmN307) && (float)CatalogRepository::resolveConsultantPriceForOrder($bmN307, $bm26) > 0,
-    'BM-1: 102000003 = 40.00 / 4.80 on a 2021 order (12 %, never the 2026 46) and 46.00 / 3.68 on a 2026 order (8 %); the lab item 307010005 = 102.00 / 0 in both years; a non-lab 307 item (by category, not by prefix) keeps its percentage (' . json_encode([$bmR21['consultant_price'], $bmR26['consultant_price'], $bmL21['consultant_price'], $bmL26['consultant_price'], $bmN307['item_code'] ?? null]) . ')');
+    'BM-1: 102000003 = 40.00 / 0 on a 2021 order (survey group, never the 2026 46) and 46.00 / 0 on a 2026 order (Cnslt26 explicit 0); 205020207 (not in Cnslt21) = 1188.00 / 142.56 (12 %); the lab item 307010005 = 102.00 / 0 in both years; a non-lab 307 item (by category, not by prefix) keeps its percentage (' . json_encode([$bmR21['consultant_price'], $bmR26['consultant_price'], $bmR21b, $bmL21['consultant_price'], $bmL26['consultant_price'], $bmN307['item_code'] ?? null]) . ')');
 
 // BM-2 the 2021 rule on the applied catalog: every active 2021 row with a 2021 contractor price has a consultant price;
 // lab rows = 0 (both years); every other row = 12 % × price_2021, except rows still open as price_2021_unclear in
@@ -7803,11 +7810,18 @@ foreach (array_map('str_getcsv', file($root . '/docs/audits/2021_catalog_excepti
 $bmNull = (int)$pdo->query("SELECT COUNT(*) FROM contract_items WHERE is_active = 1 AND code_2021 IS NOT NULL AND code_2021 <> '' AND price_2021 IS NOT NULL AND consultant_price_2021 IS NULL")->fetchColumn();
 $bmLabRows = $pdo->query('SELECT item_code, consultant_price, consultant_price_2021 FROM contract_items WHERE category = ' . $pdo->quote($bmLab))->fetchAll(PDO::FETCH_ASSOC);
 $bmLabBad = array_values(array_filter($bmLabRows, static fn(array $x): bool => (float)$x['consultant_price'] !== 0.0 || $x['consultant_price_2021'] === null || (float)$x['consultant_price_2021'] !== 0.0));
-$bmOff = $pdo->query('SELECT id, code_2021, price_2021, consultant_price_2021 FROM contract_items WHERE is_active = 1 AND price_2021 IS NOT NULL AND category <> ' . $pdo->quote($bmLab) . '
-    AND consultant_price_2021 IS NOT NULL AND ABS(consultant_price_2021 - ROUND(price_2021 * 0.12, 4)) > 0.00005')->fetchAll(PDO::FETCH_ASSOC);
+// «القايمة الرسمية = صفر» (owner 2026-12-09, migration 038): the rows set to 0 — 2026 by Cnslt26 (explicit 0) or the groups,
+// 2021 by the groups (101 / 102, 401, 801000001-4, 900000001) when the 2021 code is not in Cnslt21
+$bmZero26 = [16, 17, 18, 19, 20, 21, 22, 23, 424, 622, 623, 624, 625, 640, 641, 642, 643, 644, 645, 928, 929, 930, 935];
+$bmZero21 = [16, 17, 18, 19, 20, 21, 22, 23, 622, 623, 624, 625, 626, 627, 628, 629, 630, 634, 635, 640, 641, 642, 643, 644, 928, 929, 930, 931, 935];
+$bmOff = array_values(array_filter($pdo->query('SELECT id, item_code, code_2021, price_2021, consultant_price_2021, category FROM contract_items WHERE is_active = 1 AND price_2021 IS NOT NULL AND category <> ' . $pdo->quote($bmLab) . '
+    AND consultant_price_2021 IS NOT NULL')->fetchAll(PDO::FETCH_ASSOC), static function (array $x) use ($bmZero21): bool {
+    $twelve = abs((float)$x['consultant_price_2021'] - round((float)$x['price_2021'] * 0.12, 4)) < 0.00005;
+    return in_array((int)$x['id'], $bmZero21, true) ? (float)$x['consultant_price_2021'] !== 0.0 : !$twelve; // a group row in Cnslt21 keeps its 12 %
+}));
 $bmOffIds = array_map(static fn(array $x): int => (int)$x['id'], $bmOff);
 assertTrue($bmNull === 0 && count($bmLabRows) === 17 && $bmLabBad === [] && array_diff($bmOffIds, array_keys($bmUnclear)) === [] && array_intersect($bmOffIds, array_keys($bmFix)) === [],
-    'BM-2: no 2021 row without a consultant price; the 17 lab rows = 0 in 2021 and 2026; every other 2021 consultant price = 12 % × price_2021 (the 17 corrected rows included) (' . json_encode([$bmNull, $bmLabBad, $bmOff]) . ')');
+    'BM-2: no 2021 row without a consultant price; the 17 lab rows = 0 in 2021 and 2026; the 29 no-consultant group rows = 0; every other 2021 consultant price = 12 % × price_2021 (the 17 corrected rows included) (' . json_encode([$bmNull, $bmLabBad, $bmOff]) . ')');
 
 // BM-3 the 17 corrected price_2021 rows = PriceList212.csv (Jeddah column) AND the 2021 contract file (Sheet1 column K),
 // their 2021 consultant price = 12 % of the corrected price (642 = 87.72, not its shifted 14.40; 795 = Cnslt21 128.28)
@@ -7830,24 +7844,29 @@ foreach ($bmFix as $bmId => [$bmCode, $bmPrice, $bmRowK]) {
     $bmKv = (float)preg_replace('/[^0-9.]/', '', (string)($bmK[$bmRowK - 1][10] ?? ''));
     if ((string)$bmC['code_2021'] !== $bmCode || abs((float)$bmC['price_2021'] - $bmPrice) > 0.005 || abs(($bmSrc[$bmCode] ?? -1) - $bmPrice) > 0.005
         || trim((string)($bmK[$bmRowK - 1][0] ?? '')) !== '21/' . $bmCode || abs($bmKv - $bmPrice) > 0.005
-        || $bmC['consultant_price_2021'] === null || abs((float)$bmC['consultant_price_2021'] - round(0.12 * $bmPrice, 4)) > 0.00005) {
+        || $bmC['consultant_price_2021'] === null || abs((float)$bmC['consultant_price_2021'] - (in_array($bmId, $bmZero21, true) ? 0.0 : round(0.12 * $bmPrice, 4))) > 0.00005) {
         $bmBad[] = [$bmId, $bmC, $bmSrc[$bmCode] ?? null, $bmKv];
     }
 }
-assertTrue($bmBad === [] && abs((float)$pdo->query('SELECT consultant_price_2021 FROM contract_items WHERE id = 642')->fetchColumn() - 87.72) < 0.00005
+assertTrue($bmBad === [] && (float)$pdo->query('SELECT consultant_price_2021 FROM contract_items WHERE id = 642')->fetchColumn() === 0.0
     && abs((float)$pdo->query('SELECT consultant_price_2021 FROM contract_items WHERE id = 795')->fetchColumn() - 128.28) < 0.00005,
-    'BM-3: price_2021 of the 17 shifted rows = PriceList212.csv = 2021 contract Sheet1!K; consultant 2021 = 12 % of it (642 = 87.72, 795 = 128.28) (' . json_encode($bmBad) . ')');
+    'BM-3: price_2021 of the 17 shifted rows = PriceList212.csv = 2021 contract Sheet1!K; consultant 2021 = 12 % of it, 0 for the 401 services group (642 = 0, 795 = 128.28) (' . json_encode($bmBad) . ')');
 
-// BM-3b 2026: the 22 rows without a line in «عقد الأستشاري» = 8 % × contractor_price (owner decision); the percentage
-// items 928-930 keep consultant = contractor; order 172 line 102000002: 35 × 50 = 1,750 → 2.80 × 50 = 140.00
-$bm26Ids = [16, 17, 18, 19, 20, 21, 22, 23, 622, 623, 624, 625, 640, 641, 642, 643, 644, 645, 665, 666, 667, 935];
-$bm26Bad = $pdo->query('SELECT id, contractor_price, consultant_price FROM contract_items WHERE id IN (' . implode(',', $bm26Ids) . ') AND ABS(consultant_price - ROUND(contractor_price * 0.08, 2)) > 0.004')->fetchAll(PDO::FETCH_ASSOC);
-$bmPct = $pdo->query('SELECT id, contractor_price, consultant_price FROM contract_items WHERE id IN (928, 929, 930) AND ABS(consultant_price - contractor_price) > 0.004')->fetchAll(PDO::FETCH_ASSOC);
+// BM-3b 2026: the 22 rows without a line in «عقد الأستشاري» (037: 8 % × contractor_price; the percentage
+// items 928-930 consultant = contractor; order 172 line 102000002: 35 × 50 = 1,750 → 2.80 × 50 = 140.00) — after 038 all 0
+// (665-667 = the 2026 test items 404000001-3: 037 gave them 8 %, 038 sets 0 by the owner's lab rule — BM-9)
+$bm26Ids = [16, 17, 18, 19, 20, 21, 22, 23, 622, 623, 624, 625, 640, 641, 642, 643, 644, 645, 935];
+// «القايمة الرسمية = صفر» (038): every one of them is an explicit 0 of Cnslt26 or a no-consultant group → 0, and so are
+// 306010006 (Cnslt26 0 over «عقد الأستشاري» 10.3) and the percentage items 801000001-3 (Cnslt26 0); no 2026 row is at 8 %
+$bm26Bad = $pdo->query('SELECT id, contractor_price, consultant_price FROM contract_items WHERE id IN (' . implode(',', array_merge($bmZero26, [665, 666, 667])) . ') AND consultant_price <> 0')->fetchAll(PDO::FETCH_ASSOC);
+$bmPct = $pdo->query("SELECT id, item_code, contractor_price, consultant_price FROM contract_items WHERE item_code IN ('301010307', '301010308', '802000001', '301010309', '301010310', '801000004', '801000005', '803000001') ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+$bmPctWant = ['301010307' => 'c', '301010308' => 'c', '301010309' => 0.1, '301010310' => 0.075, '801000004' => 0.2, '801000005' => 0.128, '802000001' => 'c', '803000001' => 0.2];
+$bmPct = array_values(array_filter($bmPct, static fn(array $x): bool => abs((float)$x['consultant_price'] - ($bmPctWant[$x['item_code']] === 'c' ? (float)$x['contractor_price'] : $bmPctWant[$x['item_code']])) > 0.00005));
 $bm172 = $pdo->query("SELECT b.quantity, b.consultant_unit_price, b.consultant_line_total FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id
     WHERE w.wo_number = '262089911' AND b.item_code = '102000002'")->fetchAll(PDO::FETCH_ASSOC);
-assertTrue($bm26Bad === [] && $bmPct === [] && array_filter($bm172, static fn(array $x): bool => abs((float)$x['consultant_unit_price'] - 2.80) > 0.005
-        || abs((float)$x['consultant_line_total'] - round(2.80 * (float)$x['quantity'], 2)) > 0.005) === [],
-    'BM-3b: the 22 2026 rows without a consultant line = 8 % × contractor (102000002 = 2.80), 928-930 unchanged (consultant = contractor), order 172 102000002 = 2.80 / line (' . json_encode([$bm26Bad, $bmPct, $bm172]) . ')');
+assertTrue($bm26Bad === [] && $bmPct === [] && $bm172 !== [] && array_filter($bm172, static fn(array $x): bool => (float)$x['consultant_unit_price'] !== 0.0
+        || (float)$x['consultant_line_total'] !== 0.0) === [],
+    'BM-3b: «القايمة الرسمية = صفر» — the 26 2026 rows of the explicit zeros of Cnslt26 and the no-consultant groups = 0 (306010006 too), the % items = the list (301010307 / 308 / 802000001 = contractor, 301010309 0.1, 301010310 0.075, 801000004 0.2, 801000005 0.128, 803000001 0.2), order 172 102000002 = 0 / line 0 (' . json_encode([$bm26Bad, $bmPct, $bm172]) . ')');
 
 // BM-4 037 is idempotent: a re-run is state=already and changes nothing
 $bmMig = escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/037_consultant_price_no_supervision.php');
@@ -7898,7 +7917,7 @@ $bmWo = $woRepo->create(['wo_number' => '2026990037', 'wo_type' => '444', 'contr
 $bmBoq = new BoqRepository($pdo);
 $bmAdd = static fn(string $code, float $qty, ?float $c = null, ?float $s = null): int => $bmBoq->addItem($bmWo, array_filter(['contract_item_id' => null, 'item_code' => $code, 'description' => 'x', 'unit' => 'EA',
     'quantity' => $qty, 'contractor_unit_price' => $c, 'consultant_unit_price' => $s, 'source' => 'manual'], static fn($v): bool => $v !== null) + ['contract_item_id' => null], $adminId);
-$bmLineA = $bmAdd('401000017', 2.0, 467.0);          // new code: 467 / 12 % × 467 = 56.04
+$bmLineA = $bmAdd('401000017', 2.0, 467.0);          // new code: 467 / 0 (2021 401 group, not in Cnslt21)
 $bmLineA2 = $bmAdd('401000020', 1.0, 474.0, 521.0);  // as the old code gave it: 474 / the 2026 consultant 521
 $bmLineB = $bmAdd('401000018', 1.0, 500.0);          // a hand-set contractor price (catalog 479)
 $bmLineC = $bmAdd('301010201', 10.0);                // an untouched item (46 / Cnslt21 5.52)
@@ -7911,23 +7930,39 @@ $bmOthers0 = array_diff_key($bmSig(), [$bmWo => 1]);
 $bmLines = static fn(): array => array_column($pdo->query('SELECT id, contractor_unit_price, consultant_unit_price FROM wo_boq_items WHERE work_order_id = ' . (int)$bmWo . ' ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), null, 'id');
 $bmL0 = $bmLines();
 $bm6 = $bmRun();
+// 037 writes its own values back; the 037 cells that 038 overrode afterwards (665-667 consultant 8 % → 0) get 038's
+// audited «after» again
+$bmBy038 = [];
+foreach ($pdo->query("SELECT before_json, after_json FROM audit_events WHERE event_type LIKE 'data.catalog_%' AND after_json LIKE '%\"migration\":\"038\"%' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $bmE) {
+    $bmB = json_decode((string)$bmE['before_json'], true);
+    $bmA = json_decode((string)$bmE['after_json'], true);
+    foreach (['price_2021', 'consultant_price_2021', 'consultant_price'] as $bmF) {
+        if (array_key_exists($bmF, $bmA) && isset($bmSeen[$bmB['catalog_id'] . '|' . $bmF])) {
+            $bmBy038[] = $bmB['catalog_id'] . '|' . $bmF;
+            $pdo->prepare("UPDATE contract_items SET {$bmF} = :v WHERE id = :id")->execute([':v' => $bmA[$bmF], ':id' => (int)$bmB['catalog_id']]);
+        }
+    }
+}
+sort($bmBy038);
 $bmL1 = $bmLines();
 $bmT1 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = ' . (int)$bmWo)->fetch(PDO::FETCH_ASSOC);
 $bmIs = static fn(int $id, float $c, float $s): bool => abs((float)$bmL1[$id]['contractor_unit_price'] - $c) < 0.005 && abs((float)$bmL1[$id]['consultant_unit_price'] - $s) < 0.005;
 assertTrue($bm6['code'] === 0 && $bmCells > 100 && str_contains($bm6['out'], "changed={$bmCells} recalculated=1 state=before")
-    && abs((float)$bmL0[$bmLineA]['consultant_unit_price'] - 56.04) < 0.005
+    && (float)$bmL0[$bmLineA]['consultant_unit_price'] === 0.0 // added on the pre-037 catalog: the 2021 401 group = 0 (owner «القايمة الرسمية = صفر»)
     && $bmIs($bmLineA, 968.0, 116.16) && $bmIs($bmLineA2, 467.0, 56.04) && $bmIs($bmLineB, 500.0, 210.84) && $bmIs($bmLineC, 46.0, 5.52)
-    && $bmIs($bmLineD, 102.0, 0.0) && $bmIs($bmLineE, 40.0, 4.80) && $bmIs($bmLineF, 467.0, 56.04)
-    && abs((float)$bmT1['contractor_total'] - 4336.0) < 0.01 && abs((float)$bmT1['consultant_total'] - 634.44) < 0.01
-    && array_diff_key($bmSig(), [$bmWo => 1]) === $bmOthers0 && $bmCat() === $bmCat0,
-    'BM-6: 037 on the pre-037 catalog: every audited cell written back, the 2021 order repriced line by line (467 → 968 / 116.16, old-code 474 / 521 → 467 / 56.04, hand-set 500 kept, 102000003 46 → 4.80, lab 0, approved_locked untouched), totals 4,336.00 / 634.44, every other order unchanged (' . $bm6['out'] . ' ' . json_encode([$bmCells, $bmCat() === $bmCat0, array_diff_assoc(array_map('json_encode', array_diff_key($bmSig(), [$bmWo => 1])), array_map('json_encode', $bmOthers0)), array_values($bmL0), array_values($bmL1), $bmT1]) . ')');
+    && $bmIs($bmLineD, 102.0, 0.0) && $bmIs($bmLineE, 40.0, 4.80) && $bmIs($bmLineF, 467.0, 0.0)
+    && abs((float)$bmT1['contractor_total'] - 4336.0) < 0.01 && abs((float)$bmT1['consultant_total'] - 578.40) < 0.01
+    && array_diff_key($bmSig(), [$bmWo => 1]) === $bmOthers0 && $bmCat() === $bmCat0
+    && array_diff(['665|consultant_price', '666|consultant_price', '667|consultant_price', '20|consultant_price', '20|consultant_price_2021', '643|consultant_price_2021'], $bmBy038) === []
+    && array_filter($bmBy038, static function (string $k) use ($bmZero26, $bmZero21): bool { [$i, $f] = explode('|', $k); return !in_array((int)$i, $f === 'consultant_price' ? array_merge($bmZero26, [665, 666, 667]) : $bmZero21, true); }) === [],
+    'BM-6: 037 on the pre-037 catalog: every audited cell written back, the 2021 order repriced line by line (467 → 968 / 116.16, old-code 474 / 521 → 467 / 56.04, hand-set 500 kept, 102000003 46 → 4.80, lab 0, approved_locked untouched at 467 / 0 — added on the pre-037 catalog, the 401 group = 0), totals 4,336.00 / 578.40, every other order unchanged (' . $bm6['out'] . ' ' . json_encode([$bmCells, $bmCat() === $bmCat0, array_diff_assoc(array_map('json_encode', array_diff_key($bmSig(), [$bmWo => 1])), array_map('json_encode', $bmOthers0)), array_values($bmL0), array_values($bmL1), $bmT1]) . ')');
 $bm6Again = $bmRun();
 assertTrue($bm6Again['code'] === 0 && str_contains($bm6Again['out'], 'changed=0 recalculated=0 state=already'), 'BM-6: the re-run after the first apply changes nothing (' . $bm6Again['out'] . ')');
 
 // BM-7 D-04: a 2021 order of a non-lab item now has its 12 % consultant price (no D-04); a lab-only order has consultant 0
 // by rule → D-04 stays a WARNING only (visible, never an error)
 $bmWo2 = $woRepo->create(['wo_number' => '2026990038', 'wo_type' => '444', 'contract_no' => '4400014765', 'location' => 'اختبار D-04'], $adminId);
-$bmBoq->addItem($bmWo2, ['contract_item_id' => null, 'item_code' => '102000003', 'description' => 'x', 'unit' => 'EA', 'quantity' => 5.0, 'source' => 'manual'], $adminId);
+$bmBoq->addItem($bmWo2, ['contract_item_id' => null, 'item_code' => '205020207', 'description' => 'x', 'unit' => 'EA', 'quantity' => 5.0, 'source' => 'manual'], $adminId);
 $bmBoq->recalculateTotals($bmWo2);
 $bmWo3 = $woRepo->create(['wo_number' => '2026990039', 'wo_type' => '444', 'contract_no' => '4400014765', 'location' => 'اختبار مختبر'], $adminId);
 $bmBoq->addItem($bmWo3, ['contract_item_id' => null, 'item_code' => '307010005', 'description' => 'x', 'unit' => 'EA', 'quantity' => 2.0, 'source' => 'manual'], $adminId);
@@ -7937,10 +7972,10 @@ $bmT2 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders 
 $bmT3 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = ' . (int)$bmWo3)->fetch(PDO::FETCH_ASSOC);
 $bmD2 = $bmD04($bmWo2);
 $bmD3 = $bmD04($bmWo3);
-assertTrue(abs((float)$bmT2['contractor_total'] - 200.0) < 0.01 && abs((float)$bmT2['consultant_total'] - 24.0) < 0.01 && $bmD2 === []
+assertTrue(abs((float)$bmT2['contractor_total'] - 5940.0) < 0.01 && abs((float)$bmT2['consultant_total'] - 712.8) < 0.01 && $bmD2 === []
     && abs((float)$bmT3['contractor_total'] - 204.0) < 0.01 && (float)$bmT3['consultant_total'] === 0.0
     && count($bmD3) === 1 && $bmD3[0]['severity'] === 'warning' && $bmD3[0]['title'] === 'إجمالي الاستشاري غير مسعّر',
-    'BM-7: 102000003 ×5 on a 2021 order = 200.00 / 24.00 (12 %, not 46 × 5), no D-04; a lab-only order = 204.00 / 0 → D-04 warning only (' . json_encode([$bmT2, $bmD2, $bmT3, $bmD3]) . ')');
+    'BM-7: 205020207 ×5 on a 2021 order (not in Cnslt21) = 5,940.00 / 712.80 (12 %, not the 2026 price), no D-04; a lab-only order = 204.00 / 0 → D-04 warning only (' . json_encode([$bmT2, $bmD2, $bmT3, $bmD3]) . ')');
 
 // BM-8 no consultant before the 2021 unified contract (owner «مكنش في استشاري قبل 2021»): hasConsultant() is false for
 // the old contracts (4400008652 → 2021-05-30, 4400001618, 0020841015), true from 4400014762 on; such an order gets 0 on
@@ -7961,8 +7996,96 @@ $bmD4 = $bmD04($bmWo4);
 assertTrue((float)$bmT4['contractor_total'] > 0 && (float)$bmT4['consultant_total'] === 0.0 && (float)$bmS4 === 0.0 && $bmD4 === [],
     'BM-8: an order on 4400008652 = consultant 0 on every line (the typed 5.52 too, after the recalculation), total 0, no D-04 (' . json_encode([$bmT4, $bmS4, $bmD4]) . ')');
 
+// BM-9 migration 038 (catalog sweep leftovers after 037, coordinator round 4): run_tests.ps1 applies it on the clone after
+// 037 ($firstApplyOnClone). The consultant price columns are DECIMAL(14,4); the 7 items NEW in 2026 («المقارنة» A = new)
+// have no 2021 price; 611 = 450 / 54 (PriceList212 + the 2021 contract, EA = EA); 610 stays NULL (M ≠ EA); 404000001-3 =
+// consultant 0 in both years (owner's lab rule); 301010310 / 801000005 = 0.075 / 0.128 («عقد الأستشاري» 297 / 894); the
+// 17 lab rows unit EA (display only — their contractor_price and the lab lines of 172 untouched, owner decision pending);
+// «القايمة الرسمية = صفر»: 23 2026 + 29 2021 consultant cells = 0 (92 cells in all), order 172 102000002 repriced to 0;
+// 505020002 stays at 12 % (owner deciding: the approved certificate 252031455 has 0)
+$bmTypes = $pdo->query("SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME, '=', COLUMN_TYPE) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+    AND ((TABLE_NAME = 'contract_items' AND COLUMN_NAME = 'consultant_price') OR (TABLE_NAME IN ('wo_boq_items', 'wo_version_items') AND COLUMN_NAME = 'consultant_unit_price')) ORDER BY TABLE_NAME")->fetchAll(PDO::FETCH_COLUMN);
+$bm9Row = static fn(int $id): array => $pdo->query('SELECT id, unit, contractor_price, consultant_price, price_2021, consultant_price_2021 FROM contract_items WHERE id = ' . $id)->fetch(PDO::FETCH_ASSOC);
+$bm9New = array_map($bm9Row, [87, 223, 342, 621, 685, 777, 883]);
+$bm9Ok = static fn(array $r, string $f, ?float $v): bool => $v === null ? $r[$f] === null : ($r[$f] !== null && abs((float)$r[$f] - $v) < 0.00005);
+$bm9Lab = $pdo->query('SELECT COUNT(*), SUM(unit = \'EA\') FROM contract_items WHERE category = ' . $pdo->quote($bmLab))->fetch(PDO::FETCH_NUM);
+$bm9Fields = [];
+foreach ($pdo->query("SELECT after_json FROM audit_events WHERE event_type LIKE 'data.catalog_%' AND after_json LIKE '%\"migration\":\"038\"%'")->fetchAll(PDO::FETCH_COLUMN) as $bmJs) {
+    foreach (array_keys(json_decode((string)$bmJs, true)) as $bmK) {
+        $bm9Fields[$bmK] = true;
+    }
+}
+ksort($bm9Fields);
+$bm9Cells = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type LIKE 'data.catalog_%' AND after_json LIKE '%\"migration\":\"038\"%'")->fetchColumn();
+$bm9Repriced = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'boq.repriced' AND reason LIKE '%migration 038%'")->fetchColumn();
+$bm9Z26 = $pdo->query('SELECT id FROM contract_items WHERE id IN (' . implode(',', $bmZero26) . ') AND consultant_price <> 0')->fetchAll(PDO::FETCH_COLUMN);
+$bm9Z21 = $pdo->query('SELECT id FROM contract_items WHERE id IN (' . implode(',', $bmZero21) . ') AND (consultant_price_2021 IS NULL OR consultant_price_2021 <> 0)')->fetchAll(PDO::FETCH_COLUMN);
+$bm9Z = $bm9Z26 === [] && $bm9Z21 === [] && $bm9Ok($bm9Row(719), 'consultant_price_2021', 3.36) && $bm9Ok($bm9Row(424), 'consultant_price', 0.0);
+assertTrue($bmTypes === ['contract_items.consultant_price=decimal(14,4)', 'wo_boq_items.consultant_unit_price=decimal(14,4)', 'wo_version_items.consultant_unit_price=decimal(14,4)']
+    && array_filter($bm9New, static fn(array $r): bool => $r['price_2021'] !== null || $r['consultant_price_2021'] !== null) === []
+    && $bm9Ok($bm9Row(611), 'price_2021', 450.0) && $bm9Ok($bm9Row(611), 'consultant_price_2021', 54.0) && $bm9Row(610)['price_2021'] === null
+    && array_filter([665, 666, 667], static fn(int $i): bool => !$bm9Ok($bm9Row($i), 'consultant_price', 0.0) || !$bm9Ok($bm9Row($i), 'consultant_price_2021', 0.0)) === []
+    && $bm9Ok($bm9Row(319), 'consultant_price', 0.075) && $bm9Ok($bm9Row(932), 'consultant_price', 0.128)
+    && (int)$bm9Lab[0] === 17 && (int)$bm9Lab[1] === 17
+    && array_keys($bm9Fields) === ['consultant_price', 'consultant_price_2021', 'migration', 'price_2021', 'source', 'unit'] && $bm9Repriced === 1 && $bm9Cells === 92 && $bm9Z,
+    'BM-9: 038 applied — 3 columns DECIMAL(14,4); 87/223/342/621/685/777/883 price_2021 + consultant_2021 NULL; 611 = 450 / 54; 610 NULL; 665-667 consultant 0 / 0; 319 = 0.075; 932 = 0.128; 17 lab rows unit EA; «القايمة الرسمية = صفر» 23 + 29 cells = 0 (306010006 = 0), 505020002 2021 = 3.36 kept; 92 cells, no contractor_price touched, one order repriced (172) (' . json_encode([$bmTypes, $bm9New, $bm9Lab, array_keys($bm9Fields), $bm9Repriced, $bm9Cells, $bm9Z26, $bm9Z21], JSON_UNESCAPED_UNICODE) . ')');
+// a 2026 order line on 301010310 keeps the 4-decimal consultant unit price, the line total is rounded to 2 decimals;
+// a typed 4-decimal price survives updateItem
+$bmWo5 = $woRepo->create(['wo_number' => '2026990041', 'wo_type' => '444', 'contract_no' => '4400023690', 'location' => 'اختبار 038'], $adminId);
+$bmL5 = $bmBoq->addItem($bmWo5, ['contract_item_id' => null, 'item_code' => '301010310', 'description' => 'x', 'unit' => '%', 'quantity' => 2.5, 'source' => 'manual'], $adminId);
+$bmBoq->recalculateTotals($bmWo5);
+$bmR5 = $pdo->query('SELECT consultant_unit_price, consultant_line_total FROM wo_boq_items WHERE id = ' . (int)$bmL5)->fetch(PDO::FETCH_ASSOC);
+$bmT5 = $pdo->query('SELECT consultant_total FROM work_orders WHERE id = ' . (int)$bmWo5)->fetchColumn();
+$bmBoq->updateItem($bmWo5, $bmL5, 10.0, null, 0.128, '', $adminId);
+$bmBoq->recalculateTotals($bmWo5);
+$bmR5b = $pdo->query('SELECT consultant_unit_price, consultant_line_total FROM wo_boq_items WHERE id = ' . (int)$bmL5)->fetch(PDO::FETCH_ASSOC);
+assertTrue((string)$bmR5['consultant_unit_price'] === '0.0750' && (string)$bmR5['consultant_line_total'] === '0.19' && abs((float)$bmT5 - 0.19) < 0.001
+    && (string)$bmR5b['consultant_unit_price'] === '0.1280' && (string)$bmR5b['consultant_line_total'] === '1.28',
+    'BM-9: 301010310 × 2.5 on a 2026 order = consultant 0.0750 / line 0.19 (rounded to 2 at the line), total 0.19; updateItem 0.128 × 10 = 0.1280 / 1.28 (' . json_encode([$bmR5, $bmT5, $bmR5b]) . ')');
+// re-run = state already; refusals: without 037, and a cell neither the old nor the new value → exit 1, nothing written
+$bm9Mig = escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/038_catalog_sweep_leftovers.php');
+$bm9Rep = $root . '/docs/reports/migration038_' . preg_replace('/[^A-Za-z0-9_]+/', '_', (string)$config['db']['name']) . '_apply.md';
+$bm9RepKeep = is_file($bm9Rep) ? file_get_contents($bm9Rep) : null;
+$bm9Run = static function () use ($bm9Mig): array {
+    $out = [];
+    $code = 0;
+    exec($bm9Mig . ' 2>&1', $out, $code);
+    return ['code' => $code, 'out' => implode("\n", $out)];
+};
+$bm9Cat0 = $bmCat();
+$bm9Sig0 = $bmSig();
+$bm9a = $bm9Run();
+assertTrue($bm9a['code'] === 0 && str_contains($bm9a['out'], 'changed=0 recalculated=0 state=already schema=0') && $bmCat() === $bm9Cat0,
+    'BM-9: 038 re-run on the applied clone = state already, 0 cells, no DDL, catalog unchanged (' . $bm9a['out'] . ')');
+$bm9Guards = $pdo->query("SELECT * FROM audit_events WHERE event_type IN ('data.migration_037', 'data.migration_038') ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$pdo->exec("DELETE FROM audit_events WHERE event_type IN ('data.migration_037', 'data.migration_038')");
+$bm9b = $bm9Run();
+foreach ($bm9Guards as $bmG) {
+    if ($bmG['event_type'] === 'data.migration_037') { // 037 back, 038's guard still out
+        $pdo->prepare('INSERT INTO audit_events (' . implode(', ', array_keys($bmG)) . ') VALUES (:' . implode(', :', array_keys($bmG)) . ')')
+            ->execute(array_combine(array_map(static fn(string $k): string => ':' . $k, array_keys($bmG)), array_values($bmG)));
+    }
+}
+$pdo->exec('UPDATE contract_items SET consultant_price = 0.5 WHERE id = 319');
+$bm9CatWrong = $bmCat();
+$bm9c = $bm9Run();
+$bm9G = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_038'")->fetchColumn();
+assertTrue($bm9b['code'] === 1 && str_contains($bm9b['out'], 'migration 037 is not applied') && $bm9c['code'] === 1 && str_contains($bm9c['out'], 'nothing written')
+    && str_contains($bm9c['out'], '319') && $bm9G === 0 && $bmCat() === $bm9CatWrong && $bmSig() === $bm9Sig0,
+    'BM-9: 038 refuses without 037, and refuses a cell neither the old nor the new value (319 = 0.5) — exit 1, no cell, no guard event (' . mb_substr($bm9b['out'] . ' / ' . $bm9c['out'], 0, 300) . ')');
+$pdo->exec('UPDATE contract_items SET consultant_price = 0.075 WHERE id = 319');
+foreach ($bm9Guards as $bmG) {
+    if ($bmG['event_type'] === 'data.migration_038') {
+        $pdo->prepare('INSERT INTO audit_events (' . implode(', ', array_keys($bmG)) . ') VALUES (:' . implode(', :', array_keys($bmG)) . ')')
+            ->execute(array_combine(array_map(static fn(string $k): string => ':' . $k, array_keys($bmG)), array_values($bmG)));
+    }
+}
+if ($bm9RepKeep !== null) {
+    file_put_contents($bm9Rep, $bm9RepKeep);
+}
+
 // cleanup: test orders dropped, the guard events of the test run removed and the original ones back, report restored
-foreach ([$bmWo, $bmWo2, $bmWo3, $bmWo4] as $bmX) {
+foreach ([$bmWo, $bmWo2, $bmWo3, $bmWo4, $bmWo5] as $bmX) {
     $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $bmX]);
     $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $bmX]);
 }
@@ -7976,7 +8099,7 @@ if ($bmRepKeep !== null) {
     file_put_contents($bmRep, $bmRepKeep);
 }
 assertTrue($bmCat() === $bmCat0 && $bmSig() === $bmTotals0, 'BM: after the suite the catalog and every order total are as the applied clone (money unchanged on every other order)');
-echo "PASS [Suite BM - consultant price per contract + migration 037]: a 2021 order never takes a 2026 price; consultant = Cnslt21 or 12 % × price_2021 (2021), «عقد الأستشاري» or 8 % × contractor (2026), lab items 0 in both years; the 17 shifted price_2021 rows = PriceList212 = the 2021 contract; order 172 102000002 = 2.80; 037 idempotent, refuses a wrong state or rate, reprices only lines still on the old price (approved_locked and hand-set kept); D-04 only warns on a lab-only order; no consultant at all before the 2021 contract (4400008652 = 0, no D-04); every other total unchanged.\n";
+echo "PASS [Suite BM - consultant price per contract + migrations 037 / 038]: a 2021 order never takes a 2026 price; consultant = the official list — Cnslt21, else 0 for the no-consultant groups, else 12 % × price_2021 (2021); Cnslt26 / «عقد الأستشاري» with its explicit zeros, else 0 for the groups, else 8 % (2026) — «القايمة الرسمية = صفر»; lab items 0 in both years; the 17 shifted price_2021 rows = PriceList212 = the 2021 contract; order 172 102000002 = 0; 038 (4 decimals, 92 cells) idempotent and refusing a wrong state; 037 idempotent, refuses a wrong state or rate, reprices only lines still on the old price (approved_locked and hand-set kept); D-04 only warns on a lab-only order; no consultant at all before the 2021 contract (4400008652 = 0, no D-04); every other total unchanged.\n";
 
 
 // -------------------------------------------------------------------------

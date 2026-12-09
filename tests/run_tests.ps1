@@ -166,6 +166,10 @@ $pendingSteps = @(
     # without a consultant line 8 %, lab items 0, no consultant before the 2021 contract), open orders repriced - NOT on
     # live yet and written for the snapshot state: first applied on the clone in 2d ($firstApplyOnClone)
     'database\migrations\037_consultant_price_no_supervision.php',
+    # catalog sweep leftovers after 037 (round 4): consultant prices DECIMAL(14,4), 7 items new in 2026 without a 2021
+    # price, 611's 2021 price, 404000001-3 consultant 0, 301010310 / 801000005 = 0.075 / 0.128, lab unit EA - after 037
+    # (refused without it); NOT on live yet: first applied on the clone in 2d ($firstApplyOnClone)
+    'database\migrations\038_catalog_sweep_leftovers.php',
     # plan B2 port (owner 2026-12-08 «اعتمد السبعة»): site questions Q-10B / Q-10C, rule V-12D (D-12D), V-47 v2 (R-04 / ق-و) -
     # no money; NOT on live yet and written for the snapshot state: first applied on the clone in 2d ($firstApplyOnClone)
     'database\migrations\039_b2_station_questions_rules.php'
@@ -217,11 +221,12 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   OLAP action-203 date (2026-12-09, wip-olap-cert): scripts\import_olap.php now adds olap_work_orders.network_done_at
 #   and fills it (652 jobs) - first apply on the clone (its --dry-run only lists the DDL), then the re-run must change
 #   nothing; Suites BN / BH check it. Remove it here after the gated batch runs import_olap.php on live + -RefreshGolden.
-$firstApplyOnClone = @('database\migrations\034_work_order_consultant.php', 'scripts\import_olap.php', 'database\migrations\035_fill_planned_and_issued.php', 'database\migrations\037_consultant_price_no_supervision.php', 'database\migrations\039_b2_station_questions_rules.php')
+$firstApplyOnClone = @('database\migrations\034_work_order_consultant.php', 'scripts\import_olap.php', 'database\migrations\035_fill_planned_and_issued.php', 'database\migrations\037_consultant_price_no_supervision.php', 'database\migrations\038_catalog_sweep_leftovers.php', 'database\migrations\039_b2_station_questions_rules.php')
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
 #   Suite BK checks it on the clone.
+#   038: the catalog sweep leftovers after 037 (its --dry-run widens the columns and narrows them back) - Suite BM too.
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

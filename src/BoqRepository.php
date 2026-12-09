@@ -97,7 +97,7 @@ final class BoqRepository
             ? round((float)$data['contractor_unit_price'], 2)
             : null;
         $sPrice = isset($data['consultant_unit_price']) && $data['consultant_unit_price'] !== null
-            ? round((float)$data['consultant_unit_price'], 2)
+            ? round((float)$data['consultant_unit_price'], 4) // DECIMAL(14,4) since migration 038; the line total stays 2
             : null;
 
         $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;
@@ -202,7 +202,7 @@ final class BoqRepository
             throw new \InvalidArgumentException($v35Err);
         }
         $cPrice = $contractorUnitPrice !== null ? round($contractorUnitPrice, 2) : null;
-        $sPrice = $consultantUnitPrice !== null ? round($consultantUnitPrice, 2) : null;
+        $sPrice = $consultantUnitPrice !== null ? round($consultantUnitPrice, 4) : null; // DECIMAL(14,4) since migration 038
         $cTotal = CalculationEngine::computeLineTotal($qty, $cPrice) ?? 0.0;
         $sTotal = CalculationEngine::computeLineTotal($qty, $sPrice) ?? 0.0;
 
@@ -583,6 +583,12 @@ final class BoqRepository
             $b = $b !== null && abs($b) >= 0.005 ? $b : null;
             return ($a === null && $b === null) || ($a !== null && $b !== null && abs($a - $b) < 0.005);
         };
+        // the consultant unit price has 4 decimals (DECIMAL(14,4) since migration 038: 301010310 = 0.075, 801000005 = 0.128)
+        $sameS = static function (?float $a, ?float $b): bool {
+            $a = $a !== null && abs($a) >= 0.00005 ? $a : null;
+            $b = $b !== null && abs($b) >= 0.00005 ? $b : null;
+            return ($a === null && $b === null) || ($a !== null && $b !== null && abs($a - $b) < 0.00005);
+        };
 
         $ownTx = !$this->pdo->inTransaction();
         if ($ownTx) {
@@ -627,10 +633,11 @@ final class BoqRepository
                 $oldS = $chg['before'] !== null ? CatalogRepository::resolveConsultantPriceForOrder($chg['before'], $order) : null;
                 $newC = CatalogRepository::resolvePriceForOrder($chg['after'], $order);
                 $newS = CatalogRepository::resolveConsultantPriceForOrder($chg['after'], $order);
-                $oldS = $oldS !== null && $oldS > 0 ? round($oldS, 2) : null;
-                $newS = $newS !== null && $newS > 0 ? round($newS, 2) : null;
+                // a 0 consultant price is «not priced» — unless it is the official value (owner «القايمة الرسمية = صفر»)
+                $oldS = $oldS !== null && ($oldS > 0 || ($chg['before'] !== null && CatalogRepository::isConsultantZeroByRule($chg['before'], $order))) ? round($oldS, 4) : null;
+                $newS = $newS !== null && ($newS > 0 || CatalogRepository::isConsultantZeroByRule($chg['after'], $order)) ? round($newS, 4) : null;
                 $curC = $r['contractor_unit_price'] !== null ? round((float)$r['contractor_unit_price'], 2) : null;
-                $curS = $r['consultant_unit_price'] !== null ? round((float)$r['consultant_unit_price'], 2) : null;
+                $curS = $r['consultant_unit_price'] !== null ? round((float)$r['consultant_unit_price'], 4) : null;
 
                 $setC = $curC;
                 $setS = $curS;
@@ -645,10 +652,10 @@ final class BoqRepository
                         $setC = $newC;
                     }
                 }
-                if (!$same($oldS, $newS) && !$same($curS, $newS)) {
+                if (!$sameS($oldS, $newS) && !$sameS($curS, $newS)) {
                     if ($newS === null) {
                         $why[] = 'no_new_consultant_price';
-                    } elseif (!$same($curS, $oldS)) {
+                    } elseif (!$sameS($curS, $oldS)) {
                         $why[] = 'manual_consultant_price';
                     } else {
                         $setS = $newS;
@@ -668,7 +675,7 @@ final class BoqRepository
                         $res['skipped_no_price']++;
                     }
                 }
-                if ($same($setC, $curC) && $same($setS, $curS)) {
+                if ($same($setC, $curC) && $sameS($setS, $curS)) {
                     continue;
                 }
                 $qty = (float)$r['quantity'];

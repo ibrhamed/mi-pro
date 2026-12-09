@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS contract_items (
     unit             VARCHAR(40)   NOT NULL DEFAULT 'EA',
     category         VARCHAR(150)  NOT NULL DEFAULT 'عام',
     contractor_price DECIMAL(14,2) NOT NULL DEFAULT 0.00,
-    consultant_price DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    consultant_price DECIMAL(14,4) NOT NULL DEFAULT 0.0000, -- 4 decimals since migration 038 (e.g. 0.075 / 0.128)
     wo_types         VARCHAR(100)  NOT NULL DEFAULT '*',
     is_active        TINYINT(1)    NOT NULL DEFAULT 1,
     created_at       TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS wo_boq_items (
     unit                  VARCHAR(40)   NOT NULL DEFAULT 'EA',
     quantity              DECIMAL(14,3) NOT NULL DEFAULT 0.000,
     contractor_unit_price DECIMAL(14,2) NOT NULL DEFAULT 0.00,
-    consultant_unit_price DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    consultant_unit_price DECIMAL(14,4) NOT NULL DEFAULT 0.0000, -- since migration 038
     contractor_line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     consultant_line_total DECIMAL(14,2) NOT NULL DEFAULT 0.00,
     source                ENUM('manual', 'calc_excel', 'sap', 'rules', 'ocr') NOT NULL DEFAULT 'manual',

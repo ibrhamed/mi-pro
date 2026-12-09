@@ -59,19 +59,27 @@ foreach ($c21Map as $code => $price) {
 }
 
 // 3b. A 2021 item without a Cnslt21 rate: the 2021 rate × its 2021 contractor price (owner 2026-12-09 — the consultant
-//     price is a percentage of the contractor price; Cnslt21 = 12 % on all 788 listed items), a lab item 0 (no
-//     supervision % on lab items). Only where it is NULL and the 2021 contractor price is known; never another year's price.
-$c21Derived = $pdo->prepare('UPDATE contract_items SET consultant_price_2021 = IF(category = :lab, 0, ROUND(price_2021 * :r, 4))
-    WHERE consultant_price_2021 IS NULL AND price_2021 IS NOT NULL AND code_2021 IS NOT NULL AND code_2021 <> \'\'');
-$c21Derived->execute([':lab' => CatalogRepository::LAB_CATEGORY, ':r' => CatalogRepository::CONSULTANT_RATE_2021]);
-$c21DerivedCount = $c21Derived->rowCount();
+//     price is a percentage of the contractor price; Cnslt21 = 12 % on all 788 listed items), 0 for the no-consultant groups
+//     (CatalogRepository::isNoConsultantGroup: lab, survey 101 / 102, services 401, 801000001-4, 900000001 — owner
+//     «القايمة الرسمية = صفر»). Only where it is NULL and the 2021 contractor price is known; never another year's price.
+$c21Derived = $pdo->prepare('UPDATE contract_items SET consultant_price_2021 = :p WHERE id = :id AND consultant_price_2021 IS NULL');
+$c21DerivedCount = 0;
+foreach ($pdo->query("SELECT id, item_code, code_2021, price_2021, category FROM contract_items
+    WHERE consultant_price_2021 IS NULL AND price_2021 IS NOT NULL AND code_2021 IS NOT NULL AND code_2021 <> ''")->fetchAll() as $c21Row) {
+    $c21Derived->execute([':id' => (int)$c21Row['id'], ':p' => CatalogRepository::isNoConsultantGroup((string)$c21Row['code_2021'], 2021, $c21Row)
+        ? 0.0 : round((float)$c21Row['price_2021'] * CatalogRepository::CONSULTANT_RATE_2021, 4)]);
+    $c21DerivedCount += $c21Derived->rowCount();
+}
 
 // 4. Fill any missing 2026 consultant rates from عقد الأستشاري (non-destructive: only where NULL or 0)
 $c26Map = $data['consultant_2026'] ?? [];
 $updC26 = $pdo->prepare('UPDATE contract_items SET consultant_price = :p WHERE item_code = :c AND (consultant_price IS NULL OR consultant_price = 0)');
 $c26Updated = 0;
 foreach ($c26Map as $code => $price) {
-    $updC26->execute([':p' => round((float)$price, 2), ':c' => (string)$code]);
+    if (in_array((string)$code, CatalogRepository::CONSULTANT_2026_OFFICIAL_ZERO, true)) {
+        continue; // an explicit 0 of the official list stays 0 (306010006: «عقد الأستشاري» 10.3, Cnslt26 0 — «القايمة الرسمية = صفر»)
+    }
+    $updC26->execute([':p' => round((float)$price, 4), ':c' => (string)$code]);
     $c26Updated += $updC26->rowCount();
 }
 
