@@ -201,6 +201,105 @@ final class DrawingCompare
         ];
     }
 
+    /**
+     * HORUS port P1: the current reader's counts next to the HORUS reader's (DrawingReader::latestHorus) — show only,
+     * nothing is written or compared with the BOQ. A count a reader does not read is null («ما اتقراش» / «ما بيقراش»),
+     * never 0. HORUS readings are proposals (authority 'proposal_only'); an end with no equipment symbol stays unknown.
+     *
+     * @param array<string, mixed>      $order
+     * @param array<string, mixed>|null $readerCache the current reader's result (DrawingReader::latest)
+     * @param array<string, mixed>|null $horus       DrawingReader::latestHorus
+     * @return array<int, array{key:string, label:string, current:float|null, current_note:string, horus:float|null, horus_note:string}>
+     */
+    public static function readersSideBySide(array $order, ?array $readerCache, ?array $horus): array
+    {
+        [$summary] = self::summaryOf($order, $readerCache);
+        $nodes = is_array($summary['nodes'] ?? null) ? $summary['nodes'] : [];
+        $runs = is_array($summary['runs'] ?? null) ? $summary['runs'] : null;
+        $h = is_array($horus['data'] ?? null) && ($horus['status'] ?? '') === 'done' ? $horus['data'] : null;
+        $obs = $h === null ? [] : (array)($h['extraction']['observations'] ?? []);
+        $of = static fn(string $kind): array => array_values(array_filter($obs, static fn($r): bool => is_array($r) && ($r['kind'] ?? '') === $kind));
+        $hNote = match ((string)($horus['status'] ?? '')) {
+            'done'    => '',
+            'running' => 'لسه بيقرا (من ' . (string)($horus['started_at'] ?? '') . ')',
+            'stale'   => 'القراءة ما خلصتش، اقرا المخطط تاني',
+            'failed'  => 'ما اتقراش: ' . (string)($horus['error'] ?? ''),
+            default   => 'مفيش قراءة HORUS لآخر نتيجة، اقرا المخطط تاني',
+        };
+        $rows = [];
+        // a HORUS count of 0 can be a missed label or symbol: «ما لقاش», never 0 (as count()); not for the unknown ends
+        $add = static function (string $key, string $label, ?float $cur, string $curNote, ?float $hv, string $hvNote, bool $zeroIsNone = true) use (&$rows, $summary, $h, $hNote): void {
+            if ($zeroIsNone && $hv !== null && $hv <= 0) {
+                [$hv, $hvNote] = [null, 'ما لقاش' . ($hvNote !== '' ? ' — ' . $hvNote : '')];
+            }
+            $rows[] = ['key' => $key, 'label' => $label,
+                'current' => $summary === null ? null : $cur, 'current_note' => $summary === null ? self::NOT_READ_NOTE : $curNote,
+                'horus' => $h === null ? null : $hv, 'horus_note' => $h === null ? $hNote : $hvNote];
+        };
+
+        // segments and their total length
+        $segs = $of('segment');
+        $withLength = array_values(array_filter($segs, static fn(array $r): bool => is_numeric($r['length'] ?? null)));
+        $hLen = 0.0;
+        $bySurface = [];
+        foreach ($withLength as $r) {
+            $hLen += (float)$r['length'];
+            $s = (string)($r['surface'] ?? '');
+            $bySurface[$s] = ($bySurface[$s] ?? 0.0) + (float)$r['length'];
+        }
+        $surfaceNote = implode(' · ', array_map(static fn(string $s, float $v): string => $s . ' ' . self::fmt(round($v, 3)), array_keys($bySurface), $bySurface));
+        $add('segments', 'مقاطع (وسوم أطوال)', self::count($summary['total_segments'] ?? null), '',
+            (float)count($segs), count($segs) - count($withLength) > 0 ? (count($segs) - count($withLength)) . ' وسم من غير طول ثابت (مركّب أو مش واضح)' : '');
+        $add('total_length', 'إجمالي الأطوال (م)', self::count($summary['total_length_m'] ?? null), '',
+            round($hLen, 3), $surfaceNote);
+
+        // pipes (the current reader does not read pipe labels)
+        $pipes = $of('pipe');
+        $pipeTotal = 0.0;
+        foreach ($pipes as $r) {
+            $pipeTotal += (float)($r['proposal']['pipe_total'] ?? 0);
+        }
+        $add('pipes', 'مواسير (وسوم)', null, 'ما بيقراش المواسير',
+            (float)count($pipes), $pipes === [] ? '' : 'إجمالي ' . self::fmt(round($pipeTotal, 3)) . ' م (الطول × العدد)');
+
+        // joints: the current reader's summary-table kits vs HORUS SP labels near a cable
+        $joints = $of('joint');
+        $near = array_filter($joints, static fn(array $r): bool => is_numeric($r['proposal']['proposed_quantity'] ?? null));
+        $proposed = array_sum(array_map(static fn(array $r): int => (int)$r['proposal']['proposed_quantity'], $near));
+        $add('joints', 'وصلات (SP)', self::count($nodes['joints_500'] ?? null), 'أطقم وصلات 500 في جدول المخطط',
+            (float)count($joints), count($joints) === 0 ? '' : self::fmt((float)$proposed) . ' مقترحة جنب كابل'
+                . (count($joints) - count($near) > 0 ? ' · ' . (count($joints) - count($near)) . ' محتاج تتبّع' : ''));
+
+        // equipment: cabinets and stations from the HORUS symbol inventory (type unconfirmed without a name)
+        $inv = $h === null ? [] : (array)($h['equipment_inventory'] ?? []);
+        $types = [];
+        foreach ($inv as $row) {
+            $t = (string)($row['type'] ?? '');
+            $types[$t] = ($types[$t] ?? 0) + 1;
+        }
+        $hCab = ($types['cabinet'] ?? 0) + ($types['service_panel'] ?? 0) + ($types['cabinet_or_service_panel'] ?? 0);
+        $add('cabinets', 'كبائن', self::count($nodes['cabinets_count'] ?? null), '',
+            (float)$hCab, ($types['cabinet_or_service_panel'] ?? 0) > 0 ? ($types['cabinet_or_service_panel'] ?? 0) . ' منها «كابينة / لوحة خدمة» نوعها محتاج دليل' : '');
+        $add('stations', 'محطات', self::count($nodes['substations_count'] ?? null), '', (float)($types['station'] ?? 0), '');
+
+        // cable ends with no equipment: the current reader's run ends of kind unknown vs HORUS ends touching no symbol
+        $curUnknown = null;
+        $curNote = '';
+        if ($runs !== null) {
+            $curUnknown = 0.0;
+            foreach ($runs as $run) {
+                $curUnknown += (($run['from_kind'] ?? '') === 'unknown' ? 1 : 0) + (($run['to_kind'] ?? '') === 'unknown' ? 1 : 0);
+            }
+            $curNote = 'من ' . (2 * count($runs)) . ' طرف';
+        }
+        $ends = $h === null ? [] : (array)($h['cable_ends'] ?? []);
+        $hTotal = array_sum(array_map(static fn($p): int => (int)($p['total'] ?? 0), $ends));
+        $hUnknown = array_sum(array_map(static fn($p): int => (int)($p['by_symbol']['no_symbol'] ?? 0), $ends));
+        $add('unknown_ends', 'أطراف كابل من غير معدة (غير معروفة)', $curUnknown, $curNote,
+            $ends === [] ? null : (float)$hUnknown, $ends === [] ? self::NOT_READ_NOTE : 'من ' . $hTotal . ' طرف', false);
+        return $rows;
+    }
+
     /** Excavation: a drawing length against the counted trench rows, within the frame tolerance. */
     private function excavationRow(string $key, string $label, ?float $len, string $evidence, ?float $trenchSum, string $trenchCode, string $notReadNote): array
     {
