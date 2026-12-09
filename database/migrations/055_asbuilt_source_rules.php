@@ -80,7 +80,7 @@ $changed = count($registered);
 $state = $changed > 0 ? 'before' : 'already';
 
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration055_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration055', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = [];
     $L[] = '# Migration 055 — القاعدتين V-48 (مصدر المنفذ) و V-49 (كابل غير مخطط)';

@@ -597,7 +597,7 @@ $recalc = count(array_filter($r['orders'], static fn(array $o): bool => $o['upda
 $n = static fn($v, int $d = 2): string => $v === null ? 'NULL' : (is_numeric($v) ? number_format((float)$v, $d) : (string)$v);
 
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration038_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration038', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = ['# Migration 038 — بقايا مسح الكتالوج بعد 037 + «القايمة الرسمية = صفر»', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (الأعمدة اتوسعت، البيانات اتطبقت واتقاست واترجعت، والأعمدة رجعت زي ما كانت)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),

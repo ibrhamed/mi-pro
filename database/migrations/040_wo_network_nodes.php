@@ -138,7 +138,7 @@ $seconds = round(microtime(true) - $t0, 1);
 $missing = array_keys(array_filter($present, static fn(bool $p): bool => !$p));
 $state = $missing === [] ? 'already' : 'before';
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration040_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration040', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($state === 'before' || !is_file($reportFile)) {
     $L = [];
     $L[] = '# Migration 040 — شبكة المخطط بتأكيد الشخص (نقل HORUS P6)';

@@ -97,6 +97,26 @@ final class ApplyGuard
         return ['file' => $path, 'sha256' => (string)$run['sha256'], 'reused' => false, 'report' => (string)$verify['report']];
     }
 
+    /**
+     * The report file of a migration run: `<dir>/<prefix>_<db>_<dryrun|apply>.md`. On the live DB (mi_pro) the first
+     * apply report is a record (the tests and HANDOFF cite it): a later apply run there never overwrites it and writes
+     * `<prefix>_<db>_apply_rerun_<YYYYmmdd_His>.md` instead (review of batch 2). Other DBs (test clones, pre-apply
+     * copies) keep one file per mode, overwritten by each run, as before.
+     */
+    public static function migrationReportFile(string $dir, string $prefix, string $db, bool $dryRun): string
+    {
+        $base = rtrim($dir, '/\\') . '/' . $prefix . '_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $db) . '_' . ($dryRun ? 'dryrun' : 'apply');
+        if ($dryRun || strtolower(trim($db)) !== self::LIVE_DB || !is_file($base . '.md')) {
+            return $base . '.md';
+        }
+        $stamp = $base . '_rerun_' . date('Ymd_His');
+        $file = $stamp . '.md';
+        for ($n = 2; is_file($file); $n++) {
+            $file = $stamp . '_' . $n . '.md';
+        }
+        return $file;
+    }
+
     /** Safe file-name part of a DB name (lower-cased). */
     public static function fileTag(string $db): string
     {

@@ -175,7 +175,7 @@ $cell = static fn(string $s): string => str_replace(['|', "\n"], ['¦', ' '], $s
 
 // ---- markdown report (a re-run on the applied state keeps the report of the run that changed the data)
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration035_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration035', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changedRows > 0 || !is_file($reportFile)) {
     $L = ['# Migration 035 — تعبئة «الكمية المخططة» و«كمية المستودع» من صور موازنة مواد UDS وبيان المستودع', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),

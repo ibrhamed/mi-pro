@@ -194,7 +194,7 @@ $L[] = '|---|---|---|';
 $L[] = '| المقاول | ' . number_format($before['contractor'], 2) . ' | ' . number_format($after['contractor'], 2) . ' |';
 $L[] = '| الاستشاري | ' . number_format($before['consultant'], 2) . ' | ' . number_format($after['consultant'], 2) . ' |';
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration024_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration024', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 // an idempotency re-run (nothing changed) keeps the report of the run that did the work
 if (!($state === 'already' && is_file($reportFile))) {
     file_put_contents($reportFile, implode("\n", $L) . "\n");

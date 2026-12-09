@@ -95,7 +95,7 @@ $state = $changed > 0 ? 'before' : 'already';
 
 $labels = ['changed' => 'اتعدلت', 'already' => 'متطبقة من قبل', 'kept' => 'متغيرة يدوي — ما اتلمستش', 'missing' => 'السؤال مش موجود'];
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration056_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration056', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = [];
     $L[] = '# Migration 056 — أسئلة الكبائن / RMU / المحطات / التأريض على 802 / 804';

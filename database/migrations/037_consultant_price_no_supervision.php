@@ -376,7 +376,7 @@ $n = static fn($v, int $d = 2): string => $v === null ? 'NULL' : number_format((
 
 // ---- markdown report (a re-run on the applied state keeps the report of the run that changed the data)
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration037_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration037', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = ['# Migration 037 — سعر الاستشاري نسبة من سعر المقاول (2021 = 12 %، 2026 بدون سطر = ' . ($rate2026 * 100) . ' %) + أسعار 2021 المزاحة', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),

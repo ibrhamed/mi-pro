@@ -82,7 +82,7 @@ $L = ['# Migration 029 — بنود النسخة المعتمدة + مفتاح �
     '- الجداول/الأعمدة/المفاتيح: ' . ($schema === [] ? 'موجودة من قبل' : implode('، ', array_keys($schema))),
     '- مفيش أي تغيير في صفوف البيانات.'];
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration029_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration029', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 // an idempotency re-run (nothing changed) keeps the report of the run that did the work
 if (!($schema === [] && is_file($reportFile))) {
     file_put_contents($reportFile, implode("\n", $L) . "\n");

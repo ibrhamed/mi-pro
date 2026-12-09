@@ -179,7 +179,7 @@ $n2 = static fn($v): string => number_format((float)$v, 2);
 
 // ---- markdown report (a re-run on the applied state keeps the report of the run that changed the data)
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration026_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration026', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = [];
     $L[] = '# Migration 026 — كميات مخطط التنفيذ على أمر 262089911';

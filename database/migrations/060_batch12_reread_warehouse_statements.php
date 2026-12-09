@@ -207,7 +207,7 @@ $changed = array_sum(array_map(static fn(array $e): int => $e['applied'], $r['or
 $docsWritten = count(array_filter($r['docs'], static fn(array $d): bool => $d['written']));
 
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration060_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration060', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($docsWritten > 0 || !is_file($reportFile)) {
     $L = ['# Migration 060 (الدفعة 12) — قراية بيان المستودع خلية خلية وتعبئة «كمية المستودع»', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),

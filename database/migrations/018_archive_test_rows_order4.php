@@ -143,7 +143,7 @@ $L[] = '|---|---|---|';
 $L[] = '| المقاول | ' . number_format($before['contractor'], 2) . ' | ' . number_format($after['contractor'], 2) . ' |';
 $L[] = '| الاستشاري | ' . number_format($before['consultant'], 2) . ' | ' . number_format($after['consultant'], 2) . ' |';
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration018_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration018', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 file_put_contents($reportFile, implode("\n", $L) . "\n");
 
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 018 on DB={$dbName}: changed=" . count($archived) . " state={$state}"

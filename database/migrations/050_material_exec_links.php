@@ -169,7 +169,7 @@ $state = $changed > 0 ? 'before' : 'already';
 
 // ---- markdown report (a re-run on the applied state keeps the report of the run that changed the data)
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration050_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration050', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = [];
     $L[] = '# Migration 050 — ربط المادة ببند التنفيذ من جداول تجميعات SEC (relation «تنفيذ»)';

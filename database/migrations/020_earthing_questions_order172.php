@@ -248,7 +248,7 @@ foreach ($r['new_blocking'] as $b) {
 if ($r['new_blocking'] === []) {
     $L[] = 'لا شيء.';
 }
-$reportFile = $rootDir . '/docs/reports/migration020_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($rootDir . '/docs/reports', 'migration020', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) { // a re-run with nothing to do never overwrites the first-apply report
     file_put_contents($reportFile, implode("\n", $L) . "\n");
 }

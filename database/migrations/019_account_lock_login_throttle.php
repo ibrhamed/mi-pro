@@ -91,7 +91,7 @@ $L = ['# Migration 019 — قفل حسابات التجربة + حد محاول�
     '- الجداول/الأعمدة: ' . ($schema === [] ? 'موجودة من قبل' : implode('، ', array_keys($schema))),
     '- الحسابات المقفولة (تعطيل مش حذف): ' . ($disabled === [] ? 'ولا تغيير' : implode('، ', array_column($disabled, 'username')))];
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration019_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration019', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 file_put_contents($reportFile, implode("\n", $L) . "\n");
 
 echo ($dryRun ? 'DRY-RUN (nothing written)' : 'APPLIED') . " MIGRATION 019 on DB={$dbName}: changed=" . (count($schema) + count($disabled))

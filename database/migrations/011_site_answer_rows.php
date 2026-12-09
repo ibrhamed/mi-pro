@@ -606,7 +606,7 @@ $reportDir = $rootDir . '/docs/reports';
 if (!is_dir($reportDir)) {
     mkdir($reportDir, 0775, true);
 }
-$reportFile = $reportDir . '/migration011_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration011', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 file_put_contents($reportFile, implode("\n", $L) . "\n");
 
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 011 on DB={$dbName}: answers_moved=" . count($r['answers_moved'])
