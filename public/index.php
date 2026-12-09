@@ -3315,8 +3315,9 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'boqItems'              => $boqItems,
         'documents'             => $documents,
         'hiddenDocCopies'       => $hiddenDocCopies,
-        'materials'             => $materials,
-        'sapMatched'            => $sapMatched,
+        // owner 2026-12-09: «الكمية المنفذة» of each material = its surveyed BOQ quantity through the material keys (one source)
+        'materials'             => SmartSuggestionEngine::withMaterialExec($materials, $boqItems, (string)($order['wo_type'] ?? ''), new \MiPro\MaterialLinkRepository($pdo), (int)($order['price_year'] ?? 2026)),
+        'sapMatched'            => SmartSuggestionEngine::withMaterialExec($sapMatched, $boqItems, (string)($order['wo_type'] ?? ''), new \MiPro\MaterialLinkRepository($pdo), (int)($order['price_year'] ?? 2026)),
         'qtyRows'               => $qtyRows,
         'trenchRows'            => $trenchRows,
         'trenchEdited'          => $trenchCalc->userEditedFields($orderId),

@@ -39,7 +39,8 @@ final class ExportService
         ?array $lifecycle = null,
         array $trenchRows = [],
         array $hiddenDocCopies = [],
-        ?int $statusBlockers = null
+        ?int $statusBlockers = null,
+        bool $withIssued = false
     ): string {
         $statusMeta = Helpers::statusMeta((string)$order['status'], $statusBlockers); // AG-5: same blocker count as «اعتمد»
         $vatRate = (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE);
@@ -138,21 +139,30 @@ final class ExportService
         }
 
         // 4. تحليل البنود والأسعار + صرفية SAP
+        // owner 2026-12-09: the final copy has exactly two quantity columns — «الكمية الفعلية (UDS)» (planned_qty) and
+        // «الكمية المنفذة» (exec_qty, from the survey: SmartSuggestionEngine::withMaterialExec) — plus «الفارق»
+        // (EXEC − PLANNED); the warehouse columns (المصروف / المرتجع / الصافي) only when $withIssued (the tab's toggle)
         $s4 = [
-            ['رقم المادة (SAP)', 'وصف المادة', 'الوحدة', 'المصروف', 'المرتجع', 'الصافي', 'تكلفة الوحدة', 'ملاحظات'],
+            array_merge(['رقم المادة (SAP)', 'وصف المادة', 'الوحدة', 'الكمية الفعلية (UDS)', 'الكمية المنفذة', 'الفارق'],
+                $withIssued ? ['كمية المستودع', 'المرتجع', 'الصافي'] : [], ['تكلفة الوحدة', 'ملاحظات']),
         ];
         foreach ($materials as $m) {
-            $s4[] = [
+            $planned = isset($m['planned_qty']) && $m['planned_qty'] !== null && $m['planned_qty'] !== '' ? (float)$m['planned_qty'] : null;
+            $exec = isset($m['exec_qty']) && $m['exec_qty'] !== null && $m['exec_qty'] !== '' ? (float)$m['exec_qty'] : null;
+            $var = SmartSuggestionEngine::materialVariance($exec, $planned, MaterialCatalog::unitOf($m));
+            $s4[] = array_merge([
                 (string)$m['material_code'],
                 (string)$m['description'],
                 MaterialCatalog::unitOf($m), // AG-5: the one unit resolver (SAP document, else catalog)
-                (float)$m['disbursed_qty'],
-                (float)$m['returned_qty'],
-                (float)$m['net_qty'],
+                $planned ?? '—',
+                $exec ?? '—',
+                $var === null ? '—' : $var['text'], // signed only («+12» / «−5» / «0»), header note: VAR_TOOLTIP
+            ], $withIssued ? (MaterialScreenFill::issuedEmpty($m) // ISSUED = the warehouse «المستخدم بالموقع» only
+                ? ['— ' . MaterialScreenFill::ISSUED_EMPTY_REASON, (float)$m['returned_qty'], '—']
+                : [(float)$m['disbursed_qty'], (float)$m['returned_qty'], (float)$m['net_qty']]) : [], [
                 $m['unit_cost'] === null ? 'ناقصة' : (float)$m['unit_cost'],
-                // UDS estimate: its quantity is planned, not disbursed (م-5) — kept in the notes of the sheet
-                (string)($m['notes'] ?? '') . ((float)($m['planned_qty'] ?? 0) > 0 ? ' · الكمية المخططة: ' . (float)$m['planned_qty'] : ''),
-            ];
+                (string)($m['notes'] ?? '') . ($exec === null && (string)($m['exec_hint'] ?? '') !== '' ? ' · المنفذة: ' . $m['exec_hint'] : ''),
+            ]);
         }
 
         // 5. الاختلافات والمراجعة
@@ -292,7 +302,7 @@ final class ExportService
             ['name' => 'ملخص المقايسة',           'rows' => $s1,  'header_rows' => [2], 'widths' => [26, 28, 26, 28]],
             ['name' => 'المقايسة التفصيلية',      'rows' => $s2,  'header_rows' => [1], 'widths' => [6, 15, 42, 10, 12, 14, 16, 14, 16, 16, 26]],
             ['name' => 'حصر الكميات',             'rows' => $s3,  'header_rows' => [1], 'widths' => [22, 36, 12, 14, 16, 14, 30]],
-            ['name' => 'تحليل البنود والأسعار',   'rows' => $s4,  'header_rows' => [1], 'widths' => [18, 42, 10, 14, 14, 14, 14, 24]],
+            ['name' => 'تحليل البنود والأسعار',   'rows' => $s4,  'header_rows' => [1], 'widths' => $withIssued ? [18, 42, 10, 16, 14, 26, 14, 12, 12, 14, 24] : [18, 42, 10, 16, 14, 26, 14, 24]],
             ['name' => 'الاختلافات والمراجعة',    'rows' => $s5,  'header_rows' => [1], 'widths' => [14, 14, 30, 56]],
             ['name' => 'المستندات والمراجع',      'rows' => $s6,  'header_rows' => [1], 'widths' => [32, 24, 14, 14, 36, 18]],
             ['name' => 'سجل المراجعة والاعتماد',  'rows' => $s7,  'header_rows' => [1], 'widths' => [18, 18, 22, 18, 44]],

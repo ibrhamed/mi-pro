@@ -535,6 +535,123 @@ final class SmartSuggestionEngine
         return $out;
     }
 
+    /** The «الفارق / VAR.» column-header tooltip of the materials tab, print and Excel (owner 2026-12-09). */
+    public const VAR_TOOLTIP = 'المنفذة − الفعلية (UDS)';
+
+    /**
+     * «الكمية المنفذة / EXEC.» of every material row (owner 2026-12-09): the order's surveyed BOQ quantity (الحصر =
+     * wo_boq_items) of the item the material is keyed to, read back to the material. The keys are the material ↔ item
+     * links the engine already uses: `material_item_links` (DB-1, when it is on and the order's links are given) else
+     * MATERIAL_TO_BOQ_MAP (the same map as the reverse / return suggestions, its excluded WO types respected).
+     * Never guessed: no key, more than one key, an item shared by two materials of the order (its quantity cannot be
+     * split) or an item not in the survey = exec_qty null + exec_hint saying why. The one source of exec_qty: the screen,
+     * the print and the Excel all read the rows this returns.
+     * Owner 2026-12-09 («كل مادة ليها بند تنفيذ في العقد الموحد»): no key / more than one key is OUR key-table gap, not a
+     * fact about the order — exec_hint stays empty (the cell shows «—» only) and the code goes to the developer list
+     * (logUnmappedMaterial: error_log «مادة بدون ربط في جدول المفاتيح: <code>»); never a note on the order.
+     *
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<int, array<string, mixed>> the same rows + exec_qty (?float), exec_boq_code (?string), exec_hint (string)
+     */
+    public static function withMaterialExec(array $materials, array $boqItems, string $woType, ?MaterialLinkRepository $links = null, int $priceYear = 2026): array
+    {
+        $boqQty = [];
+        foreach ($boqItems as $b) {
+            $c = strtoupper(trim((string)($b['item_code'] ?? '')));
+            $boqQty[$c] = round(($boqQty[$c] ?? 0.0) + (float)($b['quantity'] ?? 0), 3);
+        }
+        $keysOf = static function (string $norm) use ($links, $woType, $priceYear): array {
+            if ($links !== null && self::$useMaterialLinks) {
+                $db = [];
+                foreach ($links->findActiveLinks($norm, $priceYear, $woType) as $dl) {
+                    $mult = (float)($dl['qty_multiplier'] ?? 1.0);
+                    $db[] = ['item' => strtoupper(trim((string)$dl['item_code'])), 'mult' => $mult > 0 ? $mult : 1.0];
+                }
+                if ($db !== []) {
+                    return $db;
+                }
+            }
+            $map = self::MATERIAL_TO_BOQ_MAP[$norm] ?? null;
+            if ($map === null || in_array($woType, $map['exclude_wo_types'] ?? [], true)) {
+                return [];
+            }
+            return [['item' => $map['boq_code'], 'mult' => 1.0]];
+        };
+        $keys = [];
+        $itemOwners = [];
+        foreach ($materials as $i => $m) {
+            $norm = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+            $keys[$i] = $norm === '' ? [] : $keysOf($norm);
+            foreach ($keys[$i] as $k) {
+                $itemOwners[$k['item']][$norm] = true;
+            }
+        }
+        foreach ($materials as $i => $m) {
+            $m['exec_qty'] = null;
+            $m['exec_boq_code'] = null;
+            $k = $keys[$i];
+            if ($k === []) {
+                $m['exec_hint'] = '';
+                self::logUnmappedMaterial((string)($m['material_code'] ?? ''), 'مادة بدون ربط في جدول المفاتيح');
+            } elseif (count($k) > 1) {
+                $m['exec_hint'] = '';
+                self::logUnmappedMaterial((string)($m['material_code'] ?? ''), 'مادة مربوطة بأكتر من بند في جدول المفاتيح ('
+                    . implode('، ', array_column($k, 'item')) . ')');
+            } elseif (count($itemOwners[$k[0]['item']]) > 1) {
+                $m['exec_boq_code'] = $k[0]['item'];
+                $m['exec_hint'] = 'البند ' . $k[0]['item'] . ' مربوط بأكتر من مادة على الأمر (' . implode('، ', array_keys($itemOwners[$k[0]['item']])) . ') — كميته المحصورة ما بتتقسمش';
+            } elseif (!isset($boqQty[$k[0]['item']])) {
+                $m['exec_boq_code'] = $k[0]['item'];
+                $m['exec_hint'] = 'البند ' . $k[0]['item'] . ' مش موجود في الحصر';
+            } else {
+                $m['exec_boq_code'] = $k[0]['item'];
+                $m['exec_qty'] = round($boqQty[$k[0]['item']] / $k[0]['mult'], 3);
+                $m['exec_hint'] = 'من الحصر: البند ' . $k[0]['item'] . ($k[0]['mult'] != 1.0 ? ' ÷ ' . $k[0]['mult'] : '');
+            }
+            $materials[$i] = $m;
+        }
+        return $materials;
+    }
+
+    /** Codes already logged by logUnmappedMaterial in this request (one line per code). */
+    private static array $unmappedLogged = [];
+
+    /**
+     * The developer list of material codes the key table cannot place (owner 2026-12-09: a mapping gap is ours, never a
+     * warning on the order): one error_log line per code and request, «<why>: <code>».
+     */
+    public static function logUnmappedMaterial(string $code, string $why): void
+    {
+        $code = trim($code);
+        if ($code === '' || isset(self::$unmappedLogged[$code])) {
+            return;
+        }
+        self::$unmappedLogged[$code] = true;
+        error_log('MI PRO ' . $why . ': ' . $code);
+    }
+
+    /**
+     * «الفارق / VAR.» of a material row (owner 2026-12-09: «يكفي، في مقارنة أعمدة المواد في نموذج موازنة المواد بـ + أو -»):
+     * EXEC − PLANNED (the UDS «الكمية الفعلية») as a signed number only — «+12», «−5», «0»; no wording. The unit's
+     * decimals: a count unit (CalculationEngine::COUNT_UNITS) whole, anything else 2. Null when either side is not known.
+     *
+     * @return array{value:float,text:string,sign:int}|null
+     */
+    public static function materialVariance(?float $exec, ?float $planned, string $unit = ''): ?array
+    {
+        if ($exec === null || $planned === null) {
+            return null;
+        }
+        $v = round($exec - $planned, 3);
+        if (abs($v) < 0.0005) {
+            return ['value' => 0.0, 'text' => '0', 'sign' => 0];
+        }
+        $whole = in_array(mb_strtoupper(trim($unit)), CalculationEngine::COUNT_UNITS, true) && abs($v - round($v)) < 0.0005;
+        $num = number_format(abs($v), $whole ? 0 : 2, '.', ',');
+        return $v > 0 ? ['value' => $v, 'text' => '+' . $num, 'sign' => 1] : ['value' => $v, 'text' => '−' . $num, 'sign' => -1];
+    }
+
     /**
      * Records engineer feedback (applied / edited / rejected with mandatory short reason)
      * into wo_suggestion_feedback + audit_events, and notifies LearningService if available.

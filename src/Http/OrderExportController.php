@@ -13,6 +13,7 @@ use MiPro\OrderFrameChecks;
 use MiPro\RulesEngine;
 use MiPro\SapRepository;
 use MiPro\SiteQuestionService;
+use MiPro\SmartSuggestionEngine;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
 
@@ -67,7 +68,8 @@ final class OrderExportController
             $binary = ExportService::buildOfficial2026Xlsx(
                 $order,
                 $boqRepo->listByOrder($orderId),
-                $excelParser->listMaterials($orderId),
+                // owner 2026-12-09: the materials sheet prints PLANNED (UDS) + EXEC (from the survey, SmartSuggestionEngine::withMaterialExec)
+                SmartSuggestionEngine::withMaterialExec($excelParser->listMaterials($orderId), $boqRepo->listByOrder($orderId), (string)($order['wo_type'] ?? '')),
                 $rulesEngine->listWarnings($orderId),
                 $woRepo->getStatusLog($orderId),
                 $excelParser->listQtyCalcRows($orderId),
@@ -75,7 +77,8 @@ final class OrderExportController
                 $lifecycleRp->findByOrder($orderId),
                 $trenchCalc->listCalcTrenchRows($orderId),
                 $xlsxDocs['hidden'],
-                $statusBlockers
+                $statusBlockers,
+                ($_GET['issued'] ?? '') === '1' // «كمية المستودع» only when the materials tab toggle is on
             );
             $filename = 'حساب-كميات-وحزمة-MI-PRO-WO-' . $order['wo_number'] . '-v' . (int)($order['version_no'] ?? 1) . '.xlsx';
             $sendXlsxDownload($filename, $binary);
@@ -98,13 +101,16 @@ final class OrderExportController
         }
 
         if ($kind === 'print') {
+            $printBoq = $boqRepo->listByOrder($orderId);
             $printData = [
                 'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
                 'order'     => $order,
-                'boqItems'   => $boqRepo->listByOrder($orderId),
-                'materials'  => $excelParser->listMaterials($orderId),
+                'boqItems'   => $printBoq,
+                'materials'  => SmartSuggestionEngine::withMaterialExec($excelParser->listMaterials($orderId), $printBoq, (string)($order['wo_type'] ?? '')),
                 'trenchRows' => $trenchCalc->listTrenchRows($orderId),
-                'sapMatched' => $sapRepo?->listByWoNumber((string)$order['wo_number']) ?? [],
+                'sapMatched' => SmartSuggestionEngine::withMaterialExec($sapRepo?->listByWoNumber((string)$order['wo_number']) ?? [], $printBoq, (string)($order['wo_type'] ?? '')),
+                // owner 2026-12-09: the final print has PLANNED (UDS) + EXEC; «كمية المستودع» only when the tab's toggle is on
+                'showIssued' => ($_GET['issued'] ?? '') === '1',
                 'warnings'  => $rulesEngine->listWarnings($orderId),
                 'logs'      => $woRepo->getStatusLog($orderId),
                 'lifecycle' => $lifecycleRp->findByOrder($orderId),

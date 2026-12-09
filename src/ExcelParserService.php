@@ -193,6 +193,9 @@ final class ExcelParserService
      * material rules keep working before the real disbursement arrives (`from_estimate` marks it for the messages).
      * When the same code has a real disbursed / returned row (here or in `$also`, e.g. the central SAP movements) the
      * estimate row is left out — the two are never added together. Screens and exports read the stored rows.
+     * A row with no ISSUED (disbursed 0 — no «المستخدم بالموقع» in a warehouse statement) never counts a negative net from
+     * its return alone (executor decision 2026-12-09 #4): with a PLANNED it counts PLANNED, without one it counts 0 — so a
+     * bare return is never D-06 «مرتجع أكبر من المصروف».
      *
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $also
@@ -201,7 +204,7 @@ final class ExcelParserService
     public static function withPlannedEstimate(array $materials, array $also = []): array
     {
         $norm = static fn(array $m): string => ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
-        $moved = static fn(array $m): bool => (float)($m['disbursed_qty'] ?? 0) != 0.0 || (float)($m['returned_qty'] ?? 0) != 0.0;
+        $moved = static fn(array $m): bool => (float)($m['disbursed_qty'] ?? 0) != 0.0;
         $real = [];
         foreach (array_merge($materials, $also) as $m) {
             if (empty($m['from_estimate']) && $moved($m)) {
@@ -218,6 +221,8 @@ final class ExcelParserService
                 $m['disbursed_qty'] = $planned;
                 $m['net_qty'] = $planned;
                 $m['from_estimate'] = true;
+            } elseif (!$moved($m) && (float)($m['net_qty'] ?? 0) < 0) {
+                $m['net_qty'] = 0.0; // no ISSUED: a return alone is not a negative net
             }
             $out[] = $m;
         }
@@ -265,10 +270,10 @@ final class ExcelParserService
             $ins = $this->pdo->prepare("
                 INSERT INTO wo_materials (
                     work_order_id, document_id, material_code, description, unit,
-                    disbursed_qty, returned_qty, net_qty, unit_cost, notes
+                    disbursed_qty, returned_qty, net_qty, planned_qty, unit_cost, notes
                 ) VALUES (
                     :wo_id, :doc_id, :code, :desc, :unit,
-                    :disbursed, :returned, :net, :cost, :notes
+                    :disbursed, :returned, :net, :planned, :cost, :notes
                 )
             ");
 
@@ -281,7 +286,8 @@ final class ExcelParserService
                     ':unit'      => Helpers::strSub($m['unit'], 0, 40),
                     ':disbursed' => $m['disbursed'],
                     ':returned'  => $m['returned'],
-                    ':net'       => round($m['disbursed'] - $m['returned'], 3),
+                    ':net'       => $m['net'],
+                    ':planned'   => $m['planned'] ?? null,
                     ':cost'      => $m['unit_cost'],
                     ':notes'     => $m['notes'] !== '' ? Helpers::strSub($m['notes'], 0, 500) : null,
                 ]);
@@ -361,11 +367,14 @@ final class ExcelParserService
         'desc'      => ['description', 'desc', 'material description', 'short text', 'name',
                         'الوصف', 'وصف', 'وصف المادة', 'البيان', 'بيان'],
         'unit'      => ['unit', 'uom', 'base unit', 'unit of measure', 'الوحدة', 'وحدة', 'وحدة القياس'],
-        // Warehouse (issued) quantity. `uds_actual` is the issued quantity column of the materials-review export
-        // (FIX_PLAN P0-4: the real quantity was landing in "returned").
-        'disbursed' => ['issued', 'issued qty', 'issue qty', 'disbursed', 'disbursed qty', 'uds actual', 'actual',
+        // Warehouse (issued) quantity: «كمية المستودع» = the warehouse statement's «المستخدم بالموقع» (`site_used` in the
+        // materials-review export). Owner 2026-12-09: the UDS «الكمية الفعلية» (`uds_actual`) is NOT a warehouse quantity —
+        // it is the planned quantity (FIX_PLAN P0-4 had put it here; it never lands in "returned" either).
+        'disbursed' => ['issued', 'issued qty', 'issue qty', 'disbursed', 'disbursed qty', 'site used', 'used on site',
                         'qty', 'quantity', 'warehouse qty', 'الكمية', 'الكمية المصروفة', 'مصروف', 'المصروف',
-                        'كمية المستودع', 'الكمية المنصرفة'],
+                        'كمية المستودع', 'الكمية المنصرفة', 'المستخدم بالموقع', 'المستخدم في الموقع'],
+        // UDS «الكمية الفعلية» (YSMS0H9) → wo_materials.planned_qty («الكمية المخططة / PLANNED»)
+        'planned'   => ['uds actual', 'actual', 'الكمية الفعلية', 'الفعلية', 'planned', 'planned qty', 'الكمية المخططة'],
         'returned'  => ['returned', 'returned qty', 'return qty', 'documented returned', 'return',
                         'مرتجع', 'المرتجع', 'الكمية المرتجعة', 'معاد'],
         'cost'      => ['unit cost', 'cost', 'unit price', 'price', 'تكلفة', 'التكلفة', 'تكلفة الوحدة', 'سعر الوحدة', 'السعر'],
@@ -420,7 +429,7 @@ final class ExcelParserService
         return null;
     }
 
-    private static function normalizeHeader(string $cell): string
+    public static function normalizeHeader(string $cell): string
     {
         $c = mb_strtolower(trim(str_replace("\u{FEFF}", '', $cell)), 'UTF-8');
         $c = (string)preg_replace('/[\s_\-\.\/]+/u', ' ', $c);
@@ -438,7 +447,7 @@ final class ExcelParserService
      *   header_row:int,
      *   mapping:array<string,int>,
      *   missing:list<string>,
-     *   rows:list<array{code:string,group:string,description:string,unit:string,disbursed:float,returned:float,unit_cost:?float,notes:string}>,
+     *   rows:list<array{code:string,group:string,description:string,unit:string,disbursed:float,returned:float,planned:?float,unit_cost:?float,notes:string}>,
      *   rejected:list<string>
      * }
      */
@@ -520,13 +529,16 @@ final class ExcelParserService
             }
             $disbursed = $num($cell($row, 'disbursed'));
             $returned = $num($cell($row, 'returned'));
+            // PLANNED: blank / no column = not given (NULL), never 0
+            $plannedRaw = $cell($row, 'planned');
+            $planned = $plannedRaw === '' ? null : $num($plannedRaw);
             $costRaw = $cell($row, 'cost');
             $cost = $costRaw === '' ? null : $num($costRaw); // no cost in source => NULL («ناقصة»), never 0.00
-            if ($disbursed === null || $returned === null || ($costRaw !== '' && $cost === null)) {
+            if ($disbursed === null || $returned === null || ($costRaw !== '' && $cost === null) || ($plannedRaw !== '' && $planned === null)) {
                 $result['rejected'][] = "سطر {$line}: كمية أو تكلفة غير رقمية للمادة {$code}.";
                 continue;
             }
-            if ($disbursed < 0 || $returned < 0 || ($cost !== null && $cost < 0)) {
+            if ($disbursed < 0 || $returned < 0 || ($cost !== null && $cost < 0) || ($planned !== null && $planned < 0)) {
                 $result['rejected'][] = "سطر {$line}: قيمة سالبة للمادة {$code}.";
                 continue;
             }
@@ -538,7 +550,10 @@ final class ExcelParserService
             if ($cost === null) {
                 $notes[] = 'التكلفة ناقصة في ملف المصدر';
             }
-            if ($returned > $disbursed) {
+            if ($disbursed < 0.0005 && $returned >= 0.0005) {
+                // a return with no «المستخدم بالموقع»: ISSUED stays empty, never a negative net (decision 2026-12-09 #4)
+                $notes[] = MaterialScreenFill::NOTE_ISSUED_NONE;
+            } elseif ($returned > $disbursed) {
                 $notes[] = 'تنبيه: المرتجع أكبر من المصروف في ملف المصدر';
             }
             $result['rows'][] = [
@@ -548,6 +563,8 @@ final class ExcelParserService
                 'unit'        => $cell($row, 'unit') ?: 'عدد',
                 'disbursed'   => round($disbursed, 3),
                 'returned'    => round($returned, 3),
+                'net'         => $disbursed < 0.0005 ? 0.0 : round($disbursed - $returned, 3),
+                'planned'     => $planned === null ? null : round($planned, 3),
                 'unit_cost'   => $cost === null ? null : round($cost, 2),
                 'notes'       => implode(' · ', $notes),
             ];

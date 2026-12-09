@@ -21,6 +21,25 @@ use MiPro\TrenchCalcEngine;
             require dirname(__DIR__) . '/partials/frame_header.php';
             ?>
 
+            <?php
+            // owner 2026-12-09: «كمية المستودع» is shown / hidden by its own button (hidden by default, remembered per user in
+            // this browser); when hidden it is not printed either — the final copy has «الفعلية (UDS)» + «المنفذة» + الفارق
+            $matIssuedKey = 'mipro.materials.showIssued.u' . (int)(Auth::user()['id'] ?? 0);
+            ?>
+            <style>
+                #rn061-materials-table:not(.rn061-show-issued) .rn061-col-issued { display: none; }
+            </style>
+            <?php $matMissingSrc = \MiPro\MaterialScreenFill::missingSource($materials); // D-02D: a missing input, not a number ?>
+            <?php if ($matMissingSrc !== []): ?>
+                <div class="alert alert-error" id="mat-missing-doc" style="margin:0 0 0.5rem;">
+                    <strong><?= Security::e(\MiPro\MaterialScreenFill::MISSING_DOC_TITLE) ?></strong> — المواد <?= Security::e(implode('، ', $matMissingSrc)) ?>
+                    من غير «الكمية الفعلية» ولا «المستخدم بالموقع».
+                </div>
+            <?php endif; ?>
+            <div class="no-print" style="margin:0 0 0.4rem;">
+                <button type="button" class="btn btn-secondary btn-sm" id="rn061-issued-toggle" data-key="<?= Security::e($matIssuedKey) ?>"
+                    data-show-label="+ كمية المستودع" data-hide-label="إخفاء كمية المستودع" aria-controls="rn061-materials-table">+ كمية المستودع</button>
+            </div>
             <div class="table-wrap">
                 <table class="rn061-frame-table" id="rn061-materials-table">
                     <thead>
@@ -31,9 +50,9 @@ use MiPro\TrenchCalcEngine;
                             <th>الوصف<br>DESCRIPTION</th>
                             <th style="width:68px;">الوحدة<br>UNIT</th>
                             <th style="width:92px;">الكمية المخططة<br>PLANNED</th>
-                            <th style="width:92px;">كمية المستودع<br>ISSUED</th>
+                            <th style="width:92px;" class="rn061-col-issued">كمية المستودع<br>ISSUED</th>
                             <th style="width:96px;">الكمية المنفذة<br>EXEC.</th>
-                            <th style="width:82px;">الفارق<br>VAR.</th>
+                            <th style="width:110px;" title="<?= Security::e(\MiPro\SmartSuggestionEngine::VAR_TOOLTIP) ?>">الفارق<br>VAR.</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -50,14 +69,17 @@ use MiPro\TrenchCalcEngine;
                                 $cat      = MaterialCatalog::lookup($mCode);
                                 $dispUnit = MaterialCatalog::unitOf($mat);
                                 $grpCode  = $cat['group_code'] ?? '—';
-                                // H3 (RN-061 §4): EXEC comes ONLY from drawing reader (horus-asbuilt-review/1), NEVER from SAP net_qty
+                                // owner 2026-12-09: PLANNED = the UDS «الكمية الفعلية»; ISSUED = the warehouse «المستخدم بالموقع»;
+                                // EXEC = the surveyed BOQ quantity through the material keys (SmartSuggestionEngine::withMaterialExec —
+                                // never SAP net_qty, never a guess: no / ambiguous key = «—» with the reason); VAR = EXEC − PLANNED
                                 $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
-                                $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
-                                $execVal = isset($mat['reader_exec_qty']) && $mat['reader_exec_qty'] !== null && $mat['reader_exec_qty'] !== ''
-                                    ? (float)$mat['reader_exec_qty']
-                                    : (isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null);
-                                $baseRef = ($issued !== null && $issued > 0.0) ? $issued : $planned;
-                                $varVal  = ($execVal !== null && $baseRef !== null) ? round($execVal - $baseRef, 2) : null;
+                                // ISSUED = the warehouse «المستخدم بالموقع» only — no statement = empty «—» (never the UDS «المصروفة»)
+                                $issuedEmpty = \MiPro\MaterialScreenFill::issuedEmpty($mat);
+                                $issued  = !$issuedEmpty && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
+                                $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
+                                $execHint = (string)($mat['exec_hint'] ?? '');
+                                $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
+                                $varVal  = $varRes['value'] ?? null;
                                 $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
                                 $mMark   = $rn061Markers['mat_cells'][$mCode] ?? null;
                                 $mMarkCls = $mMark ? ('rn061-cell-' . $mMark['tone']) : '';
@@ -72,23 +94,19 @@ use MiPro\TrenchCalcEngine;
                                     <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
                                     <td class="<?= $cat === null ? 'rn061-cell-blue' : '' ?>" style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                     <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
-                                    <td class="num" style="text-align:center; background:#F8FAFC;" title="من SAP / كشف الأمر (للقراءة فقط)"><?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?></td>
-                                    <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;">
+                                    <td class="num rn061-col-issued" style="text-align:center; background:#F8FAFC;" title="من بيان المستودع (المستخدم بالموقع) — للقراءة فقط"><?php if ($issued !== null): ?><?= Security::e(number_format($issued, 2)) ?><?php else: ?>—<span class="rn061-cell-note"><?= Security::e(\MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) ?></span><?php endif; ?></td>
+                                    <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;" title="<?= Security::e($execHint) ?>">
                                         <?php if ($execVal !== null): ?>
                                             <strong><?= Security::e(number_format($execVal, 2)) ?></strong>
                                         <?php else: ?>
-                                            <span class="form-hint">لم يُقرأ</span>
+                                            —<?php if ($execHint !== ''): ?><span class="rn061-cell-note"><?= Security::e($execHint) ?></span><?php endif; ?>
                                         <?php endif; ?>
                                         <?php if ($mMark !== null): ?>
                                             <span class="rn061-cell-note"><?= Security::e($mMark['text']) ?></span>
                                         <?php endif; ?>
                                     </td>
                                     <td class="num <?= Security::e($varCls) ?>">
-                                        <?php if ($varVal !== null): ?>
-                                            <?= ($varVal > 0 ? '+' : '') . Security::e(number_format($varVal, 2)) ?>
-                                        <?php else: ?>
-                                            —
-                                        <?php endif; ?>
+                                        <?= $varRes !== null ? Security::e($varRes['text']) : '—' ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
@@ -96,6 +114,34 @@ use MiPro\TrenchCalcEngine;
                     </tbody>
                 </table>
             </div>
+
+            <script>
+            (function () {
+                var btn = document.getElementById('rn061-issued-toggle');
+                var tbl = document.getElementById('rn061-materials-table');
+                if (!btn || !tbl) return;
+                var key = btn.getAttribute('data-key');
+                function show(on) {
+                    tbl.classList.toggle('rn061-show-issued', on);
+                    btn.textContent = on ? btn.getAttribute('data-hide-label') : btn.getAttribute('data-show-label');
+                    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                    // the print / Excel links carry the choice: «كمية المستودع» is printed only when it is shown here
+                    document.querySelectorAll('a[data-issued-aware]').forEach(function (a) {
+                        var u = new URL(a.href, location.href);
+                        if (on) { u.searchParams.set('issued', '1'); } else { u.searchParams.delete('issued'); }
+                        a.href = u.pathname + u.search;
+                    });
+                }
+                var on = false;
+                try { on = localStorage.getItem(key) === '1'; } catch (e) {}
+                show(on);
+                btn.addEventListener('click', function () {
+                    on = !tbl.classList.contains('rn061-show-issued');
+                    try { localStorage.setItem(key, on ? '1' : '0'); } catch (e) {}
+                    show(on);
+                });
+            })();
+            </script>
 
             <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
 

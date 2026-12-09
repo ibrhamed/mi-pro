@@ -46,7 +46,8 @@ final class RulesEngine
 
         $matStmt = $this->pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :id');
         $matStmt->execute([':id' => $workOrderId]);
-        $materials = ExcelParserService::withPlannedEstimate($matStmt->fetchAll()); // م-5: an estimate row counts planned
+        $storedMaterials = $matStmt->fetchAll();
+        $materials = ExcelParserService::withPlannedEstimate($storedMaterials); // م-5: an estimate row counts planned
 
         $qtyStmt = $this->pdo->prepare('SELECT * FROM wo_qty_calc_rows WHERE work_order_id = :id');
         $qtyStmt->execute([':id' => $workOrderId]);
@@ -121,6 +122,13 @@ final class RulesEngine
         }
         if (!$hasSap) {
             $addFinding('D-02B', 'warning', 'صرفية SAP غير مرفقة', 'لم يتم رفع ملف صرفية SAP (Excel/CSV) للتحقق من المواد المصروفة.', 10);
+        }
+        // D-02D (قرار المنفّذ 2026-12-09 بند 1): مادة على الأمر من غير أي مصدر لكميتها — لا «الكمية الفعلية» من موازنة مواد
+        // UDS (YSMS0H9) ولا «المستخدم بالموقع» من بيان المستودع. مدخل ناقص (مستند)، مش رقم: مانع لحد ما المستند يترفق.
+        $missingMatSrc = MaterialScreenFill::missingSource($storedMaterials);
+        if ($missingMatSrc !== []) {
+            $addFinding('D-02D', 'error', MaterialScreenFill::MISSING_DOC_TITLE,
+                'المواد ' . implode('، ', $missingMatSrc) . ' من غير «الكمية الفعلية» (موازنة مواد UDS — YSMS0H9) ولا «المستخدم بالموقع» (بيان المستودع). ارفق المستند الناقص.', 10);
         }
         // D-02C («نموذج حساب الكميات غير مرفق») ملغاة بقرار RN-027 بند 1 / RN-028: نموذج حساب الكميات مخرج النظام
         // (من جدول مقاطع الحفر)، مش مدخل — ما بيتقيّمش خالص. النموذج المرفوع (لو فيه) مصدر مقارنة بس (D-05 / الاختلافات).
@@ -277,15 +285,9 @@ final class RulesEngine
                     12
                 );
             }
-            if ($boqItems === []) {
-                $addFinding(
-                    'D-06A',
-                    'warning',
-                    'مواد SAP مسجلة بدون بنود أعمال',
-                    'تم استيراد مواد من SAP ولكن لم يتم ربطها ببنود في بيان الأعمال بعد.',
-                    5
-                );
-            }
+            // D-06A («مواد SAP مسجلة بدون بنود أعمال») اتشالت بقرار المالك 2026-12-09: «ازاي مادة مالهاش بند في المقايسة؟
+            // كل مادة ليها بند تنفيذ في العقد الموحد» — مادة من غير ربط = فجوة في جدول المفاتيح عندنا (سجل المطوّر:
+            // SmartSuggestionEngine::logUnmappedMaterial)، مش ملاحظة على الأمر.
         }
 
         $woType = trim((string)$order['wo_type']);
@@ -555,89 +557,10 @@ final class RulesEngine
         }
 
         // -----------------------------------------------------------------
-        // D-12: موازنة المواد مقابل بنود التنفيذ (فحص نسبة 0.5–1.5 + سماحية الكابل)
+        // D-12A / D-12B (المنفذ مقابل المصروف/المخطط، ونسبة 0.5–1.5): اتشالت بقرار المالك 2026-12-09 («يكفي، في مقارنة
+        // أعمدة المواد في نموذج موازنة المواد بـ + أو -»؛ «المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط»). فرق
+        // أعمدة المواد مش ملاحظة — بيظهر بس كإشارة + / − في عمود الفارق (VAR) في تبويب المواد والطباعة والـ Excel.
         // -----------------------------------------------------------------
-        if ($materials !== [] && $boqItems !== []) {
-            $matNetByNorm = [];
-            $ratioAlerts = [];
-            foreach ($materials as $m) {
-                $normMc = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
-                if ($normMc === '') {
-                    continue;
-                }
-                $netVal = (float)($m['net_qty'] ?? 0);
-                $matNetByNorm[$normMc] = ($matNetByNorm[$normMc] ?? 0.0) + $netVal;
-
-                // Support explicit executed/actual annotation in material notes (e.g. "منفذ=7" or "actual=7")
-                $mNotes = (string)($m['notes'] ?? '');
-                if ($netVal > 0 && preg_match('/(?:منفذ|actual|executed)\s*[:=]\s*(\d+(?:\.\d+)?)/iu', $mNotes, $em)) {
-                    $execVal = (float)$em[1];
-                    $ratio = $execVal / $netVal;
-                    if ($ratio < 0.5 || $ratio > 1.5) {
-                        $ratioAlerts[] = sprintf('%s (منفذ %.1f / مخطط %.1f = نسبة %.2f)', $normMc, $execVal, $netVal, $ratio);
-                    }
-                }
-            }
-
-            $overExecuted = [];
-            foreach (SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP as $mcKey => $mapInfo) {
-                $mcStr = (string)$mcKey;
-                $boqCode = $mapInfo['boq_code'];
-                if (!isset($matNetByNorm[$mcStr]) || !isset($boqQtyByCode[$boqCode])) {
-                    continue;
-                }
-                $sapNet = $matNetByNorm[$mcStr];
-                $boqQ = $boqQtyByCode[$boqCode];
-                if ($sapNet <= 0 || $boqQ <= 0) {
-                    continue;
-                }
-                // For shared BOQ codes like 305020402, sum all mapped SAP materials targeting the same BOQ code
-                $combinedSapNet = 0.0;
-                foreach (SmartSuggestionEngine::MATERIAL_TO_BOQ_MAP as $mc2 => $info2) {
-                    if ($info2['boq_code'] === $boqCode && isset($matNetByNorm[(string)$mc2])) {
-                        $combinedSapNet += $matNetByNorm[(string)$mc2];
-                    }
-                }
-                if ($combinedSapNet <= 0) {
-                    continue;
-                }
-                if ($boqQ > ($combinedSapNet * 1.01) && !isset($overExecuted[$boqCode])) {
-                    $diff = round($boqQ - $combinedSapNet, 2);
-                    $overExecuted[$boqCode] = "{$boqCode} (منفذ {$boqQ} > مصروف {$combinedSapNet}، عجز +{$diff})";
-                }
-                $ratio = $boqQ / $combinedSapNet;
-                if (($ratio < 0.5 || $ratio > 1.5) && !isset($ratioAlerts[$boqCode])) {
-                    $ratioAlerts[$boqCode] = sprintf('%s (منفذ %.1f / مصروف %.1f = نسبة %.2f)', $boqCode, $boqQ, $combinedSapNet, $ratio);
-                }
-            }
-
-            // RN-027 بند 2 / RN-045: before the UDS modification is approved (the materials-settlement stage is not open)
-            // the material balance is information under «المواد» — not blocking, not an exception; it blocks only from
-            // the settlement stage on (self::materialsSettlementOpen)
-            $settleOpen = self::materialsSettlementOpen($order);
-            if ($overExecuted !== []) {
-                $addFinding(
-                    'D-12A',
-                    $settleOpen ? 'error' : 'info',
-                    'كمية منفذة تتجاوز المصروف بالمستودع (يلزم سند صرف أو مراجعة السماحية)',
-                    'تتجاوز بنود بيان الأعمال كميات المواد المصروفة في: ' . implode('، ', array_values($overExecuted)) . '. '
-                        . ($settleOpen ? 'راجع مستند صرف المستودع وتأكد من عدم إدراج السماحية داخل بند تمديد الكابل (الدليل الإرشادي §6).'
-                            : 'بيتسوّى بعد اعتماد تعديل المقايسة (تسوية المواد).'),
-                    $settleOpen ? 6 : 0
-                );
-            }
-            if ($ratioAlerts !== []) {
-                $addFinding(
-                    'D-12B',
-                    $settleOpen ? 'error' : 'info',
-                    'نسبة المنفذ إلى المخطط/المصروف خارج النطاق النظامي (0.5–1.5)',
-                    'مواد/بنود خارج نطاق الموازنة المقبول (0.5–1.5): ' . implode('، ', array_values($ratioAlerts)) . '. '
-                        . ($settleOpen ? 'يلزم مبرر خطي أو مستند إرجاع للمستودع قبل التسليم.' : 'بيتسوّى بعد اعتماد تعديل المقايسة (تسوية المواد).'),
-                    $settleOpen ? 6 : 0
-                );
-            }
-        }
-
         // -----------------------------------------------------------------
         // D-13: كشف المرفقات المكررة وتصاريح الحفر المكررة داخل الحزمة
         // -----------------------------------------------------------------
@@ -979,6 +902,7 @@ final class RulesEngine
         $hasLocation = trim((string)($order['location'] ?? '')) !== '';
         $hasSketch   = in_array('sketch', $docTypes, true);
         $hasSap      = in_array('sap_excel', $docTypes, true) || $materials !== [];
+        $missingMat  = MaterialScreenFill::missingSource($materials); // D-02D: a material with no quantity source
         $hasQty      = in_array('qty_calc_excel', $docTypes, true) || $qtyRows !== [];
         $hasBoq      = $boqItems !== [];
         // RN-027 بند 1 / RN-028: the quantities sheet is a system output (from the trench table); for an order with no
@@ -1001,8 +925,8 @@ final class RulesEngine
             [
                 'name'        => 'صرفية المواد (SAP)',
                 'requirement' => 'مشروط',
-                'status'      => $hasSap ? 'مكتملة' : 'بانتظار الإرفاق',
-                'class'       => $hasSap ? 'badge-approved' : 'badge-review',
+                'status'      => $missingMat !== [] ? MaterialScreenFill::MISSING_DOC_TITLE : ($hasSap ? 'مكتملة' : 'بانتظار الإرفاق'),
+                'class'       => $missingMat !== [] ? 'badge-error' : ($hasSap ? 'badge-approved' : 'badge-review'),
             ],
             $hasTrenchWork ? [
                 'name'        => 'جداول حصر الكميات',
@@ -1613,32 +1537,8 @@ final class RulesEngine
             $addFinding('V-30', 'error', 'بنود متنافية مع عقد الأمر أو نوعه', implode(' · ', $v30Errors), 15);
         }
 
-        // V-31: المرتجع المتوقع غير المسجل — RN-027 بند 2: قبل اعتماد تعديل المقايسة (مرحلة التسوية مش مفتوحة) معلومة بس
-        // تحت «المواد» (ما بتمنعش وما بتظهرش في الاستثناءات)، ومانعة لـ 155 من مرحلة التسوية وبعدها بس
-        if ($sapMatUnreturned !== []) {
-            if (self::materialsSettlementOpen($order)) {
-                $addFinding(
-                    'V-31',
-                    'error',
-                    'مرتجع مواد متوقع غير مسجل في SAP (يمنع التسليم 155)',
-                    'كمية المواد المصروفة تفوق المنفذ دون تسجيل مرتجع: ' . implode('، ', array_slice($sapMatUnreturned, 0, 4)) . '.',
-                    5
-                );
-            } else {
-                $v31Parts = [];
-                foreach (array_slice($sapMatReturnQty, 0, 4, true) as $v31Mc => $v31Qty) {
-                    $v31Parts[] = rtrim(rtrim(number_format((float)$v31Qty, 2, '.', ''), '0'), '.') . " ({$v31Mc})";
-                }
-                $addFinding(
-                    'V-31',
-                    'info',
-                    'مرتجع مواد متوقع (بيتسوّى بعد اعتماد تعديل المقايسة)',
-                    'مرتجع متوقع ' . implode('، ', $v31Parts) . '. بيتسوّى بعد اعتماد تعديل المقايسة',
-                    0
-                );
-            }
-        }
-
+        // V-31 (المرتجع المتوقع = المصروف/المخطط − المنفذ): اتشالت بقرار المالك 2026-12-09 — فرق أعمدة المواد بيظهر بس
+        // كإشارة + / − في عمود الفارق (VAR)، مش ملاحظة ولا مانع. $sapMatUnreturned لسه بيتحسب (مش بيطلع ملاحظة).
         // V-32: نسبة الاستشاري إلى المقاول مقابل المتوسط التاريخي لنوع الأمر (type_stats)
         $cTot = (float)($order['contractor_total'] ?? 0);
         $sTot = (float)($order['consultant_total'] ?? 0);

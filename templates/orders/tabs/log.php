@@ -51,10 +51,23 @@ $lcNum = ' inputmode="decimal"';
                 <div class="form-hint" id="delivery-files" style="margin-bottom:0.65rem;">
                     <strong>ملفات التسليم (v<?= Security::e($versionNo) ?><?= $isLocked ? '' : ' — مسودة' ?>):</strong>
                     <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/full-pack')) ?>" target="_blank" rel="noopener">النموذج الرسمي</a>
-                    · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
-                    · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
+                    · <a class="action-link" data-issued-aware href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/xlsx')) ?>">Excel</a>
+                    · <a class="action-link" data-issued-aware href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/print')) ?>" target="_blank" rel="noopener">PDF</a>
                     · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/form155')) ?>" target="_blank" rel="noopener">معاينة 155</a>
                 </div>
+                <script>
+                // owner 2026-12-09: Excel / PDF print «كمية المستودع» only when the materials tab's toggle is on (same key as tabs/materials.php)
+                (function () {
+                    var on = false;
+                    try { on = localStorage.getItem(<?= json_encode('mipro.materials.showIssued.u' . (int)(\MiPro\Auth::user()['id'] ?? 0)) ?>) === '1'; } catch (e) {}
+                    if (!on) return;
+                    document.querySelectorAll('a[data-issued-aware]').forEach(function (a) {
+                        var u = new URL(a.href, location.href);
+                        u.searchParams.set('issued', '1');
+                        a.href = u.pathname + u.search;
+                    });
+                })();
+                </script>
 
                 <div class="table-wrap">
                     <table class="table rn040-compact-table">
