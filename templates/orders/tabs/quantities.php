@@ -532,8 +532,8 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                         <input class="input" type="text" name="station_no" value="<?= Security::e((string)($order['station_no'] ?? '')) ?>" dir="ltr" placeholder="مثال: 45133">
                     </div>
                     <div class="form-group">
-                        <label class="form-label">اسم المشروع</label>
-                        <input class="input" type="text" name="project_name" value="<?= Security::e((string)($order['project_name'] ?? '')) ?>" placeholder="اسم المشروع...">
+                        <label class="form-label">وصف أمر العمل <span class="form-hint">(بيتكتب في خانة «اسم المشروع» في نموذج الحفريات)</span></label>
+                        <input class="input" type="text" name="project_name" value="<?= Security::e((string)($order['project_name'] ?? '')) ?>" placeholder="مثلاً: حفريات بطول 2م">
                     </div>
                     <div class="form-group">
                         <label class="form-label">الحي / الموقع</label>
