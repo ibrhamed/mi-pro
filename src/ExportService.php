@@ -158,10 +158,11 @@ final class ExportService
                 $exec ?? '—',
                 $var === null ? '—' : $var['text'], // signed only («+12» / «−5» / «0»), header note: VAR_TOOLTIP
             ], $withIssued ? (MaterialScreenFill::issuedEmpty($m) // ISSUED = the warehouse «المستخدم بالموقع» only
-                ? ['— ' . MaterialScreenFill::ISSUED_EMPTY_REASON, (float)$m['returned_qty'], '—']
+                ? ['—', (float)$m['returned_qty'], '—'] // a number or «—» only (owner 2026-12-09); the reason is in «ملاحظات»
                 : [(float)$m['disbursed_qty'], (float)$m['returned_qty'], (float)$m['net_qty']]) : [], [
                 $m['unit_cost'] === null ? 'ناقصة' : (float)$m['unit_cost'],
-                (string)($m['notes'] ?? '') . ($exec === null && (string)($m['exec_hint'] ?? '') !== '' ? ' · المنفذة: ' . $m['exec_hint'] : ''),
+                (string)($m['notes'] ?? '') . ($exec === null && (string)($m['exec_hint'] ?? '') !== '' ? ' · المنفذة: ' . $m['exec_hint'] : '')
+                    . ($withIssued && MaterialScreenFill::issuedEmpty($m) ? ' · كمية المستودع: مفيش «المستخدم بالموقع» من بيان المستودع' : ''),
             ]);
         }
 
