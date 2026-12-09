@@ -770,10 +770,8 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
             <?php if ($isLocked): ?>
                 <a class="btn btn-primary btn-block" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=log#delivery-files')) ?>">نزّل ملفات التسليم</a>
             <?php elseif ($boqItems === [] && Auth::can('orders.edit')): ?>
-                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/auto-prepare')) ?>" style="margin:0;">
-                    <?= Security::csrfField() ?>
-                    <button type="submit" class="btn btn-primary btn-block">جهّز المقايسة</button>
-                </form>
+                <!-- ق-ز: زرار البناء الواحد «جهّز المقايسة» (بالمرفقات منها، ومن غير مرفقات بالسيناريو) -->
+                <?php $buildBoqWide = false; require dirname(__DIR__) . '/partials/build_boq_form.php'; ?>
             <?php elseif (Auth::can('orders.approve')): ?>
                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/status')) ?>" style="margin:0;">
                     <?= Security::csrfField() ?>

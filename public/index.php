@@ -462,6 +462,24 @@ $autoPrepareRun = static function (int $orderId, int $parsedDocs = 0) use ($prep
         return $res;
     };
 };
+// ق-ز (owner register 2026-12-09, ROADMAP أ2, MASTER_PROMPT «قاعدة البساطة»): the scenario half of the ONE build button
+// «جهّز المقايسة» (POST /orders/{id}/auto-prepare, used when the order has no attachment) and of the old
+// POST /orders/{id}/scenario/apply (kept as an alias). 1.11: no guessed scenario / length / cable count; previewed (spec A9).
+$scenarioBuild = static function (int $orderId, array $order, string $back) use ($guardedBoqAction, $postNumber, $smartEngine, $trenchCalc, $rulesEngine, $currentUser): array {
+    $scenario = trim((string)($_POST['scenario'] ?? ''));
+    $scLen = $postNumber('length_m', 'طول المسار (م)', $back);
+    $scCables = $postNumber('cables', 'عدد الكابلات', $back, null, false, true);
+    $postNumber('protected_width', 'عرض الشارع المصان (م)', $back);
+    if (!isset(SmartSuggestionEngine::SCENARIO_PRESETS[$scenario]) || $scLen === null || $scLen <= 0 || $scCables === null || $scCables < 1) {
+        // 1.11: no guessed scenario / length / cable count — the user states them (or the type dictionary preselects the scenario)
+        Security::flash('error', 'اختر سيناريو أمر العمل وأدخل طول المسار وعدد الكابلات — لا يبني النظام مقايسة بقيم افتراضية.');
+        Helpers::redirect($back);
+    }
+    $res = $guardedBoqAction('scenario.apply', $orderId, $back,
+        static fn() => $smartEngine->applyScenarioPreset($order, $scenario, $_POST, $trenchCalc, $currentUser['id'], Auth::role()));
+    $rulesEngine->evaluate($orderId);
+    return $res;
+};
 
 // Delegated Dashboard, /today, /health & /reports/daily-brief Controller
 if (\MiPro\Http\DashboardController::handle($routePath, $method, $pdo, $dashRepo, $woRepo, $rootDir, $renderPage, $sendXlsxDownload)) {
@@ -1499,6 +1517,17 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التجهيز.');
         Helpers::redirect('/orders/' . $orderId);
     }
+    // ق-ز (owner register 2026-12-09, ROADMAP أ2): ONE build button «جهّز المقايسة». With attachments it builds from them
+    // (below); an order with no attachment (the same test the page uses to show the scenario fields, 1.11 #8) falls back
+    // to the scenario build. The preview's confirmation posts back here and takes the same branch.
+    if ($docRepo->listByOrder($orderId) === []) {
+        $res = $scenarioBuild($orderId, $order, '/orders/' . $orderId . '?tab=review');
+        Security::flash(
+            'success',
+            "جهّز المقايسة بالسيناريو (الأمر مالوش مرفقات): {$res['trench_items']} بنود حفريات وإعادة + {$res['work_items']} بنود كابلات واختبارات ومختبر — راجعها وأكّدها من المراجعة السريعة."
+        );
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     // spec §3-6: the pending documents are read first (inputs, outside the guard), then the BOQ build is previewed /
     // confirmed as ONE transaction (G4: no half-done preparation)
     $parsedDocs = $prepService->parsePendingDocuments($orderId);
@@ -1518,7 +1547,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     Security::flash(
         'success',
         sprintf(
-            'اكتمل التجهيز التلقائي السريع: %d مستندات مقروءة، %d صفوف حفرية من الكروكي، %d بنود حفريات، %d بنود حصر، %d بنود فنية مستنتجة من المرفقات — الجاهزية %d%%%s.',
+            'جهّز المقايسة من المرفقات — اكتمل التجهيز التلقائي السريع: %d مستندات مقروءة، %d صفوف حفرية من الكروكي، %d بنود حفريات، %d بنود حصر، %d بنود فنية مستنتجة من المرفقات — الجاهزية %d%%%s.',
             $res['parsed_docs'],
             (int)($res['ocr_trenches'] ?? 0),
             $res['trench_items'],
@@ -3498,18 +3527,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/scenario/apply$#', $rou
         Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
-    $scenario = trim((string)($_POST['scenario'] ?? ''));
-    $scLen = $postNumber('length_m', 'طول المسار (م)', '/orders/' . $orderId . '?tab=quantities');
-    $scCables = $postNumber('cables', 'عدد الكابلات', '/orders/' . $orderId . '?tab=quantities', null, false, true);
-    $postNumber('protected_width', 'عرض الشارع المصان (م)', '/orders/' . $orderId . '?tab=quantities');
-    if (!isset(SmartSuggestionEngine::SCENARIO_PRESETS[$scenario]) || $scLen === null || $scLen <= 0 || $scCables === null || $scCables < 1) {
-        // 1.11: no guessed scenario / length / cable count — the user states them (or the type dictionary preselects the scenario)
-        Security::flash('error', 'اختر سيناريو أمر العمل وأدخل طول المسار وعدد الكابلات — لا يبني النظام مقايسة بقيم افتراضية.');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
-    }
-    $res = $guardedBoqAction('scenario.apply', $orderId, '/orders/' . $orderId . '?tab=quantities', // spec A9: previewed
-        static fn() => $smartEngine->applyScenarioPreset($order, $scenario, $_POST, $trenchCalc, $currentUser['id'], Auth::role()));
-    $rulesEngine->evaluate($orderId);
+    // ق-ز: an alias of the scenario half of «جهّز المقايسة» (old links / forms keep working; the page posts /auto-prepare)
+    $res = $scenarioBuild($orderId, $order, '/orders/' . $orderId . '?tab=quantities');
     Security::flash(
         'success',
         "تم بناء المقايسة تلقائياً بقالب السيناريو الذكي: {$res['trench_items']} بنود حفريات وإعادة + {$res['work_items']} بنود كابلات واختبارات ومختبر — راجعها وأكّدها من المراجعة السريعة."

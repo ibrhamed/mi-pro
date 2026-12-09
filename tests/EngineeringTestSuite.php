@@ -1275,18 +1275,63 @@ assertTrue($oiQ['code'] === 200 && !str_contains($oiQ['body'], 'name="wo_type"')
     && substr_count($oiQ['body'], '(من أولاب)') >= 2 && str_contains($oiQ['body'], 'المصدر: أولاب (OLAP)'),
     '1.11 #7: order 172 header (type, contract, OLAP delivery date) read-only with its source — not posted');
 // #8 quick generator: only for an order without attachments; scenario from the type dictionary; no guessed values
-assertTrue(!str_contains($oiQ['body'], '/scenario/apply'), '1.11 #8: the quick generator is hidden on an order with attachments (172)');
+// ق-ز: the generator is part of the ONE button «جهّز المقايسة» (partials/build_boq_form.php) — its scenario fields are
+// never on an order with attachments
+$oiR172 = hReq($baseUrl . '/orders/172?tab=review', $oiCk);
+assertTrue(!str_contains($oiQ['body'], '/scenario/apply') && !str_contains($oiQ['body'], 'name="scenario"') && !str_contains($oiR172['body'], 'name="scenario"'),
+    '1.11 #8: the quick generator is hidden on an order with attachments (172)');
 $oiTs = $woRepo->typeScenario('402');
 assertTrue($oiTs !== null && $oiTs['scenario'] === 'lv_service_402' && $woRepo->typeScenario('430') === null && isset(SmartSuggestionEngine::SCENARIO_PRESETS[$oiTs['scenario']]),
     '1.11 #8: type 402 → scenario lv_service_402 from olap_wo_types; 430 (conflict) has none');
 $oiWo = $woRepo->create(['wo_number' => '2026777802', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار 1.11'], $adminId);
-$oiQ2 = hReq($baseUrl . '/orders/' . $oiWo . '?tab=quantities', $oiCk);
+// ق-ز: on an empty BOQ the scenario fields sit in the review tab's one button «جهّز المقايسة» (posts /auto-prepare);
+// the old /scenario/apply stays an alias — both refuse an empty scenario and build nothing
+$oiQ2 = hReq($baseUrl . '/orders/' . $oiWo . '?tab=review', $oiCk);
 $oiApply = hReq($baseUrl . '/orders/' . $oiWo . '/scenario/apply', $oiCk, ['_csrf_token' => $oiCsrf($oiQ2['body']), 'scenario' => '', 'street_layer' => 'ترابي', 'length_m' => '', 'cables' => '']);
+$oiApply2 = hReq($baseUrl . '/orders/' . $oiWo . '/auto-prepare', $oiCk, ['_csrf_token' => $oiCsrf($oiQ2['body']), 'scenario' => '', 'street_layer' => 'ترابي', 'length_m' => '', 'cables' => '']);
 $oiTr = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = ' . $oiWo)->fetchColumn();
-assertTrue(str_contains($oiQ2['body'], '/scenario/apply') && preg_match('/<option value="lv_service_402"\s+selected>/u', $oiQ2['body']) === 1
+assertTrue(str_contains($oiQ2['body'], 'action="/orders/' . $oiWo . '/auto-prepare"') && str_contains($oiQ2['body'], 'name="scenario"')
+    && preg_match('/<option value="lv_service_402"\s+selected>/u', $oiQ2['body']) === 1
     && str_contains($oiQ2['body'], 'name="length_m" value=""') && !str_contains($oiQ2['body'], 'value="120"')
-    && $oiApply['code'] === 302 && $oiTr === 0,
-    '1.11 #8: generator on an order without attachments preselects the dictionary scenario, no default length / cables; an empty scenario builds nothing');
+    && $oiApply['code'] === 302 && $oiApply2['code'] === 302 && $oiTr === 0,
+    '1.11 #8: generator on an order without attachments preselects the dictionary scenario, no default length / cables; an empty scenario builds nothing (/auto-prepare and the /scenario/apply alias)');
+
+// --- ق-ز (owner register 2026-12-09, ROADMAP أ2, MASTER_PROMPT «قاعدة البساطة»): ONE build button «جهّز المقايسة».
+//     With attachments /auto-prepare builds from them; with none it falls back to the scenario; the flash names the path.
+$qzBtn = static fn(string $body): int => substr_count($body, '>جهّز المقايسة</button>');
+$qzOld = static fn(string $body): bool => str_contains($body, 'ابنِ المقايسة فوراً');
+$qzScRows = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$wo} AND notes LIKE 'قالب سيناريو ذكي%'")->fetchColumn();
+$qzBoq = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$wo}")->fetchColumn();
+// (a) no attachment, empty BOQ: one button on the whole order page (review), none on the quantities tab, no old label
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026777821', '2026777822')")->execute();
+$qzWo = $woRepo->create(['wo_number' => '2026777821', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار ق-ز'], $adminId);
+$qzR = hReq($baseUrl . '/orders/' . $qzWo . '?tab=review', $oiCk);
+$qzQ = hReq($baseUrl . '/orders/' . $qzWo . '?tab=quantities', $oiCk);
+assertTrue($qzBtn($qzR['body']) === 1 && $qzBtn($qzQ['body']) === 0 && !$qzOld($qzR['body']) && !$qzOld($qzQ['body'])
+    && substr_count($qzR['body'] . $qzQ['body'], 'id="build-boq"') === 1,
+    'ق-ز: an order without attachments shows ONE «جهّز المقايسة» (review tab, with the scenario fields) and no «ابنِ المقايسة فوراً» (' . json_encode([$qzBtn($qzR['body']), $qzBtn($qzQ['body'])]) . ')');
+// (b) no attachment: /auto-prepare previews and runs the SCENARIO build; the flash says so
+$qzPost = ['_csrf_token' => $oiCsrf($qzR['body']), 'scenario' => 'lv_service_402', 'street_layer' => 'ترابي', 'length_m' => '30', 'cables' => '1', 'protected_width' => ''];
+$qzPv = hReq($baseUrl . '/orders/' . $qzWo . '/auto-prepare', $oiCk, $qzPost);
+$qzRun = hReqConfirm($baseUrl . '/orders/' . $qzWo . '/auto-prepare', $oiCk, $qzPost);
+$qzAfter = hReq($baseUrl . '/orders/' . $qzWo . '?tab=review', $oiCk);
+$qzQ2 = hReq($baseUrl . '/orders/' . $qzWo . '?tab=quantities', $oiCk);
+assertTrue($qzPv['code'] === 200 && str_contains($qzPv['body'], BoqChangeGuard::ACTION_LABELS['scenario.apply']) && str_contains($qzPv['body'], 'action="/orders/' . $qzWo . '/auto-prepare"')
+    && $qzRun['code'] === 302 && $qzScRows($qzWo) === 1 && $qzBoq($qzWo) > 0 && str_contains($qzAfter['body'], 'جهّز المقايسة بالسيناريو')
+    && $qzBtn($qzAfter['body']) + $qzBtn($qzQ2['body']) === 1,
+    'ق-ز: no attachment → «جهّز المقايسة» runs the scenario build (preview «' . BoqChangeGuard::ACTION_LABELS['scenario.apply'] . '», confirm on /auto-prepare, flash «بالسيناريو»); still one button after (' . json_encode([$qzPv['code'], $qzRun['code'], $qzScRows($qzWo), $qzBoq($qzWo)]) . ')');
+// (c) with an attachment: one button, no scenario field, and /auto-prepare takes the ATTACHMENTS path (never the scenario)
+$qzWo2 = $woRepo->create(['wo_number' => '2026777822', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار ق-ز مرفقات'], $adminId);
+$pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'other', 'qz_note.pdf', 'qz_note.pdf', 'application/pdf', 1, 'parsed', :u)")
+    ->execute([':wo' => $qzWo2, ':u' => $adminId]);
+$qzR2 = hReq($baseUrl . '/orders/' . $qzWo2 . '?tab=review', $oiCk);
+$qzQ3 = hReq($baseUrl . '/orders/' . $qzWo2 . '?tab=quantities', $oiCk);
+$qzPv2 = hReq($baseUrl . '/orders/' . $qzWo2 . '/auto-prepare', $oiCk, $qzPost);
+assertTrue($qzBtn($qzR2['body']) + $qzBtn($qzQ3['body']) === 1 && !str_contains($qzR2['body'] . $qzQ3['body'], 'name="scenario"')
+    && $qzPv2['code'] === 200 && str_contains($qzPv2['body'], BoqChangeGuard::ACTION_LABELS['auto-prepare']) && !str_contains($qzPv2['body'], BoqChangeGuard::ACTION_LABELS['scenario.apply'])
+    && $qzScRows($qzWo2) === 0,
+    'ق-ز: an order with attachments → one «جهّز المقايسة» without scenario fields; /auto-prepare previews «' . BoqChangeGuard::ACTION_LABELS['auto-prepare'] . '» (attachments), never the scenario (' . json_encode([$qzPv2['code'], $qzScRows($qzWo2)]) . ')');
+echo "PASS [Suite AG-QZ - ق-ز one build button]: one «جهّز المقايسة» on the order; with attachments it builds from them, without them it falls back to the scenario and says so; /scenario/apply stays an alias.\n";
 // #17 allowance: owner rule 5 m per LV joint, no per-order input
 $oiRv = hReq($baseUrl . '/orders/' . $oiWo . '?tab=review', $oiCk);
 $oiAllow = SmartSuggestionEngine::computeCableAllowances([], [], SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M);

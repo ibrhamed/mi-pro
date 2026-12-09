@@ -151,8 +151,11 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
 
             <!-- Creative One-Click Smart Scenario BOQ Builder (بناء مقايسة كاملة بضغطة واحدة) -->
             <!-- 1.11 (USER_INPUT_AUDIT #8): only for an order WITHOUT attachments (with attachments the BOQ comes from them);
-                 scenario preselected from the type dictionary, no guessed length / cables -->
-            <?php if (!$isLocked && Auth::can('orders.edit') && $documents === []): ?>
+                 scenario preselected from the type dictionary, no guessed length / cables.
+                 ق-ز (owner register 2026-12-09): the same ONE button «جهّز المقايسة» (partials/build_boq_form.php →
+                 /auto-prepare, which falls back to the scenario with no attachment). On an empty BOQ it lives in the review
+                 tab (the one primary button), so here it is shown only once the BOQ has lines — never two copies. -->
+            <?php if (!$isLocked && Auth::can('orders.edit') && $documents === [] && $boqItems !== []): ?>
                 <div class="sub-card" style="border-right:4px solid var(--brand); background:var(--brand-soft, #e4f2ee);">
                     <div class="section-toolbar" style="margin-bottom:0.65rem;">
                         <div>
@@ -160,46 +163,7 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                             <span class="form-hint">اختر سيناريو أمر العمل وأدخل الطول وعدد الكابلات فقط — يبني النظام الحفريات والإعادات وتمديد الكابلات والوصلات والنهايات واختبارات VLF/PD والمختبر بسعر العقد المربوط تلقائياً.</span>
                         </div>
                     </div>
-                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/scenario/apply')) ?>">
-                        <?= Security::csrfField() ?>
-                        <div class="form-grid-4">
-                            <div class="form-group">
-                                <?php $scPick = (string)($typeScenario['scenario'] ?? ''); ?>
-                                <label class="form-label">سيناريو أمر العمل<?= $scPick !== '' ? ' (من قاموس الأنواع)' : '' ?></label>
-                                <select class="select" name="scenario" required>
-                                    <option value="">— اختر السيناريو —</option>
-                                    <?php foreach (SmartSuggestionEngine::SCENARIO_PRESETS as $scKey => $scLabel): ?>
-                                        <option value="<?= Security::e($scKey) ?>" <?= $scPick === $scKey ? 'selected' : '' ?>><?= Security::e($scLabel) ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                                <span class="form-hint"><?= $scPick !== ''
-                                    ? 'المصدر: قاموس أنواع أوامر أولاب للنوع ' . Security::e((string)$order['wo_type']) . ' (' . Security::e($typeScenario['status'] === 'confirmed' ? 'معتمد' : 'مقترح — راجعه') . ')'
-                                    : 'لا يوجد سيناريو للنوع ' . Security::e((string)$order['wo_type']) . ' في القاموس — اختيار يدوي' ?></span>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">طبقة الشارع</label>
-                                <select class="select" name="street_layer">
-                                    <?php foreach (TrenchCalcEngine::STREET_LAYERS as $sl): ?>
-                                        <option value="<?= Security::e($sl) ?>"><?= Security::e($sl) ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">طول المسار (م) / عدد الكابلات</label>
-                                <div style="display:flex; gap:0.4rem;">
-                                    <input class="input" type="text" inputmode="decimal" step="0.5" min="1" name="length_m" value="" placeholder="الطول (م)" dir="ltr" required>
-                                    <input class="input" type="text" inputmode="decimal" min="1" max="16" name="cables" value="" placeholder="الكابلات" dir="ltr" style="max-width:85px;" required>
-                                </div>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">عرض الشارع المصان (إن وُجد)</label>
-                                <div style="display:flex; gap:0.4rem; align-items:center;">
-                                    <input class="input" type="text" inputmode="decimal" step="0.5" min="0" name="protected_width" value="" placeholder="2م" dir="ltr" style="max-width:80px;">
-                                    <button type="submit" class="btn <?= $trenchRows === [] ? 'btn-primary' : 'btn-secondary' ?> btn-sm" style="flex:1;">⚡ ابنِ المقايسة فوراً</button>
-                                </div>
-                            </div>
-                        </div>
-                    </form>
+                    <?php $buildBoqWide = true; require dirname(__DIR__) . '/partials/build_boq_form.php'; ?>
                 </div>
             <?php endif; ?>
 
