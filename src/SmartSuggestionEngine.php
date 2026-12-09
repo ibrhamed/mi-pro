@@ -1764,10 +1764,15 @@ final class SmartSuggestionEngine
             }
         }
 
-        // S-11: Transitional Joint (305020201) when two distinct MV cable sizes exist on the same order
+        // S-11: Transitional Joint (305020201) when two distinct MV cable sizes exist on the same order. The official quantity
+        // is the count of transition joint kits (owner formula «وصلات انتقالية»: material 8121015 JOINT KIT,TRANS —
+        // docs/audits/owner_material_links.csv, mapped by S-01 from the materials); two cable sizes alone prove no joint
+        // (#172 2026-12-10: 185 + 500 mm², no 8121015 kit, auto-prepare wrote 305020201 ×1 = +884.00 with no source). So this
+        // card is a site question only: tier C, suggest_only, never staged by auto-prepare.
         if (count($detectedMvSizes) >= 2 && !isset($candidates['305020201']) && !isset($existingCodes['305020201'])) {
             $sizesList = implode(' و ', array_keys($detectedMvSizes));
-            $addCandidate('305020201', 1.0, 'وصلة انتقالية (S-11)', "وجود مقاسي كابل جهد متوسط ({$sizesList} مم²) على نفس الأمر ← مراجعة الوصلة الانتقالية 305020201", 'sap', 'S-11', 'B', '?tab=materials');
+            $addCandidate('305020201', 1.0, 'وصلة انتقالية (S-11)', "وجود مقاسي كابل جهد متوسط ({$sizesList} مم²) على نفس الأمر ← مراجعة الوصلة الانتقالية 305020201", 'sap', 'S-11', 'C', '?tab=materials',
+                [], false, 'مفيش كيت وصلة انتقالية (8121015) في المواد — مقاسين كابل لوحدهم مش دليل؛ اتأكد من الموقع');
         }
 
         // S-03: Paired Equipment Bundles inferred directly from existing BOQ equipment (V-29 -> S-03)

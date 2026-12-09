@@ -87,7 +87,10 @@ try {
         $why = $pl['refused'];
         if (isset($plan[172])) {
             $ids172 = array_map(static fn(array $b): int => (int)$b['id'], $plan[172]['lines']);
-            if ((string)$plan[172]['order']['wo_number'] !== M063_EXPECT_172['wo_number'] || $ids172 !== M063_EXPECT_172['lines']) {
+            // the three named lines must be in the set; a cancelled lab line added on the live site after the snapshot (owner
+            // 2026-12-10: 307020003 ×1 applied from S-05 at 00:55, «archive it» — not a manual / owner line, so the plan takes it
+            // by rule) may be with them
+            if ((string)$plan[172]['order']['wo_number'] !== M063_EXPECT_172['wo_number'] || array_diff(M063_EXPECT_172['lines'], $ids172) !== []) {
                 $why[] = 'الأمر 172: السطور [' . implode(',', $ids172) . '] مش [' . implode(',', M063_EXPECT_172['lines']) . '] (القرار ق1)';
             }
         }
@@ -100,7 +103,10 @@ try {
             throw new RuntimeException('no admin (owner) account.');
         }
         $totalsBefore = $totalsAll();
-        if (isset($plan[172]) && $totalsBefore[172] !== M063_EXPECT_172['before']) {
+        // M063_EXPECT_172 before / after = the snapshot state (three lines); with a later line in the set the exact figures are
+        // the generic «before − archived lines» check below plus the batch gate (scriptspply_batch.ps1)
+        $exact172 = isset($plan[172]) && array_map(static fn(array $b): int => (int)$b['id'], $plan[172]['lines']) === M063_EXPECT_172['lines'];
+        if ($exact172 && $totalsBefore[172] !== M063_EXPECT_172['before']) {
             throw new RuntimeException('order 172 totals before ' . json_encode($totalsBefore[172]) . ' ≠ ' . json_encode(M063_EXPECT_172['before']) . ' — nothing written.');
         }
         $rules = new RulesEngine($pdo);
@@ -126,7 +132,7 @@ try {
             if (abs($now[0] - $want[0]) > 0.005 || abs($now[1] - $want[1]) > 0.005) {
                 throw new RuntimeException("order {$woId} totals " . json_encode($now) . ' ≠ before − archived lines ' . json_encode($want) . ' — rolled back.');
             }
-            if ($woId === 172 && $now !== M063_EXPECT_172['after']) {
+            if ($woId === 172 && $exact172 && $now !== M063_EXPECT_172['after']) {
                 throw new RuntimeException('order 172 totals after ' . json_encode($now) . ' ≠ ' . json_encode(M063_EXPECT_172['after']) . ' — rolled back.');
             }
             $rules->evaluate($woId);

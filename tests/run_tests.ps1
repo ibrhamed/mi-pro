@@ -215,6 +215,9 @@ $pendingSteps = @(
     'database\migrations\061_catalog_cancelled_2026.php',
     'database\migrations\062_register_price_rules.php',
     'database\migrations\063_archive_cancelled_2021_lines_2026.php',
+    # ق-ط (2), owner 2026-12-10: the second line a drawing-reader proposal added for an item already on the order archived
+    # (live 172: line 3426 = 305020102 x19 next to 1157). None on the snapshot (changed 0). NOT on live yet: $firstApplyOnClone
+    'database\migrations\070_drawing_proposal_duplicates.php',
     'database\migrations\064_catalog_2021_unit_rows.php',
     # refs type A (docs/owner_questions_from_refs_2026-12-09.md, ق-هـ): the 4 hand-typed 402 orders (#49 / #51 / #58 / #61)
     # take their OLAP job by scope (V-30: no meter job 801 for an order with line work); header only, no money.
@@ -283,7 +286,7 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   (batch 11 is live since 2026-12-09 18:48; the golden is refreshed after batch 12, then 045..057 leave this list)
 #   Batch 12 (scripts\apply_batch.ps1 -Batch 12): 060 - first applied on the clone.
 #   Batch 13 (scripts\apply_batch.ps1 -Batch 13): 040 - first applied on the clone (its --dry-run only lists the DDL).
-$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\061_catalog_cancelled_2026.php', 'database\migrations\062_register_price_rules.php', 'database\migrations\063_archive_cancelled_2021_lines_2026.php', 'database\migrations\064_catalog_2021_unit_rows.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php')   # RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
+$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\061_catalog_cancelled_2026.php', 'database\migrations\062_register_price_rules.php', 'database\migrations\063_archive_cancelled_2021_lines_2026.php', 'database\migrations\070_drawing_proposal_duplicates.php', 'database\migrations\064_catalog_2021_unit_rows.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php')   # RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
