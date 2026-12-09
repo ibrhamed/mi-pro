@@ -6196,6 +6196,222 @@ foreach ([$be5Wo, $be6Wo, $be8Wo, $be15Wo, $be16Wo] as $beWo) {
 $_SESSION = [];
 echo "PASS [Suite BE - preview before the BOQ buttons]: the 19:22 incident shows Δ +527,827.06 in the shadow with nothing written; 172 / 74 / 173 agree with boqSyncPlan (noop); every preview leaves every table unchanged; confirmations need the one-time token (forged, reused, other order / user, changed state or result, approved order → refused) and run with the previewed inputs; approved_locked lines are never touched; quick review and uploads (ق-1) stop at the preview; 24 routes guarded (catalog = phase 3).\n";
 
+// -------------------------------------------------------------------------
+// SUITE BH: «الرادار» (GET /radar) + «الاعتماد» (GET /orders/{id}/approve-flow) — owner decision 2026-12-09
+// (docs/handoff/claude-report.md). The screens display and record only; RadarService / ApproveFlowService are the only
+// calculators. (a) the radar stats and every dot's urgency / radius / colour equal values recomputed here from SQL;
+// (b) the approve-flow totals of order 172 equal work_orders.contractor_total / consultant_total and the BOQ line sum,
+// exactly, on the service and on the page; (c) static scan: the two templates, their shell partials and radar.css carry
+// no hard-coded money / count literal; (d) a missing value renders the «غير موجود» box.
+// The block between the two @@SUITE-BH markers runs alone too (scratch copy): it needs only $pdo, $root, $baseUrl,
+// assertTrue() and hReq().
+// -------------------------------------------------------------------------
+// @@SUITE-BH-BEGIN
+$bhDash = new \MiPro\DashboardRepository($pdo);
+$bhRadarSvc = new \MiPro\RadarService($pdo, $bhDash);
+$bhRadar = $bhRadarSvc->radar();
+$bhStats = array_column($bhRadarSvc->stats(), null, 'key');
+$bhDots = $bhRadar['dots'];
+$bhFin = \MiPro\RadarService::OLAP_FINISHED_STATUS;
+
+// (a1) stat cards: the OLAP groups recomputed row by row in PHP (RadarService::olapGroupOf over the ONE group list —
+// independent of the service's SQL CASE) + the work_orders counts
+$bhCnt = ['A' => 0, 'B' => 0, 'C' => 0, 'D' => 0];
+foreach ($pdo->query("SELECT o.wo_status, o.last_action, EXISTS (SELECT 1 FROM wo_boq_items b INNER JOIN work_orders w ON w.id = b.work_order_id
+        WHERE w.wo_number = o.wo_number AND w.deleted_at IS NULL) AS has_boq FROM olap_work_orders o") as $bhR) {
+    $g = \MiPro\RadarService::olapGroupOf((string)$bhR['wo_status'], $bhR['last_action'] !== null ? (string)$bhR['last_action'] : null);
+    if ($g === '' || (in_array($g, ['A', 'B'], true) && (int)$bhR['has_boq'] === 1)) {
+        continue; // finished jobs out; A / B count only the jobs with no BOQ line («منفّذ ومحتاج مقايسة»)
+    }
+    $bhCnt[$g]++;
+}
+$bhWo = $pdo->query('SELECT COUNT(*) AS c, LEFT(MAX(olap_synced_at), 10) AS s FROM work_orders WHERE deleted_at IS NULL')->fetch();
+$bhImp = (string)$pdo->query('SELECT LEFT(MAX(imported_at), 10) FROM olap_work_orders')->fetchColumn();
+$bh155 = (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL AND operational_stage = '" . \MiPro\RadarService::STAGE_155 . "'")->fetchColumn();
+assertTrue($bhStats['total']['value'] === (int)$bhWo['c'] && $bhStats['total']['as_of'] === $bhWo['s'] && $bhStats['total']['source'] === 'work_orders',
+    'BH-a: «إجمالي الأوامر» = COUNT(work_orders) with the newest olap_synced_at (' . json_encode([$bhStats['total'], $bhWo], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue($bhStats['exec_need_boq']['value'] === $bhCnt['A'] + $bhCnt['B'] && $bhStats['group_c']['value'] === $bhCnt['C'] && $bhStats['group_d']['value'] === $bhCnt['D']
+    && $bhStats['exec_need_boq']['as_of'] === $bhImp && $bhStats['group_c']['source'] === 'olap_work_orders',
+    'BH-a: OLAP groups (A+B without BOQ / C / D) = the rows recomputed from olap_work_orders, as of MAX(imported_at) (' . json_encode([$bhCnt, $bhImp, $bhStats['exec_need_boq']['value'], $bhStats['group_c']['value'], $bhStats['group_d']['value']]) . ')');
+assertTrue($bhStats['stage155']['value'] === $bh155, 'BH-a: «واقف في 155» = work_orders.operational_stage = tech_forms (' . $bh155 . ')');
+assertTrue($bhStats['late']['value'] === count(array_filter($bhDots, static fn(array $d): bool => $d['days_late'] > 0)), 'BH-a: «متأخر» = the radar orders with days late > 0');
+foreach ($bhStats as $bhS) {
+    assertTrue($bhS['source'] !== '' && ($bhS['as_of'] === null || preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$bhS['as_of']) === 1)
+        && ($bhS['value'] === null ? $bhS['text'] === null : $bhS['text'] === number_format($bhS['value'])),
+        'BH-a: every stat carries its source + as-of date and its text is its value (' . json_encode($bhS, JSON_UNESCAPED_UNICODE) . ')');
+}
+
+// (a2) every dot: days late, readiness, open blocker, urgency, radius, colour and «needs attention» from SQL
+$bhIds = array_values(array_filter(array_map(static fn(array $d): int => (int)$d['wo_id'], $bhDots)));
+assertTrue(count($bhIds) === count(array_unique($bhIds)) && count($bhDots) > 0, 'BH-a: one dot per work order (' . count($bhDots) . ' dots)');
+$bhWoRows = [];
+foreach (array_chunk($bhIds, 500) as $bhChunk) {
+    $in = implode(',', $bhChunk);
+    foreach ($pdo->query("SELECT w.id, w.readiness_score, DATEDIFF(CURDATE(), w.delivery_date) AS dd,
+            (SELECT COUNT(*) FROM wo_warnings x WHERE x.work_order_id = w.id AND x.severity = 'error') AS err,
+            (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = w.id AND b.verification_state = 'auto_extracted') AS unv
+            FROM work_orders w WHERE w.id IN ({$in})") as $bhR) {
+        $bhWoRows[(int)$bhR['id']] = $bhR;
+    }
+}
+$bhJobs = [];
+foreach ($pdo->query('SELECT wo_number, wo_type_code, delay_days, wo_status, last_action FROM olap_work_orders WHERE wo_status <> ' . $pdo->quote($bhFin)) as $bhR) {
+    $bhJobs[$bhR['wo_number'] . '|' . $bhR['wo_type_code']][] = $bhR;
+}
+$bhNeed = array_flip(array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE deleted_at IS NULL AND status <> 'approved' AND operational_stage <> 'olap_header'")->fetchAll(PDO::FETCH_COLUMN)));
+$bhBad = [];
+foreach ($bhDots as $d) {
+    $w = $d['wo_id'] !== null ? ($bhWoRows[$d['wo_id']] ?? null) : null;
+    $jobs = $d['group'] !== '' ? ($bhJobs[$d['wo_number'] . '|' . $d['wo_type']] ?? []) : [];
+    $delays = array_map(static fn(array $j): ?int => $j['delay_days'] !== null ? (int)$j['delay_days'] : null, $jobs);
+    if ($jobs !== [] && !in_array($d['delay_days'], $delays, true)) {
+        $bhBad[] = [$d['wo_number'], 'delay_days not from its OLAP job'];
+        continue;
+    }
+    $delay = count($jobs) === 1 ? $delays[0] : $d['delay_days'];
+    $days = $delay !== null ? max(0, $delay) : ($w !== null && $w['dd'] !== null ? max(0, (int)$w['dd']) : 0);
+    $ready = $w !== null ? (int)$w['readiness_score'] : 0;
+    $err = $w !== null ? (int)$w['err'] : 0;
+    $unv = $w !== null ? (int)$w['unv'] : 0;
+    $exp = round(0.5 * min($days, 60) / 60 + 0.3 * (1 - min(max($ready, 0), 100) / 100) + 0.2 * ($err > 0 ? 1 : 0), 4);
+    $grpOk = $jobs === [] || in_array($d['group'], array_map(static fn(array $j): string => \MiPro\RadarService::olapGroupOf((string)$j['wo_status'], $j['last_action']), $jobs), true);
+    $att = ($d['wo_id'] !== null && isset($bhNeed[$d['wo_id']])) || (in_array($d['group'], ['A', 'B'], true) && !$d['has_boq']);
+    $tone = !$att ? 'faint' : (($err > 0 || $days > 30) ? 'red' : ($unv > 0 ? 'amber' : 'teal'));
+    if ($d['days_late'] !== $days || abs($d['urgency'] - $exp) > 1e-9 || abs($d['radius'] - round(1 - $exp, 4)) > 1e-9 || $d['tone'] !== $tone
+        || $d['attention'] !== $att || !$grpOk || $d['rule_errors'] !== $err || $d['unverified'] !== $unv) {
+        $bhBad[] = [$d['wo_number'], $d['days_late'], $days, $d['urgency'], $exp, $d['tone'], $tone, $d['attention'], $att, $grpOk];
+    }
+}
+assertTrue($bhBad === [], 'BH-a: every dot = urgency 0.5×min(days,60)/60 + 0.3×(1 − readiness/100) + 0.2×blocker recomputed from SQL, radius 1 − urgency, colour red/amber/teal/faint (' . json_encode(array_slice($bhBad, 0, 5), JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(\MiPro\RadarService::urgency(90, 0, true) === 1.0 && \MiPro\RadarService::urgency(0, 100, false) === 0.0 && \MiPro\RadarService::urgency(30, 50, false) === 0.4,
+    'BH-a: urgency() bounds — capped at 60 days, 0 for an on-time ready order without blocker, 0.25 + 0.15 = 0.4');
+$bhLabels = count(array_filter($bhDots, static fn(array $d): bool => $d['show_label']));
+assertTrue($bhLabels <= \MiPro\RadarService::LABELS_SHOWN && array_filter($bhDots, static fn(array $d): bool => $d['show_label'] && !$d['attention']) === [],
+    'BH-a: only attention dots carry a visible name (' . $bhLabels . ')');
+
+// (b) approve flow of order 172 (262089911): totals = work_orders and = the BOQ line sum, exactly
+$bhCat = new \MiPro\CatalogRepository($pdo);
+$bhBoq = new \MiPro\BoqRepository($pdo);
+$bhSiteQ = new \MiPro\SiteQuestionService($pdo, $bhCat, $bhBoq, new \MiPro\AuditLogger($pdo));
+$bhFrame = new \MiPro\OrderFrameChecks($pdo);
+$bhGateSvc = new \MiPro\RadarService($pdo, $bhDash, $bhSiteQ, $bhFrame);
+$bhFlowSvc = new \MiPro\ApproveFlowService(new \MiPro\WorkOrderRepository($pdo), $bhBoq, new \MiPro\DocumentRepository($pdo, $root),
+    new \MiPro\ExcelParserService($pdo, $bhCat, $bhBoq), new \MiPro\OcrService($pdo), new \MiPro\TrenchCalcEngine($pdo, $bhCat, $bhBoq),
+    new \MiPro\RulesEngine($pdo), $bhSiteQ, $bhFrame, new \MiPro\SapRepository($pdo), $bhCat, $bhGateSvc, $root);
+$bhFlow = $bhFlowSvc->build(172);
+$bhW172 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch();
+$bhSum = $pdo->query('SELECT ROUND(SUM(contractor_line_total), 2) AS c, ROUND(SUM(consultant_line_total), 2) AS s FROM wo_boq_items WHERE work_order_id = 172')->fetch();
+$bhD5 = $bhFlow['steps'][5];
+assertTrue($bhFlow['order']['wo_number'] === '262089911' && count($bhFlow['steps']) === 7
+    && $bhD5['contractor_total']['value'] === (float)$bhW172['contractor_total'] && $bhD5['consultant_total']['value'] === (float)$bhW172['consultant_total']
+    && $bhD5['lines_contractor']['value'] === (float)$bhSum['c'] && $bhD5['lines_consultant']['value'] === (float)$bhSum['s']
+    && (float)$bhSum['c'] === (float)$bhW172['contractor_total'] && (float)$bhSum['s'] === (float)$bhW172['consultant_total'] && $bhD5['totals_match'] === true,
+    'BH-b: approve-flow 172 totals = work_orders.contractor_total / consultant_total = SUM of the BOQ lines, exactly (' . json_encode([$bhW172, $bhSum, $bhD5['contractor_total'], $bhD5['consultant_total']]) . ')');
+$bhGate = $bhGateSvc->openBlockers([172], true)[172];
+assertTrue($bhGate['questions'] === $bhSiteQ->checkApprovalGate(172)['unanswered_count'] && $bhGate['frame'] === (int)$bhFrame->evaluate(172)['blockers']
+    && $bhGate['total'] === $bhGate['rule_errors'] + $bhGate['unverified'] + $bhGate['questions'] + $bhGate['frame']
+    && $bhFlow['steps'][6]['can_approve'] === false && $bhFlow['steps'][6]['gate_total'] === number_format($bhGate['total']),
+    'BH-b: the approve step reads the same gates as POST /status (site questions + frame markers + rule errors + D-09) through RadarService::openBlockers; no session = no «اعتمد» (' . json_encode($bhGate) . ')');
+foreach ($bhD5['lines'] as $bhLine) {
+    $bhCatRow = $bhCat->findByCodeForYear($bhLine['code'], 2026);
+    $bhP = $bhCatRow !== null ? \MiPro\CatalogRepository::resolvePriceForOrder($bhCatRow, $bhFlow['order']) : null;
+    assertTrue($bhLine['cat_price'] === ($bhP !== null ? number_format($bhP, 2, '.', ',') : null), 'BH-b: catalog price of line ' . $bhLine['code'] . ' = the order\'s contract year (2026) only');
+}
+$bhCsrf = static fn(string $body): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
+$bhCk = (string)tempnam(sys_get_temp_dir(), 'bhCk_');
+$bhAnon = hReq($baseUrl . '/radar', $bhCk);
+assertTrue($bhAnon['code'] === 302 && stripos($bhAnon['headers'], 'login') !== false, 'BH: /radar needs a signed-in user (' . $bhAnon['code'] . ')');
+$bhLg = hReq($baseUrl . '/login', $bhCk);
+hReq($baseUrl . '/login', $bhCk, ['_csrf_token' => $bhCsrf($bhLg['body']), 'username' => 'admin', 'password' => 'admin123']);
+$bhPage = hReq($baseUrl . '/orders/172/approve-flow', $bhCk, null, [], 60);
+$bhMoneyHtml = static fn(float $v): string => '<span dir="ltr" class="mp-n">' . number_format($v, 2, '.', ',') . '</span>';
+assertTrue($bhPage['code'] === 200 && str_contains($bhPage['body'], $bhMoneyHtml((float)$bhW172['contractor_total'])) && str_contains($bhPage['body'], $bhMoneyHtml((float)$bhW172['consultant_total']))
+    && substr_count($bhPage['body'], 'data-step=') === 7 && str_contains($bhPage['body'], 'action="/orders/172/documents/upload"')
+    && str_contains($bhPage['body'], \MiPro\ApproveFlowService::DRAFT_LABEL) && preg_match('/Warning:|Fatal error|Notice:|Deprecated:/', $bhPage['body']) !== 1,
+    'BH-b: GET /orders/172/approve-flow shows the engine totals (LTR spans), 7 steps, the existing upload route and «مسودة غير معتمدة» (' . $bhPage['code'] . ')');
+$bhRadarPage = hReq($baseUrl . '/radar', $bhCk, null, [], 60);
+$bhPageOk = $bhRadarPage['code'] === 200;
+$bhPageStats = [];
+foreach ($bhStats as $bhKey => $bhS) {
+    $bhPageStats[$bhKey] = preg_match('/data-stat="' . $bhKey . '">\s*<b[^>]*>(.*?)<\/b>/su', $bhRadarPage['body'], $m) === 1 ? $m[1] : null;
+    $bhPageOk = $bhPageOk && $bhPageStats[$bhKey] === \MiPro\RadarService::valueHtml($bhS['text'], true, \MiPro\RadarService::UNAVAILABLE_TEXT);
+}
+assertTrue($bhPageOk && substr_count($bhRadarPage['body'], 'class="mp-dot ') === count($bhDots) && str_contains($bhRadarPage['body'], 'كيف يُحسب')
+    && str_contains($bhRadarPage['body'], 'aria-disabled="true"') && str_contains($bhRadarPage['body'], 'mp-sweep'),
+    'BH-a: GET /radar prints the service stats as they are, one circle per dot, the «كيف يُحسب» popover and «المساعد» disabled (' . json_encode($bhPageStats, JSON_UNESCAPED_UNICODE) . ')');
+$bhPick = hReq($baseUrl . '/radar?pick=172', $bhCk, null, [], 60);
+assertTrue($bhPick['code'] === 200 && str_contains($bhPick['body'], 'id="mp-panel"') && str_contains($bhPick['body'], '/orders/172/approve-flow'), 'BH: a picked dot opens the side panel with the approve-flow link');
+assertTrue(hReq($baseUrl . '/orders/99999999/approve-flow', $bhCk)['code'] === 404, 'BH: approve-flow of a missing order = 404');
+
+// (c) static scan. RULE: a «money / count literal» is a run of 3+ digits (also inside 1,157,761.74) or any decimal
+// number (d.d). Scanned: templates/radar/index.php, templates/radar/partials/*.php, templates/orders/approve_flow.php
+// and public/assets/css/radar.css (the two screens have no JS file — a public/assets/js/radar* file fails the test).
+//  - template PHP code: every integer token of 3+ digits and every float token fails; quoted strings are scanned with
+//    the pattern; comments are skipped;
+//  - template HTML: HTML comments are skipped, and so are the values of the attributes dir, aria-*, class, style,
+//    viewBox, width, height, dx, dy (sizes / colours / direction / accessibility); all other text is scanned;
+//  - CSS: comments skipped; only `content:` values are scanned (the only CSS that puts text on screen) — every other
+//    number in a stylesheet is a size, colour, weight or timing.
+$bhLit = '/(?<![\w.\-#])(?:\d{3,}|\d+\.\d+)(?![\w])/u';
+$bhScan = static function (string $src, string $kind) use ($bhLit): array {
+    $hits = [];
+    $text = static function (string $s) use ($bhLit, &$hits): void {
+        if (preg_match_all($bhLit, $s, $m) > 0) {
+            array_push($hits, ...$m[0]);
+        }
+    };
+    if ($kind === 'css') {
+        $src = preg_replace('#/\*.*?\*/#s', '', $src) ?? '';
+        preg_match_all('/content\s*:\s*([^;}]*)/', $src, $cm);
+        foreach ($cm[1] as $v) {
+            $text($v);
+        }
+        return $hits;
+    }
+    foreach (token_get_all($src) as $tok) {
+        if (!is_array($tok)) {
+            continue;
+        }
+        [$id, $s] = $tok;
+        if (($id === T_LNUMBER && strlen(ltrim($s, '0')) >= 3) || $id === T_DNUMBER) {
+            $hits[] = $s;
+        } elseif ($id === T_CONSTANT_ENCAPSED_STRING || $id === T_ENCAPSED_AND_WHITESPACE) {
+            $text($s);
+        } elseif ($id === T_INLINE_HTML) {
+            $s = preg_replace('/<!--.*?-->/s', '', $s) ?? '';
+            $s = preg_replace('/\s(?:dir|aria-[\w-]+|class|style|viewBox|width|height|dx|dy)\s*=\s*("[^"]*"|\'[^\']*\')/i', ' ', $s) ?? '';
+            $text($s);
+        }
+    }
+    return $hits;
+};
+assertTrue($bhScan('<span>1,157,761.74</span>', 'tpl') !== [] && $bhScan('<?php $x = 926443.16; ?>', 'tpl') !== [] && $bhScan('<div>واقف في 155</div>', 'tpl') !== []
+    && $bhScan("<?php \$l = 'الإجمالي 22,560'; ?>", 'tpl') !== [] && $bhScan('.a::after{content:"1,169"}', 'css') !== []
+    && $bhScan('<span dir="ltr" class="mp-n"><?= $v ?></span><svg viewBox="0 0 100 100" style="width:600px"></svg>', 'tpl') === []
+    && $bhScan('.r{width:600px;color:#1E3C68;font-weight:800;animation:s 5s}', 'css') === [],
+    'BH-c: the literal scanner flags planted money / count literals and passes sizes, colours, dir / aria');
+$bhHits = [];
+foreach (['templates/radar/index.php', 'templates/radar/partials/shell_open.php', 'templates/radar/partials/shell_close.php', 'templates/orders/approve_flow.php', 'public/assets/css/radar.css'] as $bhF) {
+    $h = $bhScan((string)file_get_contents($root . '/' . $bhF), str_ends_with($bhF, '.css') ? 'css' : 'tpl');
+    if ($h !== []) {
+        $bhHits[$bhF] = $h;
+    }
+}
+assertTrue($bhHits === [] && (glob($root . '/public/assets/js/radar*') ?: []) === [], 'BH-c: no hard-coded money / count literal in the radar / approve-flow templates and CSS (' . json_encode($bhHits, JSON_UNESCAPED_UNICODE) . ')');
+
+// (d) a missing value renders the empty box «غير موجود» (no invented value); a missing stat source «غير متاح»
+assertTrue(\MiPro\RadarService::valueHtml(null) === '<span class="mp-missing">غير موجود</span>' && \MiPro\RadarService::valueHtml('  ') === '<span class="mp-missing">غير موجود</span>'
+    && \MiPro\RadarService::valueHtml(null, true, \MiPro\RadarService::UNAVAILABLE_TEXT) === '<span class="mp-missing">غير متاح</span>'
+    && \MiPro\RadarService::valueHtml('12') === '<span dir="ltr" class="mp-n">12</span>', 'BH-d: valueHtml — missing → «غير موجود» box, numbers inside <span dir="ltr">');
+$bhNoDate = (int)$pdo->query("SELECT id FROM work_orders WHERE deleted_at IS NULL AND operational_stage <> 'olap_header' AND delivery_date IS NULL ORDER BY id LIMIT 1")->fetchColumn();
+assertTrue($bhNoDate > 0, 'BH-d: the snapshot has a BOQ order without a delivery date');
+$bhNd = hReq($baseUrl . '/orders/' . $bhNoDate . '/approve-flow', $bhCk, null, [], 60);
+assertTrue($bhNd['code'] === 200 && preg_match('/تاريخ التسليم<\/span><span class="mp-val"><span class="mp-missing">غير موجود<\/span>/u', $bhNd['body']) === 1,
+    'BH-d: order ' . $bhNoDate . ' without delivery_date shows «غير موجود» in the empty yellow box, not a date');
+@unlink($bhCk);
+// @@SUITE-BH-END
+echo "PASS [Suite BH - radar + approve flow]: stats and every dot's urgency / colour = SQL recomputation (OLAP groups A+B without BOQ / C / D, work_orders, stage 155); approve-flow 172 totals = work_orders = BOQ line sum exactly, catalog prices from the contract year, the same approval gates; no hard-coded money / count literal in the templates / CSS; missing values render «غير موجود».\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
     echo "=== ALL 32 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";

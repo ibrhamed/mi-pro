@@ -62,6 +62,10 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                         <?php endif; ?>
                     </a>
 
+                    <a class="side-link <?= $activeNav === 'radar' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/radar')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('scan') ?><span>الرادار</span></span>
+                    </a>
+
                     <a class="side-link <?= $activeNav === 'orders' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/orders')) ?>">
                         <span class="side-link-label"><?= Helpers::icon('boq') ?><span>أوامر العمل</span></span>
                     </a>

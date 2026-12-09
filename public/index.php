@@ -455,6 +455,15 @@ if (\MiPro\Http\DashboardController::handle($routePath, $method, $pdo, $dashRepo
     exit;
 }
 
+// «الرادار» (GET /radar) + «الاعتماد» (GET /orders/{id}/approve-flow), owner decision 2026-12-09: read-only screens; every
+// number from RadarService / ApproveFlowService (the same services the order tabs use), forms post to the existing routes
+$radarSvc = new \MiPro\RadarService($pdo, $dashRepo, $siteQService, $frameChecks);
+$approveFlowSvc = new \MiPro\ApproveFlowService($woRepo, $boqRepo, $docRepo, $excelParser, $ocrService, $trenchCalc, $rulesEngine,
+    $siteQService, $frameChecks, $sapRepo, $catalogRepo, $radarSvc, $rootDir);
+if (\MiPro\Http\RadarController::handle($routePath, $method, $radarSvc, $approveFlowSvc)) {
+    exit;
+}
+
 // -------------------------------------------------------------------------
 // Sample Excel Templates Download
 // -------------------------------------------------------------------------
