@@ -436,7 +436,7 @@ final class BoqRepository
         $stmt = $this->pdo->prepare("
             SELECT b.id, b.item_code, b.quantity,
                    c.id AS resolved_catalog_id, c.item_code AS code_2026, c.code_2021,
-                   c.contractor_price, c.consultant_price, c.price_2021, c.consultant_price_2021
+                   c.contractor_price, c.consultant_price, c.price_2021, c.consultant_price_2021, c.category
             FROM wo_boq_items b
             INNER JOIN contract_items c
                 ON c.id = b.contract_item_id
@@ -516,12 +516,15 @@ final class BoqRepository
      *    whose price differs (typed by hand, V-26 / D-03B fix, another source) is kept and reported as skipped;
      *  - a NULL / 0 new catalog price never overwrites a row price (an empty price cell in an import is not a price).
      * The contractor and consultant prices are judged separately with the same rule.
+     * $priceYear (default 2026 = the catalog form / import): a data migration that corrects the 2021 prices (price_2021 /
+     * consultant_price_2021, migration 037) passes 2021 — then only 2021 orders are taken, with the same rules; unlinked
+     * rows match the change's item_code, so a 2021 change passes the 2021 code there.
      *
      * @param array<int, array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}> $changes
      *        CatalogRepository::upsertTracked() price changes (before = catalog row before the save, NULL if new)
      * @return array<int, array<string, mixed>> work_order_id => work_orders row of every order that may be affected
      */
-    public function findOpenOrdersForCatalogChanges(array $changes): array
+    public function findOpenOrdersForCatalogChanges(array $changes, int $priceYear = 2026): array
     {
         $ids = [];
         $codes = [];
@@ -546,7 +549,7 @@ final class BoqRepository
         $out = [];
         foreach ($stmt->fetchAll() as $order) {
             $info = CatalogRepository::priceYearInfo($order);
-            if ($info['year'] === 2026 && $info['source'] !== 'unknown') {
+            if ($info['year'] === $priceYear && $info['source'] !== 'unknown') {
                 $out[(int)$order['id']] = $order;
             }
         }
@@ -561,11 +564,12 @@ final class BoqRepository
      *
      * @param array<int, array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}> $changes
      * @param callable(array<string, mixed>): void|null $beforeCommit
+     * @param int $priceYear the price list the changes are for (as findOpenOrdersForCatalogChanges); another year = locked
      * @return array{updated:int, skipped_manual:int, skipped_no_price:int, year:int, locked:bool, before:array<string, mixed>, after:array<string, mixed>, skipped:array<int, array<string, mixed>>}
      */
-    public function repriceOrderForCatalogChanges(int $workOrderId, array $changes, ?callable $beforeCommit = null): array
+    public function repriceOrderForCatalogChanges(int $workOrderId, array $changes, ?callable $beforeCommit = null, int $priceYear = 2026): array
     {
-        $res = ['updated' => 0, 'skipped_manual' => 0, 'skipped_no_price' => 0, 'year' => 2026, 'locked' => false,
+        $res = ['updated' => 0, 'skipped_manual' => 0, 'skipped_no_price' => 0, 'year' => $priceYear, 'locked' => false,
             'before' => ['rows' => []], 'after' => ['rows' => []], 'skipped' => []];
         $byId = [];
         $byCode = [];
@@ -590,8 +594,8 @@ final class BoqRepository
             $order = $oStmt->fetch();
             $info = is_array($order) ? CatalogRepository::priceYearInfo($order) : null;
             if (!is_array($order) || $order['deleted_at'] !== null || (string)$order['status'] === 'approved'
-                || $info === null || $info['year'] !== 2026 || $info['source'] === 'unknown') {
-                $res['locked'] = true; // approved / deleted / not a 2026 order (anymore): nothing is touched
+                || $info === null || $info['year'] !== $priceYear || $info['source'] === 'unknown') {
+                $res['locked'] = true; // approved / deleted / not an order of that price year (anymore): nothing is touched
                 if ($ownTx) {
                     $this->pdo->commit();
                 }
@@ -600,7 +604,7 @@ final class BoqRepository
             $res['before']['contractor_total'] = (float)$order['contractor_total'];
             $res['before']['consultant_total'] = (float)$order['consultant_total'];
 
-            $rStmt = $this->pdo->prepare('SELECT id, contract_item_id, item_code, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total, consultant_line_total FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id FOR UPDATE');
+            $rStmt = $this->pdo->prepare('SELECT id, contract_item_id, item_code, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total, consultant_line_total, verification_state FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id FOR UPDATE');
             $rStmt->execute([':wo' => $workOrderId]);
             $upd = $this->pdo->prepare("
                 UPDATE wo_boq_items
@@ -613,6 +617,11 @@ final class BoqRepository
                 $chg = $ciId !== null ? ($byId[$ciId] ?? null) : ($byCode[(string)$r['item_code']] ?? null);
                 if ($chg === null) {
                     continue; // a row of another item: never touched
+                }
+                if ((string)($r['verification_state'] ?? '') === 'approved_locked') {
+                    // an approved (locked) line keeps its prices: reported, never repriced
+                    $res['skipped'][] = ['id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'reasons' => ['approved_locked']];
+                    continue;
                 }
                 $oldC = $chg['before'] !== null ? CatalogRepository::resolvePriceForOrder($chg['before'], $order) : null;
                 $oldS = $chg['before'] !== null ? CatalogRepository::resolveConsultantPriceForOrder($chg['before'], $order) : null;
@@ -1028,9 +1037,26 @@ final class BoqRepository
 
     private function recalculateTotalsInTx(int $workOrderId): void
     {
+        $oStmt = $this->pdo->prepare('SELECT contract_no FROM work_orders WHERE id = :id LIMIT 1');
+        $oStmt->execute([':id' => $workOrderId]);
+        $noConsultant = !CatalogRepository::hasConsultant(['contract_no' => (string)($oStmt->fetchColumn() ?: '')]);
+        if ($noConsultant) {
+            // no consultant before the 2021 unified contract (owner 2026-12-09): 0 on every line (an approved_locked
+            // line is never written; it does not count either), so the consultant total is 0
+            $this->pdo->prepare("UPDATE wo_boq_items SET consultant_unit_price = 0, consultant_line_total = 0
+                WHERE work_order_id = :wo AND (verification_state IS NULL OR verification_state <> 'approved_locked') AND (consultant_unit_price <> 0 OR consultant_line_total <> 0)")
+                ->execute([':wo' => $workOrderId]);
+        }
         $rowsStmt = $this->pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state FROM wo_boq_items WHERE work_order_id = :wo_id');
         $rowsStmt->execute([':wo_id' => $workOrderId]);
-        $summary = CalculationEngine::summarizeBoq($rowsStmt->fetchAll());
+        $rows = $rowsStmt->fetchAll();
+        if ($noConsultant) {
+            foreach ($rows as &$r) {
+                $r['consultant_unit_price'] = 0.0;
+            }
+            unset($r);
+        }
+        $summary = CalculationEngine::summarizeBoq($rows);
 
         $upd = $this->pdo->prepare("
             UPDATE work_orders

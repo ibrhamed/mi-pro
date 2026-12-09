@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 $rootDir = dirname(__DIR__);
 require_once $rootDir . '/src/Database.php';
+require_once $rootDir . '/src/CatalogRepository.php';
 
+use MiPro\CatalogRepository;
 use MiPro\Database;
 
 $config = require $rootDir . '/config/config.php';
@@ -56,6 +58,14 @@ foreach ($c21Map as $code => $price) {
     $c21Updated += $updC21->rowCount();
 }
 
+// 3b. A 2021 item without a Cnslt21 rate: the 2021 rate × its 2021 contractor price (owner 2026-12-09 — the consultant
+//     price is a percentage of the contractor price; Cnslt21 = 12 % on all 788 listed items), a lab item 0 (no
+//     supervision % on lab items). Only where it is NULL and the 2021 contractor price is known; never another year's price.
+$c21Derived = $pdo->prepare('UPDATE contract_items SET consultant_price_2021 = IF(category = :lab, 0, ROUND(price_2021 * :r, 4))
+    WHERE consultant_price_2021 IS NULL AND price_2021 IS NOT NULL AND code_2021 IS NOT NULL AND code_2021 <> \'\'');
+$c21Derived->execute([':lab' => CatalogRepository::LAB_CATEGORY, ':r' => CatalogRepository::CONSULTANT_RATE_2021]);
+$c21DerivedCount = $c21Derived->rowCount();
+
 // 4. Fill any missing 2026 consultant rates from عقد الأستشاري (non-destructive: only where NULL or 0)
 $c26Map = $data['consultant_2026'] ?? [];
 $updC26 = $pdo->prepare('UPDATE contract_items SET consultant_price = :p WHERE item_code = :c AND (consultant_price IS NULL OR consultant_price = 0)');
@@ -73,4 +83,4 @@ $stats = $pdo->query("
     FROM contract_items
 ")->fetch();
 
-echo "CONTRACT CROSSWALK IMPORT OK: total={$stats['total']}, with_code_2021={$stats['with_code_2021']}, with_c21_price={$stats['with_c21_price']}, c26_backfilled={$c26Updated}\n";
+echo "CONTRACT CROSSWALK IMPORT OK: total={$stats['total']}, with_code_2021={$stats['with_code_2021']}, with_c21_price={$stats['with_c21_price']}, c26_backfilled={$c26Updated}, c21_derived_12pct={$c21DerivedCount}\n";
