@@ -2008,6 +2008,72 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
     }
 }
 
+// HORUS port P6b (docs/horus_asbuilt_port_spec_2026-12-09.md §2.4, §4 P6): the drawing's devices, their ports and which port
+// each saved feeder route connects (EquipmentTopology on migration 040). Display / review only: nothing reaches the BOQ, so
+// an approved order allows it too. Every removal is an archive. Forms answer with a redirect to the block.
+//   POST /orders/{id}/network/devices                     save (confirm) a device and its ports (id + version = edit)
+//   POST /orders/{id}/network/devices/{d}/archive         withdraw a device (refused while a port carries a cable)
+//   POST /orders/{id}/network/connections                 connect a saved route: route_id, from_port, to_port
+//   POST /orders/{id}/network/connections/{c}/archive     disconnect it
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/(devices|connections)(?:/([0-9]+)/archive)?$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $eqBack = '/orders/' . $orderId . '?tab=quantities#network-devices';
+    $eqPost = static fn(string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+    $eqFail = static function (string $msg) use ($eqBack): never {
+        Security::flash('error', $msg);
+        Helpers::redirect($eqBack);
+    };
+    if (!Security::verifyCsrf($eqPost('_csrf_token') === '' ? null : $eqPost('_csrf_token'))) {
+        $eqFail('انتهت صلاحية رمز الحماية (CSRF). حدّث الصفحة وجرّب تاني.');
+    }
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        $eqFail('الأمر مش موجود');
+    }
+    $eqTopo = new \MiPro\EquipmentTopology($pdo);
+    if (!$eqTopo->tableExists()) {
+        $eqFail('جداول المعدات لسه مش موجودة على القاعدة دي');
+    }
+    $eqHorus = (new DrawingReader($docRepo, $rootDir))->latestHorus($order);
+    if (($eqHorus['status'] ?? '') !== 'done' || !is_array($eqHorus['data'] ?? null)) {
+        $eqFail('اقرا المخطط الأول (قارئ المخطط)، وبعدين سجّل المعدات');
+    }
+    $eqSha = (string)($eqHorus['data']['source_sha'] ?? '');
+    try {
+        if ($m[2] === 'devices' && ($m[3] ?? '') === '') {
+            $eqPorts = [];
+            $eqCodes = is_array($_POST['port_code'] ?? null) ? array_values($_POST['port_code']) : [];
+            $eqTypes = is_array($_POST['port_type'] ?? null) ? array_values($_POST['port_type']) : [];
+            foreach ($eqCodes as $i => $code) {
+                if (count($eqPorts) >= 24) {
+                    break;
+                }
+                $eqPorts[] = ['code' => is_string($code) ? $code : '', 'type' => is_string($eqTypes[$i] ?? null) ? $eqTypes[$i] : ''];
+            }
+            $eqReadings = \MiPro\EquipmentTopology::readings((array)($eqHorus['data']['extraction']['observations'] ?? []));
+            $eqTopo->saveDevice($orderId, $eqSha, ['id' => (int)$eqPost('id'), 'version' => (int)$eqPost('version'), 'name' => $eqPost('name'),
+                'kind' => $eqPost('kind'), 'ports' => $eqPorts], $eqReadings, $currentUser['id']);
+            Security::flash('success', 'المعدة «' . trim($eqPost('name')) . '» اتسجلت بمنافذها.');
+        } elseif ($m[2] === 'devices') {
+            $eqTopo->archiveDevice($orderId, $eqSha, (int)$m[3], (int)$eqPost('version'), $currentUser['id'], $eqPost('reason'));
+            Security::flash('success', 'المعدة اتشالت (اتأرشفت، ومش اتمسحت).');
+        } elseif (($m[3] ?? '') === '') {
+            $eqTopo->connect($orderId, $eqSha, (int)$eqPost('route_id'), (int)$eqPost('from_port'), (int)$eqPost('to_port'), $currentUser['id']);
+            Security::flash('success', 'المسار اتوصّل بالمنفذين.');
+        } else {
+            $eqTopo->disconnect($orderId, (int)$m[3], $currentUser['id']);
+            Security::flash('success', 'التوصيل اتفصل (اتأرشف، ومش اتمسح).');
+        }
+    } catch (\PDOException $e) {
+        error_log('network devices: ' . $e->getMessage());
+        $eqFail(in_array((int)($e->errorInfo[1] ?? 0), [1213, 1205, 1062], true) ? 'حد تاني بيعدّل نفس المعدات دلوقتي؛ حدّث الصفحة وجرّب تاني' : 'حصل خطأ في الحفظ، ومفيش حاجة اتغيرت');
+    } catch (\RuntimeException $e) {
+        $eqFail($e->getMessage());
+    }
+    Helpers::redirect($eqBack);
+}
+
 // HORUS port P4 (docs/horus_asbuilt_port_spec_2026-12-09.md §2.9): the viewer's page — GET /orders/{id}/drawing/page/{n}.png
 // (the page rendered) and .json (its cable paths + the new reader's readings on that page, display coordinates). Show only:
 // rendered once beside the latest result (DrawingReader::pageView), no BOQ line, order or table changes.
@@ -3525,6 +3591,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     }
     // HORUS port P6a: the saved feeder routes of this drawing, their linked segments and the reader's runs not saved yet
     $networkFeeders        = null;
+    $networkDevices        = null;
     $nfRepo                = null;
     if (($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) && is_array($readerCacheData['network_summary']['runs'] ?? null)) {
         $nfSha = (string)($horusLatest['data']['source_sha'] ?? '');
@@ -3548,6 +3615,12 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
                 ? $r + ['route_key' => \MiPro\FeederLinks::routeKey($r)] : null, (array)$readerCacheData['network_summary']['runs']),
                 static fn($r): bool => is_array($r) && !isset($nfSaved[\MiPro\FeederLinks::routeSlot($r['route_key'])]))),
             'links' => $nfLinks, 'routes' => $nfRoutes];
+        // HORUS port P6b: the drawing's devices, ports and connections of the saved routes (display / review only)
+        $nfTopo = new \MiPro\EquipmentTopology($pdo);
+        if ($nfTopo->tableExists()) {
+            $networkDevices = $nfTopo->model((int)$order['id'], $nfSha, $nfRoutes,
+                \MiPro\EquipmentTopology::readings((array)($horusLatest['data']['extraction']['observations'] ?? [])));
+        }
     }
     $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
     $summaryTableCheck     = \MiPro\DrawingSummaryCheck::check(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
@@ -3599,6 +3672,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'summaryTableCheck'     => $summaryTableCheck,
         'asphaltRuns'           => $asphaltRuns,
         'networkFeeders'        => $networkFeeders,
+        'networkDevices'        => $networkDevices,
         'drawingRevision'       => $drawingRevision,
         'drawingSceneReady'     => ($horusLatest['status'] ?? '') === 'done',
         'olapJob'               => $olapJob,

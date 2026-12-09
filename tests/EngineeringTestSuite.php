@@ -4096,6 +4096,100 @@ $p6After = $pdo->query('SELECT archived_at IS NOT NULL a, (SELECT COUNT(*) FROM 
 assertTrue($p6Arch['code'] === 302 && (int)($p6After['a'] ?? 0) === 1 && (int)($p6After['n'] ?? 0) === 2 && (int)($p6After['live'] ?? 1) === 0 && $a2Sig() === $a2Before,
     'P6a: withdrawing the route archives it and its 2 links (rows kept); no BOQ line, trench row, order or document changed (' . json_encode($p6After) . ')');
 echo "PASS [Suite P6a - feeder routes and segment links]: HORUS FeederRoutesTest, save / link / refuse / archive over HTTP, BOQ untouched.\n";
+// P6b (spec §2.4, §4 P6): HORUS EquipmentTopologyTest on EquipmentTopology — proposals only from route ends found in the readings,
+// devices and ports saved by a person, routes connected port to port (a port carries one cable), the port findings, the
+// confirmed terminations, the UDS identity check; removing = archiving. On a made-up drawing of order 172 (its own sha).
+$p6bTopo = new \MiPro\EquipmentTopology($pdo);
+$p6bNet = new \MiPro\NetworkRepository($pdo);
+$p6bSha = str_repeat('b', 64);
+$p6bR1 = $p6bNet->saveRoute(172, $p6bSha, ['id' => 'r1', 'page' => 1, 'from' => 'S/45148', 'to' => 'RMU-1', 'voltage' => 'MV', 'size' => '3x240'], 1, null);
+$p6bR2 = $p6bNet->saveRoute(172, $p6bSha, ['id' => 'r2', 'page' => 1, 'from' => 'RMU-1', 'to' => 'PMT-5', 'voltage' => 'MV', 'size' => '3x70'], 1, null);
+$p6bRoutes = $p6bNet->routes(172, $p6bSha);
+$p6bRead = \MiPro\EquipmentTopology::readings([['raw_text' => 'S/45148', 'state' => 'proposed'], ['raw_text' => 'RMU-1', 'state' => 'proposed'],
+    ['raw_text' => 'PMT-5', 'state' => 'excluded']]);   // PMT-5 is on a route but only in an excluded reading
+$p6bM = $p6bTopo->model(172, $p6bSha, $p6bRoutes, $p6bRead);
+$p6bErr = static function (callable $f): string {
+    try {
+        $f();
+    } catch (\MiPro\NetworkConflict $e) {
+        return '409 ' . $e->getMessage();
+    } catch (\RuntimeException $e) {
+        return '422 ' . $e->getMessage();
+    }
+    return 'ok';
+};
+$p6bDup = $p6bErr(fn() => $p6bTopo->saveDevice(172, $p6bSha, ['name' => 'RMU-1', 'kind' => 'rmu', 'ports' => [['code' => 'in', 'type' => 'in'], ['code' => 'IN', 'type' => 'out']]], $p6bRead, null));
+$p6bS = $p6bTopo->saveDevice(172, $p6bSha, ['name' => 'S/45148', 'kind' => 'substation', 'ports' => [['code' => 'F1', 'type' => 'out']]], $p6bRead, null);
+$p6bRmu = $p6bTopo->saveDevice(172, $p6bSha, ['name' => 'RMU-1', 'kind' => 'rmu', 'ports' => [['code' => 'IN', 'type' => 'in'], ['code' => 'OUT1', 'type' => 'out']]], $p6bRead, null);
+$p6bPmt = $p6bTopo->saveDevice(172, $p6bSha, ['name' => 'PMT-5', 'kind' => 'transformer', 'ports' => [['code' => 'HV', 'type' => 'out']]], $p6bRead, null);
+$p6bSame = $p6bErr(fn() => $p6bTopo->saveDevice(172, $p6bSha, ['name' => 'rmu-1', 'kind' => 'rmu', 'ports' => [['code' => 'X', 'type' => 'in']]], $p6bRead, null));
+$p6bDev = [];
+foreach ($p6bTopo->devices(172, $p6bSha) as $d) {
+    $p6bDev[$d['name']] = $d;
+}
+$p6bPort = static function (string $dev, string $code) use (&$p6bDev): int {
+    foreach ($p6bDev[$dev]['ports'] as $p) {
+        if ($p['code'] === $code) {
+            return $p['id'];
+        }
+    }
+    return 0;
+};
+$p6bC1 = $p6bTopo->connect(172, $p6bSha, (int)$p6bR1['id'], $p6bPort('S/45148', 'F1'), $p6bPort('RMU-1', 'IN'), null);
+$p6bBusy = $p6bErr(fn() => $p6bTopo->connect(172, $p6bSha, (int)$p6bR2['id'], $p6bPort('RMU-1', 'IN'), $p6bPort('PMT-5', 'HV'), null));
+$p6bSelf = $p6bErr(fn() => $p6bTopo->connect(172, $p6bSha, (int)$p6bR2['id'], $p6bPort('RMU-1', 'OUT1'), $p6bPort('RMU-1', 'OUT1'), null));
+$p6bC2 = $p6bTopo->connect(172, $p6bSha, (int)$p6bR2['id'], $p6bPort('RMU-1', 'OUT1'), $p6bPort('PMT-5', 'HV'), null);
+$p6bAgain = $p6bErr(fn() => $p6bTopo->connect(172, $p6bSha, (int)$p6bR2['id'], $p6bPort('RMU-1', 'OUT1'), $p6bPort('PMT-5', 'HV'), null));
+$p6bDrop = $p6bErr(fn() => $p6bTopo->saveDevice(172, $p6bSha, ['id' => $p6bRmu, 'version' => 1, 'name' => 'RMU-1', 'kind' => 'rmu', 'ports' => [['code' => 'OUT1', 'type' => 'out']]], $p6bRead, null));
+$p6bStale = $p6bErr(fn() => $p6bTopo->saveDevice(172, $p6bSha, ['id' => $p6bRmu, 'version' => 7, 'name' => 'RMU-1', 'kind' => 'rmu', 'ports' => [['code' => 'IN', 'type' => 'in'], ['code' => 'OUT1', 'type' => 'out']]], $p6bRead, null));
+$p6bM2 = $p6bTopo->model(172, $p6bSha, $p6bRoutes, $p6bRead);
+assertTrue(array_column($p6bM['proposals'], 'name') === ['S/45148', 'RMU-1'] && array_column($p6bM['proposals'], 'suggested_kind') === ['substation', 'rmu'] && $p6bM['findings'] === []
+    && str_starts_with($p6bDup, '422') && str_starts_with($p6bSame, '409') && $p6bDev['S/45148']['basis'] === 'reading_confirmed' && $p6bDev['PMT-5']['basis'] === 'user_entered'
+    && $p6bC1 > 0 && str_starts_with($p6bBusy, '409') && str_starts_with($p6bSelf, '422') && $p6bC2 > 0 && str_starts_with($p6bAgain, '409')
+    && str_starts_with($p6bDrop, '409') && str_starts_with($p6bStale, '409')
+    && array_column($p6bM2['findings'], 'kind') === ['feed_direction'] && $p6bM2['proposals'] === []
+    && count($p6bM2['terminations']['rows']) === 4
+    && $p6bM2['terminations']['summary'] === [['kind' => 'substation', 'voltage' => 'MV', 'size' => '3x240', 'count' => 1], ['kind' => 'rmu', 'voltage' => 'MV', 'size' => '3x240', 'count' => 1],
+        ['kind' => 'rmu', 'voltage' => 'MV', 'size' => '3x70', 'count' => 1], ['kind' => 'transformer', 'voltage' => 'MV', 'size' => '3x70', 'count' => 1]],
+    'P6b EquipmentTopology (HORUS EquipmentTopologyTest): proposals only from ends in the readings; duplicate port code 422, same name 409; a busy port, the same device, a connected route 409/422; a carrying port cannot be dropped; r2 joins two out ports = the one finding; 4 terminations ('
+    . json_encode([$p6bDup, $p6bSame, $p6bBusy, $p6bSelf, $p6bAgain, $p6bDrop, $p6bStale, array_column($p6bM2['findings'], 'kind')], JSON_UNESCAPED_UNICODE) . ')');
+// removing = archiving: disconnect r2, then PMT-5 can go; rows kept, the audit has every step
+$p6bConnRows = (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_connections')->fetchColumn();
+$p6bBlocked = $p6bErr(fn() => $p6bTopo->archiveDevice(172, $p6bSha, $p6bPmt, 1, null, ''));
+$p6bTopo->disconnect(172, $p6bC2, null);
+$p6bTopo->archiveDevice(172, $p6bSha, $p6bPmt, 1, null, 'اختبار');
+$p6bM3 = $p6bTopo->model(172, $p6bSha, $p6bRoutes, $p6bRead);
+$p6bArch = $pdo->query('SELECT (SELECT COUNT(*) FROM wo_network_nodes WHERE id = ' . $p6bPmt . ' AND archived_at IS NOT NULL) n, (SELECT COUNT(*) FROM wo_network_ports WHERE node_id = ' . $p6bPmt . ' AND archived_at IS NOT NULL) p, (SELECT COUNT(*) FROM wo_cable_connections WHERE id = ' . $p6bC2 . ' AND archived_at IS NOT NULL) c')->fetch(PDO::FETCH_ASSOC);
+$p6bAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type LIKE 'network.%'")->fetchColumn();
+assertTrue(str_starts_with($p6bBlocked, '409') && (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_connections')->fetchColumn() === $p6bConnRows
+    && $p6bArch == ['n' => 1, 'p' => 1, 'c' => 1] && count($p6bM3['devices']) === 2 && count($p6bM3['connections']) === 1
+    && in_array('route_not_on_ports', array_column($p6bM3['findings'], 'kind'), true) && $p6bAudit >= 8,
+    'P6b: a device with a cable cannot go (409); disconnect + withdraw archive the connection, the device and its port (rows kept); r2 is then «not on ports"; audited (' . json_encode([$p6bArch, $p6bAudit]) . ')');
+// UDS identity (HORUS udsMatch, read only)
+$p6bUds = \MiPro\EquipmentTopology::udsMatch([['name' => 'RMU-1', 'kind' => 'rmu'], ['name' => 'RMU-2', 'kind' => 'rmu'], ['name' => 'PMT-5', 'kind' => 'transformer']], [
+    ['code' => '8321012', 'description' => 'RMU', 'kind' => 'rmu', 'issued' => '2.000', 'status' => 'new'],
+    ['code' => '8312027', 'description' => 'PILLAR', 'kind' => 'pillar', 'issued' => '3', 'status' => 'new'],
+    ['code' => '8321135', 'description' => 'SWGR RMU', 'kind' => 'rmu', 'issued' => '1', 'status' => 'conflict'],
+    ['code' => '9000001', 'description' => 'JOINT', 'kind' => 'joint', 'issued' => '4', 'status' => 'new']]);
+assertTrue(array_column($p6bUds['kinds'], 'status', 'kind') === ['rmu' => 'match', 'transformer' => 'drawing_only', 'pillar' => 'uds_only']
+    && array_column($p6bUds['kinds'], 'uds_issued', 'kind')['rmu'] === '2' && $p6bUds['conflicts'] === ['8321135 SWGR RMU'] && $p6bUds['mismatches'] === 2,
+    'P6b udsMatch: RMU match (the conflicting reading not counted), transformer on the drawing only, pillar in UDS only (' . json_encode($p6bUds['kinds']) . ')');
+// over HTTP on 172's real reading: no CSRF refused; a device saved and shown in the block; withdrawn (archived)
+$p6bBefore = (int)$pdo->query('SELECT COUNT(*) FROM wo_network_nodes WHERE work_order_id = 172')->fetchColumn();
+$p6bNo = hReq($baseUrl . '/orders/172/network/devices', $a2Ck, ['_csrf_token' => 'x', 'name' => 'S-TEST', 'kind' => 'substation', 'port_code' => ['P1'], 'port_type' => ['out']], [], 60);
+$p6bAfterNo = (int)$pdo->query('SELECT COUNT(*) FROM wo_network_nodes WHERE work_order_id = 172')->fetchColumn();
+$p6bYes = hReq($baseUrl . '/orders/172/network/devices', $a2Ck, ['_csrf_token' => $p6Tok(), 'name' => 'S-TEST', 'kind' => 'substation', 'port_code' => ['P1', ''], 'port_type' => ['out', '']], [], 60);
+$p6bSt = $pdo->prepare('SELECT * FROM wo_network_nodes WHERE work_order_id = 172 AND document_sha = ? AND name = ? AND archived_at IS NULL');
+$p6bSt->execute([$p6Sha, 'S-TEST']);
+$p6bRow = $p6bSt->fetch(PDO::FETCH_ASSOC) ?: [];
+$p6bPage = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+$p6bGone = hReq($baseUrl . '/orders/172/network/devices/' . (int)($p6bRow['id'] ?? 0) . '/archive', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '1'], [], 60);
+$p6bSt->execute([$p6Sha, 'S-TEST']);
+assertTrue($p6bNo['code'] === 302 && $p6bAfterNo === $p6bBefore && $p6bYes['code'] === 302 && ($p6bRow['basis'] ?? '') === 'user_entered'
+    && $p6bPage['code'] === 200 && str_contains($p6bPage['body'], 'id="network-devices"') && str_contains($p6bPage['body'], 'data-device="' . (int)($p6bRow['id'] ?? 0) . '"')
+    && $p6bGone['code'] === 302 && $p6bSt->fetch() === false && $a2Sig() === $a2Before,
+    'P6b over HTTP: without CSRF nothing saved; a device saved with its port and shown in «المعدات والمنافذ»; withdrawn = archived; no BOQ line, trench row, order or document changed');
+echo "PASS [Suite P6b - devices, ports and connections]: HORUS EquipmentTopologyTest, archive instead of delete, UDS identity read only, BOQ untouched.\n";
 // P5 (spec §2.3, §4 P5): an unknown cable end looks in the copied symbol inventory first — on 172 it holds 32 cabinet /
 // panel frames and 9 stations (RN-047 acceptance: 32 cabinets, 9 stations) and decides most symbol ends, while the RN-038
 // counts stay: 300 = 62 (33 substation + 29 cabinet) + 2 open, 185 = 20, 70 = 11

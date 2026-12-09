@@ -35,6 +35,8 @@ $drawingSceneReady = (bool)($drawingSceneReady ?? false);
 /** @var array<string, mixed>|null $networkFeeders */
 $networkFeeders = is_array($networkFeeders ?? null) ? $networkFeeders : null;
 // HORUS port P8: what changed from the drawing read before (another document) to the one read last — show only
+/** @var array<string, mixed>|null $networkDevices */
+$networkDevices = is_array($networkDevices ?? null) ? $networkDevices : null;
 /** @var array<string, mixed>|null $drawingRevision */
 $drawingRevision = is_array($drawingRevision ?? null) ? $drawingRevision : null;
 // HORUS port P7: asphalt segments gathered into runs for one-click street classing (src/AsphaltRuns.php) — proposals only
@@ -361,6 +363,185 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                                 </table>
                             </div>
                             <p class="form-hint">كابل المغذيات المربوطة: <?= Security::e((string)$nfTot['feeder_cable_m']) ?> م · الحفرية تحت المقاطع المربوطة (مرة واحدة): <?= Security::e((string)$nfTot['trench_m']) ?> م · مقاطع من غير مغذي: <?= (int)$nfTot['unlinked_segments'] ?> (<?= Security::e((string)$nfTot['unlinked_length_m']) ?> م، «<?= Security::e(\MiPro\FeederLinks::UNRESOLVED) ?>»).</p>
+                        </details>
+                    <?php endif; ?>
+                    <?php if ($networkDevices !== null && $networkFeeders !== null): ?>
+                        <?php
+                        $ndKinds = \MiPro\EquipmentTopology::KINDS;
+                        $ndTypes = \MiPro\EquipmentTopology::PORT_TYPES;
+                        $ndCan = Auth::can('orders.edit');
+                        $ndConnBy = [];
+                        foreach ((array)$networkDevices['connections'] as $ndC) {
+                            $ndConnBy[(int)$ndC['route_id']] = $ndC;
+                        }
+                        $ndFree = [];   // ports that carry no cable yet, for the connect form
+                        foreach ((array)$networkDevices['devices'] as $ndD) {
+                            foreach ((array)$ndD['ports'] as $ndP) {
+                                if ($ndP['route_id'] === null) {
+                                    $ndFree[] = ['id' => (int)$ndP['id'], 'label' => $ndD['name'] . ' / ' . $ndP['code'] . ' (' . ($ndTypes[$ndP['type']] ?? $ndP['type']) . ')'];
+                                }
+                            }
+                        }
+                        $ndUrl = static fn(string $p): string => Helpers::url('/orders/' . (int)$order['id'] . '/network/' . $p);
+                        $ndPortRows = static function (array $ports) use ($ndTypes): string {
+                            $rows = array_merge($ports, array_fill(0, max(2, 4 - count($ports)), ['code' => '', 'type' => '']));
+                            $h = '';
+                            foreach ($rows as $p) {
+                                $h .= '<span style="display:inline-flex;gap:.2rem;margin:.1rem .3rem .1rem 0;"><input type="text" name="port_code[]" maxlength="32" dir="ltr" placeholder="منفذ" class="form-control" style="width:5rem;" value="' . Security::e((string)$p['code']) . '">'
+                                    . '<select name="port_type[]" class="form-control" style="width:auto;"><option value="">—</option>';
+                                foreach ($ndTypes as $tk => $tl) {
+                                    $h .= '<option value="' . Security::e($tk) . '"' . ((string)$p['type'] === $tk ? ' selected' : '') . '>' . Security::e($tl) . '</option>';
+                                }
+                                $h .= '</select></span>';
+                            }
+                            return $h;
+                        };
+                        ?>
+                        <details class="qty-fold" data-fold="network-devices" id="network-devices" style="margin-top:0.75rem;">
+                            <summary>المعدات والمنافذ: <?= count((array)$networkDevices['devices']) ?> معدة مؤكدة، و<?= count((array)$networkDevices['connections']) ?> من <?= count((array)$networkFeeders['routes']) ?> مسار موصّل بمنافذ، و<?= count((array)$networkDevices['findings']) ?> ملاحظة (مراجعة بس، مش بيدخل الكميات)</summary>
+                            <p class="form-hint"><?= Security::e((string)$networkDevices['note']) ?></p>
+                            <?php if ((array)$networkDevices['proposals'] !== []): ?>
+                                <h4 style="margin:.5rem 0 .25rem;">أطراف مسارات موجودة في قراءة المخطط ولسه ما اتسجلتش معدات</h4>
+                                <div class="table-wrap">
+                                    <table class="table rn040-compact-table" id="network-device-proposals">
+                                        <thead><tr><th>الاسم</th><th>النوع المقترح</th><th>مسارات</th><th></th></tr></thead>
+                                        <tbody>
+                                            <?php foreach ((array)$networkDevices['proposals'] as $ndPr): ?>
+                                                <tr data-device-proposal="<?= Security::e((string)$ndPr['name']) ?>">
+                                                    <td dir="ltr"><?= Security::e((string)$ndPr['name']) ?></td>
+                                                    <td><?= Security::e($ndKinds[$ndPr['suggested_kind']] ?? (string)$ndPr['suggested_kind']) ?> <span class="badge">مقترح</span></td>
+                                                    <td class="num"><?= (int)$ndPr['route_count'] ?></td>
+                                                    <td>
+                                                        <?php if ($ndCan): ?>
+                                                            <form method="post" action="<?= Security::e($ndUrl('devices')) ?>" style="margin:0;">
+                                                                <?= Security::csrfField() ?>
+                                                                <input type="hidden" name="name" value="<?= Security::e((string)$ndPr['name']) ?>">
+                                                                <select name="kind" class="form-control" style="width:auto;display:inline-block;">
+                                                                    <?php foreach ($ndKinds as $kk => $kl): ?><option value="<?= Security::e($kk) ?>"<?= $kk === $ndPr['suggested_kind'] ? ' selected' : '' ?>><?= Security::e($kl) ?></option><?php endforeach; ?>
+                                                                </select>
+                                                                <?= $ndPortRows([]) ?>
+                                                                <button type="submit" class="btn btn-secondary btn-sm">أكّد كمعدة</button>
+                                                            </form>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            <?php endif; ?>
+                            <h4 style="margin:.5rem 0 .25rem;">المعدات المؤكدة</h4>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="network-devices-table">
+                                    <thead><tr><th>المعدة</th><th>النوع</th><th>الأساس</th><th>المنافذ</th><th></th></tr></thead>
+                                    <tbody>
+                                        <?php foreach ((array)$networkDevices['devices'] as $ndD): ?>
+                                            <tr data-device="<?= (int)$ndD['id'] ?>">
+                                                <td dir="ltr"><strong><?= Security::e((string)$ndD['name']) ?></strong></td>
+                                                <td><?= Security::e((string)$ndD['kind_label']) ?></td>
+                                                <td><?= $ndD['basis'] === 'reading_confirmed' ? 'موجودة في قراءة المخطط' : 'مدخلة من المستخدم' ?></td>
+                                                <td>
+                                                    <?php foreach ((array)$ndD['ports'] as $ndP): ?>
+                                                        <span class="badge<?= $ndP['route_id'] !== null ? ' badge-approved' : '' ?>" dir="ltr"><?= Security::e((string)$ndP['code']) ?> · <?= Security::e($ndTypes[$ndP['type']] ?? (string)$ndP['type']) ?><?= $ndP['route_id'] !== null ? ' · عليه كابل' : '' ?></span>
+                                                    <?php endforeach; ?>
+                                                </td>
+                                                <td>
+                                                    <?php if ($ndCan): ?>
+                                                        <details><summary class="btn btn-secondary btn-sm">عدّل</summary>
+                                                            <form method="post" action="<?= Security::e($ndUrl('devices')) ?>" style="margin:.25rem 0;">
+                                                                <?= Security::csrfField() ?>
+                                                                <input type="hidden" name="id" value="<?= (int)$ndD['id'] ?>">
+                                                                <input type="hidden" name="version" value="<?= (int)$ndD['version'] ?>">
+                                                                <input type="text" name="name" maxlength="191" dir="ltr" class="form-control" style="width:9rem;display:inline-block;" value="<?= Security::e((string)$ndD['name']) ?>">
+                                                                <select name="kind" class="form-control" style="width:auto;display:inline-block;">
+                                                                    <?php foreach ($ndKinds as $kk => $kl): ?><option value="<?= Security::e($kk) ?>"<?= $kk === $ndD['kind'] ? ' selected' : '' ?>><?= Security::e($kl) ?></option><?php endforeach; ?>
+                                                                </select>
+                                                                <?= $ndPortRows((array)$ndD['ports']) ?>
+                                                                <button type="submit" class="btn btn-secondary btn-sm">احفظ</button>
+                                                            </form>
+                                                        </details>
+                                                        <form method="post" action="<?= Security::e($ndUrl('devices/' . (int)$ndD['id'] . '/archive')) ?>" style="display:inline;margin:0;" onsubmit="return confirm('تشيل المعدة دي ومنافذها؟ (بتتأرشف، ومش بتتمسح)');">
+                                                            <?= Security::csrfField() ?>
+                                                            <input type="hidden" name="version" value="<?= (int)$ndD['version'] ?>">
+                                                            <button type="submit" class="btn btn-secondary btn-sm">شيل</button>
+                                                        </form>
+                                                    <?php endif; ?>
+                                                </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <?php if ($ndCan): ?>
+                                <details style="margin:.25rem 0;"><summary class="btn btn-secondary btn-sm">معدة جديدة مش من المقترحات</summary>
+                                    <form method="post" action="<?= Security::e($ndUrl('devices')) ?>" style="margin:.25rem 0;">
+                                        <?= Security::csrfField() ?>
+                                        <input type="text" name="name" maxlength="191" dir="ltr" required placeholder="اسم المعدة" class="form-control" style="width:9rem;display:inline-block;">
+                                        <select name="kind" class="form-control" style="width:auto;display:inline-block;">
+                                            <?php foreach ($ndKinds as $kk => $kl): ?><option value="<?= Security::e($kk) ?>"><?= Security::e($kl) ?></option><?php endforeach; ?>
+                                        </select>
+                                        <?= $ndPortRows([]) ?>
+                                        <button type="submit" class="btn btn-secondary btn-sm">سجّل</button>
+                                    </form>
+                                </details>
+                            <?php endif; ?>
+                            <h4 style="margin:.5rem 0 .25rem;">توصيل المسارات بالمنافذ</h4>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="network-connections-table">
+                                    <thead><tr><th>المسار</th><th>المقاس</th><th>من</th><th>إلى</th><th></th></tr></thead>
+                                    <tbody>
+                                        <?php foreach ((array)$networkFeeders['routes'] as $ndR): ?>
+                                            <?php $ndC = $ndConnBy[(int)$ndR['id']] ?? null; ?>
+                                            <tr data-connection-route="<?= (int)$ndR['id'] ?>">
+                                                <td><?= Security::e(\MiPro\FeederLinks::name($ndR)) ?></td>
+                                                <td dir="ltr"><?= Security::e((string)$ndR['size'] . ' ' . (string)$ndR['voltage']) ?></td>
+                                                <?php if ($ndC !== null): ?>
+                                                    <td dir="ltr"><?= Security::e($ndC['from']['device'] . ' / ' . $ndC['from']['port']) ?></td>
+                                                    <td dir="ltr"><?= Security::e($ndC['to']['device'] . ' / ' . $ndC['to']['port']) ?></td>
+                                                    <td>
+                                                        <?php if ($ndCan): ?>
+                                                            <form method="post" action="<?= Security::e($ndUrl('connections/' . (int)$ndC['id'] . '/archive')) ?>" style="margin:0;">
+                                                                <?= Security::csrfField() ?>
+                                                                <button type="submit" class="btn btn-secondary btn-sm">افصل</button>
+                                                            </form>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                <?php elseif ($ndCan && count($ndFree) >= 2): ?>
+                                                    <td colspan="3">
+                                                        <form method="post" action="<?= Security::e($ndUrl('connections')) ?>" style="margin:0;display:flex;gap:.25rem;flex-wrap:wrap;">
+                                                            <?= Security::csrfField() ?>
+                                                            <input type="hidden" name="route_id" value="<?= (int)$ndR['id'] ?>">
+                                                            <?php foreach (['from_port' => 'من', 'to_port' => 'إلى'] as $ndF => $ndL): ?>
+                                                                <select name="<?= $ndF ?>" required class="form-control" style="width:auto;" title="<?= $ndL ?>">
+                                                                    <option value=""><?= $ndL ?>…</option>
+                                                                    <?php foreach ($ndFree as $ndO): ?><option value="<?= (int)$ndO['id'] ?>"><?= Security::e($ndO['label']) ?></option><?php endforeach; ?>
+                                                                </select>
+                                                            <?php endforeach; ?>
+                                                            <button type="submit" class="btn btn-secondary btn-sm">وصّل</button>
+                                                        </form>
+                                                    </td>
+                                                <?php else: ?>
+                                                    <td colspan="3" class="form-hint">مش موصّل<?= count($ndFree) < 2 ? ' (سجّل المعدات ومنافذها الأول)' : '' ?></td>
+                                                <?php endif; ?>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <?php if ((array)$networkDevices['findings'] !== []): ?>
+                                <ul class="form-hint" id="network-device-findings">
+                                    <?php foreach ((array)$networkDevices['findings'] as $ndFi): ?>
+                                        <li data-finding="<?= Security::e((string)$ndFi['kind']) ?>"><strong><?= Security::e((string)$ndFi['title']) ?>:</strong> <?= Security::e((string)$ndFi['detail']) ?></li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            <?php endif; ?>
+                            <?php if ((array)$networkDevices['terminations']['summary'] !== []): ?>
+                                <p class="form-hint" id="network-terminations">النهايات المؤكدة من التوصيلات (للمقارنة بس، ومش بتتكتب في المقايسة):
+                                    <?php foreach ((array)$networkDevices['terminations']['summary'] as $ndT): ?>
+                                        <span class="badge" dir="ltr"><?= Security::e(($ndKinds[$ndT['kind']] ?? (string)$ndT['kind']) . ' ' . (string)$ndT['voltage'] . ' ' . (string)$ndT['size'] . ' × ' . (int)$ndT['count']) ?></span>
+                                    <?php endforeach; ?>
+                                </p>
+                            <?php endif; ?>
                         </details>
                     <?php endif; ?>
                     <?php if ($drawingRevision !== null): ?>
