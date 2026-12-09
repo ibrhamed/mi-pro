@@ -8426,7 +8426,7 @@ $bkMvD = new DOMDocument();
 @$bkMvD->loadHTML('<?xml encoding="utf-8"?>' . $bkMvTab);
 $bkMvCells = array_map(static fn(DOMElement $td): string => trim((string)preg_replace('/\s+/u', ' ', $td->textContent)),
     iterator_to_array((new DOMXPath($bkMvD))->query('//table[@id="rn061-materials-table"]/tbody/tr/td[contains(@class,"rn061-col-issued")]')));
-assertTrue($bkMvCells === ['—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON, '9.00', '4.00', '48.00', '—' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON]
+assertTrue(str_contains($bkMvTab, 'title="' . \MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) && $bkMvCells === ['—', '—', '—', '9.00', '4.00', '48.00', '—']
     && str_contains($bkMvTab, 'id="mat-missing-doc"') && str_contains($bkMvTab, \MiPro\MaterialScreenFill::MISSING_DOC_TITLE)
     && !str_contains($bkMvTab, 'زيادة: صرف إضافي من المستودع') && !str_contains($bkMvTab, 'نقص: إرجاع للمستودع') && !str_contains($bkMvTab, 'مفيش مفتاح ربط')
     && str_contains($bkMvTab, 'title="' . SmartSuggestionEngine::VAR_TOOLTIP . '"'),
