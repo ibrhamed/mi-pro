@@ -23,6 +23,9 @@ $typeScenario = $typeScenario ?? null;
 /** @var array<int, array<string, mixed>> $drawingCompareRows */
 $readerCacheData = $readerCacheData ?? null;
 $drawingCompareRows = $drawingCompareRows ?? [];
+// HORUS port P1: DrawingCompare::readersSideBySide — the current reader's counts next to the HORUS reader's (show only)
+/** @var array<int, array<string, mixed>> $horusReaderRows */
+$horusReaderRows = $horusReaderRows ?? [];
 ?>
             <!-- ========================================================= -->
             <!-- FRAME 3 (RN-061): نموذج أعمال الحفريات / حساب الكميات     -->
@@ -242,6 +245,33 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                                 </tbody>
                             </table>
                         </div>
+                    <?php endif; ?>
+                    <?php if ($horusReaderRows !== []): ?>
+                        <details class="qty-fold" data-fold="horus-reader" style="margin-top:0.75rem;">
+                            <summary>القارئ الحالي مقابل قارئ HORUS (عرض بس، مقترحات)</summary>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="horus-reader-table">
+                                    <thead>
+                                        <tr><th>العدّ</th><th>القارئ الحالي</th><th>قارئ HORUS</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($horusReaderRows as $hrRow): ?>
+                                            <tr data-horus-key="<?= Security::e((string)($hrRow['key'] ?? '')) ?>">
+                                                <td><strong><?= Security::e((string)($hrRow['label'] ?? '')) ?></strong></td>
+                                                <?php foreach (['current', 'horus'] as $hrSide): ?>
+                                                    <td>
+                                                        <strong class="num"><?= Security::e($hrRow[$hrSide] === null ? '—' : (string)$hrRow[$hrSide]) ?></strong>
+                                                        <?php if ((string)($hrRow[$hrSide . '_note'] ?? '') !== ''): ?>
+                                                            <span class="form-hint" style="display:block;"><?= Security::e((string)$hrRow[$hrSide . '_note']) ?></span>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                <?php endforeach; ?>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
                     <?php endif; ?>
                 </div>
             <?php endif; ?>

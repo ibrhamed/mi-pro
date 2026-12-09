@@ -3355,8 +3355,11 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $packageOrder          = SubmissionPackDataBuilder::packageOrderForType((string)($order['wo_type'] ?? ''));
     // owner 2026-12-08 (task_reader_compare_mode.md step 2): the drawing reader's cache and the drawing vs BOQ comparison —
     // read only (DrawingCompare writes nothing); the quantities tab only shows them
-    $readerCacheData       = (new DrawingReader($docRepo, $rootDir))->latest($order);
+    $drawingReader         = new DrawingReader($docRepo, $rootDir);
+    $readerCacheData       = $drawingReader->latest($order);
     $drawingCompareRows    = $readerCacheData !== null ? (new DrawingCompare())->compare($order, $boqItems, $trenchRows, $readerCacheData) : [];
+    // HORUS port P1: the HORUS reader's counts beside the current reader's — show only, nothing written
+    $horusReaderRows       = $readerCacheData !== null ? DrawingCompare::readersSideBySide($order, $readerCacheData, $drawingReader->latestHorus($order)) : [];
 
     $renderPage('orders/show', [
         'pageTitle'             => 'أمر عمل #' . $order['wo_number'],
@@ -3401,6 +3404,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'rn061Markers'          => OrderFrameChecks::templateMarkers($frameChecksResult),
         'readerCacheData'       => $readerCacheData,
         'drawingCompareRows'    => $drawingCompareRows,
+        'horusReaderRows'       => $horusReaderRows,
         'olapJob'               => $olapJob,
         'olapOfficial'          => $olapOfficial,
         'typeScenario'          => $typeScenario,
