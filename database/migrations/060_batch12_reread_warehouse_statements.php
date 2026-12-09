@@ -274,5 +274,7 @@ if ($docsWritten > 0 || !is_file($reportFile)) {
     }
     file_put_contents($reportFile, implode("\n", $L) . "\n");
 }
-echo 'MIGRATION 060 ' . ($dryRun ? 'DRY-RUN' : 'APPLY') . " on {$dbName}: state={$r['state']}, documents re-read={$docsWritten}, cells changed={$changed}, refused=" . count($r['refused'])
-    . ', totals changed=' . count($r['totals_changed']) . "\nReport: {$reportFile}\n";
+echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 060 on DB={$dbName}: state={$r['state']} changed={$changed} documents_reread={$docsWritten} refused=" . count($r['refused'])
+    . ' totals_changed=' . count($r['totals_changed']) . "
+report: {$reportFile}
+"; // the one summary line format of every step (run_tests idempotency check)
