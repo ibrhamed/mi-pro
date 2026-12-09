@@ -3442,8 +3442,8 @@ $asTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders
 $asAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 74 AND event_type = 'data.migration_021'")->fetchColumn();
 assertTrue($asLive === 0 && count($asArch) === 2 && $asArch[0]['item_code'] === '309010515' && abs((float)$asArch[0]['quantity'] - 13) < 0.001
     && $asArch[1]['item_code'] === '307020002' && abs((float)$asTot['contractor_total'] - 2576651.26) < 0.005
-    && abs((float)$asTot['consultant_total'] - 307523.85) < 0.005 && $asAudit === 1,
-    'Owner 2026-12-07 / 021: rows 3293 / 3294 of order 74 are in the archive, not in the BOQ; totals 2,576,651.26 / 307,523.85, one data.migration_021 ' . json_encode([$asLive, $asArch, $asTot, $asAudit]));
+    && abs((float)$asTot['consultant_total'] - 307518.75) < 0.005 && $asAudit === 1,
+    'Owner 2026-12-07 / 021: rows 3293 / 3294 of order 74 are in the archive, not in the BOQ; totals 2,576,651.26 / 307,518.75 (batch 10: the % line 301010308 at the 4-decimal consultant price), one data.migration_021 ' . json_encode([$asLive, $asArch, $asTot, $asAudit]));
 echo "PASS [Suite AS - Migration 021]: the two unwanted lines of order 74 are archived and its totals are back.\n";
 
 // -------------------------------------------------------------------------
@@ -4081,12 +4081,12 @@ $ay74One = hReq($baseUrl . '/orders/74/suggestions/apply', $ayCk, ['_csrf_token'
 $ay74After = hReq($baseUrl . '/orders/74?tab=review', $ayCk);
 $ay74Back = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('307020002', '309010515')")->fetchColumn();
 $ay74Tot2 = $pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
-assertTrue(abs((float)$ay74Tot['contractor_total'] - 2576651.26) < 0.005 && abs((float)$ay74Tot['consultant_total'] - 307523.85) < 0.005
+assertTrue(abs((float)$ay74Tot['contractor_total'] - 2576651.26) < 0.005 && abs((float)$ay74Tot['consultant_total'] - 307518.75) < 0.005
     && is_array($ay74Arch) && $ay74Arch['item_code'] === '307020002' && $ay74Arch['migration'] === '030'
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 74 AND event_type = 'data.migration_030'")->fetchColumn() === 1
     && $ay74Page['code'] === 200 && !str_contains($ay74Page['body'], 'name="item_code" value="307020002"') && !str_contains($ay74Page['body'], 'name="item_code" value="309010515"')
     && $ay74One['code'] === 302 && $ay74Back === 0 && abs((float)$ay74Tot2 - 2576651.26) < 0.005 && str_contains($ay74After['body'], 'اتشال من الأمر قبل كده'),
-    'DB audit step 3 + 030: 307020002 archived again on 74 (2,576,651.26 / 307,523.85); the review page does not offer 307020002 / 309010515; applying 307020002 by name is refused with a message and adds nothing (' . json_encode([$ay74Tot, $ay74Arch, $ay74One['code'], $ay74Back]) . ')');
+    'DB audit step 3 + 030: 307020002 archived again on 74 (2,576,651.26 / 307,518.75 after batch 10); the review page does not offer 307020002 / 309010515; applying 307020002 by name is refused with a message and adds nothing (' . json_encode([$ay74Tot, $ay74Arch, $ay74One['code'], $ay74Back]) . ')');
 
 // --- step 4 (م-4 / م-5): a re-import archives the replaced rows; a UDS estimate is planned_qty, never disbursed
 $ay4 = $abWoRepo->create(['wo_number' => '2026555595', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار إعادة الاستيراد'], $abAdminId);
@@ -5580,6 +5580,8 @@ assertTrue(array_map('strval', array_keys($zTypes)) === ['430', '801', '802'] &&
 
 $zOlap = new OlapReportImporter($pdo);
 $zOlap->ensureSchema();
+// the real OLAP job of 262089911 (#172) is put back after the fixture (Suite BN reads it later on this clone)
+$zReal = $pdo->query("SELECT * FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')")->fetchAll(PDO::FETCH_ASSOC);
 $pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
 $zWoBefore = (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn();
 assertTrue($zOlap->importToStaging($zMap['records'], 'fixture', true) === 4 && $zOlap->findStaged('262000002') === [], 'OLAP: dry-run staging import rolls back');
@@ -5587,6 +5589,10 @@ $zOlap->importToStaging($zMap['records'], 'fixture');
 $zOlap->importToStaging($zMap['records'], 'fixture');
 assertTrue(count($zOlap->findStaged('262000002')) === 2 && (int)$pdo->query('SELECT COUNT(*) FROM work_orders')->fetchColumn() === $zWoBefore, 'OLAP: staging import is idempotent, keeps both jobs of one number, never touches work_orders');
 $pdo->exec("DELETE FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')");
+foreach ($zReal as $zRow) {
+    $pdo->prepare('INSERT INTO olap_work_orders (' . implode(', ', array_map(static fn(string $c): string => '`' . $c . '`', array_keys($zRow))) . ') VALUES (' . implode(', ', array_fill(0, count($zRow), '?')) . ')')->execute(array_values($zRow));
+}
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM olap_work_orders WHERE wo_number IN ('262000001','262000002','262089911')")->fetchColumn() === count($zReal), 'OLAP: the real jobs the fixture replaced are back (' . count($zReal) . ')');
 $zSeed = array_map('str_getcsv', file($root . '/database/migrations/data/007_olap_wo_types_mapping.csv', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES));
 array_shift($zSeed);
 $zSeedBy = array_column($zSeed, null, 0);
