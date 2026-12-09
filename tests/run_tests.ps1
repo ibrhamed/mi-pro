@@ -198,6 +198,9 @@ $pendingSteps = @(
     'database\migrations\057_material_catalog_descriptions.php',
     # batch 12 (owner 2026-12-09, 262089911 «كل كمية من مصدرها»): the stored warehouse statements read again cell by cell
     'database\migrations\060_batch12_reread_warehouse_statements.php',
+    # batch 13 (HORUS port P6a, spec §2.4 / §5.4): the five network tables (routes, links, nodes, ports, connections) - new
+    # tables only, no row of an existing table, no money. NOT on live yet: $firstApplyOnClone
+    'database\migrations\040_wo_network_nodes.php',
     # last step of batch 10 and batch 11: recalc_all after the steps above (rules re-evaluated; the money gate expects no change)
     'scripts\recalc_all_step.php'
 )
@@ -254,7 +257,8 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   Batch 11 (scripts\apply_batch.ps1 -Batch 11): 045, 046, 050, 055, 056, 057 and the recalc_all after them - first applied on the clone.
 #   (batch 11 is live since 2026-12-09 18:48; the golden is refreshed after batch 12, then 045..057 leave this list)
 #   Batch 12 (scripts\apply_batch.ps1 -Batch 12): 060 - first applied on the clone.
-$firstApplyOnClone = @()   # batches 11 and 12 are live (2026-12-09 18:48 / 20:46) and the golden is refreshed after batch 12: 045..060 only re-run for idempotency
+#   Batch 13 (scripts\apply_batch.ps1 -Batch 13): 040 - first applied on the clone (its --dry-run only lists the DDL).
+$firstApplyOnClone = @('database\migrations\040_wo_network_nodes.php')   # batches 11 and 12 are live (2026-12-09 18:48 / 20:46) and the golden is refreshed after batch 12: 045..060 only re-run for idempotency
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -

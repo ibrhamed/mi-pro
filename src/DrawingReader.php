@@ -203,7 +203,10 @@ final class DrawingReader
      * the latest result read (a drawing still attached), for DrawingRevisions::compare(); null when the order has none.
      *
      * @param array<string, mixed> $order
-     * @return array{document_id:int, data:array<string, mixed>}|null
+     * Only a result of the same wrapper version (extract_version) counts, so a change of the reader never shows as a change
+     * of the drawing.
+     *
+     * @return array{document_id:int, data:array<string, mixed>, name:string, uploaded_at:string, read_at:string}|null
      */
     public function previousHorus(array $order): ?array
     {
@@ -212,7 +215,13 @@ final class DrawingReader
             return null;
         }
         $current = (int)($latestData['mipro']['document_id'] ?? 0);
-        $present = array_map('intval', array_column($this->docs->listByOrder((int)$order['id']), 'id'));
+        $currentHorus = json_decode((string)@file_get_contents(substr($latest, 0, -5) . self::HORUS_SUFFIX), true);
+        $version = is_array($currentHorus) ? (string)($currentHorus['extract_version'] ?? '') : '';
+        if ($version === '') {
+            return null;   // a result from before the wrapper carried its version: nothing to compare like with like
+        }
+        $docs = array_column($this->docs->listByOrder((int)$order['id']), null, 'id');
+        $present = array_map('intval', array_keys($docs));
         $files = glob(dirname($latest) . DIRECTORY_SEPARATOR . '*' . self::HORUS_SUFFIX) ?: [];
         rsort($files);
         foreach ($files as $path) {
@@ -227,8 +236,9 @@ final class DrawingReader
             }
             $data = json_decode((string)file_get_contents($path), true);
             if (is_array($data) && ($data['schema'] ?? '') === self::HORUS_SCHEMA && ($data['status'] ?? '') === 'done'
-                && is_array($data['extraction']['observations'] ?? null)) {
-                return ['document_id' => $doc, 'data' => $data];
+                && is_array($data['extraction']['observations'] ?? null) && (string)($data['extract_version'] ?? '') === $version) {
+                return ['document_id' => $doc, 'data' => $data, 'name' => (string)($docs[$doc]['original_name'] ?? ''),
+                    'uploaded_at' => (string)($docs[$doc]['created_at'] ?? ''), 'read_at' => (string)($meta['mipro']['read_at'] ?? '')];
             }
         }
         return null;

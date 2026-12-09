@@ -31,6 +31,9 @@ $horusReaderRows = $horusReaderRows ?? [];
 $summaryTableCheck = $summaryTableCheck ?? [];
 // HORUS port P4: the drawing page viewer (public/assets/js/drawing-scene.js) once the new reader is done
 $drawingSceneReady = (bool)($drawingSceneReady ?? false);
+// HORUS port P6a: feeder routes a person saved and the segments linked to them — proposals, never BOQ quantities
+/** @var array<string, mixed>|null $networkFeeders */
+$networkFeeders = is_array($networkFeeders ?? null) ? $networkFeeders : null;
 // HORUS port P8: what changed from the drawing read before (another document) to the one read last — show only
 /** @var array<string, mixed>|null $drawingRevision */
 $drawingRevision = is_array($drawingRevision ?? null) ? $drawingRevision : null;
@@ -284,20 +287,91 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                             </div>
                         </details>
                     <?php endif; ?>
+                    <?php if ($networkFeeders !== null): ?>
+                        <?php
+                        $nfTot = (array)$networkFeeders['totals'];
+                        $nfLinksBy = [];
+                        foreach ((array)$networkFeeders['links'] as $nfL) {
+                            $nfLinksBy[(int)$nfL['route_id']][(string)$nfL['observation_id']] = (int)$nfL['count'];
+                        }
+                        $nfRouteBy = array_column((array)$networkFeeders['routes'], null, 'id');
+                        $nfCan = Auth::can('orders.edit');
+                        ?>
+                        <details class="qty-fold" data-fold="network-feeders" id="network-feeders" style="margin-top:0.75rem;">
+                            <summary>المغذيات وربط المقاطع: <?= (int)$nfTot['linked'] ?> من <?= (int)$nfTot['feeders'] ?> مسار محفوظ مربوط، و<?= count((array)$networkFeeders['proposed']) ?> مسار مقترح لسه ما اتحفظش (مراجعة بس، مش بيدخل الكميات)</summary>
+                            <p class="form-hint"><?= Security::e(\MiPro\FeederLinks::NOTE) ?> احفظ المسار المقترح من القارئ، وبعدين «اربط مقاطع» يفتح عارض المخطط: اضغط على مقاطع المسار، وبعدين «احفظ الربط».</p>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="network-feeders-table">
+                                    <thead><tr><th>صفحة</th><th>المسار</th><th>المقاس</th><th>الحالة</th><th>طول المسار</th><th>طول الكابل</th><th>لوحده / مشترك</th><th></th></tr></thead>
+                                    <tbody>
+                                        <?php foreach ((array)$networkFeeders['feeders'] as $nf): ?>
+                                            <?php $nfR = $nfRouteBy[(int)$nf['id']] ?? []; ?>
+                                            <tr data-feeder="<?= (int)$nf['id'] ?>">
+                                                <td class="num"><?= (int)($nfR['page'] ?? 1) ?></td>
+                                                <td><strong><?= Security::e((string)$nf['name']) ?></strong></td>
+                                                <td><?= Security::e((string)$nf['size'] . ' ' . (string)$nf['voltage']) ?><?= $nf['cable_count'] !== null ? ' × ' . (int)$nf['cable_count'] : '' ?></td>
+                                                <td>
+                                                    <?php if ($nf['status'] === 'linked'): ?>
+                                                        <span class="badge badge-approved">مربوط (<?= count((array)$nf['segments']) ?> مقطع)</span>
+                                                    <?php else: ?>
+                                                        <span class="badge badge-review"><?= Security::e(\MiPro\FeederLinks::UNRESOLVED) ?></span>
+                                                    <?php endif; ?>
+                                                    <?php if ((string)($nf['reason'] ?? '') !== ''): ?><span class="form-hint"><?= Security::e((string)$nf['reason']) ?></span><?php endif; ?>
+                                                </td>
+                                                <td class="num"><?= Security::e((string)($nf['length'] ?? '—')) ?></td>
+                                                <td class="num"><?= Security::e((string)($nf['cable_length'] ?? '—')) ?></td>
+                                                <td class="num"><?= Security::e((string)($nf['alone_length'] ?? '—') . ' / ' . (string)($nf['shared_length'] ?? '—')) ?></td>
+                                                <td>
+                                                    <?php if ($nfCan): ?>
+                                                        <button type="button" class="btn btn-secondary btn-sm" data-link-route="<?= (int)$nf['id'] ?>" data-link-version="<?= (int)($nfR['version'] ?? 0) ?>"
+                                                            data-link-page="<?= (int)($nfR['page'] ?? 1) ?>" data-link-name="<?= Security::e((string)$nf['name']) ?>"
+                                                            data-link-url="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/network/routes/' . (int)$nf['id'] . '/links')) ?>"
+                                                            data-link-current="<?= Security::e((string)json_encode((object)($nfLinksBy[(int)$nf['id']] ?? []))) ?>">اربط مقاطع</button>
+                                                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/network/routes/' . (int)$nf['id'] . '/archive')) ?>" style="display:inline;margin:0;"
+                                                            onsubmit="return confirm('تشيل المسار ده وربطه؟ (بيتأرشف، ومش بيتمسح)');">
+                                                            <?= Security::csrfField() ?>
+                                                            <input type="hidden" name="version" value="<?= (int)($nfR['version'] ?? 0) ?>">
+                                                            <button type="submit" class="btn btn-secondary btn-sm">شيل</button>
+                                                        </form>
+                                                    <?php endif; ?>
+                                                </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                        <?php foreach ((array)$networkFeeders['proposed'] as $nfP): ?>
+                                            <tr data-proposed-run="<?= Security::e((string)($nfP['id'] ?? '')) ?>">
+                                                <td class="num"><?= (int)($nfP['page'] ?? 1) ?></td>
+                                                <td><?= Security::e(trim((string)($nfP['from'] ?? '')) . ' ← ' . trim((string)($nfP['to'] ?? ''))) ?> <span class="form-hint">(مقترح من القارئ، <?= count((array)($nfP['labels'] ?? [])) ?> وسم)</span></td>
+                                                <td><?= Security::e((string)($nfP['size'] ?? '') . ' ' . (string)($nfP['voltage'] ?? '')) ?></td>
+                                                <td><span class="badge">مقترح</span></td>
+                                                <td colspan="3" class="form-hint">ما اتحفظش</td>
+                                                <td>
+                                                    <?php if ($nfCan): ?>
+                                                        <form method="post" action="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/network/routes')) ?>" style="display:flex;gap:.25rem;margin:0;">
+                                                            <?= Security::csrfField() ?>
+                                                            <input type="hidden" name="run_id" value="<?= Security::e((string)($nfP['id'] ?? '')) ?>">
+                                                            <input type="number" name="cable_count" min="1" max="100" placeholder="عدد" title="عدد كابلات المسار (اختياري)" style="width:4.5rem;" class="form-control">
+                                                            <button type="submit" class="btn btn-secondary btn-sm">احفظ كمسار</button>
+                                                        </form>
+                                                    <?php endif; ?>
+                                                </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p class="form-hint">كابل المغذيات المربوطة: <?= Security::e((string)$nfTot['feeder_cable_m']) ?> م · الحفرية تحت المقاطع المربوطة (مرة واحدة): <?= Security::e((string)$nfTot['trench_m']) ?> م · مقاطع من غير مغذي: <?= (int)$nfTot['unlinked_segments'] ?> (<?= Security::e((string)$nfTot['unlinked_length_m']) ?> م، «<?= Security::e(\MiPro\FeederLinks::UNRESOLVED) ?>»).</p>
+                        </details>
+                    <?php endif; ?>
                     <?php if ($drawingRevision !== null): ?>
                         <?php
                         $drKind = static fn(string $k): string => ['segment' => 'مقطع', 'pipe' => 'ماسورة', 'joint' => 'وصلة', 'termination' => 'نهاية', 'milling_zone' => 'منطقة كشط', 'milling_width' => 'عرض كشط', 'hdd_mark' => 'حفر أفقي'][$k] ?? $k;
-                        $drLen = array_values(array_filter((array)$drawingRevision['changed'], static fn(array $c): bool => (bool)($c['length_changed'] ?? false)));
                         ?>
                         <details class="qty-fold" data-fold="drawing-revision" style="margin-top:0.75rem;">
-                            <summary>نسخة المخطط اللي قبلها (مستند #<?= (int)$drawingRevision['document_id'] ?>) مقابل الحالية: <?= (int)$drawingRevision['unchanged'] ?> زي ما هي، <?= count((array)$drawingRevision['changed']) ?> اتغيرت، <?= count((array)$drawingRevision['moved']) ?> اتنقلت، <?= count((array)$drawingRevision['added']) ?> جديدة، <?= count((array)$drawingRevision['removed']) ?> اتشالت (مراجعة بس)</summary>
+                            <summary>المخطط اللي اتقرا قبل كده («<?= Security::e((string)($drawingRevision['name'] ?? '')) ?>»، مستند #<?= (int)$drawingRevision['document_id'] ?>) مقابل الحالي: <?= (int)$drawingRevision['unchanged'] ?> زي ما هي، <?= count((array)$drawingRevision['changed']) ?> اتغيرت، <?= count((array)$drawingRevision['moved']) ?> اتنقلت، <?= count((array)$drawingRevision['added']) ?> جديدة، <?= count((array)$drawingRevision['removed']) ?> اتشالت (مراجعة بس)</summary>
                             <p class="form-hint">
-                                <?php if (($drawingRevision['registration'] ?? null) === 'fitted'): ?>
-                                    النسختين اتطابقوا على العلامات المكتوبة مرة واحدة في الاتنين (تكبير ودوران وإزاحة)، فالقراءة اللي في نفس المكان بنص تاني تبقى «اتغيرت».
-                                <?php else: ?>
-                                    العلامات المشتركة ما كفّتش لمطابقة النسختين، فالمقارنة بالنوع والنص بس (عدد)، ومفيش «اتغيرت» ولا «اتنقلت».
-                                <?php endif; ?>
-                                ومفيش أي حاجة بتتنقل من النسخة القديمة للجديدة.
+                                المخططين اتطابقوا على العلامات المكتوبة مرة واحدة في الاتنين (تكبير ودوران وإزاحة) في صفحة <?= Security::e(implode('، ', array_map('strval', (array)($drawingRevision['fitted_pages'] ?? [])))) ?>،
+                                فالقراءة اللي في نفس المكان بنص تاني تبقى «اتغيرت». وأي صفحة تانية بتتقارن بمكانها زي ما هو.
+                                اتقرا <?= Security::e((string)($drawingRevision['read_at'] ?? '')) ?>، واترفع <?= Security::e((string)($drawingRevision['uploaded_at'] ?? '')) ?>. ومفيش أي حاجة بتتنقل من مخطط للتاني.
                             </p>
                             <div class="table-wrap">
                                 <table class="table rn040-compact-table" id="drawing-revision">
@@ -334,13 +408,18 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                     <?php endif; ?>
                     <?php if ((int)($asphaltRuns['segments'] ?? 0) > 0): ?>
                         <?php
-                        $arMill = static function (?array $m): string {
-                            if ($m === null || ($m['written_width'] ?? null) === null) {
+                        $arState = ['invalid' => 'أقل من عرض الحفرية', 'not_applicable' => 'حفر أفقي، مفيش كشط', 'missing_trench' => 'عدد الكابلات مش محسوم', 'no_milling' => 'مفيش كشط'];
+                        $arOne = static function (array $d) use ($arState): string {
+                            return ($d['total'] ?? null) !== null ? $d['total'] . ' م' : ($arState[(string)($d['status'] ?? '')] ?? '—');
+                        };
+                        $arMill = static function (?array $m) use ($arOne): string {
+                            if ($m === null || isset($m['error'])) {
                                 return 'عرض الكشط مش مقروء';
                             }
-                            $x = $m['as_extra'] ?? [];
-                            $t = $m['as_total'] ?? [];
-                            return 'مكتوب ' . $m['written_width'] . ' م: لو إضافي = ' . (($x['total'] ?? null) ?? '—') . ' م، ولو كامل = ' . (($t['total'] ?? null) ?? '—') . ' م';
+                            if (($m['written_width'] ?? null) === null) {
+                                return (int)($m['candidates'] ?? 0) > 1 ? 'عرض الكشط ملتبس (أكتر من منطقة كشط)' : 'عرض الكشط مش مقروء';
+                            }
+                            return 'مكتوب ' . $m['written_width'] . ' م: لو إضافي = ' . $arOne((array)($m['as_extra'] ?? [])) . '، ولو كامل = ' . $arOne((array)($m['as_total'] ?? []));
                         };
                         $arRow = static function (string $id) use ($asphaltRuns, $arMill): string {
                             $s = $asphaltRuns['by_id'][$id] ?? null;
@@ -349,7 +428,7 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                         ?>
                         <details class="qty-fold" data-fold="asphalt-runs" style="margin-top:0.75rem;">
                             <summary>دفعات الأسفلت: <?= (int)$asphaltRuns['segments'] ?> مقطع أسفلت في <?= (int)$asphaltRuns['clicks'] ?> تصنيف بدل <?= (int)$asphaltRuns['segments'] ?> (مقترح، مش بيدخل الكميات)</summary>
-                            <p class="form-hint">المقاطع اللي على نفس امتداد الكابل (من غير انحناء أكتر من 10° ولا تفريعة) بتتجمّع في دفعة واحدة، فيتحدد نوع الشارع (رئيسي/فرعي، مصان، ممشى) مرة واحدة للدفعة. والمقطع اللي بعيد أو قريب من امتدادين بيفضل لوحده. وعرض الكشط ما بيتحددش إضافي ولا كامل من غير مراجعة.</p>
+                            <p class="form-hint">المقاطع اللي على نفس امتداد الكابل (من غير انحناء أكتر من 10° ولا تفريعة) بتتجمّع في دفعة واحدة، فنوع الشارع (رئيسي/فرعي، مصان، ممشى) ممكن يتراجع مرة واحدة للدفعة. والمقطع اللي بعيد أو قريب من امتدادين بيفضل لوحده. وعرض الكشط ما بيتحددش إضافي ولا كامل من غير مراجعة، وعرض الحفرية في «لو إضافي» محسوب من عدد الكابلات المقترح من القارئ (مش متأكد).</p>
                             <div class="table-wrap">
                                 <table class="table rn040-compact-table" id="asphalt-runs">
                                     <thead><tr><th>صفحة</th><th>الدفعة</th><th>المقاطع</th></tr></thead>
@@ -458,7 +537,7 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                     <h3 class="qty-sub-title">صفحة المخطط نفسها (القارئ الجديد)</h3>
                     <div class="sub-card" id="drawing-scene-card" style="margin-bottom:1rem;">
                         <p class="form-hint" style="margin-top:0;">الرسم الأصلي، وفوقه خطوط الكابلات اللي القارئ لقاها، ومربع على كل وسم قراه (مقطع، ماسورة، وصلة، معدة). عرض بس، والمربعات مقترحات للمراجعة ومش كميات.</p>
-                        <div data-drawing-scene data-base="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/drawing/page/')) ?>" data-page="1"></div>
+                        <div data-drawing-scene data-csrf="<?= Security::e(Security::csrfToken()) ?>" data-base="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/drawing/page/')) ?>" data-page="1"></div>
                         <script src="<?= Security::e(Helpers::asset('js/drawing-scene.js')) ?>" defer></script>
                     </div>
                 <?php endif; ?>

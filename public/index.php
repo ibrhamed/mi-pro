@@ -1909,6 +1909,93 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $route
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities#drawing-compare');
 }
 
+// HORUS port P6a (docs/horus_asbuilt_port_spec_2026-12-09.md §2.4): a person's feeder routes and the segments they pass
+// through (migration 040, NetworkRepository). Proposals only: nothing reaches the BOQ, so an approved order allows it too.
+//   POST /orders/{id}/network/routes                 save one of the reader's proposed runs as a route (form, redirect)
+//   POST /orders/{id}/network/routes/{r}/archive     withdraw a route and its links (archived, never deleted)
+//   POST /orders/{id}/network/routes/{r}/links       replace the route's links (the viewer's «ربط مقاطع», JSON answer)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9]+)/(archive|links))?$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $netBack = '/orders/' . $orderId . '?tab=quantities#network-feeders';
+    $netJson = ($m[3] ?? '') === 'links';
+    $netFail = static function (string $msg, int $code = 422) use ($netJson, $netBack): never {
+        if ($netJson) {
+            http_response_code($code);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['ok' => false, 'message' => $msg], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        Security::flash('error', $msg);
+        Helpers::redirect($netBack);
+    };
+    if (!Security::verifyCsrf(isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null)) {
+        $netFail('انتهت صلاحية رمز الحماية (CSRF). حدّث الصفحة وجرّب تاني.', 403);
+    }
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        $netFail('الأمر مش موجود', 404);
+    }
+    $netReader = new DrawingReader($docRepo, $rootDir);
+    $netHorus = $netReader->latestHorus($order);
+    $netData = $netReader->latest($order);
+    if (($netHorus['status'] ?? '') !== 'done' || !is_array($netData['network_summary'] ?? null)) {
+        $netFail('اقرا المخطط الأول (قارئ المخطط)، وبعدين احفظ أو اربط المسارات');
+    }
+    $netSha = (string)($netHorus['data']['source_sha'] ?? '');
+    $netRepo = new \MiPro\NetworkRepository($pdo);
+    try {
+        if (($m[3] ?? '') === '') {
+            $netRun = null;
+            foreach ((array)$netData['network_summary']['runs'] as $run) {
+                if (is_array($run) && (string)($run['id'] ?? '') === (string)($_POST['run_id'] ?? '')) {
+                    $netRun = $run;
+                }
+            }
+            if ($netRun === null) {
+                $netFail('المسار المقترح مش في قراءة المخطط الحالية');
+            }
+            $netCount = trim((string)($_POST['cable_count'] ?? ''));
+            if ($netCount !== '' && !ctype_digit($netCount)) {
+                $netFail('عدد الكابلات لازم يكون رقم صحيح');
+            }
+            $saved = $netRepo->saveRoute($orderId, $netSha, $netRun, $netCount === '' ? null : (int)$netCount, $currentUser['id']);
+            Security::flash('success', 'المسار ' . \MiPro\FeederLinks::name($saved) . ' اتحفظ. اربط مقاطعه من عارض المخطط.');
+            Helpers::redirect($netBack);
+        }
+        $netRoute = (int)$m[2];
+        $netVersion = (int)($_POST['version'] ?? 0);
+        if ($m[3] === 'archive') {
+            $netRepo->archiveRoute($orderId, $netRoute, $netVersion, $currentUser['id'], (string)($_POST['reason'] ?? ''));
+            Security::flash('success', 'المسار اتشال (اتأرشف، ومش اتمسح).');
+            Helpers::redirect($netBack);
+        }
+        $netWanted = json_decode((string)($_POST['links'] ?? ''), true);
+        if (!is_array($netWanted) || count($netWanted) > 500) {
+            $netFail('الربط المبعوت مش مفهوم');
+        }
+        $netClean = [];
+        foreach ($netWanted as $oid => $count) {
+            if (!is_string($oid) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/', $oid) || !is_int($count)) {
+                $netFail('الربط المبعوت مش مفهوم');
+            }
+            $netClean[$oid] = $count;
+        }
+        $netSegments = [];
+        foreach ((array)$netHorus['data']['extraction']['observations'] as $o) {
+            if (is_array($o) && isset($o['source_id'])) {
+                $netSegments[(string)$o['source_id']] = $o;
+            }
+        }
+        $netNew = $netRepo->setLinks($orderId, $netRoute, $netVersion, $netClean, $netSegments, $netSha, $currentUser['id']);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => true, 'version' => $netNew, 'linked' => count($netClean), 'message' => 'الربط اتحفظ (' . count($netClean) . ' مقطع)'], JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (\RuntimeException $e) {
+        $netFail($e->getMessage(), str_contains($e->getMessage(), 'اتغير من شخص تاني') ? 409 : 422);
+    }
+}
+
 // HORUS port P4 (docs/horus_asbuilt_port_spec_2026-12-09.md §2.9): the viewer's page — GET /orders/{id}/drawing/page/{n}.png
 // (the page rendered) and .json (its cable paths + the new reader's readings on that page, display coordinates). Show only:
 // rendered once beside the latest result (DrawingReader::pageView), no BOQ line, order or table changes.
@@ -1942,7 +2029,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/drawing/page/([0-9]{1,2}
         foreach ((array)($viewHorus['data']['extraction']['observations'] ?? []) as $o) {
             if (is_array($o) && (int)($o['page'] ?? 0) === (int)$m[2] && is_array($o['bbox'] ?? null)
                 && in_array((string)($o['kind'] ?? ''), ['segment', 'pipe', 'joint', 'termination', 'hdd_mark'], true)) {
-                $viewObs[] = ['kind' => (string)$o['kind'], 'bbox' => array_map('floatval', array_slice($o['bbox'], 0, 4)),
+                $viewObs[] = ['id' => (string)($o['source_id'] ?? ''), 'kind' => (string)$o['kind'], 'bbox' => array_map('floatval', array_slice($o['bbox'], 0, 4)),
                     'text' => (string)($o['raw_text'] ?? ''), 'length' => $o['length'] ?? null, 'surface' => $o['surface'] ?? null,
                     'boring' => ($o['proposal']['construction'] ?? null) === 'boring',
                     'warnings' => array_values(array_map('strval', (array)($o['proposal']['warnings'] ?? [])))];
@@ -1950,7 +2037,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/drawing/page/([0-9]{1,2}
         }
         foreach ((array)($viewHorus['data']['equipment_inventory'] ?? []) as $e) {
             if (is_array($e) && (int)($e['page'] ?? 0) === (int)$m[2] && is_array($e['bbox'] ?? null)) {
-                $viewObs[] = ['kind' => 'equipment', 'bbox' => array_map('floatval', array_slice($e['bbox'], 0, 4)),
+                $viewObs[] = ['id' => '', 'kind' => 'equipment', 'bbox' => array_map('floatval', array_slice($e['bbox'], 0, 4)),
                     'text' => (string)($e['name'] ?? $e['type'] ?? ''), 'length' => null, 'surface' => null, 'boring' => false, 'warnings' => []];
             }
         }
@@ -3420,7 +3507,23 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     // HORUS port P3: the drawing's summary table against the drawing's own readings (cross-check only, nothing written)
     $horusPrevious         = ($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $drawingReader->previousHorus($order) : null;
     $drawingRevision       = $horusPrevious === null ? null
-        : ['document_id' => $horusPrevious['document_id']] + \MiPro\DrawingRevisions::compare($horusPrevious['data'], $horusLatest['data']);
+        : array_diff_key($horusPrevious, ['data' => 1]) + \MiPro\DrawingRevisions::compare($horusPrevious['data'], $horusLatest['data']);
+    if ($drawingRevision !== null && ($drawingRevision['registration'] ?? null) !== 'fitted') {
+        $drawingRevision = null;   // the two drawings do not align on shared labels: another sheet, not an earlier version of this one
+    }
+    // HORUS port P6a: the saved feeder routes of this drawing, their linked segments and the reader's runs not saved yet
+    $networkFeeders        = null;
+    if (($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) && is_array($readerCacheData['network_summary']['runs'] ?? null)) {
+        $nfSha = (string)($horusLatest['data']['source_sha'] ?? '');
+        $nfRepo = new \MiPro\NetworkRepository($pdo);
+        $nfRoutes = $nfRepo->routes((int)$order['id'], $nfSha);
+        $nfLinks = $nfRepo->links(array_column($nfRoutes, 'id'));
+        $nfSaved = array_flip(array_map('strval', array_column($nfRoutes, 'route_key')));
+        $networkFeeders = \MiPro\FeederLinks::feeders($nfRoutes, $nfLinks, (array)($horusLatest['data']['extraction']['observations'] ?? [])) + [
+            'proposed' => array_values(array_filter((array)$readerCacheData['network_summary']['runs'],
+                static fn($r): bool => is_array($r) && !isset($nfSaved[(string)($r['id'] ?? '')]))),
+            'links' => $nfLinks, 'routes' => $nfRoutes];
+    }
     $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
     $summaryTableCheck     = \MiPro\DrawingSummaryCheck::check(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
 
@@ -3470,6 +3573,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'horusReaderRows'       => $horusReaderRows,
         'summaryTableCheck'     => $summaryTableCheck,
         'asphaltRuns'           => $asphaltRuns,
+        'networkFeeders'        => $networkFeeders,
         'drawingRevision'       => $drawingRevision,
         'drawingSceneReady'     => ($horusLatest['status'] ?? '') === 'done',
         'olapJob'               => $olapJob,

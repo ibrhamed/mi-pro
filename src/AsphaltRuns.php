@@ -33,7 +33,8 @@ final class AsphaltRuns
     {
         $labels = [];
         foreach ($observations as $o) {
-            if (!is_array($o) || ($o['kind'] ?? '') !== 'segment' || ($o['surface'] ?? '') !== 'AS' || (int)($o['page'] ?? 0) !== $page) {
+            if (!is_array($o) || ($o['kind'] ?? '') !== 'segment' || ($o['surface'] ?? '') !== 'AS' || (int)($o['page'] ?? 0) !== $page
+                || ($o['state'] ?? '') === 'excluded') {
                 continue;
             }
             $id = (string)($o['source_id'] ?? '');

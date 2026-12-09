@@ -29,6 +29,25 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCHEMA = 'horus-xc-extract/1'
+# this wrapper's own layers (owner key P2, frames P3, cable paths / milling P7): two results compare (P8, DrawingRevisions)
+# only when they come from the same wrapper version — accessory_reader.VERSION ('reader') does not move with them
+EXTRACT_VERSION = 'mipro-horus-extract/p7'
+
+
+def _milling(r, milling_model, section):
+    """P7: one AS segment's milling width, both readings («extra» / «total»): the construction is 'boring' when the key's
+    HDD marked it, else excavation (no reviewed construction fact exists in MI PRO yet); the trench width from the reader's
+    PROPOSED cable count (never a sample-majority guess) — both are proposals the page labels as such."""
+    p = r.get('proposal') or {}
+    construction = 'boring' if p.get('construction') == 'boring' else 'new_trench'
+    widths = p.get('milling_candidates') or []
+    width = widths[0]['written_width'] if len(widths) == 1 else None
+    n = p.get('cable_count') if p.get('count_basis') != 'sample_majority' else None
+    trench = section('AS', n, None, [], None)[0] if isinstance(n, int) and not isinstance(n, bool) else None
+    return {'source_id': r.get('source_id'), 'construction': construction, 'written_width': width,
+            'candidates': len(widths), 'trench_width': None if trench is None else format(trench.normalize(), 'f'),
+            'as_extra': milling_model.derive('AS', construction, width, 'extra', trench),
+            'as_total': milling_model.derive('AS', construction, width, 'total', trench)}
 
 
 def run(raw, pages=None, owner_key=True):
@@ -83,16 +102,10 @@ def run(raw, pages=None, owner_key=True):
     for r in out['observations']:
         if r.get('kind') != 'segment' or r.get('surface') != 'AS':
             continue
-        p = r.get('proposal') or {}
-        construction = 'boring' if p.get('construction') == 'boring' else 'new_trench'
-        widths = p.get('milling_candidates') or []
-        width = widths[0]['written_width'] if len(widths) == 1 else None
-        n = p.get('cable_count') if p.get('count_basis') != 'sample_majority' else None
-        trench = section('AS', n, None, [], None)[0] if isinstance(n, int) and not isinstance(n, bool) else None
-        milling.append({'source_id': r.get('source_id'), 'construction': construction, 'written_width': width,
-                        'candidates': len(widths), 'trench_width': None if trench is None else format(trench.normalize(), 'f'),
-                        'as_extra': milling_model.derive('AS', construction, width, 'extra', trench),
-                        'as_total': milling_model.derive('AS', construction, width, 'total', trench)})
+        try:
+            milling.append(_milling(r, milling_model, section))
+        except Exception as e:  # one odd reading never fails the whole new reader
+            milling.append({'source_id': r.get('source_id'), 'error': type(e).__name__ + ': ' + str(e)[:200]})
     # asbuilt_extract.run: the accessory rows HORUS inserts (one per location)
     kept, insert = [], []
     for i, r in enumerate(out['observations']):
@@ -111,7 +124,7 @@ def run(raw, pages=None, owner_key=True):
             kind = next((t for t, b in boxes if b[0] - .3 <= x <= b[2] + .3 and b[1] - .3 <= y <= b[3] + .3), 'no_symbol')
             by_kind[kind] = by_kind.get(kind, 0) + 1
         ends.append({'page': p['page'], 'total': sum(by_kind.values()), 'by_symbol': by_kind})
-    return {'schema': SCHEMA, 'reader': VERSION, 'source_sha': sha, 'extraction': out, 'accessory_insert': insert,
+    return {'schema': SCHEMA, 'reader': VERSION, 'extract_version': EXTRACT_VERSION, 'source_sha': sha, 'extraction': out, 'accessory_insert': insert,
             'equipment_inventory': inventory, 'cable_ends': ends, 'owner_key': key_summary,
             'frames': frames, 'cable_paths': cable_paths, 'milling': milling}
 

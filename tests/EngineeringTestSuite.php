@@ -3980,6 +3980,78 @@ assertTrue($p8T['registration'] === null && $p8T['unchanged'] === 1 && $p8T['cha
     && array_column($p8T['removed'], 'text') === ['7NG', '5AS'] && array_column($p8T['added'], 'text') === ['9NG', 'T'],
     'P8 without enough shared labels: kind and text only, SP the same, nothing changed or moved in place (' . json_encode($p8T) . ')');
 echo "PASS [Suite P8 - drawing versions compared]: fitted on shared labels, then changed / moved / removed / added; nothing carried over.\n";
+// P6a (spec §2.4, §4 P6): HORUS FeederRoutesTest on FeederLinks — a shared segment counts for each feeder, the trench once;
+// a feeder with no segment and a segment with no feeder are «غير محسوم»
+$p6Seg = static fn(string $id, string $t, string $l): array => ['kind' => 'segment', 'source_id' => $id, 'raw_text' => $t, 'length' => $l, 'page' => 1, 'bbox' => [0, 0, 1, 1], 'cable_count' => 2];
+$p6 = \MiPro\FeederLinks::feeders([
+    ['id' => 'a', 'from_equipment' => 'S-1', 'to_equipment' => 'محطة', 'voltage' => 'MV', 'size' => '500', 'cable_count' => 1],
+    ['id' => 'b', 'from_equipment' => 'S-2', 'to_equipment' => 'محطة', 'voltage' => 'MV', 'size' => '500', 'cable_count' => 1],
+    ['id' => 'c', 'from_equipment' => 'S-3', 'to_equipment' => 'S-4', 'voltage' => 'MV', 'size' => '500', 'cable_count' => 1]],
+    [['route_id' => 'a', 'observation_id' => 'shared', 'count' => 1], ['route_id' => 'a', 'observation_id' => 'alone', 'count' => 1], ['route_id' => 'b', 'observation_id' => 'shared', 'count' => 1]],
+    [$p6Seg('shared', '100.0AS', '100'), $p6Seg('alone', '50.0NG', '50'), $p6Seg('loose', '7.0NG', '7')]);
+$p6F = array_column($p6['feeders'], null, 'id');
+$p6Sh = array_column($p6F['a']['segments'], null, 'observation_id');
+assertTrue([$p6F['a']['cable_length'], $p6F['a']['alone_length'], $p6F['a']['shared_length']] === ['150', '50', '100']
+    && [$p6Sh['shared']['shared'], $p6Sh['shared']['cables_in_trench'], array_column($p6Sh['shared']['shared_with'], 'name')] === [true, 2, ['S-2 ← محطة']]
+    && $p6Sh['alone']['shared'] === false && [$p6F['c']['status'], $p6F['c']['cable_length']] === [\MiPro\FeederLinks::UNRESOLVED, null]
+    && array_map(static fn(array $u): array => [$u['observation_id'], $u['status']], $p6['unlinked_segments']) === [['loose', \MiPro\FeederLinks::UNRESOLVED]]
+    && [$p6['totals']['feeder_cable_m'], $p6['totals']['trench_m']] === ['250', '150']
+    && \MiPro\FeederLinks::fitsSegment($p6Seg('x', '5NG', '5'), [1, 1]) === null && \MiPro\FeederLinks::fitsSegment($p6Seg('x', '5NG', '5'), [2, 1]) !== null,
+    'P6a FeederLinks (HORUS FeederRoutesTest): a 150 / 50 alone / 100 shared with «S-2 ← محطة», c and «loose» unresolved, cable 250, trench 150 once; 3 cables on a 2-cable trench refused (' . json_encode($p6['totals']) . ')');
+// P6a on order 172 over HTTP (migration 040 tables on the test copy): save a proposed run, link segments, refuse a stale
+// version / a count over the trench / a segment not in the reading, withdraw = archived (never deleted), BOQ untouched
+$p6Tables = array_filter(['wo_cable_routes', 'wo_route_links', 'wo_network_nodes', 'wo_network_ports', 'wo_cable_connections'],
+    static fn(string $t): bool => (bool)$pdo->query('SHOW TABLES LIKE ' . $pdo->quote($t))->fetchColumn());
+assertTrue(count($p6Tables) === 5, 'P6a migration 040: the five network tables exist on the test copy (' . implode(',', $p6Tables) . ')');
+$p6Order = $abWoRepo->findById(172);
+$p6Wait = microtime(true);
+while (($a2Reader->latestHorus($p6Order)['status'] ?? '') === 'running' && microtime(true) - $p6Wait < 240) {
+    usleep(500000);
+}
+$p6H = $a2Reader->latestHorus($p6Order);
+$p6Run = ($a2Reader->latest($p6Order)['network_summary']['runs'] ?? [])[0] ?? null;
+$p6Segs = array_values(array_filter((array)($p6H['data']['extraction']['observations'] ?? []), static fn($o): bool => is_array($o)
+    && ($o['kind'] ?? '') === 'segment' && (int)($o['page'] ?? 0) === (int)($p6Run['page'] ?? 1) && \MiPro\FeederLinks::cableCount($o) !== null));
+assertTrue(($p6H['status'] ?? '') === 'done' && is_array($p6Run) && count($p6Segs) >= 2, 'P6a: the new reader finished on 172 and the reader proposes runs (' . ($p6H['status'] ?? 'none') . ', ' . count($p6Segs) . ' segments with a cable count)');
+$p6Tok = static function () use ($baseUrl, $a2Ck): string {
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60)['body'], $mm);
+    return $mm[1] ?? '';
+};
+$p6Sha = (string)($p6H['data']['source_sha'] ?? '');
+$p6Before = (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_routes')->fetchColumn();
+$p6Save = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => $p6Tok(), 'run_id' => (string)($p6Run['id'] ?? ''), 'cable_count' => '1'], [], 60);
+$p6Again = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => $p6Tok(), 'run_id' => (string)($p6Run['id'] ?? '')], [], 60);
+$p6NoCsrf = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => 'x', 'run_id' => (string)($p6Run['id'] ?? '')], [], 60);
+$p6St = $pdo->prepare('SELECT * FROM wo_cable_routes WHERE work_order_id = 172 AND document_sha = ? AND route_key = ?');
+$p6St->execute([$p6Sha, (string)($p6Run['id'] ?? '')]);
+$p6Row = $p6St->fetch(PDO::FETCH_ASSOC) ?: [];
+assertTrue($p6Save['code'] === 302 && (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_routes')->fetchColumn() === $p6Before + 1
+    && ($p6Row['from_equipment'] ?? null) === trim((string)$p6Run['from']) && ($p6Row['size'] ?? null) === (string)$p6Run['size'] && (int)($p6Row['cable_count'] ?? 0) === 1
+    && $p6Row['archived_at'] === null && (int)$p6Row['version'] === 1 && $p6Again['code'] === 302 && $p6NoCsrf['code'] === 302,
+    'P6a: a proposed run saved once as a route (from, size, 1 cable, version 1); saving it again or without CSRF adds nothing (' . json_encode([$p6Save['code'], $p6Row['route_key'] ?? null]) . ')');
+$p6Url = $baseUrl . '/orders/172/network/routes/' . (int)($p6Row['id'] ?? 0) . '/links';
+$p6Ids = [(string)$p6Segs[0]['source_id'], (string)$p6Segs[1]['source_id']];
+$p6Link = static fn(int $v, array $links) => hReq($p6Url, $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => (string)$v, 'links' => json_encode($links)], [], 60);
+$p6Ok = $p6Link(1, [$p6Ids[0] => 1, $p6Ids[1] => 1]);
+$p6Stale = $p6Link(1, [$p6Ids[0] => 1]);
+$p6Over = $p6Link(2, [$p6Ids[0] => 2]);
+$p6Bad = $p6Link(2, ['not-a-reading' => 1]);
+$p6OkJ = json_decode($p6Ok['body'], true) ?: [];
+$p6Links = $pdo->query('SELECT observation_id FROM wo_route_links WHERE archived_at IS NULL AND route_id = ' . (int)($p6Row['id'] ?? 0) . ' ORDER BY observation_id')->fetchAll(PDO::FETCH_COLUMN);
+$p6Exp = $p6Ids;
+sort($p6Exp);
+assertTrue($p6Ok['code'] === 200 && ($p6OkJ['ok'] ?? false) === true && ($p6OkJ['version'] ?? null) === 2 && $p6Links === $p6Exp
+    && $p6Stale['code'] === 409 && $p6Over['code'] === 422 && $p6Bad['code'] === 422,
+    'P6a links: 2 segments linked (version 2); a stale version 409; 2 cables of a 1-cable route 422; a segment not in the reading 422 (' . json_encode([$p6Ok['code'], $p6Stale['code'], $p6Over['code'], $p6Bad['code'], $p6OkJ]) . ')');
+$p6Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+assertTrue($p6Page['code'] === 200 && str_contains($p6Page['body'], 'id="network-feeders-table"') && str_contains($p6Page['body'], 'data-feeder="' . (int)($p6Row['id'] ?? 0) . '"')
+    && str_contains($p6Page['body'], 'data-link-route="' . (int)($p6Row['id'] ?? 0) . '"') && str_contains($p6Page['body'], 'مربوط (2 مقطع)'),
+    'P6a: the quantities tab lists the saved route as linked (2 segments) with its «اربط مقاطع» button');
+$p6Arch = hReq($baseUrl . '/orders/172/network/routes/' . (int)($p6Row['id'] ?? 0) . '/archive', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '2'], [], 60);
+$p6After = $pdo->query('SELECT archived_at IS NOT NULL a, (SELECT COUNT(*) FROM wo_route_links WHERE route_id = r.id) n, (SELECT COUNT(*) FROM wo_route_links WHERE route_id = r.id AND archived_at IS NULL) live FROM wo_cable_routes r WHERE id = ' . (int)($p6Row['id'] ?? 0))->fetch(PDO::FETCH_ASSOC) ?: [];
+assertTrue($p6Arch['code'] === 302 && (int)($p6After['a'] ?? 0) === 1 && (int)($p6After['n'] ?? 0) === 2 && (int)($p6After['live'] ?? 1) === 0 && $a2Sig() === $a2Before,
+    'P6a: withdrawing the route archives it and its 2 links (rows kept); no BOQ line, trench row, order or document changed (' . json_encode($p6After) . ')');
+echo "PASS [Suite P6a - feeder routes and segment links]: HORUS FeederRoutesTest, save / link / refuse / archive over HTTP, BOQ untouched.\n";
 // P5 (spec §2.3, §4 P5): an unknown cable end looks in the copied symbol inventory first — on 172 it holds 32 cabinet /
 // panel frames and 9 stations (RN-047 acceptance: 32 cabinets, 9 stations) and decides most symbol ends, while the RN-038
 // counts stay: 300 = 62 (33 substation + 29 cabinet) + 2 open, 185 = 20, 70 = 11
