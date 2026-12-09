@@ -48,20 +48,24 @@ final class SiteQuestionService
         ['Q-06', 'هل نُفِّذت ماسورة PVC ≤3 بوصة لحماية كابل على جدار؟', '505020002', '505020002', 'M', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير التنفيذ اليومي', 'manual', 1, 60],
         ['Q-07', 'هل نُفِّذت نهايات لكابل ثلاثي 15ك.ف ≤185 مم²؟', '305020401', '305020401', 'EA', '430,441,450,460', 'تُعرف من كشف المواد المصروفة وصور النهايات بالتاج', 'mv_le185_terms', 1, 70],
         // RN-015: one question, two options — steel (Q-08) / fiberglass (Q-08B) mini-pillar bases, shown together.
-        ['Q-08', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية «حديدية»؟', '308010101', '307010101', 'EA', '430,441,450,460', 'تُعرف من عدد الكبائن الحديدية في الموازنة/صرفية SAP وصور الصبة الخرسانية — كبائن الألياف الزجاجية لها السؤال Q-08B', 'pillars', 1, 80],
-        ['Q-08B', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية من «الألياف الزجاجية» (فايبر)؟', '308010102', '307010102', 'EA', '430,441,450,460', 'تُعرف من نوع الكبينة في صرفية SAP (GLASS / FIBER / GRP) وصور الموقع — الكبائن الحديدية لها السؤال Q-08. اختياري، وبيبقى إلزامي لو صرفية SAP فيها كبينة فايبر', 'pillars_fiber', 1, 81],
-        ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
-        ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
+        // Team rules 2026-12-09: the cabinet / RMU / station / earthing questions (Q-08 … Q-12B, not Q-11) apply to the
+        // network-extension orders 802 / 804 too — approved 802 packages (mq-cert-verify tests/golden): steel cabinet 8312027
+        // = 309010101 + 308010101 + 310010001, GRP cabinet 8312001 = 309010102 + 310010001; 804 242139214: unit substation
+        // 309020203 + base 308020105 + earthing 310020001. Existing DBs: migration 056.
+        ['Q-08', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية «حديدية»؟', '308010101', '307010101', 'EA', '430,441,450,460,802,804', 'تُعرف من عدد الكبائن الحديدية في الموازنة/صرفية SAP وصور الصبة الخرسانية — كبائن الألياف الزجاجية لها السؤال Q-08B', 'pillars', 1, 80],
+        ['Q-08B', 'هل نُفِّذت قواعد خرسانية للوحات توزيع فرعية من «الألياف الزجاجية» (فايبر)؟', '308010102', '307010102', 'EA', '430,441,450,460,802,804', 'تُعرف من نوع الكبينة في صرفية SAP (GLASS / FIBER / GRP) وصور الموقع — الكبائن الحديدية لها السؤال Q-08. اختياري، وبيبقى إلزامي لو صرفية SAP فيها كبينة فايبر', 'pillars_fiber', 1, 81],
+        ['Q-09', 'هل تم تركيب RMU / وحدة قياس / مفاتيح تحويل؟', '309020101', '308020101', 'EA', '430,441,450,460,802,804', 'تُعرف من صرفية المواد SAP ومحضر تركيب المحطة', 'rmu', 1, 90],
+        ['Q-10', 'هل تم تركيب محطة وحدة ≤1000 ك.ف.أ؟', '309020203', '308020203', 'EA', '430,441,450,460,802,804', 'تُعرف من صرفية المواد SAP ومحضر تسليم المحطة', 'station', 1, 100],
         // B2 item 5 (owner 2026-12-08 «اعتمد السبعة», decision 7): one station classifier (stationKind) — a unit substation
         // above 1000 kVA (1250 / 1500 kVA, 1.25 / 1.5 MVA) has its own item (contract list: 308020204 «تركيب محطة وحدة
         // >1000<=1500ك.ف.أ», 2021 309020204); a «TRANSFORMER / محول / PACKAGE SUB» issue that is not a TFMR,U/S unit
         // substation has NO item until a source names it — the engineer answers what was installed (Q-10C, answer only).
-        ['Q-10B', 'هل تم تركيب محطة وحدة أكبر من 1000 حتى 1500 ك.ف.أ؟', '309020204', '308020204', 'EA', '430,441,450,460', 'تُعرف من صرفية المواد SAP (TFMR,U/S أو UNIT SUB بقدرة 1250/1500 ك.ف.أ = 1.25/1.5MVA) ومحضر تسليم المحطة — المحطات ≤1000 ك.ف.أ لها السؤال Q-10. اختياري، وبيبقى إلزامي لو الصرفية فيها محطة كبيرة', 'station_large', 1, 101],
+        ['Q-10B', 'هل تم تركيب محطة وحدة أكبر من 1000 حتى 1500 ك.ف.أ؟', '309020204', '308020204', 'EA', '430,441,450,460,802,804', 'تُعرف من صرفية المواد SAP (TFMR,U/S أو UNIT SUB بقدرة 1250/1500 ك.ف.أ = 1.25/1.5MVA) ومحضر تسليم المحطة — المحطات ≤1000 ك.ف.أ لها السؤال Q-10. اختياري، وبيبقى إلزامي لو الصرفية فيها محطة كبيرة', 'station_large', 1, 101],
         ['Q-10C', 'صرفية SAP فيها محول / محطة نوعها مش واضح (TRANSFORMER / محول / PACKAGE SUB): اتركّب في الموقع؟', '', '', 'EA', '*', 'مش محطة وحدة TFMR,U/S ولا محول أرضي معروف المادة — ما لوش بند تعاقدي لحد ما يجي مصدر (قرار المالك 2026-12-08 رقم 7). الإجابة بتتسجل بس، والبند (محطة وحدة / محول أرضي 308020201/202) يتضاف يدوي بعد التأكد. بيبقى إلزامي لو الصرفية فيها المادة دي', 'station_unknown', 1, 102],
         ['Q-11', 'هل تم تمديد كابل مفرد أحادي جهد متوسط ≤185 مم²؟', '304010203', '304010203', 'M', '430,441,450,460', 'تُعرف من الكروكي وصرفية المادة 8113005', 'mv_single', 1, 110],
         // Q-12 / Q-12B (owner 2026-12-07): two contract items — ground equipment (stations / RMU) and distribution panels.
-        ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460', 'تُعرف من عدد المحطات ووحدات RMU ونموذج قياس المقاومة SEC-08 (<5 أوم) — تأريض لوحات التوزيع له السؤال Q-12B', 'equipment_total', 1, 120],
-        ['Q-12B', 'هل نُفِّذ تأريض للوحة توزيع رئيسية/فرعية؟', '310010001', '309010001', 'EA', '430,441,450,460', 'تأريض لكل لوحة/كبينة توزيع (وصف العقد: قضيبين لكل لوحة) — العدد من كبائن صرفية SAP أو الكروكي. المحطات ووحدات RMU لها السؤال Q-12. اختياري، وبيبقى إلزامي لو الأمر فيه كبينة', 'panel_earthing', 1, 121],
+        ['Q-12', 'هل نُفِّذ تأريض لمعدة أرضية (محطة / RMU) وفق SEC-08؟', '310020001', '309020001', 'EA', '430,441,450,460,802,804', 'تُعرف من عدد المحطات ووحدات RMU ونموذج قياس المقاومة SEC-08 (<5 أوم) — تأريض لوحات التوزيع له السؤال Q-12B', 'equipment_total', 1, 120],
+        ['Q-12B', 'هل نُفِّذ تأريض للوحة توزيع رئيسية/فرعية؟', '310010001', '309010001', 'EA', '430,441,450,460,802,804', 'تأريض لكل لوحة/كبينة توزيع (وصف العقد: قضيبين لكل لوحة) — العدد من كبائن صرفية SAP أو الكروكي. المحطات ووحدات RMU لها السؤال Q-12. اختياري، وبيبقى إلزامي لو الأمر فيه كبينة', 'panel_earthing', 1, 121],
         ['Q-14', 'هل تم تنفيذ إزاحة/تعديل صندوق عداد أو كبينة؟', '503010001', '503010001', 'EA', '401,402,430,441,460,801,802', 'تُعرف من صور الموقع وتقرير الاستشاري', 'manual', 1, 140],
     ];
 
@@ -79,6 +83,16 @@ final class SiteQuestionService
      * be answered by the engineer — the answer is recorded only (TrenchCalcEngine::saveSiteAnswer, P0-2 «بدون بند تعاقدي»).
      */
     public const NO_ITEM_EVIDENCE_BLOCKING_SOURCES = ['station_unknown'];
+
+    /**
+     * Team rules 2026-12-09 (task 2, migration 056): on the network-extension orders 802 / 804 the equipment questions
+     * (cabinet bases, RMU, unit substations, earthing — Q-08 … Q-12B) are shown on every order but block approval only
+     * when the order's own evidence points to the equipment (SAP / UDS materials, the sketch counts, or the item already
+     * in the BOQ): most 802 / 804 orders (4,081 + 341 in review on the test clone) have no equipment at all, and an
+     * always-blocking question on them would stop every approval. On 430 / 441 / 450 / 460 they keep blocking as before.
+     */
+    public const EQUIPMENT_EVIDENCE_WO_TYPES = ['802', '804'];
+    public const EQUIPMENT_SOURCES = ['pillars', 'pillars_fiber', 'rmu', 'station', 'station_large', 'panel_earthing', 'equipment_total'];
 
     /** stationKind() results */
     public const STATION_UNIT_SMALL = 'unit_small';
@@ -249,7 +263,7 @@ final class SiteQuestionService
             }
             if (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
                 $pillarsMat += $net;
-                if (SmartSuggestionEngine::isFiberPillar($desc)) {
+                if (SmartSuggestionEngine::isFiberPillar($desc, $mc)) {
                     $pillarsFiberMat += $net;
                 }
             }
@@ -356,10 +370,13 @@ final class SiteQuestionService
                     }
                     break;
                 case 'pillars_fiber':
+                    // tier C (never bulk-accepted): a fibreglass cabinet's installation item includes its lower part
+                    // (appendix R505 / R525) — a separate base is billed only when one was built (approved 802 252087748:
+                    // GRP cabinet 8312001 without a base); the question stays evidence-gated, the engineer answers it
                     if ($pillarsFiberMat > 0) {
                         $suggestedQty = $pillarsFiberMat;
-                        $suggestedTier = 'B';
-                        $suggestedBasis = "من كبائن الألياف الزجاجية في صرفية SAP ({$pillarsFiberMat})";
+                        $suggestedTier = 'C';
+                        $suggestedBasis = "من كبائن الألياف الزجاجية في صرفية SAP ({$pillarsFiberMat}) — القاعدة بتتحسب بس لو اتعملت (تركيب الكبينة شامل الجزء السفلي)";
                     }
                     break;
                 case 'rmu':
@@ -437,6 +454,14 @@ final class SiteQuestionService
                 $evidence = "الأمر فيه {$pillarsTotal} لوحة/كبينة توزيع (صرفية SAP / الكروكي)";
             }
             $gated = in_array((string)$q['default_source'], self::EVIDENCE_GATED_SOURCES, true);
+            if (in_array($woType, self::EQUIPMENT_EVIDENCE_WO_TYPES, true) && in_array((string)$q['default_source'], self::EQUIPMENT_SOURCES, true)) {
+                $gated = true;
+                if ($evidence === null && $suggestedQty !== null && (float)$suggestedQty > 0) {
+                    $evidence = $suggestedBasis;
+                } elseif ($evidence === null && ($boqCodes[$itemCode] ?? 0) > 0) {
+                    $evidence = "البند {$itemCode} موجود في بيان الأعمال ({$boqCodes[$itemCode]})";
+                }
+            }
 
             $saved = $savedAnswers[$qid] ?? null;
             $blocking = ($hasItem && (!$gated || $evidence !== null))

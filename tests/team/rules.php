@@ -18,6 +18,7 @@ require_once $root . '/src/bootstrap.php';
 
 use MiPro\BoqPreparationService;
 use MiPro\Database;
+use MiPro\SiteQuestionService;
 use MiPro\RuleRegistry;
 use MiPro\AuditLogger;
 use MiPro\BoqRepository;
@@ -209,6 +210,47 @@ $reg = $pdo->query("SELECT rule_id, severity, formula FROM rules WHERE rule_id I
 $check(count($reg) === 2 && $reg[0]['severity'] === 'warning' && $reg[0]['formula'] === RuleRegistry::canonicalDefinition('V-48')['formula']
     && $reg[1]['formula'] === RuleRegistry::canonicalDefinition('V-49')['formula'],
     'R-7 rules V-48 / V-49 in the registry (warning), formula = RuleRegistry::canonicalDefinition');
+
+// ---------------------------------------------------------------------------------------------------------------------
+// R-8 task 2: the cabinet / RMU / station / earthing questions on 802 / 804 (approved 802: steel cabinet 8312027 =
+//     309010101 + 308010101 + 310010001; GRP cabinet 8312001 = 309010102 + 310010001, no base), migration 056
+// ---------------------------------------------------------------------------------------------------------------------
+$sq = new SiteQuestionService($pdo, $catRepo, $boqRepo5, new AuditLogger($pdo));
+$qs = static function (array $order, array $materials) use ($sq): array {
+    $out = [];
+    foreach ($sq->listForOrder($order, [], $materials, [], [], [], []) as $x) {
+        $out[(string)$x['q_id']] = $x;
+    }
+    return $out;
+};
+$o802 = ['id' => 0, 'wo_number' => 'RULESTEST802', 'wo_type' => '802', 'contract_no' => '4400014765'];
+$steel = $qs($o802, [$mat5('8312027', 'PILLAR,STL,400A,5-WAY,W/O BASE,BEIGE', 1.0)]);
+$check(isset($steel['Q-08'], $steel['Q-08B'], $steel['Q-09'], $steel['Q-10'], $steel['Q-10B'], $steel['Q-12'], $steel['Q-12B']) && !isset($steel['Q-11'])
+    && $steel['Q-08']['item_code'] === '308010101' && (float)$steel['Q-08']['suggested_qty'] === 1.0 && $steel['Q-08']['suggested_tier'] === 'B'
+    && $steel['Q-12B']['item_code'] === '310010001' && (float)$steel['Q-12B']['suggested_qty'] === 1.0 && $steel['Q-12B']['blocking'],
+    'R-8a 802 steel cabinet 8312027: Q-08 base 308010101 = 1 (B), Q-12B earthing 310010001 = 1 and blocking; Q-08 … Q-12B shown, Q-11 not');
+$grpQ = $qs($o802, [$mat5('8312001', 'PILLAR,DIST,LV,400A,800X310X830MM', 1.0)]);
+$check($grpQ['Q-08']['suggested_qty'] === null && (float)$grpQ['Q-08B']['suggested_qty'] === 1.0 && $grpQ['Q-08B']['suggested_tier'] === 'C'
+    && $grpQ['Q-08B']['blocking'] && (float)$grpQ['Q-12B']['suggested_qty'] === 1.0,
+    'R-8b 802 GRP cabinet 8312001: no steel base, Q-08B base = 1 tier C (answered, never bulk-accepted), earthing Q-12B = 1');
+$o804 = ['wo_type' => '804', 'wo_number' => 'RULESTEST804'] + $o802;
+$st804 = $qs($o804, [$mat5('8569114', 'TFMR,U/S,1MVA,13.8KV/400-230V', 1.0)]);
+$check($st804['Q-10']['item_code'] === '309020203' && (float)$st804['Q-10']['suggested_qty'] === 1.0 && (float)$st804['Q-12']['suggested_qty'] === 1.0
+    && $st804['Q-12']['item_code'] === '310020001',
+    'R-8c 804 unit substation: Q-10 309020203 = 1, Q-12 ground earthing 310020001 = 1');
+$o801 = ['wo_type' => '801', 'wo_number' => 'RULESTEST801'] + $o802;
+$m801 = $qs($o801, [$mat5('8312027', 'PILLAR,STL,400A,5-WAY,W/O BASE,BEIGE', 1.0)]);
+$check(!isset($m801['Q-08']) && !isset($m801['Q-12B']), 'R-8d other types unchanged: 801 (meters) shows no cabinet questions');
+$wt = $pdo->query("SELECT q_id, wo_types FROM site_questions WHERE q_id IN ('Q-08', 'Q-08B', 'Q-09', 'Q-10', 'Q-10B', 'Q-12', 'Q-12B')")->fetchAll(PDO::FETCH_KEY_PAIR);
+$check(count($wt) === 7 && count(array_unique($wt)) === 1 && reset($wt) === '430,441,450,460,802,804',
+    'R-8e migration 056: site_questions.wo_types of the 7 questions = 430,441,450,460,802,804');
+
+$bare = $qs($o802, [$mat5('8111006', 'CABLE,PWR,600V/1KV,4CX185MM2,AL', 40.0)]);
+$blk = array_filter(['Q-08', 'Q-08B', 'Q-09', 'Q-10', 'Q-10B', 'Q-12', 'Q-12B'], static fn(string $k): bool => isset($bare[$k]) && $bare[$k]['blocking']);
+$o430 = ['wo_type' => '430', 'wo_number' => 'RULESTEST430'] + $o802;
+$b430 = $qs($o430, [$mat5('8111006', 'CABLE,PWR,600V/1KV,4CX185MM2,AL', 40.0)]);
+$check(isset($bare['Q-08']) && $blk === [] && $b430['Q-08']['blocking'] && $b430['Q-12']['blocking'],
+    'R-8f 802 without equipment: the 7 questions shown but none blocks approval (evidence-gated on 802 / 804); 430 keeps them blocking');
 
 echo $fails === 0 ? "ALL PASS (rules)\n" : "FAILED: {$fails}\n";
 exit($fails === 0 ? 0 : 1);
