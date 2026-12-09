@@ -348,8 +348,8 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                                                     <?php if ($nfCan): ?>
                                                         <form method="post" action="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/network/routes')) ?>" style="display:flex;gap:.25rem;margin:0;">
                                                             <?= Security::csrfField() ?>
-                                                            <input type="hidden" name="run_id" value="<?= Security::e((string)($nfP['id'] ?? '')) ?>">
-                                                            <input type="number" name="cable_count" min="1" max="100" placeholder="عدد" title="عدد كابلات المسار (اختياري)" style="width:4.5rem;" class="form-control">
+                                                            <input type="hidden" name="route_key" value="<?= Security::e((string)($nfP['route_key'] ?? '')) ?>">
+                                                            <input type="text" inputmode="numeric" pattern="[0-9]{1,3}" maxlength="3" dir="ltr" name="cable_count" required placeholder="عدد" title="عدد كابلات المسار (من 1 لـ 100)" style="width:4.5rem;" class="form-control">
                                                             <button type="submit" class="btn btn-secondary btn-sm">احفظ كمسار</button>
                                                         </form>
                                                     <?php endif; ?>

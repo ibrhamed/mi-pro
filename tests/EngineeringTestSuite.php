@@ -4018,17 +4018,25 @@ $p6Tok = static function () use ($baseUrl, $a2Ck): string {
     return $mm[1] ?? '';
 };
 $p6Sha = (string)($p6H['data']['source_sha'] ?? '');
-$p6Before = (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_routes')->fetchColumn();
-$p6Save = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => $p6Tok(), 'run_id' => (string)($p6Run['id'] ?? ''), 'cable_count' => '1'], [], 60);
-$p6Again = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => $p6Tok(), 'run_id' => (string)($p6Run['id'] ?? '')], [], 60);
-$p6NoCsrf = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => 'x', 'run_id' => (string)($p6Run['id'] ?? '')], [], 60);
+$p6Key = is_array($p6Run) ? \MiPro\FeederLinks::routeKey($p6Run) : '';
+$p6Count = static function () use ($pdo, $p6Sha, $p6Key): int {
+    $st = $pdo->prepare('SELECT COUNT(*) FROM wo_cable_routes WHERE work_order_id = 172 AND document_sha = ? AND route_key = ?');
+    $st->execute([$p6Sha, $p6Key]);
+    return (int)$st->fetchColumn();
+};
+$p6Before = $p6Count();
+$p6NoCount = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => $p6Tok(), 'route_key' => $p6Key], [], 60);
+$p6AfterNoCount = $p6Count();
+$p6Save = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => $p6Tok(), 'route_key' => $p6Key, 'cable_count' => '1'], [], 60);
+$p6Again = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => $p6Tok(), 'route_key' => $p6Key, 'cable_count' => '1'], [], 60);
+$p6NoCsrf = hReq($baseUrl . '/orders/172/network/routes', $a2Ck, ['_csrf_token' => 'x', 'route_key' => $p6Key, 'cable_count' => '1'], [], 60);
 $p6St = $pdo->prepare('SELECT * FROM wo_cable_routes WHERE work_order_id = 172 AND document_sha = ? AND route_key = ?');
-$p6St->execute([$p6Sha, (string)($p6Run['id'] ?? '')]);
+$p6St->execute([$p6Sha, $p6Key]);
 $p6Row = $p6St->fetch(PDO::FETCH_ASSOC) ?: [];
-assertTrue($p6Save['code'] === 302 && (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_routes')->fetchColumn() === $p6Before + 1
+assertTrue($p6Before === 0 && $p6AfterNoCount === 0 && preg_match('/^[0-9]+:r[0-9]+:[0-9a-f]{10}$/', $p6Key) && $p6Save['code'] === 302 && $p6Count() === 1
     && ($p6Row['from_equipment'] ?? null) === trim((string)$p6Run['from']) && ($p6Row['size'] ?? null) === (string)$p6Run['size'] && (int)($p6Row['cable_count'] ?? 0) === 1
     && $p6Row['archived_at'] === null && (int)$p6Row['version'] === 1 && $p6Again['code'] === 302 && $p6NoCsrf['code'] === 302,
-    'P6a: a proposed run saved once as a route (from, size, 1 cable, version 1); saving it again or without CSRF adds nothing (' . json_encode([$p6Save['code'], $p6Row['route_key'] ?? null]) . ')');
+    'P6a: a proposed run saved once as a route under page:run:signature (from, size, 1 cable, version 1); without a cable count, again, or without CSRF adds nothing (' . json_encode([$p6Save['code'], $p6Row['route_key'] ?? null]) . ')');
 $p6Url = $baseUrl . '/orders/172/network/routes/' . (int)($p6Row['id'] ?? 0) . '/links';
 $p6Ids = [(string)$p6Segs[0]['source_id'], (string)$p6Segs[1]['source_id']];
 $p6Link = static fn(int $v, array $links) => hReq($p6Url, $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => (string)$v, 'links' => json_encode($links)], [], 60);
@@ -4036,13 +4044,21 @@ $p6Ok = $p6Link(1, [$p6Ids[0] => 1, $p6Ids[1] => 1]);
 $p6Stale = $p6Link(1, [$p6Ids[0] => 1]);
 $p6Over = $p6Link(2, [$p6Ids[0] => 2]);
 $p6Bad = $p6Link(2, ['not-a-reading' => 1]);
+// a segment of the same page whose cable count is not read is never linked (HORUS SourceRouteLinks)
+$p6Unread = array_values(array_filter((array)($p6H['data']['extraction']['observations'] ?? []), static fn($o): bool => is_array($o)
+    && ($o['kind'] ?? '') === 'segment' && (int)($o['page'] ?? 0) === (int)($p6Run['page'] ?? 1) && ($o['state'] ?? '') !== 'excluded' && \MiPro\FeederLinks::cableCount($o) === null));
+$p6UnreadR = $p6Unread === [] ? ['code' => 422, 'body' => ''] : $p6Link(2, [(string)$p6Unread[0]['source_id'] => 1]);
+// another order's URL for this route (IDOR): refused, the links stay
+$p6Other = hReq($baseUrl . '/orders/4/network/routes/' . (int)($p6Row['id'] ?? 0) . '/links', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '2', 'links' => json_encode([$p6Ids[0] => 1])], [], 60);
+$p6BadCsrf = hReq($p6Url, $a2Ck, ['_csrf_token' => 'x', 'version' => '2', 'links' => json_encode([$p6Ids[0] => 1])], [], 60);
 $p6OkJ = json_decode($p6Ok['body'], true) ?: [];
 $p6Links = $pdo->query('SELECT observation_id FROM wo_route_links WHERE archived_at IS NULL AND route_id = ' . (int)($p6Row['id'] ?? 0) . ' ORDER BY observation_id')->fetchAll(PDO::FETCH_COLUMN);
 $p6Exp = $p6Ids;
 sort($p6Exp);
 assertTrue($p6Ok['code'] === 200 && ($p6OkJ['ok'] ?? false) === true && ($p6OkJ['version'] ?? null) === 2 && $p6Links === $p6Exp
-    && $p6Stale['code'] === 409 && $p6Over['code'] === 422 && $p6Bad['code'] === 422,
-    'P6a links: 2 segments linked (version 2); a stale version 409; 2 cables of a 1-cable route 422; a segment not in the reading 422 (' . json_encode([$p6Ok['code'], $p6Stale['code'], $p6Over['code'], $p6Bad['code'], $p6OkJ]) . ')');
+    && $p6Stale['code'] === 409 && $p6Over['code'] === 422 && $p6Bad['code'] === 422 && $p6UnreadR['code'] === 422
+    && in_array($p6Other['code'], [404, 422], true) && $p6BadCsrf['code'] === 403,
+    'P6a links: 2 segments linked (version 2); a stale version 409; 2 cables of a 1-cable route 422; a segment not in the reading / with no cable count read 422; another order 404/422; bad CSRF 403 (' . json_encode([$p6Ok['code'], $p6Stale['code'], $p6Over['code'], $p6Bad['code'], $p6UnreadR['code'], $p6Other['code'], $p6BadCsrf['code'], count($p6Unread), $p6OkJ]) . ')');
 $p6Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
 assertTrue($p6Page['code'] === 200 && str_contains($p6Page['body'], 'id="network-feeders-table"') && str_contains($p6Page['body'], 'data-feeder="' . (int)($p6Row['id'] ?? 0) . '"')
     && str_contains($p6Page['body'], 'data-link-route="' . (int)($p6Row['id'] ?? 0) . '"') && str_contains($p6Page['body'], 'مربوط (2 مقطع)'),
@@ -4070,6 +4086,10 @@ assertTrue(($p5Sum['nodes']['inventory_by_type'] ?? null) == ['cabinet_or_servic
     && ($p5Lv['4x300']['substation_ends'] ?? null) === 33 && ($p5Lv['4x300']['cabinet_ends'] ?? null) === 29
     && ($p5Lv['4x185']['terminations_rn038'] ?? null) === 20 && ($p5Lv['4x70']['terminations_rn038'] ?? null) === 11,
     'P5 on 172: inventory 32 cabinet frames + 9 stations decides the symbol ends first; 300 = 62 (33 + 29) + 2 open, 185 = 20, 70 = 11 (' . json_encode([$p5Sum['nodes']['inventory_by_type'] ?? null, $p5Src]) . ')');
+// P5 review M1: a small unnamed frame with a substation name beside it is that substation (wo_56 S/24166, wo_57 S/25355)
+$p5nOut = [];
+exec(escapeshellarg((string)\MiPro\DrawingReader::pythonPath()) . ' -I -B ' . escapeshellarg($root . '/tools/drawing_reader/test_inventory_names.py'), $p5nOut, $p5nCode);
+assertTrue($p5nCode === 0 && str_contains(implode('', $p5nOut), '"ok": true'), 'P5 inventory names: the frame beside S/24166 (wo_56) and S/25355 (wo_57) is a substation end, not a cabinet; 172 stays 62 = 33 + 29 + 2 open (' . implode(' ', $p5nOut) . ')');
 @unlink($a2Ck);
 echo "PASS [Suite AW2 - drawing reader from the order page]: table lengths read on 172 and 16, compare only, no data change.\n";
 // P2 (docs/horus_asbuilt_port_spec_2026-12-09.md §4 P2): the owner key's marks on a made-up drawing — «AS25» / «I6» /

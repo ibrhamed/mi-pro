@@ -1929,12 +1929,16 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
         Security::flash('error', $msg);
         Helpers::redirect($netBack);
     };
-    if (!Security::verifyCsrf(isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null)) {
+    $netPost = static fn(string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';   // review L2: an array is no value
+    if (!Security::verifyCsrf($netPost('_csrf_token') === '' ? null : $netPost('_csrf_token'))) {
         $netFail('انتهت صلاحية رمز الحماية (CSRF). حدّث الصفحة وجرّب تاني.', 403);
     }
     $order = $woRepo->findById($orderId);
     if ($order === null) {
         $netFail('الأمر مش موجود', 404);
+    }
+    if (!(new \MiPro\NetworkRepository($pdo))->tableExists()) {
+        $netFail('جداول المسارات لسه مش موجودة على القاعدة دي', 503);
     }
     $netReader = new DrawingReader($docRepo, $rootDir);
     $netHorus = $netReader->latestHorus($order);
@@ -1948,29 +1952,30 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
         if (($m[3] ?? '') === '') {
             $netRun = null;
             foreach ((array)$netData['network_summary']['runs'] as $run) {
-                if (is_array($run) && (string)($run['id'] ?? '') === (string)($_POST['run_id'] ?? '')) {
+                // the page + run id + ends signature the form sent (review H1: the run id restarts on every page)
+                if (is_array($run) && trim((string)($run['id'] ?? '')) !== '' && \MiPro\FeederLinks::routeKey($run) === $netPost('route_key')) {
                     $netRun = $run;
                 }
             }
             if ($netRun === null) {
                 $netFail('المسار المقترح مش في قراءة المخطط الحالية');
             }
-            $netCount = trim((string)($_POST['cable_count'] ?? ''));
-            if ($netCount !== '' && !ctype_digit($netCount)) {
-                $netFail('عدد الكابلات لازم يكون رقم صحيح');
+            $netCount = trim($netPost('cable_count'));
+            if (!ctype_digit($netCount)) {
+                $netFail('اكتب عدد كابلات المسار (رقم صحيح من 1 لـ 100)');
             }
-            $saved = $netRepo->saveRoute($orderId, $netSha, $netRun, $netCount === '' ? null : (int)$netCount, $currentUser['id']);
+            $saved = $netRepo->saveRoute($orderId, $netSha, $netRun, (int)$netCount, $currentUser['id']);
             Security::flash('success', 'المسار ' . \MiPro\FeederLinks::name($saved) . ' اتحفظ. اربط مقاطعه من عارض المخطط.');
             Helpers::redirect($netBack);
         }
         $netRoute = (int)$m[2];
-        $netVersion = (int)($_POST['version'] ?? 0);
+        $netVersion = (int)$netPost('version');
         if ($m[3] === 'archive') {
-            $netRepo->archiveRoute($orderId, $netRoute, $netVersion, $currentUser['id'], (string)($_POST['reason'] ?? ''));
+            $netRepo->archiveRoute($orderId, $netRoute, $netVersion, $currentUser['id'], $netPost('reason'));
             Security::flash('success', 'المسار اتشال (اتأرشف، ومش اتمسح).');
             Helpers::redirect($netBack);
         }
-        $netWanted = json_decode((string)($_POST['links'] ?? ''), true);
+        $netWanted = json_decode($netPost('links'), true);
         if (!is_array($netWanted) || count($netWanted) > 500) {
             $netFail('الربط المبعوت مش مفهوم');
         }
@@ -1991,8 +1996,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['ok' => true, 'version' => $netNew, 'linked' => count($netClean), 'message' => 'الربط اتحفظ (' . count($netClean) . ' مقطع)'], JSON_UNESCAPED_UNICODE);
         exit;
+    } catch (\MiPro\NetworkConflict $e) {
+        $netFail($e->getMessage(), 409);
+    } catch (\PDOException $e) {
+        // review M5: two people on the same route / segment at once (deadlock, lock wait, duplicate key) -> 409; never raw SQL
+        error_log('network routes: ' . $e->getMessage());
+        $netLock = in_array((string)$e->getCode(), ['40001', '23000', 'HY000'], true) && preg_match('/1213|1205|1062/', $e->getMessage());
+        $netFail($netLock ? 'حد تاني بيعدّل نفس المسار دلوقتي؛ حدّث الصفحة وجرّب تاني' : 'حصل خطأ في الحفظ، ومفيش حاجة اتغيرت', $netLock ? 409 : 500);
     } catch (\RuntimeException $e) {
-        $netFail($e->getMessage(), str_contains($e->getMessage(), 'اتغير من شخص تاني') ? 409 : 422);
+        $netFail($e->getMessage(), 422);
     }
 }
 
@@ -3516,12 +3528,15 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     if (($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) && is_array($readerCacheData['network_summary']['runs'] ?? null)) {
         $nfSha = (string)($horusLatest['data']['source_sha'] ?? '');
         $nfRepo = new \MiPro\NetworkRepository($pdo);
+    }
+    if (isset($nfRepo) && $nfRepo->tableExists()) {
         $nfRoutes = $nfRepo->routes((int)$order['id'], $nfSha);
         $nfLinks = $nfRepo->links(array_column($nfRoutes, 'id'));
         $nfSaved = array_flip(array_map('strval', array_column($nfRoutes, 'route_key')));
         $networkFeeders = \MiPro\FeederLinks::feeders($nfRoutes, $nfLinks, (array)($horusLatest['data']['extraction']['observations'] ?? [])) + [
-            'proposed' => array_values(array_filter((array)$readerCacheData['network_summary']['runs'],
-                static fn($r): bool => is_array($r) && !isset($nfSaved[(string)($r['id'] ?? '')]))),
+            'proposed' => array_values(array_filter(array_map(static fn($r) => is_array($r) && trim((string)($r['id'] ?? '')) !== ''
+                ? $r + ['route_key' => \MiPro\FeederLinks::routeKey($r)] : null, (array)$readerCacheData['network_summary']['runs']),
+                static fn($r): bool => is_array($r) && !isset($nfSaved[$r['route_key']]))),
             'links' => $nfLinks, 'routes' => $nfRoutes];
     }
     $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);

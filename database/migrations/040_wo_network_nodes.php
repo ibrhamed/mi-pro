@@ -52,7 +52,7 @@ $tables = [
     work_order_id INT UNSIGNED NOT NULL,
     document_sha CHAR(64) NOT NULL COMMENT 'sha-256 of the drawing PDF the route was saved on',
     page SMALLINT UNSIGNED NOT NULL DEFAULT 1,
-    route_key VARCHAR(191) NOT NULL COMMENT 'the reader run it was saved from (network_summary run id), or a person''s own key',
+    route_key VARCHAR(191) NOT NULL COMMENT 'page:run id:signature of the reader run it was saved from (FeederLinks::routeKey)',
     from_equipment VARCHAR(191) NOT NULL DEFAULT '',
     to_equipment VARCHAR(191) NOT NULL DEFAULT '',
     voltage VARCHAR(8) NOT NULL DEFAULT '' COMMENT 'LV / MV',

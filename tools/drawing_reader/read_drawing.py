@@ -118,6 +118,15 @@ def _rect_dist(px: float, py: float, rect) -> float:
 INVENTORY_KIND = {"station": "substation", "pole_mounted_transformer": "substation", "rmu": "rmu", "cabinet": "cabinet",
                   "service_panel": "cabinet", "cabinet_or_service_panel": "cabinet"}
 INVENTORY_REACH = 1.0  # pt, as the pillar check (RN-047: < 1.0)
+# P5 review M1 (wo_56 / wo_57): an UNNAMED cabinet-or-panel frame with a substation name right beside it («S/24166», the
+# station number of the title block) is that substation's symbol, not a cabinet. As xc.equipment_inventory names a symbol
+# (nearest name, none when the second is within 2 pt), but measured edge to edge: the frame is small and the name sits next
+# to it. The name must classify as a substation by this reader's own rule (classify_end_kind).
+INVENTORY_NAME_REACH = 10.0  # pt, edge of the word to edge of the box (the name sits beside a small frame)
+
+
+def _rect_gap(a, b) -> float:
+    return math.hypot(max(a.x0 - b.x1, 0.0, b.x0 - a.x1), max(a.y0 - b.y1, 0.0, b.y0 - a.y1))
 
 
 def _xc_inventory(pdf_bytes: bytes, sha: str, page_no: int, pdf_page, cache: dict) -> list[dict]:
@@ -140,8 +149,24 @@ def _xc_inventory(pdf_bytes: bytes, sha: str, page_no: int, pdf_page, cache: dic
         cache["error"] = type(e).__name__ + ": " + str(e)[:200]
         return []
     m = pdf_page.derotation_matrix
-    return [{"type": str(r.get("type") or ""), "name": str(r.get("name") or "") if r.get("type_confirmed") else "",
-             "boxes": [pymupdf.Rect(b) * m for b in (r.get("symbol_boxes") or [r["bbox"]])]} for r in rows]
+    out = []
+    words = None
+    for r in rows:
+        try:
+            item = {"type": str(r.get("type") or ""), "name": str(r.get("name") or "") if r.get("type_confirmed") else "",
+                    "boxes": [pymupdf.Rect(b) * m for b in (r.get("symbol_boxes") or [r["bbox"]])]}
+        except Exception as e:  # noqa: BLE001 - one odd box never fails the reader
+            cache["error"] = type(e).__name__ + ": " + str(e)[:200]
+            continue
+        if item["type"] == "cabinet_or_service_panel" and not item["name"]:
+            if words is None:
+                words = [(pymupdf.Rect(w[:4]), str(w[4])) for w in pdf_page.get_text("words")]
+            near = sorted((min(_rect_gap(wr, b) for b in item["boxes"]), text)
+                          for wr, text in words if classify_end_kind(text) == "substation")
+            if near and near[0][0] <= INVENTORY_NAME_REACH and (len(near) == 1 or near[1][0] - near[0][0] >= 2.0):
+                item["type"], item["name"] = "station", near[0][1]
+        out.append(item)
+    return out
 
 
 def _detect_vector_symbols(pdf_page, pg) -> dict:
@@ -549,9 +574,12 @@ def read_drawing(pdf_path: Path, pages_arg: str = "all", wo_override: str | None
                     # P5 (horus_asbuilt_port_spec §2.3, §4 P5): the end touching a symbol of the copied HORUS inventory first
                     # (xc.equipment_inventory.detect: cabinet / panel frames, stations, PMT); the line-width detector below
                     # stays the fallback. An unclassified symbol or no symbol keeps the end unknown (owner rule).
-                    hit = next((row for row in inventory for b in row["boxes"]
-                                if _rect_dist(pt_pg.x, pt_pg.y, b) < INVENTORY_REACH), None)
-                    if hit is not None and INVENTORY_KIND.get(hit["type"]):
+                    # the NEAREST typed symbol within reach (review L1: not the first row that touches)
+                    near = [(_rect_dist(pt_pg.x, pt_pg.y, b), i) for i, row in enumerate(inventory) if INVENTORY_KIND.get(row["type"])
+                            for b in row["boxes"]]
+                    near = [x for x in near if x[0] < INVENTORY_REACH]
+                    hit = inventory[min(near)[1]] if near else None
+                    if hit is not None:
                         return hit["name"] or INVENTORY_KIND[hit["type"]].upper(), INVENTORY_KIND[hit["type"]], "xc_inventory"
                     # Check substation vector boxes first (RN-047 / prototype_172)
                     best_sub = min(

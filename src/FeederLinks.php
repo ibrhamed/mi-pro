@@ -21,6 +21,25 @@ final class FeederLinks
     public const NOTE = 'طول المغذي من مقاطع المخطط المربوطة بيه: المقطع المشترك بيتحسب لكل مغذي بيعدّي فيه، والحفرية مرة واحدة. واللي مالوش ربط مؤكد «غير محسوم».';
 
     /** A route's display name: «from ← to» (HORUS endLabel without the hash placeholders MI PRO never writes). */
+    /**
+     * The key a reader run is saved under (review H1 / M1): its page and run id (the id restarts on every page) and a short
+     * signature of its ends, size and voltage, so a run renumbered by a later reading of the same drawing never takes the
+     * place of another run's saved route.
+     *
+     * @param array<string, mixed> $run network_summary.runs[]
+     */
+    public static function routeKey(array $run): string
+    {
+        $sig = [trim((string)($run['from'] ?? '')), trim((string)($run['to'] ?? '')), trim((string)($run['size'] ?? '')), strtoupper(trim((string)($run['voltage'] ?? '')))];
+        return max(1, (int)($run['page'] ?? 1)) . ':' . trim((string)($run['id'] ?? '')) . ':' . substr(sha1(json_encode($sig, JSON_UNESCAPED_UNICODE)), 0, 10);
+    }
+
+    /** A run end's equipment name to keep: none for an end the reader left without equipment (review L6). */
+    public static function endName(array $run, string $side): string
+    {
+        return ($run[$side . '_kind'] ?? null) === 'unknown' ? '' : trim((string)($run[$side] ?? ''));
+    }
+
     public static function name(array $route): string
     {
         $end = static fn($v): string => trim((string)$v) === '' ? '؟' : trim((string)$v);

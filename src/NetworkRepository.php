@@ -16,8 +16,24 @@ use RuntimeException;
  */
 final class NetworkRepository
 {
+    private ?bool $hasTables = null;
+
     public function __construct(private PDO $pdo)
     {
+    }
+
+    /** Migration 040 applied here (review M4: the order page must not fail on a database without it). */
+    public function tableExists(): bool
+    {
+        if ($this->hasTables === null) {
+            try {
+                $this->hasTables = $this->pdo->query("SHOW TABLES LIKE 'wo_route_links'")->fetchColumn() !== false
+                    && $this->pdo->query("SHOW TABLES LIKE 'wo_cable_routes'")->fetchColumn() !== false;
+            } catch (\Throwable) {
+                $this->hasTables = false;
+            }
+        }
+        return $this->hasTables;
     }
 
     /** @return list<array<string, mixed>> the order's active routes on the drawing */
@@ -49,17 +65,18 @@ final class NetworkRepository
     }
 
     /**
-     * Save a proposed run as a route (or bring an archived one with the same key back). The ends, size and voltage must be
-     * set (HORUS: «ثبت نوع ومقاس وجهد المسار أولًا»).
+     * Save a proposed run as a route (or bring an archived one with the same key back; the archived row as it was goes into
+     * the audit, review M2). The ends, size and voltage must be set (HORUS: «ثبت نوع ومقاس وجهد المسار أولًا»), and the
+     * route's cable count 1..100 (HORUS SourceRouteLinks: «ثبت عدد كابلات المسار قبل ربط مقاطع الحصر», review M3).
      *
      * @param array<string, mixed> $run the reader's run (network_summary.runs[]): id, page, from, to, size, voltage, labels...
      * @return array<string, mixed> the saved route
      */
     public function saveRoute(int $woId, string $sha, array $run, ?int $cableCount, ?int $userId): array
     {
-        $key = trim((string)($run['id'] ?? ''));
-        $from = trim((string)($run['from'] ?? ''));
-        $to = trim((string)($run['to'] ?? ''));
+        $key = trim((string)($run['id'] ?? '')) === '' ? '' : FeederLinks::routeKey($run);
+        $from = FeederLinks::endName($run, 'from');
+        $to = FeederLinks::endName($run, 'to');
         $size = trim((string)($run['size'] ?? ''));
         $voltage = strtoupper(trim((string)($run['voltage'] ?? '')));
         if ($key === '' || !preg_match('/^[0-9a-f]{64}$/', $sha)) {
@@ -68,8 +85,8 @@ final class NetworkRepository
         if ($size === '' || !in_array($voltage, ['LV', 'MV'], true)) {
             throw new RuntimeException('ثبّت مقاس وجهد المسار الأول');
         }
-        if ($cableCount !== null && ($cableCount < 1 || $cableCount > 100)) {
-            throw new RuntimeException('عدد كابلات المسار لازم يكون من 1 لـ 100');
+        if ($cableCount === null || $cableCount < 1 || $cableCount > 100) {
+            throw new RuntimeException('اكتب عدد كابلات المسار (من 1 لـ 100) قبل الحفظ');
         }
         $this->pdo->beginTransaction();
         try {
@@ -77,7 +94,7 @@ final class NetworkRepository
             $st->execute([$woId, $sha, $key]);
             $old = $st->fetch(PDO::FETCH_ASSOC) ?: null;
             if ($old !== null && $old['archived_at'] === null) {
-                throw new RuntimeException('المسار ده محفوظ من قبل');
+                throw new NetworkConflict('المسار ده محفوظ من قبل');
             }
             $proposal = json_encode($run, JSON_UNESCAPED_UNICODE);
             if ($old === null) {
@@ -92,7 +109,7 @@ final class NetworkRepository
                     version = version + 1, confirmed_by = ?, confirmed_at = NOW(), archived_at = NULL, archived_by = NULL, archive_reason = \'\' WHERE id = ?')
                     ->execute([mb_substr($from, 0, 191), mb_substr($to, 0, 191), $voltage, mb_substr($size, 0, 32), $cableCount, $proposal, $userId, $id]);
             }
-            (new AuditLogger($this->pdo))->log($woId, 'network.route_saved', $userId, Auth::role(), $old === null ? null : ['archived_route' => (int)$old['id']],
+            (new AuditLogger($this->pdo))->log($woId, 'network.route_saved', $userId, Auth::role(), $old === null ? null : ['archived_route' => $old],
                 ['route_id' => $id, 'route_key' => $key, 'sha' => $sha, 'from' => $from, 'to' => $to, 'size' => $size, 'voltage' => $voltage, 'cable_count' => $cableCount],
                 'مسار مغذي اتحفظ من مقترح قارئ المخطط (مقترح، مش بيدخل المقايسة)');
             $this->pdo->commit();
@@ -140,15 +157,22 @@ final class NetworkRepository
                 throw new RuntimeException('المسار محفوظ على نسخة تانية من المخطط');
             }
             $cap = $route['cable_count'] === null ? null : (int)$route['cable_count'];
+            if ($cap === null) {
+                throw new RuntimeException('ثبّت عدد كابلات المسار قبل ربط المقاطع');
+            }
             foreach ($wanted as $oid => $count) {
                 $seg = $segments[(string)$oid] ?? null;
-                if ($seg === null || ($seg['kind'] ?? '') !== 'segment') {
+                if ($seg === null || ($seg['kind'] ?? '') !== 'segment' || ($seg['state'] ?? '') === 'excluded') {
                     throw new RuntimeException('اربط مقطع من قراءة المخطط الحالية بس');
+                }
+                if (FeederLinks::cableCount($seg) === null) {
+                    // HORUS SourceRouteLinks: a segment whose cable count is not read is never linked (review M3)
+                    throw new RuntimeException('عدد كابلات الحفرية في المقطع ' . (string)($seg['raw_text'] ?? '') . ' مش مقروء، فما ينفعش يتربط');
                 }
                 if ((int)($seg['page'] ?? 0) !== (int)$route['page']) {
                     throw new RuntimeException('المقطع ' . (string)($seg['raw_text'] ?? '') . ' في صفحة تانية غير صفحة المسار');
                 }
-                if ($cap !== null && $count > $cap) {
+                if ($count > $cap) {
                     throw new RuntimeException('عدد الكابلات الموزّعة أكتر من عدد كابلات المسار');
                 }
                 // the other routes' cables on this segment (same order and drawing)
@@ -209,7 +233,7 @@ final class NetworkRepository
             throw new RuntimeException('المسار مش موجود على الأمر ده');
         }
         if ((int)$route['version'] !== $version) {
-            throw new RuntimeException('المسار اتغير من شخص تاني؛ حدّث الصفحة');
+            throw new NetworkConflict('المسار اتغير من شخص تاني؛ حدّث الصفحة');
         }
         return $route;
     }
