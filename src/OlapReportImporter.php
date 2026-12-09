@@ -359,11 +359,18 @@ final class OlapReportImporter
     {
     }
 
-    /** Creates the OLAP staging tables (migration 007 / test DB only) and adds the LATER_COLUMNS still missing. */
-    public function ensureSchema(): void
+    /**
+     * Creates the OLAP staging tables and (unless $withLaterColumns is false) adds the LATER_COLUMNS still missing.
+     * Migration 007 passes false: the later columns belong to scripts/import_olap.php, so a re-run of 007 on a DB that
+     * predates them changes nothing (run_tests 2d idempotency).
+     */
+    public function ensureSchema(bool $withLaterColumns = true): void
     {
         foreach (self::SCHEMA_SQL as $sql) {
             $this->pdo->exec($sql);
+        }
+        if (!$withLaterColumns) {
+            return;
         }
         foreach ($this->stagingSchemaPlan() as $sql) {
             $this->pdo->exec($sql);

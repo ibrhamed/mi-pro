@@ -2397,7 +2397,12 @@ $al74Total = isset($alCarve['252065378']) ? round((float)$pdo->query('SELECT con
 // total batch 1 left, 2,146,587.40 (RN-059 §1 carve-out / RN-050).
 $al173Total = isset($alCarve['252107706']) ? round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252107706'])->fetchColumn(), 2) : null;
 $al173Synced = isset($alCarve['252107706']) && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $al173Total === 2146587.40;
-// --- HIGH 1 (pure): 2021 code 306010004 resolves to two catalog rows with different prices; 2026 codes are unique
+// --- HIGH 1 (pure): 2021 code 306010004 resolves to two catalog rows with different prices; 2026 codes are unique.
+// Migration 037 corrected row 423's price_2021 (112 → 86 = PriceList212 record 412), so the real catalog no longer has
+// this conflict: the suite re-creates it on the clone (row 423 back to its pre-037 112) to keep testing the gate, and
+// restores the applied value in the cleanup below.
+$alP423 = $pdo->query('SELECT price_2021 FROM contract_items WHERE id = 423')->fetchColumn();
+$pdo->exec('UPDATE contract_items SET price_2021 = 112 WHERE id = 423');
 $alAmb = (new CatalogRepository($pdo))->ambiguousRowsForCode('306010004', 2021);
 assertTrue(array_column($alAmb, 'id') === [422, 423] && (new CatalogRepository($pdo))->ambiguousRowsForCode('306010004', 2026) === []
     && (new CatalogRepository($pdo))->ambiguousRowsForCode('301010101', 2021) === [],
@@ -2675,7 +2680,8 @@ $alV46Def = [\MiPro\RuleRegistry::canonicalDefinition('V-46') ?? []];
 assertTrue($alV46Tier === 'B' && ($alV46Def[0]['tier'] ?? '') === 'B',
     'MEDIUM 6: V-46 «يحتاج إعادة استخراج من المخطط» is tier B (registry row and canonical definition) (' . json_encode([$alV46Tier, $alV46Def[0]['tier'] ?? null]) . ')');
 
-// cleanup (test orders and the test files only)
+// cleanup (test orders and the test files only; row 423 back to its applied price_2021)
+$pdo->prepare('UPDATE contract_items SET price_2021 = :p WHERE id = 423')->execute([':p' => $alP423 === false ? null : $alP423]);
 foreach ([$al30, $al50, $alCat, $alOld, $alVer, $alLc, $alMan, $alUi, $alItem, $alCq] as $alId) {
     foreach (['wo_rule_recalc_proposals', 'wo_qty_calc_rows', 'wo_financial_lifecycle', 'wo_versions', 'wo_warnings', 'wo_trench_rows', 'wo_boq_items'] as $alTb) {
         $pdo->prepare("DELETE FROM {$alTb} WHERE work_order_id = :id")->execute([':id' => $alId]);

@@ -33,7 +33,7 @@ if (array_shift($map) !== ['type_code', 'boq_scenario', 'mapping_status', 'notes
     exit(1);
 }
 if (!$dryRun) {
-    (new OlapReportImporter($pdo))->ensureSchema();
+    (new OlapReportImporter($pdo))->ensureSchema(false); // the later columns come with scripts/import_olap.php
     $up = $pdo->prepare("INSERT INTO olap_wo_types (type_code, type_name, boq_scenario, mapping_status, notes) VALUES (:c, '', :s, :m, :n)
         ON DUPLICATE KEY UPDATE boq_scenario = IF(mapping_status = 'confirmed', boq_scenario, VALUES(boq_scenario)),
             notes = IF(mapping_status = 'confirmed', notes, VALUES(notes)),
