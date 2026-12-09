@@ -61,6 +61,7 @@ final class ExportService
             ['رقم أمر العمل', (string)$order['wo_number'], 'نوع أمر العمل', (string)$order['wo_type']],
             ['رقم العقد', (string)($order['contract_no'] ?: '—'), 'الإدارة / المنطقة', (string)($order['region'] ?: '—')],
             ['الموقع', (string)($order['location'] ?: '—'), 'سنة قائمة الأسعار', $order['price_year'] !== null ? (string)$order['price_year'] : 'غير محددة'],
+            ['الاستشاري', WorkOrderRepository::consultantName($order) ?: '—', 'المقاول', Helpers::contractorName()],
             ['الحالة', $statusMeta['label'], 'رقم الإصدار', 'v' . $versionNo],
             ['نسبة الجاهزية', (int)($order['readiness_score'] ?? 0) . '%', 'إصدار محرك الحساب', CalculationEngine::ENGINE_VERSION],
             ['إجمالي المقاول قبل الضريبة (ر.س)', $cTotal, 'إجمالي إشراف الاستشاري (ر.س)', $sTotal],
@@ -222,7 +223,7 @@ final class ExportService
             $s8[] = [$step['code'], $step['label'], '', '', $step['note']];
         }
         $s8[] = [];
-        $s8[] = ['اسم الاستشاري', '....................', 'التوقيع والختم', '....................'];
+        $s8[] = ['اسم الاستشاري', WorkOrderRepository::consultantName($order) ?: '....................', 'التوقيع والختم', '....................'];
 
         // 9. قائمة تدقيق ما قبل إجراء 155 (23 مستنداً — محسوبة تلقائياً)
         $s9 = [

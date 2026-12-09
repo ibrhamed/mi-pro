@@ -121,9 +121,10 @@ $prePrintChecks = $prePrintChecks ?? [];
             <?php endif; ?>
             <span class="badge badge-neutral num">v<?= Security::e($versionNo) ?></span>
         </h1>
-        <?php if (!empty($order['location'])): ?>
-            <p class="page-desc" style="margin-top:0.2rem;"><?= Security::e((string)$order['location']) ?></p>
-        <?php endif; ?>
+        <p class="page-desc" style="margin-top:0.2rem;">
+            <?php if (!empty($order['location'])): ?><?= Security::e((string)$order['location']) ?> · <?php endif; ?>
+            الاستشاري: <strong data-consultant><?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></strong>
+        </p>
     </div>
 </div>
 

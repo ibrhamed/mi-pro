@@ -189,6 +189,7 @@ final class RadarService
                 'readiness'        => $r['readiness_score'] !== null ? (int)$r['readiness_score'] : null,
                 'status'           => $r['status'] !== null ? (string)$r['status'] : null,
                 'contractor_total' => $r['contractor_total'] !== null ? (float)$r['contractor_total'] : null,
+                'consultant'       => WorkOrderRepository::consultantName($r),
                 'need_decision'    => false,
                 'exact'            => $exact,
             ];
@@ -204,6 +205,7 @@ final class RadarService
                     'readiness' => $r['readiness_score'] !== null ? (int)$r['readiness_score'] : null,
                     'status' => (string)$r['status'],
                     'contractor_total' => $r['contractor_total'] !== null ? (float)$r['contractor_total'] : null,
+                    'consultant' => WorkOrderRepository::consultantName($r),
                     'need_decision' => true, 'exact' => true,
                 ];
             }
@@ -427,6 +429,7 @@ final class RadarService
             'urgency'     => self::fmtUrgency($d['urgency']),
             'total'       => self::fmtMoney($d['contractor_total']),
             'delivery'    => self::fmtDate($d['delivery_date']),
+            'consultant'  => $d['consultant'] !== '' ? $d['consultant'] : null, // «غير موجود» through valueHtml
             'title'       => 'أمر ' . $d['wo_number'] . ($d['wo_type'] !== '' ? ' · نوع ' . $d['wo_type'] : '') . ' · ' . $toneLabel,
         ];
     }

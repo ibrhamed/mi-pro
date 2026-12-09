@@ -93,6 +93,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             <div class="meta-cell"><strong>المحطة / المغذي</strong><span class="num"><?= Security::e((string)($order['station_no'] ?: '—')) ?></span></div>
             <div class="meta-cell"><strong>تاريخ الإسناد / التسليم</strong><span class="num"><?= Security::e((string)($order['delivery_date'] ?: '—')) ?></span></div>
             <div class="meta-cell"><strong>اسم المشروع / Project</strong><?= Security::e(\MiPro\WorkOrderRepository::effectiveProjectName($order) ?: '—') ?></div>
+            <div class="meta-cell" style="grid-column: 1 / -1;"><strong>الاستشاري / Consultant</strong><?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></div>
         </div>
         <table>
             <thead>
@@ -141,7 +142,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
         </table>
         <div class="sigs">
             <div class="sig"><strong>اسم المقاول وتوقيعه وختمه</strong><div class="sig-line"><?= Security::e(Helpers::contractorName()) ?></div></div>
-            <div class="sig"><strong>اسم الاستشاري وتوقيعه وختمه</strong><div class="sig-line">التوقيع والختم الرسمي</div></div>
+            <div class="sig"><strong>اسم الاستشاري وتوقيعه وختمه</strong><div class="sig-line"><?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: 'التوقيع والختم الرسمي') ?></div></div>
             <div class="sig"><strong>اعتماد الشركة السعودية للكهرباء</strong><div class="sig-line">المهندس المشرف / المدير</div></div>
         </div>
     </section>

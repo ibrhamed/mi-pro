@@ -16,7 +16,7 @@ $rn061PrintMode = $rn061PrintMode ?? false;
 $brandDir = dirname(__DIR__, 3) . '/public/assets/brand';
 $stampUrl = is_file($brandDir . '/alsahly-stamp.png') ? Helpers::asset('brand/alsahly-stamp.png')
     : (is_file($brandDir . '/alsahly-stamp.svg') ? Helpers::asset('brand/alsahly-stamp.svg') : '');
-$consultantName = trim((string)($order['consultant_name'] ?? '')) ?: '—';
+$consultantName = \MiPro\WorkOrderRepository::consultantName($order) ?: '—';
 $canApproveNow = !$isLocked && $approveBlockers === 0 && empty($rn061Markers['has_red']) && empty($rn061Markers['has_amber']);
 ?>
     <!-- Official Footer (Alsahly Stamp + Consultant Name/Signature + Consultant Stamp + SEC Representative M7) -->

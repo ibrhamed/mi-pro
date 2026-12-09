@@ -6412,9 +6412,217 @@ assertTrue($bhNd['code'] === 200 && preg_match('/تاريخ التسليم<\/spa
 // @@SUITE-BH-END
 echo "PASS [Suite BH - radar + approve flow]: stats and every dot's urgency / colour = SQL recomputation (OLAP groups A+B without BOQ / C / D, work_orders, stage 155); approve-flow 172 totals = work_orders = BOQ line sum exactly, catalog prices from the contract year, the same approval gates; no hard-coded money / count literal in the templates / CSS; missing values render «غير موجود».\n";
 
+// -------------------------------------------------------------------------
+// SUITE BJ: «الاستشاري» of every work order — owner 2026-12-09 «ليه مش بتكتب اسم الاستشاري في كل البيانات», migration
+// 034 (batch 10; first applied on the clone by tests\run_tests.ps1 $firstApplyOnClone). Source: the owner's sheet «HORUS
+// MASTER - أوامر السهلي» › «سجل الإنشاءات» = database/data/consultants_horus_sheet_2026-12-09.csv.
+// (a) the column and ONE audit event; the names set = the sheet recomputed here row by row (wo_number + type, read
+//     independently of WorkOrderRepository::matchConsultantSheet); a number with two names on two types gives each order
+//     the name of its own type; (b) 262089911 (#172) = its sheet row; (c) conflicts and type-mismatched orders stay
+//     empty, and the matcher leaves a planted conflict empty; (d) no total moved (034's money gate, in the event);
+//     (e) shown on the order page, the five-frame header + excavation form, print / full pack / certificate / form 155 /
+//     xlsx, approve-flow, the radar panel and the orders list — missing = «غير موجود» on radar / approve-flow, «—»
+//     elsewhere; (f) editable next to «اسم المشروع» (POST meta/update, through the change preview), a save without the
+//     field keeps it.
+// The block between the two @@SUITE-BJ markers runs alone too (scratch copy): it needs only $pdo, $root, $baseUrl,
+// assertTrue(), hReq() and hReqConfirm().
+// -------------------------------------------------------------------------
+// @@SUITE-BJ-BEGIN
+$bjCol = $pdo->query("SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'work_orders' AND COLUMN_NAME = 'consultant_name'")->fetch(PDO::FETCH_ASSOC);
+assertTrue(is_array($bjCol) && $bjCol['DATA_TYPE'] === 'varchar' && (int)$bjCol['CHARACTER_MAXIMUM_LENGTH'] === \MiPro\WorkOrderRepository::CONSULTANT_NAME_MAX
+    && $bjCol['IS_NULLABLE'] === 'YES', 'BJ-a: 034 ran on the clone — work_orders.consultant_name VARCHAR(120) NULL (' . json_encode($bjCol) . ')');
+$bjEv = $pdo->query("SELECT before_json, after_json FROM audit_events WHERE event_type = 'data.migration_034' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(count($bjEv) === 1, 'BJ-a: exactly one data.migration_034 audit event (' . count($bjEv) . ')');
+$bjB = json_decode((string)$bjEv[0]['before_json'], true);
+$bjA = json_decode((string)$bjEv[0]['after_json'], true);
+$bjC = $bjA['counts'];
+
+// the sheet, read here on its own
+$bjCsv = $root . '/database/data/consultants_horus_sheet_2026-12-09.csv';
+$bjFh = fopen($bjCsv, 'r');
+$bjHead = fgetcsv($bjFh, null, ',', '"', '');
+$bjHead[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string)$bjHead[0]);
+$bjIx = array_flip($bjHead);
+$bjKey = [];   // "wo|type" => [name => true]
+$bjNum = [];   // wo => [name => true]
+$bjRows = 0;
+$bjNoType = 0;
+while (($bjL = fgetcsv($bjFh, null, ',', '"', '')) !== false) {
+    if ($bjL === [null]) {
+        continue;
+    }
+    $bjRows++;
+    [$bjW, $bjT, $bjN] = [trim($bjL[$bjIx['أمر العمل']]), trim($bjL[$bjIx['النوع م']]), trim($bjL[$bjIx['اسم الاستشاري']])];
+    $bjNoType += $bjT === '' ? 1 : 0;
+    if ($bjN !== '') {
+        $bjKey[$bjW . '|' . $bjT][$bjN] = true;
+        $bjNum[$bjW][$bjN] = true;
+    }
+}
+fclose($bjFh);
+assertTrue($bjRows === 2763 && $bjNoType === 0 && (int)$bjC['sheet_rows'] === $bjRows && hash_file('sha256', $bjCsv) === $bjB['csv_sha256'],
+    'BJ-a: the committed sheet = 2,763 rows, every row typed, the same file 034 read (sha256 ' . $bjB['csv_sha256'] . ')');
+$bjExpect = [];
+$bjStored = [];
+$bjTwoNames = 0;
+foreach ($pdo->query('SELECT id, wo_number, wo_type, consultant_name FROM work_orders WHERE id <= ' . (int)$bjA['max_order_id'] . ' ORDER BY id') as $bjO) {
+    $bjStored[(int)$bjO['id']] = $bjO['consultant_name'];
+    $bjT = trim((string)$bjO['wo_type']);
+    $bjNames = array_keys(($bjT === '' || $bjT === 'غير محدد') ? ($bjNum[$bjO['wo_number']] ?? []) : ($bjKey[$bjO['wo_number'] . '|' . $bjT] ?? []));
+    if (count($bjNames) === 1) {
+        $bjExpect[(int)$bjO['id']] = (string)$bjNames[0];
+        $bjTwoNames += count($bjNum[$bjO['wo_number']] ?? []) > 1 ? 1 : 0;
+    }
+}
+$bjSetIds = array_map('intval', $bjA['set_ids']);
+$bjBad = [];
+foreach ($bjStored as $bjId => $bjV) {
+    $bjWant = $bjExpect[$bjId] ?? null;
+    if ((string)$bjV !== (string)$bjWant) {
+        $bjBad[] = [$bjId, $bjV, $bjWant];
+    }
+}
+assertTrue(array_keys($bjExpect) === $bjSetIds && (int)$bjC['set'] === count($bjExpect) && (int)$bjC['matched'] === (int)$bjC['set'] && (int)$bjC['kept_existing'] === 0
+    && $bjBad === [] && $bjTwoNames > 0,
+    'BJ-a: the ' . count($bjExpect) . ' names set = the sheet recomputed here (wo_number + type), every other order empty; ' . $bjTwoNames
+    . ' orders of numbers with two names got their own type\'s name (' . json_encode(['counts' => $bjC, 'bad' => array_slice($bjBad, 0, 5)], JSON_UNESCAPED_UNICODE) . ')');
+
+// (b) order 262089911 (#172)
+$bj172 = $pdo->query('SELECT wo_number, wo_type, consultant_name FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+$bj172Sheet = array_keys($bjKey['262089911|' . (string)$bj172['wo_type']] ?? []);
+assertTrue($bj172['wo_number'] === '262089911' && count($bj172Sheet) === 1 && $bj172['consultant_name'] === $bj172Sheet[0] && $bj172['consultant_name'] !== '',
+    'BJ-b: order 262089911 (#172, type ' . $bj172['wo_type'] . ') consultant = its «سجل الإنشاءات» row: ' . (string)$bj172['consultant_name']);
+$bjName = (string)$bj172['consultant_name'];
+
+// (c) conflicts / type mismatches stay empty; the matcher on planted rows
+$bjLeft = array_merge(array_column($bjA['conflicts'], 'id'), array_column($bjA['type_mismatch'], 'id'));
+$bjFilled = array_filter($bjLeft, static fn($id): bool => trim((string)($bjStored[(int)$id] ?? '')) !== '');
+assertTrue(count($bjA['conflicts']) === (int)$bjC['conflicts'] && count($bjA['type_mismatch']) === (int)$bjC['type_mismatch'] && $bjFilled === []
+    && (int)$bjC['matched'] + (int)$bjC['conflicts'] + (int)$bjC['empty_in_sheet'] + (int)$bjC['type_mismatch'] + (int)$bjC['not_found'] === (int)$bjC['orders'],
+    'BJ-c: the ' . $bjC['conflicts'] . ' conflict and ' . $bjC['type_mismatch'] . ' type-mismatched orders are left empty; every order counted once (' . json_encode($bjC) . ')');
+$bjM = \MiPro\WorkOrderRepository::matchConsultantSheet([
+    ['sheet_row' => 1, 'wo_number' => '900000001', 'wo_type' => '801', 'consultant' => 'أ - PDC'],
+    ['sheet_row' => 2, 'wo_number' => '900000001', 'wo_type' => '801', 'consultant' => 'ب - PDC'],
+    ['sheet_row' => 3, 'wo_number' => '900000002', 'wo_type' => '801', 'consultant' => 'أ - PDC'],
+    ['sheet_row' => 4, 'wo_number' => '900000002', 'wo_type' => '802', 'consultant' => ' ب  - PDC '],
+    ['sheet_row' => 5, 'wo_number' => '900000003', 'wo_type' => '', 'consultant' => 'ج - PDC'],
+    ['sheet_row' => 6, 'wo_number' => '900000005', 'wo_type' => '801', 'consultant' => ''],
+], [
+    ['id' => 1, 'wo_number' => '900000001', 'wo_type' => '801'], ['id' => 2, 'wo_number' => '900000002', 'wo_type' => '802'],
+    ['id' => 3, 'wo_number' => '900000002', 'wo_type' => 'غير محدد'], ['id' => 4, 'wo_number' => '900000002', 'wo_type' => '430'],
+    ['id' => 5, 'wo_number' => '900000003', 'wo_type' => '801'], ['id' => 6, 'wo_number' => '900000004', 'wo_type' => '801'],
+    ['id' => 7, 'wo_number' => '900000005', 'wo_type' => '801'],
+]);
+assertTrue($bjM[1]['status'] === 'conflict' && $bjM[1]['name'] === null && $bjM[1]['rows'] === [1, 2]
+    && $bjM[2]['status'] === 'matched' && $bjM[2]['name'] === 'ب - PDC' && $bjM[3]['status'] === 'conflict' && $bjM[3]['name'] === null
+    && $bjM[4]['status'] === 'type_mismatch' && $bjM[4]['name'] === null && $bjM[5]['status'] === 'matched' && $bjM[5]['name'] === 'ج - PDC'
+    && $bjM[6]['status'] === 'not_found' && $bjM[7]['status'] === 'empty_in_sheet' && $bjM[7]['name'] === null,
+    'BJ-c: matcher — two names on wo+type = conflict (empty), own type wins, untyped order with two names = conflict, other type only = not set, untyped sheet row matches on the number (' . json_encode($bjM, JSON_UNESCAPED_UNICODE) . ')');
+
+// (d) no total moved: 034's money gate (sums + per-order checksum of totals and status), recorded before / after
+assertTrue(is_array($bjB['money'] ?? null) && $bjB['money'] === $bjA['money'] && (int)$bjB['money']['orders'] > 0,
+    'BJ-d: 034 changed no total — Σ contractor ' . $bjA['money']['contractor'] . ' / Σ consultant ' . $bjA['money']['consultant'] . ', checksum ' . $bjA['money']['crc'] . ' before = after');
+
+// (e) every screen / export of the order header
+$bjE = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$bjCk = (string)tempnam(sys_get_temp_dir(), 'bjCk_');
+$bjCsrf = static fn(string $body): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
+$bjLg = hReq($baseUrl . '/login', $bjCk);
+hReq($baseUrl . '/login', $bjCk, ['_csrf_token' => $bjCsrf($bjLg['body']), 'username' => 'admin', 'password' => 'admin123']);
+$bjGet = static fn(string $path): array => hReq($baseUrl . $path, $bjCk, null, [], 60);
+$bjClean = static fn(array $r): bool => $r['code'] === 200 && preg_match('/Warning:|Fatal error|Notice:|Deprecated:/', $r['body']) !== 1;
+$bjShow = $bjGet('/orders/172');
+$bjBoqTab = $bjGet('/orders/172?tab=boq');
+$bjPrint = $bjGet('/orders/172/export/print');
+$bjFrameRe = '/<td class="rn061-lbl">الاستشاري :<\/td>\s*<td class="rn061-val">' . preg_quote($bjE($bjName), '/') . '<\/td>/u';
+assertTrue($bjClean($bjShow) && str_contains($bjShow['body'], 'الاستشاري: <strong data-consultant>' . $bjE($bjName) . '</strong>'),
+    'BJ-e: the order page header of 172 shows «الاستشاري: ' . $bjName . '» (' . $bjShow['code'] . ')');
+assertTrue($bjClean($bjBoqTab) && preg_match($bjFrameRe, $bjBoqTab['body']) === 1 && $bjClean($bjPrint) && preg_match_all($bjFrameRe, $bjPrint['body']) >= 3
+    && str_contains($bjPrint['body'], '<br>الاستشاري: ' . $bjE($bjName) . '</th>'),
+    'BJ-e: the five-frame header («الاستشاري :» cell) on the BOQ tab and every printed frame, and the excavation form header «الاستشاري: …»');
+$bjPack = $bjGet('/orders/172/export/full-pack');
+$bjCert = $bjGet('/orders/172/export/certificate');
+$bj155 = $bjGet('/orders/172/export/form155');
+assertTrue($bjClean($bjPack) && str_contains($bjPack['body'], '<strong>الاستشاري / Consultant</strong>' . $bjE($bjName))
+    && str_contains($bjPack['body'], '<strong>اسم الاستشاري وتوقيعه وختمه</strong><div class="sig-line">' . $bjE($bjName) . '</div>')
+    && $bjClean($bjCert) && str_contains($bjCert['body'], '<span>الاستشاري</span><strong>' . $bjE($bjName) . '</strong>')
+    && $bjClean($bj155) && str_contains($bj155['body'], '<span>الاستشاري</span><strong>' . $bjE($bjName) . '</strong>'),
+    'BJ-e: full pack (header + consultant signature), certificate and form 155 show the consultant');
+$bjX = $bjGet('/orders/172/export/xlsx');
+$bjTmp = tempnam(sys_get_temp_dir(), 'bjx_') . '.xlsx';
+file_put_contents($bjTmp, $bjX['body']);
+$bjZip = new ZipArchive();
+$bjXml = '';
+if ($bjZip->open($bjTmp) === true) {
+    for ($i = 0; $i < $bjZip->numFiles; $i++) {
+        $bjFn = (string)$bjZip->getNameIndex($i);
+        if (str_starts_with($bjFn, 'xl/worksheets/') || $bjFn === 'xl/sharedStrings.xml') {
+            $bjXml .= (string)$bjZip->getFromIndex($i);
+        }
+    }
+    $bjZip->close();
+}
+@unlink($bjTmp);
+assertTrue($bjX['code'] === 200 && str_contains($bjXml, $bjE($bjName)) && str_contains($bjXml, 'الاستشاري'), 'BJ-e: the xlsx export carries the consultant of 172');
+$bjFlow = $bjGet('/orders/172/approve-flow');
+$bjRadar = $bjGet('/radar?pick=172');
+$bjList = $bjGet('/orders?q=262089911');
+assertTrue($bjClean($bjFlow) && str_contains($bjFlow['body'], 'الاستشاري</span><span class="mp-val">' . $bjE($bjName) . '</span>')
+    && $bjClean($bjRadar) && str_contains($bjRadar['body'], '<dt>الاستشاري</dt><dd>' . $bjE($bjName) . '</dd>')
+    && $bjClean($bjList) && str_contains($bjList['body'], 'الاستشاري: ' . $bjE($bjName)),
+    'BJ-e: approve-flow header card, radar side panel and the orders list show the consultant of 172');
+// missing: a BOQ order with no consultant
+$bjNo = (int)$pdo->query("SELECT id FROM work_orders WHERE deleted_at IS NULL AND status <> 'approved' AND operational_stage <> 'olap_header'
+    AND (consultant_name IS NULL OR consultant_name = '') ORDER BY id LIMIT 1")->fetchColumn();
+assertTrue($bjNo > 0, 'BJ-e: the clone has a BOQ order without a consultant');
+$bjNoFlow = $bjGet('/orders/' . $bjNo . '/approve-flow');
+$bjNoShow = $bjGet('/orders/' . $bjNo);
+assertTrue($bjClean($bjNoFlow) && str_contains($bjNoFlow['body'], 'الاستشاري</span><span class="mp-val"><span class="mp-missing">غير موجود</span>')
+    && $bjClean($bjNoShow) && str_contains($bjNoShow['body'], 'الاستشاري: <strong data-consultant>—</strong>'),
+    'BJ-e: order ' . $bjNo . ' without a consultant — «غير موجود» on approve-flow, «—» on the order page');
+$bjDot = null;
+foreach ((new \MiPro\RadarService($pdo, new \MiPro\DashboardRepository($pdo)))->radar()['dots'] as $bjD) {
+    if ($bjD['wo_id'] !== null && $bjD['consultant'] === '') {
+        $bjDot = (int)$bjD['wo_id'];
+        break;
+    }
+}
+if ($bjDot !== null) {
+    $bjNoRadar = $bjGet('/radar?pick=' . $bjDot);
+    assertTrue($bjClean($bjNoRadar) && str_contains($bjNoRadar['body'], '<dt>الاستشاري</dt><dd><span class="mp-missing">غير موجود</span></dd>'),
+        'BJ-e: radar panel of order ' . $bjDot . ' without a consultant shows «غير موجود»');
+}
+
+// (f) editable next to «اسم المشروع»; a save without the field keeps it
+$bjQ = $bjGet('/orders/' . $bjNo . '?tab=quantities');
+assertTrue($bjClean($bjQ) && preg_match('/name="project_name"[^>]*>\s*<\/div>\s*<div class="form-group">\s*<label class="form-label">الاستشاري/u', $bjQ['body']) === 1
+    && str_contains($bjQ['body'], 'name="consultant_name"'), 'BJ-f: the metadata form has «الاستشاري» right after «اسم المشروع»');
+$bjCols = ['wo_type', 'contract_no', 'price_year', 'location', 'project_name', 'station_no', 'region', 'delivery_date', 'contractor_total', 'consultant_total', 'status'];
+$bjRowOf = static fn(int $id): array => $pdo->query('SELECT ' . implode(', ', $bjCols) . ', consultant_name FROM work_orders WHERE id = ' . $id)->fetch(PDO::FETCH_ASSOC);
+$bjBefore = $bjRowOf($bjNo);
+$bjPost = ['wo_type' => (string)$bjBefore['wo_type'], 'contract_no' => (string)$bjBefore['contract_no'], 'price_year' => (string)($bjBefore['price_year'] ?? '2026'),
+    'location' => (string)$bjBefore['location'], 'project_name' => (string)$bjBefore['project_name'], 'station_no' => (string)$bjBefore['station_no'],
+    'region' => (string)$bjBefore['region'], 'delivery_date' => (string)($bjBefore['delivery_date'] ?? '')];
+$bjSave = hReqConfirm($baseUrl . '/orders/' . $bjNo . '/meta/update', $bjCk, ['_csrf_token' => $bjCsrf($bjQ['body']), 'consultant_name' => '  اختبار BJ - PDC '] + $bjPost);
+$bjAfter = $bjRowOf($bjNo);
+$bjAud = json_decode((string)$pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = {$bjNo} AND event_type = 'order.meta_updated' ORDER BY id DESC LIMIT 1")->fetchColumn(), true);
+assertTrue($bjSave['code'] === 302 && $bjAfter['consultant_name'] === 'اختبار BJ - PDC' && ($bjAud['consultant_name'] ?? null) === 'اختبار BJ - PDC'
+    && array_diff_key($bjAfter, ['consultant_name' => 1]) === array_diff_key($bjBefore, ['consultant_name' => 1]),
+    'BJ-f: POST meta/update with only «الاستشاري» changed saves it (change preview confirmed), audited, nothing else moved (' . $bjSave['code'] . ' ' . json_encode([$bjBefore, $bjAfter], JSON_UNESCAPED_UNICODE) . ')');
+$bjRepo = new \MiPro\WorkOrderRepository($pdo);
+$bjRepo->updateMetadata($bjNo, $bjPost);
+$bjKept = $bjRowOf($bjNo)['consultant_name'];
+$bjRepo->updateMetadata($bjNo, $bjPost + ['consultant_name' => '']);
+assertTrue($bjKept === 'اختبار BJ - PDC' && $bjRowOf($bjNo)['consultant_name'] === null,
+    'BJ-f: updateMetadata without consultant_name keeps it; an empty value clears it to NULL');
+@unlink($bjCk);
+// @@SUITE-BJ-END
+echo "PASS [Suite BJ - consultant name]: 034 on the clone — " . $bjC['set'] . " orders got their consultant from «سجل الإنشاءات» (= the sheet recomputed by wo_number + type), 262089911 = {$bjName}, conflicts / type mismatches left empty, no total moved; shown on the order page, frames + excavation form, print / full pack / certificate / form 155 / xlsx, approve-flow, radar and the orders list («غير موجود» / «—» when missing); editable next to «اسم المشروع».\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 32 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 33 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 33 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 34 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

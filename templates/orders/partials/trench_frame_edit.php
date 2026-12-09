@@ -149,7 +149,7 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
             <tr>
                 <th colspan="2">رقم أمر العمل: <span class="num"><?= Security::e((string)($order['wo_number'] ?? '—')) ?></span><br>تاريخ التسليم: <span class="num"><?= Security::e((string)($order['delivery_date'] ?? '—')) ?></span></th>
                 <th colspan="4">النوع: <span class="num"><?= Security::e((string)($order['wo_type'] ?? '—')) ?></span><br>الحي / الموقع: <?= Security::e((string)($order['location'] ?? '—')) ?></th>
-                <th colspan="6">المقاول: مؤسسة السهلي للمقاولات<br>العقد: <span class="num"><?= Security::e((string)($order['contract_no'] ?? '—')) ?></span></th>
+                <th colspan="6">المقاول: مؤسسة السهلي للمقاولات<br>العقد: <span class="num"><?= Security::e((string)($order['contract_no'] ?? '—')) ?></span><br>الاستشاري: <?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></th>
             </tr>
             <tr>
                 <th rowspan="3" style="width:11%;">طبقة الشارع</th>

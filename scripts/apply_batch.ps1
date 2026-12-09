@@ -57,6 +57,14 @@
 #   The batch code (033 + the rule in TrenchCalcEngine::saveAndApplyDrawingCounts) must be deployed: apply first, then
 #   Deploy-Live (live stays stopped).
 #
+# Batch 10 (owner 2026-12-09 «ليه مش بتكتب اسم الاستشاري في كل البيانات»), same frame, one step:
+#   migration 034 (work_orders.consultant_name VARCHAR(120) NULL + the consultant of every order from the owner's sheet
+#   «HORUS MASTER - أوامر السهلي» › «سجل الإنشاءات», committed as database\data\consultants_horus_sheet_2026-12-09.csv;
+#   wo_number + type, written only into empty cells, conflicts left empty; 034 checks the sum of every contractor_total /
+#   consultant_total itself). GATE money: NO totals change - #172 must end at the totals read right before the steps
+#   ('before'; live 172 moves with the owner's clicks, so no fixed figure); GATE scope: no other order changes totals or
+#   status. The batch code (034 + the display) must be deployed: apply first, then Deploy-Live (live stays stopped).
+#
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -116,7 +124,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -144,7 +152,7 @@ $confirmText = 'APPLY-MI_PRO'
 $horusWo  = '262089911'
 $horusSha = '7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d'
 
-if (-not $Batch) { throw 'Choose -Batch 1, 2, 3, 4, 5, 6, 7, 8 or 9.' }
+if (-not $Batch) { throw 'Choose -Batch 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10.' }
 $usesHorusFile = ($Batch -eq '1')   # batches 2 / 3 read no review file (the -HorusFile parameter is ignored)
 if (-not $Mode) { throw 'Choose -Mode dryrun or -Mode apply.' }
 if ($Mode -eq 'apply' -and $Confirm -cne $confirmText) {
@@ -192,7 +200,7 @@ $dbTag = $targetDb.ToLower()
 $state = [ordered]@{
     mode = $Mode; db = $targetDb; source_db = $liveDb; cloned_at = $null
     title = $(if ($Mode -eq 'apply') { "Batch $Batch - apply on the live DB" } else { "Batch $Batch - dry run on a fresh copy of the live DB ($copyDb)" })
-    steps_source = $(if ($Batch -eq '9') { 'Batch 9 steps (scripts\apply_batch.ps1): migration 033 (bring back line 1157 = 305020102 x19 on 262089911, archived by the all-zero drawing-counts save of 2026-12-08 22:04:53, 172 -> 1,157,761.74).' } elseif ($Batch -eq '8') { 'Batch 8 steps (scripts\apply_batch.ps1): migration 029 (schema only: approved-version lines, unique version number, planned material quantity), migration 030 (archive line 307020002 that came back on 252065378, #74 -> 2,576,651.26), migration 031 (archive the sketch push on 262089911, 172 -> 1,150,702.74), migration 032 (three owner lines on 262089911, 172 -> 1,157,761.74).' } elseif ($Batch -eq '7') { 'Batch 7 steps (scripts\apply_batch.ps1): migration 027 (rule R2: the registry text of K-02 / K-08 / V-24 - no order data), migration 028 (archive again the 2 lines auto-prepare re-added to 252065378, #74 -> 2,576,651.26).' } elseif ($Batch -eq '6') { 'Batch 6 steps (scripts\apply_batch.ps1): migration 026 (the as-built drawing quantities of order 262089911, 172 -> 1,150,702.74).' } elseif ($Batch -eq '5') { 'Batch 5 steps (scripts\apply_batch.ps1): migration 025 (B-007: the missing items of order 262089911, 172 -> 1,140,222.74, and rule V-42).' } elseif ($Batch -eq '4') { 'Batch 4 steps (scripts\apply_batch.ps1): migration 024 (take back the owner trial of 2026-12-08 on 252042997 and the link confirmations), migration 023 re-run (link statuses from the seed file).' } elseif ($Batch -eq '3') { 'Batch 3 steps (scripts\apply_batch.ps1): migration 020 (earthing site questions + the owner answers on order 262089911), migration 021 (archive the 2 unwanted lines of 252065378, #74 -> 2,576,651.26).' } elseif ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
+    steps_source = $(if ($Batch -eq '10') { 'Batch 10 steps (scripts\apply_batch.ps1): migration 034 (work_orders.consultant_name + the consultant of every order from «سجل الإنشاءات», no totals change).' } elseif ($Batch -eq '9') { 'Batch 9 steps (scripts\apply_batch.ps1): migration 033 (bring back line 1157 = 305020102 x19 on 262089911, archived by the all-zero drawing-counts save of 2026-12-08 22:04:53, 172 -> 1,157,761.74).' } elseif ($Batch -eq '8') { 'Batch 8 steps (scripts\apply_batch.ps1): migration 029 (schema only: approved-version lines, unique version number, planned material quantity), migration 030 (archive line 307020002 that came back on 252065378, #74 -> 2,576,651.26), migration 031 (archive the sketch push on 262089911, 172 -> 1,150,702.74), migration 032 (three owner lines on 262089911, 172 -> 1,157,761.74).' } elseif ($Batch -eq '7') { 'Batch 7 steps (scripts\apply_batch.ps1): migration 027 (rule R2: the registry text of K-02 / K-08 / V-24 - no order data), migration 028 (archive again the 2 lines auto-prepare re-added to 252065378, #74 -> 2,576,651.26).' } elseif ($Batch -eq '6') { 'Batch 6 steps (scripts\apply_batch.ps1): migration 026 (the as-built drawing quantities of order 262089911, 172 -> 1,150,702.74).' } elseif ($Batch -eq '5') { 'Batch 5 steps (scripts\apply_batch.ps1): migration 025 (B-007: the missing items of order 262089911, 172 -> 1,140,222.74, and rule V-42).' } elseif ($Batch -eq '4') { 'Batch 4 steps (scripts\apply_batch.ps1): migration 024 (take back the owner trial of 2026-12-08 on 252042997 and the link confirmations), migration 023 re-run (link statuses from the seed file).' } elseif ($Batch -eq '3') { 'Batch 3 steps (scripts\apply_batch.ps1): migration 020 (earthing site questions + the owner answers on order 262089911), migration 021 (archive the 2 unwanted lines of 252065378, #74 -> 2,576,651.26).' } elseif ($Batch -eq '1') { "Batch 1 steps (scripts\apply_batch.ps1): migration 015, migration 016, import_horus_review $horusWo, recalc_all." } else { 'Batch 2 steps (scripts\apply_batch.ps1): migration 011 re-run (order 252042997 Q-05 row sync, money-neutral gate on #4), migration 017 (M12 archive tables + order 262089911 owner decisions), migration 018 (archive the 4 test lines of 252042997, #4 -> 4,573,114.02), migration 019 (disable the 4 trial accounts + login throttle), recalc_all.' })
     focus_orders = $(if ($Batch -eq '1') { @(172, 74) } else { @(172, 74, 173, 4) })
     started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
     log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
@@ -350,6 +358,10 @@ try {
             @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
+    } elseif ($Batch -eq '10') {
+        $steps = @(
+            @{ name = 'migration 034'; file = 'database\migrations_work_order_consultant.php'; args = @() }
+        )
     } elseif ($Batch -eq '9') {
         $steps = @(
             @{ name = 'migration 033'; file = 'database\migrations\033_restore_drawing_counts_save_order172.php'; args = @() }
@@ -410,7 +422,8 @@ try {
         elseif ($Batch -eq '8') { @(@{ id = 172; wo = '262089911'; totals = '1678529.80 / 111792.62'; changedBy = ''; then = ''
                 stages = @{ 'migration 031' = '1150702.74 / 78135.56'; 'migration 032' = '1157761.74 / 78666.86' } },
             @{ id = 74; wo = '252065378'; totals = '2576703.26 / 307523.85'; changedBy = 'migration 030'; then = '2576651.26 / 307523.85' }) }
-        elseif ($Batch -eq '9') { @(@{ id = 172; wo = '262089911'; totals = '1136044.74 / 77220.96'; changedBy = 'migration 033'; then = '1157761.74 / 78666.86' }) } else { @() })
+        elseif ($Batch -eq '9') { @(@{ id = 172; wo = '262089911'; totals = '1136044.74 / 77220.96'; changedBy = 'migration 033'; then = '1157761.74 / 78666.86' }) }
+        elseif ($Batch -eq '10') { @(@{ id = 172; wo = '262089911'; totals = 'before'; changedBy = ''; then = '' }) } else { @() })
     $readTotal = {
         param([int]$oid)
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = $oid" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
@@ -433,6 +446,8 @@ try {
     }
     foreach ($mn in $moneyNeutral) {
         $got = & $readTotal $mn.id
+        # 'before' (batch 10, no totals change): the expected figures are the ones read now, and must not move after any step
+        if ($mn.totals -eq 'before' -and $got -notlike 'ERROR*') { $mn.totals = $got }
         Write-Log "GATE money #$($mn.id) $($mn.wo) before the steps: totals=$got (expected $($mn.totals))"
         if ($got -ne $mn.totals) {
             $state.result = "ABORTED: order #$($mn.id) $($mn.wo) totals $got are not the expected $($mn.totals) - nothing was applied"

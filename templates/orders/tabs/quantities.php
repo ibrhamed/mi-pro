@@ -536,6 +536,10 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                         <input class="input" type="text" name="project_name" value="<?= Security::e(\MiPro\WorkOrderRepository::effectiveProjectName($order)) ?>" placeholder="وصف رمز أمر العمل">
                     </div>
                     <div class="form-group">
+                        <label class="form-label">الاستشاري <span class="form-hint">(من «سجل الإنشاءات» — عدّله لو غلط)</span></label>
+                        <input class="input" type="text" name="consultant_name" maxlength="<?= \MiPro\WorkOrderRepository::CONSULTANT_NAME_MAX ?>" value="<?= Security::e(\MiPro\WorkOrderRepository::consultantName($order)) ?>" placeholder="مثال: ابا الخيل - PDC">
+                    </div>
+                    <div class="form-group">
                         <label class="form-label">الحي / الموقع</label>
                         <input class="input" type="text" name="location" value="<?= Security::e((string)($order['location'] ?? '')) ?>">
                     </div>

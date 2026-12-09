@@ -80,6 +80,7 @@ $remaining = round(max(0.0, $fin['contractor_grand_total'] - $collected), 2);
             <div class="cell"><span>رقم الشهادة وتاريخها</span><strong class="num"><?= Security::e((string)($lifecycle['certificate_no'] ?? '—')) ?> <?= !empty($lifecycle['certificate_date']) ? '(' . Security::e((string)$lifecycle['certificate_date']) . ')' : '' ?></strong></div>
             <div class="cell"><span>رقم المستخلص وتاريخه</span><strong class="num"><?= Security::e((string)($lifecycle['extract_no'] ?? '—')) ?> <?= !empty($lifecycle['extract_date']) ? '(' . Security::e((string)$lifecycle['extract_date']) . ')' : '' ?></strong></div>
             <div class="cell"><span>الموقع</span><strong><?= Security::e((string)($order['location'] ?: '—')) ?></strong></div>
+            <div class="cell" style="grid-column: 1 / -1;"><span>الاستشاري</span><strong><?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></strong></div>
         </div>
 
         <table>

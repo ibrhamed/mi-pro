@@ -376,7 +376,7 @@ final class DashboardRepository
     {
         $stmt = $this->pdo->prepare("
             SELECT t.*, w.wo_type AS wo_wo_type, w.status, w.operational_stage, w.readiness_score, w.delivery_date,
-                   w.contractor_total, DATEDIFF(CURDATE(), w.delivery_date) AS delivery_days
+                   w.contractor_total, w.consultant_name, DATEDIFF(CURDATE(), w.delivery_date) AS delivery_days
             FROM (
                 SELECT o.wo_number, o.wo_type_code, o.contract_no, o.wo_status, o.last_action, o.delay_days,
                        {$groupCaseSql} AS olap_group,
@@ -404,7 +404,7 @@ final class DashboardRepository
     {
         return $this->pdo->query("
             SELECT wo.id AS wo_id, wo.wo_number, wo.wo_type AS wo_wo_type, wo.contract_no, wo.status, wo.operational_stage,
-                   wo.readiness_score, wo.delivery_date, wo.contractor_total,
+                   wo.readiness_score, wo.delivery_date, wo.contractor_total, wo.consultant_name,
                    DATEDIFF(CURDATE(), wo.delivery_date) AS delivery_days
             FROM work_orders wo
             WHERE " . self::needDecisionWhereSql('wo') . "

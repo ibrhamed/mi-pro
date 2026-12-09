@@ -86,7 +86,8 @@ final class BoqChangeGuard
         'lab-tests.save'           => 'إضافة بنود شهادة المختبر',
     ];
 
-    private const HEADER_FIELDS = ['wo_number', 'wo_type', 'contract_no', 'price_year', 'price_list_ref', 'location', 'project_name', 'station_no',
+    // consultant_name (migration 034): a save that changes only «الاستشاري» is a change, not «مفيش أي حقل اتغير»
+    private const HEADER_FIELDS = ['wo_number', 'wo_type', 'contract_no', 'price_year', 'price_list_ref', 'location', 'project_name', 'consultant_name', 'station_no',
         'region', 'office_name', 'delivery_date', 'department', 'status', 'version_no', 'contractor_total', 'consultant_total', 'vat_rate',
         'deduction_amount', 'lv_allowance_m', 'deleted_at'];
     private const HEADER_MONEY = ['contractor_total', 'consultant_total', 'deduction_amount'];
