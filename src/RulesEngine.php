@@ -92,10 +92,12 @@ final class RulesEngine
         // D-01: اكتمال البيانات الأساسية لأمر العمل
         // -----------------------------------------------------------------
         $missingMeta = [];
+        // ق-هـ (docs/owner_questions_from_refs_2026-12-09.md، دليل الموظف :14): عقد مش من العقود المسعّرة = «عقد خارج التسعير»
+        // ← البنود من غير سعر (CatalogRepository::isPriced)، مش 2026 افتراضي
         if (trim((string)$order['contract_no']) === '') {
-            $missingMeta[] = 'رقم العقد (سنة الأسعار غير معروفة — الأسعار مؤقتة على 2026)';
+            $missingMeta[] = 'رقم العقد (سنة الأسعار غير معروفة — ' . (CatalogRepository::isPriced($order) ? 'الأسعار على سنة الأمر المسجلة' : 'البنود من غير سعر') . ')';
         } elseif (CatalogRepository::contractPriceYear($order) === null) {
-            $missingMeta[] = 'سنة أسعار العقد ' . trim((string)$order['contract_no']) . ' (عقد غير معروف — الأسعار مؤقتة على 2026، وإجابات أسئلة الموقع ما بتضيفش بنود)';
+            $missingMeta[] = 'سنة أسعار العقد ' . trim((string)$order['contract_no']) . ' (' . CatalogRepository::OUT_OF_PRICING_LABEL . ' — البنود من غير سعر، وإجابات أسئلة الموقع ما بتضيفش بنود)';
         }
         if (trim((string)$order['location']) === '') {
             $missingMeta[] = 'الموقع';

@@ -794,8 +794,10 @@ final class WorkOrderRepository
     public function updateMetadata(int $workOrderId, array $data): void
     {
         $cno = trim((string)($data['contract_no'] ?? ''));
-        // سنة قائمة الأسعار تُشتق تلقائياً من رقم عقد الأمر (لا اختيار يدوي): 4400014765 / 4400008652 ← 2021، وغيرها ← 2026
-        $priceYear = CatalogRepository::detectPriceYear(['contract_no' => $cno, 'price_year' => 2026]);
+        // سنة قائمة الأسعار تُشتق تلقائياً من رقم عقد الأمر (لا اختيار يدوي): 4400014765 / 4400008652 ← 2021، و4400023690 ← 2026.
+        // ق-هـ (docs/owner_questions_from_refs_2026-12-09.md، دليل الموظف :14): أي عقد غير دول = «عقد خارج التسعير» ← NULL،
+        // مش 2026 افتراضي (زي create()).
+        $priceYear = CatalogRepository::contractPriceYear(['contract_no' => $cno]);
         $priceRef = CatalogRepository::priceListRef($priceYear);
         // Phase 1: a header taken from أولاب (OLAP) is not entered by hand — type, contract, price year and the OLAP
         // delivery date stay as synced (migration 010 / OlapReportImporter::syncWorkOrderHeaders).

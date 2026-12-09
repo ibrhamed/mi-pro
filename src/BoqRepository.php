@@ -549,7 +549,7 @@ final class BoqRepository
         $out = [];
         foreach ($stmt->fetchAll() as $order) {
             $info = CatalogRepository::priceYearInfo($order);
-            if ($info['year'] === $priceYear && $info['source'] !== 'unknown') {
+            if ($info['year'] === $priceYear && $info['priced']) { // ق-هـ: «عقد خارج التسعير» is never repriced
                 $out[(int)$order['id']] = $order;
             }
         }
@@ -600,7 +600,7 @@ final class BoqRepository
             $order = $oStmt->fetch();
             $info = is_array($order) ? CatalogRepository::priceYearInfo($order) : null;
             if (!is_array($order) || $order['deleted_at'] !== null || (string)$order['status'] === 'approved'
-                || $info === null || $info['year'] !== $priceYear || $info['source'] === 'unknown') {
+                || $info === null || $info['year'] !== $priceYear || !$info['priced']) { // ق-هـ: «عقد خارج التسعير» = no price
                 $res['locked'] = true; // approved / deleted / not an order of that price year (anymore): nothing is touched
                 if ($ownTx) {
                     $this->pdo->commit();

@@ -9,10 +9,12 @@ use MiPro\Security;
 
 // P1-8: price-list year of this order (from its contract), shown next to every unit price
 $boqYearInfo = CatalogRepository::priceYearInfo($order);
-$boqYearLabel = match ($boqYearInfo['source']) {
-    'contract' => 'أسعار ' . $boqYearInfo['year'],
-    'unknown'  => 'سنة الأسعار غير معروفة — حدّد عقد الأمر',
-    default    => 'أسعار ' . $boqYearInfo['year'],
+// ق-هـ: an order whose contract is not priced shows «عقد خارج التسعير» (its lines have no price), never a year
+$boqYearLabel = match (true) {
+    $boqYearInfo['source'] === 'contract' => 'أسعار ' . $boqYearInfo['year'],
+    !$boqYearInfo['priced'] && trim((string)($order['contract_no'] ?? '')) !== '' => CatalogRepository::OUT_OF_PRICING_LABEL . ' — من غير سعر',
+    !$boqYearInfo['priced'] => 'سنة الأسعار غير معروفة — حدّد عقد الأمر',
+    default => 'أسعار ' . $boqYearInfo['year'],
 };
 ?>
 <!-- ========================================================= -->

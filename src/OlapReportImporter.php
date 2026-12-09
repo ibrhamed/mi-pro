@@ -293,6 +293,36 @@ final class OlapReportImporter
     }
 
     /**
+     * Meter work-order types: they never carry LV network laying — rule V-30 (RulesEngine: «البند 304010101 (تمديد جهد
+     * منخفض) لا يُفوتر في أوامر العدادات حسب الدليل الإرشادي §6»; docs/MI-PRO-Rules-Spec.md:79).
+     */
+    public const METER_ONLY_TYPES = ['401', '801'];
+
+    /**
+     * ق-هـ (2) (docs/owner_questions_from_refs_2026-12-09.md, type A — MP:51-54 «الصف اللي بيطابق المرفقات», RS:79 V-30):
+     * an ambiguous order (several OLAP jobs on its number, none identifiable by type / document) is resolved by the work
+     * it carries: when the order has network line work (trench rows, or trench excavation 301… / cable laying 304… lines)
+     * a meter-only job (METER_ONLY_TYPES) cannot be its job (V-30). The job left is the order's only when EXACTLY one job
+     * is left AND it is on the order's own contract — a contract is never changed by inference (242170431: its two jobs are
+     * on two contracts = C, needs UDS / SAP). Pure; NULL = still ambiguous (an exception, never a default).
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $jobs the OLAP jobs of the order's number
+     * @return array<string, mixed>|null
+     */
+    public static function pickJobByScope(array $order, array $jobs, bool $hasLineWork): ?array
+    {
+        if (!$hasLineWork || count($jobs) < 2) {
+            return null;
+        }
+        $left = array_values(array_filter($jobs, static fn(array $j): bool => !in_array((string)$j['wo_type_code'], self::METER_ONLY_TYPES, true)));
+        if (count($left) !== 1 || count($left) === count($jobs)) {
+            return null;
+        }
+        return (string)$left[0]['contract_no'] === trim((string)($order['contract_no'] ?? '')) ? $left[0] : null;
+    }
+
+    /**
      * Compares one MI PRO order header with the OLAP job(s) carrying its number.
      * status: match | diff | ambiguous (several jobs, none identifiable) | not_in_olap.
      *
@@ -509,7 +539,8 @@ final class OlapReportImporter
      *  1. Existing BOQ orders: diffOrder/pickJob against the jobs of their number. match/diff → type, contract,
      *     price year (CONTRACT_PRICE_YEARS, NULL if unknown), price_list_ref, delivery date (only if OLAP has one),
      *     office, header_source='olap', olap_synced_at. Ambiguous → resolved ONLY by a document named
-     *     «<number>-<type>» (e.g. materials-review-262089911-430.csv); otherwise an exception. not_in_olap and key
+     *     «<number>-<type>» (e.g. materials-review-262089911-430.csv) or — with $resolveByScope (migration 065, ق-هـ) —
+     *     by the order's line work (pickJobByScope, V-30) on a non-locked order; otherwise an exception. not_in_olap and key
      *     collisions → unchanged, exception. Year changed on a non-approved order → BOQ repriced to the new year.
      *     One audit event per changed order (old and new header).
      *  2. Header-only rows refreshed from OLAP (office / date / year) when they differ.
@@ -523,7 +554,7 @@ final class OlapReportImporter
      *
      * @return array<string, mixed> report (see migration 010 for the markdown rendering)
      */
-    public function syncWorkOrderHeaders(bool $dryRun = false): array
+    public function syncWorkOrderHeaders(bool $dryRun = false, bool $resolveByScope = false): array
     {
         $t0 = microtime(true);
         $schemaReady = $this->workOrderHeaderSchemaPlan() === [];
@@ -543,7 +574,7 @@ final class OlapReportImporter
         $report = [
             'db' => (string)$this->pdo->query('SELECT DATABASE()')->fetchColumn(), 'dry_run' => $dryRun, 'schema_ready' => $schemaReady,
             'olap_jobs' => count($jobs), 'olap_numbers' => count($byNumber),
-            'existing' => ['match' => 0, 'diff' => 0, 'ambiguous' => 0, 'not_in_olap' => 0, 'resolved_by_document' => 0],
+            'existing' => ['match' => 0, 'diff' => 0, 'ambiguous' => 0, 'not_in_olap' => 0, 'resolved_by_document' => 0] + ($resolveByScope ? ['resolved_by_scope' => 0] : []),
             'changed' => [], 'unchanged_synced' => 0, 'exceptions' => [], 'held_back_jobs' => 0,
             'header_only_refreshed' => 0, 'header_only_orphans' => 0,
             'inserted' => 0, 'inserted_by_contract' => [], 'unknown_year_contracts' => [], 'reprice' => [],
@@ -592,13 +623,22 @@ final class OlapReportImporter
                         $job = self::pickJob(['wo_type' => $t, 'contract_no' => $o['contract_no']], $numJobs);
                         $evidence = 'نوع ' . $t . ' من اسم المستند «' . $types[$t][0] . '»';
                     }
+                    $byScope = false;
+                    if ($job === null && $resolveByScope && $types === [] && !$this->isLockedOrder($o)) {
+                        $job = self::pickJobByScope($o, $numJobs, $this->hasLineWork((int)$o['id']));
+                        if ($job !== null) {
+                            $byScope = true;
+                            $evidence = 'نوع ' . $job['wo_type_code'] . ' بقاعدة V-30: أوامر العدادات (' . implode('/', self::METER_ONLY_TYPES)
+                                . ') ما فيهاش تمديد شبكة، والأمر عليه حفر / تمديد — ق-هـ (docs/owner_questions_from_refs_2026-12-09.md)';
+                        }
+                    }
                     if ($job === null) {
                         $report['exceptions'][] = ['kind' => 'ambiguous', 'id' => (int)$o['id'], 'wo_number' => $num, 'header' => $o['wo_type'] . ' / ' . $o['contract_no'],
                             'detail' => 'المرشحون: ' . implode('، ', $d['candidates']) . ($types === [] ? ' — لا يوجد مستند باسم «' . $num . '-<النوع>»' : ' — أنواع المستندات: ' . implode('، ', array_keys($types)))];
                         $heldNumbers[$num] = true;
                         continue;
                     }
-                    $report['existing']['resolved_by_document']++;
+                    $report['existing'][$byScope ? 'resolved_by_scope' : 'resolved_by_document']++;
                 } else {
                     $job = self::pickJob($o, $numJobs);
                 }
@@ -664,7 +704,7 @@ final class OlapReportImporter
                 $audit->log((int)$o['id'], 'data.wo_header_from_olap', null, 'system',
                     $old + ['header_source' => $o['header_source'] ?? 'manual', 'contractor_total' => $o['contractor_total'], 'consultant_total' => $o['consultant_total']],
                     $new + ['header_source' => 'olap', 'contractor_total' => $after['contractor_total'] ?? null, 'consultant_total' => $after['consultant_total'] ?? null, 'reprice' => $repriced],
-                    'المرحلة 1 الخطوة 2 (migration 010): رأس أمر العمل من أولاب (OLAP) — نظام التوزيع، المفتاح رقم + نوع + عقد' . ($evidence !== '' ? ' — ' . $evidence : ''));
+                    'المرحلة 1 الخطوة 2 (migration ' . ($resolveByScope ? '065' : '010') . '): رأس أمر العمل من أولاب (OLAP) — نظام التوزيع، المفتاح رقم + نوع + عقد' . ($evidence !== '' ? ' — ' . $evidence : ''));
                 $report['changed'][] = [
                     'id' => (int)$o['id'], 'wo_number' => $num, 'status' => (string)$o['status'], 'olap_status' => $d['status'], 'evidence' => $evidence,
                     'old' => $old, 'new' => $new, 'key_changed' => $keyChanged,
@@ -768,6 +808,35 @@ final class OlapReportImporter
         }
         $report['seconds'] = round(microtime(true) - $t0, 2);
         return $report;
+    }
+
+    /**
+     * Approved / delivered order (same test as scripts/recalc_all.php): status approved, an approved version, or a
+     * certificate / invoice / collection on its financial lifecycle — the scope rule never touches it.
+     *
+     * @param array<string, mixed> $order
+     */
+    private function isLockedOrder(array $order): bool
+    {
+        if ((string)($order['status'] ?? '') === 'approved') {
+            return true;
+        }
+        $st = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
+            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
+        $st->execute([':a' => (int)$order['id'], ':b' => (int)$order['id']]);
+        return (int)$st->fetchColumn() > 0;
+    }
+
+    /**
+     * Whether the order carries network line work (pickJobByScope): an active trench row, or an active BOQ line of trench
+     * excavation (301…) or cable laying (304…).
+     */
+    private function hasLineWork(int $workOrderId): bool
+    {
+        $st = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = :a)
+            + (SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :b AND (item_code LIKE '301%' OR item_code LIKE '304%') AND quantity > 0)");
+        $st->execute([':a' => $workOrderId, ':b' => $workOrderId]);
+        return (int)$st->fetchColumn() > 0;
     }
 
     /**
