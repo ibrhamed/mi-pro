@@ -10,15 +10,16 @@ declare(strict_types=1);
  * 262076513 (#51) / 262088399 (#58) / 262091405 (#61) → 802. 242170431 (#64: two jobs on two contracts) and 5540260
  * (#22696: no OLAP row) are C — they stay exceptions (listed, unchanged).
  *
- * The rule lives in the engine, not in this file: OlapReportImporter::pickJobByScope(), run by
- * OlapReportImporter::syncWorkOrderHeaders($dryRun, resolveByScope: true) — the same header sync as migration 010 (type,
- * contract, year, office, audit event per order; the other OLAP jobs of a resolved number get their header-only rows).
- * No order is named here. Approved / locked orders are never resolved by the rule (they stay exceptions). The contract
- * never changes by inference, so the price year and the prices stay (same contract); the order's rules are then
- * re-evaluated (rules by type: 402 terminations, V-30, site questions) — the totals must not move.
+ * The rule lives in the engine: OlapReportImporter::pickJobByScope(), run by OlapReportImporter::syncWorkOrderHeaders(
+ * $dryRun, resolveByScope: true, onlyOrderIds: the four orders above) — the header sync of migration 010 (type, contract,
+ * year, office, audit event per order) restricted to those orders (review M3): no other order and no header-only row is
+ * touched (the other OLAP jobs of these numbers get no new row here). An order whose wo_number is not the expected one
+ * is skipped. Approved / locked orders are never resolved by the rule. The contract never changes by inference, so the
+ * price year and the prices stay; the order's rules are re-evaluated (rules by type: 402 terminations, V-30, site
+ * questions) INSIDE the same transaction, and any move of a total rolls everything back — in --dry-run too.
  *
- * Idempotent: a second run changes nothing (the resolved orders now match their OLAP job). --dry-run: the header sync is
- * applied, measured and rolled back (no rules re-evaluation). Writes docs/reports/migration065_<db>_<dryrun|apply>.md.
+ * Idempotent: a second run changes nothing (the resolved orders now match their OLAP job). --dry-run: applied, measured
+ * (money + rules) and rolled back. Writes docs/reports/migration065_<db>_<dryrun|apply>.md.
  * Usage: php database/migrations/065_olap_header_by_scope.php [--dry-run]
  */
 
@@ -60,47 +61,51 @@ $totals = static function (array $ids) use ($pdo): array {
     return $out;
 };
 
-try {
-    $r = $olap->syncWorkOrderHeaders($dryRun, true);
-} catch (Throwable $e) {
-    fwrite(STDERR, 'MIGRATION 065 FAILED, data rolled back: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() . "\n");
-    exit(1);
+// ق-هـ: the four hand-typed 402 orders of the source (id => wo_number); a row whose number differs is not touched
+const M065_TARGETS = [49 => '262069331', 51 => '262076513', 58 => '262088399', 61 => '262091405'];
+$targetIds = [];
+foreach (M065_TARGETS as $tid => $tno) {
+    $st = $pdo->prepare('SELECT wo_number FROM work_orders WHERE id = :id AND deleted_at IS NULL');
+    $st->execute([':id' => $tid]);
+    if ((string)$st->fetchColumn() === $tno) {
+        $targetIds[] = $tid;
+    }
 }
-$changedIds = array_map(static fn(array $c): int => (int)$c['id'], $r['changed']);
+$rules = new RulesEngine($pdo);
+$sig = static function (int $id) use ($pdo): string {
+    $w = $pdo->prepare('SELECT rule_code, severity, title, message FROM wo_warnings WHERE work_order_id = :id ORDER BY rule_code, severity, title, message');
+    $w->execute([':id' => $id]);
+    return md5(json_encode($w->fetchAll(PDO::FETCH_NUM), JSON_UNESCAPED_UNICODE));
+};
 $before = [];
-foreach ($r['changed'] as $c) {
-    $before[(int)$c['id']] = [round((float)$c['totals_before'][0], 2), round((float)$c['totals_before'][1], 2)];
-}
-
-// rules by type re-evaluated on every order whose header changed (apply only; the header sync committed on its own)
+$after = [];
 $rulesChanged = 0;
-if (!$dryRun && $changedIds !== []) {
-    $rules = new RulesEngine($pdo);
-    $sig = static function (int $id) use ($pdo): string {
-        $w = $pdo->prepare('SELECT rule_code, severity, title, message FROM wo_warnings WHERE work_order_id = :id ORDER BY rule_code, severity, title, message');
-        $w->execute([':id' => $id]);
-        return md5(json_encode($w->fetchAll(PDO::FETCH_NUM), JSON_UNESCAPED_UNICODE));
-    };
-    $pdo->beginTransaction();
-    try {
-        foreach ($changedIds as $id) {
-            $s0 = $sig($id);
-            $rules->evaluate($id);
-            $rulesChanged += $sig($id) !== $s0 ? 1 : 0;
-        }
-        $pdo->commit();
-    } catch (Throwable $e) {
-        $pdo->rollBack();
-        fwrite(STDERR, 'MIGRATION 065: headers committed, rules re-evaluation FAILED and rolled back (run again): ' . $e->getMessage() . "\n");
-        exit(1);
-    }
-}
-$after = $dryRun ? [] : $totals($changedIds);
 $moneyMoved = [];
-foreach ($after as $id => $t) {
-    if (abs($t[0] - $before[$id][0]) > 0.005 || abs($t[1] - $before[$id][1]) > 0.005) {
-        $moneyMoved[] = $id;
+// inside the header-sync transaction, before its commit / dry-run rollback: rules re-evaluated, totals compared
+$check = static function (array $rep) use ($rules, $sig, $totals, &$before, &$after, &$rulesChanged, &$moneyMoved): void {
+    foreach ($rep['changed'] as $c) {
+        $id = (int)$c['id'];
+        $before[$id] = [round((float)$c['totals_before'][0], 2), round((float)$c['totals_before'][1], 2)];
+        $s0 = $sig($id);
+        $rules->evaluate($id);
+        $rulesChanged += $sig($id) !== $s0 ? 1 : 0;
     }
+    $after = $totals(array_keys($before));
+    foreach ($after as $id => $t) {
+        if (abs($t[0] - $before[$id][0]) > 0.005 || abs($t[1] - $before[$id][1]) > 0.005) {
+            $moneyMoved[] = $id;
+        }
+    }
+    if ($moneyMoved !== []) {
+        throw new RuntimeException('the totals of order(s) ' . implode(', ', $moneyMoved) . ' moved — a header-only change must not move money');
+    }
+};
+try {
+    $r = $olap->syncWorkOrderHeaders($dryRun, true, $targetIds, $check);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'MIGRATION 065 FAILED, data rolled back: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() . "
+");
+    exit(1);
 }
 $seconds = round(microtime(true) - $t0, 1);
 
@@ -108,18 +113,17 @@ $n2 = static fn($v): string => number_format((float)$v, 2);
 $L = [];
 $L[] = '# Migration 065 — رأس الأمر الغامض من أولاب بالشغل اللي عليه (ق-هـ (2)، قاعدة V-30)';
 $L[] = '';
-$L[] = '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل، من غير تقييم القواعد)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " — {$seconds} ث.";
+$L[] = '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس — فلوس وقواعد — واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " — {$seconds} ث.";
 $L[] = '- المصدر: `docs/owner_questions_from_refs_2026-12-09.md` صف ق-هـ وتفاصيله («الأوامر الغامضة»): رأس الأمر من صف موجود في أولاب (MP:51-54)، و402 مش في أولاب لأي أمر منهم، وأمر العدادات (401 / 801) ما فيهوش تمديد شبكة (V-30، RS:79).';
-$L[] = '- القاعدة في المحرك: `OlapReportImporter::pickJobByScope()` عن طريق `syncWorkOrderHeaders(resolveByScope: true)`. الأمر المعتمد / المقفول ما بيتحسمش بيها، والعقد ما بيتغيرش بالاستنتاج، فالأسعار هي هي.';
+$L[] = '- القاعدة في المحرك: `OlapReportImporter::pickJobByScope()` عن طريق `syncWorkOrderHeaders(resolveByScope: true)` على الأوامر الأربعة بس (#49 / #51 / #58 / #61) — ولا أمر تاني ولا صف رأس جديد. الأمر المعتمد / المقفول ما بيتحسمش بيها، والعقد ما بيتغيرش بالاستنتاج، فالأسعار هي هي. #64 و#22696 = C (برّه التشغيل ده، ما اتلمسوش).';
 $L[] = '';
 $L[] = '| البند | العدد |';
 $L[] = '|---|---|';
 $L[] = '| غامضة اتحسمت بالشغل (V-30) | ' . (int)($r['existing']['resolved_by_scope'] ?? 0) . ' |';
 $L[] = '| أوامر موجودة اتحدث رأسها | ' . count($r['changed']) . ' |';
-$L[] = '| صفوف رأس فقط اتضافت (باقي شغلانات الرقم) | ' . $r['inserted'] . ' |';
 $L[] = '| استثناءات باقية (ما اتغيرتش) | ' . count($r['exceptions']) . ' |';
-$L[] = '| أوامر اتغيرت ملاحظاتها بعد تقييم القواعد | ' . ($dryRun ? '— (dry-run)' : $rulesChanged) . ' |';
-$L[] = '| أوامر اتغير إجماليها | ' . ($dryRun ? '— (dry-run)' : count($moneyMoved)) . ' |';
+$L[] = '| أوامر اتغيرت ملاحظاتها بعد تقييم القواعد | ' . $rulesChanged . ' |';
+$L[] = '| أوامر اتغير إجماليها (لازم 0) | ' . count($moneyMoved) . ' |';
 $L[] = '';
 $L[] = '## الأوامر اللي اتحدث رأسها (قبل ← بعد)';
 $L[] = '';
@@ -130,7 +134,7 @@ if ($r['changed'] === []) {
     $L[] = '|---|---|---|---|---|---|---|---|---|';
     foreach ($r['changed'] as $c) {
         $id = (int)$c['id'];
-        $a = $after[$id] ?? null;
+        $a = $after[$id] ?? null; // measured inside the transaction (dry-run too)
         $L[] = sprintf('| %d | %s | %s ← **%s** | %s | %s | %s | %s | %s | %s |', $id, $c['wo_number'], $c['old']['wo_type'], $c['new']['wo_type'],
             $c['new']['contract_no'], $c['evidence'] !== '' ? $c['evidence'] : $c['olap_status'],
             $n2($before[$id][0]), $a === null ? '—' : $n2($a[0]), $n2($before[$id][1]), $a === null ? '—' : $n2($a[1]));
@@ -160,10 +164,6 @@ if ($state === 'before' || !is_file($reportFile)) {
     file_put_contents($reportFile, implode("\n", $L) . "\n");
 }
 
-if ($moneyMoved !== []) {
-    fwrite(STDERR, 'MIGRATION 065: the totals of order(s) ' . implode(', ', $moneyMoved) . ' moved — a header-only change must not move money; see ' . $reportFile . "\n");
-    exit(1);
-}
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 065 on DB={$dbName}: changed=" . count($r['changed'])
     . ' resolved_by_scope=' . (int)($r['existing']['resolved_by_scope'] ?? 0) . ' inserted=' . $r['inserted']
     . ' exceptions=' . count($r['exceptions']) . ' rules_changed=' . $rulesChanged . " state={$state} ({$seconds}s)\n";

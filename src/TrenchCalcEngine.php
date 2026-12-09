@@ -327,7 +327,29 @@ final class TrenchCalcEngine
      */
     public static function tileSkippedBySoil(array $row): bool
     {
-        return self::tileComputes($row) && (string)($row['soil_type'] ?? '') !== 'باستخدام نواتج الحفريه' && !self::isCalcExcluded($row);
+        return trim((string)($row['tile_type'] ?? '')) !== '' && self::isTileLayer((string)($row['street_layer'] ?? ''))
+            && !self::isBackfillSoil((string)($row['soil_type'] ?? '')) && !self::isCalcExcluded($row);
+    }
+
+    /**
+     * ق-ط: the text the official model compares (T21 / T26 J9 / BQ9: A9 = "بلاط", B9 = "باستخدام نواتج الحفريه") —
+     * trimmed, inner spaces collapsed, ة read as ه, so «نواتج الحفرية» or a stray space is the same soil.
+     */
+    private static function arabicKey(string $v): string
+    {
+        return str_replace('ة', 'ه', (string)preg_replace('/\s+/u', ' ', trim($v)));
+    }
+
+    /** ق-ط: the row's layer is tile (A9 = "بلاط"). */
+    public static function isTileLayer(string $layer): bool
+    {
+        return self::arabicKey($layer) === 'بلاط';
+    }
+
+    /** ق-ط: the row's soil is «باستخدام نواتج الحفريه» (B9). */
+    public static function isBackfillSoil(string $soil): bool
+    {
+        return self::arabicKey($soil) === 'باستخدام نواتج الحفريه';
     }
 
     /** @return array<int, array<string, true>> row id => the fields a user corrected on the frame (audit trail) */
@@ -1716,9 +1738,9 @@ final class TrenchCalcEngine
             $isProtected  = ($layer === 'إسفلتي مصان');
             $isMain       = ($layer === 'إسفلتي رئيسي / فرعي');
             $isAlley      = ($layer === 'إسفلتي ممرات');
-            $isTile       = ($layer === 'بلاط');
+            $isTile       = self::isTileLayer($layer);
             $isConcrete   = ($layer === 'صبات' || $soil === 'صبة خرسانية');
-            $useBackfill  = ($soil === 'باستخدام نواتج الحفريه');
+            $useBackfill  = self::isBackfillSoil($soil);
             $isManual     = ($soil === 'يدوية');
             $isRocky      = ($soil === 'صخرية');
 
@@ -1847,7 +1869,7 @@ final class TrenchCalcEngine
             // blank), BQ9 (306020012, K61 = BQ30 = Σ BQ9:BQ29) = IF(AND(A9="بلاط", B9="باستخدام نواتج الحفريه",
             // NOT(ISBLANK(K9)), N9="نعم"), J9, 0) — the trench width, never the length. A tile row on any other soil
             // bills neither (the visible note: RulesEngine T-06, HORUS ADR-059 §4 «لا يتغير رقم بصمت»).
-            if ($tType !== '' && ($tWidth > 0 || $isTile) && $useBackfill) {
+            if ($tType !== '' && $isTile && $useBackfill) {
                 $effTileW = $tWidth > 0 ? $tWidth : $trenchWidth;
                 $tileArea = round($effTileW * $len, 2);
                 $push($tid, $tType, $tileArea, 'R-11', "R-11 · صف {$rowNum}: إعادة بلاط عرض {$effTileW} × {$len} = {$tileArea} م2");
@@ -2689,7 +2711,7 @@ final class TrenchCalcEngine
      * Quick-entry for cables, HDD horizontal drilling, micro-trenching, joints & terminations (Tab 3).
      *
      * @param array<string, mixed> $post
-     * @return array{added:int}
+     * @return array{added:int, existing:array<int, array{id:int, item_code:string, quantity:float, message:string}>}
      */
     public function addQuickSecExtras(int $workOrderId, array $post, int $userId): array
     {
@@ -2719,7 +2741,7 @@ final class TrenchCalcEngine
         }
         $pricing = new PricingService($this->catalogRepo);
         $added = 0;
-        $merged = 0;
+        $existing = [];
         foreach ($map as $code => $label) {
             $qty = $qtys[$code];
             if ($qty === null || $qty <= 0) {
@@ -2727,9 +2749,10 @@ final class TrenchCalcEngine
             }
             $codeStr = (string)$code;
             $resolved = $pricing->resolveItemForOrder($codeStr, $order, $label, 'M');
-            // ق-ط (2): one line per item — an item already on the order takes the quantity on its line (both sources noted)
-            if ($this->mergeIntoExistingLine($workOrderId, $resolved, $qty, 'إدخال مباشر من حساب الكميات', $label, $userId)) {
-                $merged++;
+            // ق-ط (2): one line per item — an item already on the order is skipped and reported, its line untouched
+            $found = $this->existingLineFor($workOrderId, $resolved);
+            if ($found !== null) {
+                $existing[] = $found;
                 continue;
             }
             $this->boqRepo->addItem($workOrderId, [
@@ -2747,15 +2770,15 @@ final class TrenchCalcEngine
             $added++;
         }
 
-        return ['added' => $added, 'merged' => $merged];
+        return ['added' => $added, 'existing' => $existing];
     }
 
     /**
      * Quick-entry for SEC Soil, Asphalt & Compaction Lab Tests Certificate (شهادة اختبارات التربة والإسفلت).
-     * ق-ط (2): an item already on the order is not added a second time — its line takes the count (mergeIntoExistingLine).
+     * ق-ط (2): an item already on the order is not added a second time nor summed — skipped and reported (existingLineFor).
      *
      * @param array<string, mixed> $post
-     * @return array{added:int, merged:int}
+     * @return array{added:int, existing:array<int, array{id:int, item_code:string, quantity:float, message:string}>}
      */
     public function addLabTestItems(int $workOrderId, array $post, int $userId): array
     {
@@ -2782,7 +2805,7 @@ final class TrenchCalcEngine
         }
         $pricing = new PricingService($this->catalogRepo);
         $added = 0;
-        $merged = 0;
+        $existing = [];
         foreach ($labMap as $code => $label) {
             $qty = $qtys[$code];
             if ($qty === null || $qty <= 0) {
@@ -2790,8 +2813,9 @@ final class TrenchCalcEngine
             }
             $codeStr = (string)$code;
             $resolved = $pricing->resolveItemForOrder($codeStr, $order, $label, 'EA');
-            if ($this->mergeIntoExistingLine($workOrderId, $resolved, $qty, 'شهادة اختبارات التربة والإسفلت والدك', $label, $userId)) {
-                $merged++;
+            $found = $this->existingLineFor($workOrderId, $resolved);
+            if ($found !== null) {
+                $existing[] = $found;
                 continue;
             }
 
@@ -2810,37 +2834,32 @@ final class TrenchCalcEngine
             $added++;
         }
 
-        return ['added' => $added, 'merged' => $merged];
+        return ['added' => $added, 'existing' => $existing];
     }
 
     /**
      * ق-ط (2) (docs/owner_questions_from_refs_2026-12-09.md, type A — «سطر واحد لكل بند»; RN-008 / RN-020, V-27 stays the
-     * guard): a quick-add / lab entry whose item is already on the order is never a second line. The quantity is added to
-     * the existing line (the same catalog row or item code; its unit prices kept) and BOTH sources are written on it
-     * (notes + source_ref) — the person's edit (BoqRepository::updateItem, «اليدوي يحكم»). When the entry and the line are
-     * the same part of the work, the person keeps the stronger source by editing / archiving the line (one click).
-     * An approved-locked line is never touched (the entry is then refused by the order's lock). False = no line of that item.
+     * guard): a quick-add / lab entry whose item is already on the order is never a second line, and never summed onto the
+     * existing one — the same piece of work keeps the stronger source, whatever that line's source is (manual, owner
+     * decision, user_reviewed, engine / rules, lab). The entry is skipped and reported, the line is not touched (no
+     * updateItem); the person changes the line from the BOQ if needed. A second submit of the same form changes nothing.
      *
      * @param array<string, mixed> $resolved PricingService::resolveItemForOrder result
+     * @return array{id:int, item_code:string, quantity:float, message:string}|null null = no line of that item on the order
      */
-    private function mergeIntoExistingLine(int $workOrderId, array $resolved, float $qty, string $sourceRef, string $label, int $userId): bool
+    private function existingLineFor(int $workOrderId, array $resolved): ?array
     {
-        $st = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :wo AND (item_code = :c OR (:cid IS NOT NULL AND contract_item_id = :cid2))
-            AND COALESCE(verification_state, '') <> 'approved_locked' ORDER BY id LIMIT 1");
+        $st = $this->pdo->prepare('SELECT id, item_code, quantity FROM wo_boq_items WHERE work_order_id = :wo
+            AND (item_code = :c OR (:cid IS NOT NULL AND contract_item_id = :cid2)) ORDER BY id LIMIT 1');
         $cid = $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id'];
         $st->execute([':wo' => $workOrderId, ':c' => (string)$resolved['target_code'], ':cid' => $cid, ':cid2' => $cid]);
         $line = $st->fetch(PDO::FETCH_ASSOC);
         if (!is_array($line)) {
-            return false;
+            return null;
         }
-        $cP = $line['contractor_unit_price'] !== null ? (float)$line['contractor_unit_price'] : $resolved['contractor_price'];
-        $sP = $line['consultant_unit_price'] !== null ? (float)$line['consultant_unit_price'] : $resolved['consultant_price'];
-        $newQty = round((float)$line['quantity'] + $qty, 3);
-        $marker = ' | + ' . rtrim(rtrim(number_format($qty, 3, '.', ''), '0'), '.') . " من «{$sourceRef}» ({$label}) — سطر واحد للبند (ق-ط)";
-        $notes = Helpers::strSub(trim((string)($line['notes'] ?? '') . $marker), 0, 500);
-        $this->boqRepo->updateItem($workOrderId, (int)$line['id'], $newQty, $cP === null ? null : (float)$cP, $sP === null ? null : (float)$sP, $notes, $userId);
-        $this->boqRepo->appendSourceRef($workOrderId, (int)$line['id'], $sourceRef);
-        return true;
+        $q = rtrim(rtrim(number_format((float)$line['quantity'], 3, '.', ''), '0'), '.');
+        return ['id' => (int)$line['id'], 'item_code' => (string)$line['item_code'], 'quantity' => (float)$line['quantity'],
+            'message' => "البند {$line['item_code']} موجود في المقايسة (سطر #{$line['id']}، الكمية {$q}) — عدّله من المقايسة لو محتاج"];
     }
 
     /**

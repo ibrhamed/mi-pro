@@ -552,9 +552,15 @@ final class OlapReportImporter
      * missing (dry-run before the DDL), the run is plan-only for what needs the new columns: header rows are updated
      * without them, unknown-year updates and the inserts are counted, not executed. Idempotent: a second run changes 0 rows.
      *
+     * $onlyOrderIds (migration 065, ق-هـ — review M3): only those existing orders are looked at in step 1, and steps 2 / 3
+     * (header-only rows) are skipped — the targeted run touches nothing else. $beforeCommit(array $report) runs inside
+     * the same transaction just before the commit / dry-run rollback (money and rules are measured there, in a dry-run
+     * too); throwing from it rolls everything back.
+     *
+     * @param list<int>|null $onlyOrderIds
      * @return array<string, mixed> report (see migration 010 for the markdown rendering)
      */
-    public function syncWorkOrderHeaders(bool $dryRun = false, bool $resolveByScope = false): array
+    public function syncWorkOrderHeaders(bool $dryRun = false, bool $resolveByScope = false, ?array $onlyOrderIds = null, ?callable $beforeCommit = null): array
     {
         $t0 = microtime(true);
         $schemaReady = $this->workOrderHeaderSchemaPlan() === [];
@@ -594,6 +600,10 @@ final class OlapReportImporter
         try {
             // ---- 1. existing BOQ orders (header-only rows are refreshed in step 2)
             $orders = $this->pdo->query("SELECT * FROM work_orders WHERE deleted_at IS NULL AND operational_stage <> '{$headerStage}' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+            if ($onlyOrderIds !== null) {
+                $only = array_flip(array_map('intval', $onlyOrderIds));
+                $orders = array_values(array_filter($orders, static fn(array $o): bool => isset($only[(int)$o['id']])));
+            }
             foreach ($orders as $o) {
                 $num = (string)$o['wo_number'];
                 $numJobs = $byNumber[$num] ?? [];
@@ -714,89 +724,95 @@ final class OlapReportImporter
                 ];
             }
 
-            // keys present after step 1 (every row, deleted included — the unique key covers them all)
-            $present = [];
-            $headerOnly = [];
-            foreach ($this->pdo->query('SELECT id, wo_number, wo_type, contract_no, price_year, price_list_ref, delivery_date, operational_stage, deleted_at'
-                . ($schemaReady ? ', office_name' : '') . ' FROM work_orders')->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                $k = $keyOf((string)$r['wo_number'], (string)$r['wo_type'], (string)$r['contract_no']);
-                $present[$k] = true;
-                if ((string)$r['operational_stage'] === $headerStage && $r['deleted_at'] === null) {
-                    $headerOnly[$k] = $r;
+            // steps 2 / 3 (header-only rows) only in a full run; a targeted run ($onlyOrderIds) touches its orders only
+            if ($onlyOrderIds === null) {
+                // keys present after step 1 (every row, deleted included — the unique key covers them all)
+                $present = [];
+                $headerOnly = [];
+                foreach ($this->pdo->query('SELECT id, wo_number, wo_type, contract_no, price_year, price_list_ref, delivery_date, operational_stage, deleted_at'
+                    . ($schemaReady ? ', office_name' : '') . ' FROM work_orders')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $k = $keyOf((string)$r['wo_number'], (string)$r['wo_type'], (string)$r['contract_no']);
+                    $present[$k] = true;
+                    if ((string)$r['operational_stage'] === $headerStage && $r['deleted_at'] === null) {
+                        $headerOnly[$k] = $r;
+                    }
                 }
-            }
 
-            // ---- 2. refresh header-only rows from OLAP (later OLAP refreshes)
-            $olapKeys = [];
-            if ($schemaReady) {
-                $ref = $this->pdo->prepare('UPDATE work_orders SET price_year = :y, price_list_ref = :ref, delivery_date = :d, office_name = :o, olap_synced_at = :at WHERE id = :id');
+                // ---- 2. refresh header-only rows from OLAP (later OLAP refreshes)
+                $olapKeys = [];
+                if ($schemaReady) {
+                    $ref = $this->pdo->prepare('UPDATE work_orders SET price_year = :y, price_list_ref = :ref, delivery_date = :d, office_name = :o, olap_synced_at = :at WHERE id = :id');
+                    foreach ($jobs as $j) {
+                        $k = $keyOf((string)$j['wo_number'], (string)$j['wo_type_code'], (string)$j['contract_no']);
+                        $olapKeys[$k] = true;
+                        if (!isset($headerOnly[$k])) {
+                            continue;
+                        }
+                        $r = $headerOnly[$k];
+                        $h = self::headerFromOlap($j);
+                        $y = $h['price_year'];
+                        $cur = [$r['price_year'] !== null ? (int)$r['price_year'] : null, (string)$r['price_list_ref'], $r['delivery_date'], $r['office_name']];
+                        $tgt = [$y, CatalogRepository::priceListRef($y), $h['delivery_date'], $h['office']];
+                        if ($cur !== $tgt) {
+                            $ref->execute([':y' => $y, ':ref' => $tgt[1], ':d' => $h['delivery_date'], ':o' => $h['office'], ':at' => $now, ':id' => (int)$r['id']]);
+                            $report['header_only_refreshed']++;
+                        }
+                    }
+                    $report['header_only_orphans'] = count(array_diff_key($headerOnly, $olapKeys));
+                }
+
+                // ---- 3. header-only rows for every other OLAP job (batch insert)
+                $rows = [];
                 foreach ($jobs as $j) {
-                    $k = $keyOf((string)$j['wo_number'], (string)$j['wo_type_code'], (string)$j['contract_no']);
-                    $olapKeys[$k] = true;
-                    if (!isset($headerOnly[$k])) {
+                    $num = (string)$j['wo_number'];
+                    $k = $keyOf($num, (string)$j['wo_type_code'], (string)$j['contract_no']);
+                    if (isset($present[$k])) {
                         continue;
                     }
-                    $r = $headerOnly[$k];
+                    if (isset($heldNumbers[$num])) {
+                        $report['held_back_jobs']++;
+                        continue;
+                    }
+                    $present[$k] = true;
                     $h = self::headerFromOlap($j);
-                    $y = $h['price_year'];
-                    $cur = [$r['price_year'] !== null ? (int)$r['price_year'] : null, (string)$r['price_list_ref'], $r['delivery_date'], $r['office_name']];
-                    $tgt = [$y, CatalogRepository::priceListRef($y), $h['delivery_date'], $h['office']];
-                    if ($cur !== $tgt) {
-                        $ref->execute([':y' => $y, ':ref' => $tgt[1], ':d' => $h['delivery_date'], ':o' => $h['office'], ':at' => $now, ':id' => (int)$r['id']]);
-                        $report['header_only_refreshed']++;
+                    $rows[] = [$num, (string)$h['wo_type'], (string)$h['contract_no'], $h['price_year'], CatalogRepository::priceListRef($h['price_year']), $h['delivery_date'], $h['office']];
+                    $c = (string)$h['contract_no'];
+                    $report['inserted_by_contract'][$c] ??= ['year' => $h['price_year'], 'jobs' => 0];
+                    $report['inserted_by_contract'][$c]['jobs']++;
+                }
+                if ($schemaReady) {
+                    foreach (array_chunk($rows, 500) as $chunk) {
+                        $ph = [];
+                        $vals = [];
+                        foreach ($chunk as $r) {
+                            $ph[] = "(?, ?, ?, ?, ?, ?, ?, 'olap', ?, 'review', '{$headerStage}', ?)";
+                            array_push($vals, ...$r);
+                            $vals[] = $now;
+                            $vals[] = $adminId;
+                        }
+                        $this->pdo->prepare('INSERT INTO work_orders (wo_number, wo_type, contract_no, price_year, price_list_ref, delivery_date, office_name, header_source, olap_synced_at, status, operational_stage, created_by) VALUES ' . implode(', ', $ph))
+                            ->execute($vals);
                     }
                 }
-                $report['header_only_orphans'] = count(array_diff_key($headerOnly, $olapKeys));
-            }
-
-            // ---- 3. header-only rows for every other OLAP job (batch insert)
-            $rows = [];
-            foreach ($jobs as $j) {
-                $num = (string)$j['wo_number'];
-                $k = $keyOf($num, (string)$j['wo_type_code'], (string)$j['contract_no']);
-                if (isset($present[$k])) {
-                    continue;
-                }
-                if (isset($heldNumbers[$num])) {
-                    $report['held_back_jobs']++;
-                    continue;
-                }
-                $present[$k] = true;
-                $h = self::headerFromOlap($j);
-                $rows[] = [$num, (string)$h['wo_type'], (string)$h['contract_no'], $h['price_year'], CatalogRepository::priceListRef($h['price_year']), $h['delivery_date'], $h['office']];
-                $c = (string)$h['contract_no'];
-                $report['inserted_by_contract'][$c] ??= ['year' => $h['price_year'], 'jobs' => 0];
-                $report['inserted_by_contract'][$c]['jobs']++;
-            }
-            if ($schemaReady) {
-                foreach (array_chunk($rows, 500) as $chunk) {
-                    $ph = [];
-                    $vals = [];
-                    foreach ($chunk as $r) {
-                        $ph[] = "(?, ?, ?, ?, ?, ?, ?, 'olap', ?, 'review', '{$headerStage}', ?)";
-                        array_push($vals, ...$r);
-                        $vals[] = $now;
-                        $vals[] = $adminId;
+                $report['inserted'] = count($rows);
+                uasort($report['inserted_by_contract'], static fn($a, $b) => $b['jobs'] <=> $a['jobs']);
+                foreach ($report['inserted_by_contract'] as $c => $info) {
+                    if ($info['year'] === null) {
+                        $report['unknown_year_contracts'][$c] = $info['jobs'];
                     }
-                    $this->pdo->prepare('INSERT INTO work_orders (wo_number, wo_type, contract_no, price_year, price_list_ref, delivery_date, office_name, header_source, olap_synced_at, status, operational_stage, created_by) VALUES ' . implode(', ', $ph))
-                        ->execute($vals);
+                }
+                if ($rows !== [] && $schemaReady) {
+                    $audit->log(null, 'data.wo_headers_inserted_from_olap', null, 'system', null,
+                        ['inserted' => count($rows), 'by_contract' => $report['inserted_by_contract'], 'operational_stage' => $headerStage, 'held_back_jobs' => $report['held_back_jobs']],
+                        'المرحلة 1 الخطوة 2 (migration 010): رؤوس كل أوامر المقاول من أولاب (OLAP) — صفوف رأس فقط بدون مقايسة');
+                }
+                if ($report['header_only_refreshed'] > 0) {
+                    $audit->log(null, 'data.wo_headers_refreshed_from_olap', null, 'system', null, ['refreshed' => $report['header_only_refreshed']],
+                        'تحديث رؤوس أوامر أولاب (صفوف رأس فقط): المكتب / التاريخ / سنة الأسعار');
                 }
             }
-            $report['inserted'] = count($rows);
-            uasort($report['inserted_by_contract'], static fn($a, $b) => $b['jobs'] <=> $a['jobs']);
-            foreach ($report['inserted_by_contract'] as $c => $info) {
-                if ($info['year'] === null) {
-                    $report['unknown_year_contracts'][$c] = $info['jobs'];
-                }
-            }
-            if ($rows !== [] && $schemaReady) {
-                $audit->log(null, 'data.wo_headers_inserted_from_olap', null, 'system', null,
-                    ['inserted' => count($rows), 'by_contract' => $report['inserted_by_contract'], 'operational_stage' => $headerStage, 'held_back_jobs' => $report['held_back_jobs']],
-                    'المرحلة 1 الخطوة 2 (migration 010): رؤوس كل أوامر المقاول من أولاب (OLAP) — صفوف رأس فقط بدون مقايسة');
-            }
-            if ($report['header_only_refreshed'] > 0) {
-                $audit->log(null, 'data.wo_headers_refreshed_from_olap', null, 'system', null, ['refreshed' => $report['header_only_refreshed']],
-                    'تحديث رؤوس أوامر أولاب (صفوف رأس فقط): المكتب / التاريخ / سنة الأسعار');
+            if ($beforeCommit !== null) {
+                $beforeCommit($report);
             }
 
             $dryRun ? $this->pdo->rollBack() : $this->pdo->commit();

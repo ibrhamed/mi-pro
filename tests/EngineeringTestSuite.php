@@ -9316,19 +9316,42 @@ assertTrue(($brB['codes']['306020003'] ?? 0) > 0 && ($brB['codes']['306020012'] 
     && $brTrench->r11StaleLines($brB['id'])['stale'] === [],
     'ق-ط: a tile row with curbs bills 306020003 / 306020012 only with soil «باستخدام نواتج الحفريه» (T21 / T26 BQ9); on «عاديه» none and one T-06 info note (' . json_encode([$brB['codes'], $brN['codes']]) . ')');
 
-// --- ق-ط (2): a quick-add / lab item already on the order goes on its line (quantity added, both sources), never a 2nd line
+// --- ق-ط (2): a quick-add / lab item already on the order is never a 2nd line and never summed onto the existing one
+//     (the stronger source stays): skipped with a message naming the line; a double submit changes nothing; an
+//     owner-decision line is untouched
 $brM = $brB['id'];
+$brLineSig = static fn(int $wo): string => md5(json_encode($pdo->query("SELECT id, item_code, quantity, contractor_unit_price, source, source_ref, verification_state, notes FROM wo_boq_items WHERE work_order_id = {$wo} ORDER BY id")->fetchAll(PDO::FETCH_NUM)));
 $brL1 = $brTrench->addLabTestItems($brM, ['lab_307010005' => '2'], $brAdmin);
+$brSig1 = $brLineSig($brM);
 $brL2 = $brTrench->addLabTestItems($brM, ['lab_307010005' => '1'], $brAdmin);
-$brE1 = $brTrench->addQuickSecExtras($brM, ['extra_305020102' => '2'], $brAdmin);
-$brE2 = $brTrench->addQuickSecExtras($brM, ['extra_305020102' => '3'], $brAdmin);
-$brLines = static fn(string $code): array => $pdo->query("SELECT quantity, source_ref FROM wo_boq_items WHERE work_order_id = {$brM} AND item_code = '{$code}'")->fetchAll(PDO::FETCH_ASSOC);
+$brL3 = $brTrench->addLabTestItems($brM, ['lab_307010005' => '1'], $brAdmin); // double submit
+$brSig2 = $brLineSig($brM);
+$brBoq->addItem($brM, ['contract_item_id' => null, 'item_code' => '305020102', 'description' => 'x', 'unit' => 'EA', 'quantity' => 7.0,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual', 'source_ref' => 'owner_decision_test',
+    'verification_state' => 'user_reviewed'], $brAdmin);
+$brSig3 = $brLineSig($brM);
+$brE1 = $brTrench->addQuickSecExtras($brM, ['extra_305020102' => '3'], $brAdmin);
+$brLines = static fn(string $code): array => $pdo->query("SELECT id, quantity, source_ref FROM wo_boq_items WHERE work_order_id = {$brM} AND item_code = '{$code}'")->fetchAll(PDO::FETCH_ASSOC);
 $brLab = $brLines('307010005');
 $brSp = $brLines('305020102');
-assertTrue($brL1 === ['added' => 1, 'merged' => 0] && $brL2 === ['added' => 0, 'merged' => 1] && $brE1 === ['added' => 1, 'merged' => 0] && $brE2 === ['added' => 0, 'merged' => 1]
-    && count($brLab) === 1 && abs((float)$brLab[0]['quantity'] - 3.0) < 0.0005
-    && count($brSp) === 1 && abs((float)$brSp[0]['quantity'] - 5.0) < 0.0005,
-    'ق-ط (2): a second lab entry / quick-add of the same item merges into its line (307010005 = 2 + 1, 305020102 = 2 + 3, one line each) (' . json_encode([$brLab, $brSp], JSON_UNESCAPED_UNICODE) . ')');
+$brMsg = (string)($brL2['existing'][0]['message'] ?? '');
+assertTrue($brL1['added'] === 1 && $brL1['existing'] === [] && $brL2['added'] === 0 && count($brL2['existing']) === 1 && $brL3['added'] === 0
+    && str_contains($brMsg, 'موجود في المقايسة (سطر #' . ($brLab[0]['id'] ?? 0) . '، الكمية 2)') && str_contains($brMsg, 'عدّله من المقايسة لو محتاج')
+    && $brSig2 === $brSig1 && count($brLab) === 1 && abs((float)$brLab[0]['quantity'] - 2.0) < 0.0005,
+    'ق-ط (2): a second lab entry of an item already on the order adds nothing and sums nothing (307010005 stays 2, one line), names the line, and a double submit changes nothing (' . json_encode([$brL2, $brLab], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue($brE1['added'] === 0 && count($brE1['existing']) === 1 && $brLineSig($brM) === $brSig3
+    && count($brSp) === 1 && abs((float)$brSp[0]['quantity'] - 7.0) < 0.0005 && $brSp[0]['source_ref'] === 'owner_decision_test',
+    'ق-ط (2): a quick-add of an item whose line is an owner decision leaves that line untouched (305020102 stays 7, its source kept) (' . json_encode([$brE1, $brSp], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(TrenchCalcEngine::isBackfillSoil(' باستخدام  نواتج الحفرية ') && TrenchCalcEngine::isTileLayer('بلاط ') && !TrenchCalcEngine::isBackfillSoil('عاديه')
+    && !TrenchCalcEngine::tileSkippedBySoil(['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'tile_type' => '306020003', 'tile_width' => 0.5]),
+    'ق-ط (L5): the soil / layer of the official model are compared trimmed with ة read as ه; tile is only on a «بلاط» layer (BQ9 / J9)');
+// --- ق-هـ (M4): BoqRepository::addItem prices from the order itself — no contract and no year = unpriced, never 2026
+$pdo->prepare("UPDATE work_orders SET contract_no = '', price_year = NULL WHERE id = :id")->execute([':id' => $brM]);
+$brUnp = $brBoq->addItem($brM, ['contract_item_id' => null, 'item_code' => '307010001', 'description' => 'x', 'unit' => 'EA', 'quantity' => 1.0,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual', 'source_ref' => 'اختبار ق-هـ'], $brAdmin);
+$brUnpRow = $pdo->query('SELECT contractor_unit_price, consultant_unit_price FROM wo_boq_items WHERE id = ' . (int)$brUnp)->fetch(PDO::FETCH_ASSOC);
+assertTrue(is_array($brUnpRow) && $brUnpRow['contractor_unit_price'] === null && $brUnpRow['consultant_unit_price'] === null,
+    'ق-هـ (M4): a line added on an order with no contract and no price year stays unpriced (NULL), never the 2026 price (' . json_encode($brUnpRow) . ')');
 
 // --- ق-س: the drawing counts from the reader (compare mode): only into an empty row, never over saved counts, no BOQ write
 $brD = $brN['id'];

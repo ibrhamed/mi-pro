@@ -75,11 +75,13 @@ final class BoqRepository
                     $data['description'] = (string)$catRow['description'];
                     $data['unit']        = (string)$catRow['unit'];
                     $data['price_source'] = 'contract';
+                    // ق-هـ: the order itself (its contract + stored year), never [contract, detectPriceYear()] — an order with no
+                    // contract and no year, or a contract outside the price lists, stays unpriced (isPriced), not 2026
                     if (!isset($data['contractor_unit_price']) || $data['contractor_unit_price'] === null) {
-                        $data['contractor_unit_price'] = CatalogRepository::resolvePriceForOrder($catRow, ['contract_no' => $ordRow['contract_no'], 'price_year' => $yr]);
+                        $data['contractor_unit_price'] = CatalogRepository::resolvePriceForOrder($catRow, $ordRow);
                     }
                     if (!isset($data['consultant_unit_price']) || $data['consultant_unit_price'] === null) {
-                        $data['consultant_unit_price'] = CatalogRepository::resolveConsultantPriceForOrder($catRow, ['contract_no' => $ordRow['contract_no'], 'price_year' => $yr]);
+                        $data['consultant_unit_price'] = CatalogRepository::resolveConsultantPriceForOrder($catRow, $ordRow);
                     }
                 }
             }
@@ -1026,22 +1028,6 @@ final class BoqRepository
             ':wo'   => $workOrderId,
         ]);
         return $stmt->rowCount() > 0;
-    }
-
-    /**
-     * ق-ط (2): a second source of the same line (a quick-add / lab entry merged into it) — « + <source>» appended to its
-     * source_ref once (capped at the column's 180 characters), so the line names both sources.
-     */
-    public function appendSourceRef(int $workOrderId, int $itemId, string $sourceRef): void
-    {
-        $sourceRef = trim($sourceRef);
-        if ($sourceRef === '') {
-            return;
-        }
-        $this->pdo->prepare("
-            UPDATE wo_boq_items SET source_ref = LEFT(CONCAT(COALESCE(NULLIF(source_ref, ''), ''), IF(COALESCE(source_ref, '') = '', '', ' + '), :r), 180)
-            WHERE id = :id AND work_order_id = :wo AND (source_ref IS NULL OR LOCATE(:r2, source_ref) = 0)
-        ")->execute([':r' => $sourceRef, ':r2' => $sourceRef, ':id' => $itemId, ':wo' => $workOrderId]);
     }
 
     /** Appends a system marker to a row's notes once (migrations: the trace of a system change, like migration 005). */
