@@ -3928,13 +3928,63 @@ assertTrue($p4Missing['code'] === 404 && ($p4MissingJson['ok'] ?? null) === fals
     'P4 a page the drawing does not have: 404 / ok false, no image (' . $p4Missing['code'] . ')');
 assertTrue($a2Sig() === $a2Before, 'P4 viewer pages change no BOQ line, drawing count, trench row, order or document');
 assertTrue(is_file($root . '/public/assets/js/drawing-scene.js'), 'P4 the viewer script is served from public/assets/js');
+// P7 (spec §2.7 layer 4, §4 P7): HORUS AsphaltRunsTest, both cases, on the translated continuity rule, and forResult over a
+// saved result (two AS labels on one straight drawn run, one far away; an NG label is never an asphalt segment)
+$p7 = \MiPro\AsphaltRuns::runs([[[0, 0], [100, 0], [200, 0]], [[200, 0], [200, 100]]],
+    ['a1' => [20, 5], 'a2' => [150, 4], 'b1' => [205, 50], 'far' => [500, 500], 'tie' => [199, 1]]);
+$p7Alone = $p7['alone'];
+sort($p7Alone);
+assertTrue($p7['runs'] === [['a1', 'a2']] && $p7Alone === ['b1', 'far', 'tie'],
+    'P7 AsphaltRuns: labels gather along a straight run; a bend, a far label and a tied label stay alone (' . json_encode($p7) . ')');
+assertTrue(\MiPro\AsphaltRuns::runs([[[0, 0], [100, 0]], [[102, 1], [200, 2]]], ['x' => [50, 3], 'y' => [150, 4]])['runs'] === [['x', 'y']],
+    'P7 AsphaltRuns: pieces meeting within 3 pt on the same direction continue the run');
+$p7R = \MiPro\AsphaltRuns::forResult(['extraction' => ['observations' => [
+    ['kind' => 'segment', 'surface' => 'AS', 'page' => 1, 'bbox' => [15, 2, 25, 8], 'source_id' => 's1', 'raw_text' => '10AS', 'length' => '10'],
+    ['kind' => 'segment', 'surface' => 'AS', 'page' => 1, 'bbox' => [145, 1, 155, 7], 'source_id' => 's2', 'raw_text' => '12AS', 'length' => '12'],
+    ['kind' => 'segment', 'surface' => 'AS', 'page' => 1, 'bbox' => [495, 495, 505, 505], 'source_id' => 's3', 'raw_text' => '5AS', 'length' => '5'],
+    ['kind' => 'segment', 'surface' => 'NG', 'page' => 1, 'bbox' => [60, 1, 70, 7], 'source_id' => 'n1', 'raw_text' => '9NG', 'length' => '9'],
+]], 'cable_paths' => [['page' => 1, 'paths' => [[0, 0, 100, 0], [100, 0, 200, 0]]]],
+    'milling' => [['source_id' => 's1', 'written_width' => '1', 'as_extra' => ['total' => '1.6'], 'as_total' => ['total' => '1']]]]);
+assertTrue($p7R['segments'] === 3 && $p7R['clicks'] === 2 && $p7R['pages'][0]['runs'] === [['s1', 's2']] && $p7R['pages'][0]['alone'] === ['s3']
+    && ($p7R['by_id']['s1']['milling']['written_width'] ?? null) === '1' && !isset($p7R['by_id']['n1']) && \MiPro\AsphaltRuns::forResult(null)['segments'] === 0,
+    'P7 forResult: 3 AS segments -> 1 run of 2 + 1 alone = 2 clicks; NG left out; the milling width rides along (' . json_encode($p7R) . ')');
+// P7 layer 3 (copied xc.milling_model / engineering_rules): tools/drawing_reader/test_milling.py
+$p7Out = [];
+exec(escapeshellarg((string)\MiPro\DrawingReader::pythonPath()) . ' -I -B ' . escapeshellarg($root . '/tools/drawing_reader/test_milling.py'), $p7Out, $p7Code);
+assertTrue($p7Code === 0 && str_contains(implode('', $p7Out), '"ok": true'), 'P7 milling_model.derive: extra 1 + 0.6 = 1.6; total below the trench invalid; boring / NG n/a; no width missing (' . implode(' ', $p7Out) . ')');
+echo "PASS [Suite P7 - asphalt runs and milling width]: one-click runs (HORUS AsphaltRunsTest) and the copied milling model, proposals only.\n";
+// P8 (spec §2.10, §4 P8, show only): two versions of a drawing — ten labels printed once on both fit the old page onto the
+// new one (shifted 40, 25); then a length changed in place, a label moved 60 pt, one removed and one added; without enough
+// shared labels the comparison is by kind and text only (HORUS DrawingRevisions diff / diffText / fitAnchors)
+$p8Obs = static function (array $rows, float $dx, float $dy): array {
+    $out = [];
+    foreach ($rows as $i => [$kind, $text, $x, $y, $len]) {
+        $out[] = ['kind' => $kind, 'raw_text' => $text, 'length' => $len, 'page' => 1, 'source_id' => 'r' . $i . '-' . $dx,
+            'bbox' => [$x + $dx - 5, $y + $dy - 3, $x + $dx + 5, $y + $dy + 3]];
+    }
+    return ['extraction' => ['observations' => $out], 'source_sha' => 'sha' . $dx];
+};
+$p8Base = [];
+for ($i = 0; $i < 10; $i++) {
+    $p8Base[] = ['segment', (10 + $i) . 'NG', 50 + 70 * $i, 100 + 30 * ($i % 3), (string)(10 + $i)];
+}
+$p8Old = array_merge($p8Base, [['segment', '7NG', 300, 400, '7'], ['joint', 'SP', 500, 300, null], ['segment', '5AS', 100, 500, '5']]);
+$p8New = array_merge($p8Base, [['segment', '9NG', 300, 400, '9'], ['joint', 'SP', 560, 300, null], ['termination', 'T', 700, 500, null]]);
+$p8 = \MiPro\DrawingRevisions::compare($p8Obs($p8Old, 0, 0), $p8Obs($p8New, 40, 25));
+assertTrue($p8['registration'] === 'fitted' && $p8['unchanged'] === 10 && count($p8['changed']) === 1 && $p8['changed'][0]['length_changed'] === true
+    && $p8['changed'][0]['from_length'] === '7' && $p8['changed'][0]['to_length'] === '9' && count($p8['moved']) === 1 && $p8['moved'][0]['distance'] == 60.0
+    && array_column($p8['removed'], 'text') === ['5AS'] && array_column($p8['added'], 'text') === ['T'],
+    'P8 fitted: 10 unchanged, 7NG -> 9NG changed in place, SP moved 60, 5AS removed, T added (' . json_encode(array_diff_key($p8, ['same' => 1])) . ')');
+$p8T = \MiPro\DrawingRevisions::compare($p8Obs(array_slice($p8Old, 10), 0, 0), $p8Obs(array_slice($p8New, 10), 40, 25));
+assertTrue($p8T['registration'] === null && $p8T['unchanged'] === 1 && $p8T['changed'] === [] && $p8T['moved'] === []
+    && array_column($p8T['removed'], 'text') === ['7NG', '5AS'] && array_column($p8T['added'], 'text') === ['9NG', 'T'],
+    'P8 without enough shared labels: kind and text only, SP the same, nothing changed or moved in place (' . json_encode($p8T) . ')');
+echo "PASS [Suite P8 - drawing versions compared]: fitted on shared labels, then changed / moved / removed / added; nothing carried over.\n";
 // P5 (spec §2.3, §4 P5): an unknown cable end looks in the copied symbol inventory first — on 172 it holds 32 cabinet /
 // panel frames and 9 stations (RN-047 acceptance: 32 cabinets, 9 stations) and decides most symbol ends, while the RN-038
 // counts stay: 300 = 62 (33 substation + 29 cabinet) + 2 open, 185 = 20, 70 = 11
-$p5Files = array_values(array_filter(glob($root . '/storage/uploads/wo_172/drawing_reader/*.json') ?: [],
-    static fn(string $f): bool => !str_ends_with($f, '.horus.json') && preg_match('/\.page\d+\.json$/', $f) !== 1));
-rsort($p5Files);
-$p5 = $p5Files === [] ? [] : (json_decode((string)file_get_contents($p5Files[0]), true) ?: []);
+// the result AW2 just read (DrawingReader::latest follows MIPRO_UPLOADS_DIR = storage/test_uploads in a test run)
+$p5 = $a2Reader->latest($abWoRepo->findById(172)) ?? [];
 $p5Sum = $p5['network_summary'] ?? [];
 $p5Src = [];
 foreach ((array)($p5Sum['runs'] ?? []) as $run) {

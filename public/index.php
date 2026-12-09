@@ -3418,6 +3418,10 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $horusLatest           = $readerCacheData !== null ? $drawingReader->latestHorus($order) : null;
     $horusReaderRows       = $readerCacheData !== null ? DrawingCompare::readersSideBySide($order, $readerCacheData, $horusLatest) : [];
     // HORUS port P3: the drawing's summary table against the drawing's own readings (cross-check only, nothing written)
+    $horusPrevious         = ($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $drawingReader->previousHorus($order) : null;
+    $drawingRevision       = $horusPrevious === null ? null
+        : ['document_id' => $horusPrevious['document_id']] + \MiPro\DrawingRevisions::compare($horusPrevious['data'], $horusLatest['data']);
+    $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
     $summaryTableCheck     = \MiPro\DrawingSummaryCheck::check(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
 
     $renderPage('orders/show', [
@@ -3465,6 +3469,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'drawingCompareRows'    => $drawingCompareRows,
         'horusReaderRows'       => $horusReaderRows,
         'summaryTableCheck'     => $summaryTableCheck,
+        'asphaltRuns'           => $asphaltRuns,
+        'drawingRevision'       => $drawingRevision,
         'drawingSceneReady'     => ($horusLatest['status'] ?? '') === 'done',
         'olapJob'               => $olapJob,
         'olapOfficial'          => $olapOfficial,

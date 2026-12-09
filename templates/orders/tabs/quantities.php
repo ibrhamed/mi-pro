@@ -31,6 +31,12 @@ $horusReaderRows = $horusReaderRows ?? [];
 $summaryTableCheck = $summaryTableCheck ?? [];
 // HORUS port P4: the drawing page viewer (public/assets/js/drawing-scene.js) once the new reader is done
 $drawingSceneReady = (bool)($drawingSceneReady ?? false);
+// HORUS port P8: what changed from the drawing read before (another document) to the one read last — show only
+/** @var array<string, mixed>|null $drawingRevision */
+$drawingRevision = is_array($drawingRevision ?? null) ? $drawingRevision : null;
+// HORUS port P7: asphalt segments gathered into runs for one-click street classing (src/AsphaltRuns.php) — proposals only
+/** @var array<string, mixed> $asphaltRuns */
+$asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0, 'clicks' => 0, 'pages' => [], 'by_id' => []];
 ?>
             <!-- ========================================================= -->
             <!-- FRAME 3 (RN-061): نموذج أعمال الحفريات / حساب الكميات     -->
@@ -272,6 +278,97 @@ $drawingSceneReady = (bool)($drawingSceneReady ?? false);
                                                     </td>
                                                 <?php endforeach; ?>
                                             </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                    <?php endif; ?>
+                    <?php if ($drawingRevision !== null): ?>
+                        <?php
+                        $drKind = static fn(string $k): string => ['segment' => 'مقطع', 'pipe' => 'ماسورة', 'joint' => 'وصلة', 'termination' => 'نهاية', 'milling_zone' => 'منطقة كشط', 'milling_width' => 'عرض كشط', 'hdd_mark' => 'حفر أفقي'][$k] ?? $k;
+                        $drLen = array_values(array_filter((array)$drawingRevision['changed'], static fn(array $c): bool => (bool)($c['length_changed'] ?? false)));
+                        ?>
+                        <details class="qty-fold" data-fold="drawing-revision" style="margin-top:0.75rem;">
+                            <summary>نسخة المخطط اللي قبلها (مستند #<?= (int)$drawingRevision['document_id'] ?>) مقابل الحالية: <?= (int)$drawingRevision['unchanged'] ?> زي ما هي، <?= count((array)$drawingRevision['changed']) ?> اتغيرت، <?= count((array)$drawingRevision['moved']) ?> اتنقلت، <?= count((array)$drawingRevision['added']) ?> جديدة، <?= count((array)$drawingRevision['removed']) ?> اتشالت (مراجعة بس)</summary>
+                            <p class="form-hint">
+                                <?php if (($drawingRevision['registration'] ?? null) === 'fitted'): ?>
+                                    النسختين اتطابقوا على العلامات المكتوبة مرة واحدة في الاتنين (تكبير ودوران وإزاحة)، فالقراءة اللي في نفس المكان بنص تاني تبقى «اتغيرت».
+                                <?php else: ?>
+                                    العلامات المشتركة ما كفّتش لمطابقة النسختين، فالمقارنة بالنوع والنص بس (عدد)، ومفيش «اتغيرت» ولا «اتنقلت».
+                                <?php endif; ?>
+                                ومفيش أي حاجة بتتنقل من النسخة القديمة للجديدة.
+                            </p>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="drawing-revision">
+                                    <thead><tr><th>صفحة</th><th>النوع</th><th>التغيير</th><th>قبل</th><th>بعد</th></tr></thead>
+                                    <tbody>
+                                        <?php foreach ((array)$drawingRevision['changed'] as $drRow): ?>
+                                            <tr data-revision="changed">
+                                                <td class="num"><?= (int)$drRow['page'] ?></td><td><?= Security::e($drKind((string)$drRow['kind'])) ?></td>
+                                                <td><span class="badge badge-review"><?= !empty($drRow['length_changed']) ? 'الطول اتغير' : 'النص اتغير' ?></span></td>
+                                                <td><?= Security::e((string)$drRow['from']) ?></td><td><?= Security::e((string)$drRow['to']) ?></td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                        <?php foreach (['added' => 'جديدة', 'removed' => 'اتشالت'] as $drSide => $drLabel): ?>
+                                            <?php foreach ((array)$drawingRevision[$drSide] as $drRow): ?>
+                                                <tr data-revision="<?= $drSide ?>">
+                                                    <td class="num"><?= (int)$drRow['page'] ?></td><td><?= Security::e($drKind((string)$drRow['kind'])) ?></td>
+                                                    <td><span class="badge badge-review"><?= $drLabel ?></span></td>
+                                                    <td><?= $drSide === 'removed' ? Security::e((string)$drRow['text']) : '—' ?></td>
+                                                    <td><?= $drSide === 'added' ? Security::e((string)$drRow['text']) : '—' ?></td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        <?php endforeach; ?>
+                                        <?php foreach ((array)$drawingRevision['moved'] as $drRow): ?>
+                                            <tr data-revision="moved">
+                                                <td class="num"><?= (int)$drRow['page'] ?></td><td><?= Security::e($drKind((string)$drRow['kind'])) ?></td>
+                                                <td><span class="badge">اتنقلت <?= Security::e((string)$drRow['distance']) ?> نقطة</span></td>
+                                                <td colspan="2"><?= Security::e((string)$drRow['text']) ?></td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                    <?php endif; ?>
+                    <?php if ((int)($asphaltRuns['segments'] ?? 0) > 0): ?>
+                        <?php
+                        $arMill = static function (?array $m): string {
+                            if ($m === null || ($m['written_width'] ?? null) === null) {
+                                return 'عرض الكشط مش مقروء';
+                            }
+                            $x = $m['as_extra'] ?? [];
+                            $t = $m['as_total'] ?? [];
+                            return 'مكتوب ' . $m['written_width'] . ' م: لو إضافي = ' . (($x['total'] ?? null) ?? '—') . ' م، ولو كامل = ' . (($t['total'] ?? null) ?? '—') . ' م';
+                        };
+                        $arRow = static function (string $id) use ($asphaltRuns, $arMill): string {
+                            $s = $asphaltRuns['by_id'][$id] ?? null;
+                            return $s === null ? $id : ($s['text'] . ' (' . $arMill($s['milling']) . ')');
+                        };
+                        ?>
+                        <details class="qty-fold" data-fold="asphalt-runs" style="margin-top:0.75rem;">
+                            <summary>دفعات الأسفلت: <?= (int)$asphaltRuns['segments'] ?> مقطع أسفلت في <?= (int)$asphaltRuns['clicks'] ?> تصنيف بدل <?= (int)$asphaltRuns['segments'] ?> (مقترح، مش بيدخل الكميات)</summary>
+                            <p class="form-hint">المقاطع اللي على نفس امتداد الكابل (من غير انحناء أكتر من 10° ولا تفريعة) بتتجمّع في دفعة واحدة، فيتحدد نوع الشارع (رئيسي/فرعي، مصان، ممشى) مرة واحدة للدفعة. والمقطع اللي بعيد أو قريب من امتدادين بيفضل لوحده. وعرض الكشط ما بيتحددش إضافي ولا كامل من غير مراجعة.</p>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="asphalt-runs">
+                                    <thead><tr><th>صفحة</th><th>الدفعة</th><th>المقاطع</th></tr></thead>
+                                    <tbody>
+                                        <?php foreach ((array)$asphaltRuns['pages'] as $arPage): ?>
+                                            <?php foreach ((array)($arPage['runs'] ?? []) as $arI => $arIds): ?>
+                                                <tr data-asphalt-run="<?= (int)$arPage['page'] . ':' . (int)$arI ?>">
+                                                    <td class="num"><?= (int)$arPage['page'] ?></td>
+                                                    <td><span class="badge badge-approved">دفعة <?= (int)$arI + 1 ?></span> <?= count($arIds) ?> مقطع</td>
+                                                    <td><?= Security::e(implode(' · ', array_map($arRow, array_map('strval', $arIds)))) ?></td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                            <?php if (($arPage['alone'] ?? []) !== []): ?>
+                                                <tr data-asphalt-run="<?= (int)$arPage['page'] ?>:alone">
+                                                    <td class="num"><?= (int)$arPage['page'] ?></td>
+                                                    <td><span class="badge badge-review">لوحده</span> <?= count($arPage['alone']) ?> مقطع</td>
+                                                    <td><?= Security::e(implode(' · ', array_map($arRow, array_map('strval', $arPage['alone'])))) ?></td>
+                                                </tr>
+                                            <?php endif; ?>
                                         <?php endforeach; ?>
                                     </tbody>
                                 </table>

@@ -199,6 +199,42 @@ final class DrawingReader
     }
 
     /**
+     * HORUS port P8 (spec §2.10): the newest finished new-reader result of ANOTHER drawing document of the order than the one
+     * the latest result read (a drawing still attached), for DrawingRevisions::compare(); null when the order has none.
+     *
+     * @param array<string, mixed> $order
+     * @return array{document_id:int, data:array<string, mixed>}|null
+     */
+    public function previousHorus(array $order): ?array
+    {
+        [$latest, $latestData] = $this->latestFile($order);
+        if ($latest === null) {
+            return null;
+        }
+        $current = (int)($latestData['mipro']['document_id'] ?? 0);
+        $present = array_map('intval', array_column($this->docs->listByOrder((int)$order['id']), 'id'));
+        $files = glob(dirname($latest) . DIRECTORY_SEPARATOR . '*' . self::HORUS_SUFFIX) ?: [];
+        rsort($files);
+        foreach ($files as $path) {
+            $result = substr($path, 0, -strlen(self::HORUS_SUFFIX)) . '.json';
+            if ($result === $latest || !is_file($result)) {
+                continue;
+            }
+            $meta = json_decode((string)file_get_contents($result), true);
+            $doc = (int)($meta['mipro']['document_id'] ?? 0);
+            if (!is_array($meta) || ($meta['schema'] ?? '') !== DrawingCompare::SCHEMA || $doc === $current || !in_array($doc, $present, true)) {
+                continue;
+            }
+            $data = json_decode((string)file_get_contents($path), true);
+            if (is_array($data) && ($data['schema'] ?? '') === self::HORUS_SCHEMA && ($data['status'] ?? '') === 'done'
+                && is_array($data['extraction']['observations'] ?? null)) {
+                return ['document_id' => $doc, 'data' => $data];
+            }
+        }
+        return null;
+    }
+
+    /**
      * The newest saved result of the order, else the older shared cache (storage/reader_cache/<wo_number>.json).
      *
      * @param array<string, mixed> $order

@@ -71,6 +71,28 @@ def run(raw, pages=None, owner_key=True):
         words = [[round(float(v), 3) for v in w[:4]] + [str(w[4])] for w in page_words[n]
                  if any(inside(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), z) for z in zones)]
         frames.append({'page': n, 'zones': [[round(float(v), 3) for v in z] for z in zones], 'words': words})
+    # P7: each page's cable edges [x1, y1, x2, y2] for the asphalt runs (src/AsphaltRuns.php, HORUS AsphaltRuns::runs), and the
+    # milling width of each AS segment (xc.milling_model.derive, copied): the written width comes only from a milling zone whose
+    # leader route and exact length sum tie it to the segment (asbuilt_segments), and «extra or total» is never chosen here —
+    # HORUS model_preview: «تحديد هل عرض الكشط إضافي أم كامل؛ لا ينقل إلى P تلقائياً» — so both readings are shown
+    from xc import milling_model
+    from xc.engineering_rules import section
+    cable_paths = [{'page': n, 'paths': [[round(float(v), 2) for v in (*e['points'][0], *e['points'][1])] for e in page_paths[n]]}
+                   for n in sorted(key_pages)]
+    milling = []
+    for r in out['observations']:
+        if r.get('kind') != 'segment' or r.get('surface') != 'AS':
+            continue
+        p = r.get('proposal') or {}
+        construction = 'boring' if p.get('construction') == 'boring' else 'new_trench'
+        widths = p.get('milling_candidates') or []
+        width = widths[0]['written_width'] if len(widths) == 1 else None
+        n = p.get('cable_count') if p.get('count_basis') != 'sample_majority' else None
+        trench = section('AS', n, None, [], None)[0] if isinstance(n, int) and not isinstance(n, bool) else None
+        milling.append({'source_id': r.get('source_id'), 'construction': construction, 'written_width': width,
+                        'candidates': len(widths), 'trench_width': None if trench is None else format(trench.normalize(), 'f'),
+                        'as_extra': milling_model.derive('AS', construction, width, 'extra', trench),
+                        'as_total': milling_model.derive('AS', construction, width, 'total', trench)})
     # asbuilt_extract.run: the accessory rows HORUS inserts (one per location)
     kept, insert = [], []
     for i, r in enumerate(out['observations']):
@@ -91,7 +113,7 @@ def run(raw, pages=None, owner_key=True):
         ends.append({'page': p['page'], 'total': sum(by_kind.values()), 'by_symbol': by_kind})
     return {'schema': SCHEMA, 'reader': VERSION, 'source_sha': sha, 'extraction': out, 'accessory_insert': insert,
             'equipment_inventory': inventory, 'cable_ends': ends, 'owner_key': key_summary,
-            'frames': frames}
+            'frames': frames, 'cable_paths': cable_paths, 'milling': milling}
 
 
 def main(argv):
