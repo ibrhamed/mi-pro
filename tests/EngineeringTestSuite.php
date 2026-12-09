@@ -8724,8 +8724,9 @@ $bmHas = array_map(static fn(string $c): bool => CatalogRepository::hasConsultan
     ['4400008652', '4400001618', '0020841015', '4400008718', '4400014762', '4400014765', '4400023690', '4400023704', '']);
 assertTrue($bmHas === [false, false, false, false, true, true, true, true, true]
     && CatalogRepository::resolveConsultantPriceForOrder($bmRowP, ['contract_no' => '4400008652', 'price_year' => 2021]) === 0.0
-    && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618', 'price_year' => 2021]) === 0.0
-    // ق-هـ (refs, isPriced first): the same old contract with no stored year is «عقد خارج التسعير» — unpriced (null), never 0
+    // ق-هـ (refs, isPriced first): 4400001618 is outside CONTRACT_PRICE_YEARS — «عقد خارج التسعير», unpriced (null) with or
+    // without a stored year, never 0 (the 0 of a no-consultant order is for a priced old contract such as 4400008652)
+    && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618', 'price_year' => 2021]) === null
     && CatalogRepository::resolveConsultantPriceForOrder(['consultant_price' => 46.0, 'contractor_price' => 46.0], ['contract_no' => '4400001618']) === null,
     'BM-8: hasConsultant = false before 4400014762 (4400008652 / 4400001618 / 0020841015 / 4400008718), true from it on and for an unknown contract; the resolver gives 0 on a no-consultant order (' . json_encode($bmHas) . ')');
 $bmWo4 = $woRepo->create(['wo_number' => '2026990040', 'wo_type' => '444', 'contract_no' => '4400008652', 'location' => 'اختبار قبل 2021'], $adminId);
