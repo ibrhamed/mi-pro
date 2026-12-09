@@ -4174,10 +4174,11 @@ $p6bFreed = $pdo->query('SELECT archived_at IS NOT NULL FROM wo_cable_connection
 $p6bNet->saveRoute(172, $p6bSha, ['id' => 'r1', 'page' => 1, 'from' => 'S/45148', 'to' => 'RMU-1', 'voltage' => 'MV', 'size' => '3x240'], 1, null);
 $p6bM4 = $p6bTopo->model(172, $p6bSha, $p6bNet->routes(172, $p6bSha), $p6bRead);
 $p6bDev4 = array_column($p6bM4['devices'], null, 'name');
-$p6bInFree = array_values(array_filter($p6bDev4['RMU-1']['ports'], static fn(array $p): bool => $p['code'] === 'IN'))[0]['route_id'] ?? 'x';
+$p6bInPort = array_values(array_filter($p6bDev4['RMU-1']['ports'] ?? [], static fn(array $p): bool => $p['code'] === 'IN'))[0] ?? null;
+$p6bInFree = $p6bInPort !== null && $p6bInPort['route_id'] === null;
 $p6bRmuV = (int)$p6bDev4['RMU-1']['version'];
 $p6bRetype = $p6bErr(fn() => $p6bTopo->saveDevice(172, $p6bSha, ['id' => $p6bRmu, 'version' => $p6bRmuV, 'name' => 'RMU-1', 'kind' => 'rmu', 'ports' => [['code' => 'IN', 'type' => 'out'], ['code' => 'OUT1', 'type' => 'out']]], $p6bRead, null));
-assertTrue((int)$p6bFreed === 1 && $p6bM4['connections'] === [] && $p6bInFree === null && $p6bRetype === 'ok',
+assertTrue((int)$p6bFreed === 1 && $p6bM4['connections'] === [] && $p6bInFree === true && $p6bRetype === 'ok',
     'P6b review M1: archiving a route archives its connection; re-saved, it comes back unconnected and its ports are free (' . json_encode([$p6bFreed, count($p6bM4['connections']), $p6bInFree, $p6bRetype]) . ')');
 // UDS identity (HORUS udsMatch, read only)
 $p6bUds = \MiPro\EquipmentTopology::udsMatch([['name' => 'RMU-1', 'kind' => 'rmu'], ['name' => 'RMU-2', 'kind' => 'rmu'], ['name' => 'PMT-5', 'kind' => 'transformer']], [
