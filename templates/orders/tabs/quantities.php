@@ -35,6 +35,8 @@ $drawingSceneReady = (bool)($drawingSceneReady ?? false);
 /** @var array<string, mixed>|null $networkFeeders */
 $networkFeeders = is_array($networkFeeders ?? null) ? $networkFeeders : null;
 // HORUS port P6b: the drawing's devices, ports and connections a person confirmed — review only, never BOQ quantities
+/** @var array<string, mixed>|null $feederCarry */
+$feederCarry = is_array($feederCarry ?? null) ? $feederCarry : null;
 /** @var array<string, mixed>|null $networkDevices */
 $networkDevices = is_array($networkDevices ?? null) ? $networkDevices : null;
 // HORUS port P8: what changed from the drawing read before (another document) to the one read last — show only
@@ -321,6 +323,7 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                                                     <?php endif; ?>
                                                     <?php if ((string)($nf['reason'] ?? '') !== ''): ?><span class="form-hint"><?= Security::e((string)$nf['reason']) ?></span><?php endif; ?>
                                                     <?php if (!empty($nfR['older_reading'])): ?><span class="form-hint">اتحفظ من قراءة أقدم للمخطط، وأطرافه بتتقري دلوقتي بشكل تاني</span><?php endif; ?>
+                                                    <?php if (!empty($nfR['carried_from'])): ?><span class="form-hint">منقول من النسخة السابقة للمخطط</span><?php endif; ?>
                                                 </td>
                                                 <td class="num"><?= Security::e((string)($nf['length'] ?? '—')) ?></td>
                                                 <td class="num"><?= Security::e((string)($nf['cable_length'] ?? '—')) ?></td>
@@ -364,6 +367,44 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                                 </table>
                             </div>
                             <p class="form-hint">كابل المغذيات المربوطة: <?= Security::e((string)$nfTot['feeder_cable_m']) ?> م · الحفرية تحت المقاطع المربوطة (مرة واحدة): <?= Security::e((string)$nfTot['trench_m']) ?> م · مقاطع من غير مغذي: <?= (int)$nfTot['unlinked_segments'] ?> (<?= Security::e((string)$nfTot['unlinked_length_m']) ?> م، «<?= Security::e(\MiPro\FeederLinks::UNRESOLVED) ?>»).</p>
+                        </details>
+                    <?php endif; ?>
+                    <?php if ($feederCarry !== null): ?>
+                        <?php $fcStates = ['carry' => 'هيتنقل', 'exists' => 'موجود على النسخة الحالية', 'none' => 'مفيش مقطع مطابق']; ?>
+                        <details class="qty-fold" data-fold="network-carry" id="network-carry" style="margin-top:0.75rem;">
+                            <summary>نقل المسارات من النسخة السابقة للمخطط: <?= count(array_filter((array)$feederCarry['feeders'], static fn(array $f): bool => $f['state'] === 'carry')) ?> مسار ممكن يتنقل، و<?= count((array)$feederCarry['questions']) ?> مقطع سؤال للمراجع (مش بيدخل الكميات)</summary>
+                            <p class="form-hint"><?= Security::e((string)$feederCarry['note']) ?></p>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="network-carry-table">
+                                    <thead><tr><th>صفحة</th><th>المسار في النسخة السابقة</th><th>الحالة</th><th>مقاطع مطابقة</th><th>أسئلة</th></tr></thead>
+                                    <tbody>
+                                        <?php foreach ((array)$feederCarry['feeders'] as $fc): ?>
+                                            <tr data-carry-feeder="<?= (int)$fc['id'] ?>" data-carry-state="<?= Security::e((string)$fc['state']) ?>">
+                                                <td class="num"><?= (int)$fc['page'] ?></td>
+                                                <td><?= Security::e((string)$fc['name']) ?></td>
+                                                <td><?= Security::e($fcStates[$fc['state']] ?? (string)$fc['state']) ?></td>
+                                                <td dir="ltr"><?= Security::e(implode('، ', array_map(static fn(array $c): string => (string)$c['text'], (array)$fc['carried']))) ?: '—' ?></td>
+                                                <td class="num"><?= (int)$fc['questions'] ?></td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <?php if ((array)$feederCarry['questions'] !== []): ?>
+                                <ul class="form-hint" id="network-carry-questions">
+                                    <?php foreach ((array)$feederCarry['questions'] as $fq): ?>
+                                        <li><strong><?= Security::e((string)$fq['feeder']) ?>:</strong> <span dir="ltr"><?= Security::e((string)$fq['text']) ?></span> — <?= Security::e((string)$fq['reason']) ?>. <?= Security::e((string)$fq['question']) ?></li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            <?php endif; ?>
+                            <?php if (Auth::can('orders.edit') && array_filter((array)$feederCarry['feeders'], static fn(array $f): bool => $f['state'] === 'carry') !== []): ?>
+                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/network/carry-over')) ?>" style="margin:.25rem 0;"
+                                    onsubmit="return confirm('تنقل المسارات دي على المقاطع المطابقة في النسخة الحالية؟ (الباقي يفضل سؤال)');">
+                                    <?= Security::csrfField() ?>
+                                    <input type="hidden" name="fingerprint" value="<?= Security::e((string)$feederCarry['fingerprint']) ?>">
+                                    <button type="submit" class="btn btn-secondary btn-sm">انقل المسارات المطابقة</button>
+                                </form>
+                            <?php endif; ?>
                         </details>
                     <?php endif; ?>
                     <?php if ($networkDevices !== null && $networkFeeders !== null): ?>

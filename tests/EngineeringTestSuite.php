@@ -4204,6 +4204,69 @@ assertTrue($p6bNo['code'] === 302 && $p6bAfterNo === $p6bBefore && $p6bYes['code
     && $p6bGone['code'] === 302 && $p6bSt->fetch() === false && $a2Sig() === $a2Before,
     'P6b over HTTP: without CSRF nothing saved; a device saved with its port and shown in «المعدات والمنافذ»; withdrawn = archived; no BOQ line, trench row, order or document changed');
 echo "PASS [Suite P6b - devices, ports and connections]: HORUS EquipmentTopologyTest, archive instead of delete, UDS identity read only, BOQ untouched.\n";
+// P8 carry-over (HORUS FeederCarryOverTest, synthetic, order 172 on made-up shas): with a fitted registration (10 labels printed
+// once on both versions, the new sheet shifted by (5, 3)), a linked segment moves to the reading with the same printed text in
+// the same spot; one whose label changed stays an open question; the plan writes nothing; the apply writes the route and its
+// links only for the plan shown, in one transaction; carried once, the route then «exists».
+$p8cOld = str_repeat('c', 64);
+$p8cNew = str_repeat('d', 64);
+$p8cRead = static function (string $sha, string $prefix, float $dx, float $dy, array $extra, int $anchors = 10): array {
+    $obs = [];
+    for ($i = 0; $i < $anchors; $i++) {
+        $x = 100 + 40 * $i + $dx;
+        $y = 200 + 15 * $i + $dy;
+        $obs[] = ['source_id' => $prefix . '-' . $i, 'kind' => 'segment', 'raw_text' => (10 + $i) . '.0NG', 'length' => (10 + $i) . '.0', 'page' => 1,
+            'bbox' => [$x, $y, $x + 20, $y + 6], 'state' => 'proposed', 'cable_count' => 1];
+    }
+    return ['source_sha' => $sha, 'status' => 'done', 'extraction' => ['observations' => array_merge($obs, $extra)]];
+};
+$p8cX = static fn(string $id, string $text, float $x, float $y): array => ['source_id' => $id, 'kind' => 'segment', 'raw_text' => $text, 'length' => (string)(float)$text,
+    'page' => 1, 'bbox' => [$x, $y, $x + 20, $y + 6], 'state' => 'proposed', 'cable_count' => 1];
+$p8cOldR = $p8cRead($p8cOld, 'old', 0, 0, [$p8cX('old-x', '50.0NG', 600, 500)]);
+$p8cNewR = $p8cRead($p8cNew, 'new', 5, 3, [$p8cX('new-x', '51.0NG', 605, 503)]);
+$p8cNet = new \MiPro\NetworkRepository($pdo);
+$p8cRoute = $p8cNet->saveRoute(172, $p8cOld, ['id' => 'r1', 'page' => 1, 'from' => 'S/1', 'to' => 'S/2', 'voltage' => 'LV', 'size' => '300'], 1, null);
+$p8cSeg = [];
+foreach ($p8cOldR['extraction']['observations'] as $o) {
+    $p8cSeg[$o['source_id']] = $o;
+}
+$p8cNet->setLinks(172, (int)$p8cRoute['id'], (int)$p8cRoute['version'], ['old-2' => 1, 'old-7' => 1, 'old-x' => 1], $p8cSeg, $p8cOld, null);
+$p8cCarry = new \MiPro\FeederCarryOver($pdo, $p8cNet);
+$p8cOnNew = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_cable_routes WHERE work_order_id = 172 AND document_sha = '" . $p8cNew . "'")->fetchColumn();
+$p8cPlan = $p8cCarry->plan(172, $p8cOldR, $p8cNewR);
+$p8cBad = 'ok';
+try {
+    $p8cCarry->apply(172, $p8cOldR, $p8cNewR, str_repeat('0', 64), null);
+} catch (\MiPro\NetworkConflict $e) {
+    $p8cBad = '409';
+}
+$p8cAfterBad = $p8cOnNew();
+$p8cOut = $p8cCarry->apply(172, $p8cOldR, $p8cNewR, \MiPro\FeederCarryOver::fingerprint($p8cPlan), null);
+$p8cNewRoutes = $p8cNet->routes(172, $p8cNew);
+$p8cNewLinks = array_column($p8cNet->links(array_column($p8cNewRoutes, 'id')), 'observation_id');
+sort($p8cNewLinks);
+$p8cAgain = $p8cCarry->plan(172, $p8cOldR, $p8cNewR);
+$p8cAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'network.feeders_carried'")->fetchColumn();
+assertTrue($p8cPlan['registration'] === 'fitted'
+    && array_map(static fn(array $c): array => [$c['observation_id'], $c['count']], $p8cPlan['feeders'][0]['carried']) === [['new-2', 1], ['new-7', 1]]
+    && array_map(static fn(array $q): array => [$q['previous_id'], $q['reason']], $p8cPlan['questions']) === [['old-x', 'مفيش مقطع بنفس النص والطول في نفس المكان في النسخة الحالية']]
+    && $p8cBad === '409' && $p8cAfterBad === 0 && $p8cOut['written'] === 1 && count($p8cNewRoutes) === 1 && $p8cNewLinks === ['new-2', 'new-7']
+    && (json_decode((string)$p8cNewRoutes[0]['proposal_json'], true)['carried_from']['route_id'] ?? null) === (int)$p8cRoute['id']
+    && $p8cAgain['feeders'][0]['state'] === 'exists' && count($p8cAgain['questions']) === 1 && $p8cAudit >= 1,
+    'P8 carry-over (HORUS FeederCarryOverTest): fitted; new-2 / new-7 carried, old-x a question; another plan refused (409) and nothing written; the apply writes one route with the two links; then «exists" ('
+    . json_encode([$p8cPlan['registration'], $p8cPlan['feeders'][0]['carried'] ?? null, $p8cPlan['questions'], $p8cBad, $p8cNewLinks, $p8cAgain['feeders'][0]['state'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// without a registration (too few shared labels) nothing is carried: every link is a question
+$p8cLoose = $p8cCarry->plan(172, $p8cRead($p8cOld, 'old', 0, 0, [$p8cX('old-x', '50.0NG', 600, 500)], 3), $p8cRead(str_repeat('e', 64), 'new', 5, 3, [], 3));
+assertTrue($p8cLoose['registration'] === null && $p8cLoose['feeders'][0]['state'] === 'none' && $p8cLoose['feeders'][0]['carried'] === []
+    && count($p8cLoose['questions']) === 3 && str_contains($p8cLoose['questions'][0]['reason'], 'ما اتطابقوش'),
+    'P8 carry-over: no registration = nothing carried, every link a question (' . json_encode([$p8cLoose['registration'], count($p8cLoose['questions'])]) . ')');
+// over HTTP: without CSRF refused; with CSRF on an order with no previous version: refused with a message, nothing written
+$p8cBefore = (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_routes')->fetchColumn();
+$p8cNo = hReq($baseUrl . '/orders/172/network/carry-over', $a2Ck, ['_csrf_token' => 'x', 'fingerprint' => 'x'], [], 60);
+$p8cYes = hReq($baseUrl . '/orders/172/network/carry-over', $a2Ck, ['_csrf_token' => $p6Tok(), 'fingerprint' => str_repeat('0', 64)], [], 60);
+assertTrue($p8cNo['code'] === 302 && $p8cYes['code'] === 302 && (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_routes')->fetchColumn() === $p8cBefore && $a2Sig() === $a2Before,
+    'P8 carry-over over HTTP: refused without CSRF and with a stale plan; nothing written; BOQ untouched');
+echo "PASS [Suite P8c - carry-over between drawing versions]: HORUS FeederCarryOverTest, plan read only, fingerprint, one transaction, BOQ untouched.\n";
 // P5 (spec §2.3, §4 P5): an unknown cable end looks in the copied symbol inventory first — on 172 it holds 32 cabinet /
 // panel frames and 9 stations (RN-047 acceptance: 32 cabinets, 9 stations) and decides most symbol ends, while the RN-038
 // counts stay: 300 = 62 (33 substation + 29 cabinet) + 2 open, 185 = 20, 70 = 11

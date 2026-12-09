@@ -88,7 +88,7 @@ final class NetworkRepository
         if ($cableCount === null || $cableCount < 1 || $cableCount > 100) {
             throw new RuntimeException('اكتب عدد كابلات المسار (من 1 لـ 100) قبل الحفظ');
         }
-        $this->pdo->beginTransaction();
+        $own = $this->begin();
         try {
             $st = $this->pdo->prepare('SELECT * FROM wo_cable_routes WHERE work_order_id = ? AND document_sha = ? AND route_key = ? FOR UPDATE');
             $st->execute([$woId, $sha, $key]);
@@ -117,10 +117,14 @@ final class NetworkRepository
             }
             (new AuditLogger($this->pdo))->log($woId, 'network.route_saved', $userId, Auth::role(), $old === null ? null : ['archived_route' => $old],
                 ['route_id' => $id, 'route_key' => $key, 'sha' => $sha, 'from' => $from, 'to' => $to, 'size' => $size, 'voltage' => $voltage, 'cable_count' => $cableCount],
-                'مسار مغذي اتحفظ من مقترح قارئ المخطط (مقترح، مش بيدخل المقايسة)');
-            $this->pdo->commit();
+                isset($run['carried_from']) ? 'مسار مغذي اتنقل من النسخة السابقة للمخطط (مش بيدخل المقايسة)' : 'مسار مغذي اتحفظ من مقترح قارئ المخطط (مقترح، مش بيدخل المقايسة)');
+            if ($own) {
+                $this->pdo->commit();
+            }
         } catch (\Throwable $e) {
-            $this->pdo->rollBack();
+            if ($own) {
+                $this->pdo->rollBack();
+            }
             throw $e;
         }
         return $this->route($id) ?? [];
@@ -165,7 +169,7 @@ final class NetworkRepository
      */
     public function setLinks(int $woId, int $routeId, int $version, array $wanted, array $segments, string $sha, ?int $userId): int
     {
-        $this->pdo->beginTransaction();
+        $own = $this->begin();
         try {
             $route = $this->lockRoute($woId, $routeId, $version);
             if ($route['document_sha'] !== $sha) {
@@ -221,12 +225,26 @@ final class NetworkRepository
             (new AuditLogger($this->pdo))->log($woId, 'network.route_links', $userId, Auth::role(),
                 ['route_id' => $routeId, 'version' => $version, 'links' => array_map(static fn(array $l): int => $l['count'], $before)],
                 ['route_id' => $routeId, 'version' => $version + 1, 'links' => $wanted], 'ربط مقاطع المخطط بمسار مغذي (مقترح، مش بيدخل المقايسة)');
-            $this->pdo->commit();
+            if ($own) {
+                $this->pdo->commit();
+            }
         } catch (\Throwable $e) {
-            $this->pdo->rollBack();
+            if ($own) {
+                $this->pdo->rollBack();
+            }
             throw $e;
         }
         return $version + 1;
+    }
+
+    /** Open a transaction unless the caller already has one (FeederCarryOver::apply carries many routes in one). */
+    private function begin(): bool
+    {
+        if ($this->pdo->inTransaction()) {
+            return false;
+        }
+        $this->pdo->beginTransaction();
+        return true;
     }
 
     /** @return array<string, mixed>|null */

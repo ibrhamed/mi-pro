@@ -2008,6 +2008,39 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
     }
 }
 
+// HORUS port P8 carry-over: carry the routes saved on the previous version of the drawing onto the current one, only on the
+// segments the two versions share in the same spot (FeederCarryOver). The plan shown is the plan written (fingerprint).
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/carry-over$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $coBack = '/orders/' . $orderId . '?tab=quantities#network-carry';
+    $coToken = is_string($_POST['_csrf_token'] ?? null) ? $_POST['_csrf_token'] : null;
+    if (!Security::verifyCsrf($coToken)) {
+        Security::flash('error', 'انتهت صلاحية رمز الحماية (CSRF). حدّث الصفحة وجرّب تاني.');
+        Helpers::redirect($coBack);
+    }
+    $order = $woRepo->findById($orderId);
+    $coReader = new DrawingReader($docRepo, $rootDir);
+    $coNow = $order === null ? null : $coReader->latestHorus($order);
+    $coPrev = ($coNow['status'] ?? '') === 'done' && is_array($coNow['data'] ?? null) ? $coReader->previousHorus($order) : null;
+    $coRepo = new \MiPro\NetworkRepository($pdo);
+    if ($coPrev === null || !$coRepo->tableExists()) {
+        Security::flash('error', 'مفيش نسخة سابقة للمخطط عليها مسارات تتنقل');
+        Helpers::redirect($coBack);
+    }
+    try {
+        $coOut = (new \MiPro\FeederCarryOver($pdo, $coRepo))->apply($orderId, $coPrev['data'], $coNow['data'],
+            is_string($_POST['fingerprint'] ?? null) ? $_POST['fingerprint'] : '', $currentUser['id']);
+        Security::flash('success', 'اتنقل ' . (int)$coOut['written'] . ' مسار من النسخة السابقة على المقاطع المطابقة، و' . count($coOut['questions']) . ' مقطع فضل سؤال للمراجع.');
+    } catch (\PDOException $e) {
+        error_log('network carry-over: ' . $e->getMessage());
+        Security::flash('error', in_array((int)($e->errorInfo[1] ?? 0), [1213, 1205, 1062], true) ? 'حد تاني بيعدّل نفس المسارات دلوقتي؛ حدّث الصفحة وجرّب تاني' : 'حصل خطأ في النقل، ومفيش حاجة اتغيرت');
+    } catch (\RuntimeException $e) {
+        Security::flash('error', $e->getMessage());
+    }
+    Helpers::redirect($coBack);
+}
+
 // HORUS port P6b (docs/horus_asbuilt_port_spec_2026-12-09.md §2.4, §4 P6): the drawing's devices, their ports and which port
 // each saved feeder route connects (EquipmentTopology on migration 040). Display / review only: nothing reaches the BOQ, so
 // an approved order allows it too. Every removal is an archive. Forms answer with a redirect to the block.
@@ -3592,6 +3625,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     // HORUS port P6a: the saved feeder routes of this drawing, their linked segments and the reader's runs not saved yet
     $networkFeeders        = null;
     $networkDevices        = null;
+    $feederCarry           = null;
     $nfRepo                = null;
     if (($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) && is_array($readerCacheData['network_summary']['runs'] ?? null)) {
         $nfSha = (string)($horusLatest['data']['source_sha'] ?? '');
@@ -3608,7 +3642,9 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
             }
         }
         foreach ($nfRoutes as $i => $r) {   // saved from an older reading of this drawing whose ends read differently now
-            $nfRoutes[$i]['older_reading'] = !isset($nfNow[(string)$r['route_key']]);
+            $nfCarried = json_decode((string)($r['proposal_json'] ?? ''), true);
+            $nfRoutes[$i]['carried_from'] = is_array($nfCarried['carried_from'] ?? null);   // carried from the previous version
+            $nfRoutes[$i]['older_reading'] = !$nfRoutes[$i]['carried_from'] && !isset($nfNow[(string)$r['route_key']]);
         }
         $networkFeeders = \MiPro\FeederLinks::feeders($nfRoutes, $nfLinks, (array)($horusLatest['data']['extraction']['observations'] ?? [])) + [
             'proposed' => array_values(array_filter(array_map(static fn($r) => is_array($r) && trim((string)($r['id'] ?? '')) !== ''
@@ -3620,6 +3656,11 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         if ($nfTopo->tableExists()) {
             $networkDevices = $nfTopo->model((int)$order['id'], $nfSha, $nfRoutes,
                 \MiPro\EquipmentTopology::readings((array)($horusLatest['data']['extraction']['observations'] ?? [])));
+        }
+        // HORUS port P8 carry-over: the previous version's routes that can move onto this one (plan only; a button carries it)
+        if ($drawingRevision !== null && $horusPrevious !== null) {
+            $feederCarry = (new \MiPro\FeederCarryOver($pdo, $nfRepo))->plan((int)$order['id'], $horusPrevious['data'], $horusLatest['data'], $drawingRevision);
+            $feederCarry = $feederCarry['feeders'] === [] ? null : $feederCarry + ['fingerprint' => \MiPro\FeederCarryOver::fingerprint($feederCarry)];
         }
     }
     $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
@@ -3673,6 +3714,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'asphaltRuns'           => $asphaltRuns,
         'networkFeeders'        => $networkFeeders,
         'networkDevices'        => $networkDevices,
+        'feederCarry'           => $feederCarry,
         'drawingRevision'       => $drawingRevision,
         'drawingSceneReady'     => ($horusLatest['status'] ?? '') === 'done',
         'olapJob'               => $olapJob,
