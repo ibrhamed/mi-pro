@@ -222,7 +222,8 @@ final class DrawingReader
         // a result read from a drawing that was since deleted is not shown
         $present = $files === [] ? [] : array_map('intval', array_column($this->docs->listByOrder((int)$order['id']), 'id'));
         foreach ($files as $file) {
-            if (str_ends_with($file, self::HORUS_SUFFIX)) {
+            // the reader's other files beside a result: <time>.horus.json, the viewer's <time>.page<N>.json (P4)
+            if (str_ends_with($file, self::HORUS_SUFFIX) || preg_match('/\.page\d+\.json$/', $file) === 1) {
                 continue;
             }
             $data = json_decode((string)file_get_contents($file), true);
@@ -232,6 +233,58 @@ final class DrawingReader
             }
         }
         return [null, null];
+    }
+
+    /**
+     * HORUS port P4 (spec §2.9): one page of the drawing the latest result read, for the order page's viewer — the page as a
+     * PNG and its colored cable paths in the reader's display coordinates (tools/drawing_reader/render_page.py). Rendered once
+     * and kept beside the result (<time>.page<N>.png / <time>.page<N>.json); nothing else is written. Show only.
+     *
+     * @param array<string, mixed> $order
+     * @return array{ok:bool, message:string, png:string, meta:array<string, mixed>|null}
+     */
+    public function pageView(array $order, int $page): array
+    {
+        $fail = static fn(string $m): array => ['ok' => false, 'message' => $m, 'png' => '', 'meta' => null];
+        [$file, $data] = $this->latestFile($order);
+        if ($file === null || $page < 1 || $page > 40) {
+            return $fail('مفيش قراءة للمخطط، أو الصفحة مش موجودة.');
+        }
+        $base = substr($file, 0, -5) . '.page' . $page;
+        [$png, $json] = [$base . '.png', $base . '.json'];
+        if (!is_file($png) || !is_file($json)) {
+            $doc = $this->docs->findById((int)$order['id'], (int)($data['mipro']['document_id'] ?? 0));
+            $python = self::pythonPath();
+            $script = $this->rootDir . '/tools/drawing_reader/render_page.py';
+            if ($doc === null || !is_file($this->docs->getFilePath($doc)) || $python === null || !is_file($script)) {
+                return $fail('ملف المخطط أو برنامج العرض مش متاح.');
+            }
+            $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+            $process = proc_open(
+                [$python, '-I', '-B', $script, $this->docs->getFilePath($doc), '--page', (string)$page, '--png', $png, '--json', $json],
+                [0 => ['file', $null, 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']],
+                $pipes
+            );
+            if (!is_resource($process)) {
+                return $fail('ما اترسمتش الصفحة.');
+            }
+            $deadline = microtime(true) + 40;
+            while (($status = proc_get_status($process))['running'] && microtime(true) < $deadline) {
+                usleep(100000);
+            }
+            if ($status['running']) {
+                proc_terminate($process);
+            }
+            proc_close($process);
+            if (!is_file($png) || !is_file($json)) {
+                return $fail('ما اترسمتش الصفحة (الصفحة مش موجودة في المخطط أو القراءة أخدت وقت طويل).');
+            }
+        }
+        $meta = json_decode((string)file_get_contents($json), true);
+        if (!is_array($meta) || ($meta['schema'] ?? '') !== 'mipro-drawing-page/1') {
+            return $fail('ملف الصفحة مش سليم.');
+        }
+        return ['ok' => true, 'message' => '', 'png' => $png, 'meta' => $meta];
     }
 
     /** @return array<string, mixed>|false|null the reader's JSON; null when it found nothing; false when it failed */

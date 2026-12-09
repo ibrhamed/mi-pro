@@ -26,6 +26,11 @@ $drawingCompareRows = $drawingCompareRows ?? [];
 // HORUS port P1: DrawingCompare::readersSideBySide — the current reader's counts next to the HORUS reader's (show only)
 /** @var array<int, array<string, mixed>> $horusReaderRows */
 $horusReaderRows = $horusReaderRows ?? [];
+// HORUS port P3: DrawingSummaryCheck::check — the drawing's summary table against its own readings (cross-check only)
+/** @var array<int, array<string, mixed>> $summaryTableCheck */
+$summaryTableCheck = $summaryTableCheck ?? [];
+// HORUS port P4: the drawing page viewer (public/assets/js/drawing-scene.js) once the new reader is done
+$drawingSceneReady = (bool)($drawingSceneReady ?? false);
 ?>
             <!-- ========================================================= -->
             <!-- FRAME 3 (RN-061): نموذج أعمال الحفريات / حساب الكميات     -->
@@ -273,6 +278,41 @@ $horusReaderRows = $horusReaderRows ?? [];
                             </div>
                         </details>
                     <?php endif; ?>
+                    <?php if ($summaryTableCheck !== []): ?>
+                        <details class="qty-fold" data-fold="summary-table-check" style="margin-top:0.75rem;">
+                            <summary>جدول المخطط مقابل عدّ المخطط (مراجعة بس، مش بيدخل الكميات)</summary>
+                            <p class="form-hint"><?= Security::e(\MiPro\DrawingSummaryCheck::NOTE) ?> الحفرية الترابية من أطوال مقاطع NG برا البرواز، والوصلات من وسوم «SP» برا البرواز (واحدة لكل مكان).</p>
+                            <div class="table-wrap">
+                                <table class="table rn040-compact-table" id="summary-table-check">
+                                    <thead>
+                                        <tr><th>صفحة</th><th>البند</th><th>جدول المخطط</th><th>عدّ المخطط</th><th>الفرق</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($summaryTableCheck as $stPage): ?>
+                                            <?php foreach ((array)($stPage['compared'] ?? []) as $stRow): ?>
+                                                <?php $stDiff = $stRow['difference'] ?? null; ?>
+                                                <tr data-summary-key="<?= Security::e((string)($stRow['kind'] ?? '') . ':' . (string)($stRow['size'] ?? '')) ?>">
+                                                    <td class="num"><?= (int)($stPage['page'] ?? 0) ?></td>
+                                                    <td><strong><?= Security::e((string)($stRow['label'] ?? '')) ?></strong> <span class="form-hint"><?= Security::e((string)($stRow['unit'] ?? '')) ?></span></td>
+                                                    <td class="num"><?= Security::e(($stRow['table_value'] ?? null) === null ? '—' : (string)$stRow['table_value']) ?></td>
+                                                    <td class="num"><?= Security::e(($stRow['drawing_value'] ?? null) === null ? '—' : (string)$stRow['drawing_value']) ?></td>
+                                                    <td>
+                                                        <?php if ($stDiff === null): ?>
+                                                            <span class="form-hint"><?= Security::e((string)($stRow['coverage'] ?? '')) ?></span>
+                                                        <?php elseif (abs((float)$stDiff) <= 0.005): ?>
+                                                            <span class="badge badge-approved">مطابق</span>
+                                                        <?php else: ?>
+                                                            <span class="badge badge-review">فرق <?= Security::e((string)$stDiff) ?></span>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
 
@@ -317,6 +357,14 @@ $horusReaderRows = $horusReaderRows ?? [];
                 $rcLv    = $rcSum['lv_ends_by_size'] ?? [];
                 $rcEnts  = $readerCacheData['entities'] ?? [];
                 ?>
+                <?php if ($drawingSceneReady): ?>
+                    <h3 class="qty-sub-title">صفحة المخطط نفسها (القارئ الجديد)</h3>
+                    <div class="sub-card" id="drawing-scene-card" style="margin-bottom:1rem;">
+                        <p class="form-hint" style="margin-top:0;">الرسم الأصلي، وفوقه خطوط الكابلات اللي القارئ لقاها، ومربع على كل وسم قراه (مقطع، ماسورة، وصلة، معدة). عرض بس، والمربعات مقترحات للمراجعة ومش كميات.</p>
+                        <div data-drawing-scene data-base="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'] . '/drawing/page/')) ?>" data-page="1"></div>
+                        <script src="<?= Security::e(Helpers::asset('js/drawing-scene.js')) ?>" defer></script>
+                    </div>
+                <?php endif; ?>
                 <h3 class="qty-sub-title">خريطة مقاطع المخطط (قراءة قارئ المخطط)</h3>
                 <div class="sub-card" id="rn056-takeoff-viewer" style="border-right:4px solid var(--sem-teal); margin-bottom:1rem;">
                     <div class="section-toolbar" style="margin-bottom:0.65rem;">

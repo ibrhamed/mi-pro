@@ -1909,6 +1909,62 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $route
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities#drawing-compare');
 }
 
+// HORUS port P4 (docs/horus_asbuilt_port_spec_2026-12-09.md §2.9): the viewer's page — GET /orders/{id}/drawing/page/{n}.png
+// (the page rendered) and .json (its cable paths + the new reader's readings on that page, display coordinates). Show only:
+// rendered once beside the latest result (DrawingReader::pageView), no BOQ line, order or table changes.
+if ($method === 'GET' && preg_match('#^/orders/([0-9]+)/drawing/page/([0-9]{1,2})\.(png|json)$#', $routePath, $m)) {
+    $orderId = (int)$m[1];
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        http_response_code(404);
+        exit;
+    }
+    set_time_limit(60);
+    $viewReader = new DrawingReader($docRepo, $rootDir);
+    $view = $viewReader->pageView($order, (int)$m[2]);
+    if ($m[3] === 'png') {
+        if (!$view['ok']) {
+            http_response_code(404);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo $view['message'];
+            exit;
+        }
+        header('Content-Type: image/png');
+        // the address carries ?v=<result> (the JSON's 'v'): a re-read is a new address, never an old cached image
+        header('Cache-Control: private, max-age=3600');
+        header('Content-Length: ' . (string)filesize($view['png']));
+        readfile($view['png']);
+        exit;
+    }
+    $viewHorus = $viewReader->latestHorus($order);
+    $viewObs = [];
+    if ($view['ok'] && ($viewHorus['status'] ?? '') === 'done') {
+        foreach ((array)($viewHorus['data']['extraction']['observations'] ?? []) as $o) {
+            if (is_array($o) && (int)($o['page'] ?? 0) === (int)$m[2] && is_array($o['bbox'] ?? null)
+                && in_array((string)($o['kind'] ?? ''), ['segment', 'pipe', 'joint', 'termination', 'hdd_mark'], true)) {
+                $viewObs[] = ['kind' => (string)$o['kind'], 'bbox' => array_map('floatval', array_slice($o['bbox'], 0, 4)),
+                    'text' => (string)($o['raw_text'] ?? ''), 'length' => $o['length'] ?? null, 'surface' => $o['surface'] ?? null,
+                    'boring' => ($o['proposal']['construction'] ?? null) === 'boring',
+                    'warnings' => array_values(array_map('strval', (array)($o['proposal']['warnings'] ?? [])))];
+            }
+        }
+        foreach ((array)($viewHorus['data']['equipment_inventory'] ?? []) as $e) {
+            if (is_array($e) && (int)($e['page'] ?? 0) === (int)$m[2] && is_array($e['bbox'] ?? null)) {
+                $viewObs[] = ['kind' => 'equipment', 'bbox' => array_map('floatval', array_slice($e['bbox'], 0, 4)),
+                    'text' => (string)($e['name'] ?? $e['type'] ?? ''), 'length' => null, 'surface' => null, 'boring' => false, 'warnings' => []];
+            }
+        }
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($view['ok']
+        ? ['ok' => true, 'page' => (int)$m[2], 'v' => substr((string)($view['meta']['source_sha'] ?? ''), 0, 12) . '-' . basename($view['png'], '.png'), 'width' => $view['meta']['width'], 'height' => $view['meta']['height'],
+            'paths' => $view['meta']['paths'], 'readings' => $viewObs,
+            'pages' => range(1, max(1, min(40, (int)($view['meta']['page_count'] ?? 1))))]
+        : ['ok' => false, 'message' => $view['message']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
 // Interactive As-Built Drawing Viewer — Proposal-Only Item Insertion (POST /orders/{id}/drawing/propose)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/propose$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
@@ -3359,7 +3415,10 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $readerCacheData       = $drawingReader->latest($order);
     $drawingCompareRows    = $readerCacheData !== null ? (new DrawingCompare())->compare($order, $boqItems, $trenchRows, $readerCacheData) : [];
     // HORUS port P1: the HORUS reader's counts beside the current reader's — show only, nothing written
-    $horusReaderRows       = $readerCacheData !== null ? DrawingCompare::readersSideBySide($order, $readerCacheData, $drawingReader->latestHorus($order)) : [];
+    $horusLatest           = $readerCacheData !== null ? $drawingReader->latestHorus($order) : null;
+    $horusReaderRows       = $readerCacheData !== null ? DrawingCompare::readersSideBySide($order, $readerCacheData, $horusLatest) : [];
+    // HORUS port P3: the drawing's summary table against the drawing's own readings (cross-check only, nothing written)
+    $summaryTableCheck     = \MiPro\DrawingSummaryCheck::check(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
 
     $renderPage('orders/show', [
         'pageTitle'             => 'أمر عمل #' . $order['wo_number'],
@@ -3405,6 +3464,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'readerCacheData'       => $readerCacheData,
         'drawingCompareRows'    => $drawingCompareRows,
         'horusReaderRows'       => $horusReaderRows,
+        'summaryTableCheck'     => $summaryTableCheck,
+        'drawingSceneReady'     => ($horusLatest['status'] ?? '') === 'done',
         'olapJob'               => $olapJob,
         'olapOfficial'          => $olapOfficial,
         'typeScenario'          => $typeScenario,

@@ -93,7 +93,7 @@ def main(argv):
             return 1
         started = time.monotonic()
         try:
-            out = horus_run(raw)['extraction']
+            out = horus_run(raw, owner_key=False)['extraction']   # the copied HORUS reader alone (P2 layer off)
             extracted = [r for r in out['observations'] if r['kind'] == 'segment']
             error = None
         except Exception as failure:  # a drawing the reader cannot read scores every confirmed reading as missed

@@ -3911,8 +3911,92 @@ $a2Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck);
 assertTrue($a2Page['code'] === 200 && str_contains($a2Page['body'], 'id="drawing-compare-table"') && str_contains($a2Page['body'], 'data-compare-key="cable_300"')
     && str_contains($a2Page['body'], '/orders/172/drawing/read'),
     'quantities tab of 172 shows the comparison with the table rows and the read button');
+// P4 (spec §2.9): the viewer's page of the drawing 172's result read — page 1 rendered as a PNG and its cable paths in the
+// page's own coordinates (render_page.py, kept beside the result); a page the drawing does not have is a plain 404 / ok false;
+// none of it changes a BOQ line, count, trench row, order or document
+$p4Json = hReq($baseUrl . '/orders/172/drawing/page/1.json', $a2Ck, null, [], 60);
+$p4Data = json_decode($p4Json['body'], true);
+assertTrue($p4Json['code'] === 200 && ($p4Data['ok'] ?? false) === true && (float)($p4Data['width'] ?? 0) > 1000 && (float)($p4Data['height'] ?? 0) > 800
+    && count((array)($p4Data['paths'] ?? [])) > 100 && ($p4Data['pages'] ?? null) === range(1, 7),
+    'P4 viewer page 1 of 172: width x height of the page and its colored cable paths (' . substr($p4Json['body'], 0, 160) . ')');
+$p4Png = hReq($baseUrl . '/orders/172/drawing/page/1.png', $a2Ck, null, [], 60);
+assertTrue($p4Png['code'] === 200 && str_starts_with($p4Png['body'], "\x89PNG") && stripos($p4Png['headers'], 'image/png') !== false,
+    'P4 viewer page 1 of 172 is served as a PNG (' . $p4Png['code'] . ')');
+$p4Missing = hReq($baseUrl . '/orders/172/drawing/page/99.png', $a2Ck, null, [], 60);
+$p4MissingJson = json_decode(hReq($baseUrl . '/orders/172/drawing/page/99.json', $a2Ck, null, [], 60)['body'], true);
+assertTrue($p4Missing['code'] === 404 && ($p4MissingJson['ok'] ?? null) === false,
+    'P4 a page the drawing does not have: 404 / ok false, no image (' . $p4Missing['code'] . ')');
+assertTrue($a2Sig() === $a2Before, 'P4 viewer pages change no BOQ line, drawing count, trench row, order or document');
+assertTrue(is_file($root . '/public/assets/js/drawing-scene.js'), 'P4 the viewer script is served from public/assets/js');
+// P5 (spec §2.3, §4 P5): an unknown cable end looks in the copied symbol inventory first — on 172 it holds 32 cabinet /
+// panel frames and 9 stations (RN-047 acceptance: 32 cabinets, 9 stations) and decides most symbol ends, while the RN-038
+// counts stay: 300 = 62 (33 substation + 29 cabinet) + 2 open, 185 = 20, 70 = 11
+$p5Files = array_values(array_filter(glob($root . '/storage/uploads/wo_172/drawing_reader/*.json') ?: [],
+    static fn(string $f): bool => !str_ends_with($f, '.horus.json') && preg_match('/\.page\d+\.json$/', $f) !== 1));
+rsort($p5Files);
+$p5 = $p5Files === [] ? [] : (json_decode((string)file_get_contents($p5Files[0]), true) ?: []);
+$p5Sum = $p5['network_summary'] ?? [];
+$p5Src = [];
+foreach ((array)($p5Sum['runs'] ?? []) as $run) {
+    foreach (['from_source', 'to_source'] as $k) {
+        $p5Src[(string)($run[$k] ?? '')] = ($p5Src[(string)($run[$k] ?? '')] ?? 0) + 1;
+    }
+}
+$p5Lv = $p5Sum['lv_ends_by_size'] ?? [];
+assertTrue(($p5Sum['nodes']['inventory_by_type'] ?? null) == ['cabinet_or_service_panel' => 32, 'station' => 9]
+    && ($p5Src['xc_inventory'] ?? 0) >= 40 && ($p5Lv['4x300']['terminations_rn038'] ?? null) === 62 && ($p5Lv['4x300']['unconnected_customer_ends'] ?? null) === 2
+    && ($p5Lv['4x300']['substation_ends'] ?? null) === 33 && ($p5Lv['4x300']['cabinet_ends'] ?? null) === 29
+    && ($p5Lv['4x185']['terminations_rn038'] ?? null) === 20 && ($p5Lv['4x70']['terminations_rn038'] ?? null) === 11,
+    'P5 on 172: inventory 32 cabinet frames + 9 stations decides the symbol ends first; 300 = 62 (33 + 29) + 2 open, 185 = 20, 70 = 11 (' . json_encode([$p5Sum['nodes']['inventory_by_type'] ?? null, $p5Src]) . ')');
 @unlink($a2Ck);
 echo "PASS [Suite AW2 - drawing reader from the order page]: table lengths read on 172 and 16, compare only, no data change.\n";
+// P2 (docs/horus_asbuilt_port_spec_2026-12-09.md §4 P2): the owner key's marks on a made-up drawing — «AS25» / «I6» /
+// «AS 12» in the key's order, «P5X9» = 5 pipes x 9 m, «HDD» marks the nearest run boring, «AS3+1» = 3 m + 1 m joint
+// allowance; «3+1AS» (drawings' order) keeps the review; a «T1» off every route and a «NG13» in a framed table read nothing
+$p2Out = [];
+exec(escapeshellarg((string)\MiPro\DrawingReader::pythonPath()) . ' -I -B ' . escapeshellarg($root . '/tools/drawing_reader/test_key_marks.py'), $p2Out, $p2Code);
+assertTrue($p2Code === 0 && str_contains(implode('', $p2Out), '"ok": true'), 'P2 owner key marks: AS25, I6, AS 12, P5X9 (5 x 9, HDD = boring), AS3+1 (3 + 1), 3+1AS kept for review, T1 / table NG13 not read (' . implode(' ', $p2Out) . ')');
+echo "PASS [Suite P2 - owner key marks in the new reader]: key order, pipes, HDD and the +1 joint allowance read as proposals only.\n";
+// P3 (spec §2.8, §4 P3): the summary table read from the frame words (HORUS DrawingFrameMaskTest fixtures: 262089911 FINAL
+// rotated, L.T-262084799 horizontal with split columns), then checked against the page's own readings outside the frame
+$p3Frame = [
+    [684, 1080, 698, 1116, 'PAGE-'], [684, 1119, 698, 1126, '2'], [674, 1071, 681, 1096, 'التاريخ'], [667, 1070, 674, 1097, '30-07-2026'],
+    [654, 1146, 662, 1163, 'أمرالعم'], [643, 1166, 651, 1177, 'الموق'], [630, 1153, 638, 1167, 'المحط'], [654, 1107, 661, 1135, '262089911'],
+    [648, 1006, 657, 1025, '70LT'], [639, 1011, 647, 1021, '276'], [648, 956, 657, 978, '185LT'], [639, 955, 647, 965, '760'],
+    [648, 911, 657, 934, '300LT'], [639, 917, 647, 932, '8192'], [648, 887, 657, 899, '500'], [639, 888, 646, 902, '6818'],
+    [668, 1038, 678, 1063, 'حفري'], [673, 1002, 683, 1026, 'رابي'], [663, 1008, 672, 1024, '7904'],
+    [673, 968, 682, 978, 'SP'], [663, 970, 671, 992, '19-500'], [644, 1040, 653, 1060, 'تمدي'],
+    [627, 944, 633, 962, 'SQMM'], [627, 934, 633, 943, '500'], [619, 942, 625, 960, 'SQMM'], [619, 931, 625, 940, '300'],
+    [627, 1045, 633, 1063, 'SQMM'], [627, 1033, 633, 1042, '185'], [619, 1045, 625, 1063, 'SQMM'], [619, 1033, 625, 1039, '70'],
+];
+$p3Zone = [615.0, 883.0, 702.0, 1181.0];
+$p3Table = array_column(\MiPro\DrawingSummaryCheck::table($p3Frame, [$p3Zone]), 'table_value', 'label');
+assertTrue($p3Table == ['70LT' => 276, '185LT' => 760, '300LT' => 8192, '500' => 6818, 'حفرية ترابي' => 7904, 'SP 500' => 19],
+    'P3 summary table on 262089911: 70LT 276 · 185LT 760 · 300LT 8192 · 500 6818 · ترابي 7904 · SP 500 19; legend sizes beside SQMM are not rows (' . json_encode($p3Table, JSON_UNESCAPED_UNICODE) . ')');
+$p3Split = array_column(\MiPro\DrawingSummaryCheck::table([
+    [281, 754, 303, 765, '70LT'], [208, 753, 235, 764, '185LT'], [130, 754, 157, 765, '300LT'], [55, 753, 70, 764, '500'],
+    [254, 722, 270, 734, 'رابي'], [270, 722, 280, 734, 'ѧѧѧѧ'], [280, 722, 283, 734, 'ت'], [263, 735, 278, 746, '180'], [221, 735, 226, 746, '2'], [216, 724, 237, 736, 'بلاط'],
+    [108, 764, 113, 776, '4'], [135, 764, 150, 776, '182'], [160, 764, 175, 776, '186'],
+], [[25.0, 718.0, 374.0, 834.0]]), 'table_value', 'label');
+assertTrue(array_key_exists('300LT', $p3Split) && $p3Split['300LT'] === null && ($p3Split['حفرية ترابي'] ?? null) === 180.0 && count($p3Split) === 2,
+    'P3 horizontal table: «تـــرابي» split by strokes reads 180; 300LT over three numbers is unreadable (null), never guessed (' . json_encode($p3Split, JSON_UNESCAPED_UNICODE) . ')');
+$p3Seg = static fn(string $len, string $surface, array $box): array => ['page' => 1, 'kind' => 'segment', 'length' => $len, 'surface' => $surface, 'bbox' => $box];
+$p3Check = \MiPro\DrawingSummaryCheck::check(['frames' => [['page' => 1, 'zones' => [$p3Zone], 'words' => $p3Frame]],
+    'accessory_insert' => [3, 4],
+    'extraction' => ['observations' => [
+        $p3Seg('7000', 'NG', [100, 100, 120, 108]), $p3Seg('904', 'NG', [200, 100, 220, 108]), $p3Seg('50', 'AS', [300, 100, 320, 108]),
+        ['page' => 1, 'kind' => 'joint', 'bbox' => [400, 100, 410, 108]], ['page' => 1, 'kind' => 'joint', 'bbox' => [500, 100, 510, 108]],
+        ['page' => 1, 'kind' => 'joint', 'bbox' => [501, 100, 511, 108]],                    // same location: not inserted
+        $p3Seg('999', 'NG', [650, 1000, 660, 1008]),                                          // inside the frame: metadata
+    ]]]);
+$p3By = [];
+foreach ($p3Check[0]['compared'] ?? [] as $r) {
+    $p3By[$r['label']] = [$r['table_value'], $r['drawing_value'], $r['difference']];
+}
+assertTrue(count($p3Check) === 1 && ($p3By['حفرية ترابي'] ?? null) === [7904.0, 7904.0, 0.0] && ($p3By['SP 500'] ?? null) === [19.0, 2.0, -17.0]
+    && ($p3By['300LT'] ?? null) === [8192.0, null, null] && ($p3Check[0]['differences'] ?? null) === 1,
+    'P3 check: NG outside the frame 7,000 + 904 = 7,904 matches; 2 joints (one per location) vs SP 19 = a difference; cable sizes show coverage, no difference (' . json_encode($p3By, JSON_UNESCAPED_UNICODE) . ')');
+echo "PASS [Suite P3 - drawing summary table vs the drawing's own count]: HORUS fixtures read, NG trench and SP joints checked, cable sizes coverage only.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AX: an archived smart suggestion is a rejection — «إعداد المقايسة التلقائي» never stages it again

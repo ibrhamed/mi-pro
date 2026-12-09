@@ -259,8 +259,13 @@ final class DrawingCompare
         foreach ($pipes as $r) {
             $pipeTotal += (float)($r['proposal']['pipe_total'] ?? 0);
         }
+        // P2: «HDD» from the owner's key marks the nearest run boring (a proposal), or stays unplaced for review
+        $boring = count(array_filter($obs, static fn($r): bool => is_array($r) && ($r['proposal']['construction'] ?? null) === 'boring'));
         $add('pipes', 'مواسير (وسوم)', null, 'ما بيقراش المواسير',
-            (float)count($pipes), $pipes === [] ? '' : 'إجمالي ' . self::fmt(round($pipeTotal, 3)) . ' م (الطول × العدد)');
+            (float)count($pipes), implode(' · ', array_filter([
+                $pipes === [] ? '' : 'إجمالي ' . self::fmt(round($pipeTotal, 3)) . ' م (الطول × العدد)',
+                $boring > 0 ? $boring . ' حفر أفقي HDD (مقترح)' : '',
+            ], static fn(string $v): bool => $v !== '')));
 
         // joints: the current reader's summary-table kits vs HORUS SP labels near a cable
         $joints = $of('joint');

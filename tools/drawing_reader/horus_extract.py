@@ -4,7 +4,8 @@
 """HORUS as-built reader for MI PRO — show only.
 
 Runs xc.asbuilt.extract (the HORUS pymupdf reader) on one drawing PDF and prints, as JSON:
-  extraction          the reader's output, byte-for-byte the HORUS shape (observations, metadata_readings, pages, ...)
+  extraction          the reader's output in the HORUS shape (observations, metadata_readings, pages, ...); with the owner
+                      key layer on (default) it also holds the key's rows (method 'owner_key_order', proposal.key_rule)
   accessory_insert    indexes of the pipe/joint/termination observations HORUS would insert (asbuilt_extract.run)
   reader              accessory_reader.VERSION
   equipment_inventory xc.equipment_inventory.detect per read page (HORUS reads it per page the same way); every row keeps
@@ -30,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 SCHEMA = 'horus-xc-extract/1'
 
 
-def run(raw, pages=None):
+def run(raw, pages=None, owner_key=True):
     sys.path.insert(0, str(HERE))
     import xc
     # the committed reader data only (HORUS AsbuiltGolden BLIND_DATA); windows_ocr.ps1 keeps xc's own default path
@@ -43,20 +44,45 @@ def run(raw, pages=None):
     from xc.route_contacts import terminals
     import hashlib
     out = extract(raw, pages)
+    sha = hashlib.sha256(raw).hexdigest()
+    doc = page_document(raw)
+    # P2: the owner key's marks (key order «AS25» / «P5X9», «HDD», the «+1» joint allowance) — key_marks.py. Off for the
+    # parity measure (horus_golden.py: owner_key=False), so the golden keeps measuring the copied HORUS reader alone.
+    import key_marks
+    from xc.asbuilt import geometry
+    from xc.asbuilt_segments import source_id
+    from xc.drawing_layout import regions
+    key_pages = {p['page']: doc[p['page'] - 1] for p in out['pages']}
+    page_words = {n: pg.get_text('words') for n, pg in key_pages.items()}
+    page_zones = {n: regions(pg) for n, pg in key_pages.items()}
+    page_paths = {n: [{'id': str(i), 'color': c, 'points': [a, b]} for i, (a, b, c) in enumerate(edges(pg, sha))]
+                  for n, pg in key_pages.items()}
+    key_summary = key_marks.apply(out['observations'], page_words, page_zones,
+                                  {n: geometry(pg, sha) for n, pg in key_pages.items()},
+                                  lambda page_no, kind, box, text: source_id(sha, page_no, kind, box, text),
+                                  {n: terminals(paths) for n, paths in page_paths.items()}) if owner_key else None
+    # P3: the sheet frame (title block, legend, summary table: drawing_layout's 'drawing_frame_anchor_cluster') and the
+    # words inside it, per page — src/DrawingSummaryCheck.php reads the summary table from them (HORUS SourceDrawingPage
+    # 'excluded_regions' + 'words'); only the frame's words, never the whole page
+    from xc.drawing_layout import inside
+    frames = []
+    for n in sorted(key_pages):
+        zones = [z['bbox'] for z in page_zones[n] if z.get('reason') == 'drawing_frame_anchor_cluster']
+        words = [[round(float(v), 3) for v in w[:4]] + [str(w[4])] for w in page_words[n]
+                 if any(inside(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), z) for z in zones)]
+        frames.append({'page': n, 'zones': [[round(float(v), 3) for v in z] for z in zones], 'words': words})
     # asbuilt_extract.run: the accessory rows HORUS inserts (one per location)
     kept, insert = [], []
     for i, r in enumerate(out['observations']):
         if r['kind'] in ('pipe', 'joint', 'termination') and not any(same_location(r, x) for x in kept):
             kept.append(r)
             insert.append(i)
-    sha = hashlib.sha256(raw).hexdigest()
     inventory, ends = [], []
-    doc = page_document(raw)
     for p in out['pages']:
         page = doc[p['page'] - 1]
         rows = detect(page, sha, p['page'])
         inventory.extend(rows)
-        paths = [{'id': str(i), 'color': color, 'points': [a, b]} for i, (a, b, color) in enumerate(edges(page, sha))]
+        paths = page_paths[p['page']]
         boxes = [(r['type'], box) for r in rows for box in (r.get('symbol_boxes') or [r['bbox']])]
         by_kind = {}
         for x, y in terminals(paths):
@@ -64,7 +90,8 @@ def run(raw, pages=None):
             by_kind[kind] = by_kind.get(kind, 0) + 1
         ends.append({'page': p['page'], 'total': sum(by_kind.values()), 'by_symbol': by_kind})
     return {'schema': SCHEMA, 'reader': VERSION, 'source_sha': sha, 'extraction': out, 'accessory_insert': insert,
-            'equipment_inventory': inventory, 'cable_ends': ends}
+            'equipment_inventory': inventory, 'cable_ends': ends, 'owner_key': key_summary,
+            'frames': frames}
 
 
 def main(argv):

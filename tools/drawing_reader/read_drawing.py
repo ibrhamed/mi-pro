@@ -113,6 +113,37 @@ def _rect_dist(px: float, py: float, rect) -> float:
     return math.hypot(dx, dy)
 
 
+# P5 (docs/horus_asbuilt_port_spec_2026-12-09.md §2.3, §4 P5): the copied HORUS symbol inventory decides an unknown end
+# first. Its types -> the end kinds of classify_end_kind; an unclassified symbol is no type, so the end stays unknown.
+INVENTORY_KIND = {"station": "substation", "pole_mounted_transformer": "substation", "rmu": "rmu", "cabinet": "cabinet",
+                  "service_panel": "cabinet", "cabinet_or_service_panel": "cabinet"}
+INVENTORY_REACH = 1.0  # pt, as the pillar check (RN-047: < 1.0)
+
+
+def _xc_inventory(pdf_bytes: bytes, sha: str, page_no: int, pdf_page, cache: dict) -> list[dict]:
+    """xc.equipment_inventory.detect on the page, its boxes turned back from xc's display coordinates (xc.asbuilt.page_document
+    removes the rotation) to this page's own coordinates (pdf_page.derotation_matrix), where pg.to_page puts the run ends.
+    Any failure gives [] (the line-width detector then decides alone) and is noted in cache['error']."""
+    try:
+        if "doc" not in cache:
+            here = str(Path(__file__).resolve().parent)
+            if here not in sys.path:
+                sys.path.insert(0, here)
+            import xc
+            xc.DATA.update({"cable_palette.json": str(Path(here) / "data" / "cable_palette.json"),
+                            "drawing_symbol_rules.json": str(Path(here) / "data" / "drawing_symbol_rules.json")})
+            from xc.asbuilt import page_document
+            cache["doc"] = page_document(pdf_bytes)
+        from xc.equipment_inventory import detect
+        rows = detect(cache["doc"][page_no - 1], sha, page_no)
+    except Exception as e:  # noqa: BLE001 - the inventory is an aid; the reader must not fail on it
+        cache["error"] = type(e).__name__ + ": " + str(e)[:200]
+        return []
+    m = pdf_page.derotation_matrix
+    return [{"type": str(r.get("type") or ""), "name": str(r.get("name") or "") if r.get("type_confirmed") else "",
+             "boxes": [pymupdf.Rect(b) * m for b in (r.get("symbol_boxes") or [r["bbox"]])]} for r in rows]
+
+
 def _detect_vector_symbols(pdf_page, pg) -> dict:
     """Post-engine vector symbol detector (RN-047, adapted from prototype_172).
 
@@ -425,6 +456,8 @@ def read_drawing(pdf_path: Path, pages_arg: str = "all", wo_override: str | None
         total_sp_dots = 0
         total_length_m = 0.0
         surface_totals: dict[str, float] = {}
+        xc_cache: dict = {}
+        inventory_rows: list[dict] = []
 
         for page_no in sorted(selected_pages):
             if length_table is None:
@@ -440,6 +473,7 @@ def read_drawing(pdf_path: Path, pages_arg: str = "all", wo_override: str | None
             chain_pts_map: dict[int, list[tuple[float, float]]] = {}
             symbols = {"pillars": [], "sub_boxes": [], "sp_dots": []}
             pg = None
+            inventory: list[dict] = []
             if net.get("printed"):
                 pdf_page = doc[page_no - 1]
                 pg = network.Page(pdf_page)
@@ -464,6 +498,8 @@ def read_drawing(pdf_path: Path, pages_arg: str = "all", wo_override: str | None
                         total_cabinets_text += 1
 
                 symbols = _detect_vector_symbols(pdf_page, pg)
+                inventory = _xc_inventory(pdf_bytes, doc_hash, page_no, pdf_page, xc_cache)
+                inventory_rows.extend({"page": page_no, "type": r["type"], "name": r["name"]} for r in inventory)
                 total_cabinets_vector += len(symbols["pillars"])
                 total_sp_dots += len(symbols["sp_dots"])
 
@@ -510,6 +546,13 @@ def read_drawing(pdf_path: Path, pages_arg: str = "all", wo_override: str | None
                 if kind == "unknown" and pg is not None and isinstance(end_obj, dict) and end_obj.get("point"):
                     pt_disp = end_obj["point"]
                     pt_pg = pg.to_page(pt_disp[0], pt_disp[1])
+                    # P5 (horus_asbuilt_port_spec §2.3, §4 P5): the end touching a symbol of the copied HORUS inventory first
+                    # (xc.equipment_inventory.detect: cabinet / panel frames, stations, PMT); the line-width detector below
+                    # stays the fallback. An unclassified symbol or no symbol keeps the end unknown (owner rule).
+                    hit = next((row for row in inventory for b in row["boxes"]
+                                if _rect_dist(pt_pg.x, pt_pg.y, b) < INVENTORY_REACH), None)
+                    if hit is not None and INVENTORY_KIND.get(hit["type"]):
+                        return hit["name"] or INVENTORY_KIND[hit["type"]].upper(), INVENTORY_KIND[hit["type"]], "xc_inventory"
                     # Check substation vector boxes first (RN-047 / prototype_172)
                     best_sub = min(
                         symbols["sub_boxes"],
@@ -721,6 +764,10 @@ def read_drawing(pdf_path: Path, pages_arg: str = "all", wo_override: str | None
                 "sp_dots_confidence": "C",
                 "joints_500": total_joints_500,
                 "terminations_500": total_terms_500,
+                # P5: the copied HORUS symbol inventory, by type (ends touching one are resolved from it first)
+                "inventory_by_type": {t: sum(1 for r in inventory_rows if r["type"] == t)
+                                      for t in sorted({r["type"] for r in inventory_rows})},
+                "inventory_error": xc_cache.get("error"),
             },
             "pages": pages_meta,
             "runs": all_runs,
