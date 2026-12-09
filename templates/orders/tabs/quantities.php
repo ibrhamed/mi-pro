@@ -23,6 +23,9 @@ $typeScenario = $typeScenario ?? null;
 /** @var array<int, array<string, mixed>> $drawingCompareRows */
 $readerCacheData = $readerCacheData ?? null;
 $drawingCompareRows = $drawingCompareRows ?? [];
+// RN-038 / V-43: DrawingCompare::networkEnds — the LV terminations on the drawing's network of ends (info, show only)
+/** @var array<string, mixed>|null $networkEndsInfo */
+$networkEndsInfo = $networkEndsInfo ?? null;
 // HORUS port P1: DrawingCompare::readersSideBySide — the current reader's counts next to the HORUS reader's (show only)
 /** @var array<int, array<string, mixed>> $horusReaderRows */
 $horusReaderRows = $horusReaderRows ?? [];
@@ -228,6 +231,17 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                                     <?php endforeach; ?>
                                 </tbody>
                             </table>
+                        </div>
+                    <?php endif; ?>
+                    <?php if (is_array($networkEndsInfo) && ($networkEndsInfo['lines'] ?? []) !== []): ?>
+                        <div class="alert alert-info" id="network-ends-v43" style="margin-top:0.75rem;">
+                            <strong><?= Security::e((string)$networkEndsInfo['rule_id']) ?> — نهايات الجهد المنخفض من شبكة المخطط (الأطراف الموصّلة بس)</strong>
+                            <span class="form-hint" style="display:block;">معلومة للمراجعة بس — ما بتمنعش الاعتماد وما بتغيّرش المقايسة.</span>
+                            <ul style="margin:0.35rem 0 0;">
+                                <?php foreach ((array)$networkEndsInfo['lines'] as $neLine): ?>
+                                    <li><?= Security::e((string)$neLine) ?></li>
+                                <?php endforeach; ?>
+                            </ul>
                         </div>
                     <?php endif; ?>
                     <?php if ($horusReaderRows !== []): ?>

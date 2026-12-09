@@ -165,6 +165,97 @@ final class DrawingCompare
         return $n !== null && $n > 0 ? $n : null;
     }
 
+    /** V-43 (RN-038 §التطبيق 2, registered by migration 042 — RuleRegistry is the one definition). */
+    public const RULE_NETWORK_ENDS = 'V-43';
+    /** RN-038 §التطبيق 2: the owner's wording of the excluded subscriber end. */
+    public const SUBSCRIBER_END_NOTE = 'نهاية طرف المشترك مستبعدة — تُصرف على أمر تركيب العدادات';
+
+    /**
+     * V-43 (info, never blocks, writes nothing): the LV terminations on the drawing's network of ends — the connected ends
+     * only (D-02 on the network, TrenchCalcEngine::lvTerminationsFromNetwork) — beside the BOQ lines 305010301 / 305010302:
+     *   - the 70 / 185 subscriber ends: excluded, listed with the owner's note (RN-038 — the meters order bills them);
+     *   - the 300 ends on no equipment: class B, neither counted nor dropped; the BOQ is «في المدى» between the connected
+     *     ends and connected + unresolved, so a person confirms those ends on the drawing.
+     * Per code: match (= connected, nothing unresolved) / range (inside connected .. connected + unresolved) / diff / no_boq /
+     * not_read. Null when the order has no reader result, or the reader read no LV size.
+     *
+     * @param array<string, mixed>             $order
+     * @param array<string, mixed>|null        $readerCache DrawingReader::latest
+     * @param array<int, array<string, mixed>> $boqLines    the order's wo_boq_items rows
+     * @return array{rule_id:string, severity:string, lines:list<string>, codes:array<string, array{min:?int, max:?int, boq:?float, status:string}>}|null
+     */
+    public static function networkEnds(array $order, ?array $readerCache, array $boqLines): ?array
+    {
+        [$summary] = self::summaryOf($order, $readerCache);
+        $net = is_array($summary['lv_ends_by_size'] ?? null) ? TrenchCalcEngine::lvTerminationsFromNetwork($summary['lv_ends_by_size']) : null;
+        if ($net === null) {
+            return null;
+        }
+        $boq = [];
+        foreach ($boqLines as $b) {
+            $code = trim((string)($b['item_code'] ?? ''));
+            if ($code === '305010301' || $code === '305010302') {
+                $boq[$code] = round(($boq[$code] ?? 0.0) + (float)($b['quantity'] ?? 0), 3);
+            }
+        }
+        $statusOf = static function (?int $min, int $unresolved, ?float $q): array {
+            $max = $min === null ? null : $min + $unresolved;
+            $status = match (true) {
+                $min === null => 'not_read',
+                $q === null => 'no_boq',
+                abs($q - $min) < 0.0005 && $unresolved === 0 => 'match',
+                $q >= $min - 0.0005 && $q <= $max + 0.0005 => 'range',
+                default => 'diff',
+            };
+            return ['min' => $min, 'max' => $max, 'boq' => $q, 'status' => $status];
+        };
+        $codes = [
+            '305010301' => $statusOf($net['305010301'], 0, $boq['305010301'] ?? null),
+            '305010302' => $statusOf($net['305010302'], $net['unresolved_300'], $boq['305010302'] ?? null),
+        ];
+        $verdict = static fn(array $c): string => match ($c['status']) {
+            'match' => 'مطابق',
+            'range' => 'في المدى — راجع الأطراف اللي من غير معدة على الرسم',
+            'diff' => 'مختلف عن الأطراف الموصّلة',
+            'no_boq' => 'مفيش بند في المقايسة',
+            default => self::NOT_READ_NOTE,
+        };
+        $boqText = static fn(array $c): string => $c['boq'] === null ? '—' : self::fmt($c['boq']);
+        $lines = [];
+        $service = array_intersect_key($net['sizes'], array_flip(TrenchCalcEngine::NETWORK_SERVICE_SIZES));
+        if ($net['subscriber_ends'] > 0) {
+            $parts = [];
+            foreach ($service as $size => $s) {
+                if ($s['open'] > 0) {
+                    $parts[] = $size . ' = ' . $s['open'];
+                }
+            }
+            $lines[] = self::SUBSCRIBER_END_NOTE . ': ' . implode(' · ', $parts) . ' (' . $net['subscriber_ends'] . ' طرف، RN-038)';
+        }
+        if ($service !== []) {
+            $parts = [];
+            foreach ($service as $size => $s) {
+                $parts[] = $size . ' ' . $s['connected'] . ($s['runs'] !== null ? ' من ' . $s['runs'] . ' كابل' : '');
+            }
+            $c = $codes['305010301'];
+            $lines[] = '305010301: الأطراف الموصّلة على الشبكة = ' . $c['min'] . ' (' . implode(' · ', $parts) . ') · المقايسة = ' . $boqText($c) . ' — ' . $verdict($c);
+        }
+        $feeder = $net['sizes'][TrenchCalcEngine::NETWORK_FEEDER_SIZE] ?? null;
+        if ($feeder !== null) {
+            $c = $codes['305010302'];
+            $kinds = array_filter(['محطة' => $feeder['substation'], 'كبينة' => $feeder['cabinet']], static fn(?int $v): bool => $v !== null);
+            $line = '305010302: الأطراف الموصّلة = ' . $feeder['connected']
+                . ($kinds === [] ? '' : ' (' . implode(' · ', array_map(static fn(string $k, int $v): string => $k . ' ' . $v, array_keys($kinds), $kinds)) . ')')
+                . ($feeder['runs'] !== null ? ' من ' . $feeder['runs'] . ' مغذي 300' : '');
+            if ($net['unresolved_300'] > 0) {
+                $line .= '، و' . $net['unresolved_300'] . ' طرف من غير معدة على الرسم (B، محتاج تأكيد: ما اتحسبش وما اتشالش) ⇒ المتوقع '
+                    . $c['min'] . '–' . $c['max'];
+            }
+            $lines[] = $line . ' · المقايسة = ' . $boqText($c) . ' — ' . $verdict($c);
+        }
+        return ['rule_id' => self::RULE_NETWORK_ENDS, 'severity' => 'info', 'lines' => $lines, 'codes' => $codes];
+    }
+
     /**
      * AG-5: the drawing state for the review tab's «أعداد من المخطط» — the SAME reader result the excavation tab shows
      * (DrawingReader::latest), so the review tab never says «not imported» while the drawing was read. Display only:

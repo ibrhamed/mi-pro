@@ -3631,6 +3631,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $drawingReader         = new DrawingReader($docRepo, $rootDir);
     $readerCacheData       = $drawingReader->latest($order);
     $drawingCompareRows    = $readerCacheData !== null ? (new DrawingCompare())->compare($order, $boqItems, $trenchRows, $readerCacheData) : [];
+    // RN-038 / V-43: the LV terminations on the drawing's network of ends (the connected ends only) — info, read only
+    $networkEndsInfo       = $readerCacheData !== null ? DrawingCompare::networkEnds($order, $readerCacheData, $boqItems) : null;
     // HORUS port P1: the HORUS reader's counts beside the current reader's — show only, nothing written
     $horusLatest           = $readerCacheData !== null ? $drawingReader->latestHorus($order) : null;
     $horusReaderRows       = $readerCacheData !== null ? DrawingCompare::readersSideBySide($order, $readerCacheData, $horusLatest) : [];
@@ -3747,6 +3749,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'rn061Markers'          => OrderFrameChecks::templateMarkers($frameChecksResult),
         'readerCacheData'       => $readerCacheData,
         'drawingCompareRows'    => $drawingCompareRows,
+        'networkEndsInfo'       => $networkEndsInfo,
         'horusReaderRows'       => $horusReaderRows,
         'summaryTableCheck'     => $summaryTableCheck,
         'asphaltRuns'           => $asphaltRuns,

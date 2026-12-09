@@ -9297,13 +9297,59 @@ assertTrue($bpWriters === [] && !preg_match("/Security::e\(\(string\)\(?\\$(mat|
     'material descriptions: no code writes «مادة مستخرجة من …» (' . implode(', ', $bpWriters) . ') and the materials tab / printout read MaterialCatalog::descriptionOf only');
 echo "PASS [Suite BP - material descriptions from the catalog (057)]: no system-written description left or written, the catalog text on every screen.\n";
 
+// -------------------------------------------------------------------------
+// SUITE BQ: RN-038 — the LV terminations on the drawing's network of ends (the connected ends only, MASTER_PROMPT §4-أ
+// step 5) and V-43 (migration 042). The network is the drawing reader's lv_ends_by_size (read_drawing.py carries the
+// prototype's cabinet detector, RN-047 — no other extractor); 040's wo_network_nodes stay the person's confirmations.
+// Order 172 (262089911, drawing 66): 70 = 11, 185 = 20 (the subscriber ends excluded), 300 = 62 connected (33 station +
+// 29 cabinet) + 2 ends on no equipment (B: neither counted nor dropped). Info only: nothing written, no money.
+// -------------------------------------------------------------------------
+$bqLv = [
+    '4x70'  => ['runs' => 11, 'service_labels' => 11, 'total_ends' => 22, 'connected_equipment_ends' => 11, 'terminations_rn038' => 11, 'unconnected_customer_ends' => 11],
+    '4x300' => ['runs' => 32, 'total_ends' => 64, 'connected_equipment_ends' => 62, 'terminations_rn038' => 62, 'unconnected_customer_ends' => 2, 'substation_ends' => 33, 'cabinet_ends' => 29],
+    '4x185' => ['runs' => 20, 'total_ends' => 40, 'connected_equipment_ends' => 20, 'terminations_rn038' => 20, 'unconnected_customer_ends' => 20, 'substation_ends' => 0, 'cabinet_ends' => 20],
+];
+$bqNet = \MiPro\TrenchCalcEngine::lvTerminationsFromNetwork($bqLv);
+$bqOnly300 = \MiPro\TrenchCalcEngine::lvTerminationsFromNetwork(['4x300' => $bqLv['4x300'], '4x70' => ['runs' => 3]]);
+assertTrue(is_array($bqNet) && $bqNet['305010301'] === 31 && $bqNet['305010302'] === 62 && $bqNet['subscriber_ends'] === 31 && $bqNet['unresolved_300'] === 2
+    && $bqNet['sizes']['4x300']['substation'] === 33 && $bqNet['sizes']['4x300']['cabinet'] === 29
+    && \MiPro\TrenchCalcEngine::lvTerminationsFromNetwork([]) === null
+    && is_array($bqOnly300) && $bqOnly300['305010301'] === null && $bqOnly300['305010302'] === 62 && $bqOnly300['subscriber_ends'] === 0,
+    'RN-038 D-02 on the network: 172 → 305010301 = 11 + 20 connected (31 subscriber ends excluded), 305010302 = 62 connected + 2 unresolved (B); a size not read stays null, never 0 (' . json_encode($bqNet) . ')');
+
+$bqCache = ['schema' => \MiPro\DrawingCompare::SCHEMA, 'identity' => ['work_order' => '262089911'], 'network_summary' => ['lv_ends_by_size' => $bqLv]];
+$bqBoq = $pdo->query("SELECT item_code, quantity FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('305010301', '305010302')")->fetchAll(PDO::FETCH_ASSOC);
+$bqTot0 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+$bqAud0 = (int)$pdo->query('SELECT COUNT(*) FROM audit_events')->fetchColumn();
+$bqV43 = \MiPro\DrawingCompare::networkEnds(['wo_number' => '262089911'], $bqCache, $bqBoq);
+$bqTot1 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
+$bqText = implode("\n", (array)($bqV43['lines'] ?? []));
+assertTrue(is_array($bqV43) && $bqV43['rule_id'] === 'V-43' && $bqV43['severity'] === 'info'
+    && $bqV43['codes']['305010301']['status'] === 'match' && $bqV43['codes']['305010301']['boq'] === 31.0
+    && $bqV43['codes']['305010302']['status'] === 'range' && $bqV43['codes']['305010302']['min'] === 62 && $bqV43['codes']['305010302']['max'] === 64 && $bqV43['codes']['305010302']['boq'] === 64.0
+    && str_contains($bqText, \MiPro\DrawingCompare::SUBSCRIBER_END_NOTE) && str_contains($bqText, '62–64')
+    && $bqTot0 === $bqTot1 && (int)$pdo->query('SELECT COUNT(*) FROM audit_events')->fetchColumn() === $bqAud0,
+    'V-43 on 172: 305010301 = 31 «مطابق», 305010302 = 64 inside 62–64 (2 ends B to confirm), the subscriber-end note shown; nothing written, totals the same (' . json_encode($bqV43, JSON_UNESCAPED_UNICODE) . ')');
+$bqDiff = \MiPro\DrawingCompare::networkEnds(['wo_number' => '262089911'], $bqCache, [['item_code' => '305010301', 'quantity' => 62], ['item_code' => '305010302', 'quantity' => 66]]);
+assertTrue(($bqDiff['codes']['305010301']['status'] ?? '') === 'diff' && ($bqDiff['codes']['305010302']['status'] ?? '') === 'diff'
+    && \MiPro\DrawingCompare::networkEnds(['wo_number' => '999'], $bqCache, $bqBoq) === null
+    && \MiPro\DrawingCompare::networkEnds(['wo_number' => '262089911'], null, $bqBoq) === null
+    && (\MiPro\DrawingCompare::networkEnds(['wo_number' => '262089911'], $bqCache, [])['codes']['305010302']['status'] ?? '') === 'no_boq',
+    'V-43: 70/185 × 2 (62) and 300 beyond connected + unresolved (66) = «مختلف»; a reader result of another order / no result = nothing; no BOQ line = no_boq');
+$bqRule = $pdo->query("SELECT severity, confidence_tier, title, (SELECT COUNT(*) FROM rule_versions v WHERE v.rule_id = 'V-43') AS versions FROM rules WHERE rule_id = 'V-43'")->fetch(PDO::FETCH_ASSOC);
+$bqDef = \MiPro\RuleRegistry::canonicalDefinition('V-43');
+assertTrue(is_array($bqRule) && $bqRule['severity'] === 'info' && $bqRule['confidence_tier'] === 'B' && (int)$bqRule['versions'] === 1
+    && is_array($bqDef) && $bqDef['title'] === $bqRule['title'],
+    'V-43 registered by migration 042 = RuleRegistry (info, B, v1) (' . json_encode($bqRule, JSON_UNESCAPED_UNICODE) . ')');
+echo "PASS [Suite BQ - RN-038 network ends / V-43]: connected ends only on the drawing's network (subscriber ends excluded, 300 ends on no equipment B), V-43 info beside the drawing comparison, nothing written.\n";
+
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
 }
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 39 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 40 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 40 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 41 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

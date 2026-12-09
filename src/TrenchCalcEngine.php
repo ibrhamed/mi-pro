@@ -2194,6 +2194,57 @@ final class TrenchCalcEngine
         ];
     }
 
+    /** RN-038: the reader's LV service cable sizes (cabinet → subscriber: the cabinet end only) and its LV feeder size. */
+    public const NETWORK_SERVICE_SIZES = ['4x70', '4x185'];
+    public const NETWORK_FEEDER_SIZE = '4x300';
+
+    /**
+     * Rule R2 / K-02 (D-02) on the drawing's network of ends (RN-038; MASTER_PROMPT §4-أ step 5): a termination is counted
+     * at a CONNECTED end only — an end the drawing reader found on equipment (substation / RMU / cabinet / joint). Input:
+     * the reader's network_summary.lv_ends_by_size (tools/drawing_reader/read_drawing.py, which carries the cabinet / station
+     * symbol detector of the prototype tools/network_extract/prototype_172 — RN-047; no other extractor).
+     *   305010301 = the connected ends of the 70 / 185 service cables (the cabinet end). Their open end is the subscriber's:
+     *               excluded — it is billed on the meters order (RN-038), never on this one (`subscriber_ends`).
+     *   305010302 = the connected ends of the 300 feeders (substation ↔ cabinet). A 300 end on no equipment is NOT a
+     *               subscriber end but a reading the drawing does not settle (class B): neither counted nor dropped, listed
+     *               for review (`unresolved_300`) — the expectation is the range connected .. connected + unresolved.
+     * A size the reader did not read stays null (never 0); null when no LV size was read at all. Pure: writes nothing —
+     * the BOQ line keeps coming from the drawing counts (self::lvTerminationsExpected, compare mode 2026-12-08).
+     *
+     * @param array<string, mixed> $lvEndsBySize network_summary.lv_ends_by_size
+     * @return array{305010301:?int, 305010302:?int, subscriber_ends:int, unresolved_300:int,
+     *   sizes:array<string, array{runs:?int, connected:int, open:int, substation:?int, cabinet:?int}>}|null
+     */
+    public static function lvTerminationsFromNetwork(array $lvEndsBySize): ?array
+    {
+        $int = static fn(mixed $v): ?int => (is_int($v) || (is_string($v) && ctype_digit($v)) || (is_float($v) && floor($v) === $v)) && (int)$v >= 0 ? (int)$v : null;
+        $sizes = [];
+        foreach (array_merge(self::NETWORK_SERVICE_SIZES, [self::NETWORK_FEEDER_SIZE]) as $size) {
+            $b = $lvEndsBySize[$size] ?? null;
+            if (!is_array($b)) {
+                continue;
+            }
+            $connected = $int($b['connected_equipment_ends'] ?? $b['terminations_rn038'] ?? null);
+            if ($connected === null) {
+                continue;   // a bucket without a readable connected count is not read
+            }
+            $sizes[$size] = ['runs' => $int($b['runs'] ?? null), 'connected' => $connected, 'open' => $int($b['unconnected_customer_ends'] ?? null) ?? 0,
+                'substation' => $int($b['substation_ends'] ?? null), 'cabinet' => $int($b['cabinet_ends'] ?? null)];
+        }
+        if ($sizes === []) {
+            return null;
+        }
+        $service = array_intersect_key($sizes, array_flip(self::NETWORK_SERVICE_SIZES));
+        $feeder = $sizes[self::NETWORK_FEEDER_SIZE] ?? null;
+        return [
+            '305010301'       => $service === [] ? null : array_sum(array_column($service, 'connected')),
+            '305010302'       => $feeder === null ? null : $feeder['connected'],
+            'subscriber_ends' => array_sum(array_column($service, 'open')),
+            'unresolved_300'  => $feeder === null ? 0 : $feeder['open'],
+            'sizes'           => $sizes,
+        ];
+    }
+
     /** L1: the longest asphalt trench of the 19 approved certificates (262006330) — the proven range of the small-order formula. */
     public const LAB_SMALL_ASPHALT_MAX_M = 100.4;
     /** L1: the longest non-asphalt trench of the 19 approved certificates (262005849, 116 m ترابي → one theoretical test). */
