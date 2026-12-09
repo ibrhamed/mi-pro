@@ -102,6 +102,9 @@ $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 try {
     $pdo = Database::connect($config['db']);
 } catch (Throwable $e) {
+    // review of batch 2: the PDO / driver message (host, user, SQLSTATE) goes to the PHP error log only, never to the page
+    error_log('MI PRO DB connect error: ' . get_class($e) . ': ' . $e->getMessage()
+        . ($e->getPrevious() !== null ? ' | ' . get_class($e->getPrevious()) . ': ' . $e->getPrevious()->getMessage() : '') . ' @ ' . $e->getFile() . ':' . $e->getLine());
     http_response_code(500);
     echo '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<title>خطأ في الاتصال — ' . Security::e(Helpers::appName()) . '</title>'
@@ -109,8 +112,7 @@ try {
         . '.box{background:#fff;border:1px solid #e2e8f0;border-radius:12px;max-width:520px;padding:2rem;box-shadow:0 4px 16px rgba(15,23,42,.06);}'
         . 'h1{margin:0 0 .75rem;color:#b91c1c;font-size:1.25rem;}p{margin:0 0 .75rem;line-height:1.7;color:#475569;}code{background:#f1f5f9;padding:.15rem .4rem;border-radius:4px;}</style></head>'
         . '<body><div class="box"><h1>تعذر الاتصال بقاعدة البيانات</h1>'
-        . '<p>' . Security::e($e->getMessage()) . '</p>'
-        . '<p>تأكد من إنشاء قاعدة البيانات واستيراد الملف <code>database/schema.sql</code> ثم ضبط الإعدادات في <code>config/config.php</code>.</p>'
+        . '<p>النظام مش قادر يوصل لقاعدة البيانات دلوقتي. حاول تاني بعد شوية، ولو اتكرر بلّغ مسؤول النظام (التفاصيل في سجل الأخطاء).</p>'
         . '</div></body></html>';
     exit;
 }
