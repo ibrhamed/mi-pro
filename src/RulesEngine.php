@@ -11,6 +11,16 @@ use Throwable;
  */
 final class RulesEngine
 {
+    /**
+     * «Now» for the date-based findings (D-14). A test run fixes it once for every process (MIPRO_FIXED_NOW, set by
+     * tests/run_tests.ps1), so a run that crosses midnight reads the same day count in its pre-steps and its suites.
+     */
+    public static function now(): int
+    {
+        $fixed = getenv('MIPRO_FIXED_NOW');
+        return ($fixed !== false && ctype_digit((string)$fixed)) ? (int)$fixed : time();
+    }
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -612,7 +622,7 @@ final class RulesEngine
         if ($delivDate !== '' && (string)($order['status'] ?? '') !== 'approved') {
             $ts = strtotime($delivDate);
             if ($ts !== false) {
-                $daysElapsed = (int)floor((time() - $ts) / 86400);
+                $daysElapsed = (int)floor((self::now() - $ts) / 86400);
                 if ($daysElapsed > 60) {
                     $addFinding(
                         'D-14',

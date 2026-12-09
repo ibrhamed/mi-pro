@@ -301,7 +301,7 @@ $conflicts = array_values(array_filter($plans, static fn(array $p): bool => $p['
 
 // ---- markdown report (a re-run on the applied state keeps the report of the run that changed the data)
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration043_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration043', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $e = static fn(string $s): string => str_replace('|', '\|', $s);
     $actionLabel = ['insert' => 'اتضاف (active ×1)', 'provenance' => 'اتضاف المصدر بالخلية', 'already' => 'متطبق من قبل', 'conflict' => '⚠ تعارض — ما اتكتبش'];
