@@ -7078,6 +7078,31 @@ $be15dLines = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE work_ord
 assertTrue($beRows($be15Wo) == $be15dRows && $be15dLines === 1 && $beTok($be15d['body']) === '' && array_values(array_diff($beChanged($be15dS, $beSums()), ['audit_events'])) === [],
     'BE-15D a drawing proposal of an item already on the order adds no 2nd line and sums nothing (' . $be15dCode . ' stays one line, ×' . $be15dRows[0]['quantity'] . ')');
 
+// --- BE-15E migration 070 (owner 2026-12-10, «archive the duplicate»): a drawing-proposal line next to an older line of
+//     the same item is archived (dry-run writes nothing; the order drops by exactly that line; a re-run changes nothing)
+$be15eId = (new BoqRepository($pdo))->addItem($be15Wo, ['contract_item_id' => null, 'item_code' => $be15dCode, 'description' => 'x', 'unit' => 'M',
+    'quantity' => 4.0, 'contractor_unit_price' => 10.0, 'consultant_unit_price' => 1.0, 'source' => 'ocr', 'verification_state' => 'auto_extracted',
+    'source_ref' => 'قارئ الرسم التفاعلي (proposal_only) — BE-15E'], $abAdminId);
+$be15eTot = static fn(): array => array_map('floatval', $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = ' . (int)$be15Wo)->fetch(PDO::FETCH_NUM));
+$be15eT0 = $be15eTot();
+$be15eLine = $pdo->query('SELECT contractor_line_total, consultant_line_total FROM wo_boq_items WHERE id = ' . (int)$be15eId)->fetch(PDO::FETCH_NUM);
+$be15eRun = static function (bool $dry) use ($phpBin, $root): array {
+    $out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/070_drawing_proposal_duplicates.php') . ($dry ? ' --dry-run' : '') . ' 2>&1', $out, $code);
+    return [$code, implode(' ', $out)];
+};
+$be15eDry = $be15eRun(true);
+$be15eAfterDry = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = ' . (int)$be15eId)->fetchColumn();
+$be15eApply = $be15eRun(false);
+$be15eT1 = $be15eTot();
+$be15eArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id = " . (int)$be15eId . " AND migration = '070'")->fetchColumn();
+$be15eAgain = $be15eRun(false);
+assertTrue($be15eDry[0] === 0 && str_contains($be15eDry[1], 'changed=1') && $be15eAfterDry === 1
+    && $be15eApply[0] === 0 && str_contains($be15eApply[1], 'changed=1') && $be15eArch === 1 && (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE id = ' . (int)$be15eId)->fetchColumn() === 0
+    && abs($be15eT0[0] - (float)$be15eLine[0] - $be15eT1[0]) < 0.005 && abs($be15eT0[1] - (float)$be15eLine[1] - $be15eT1[1]) < 0.005 && $beRows($be15Wo) == $be15dRows
+    && $be15eAgain[0] === 0 && str_contains($be15eAgain[1], 'changed=0'),
+    'BE-15E migration 070: the drawing-proposal duplicate is archived (dry-run writes nothing, the order drops by exactly the line, the older line stays, re-run changed=0) (' . json_encode([$be15eDry, $be15eApply, $be15eAgain], JSON_UNESCAPED_UNICODE) . ')');
+
 // --- BE-16 ق-1 upload: an upload on an open order reads the files and shows the auto-prepare preview — the BOQ is
 //     not built until the token is posted to /auto-prepare
 $be16Wo = $beNewOrder('2026555575', 60.0);
