@@ -291,6 +291,7 @@ CREATE TABLE IF NOT EXISTS wo_trench_rows (
     use_paver       TINYINT(1)    NOT NULL DEFAULT 0,
     tile_width      DECIMAL(8,2)  NOT NULL DEFAULT 0.00,
     tile_type       VARCHAR(160)  NOT NULL DEFAULT '',
+    curbs           TINYINT(1)    NOT NULL DEFAULT 0 COMMENT 'R-11 bills curbs 306020012 on this tile row (migration 045)',
     notes           VARCHAR(300)  NULL DEFAULT NULL,
     created_at      TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_wo_trench_order (work_order_id),

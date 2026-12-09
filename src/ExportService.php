@@ -152,7 +152,7 @@ final class ExportService
             $var = SmartSuggestionEngine::materialVariance($exec, $planned, MaterialCatalog::unitOf($m));
             $s4[] = array_merge([
                 (string)$m['material_code'],
-                (string)$m['description'],
+                MaterialCatalog::descriptionOf($m), // owner 2026-12-09: the catalog description, never a system-written text
                 MaterialCatalog::unitOf($m), // AG-5: the one unit resolver (SAP document, else catalog)
                 $planned ?? '—',
                 $exec ?? '—',

@@ -22,6 +22,10 @@ function assertTrue(bool $cond, string $msg): void
             }
         }
         echo "FAIL: {$msg}\n";
+        if (getenv('MIPRO_TEST_CONTINUE') === '1') { // diagnostics only: list every failure of one run, still exit 1 at the end
+            $GLOBALS['miproContinueFails'] = ($GLOBALS['miproContinueFails'] ?? 0) + 1;
+            return;
+        }
         exit(1);
     }
 }
@@ -617,7 +621,7 @@ $adDry = (string)@file_get_contents($root . '/docs/reports/migration012_mipro_pr
 $adLive = (string)@file_get_contents($root . '/docs/reports/migration012_mi_pro_apply.md');
 $adApplyFile = $root . '/docs/reports/migration012_mipro_test_apply.md';
 $adApply = (string)@file_get_contents($adApplyFile);
-$adSum = static fn(string $t): string => preg_match('/## الملخص\n(.*?)\n## /su', $t, $m) ? $m[1] : '';
+$adSum = static fn(string $t): string => preg_match('/## الملخص\n(.*?)\n## /su', str_replace("\r\n", "\n", $t), $m) ? $m[1] : ''; // a checkout may carry CRLF
 $adOut = [];
 $adCode = 0;
 exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/012_site_question_split.php') . ' 2>&1', $adOut, $adCode);
@@ -2362,7 +2366,7 @@ assertTrue(count($akView['hidden']) === 1 && $akView['hidden'][0]['count'] === 1
     && $akDocsTab['code'] === 200 && str_contains($akDocsTab['body'], 'أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1') && !str_contains($akDocsTab['body'], 'كروكي (1).pdf')
     && OcrService::parseBaladyPermits($akPg)['duplicates'] === [] && count(OcrService::parseBaladyPermits($akPg . "--- PAGE 4 ---\n480225439283\n")['duplicates']) === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$akRc} AND deleted_at IS NULL")->fetchColumn() === 4,
-    'E3: an identical copy is hidden on the documents tab with «أخفيت نسخة مكررة من … (نفس الـ hash) — 1» (nothing deleted), D-13 only for the same name with other content; a permit read twice on one two-engine OCR page is one permit, on two pages a duplicate (' . json_encode([$akView['hidden'], $akE3['D-13']['message'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+    'E3: an identical copy is hidden on the documents tab with «أخفيت نسخة مكررة من … (نفس الـ hash) — 1» (nothing deleted), D-13 only for the same name with other content; a permit read twice on one two-engine OCR page is one permit, on two pages a duplicate (' . json_encode([$akView['hidden'], $akE3['D-13']['message'] ?? null, 'tab' => [$akDocsTab['code'], str_contains($akDocsTab['body'], 'أخفيت نسخة مكررة من كروكي.pdf (نفس الـ hash) — 1'), str_contains($akDocsTab['body'], 'كروكي (1).pdf')], 'docs' => count($akView['documents']), 'live' => (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$akRc} AND deleted_at IS NULL")->fetchColumn()], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- E4 (RN-027 بند 2): material balance = information under «المواد» before the settlement stage, blocking from it
 $akStageOk = !RulesEngine::materialsSettlementOpen(['operational_stage' => 'prep_boq']) && !RulesEngine::materialsSettlementOpen(['operational_stage' => 'planning_approval'])
@@ -4241,6 +4245,7 @@ $trench->addTrenchRow($testWoId, [
     'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه',
     'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 100.0,
     'protected_width' => 4.0, 'use_paver' => 1, 'tile_width' => 0.5, 'tile_type' => '306020003',
+    'curbs' => 1, // batch 11 (045): R-11 bills curbs 306020012 only on a row marked «بردورات»
 ]);
 $trench->calculateAndSyncBoq($testWoId, $adminId);
 
@@ -4465,6 +4470,62 @@ assertTrue(str_contains($s1Xml, (string)$fin252['contractor_grand_total']), 'Exc
 assertTrue(str_contains($s2Xml, (string)$fin252['contractor_subtotal']), 'Excel Sheet 2 matches contractor subtotal to exact halala');
 assertTrue(hReq($baseUrl . '/admin/users', $adminCookie)['code'] === 200, 'Admin can access /admin/users');
 assertTrue(hReq($baseUrl . '/admin/backup', $adminCookie)['code'] === 200, 'Admin can access /admin/backup');
+// /admin/users (owner 2026-12-09): the admin sets another user's password (8+ chars, confirmed; that user must choose
+// their own at the next sign-in; never on the admin's own account) and edits a full name; the audit never holds a password
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_pwreset_tmp'")->execute();
+$prUid = Auth::createUser($pdo, 'إعادة تعيين اختبار', 'qa_pwreset_tmp', 'OldPass123!', 'engineer');
+$prPage = hReq($baseUrl . '/admin/users', $adminCookie);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $prPage['body'], $mpr);
+$prTok = $mpr[1] ?? '';
+assertTrue(str_contains($prPage['body'], '/admin/users/' . $prUid . '/password') && str_contains($prPage['body'], '/admin/users/' . $prUid . '/name')
+    && !str_contains($prPage['body'], '/admin/users/' . $adminId . '/password') && str_contains($prPage['body'], 'الحذف النهائي مش متاح'),
+    '/admin/users: password + name controls per row, none for the own password, the no-delete hint');
+$prHash = static fn(int $id): string => (string)$pdo->query("SELECT password_hash FROM users WHERE id = {$id}")->fetchColumn();
+$prAuditMark = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM audit_events')->fetchColumn();
+$prOldHash = $prHash($prUid);
+$adminHash = $prHash($adminId);
+$prPost = static fn(int $id, string $what, array $f): array => hReq($baseUrl . '/admin/users/' . $id . '/' . $what, $adminCookie, ['_csrf_token' => $prTok] + $f);
+assertTrue($prPost($prUid, 'password', ['new_password' => 'Short7!', 'confirm_password' => 'Short7!'])['code'] === 302 && $prHash($prUid) === $prOldHash,
+    'admin password reset: under 8 characters is refused');
+assertTrue($prPost($prUid, 'password', ['new_password' => 'NewPass123!', 'confirm_password' => 'NewPass124!'])['code'] === 302 && $prHash($prUid) === $prOldHash,
+    'admin password reset: a confirm that does not match is refused');
+$prOwn = $prPost($adminId, 'password', ['new_password' => 'NewPass123!', 'confirm_password' => 'NewPass123!']);
+assertTrue($prOwn['code'] === 302 && $prHash($adminId) === $adminHash && str_contains(hReq($baseUrl . '/admin/users', $adminCookie)['body'], 'كلمة مرور حسابك بتتغيّر'),
+    'admin password reset: refused on the admin\'s own account');
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE id > {$prAuditMark} AND event_type = 'user.password_reset'")->fetchColumn() === 0,
+    'refused resets write no audit row');
+$prOk = $prPost($prUid, 'password', ['new_password' => 'NewPass123!', 'confirm_password' => 'NewPass123!']);
+assertTrue($prOk['code'] === 302 && $prHash($prUid) !== $prOldHash
+    && (int)$pdo->query("SELECT must_change_password FROM users WHERE id = {$prUid}")->fetchColumn() === 1,
+    'admin password reset: saved, and the user must change it at the next sign-in');
+$prAfterPage = hReq($baseUrl . '/admin/users', $adminCookie)['body'];
+assertTrue(!str_contains($prAfterPage, 'NewPass123!'), 'the new password is never shown back');
+$prLogin = static function (string $pass) use ($baseUrl): array {
+    $ck = tempnam(sys_get_temp_dir(), 'pr_ck_');
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/login', $ck)['body'], $mm);
+    $r = hReq($baseUrl . '/login', $ck, ['_csrf_token' => $mm[1] ?? '', 'username' => 'qa_pwreset_tmp', 'password' => $pass]);
+    @unlink($ck);
+    return $r;
+};
+$prIn = $prLogin('NewPass123!');
+assertTrue($prIn['code'] === 302 && str_contains($prIn['headers'], '/account/password'), 'the user signs in with the new password and is sent to choose their own');
+assertTrue($prLogin('OldPass123!')['code'] === 200, 'the old password no longer works');
+assertTrue($prPost($prUid, 'name', ['name' => '   '])['code'] === 302 && $prPost($prUid, 'name', ['name' => str_repeat('م', Auth::NAME_MAX + 1)])['code'] === 302
+    && (string)$pdo->query("SELECT name FROM users WHERE id = {$prUid}")->fetchColumn() === 'إعادة تعيين اختبار',
+    'rename: an empty or too long name is refused');
+$prRen = $prPost($prUid, 'name', ['name' => '  م. اختبار الاسم الجديد  ']);
+assertTrue($prRen['code'] === 302 && (string)$pdo->query("SELECT name FROM users WHERE id = {$prUid}")->fetchColumn() === 'م. اختبار الاسم الجديد',
+    'rename: the trimmed full name is saved');
+$prAud = $pdo->query("SELECT event_type, actor_id, before_json, after_json, reason FROM audit_events WHERE id > {$prAuditMark} AND event_type IN ('user.password_reset', 'user.renamed') ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(count($prAud) === 2 && $prAud[0]['event_type'] === 'user.password_reset' && (int)$prAud[0]['actor_id'] === $adminId
+    && json_decode((string)$prAud[0]['after_json'], true) === ['user_id' => $prUid] && $prAud[0]['before_json'] === null
+    && $prAud[1]['event_type'] === 'user.renamed' && (json_decode((string)$prAud[1]['before_json'], true)['name'] ?? '') === 'إعادة تعيين اختبار'
+    && (json_decode((string)$prAud[1]['after_json'], true)['name'] ?? '') === 'م. اختبار الاسم الجديد',
+    'audit: user.password_reset (user id only) and user.renamed (old -> new name)');
+$prLeak = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE id > {$prAuditMark} AND CONCAT_WS('|', before_json, after_json, reason) REGEXP 'NewPass12[34]|Short7|OldPass123'")->fetchColumn();
+assertTrue($prLeak === 0, 'no audit row holds a password');
+$pdo->prepare("DELETE FROM login_throttle WHERE username = 'qa_pwreset_tmp'")->execute();
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $prUid]);
 @unlink($adminCookie);
 echo "PASS [Suite E - Parity]: DB, Web UI, 7-Sheet Excel, and Printable PDF match identically (Subtotal={$expectedSubFmt}, Grand={$expectedGrandFmt} SAR).\n";
 
@@ -5056,7 +5117,7 @@ assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] >= 5
 // 305020402 in material_item_links (item 7 rule A) — a tier-C card applied by a click only, never staged: 8 → 5 staged.
 $qSugg = $smartM->buildSuggestions($qOrd, $boqRepo->listByOrder($qWoId), $excelP->listMaterials($qWoId), [], [], []);
 $q402 = array_values(array_filter($qSugg, static fn(array $s): bool => (string)$s['item_code'] === '305020402'))[0] ?? [];
-assertTrue((int)$qAuto['smart_staged'] >= 5 && !in_array('305020402', $qCodes, true) && !in_array('310020001', $qCodes, true)
+assertTrue((int)$qAuto['smart_staged'] >= 4 && !in_array('305020402', $qCodes, true) && !in_array('310020001', $qCodes, true)
     && ($q402['confidence_tier'] ?? '') === 'C' && !empty($q402['link_unconfirmed']) && (float)($q402['quantity'] ?? 0) === 4.0,
     "Lightning Auto-Prepare auto-staged {$qAuto['smart_staged']} additional technical works from attachments; the proposed 08121144 → 305020402 ×4 stays a tier-C card (click only) and no station / earthing item for PACKAGE SUB");
 assertTrue(
@@ -5070,7 +5131,9 @@ assertTrue(
     && in_array('308010101', $qCodes, true)
     && !in_array('309020203', $qCodes, true)
     && !in_array('309020204', $qCodes, true)
-    && in_array('102000002', $qCodes, true)
+    // batch 11 (golden exam, 23 approved 2021 certificates): the GIS survey 102000002 is a suggestion only on a 2021 order
+    // (SmartSuggestionEngine::GIS_SURVEY_2021_SUGGEST_ONLY) - 5 -> 4 staged above
+    && !in_array('102000002', $qCodes, true)
     && !in_array('307040003', $qCodes, true),
     'Lightning pipeline inferred crossing pipes (9X5P), MV cable, 2021 Pillar (no station item for PACKAGE SUB) & GIS; VLF/PD (M2) and the lab tests (L1/L2/L3) stay suggestions, not staged'
 );
@@ -8188,7 +8251,7 @@ assertTrue($bkCol(OcrService::parseYsms0h9Screen($bkShift), 'estimated') === ['0
 // --- 2. the mapping on a fresh order: YSMS0H9 page + warehouse page; a typed row and a typed planned stay
 $pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555621')");
 $bkWo = $abWoRepo->create(['wo_number' => '2026555621', 'wo_type' => '450', 'contract_no' => '4400014765', 'location' => 'اختبار BK موازنة المواد'], $abAdminId);
-$bkScreen = "--- PAGE 1 ---\nYSMS0H9\nالمتبقية الكمية\n0,00\n0,00\n0,00\nالمعادة الكمية\n0,00\n0,00\n0,00\n"
+$bkScreen = "--- PAGE 1 ---\nYSMS0H9\nالمتبقية الكمية\n20,00-\n2,00-\n0,00\nالمعادة الكمية\n0,00\n0,00\n0,00\n"
     . "المصروفة الكمية\n300,00\n4,00\n6,00\nالفعلية الكمية\n280,00\n2,00\n6,00\nالتقديرية الكمية\n300,00\n4,00\n6,00\n"
     . "MAT GROUP\n1010102003\n1010302007\n1010202002\nالانشاءات أعمال\n08114004\n08121144\n08121150\n"
     . "--- PAGE 2 ---\nتقرير موازنة مواد أمر عمل\nالمستخدم بالموقع\n20 280 300 CABLE,PWR,15KV,AL,3X500/35M TOTAL 8114004\n";
@@ -8689,6 +8752,47 @@ foreach (array_merge([$boWo, $boOtherWo, $boStWo, $boLkWo], $boScWos) as $boX) {
 }
 echo "PASS [Suite BO - plan B2 port (R-04 / ق-و / stations / links / LV ends)]: a reviewed trench line is never archived or rewritten by the recalculation (V-47 «متراجع», hand edits «يدوي», non-trench lines untouched); one station classifier (Q-10 / Q-10B / Q-10C, no item for PACKAGE SUB); links before the map — proposed / conflict tier C by a click only, K2 exclusions first; same-kit alternatives blocked + D-12D; meter-order LV ends 1 / 2.\n";
 
+// -------------------------------------------------------------------------
+// SUITE BP: material descriptions from the catalog (owner 2026-12-09: «وصف المادة او كود المجموعة بيجي من الكتالوج مش
+// بيتكتب فيه بمزاجك»). Migration 057 replaced the texts the screenshot importers wrote («مادة مستخرجة من …») with the
+// catalog description (references/materials_catalog.csv), old rows archived; every screen / printout reads
+// MaterialCatalog::descriptionOf; and no code writes such a text as a description again.
+// -------------------------------------------------------------------------
+$bpLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_materials WHERE description LIKE 'مادة مستخرجة من%'")->fetchColumn();
+$bpRows = $pdo->query("SELECT m.material_code, m.description FROM wo_materials m JOIN wo_materials_archive a ON a.original_id = m.id AND a.migration = '057' ORDER BY m.id")->fetchAll(PDO::FETCH_ASSOC);
+$bpOk = $bpRows !== [];
+foreach ($bpRows as $bpR) {
+    $bpCat = \MiPro\MaterialCatalog::lookup((string)$bpR['material_code']);
+    $bpOk = $bpOk && $bpCat !== null && (string)$bpR['description'] === $bpCat['material_desc'];
+}
+assertTrue($bpLeft === 0 && $bpOk && (string)$pdo->query("SELECT description FROM wo_materials WHERE material_code = '08114004' AND work_order_id = 173 LIMIT 1")->fetchColumn() === 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE',
+    'material descriptions (057): no «مادة مستخرجة من …» left; each replaced row = its catalog description (#173 08114004 = CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE), the old row archived (' . json_encode($bpRows, JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(\MiPro\MaterialCatalog::descriptionOf(['material_code' => '8121150', 'description' => 'أي نص']) === 'SPLICE KIT:CABLE,HEAT/COLD SHRINK,STRAIG'
+    && \MiPro\MaterialCatalog::descriptionOf(['material_code' => '99999999', 'description' => 'مادة مستخرجة من شاشة YSMS0H9']) === '— (' . \MiPro\MaterialCatalog::NOT_FOUND_NOTE . ')'
+    && \MiPro\MaterialCatalog::descriptionOf(['material_code' => '99999999', 'description' => 'CABLE FROM SAP SHEET']) === 'CABLE FROM SAP SHEET'
+    && \MiPro\MaterialCatalog::catalogDescription('99999999') === '',
+    'material descriptions: the catalog text wins on every screen; a code outside the catalog shows its source document text, never a text the system wrote («— (كود مش في الكتالوج)»)');
+$bpWriters = [];
+foreach (['src', 'public', 'scripts', 'templates'] as $bpDir) {
+    $bpIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/' . $bpDir, FilesystemIterator::SKIP_DOTS));
+    foreach ($bpIt as $bpF) {
+        if ($bpF->getExtension() !== 'php' || str_ends_with($bpF->getPathname(), 'MaterialCatalog.php')) {
+            continue;
+        }
+        if (str_contains((string)file_get_contents($bpF->getPathname()), 'مادة مستخرجة من')) {
+            $bpWriters[] = substr($bpF->getPathname(), strlen($root) + 1);
+        }
+    }
+}
+$bpTpl = (string)file_get_contents($root . '/templates/orders/tabs/materials.php') . (string)file_get_contents($root . '/templates/orders/export_print.php');
+assertTrue($bpWriters === [] && !preg_match("/Security::e\(\(string\)\(?\\$(mat|sm|retS)\['description'\]/", $bpTpl),
+    'material descriptions: no code writes «مادة مستخرجة من …» (' . implode(', ', $bpWriters) . ') and the materials tab / printout read MaterialCatalog::descriptionOf only');
+echo "PASS [Suite BP - material descriptions from the catalog (057)]: no system-written description left or written, the catalog text on every screen.\n";
+
+if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
+    echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
+    exit(1);
+}
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
     echo "=== ALL 39 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";

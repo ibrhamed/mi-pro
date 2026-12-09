@@ -53,6 +53,41 @@ final class MaterialCatalog
         return $stored !== '' ? $stored : '—';
     }
 
+    /**
+     * The ONE description of a material row (owner 2026-12-09: «وصف المادة او كود المجموعة بيجي من الكتالوج مش بيتكتب»):
+     * the owner's materials catalog by code (references/materials_catalog.csv «المواد المجمعة»), on every screen and
+     * printout. A code that is not in the catalog shows the description its own source document carries (an uploaded SAP /
+     * UDS sheet); a text the system wrote itself (the old «مادة مستخرجة من …» placeholders) is never shown as a
+     * description — «—» and «كود مش في الكتالوج» instead.
+     *
+     * @param array<string, mixed> $row a wo_materials or sap_movements row (material_code, description …)
+     */
+    public static function descriptionOf(array $row): string
+    {
+        $cat = self::lookup((string)($row['material_code'] ?? ''));
+        if ($cat !== null && $cat['material_desc'] !== '') {
+            return $cat['material_desc'];
+        }
+        $stored = trim((string)($row['description'] ?? ''));
+        if ($stored === '' || self::isPlaceholderDescription($stored)) {
+            return '— (' . self::NOT_FOUND_NOTE . ')';
+        }
+        return $stored;
+    }
+
+    /** The catalog description of a code for a writer (screens / reports that carry no description): '' when not found. */
+    public static function catalogDescription(string $code): string
+    {
+        $cat = self::lookup($code);
+        return $cat !== null ? $cat['material_desc'] : '';
+    }
+
+    /** A description the system itself wrote for a screenshot / warehouse-report row (never an official text). */
+    public static function isPlaceholderDescription(string $description): bool
+    {
+        return str_starts_with(trim($description), 'مادة مستخرجة من');
+    }
+
     /** The default the importers store when the source has no unit (wo_materials.unit DEFAULT / addManualMaterial). */
     private const PLACEHOLDER_UNITS = ['عدد'];
 

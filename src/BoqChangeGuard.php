@@ -97,7 +97,7 @@ final class BoqChangeGuard
     private const ROW_QTY = ['quantity'];
     private const ROW_MONEY = ['contractor_unit_price', 'consultant_unit_price', 'contractor_line_total', 'consultant_line_total'];
     private const TRENCH_FIELDS = ['street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'protected_width', 'use_paver', 'tile_width',
-        'tile_type', 'notes', 'source_ref', 'confidence_tier', 'mv_size', 'lv_size', 'calc_excluded', 'from_ref', 'to_ref'];
+        'tile_type', 'notes', 'source_ref', 'confidence_tier', 'mv_size', 'lv_size', 'calc_excluded', 'from_ref', 'to_ref', 'curbs'];
     private const TRENCH_NUM = ['length_m', 'protected_width', 'tile_width'];
     /** per-order row counts of the input tables an engine can also write (codex review §2-7: wider than the BOQ) */
     private const OTHER_TABLES = ['wo_materials', 'wo_qty_calc_rows'];

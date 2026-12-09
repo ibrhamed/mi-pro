@@ -64,6 +64,8 @@ $defs = [];
 foreach (SiteQuestionService::DEFAULT_QUESTIONS as $d) {
     if (isset(M020_ANSWERS[$d[0]])) {
         $defs[$d[0]] = array_combine(array_merge(['q_id'], $fields), $d);
+        // the order types 020 wrote (2026-12-07): migration 056 (batch 11) widens Q-12 / Q-12B to 802 / 804 itself
+        $defs[$d[0]]['wo_types'] = '430,441,450,460';
     }
 }
 if (count($defs) !== count(M020_ANSWERS)) {
@@ -110,6 +112,10 @@ try {
             $r['added'][] = $qid;
             continue;
         }
+        // an existing row keeps its order types: a later migration owns widening them (056 adds 802 / 804 to Q-12 /
+        // Q-12B only while the row still has the old value), so a re-run of 020 before 056 changes nothing
+        $def['wo_types'] = (string)$cur['wo_types'];
+        $params[':wo_types'] = $def['wo_types'];
         $diff = [];
         foreach ($fields as $f) {
             if ((string)$cur[$f] !== (string)$def[$f]) {

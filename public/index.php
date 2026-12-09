@@ -602,6 +602,55 @@ if ($method === 'POST' && preg_match('#^/admin/users/([0-9]+)/role$#', $routePat
     Helpers::redirect('/admin/users');
 }
 
+// the admin sets a new password for another user (owner 2026-12-09); that user chooses their own at the next sign-in.
+// The password is never logged nor shown back.
+if ($method === 'POST' && preg_match('#^/admin/users/([0-9]+)/password$#', $routePath, $m)) {
+    Auth::requirePermission('admin.users');
+    $requirePostCsrf('/admin/users');
+    $uid = (int)$m[1];
+    if ($uid === (int)$currentUser['id']) {
+        Security::flash('error', 'كلمة مرور حسابك بتتغيّر من صفحة «تغيير كلمة المرور».');
+        Helpers::redirect('/admin/users');
+    }
+    $target = Auth::findUser($pdo, $uid);
+    $newPass = (string)($_POST['new_password'] ?? '');
+    $confirm = (string)($_POST['confirm_password'] ?? '');
+    if ($target === null) {
+        Security::flash('error', 'المستخدم غير موجود.');
+    } elseif (strlen($newPass) < 8) {
+        Security::flash('error', 'يجب أن تتكون كلمة المرور الجديدة من 8 أحرف على الأقل.');
+    } elseif ($newPass !== $confirm) {
+        Security::flash('error', 'كلمتا المرور غير متطابقتين.');
+    } else {
+        Auth::updatePassword($pdo, $uid, $newPass, true);
+        $auditLogger->log(null, 'user.password_reset', $currentUser['id'], Auth::role(), null, ['user_id' => $uid], 'تعيين كلمة مرور جديدة لمستخدم');
+        Security::flash('success', 'تم تعيين كلمة مرور جديدة للمستخدم (' . $target['username'] . ')، وهيُطلب منه يغيّرها أول ما يدخل.');
+    }
+    Helpers::redirect('/admin/users');
+}
+
+if ($method === 'POST' && preg_match('#^/admin/users/([0-9]+)/name$#', $routePath, $m)) {
+    Auth::requirePermission('admin.users');
+    $requirePostCsrf('/admin/users');
+    $uid = (int)$m[1];
+    $target = Auth::findUser($pdo, $uid);
+    $newName = trim((string)($_POST['name'] ?? ''));
+    if ($target === null) {
+        Security::flash('error', 'المستخدم غير موجود.');
+    } elseif ($newName === '') {
+        Security::flash('error', 'الاسم الكامل مطلوب.');
+    } elseif (mb_strlen($newName) > Auth::NAME_MAX) {
+        Security::flash('error', 'الاسم الكامل لازم ميزيدش عن ' . Auth::NAME_MAX . ' حرف.');
+    } elseif ($newName === $target['name']) {
+        Security::flash('warning', 'الاسم زي ما هو، مفيش تغيير.');
+    } else {
+        Auth::updateName($pdo, $uid, $newName);
+        $auditLogger->log(null, 'user.renamed', $currentUser['id'], Auth::role(), ['user_id' => $uid, 'name' => $target['name']], ['user_id' => $uid, 'name' => $newName], 'تعديل اسم مستخدم');
+        Security::flash('success', 'تم تعديل الاسم.');
+    }
+    Helpers::redirect('/admin/users');
+}
+
 if ($routePath === '/admin/backup' && $method === 'GET') {
     Auth::requirePermission('admin.backup');
     $renderPage('admin/backup', [
@@ -3178,7 +3227,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePa
 }
 
 // Task 7: Delegated Order Export Controller (/xlsx, /full-pack, /print, /form155, /certificate)
-if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks, $sapRepo, $siteQService)) {
+if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks, $sapRepo, $siteQService, new \MiPro\MaterialLinkRepository($pdo))) {
     exit;
 }
 
@@ -3321,6 +3370,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'qtyRows'               => $qtyRows,
         'trenchRows'            => $trenchRows,
         'trenchEdited'          => $trenchCalc->userEditedFields($orderId),
+        'trenchCurbs'           => $trenchCalc->hasCurbsColumn(), // migration 045: the frame's «بردورات» cell
         'siteAnswers'           => $siteAnswers,
         'siteQuestionsCatalog'  => $siteQuestionsCatalog,
         'pendingProposals'      => $pendingProposals,

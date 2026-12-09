@@ -95,6 +95,13 @@ foreach (SiteQuestionService::DEFAULT_QUESTIONS as $d) {
         $defs[$d[0]] = array_combine(['q_id', 'question_text', 'item_code_2021', 'item_code_2026', 'unit', 'wo_types', 'source_hint', 'default_source', 'allows_no', 'sort_order'], $d);
     }
 }
+// the order types 012 wrote (2026-12-06): migration 056 (batch 11) widens Q-08 / Q-08B to 802 / 804 itself, so 012 keeps
+// writing its own values (its dry-run on the pre-012 state still equals the live apply report)
+foreach (['Q-08', 'Q-08B'] as $m012Q) {
+    if (isset($defs[$m012Q])) {
+        $defs[$m012Q]['wo_types'] = '430,441,450,460';
+    }
+}
 $ruleDef = RuleRegistry::canonicalDefinition('V-38');
 if (count($defs) !== 4 || $ruleDef === null) {
     fwrite(STDERR, "SiteQuestionService::DEFAULT_QUESTIONS (Q-03/Q-03B/Q-08/Q-08B) or RuleRegistry V-38 missing in the code.\n");
@@ -129,6 +136,10 @@ try {
             $r['added'][] = ['q_id' => $qid, 'after' => $def];
             continue;
         }
+        // an existing row keeps its order types: a later migration owns widening them (056 adds 802 / 804 to Q-08 /
+        // Q-08B only while the row still has the old value), so a re-run of 012 before 056 changes nothing
+        $def['wo_types'] = (string)$cur['wo_types'];
+        $params[':wo_types'] = $def['wo_types'];
         $diff = [];
         foreach ($fields as $f) {
             if ((string)$cur[$f] !== (string)$def[$f]) {

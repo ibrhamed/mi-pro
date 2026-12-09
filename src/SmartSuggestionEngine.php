@@ -370,10 +370,19 @@ final class SmartSuggestionEngine
      * 307010102 (2021: 308010102) instead of the steel 307010101 (2021: 308010101). Shared by the suggestion engine and
      * the site questions Q-08 / Q-08B (RN-015).
      */
-    public static function isFiberPillar(string $descUpper): bool
+    public static function isFiberPillar(string $descUpper, string $materialCode = ''): bool
     {
-        return str_contains($descUpper, 'GLASS') || str_contains($descUpper, 'FIBER') || str_contains($descUpper, 'FIBRE') || str_contains($descUpper, 'GRP');
+        return str_contains($descUpper, 'GLASS') || str_contains($descUpper, 'FIBER') || str_contains($descUpper, 'FIBRE') || str_contains($descUpper, 'GRP')
+            || in_array(ltrim(trim($materialCode), '0'), self::FIBER_PILLAR_CODES, true);
     }
+
+    /**
+     * Fibreglass (GRP) distribution pillars known by their code whose SEC description does not say so: 8312001
+     * «PILLAR,DIST,LV,400A,800X310X830MM» (its base is a separate material, 8312002 «BASE,PILLAR DIST LV,GLASS REINF»;
+     * approved 802 252087748: 8312001 × 1 = 309010102 GRP pillar installation + 310010001 earthing, no base) — codes
+     * without leading zeros, in the «908…» catalog form too.
+     */
+    public const FIBER_PILLAR_CODES = ['8312001', '908312001'];
 
     /**
      * An SAP material description (upper-case) that is a ring main unit. A «CPT SET FOR SRMU» (control power transformer
@@ -679,6 +688,11 @@ final class SmartSuggestionEngine
             $boqQty[$c] = round(($boqQty[$c] ?? 0.0) + (float)($b['quantity'] ?? 0), 3);
         }
         $keysOf = static function (string $norm) use ($links, $woType, $priceYear): array {
+            // the official execution item (migration 050, relation «تنفيذ») is the EXEC key whatever the links switch says
+            $exec = $links?->execLink($norm, $priceYear, $woType);
+            if ($exec !== null) {
+                return [['item' => $exec['item_code'], 'mult' => (float)$exec['qty_multiplier']]];
+            }
             if ($links !== null && self::$useMaterialLinks) {
                 $db = [];
                 foreach ($links->findActiveLinks($norm, $priceYear, $woType) as $dl) {
@@ -769,6 +783,203 @@ final class SmartSuggestionEngine
         return $v > 0 ? ['value' => $v, 'text' => '+' . $num, 'sign' => 1] : ['value' => $v, 'text' => '−' . $num, 'sign' => -1];
     }
 
+    /** The item families whose quantity is the material's as-built (ADR-154): cable laying 304*, joints / terminations 305*. */
+    public const ASBUILT_ITEM_PREFIXES = ['304', '305'];
+
+    /**
+     * GIS survey items that are a suggestion only on a 2021 order (golden exam 2026-12-09: none of the 23 approved 2021
+     * certificates bills them — 102000003 meter survey S-06 on 8 meter orders, 102000002 equipment survey S-03 / S-06 on
+     * 5 orders). 2026 orders unchanged (no evidence).
+     */
+    public const GIS_SURVEY_2021_SUGGEST_ONLY = ['102000002', '102000003'];
+
+    /** The suggestion category of a line billed from the package material list (kept short: source_ref is VARCHAR(180)). */
+    public const ASBUILT_CATEGORY = 'المنفذ من قائمة مواد الحزمة (ADR-154)';
+
+    public static function isAsbuiltItem(string $itemCode): bool
+    {
+        foreach (self::ASBUILT_ITEM_PREFIXES as $p) {
+            if (str_starts_with(trim($itemCode), $p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * ADR-020 (owner reference engine, engine/rules.py:244-249, amended 2026-11-25): a cable whose planned quantity is 0 is
+     * not billed in its laying item (304*) even when it was laid (252062016); unplanned joints / terminations (305*) ARE
+     * billed (252017451 8121150 planned 0 / actual 7 → 305020102 = 7). An unknown planned (null) is not 0.
+     */
+    public static function isUnplannedCable(string $itemCode, ?float $planned): bool
+    {
+        return str_starts_with(trim($itemCode), '304') && $planned !== null && $planned <= 0.0005;
+    }
+
+    /**
+     * The quantity a material bills in $itemCode (task «−65%», ADR-154): a 304* / 305* item takes the «الكمية المنفذة /
+     * Actual Quantity» of the package material list (PackageMaterialList) × the link multiplier — no allowance; a material
+     * the list does not carry (or carries twice with different figures) is not billed (status missing / conflict, rule
+     * V-48). With no readable list on the order the quantity stays $fallbackQty (the SAP net / UDS planned, as before) and
+     * the status is no_list (rule V-48 says the as-built source is missing). ADR-020 applies to both (status unplanned,
+     * rule V-49). Any other item: $fallbackQty, status other.
+     *
+     * @param array{found:bool, rows:array<string, array<string, mixed>>, conflicts:array<string, string>} $list PackageMaterialList::fromOcrResults
+     * @return array{qty:?float, status:string, note:string}
+     */
+    public static function asbuiltQuantity(string $itemCode, string $normMaterial, float $fallbackQty, float $mult, ?float $plannedStored, array $list): array
+    {
+        if (!self::isAsbuiltItem($itemCode)) {
+            return ['qty' => $fallbackQty, 'status' => 'other', 'note' => ''];
+        }
+        $mult = $mult > 0 ? $mult : 1.0;
+        if (!empty($list['found'])) {
+            if (isset($list['conflicts'][$normMaterial])) {
+                return ['qty' => null, 'status' => 'conflict', 'note' => 'قائمة مواد الحزمة فيها رقمين مختلفين للمادة'];
+            }
+            $row = $list['rows'][$normMaterial] ?? null;
+            if ($row === null) {
+                return ['qty' => null, 'status' => 'missing', 'note' => 'المادة مش في قائمة مواد الحزمة (المنفذ غير مدخل)'];
+            }
+            if ((float)$row['actual'] > 0 && self::isUnplannedCable($itemCode, (float)$row['planned'])) {
+                return ['qty' => null, 'status' => 'unplanned', 'note' => 'كابل غير مخطط (ADR-020)'];
+            }
+            return ['qty' => round((float)$row['actual'] * $mult, 3), 'status' => 'asbuilt', 'note' => PackageMaterialList::provenance($row)];
+        }
+        if ($fallbackQty > 0 && self::isUnplannedCable($itemCode, $plannedStored)) {
+            return ['qty' => null, 'status' => 'unplanned', 'note' => 'كابل غير مخطط (ADR-020)'];
+        }
+        return ['qty' => $fallbackQty, 'status' => 'no_list',
+            'note' => 'مفيش «قائمة مواد الحزمة» (عمود المنفذ) في مستندات الأمر — الكمية مؤقتاً من صافي المواد، راجعها على المنفذ'];
+    }
+
+    /**
+     * The order's material rows as the as-built sees them (ADR-154), for the rules that read quantities (V-42): a material
+     * the package material list carries counts its «الكمية المنفذة» (net = disbursed = actual; 0 = not executed), a
+     * listed material the order has no row for is added (description '' — the caller fills it from the catalog); rows
+     * stay as they are when there is no readable list.
+     *
+     * @param array<int, array<string, mixed>> $materials
+     * @param array{found:bool, rows:array<string, array<string, mixed>>} $list
+     * @return array<int, array<string, mixed>>
+     */
+    public static function withAsbuilt(array $materials, array $list): array
+    {
+        if (empty($list['found'])) {
+            return $materials;
+        }
+        $seen = [];
+        foreach ($materials as $i => $m) {
+            $norm = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+            $r = $list['rows'][$norm] ?? null;
+            if ($r === null) {
+                continue;
+            }
+            // one as-built per code: the first row carries it, the other rows of the code count 0
+            $a = isset($seen[$norm]) ? 0.0 : (float)$r['actual'];
+            $seen[$norm] = true;
+            $materials[$i]['net_qty'] = $a;
+            $materials[$i]['disbursed_qty'] = $a;
+            $materials[$i]['returned_qty'] = 0.0;
+        }
+        foreach ($list['rows'] as $norm => $r) {
+            if (!isset($seen[(string)$norm])) {
+                $materials[] = ['material_code' => (string)$r['code'], 'description' => '', 'unit' => (string)$r['unit'],
+                    'planned_qty' => (float)$r['planned'], 'disbursed_qty' => (float)$r['actual'], 'returned_qty' => 0.0,
+                    'net_qty' => (float)$r['actual'], 'from_package_list' => true];
+            }
+        }
+        return $materials;
+    }
+
+    /**
+     * Rules V-48 / V-49 (pure): the order's materials whose 304* / 305* item cannot take the as-built — V-48 «missing»
+     * (no readable package material list on the order while a material bills a 304* / 305* item from its net, or the list
+     * does not carry the material / carries it twice) and V-49 «unplanned» (ADR-020: an unplanned cable, its laying item
+     * not billed). `notBilled` = the material codes (no leading zeros) whose 304* / 305* item the engine does not bill
+     * (V-42 does not ask for their laying item). The keys: active material_item_links (when on) else MATERIAL_TO_BOQ_MAP —
+     * the same as withMaterialExec.
+     *
+     * @param array<int, array<string, mixed>> $materials wo_materials rows through ExcelParserService::withPlannedEstimate
+     * @param array{found:bool, rows:array<string, array<string, mixed>>, conflicts:array<string, string>} $list
+     * @return array{missing:list<string>, unplanned:list<string>, notBilled:list<string>, found:bool}
+     */
+    public static function asbuiltIssues(array $materials, array $list, string $woType, ?MaterialLinkRepository $links = null, int $priceYear = 2026): array
+    {
+        $keysOf = static function (string $norm) use ($links, $woType, $priceYear): array {
+            // the official execution item (migration 050, relation «تنفيذ») is the EXEC key whatever the links switch says
+            $exec = $links?->execLink($norm, $priceYear, $woType);
+            if ($exec !== null) {
+                return [['item' => $exec['item_code'], 'mult' => (float)$exec['qty_multiplier']]];
+            }
+            if ($links !== null && self::$useMaterialLinks) {
+                $db = [];
+                foreach ($links->findActiveLinks($norm, $priceYear, $woType) as $dl) {
+                    $mult = (float)($dl['qty_multiplier'] ?? 1.0);
+                    $db[] = ['item' => strtoupper(trim((string)$dl['item_code'])), 'mult' => $mult > 0 ? $mult : 1.0];
+                }
+                if ($db !== []) {
+                    return $db;
+                }
+            }
+            $map = self::MATERIAL_TO_BOQ_MAP[$norm] ?? null;
+            if ($map === null || in_array($woType, $map['exclude_wo_types'] ?? [], true)) {
+                return [];
+            }
+            return [['item' => $map['boq_code'], 'mult' => 1.0]];
+        };
+        $mats = []; // norm => [net, planned]
+        foreach ($materials as $m) {
+            $norm = ltrim(strtoupper(trim((string)($m['material_code'] ?? ''))), '0');
+            if ($norm === '') {
+                continue;
+            }
+            $net = (float)($m['net_qty'] ?? ((float)($m['disbursed_qty'] ?? 0) - (float)($m['returned_qty'] ?? 0)));
+            $pl = $m['planned_qty'] ?? null;
+            $mats[$norm] = ['net' => ($mats[$norm]['net'] ?? 0.0) + $net,
+                'planned' => ($pl === null || $pl === '') ? ($mats[$norm]['planned'] ?? null) : (float)$pl + (float)($mats[$norm]['planned'] ?? 0.0)];
+        }
+        if (!empty($list['found'])) {
+            foreach ($list['rows'] as $norm => $r) {
+                $mats[(string)$norm] ??= ['net' => 0.0, 'planned' => (float)$r['planned']];
+            }
+            foreach (array_keys($list['conflicts']) as $norm) {
+                $mats[(string)$norm] ??= ['net' => 0.0, 'planned' => null];
+            }
+        }
+        $n = static fn(float $v): string => PackageMaterialList::fmt($v);
+        $missing = [];
+        $unplanned = [];
+        $notBilled = [];
+        foreach ($mats as $norm => $mv) {
+            $norm = (string)$norm;
+            foreach ($keysOf($norm) as $k) {
+                if (!self::isAsbuiltItem($k['item'])) {
+                    continue;
+                }
+                $listed = !empty($list['found']) && (isset($list['rows'][$norm]) || isset($list['conflicts'][$norm]));
+                if (!$listed && $mv['net'] <= 0.0005) {
+                    continue; // nothing on the order bills it
+                }
+                $b = self::asbuiltQuantity($k['item'], $norm, max(0.0, $mv['net']), $k['mult'], $mv['planned'], $list);
+                if ($b['status'] === 'missing' || $b['status'] === 'conflict') {
+                    $missing[] = "{$norm} (البند {$k['item']}): " . ($b['status'] === 'conflict' ? $list['conflicts'][$norm] : $b['note'] . ' · صافي المواد ' . $n($mv['net']));
+                    $notBilled[] = $norm;
+                } elseif ($b['status'] === 'no_list') {
+                    $missing[] = "{$norm} (البند {$k['item']}): الكمية مؤقتاً {$n($mv['net'])} من صافي المواد";
+                } elseif ($b['status'] === 'unplanned') {
+                    $actual = !empty($list['found']) ? (float)($list['rows'][$norm]['actual'] ?? 0) : $mv['net'];
+                    $unplanned[] = "{$norm} (البند {$k['item']}): المخطط 0 والمنفذ {$n($actual)}";
+                    $notBilled[] = $norm;
+                } elseif ($b['status'] === 'asbuilt' && (float)$b['qty'] <= 0.0005) {
+                    $notBilled[] = $norm; // as-built 0: not executed, no laying item asked for
+                }
+            }
+        }
+        return ['missing' => array_values(array_unique($missing)), 'unplanned' => array_values(array_unique($unplanned)),
+            'notBilled' => array_values(array_unique($notBilled)), 'found' => !empty($list['found'])];
+    }
+
     /**
      * Records engineer feedback (applied / edited / rejected with mandatory short reason)
      * into wo_suggestion_feedback + audit_events, and notifies LearningService if available.
@@ -856,6 +1067,28 @@ final class SmartSuggestionEngine
         private readonly BoqRepository $boqRepo,
         private readonly AuditLogger $auditLogger
     ) {
+    }
+
+    /**
+     * The SEC description of a material code (no leading zeros) for a row the order has only on the package material
+     * list (whose description column is not read): sec_materials_catalog (the code, or its «90…» catalog form), else the
+     * description kept in material_item_links. '' when neither has it (the code map still places the material).
+     */
+    private function catalogDescription(string $norm): string
+    {
+        try {
+            $st = $this->pdo->prepare('SELECT description FROM sec_materials_catalog WHERE material_code IN (?, ?) ORDER BY LENGTH(material_code) LIMIT 1');
+            $st->execute([$norm, '90' . $norm]);
+            $d = $st->fetchColumn();
+            if ($d === false || trim((string)$d) === '') {
+                $st = $this->pdo->prepare("SELECT material_desc FROM material_item_links WHERE material_code = ? AND material_desc <> '' LIMIT 1");
+                $st->execute([$norm]);
+                $d = $st->fetchColumn();
+            }
+            return $d === false ? '' : trim((string)$d);
+        } catch (\Throwable) {
+            return ''; // an older schema without one of the tables
+        }
     }
 
     /**
@@ -1054,7 +1287,8 @@ final class SmartSuggestionEngine
             string $tier = 'B',
             string $sourceRefLink = '',
             array $rule = [],
-            bool $unconfirmed = false
+            bool $unconfirmed = false,
+            string $suggestOnlyWhy = ''
         ) use (&$candidates, $existingCodes, $typeStatsByCode): void {
             $code = strtoupper(trim($code));
             if ($qty <= 0 || isset($existingCodes[$code])) {
@@ -1119,6 +1353,12 @@ final class SmartSuggestionEngine
                 $candidates[$code]['link_unconfirmed'] = true;
                 $candidates[$code]['confidence_tier'] = 'C';
             }
+            // a card kept as a suggestion only (a person applies it by a click; auto-prepare never stages it): the reason
+            // is appended once
+            if ($suggestOnlyWhy !== '' && empty($candidates[$code]['suggest_only_why'])) {
+                $candidates[$code]['suggest_only_why'] = $suggestOnlyWhy;
+                $candidates[$code]['reason'] .= ' · [اقتراح بس: ' . $suggestOnlyWhy . ']';
+            }
         };
 
         // Merge order materials + central SAP matched movements (avoid duplicate material codes)
@@ -1133,6 +1373,26 @@ final class SmartSuggestionEngine
             $mc = strtoupper(trim((string)($sm['material_code'] ?? '')));
             if ($mc !== '' && !isset($allMats[$mc])) {
                 $allMats[$mc] = $sm;
+            }
+        }
+
+        // ADR-154 (task «−65%»): the package material list («قائمة المواد», column «الكمية المنفذة / Actual Quantity») read
+        // from the order's stored OCR text is the as-built of every material it lists: a listed material bills its items
+        // from its as-built (an RMU / cable planned but not executed = no item); its 304* / 305* items need it
+        // (asbuiltQuantity). A listed material the order has no row for is added from the list (its SEC description from
+        // the materials catalog). No readable list = the quantities stay as before (SAP net / UDS planned), rule V-48.
+        $asbuiltList = PackageMaterialList::fromOcrResults($ocrResults);
+        if ($asbuiltList['found']) {
+            $haveNorm = [];
+            foreach (array_keys($allMats) as $mc) {
+                $haveNorm[ltrim((string)$mc, '0')] = true;
+            }
+            foreach ($asbuiltList['rows'] as $lNorm => $lr) {
+                if (!isset($haveNorm[(string)$lNorm])) {
+                    $allMats[(string)$lr['code']] = ['material_code' => (string)$lr['code'], 'description' => $this->catalogDescription((string)$lNorm),
+                        'unit' => (string)$lr['unit'], 'planned_qty' => (float)$lr['planned'], 'disbursed_qty' => 0.0, 'returned_qty' => 0.0,
+                        'net_qty' => 0.0, 'notes' => 'MAT_GROUP=' . (string)$lr['group'], 'from_package_list' => true];
+                }
             }
         }
 
@@ -1152,6 +1412,16 @@ final class SmartSuggestionEngine
             $desc = strtoupper((string)($m['description'] ?? ''));
             $normCode = ltrim($mcStr, '0');
             $net = (float)($m['net_qty'] ?? ((float)($m['disbursed_qty'] ?? 0) - (float)($m['returned_qty'] ?? 0)));
+            $listRow = $asbuiltList['found'] ? ($asbuiltList['rows'][$normCode] ?? null) : null;
+            if ($listRow !== null) {
+                $net = (float)$listRow['actual']; // the as-built governs every item of a listed material (0 = not executed)
+            }
+            $plannedStored = ($m['planned_qty'] ?? null) === null || ($m['planned_qty'] ?? '') === '' ? null : (float)$m['planned_qty'];
+            // the quantity of one target item: 304* / 305* from the as-built (null = not billed: V-48 / V-49), else $base
+            $bill = static fn(string $item, float $base, float $mult = 1.0): array
+                => self::asbuiltQuantity($item, $normCode, $base, $mult, $plannedStored, $asbuiltList);
+            $billNote = static fn(array $b): string => $b['status'] === 'asbuilt' ? ' — ' . $b['note'] : '';
+            $billCat = static fn(array $b, string $cat): string => $b['status'] === 'asbuilt' ? self::ASBUILT_CATEGORY : $cat;
             if ($net <= 0) {
                 continue;
             }
@@ -1181,11 +1451,15 @@ final class SmartSuggestionEngine
                         continue;
                     }
                     $mult = (float)($pl['qty_multiplier'] ?? 1.0);
-                    $qtyVal = round($net * ($mult > 0 ? $mult : 1.0), 3);
+                    $b = $bill($boqCode, round($net * ($mult > 0 ? $mult : 1.0), 3), $mult);
+                    if ($b['qty'] === null) {
+                        continue;
+                    }
+                    $qtyVal = $b['qty'];
                     if (in_array($boqCode, ['305020402', '305020405', '305020407'], true)) {
                         $mvTermCountFromSap += $qtyVal;
                     }
-                    $addCandidate($boqCode, $qtyVal, 'ربط مادة مقترح مش مؤكد (درجة C — بضغطة بس)', "مادة {$mcStr} × {$qtyVal} ← {$boqCode} (ربط مقترح لسه ما اتأكدش في جدول ربط المواد)", 'sap', 'S-01', 'C', '?tab=materials', [], true);
+                    $addCandidate($boqCode, $qtyVal, 'ربط مادة مقترح مش مؤكد (درجة C — بضغطة بس)', "مادة {$mcStr} × {$qtyVal} ← {$boqCode} (ربط مقترح لسه ما اتأكدش في جدول ربط المواد)" . $billNote($b), 'sap', 'S-01', 'C', '?tab=materials', [], true);
                 }
                 continue;
             }
@@ -1196,7 +1470,11 @@ final class SmartSuggestionEngine
                 foreach ($dbLinks as $dl) {
                     $boqCode = (string)$dl['item_code'];
                     $mult    = (float)($dl['qty_multiplier'] ?? 1.0);
-                    $qtyVal  = round($net * ($mult > 0 ? $mult : 1.0), 3);
+                    $b       = $bill($boqCode, round($net * ($mult > 0 ? $mult : 1.0), 3), $mult);
+                    if ($b['qty'] === null || $b['qty'] <= 0) {
+                        continue;
+                    }
+                    $qtyVal  = $b['qty'];
                     $srcId   = ($normCode === '8121156') ? 'S-11' : 'S-01';
                     if ($boqCode === '304010202' || $boqCode === '304010203') {
                         $hasMvCable = true;
@@ -1208,7 +1486,7 @@ final class SmartSuggestionEngine
                         $mvTermCountFromSap += $qtyVal;
                     }
                     $lbl = trim((string)($dl['item_desc'] ?? '')) !== '' ? (string)$dl['item_desc'] : $boqCode;
-                    $addCandidate($boqCode, $qtyVal, 'ربط رسمي من قاعدة المواد (DB-1)', "مادة {$mcStr} × {$qtyVal} ← {$lbl} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $qtyVal));
+                    $addCandidate($boqCode, $qtyVal, $billCat($b, 'ربط رسمي من قاعدة المواد (DB-1)'), "مادة {$mcStr} × {$qtyVal} ← {$lbl} ({$boqCode})" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', $srcId, 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $qtyVal));
                 }
                 continue;
             }
@@ -1222,6 +1500,11 @@ final class SmartSuggestionEngine
                     continue;
                 }
                 $boqCode = $mapEntry['boq_code'];
+                $b = $bill($boqCode, $net);
+                if ($b['qty'] === null || $b['qty'] <= 0) {
+                    continue;
+                }
+                $mapQty = $b['qty'];
                 $srcId = ($normCode === '8121156') ? 'S-11' : 'S-01';
                 if ($boqCode === '304010202' || $boqCode === '304010203') {
                     $hasMvCable = true;
@@ -1230,11 +1513,11 @@ final class SmartSuggestionEngine
                     $hasMv3Core = true;
                 }
                 if ($boqCode === '305020402' || $boqCode === '305020405' || $boqCode === '305020407') {
-                    $mvTermCountFromSap += $net;
+                    $mvTermCountFromSap += $mapQty;
                 }
-                $addCandidate($boqCode, $net, $linkUnsettled ? 'ربط مادة مش محسوم (درجة C — بضغطة بس)' : 'ربط رسمي من كشف المواد (SAP)',
-                    "مادة {$mcStr} × {$net} ← {$mapEntry['label']} ({$boqCode})" . ($linkUnsettled ? ' (ربط المادة في جدول ربط المواد لسه مش محسوم)' : ''),
-                    'sap', $srcId, $linkUnsettled ? 'C' : 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $net), $linkUnsettled);
+                $addCandidate($boqCode, $mapQty, $linkUnsettled ? 'ربط مادة مش محسوم (درجة C — بضغطة بس)' : $billCat($b, 'ربط رسمي من كشف المواد (SAP)'),
+                    "مادة {$mcStr} × {$mapQty} ← {$mapEntry['label']} ({$boqCode})" . ($linkUnsettled ? ' (ربط المادة في جدول ربط المواد لسه مش محسوم)' : '') . $billNote($b),
+                    $b['status'] === 'asbuilt' ? 'ocr' : 'sap', $srcId, $linkUnsettled ? 'C' : 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $mapQty), $linkUnsettled);
                 continue;
             }
 
@@ -1242,8 +1525,9 @@ final class SmartSuggestionEngine
             $matNoteStr = (string)($m['notes'] ?? '') . ' ' . $desc;
             if (preg_match('/(1010[1-3]0[12])\d{3}/', $matNoteStr, $mgm) && isset(self::MAT_GROUP_TO_BOQ_MAP[$mgm[1]])) {
                 $mgEntry = self::MAT_GROUP_TO_BOQ_MAP[$mgm[1]];
-                if (!(in_array($woType, ['401', '801'], true) && $mgEntry['boq_code'] === '304010101')) {
-                    $addCandidate($mgEntry['boq_code'], $net, 'ربط تلقائي عبر كود المجموعة (MAT GROUP)', "مادة {$mcStr} · مجموعة {$mgm[0]} ← {$mgEntry['label']} (صافي {$net})", 'sap', 'S-01', 'B', '?tab=materials');
+                $b = $bill($mgEntry['boq_code'], $net);
+                if (!(in_array($woType, ['401', '801'], true) && $mgEntry['boq_code'] === '304010101') && $b['qty'] !== null) {
+                    $addCandidate($mgEntry['boq_code'], $b['qty'], $billCat($b, 'ربط تلقائي عبر كود المجموعة (MAT GROUP)'), "مادة {$mcStr} · مجموعة {$mgm[0]} ← {$mgEntry['label']} (" . ($b['status'] === 'asbuilt' ? 'المنفذ' : 'صافي') . " {$b['qty']})" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
                 }
                 continue;
             }
@@ -1255,27 +1539,43 @@ final class SmartSuggestionEngine
                 if (preg_match('/(?<![\dX])1\s*X\s*\d/', $desc) !== 1) {
                     $hasMv3Core = true; // a «1X…» description is a single-core cable (M2: no VLF / PD)
                 }
-                $addCandidate($cCode, $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): كابل ج.متوسط بصافي {$net}م", 'sap', 'S-01', 'B', '?tab=materials');
+                $b = $bill($cCode, $net);
+                if ($b['qty'] !== null) {
+                    $addCandidate($cCode, $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): كابل ج.متوسط بصافي {$b['qty']}م" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
+                }
             } elseif (str_contains($desc, 'CABLE') && (str_contains($desc, '1KV') || str_contains($desc, '600V') || str_contains($desc, '4X') || str_contains($desc, '4C'))) {
                 if (!in_array($woType, ['401', '801'], true)) {
                     $cCode = str_contains($desc, '300') ? '304010102' : '304010101';
-                    $addCandidate($cCode, $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): كابل ج.منخفض بصافي {$net}م", 'sap', 'S-01', 'B', '?tab=materials');
+                    $b = $bill($cCode, $net);
+                    if ($b['qty'] !== null) {
+                        $addCandidate($cCode, $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): كابل ج.منخفض بصافي {$b['qty']}م" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
+                    }
                 }
             } elseif ((str_contains($desc, 'JOINT') || str_contains($desc, 'SPLICE')) && (str_contains($desc, '15KV') || str_contains($desc, '500') || str_contains($desc, '300'))) {
                 $isTrans = str_contains($desc, 'TRANS') || str_contains($desc, 'انتقال');
-                $addCandidate($isTrans ? '305020201' : '305020102', $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): وصلة ج.متوسط بصافي {$net}", 'sap', $isTrans ? 'S-11' : 'S-01', 'B', '?tab=materials');
+                $b = $bill($isTrans ? '305020201' : '305020102', $net);
+                if ($b['qty'] !== null) {
+                    $addCandidate($isTrans ? '305020201' : '305020102', $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): وصلة ج.متوسط بصافي {$b['qty']}" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', $isTrans ? 'S-11' : 'S-01', 'B', '?tab=materials');
+                }
             } elseif (str_contains($desc, 'TERM KIT') || (str_contains($desc, 'TERMINATION') && str_contains($desc, '15KV'))) {
-                $mvTermCountFromSap += $net;
-                $addCandidate('305020402', $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): نهاية ج.متوسط بصافي {$net}", 'sap', 'S-01', 'B', '?tab=materials');
+                $b = $bill('305020402', $net);
+                if ($b['qty'] !== null) {
+                    $mvTermCountFromSap += $b['qty'];
+                    $addCandidate('305020402', $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): نهاية ج.متوسط بصافي {$b['qty']}" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
+                }
             } elseif ((str_contains($desc, 'DUCT') || str_contains($desc, 'PVC') || str_contains($desc, 'CONDUIT')) && str_contains($desc, '6')) {
                 $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
                 // قاعدة خرسانية للوحة توزيع فرعية: حديدية 307010101 (2021: 308010101) / ألياف زجاجية 307010102 (2021: 308010102)
-                $isFiber = self::isFiberPillar($desc);
+                $isFiber = self::isFiberPillar($desc, $normCode);
                 $pillarCode = $priceYear === 2021
                     ? ($isFiber ? '308010102' : '308010101')
                     : ($isFiber ? '307010102' : '307010101');
-                $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): قاعدة خرسانية لـ {$net} لوحة/كبينة توزيع فرعية", 'sap', 'S-01', 'B', '?tab=materials');
+                // a fibreglass pillar's base is billed only when one was built (its installation item already includes the
+                // lower part and the fixing concrete — appendix R505 / R525, RulesEngine::V42_EQUIPMENT pillar_fiber base
+                // null; approved 252087748: no base): a suggestion by a click, never staged
+                $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): قاعدة خرسانية لـ {$net} لوحة/كبينة توزيع فرعية", 'sap', 'S-01', 'B', '?tab=materials',
+                    [], false, $isFiber ? 'قاعدة الكبينة الألياف بتتحسب بس لو اتعملت (تركيبها شامل الجزء السفلي — الملحق R505 / R525)' : '');
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'B', '?tab=materials');
             } elseif (self::isStationMaterial($desc)) {
                 // تركيب محطة وحدة: ≤1000 ك.ف.أ = 308020203 (2021: 309020203) · >1000≤1500 = 308020204 (2021: 309020204)
@@ -1285,6 +1585,13 @@ final class SmartSuggestionEngine
                     : ($isLargeTx ? '308020204' : '308020203');
                 $txNet += $net;
                 $addCandidate($txCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): تركيب محول/محطة ({$net})", 'sap', 'S-01', 'B', '?tab=materials');
+                // its concrete base, like the RMU below (V-42 asks for it: RulesEngine::V42_EQUIPMENT station / station_large;
+                // 242139214 package statement: 308020105 × 1 next to 309020203 × 1): ≤1000 = 307020105 (2021: 308020105),
+                // >1000≤1500 = 307020106 (2021: 308020106)
+                $txBase = $priceYear === 2021
+                    ? ($isLargeTx ? '308020106' : '308020105')
+                    : ($isLargeTx ? '307020106' : '307020105');
+                $addCandidate($txBase, $net, "حزمة بنود متلازمة (S-03 — {$priceYear})", "قاعدة خرسانية لـ {$net} محطة وحدة (قائمة {$priceYear})", 'rules', 'S-03', 'B', '?tab=materials');
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} محطة/محول أرضي", 'rules', 'S-06', 'B', '?tab=materials');
             } elseif (self::isRmuMaterial($desc)) {
                 $rmuCode = $priceYear === 2021 ? '309020101' : '308020101';
@@ -1381,7 +1688,14 @@ final class SmartSuggestionEngine
             }
         }
         if ($spFromOcr > 0) {
-            $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (K-03)', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي المتجه", 'ocr', 'S-01', 'A', '?tab=documents');
+            if (!$asbuiltList['found']) {
+                $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (K-03)', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي المتجه", 'ocr', 'S-01', 'A', '?tab=documents');
+            } elseif (!isset($candidates['305020102'])) {
+                // ADR-154: with the package material list on the order the joints are its as-built joint kits (none listed =
+                // none billed); the SP count of the drawing stays a comparison card
+                $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (K-03) — للمقارنة', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي المتجه", 'rules', 'K-03', 'C', '?tab=documents',
+                    [], false, 'قائمة مواد الحزمة على الأمر ومفيهاش طقم وصلة منفذ (ADR-154) — الـ SP للمقارنة');
+            }
         }
         if ($crossingPipeM > 0) {
             $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (9X*P) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'A', '?tab=documents');
@@ -1571,6 +1885,19 @@ final class SmartSuggestionEngine
                 'small_sample_badge'    => str_contains((string)$cand['category'], 'عينة صغيرة'),
                 'link_unconfirmed'      => !empty($cand['link_unconfirmed']),
             ] + self::ruleFields($cand['rule'] ?? []);
+            $last = array_key_last($results);
+            $soWhy = (string)($cand['suggest_only_why'] ?? '');
+            // golden exam 2026-12-09 (23 approved 2021 certificates): the GIS survey items 102000003 (S-06, 8 meter orders)
+            // and 102000002 (S-03 / S-06, 5 equipment orders) are on none of them — on a 2021 order they stay suggestions
+            // (no evidence for 2026: unchanged there)
+            if ($soWhy === '' && $priceYear === 2021 && in_array($targetCode, self::GIS_SURVEY_2021_SUGGEST_ONLY, true)) {
+                $soWhy = 'الرفع المساحي مش موجود في أي شهادة معتمدة 2021 (امتحان الـ 23 شهادة)';
+                $results[$last]['reason'] .= ' · [اقتراح بس: ' . $soWhy . ']';
+            }
+            if ($soWhy !== '') {
+                $results[$last]['suggest_only'] = true;
+                $results[$last]['suggest_only_why'] = $soWhy;
+            }
         }
 
         // M2: a 3-core MV cable without a tested-path count — the card carries a blank quantity and the site question;

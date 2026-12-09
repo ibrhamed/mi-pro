@@ -200,7 +200,7 @@ final class TrenchCalcEngine
      *
      * @param array<int, array<string, mixed>> $rows
      * @return list<array{street_layer:string, soil_type:string, lv:int, mv:int, length_m:float, tile_width:?float,
-     *                    tile_type:string, curb_qty:string, use_paver:bool, protected_width:float, segments:int, ids:list<int>}>
+     *                    tile_type:string, curb_qty:string, curbs:?bool, use_paver:bool, protected_width:float, segments:int, ids:list<int>}>
      */
     public static function formRows(array $rows, bool $effective = false): array
     {
@@ -224,6 +224,10 @@ final class TrenchCalcEngine
                 'tile_width'      => $earth || $tileWidth <= 0 ? null : $tileWidth,
                 'tile_type'       => $tileType,
                 'curb_qty'        => (string)($r['curb_qty'] ?? ''),
+                // migration 045 curbs flag (null = no column): the editable screen keeps flagged and unflagged rows apart
+                // (one grouped row edits all its segments); the printout shows it on tile rows only
+                'curbs'           => !array_key_exists('curbs', $r) || $r['curbs'] === null || (!$effective && $tileType === '')
+                    ? null : (int)$r['curbs'] === 1,
                 'use_paver'       => !empty($r['use_paver']),
                 'protected_width' => (float)($r['protected_width'] ?? 0),
             ];
@@ -285,6 +289,43 @@ final class TrenchCalcEngine
     }
 
     private ?bool $sourceColumnsReady = null;
+
+    /** Whether wo_trench_rows has the curbs flag (migration 045); cached per engine. */
+    public function hasCurbsColumn(): bool
+    {
+        if ($this->curbsColumnReady === null) {
+            $this->curbsColumnReady = (bool)$this->pdo->query("SHOW COLUMNS FROM wo_trench_rows LIKE 'curbs'")->fetch();
+        }
+        return $this->curbsColumnReady;
+    }
+
+    private ?bool $curbsColumnReady = null;
+
+    /**
+     * A curbs flag as a source gives it (owner projects, mq-cert-verify engine/rules.py:189 — `curbs in (True, "نعم")`):
+     * true / 1 / «1» / «نعم» / «yes» / «on» = 1, anything else (absent, false, «لا», '') = 0.
+     */
+    public static function curbsFlag(mixed $v): int
+    {
+        if (is_bool($v)) {
+            return $v ? 1 : 0;
+        }
+        return in_array(strtolower(trim((string)$v)), ['1', 'نعم', 'yes', 'on', 'true'], true) ? 1 : 0;
+    }
+
+    /**
+     * R-11 bills curbs 306020012 on a tile row only when the row says so (golden exam 2026-12-09: the 23 approved 2021
+     * certificates bill curbs only on rows whose curbs flag «K / N = نعم» is set — mq-cert-verify engine/rules.py:188-190).
+     * A row read without the column (a database before migration 045) keeps the behaviour it had: curbs on every tile row;
+     * migration 045 sets the flag on every existing tile row, so the open orders keep their curbs until a person or a
+     * source says otherwise.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function curbsBilled(array $row): bool
+    {
+        return !array_key_exists('curbs', $row) || $row['curbs'] === null || (int)$row['curbs'] === 1;
+    }
 
     /**
      * Source fields of an imported row, given separately from the typed data (never taken from a posted form).
@@ -349,6 +390,10 @@ final class TrenchCalcEngine
         $pw  = Helpers::parseUserNumber($data['protected_width'] ?? null, 'عرض الشارع المصان (م)') ?? 0.0;
         $tw  = Helpers::parseUserNumber($data['tile_width'] ?? null, 'عرض البلاط (م)') ?? 0.0;
         $src = $this->sourceValues($source);
+        // migration 045: the curbs flag of the row (absent from the data = no curbs; R-11 bills them on flagged rows only)
+        if ($this->hasCurbsColumn()) {
+            $src['curbs'] = self::curbsFlag($data['curbs'] ?? null);
+        }
         $srcCols = $src === [] ? '' : ', ' . implode(', ', array_keys($src));
         $srcVals = $src === [] ? '' : ', :s_' . implode(', :s_', array_keys($src));
         $stmt = $this->pdo->prepare("
@@ -414,6 +459,11 @@ final class TrenchCalcEngine
             $set .= ", {$k} = :s_{$k}";
             $params[':s_' . $k] = $v;
         }
+        // migration 045: the curbs flag changes only when the new data gives it (a re-import without it keeps the row's flag)
+        if (array_key_exists('curbs', $data) && $this->hasCurbsColumn()) {
+            $set .= ', curbs = :curbs';
+            $params[':curbs'] = self::curbsFlag($data['curbs']);
+        }
         $stmt = $this->pdo->prepare("UPDATE wo_trench_rows SET {$set} WHERE id = :id AND work_order_id = :wo");
         $stmt->execute($params);
         return $stmt->rowCount() > 0;
@@ -431,6 +481,7 @@ final class TrenchCalcEngine
         'length_m'        => 'الطول (م)',
         'tile_width'      => 'عرض البلاط (م)',
         'tile_type'       => 'نوع البلاط',
+        'curbs'           => 'بردورات', // migration 045: only on a database that has the column (editTrenchRows drops it otherwise)
         'use_paver'       => 'استخدام الفرادة',
         'protected_width' => 'عرض الشارع المصان (م)',
     ];
@@ -448,6 +499,9 @@ final class TrenchCalcEngine
     public function editTrenchRows(int $workOrderId, array $rowIds, array $changes): array
     {
         $changes = array_intersect_key($changes, self::EDITABLE_FIELDS);
+        if (!$this->hasCurbsColumn()) {
+            unset($changes['curbs']); // a database before migration 045 has no curbs flag to change
+        }
         $rowIds = array_values(array_unique(array_map('intval', $rowIds)));
         $out = ['before' => [], 'after' => []];
         if ($changes === [] || $rowIds === []) {
@@ -475,7 +529,7 @@ final class TrenchCalcEngine
             $rows[(int)$r['id']] = $r;
         }
         $lists = ['street_layer' => self::STREET_LAYERS, 'soil_type' => self::SOIL_TYPES,
-            'tile_type' => array_map('strval', array_keys(self::TILE_TYPES)), 'use_paver' => ['0', '1']];
+            'tile_type' => array_map('strval', array_keys(self::TILE_TYPES)), 'use_paver' => ['0', '1'], 'curbs' => ['0', '1']];
         $plan = [];
         foreach ($rowIds as $id) {
             if (!isset($rows[$id])) {
@@ -1716,12 +1770,15 @@ final class TrenchCalcEngine
                 }
             }
 
-            // §9-6: Tile Reinstatement + Curbs (306020012 = trenchWidth per official model)
+            // §9-6: Tile Reinstatement + Curbs (306020012 = trenchWidth per official model) — curbs only on a row whose
+            // curbs flag is set (curbsBilled, migration 045; the approved certificates bill nothing on the others)
             if ($tType !== '' && ($tWidth > 0 || $isTile)) {
                 $effTileW = $tWidth > 0 ? $tWidth : $trenchWidth;
                 $tileArea = round($effTileW * $len, 2);
                 $push($tid, $tType, $tileArea, 'R-11', "R-11 · صف {$rowNum}: إعادة بلاط عرض {$effTileW} × {$len} = {$tileArea} م2");
-                $push($tid, '306020012', $trenchWidth, 'R-11', "R-11 · صف {$rowNum}: بردورات أرصفة (عرض الخندق {$trenchWidth} م حسب النموذج الرسمي)");
+                if (self::curbsBilled($r)) {
+                    $push($tid, '306020012', $trenchWidth, 'R-11', "R-11 · صف {$rowNum}: بردورات أرصفة (عرض الخندق {$trenchWidth} م حسب النموذج الرسمي)");
+                }
             }
         }
         return $acc;

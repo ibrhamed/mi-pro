@@ -19,8 +19,10 @@ use MiPro\TrenchCalcEngine;
  * @var bool $isLocked
  * @var array<int, array<string, true>> $trenchEdited cells a user corrected, per row id
  * @var array<int, array<string, mixed>> $boqItems the order's BOQ — read only, for the micro-trench lengths (301020001/2)
+ * @var bool $trenchCurbs wo_trench_rows has the curbs flag (migration 045) — else the «بردورات» cells stay empty
  */
 $tfEdit = !$isLocked && Auth::can('orders.edit');
+$tfCurbs = (bool)($trenchCurbs ?? false);
 
 $tfNum = static function (mixed $v): string {
     $n = (float)$v;
@@ -29,12 +31,13 @@ $tfNum = static function (mixed $v): string {
 $tfListLayer = array_combine(TrenchCalcEngine::STREET_LAYERS, TrenchCalcEngine::STREET_LAYERS);
 $tfListSoil = array_combine(TrenchCalcEngine::SOIL_TYPES, TrenchCalcEngine::SOIL_TYPES);
 $tfListPaver = ['0' => '—', '1' => 'نعم'];
+$tfListCurbs = ['0' => 'لا', '1' => 'نعم'];
 
 // one cell: a dropdown / box when editable (with the value it started from, so only real changes are saved), else text
 $tfCell = static function (string $key, string $field, string $value, ?array $list = null) use ($tfEdit): string {
     $label = Security::e(TrenchCalcEngine::EDITABLE_FIELDS[$field]);
     if (!$tfEdit) {
-        return Security::e($list !== null ? ($value === '' || ($field === 'use_paver' && $value === '0') ? '' : (string)($list[$value] ?? $value)) : $value);
+        return Security::e($list !== null ? ($value === '' || (($field === 'use_paver' || $field === 'curbs') && $value === '0') ? '' : (string)($list[$value] ?? $value)) : $value);
     }
     $name = 'rows[' . $key . ']';
     $html = '<input type="hidden" form="trench-edit" data-k="' . $key . '" name="' . $name . '[was_' . $field . ']" value="' . Security::e($value) . '">';
@@ -56,7 +59,7 @@ $tfIds = static fn(string $key, array $ids): string => $tfEdit
     : '';
 
 // the cells of one row of the official form (a grouped row or one segment)
-$tfCells = static function (string $key, array $ids, array $v, string $lengthCell) use ($tfCell, $tfIds, $tfListLayer, $tfListSoil, $tfListPaver): string {
+$tfCells = static function (string $key, array $ids, array $v, string $lengthCell) use ($tfCell, $tfIds, $tfListLayer, $tfListSoil, $tfListPaver, $tfListCurbs, $tfCurbs): string {
     return '<td>' . $tfIds($key, $ids) . $tfCell($key, 'street_layer', $v['street_layer'], $tfListLayer) . '</td>'
         . '<td>' . $tfCell($key, 'soil_type', $v['soil_type'], $tfListSoil) . '</td>'
         . '<td class="num">0.65</td><td class="num">' . $tfCell($key, 'lv_cables', $v['lv_cables']) . '</td>'
@@ -64,7 +67,7 @@ $tfCells = static function (string $key, array $ids, array $v, string $lengthCel
         . '<td class="num tf-len">' . $lengthCell . '</td>'
         . '<td class="num">' . $tfCell($key, 'tile_width', $v['tile_width']) . '</td>'
         . '<td>' . $tfCell($key, 'tile_type', $v['tile_type'], TrenchCalcEngine::TILE_TYPES) . '</td>'
-        . '<td></td>' // بردورات الأرصفة: the system stores no value for it yet
+        . '<td>' . ($tfCurbs ? $tfCell($key, 'curbs', $v['curbs'], $tfListCurbs) : '') . '</td>' // بردورات الأرصفة (migration 045)
         . '<td>' . $tfCell($key, 'use_paver', $v['use_paver'], $tfListPaver) . '</td>'
         . '<td class="num">' . $tfCell($key, 'protected_width', $v['protected_width']) . '</td>';
 };
@@ -121,6 +124,7 @@ $tfRaw = static fn(array $r): array => [
     'mv_cables'       => (int)($r['mv_cables'] ?? 0) > 0 ? (string)(int)$r['mv_cables'] : '',
     'tile_width'      => $tfNum($r['tile_width'] ?? 0),
     'tile_type'       => TrenchCalcEngine::tileComputes($r) ? (string)$r['tile_type'] : '',
+    'curbs'           => (int)($r['curbs'] ?? 0) === 1 ? '1' : '0',
     'use_paver'       => !empty($r['use_paver']) ? '1' : '0',
     'protected_width' => $tfNum($r['protected_width'] ?? 0),
 ];
@@ -154,7 +158,7 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                 <th rowspan="3" style="width:13%;">نوع التربة</th>
                 <th colspan="5">طول الحفرية وعدد الكابلات</th>
                 <th colspan="2">البلاط والإعادات الأخرى</th>
-                <th rowspan="3" style="width:5%;">بردورات<br>الأرصفة</th>
+                <th rowspan="3" style="width:5%;"<?= $tfCurbs ? ' title="بردورات 306020012 — على صفوف البلاط بس"' : '' ?>>بردورات<br>الأرصفة</th>
                 <th rowspan="3" style="width:6%;" title="فرادة 306010003 — على الأسفلت المصان بس">استخدام<br>الفرادة</th>
                 <th rowspan="3" style="width:7%;">عرض الشارع<br>المصان</th>
             </tr>
@@ -183,6 +187,7 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                     'mv_cables'       => $g['mv'] > 0 ? (string)$g['mv'] : '',
                     'tile_width'      => $tfNum($g['tile_width'] ?? 0),
                     'tile_type'       => $g['tile_type'],
+                    'curbs'           => !empty($g['curbs']) ? '1' : '0',
                     'use_paver'       => $g['use_paver'] ? '1' : '0',
                     'protected_width' => $tfNum($g['protected_width']),
                 ];
@@ -248,7 +253,7 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
                     <td><input class="tf-in" form="trench-add-form" type="text" inputmode="decimal" dir="ltr" name="length_m" placeholder="الطول" aria-label="الطول (م)" required></td>
                     <td><input class="tf-in" form="trench-add-form" type="text" inputmode="decimal" dir="ltr" name="tile_width" value="" aria-label="عرض البلاط (م)"></td>
                     <td><select class="tf-in" form="trench-add-form" name="tile_type" aria-label="نوع البلاط"><?php foreach (TrenchCalcEngine::TILE_TYPES as $v => $text): ?><option value="<?= Security::e((string)$v) ?>"><?= Security::e($text) ?></option><?php endforeach; ?></select></td>
-                    <td></td>
+                    <td><?php if ($tfCurbs): ?><select class="tf-in" form="trench-add-form" name="curbs" aria-label="بردورات"><?php foreach ($tfListCurbs as $v => $text): ?><option value="<?= Security::e((string)$v) ?>"><?= Security::e($text) ?></option><?php endforeach; ?></select><?php endif; ?></td>
                     <td><select class="tf-in" form="trench-add-form" name="use_paver" aria-label="استخدام الفرادة"><option value="0">—</option><option value="1">نعم</option></select></td>
                     <td><input class="tf-in" form="trench-add-form" type="text" inputmode="decimal" dir="ltr" name="protected_width" value="" aria-label="عرض الشارع المصان (م)"></td>
                 </tr>
