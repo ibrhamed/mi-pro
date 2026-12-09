@@ -767,6 +767,10 @@ final class OcrService
                 if ($ql === '' || preg_match('/^[\d\s,.\x{066B}\x{066C}IlOo|!]+$/u', $ql) !== 1) {
                     continue;
                 }
+                // reviewer M-2 (2026-12-09): a line of table borders only («|», «! |») is not a cell — no extra row
+                if (preg_match('/^[|!\s]+$/u', $ql) === 1) {
+                    continue;
+                }
                 $qtys[] = self::ysmsQtyCell($ql);
             }
         }
@@ -792,6 +796,12 @@ final class OcrService
      */
     public static function ysmsQtyCell(string $cell): ?float
     {
+        // reviewer M-2 (2026-12-09): «|» / «!» at the edges of a cell (or a confusion letter set apart by a space) is the
+        // table border, not a 1 — «| 11932,0 |» = 11932, «53,0 l» = 53; a «|» / «!» left inside the number = not read (null)
+        $cell = preg_replace(['/^[|!\s]+/u', '/[|!\s]+$/u', '/^[Il]\s+(?=[\dIlOo,])/u', '/(?<=[\d,.])\s+[Il]$/u'], '', trim($cell)) ?? '';
+        if ($cell === '' || preg_match('/[|!]/', $cell) === 1) {
+            return null;
+        }
         $c = strtr(trim($cell), ['I' => '1', 'l' => '1', '|' => '1', '!' => '1', 'O' => '0', 'o' => '0',
             "\u{066B}" => ',', "\u{066C}" => ',', ' ' => '']);
         if (preg_match('/^,(\d{1,6})$/', $c, $qm)) {
