@@ -181,6 +181,21 @@ final class CatalogRepository
         return $own === $c21 || $own === '21/' . $c21;
     }
 
+    /**
+     * Whether the engine must NOT propose or add this BOQ code on an order of this price-list year: a code of the official
+     * cancelled list (CANCELLED_2021_CODES — the lab items 307010001-307050003, 301010225-272, 707…; «21/…» too) on an
+     * order that is not a 2021 order (decision ق1, docs/team_prices_2021_decision_2026-12-09.md). A reused number
+     * (REUSED_2021_CODES) is a valid 2026 item and is not blocked; a 2021 order uses every code as before.
+     */
+    public static function isCancelledCodeForYear(string $code, int $year): bool
+    {
+        if ($year === 2021) {
+            return false;
+        }
+        $c = (string)preg_replace('/^21\//', '', strtoupper(trim($code)));
+        return in_array($c, self::CANCELLED_2021_CODES, true);
+    }
+
     /** «التركيب الجديد» of the annex = the 501 meter-installation items (HORUS ADR-223): 2021 — every 501 item … */
     private const ANNEX_501_2021 = ['501010001', '501010002', '501010003', '501010004', '501010005', '501010006', '501010007',
         '501020001', '501020002', '501020003', '501020004'];

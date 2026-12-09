@@ -2747,6 +2747,15 @@ final class TrenchCalcEngine
         foreach ($labMap as $code => $label) {
             $qtys[$code] = Helpers::parseUserNumber($post['lab_' . $code] ?? null, $label);
         }
+        // decision ق1: the lab items are 2021 items cancelled from the 2026 contract — never added on a 2026 order
+        // (nothing is added at all, like a bad value; the route shows the message)
+        $year = PricingService::detectPriceYear($order);
+        foreach ($labMap as $code => $label) {
+            if (($qtys[$code] ?? 0) > 0 && CatalogRepository::isCancelledCodeForYear((string)$code, $year)) {
+                throw new \InvalidArgumentException('بنود المختبر (307…) ملغية من عقد 2026 ومالهاش سعر فيه — ما بتتضافش على أمر عقد ' . $year
+                    . ' (قرار الأسعار ق1). شهادة المختبر بتتسعّر على أمر عقد 2021 بس');
+            }
+        }
         $pricing = new PricingService($this->catalogRepo);
         $added = 0;
         foreach ($labMap as $code => $label) {

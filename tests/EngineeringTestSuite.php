@@ -5301,11 +5301,14 @@ assertTrue(in_array('304010202', $suggCodes, true), 'Smart engine inferred MV 50
 assertTrue(in_array('305020102', $suggCodes, true), 'Smart engine inferred MV 500 joints (305020102) from SAP');
 assertTrue(in_array('305020402', $suggCodes, true), 'Smart engine inferred MV 500 terminations (305020402) from SAP');
 assertTrue(in_array('310000020', $suggCodes, true) && in_array('310000023', $suggCodes, true), 'Smart engine inferred 2026 MV VLF (310000020) & PD (310000023) tests');
-assertTrue(in_array('307010005', $suggCodes, true) && in_array('307040001', $suggCodes, true), 'Smart engine inferred Soil & Asphalt lab tests scaled to trench length');
+// decision ق1 (docs/team_prices_2021_decision_2026-12-09.md): the lab items are cancelled from the 2026 contract — the
+// engine never proposes them on this 2026-contract order (4400023690 read from the documents); a 2021 order still gets them (Suite BI-4)
+assertTrue(array_values(array_filter($suggCodes, static fn($c): bool => CatalogRepository::isCancelledCodeForYear((string)$c, 2026))) === [],
+    'Smart engine proposes no 2021 lab test (cancelled from the 2026 contract) on a 2026-contract order');
 
 // 3. Apply all smart suggestions -> priced BOQ items added as user_reviewed
 $applyRes = $smartM->applySuggestions($mOrderFresh, $suggsM, null, $adminId, 'admin');
-assertTrue($applyRes['applied'] >= 7 && $applyRes['total_value'] > 0, "Applied {$applyRes['applied']} smart suggestions totaling {$applyRes['total_value']} SAR");
+assertTrue($applyRes['applied'] >= 3 && $applyRes['total_value'] > 0, "Applied {$applyRes['applied']} smart suggestions totaling {$applyRes['total_value']} SAR");
 
 // 4. Add one auto_extracted item and verify Live AJAX Guided Quick-Review endpoint
 $autoItemId = $boqRepo->addItem($mWoId, [
@@ -7625,19 +7628,27 @@ assertTrue(array_map('strval', array_keys($biP1Miss)) === ['252112714'] && $biP4
 $biWo802 = $biNew('2026771801', '802', '4400023690');
 $biO802 = $abWoRepo->findById($biWo802);
 $biS802 = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(35.8, 1.7, 4.5, '306020005'), []);
-$biC = static fn(string $code): array => $biCard($biS802, $code) ?? [];
+// the lab cards L1 / L2 on the same order under a 2021 contract: the lab items are cancelled from the 2026 contract
+// (decision ق1) — the 2026 order gets the permit card P1 and no lab card at all
+$biWo802L = $biNew('2026771821', '802', '4400014765');
+$biO802L = $abWoRepo->findById($biWo802L);
+$biS802L = $biEngine->buildSuggestions($biO802L, [], [], [], $biRows(35.8, 1.7, 4.5, '306020005'), []);
+$biC = static fn(string $code): array => $biCard(str_starts_with($code, '307') ? $biS802L : $biS802, $code) ?? [];
+$biNoLab26 = array_values(array_filter(array_column($biS802, 'item_code'), static fn($c): bool => CatalogRepository::isCancelledCodeForYear((string)$c, 2026))) === [];
 assertTrue(($biC('307010005')['quantity'] ?? null) === 2.0 && ($biC('307010005')['rule_id'] ?? '') === 'L1' && ($biC('307010005')['rule_status'] ?? '') === 'مقترحة'
     && ($biC('307020002')['quantity'] ?? null) === 1.0 && ($biC('307040003')['rule_id'] ?? '') === 'L2' && ($biC('307040003')['rule_status'] ?? '') === 'استرشادية'
     && ($biC('308010515')['quantity'] ?? null) === 4.0 && ($biC('308010515')['rule_id'] ?? '') === 'P1' && ($biC('308010515')['rule_status'] ?? '') === 'مقترحة'
     && str_contains((string)($biC('307010005')['rule_source'] ?? ''), '19 شهادة معتمدة (n=19، ملاءمة 18/19)')
     && str_contains((string)($biC('307010005')['reason'] ?? ''), '[L1 · مقترحة]') && str_contains((string)($biC('307010005')['rule_formula'] ?? ''), '35.8')
     && str_contains((string)($biC('308010515')['rule_source'] ?? ''), 'n=19') && ($biC('307010005')['suggest_only'] ?? false) === true
-    && ($biC('308010515')['suggest_only'] ?? false) === true && ($biC('307030001')['source_id'] ?? '') !== 'S-05',
-    'BI-4 802 + 35.8 m asphalt + ceramic: L1 2/1/1/1, L2 «استرشادية», P1 4 «مقترحة», each with formula and source, suggestion only (' . json_encode(array_map(static fn(array $s): array => [$s['item_code'], $s['quantity'], $s['rule_id'] ?? null], $biS802), JSON_UNESCAPED_UNICODE) . ')');
+    && ($biC('308010515')['suggest_only'] ?? false) === true && ($biC('307030001')['source_id'] ?? '') !== 'S-05' && $biNoLab26,
+    'BI-4 802 + 35.8 m asphalt + ceramic: L1 2/1/1/1, L2 «استرشادية» (2021 contract), P1 4 «مقترحة», each with formula and source, suggestion only; no lab card on the 2026 order (' . json_encode(array_map(static fn(array $s): array => [$s['item_code'], $s['quantity'], $s['rule_id'] ?? null], array_merge($biS802, $biS802L)), JSON_UNESCAPED_UNICODE) . ')');
 $biLabCert = [['extracted_items_json' => json_encode([['context' => 'LAB_CERT: 307010005=7']])]];
-$biS802c = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(35.8, 1.7, 0), $biLabCert);
-assertTrue(($biCard($biS802c, '307010005')['quantity'] ?? null) === 7.0 && array_key_exists('rule_id', $biCard($biS802c, '307010005') ?? []) && ($biCard($biS802c, '307010005')['rule_id'] ?? null) === null,
-    'BI-4 a lab certificate read from the documents (LAB_CERT, class B) wins over L1 for its item');
+$biS802c = $biEngine->buildSuggestions($biO802L, [], [], [], $biRows(35.8, 1.7, 0), $biLabCert);
+$biS802c26 = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(35.8, 1.7, 0), $biLabCert);
+assertTrue(($biCard($biS802c, '307010005')['quantity'] ?? null) === 7.0 && array_key_exists('rule_id', $biCard($biS802c, '307010005') ?? []) && ($biCard($biS802c, '307010005')['rule_id'] ?? null) === null
+    && $biCard($biS802c26, '307010005') === null,
+    'BI-4 a lab certificate read from the documents (LAB_CERT, class B) wins over L1 for its item (2021 order); on a 2026 order it is not proposed (decision ق1)');
 
 // --- BI-5 P2 wins over P1; on 402 / 430 / 441 / 460 it stays stageable as before (no rule change), elsewhere a
 //     suggestion only; 402 + asphalt = 5 «استرشادية»; 801 without trench = 1; 460 without documents = no card
@@ -7774,19 +7785,25 @@ if (!$biWasActive) { // the 036 run above was this suite's own: the snapshot kee
 
 // --- BI-10 suggestions only: auto-prepare's filter drops every derived-rule card and every blank card; the scenario
 //     bundle uses the same lab formula (earth → 307020003, no 1/100 m compaction; asphalt 60 m → L1 + L2)
-$biStage = BoqPreparationService::stageable(array_merge($biS802, $biBlank, [$biP2On402]));
+$biStage = BoqPreparationService::stageable(array_merge($biS802, $biS802L, $biBlank, [$biP2On402]));
 $biStageCodes = array_column($biStage, 'item_code');
-$biWoSc = $biNew('2026771999', '402', '4400023690');
+// the scenario bundle's lab lines on a 2021 order (the lab items are cancelled from the 2026 contract, decision ق1) …
+$biWoSc = $biNew('2026771999', '402', '4400014765');
 $biEngine->applyScenarioPreset($abWoRepo->findById($biWoSc), 'lv_service_402', ['length_m' => '30', 'cables' => '1', 'street_layer' => 'ترابي'], $biTrench, $abAdminId, 'admin');
 $biScBoq = array_column($biBoq->listByOrder($biWoSc), 'quantity', 'item_code');
-$biWoSc2 = $biNew('2026771998', '402', '4400023690');
+$biWoSc2 = $biNew('2026771998', '402', '4400014765');
 $biEngine->applyScenarioPreset($abWoRepo->findById($biWoSc2), 'lv_service_402', ['length_m' => '60', 'cables' => '1', 'street_layer' => 'إسفلتي رئيسي / فرعي'], $biTrench, $abAdminId, 'admin');
 $biScBoq2 = array_column($biBoq->listByOrder($biWoSc2), 'quantity', 'item_code');
+// … and none on a 2026 order
+$biWoSc3 = $biNew('2026771997', '402', '4400023690');
+$biEngine->applyScenarioPreset($abWoRepo->findById($biWoSc3), 'lv_service_402', ['length_m' => '60', 'cables' => '1', 'street_layer' => 'إسفلتي رئيسي / فرعي'], $biTrench, $abAdminId, 'admin');
+$biScLab26 = array_values(array_filter(array_keys(array_column($biBoq->listByOrder($biWoSc3), 'quantity', 'item_code')), static fn($c): bool => CatalogRepository::isCancelledCodeForYear((string)$c, 2026)));
 assertTrue(array_intersect($biStageCodes, ['307010005', '307020001', '307020002', '307040001', '307040002', '307040003', '311000016', '311000018']) === []
     && in_array('308010515', $biStageCodes, true)
     && (float)($biScBoq['307020003'] ?? 0) === 1.0 && !isset($biScBoq['307010005'])
-    && (float)($biScBoq2['307010005'] ?? 0) === 2.0 && (float)($biScBoq2['307040001'] ?? 0) === 1.0 && (float)($biScBoq2['307040003'] ?? 0) === 1.0,
-    'BI-10 auto-prepare stages no derived-rule or blank card (P2 on 402 stays stageable as before); the scenario bundle reads the same L1 / L2 formula (' . json_encode([$biStageCodes, $biScBoq, $biScBoq2]) . ')');
+    && (float)($biScBoq2['307010005'] ?? 0) === 2.0 && (float)($biScBoq2['307040001'] ?? 0) === 1.0 && (float)($biScBoq2['307040003'] ?? 0) === 1.0
+    && $biScLab26 === [],
+    'BI-10 auto-prepare stages no derived-rule or blank card (P2 on 402 stays stageable as before); the scenario bundle reads the same L1 / L2 formula on a 2021 order and adds no lab line on a 2026 order (' . json_encode([$biStageCodes, $biScBoq, $biScBoq2, $biScLab26]) . ')');
 
 // --- BI-11 the six reference orders: suggestions + rules run on them and nothing changes (totals and every BOQ line);
 //     every derived-rule card on them is a suggestion only (P2 on 74 = stageable as before); D-10 on 74 is info now
@@ -7805,7 +7822,7 @@ $biRefOk = array_filter($biRefCards, static fn(array $c): bool => !$c[3] && !($c
 assertTrue($biRefSig() === $biRefBefore && $biRefOk && $biD10on74 === ['D-10:info'],
     'BI-11 orders 4 / 16 / 46 / 74 / 172 / 173: totals and BOQ lines unchanged; their derived-rule cards are suggestions only; D-10 on 74 (32 approved) = info (' . json_encode([$biRefCards, $biD10on74]) . ')');
 
-foreach ([$biWo802, $biWo402, $biWo801, $biWo460, $biWo450, $biWoEl, $biWoSc, $biWoSc2] as $biWo) {
+foreach ([$biWo802, $biWo802L, $biWo402, $biWo801, $biWo460, $biWo450, $biWoEl, $biWoSc, $biWoSc2, $biWoSc3] as $biWo) {
     $biDrop($biWo);
 }
 echo "PASS [Suite BI - derived supplementary-item rules]: L1 18/19 and P1 18/19 on the 19 approved certificates; L2 / L3 «استرشادية»; one lab formula for S-05 and the scenario bundle; P2 wins over P1; M2 = 3-core MV only, PD = VLF, K-07 path count or a blank card with «عدد مسارات الكابل المتوسط المختبرة؟»; V-10 no longer flags 32 on 52 terminations; D1 505020002 = boxes + relocations (Q-06 reused); T2 8121037 → 305020405 (migration 036 dry-run / apply / re-run); every rule a suggestion only; 4 / 16 / 46 / 74 / 172 / 173 unchanged.\n";
@@ -8365,9 +8382,9 @@ $bmL26 = $bmP->resolveItemForOrder('307010005', $bm26);
 $bmN307 = $pdo->query('SELECT * FROM contract_items WHERE is_active = 1 AND item_code LIKE \'307%\' AND category <> ' . $pdo->quote($bmLab) . ' AND consultant_price > 0 ORDER BY id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 assertTrue($bmR21['contractor_price'] === 40.0 && $bmR21['consultant_price'] === 0.0 && $bmR26['contractor_price'] === 46.0 && $bmR26['consultant_price'] === 0.0
     && $bmR21b['contractor_price'] === 1188.0 && $bmR21b['consultant_price'] === 142.56
-    && $bmL21['contractor_price'] === 102.0 && $bmL21['consultant_price'] === 0.0 && $bmL26['contractor_price'] === 102.0 && $bmL26['consultant_price'] === 0.0
+    && $bmL21['contractor_price'] === 102.0 && $bmL21['consultant_price'] === 0.0 && $bmL26['contractor_price'] === null && $bmL26['consultant_price'] === null
     && is_array($bmN307) && !CatalogRepository::isLabItem($bmN307) && (float)CatalogRepository::resolveConsultantPriceForOrder($bmN307, $bm26) > 0,
-    'BM-1: 102000003 = 40.00 / 0 on a 2021 order (survey group, never the 2026 46) and 46.00 / 0 on a 2026 order (Cnslt26 explicit 0); 205020207 (not in Cnslt21) = 1188.00 / 142.56 (12 %); the lab item 307010005 = 102.00 / 0 in both years; a non-lab 307 item (by category, not by prefix) keeps its percentage (' . json_encode([$bmR21['consultant_price'], $bmR26['consultant_price'], $bmR21b, $bmL21['consultant_price'], $bmL26['consultant_price'], $bmN307['item_code'] ?? null]) . ')');
+    'BM-1: 102000003 = 40.00 / 0 on a 2021 order (survey group, never the 2026 46) and 46.00 / 0 on a 2026 order (Cnslt26 explicit 0); 205020207 (not in Cnslt21) = 1188.00 / 142.56 (12 %); the lab item 307010005 = 102.00 / 0 on a 2021 order and unpriced on a 2026 order (cancelled from the 2026 contract, migration 061); a non-lab 307 item (by category, not by prefix) keeps its percentage (' . json_encode([$bmR21['consultant_price'], $bmR26['consultant_price'], $bmR21b, $bmL21['consultant_price'], $bmL26['consultant_price'], $bmN307['item_code'] ?? null]) . ')');
 
 // BM-2 the 2021 rule on the applied catalog: every active 2021 row with a 2021 contractor price has a consultant price;
 // lab rows = 0 (both years); every other row = 12 % × price_2021, except rows still open as price_2021_unclear in

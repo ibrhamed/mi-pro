@@ -1430,9 +1430,14 @@ final class SmartSuggestionEngine
             array $rule = [],
             bool $unconfirmed = false,
             string $suggestOnlyWhy = ''
-        ) use (&$candidates, $existingCodes, $typeStatsByCode): void {
+        ) use (&$candidates, $existingCodes, $typeStatsByCode, $priceYear): void {
             $code = strtoupper(trim($code));
             if ($qty <= 0 || isset($existingCodes[$code])) {
+                return;
+            }
+            // decision ق1: a 2021 item cancelled from the 2026 contract (the lab items 307…, 301010225-272, 707…) is never
+            // proposed on a 2026 order — whichever source (S-05 trench formula, a lab certificate read, history)
+            if (CatalogRepository::isCancelledCodeForYear($code, $priceYear)) {
                 return;
             }
             // B2 item 7 rule B: an alternative of the same kit already on the order — the other one is not suggested
@@ -2286,8 +2291,12 @@ final class SmartSuggestionEngine
             $itemsToAdd[] = ['305010101', (float)$lvCount, 'وصلة مستقيمة لإصلاح عطل ج.منخفض'];
         }
 
-        // Lab tests from the trench surface (rules L1 / L2 / L3, with their status «مقترحة» / «استرشادية»)
+        // Lab tests from the trench surface (rules L1 / L2 / L3, with their status «مقترحة» / «استرشادية») — on a 2021 order
+        // only: the lab items are cancelled from the 2026 contract (decision ق1, CatalogRepository::isCancelledCodeForYear)
         foreach ($scenarioLab['items'] as $labCode => $li) {
+            if (CatalogRepository::isCancelledCodeForYear((string)$labCode, $priceYear)) {
+                continue;
+            }
             $itemsToAdd[] = [(string)$labCode, (float)$li['qty'], self::supplementaryRuleNote(self::supplementaryRule((string)$li['rule'], (string)$li['status'], (string)$li['formula']))];
         }
 
