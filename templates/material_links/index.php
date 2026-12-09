@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use MiPro\Helpers;
 use MiPro\Security;
 
 /** @var array<int, array<string, mixed>> $materials */
@@ -132,7 +133,7 @@ $statusMeta = [
                         ?>
                         <tr style="<?= $rowBg ?>" data-mat-code="<?= Security::e((string)$m['material_code']) ?>" data-status="<?= Security::e($stKey) ?>">
                             <td class="num" style="font-weight:800; vertical-align:top;">
-                                <?= Security::e((string)$m['material_code']) ?>
+                                <?= Security::e(Helpers::formatMaterialCode((string)$m['material_code'])) ?>
                                 <?php if ((int)$m['orders_using'] > 0): ?>
                                     <div style="font-size:0.7rem; color:#0F766E; font-weight:600; margin-top:0.2rem;"><?= Security::e((string)$m['orders_using']) ?> أوامر</div>
                                 <?php endif; ?>

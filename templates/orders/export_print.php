@@ -175,7 +175,7 @@ $showIssued = (bool)($showIssued ?? false);
                             ?>
                             <tr>
                                 <td class="num" style="text-align:center;"><?= Security::e($mIdx + 1) ?></td>
-                                <td class="num" style="text-align:center; font-weight:700;"><?= Security::e((string)($mat['material_code'] ?? '—')) ?></td>
+                                <td class="num" style="text-align:center; font-weight:700;"><?= Security::e(Helpers::formatMaterialCode($mCode)) ?></td>
                                 <td class="num<?= $cat === null ? ' rn061-cell-blue' : '' ?>" style="text-align:center;">
                                     <?= Security::e($grpCode) ?>
                                     <?php if ($cat === null): ?><span class="rn061-cell-note"><?= Security::e(MaterialCatalog::NOT_FOUND_NOTE) ?></span><?php endif; ?>
