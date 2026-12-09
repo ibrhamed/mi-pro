@@ -34,9 +34,10 @@ $drawingSceneReady = (bool)($drawingSceneReady ?? false);
 // HORUS port P6a: feeder routes a person saved and the segments linked to them — proposals, never BOQ quantities
 /** @var array<string, mixed>|null $networkFeeders */
 $networkFeeders = is_array($networkFeeders ?? null) ? $networkFeeders : null;
-// HORUS port P8: what changed from the drawing read before (another document) to the one read last — show only
+// HORUS port P6b: the drawing's devices, ports and connections a person confirmed — review only, never BOQ quantities
 /** @var array<string, mixed>|null $networkDevices */
 $networkDevices = is_array($networkDevices ?? null) ? $networkDevices : null;
+// HORUS port P8: what changed from the drawing read before (another document) to the one read last — show only
 /** @var array<string, mixed>|null $drawingRevision */
 $drawingRevision = is_array($drawingRevision ?? null) ? $drawingRevision : null;
 // HORUS port P7: asphalt segments gathered into runs for one-click street classing (src/AsphaltRuns.php) — proposals only

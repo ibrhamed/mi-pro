@@ -135,10 +135,19 @@ final class NetworkRepository
             $route = $this->lockRoute($woId, $routeId, $version);
             $this->pdo->prepare('UPDATE wo_route_links SET archived_at = NOW(), archived_by = ?, archive_reason = ? WHERE route_id = ? AND archived_at IS NULL')
                 ->execute([$userId, $reason, $routeId]);
+            // P6b review M1: a withdrawn route frees its ports — its connection is archived with it (never revived by a re-save)
+            $connections = [];
+            if ($this->pdo->query("SHOW TABLES LIKE 'wo_cable_connections'")->fetchColumn() !== false) {
+                $st = $this->pdo->prepare('SELECT id, from_port_id, to_port_id FROM wo_cable_connections WHERE route_id = ? AND archived_at IS NULL FOR UPDATE');
+                $st->execute([$routeId]);
+                $connections = $st->fetchAll(PDO::FETCH_ASSOC);
+                $this->pdo->prepare('UPDATE wo_cable_connections SET archived_at = NOW(), archived_by = ?, archive_reason = ? WHERE route_id = ? AND archived_at IS NULL')
+                    ->execute([$userId, 'المسار اتشال: ' . $reason, $routeId]);
+            }
             $this->pdo->prepare('UPDATE wo_cable_routes SET archived_at = NOW(), archived_by = ?, archive_reason = ?, version = version + 1 WHERE id = ?')
                 ->execute([$userId, $reason, $routeId]);
             (new AuditLogger($this->pdo))->log($woId, 'network.route_archived', $userId, Auth::role(),
-                ['route_id' => $routeId, 'route_key' => $route['route_key'], 'version' => $version], null, $reason);
+                ['route_id' => $routeId, 'route_key' => $route['route_key'], 'version' => $version, 'connections' => $connections], null, $reason);
             $this->pdo->commit();
         } catch (\Throwable $e) {
             $this->pdo->rollBack();

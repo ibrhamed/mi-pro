@@ -2062,7 +2062,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/(devices|connec
             $eqTopo->connect($orderId, $eqSha, (int)$eqPost('route_id'), (int)$eqPost('from_port'), (int)$eqPost('to_port'), $currentUser['id']);
             Security::flash('success', 'المسار اتوصّل بالمنفذين.');
         } else {
-            $eqTopo->disconnect($orderId, (int)$m[3], $currentUser['id']);
+            $eqTopo->disconnect($orderId, $eqSha, (int)$m[3], $currentUser['id']);
             Security::flash('success', 'التوصيل اتفصل (اتأرشف، ومش اتمسح).');
         }
     } catch (\PDOException $e) {

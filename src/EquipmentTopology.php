@@ -31,6 +31,8 @@ final class EquipmentTopology
 
     private const UDS_LABEL = ['rmu' => 'RMU', 'transformer' => 'محول', 'pillar' => 'كشك / بلر'];
 
+    private ?bool $hasTables = null;
+
     public function __construct(private PDO $pdo)
     {
     }
@@ -107,12 +109,15 @@ final class EquipmentTopology
     /** Migration 040's device tables present (the page must not fail without them). */
     public function tableExists(): bool
     {
-        try {
-            return $this->pdo->query("SHOW TABLES LIKE 'wo_cable_connections'")->fetchColumn() !== false
-                && $this->pdo->query("SHOW TABLES LIKE 'wo_network_ports'")->fetchColumn() !== false;
-        } catch (\Throwable) {
-            return false;
+        if ($this->hasTables === null) {
+            try {
+                $this->hasTables = $this->pdo->query("SHOW TABLES LIKE 'wo_cable_connections'")->fetchColumn() !== false
+                    && $this->pdo->query("SHOW TABLES LIKE 'wo_network_ports'")->fetchColumn() !== false;
+            } catch (\Throwable) {
+                $this->hasTables = false;
+            }
         }
+        return $this->hasTables;
     }
 
     /**
@@ -120,7 +125,7 @@ final class EquipmentTopology
      *
      * @return list<array<string, mixed>>
      */
-    public function devices(int $woId, string $sha): array
+    public function devices(int $woId, string $sha, ?array $connections = null): array
     {
         $st = $this->pdo->prepare('SELECT * FROM wo_network_nodes WHERE work_order_id = ? AND document_sha = ? AND archived_at IS NULL ORDER BY name, id');
         $st->execute([$woId, $sha]);
@@ -136,7 +141,7 @@ final class EquipmentTopology
             $ports[(int)$p['node_id']][] = $p;
         }
         $routeOf = [];
-        foreach ($this->connections($woId, $sha) as $c) {
+        foreach ($connections ?? $this->connections($woId, $sha) as $c) {
             $routeOf[$c['from']['port_id']] = $c['route_id'];
             $routeOf[$c['to']['port_id']] = $c['route_id'];
         }
@@ -161,7 +166,8 @@ final class EquipmentTopology
             JOIN wo_cable_routes r ON r.id = c.route_id
             JOIN wo_network_ports pf ON pf.id = c.from_port_id JOIN wo_network_nodes df ON df.id = pf.node_id
             JOIN wo_network_ports pt ON pt.id = c.to_port_id JOIN wo_network_nodes dt ON dt.id = pt.node_id
-            WHERE c.archived_at IS NULL AND r.archived_at IS NULL AND r.work_order_id = ? AND r.document_sha = ? ORDER BY c.route_id');
+            WHERE c.archived_at IS NULL AND r.archived_at IS NULL AND pf.archived_at IS NULL AND pt.archived_at IS NULL AND df.archived_at IS NULL AND dt.archived_at IS NULL
+                AND r.work_order_id = ? AND r.document_sha = ? ORDER BY c.route_id');
         $st->execute([$woId, $sha]);
         $end = static fn(array $r, string $p): array => ['port_id' => (int)$r[$p . '_id'], 'port' => (string)$r[$p . '_code'], 'type' => (string)$r[$p . '_type'],
             'device' => (string)$r[$p . '_dev'], 'kind' => (string)$r[$p . '_kind']];
@@ -178,8 +184,8 @@ final class EquipmentTopology
      */
     public function model(int $woId, string $sha, array $routes, array $readings): array
     {
-        $devices = $this->devices($woId, $sha);
         $connections = $this->connections($woId, $sha);
+        $devices = $this->devices($woId, $sha, $connections);
         return ['devices' => $devices, 'connections' => $connections, 'proposals' => self::proposals($routes, $devices, $readings),
             'findings' => self::auditFindings($routes, $devices, $connections), 'terminations' => self::terminations($routes, $connections),
             'kinds' => self::KINDS, 'port_types' => self::PORT_TYPES, 'note' => self::NOTE];
@@ -203,8 +209,11 @@ final class EquipmentTopology
             throw new RuntimeException('نوع المعدة مش معروف');
         }
         $name = trim((string)($input['name'] ?? ''));
-        if ($name === '' || mb_strlen($name) > 191) {
+        if ($name === '') {
             throw new RuntimeException('اسم المعدة مطلوب');
+        }
+        if (mb_strlen($name) > 191) {
+            throw new RuntimeException('اسم المعدة أطول من 191 حرف');
         }
         $ports = [];
         foreach ((array)($input['ports'] ?? []) as $port) {
@@ -218,10 +227,13 @@ final class EquipmentTopology
             if (!isset(self::PORT_TYPES[(string)($port['type'] ?? '')])) {
                 throw new RuntimeException('نوع المنفذ مش معروف: ' . $code);
             }
-            $ports[$code] = ['code' => $code, 'type' => (string)$port['type'], 'label' => mb_substr(trim((string)($port['label'] ?? '')), 0, 191)];
+            $ports[$code] = ['code' => $code, 'type' => (string)$port['type'], 'label' => array_key_exists('label', $port) ? mb_substr(trim((string)$port['label']), 0, 191) : null];
         }
         if ($ports === []) {
             throw new RuntimeException('ضيف منفذ واحد على الأقل');
+        }
+        if (count($ports) > 24) {
+            throw new RuntimeException('أقصى عدد منافذ للمعدة 24');
         }
         $key = self::key($name);
         $basis = array_filter($readings, static fn(string $t): bool => str_contains($t, $key)) !== [] ? 'reading_confirmed' : 'user_entered';
@@ -263,7 +275,8 @@ final class EquipmentTopology
                     throw new NetworkConflict('المنفذ ' . $code . ' عليه كابل؛ افصل التوصيل قبل ما تشيله أو تغيّر نوعه');
                 }
                 if (isset($ports[$code])) {
-                    $this->pdo->prepare('UPDATE wo_network_ports SET type = ?, label = ? WHERE id = ?')->execute([$ports[$code]['type'], $ports[$code]['label'], (int)$p['id']]);
+                    $this->pdo->prepare('UPDATE wo_network_ports SET type = ?, label = ? WHERE id = ?')
+                        ->execute([$ports[$code]['type'], $ports[$code]['label'] ?? (string)$p['label'], (int)$p['id']]);
                 } else {
                     $this->pdo->prepare('UPDATE wo_network_ports SET archived_at = NOW(), archived_by = ?, archive_reason = ? WHERE id = ?')
                         ->execute([$userId, 'المنفذ اتشال من المعدة', (int)$p['id']]);
@@ -271,7 +284,7 @@ final class EquipmentTopology
             }
             $insert = $this->pdo->prepare('INSERT INTO wo_network_ports (node_id, code, type, label, confirmed_by, confirmed_at) VALUES (?, ?, ?, ?, ?, NOW())');
             foreach (array_diff_key($ports, $existing) as $p) {
-                $insert->execute([$id, $p['code'], $p['type'], $p['label'], $userId]);
+                $insert->execute([$id, $p['code'], $p['type'], $p['label'] ?? '', $userId]);
             }
             (new AuditLogger($this->pdo))->log($woId, 'network.device_saved', $userId, Auth::role(),
                 $before === null ? null : ['device' => $before, 'ports' => array_keys($existing)],
@@ -363,13 +376,13 @@ final class EquipmentTopology
     }
 
     /** Disconnect a route (the connection archived, never deleted). */
-    public function disconnect(int $woId, int $connectionId, ?int $userId): void
+    public function disconnect(int $woId, string $sha, int $connectionId, ?int $userId): void
     {
         $this->pdo->beginTransaction();
         try {
             $st = $this->pdo->prepare('SELECT c.* FROM wo_cable_connections c JOIN wo_cable_routes r ON r.id = c.route_id
-                WHERE c.id = ? AND r.work_order_id = ? AND c.archived_at IS NULL FOR UPDATE');
-            $st->execute([$connectionId, $woId]);
+                WHERE c.id = ? AND r.work_order_id = ? AND r.document_sha = ? AND c.archived_at IS NULL FOR UPDATE');
+            $st->execute([$connectionId, $woId, $sha]);
             $c = $st->fetch(PDO::FETCH_ASSOC);
             if ($c === false) {
                 throw new RuntimeException('التوصيل مش موجود');
@@ -498,7 +511,12 @@ final class EquipmentTopology
             if (($item['status'] ?? '') !== 'new') {
                 continue;
             }
-            $sum = bcadd($kinds[$item['kind']]['uds_issued'], (string)$item['issued'], 3);
+            $issued = trim((string)($item['issued'] ?? ''));
+            if (!preg_match('/^[0-9]+(\.[0-9]+)?$/', $issued)) {
+                $conflicts[] = $item['code'] . ' ' . $item['description'] . ' (كمية مش مقروءة: ' . $issued . ')';
+                continue;
+            }
+            $sum = number_format((float)$kinds[$item['kind']]['uds_issued'] + round((float)$issued, 3), 3, '.', '');
             $kinds[$item['kind']]['uds_issued'] = rtrim(rtrim($sum, '0'), '.') ?: '0';
             $kinds[$item['kind']]['uds_items'][] = $item['code'] . ' ' . $item['description'];
         }
@@ -511,7 +529,7 @@ final class EquipmentTopology
             $row['status'] = match (true) {
                 $drawn === 0 => 'uds_only',
                 $row['uds_issued'] === '0' => 'drawing_only',
-                bccomp($row['uds_issued'], (string)$drawn, 3) === 0 => 'match',
+                abs((float)$row['uds_issued'] - $drawn) < 0.0005 => 'match',
                 default => 'count_differs',
             };
             $rows[] = $row;

@@ -4101,6 +4101,7 @@ echo "PASS [Suite P6a - feeder routes and segment links]: HORUS FeederRoutesTest
 // confirmed terminations, the UDS identity check; removing = archiving. On a made-up drawing of order 172 (its own sha).
 $p6bTopo = new \MiPro\EquipmentTopology($pdo);
 $p6bNet = new \MiPro\NetworkRepository($pdo);
+$p6bAudit0 = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM audit_events')->fetchColumn();
 $p6bSha = str_repeat('b', 64);
 $p6bR1 = $p6bNet->saveRoute(172, $p6bSha, ['id' => 'r1', 'page' => 1, 'from' => 'S/45148', 'to' => 'RMU-1', 'voltage' => 'MV', 'size' => '3x240'], 1, null);
 $p6bR2 = $p6bNet->saveRoute(172, $p6bSha, ['id' => 'r2', 'page' => 1, 'from' => 'RMU-1', 'to' => 'PMT-5', 'voltage' => 'MV', 'size' => '3x70'], 1, null);
@@ -4156,15 +4157,28 @@ assertTrue(array_column($p6bM['proposals'], 'name') === ['S/45148', 'RMU-1'] && 
 // removing = archiving: disconnect r2, then PMT-5 can go; rows kept, the audit has every step
 $p6bConnRows = (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_connections')->fetchColumn();
 $p6bBlocked = $p6bErr(fn() => $p6bTopo->archiveDevice(172, $p6bSha, $p6bPmt, 1, null, ''));
-$p6bTopo->disconnect(172, $p6bC2, null);
+$p6bTopo->disconnect(172, $p6bSha, $p6bC2, null);
 $p6bTopo->archiveDevice(172, $p6bSha, $p6bPmt, 1, null, 'اختبار');
 $p6bM3 = $p6bTopo->model(172, $p6bSha, $p6bRoutes, $p6bRead);
 $p6bArch = $pdo->query('SELECT (SELECT COUNT(*) FROM wo_network_nodes WHERE id = ' . $p6bPmt . ' AND archived_at IS NOT NULL) n, (SELECT COUNT(*) FROM wo_network_ports WHERE node_id = ' . $p6bPmt . ' AND archived_at IS NOT NULL) p, (SELECT COUNT(*) FROM wo_cable_connections WHERE id = ' . $p6bC2 . ' AND archived_at IS NOT NULL) c')->fetch(PDO::FETCH_ASSOC);
-$p6bAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type LIKE 'network.%'")->fetchColumn();
+$p6bAudit = $pdo->query("SELECT event_type, COUNT(*) n FROM audit_events WHERE work_order_id = 172 AND id > " . $p6bAudit0 . " AND event_type IN ('network.device_saved', 'network.connection_saved', 'network.connection_archived', 'network.device_archived') GROUP BY event_type ORDER BY event_type")->fetchAll(PDO::FETCH_KEY_PAIR);
 assertTrue(str_starts_with($p6bBlocked, '409') && (int)$pdo->query('SELECT COUNT(*) FROM wo_cable_connections')->fetchColumn() === $p6bConnRows
     && $p6bArch == ['n' => 1, 'p' => 1, 'c' => 1] && count($p6bM3['devices']) === 2 && count($p6bM3['connections']) === 1
-    && in_array('route_not_on_ports', array_column($p6bM3['findings'], 'kind'), true) && $p6bAudit >= 8,
+    && in_array('route_not_on_ports', array_column($p6bM3['findings'], 'kind'), true)
+    && array_map('intval', $p6bAudit) === ['network.connection_archived' => 1, 'network.connection_saved' => 2, 'network.device_archived' => 1, 'network.device_saved' => 3],
     'P6b: a device with a cable cannot go (409); disconnect + withdraw archive the connection, the device and its port (rows kept); r2 is then «not on ports"; audited (' . json_encode([$p6bArch, $p6bAudit]) . ')');
+// review M1: withdrawing a route disconnects it; re-saving the route does not bring the connection back, and its port is free
+$p6bR1Row = $p6bNet->route((int)$p6bR1['id']);
+$p6bNet->archiveRoute(172, (int)$p6bR1['id'], (int)$p6bR1Row['version'], null, 'اختبار M1');
+$p6bFreed = $pdo->query('SELECT archived_at IS NOT NULL FROM wo_cable_connections WHERE id = ' . (int)$p6bC1)->fetchColumn();
+$p6bNet->saveRoute(172, $p6bSha, ['id' => 'r1', 'page' => 1, 'from' => 'S/45148', 'to' => 'RMU-1', 'voltage' => 'MV', 'size' => '3x240'], 1, null);
+$p6bM4 = $p6bTopo->model(172, $p6bSha, $p6bNet->routes(172, $p6bSha), $p6bRead);
+$p6bDev4 = array_column($p6bM4['devices'], null, 'name');
+$p6bInFree = array_values(array_filter($p6bDev4['RMU-1']['ports'], static fn(array $p): bool => $p['code'] === 'IN'))[0]['route_id'] ?? 'x';
+$p6bRmuV = (int)$p6bDev4['RMU-1']['version'];
+$p6bRetype = $p6bErr(fn() => $p6bTopo->saveDevice(172, $p6bSha, ['id' => $p6bRmu, 'version' => $p6bRmuV, 'name' => 'RMU-1', 'kind' => 'rmu', 'ports' => [['code' => 'IN', 'type' => 'out'], ['code' => 'OUT1', 'type' => 'out']]], $p6bRead, null));
+assertTrue((int)$p6bFreed === 1 && $p6bM4['connections'] === [] && $p6bInFree === null && $p6bRetype === 'ok',
+    'P6b review M1: archiving a route archives its connection; re-saved, it comes back unconnected and its ports are free (' . json_encode([$p6bFreed, count($p6bM4['connections']), $p6bInFree, $p6bRetype]) . ')');
 // UDS identity (HORUS udsMatch, read only)
 $p6bUds = \MiPro\EquipmentTopology::udsMatch([['name' => 'RMU-1', 'kind' => 'rmu'], ['name' => 'RMU-2', 'kind' => 'rmu'], ['name' => 'PMT-5', 'kind' => 'transformer']], [
     ['code' => '8321012', 'description' => 'RMU', 'kind' => 'rmu', 'issued' => '2.000', 'status' => 'new'],
