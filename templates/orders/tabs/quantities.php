@@ -35,6 +35,7 @@ $drawingSceneReady = (bool)($drawingSceneReady ?? false);
 /** @var array<string, mixed>|null $networkFeeders */
 $networkFeeders = is_array($networkFeeders ?? null) ? $networkFeeders : null;
 // HORUS port P6b: the drawing's devices, ports and connections a person confirmed — review only, never BOQ quantities
+// HORUS port P8 carry-over: the previous version's saved routes that can move onto this one — a plan; a button carries it
 /** @var array<string, mixed>|null $feederCarry */
 $feederCarry = is_array($feederCarry ?? null) ? $feederCarry : null;
 /** @var array<string, mixed>|null $networkDevices */
@@ -370,7 +371,7 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                         </details>
                     <?php endif; ?>
                     <?php if ($feederCarry !== null): ?>
-                        <?php $fcStates = ['carry' => 'هيتنقل', 'exists' => 'موجود على النسخة الحالية', 'none' => 'مفيش مقطع مطابق']; ?>
+                        <?php $fcStates = ['carry' => 'هيتنقل', 'exists' => 'موجود على النسخة الحالية', 'none' => 'مفيش مقطع مطابق', 'blocked' => 'ما ينفعش يتنقل (شوف السؤال)']; ?>
                         <details class="qty-fold" data-fold="network-carry" id="network-carry" style="margin-top:0.75rem;">
                             <summary>نقل المسارات من النسخة السابقة للمخطط: <?= count(array_filter((array)$feederCarry['feeders'], static fn(array $f): bool => $f['state'] === 'carry')) ?> مسار ممكن يتنقل، و<?= count((array)$feederCarry['questions']) ?> مقطع سؤال للمراجع (مش بيدخل الكميات)</summary>
                             <p class="form-hint"><?= Security::e((string)$feederCarry['note']) ?></p>
@@ -595,7 +596,7 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                             <p class="form-hint">
                                 المخططين اتطابقوا على العلامات المكتوبة مرة واحدة في الاتنين (تكبير ودوران وإزاحة) في صفحة <?= Security::e(implode('، ', array_map('strval', (array)($drawingRevision['fitted_pages'] ?? [])))) ?>،
                                 فالقراءة اللي في نفس المكان بنص تاني تبقى «اتغيرت». وأي صفحة تانية بتتقارن بمكانها زي ما هو.
-                                اتقرا <?= Security::e((string)($drawingRevision['read_at'] ?? '')) ?>، واترفع <?= Security::e((string)($drawingRevision['uploaded_at'] ?? '')) ?>. ومفيش أي حاجة بتتنقل من مخطط للتاني.
+                                اتقرا <?= Security::e((string)($drawingRevision['read_at'] ?? '')) ?>، واترفع <?= Security::e((string)($drawingRevision['uploaded_at'] ?? '')) ?>. ومفيش حاجة بتتنقل من مخطط للتاني لوحدها: المسارات المحفوظة بتتنقل بزرار من «نقل المسارات من النسخة السابقة» بس.
                             </p>
                             <div class="table-wrap">
                                 <table class="table rn040-compact-table" id="drawing-revision">

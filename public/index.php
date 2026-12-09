@@ -3646,10 +3646,29 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
             $nfRoutes[$i]['carried_from'] = is_array($nfCarried['carried_from'] ?? null);   // carried from the previous version
             $nfRoutes[$i]['older_reading'] = !$nfRoutes[$i]['carried_from'] && !isset($nfNow[(string)$r['route_key']]);
         }
+        // review M2 (carry-over): a carried route has no reader run of its own; the run of the same feeder on this version
+        // (same page and ends) is not offered again beside it — one run per carried route
+        $nfCarriedEnds = [];
+        foreach ($nfRoutes as $r) {
+            if ($r['carried_from']) {
+                $nfK = (int)$r['page'] . '|' . trim((string)$r['from_equipment']) . '|' . trim((string)$r['to_equipment']);
+                $nfCarriedEnds[$nfK] = ($nfCarriedEnds[$nfK] ?? 0) + 1;
+            }
+        }
         $networkFeeders = \MiPro\FeederLinks::feeders($nfRoutes, $nfLinks, (array)($horusLatest['data']['extraction']['observations'] ?? [])) + [
             'proposed' => array_values(array_filter(array_map(static fn($r) => is_array($r) && trim((string)($r['id'] ?? '')) !== ''
                 ? $r + ['route_key' => \MiPro\FeederLinks::routeKey($r)] : null, (array)$readerCacheData['network_summary']['runs']),
-                static fn($r): bool => is_array($r) && !isset($nfSaved[\MiPro\FeederLinks::routeSlot($r['route_key'])]))),
+                static function ($r) use ($nfSaved, &$nfCarriedEnds): bool {
+                    if (!is_array($r) || isset($nfSaved[\MiPro\FeederLinks::routeSlot($r['route_key'])])) {
+                        return false;
+                    }
+                    $k = max(1, (int)($r['page'] ?? 1)) . '|' . \MiPro\FeederLinks::endName($r, 'from') . '|' . \MiPro\FeederLinks::endName($r, 'to');
+                    if (($nfCarriedEnds[$k] ?? 0) > 0) {
+                        $nfCarriedEnds[$k]--;
+                        return false;
+                    }
+                    return true;
+                })),
             'links' => $nfLinks, 'routes' => $nfRoutes];
         // HORUS port P6b: the drawing's devices, ports and connections of the saved routes (display / review only)
         $nfTopo = new \MiPro\EquipmentTopology($pdo);

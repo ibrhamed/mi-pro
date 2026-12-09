@@ -72,26 +72,46 @@ final class FeederCarryOver
         foreach ($this->net->links(array_column($old_routes, 'id')) as $l) {
             $links[$l['route_id']][] = $l;
         }
+        // cables already linked on each segment of the current version (its own routes), to keep every carried link within
+        // the segment's cable count (the check setLinks makes at the button, review M1)
+        $usedOnNew = [];
+        foreach ($this->net->links(array_column($existing, 'id')) as $l) {
+            $usedOnNew[$l['observation_id']][] = $l['count'];
+        }
         foreach ($old_routes as $route) {
             $name = FeederLinks::name($route);
             $carried = [];
             $questions = [];
+            $exists = isset($carriedFrom[$route['id']]) || isset($taken[trim((string)$route['from_equipment']) . '|' . trim((string)$route['to_equipment'])]);
+            $count = $route['cable_count'];
+            if (!$exists && ($count === null || $count < 1 || $count > 100)) {
+                // a route saved before the cable count was required cannot be saved again as it is (review M1)
+                $out['questions'][] = ['feeder' => $name, 'route' => $route['id'], 'previous_id' => '', 'text' => $name, 'length' => null,
+                    'reason' => 'عدد كابلات المسار مش متسجل في النسخة السابقة', 'question' => 'احفظ المسار يدوي على النسخة الحالية بعدد كابلاته'];
+                $out['feeders'][] = ['id' => $route['id'], 'name' => $name, 'state' => 'blocked', 'carried' => [], 'questions' => 1, 'page' => (int)$route['page']];
+                continue;
+            }
             foreach ($links[$route['id']] ?? [] as $l) {
                 $was = $oldReadings[$l['observation_id']] ?? null;
                 $nowId = $same[$l['observation_id']] ?? null;
                 $seg = $nowId === null ? null : ($segments[$nowId] ?? null);
-                if ($seg !== null && FeederLinks::cableCount($seg) !== null && (int)($seg['page'] ?? 0) === (int)$route['page']) {
+                $fit = $exists || $seg === null || FeederLinks::cableCount($seg) === null ? null   // a route already here holds its own cables
+                    : FeederLinks::fitsSegment($seg, array_merge([$l['count']], $usedOnNew[$nowId] ?? []));
+                if ($seg !== null && FeederLinks::cableCount($seg) !== null && (int)($seg['page'] ?? 0) === (int)$route['page'] && $fit === null) {
                     $carried[] = ['observation_id' => $nowId, 'count' => $l['count'], 'text' => (string)($seg['raw_text'] ?? ''), 'previous_id' => $l['observation_id']];
+                    if (!$exists) {
+                        $usedOnNew[$nowId][] = $l['count'];   // the next carried route sees this one's cables too
+                    }
                     continue;
                 }
                 $questions[] = ['feeder' => $name, 'route' => $route['id'], 'previous_id' => $l['observation_id'],
                     'text' => $was['raw_text'] ?? $l['segment_text'], 'length' => $was['length'] ?? null,
                     'reason' => !$registered ? 'النسختين ما اتطابقوش على وسوم مشتركة؛ مفيش ربط بيتنقل من غير مطابقة مكانية'
                         : ($nowId === null ? 'مفيش مقطع بنفس النص والطول في نفس المكان في النسخة الحالية'
-                            : ($seg === null ? 'مقابله في النسخة الحالية مستبعد أو مش مقطع' : 'عدد كابلات مقابله في النسخة الحالية مش مقروء')),
+                            : ($seg === null ? 'مقابله في النسخة الحالية مستبعد أو مش مقطع'
+                                : ($fit !== null ? $fit : 'عدد كابلات مقابله في النسخة الحالية مش مقروء'))),
                     'question' => 'أنهي مقطع في النسخة الحالية بيقابل المقطع ده من المغذي؟'];
             }
-            $exists = isset($carriedFrom[$route['id']]) || isset($taken[trim((string)$route['from_equipment']) . '|' . trim((string)$route['to_equipment'])]);
             if ($exists && !isset($carriedFrom[$route['id']])) {
                 $questions = [];   // saved by hand on the current version: its links are that person's, nothing to ask
             }
@@ -105,8 +125,8 @@ final class FeederCarryOver
     /** What the person saw: the carried segments and the questions; any change between showing and carrying is refused. */
     public static function fingerprint(array $plan): string
     {
-        return hash('sha256', (string)json_encode([$plan['from'], $plan['to'], array_map(static fn(array $f): array => [$f['id'], $f['state'], $f['carried']], $plan['feeders']),
-            $plan['questions']], JSON_UNESCAPED_UNICODE));
+        return hash('sha256', json_encode([$plan['from'], $plan['to'], array_map(static fn(array $f): array => [$f['id'], $f['state'], $f['carried']], $plan['feeders']),
+            $plan['questions']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -132,12 +152,11 @@ final class FeederCarryOver
                 if ($f['state'] !== 'carry' || $route === null) {
                     continue;
                 }
-                $run = json_decode((string)($route['proposal_json'] ?? ''), true);
-                // the previous version's run ids do not exist on this one: a place of its own, «carried-<route>»
-                $run = (is_array($run) ? $run : []) + [];
-                $run = array_merge($run, ['id' => 'carried-' . $route['id'], 'page' => $route['page'], 'from' => (string)$route['from_equipment'],
+                // the previous version's run ids, path and labels do not exist on this one (HORUS: route_ids => []): only the
+                // route's own fields, at a place of its own, «carried-<route>»
+                $run = ['id' => 'carried-' . $route['id'], 'page' => $route['page'], 'from' => (string)$route['from_equipment'],
                     'to' => (string)$route['to_equipment'], 'size' => (string)$route['size'], 'voltage' => (string)$route['voltage'],
-                    'carried_from' => ['sha' => $plan['from'], 'route_id' => $route['id'], 'registration' => $plan['registration']]]);
+                    'carried_from' => ['sha' => $plan['from'], 'route_id' => $route['id'], 'registration' => $plan['registration']]];
                 $saved = $this->net->saveRoute($woId, $plan['to'], $run, $route['cable_count'], $userId);
                 $wanted = [];
                 foreach ($f['carried'] as $c) {
