@@ -112,6 +112,11 @@ final class BoqPreparationService
      * P1 / M2 / D1 / T2, docs/supplementary_rules_derivation_2026-12-09.md: «suggestions only, never auto-written»), never
      * a card without a quantity (M2 site question), and never a card from an unconfirmed material link (B2 item 7 rule A,
      * owner 2026-12-08: a «proposed» / «conflict» link = tier C, `link_unconfirmed`). A person still applies them with one click.
+     * Never a tier-C card either (golden exam 2026-12-09, 23 approved 2021 certificates: the tier-C S-04 «historical
+     * learning» cards — 307030001, 309010102, 501010005, 305010101, 506000007 … — were staged on 21 orders, +14,116 SAR,
+     * none of them on the certificates). The one exception is a rule that keeps its staging on purpose
+     * (SmartSuggestionEngine::supplementaryRule(…, stageable: true) — P2, the permits read from the documents on
+     * 402 / 430 / 441 / 460): its card carries rule_id and is not suggest_only.
      *
      * @param list<array<string, mixed>> $suggestions
      * @return list<array<string, mixed>>
@@ -119,7 +124,8 @@ final class BoqPreparationService
     public static function stageable(array $suggestions): array
     {
         return array_values(array_filter($suggestions, static fn(array $s): bool => empty($s['suggest_only']) && empty($s['link_unconfirmed'])
-            && (float)($s['quantity'] ?? 0) > 0));
+            && (float)($s['quantity'] ?? 0) > 0
+            && ((string)($s['confidence_tier'] ?? '') !== 'C' || (string)($s['rule_id'] ?? '') !== '')));
     }
 
     /**

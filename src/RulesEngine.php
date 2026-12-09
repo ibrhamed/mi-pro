@@ -754,10 +754,32 @@ final class RulesEngine
                 implode(' · ', array_slice($d12d, 0, 6)) . (count($d12d) > 6 ? '…' : '') . '. راجع بيان الأعمال.', 2);
         }
 
+        // V-48 / V-49 (task «−65%», ADR-154 / ADR-020 of the owner's reference engine — warnings): the as-built of the
+        // 304* cable laying / 305* kit items is the «الكمية المنفذة» of the package material list (PackageMaterialList, read
+        // from the stored OCR text). V-48: no readable list on the order (the engine bills them from the SAP net / UDS
+        // planned for now), or the list does not carry a billed material / carries it twice; V-49: an unplanned cable
+        // (planned 0) whose laying item is not billed (its kits are).
+        $asbList = PackageMaterialList::fromOcrResults($ocrResults);
+        $asb = SmartSuggestionEngine::asbuiltIssues($materials, $asbList, $woType, new MaterialLinkRepository($this->pdo), $priceYear);
+        if ($asb['missing'] !== [] && !isset($decidedRules['V-48'])) {
+            $addFinding('V-48', 'warning', $asb['found'] ? 'مادة بتتحاسب في بند كابل / طقم ومنفذها مش في قائمة مواد الحزمة' : 'مصدر المنفذ (قائمة مواد الحزمة) مش موجود',
+                ($asb['found'] ? 'المنفذ من «قائمة المواد» في الحزمة بس (ADR-154)، والمادة دي مش فيها، فبندها ما اتحسبش: '
+                    : 'مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: ')
+                . implode(' · ', array_slice($asb['missing'], 0, 6)) . (count($asb['missing']) > 6 ? '…' : '')
+                . '. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.', 2);
+        }
+        if ($asb['unplanned'] !== [] && !isset($decidedRules['V-49'])) {
+            $addFinding('V-49', 'warning', 'كابل غير مخطط: بند تمديده ما بيتحسبش (ADR-020)',
+                implode(' · ', array_slice($asb['unplanned'], 0, 6)) . (count($asb['unplanned']) > 6 ? '…' : '')
+                . '. الكابل اللي كميته المخططة 0 ما بيتحاسبش في 304، والوصلات والنهايات بتتحاسب.', 1);
+        }
+
         // V-42 (RN-039 F-10, owner B-007 — blocks): issued equipment without its execution items, or issued cable without
         // its laying item. One finding per missing item; a recorded decision «V-42:<item>:<qty>» closes that item at that
         // missing quantity only — a bigger (or different) shortfall opens again. wo_decisions.rule_code is VARCHAR(20).
-        foreach (self::missingExecutionItems($this->v42Materials($materials), $boqItems, $this->v42Catalog(), $priceYear, $woType) as $v42) {
+        // With the package material list the as-built counts (SmartSuggestionEngine::withAsbuilt: an RMU planned but not
+        // executed asks for nothing); a cable the engine does not bill (V-48 / V-49) is not asked for here either.
+        foreach (self::missingExecutionItems($this->v42Materials(SmartSuggestionEngine::withAsbuilt($materials, $asbList)), $boqItems, $this->v42Catalog(), $priceYear, $woType, $asb['notBilled']) as $v42) {
             $v42Code = 'V-42:' . $v42['key'] . ':' . min(99999, (int)ceil($v42['qty'] - 0.0005));
             if (!isset($decidedRules[$v42Code])) {
                 $addFinding($v42Code, 'error', 'مادة مصروفة من غير بند تنفيذها', $v42['message'], 5);
@@ -1923,9 +1945,11 @@ final class RulesEngine
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $boqItems
      * @param array<string, array{ids:list<int>, code_2021:string}> $catalog
+     * @param list<string> $notBilledCable material codes (no leading zeros) whose cable laying item the engine does not bill
+     *                                     (V-48 as-built missing / V-49 unplanned cable): no laying item is asked for them
      * @return list<array{key:string, qty:float, message:string}>
      */
-    public static function missingExecutionItems(array $materials, array $boqItems, array $catalog, int $priceYear, string $woType): array
+    public static function missingExecutionItems(array $materials, array $boqItems, array $catalog, int $priceYear, string $woType, array $notBilledCable = []): array
     {
         $yearCode = static fn(string $c): string => $priceYear === 2021 && ($catalog[$c]['code_2021'] ?? '') !== '' ? $catalog[$c]['code_2021'] : $c;
         // a BOQ row is the item when it is linked to its catalog row, or (unlinked) carries its code of the order's year
@@ -1960,6 +1984,9 @@ final class RulesEngine
             }
             $mc = (string)$code;
             $desc = $descs[$code];
+            if (in_array($mc, $notBilledCable, true) && (isset(self::V42_CABLE_ITEMS[$mc]) || preg_match('#^CABLE,#', $desc) === 1)) {
+                continue;
+            }
             if (isset(self::V42_CABLE_ITEMS[$mc])) {
                 $item = self::V42_CABLE_ITEMS[$mc];
                 $cables[$item][$mc] = $net;
@@ -1979,7 +2006,7 @@ final class RulesEngine
             }
             $kind = null;
             if (preg_match('#^PILLAR,#', $desc) === 1) {
-                $kind = SmartSuggestionEngine::isFiberPillar($desc) ? 'pillar_fiber' : 'pillar_steel';
+                $kind = SmartSuggestionEngine::isFiberPillar($desc, $mc) ? 'pillar_fiber' : 'pillar_steel';
             } elseif (preg_match('#^(RMU,|[A-Z]{1,4}RMU,|SWGR,[^,]*RMU\b)#', $desc) === 1) {
                 $kind = 'rmu';
             } else {
