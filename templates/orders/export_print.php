@@ -14,6 +14,9 @@ use MiPro\Security;
 /** @var array<int, array<string, mixed>> $warnings */
 /** @var array<int, array<string, mixed>> $logs */
 /** @var array<string, mixed>|null $lifecycle */
+/** @var array<string, mixed> $finSummary CalculationEngine::summarizeBoq() of the order (OrderExportController) */
+/** @var array<string, mixed>|null $olapJob */
+/** @var array<int, array<string, mixed>> $pre155Audit */
 
 $lifecycle     = $lifecycle ?? null;
 $sapMatched    = $sapMatched ?? [];
@@ -208,6 +211,19 @@ $showIssued = (bool)($showIssued ?? false);
             require __DIR__ . '/partials/frame_excavation_table.php';
             require __DIR__ . '/partials/frame_footer.php';
             ?>
+        </div>
+
+        <!-- FRAMES 4 / 5 (review of batch 2): the PDF holds the five frames of the order screen — شهادة المقايسة and
+             نموذج 155 are the same frame templates as the screen; their data comes from OrderExportController -->
+        <?php
+        $contractorTotal = (float)($order['contractor_total'] ?? 0); // the stored order totals, as the order screen (show.php)
+        $consultantTotal = (float)($order['consultant_total'] ?? 0);
+        ?>
+        <div class="page-break" id="rn061-print-certificate">
+            <?php require __DIR__ . '/tabs/certificate.php'; ?>
+        </div>
+        <div class="page-break" id="rn061-print-form155">
+            <?php require __DIR__ . '/tabs/form155.php'; ?>
         </div>
     </div>
 </body>

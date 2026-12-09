@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace MiPro\Http;
 
 use MiPro\BoqRepository;
+use MiPro\CalculationEngine;
 use MiPro\DocumentRepository;
 use MiPro\ExcelParserService;
 use MiPro\ExportService;
@@ -104,6 +105,10 @@ final class OrderExportController
 
         if ($kind === 'print') {
             $printBoq = $boqRepo->listByOrder($orderId);
+            // review of batch 2: the PDF prints the five frames of the order screen (BOQ, materials, excavation +
+            // certificate + form 155) — the data of frames 4 / 5 comes from the same services as /export/certificate
+            // and /export/form155, never computed in the template
+            $printDocs = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId))['documents'];
             $printData = [
                 'pageTitle' => 'حساب كميات 2026 — أمر عمل #' . $order['wo_number'],
                 'order'     => $order,
@@ -119,6 +124,10 @@ final class OrderExportController
                 // RN-061 §5/§6 (review H2): the approval blockers come from the service, never a constant in the template
                 'frameChecks' => $frameChecks?->evaluate($orderId),
                 'statusBlockers' => $statusBlockers,
+                // frames 4 / 5: the totals block of the BOQ (the one summary), the OLAP row, the 155 checklist
+                'finSummary'  => CalculationEngine::summarizeBoq($printBoq, (float)($order['vat_rate'] ?? CalculationEngine::DEFAULT_VAT_RATE), (float)($order['deduction_amount'] ?? 0.0)),
+                'olapJob'     => $woRepo->findOlapJob($order),
+                'pre155Audit' => RulesEngine::buildPre155Checklist($order, $printDocs, $printBoq, $trenchCalc->listCalcTrenchRows($orderId), $excelParser->listMaterials($orderId)),
             ];
             // the same markers the order screen shows, in the shape the frame templates read
             $printData['rn061Markers'] = $printData['frameChecks'] === null ? null : OrderFrameChecks::templateMarkers($printData['frameChecks']);
