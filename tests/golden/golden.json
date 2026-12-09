@@ -1,9 +1,9 @@
 {
     "db":  "mipro_golden",
-    "built_at":  "2026-12-09 14:21:59",
+    "built_at":  "2026-12-09 20:50:03",
     "mode":  "refresh",
-    "as_of":  "2026-12-09 14:21:35",
-    "reason":  "after batch 10 (docs/reports/batch10_mi_pro_apply.md)",
+    "as_of":  "2026-12-09 20:49:43",
+    "reason":  "after batch 12 (docs/reports/batch12_mi_pro_apply.md)",
     "source":  {
                    "dump":  null,
                    "sha256":  null,
@@ -14,12 +14,12 @@
                    "live_db":  "mi_pro"
                },
     "golden_dump":  {
-                        "file":  "D:\\mi-pro\\storage\\backups\\golden\\mi_pro_golden_20261209_142135.sql",
-                        "sha256":  "5b30554030997a70424f3c1416dec1830dae70e8df7fe03e03c5ec371f70d5f8"
+                        "file":  "D:\\mi-pro\\storage\\backups\\golden\\mi_pro_golden_20261209_204943.sql",
+                        "sha256":  "078a901e7b6fa46ac65910e4471398aed04bddca773e97a434e288f15b20f537"
                     },
     "tables":  37,
-    "rows":  49443,
-    "audit_max_id":  2012,
+    "rows":  49528,
+    "audit_max_id":  2036,
     "key_totals":  {
                        "172":  "1159951.74/77084.86",
                        "74":  "2576651.26/307518.75",
@@ -28,32 +28,32 @@
                        "46":  "5715.00/364.00",
                        "173":  "2146587.40/256498.37"
                    },
-    "signature_sha256":  "3747c3ec1c1d0e0c197274e9ce44cb97b020b1938e15469b8b1cf1c6d19dd44b",
+    "signature_sha256":  "069658168aaea6698d9534cb54468600f7650697c4d5b24e21c97b4895efd547",
     "signature":  {
-                      "audit_events":  "1816:1990915895",
-                      "backup_runs":  "65:1297609369",
+                      "audit_events":  "1837:3610482023",
+                      "backup_runs":  "67:80167943",
                       "contract_items":  "1003:1771453889",
                       "login_throttle":  "1:2945320613",
-                      "material_item_links":  "149:1466287475",
+                      "material_item_links":  "157:3902809935",
                       "olap_wo_types":  "67:3124042672",
                       "olap_work_orders":  "22336:3403330205",
-                      "rule_versions":  "65:2477574381",
-                      "rules":  "62:2010092073",
+                      "rule_versions":  "72:2357329173",
+                      "rules":  "69:4164762489",
                       "sap_movements":  "0:0",
                       "sec_contracts":  "22:3570948058",
                       "sec_materials_catalog":  "161:4275123410",
-                      "site_questions":  "19:3672088044",
+                      "site_questions":  "19:597863857",
                       "type_stats":  "95:2746460265",
                       "users":  "6:3104075370",
                       "wo_boq_items":  "173:2142933644",
                       "wo_boq_items_archive":  "179:2452153295",
                       "wo_decisions":  "2:342101872",
-                      "wo_documents":  "41:4038453861",
+                      "wo_documents":  "43:1693976106",
                       "wo_drawing_counts":  "3:264035855",
                       "wo_financial_lifecycle":  "0:0",
-                      "wo_materials":  "43:3259115599",
-                      "wo_materials_archive":  "31:3341267551",
-                      "wo_ocr_results":  "39:1648883386",
+                      "wo_materials":  "43:153068454",
+                      "wo_materials_archive":  "62:1868604897",
+                      "wo_ocr_results":  "41:1228960361",
                       "wo_qty_calc_rows":  "12:2504616901",
                       "wo_qty_calc_rows_archive":  "0:0",
                       "wo_rule_recalc_proposals":  "0:0",
@@ -61,11 +61,11 @@
                       "wo_site_answers_archive":  "3:4286223808",
                       "wo_status_log":  "71:975936500",
                       "wo_suggestion_feedback":  "21:1542218884",
-                      "wo_trench_rows":  "262:2891573769",
+                      "wo_trench_rows":  "262:3486133253",
                       "wo_trench_rows_archive":  "12:2902909594",
                       "wo_version_items":  "0:0",
                       "wo_versions":  "0:0",
-                      "wo_warnings":  "336:1879133580",
-                      "work_orders":  "22332:4149709839"
+                      "wo_warnings":  "341:1149502640",
+                      "work_orders":  "22332:2721864313"
                   }
 }
