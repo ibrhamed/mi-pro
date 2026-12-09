@@ -203,8 +203,8 @@ $consultantFor = static function (string $code, float $cPrice, string $unit, str
     if (isset($consultantPrices[$code])) {
         return [$consultantPrices[$code], true];
     }
-    if (CatalogRepository::isLabItem(['category' => $category])) {
-        $derivedConsultant[$code] = 'lab item: no supervision % (owner 2026-12-09)';
+    if (CatalogRepository::isNoSupervisionItem(['category' => $category])) {
+        $derivedConsultant[$code] = 'lab / test item: no supervision % (owner 2026-12-09)';
         return [0.0, true];
     }
     if ($calc2026Path !== '' && trim($unit) === '%') {
@@ -224,7 +224,7 @@ if ($calc2026Path !== '') {
         $code = trim((string)($cRows[$i][0] ?? ''));
         $price = CatalogRepository::parseNumber((string)($cRows[$i][2] ?? '0'));
         if ($code !== '' && preg_match('/^[0-9]{6,12}$/', $code) && $price > 0) {
-            $consultantPrices[$code] = round($price, 2);
+            $consultantPrices[$code] = round($price, 4); // DECIMAL(14,4) since migration 038 (301010310 = 0.075)
         }
     }
     echo "Loaded " . count($consultantPrices) . " real consultant supervision prices from عقد الأستشاري.\n";

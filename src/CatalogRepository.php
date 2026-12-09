@@ -52,10 +52,31 @@ final class CatalogRepository
         return strcmp($cno, self::FIRST_CONSULTANT_CONTRACT) >= 0;
     }
 
-    /** @param array<string, mixed> $catalogItem */
+    /**
+     * The 2026 test items 404000001-3 (borehole, earth resistance, soil resistivity) are tests too: the owner's lab rule
+     * applies — no supervision % (coordinator round 4, 2026-12-09; migration 038 sets their consultant prices to 0).
+     */
+    public const TEST_CATEGORY_2026 = 'اختبارات التربة الخاصة بإنشاء محطات التوزيع الرئيسية لمشاريع تسليم المفتاح';
+
+    /**
+     * The lab category only (migration 037 is written against exactly this set). For the consultant rule use
+     * isNoSupervisionItem(), which also covers the 2026 test items.
+     *
+     * @param array<string, mixed> $catalogItem
+     */
     public static function isLabItem(array $catalogItem): bool
     {
         return trim((string)($catalogItem['category'] ?? '')) === self::LAB_CATEGORY;
+    }
+
+    /**
+     * Items with NO consultant supervision % in either year: the lab items and the 2026 test items (owner's lab rule).
+     *
+     * @param array<string, mixed> $catalogItem
+     */
+    public static function isNoSupervisionItem(array $catalogItem): bool
+    {
+        return self::isLabItem($catalogItem) || trim((string)($catalogItem['category'] ?? '')) === self::TEST_CATEGORY_2026;
     }
 
     public function __construct(private readonly PDO $pdo)
@@ -143,7 +164,8 @@ final class CatalogRepository
      * «كل أمر بعقده» (docs/audit_102000003_prices_2026-12-09.md): a 2021 order takes the 2021 columns ONLY — never the
      * 2026 consultant price. The consultant price is a percentage of the contractor price (owner 2026-12-09): a 2021
      * item without consultant_price_2021 (no line in Cnslt21) = CONSULTANT_RATE_2021 × price_2021, a lab item 0
-     * (isLabItem); no 2021 contractor price = NULL (unpriced). Never the contractor price.
+     * (isNoSupervisionItem: lab + 2026 test items); no 2021 contractor price = NULL (unpriced). Never the contractor price.
+     * 4 decimals (contract_items.consultant_price is DECIMAL(14,4) since migration 038: 301010310 = 0.075).
      *
      * @param array<string, mixed> $catalogItem
      * @param array<string, mixed> $order
@@ -161,7 +183,7 @@ final class CatalogRepository
             if (!isset($catalogItem['price_2021']) || $catalogItem['price_2021'] === null) {
                 return null;
             }
-            return self::isLabItem($catalogItem) ? 0.0 : round(self::CONSULTANT_RATE_2021 * (float)$catalogItem['price_2021'], 4);
+            return self::isNoSupervisionItem($catalogItem) ? 0.0 : round(self::CONSULTANT_RATE_2021 * (float)$catalogItem['price_2021'], 4);
         }
         if (isset($catalogItem['consultant_price']) && $catalogItem['consultant_price'] !== null) {
             return round((float)$catalogItem['consultant_price'], 4);

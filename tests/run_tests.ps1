@@ -156,7 +156,11 @@ $pendingSteps = @(
     # prices (PriceList212.csv + the 2021 contract file), consultant = a % of the contractor price (2021 12 %, a 2026 item
     # without a consultant line 8 %, lab items 0, no consultant before the 2021 contract), open orders repriced - NOT on
     # live yet and written for the snapshot state: first applied on the clone in 2d ($firstApplyOnClone)
-    'database\migrations\037_consultant_price_no_supervision.php'
+    'database\migrations\037_consultant_price_no_supervision.php',
+    # catalog sweep leftovers after 037 (round 4): consultant prices DECIMAL(14,4), 7 items new in 2026 without a 2021
+    # price, 611's 2021 price, 404000001-3 consultant 0, 301010310 / 801000005 = 0.075 / 0.128, lab unit EA - after 037
+    # (refused without it); NOT on live yet: first applied on the clone in 2d ($firstApplyOnClone)
+    'database\migrations\038_catalog_sweep_leftovers.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
 # (right after their --dry-run there proved that nothing persistent changes), then the normal re-run must change nothing.
@@ -202,7 +206,8 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 # (no data change) - so the suites run on the clone with them applied. After the batch is applied on live: remove the step
 # here AND refresh the snapshot (-RefreshGolden); then it only re-runs for idempotency like every step.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
-$firstApplyOnClone = @('database\migrations\037_consultant_price_no_supervision.php')
+#   038: the catalog sweep leftovers after 037 (its --dry-run widens the columns and narrows them back) - Suite BM too.
+$firstApplyOnClone = @('database\migrations\037_consultant_price_no_supervision.php', 'database\migrations\038_catalog_sweep_leftovers.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'
