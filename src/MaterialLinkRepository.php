@@ -94,6 +94,49 @@ SQL);
     }
 
     /**
+     * B2 item 7 rule A (owner 2026-12-08): the table's decision for one material on an order — its non-retired rows of
+     * the order's price year (or all years, 0, when the year has none) and WO type, grouped by status. `decided` = the
+     * material has at least one non-retired row (the code map of SmartSuggestionEngine is a fallback only when it has
+     * none). Read whatever the links switch (SmartSuggestionEngine::$useMaterialLinks) says: the switch decides whether
+     * active rows drive the item codes, not whether a «conflict» / «proposed» material may be suggested as if it were
+     * settled. A row whose exclude_wo_types holds the order's type does not apply at all — it is dropped BEFORE the
+     * exact-year preference, so an excluded exact-year row never hides a valid all-years row (Codex review K2).
+     *
+     * @return array{decided:bool, active:list<array<string,mixed>>, proposed:list<array<string,mixed>>, conflict:list<array<string,mixed>>, unlinked:list<array<string,mixed>>}
+     */
+    public function linkState(string $normMaterialCode, int $priceYear, string $woType): array
+    {
+        $out = ['decided' => false, 'active' => [], 'proposed' => [], 'conflict' => [], 'unlinked' => []];
+        $norm = ltrim(trim($normMaterialCode), '0');
+        if ($norm === '' || !$this->tableExists()) {
+            return $out;
+        }
+        $stmt = $this->pdo->prepare(<<<'SQL'
+SELECT id, material_code, price_year, relation, item_code, item_desc, qty_multiplier, exclude_wo_types, status
+FROM material_item_links
+WHERE material_code = :mc AND status <> 'retired' AND (price_year = :yr OR price_year = 0)
+ORDER BY id ASC
+SQL);
+        $stmt->execute([':mc' => $norm, ':yr' => $priceYear]);
+        $rows = array_values(array_filter($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], static function (array $r) use ($woType): bool {
+            $excl = trim((string)($r['exclude_wo_types'] ?? ''));
+            return $excl === '' || !in_array($woType, array_map('trim', explode(',', $excl)), true);
+        }));
+        $hasExactYear = array_filter($rows, static fn(array $r): bool => (int)$r['price_year'] === $priceYear) !== [];
+        foreach ($rows as $r) {
+            if ($hasExactYear && (int)$r['price_year'] === 0) {
+                continue;
+            }
+            $st = (string)$r['status'];
+            if (isset($out[$st]) && $st !== 'decided') {
+                $out[$st][] = $r;
+                $out['decided'] = true;
+            }
+        }
+        return $out;
+    }
+
+    /**
      * List all rows from `material_item_links` for the `/material-links` UI screen.
      *
      * @return array<int, array<string, mixed>>

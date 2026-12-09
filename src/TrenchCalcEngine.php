@@ -883,6 +883,16 @@ final class TrenchCalcEngine
      *    rows were archived, or the SAR base changed only because the order's contract year was corrected from the
      *    official OLAP header;
      *  - anything else (a new or changed trench row, another rule, a changed rule result) stays auto_extracted for the user.
+     * R-04 rule (owner decision 1 on plan B2, 2026-12-08 «اعتمد السبعة», docs/B2_ENGINE_FIXES_SPEC_2026-12-08.md §8): a
+     * generated row a person decided (isHumanDecidedBoqRow: user_reviewed / approved_locked / owner_decision) is never
+     * archived or rewritten by the recalculation — like a hand-edited row (M3) it stays, the engine adds no row of that
+     * item, and a different engine value is listed in manual_kept (`kept_by` = reviewed) and warned by rule V-47. So the
+     * carry / inheritance above now only meets rows nobody decided.
+     * Contract-year change (owner, ق-و / P14 in docs/owner_requests_register_2026-12-09.md): on a kept row (hand-edited or
+     * decided) the order's contract year governs the item code and the prices, the person governs the quantity only — a
+     * kept row whose code / prices are of the other contract year is re-coded and re-priced to the engine's item of the
+     * order's year (keptYearRealign / realignKeptRow), its quantity and review stay, and it is listed (`year_realigned`,
+     * V-47). The same as BoqRepository::repriceForOrderContract does for every row when the contract is changed.
      * Every generated row records the trench rows it was computed from (wo_boq_items.derived_from, migration 013) — the
      * notes are truncated, so they are never the source of truth.
      *
@@ -927,12 +937,13 @@ final class TrenchCalcEngine
             $oldRows = $oldStmt->fetchAll();
             // M3 «اليدوي يحكم» (RN-050): a generated row whose quantity / price the user changed by hand
             // (BoqRepository::manualEditedRowIds) is never archived or rewritten — the engine adds no row of that item;
-            // a different engine value is listed in manual_kept (and rule V-47 warns)
+            // a different engine value is listed in manual_kept (and rule V-47 warns). R-04 (owner decision 1, B2): a row a
+            // person decided (reviewed / approved / owner decision) is kept the same way.
             $manualIds = array_flip($this->boqRepo->manualEditedRowIds($workOrderId));
             $keptRows = [];
             foreach ($oldRows as $k => $old) {
-                if (isset($manualIds[(int)$old['id']])) {
-                    $keptRows[(int)$old['id']] = $old;
+                if (isset($manualIds[(int)$old['id']]) || self::isHumanDecidedBoqRow($old)) {
+                    $keptRows[(int)$old['id']] = $old + ['kept_by' => isset($manualIds[(int)$old['id']]) ? 'manual' : 'reviewed'];
                     unset($oldRows[$k]);
                 }
             }
@@ -954,6 +965,7 @@ final class TrenchCalcEngine
 
             $pricing = new PricingService($this->catalogRepo);
             $generated = 0;
+            $anyRealigned = false;
             $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
             foreach ($acc as $code => $info) {
                 $codeStr = (string)$code;
@@ -962,7 +974,13 @@ final class TrenchCalcEngine
                 $ruleTag = implode(',', $info['rules']);
                 $kept = self::keptRowFor($keptRows, (string)$resolved['target_code'], $codeStr, $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id']);
                 if ($kept !== null) {
-                    $manualKept[] = self::manualKeptLine($kept, (float)$info['qty'], $price($resolved['contractor_price']), $price($resolved['consultant_price']));
+                    // ق-و: a contract-year change re-codes / re-prices the kept row; its quantity (the person's) stays
+                    $realigned = null;
+                    if (self::keptYearRealign($kept, $priceYear, $resolved)) {
+                        [$kept, $realigned] = $this->realignKeptRow($workOrderId, $kept, $resolved, $priceYear, $userId, $migration);
+                        $anyRealigned = true;
+                    }
+                    $manualKept[] = self::manualKeptLine($kept, (float)$info['qty'], $price($resolved['contractor_price']), $price($resolved['consultant_price']), $realigned);
                     continue;
                 }
 
@@ -1026,6 +1044,9 @@ final class TrenchCalcEngine
                     $manualKept[] = self::manualKeptLine($kept, 0.0, null, null);
                 }
             }
+            if ($anyRealigned) {
+                $this->boqRepo->recalculateTotals($workOrderId); // ق-و: a re-priced kept row moves the order totals
+            }
             if ($ownTx) {
                 $this->pdo->commit();
             }
@@ -1061,24 +1082,100 @@ final class TrenchCalcEngine
     }
 
     /**
-     * One kept hand-edited row against the engine's value (M3): row id, item, the kept quantity / prices, the engine's,
-     * and whether they differ (quantity 3 dp, prices 2 dp).
+     * One kept row against the engine's value — hand-edited (M3) or, R-04 (owner decision 1, B2), decided by a person
+     * (`kept_by` = manual / reviewed): row id, item, the kept quantity / prices, the engine's, and whether they differ
+     * (quantity 3 dp, prices 2 dp). `year_realigned` = what a contract-year change re-coded / re-priced on the row (ق-و):
+     * {from_code, from_contractor, from_consultant}, else null.
      *
      * @param array<string, mixed> $kept
-     * @return array{row_id:int, item_code:string, quantity:float, engine_quantity:float, contractor:?float, engine_contractor:?float, consultant:?float, engine_consultant:?float, differs:bool}
+     * @param array{from_code:string, from_contractor:?float, from_consultant:?float}|null $realigned
+     * @return array{row_id:int, item_code:string, kept_by:string, quantity:float, engine_quantity:float, contractor:?float, engine_contractor:?float, consultant:?float, engine_consultant:?float, differs:bool, year_realigned:?array}
      */
-    private static function manualKeptLine(array $kept, float $engineQty, ?float $engineC, ?float $engineS): array
+    private static function manualKeptLine(array $kept, float $engineQty, ?float $engineC, ?float $engineS, ?array $realigned = null): array
     {
         $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
         $q = round((float)$kept['quantity'], 3);
         $eq = round($engineQty, 3);
         return [
-            'row_id' => (int)$kept['id'], 'item_code' => (string)$kept['item_code'],
+            'row_id' => (int)$kept['id'], 'item_code' => (string)$kept['item_code'], 'kept_by' => (string)($kept['kept_by'] ?? 'manual'),
             'quantity' => $q, 'engine_quantity' => $eq,
             'contractor' => $p($kept['contractor_unit_price']), 'engine_contractor' => $engineC,
             'consultant' => $p($kept['consultant_unit_price']), 'engine_consultant' => $engineS,
             'differs' => abs($q - $eq) > 0.0005 || $p($kept['contractor_unit_price']) !== $engineC || $p($kept['consultant_unit_price']) !== $engineS,
+            'year_realigned' => $realigned,
         ];
+    }
+
+    /**
+     * ق-و (owner: «سنة العقد بتحدد الكود والسعر، والتعديل اليدوي بيحدد الكمية بس»): a kept row (hand-edited or decided)
+     * whose code / prices belong to the other contract year — the year it was generated for (derived_from `year`) is not
+     * the order's year now, or (a legacy row without derived_from) its code is not the code of the order's year — and whose
+     * code or prices differ from the engine's item of the order's year. Pure.
+     *
+     * @param array<string, mixed> $kept
+     * @param array<string, mixed> $resolved PricingService::resolveItemForOrder result
+     */
+    public static function keptYearRealign(array $kept, int $priceYear, array $resolved): bool
+    {
+        $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $df = json_decode((string)($kept['derived_from'] ?? ''), true);
+        $rowYear = is_array($df) && isset($df['year']) ? (int)$df['year'] : null;
+        $target = (string)($resolved['target_code'] ?? '');
+        if ($target === '') {
+            return false;
+        }
+        $otherYear = $rowYear !== null ? $rowYear !== $priceYear : (string)$kept['item_code'] !== $target;
+        return $otherYear && ((string)$kept['item_code'] !== $target
+            || $p($kept['contractor_unit_price'] ?? null) !== $p($resolved['contractor_price'] ?? null)
+            || $p($kept['consultant_unit_price'] ?? null) !== $p($resolved['consultant_price'] ?? null));
+    }
+
+    /**
+     * ق-و: re-codes / re-prices one kept row to the engine's item of the order's contract year (catalog link, code,
+     * description, unit, both unit prices + line totals, derived_from year); the quantity and the review stay. One audit
+     * event data.boq_year_realigned (before / after). Runs inside the caller's transaction (calculateAndSyncBoq).
+     *
+     * @param array<string, mixed> $kept
+     * @param array<string, mixed> $resolved
+     * @return array{0: array<string, mixed>, 1: array{from_code:string, from_contractor:?float, from_consultant:?float}}
+     */
+    private function realignKeptRow(int $workOrderId, array $kept, array $resolved, int $priceYear, int $userId, ?string $migration): array
+    {
+        $p2 = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $from = ['from_code' => (string)$kept['item_code'], 'from_contractor' => $p2($kept['contractor_unit_price']), 'from_consultant' => $p2($kept['consultant_unit_price'])];
+        $qty = (float)$kept['quantity'];
+        $cP = $resolved['contractor_price'] === null ? null : (float)$resolved['contractor_price'];
+        $sP = $resolved['consultant_price'] === null ? null : (float)$resolved['consultant_price'];
+        $this->pdo->prepare('UPDATE wo_boq_items SET contract_item_id = :ci, item_code = :code, description = :d, unit = :u,
+                contractor_unit_price = :cp, consultant_unit_price = :sp, contractor_line_total = :ct, consultant_line_total = :st
+            WHERE id = :id AND work_order_id = :wo')
+            ->execute([
+                ':ci'   => $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id'],
+                ':code' => (string)$resolved['target_code'],
+                ':d'    => (string)($resolved['description'] ?? $kept['description'] ?? ''),
+                ':u'    => (string)($resolved['unit'] ?? $kept['unit'] ?? 'M'),
+                ':cp'   => $cP,
+                ':sp'   => $sP,
+                ':ct'   => CalculationEngine::computeLineTotal($qty, $cP) ?? 0.0,
+                ':st'   => CalculationEngine::computeLineTotal($qty, $sP) ?? 0.0,
+                ':id'   => (int)$kept['id'],
+                ':wo'   => $workOrderId,
+            ]);
+        $df = json_decode((string)($kept['derived_from'] ?? ''), true);
+        if (is_array($df)) {
+            $df['year'] = $priceYear;
+            $this->boqRepo->setDerivedFrom($workOrderId, (int)$kept['id'], (string)json_encode($df, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
+        }
+        $keptBy = ($kept['kept_by'] ?? 'manual') === 'reviewed' ? 'متراجع' : 'يدوي';
+        (new AuditLogger($this->pdo))->log($workOrderId, 'data.boq_year_realigned', $migration === null ? $userId : null, 'system',
+            ['row_id' => (int)$kept['id'], 'item_code' => $from['from_code'], 'contractor_unit_price' => $from['from_contractor'], 'consultant_unit_price' => $from['from_consultant'], 'quantity' => round($qty, 3)],
+            ['row_id' => (int)$kept['id'], 'item_code' => (string)$resolved['target_code'], 'contractor_unit_price' => $p2($cP), 'consultant_unit_price' => $p2($sP), 'quantity' => round($qty, 3), 'price_year' => $priceYear],
+            'ق-و' . ($migration !== null ? " / migration {$migration}" : '') . " — سنة العقد ({$priceYear}) بتحدد الكود والسعر، والكمية ({$keptBy}) بتفضل");
+        $kept['item_code'] = (string)$resolved['target_code'];
+        $kept['contract_item_id'] = $resolved['catalog_id'];
+        $kept['contractor_unit_price'] = $cP;
+        $kept['consultant_unit_price'] = $sP;
+        return [$kept, $from];
     }
 
     /**
@@ -1087,8 +1184,10 @@ final class TrenchCalcEngine
      * unit price (2 dp) and source_ref (rule tags). `differs` = a sync would change the order's generated BOQ rows; when it
      * is false a sync would only replace the rows by identical ones (new ids), so a recalculation skips it.
      *
-     * Hand-edited generated rows (M3, BoqRepository::manualEditedRowIds) are left out of both lists and returned in
-     * `manual` against the engine's value (they are never rewritten).
+     * Hand-edited generated rows (M3, BoqRepository::manualEditedRowIds) and, R-04 (owner decision 1 on plan B2), the
+     * generated rows a person decided (isHumanDecidedBoqRow) are left out of both lists and returned in `manual` against
+     * the engine's value (never rewritten; `kept_by` = manual / reviewed). A kept row a contract-year change would re-code
+     * / re-price (ق-و, keptYearRealign) makes `differs` true, so a recalculation runs the sync that realigns it.
      *
      * @return array{differs: bool, planned: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>, current: list<array{item_code:string, quantity:float, contractor:?float, consultant:?float, source_ref:string}>, manual: list<array<string, mixed>>}
      */
@@ -1099,11 +1198,12 @@ final class TrenchCalcEngine
         $orderStmt->execute([':id' => $workOrderId]);
         $order = $orderStmt->fetch() ?: ['contract_no' => '', 'price_year' => 2026];
         $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
-        // M3: hand-edited generated rows stay as they are — out of the comparison, listed against the engine in `manual`
+        // M3: hand-edited generated rows stay as they are — out of the comparison, listed against the engine in `manual`;
+        // R-04 (owner decision 1, B2): so do the rows a person decided (isHumanDecidedBoqRow)
         $manualIds = array_flip($this->boqRepo->manualEditedRowIds($workOrderId));
         $planned = [];
+        $priceYear = CatalogRepository::detectPriceYear($order);
         if ($rows !== []) {
-            $priceYear = CatalogRepository::detectPriceYear($order);
             $pricing = new PricingService($this->catalogRepo);
             foreach (self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear) as $code => $info) {
                 $resolved = $pricing->resolveItemForOrder((string)$code, $order, "بند عقد موحد {$code}", 'M');
@@ -1115,16 +1215,17 @@ final class TrenchCalcEngine
                     'source_ref' => self::TRENCH_ROWS_SOURCE_REF . ' ' . implode(',', $info['rules']),
                     'engine_code' => (string)$code,
                     'catalog_id' => $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id'],
+                    'resolved' => $resolved,
                 ];
             }
         }
-        $curStmt = $this->pdo->prepare("SELECT id, item_code, contract_item_id, quantity, contractor_unit_price, consultant_unit_price, source_ref FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
+        $curStmt = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :wo_id AND source = 'rules' AND source_ref LIKE :pfx ORDER BY id");
         $curStmt->execute([':wo_id' => $workOrderId, ':pfx' => self::TRENCH_ROWS_SOURCE_REF . '%']);
         $current = [];
         $keptRows = [];
         foreach ($curStmt->fetchAll() as $c) {
-            if (isset($manualIds[(int)$c['id']])) {
-                $keptRows[(int)$c['id']] = $c;
+            if (isset($manualIds[(int)$c['id']]) || self::isHumanDecidedBoqRow($c)) {
+                $keptRows[(int)$c['id']] = $c + ['kept_by' => isset($manualIds[(int)$c['id']]) ? 'manual' : 'reviewed'];
                 continue;
             }
             $current[] = [
@@ -1142,14 +1243,33 @@ final class TrenchCalcEngine
             return $s;
         };
         $manual = [];
+        $realignPending = false;
+        // ق-و: the kept rows a contract-year change already re-coded / re-priced (audit data.boq_year_realigned, the latest
+        // one per row) stay listed with what they were, so V-47 keeps warning after the sync
+        $realignedBefore = [];
+        if ($keptRows !== []) {
+            $evStmt = $this->pdo->prepare("SELECT before_json FROM audit_events WHERE work_order_id = :wo AND event_type = 'data.boq_year_realigned' ORDER BY id");
+            $evStmt->execute([':wo' => $workOrderId]);
+            foreach ($evStmt->fetchAll(PDO::FETCH_COLUMN) as $bj) {
+                $b = json_decode((string)$bj, true);
+                if (is_array($b) && isset($b['row_id'], $keptRows[(int)$b['row_id']])) {
+                    $realignedBefore[(int)$b['row_id']] = ['from_code' => (string)($b['item_code'] ?? ''),
+                        'from_contractor' => $b['contractor_unit_price'] ?? null, 'from_consultant' => $b['consultant_unit_price'] ?? null];
+                }
+            }
+        }
         foreach ($planned as $k => $pl) {
             $kept = self::keptRowFor($keptRows, $pl['item_code'], $pl['engine_code'], $pl['catalog_id']);
             if ($kept !== null) {
-                $manual[] = self::manualKeptLine($kept, $pl['quantity'], $pl['contractor'], $pl['consultant']);
+                $manual[] = self::manualKeptLine($kept, $pl['quantity'], $pl['contractor'], $pl['consultant'], $realignedBefore[(int)$kept['id']] ?? null);
+                $realignPending = $realignPending || self::keptYearRealign($kept, $priceYear, $pl['resolved']);
                 unset($planned[$k]);
             }
         }
-        $planned = array_values($planned);
+        $planned = array_values(array_map(static function (array $pl): array {
+            unset($pl['resolved']);
+            return $pl;
+        }, $planned));
         $reported = array_flip(array_column($manual, 'row_id'));
         foreach ($keptRows as $kept) {
             if (!isset($reported[(int)$kept['id']])) {
@@ -1157,7 +1277,7 @@ final class TrenchCalcEngine
             }
         }
         // no trench rows → calculateAndSyncBoq does nothing (never removes rows), so there is nothing to differ
-        return ['differs' => $rows !== [] && $sig($planned) !== $sig($current), 'planned' => $planned, 'current' => $current, 'manual' => $manual];
+        return ['differs' => $rows !== [] && ($sig($planned) !== $sig($current) || $realignPending), 'planned' => $planned, 'current' => $current, 'manual' => $manual];
     }
 
     /**
