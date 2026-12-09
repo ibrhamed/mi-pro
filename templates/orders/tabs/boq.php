@@ -140,6 +140,7 @@ $boqYearLabel = match ($boqYearInfo['source']) {
 <?php endif; ?>
 
 <?php if ($boqItems === []): ?>
+    <?php require dirname(__DIR__) . '/partials/frame_markers.php'; // RN061-4 lives exactly here (no frame header on an empty BOQ) ?>
     <div class="empty-state" style="padding:1.75rem;">
         <h3>لا توجد بنود في بيان الأعمال بعد</h3>
         <p>أضف البنود من «+ إضافة بند جديد» أعلاه أو جهّز المقايسة من تبويب «المراجعة».</p>

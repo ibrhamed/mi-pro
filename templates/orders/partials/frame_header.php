@@ -100,13 +100,4 @@ $readinessTxt    = isset($order['readiness_score']) ? ((int)$order['readiness_sc
     <!-- Navy Frame Title Bar (#1F3864) -->
     <div class="rn061-title-bar"><?= Security::e($frameTitle) ?></div>
 
-    <?php if (!empty($rn061Markers['banners'])): ?>
-        <div class="rn061-markers-bar">
-            <?php foreach ($rn061Markers['banners'] as $mb): ?>
-                <div class="rn061-marker-pill is-<?= Security::e($mb['tone']) ?>">
-                    <span class="code"><?= Security::e($mb['code']) ?></span>
-                    <span><?= Security::e($mb['text']) ?></span>
-                </div>
-            <?php endforeach; ?>
-        </div>
-    <?php endif; ?>
+    <?php require __DIR__ . '/frame_markers.php'; ?>
