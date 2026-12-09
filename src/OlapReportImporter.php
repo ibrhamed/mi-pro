@@ -65,10 +65,21 @@ final class OlapReportImporter
         'تاريخ اعتماد شهادة الانجاز'         => 'cert_approved_at',
         'تاريخ اعتماد المقاول لشهادة الانجاز' => 'contractor_cert_approved_at',
         'تاريخ اعتماد المالية'               => 'finance_approved_at',
+        // review report only (2026-12-09 profile, docs/olap_certificates_profile_2026-12-09.md): the date of OLAP action
+        // 203 «الانتهاء من تنفيذ الشبكة الكهربائية» — the dated «executed» step between delivery and receipt
+        'تاريخ اجراء 203'                    => 'network_done_at',
     ];
 
     public const NUMERIC_FIELDS = ['labor_cost', 'materials_issued_cost', 'materials_unissued_cost', 'certificate_amount', 'total_cost', 'indirect_cost', 'penalty_amount', 'penalty_pct', 'delay_days'];
-    public const DATE_FIELDS = ['extract_date', 'delivered_to_contractor_at', 'received_from_contractor_at', 'cert_date', 'cert_approved_at', 'contractor_cert_approved_at', 'finance_approved_at', 'last_action_at'];
+    public const DATE_FIELDS = ['extract_date', 'delivered_to_contractor_at', 'network_done_at', 'received_from_contractor_at', 'cert_date', 'cert_approved_at', 'contractor_cert_approved_at', 'finance_approved_at', 'last_action_at'];
+    /**
+     * Staging columns added after migration 007 created olap_work_orders (column => DDL after which column). ensureSchema()
+     * adds the missing ones (idempotent); importToStaging() writes only the columns the table has, so an import on a DB
+     * without them still works (the new field is simply not stored until ensureSchema() ran).
+     */
+    public const LATER_COLUMNS = [
+        'network_done_at' => 'DATE NULL AFTER delivered_to_contractor_at',
+    ];
     /** The header fields the OLAP owns in MI PRO (compared and, after approval, written to work_orders). */
     public const REQUIRED_FIELDS = ['wo_number', 'wo_type_code', 'contract_no'];
 
@@ -85,7 +96,7 @@ final class OlapReportImporter
             cost_center VARCHAR(30) NULL, cost_center_name VARCHAR(200) NULL, current_party VARCHAR(200) NULL,
             executing_party VARCHAR(200) NULL, last_action VARCHAR(200) NULL, last_action_code VARCHAR(20) NULL, last_action_at DATE NULL,
             subscriber_type VARCHAR(100) NULL, extract_no VARCHAR(30) NULL, extract_date DATE NULL,
-            delivered_to_contractor_at DATE NULL, received_from_contractor_at DATE NULL, cert_date DATE NULL,
+            delivered_to_contractor_at DATE NULL, network_done_at DATE NULL, received_from_contractor_at DATE NULL, cert_date DATE NULL,
             cert_approved_at DATE NULL, contractor_cert_approved_at DATE NULL, finance_approved_at DATE NULL,
             source_files VARCHAR(255) NULL,
             imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -348,22 +359,62 @@ final class OlapReportImporter
     {
     }
 
-    /** Creates the OLAP staging tables (migration 007 / test DB only). */
+    /** Creates the OLAP staging tables (migration 007 / test DB only) and adds the LATER_COLUMNS still missing. */
     public function ensureSchema(): void
     {
         foreach (self::SCHEMA_SQL as $sql) {
             $this->pdo->exec($sql);
         }
+        foreach ($this->stagingSchemaPlan() as $sql) {
+            $this->pdo->exec($sql);
+        }
     }
 
     /**
-     * Upserts OLAP records into the staging table (does NOT touch work_orders).
+     * DDL still needed on an existing olap_work_orders for LATER_COLUMNS. Empty = the staging table is up to date
+     * (or does not exist yet: SCHEMA_SQL creates it with every column).
+     *
+     * @return list<string>
+     */
+    public function stagingSchemaPlan(): array
+    {
+        $have = $this->stagingColumns();
+        if ($have === []) {
+            return [];
+        }
+        $add = [];
+        foreach (self::LATER_COLUMNS as $col => $ddl) {
+            if (!isset($have[$col])) {
+                $add[] = "ADD COLUMN {$col} {$ddl}";
+            }
+        }
+        return $add === [] ? [] : ['ALTER TABLE olap_work_orders ' . implode(', ', $add)];
+    }
+
+    /** @return array<string, true> the columns of olap_work_orders (empty when the table does not exist) */
+    private function stagingColumns(): array
+    {
+        try {
+            $cols = $this->pdo->query('SHOW COLUMNS FROM olap_work_orders')->fetchAll(PDO::FETCH_COLUMN);
+        } catch (\PDOException) {
+            return [];
+        }
+        return array_fill_keys(array_map('strval', $cols), true);
+    }
+
+    /**
+     * Upserts OLAP records into the staging table (does NOT touch work_orders). Only the columns the table has are
+     * written (a LATER_COLUMNS field waits for ensureSchema()). Idempotent: a re-run with the same records changes no row.
      *
      * @param array<string, array<string, mixed>> $records
      */
     public function importToStaging(array $records, string $sourceFiles, bool $dryRun = false): int
     {
-        $cols = array_values(array_unique(array_merge(['wo_number'], array_values(self::HEADER_FIELDS))));
+        $have = $this->stagingColumns();
+        $cols = array_values(array_filter(
+            array_unique(array_merge(['wo_number'], array_values(self::HEADER_FIELDS))),
+            static fn(string $c): bool => $have === [] || isset($have[$c])
+        ));
         $place = implode(',', array_map(static fn($c) => ':' . $c, $cols));
         $upd = implode(',', array_map(static fn($c) => "{$c} = VALUES({$c})", array_merge(array_diff($cols, ['wo_number']), ['source_files'])));
         $stmt = $this->pdo->prepare('INSERT INTO olap_work_orders (' . implode(',', $cols) . ', source_files) VALUES (' . $place . ', :source_files) ON DUPLICATE KEY UPDATE ' . $upd);

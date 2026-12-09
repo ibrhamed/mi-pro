@@ -201,7 +201,10 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 # (no data change) - so the suites run on the clone with them applied. After the batch is applied on live: remove the step
 # here AND refresh the snapshot (-RefreshGolden); then it only re-runs for idempotency like every step.
 #   Batch 10 (034): the consultant of every order (scripts\apply_batch.ps1 -Batch 10) - Suite BJ checks it on the clone.
-$firstApplyOnClone = @('database\migrations\034_work_order_consultant.php')
+#   OLAP action-203 date (2026-12-09, wip-olap-cert): scripts\import_olap.php now adds olap_work_orders.network_done_at
+#   and fills it (652 jobs) - first apply on the clone (its --dry-run only lists the DDL), then the re-run must change
+#   nothing; Suites BN / BH check it. Remove it here after the gated batch runs import_olap.php on live + -RefreshGolden.
+$firstApplyOnClone = @('database\migrations\034_work_order_consultant.php', 'scripts\import_olap.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
     $ErrorActionPreference = 'Continue'

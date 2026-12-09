@@ -42,6 +42,16 @@ if (!(bool)$pdo->query("SHOW TABLES LIKE 'olap_work_orders'")->fetchColumn()) {
     echo $dryRun ? "DRY-RUN: staging tables missing (migration 007 not applied) — nothing written.\n" : "FAIL: apply migration 007 first.\n";
     exit($dryRun ? 0 : 1);
 }
+// staging columns added after migration 007 (OlapReportImporter::LATER_COLUMNS, e.g. «تاريخ اجراء 203»): DDL cannot be
+// rolled back, so a dry-run only lists it (the import then writes the columns the table already has)
+foreach ($olap->stagingSchemaPlan() as $ddl) {
+    if ($dryRun) {
+        echo "DRY-RUN: would run {$ddl}\n";
+    } else {
+        $pdo->exec($ddl);
+        echo "SCHEMA: {$ddl}\n";
+    }
+}
 $n = $olap->importToStaging($m['records'], $sources, $dryRun);
 $t = $olap->syncTypeCounts($types, $dryRun);
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'IMPORTED') . " on DB={$config['db']['name']}: jobs upserted={$n}, types upserted={$t} | {$sources}\n";

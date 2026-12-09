@@ -148,6 +148,8 @@ $prePrintChecks = $prePrintChecks ?? [];
     </div>
 </section>
 
+<?php require __DIR__ . '/partials/olap_official_card.php'; // «الموقف الرسمي (SEC / أولاب)» (OlapRepository) ?>
+
 <section class="card">
     <nav class="tabs-nav" aria-label="أقسام أمر العمل">
         <?php foreach ($tabs as $key => $tab): ?>

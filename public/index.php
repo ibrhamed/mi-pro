@@ -3266,6 +3266,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     // 1.11: LV allowance by the owner's rule (5 m per joint), not chosen per order
     $cableAllowances       = SmartSuggestionEngine::computeCableAllowances($boqItems, $ocrResults, SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M);
     $olapJob               = $woRepo->findOlapJob($order);
+    // owner 2026-12-09: «الموقف الرسمي (SEC / أولاب)» — status, certificate amount, dated steps (read only, nothing copied)
+    $olapOfficial          = (new \MiPro\OlapRepository($pdo))->forOrder($order);
     $typeScenario          = $woRepo->typeScenario((string)($order['wo_type'] ?? ''));
     $approvalAuthority     = SmartSuggestionEngine::approvalAuthority((float)($order['contractor_total'] ?? 0));
     $catalog               = $catalogRepo->searchFast('', 40);
@@ -3323,6 +3325,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'readerCacheData'       => $readerCacheData,
         'drawingCompareRows'    => $drawingCompareRows,
         'olapJob'               => $olapJob,
+        'olapOfficial'          => $olapOfficial,
         'typeScenario'          => $typeScenario,
         'activeTab'             => $activeTab,
     ], 'orders');

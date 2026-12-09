@@ -6396,9 +6396,13 @@ $bhFin = \MiPro\RadarService::OLAP_FINISHED_STATUS;
 // (a1) stat cards: the OLAP groups recomputed row by row in PHP (RadarService::olapGroupOf over the ONE group list —
 // independent of the service's SQL CASE) + the work_orders counts
 $bhCnt = ['A' => 0, 'B' => 0, 'C' => 0, 'D' => 0];
-foreach ($pdo->query("SELECT o.wo_status, o.last_action, EXISTS (SELECT 1 FROM wo_boq_items b INNER JOIN work_orders w ON w.id = b.work_order_id
+foreach ($pdo->query("SELECT o.wo_status, o.last_action, o.certificate_amount, o.received_from_contractor_at, " . \MiPro\OlapRepository::networkDoneSql($pdo, 'o') . " AS network_done_at,
+        EXISTS (SELECT 1 FROM wo_boq_items b INNER JOIN work_orders w ON w.id = b.work_order_id
         WHERE w.wo_number = o.wo_number AND w.deleted_at IS NULL) AS has_boq FROM olap_work_orders o") as $bhR) {
-    $g = \MiPro\RadarService::olapGroupOf((string)$bhR['wo_status'], $bhR['last_action'] !== null ? (string)$bhR['last_action'] : null);
+    // 2026-12-09: a certified job (certificate amount > 0) is never A / B / C (OlapRepository::isCertified); a 203 date = executed (B)
+    $g = \MiPro\RadarService::olapGroupOf((string)$bhR['wo_status'], $bhR['last_action'] !== null ? (string)$bhR['last_action'] : null,
+        $bhR['certificate_amount'], $bhR['received_from_contractor_at'] !== null ? (string)$bhR['received_from_contractor_at'] : null,
+        $bhR['network_done_at'] !== null ? (string)$bhR['network_done_at'] : null);
     if ($g === '' || (in_array($g, ['A', 'B'], true) && (int)$bhR['has_boq'] === 1)) {
         continue; // finished jobs out; A / B count only the jobs with no BOQ line («منفّذ ومحتاج مقايسة»)
     }
@@ -6434,7 +6438,12 @@ foreach (array_chunk($bhIds, 500) as $bhChunk) {
     }
 }
 $bhJobs = [];
-foreach ($pdo->query('SELECT wo_number, wo_type_code, delay_days, wo_status, last_action FROM olap_work_orders WHERE wo_status <> ' . $pdo->quote($bhFin)) as $bhR) {
+$bhToday = new DateTimeImmutable((string)$pdo->query('SELECT CURDATE()')->fetchColumn());
+foreach ($pdo->query('SELECT wo_number, wo_type_code, delay_days, wo_status, last_action, certificate_amount, cert_date, received_from_contractor_at,
+        delivered_to_contractor_at, ' . \MiPro\OlapRepository::networkDoneSql($pdo, '') . ' AS network_done_at FROM olap_work_orders WHERE wo_status <> ' . $pdo->quote($bhFin)) as $bhR) {
+    // the OLAP stage date (2026-12-09): cert_date, else the receipt, else the delivery — recomputed here in PHP
+    $bhSd = $bhR['cert_date'] ?? $bhR['received_from_contractor_at'] ?? $bhR['delivered_to_contractor_at'];
+    $bhR['stage_days'] = $bhSd !== null ? (int)(new DateTimeImmutable((string)$bhSd))->diff($bhToday)->format('%r%a') : null;
     $bhJobs[$bhR['wo_number'] . '|' . $bhR['wo_type_code']][] = $bhR;
 }
 $bhNeed = array_flip(array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE deleted_at IS NULL AND status <> 'approved' AND operational_stage <> 'olap_header'")->fetchAll(PDO::FETCH_COLUMN)));
@@ -6448,12 +6457,18 @@ foreach ($bhDots as $d) {
         continue;
     }
     $delay = count($jobs) === 1 ? $delays[0] : $d['delay_days'];
-    $days = $delay !== null ? max(0, $delay) : ($w !== null && $w['dd'] !== null ? max(0, (int)$w['dd']) : 0);
+    $stageDays = $jobs === [] ? null : (count($jobs) === 1 ? $jobs[0]['stage_days'] : $d['stage_days']);
+    if ($jobs !== [] && count($jobs) > 1 && !in_array($stageDays, array_column($jobs, 'stage_days'), true)) {
+        $bhBad[] = [$d['wo_number'], 'stage days not from its OLAP job'];
+        continue;
+    }
+    $days = $delay !== null ? max(0, $delay) : ($stageDays !== null ? max(0, $stageDays) : ($w !== null && $w['dd'] !== null ? max(0, (int)$w['dd']) : 0));
     $ready = $w !== null ? (int)$w['readiness_score'] : 0;
     $err = $w !== null ? (int)$w['err'] : 0;
     $unv = $w !== null ? (int)$w['unv'] : 0;
     $exp = round(0.5 * min($days, 60) / 60 + 0.3 * (1 - min(max($ready, 0), 100) / 100) + 0.2 * ($err > 0 ? 1 : 0), 4);
-    $grpOk = $jobs === [] || in_array($d['group'], array_map(static fn(array $j): string => \MiPro\RadarService::olapGroupOf((string)$j['wo_status'], $j['last_action']), $jobs), true);
+    $grpOk = $jobs === [] || in_array($d['group'], array_map(static fn(array $j): string => \MiPro\RadarService::olapGroupOf((string)$j['wo_status'], $j['last_action'],
+        $j['certificate_amount'], $j['received_from_contractor_at'], $j['network_done_at']), $jobs), true);
     $att = ($d['wo_id'] !== null && isset($bhNeed[$d['wo_id']])) || (in_array($d['group'], ['A', 'B'], true) && !$d['has_boq']);
     $tone = !$att ? 'faint' : (($err > 0 || $days > 30) ? 'red' : ($unv > 0 ? 'amber' : 'teal'));
     if ($d['days_late'] !== $days || abs($d['urgency'] - $exp) > 1e-9 || abs($d['radius'] - round(1 - $exp, 4)) > 1e-9 || $d['tone'] !== $tone
@@ -7126,6 +7141,260 @@ foreach ([$biWo802, $biWo402, $biWo801, $biWo460, $biWo450, $biWoEl, $biWoSc, $b
     $biDrop($biWo);
 }
 echo "PASS [Suite BI - derived supplementary-item rules]: L1 18/19 and P1 18/19 on the 19 approved certificates; L2 / L3 «استرشادية»; one lab formula for S-05 and the scenario bundle; P2 wins over P1; M2 = 3-core MV only, PD = VLF, K-07 path count or a blank card with «عدد مسارات الكابل المتوسط المختبرة؟»; V-10 no longer flags 32 on 52 terminations; D1 505020002 = boxes + relocations (Q-06 reused); T2 8121037 → 305020405 (migration 036 dry-run / apply / re-run); every rule a suggestion only; 4 / 16 / 46 / 74 / 172 / 173 unchanged.\n";
+
+// -------------------------------------------------------------------------
+// SUITE BN: «الموقف الرسمي (SEC / أولاب)» — owner 2026-12-09 «واوامر العمل اللي اتقبلت شهادة انجاز لها هتلاقي عمود مبلغ شهادة
+// الانجاز في تقارير الاولاب / sec وتواريخ الاجراءات». OlapRepository is the one READ-ONLY reader of olap_work_orders
+// (docs/olap_certificates_profile_2026-12-09.md). (a) the accessor: an order with and without OLAP, two types under one
+// number, the dated steps in SEC order with the days between them (recomputed here), «certified», the engine compare, and
+// the importer mapping of «تاريخ اجراء 203»; (b) the order-page card, the approve-flow line and the radar side-panel line
+// over HTTP; (c) a certified job (منتهي or certificate amount > 0) never sits in the BOQ-prep queue (A / B) nor in C, and
+// the SQL CASE = the PHP rule on every OLAP row; (d) nothing is written to work_orders / wo_financial_lifecycle, and the
+// reader / scripts/certified_vs_engine.php carry no write statement.
+// The block between the two @@SUITE-BN markers runs alone too (scratch copy): it needs only $pdo, $root, $baseUrl,
+// assertTrue() and hReq().
+// -------------------------------------------------------------------------
+// @@SUITE-BN-BEGIN
+$bnSum = static fn(): array => [
+    (string)$pdo->query('CHECKSUM TABLE work_orders')->fetch(PDO::FETCH_ASSOC)['Checksum'],
+    (string)$pdo->query('CHECKSUM TABLE wo_financial_lifecycle')->fetch(PDO::FETCH_ASSOC)['Checksum'],
+    (int)$pdo->query('SELECT COUNT(*) FROM wo_financial_lifecycle')->fetchColumn(),
+];
+$bnBefore = $bnSum();
+$bnRepo = new \MiPro\OlapRepository($pdo);
+
+// (a1) an order WITH OLAP: a finished, certified job with every SEC date of the status report
+$bnJob = $pdo->query("SELECT * FROM olap_work_orders WHERE wo_status = " . $pdo->quote(\MiPro\OlapRepository::FINISHED_STATUS) . "
+    AND certificate_amount > 0 AND cert_date IS NOT NULL AND extract_date IS NOT NULL AND received_from_contractor_at IS NOT NULL
+    AND wo_number IN (SELECT wo_number FROM olap_work_orders GROUP BY wo_number HAVING COUNT(*) = 1) ORDER BY wo_number LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+assertTrue(is_array($bnJob), 'BN-a: the snapshot has a finished OLAP job with a certificate');
+$bnS = $bnRepo->officialState((string)$bnJob['wo_number'], (string)$bnJob['wo_type_code']);
+$bnExpSteps = [];
+$bnPrev = null;
+foreach (array_keys(\MiPro\OlapRepository::STEPS) as $bnF) {
+    if (!array_key_exists($bnF, $bnJob) || $bnJob[$bnF] === null) {
+        continue;
+    }
+    $bnDays = $bnPrev !== null ? (int)round((strtotime((string)$bnJob[$bnF] . ' 12:00:00') - strtotime($bnPrev . ' 12:00:00')) / 86400) : null;
+    $bnExpSteps[] = [$bnF, (string)$bnJob[$bnF], $bnDays];
+    $bnPrev = (string)$bnJob[$bnF];
+}
+$bnGotSteps = array_map(static fn(array $s): array => [$s['key'], $s['date'], $s['days_from_prev']], $bnS['steps']);
+assertTrue($bnS['found'] === true && $bnS['certified'] === true && $bnS['status'] === \MiPro\OlapRepository::FINISHED_STATUS
+    && abs((float)$bnS['certificate_amount'] - (float)$bnJob['certificate_amount']) < 0.005 && $bnS['cert_date'] === (string)$bnJob['cert_date']
+    && $bnS['extract_no'] === (string)$bnJob['extract_no'] && $bnS['extract_date'] === (string)$bnJob['extract_date'] && $bnS['other_jobs'] === [],
+    'BN-a: officialState of ' . $bnJob['wo_number'] . '/' . $bnJob['wo_type_code'] . ' = its olap_work_orders row (status, certificate, extract) (' . json_encode([$bnS['status'], $bnS['certificate_amount'], $bnJob['certificate_amount']], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue($bnGotSteps === $bnExpSteps && count($bnGotSteps) >= 6,
+    'BN-a: the dated steps follow the SEC order (delivery → 203 → receipt → certificate → approval → contractor → extract → finance) with the days since the previous dated step (' . json_encode([$bnGotSteps, $bnExpSteps]) . ')');
+foreach ($bnS['steps'] as $bnSt) {
+    $bnRep = \MiPro\OlapRepository::STEPS[$bnSt['key']]['reports'][0];
+    assertTrue($bnSt['label'] !== '' && str_starts_with($bnSt['source'], $bnRep) && str_contains((string)$bnJob['source_files'], $bnRep)
+        && $bnSt['in_order'] === ($bnSt['days_from_prev'] === null || $bnSt['days_from_prev'] >= 0),
+        'BN-a: step ' . $bnSt['key'] . ' carries its source report (' . $bnSt['source'] . ')');
+}
+// a negative gap is kept and flagged (the SEC extract is often dated before the contractor's confirmation)
+$bnOoo = \MiPro\OlapRepository::steps(['delivered_to_contractor_at' => '2020-01-10', 'contractor_cert_approved_at' => '2020-03-01', 'extract_date' => '2020-02-20', 'source_files' => '']);
+assertTrue(array_column($bnOoo, 'days_from_prev') === [null, 51, -10] && $bnOoo[2]['in_order'] === false && array_column($bnOoo, 'key') === ['delivered_to_contractor_at', 'contractor_cert_approved_at', 'extract_date'],
+    'BN-a: steps keep the SEC order and show a negative gap instead of re-sorting (' . json_encode($bnOoo) . ')');
+
+// (a2) an order WITHOUT OLAP: a number OLAP does not have, and a type OLAP does not have under a known number
+$bnNone = $bnRepo->officialState('99999999999', '402');
+assertTrue($bnNone === ['found' => false, 'wo_number' => '99999999999', 'wo_type' => '402', 'other_jobs' => []] && \MiPro\OlapRepository::summaryText($bnNone) === null,
+    'BN-a: a number that is not in OLAP → found=false, no other job, no summary line');
+assertTrue($bnRepo->forOrder(['wo_number' => '99999999999', 'wo_type' => '402', 'contractor_total' => 1234.5])['engine_compare'] === null,
+    'BN-a: forOrder without OLAP has no comparison');
+
+// (a3) two types under one number: each type reads its own job, never the other's
+$bnTwo = $pdo->query("SELECT wo_number FROM olap_work_orders GROUP BY wo_number
+    HAVING COUNT(DISTINCT wo_type_code) = 2 AND COUNT(*) = 2 AND COUNT(DISTINCT wo_status) = 2 ORDER BY wo_number LIMIT 1")->fetchColumn();
+assertTrue($bnTwo !== false, 'BN-a: the snapshot has a number with two types and two statuses');
+$bnTwoJobs = $pdo->query('SELECT wo_type_code, contract_no, wo_status, certificate_amount FROM olap_work_orders WHERE wo_number = ' . $pdo->quote((string)$bnTwo) . ' ORDER BY wo_type_code')->fetchAll(PDO::FETCH_ASSOC);
+foreach ($bnTwoJobs as $bnI => $bnTj) {
+    $bnSt2 = $bnRepo->officialState((string)$bnTwo, (string)$bnTj['wo_type_code']);
+    $bnOther = $bnTwoJobs[1 - $bnI];
+    assertTrue($bnSt2['found'] && $bnSt2['status'] === (string)$bnTj['wo_status'] && $bnSt2['contract_no'] === (string)$bnTj['contract_no']
+        && ($bnTj['certificate_amount'] === null ? $bnSt2['certificate_amount'] === null : abs((float)$bnSt2['certificate_amount'] - (float)$bnTj['certificate_amount']) < 0.005)
+        && $bnSt2['certified'] === \MiPro\OlapRepository::isCertified((string)$bnTj['wo_status'], $bnTj['certificate_amount'])
+        && $bnSt2['other_jobs'] === [['wo_type' => (string)$bnOther['wo_type_code'], 'contract_no' => (string)$bnOther['contract_no'], 'status' => (string)$bnOther['wo_status']]],
+        'BN-a: ' . $bnTwo . ' type ' . $bnTj['wo_type_code'] . ' reads its own job (' . $bnTj['wo_status'] . '), the other type is listed apart (' . json_encode($bnSt2['other_jobs'], JSON_UNESCAPED_UNICODE) . ')');
+}
+$bnWrongType = $bnRepo->officialState((string)$bnTwo, '9999');
+assertTrue($bnWrongType['found'] === false && count($bnWrongType['other_jobs']) === 2, 'BN-a: a third type under that number → found=false with the two OLAP types listed, never one of them');
+
+// (a4) the rules: certified, engine compare, summary line, importer mapping of «تاريخ اجراء 203»
+assertTrue(\MiPro\OlapRepository::isCertified('منتهي', null) && \MiPro\OlapRepository::isCertified('تم الاستلام من المقاول ولم تصدر شهادة الانجاز', '12.50')
+    && !\MiPro\OlapRepository::isCertified('صدرت شهادة الانجاز ولم تعتمد', 0) && !\MiPro\OlapRepository::isCertified('تم تسليم المقاول ولم يتم الاستلام', null),
+    'BN-a: certified = status «منتهي» OR a certificate amount > 0 (an amount of 0 is not a certificate)');
+assertTrue(\MiPro\OlapRepository::compareWithEngine(1000, 1100) === ['certificate' => 1000.0, 'engine' => 1100.0, 'diff' => 100.0, 'pct' => 10.0]
+    && \MiPro\OlapRepository::compareWithEngine(800, 600)['pct'] === -25.0
+    && \MiPro\OlapRepository::compareWithEngine(null, 600) === null && \MiPro\OlapRepository::compareWithEngine(500, 0) === null,
+    'BN-a: compareWithEngine = MI PRO − certificate and ÷ certificate × 100, only when both exist');
+$bnFor = $bnRepo->forOrder(['wo_number' => (string)$bnJob['wo_number'], 'wo_type' => (string)$bnJob['wo_type_code'], 'contractor_total' => (float)$bnJob['certificate_amount'] * 1.1]);
+$bnForZero = $bnRepo->forOrder(['wo_number' => (string)$bnJob['wo_number'], 'wo_type' => (string)$bnJob['wo_type_code'], 'contractor_total' => 0]);
+assertTrue(abs($bnFor['engine_compare']['pct'] - 10.0) < 0.011 && $bnForZero['engine_total'] === null && $bnForZero['engine_compare'] === null,
+    'BN-a: forOrder puts the MI PRO contractor total next to the certificate (+10% here); a 0 total (no BOQ) is «missing», not compared');
+$bnLine = \MiPro\OlapRepository::summaryText($bnS);
+assertTrue($bnLine === \MiPro\OlapRepository::FINISHED_STATUS . ' · أجور الشهادة ' . number_format((float)$bnJob['certificate_amount'], 2, '.', ',') . ' ر.س بتاريخ ' . $bnJob['cert_date'],
+    'BN-a: the one-line summary = status · أجور الشهادة (the certificate amount = the labour cost) · certificate date (' . $bnLine . ')');
+$bnMap = \MiPro\OlapReportImporter::mapRows([
+    ['رقم أمر العمل', 'رمز نوع أمر العمل', 'رقم العقد', 'تاريخ اجراء 203', 'مبلغ شهادة الإنجاز'],
+    ['262000001', '402', '4400023690', '2026/03/05', '1,250.50'],
+]);
+$bnRec = $bnMap['records']['262000001|402|4400023690'] ?? [];
+assertTrue(in_array('network_done_at', $bnMap['mapping'], true) && ($bnRec['network_done_at'] ?? null) === '2026-03-05' && ($bnRec['certificate_amount'] ?? null) === 1250.5
+    && in_array('network_done_at', \MiPro\OlapReportImporter::DATE_FIELDS, true) && isset(\MiPro\OlapReportImporter::LATER_COLUMNS['network_done_at']),
+    'BN-a: the importer maps «تاريخ اجراء 203» → network_done_at (date) — the review-report column that was not imported');
+assertTrue(\MiPro\OlapRepository::steps(['delivered_to_contractor_at' => '2026-01-01', 'network_done_at' => '2026-02-01', 'received_from_contractor_at' => '2026-02-11', 'source_files' => \MiPro\OlapRepository::STATUS_REPORT . ' sha256:x + ' . \MiPro\OlapRepository::REVIEW_REPORT . ' sha256:y'])[1]
+    === ['key' => 'network_done_at', 'label' => 'انتهاء تنفيذ الشبكة (203)', 'header' => 'تاريخ اجراء 203', 'date' => '2026-02-01', 'days_from_prev' => 31, 'in_order' => true, 'source' => \MiPro\OlapRepository::REVIEW_REPORT . ' sha256:y'],
+    'BN-a: the 203 step sits between delivery and receipt, sourced from the review report');
+
+// (c) the radar: a certified job never sits in the BOQ-prep queue (A / B) nor in C; SQL CASE = PHP rule on every row
+$bnCase = \MiPro\RadarService::olapGroupCaseSql($pdo);
+$bnMis = [];
+$bnCertNotFin = 0;
+$bnCertRecv = 0;
+$bn203B = 0;
+foreach ($pdo->query("SELECT o.wo_number, o.wo_type_code, o.wo_status, o.last_action, o.certificate_amount, o.received_from_contractor_at,
+        " . \MiPro\OlapRepository::networkDoneSql($pdo, 'o') . " AS network_done_at, {$bnCase} AS g FROM olap_work_orders o") as $bnR) {
+    $bnPhp = \MiPro\RadarService::olapGroupOf((string)$bnR['wo_status'], $bnR['last_action'], $bnR['certificate_amount'], $bnR['received_from_contractor_at'], $bnR['network_done_at']);
+    if ($bnR['network_done_at'] !== null && (string)$bnR['wo_status'] === \MiPro\RadarService::OLAP_STATUS_HANDED && $bnR['received_from_contractor_at'] === null
+        && !\MiPro\OlapRepository::isCertified((string)$bnR['wo_status'], $bnR['certificate_amount'])) {
+        $bn203B++;
+        if ($bnPhp !== 'B') {
+            $bnMis[] = [$bnR['wo_number'], $bnR['wo_type_code'], '203 date but not B', $bnPhp];
+        }
+    }
+    $bnCert = \MiPro\OlapRepository::isCertified((string)$bnR['wo_status'], $bnR['certificate_amount']);
+    if ($bnPhp !== (string)$bnR['g'] || ($bnCert && !in_array($bnPhp, ['', 'D'], true))) {
+        $bnMis[] = [$bnR['wo_number'], $bnR['wo_type_code'], $bnR['g'], $bnPhp];
+    }
+    if ($bnCert && (string)$bnR['wo_status'] !== \MiPro\OlapRepository::FINISHED_STATUS) {
+        $bnCertNotFin++;
+        $bnCertRecv += (string)$bnR['wo_status'] === \MiPro\RadarService::OLAP_STATUS_RECEIVED ? 1 : 0;
+    }
+}
+assertTrue($bnMis === [] && $bnCertRecv > 0, 'BN-c: every OLAP row: SQL group = PHP group, and a certified job is off the radar («منتهي») or D — never A / B / C ('
+    . $bnCertRecv . ' received jobs with a certificate amount left the prep queue; ' . json_encode(array_slice($bnMis, 0, 5), JSON_UNESCAPED_UNICODE) . ')');
+assertTrue(\MiPro\RadarService::olapGroupOf(\MiPro\RadarService::OLAP_STATUS_HANDED, null, null, null) === 'C'
+    && \MiPro\RadarService::olapGroupOf(\MiPro\RadarService::OLAP_STATUS_HANDED, \MiPro\RadarService::OLAP_EXECUTED_ACTIONS[0], null, null) === 'B'
+    && \MiPro\RadarService::olapGroupOf(\MiPro\RadarService::OLAP_STATUS_HANDED, null, null, '2026-01-02') === 'A'
+    && \MiPro\RadarService::olapGroupOf(\MiPro\RadarService::OLAP_STATUS_RECEIVED, null, 10, null) === 'D'
+    && \MiPro\RadarService::olapGroupOf(\MiPro\RadarService::OLAP_FINISHED_STATUS, null, null, null) === ''
+    && \MiPro\RadarService::olapGroupOf(\MiPro\RadarService::OLAP_STATUS_HANDED, 'صرف المواد', null, null, '2026-03-04') === 'B'
+    && \MiPro\RadarService::olapGroupOf(\MiPro\RadarService::OLAP_STATUS_HANDED, 'صرف المواد', null, '2026-05-01', '2026-03-04') === 'A'
+    && \MiPro\RadarService::executedReason('صرف المواد', '2026-03-04') === 'تم إجراء 203 في 2026-03-04'
+    && \MiPro\RadarService::executedReason(\MiPro\RadarService::OLAP_EXECUTED_ACTIONS[0], '2026-03-04') === 'تم إجراء 203 في 2026-03-04'
+    && \MiPro\RadarService::executedReason(\MiPro\RadarService::OLAP_EXECUTED_ACTIONS[0], null) === 'آخر إجراء: ' . \MiPro\RadarService::OLAP_EXECUTED_ACTIONS[0]
+    && \MiPro\RadarService::executedReason('صرف المواد', null) === null,
+    'BN-c: execution (B / C) = handed and not received; a 203 date (or an executed last action) = B, reason «تم إجراء 203 في <date>» first; handed with a receipt date = A; received with a certificate amount = D; finished = off the radar');
+assertTrue(\MiPro\OlapRepository::networkDoneSql($pdo, 'o') === 'NULL' || $bn203B > 0,
+    'BN-c: on this snapshot ' . $bn203B . ' handed, not-received jobs with a 203 date are all B');
+$bnRadar = new \MiPro\RadarService($pdo, new \MiPro\DashboardRepository($pdo));
+$bnDots = $bnRadar->radar()['dots'];
+$bnCertKeys = [];
+foreach ($pdo->query('SELECT wo_number, wo_type_code FROM olap_work_orders o WHERE ' . \MiPro\OlapRepository::certifiedSql($pdo)
+    . ' AND wo_status <> ' . $pdo->quote(\MiPro\OlapRepository::FINISHED_STATUS)) as $bnR) {
+    $bnCertKeys[$bnR['wo_number'] . '|' . $bnR['wo_type_code']] = true;
+}
+$bnBadDots = array_values(array_filter($bnDots, static fn(array $d): bool => isset($bnCertKeys[$d['wo_number'] . '|' . $d['wo_type']]) && $d['group'] !== 'D'));
+$bnStats = array_column($bnRadar->stats(), null, 'key');
+$bnQueue = (int)$pdo->query("SELECT COUNT(*) FROM olap_work_orders o WHERE ({$bnCase}) IN ('A', 'B') AND NOT EXISTS (SELECT 1 FROM wo_boq_items b
+    INNER JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number = o.wo_number AND w.deleted_at IS NULL)")->fetchColumn();
+$bnQueueCert = (int)$pdo->query("SELECT COUNT(*) FROM olap_work_orders o WHERE ({$bnCase}) IN ('A', 'B') AND " . \MiPro\OlapRepository::certifiedSql($pdo))->fetchColumn();
+assertTrue($bnBadDots === [] && $bnStats['exec_need_boq']['value'] === $bnQueue && $bnQueueCert === 0,
+    'BN-c: on the radar a certified job is a D dot; «منفّذ ومحتاج مقايسة» (' . $bnQueue . ') holds no certified job (' . count($bnBadDots) . ' bad dots)');
+$bnStageBad = [];
+foreach ($bnDots as $bnD) {
+    if ($bnD['delay_days'] === null && $bnD['stage_field'] !== null
+        && ($bnD['days_source'] !== 'olap_work_orders.' . $bnD['stage_field'] || !in_array($bnD['stage_field'], \MiPro\OlapRepository::STAGE_DATE_FIELDS, true))) {
+        $bnStageBad[] = [$bnD['wo_number'], $bnD['days_source'], $bnD['stage_field']];
+    }
+}
+assertTrue($bnStageBad === [] && array_filter($bnDots, static fn(array $d): bool => $d['days_source'] === 'olap_work_orders.received_from_contractor_at') !== [],
+    'BN-c: without OLAP delay_days the days late count from the OLAP stage date (cert_date / received_from_contractor_at / delivered_to_contractor_at) (' . json_encode(array_slice($bnStageBad, 0, 3)) . ')');
+
+// (b) over HTTP: the order-page card, the approve-flow line and the radar side-panel line
+$bnCk = (string)tempnam(sys_get_temp_dir(), 'bnCk_');
+$bnLg = hReq($baseUrl . '/login', $bnCk);
+hReq($baseUrl . '/login', $bnCk, ['_csrf_token' => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $bnLg['body'], $m) === 1 ? $m[1] : '', 'username' => 'admin', 'password' => 'admin123']);
+$bnGet = static fn(string $path): array => hReq($baseUrl . $path, $bnCk, null, [], 90);
+$bnClean = static fn(array $r): bool => $r['code'] === 200 && preg_match('/Warning:|Fatal error|Notice:|Deprecated:|Uncaught/', $r['body']) !== 1;
+$bnE = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$bnWoId = (int)$pdo->query('SELECT id FROM work_orders WHERE deleted_at IS NULL AND wo_number = ' . $pdo->quote((string)$bnJob['wo_number']) . ' AND wo_type = ' . $pdo->quote((string)$bnJob['wo_type_code']) . ' LIMIT 1')->fetchColumn();
+assertTrue($bnWoId > 0, 'BN-b: the certified job has its work order (header row, migration 010)');
+$bnPage = $bnGet('/orders/' . $bnWoId);
+$bnStepsOk = true;
+foreach ($bnS['steps'] as $bnSt) {
+    $bnStepsOk = $bnStepsOk && preg_match('/data-olap-step="' . $bnSt['key'] . '"[^>]*>\s*<span class="olap-step-label">' . preg_quote($bnE($bnSt['label']), '/') . '<\/span>\s*<span class="olap-step-date num">' . $bnSt['date'] . '<\/span>/u', $bnPage['body']) === 1;
+}
+assertTrue($bnClean($bnPage) && str_contains($bnPage['body'], 'data-olap-official') && str_contains($bnPage['body'], 'الموقف الرسمي (SEC / أولاب)')
+    && str_contains($bnPage['body'], 'data-olap-status>' . $bnE(\MiPro\OlapRepository::FINISHED_STATUS) . '<')
+    && str_contains($bnPage['body'], 'أجور الشهادة (أولاب) — مبلغ شهادة الإنجاز</span><strong class="num" data-olap-cert>' . number_format((float)$bnJob['certificate_amount'], 2) . ' ر.س<')
+    && str_contains($bnPage['body'], 'أجور الشهادة (أولاب) ↔ إجمالي المقاول في MI PRO') && !str_contains($bnPage['body'], 'data-olap-estimate')
+    && str_contains($bnPage['body'], 'data-olap-extract>' . $bnE((string)$bnJob['extract_no']) . ' · ' . $bnJob['extract_date'] . '<')
+    && str_contains($bnPage['body'], 'معتمد بشهادة') && $bnStepsOk && substr_count($bnPage['body'], 'class="olap-gap') === count($bnS['steps']) - 1,
+    'BN-b: GET /orders/' . $bnWoId . ' shows the card: status, certificate amount, extract, every dated step in order with the gaps (' . $bnPage['code'] . ')');
+$bn172 = $bnGet('/orders/172');
+$bn172S = $bnRepo->forOrder($pdo->query('SELECT * FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC));
+assertTrue($bnClean($bn172) && $bn172S['found'] && str_contains($bn172['body'], 'data-olap-status>' . $bnE((string)$bn172S['status']) . '<')
+    && str_contains($bn172['body'], 'data-olap-engine>' . number_format((float)$bn172S['engine_total'], 2) . ' ر.س<')
+    && str_contains($bn172['body'], 'تكلفة الأجور التقديرية (أولاب) — مش شهادة</span><strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . ' ر.س<')
+    && !str_contains($bn172['body'], 'data-olap-cert') && str_contains($bn172['body'], 'data-olap-diff>—<') && !str_contains($bn172['body'], 'معتمد بشهادة'),
+    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total, the OLAP labour cost labelled «تكلفة الأجور التقديرية» (never as a certificate), «—» for the difference, no «certified» tag');
+$bnManual = null;
+foreach ($pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.deleted_at IS NULL AND w.operational_stage <> 'olap_header'
+    AND EXISTS (SELECT 1 FROM olap_work_orders o WHERE o.wo_number = w.wo_number)
+    AND NOT EXISTS (SELECT 1 FROM olap_work_orders o WHERE o.wo_number = w.wo_number AND o.wo_type_code = w.wo_type) ORDER BY w.id LIMIT 1") as $bnR) {
+    $bnManual = $bnR;
+}
+if ($bnManual !== null) {
+    $bnMp = $bnGet('/orders/' . (int)$bnManual['id']);
+    assertTrue($bnClean($bnMp) && str_contains($bnMp['body'], 'data-olap-missing') && !str_contains($bnMp['body'], 'data-olap-cert'),
+        'BN-b: order ' . $bnManual['id'] . ' whose type is not in OLAP under its number shows «لا يوجد في أولاب…» with the OLAP types, no amount');
+}
+$bnFlow = $bnGet('/orders/' . $bnWoId . '/approve-flow');
+assertTrue($bnClean($bnFlow) && str_contains($bnFlow['body'], 'الموقف الرسمي (SEC / أولاب)</span><span class="mp-val">' . $bnE((string)$bnLine) . '</span>'),
+    'BN-b: the approve-flow header carries the one SEC line (' . $bnLine . ')');
+$bnDot = null;
+foreach ($bnDots as $bnD) {
+    if ($bnD['wo_id'] !== null && $bnD['attention']) {
+        $bnDot = $bnD;
+        break;
+    }
+}
+assertTrue($bnDot !== null, 'BN-b: the radar has an attention dot');
+$bnDotLine = \MiPro\OlapRepository::summaryText($bnRepo->officialState($bnDot['wo_number'], $bnDot['wo_type']));
+$bnPick = $bnGet('/radar?pick=' . (int)$bnDot['wo_id']);
+assertTrue($bnClean($bnPick) && str_contains($bnPick['body'], '<dt>الموقف الرسمي (SEC / أولاب)</dt><dd>' . \MiPro\RadarService::valueHtml($bnDotLine, false) . '</dd>'),
+    'BN-b: the radar side panel of order ' . $bnDot['wo_id'] . ' carries the SEC line (' . $bnDotLine . ')');
+$bnDot203 = null;
+foreach ($bnDots as $bnD) {
+    if ($bnD['wo_id'] !== null && $bnD['group'] === 'B' && $bnD['network_done_at'] !== null) {
+        $bnDot203 = $bnD;
+        break;
+    }
+}
+if ($bnDot203 !== null) {
+    $bnPick203 = $bnGet('/radar?pick=' . (int)$bnDot203['wo_id']);
+    assertTrue($bnClean($bnPick203) && $bnDot203['text']['group_reason'] === 'تم إجراء 203 في ' . substr($bnDot203['network_done_at'], 0, 10)
+        && str_contains($bnPick203['body'], 'data-group-reason>' . $bnE($bnDot203['text']['group_reason']) . '<'),
+        'BN-b: a B dot executed by its 203 date shows «' . $bnDot203['text']['group_reason'] . '» next to its group in the radar panel');
+}
+@unlink($bnCk);
+
+// (d) read only: work_orders / wo_financial_lifecycle unchanged by the reader, the pages and the radar; no write statement
+assertTrue($bnSum() === $bnBefore, 'BN-d: work_orders and wo_financial_lifecycle unchanged (CHECKSUM + COUNT) after the reader, the card, the approve flow and the radar (' . json_encode([$bnBefore, $bnSum()]) . ')');
+$bnWrites = [];
+foreach (['src/OlapRepository.php', 'scripts/certified_vs_engine.php', 'templates/orders/partials/olap_official_card.php'] as $bnF) {
+    $bnSrc = (string)file_get_contents($root . '/' . $bnF);
+    if (preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|TRUNCATE|CREATE)\s+(INTO|TABLE|FROM|IGNORE|\w+\s+SET)?/i', preg_replace('#(/\*.*?\*/|//[^\n]*)#s', '', $bnSrc) ?? '') === 1) {
+        $bnWrites[] = $bnF;
+    }
+}
+assertTrue($bnWrites === [] && str_contains((string)file_get_contents($root . '/scripts/certified_vs_engine.php'), 'SET SESSION TRANSACTION READ ONLY'),
+    'BN-d: OlapRepository, the card and scripts/certified_vs_engine.php carry no write statement; the script runs in a READ ONLY session (' . json_encode($bnWrites) . ')');
+// @@SUITE-BN-END
+echo "PASS [Suite BN - official SEC state from أولاب]: OlapRepository reads number + type (two types under one number stay apart; no OLAP → found=false), status / certificate amount / extract / penalty and the dated steps in SEC order with the days between them and their source report; the order-page card, the approve-flow line and the radar panel line show it; a certified job («منتهي» or certificate amount > 0) leaves the BOQ-prep queue (SQL = PHP on every OLAP row); the days late count from the OLAP stage date; nothing written to work_orders / wo_financial_lifecycle.\n";
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
