@@ -274,15 +274,46 @@ final class Auth
         return true;
     }
 
-    public static function updatePassword(PDO $pdo, int $userId, string $newPassword): void
+    /**
+     * Sets a new password. $mustChangeNext = true (an admin set it for another user): that user is sent to
+     * /account/password at the next sign-in to choose their own.
+     */
+    public static function updatePassword(PDO $pdo, int $userId, string $newPassword, bool $mustChangeNext = false): void
     {
-        $stmt = $pdo->prepare('UPDATE users SET password_hash = :hash, must_change_password = 0 WHERE id = :id');
+        $stmt = $pdo->prepare('UPDATE users SET password_hash = :hash, must_change_password = :mcp WHERE id = :id');
         $stmt->execute([
             ':hash' => password_hash($newPassword, PASSWORD_BCRYPT),
+            ':mcp'  => $mustChangeNext ? 1 : 0,
             ':id'   => $userId,
         ]);
         if (isset($_SESSION['user']) && (int)($_SESSION['user']['id'] ?? 0) === $userId) {
-            $_SESSION['user']['must_change_password'] = false;
+            $_SESSION['user']['must_change_password'] = $mustChangeNext;
+        }
+    }
+
+    /** Max length of users.name (schema VARCHAR(150)). */
+    public const NAME_MAX = 150;
+
+    /**
+     * @return array{id:int,name:string,username:string,role:string}|null
+     */
+    public static function findUser(PDO $pdo, int $userId): ?array
+    {
+        $stmt = $pdo->prepare('SELECT id, name, username, role FROM users WHERE id = :id');
+        $stmt->execute([':id' => $userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+        return ['id' => (int)$row['id'], 'name' => (string)$row['name'], 'username' => (string)$row['username'], 'role' => (string)$row['role']];
+    }
+
+    /** The caller has trimmed and checked the name (non-empty, at most NAME_MAX characters). */
+    public static function updateName(PDO $pdo, int $userId, string $name): void
+    {
+        $pdo->prepare('UPDATE users SET name = :name WHERE id = :id')->execute([':name' => $name, ':id' => $userId]);
+        if (isset($_SESSION['user']) && (int)($_SESSION['user']['id'] ?? 0) === $userId) {
+            $_SESSION['user']['name'] = $name;
         }
     }
 

@@ -4462,6 +4462,62 @@ assertTrue(str_contains($s1Xml, (string)$fin252['contractor_grand_total']), 'Exc
 assertTrue(str_contains($s2Xml, (string)$fin252['contractor_subtotal']), 'Excel Sheet 2 matches contractor subtotal to exact halala');
 assertTrue(hReq($baseUrl . '/admin/users', $adminCookie)['code'] === 200, 'Admin can access /admin/users');
 assertTrue(hReq($baseUrl . '/admin/backup', $adminCookie)['code'] === 200, 'Admin can access /admin/backup');
+// /admin/users (owner 2026-12-09): the admin sets another user's password (8+ chars, confirmed; that user must choose
+// their own at the next sign-in; never on the admin's own account) and edits a full name; the audit never holds a password
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_pwreset_tmp'")->execute();
+$prUid = Auth::createUser($pdo, 'إعادة تعيين اختبار', 'qa_pwreset_tmp', 'OldPass123!', 'engineer');
+$prPage = hReq($baseUrl . '/admin/users', $adminCookie);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $prPage['body'], $mpr);
+$prTok = $mpr[1] ?? '';
+assertTrue(str_contains($prPage['body'], '/admin/users/' . $prUid . '/password') && str_contains($prPage['body'], '/admin/users/' . $prUid . '/name')
+    && !str_contains($prPage['body'], '/admin/users/' . $adminId . '/password') && str_contains($prPage['body'], 'الحذف النهائي مش متاح'),
+    '/admin/users: password + name controls per row, none for the own password, the no-delete hint');
+$prHash = static fn(int $id): string => (string)$pdo->query("SELECT password_hash FROM users WHERE id = {$id}")->fetchColumn();
+$prAuditMark = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM audit_events')->fetchColumn();
+$prOldHash = $prHash($prUid);
+$adminHash = $prHash($adminId);
+$prPost = static fn(int $id, string $what, array $f): array => hReq($baseUrl . '/admin/users/' . $id . '/' . $what, $adminCookie, ['_csrf_token' => $prTok] + $f);
+assertTrue($prPost($prUid, 'password', ['new_password' => 'Short7!', 'confirm_password' => 'Short7!'])['code'] === 302 && $prHash($prUid) === $prOldHash,
+    'admin password reset: under 8 characters is refused');
+assertTrue($prPost($prUid, 'password', ['new_password' => 'NewPass123!', 'confirm_password' => 'NewPass124!'])['code'] === 302 && $prHash($prUid) === $prOldHash,
+    'admin password reset: a confirm that does not match is refused');
+$prOwn = $prPost($adminId, 'password', ['new_password' => 'NewPass123!', 'confirm_password' => 'NewPass123!']);
+assertTrue($prOwn['code'] === 302 && $prHash($adminId) === $adminHash && str_contains(hReq($baseUrl . '/admin/users', $adminCookie)['body'], 'كلمة مرور حسابك بتتغيّر'),
+    'admin password reset: refused on the admin\'s own account');
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE id > {$prAuditMark} AND event_type = 'user.password_reset'")->fetchColumn() === 0,
+    'refused resets write no audit row');
+$prOk = $prPost($prUid, 'password', ['new_password' => 'NewPass123!', 'confirm_password' => 'NewPass123!']);
+assertTrue($prOk['code'] === 302 && $prHash($prUid) !== $prOldHash
+    && (int)$pdo->query("SELECT must_change_password FROM users WHERE id = {$prUid}")->fetchColumn() === 1,
+    'admin password reset: saved, and the user must change it at the next sign-in');
+$prAfterPage = hReq($baseUrl . '/admin/users', $adminCookie)['body'];
+assertTrue(!str_contains($prAfterPage, 'NewPass123!'), 'the new password is never shown back');
+$prLogin = static function (string $pass) use ($baseUrl): array {
+    $ck = tempnam(sys_get_temp_dir(), 'pr_ck_');
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', hReq($baseUrl . '/login', $ck)['body'], $mm);
+    $r = hReq($baseUrl . '/login', $ck, ['_csrf_token' => $mm[1] ?? '', 'username' => 'qa_pwreset_tmp', 'password' => $pass]);
+    @unlink($ck);
+    return $r;
+};
+$prIn = $prLogin('NewPass123!');
+assertTrue($prIn['code'] === 302 && str_contains($prIn['headers'], '/account/password'), 'the user signs in with the new password and is sent to choose their own');
+assertTrue($prLogin('OldPass123!')['code'] === 200, 'the old password no longer works');
+assertTrue($prPost($prUid, 'name', ['name' => '   '])['code'] === 302 && $prPost($prUid, 'name', ['name' => str_repeat('م', Auth::NAME_MAX + 1)])['code'] === 302
+    && (string)$pdo->query("SELECT name FROM users WHERE id = {$prUid}")->fetchColumn() === 'إعادة تعيين اختبار',
+    'rename: an empty or too long name is refused');
+$prRen = $prPost($prUid, 'name', ['name' => '  م. اختبار الاسم الجديد  ']);
+assertTrue($prRen['code'] === 302 && (string)$pdo->query("SELECT name FROM users WHERE id = {$prUid}")->fetchColumn() === 'م. اختبار الاسم الجديد',
+    'rename: the trimmed full name is saved');
+$prAud = $pdo->query("SELECT event_type, actor_id, before_json, after_json, reason FROM audit_events WHERE id > {$prAuditMark} AND event_type IN ('user.password_reset', 'user.renamed') ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(count($prAud) === 2 && $prAud[0]['event_type'] === 'user.password_reset' && (int)$prAud[0]['actor_id'] === $adminId
+    && json_decode((string)$prAud[0]['after_json'], true) === ['user_id' => $prUid] && $prAud[0]['before_json'] === null
+    && $prAud[1]['event_type'] === 'user.renamed' && (json_decode((string)$prAud[1]['before_json'], true)['name'] ?? '') === 'إعادة تعيين اختبار'
+    && (json_decode((string)$prAud[1]['after_json'], true)['name'] ?? '') === 'م. اختبار الاسم الجديد',
+    'audit: user.password_reset (user id only) and user.renamed (old -> new name)');
+$prLeak = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE id > {$prAuditMark} AND CONCAT_WS('|', before_json, after_json, reason) REGEXP 'NewPass12[34]|Short7|OldPass123'")->fetchColumn();
+assertTrue($prLeak === 0, 'no audit row holds a password');
+$pdo->prepare("DELETE FROM login_throttle WHERE username = 'qa_pwreset_tmp'")->execute();
+$pdo->prepare('DELETE FROM users WHERE id = :id')->execute([':id' => $prUid]);
 @unlink($adminCookie);
 echo "PASS [Suite E - Parity]: DB, Web UI, 7-Sheet Excel, and Printable PDF match identically (Subtotal={$expectedSubFmt}, Grand={$expectedGrandFmt} SAR).\n";
 

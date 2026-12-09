@@ -6,6 +6,8 @@ use MiPro\Helpers;
 use MiPro\Security;
 
 /** @var array<int, array<string, mixed>> $users */
+$selfId = (int)(Auth::user()['id'] ?? 0);
+$boxStyle = 'margin-top:0.45rem;padding:0.6rem;background:var(--surface-2,#f8fafc);border:1px solid var(--border);border-radius:8px;min-width:150px;';
 ?>
 
 <div class="page-header">
@@ -67,13 +69,24 @@ use MiPro\Security;
                     <th>تغيير الصلاحية</th>
                     <th>تاريخ الإنشاء</th>
                     <th>الحالة</th>
+                    <th>كلمة المرور</th>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($users as $u): ?>
                     <tr>
                         <td class="num"><?= Security::e((int)$u['id']) ?></td>
-                        <td><strong><?= Security::e((string)$u['name']) ?></strong></td>
+                        <td>
+                            <strong><?= Security::e((string)$u['name']) ?></strong>
+                            <details>
+                                <summary class="btn btn-secondary btn-sm" style="cursor:pointer;list-style:none;margin-top:0.3rem;white-space:nowrap;">تعديل الاسم</summary>
+                                <form method="post" action="<?= Security::e(Helpers::url('/admin/users/' . (int)$u['id'] . '/name')) ?>" style="<?= $boxStyle ?>">
+                                    <?= Security::csrfField() ?>
+                                    <input class="input" type="text" name="name" value="<?= Security::e((string)$u['name']) ?>" maxlength="<?= Auth::NAME_MAX ?>" required style="margin-bottom:0.4rem;">
+                                    <button type="submit" class="btn btn-primary btn-sm">حفظ</button>
+                                </form>
+                            </details>
+                        </td>
                         <td><span class="code"><?= Security::e((string)$u['username']) ?></span></td>
                         <td><span class="badge badge-approved"><?= Security::e(Auth::roleLabel((string)$u['role'])) ?></span></td>
                         <td>
@@ -93,15 +106,34 @@ use MiPro\Security;
                             <form method="post" action="<?= Security::e(Helpers::url('/admin/users/' . (int)$u['id'] . '/disabled')) ?>" style="display:flex; gap:0.4rem; margin:0; align-items:center;">
                                 <?= Security::csrfField() ?>
                                 <span><?= $off ? 'مقفول' : 'شغال' ?></span>
-                                <?php if ((int)$u['id'] !== (int)(Auth::user()['id'] ?? 0)): ?>
+                                <?php if ((int)$u['id'] !== $selfId): ?>
                                     <input type="hidden" name="disabled" value="<?= $off ? '0' : '1' ?>">
                                     <button type="submit" class="btn btn-secondary btn-sm"><?= $off ? 'فتح' : 'قفل' ?></button>
                                 <?php endif; ?>
                             </form>
+                        </td>
+                        <td>
+                            <?php if ((int)$u['id'] !== $selfId): ?>
+                                <details>
+                                    <summary class="btn btn-secondary btn-sm" style="cursor:pointer;list-style:none;white-space:nowrap;">تعيين كلمة مرور</summary>
+                                    <form method="post" action="<?= Security::e(Helpers::url('/admin/users/' . (int)$u['id'] . '/password')) ?>" style="<?= $boxStyle ?>" autocomplete="off">
+                                        <?= Security::csrfField() ?>
+                                        <label class="form-label">كلمة المرور الجديدة</label>
+                                        <input class="input" type="password" name="new_password" dir="ltr" minlength="8" autocomplete="new-password" required style="margin-bottom:0.4rem;">
+                                        <label class="form-label">تأكيد كلمة المرور</label>
+                                        <input class="input" type="password" name="confirm_password" dir="ltr" minlength="8" autocomplete="new-password" required style="margin-bottom:0.4rem;">
+                                        <p class="form-hint">8 أحرف على الأقل، وهيُطلب من المستخدم يغيّرها أول ما يدخل.</p>
+                                        <button type="submit" class="btn btn-primary btn-sm">حفظ</button>
+                                    </form>
+                                </details>
+                            <?php else: ?>
+                                <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/account/password')) ?>" style="white-space:nowrap;">تغيير كلمة مرورك</a>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
     </div>
+    <p class="form-hint" style="padding:0.6rem 1rem;">الحذف النهائي مش متاح عشان سجل التعديلات يفضل محفوظ — استخدم «قفل» لإيقاف الحساب.</p>
 </section>
