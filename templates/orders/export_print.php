@@ -176,22 +176,19 @@ $showIssued = (bool)($showIssued ?? false);
                             <tr>
                                 <td class="num" style="text-align:center;"><?= Security::e($mIdx + 1) ?></td>
                                 <td class="num" style="text-align:center; font-weight:700;"><?= Security::e(Helpers::formatMaterialCode($mCode)) ?></td>
-                                <td class="num<?= $cat === null ? ' rn061-cell-blue' : '' ?>" style="text-align:center;">
-                                    <?= Security::e($grpCode) ?>
-                                    <?php if ($cat === null): ?><span class="rn061-cell-note"><?= Security::e(MaterialCatalog::NOT_FOUND_NOTE) ?></span><?php endif; ?>
-                                </td>
+                                <td class="num<?= $cat === null ? ' rn061-cell-blue' : '' ?>" style="text-align:center;"<?= $cat === null ? ' title="' . Security::e(MaterialCatalog::NOT_FOUND_NOTE) . '"' : '' ?>><?= Security::e($grpCode) ?></td>
                                 <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
                                 <td class="<?= $cat === null ? 'rn061-cell-blue' : '' ?>" style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                 <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
                                 <?php if ($showIssued): ?>
                                 <td class="num" style="text-align:center;">
-                                    <?= $issued !== null ? Security::e(number_format($issued, 2)) : '—<span class="form-hint" style="display:block; font-size:0.68rem;">' . Security::e(\MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) . '</span>' ?>
+                                    <?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?>
                                     <?php if ($retQty !== null && $retQty > 0): ?>
                                         <span class="form-hint" style="display:block; font-size:0.68rem;">مرتجع: <?= Security::e(number_format($retQty, 2)) ?><?= isset($mat['net_qty']) && $mat['net_qty'] !== '' ? ' · صافي: ' . Security::e(number_format((float)$mat['net_qty'], 2)) : '' ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <?php endif; ?>
-                                <td class="num" style="text-align:center;"><?= $execVal !== null ? Security::e(number_format($execVal, 2)) : '—' . ((string)($mat['exec_hint'] ?? '') !== '' ? '<span class="form-hint" style="display:block; font-size:0.68rem;">' . Security::e((string)$mat['exec_hint']) . '</span>' : '') ?></td>
+                                <td class="num" style="text-align:center;" title="<?= Security::e((string)($mat['exec_hint'] ?? '')) ?>"><?= $execVal !== null ? Security::e(number_format($execVal, 2)) : '—' ?></td>
                                 <td class="num <?= Security::e($varCls) ?>"><?= $varRes !== null ? Security::e($varRes['text']) : '—' ?></td>
                             </tr>
                         <?php endforeach; ?>

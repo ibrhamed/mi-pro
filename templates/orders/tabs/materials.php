@@ -30,6 +30,7 @@ use MiPro\TrenchCalcEngine;
                 #rn061-materials-table:not(.rn061-show-issued) .rn061-col-issued { display: none; }
             </style>
             <?php $matMissingSrc = \MiPro\MaterialScreenFill::missingSource($materials); // D-02D: a missing input, not a number ?>
+            <?php $matStatement = \MiPro\MaterialScreenFill::statementCodes($ocrResults ?? []); // why an ISSUED cell is empty (tooltip only) ?>
             <?php if ($matMissingSrc !== []): ?>
                 <div class="alert alert-error" id="mat-missing-doc" style="margin:0 0 0.5rem;">
                     <strong><?= Security::e(\MiPro\MaterialScreenFill::MISSING_DOC_TITLE) ?></strong> — المواد <?= Security::e(implode('، ', $matMissingSrc)) ?>
@@ -84,27 +85,22 @@ use MiPro\TrenchCalcEngine;
                                 $mMark   = $rn061Markers['mat_cells'][$mCode] ?? null;
                                 $mMarkCls = $mMark ? ('rn061-cell-' . $mMark['tone']) : '';
                                 ?>
+                                <?php
+                                // owner 2026-12-09 («رجع النموذج زي الاول وفيه الكميات فقط»): every quantity cell holds a number or
+                                // «—» only; why a cell is empty / where it comes from is the cell's tooltip (title), never text in it
+                                $issuedTip = $issued !== null ? 'من بيان المستودع (المستخدم بالموقع) — للقراءة فقط'
+                                    : \MiPro\MaterialScreenFill::issuedEmptyReason($mCode, $matStatement);
+                                $execTip = trim($execHint . ($mMark !== null ? ($execHint !== '' ? ' · ' : '') . $mMark['text'] : ''));
+                                ?>
                                 <tr>
                                     <td class="num" style="text-align:center;"><?= Security::e($mIdx + 1) ?></td>
                                     <td class="num" style="text-align:center; font-weight:700;"><?= Security::e(Helpers::formatMaterialCode($mCode)) ?></td>
-                                    <td class="num<?= $cat === null ? ' rn061-cell-blue' : '' ?>" style="text-align:center; color:#475569;">
-                                        <?= Security::e($grpCode) ?>
-                                        <?php if ($cat === null): ?><span class="rn061-cell-note"><?= Security::e(MaterialCatalog::NOT_FOUND_NOTE) ?></span><?php endif; ?>
-                                    </td>
+                                    <td class="num<?= $cat === null ? ' rn061-cell-blue' : '' ?>" style="text-align:center; color:#475569;"<?= $cat === null ? ' title="' . Security::e(MaterialCatalog::NOT_FOUND_NOTE) . '"' : '' ?>><?= Security::e($grpCode) ?></td>
                                     <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
                                     <td class="<?= $cat === null ? 'rn061-cell-blue' : '' ?>" style="text-align:center;"><?= Security::e($dispUnit) ?></td>
-                                    <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
-                                    <td class="num rn061-col-issued" style="text-align:center; background:#F8FAFC;" title="من بيان المستودع (المستخدم بالموقع) — للقراءة فقط"><?php if ($issued !== null): ?><?= Security::e(number_format($issued, 2)) ?><?php else: ?>—<span class="rn061-cell-note"><?= Security::e(\MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) ?></span><?php endif; ?></td>
-                                    <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;" title="<?= Security::e($execHint) ?>">
-                                        <?php if ($execVal !== null): ?>
-                                            <strong><?= Security::e(number_format($execVal, 2)) ?></strong>
-                                        <?php else: ?>
-                                            —<?php if ($execHint !== ''): ?><span class="rn061-cell-note"><?= Security::e($execHint) ?></span><?php endif; ?>
-                                        <?php endif; ?>
-                                        <?php if ($mMark !== null): ?>
-                                            <span class="rn061-cell-note"><?= Security::e($mMark['text']) ?></span>
-                                        <?php endif; ?>
-                                    </td>
+                                    <td class="num" style="text-align:center;"<?= $planned === null ? ' title="مفيش «الكمية الفعلية» مقروءة من موازنة مواد UDS"' : '' ?>><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
+                                    <td class="num rn061-col-issued" style="text-align:center; background:#F8FAFC;" title="<?= Security::e($issuedTip) ?>"><?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?></td>
+                                    <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;" title="<?= Security::e($execTip) ?>"><?php if ($execVal !== null): ?><strong><?= Security::e(number_format($execVal, 2)) ?></strong><?php else: ?>—<?php endif; ?></td>
                                     <td class="num <?= Security::e($varCls) ?>">
                                         <?= $varRes !== null ? Security::e($varRes['text']) : '—' ?>
                                     </td>
@@ -114,6 +110,9 @@ use MiPro\TrenchCalcEngine;
                     </tbody>
                 </table>
             </div>
+            <p class="form-hint" id="rn061-materials-sources" style="margin:0.3rem 0 0; font-size:0.72rem;">
+                المخططة = «الكمية الفعلية» (موازنة مواد UDS) · كمية المستودع = «المستخدم بالموقع» (بيان المستودع) · المنفذة = الحصر · الفارق = المنفذة − المخططة. «—» = مفيش قيمة في المصدر (مرّر الماوس على الخانة لمعرفة السبب).
+            </p>
 
             <script>
             (function () {
