@@ -144,19 +144,19 @@ $onTrackPct   = (int)($pipeline['on_track_pct'] ?? 0);
     <div style="display:flex; align-items:center; gap:0.9rem;">
         <img src="<?= Security::e(Helpers::asset('svg/logo-mark.svg')) ?>" alt="MI PRO" width="46" height="46" style="flex-shrink:0;">
         <div>
-            <h1><span class="num" style="color:#14B8A6;"><?= Security::e($needDecisionCount) ?></span> أوامر تحتاج قرارك اليوم</h1>
+            <h1><a href="<?= Security::e(Helpers::url('/orders?stage=decide')) ?>" class="num" style="color:#14B8A6; text-decoration:none;"><?= Security::e($needDecisionCount) ?></a> أوامر تحتاج قرارك اليوم</h1>
             <p><?= Security::e(Helpers::contractorName()) ?> · النظام يجهّز ويقترح ويشرح كل رقم — وأنت تؤكد وتعتمد.</p>
         </div>
     </div>
     <div class="today-kpis">
-        <div class="today-kpi">
+        <a class="today-kpi" href="<?= Security::e(Helpers::url('/orders?stage=decide_red')) ?>" style="text-decoration:none; color:inherit;">
             <span>موانع حرجة</span>
             <strong class="num" style="color:#F87171;"><?= Security::e($blockerCount) ?></strong>
-        </div>
-        <div class="today-kpi">
+        </a>
+        <a class="today-kpi" href="<?= Security::e(Helpers::url('/orders?stage=decide_ready')) ?>" style="text-decoration:none; color:inherit;">
             <span>جاهز للاعتماد</span>
             <strong class="num" style="color:#2DD4BF;"><?= Security::e($readyCount) ?></strong>
-        </div>
+        </a>
         <div class="today-kpi">
             <span>إجمالي الأوامر</span>
             <strong class="num"><?= Security::e($totalOrders) ?></strong>

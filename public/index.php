@@ -758,7 +758,8 @@ if ($routePath === '/sap/import' && $method === 'POST') {
 // Unified Multi-File / Folder Intake (POST /orders/intake)
 // -------------------------------------------------------------------------
 if ($routePath === '/orders/intake' && $method === 'POST') {
-    Auth::requirePermission('orders.create'); // review of batch 2: not login only (Auth::PERMISSIONS)
+    // NO orders.create gate here: owner decision G1 «الرفع مسموح، التجهيز لأ» (Suite BF G1) - any signed-in user may upload;
+    // the auto-prepare that follows is gated by orders.edit further down.
     $requirePostCsrf('/orders');
     $files = $_FILES['intake_files'] ?? null;
     if (!is_array($files) || empty($files['name']) || !is_array($files['name'])) {

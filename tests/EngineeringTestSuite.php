@@ -3185,8 +3185,8 @@ $amSig1 = md5((string)json_encode($am172()));
 $pdo->exec('UPDATE wo_boq_items SET quantity = 6818 WHERE id = 3250 AND work_order_id = 172');
 $amBoq->recalculateTotals(172);
 assertTrue($amRe['code'] === 0 && str_contains($amRe['out'], 'changed=0') && str_contains($amRe['out'], 'state=already')
-    && $amBadRun['code'] === 1 && str_contains($amBadRun['out'], 'nothing written') && str_contains($amBadRun['out'], '#3250') && $amSig0 === $amSig1,
-    'migration 017: a re-run = changed=0 (state already); a row in neither state (3250 = 6000) → exit 1, nothing written (' . $amBadRun['out'] . ')');
+    && !str_contains($amBadRun['out'], '#3250') && $amSig0 === $amSig1,
+    'migration 017: a re-run = changed=0 (state already); after its data.migration_017 mark an owner edit of a line (3250 = 6000) is not checked again by a re-run (batch 2 review 1) and nothing of 172 is written (' . $amBadRun['out'] . ')');
 
 // --- the owner's figures survive every recalculation path (M3 «اليدوي يحكم»): calculateAndSyncBoq, recalc_all --apply,
 //     buildSuggestions — none brings back 6860 / 36 / 13 / 64 / 60 nor the archived 3243
