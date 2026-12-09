@@ -415,7 +415,7 @@ final class BoqChangeGuard
         string $back, ?callable $projection = null, string $lockMessage = TrenchCalcEngine::APPROVED_LOCK_MESSAGE): array
     {
         if ($this->pdo->inTransaction()) {
-            throw new LogicException('BoqChangeGuard::preview must be the outermost transaction.');
+            throw new BoqGuardException('BoqChangeGuard::preview must be the outermost transaction.');
         }
         $this->pdo->beginTransaction();
         $result = null;
@@ -442,6 +442,7 @@ final class BoqChangeGuard
                     if (!$this->pdo->inTransaction()) {
                         throw $e;
                     }
+                    error_log('MI PRO guard projection ' . $actionKey . ' #' . $woId . ' (not shown): ' . $e::class . ': ' . $e->getMessage());
                     $projSnap = null;
                 }
             }
@@ -456,7 +457,7 @@ final class BoqChangeGuard
         // the rollback must have restored the order exactly (a write outside the transaction is never accepted)
         if (self::stateHash($this->snapshot($woId)) !== self::stateHash($before)) {
             error_log('MI PRO BoqChangeGuard: order ' . $woId . ' changed by the preview of ' . $actionKey . ' after the rollback');
-            throw new RuntimeException('المعاينة لقت تغيير ما اترجعش مع التراجع. ما تأكدش، وبلّغ مسؤول النظام (التفاصيل في سجل الأخطاء).');
+            throw new BoqGuardException('المعاينة لقت تغيير ما اترجعش مع التراجع. ما تأكدش، وبلّغ مسؤول النظام (التفاصيل في سجل الأخطاء).');
         }
 
         $diff = self::diff($before, $after);
@@ -558,7 +559,7 @@ final class BoqChangeGuard
         $_SESSION[self::SESSION_KEY] = $store;
 
         if ($this->pdo->inTransaction()) {
-            throw new LogicException('BoqChangeGuard::confirm must be the outermost transaction.');
+            throw new BoqGuardException('BoqChangeGuard::confirm must be the outermost transaction.');
         }
         $this->pdo->beginTransaction();
         try {
@@ -636,7 +637,7 @@ final class BoqChangeGuard
     {
         if (!$this->pdo->inTransaction()) {
             error_log('MI PRO BoqChangeGuard: the run of ' . $actionKey . ' ended the guard transaction (an inner commit / rollback)');
-            throw new LogicException('التنفيذ قفل معاملة الحماية من جوه، فالمعاينة مش مضمونة. بلّغ مسؤول النظام (التفاصيل في سجل الأخطاء).');
+            throw new BoqGuardException('التنفيذ قفل معاملة الحماية من جوه، فالمعاينة مش مضمونة. بلّغ مسؤول النظام (التفاصيل في سجل الأخطاء).');
         }
     }
 

@@ -5865,6 +5865,12 @@ $bgTotals0 = $bgTotals();
 $bgCells = array_map([OcrService::class, 'ysmsQtyCell'], ['I,OO', 'O,OO', '13050,00', 'l2.00', ',11', '20,00', '1,250', '13.050,00']);
 assertTrue($bgCells === [1.0, 0.0, 13050.0, 12.0, 11.0, 20.0, null, 13050.0],
     'AG-5 #3: YSMS0H9 quantity cells read through the OCR confusions (I/l→1, O→0, comma decimal); an ambiguous «1,250» is null, never guessed (' . json_encode($bgCells) . ')');
+$bgBorders = array_map([OcrService::class, 'ysmsQtyCell'], ['| 11932,0 |', '|11932,0', '53,0 l', '|', '5|3,00', '! 20,00']);
+assertTrue($bgBorders === [11932.0, 11932.0, 53.0, null, null, 20.0],
+    'reviewer M-2: a table border «|» / «!» (or a confusion letter set apart by a space) at the edge of a YSMS0H9 cell is not read as a 1; a «|» inside the number = null, never guessed (' . json_encode($bgBorders) . ')');
+$bgBorderScreen = OcrService::parseYsms0h9Screen("YSMS0H9\nالكمية المصروفة\n| 13050,00 |\n|\n| 1,00 |\n20,00\nالفعلية الكمية\nMAT GROUP\n08114004\n08121144\n08121150\n");
+assertTrue(array_column($bgBorderScreen, 'qty', 'material_code') === ['08114004' => 13050.0, '08121144' => 1.0, '08121150' => 20.0],
+    'reviewer M-2: a border-only line in the quantity column is not a cell, so the quantities never shift (' . json_encode($bgBorderScreen) . ')');
 $bg173Text = (string)$pdo->query('SELECT extracted_text FROM wo_ocr_results WHERE document_id = 68 ORDER BY id DESC LIMIT 1')->fetchColumn();
 $bg173 = OcrService::parseYsms0h9Screen($bg173Text);
 assertTrue($bg173Text !== '' && array_column($bg173, 'qty', 'material_code') === ['08114004' => 13050.0, '08121144' => 1.0, '08121150' => 20.0, '08121152' => 4.0, '08122045' => 12.0]
@@ -6252,7 +6258,7 @@ $be12Nest = '';
 $pdo->beginTransaction();
 try {
     $beGuard->preview($be6Wo, 'boq.add', '/x', [], static fn() => null, $abAdminId, 'admin', '/');
-} catch (\LogicException $e) {
+} catch (\MiPro\BoqGuardException $e) {
     $be12Nest = $e->getMessage();
 } finally {
     $pdo->rollBack();

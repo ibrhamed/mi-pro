@@ -405,9 +405,10 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
         try {
             $pv = $boqGuard->preview($orderId, $actionKey, $route, BoqChangeGuard::paramsOf($_POST), $run, $userId, Auth::role(), $back,
                 $opts['projection'] ?? null, $lockMessage);
-        } catch (\LogicException | \RuntimeException $e) {
-            // reviewer L5 (2026-12-09): a guard failure (broken shadow / leftover after rollback) or a refusal thrown by
-            // the run itself is a message on the page, never a 500; nothing was written (the preview always rolls back)
+        } catch (\MiPro\BoqGuardException $e) {
+            // reviewer L5 + M-1 (2026-12-09): a failure of the guard itself (broken shadow / leftover after rollback) is a
+            // message on the page, never a 500; every other exception of the run goes on to the route's own catch blocks
+            // (database errors are never shown raw); nothing was written (the preview always rolls back)
             error_log('MI PRO guard preview ' . $actionKey . ' #' . $orderId . ': ' . $e->getMessage());
             $refuse($e->getMessage());
         }
@@ -429,7 +430,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     }
     try {
         $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
-    } catch (\LogicException | \RuntimeException $e) {
+    } catch (\MiPro\BoqGuardException $e) {
         error_log('MI PRO guard confirm ' . $actionKey . ' #' . $orderId . ': ' . $e->getMessage());
         $refuse($e->getMessage());
     }
