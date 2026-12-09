@@ -70,11 +70,13 @@ final class MaterialScreenFill
                 foreach (OcrService::parseYsms0h9Screen($text) as $y) {
                     $ysms[] = ['code' => (string)$y['material_code'], 'group' => (string)$y['mat_group'],
                         'disbursed' => in_array('disbursed', $y['columns_found'] ?? [], true) ? $y['disbursed'] : $y['qty'],
-                        'actual' => $y['actual'] ?? null, 'doc' => $doc];
+                        'actual' => $y['actual'] ?? null, 'doc' => $doc,
+                        'check' => (string)($y['check'] ?? 'unchecked'), 'fault' => (string)($y['fault'] ?? '')];
                 }
                 foreach (OcrService::parseWarehouseReportScreen($text) as $w) {
-                    $wh[] = ['code' => (string)$w['material_code'], 'used' => (float)$w['used_qty'], 'issued' => (float)$w['issued_qty'],
-                        'balance' => $w['balance_qty'] ?? null, 'doc' => $doc];
+                    $wh[] = ['code' => (string)$w['material_code'], 'used' => $w['used_qty'], 'issued' => $w['issued_qty'],
+                        'returned' => $w['returned_qty'] ?? null, 'balance' => $w['balance_qty'] ?? null, 'doc' => $doc,
+                        'check' => (string)($w['check'] ?? ''), 'fault' => (string)($w['fault'] ?? '')];
                 }
                 continue;
             }
@@ -82,8 +84,11 @@ final class MaterialScreenFill
                 $ctx = (string)($oi['context'] ?? '');
                 if (($y = OcrService::ysmsContext($ctx)) !== null) {
                     $ysms[] = ['code' => $y['material_code'], 'group' => $y['mat_group'], 'disbursed' => $y['qty'], 'actual' => $y['actual'], 'doc' => $doc];
-                } elseif (preg_match('/^WAREHOUSE:\s*([0-9]+)\|([\d.]+)\|([\d.]+)$/', $ctx, $wm) === 1) {
-                    $wh[] = ['code' => $wm[1], 'used' => (float)$wm[2], 'issued' => (float)$wm[3], 'balance' => null, 'doc' => $doc];
+                } elseif (preg_match('/^WAREHOUSE:\s*([0-9]+)\|([\d.]*)\|([\d.]*)(?:\|([\d.]*)\|([\d.]*))?$/', $ctx, $wm) === 1) {
+                    // «code|used|issued» (before 2026-12-09) or «code|used|issued|returned|balance»; an empty cell = not read
+                    $cell = static fn(?string $s): ?float => $s === null || $s === '' ? null : (float)$s;
+                    $wh[] = ['code' => $wm[1], 'used' => $cell($wm[2]), 'issued' => $cell($wm[3]),
+                        'returned' => $cell($wm[4] ?? null), 'balance' => $cell($wm[5] ?? null), 'doc' => $doc];
                 }
             }
         }
@@ -94,19 +99,25 @@ final class MaterialScreenFill
      * One set of values per material code (codes in the order the screens list them). Two screens that disagree on a
      * value give no value for it (listed in `conflicts`), never one of the two. A ratio between columns is never a reason
      * to drop a reading (owner 2026-12-09: «المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط») — only a structural OCR
-     * fault does: a garbled cell (the parsers leave it out) or a statement row that does not add up («المتبقي» ≠
-     * «المصروف» − «المستخدم» — a misread or merged cell). `issued` = the warehouse «المستخدم بالموقع» only (null = no statement for
-     * the code); `unread` = the UDS «الفعلية» of a YSMS0H9 code was not read.
+     * fault does: a garbled cell (the parsers leave it null) or a row that does not add up on its own screen:
+     *  - warehouse statement (ADR-174, HORUS ingest_warehouse.py:113-121): «المتبقي» = «المصروف» − «المستخدم» − «الرجيع»
+     *    (OcrService::warehouseIdentity) — «المصروف» / «الرجيع» from the statement only, never a UDS number; a row of zeros
+     *    is not checked; a cell that was not read stays null and leaves the row unchecked;
+     *  - YSMS0H9 (WH engine/ingest.py:54-73): «الفعلية» − «المصروفة» + «المعادة» = «المتبقية» ±0.011 (OcrService::ysmsIdentity).
+     * A row that fails is not a reading: its cells are not taken, the code stays unread (`unread_reasons`, also listed in
+     * `conflicts` for the reports) and the reason goes to the internal log (logUnread) — never a note on the order.
+     * `issued` = the warehouse «المستخدم بالموقع» only (null = no statement for the code); `unread` = the UDS «الفعلية» of a
+     * YSMS0H9 code was not read (or its row failed).
      *
      * @param array{ysms:list<array<string,mixed>>,warehouse:list<array<string,mixed>>} $screens
-     * @return array<string, array{code:string,group:string,in_ysms:bool,unread:bool,planned:?float,planned_doc:?int,ysms_disbursed:?float,ysms_doc:?int,wh_used:?float,wh_issued:?float,wh_doc:?int,issued:?float,issued_src:?string,issued_doc:?int,conflicts:list<string>}>
+     * @return array<string, array{code:string,group:string,in_ysms:bool,unread:bool,planned:?float,planned_doc:?int,ysms_disbursed:?float,ysms_doc:?int,wh_used:?float,wh_issued:?float,wh_returned:?float,wh_doc:?int,issued:?float,issued_src:?string,issued_doc:?int,conflicts:list<string>,unread_reasons:list<string>}>
      */
     public static function valuesByCode(array $screens): array
     {
         $out = [];
         $blank = static fn(string $code): array => ['code' => $code, 'group' => '', 'in_ysms' => false, 'unread' => false, 'planned' => null, 'planned_doc' => null,
-            'ysms_disbursed' => null, 'ysms_doc' => null, 'wh_used' => null, 'wh_issued' => null, 'wh_doc' => null,
-            'issued' => null, 'issued_src' => null, 'issued_doc' => null, 'conflicts' => []];
+            'ysms_disbursed' => null, 'ysms_doc' => null, 'wh_used' => null, 'wh_issued' => null, 'wh_returned' => null, 'wh_doc' => null,
+            'issued' => null, 'issued_src' => null, 'issued_doc' => null, 'conflicts' => [], 'unread_reasons' => []];
         $agree = static function (array $vals, string $what, array &$conflicts): array {
             // [value, doc] of the first non-null value when every screen agrees, else [null, null] + a conflict line
             $first = null;
@@ -123,6 +134,12 @@ final class MaterialScreenFill
             }
             return $first ?? [null, null];
         };
+        $num = static fn($v): ?float => $v === null || $v === '' ? null : (float)$v;
+        $reject = static function (array &$v, string $why): void {
+            $v['unread_reasons'][] = $why;
+            $v['conflicts'][] = $why;
+            self::logUnread((string)$v['code'], $why);
+        };
 
         $ys = [];
         foreach ($screens['ysms'] as $y) {
@@ -132,6 +149,11 @@ final class MaterialScreenFill
             if ($out[$n]['group'] === '' && (string)$y['group'] !== '') {
                 $out[$n]['group'] = (string)$y['group'];
             }
+            if (($y['check'] ?? '') === 'fault') {
+                // the screen's row does not add up: not a reading (the code stays unread unless another screen reads it)
+                $reject($out[$n], (string)($y['fault'] ?? '') . ' (مستند #' . (int)$y['doc'] . ')');
+                continue;
+            }
             $ys[$n]['actual'][] = [$y['actual'], (int)$y['doc']];
             $ys[$n]['disbursed'][] = [$y['disbursed'], (int)$y['doc']];
         }
@@ -139,32 +161,41 @@ final class MaterialScreenFill
         foreach ($screens['warehouse'] as $w) {
             $n = self::norm((string)$w['code']);
             $out[$n] ??= $blank((string)$w['code']);
-            $wh[$n]['used'][] = [(float)$w['used'] > 0 ? (float)$w['used'] : null, (int)$w['doc']];
-            $wh[$n]['issued'][] = [(float)$w['issued'] > 0 ? (float)$w['issued'] : null, (int)$w['doc']];
-            $wh[$n]['balance'][] = [isset($w['balance']) && $w['balance'] !== null ? abs((float)$w['balance']) : null, (int)$w['doc']];
+            $used = $num($w['used'] ?? null);
+            $issued = $num($w['issued'] ?? null);
+            $bal = $num($w['balance'] ?? null);
+            // «الرجيع»: the statement's cell; a row given without the column (older callers) has none printed (0)
+            $ret = array_key_exists('returned', $w) ? $num($w['returned']) : 0.0;
+            $check = (string)($w['check'] ?? '');
+            $fault = (string)($w['fault'] ?? '');
+            if ($check === '') {
+                $check = OcrService::warehouseIdentity($issued, $used, $ret, $bal);
+                if ($check === 'fault') {
+                    $fmt = static fn(?float $x): string => $x === null ? '—' : rtrim(rtrim(number_format($x, 3, '.', ''), '0'), '.');
+                    $fault = "المستخدم بالموقع {$fmt($used)} مش متسق مع صفّه: المصروف {$fmt($issued)} − المستخدم − الرجيع {$fmt($ret)} ≠ المتبقي {$fmt($bal)} — خلية مقروءة غلط (OCR)، ما اتاخدتش";
+                }
+            }
+            if ($check === 'fault') {
+                $reject($out[$n], $fault . ' (مستند #' . (int)$w['doc'] . ')');
+                continue;
+            }
+            $wh[$n]['used'][] = [$used !== null && $used > 0 ? $used : null, (int)$w['doc']];
+            $wh[$n]['issued'][] = [$issued !== null && $issued > 0 ? $issued : null, (int)$w['doc']];
+            $wh[$n]['returned'][] = [$ret !== null && $ret > 0 ? $ret : null, (int)$w['doc']];
         }
 
         foreach ($out as $n => &$v) {
             if (isset($ys[$n])) {
                 [$v['planned'], $v['planned_doc']] = $agree($ys[$n]['actual'], 'الكمية الفعلية (UDS)', $v['conflicts']);
                 [$v['ysms_disbursed'], $v['ysms_doc']] = $agree($ys[$n]['disbursed'], 'الكمية المصروفة (UDS)', $v['conflicts']);
+            }
+            if ($v['in_ysms']) {
                 $v['unread'] = $v['planned'] === null;
             }
             if (isset($wh[$n])) {
                 [$v['wh_used'], $v['wh_doc']] = $agree($wh[$n]['used'], 'المستخدم بالموقع (المستودع)', $v['conflicts']);
                 [$v['wh_issued']] = $agree($wh[$n]['issued'], 'المصروف من الكهرباء (المستودع)', $v['conflicts']);
-                // structural check (not a ratio): the statement's own row must add up — «متبقي موازنة» = «المصروف من الكهرباء»
-                // − «المستخدم بالموقع» (the issued cell when read, else the UDS «المصروفة» = the same issue; sign not read).
-                // A row that does not add up has a misread / merged cell: its «المستخدم بالموقع» is not taken.
-                $bal = null;
-                foreach ($wh[$n]['balance'] ?? [] as [$bv]) {
-                    $bal ??= $bv;
-                }
-                $issuedRef = $v['wh_issued'] ?? $v['ysms_disbursed'];
-                if ($v['wh_used'] !== null && $bal !== null && $issuedRef !== null && abs(abs($issuedRef - $v['wh_used']) - $bal) >= 0.0005) {
-                    $v['conflicts'][] = "المستخدم بالموقع {$v['wh_used']} (مستند #{$v['wh_doc']}) مش متسق مع صفّه: المصروف {$issuedRef} − المستخدم ≠ المتبقي {$bal} — خلية مقروءة غلط (OCR)، ما اتاخدتش";
-                    $v['wh_used'] = null;
-                }
+                [$v['wh_returned']] = $agree($wh[$n]['returned'], 'الرجيع (المستودع)', $v['conflicts']);
             }
             if ($v['wh_used'] !== null) {
                 [$v['issued'], $v['issued_src'], $v['issued_doc']] = [$v['wh_used'], 'warehouse', $v['wh_doc']];
@@ -172,6 +203,23 @@ final class MaterialScreenFill
         }
         unset($v);
         return $out;
+    }
+
+    /** Codes already logged by logUnread in this request (one line per code and reason). */
+    private static array $unreadLogged = [];
+
+    /**
+     * The internal (developer) log of a screen row that was not taken as a reading — a structural OCR fault (owner
+     * 2026-12-09: never a note on the order): one error_log line per code and reason and request.
+     */
+    public static function logUnread(string $code, string $why): void
+    {
+        $key = $code . '|' . $why;
+        if ($code === '' || isset(self::$unreadLogged[$key])) {
+            return;
+        }
+        self::$unreadLogged[$key] = true;
+        error_log('MI PRO قراءة مواد مرفوضة (صف مش متسق): ' . $code . ' — ' . $why);
     }
 
     /**

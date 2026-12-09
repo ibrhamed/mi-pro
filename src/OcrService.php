@@ -395,6 +395,11 @@ final class OcrService
         $ysms = self::parseYsms0h9Screen($norm);
         if ($ysms !== []) {
             foreach ($ysms as $ym) {
+                if (($ym['check'] ?? '') === 'fault') {
+                    // the row does not add up (ysmsIdentity): not a reading — its cells are left empty (= not read, review)
+                    $ym['qty'] = null;
+                    $ym['actual'] = null;
+                }
                 // AG-5: an unread quantity stays on its row, empty in the context and marked for review (never 0)
                 // UDS materials (2026-12-09): the context gains a 4th field, the «الكمية الفعلية» cell (empty = not read);
                 // a stored context with 3 fields still parses (ysmsContext). Owner 2026-12-09: the 3rd field (the UDS
@@ -426,10 +431,16 @@ final class OcrService
         $whRows = self::parseWarehouseReportScreen($norm);
         if ($whRows !== []) {
             foreach ($whRows as $wh) {
+                // a statement row that does not add up (warehouseIdentity = fault) is not a reading: no WAREHOUSE context
+                // (MaterialScreenFill keeps it unread, the reason in the internal log)
+                if ($wh['check'] === 'fault') {
+                    continue;
+                }
+                $c = static fn(?float $v): string => $v === null ? '' : (string)$v; // a cell not read stays empty (null), never 0
                 $items[] = [
                     'code'    => 'تقرير المستودع ' . $wh['material_code'],
-                    'qty'     => "مستخدم={$wh['used_qty']} · مصروف={$wh['issued_qty']}",
-                    'context' => "WAREHOUSE: {$wh['material_code']}|{$wh['used_qty']}|{$wh['issued_qty']}",
+                    'qty'     => 'مستخدم=' . ($wh['used_qty'] ?? '—') . ' · مصروف=' . ($wh['issued_qty'] ?? '—'),
+                    'context' => "WAREHOUSE: {$wh['material_code']}|{$c($wh['used_qty'])}|{$c($wh['issued_qty'])}|{$c($wh['returned_qty'])}|{$c($wh['balance_qty'])}",
                 ];
             }
         }
@@ -1115,9 +1126,40 @@ final class OcrService
             $row['columns_review'] = $review;
             // the columns whose header is on the screen (found + null cell = not read; not found = the column is absent)
             $row['columns_found'] = $found;
+            // the screen's own balance (HORUS WH engine/ingest.py:54-73, ADR-056): «الفعلية» − «المصروفة» + «المعادة» =
+            // «المتبقية» within ±0.011. A row that does not add up has a misread cell: it is not a reading (check = fault,
+            // MaterialScreenFill keeps it unread with the reason). A column ratio is never checked.
+            [$row['check'], $row['fault']] = self::ysmsIdentity($row);
             $out[] = $row;
         }
         return $out;
+    }
+
+    /**
+     * YSMS0H9 row identity: «الفعلية» − «المصروفة» + «المعادة» = «المتبقية» within ±0.011 (HORUS WH engine/ingest.py:65).
+     * Returns [check, fault]: 'ok' / 'fault' (with why) when the four cells were read, 'unchecked' when one of them is null
+     * (not read, or its column is not on the screen) — nothing to check against, the read cells stay as they are.
+     *
+     * @param array<string, mixed> $row a parseYsms0h9Screen row (actual / disbursed / returned / remaining)
+     * @return array{0:string,1:string}
+     */
+    public static function ysmsIdentity(array $row): array
+    {
+        $a = $row['actual'] ?? null;
+        $d = $row['disbursed'] ?? null;
+        $r = $row['returned'] ?? null;
+        $m = $row['remaining'] ?? null;
+        if ($a === null || $d === null || $r === null || $m === null) {
+            return ['unchecked', ''];
+        }
+        // «المتبقية» is read as its size (SAP prints an over-issue with a trailing minus, «20,00-», and the OCR loses that
+        // sign as often as it keeps it): compared without sign, like the warehouse statement's «المتبقي» (warehouseIdentity)
+        if (abs(abs((float)$a - (float)$d + (float)$r) - abs((float)$m)) < 0.011) {
+            return ['ok', ''];
+        }
+        $f = static fn($v): string => rtrim(rtrim(number_format((float)$v, 3, '.', ''), '0'), '.');
+        return ['fault', 'صف YSMS0H9 مش متسق مع صفّه: الفعلية ' . $f($a) . ' − المصروفة ' . $f($d) . ' + المعادة ' . $f($r)
+            . ' ≠ المتبقية ' . $f($m) . ' — خلية مقروءة غلط (OCR)'];
     }
 
     /**
@@ -1185,6 +1227,9 @@ final class OcrService
                 if (count($cells) >= $n) {
                     break;
                 }
+                // SAP prints a negative quantity (an over-issue in «المتبقية») with a trailing minus, «20,00-»: the cell is
+                // read as its size — the OCR drops that sign as often as it keeps it (ysmsIdentity compares it unsigned)
+                $ln = preg_replace('/^[-\x{2212}]\s*(?=[\dIlOo,])|(?<=[\d,.])\s*[-\x{2212}]$/u', '', $ln) ?? $ln;
                 if (preg_match('/^[\d\s,.\x{066B}\x{066C}IlOo|!]+$/u', $ln) === 1) {
                     $cells[] = self::ysmsQtyCell($ln);
                     continue;
@@ -1360,10 +1405,23 @@ final class OcrService
     /**
      * Decodes a scanned Contractor Warehouse Material Balance Report screenshot
      * ("تقرير موازنة مواد أمر عمل - جدة", e.g. 252065378.jpeg / 262089911 المستودع.jpeg).
-     * Captures exact material codes (fixing common OCR 912xxxx -> 812xxxx slips),
-     * Site Used qty (المستخدم بالموقع), and SEC Issued qty (المصروف من الكهرباء).
+     * Captures exact material codes (fixing common OCR 912xxxx -> 812xxxx slips) and the statement's own cells:
+     * «المصروف من الكهرباء» (issued_qty), «المستخدم بالموقع» (used_qty), «رجيع» (returned_qty), «متبقي موازنة» (balance_qty).
      *
-     * @return array<int, array{material_code:string,used_qty:float,issued_qty:float,desc_hint:string}>
+     * Statement identity (ADR-174 / HORUS engine/ingest_warehouse.py:113-121, UDS materials 2026-12-09):
+     * «المتبقي» = «المصروف» − «المستخدم» − «الرجيع» (OCR often drops the minus sign: compared without sign). The OCR line lists
+     * the cells right to left from the description: [المتبقي] [الرجيع] [المستخدم] [المصروف] DESC; a blank cell is simply not
+     * printed, so a line with fewer numbers is read every way its cells can sit and only the readings that add up are kept
+     * (warehouseIdentity). `check`:
+     *  - 'ok'        — the row adds up (one reading, or every reading that adds up gives the same «المستخدم»);
+     *  - 'unchecked' — a cell of the identity was not read (a garbled cell stays null, never 0): nothing to check against;
+     *  - 'zero'      — every cell read is 0: not checked (and nothing used);
+     *  - 'fault'     — no reading adds up: a misread / merged cell. The row is returned for review (fault = why) but is NOT a
+     *                  reading: the OCR context and MaterialScreenFill never take its «المستخدم بالموقع».
+     * A ratio between the columns is never a reason (owner 2026-12-09: «المستخدم في الموقع طبيعي يكون اكتر او اقل»). Only the
+     * statement gives «المصروف» / «الرجيع» (never a UDS number). A cell the reading could not place stays null.
+     *
+     * @return array<int, array{material_code:string,used_qty:?float,issued_qty:?float,returned_qty:?float,balance_qty:?float,check:string,fault:string,total_row:bool,desc_hint:string}>
      */
     public static function parseWarehouseReportScreen(string $text): array
     {
@@ -1386,69 +1444,179 @@ final class OcrService
             return [];
         }
 
-        $out = [];
-        $seen = [];
+        $byCode = [];
         foreach (preg_split('/\r?\n/', $norm) ?: [] as $rawLine) {
             $line = trim($rawLine);
             if ($line === '') {
                 continue;
             }
-            if (!preg_match('/(?:TOTAL|\b2\d{8}\b)\s+([89]\d{6})\b/i', $line, $cm)) {
+            if (!preg_match('/(TOTAL|\b2\d{8}\b)\s+([89]\d{6})\b/i', $line, $cm)) {
                 continue;
             }
-            $code = $cm[1];
+            $code = $cm[2];
             // Correct common Tesseract 8->9 slip on SEC 81xxxx cable/joint/term codes
             if (str_starts_with($code, '911') || str_starts_with($code, '912')) {
                 $code = '8' . substr($code, 1);
             }
-            if (isset($seen[$code])) {
+            $isTotal = strtoupper($cm[1]) === 'TOTAL';
+            // a material shows its TOTAL row (and, when expanded, per-issue detail rows above it): the TOTAL row wins
+            if (isset($byCode[$code]) && ($byCode[$code]['total_row'] || !$isTotal)) {
                 continue;
             }
-
-            // Extract leading numeric columns before the English material description: [balance] [used] [issued]
             $prefix = preg_replace('/(?:TOTAL|\b2\d{8}\b)\s+[89]\d{6}.*$/i', '', $line) ?? $line;
-            $used = 0.0;
-            $issued = 0.0;
-            $balance = null; // «متبقي موازنة» (its minus sign is often read as a quote: compared without sign)
-            $desc = '';
-
-            if (preg_match('/^[^0-9A-Za-z]*[\-“"”]?(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(.+)$/u', $prefix, $nm)) {
-                // 3 numeric columns: balance, used, issued
-                $balance = (float)$nm[1];
-                $used   = (float)$nm[2];
-                $issued = (float)$nm[3];
-                $desc   = trim($nm[4]);
-            } elseif (preg_match('/^[^0-9A-Za-z]*[\-“"”]?(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(?:[A-Za-z]{2,4}\s+)?(.+)$/u', $prefix, $nm)) {
-                // 2 numeric columns (e.g., issued column OCR'd as token): balance, used
-                $balance = (float)$nm[1];
-                $used = (float)$nm[2];
-                $desc = trim($nm[3]);
-            } elseif (preg_match('/\b(\d{1,5})\s+(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm)) {
-                // UDS materials (2026-12-09): «2B 3011 3024 CABLE…» (the balance cell garbled) — the two numbers before the
-                // description are [used] [issued] (order 16: 13 + 3011 = 3024). Used may be more or less than issued (owner
-                // 2026-12-09: «المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط») — never a reason to read it otherwise
-                $used   = (float)$nm[1];
-                $issued = (float)$nm[2];
-                $desc   = trim(substr($prefix, (int)strpos($prefix, $nm[3])));
-            } elseif (preg_match('/\b(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm)) {
-                // Single-row item like "CABLE slo ZH 1 joint kt 185/500 252065378 8121156"
-                $used = (float)$nm[1];
-                $desc = trim(substr($prefix, (int)strpos($prefix, $nm[2])));
+            $row = self::warehouseRowCells($prefix);
+            if ($row === null) {
+                continue;
             }
-
-            if ($used > 0 || $issued > 0) {
-                $seen[$code] = true;
-                $out[] = [
-                    'material_code' => $code,
-                    'used_qty'      => round($used, 3),
-                    'issued_qty'    => round($issued, 3),
-                    'balance_qty'   => $balance === null ? null : round($balance, 3),
-                    'desc_hint'     => Helpers::strSub($desc, 0, 120),
-                ];
+            // a row is kept when something used is read, or when it was checked (a fault is kept for review); an unchecked
+            // row with no «المستخدم» read («a 671677 CABLE…») says nothing
+            if ((float)$row['used_qty'] > 0 || $row['check'] === 'fault' || ($row['check'] === 'ok' && (float)$row['issued_qty'] > 0)) {
+                $byCode[$code] = ['material_code' => $code] + $row + ['total_row' => $isTotal];
             }
         }
 
+        $out = [];
+        foreach ($byCode as $r) {
+            $out[] = [
+                'material_code' => $r['material_code'],
+                'used_qty'      => $r['used_qty'],
+                'issued_qty'    => $r['issued_qty'],
+                'returned_qty'  => $r['returned_qty'],
+                'balance_qty'   => $r['balance_qty'], // «متبقي موازنة» as read (its sign is often lost: unsigned)
+                'check'         => $r['check'],
+                'fault'         => $r['fault'],
+                'total_row'     => $r['total_row'],
+                'desc_hint'     => $r['desc_hint'],
+            ];
+        }
         return $out;
+    }
+
+    /**
+     * The statement identity (ADR-174): «المتبقي» = «المصروف» − «المستخدم» − «الرجيع», «المتبقي» compared without its sign
+     * (the OCR often drops the minus). 'zero' = every cell 0 (not checked), 'unchecked' = a cell is null (not read), else
+     * 'ok' / 'fault'.
+     */
+    public static function warehouseIdentity(?float $issued, ?float $used, ?float $returned, ?float $remaining): string
+    {
+        $vals = [$issued, $used, $returned, $remaining];
+        if (in_array(null, $vals, true)) {
+            return 'unchecked';
+        }
+        if (array_filter($vals, static fn(float $v): bool => abs($v) >= 0.0005) === []) {
+            return 'zero';
+        }
+        return abs(abs((float)$remaining) - abs((float)$issued - (float)$used - (float)$returned)) < 0.0005 ? 'ok' : 'fault';
+    }
+
+    /**
+     * The cells of one statement line (the text before «TOTAL code» / «WO code»): the numbers before the description, read
+     * right to left as [المتبقي] [الرجيع] [المستخدم] [المصروف]. A blank cell is not printed, so a line with 2 or 3 numbers is
+     * read every way its cells can sit (blank = 0) and checked (warehouseIdentity); a garbled cell («2B», «Fry», «©») is a
+     * cell that was not read (null) and leaves the row unchecked. Null = no cell before the description and none inside it.
+     *
+     * @return array{used_qty:?float,issued_qty:?float,returned_qty:?float,balance_qty:?float,check:string,fault:string,desc_hint:string}|null
+     */
+    private static function warehouseRowCells(string $prefix): ?array
+    {
+        $prefix = trim($prefix);
+        // the description starts at its first word of 4+ letters (CABLE / JOINT / TERM / CONN …); a shorter letter token
+        // before it is a garbled cell, unless two of them stand together (then they are the description's first words)
+        $toks = preg_split('/\s+/u', $prefix) ?: [];
+        $descAt = count($toks);
+        foreach ($toks as $i => $t) {
+            if (preg_match('/[A-Za-z]{4,}/', $t) === 1) {
+                $descAt = $i;
+                break;
+            }
+        }
+        $cellToks = array_slice($toks, 0, $descAt);
+        $letters = static fn(string $t): bool => preg_match('/^[^\d]*[A-Za-z][^\d]*$/u', $t) === 1;
+        $tail = 0;
+        for ($i = count($cellToks) - 1; $i >= 0 && $letters($cellToks[$i]); $i--) {
+            $tail++;
+        }
+        if ($tail >= 2) {
+            $cellToks = array_slice($cellToks, 0, count($cellToks) - $tail);
+            $descAt -= $tail;
+        }
+        $desc = trim(implode(' ', array_slice($toks, $descAt)));
+        // the leading noise before the first number («cH LiST/» …) is not a cell
+        while ($cellToks !== [] && preg_match('/\d/', $cellToks[0]) !== 1 && mb_strlen($cellToks[0]) > 2) {
+            array_shift($cellToks);
+        }
+        $cells = [];
+        foreach ($cellToks as $t) {
+            $c = preg_replace('/^[\-“"”\'‘’=—_]+|[.,;:)\]]+$/u', '', $t) ?? $t;
+            if ($c === '') {
+                continue; // a minus sign / dash read apart from its number
+            }
+            $cells[] = preg_match('/^\d+(?:\.\d+)?$/', $c) === 1 ? (float)$c : null;
+        }
+        if ($cells === []) {
+            // «CABLE slo ZH 1 joint kt 185/500 …»: the OCR put the only number inside the description — «المستخدم بالموقع»
+            if (preg_match('/\b(\d{1,5})\s+(joint|cable|term|conn|pillar|duct|rmu)/iu', $prefix, $nm)) {
+                return ['used_qty' => (float)$nm[1], 'issued_qty' => null, 'returned_qty' => null, 'balance_qty' => null,
+                    'check' => 'unchecked', 'fault' => '', 'desc_hint' => Helpers::strSub(trim(substr($prefix, (int)strpos($prefix, $nm[2]))), 0, 120)];
+            }
+            return null;
+        }
+        $cells = array_slice($cells, -4);
+        $n = count($cells);
+        // the ways the cells can sit, right to left from the description; blank (not printed) = 0
+        $ways = match ($n) {
+            4 => [['rem' => $cells[0], 'ret' => $cells[1], 'used' => $cells[2], 'iss' => $cells[3]]],
+            3 => [['rem' => $cells[0], 'ret' => 0.0, 'used' => $cells[1], 'iss' => $cells[2]],
+                  ['rem' => 0.0, 'ret' => $cells[0], 'used' => $cells[1], 'iss' => $cells[2]]],
+            2 => [['rem' => $cells[0], 'ret' => 0.0, 'used' => $cells[1], 'iss' => 0.0],
+                  ['rem' => 0.0, 'ret' => 0.0, 'used' => $cells[0], 'iss' => $cells[1]]],
+            default => [['rem' => 0.0, 'ret' => 0.0, 'used' => $cells[0], 'iss' => 0.0],
+                        ['rem' => 0.0, 'ret' => 0.0, 'used' => 0.0, 'iss' => $cells[0]]],
+        };
+        $res = static fn(array $w, string $check, string $fault): array => ['used_qty' => $w['used'], 'issued_qty' => $w['iss'],
+            'returned_qty' => $w['ret'], 'balance_qty' => $w['rem'], 'check' => $check, 'fault' => $fault, 'desc_hint' => Helpers::strSub($desc, 0, 120)];
+        if (in_array(null, $cells, true)) {
+            // a cell was not read: the cells are taken where a full row puts them (the returned one blank), unchecked
+            $w = $ways[0];
+            if ($n === 2 && $cells[0] === null) {
+                $w = ['rem' => null, 'ret' => null, 'used' => null, 'iss' => $cells[1]]; // «? N»: nothing used is read
+            } elseif ($n === 1) {
+                $w = ['rem' => null, 'ret' => null, 'used' => null, 'iss' => null];
+            } else {
+                $w['ret'] = null; // not printed or not read: not known
+            }
+            return $res($w, 'unchecked', '');
+        }
+        $ok = [];
+        foreach ($ways as $w) {
+            $st = self::warehouseIdentity($w['iss'], $w['used'], $w['ret'], $w['rem']);
+            if ($st === 'zero') {
+                return $res($w, 'zero', '');
+            }
+            if ($st === 'ok') {
+                $ok[] = $w;
+            }
+        }
+        $fmt = static fn(?float $v): string => $v === null ? '—' : rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+        if ($ok === []) {
+            $w = $ways[0];
+            return $res($w, 'fault', 'صف بيان المستودع مش متسق مع صفّه: الأرقام المقروءة ' . implode(' ', array_map($fmt, $cells))
+                . ' — المتبقي ≠ المصروف − المستخدم − الرجيع بأي ترتيب للخانات (خلية مقروءة غلط أو خانتين اتدمجوا)');
+        }
+        $w = $ok[0];
+        foreach (array_slice($ok, 1) as $o) {
+            if (abs($o['used'] - $w['used']) >= 0.0005) {
+                return $res(['used' => null, 'iss' => null, 'ret' => null, 'rem' => null], 'fault',
+                    'صف بيان المستودع ينفع يتقري بأكتر من طريقة مختلفة في المستخدم (' . implode(' ', array_map($fmt, $cells)) . ') — مش معروف أنهي خانة فاضية');
+            }
+            // the ways agree on «المستخدم»; a cell they place differently is not known (null)
+            foreach (['iss', 'ret', 'rem'] as $k) {
+                if ($w[$k] !== null && abs($o[$k] - $w[$k]) >= 0.0005) {
+                    $w[$k] = null;
+                }
+            }
+        }
+        return $res($w, 'ok', '');
     }
 
     /**
