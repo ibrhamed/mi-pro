@@ -52,7 +52,8 @@ $infoWarnings = array_values(array_filter($warnings, static fn(array $w): bool =
 
 $unansweredQs         = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered'])));
 $answeredQs           = array_values(array_filter($siteQuestionsCatalog, static fn(array $q): bool => !empty($q['answered'])));
-$blockingUnansweredQs = array_values(array_filter($unansweredQs, static fn(array $q): bool => ($q['blocking'] ?? true) !== false));
+// AG-5: the same questions the approval gate counts (SiteQuestionService::gateOpenQuestions — one definition)
+$blockingUnansweredQs = \MiPro\SiteQuestionService::gateOpenQuestions($siteQuestionsCatalog);
 
 // RN-040 §2.2: أسئلة الموقع اللي النظام قدر يجاوبها من المخطط/SAP (فئة A/B بكمية) لا تُزحم القائمة؛ المتبقي يظهر كتنبيه بخيارين بضغطة
 $autoSuggestedQs = array_values(array_filter($blockingUnansweredQs, static fn(array $q): bool => in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) && (float)($q['suggested_qty'] ?? 0) > 0));
@@ -65,21 +66,43 @@ $extraOpenQs     = array_slice($openManualQs, 3);
 $frameChecks     = is_array($frameChecks ?? null) ? $frameChecks : ['markers' => [], 'blockers' => 0];
 $frameMarkers    = array_values(array_filter($frameChecks['markers'] ?? [], static fn(array $m): bool => in_array($m['tone'] ?? '', ['red', 'amber'], true)));
 $frameBlockers   = (int)($frameChecks['blockers'] ?? 0);
-$approveBlockers = count($blockingWarnings) + count($blockingUnansweredQs) + count($unverifiedBoqItems) + $frameBlockers;
+// AG-5: $approveBlockers / $blockerCount come from show.php (RulesEngine::approvalBlockers) — the same number as the tab
+// badge, the frame footer and the status label; nothing is counted again here
+$blockerCount    = $blockerCount ?? RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, $frameChecks);
+$approveBlockers = $blockerCount['total'];
+$blockerParts    = array_filter([
+    'أخطاء قواعد'      => $blockerCount['rule_errors'],
+    'أسئلة موقع'       => $blockerCount['questions'],
+    'بنود غير مؤكدة'   => $blockerCount['unverified'],
+    'علامات الفريمات' => $blockerCount['frame'],
+]);
 
 // RN-040 v2: القالب لا يحسب أي معادلة ولا يعرض 0 بثقة A — أي عدد بلا مصدر فعلي يظهر «—» + «لم يُستورد المخطط بعد» بثقة C
 $hasDrawingRow = static function (string $key) use ($drawingCounts): bool {
     return isset($drawingCounts[$key]) && (int)$drawingCounts[$key] > 0;
 };
-$drawingRowMeta = static function (string $key, string $label, string $rule, string $activeSrc, string $activeTier) use ($drawingCounts, $hasDrawingRow): array {
+// AG-5: the same drawing read the excavation tab shows (DrawingReader::latest → DrawingCompare::readerCounts). The reader
+// is compare-only (owner 2026-12-08): its number is shown as the source, the input stays empty — nothing is saved from it
+$readerDrawing = \MiPro\DrawingCompare::readerCounts($order, $readerCacheData ?? null);
+$drawingRowMeta = static function (string $key, string $label, string $rule, string $activeSrc, string $activeTier) use ($drawingCounts, $hasDrawingRow, $readerDrawing): array {
     $hasVal = $hasDrawingRow($key);
+    $src = $hasVal ? $activeSrc : 'لم يُستورد المخطط بعد';
+    $tier = $hasVal ? $activeTier : 'C';
+    if (!$hasVal && $readerDrawing !== null) {
+        $rv = $readerDrawing['counts'][$key] ?? null;
+        $readTxt = 'المخطط اتقرا (' . $readerDrawing['points'] . ' نقطة' . ($readerDrawing['read_at'] !== '' ? ' · ' . $readerDrawing['read_at'] : '') . ')';
+        $src = $rv !== null
+            ? $readTxt . ': ' . rtrim(rtrim(number_format((float)$rv, 2, '.', ''), '0'), '.') . ' — للمقارنة (تبويب الحفريات)، ما اتنقلش للمقايسة'
+            : $readTxt . ' — العدد ده ما اتقراش منه';
+        $tier = $rv !== null ? 'B' : 'C';
+    }
     return [
         'name'  => $key,
         'label' => $label,
         'val'   => $hasVal ? (string)(int)$drawingCounts[$key] : '',
         'has'   => $hasVal,
-        'src'   => $hasVal ? $activeSrc : 'لم يُستورد المخطط بعد',
-        'tier'  => $hasVal ? $activeTier : 'C',
+        'src'   => $src,
+        'tier'  => $tier,
         'rule'  => $rule,
     ];
 };
@@ -333,9 +356,12 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 <div>
                     <h2 class="card-title">
                         التنبيهات والقرارات
-                        <span class="badge <?= count($blockingWarnings) > 0 ? 'badge-error' : 'badge-approved' ?> num" style="margin-right:0.35rem;">
-                            <?= Security::e(count($blockingWarnings)) ?> مانع · <?= Security::e(count($advisoryWarnings)) ?> تنبيه
+                        <span class="badge <?= $approveBlockers > 0 ? 'badge-error' : 'badge-approved' ?> num" style="margin-right:0.35rem;">
+                            <?= Security::e($approveBlockers) ?> مانع · <?= Security::e(count($advisoryWarnings)) ?> تنبيه
                         </span>
+                        <?php if ($blockerParts !== []): ?>
+                            <span class="form-hint num" style="font-weight:400;">(<?= Security::e(implode(' · ', array_map(static fn(string $k, int $v): string => $k . ' ' . $v, array_keys($blockerParts), $blockerParts))) ?>)</span>
+                        <?php endif; ?>
                     </h2>
                     <span class="form-hint">كل تنبيه مرتبط بمكان الحل مباشرة مع إمكانية تسجيل قرار موثّق.</span>
                 </div>

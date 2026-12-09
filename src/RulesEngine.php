@@ -831,6 +831,54 @@ final class RulesEngine
     }
 
     /**
+     * AG-5: the ONE count of what still stops «اعتمد» — every screen reads it from here (the review tab badge, the
+     * alerts card, the readiness box, the frame footer lock message, the order status label and the printouts showed
+     * 10 / 2 / 30 / 34 for the same order). It follows the server approval gate (POST /orders/{id}/status):
+     *   rule_errors = stored rule findings with severity error (RulesEngine::evaluate errors);
+     *   questions   = site questions the gate counts (SiteQuestionService::gateOpenQuestions);
+     *   unverified  = BOQ lines still «auto_extracted» (D-09, one per line);
+     *   frame       = RN-061 frame markers that block (OrderFrameChecks::evaluate blockers: red + amber without a decision);
+     *   total       = the four together; advisories (warnings) never block and are reported apart.
+     *
+     * @param array<int, array<string, mixed>> $warnings      stored findings (listWarnings)
+     * @param array<int, array<string, mixed>> $boqItems
+     * @param array<int, array<string, mixed>> $siteQuestions SiteQuestionService::listForOrder rows
+     * @param array<string, mixed>|null        $frameChecks   OrderFrameChecks::evaluate() of the order, null = not run
+     * @return array{rule_errors:int, advisories:int, questions:int, unverified:int, frame:int, total:int}
+     */
+    public static function approvalBlockers(array $warnings, array $boqItems, array $siteQuestions, ?array $frameChecks): array
+    {
+        $errors = 0;
+        $advisories = 0;
+        foreach ($warnings as $w) {
+            $sev = (string)($w['severity'] ?? '');
+            if ($sev === 'error') {
+                $errors++;
+            } elseif ($sev === 'warning') {
+                $advisories++;
+            }
+        }
+        $unverified = count(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'));
+        $questions = count(SiteQuestionService::gateOpenQuestions($siteQuestions));
+        $frame = (int)($frameChecks['blockers'] ?? 0);
+        return ['rule_errors' => $errors, 'advisories' => $advisories, 'questions' => $questions, 'unverified' => $unverified,
+            'frame' => $frame, 'total' => $errors + $questions + $unverified + $frame];
+    }
+
+    /**
+     * approvalBlockers() of a stored order (the exports, which have no order-screen data at hand).
+     *
+     * @return array{rule_errors:int, advisories:int, questions:int, unverified:int, frame:int, total:int}
+     */
+    public function approvalBlockersForOrder(int $workOrderId, SiteQuestionService $siteQuestions, ?OrderFrameChecks $frameChecks): array
+    {
+        $boq = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
+        $boq->execute([':id' => $workOrderId]);
+        return self::approvalBlockers($this->listWarnings($workOrderId), $boq->fetchAll(), $siteQuestions->listForOrderId($workOrderId),
+            $frameChecks?->evaluate($workOrderId));
+    }
+
+    /**
      * Builds the Readiness Gate checklist (Executive Spec §3: بوابة جاهزية المقايسة).
      *
      * @param array<string, mixed> $order
@@ -1590,7 +1638,8 @@ final class RulesEngine
             );
         }
 
-        // V-35: حماية شذوذ الكميات (منع كود مادة/بند داخل حقل الكمية — AC-12)
+        // V-35: حماية شذوذ الكميات (منع كود مادة/بند داخل حقل الكمية — AC-12) — على بنود المقايسة بس (AG-5): صرفية SAP
+        // مش بند مقايسة، وكابل بالمتر (08114004 = 11,932 م) ما يطلعش مانع سقف عددي أبداً
         $v35Issues = [];
         foreach ($boqItems as $bi) {
             $err = CalculationEngine::validateQuantityMagnitude(
@@ -1600,17 +1649,6 @@ final class RulesEngine
             );
             if ($err !== null) {
                 $v35Issues[] = $err;
-            }
-        }
-        foreach ($materials as $m) {
-            $mCode = (string)($m['material_code'] ?? '');
-            $mUnit = (string)($m['unit'] ?? '');
-            $mDisb = (float)($m['disbursed_qty'] ?? 0);
-            if ($mDisb > 0) {
-                $err = CalculationEngine::validateQuantityMagnitude($mDisb, $mCode, $mUnit);
-                if ($err !== null) {
-                    $v35Issues[] = $err;
-                }
             }
         }
         if ($v35Issues !== []) {

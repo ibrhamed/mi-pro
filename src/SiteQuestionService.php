@@ -472,6 +472,19 @@ final class SiteQuestionService
     }
 
     /**
+     * The questions that block the approval — ONE definition for the gate below and every screen count
+     * (RulesEngine::approvalBlockers, AG-5): unanswered blocking questions + «yes» answers waiting for the contract year
+     * (no BOQ row could be made).
+     *
+     * @param array<int, array<string, mixed>> $questions listForOrder() rows
+     * @return list<array<string, mixed>>
+     */
+    public static function gateOpenQuestions(array $questions): array
+    {
+        return array_values(array_filter($questions, static fn(array $q): bool => (empty($q['answered']) && (bool)($q['blocking'] ?? true)) || !empty($q['pending_year'])));
+    }
+
+    /**
      * Pre-Approval Gate (Spec §5 & AC-09):
      * No order may be approved while any applicable site question remains unanswered.
      * Returns exact unanswered question titles in the blocking message.
@@ -480,9 +493,7 @@ final class SiteQuestionService
      */
     public function checkApprovalGate(int $workOrderId): array
     {
-        $all = $this->listForOrderId($workOrderId);
-        // unanswered blocking questions + «yes» answers waiting for the contract year (no BOQ row could be made)
-        $unanswered = array_values(array_filter($all, static fn(array $q): bool => (!$q['answered'] && ($q['blocking'] ?? true)) || !empty($q['pending_year'])));
+        $unanswered = self::gateOpenQuestions($this->listForOrderId($workOrderId));
         if ($unanswered === []) {
             return [
                 'blocked'              => false,

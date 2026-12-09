@@ -5822,6 +5822,176 @@ foreach ($bfCk as $bfUser => $bfFile) {
 }
 echo "PASS [Suite BF - permission gaps G1 / G2]: boq/add and boq/{id}/update need orders.edit (finance / rule_owner 403, BOQ unchanged; engineer unchanged); /orders/intake keeps the upload for everyone (finance / rule_owner: new order + file, no auto-prepare) and never auto-prepares an approved order (file kept, BOQ / totals unchanged, no boq.auto_prepared); an engineer's intake on an open order still auto-prepares.\n";
 
+// -------------------------------------------------------------------------
+// SUITE BG: AG-5 UI audit, HIGH findings (docs/antigravity_AG5_ui_audit_2026-12-09.md, orders 172 / 74 / 173 / 4).
+//  1. one material unit (MaterialCatalog::unitOf: the SAP document's unit, else the catalog) on every table; a UDS file
+//     read through the SAP upload reports its materials and its work lines apart (74: «12 مادة» were 12 work lines);
+//  2. V-35 checks BOQ lines only — a SAP cable in metres never raises the count-unit ceiling;
+//  3. YSMS0H9 OCR: «I,OO» = 1.00, an unreadable cell stays on its row (null + review), nothing shifts, no row is lost;
+//  4. the status label, 5. every blocker counter and §13 read ONE computation (RulesEngine::approvalBlockers +
+//     OrderFrameChecks), and the review tab reads the same drawing read as the excavation tab.
+// Code only: no order's BOQ total changes.
+// -------------------------------------------------------------------------
+$bgTotals = static fn() => $pdo->query('SELECT id, contractor_total, consultant_total FROM work_orders WHERE id IN (4, 74, 172, 173) ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$bgTotals0 = $bgTotals();
+
+// --- 3. YSMS0H9: the OCR digit confusions, and the real 173 screen (document 68)
+$bgCells = array_map([OcrService::class, 'ysmsQtyCell'], ['I,OO', 'O,OO', '13050,00', 'l2.00', ',11', '20,00', '1,250', '13.050,00']);
+assertTrue($bgCells === [1.0, 0.0, 13050.0, 12.0, 11.0, 20.0, null, 13050.0],
+    'AG-5 #3: YSMS0H9 quantity cells read through the OCR confusions (I/l→1, O→0, comma decimal); an ambiguous «1,250» is null, never guessed (' . json_encode($bgCells) . ')');
+$bg173Text = (string)$pdo->query('SELECT extracted_text FROM wo_ocr_results WHERE document_id = 68 ORDER BY id DESC LIMIT 1')->fetchColumn();
+$bg173 = OcrService::parseYsms0h9Screen($bg173Text);
+assertTrue($bg173Text !== '' && array_column($bg173, 'qty', 'material_code') === ['08114004' => 13050.0, '08121144' => 1.0, '08121150' => 20.0, '08121152' => 4.0, '08122045' => 12.0]
+    && array_filter(array_column($bg173, 'needs_review')) === [],
+    'AG-5 #3: the real 173 YSMS0H9 screen gives 5/5 materials with their own quantities (08121144 = 1 from «I,OO», no upward shift, 08122045 = 12 kept) (' . json_encode($bg173) . ')');
+$bgGarbled = "YSMS0H9\nالكمية المصروفة\n13050,00\n1,2,3\n20,00\n4,00\n12,00\nالفعلية الكمية\nMAT GROUP\n1010102003\n1010302007\n1010202002\n1010302004\n1050301024\n08114004\n08121144\n08121150\n08121152\n08122045\n";
+$bgG = OcrService::parseYsms0h9Screen($bgGarbled);
+assertTrue(count($bgG) === 5 && $bgG[1]['qty'] === null && $bgG[1]['needs_review'] === true && $bgG[2]['qty'] === 20.0 && $bgG[3]['qty'] === 4.0 && $bgG[4]['qty'] === 12.0,
+    'AG-5 #3: an unreadable cell keeps its row (qty null + needs_review) and the quantities below it stay on their own materials (' . json_encode($bgG) . ')');
+
+// --- 3 + 1. the import: the unread row is kept (0, «راجع»), nothing is dropped, units come from the catalog (the screen has none)
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555611', '2026555612')");
+$bgWo = $abWoRepo->create(['wo_number' => '2026555611', 'wo_type' => '450', 'contract_no' => '4400014765', 'location' => 'اختبار BG YSMS0H9'], $abAdminId);
+$pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', 'bg_ysms.pdf', 'bg_ysms.pdf', 'application/pdf', 1, 'ocr_done', :u)")
+    ->execute([':wo' => $bgWo, ':u' => $abAdminId]);
+$bgDoc = (int)$pdo->lastInsertId();
+$bgItems = (new OcrService($pdo))->detectEntities($bgGarbled)['items'];
+$pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'test', :t, :j, 80)")
+    ->execute([':wo' => $bgWo, ':d' => $bgDoc, ':t' => $bgGarbled, ':j' => json_encode($bgItems, JSON_UNESCAPED_UNICODE)]);
+$bgCat = new CatalogRepository($pdo);
+$bgBoq = new BoqRepository($pdo);
+(new BoqPreparationService($pdo, new DocumentRepository($pdo, $root), new ExcelParserService($pdo, $bgCat, $bgBoq), new OcrService($pdo),
+    new TrenchCalcEngine($pdo, $bgCat, $bgBoq), $bgBoq, new RulesEngine($pdo), new AuditLogger($pdo)))->autoPrepare($bgWo, $abAdminId, 'admin');
+$bgMat = $pdo->query("SELECT material_code, unit, disbursed_qty, notes FROM wo_materials WHERE work_order_id = {$bgWo} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$bgMatBy = array_column($bgMat, null, 'material_code');
+assertTrue(count($bgMat) === 5 && (float)$bgMatBy['08121144']['disbursed_qty'] === 0.0 && str_contains((string)$bgMatBy['08121144']['notes'], 'راجع')
+    && (float)$bgMatBy['08121150']['disbursed_qty'] === 20.0 && (float)$bgMatBy['08122045']['disbursed_qty'] === 12.0
+    && array_column($bgMat, 'unit', 'material_code') === ['08114004' => 'M', '08121144' => 'KIT', '08121150' => 'KIT', '08121152' => 'KIT', '08122045' => 'EA'],
+    'AG-5 #1/#3: auto-prepare imports all 5 YSMS0H9 rows — the unread one kept at 0 with «راجع», the others on their own codes — with the catalog unit (cable M, kits KIT), never a hard-coded EA (' . json_encode($bgMat, JSON_UNESCAPED_UNICODE) . ')');
+
+// --- 1. one unit resolver
+$bgU = [
+    \MiPro\MaterialCatalog::unitOf(['material_code' => '08114004', 'unit' => 'EA']),                          // screenshot row: catalog
+    \MiPro\MaterialCatalog::unitOf(['material_code' => '08121152', 'unit' => 'M']),                           // 74's shifted stored unit: catalog
+    \MiPro\MaterialCatalog::unitOf(['material_code' => '8114004', 'unit' => 'KM', 'document_id' => 9]),       // SAP sheet with a unit: the sheet
+    \MiPro\MaterialCatalog::unitOf(['material_code' => '8114004', 'unit' => 'عدد', 'document_id' => 9]),      // SAP sheet without a unit column: catalog
+    \MiPro\MaterialCatalog::unitOf(['material_code' => '8114004', 'unit' => 'M', 'movement_date' => null]),   // central SAP movement: the movement
+    \MiPro\MaterialCatalog::unitOf(['material_code' => '99999999', 'unit' => 'EA']),                          // not in the catalog: stored
+];
+assertTrue($bgU === ['M', 'KIT', 'KM', 'M', 'M', 'EA'], 'AG-5 #1: MaterialCatalog::unitOf — the SAP document\'s unit, else the catalog, else the stored unit (' . json_encode($bgU) . ')');
+$bgAdm = (string)tempnam(sys_get_temp_dir(), 'bgCk_');
+$bgLg = hReq($baseUrl . '/login', $bgAdm);
+hReq($baseUrl . '/login', $bgAdm, ['_csrf_token' => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $bgLg['body'], $bgM) === 1 ? $bgM[1] : '', 'username' => 'admin', 'password' => 'admin123']);
+$bgUnits = static function (string $html): array {
+    $d = new DOMDocument();
+    @$d->loadHTML('<?xml encoding="utf-8"?>' . $html);
+    $x = new DOMXPath($d);
+    $up = [];
+    foreach ($x->query('//table[@id="rn061-materials-table"]/tbody/tr') as $tr) {
+        $td = $tr->getElementsByTagName('td');
+        if ($td->length >= 5) {
+            $up[trim($td->item(1)->textContent)] = trim($td->item(4)->textContent);
+        }
+    }
+    $lo = [];
+    foreach ($x->query('//table[@class="table"][thead/tr/th[normalize-space()="الصافي المنفذ"]]/tbody/tr') as $tr) {
+        $td = $tr->getElementsByTagName('td');
+        $lo[trim($td->item(0)->textContent)] = trim($td->item(2)->textContent);
+    }
+    return [$up, $lo];
+};
+$bgUnitPages = [];
+foreach ([74, 173] as $bgO) {
+    [$bgUp, $bgLo] = $bgUnits(hReq($baseUrl . '/orders/' . $bgO . '?tab=materials', $bgAdm)['body']);
+    $bgUnitPages[$bgO] = ['upper' => $bgUp, 'lower' => $bgLo];
+}
+assertTrue($bgUnitPages[74]['upper'] !== [] && $bgUnitPages[74]['upper'] === $bgUnitPages[74]['lower'] && $bgUnitPages[173]['upper'] === $bgUnitPages[173]['lower']
+    && ($bgUnitPages[74]['upper']['08114004'] ?? '') === 'M' && ($bgUnitPages[74]['upper']['08121152'] ?? '') === 'KIT' && ($bgUnitPages[173]['lower']['08114004'] ?? '') === 'M',
+    'AG-5 #1: the upper and lower materials tables of 74 and 173 show the same unit per code (08114004 = M, 08121152 = KIT) (' . json_encode($bgUnitPages, JSON_UNESCAPED_UNICODE) . ')');
+$bgUdsSum = ExcelParserService::sapImportSummary(['imported' => 12, 'skipped' => 0, 'uds' => ['materials' => 0, 'works' => 12, 'materials_in_file' => 5]]);
+assertTrue(str_contains($bgUdsSum, '5 مادة في الملف') && str_contains($bgUdsSum, '12 بند أعمال') && !str_contains($bgUdsSum, '12 مادة'),
+    'AG-5 #1: a UDS file read through the SAP upload reports «5 مادة في الملف … + 12 بند أعمال», not «12 مادة» (' . $bgUdsSum . ')');
+$bgUdsFile = 'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات\\252065378\\252065378 مقايسة uds.xlsx';
+if (is_file($bgUdsFile)) {
+    $bgUds = ExcelParserService::parseUdsRows(\MiPro\SimpleXlsx::readFile($bgUdsFile, 'xlsx'));
+    assertTrue(array_column($bgUds['materials'], 'unit', 'code') === ['8114004' => 'M', '8121150' => 'KIT', '8121152' => 'KIT', '8121144' => 'KIT', '8122045' => 'EA'] && count($bgUds['works']) === 12,
+        'AG-5 #1: order 74\'s SAP/UDS file has 5 materials (8122045 twice = one) with their units and 12 contractor work lines — the units the screens now show');
+}
+
+// --- 2. V-35 on BOQ lines only
+$pdo->prepare("INSERT INTO wo_materials (work_order_id, material_code, description, unit, disbursed_qty, returned_qty, net_qty) VALUES (:wo, '08114004', 'CABLE BG', 'EA', 11932, 0, 11932)")
+    ->execute([':wo' => $bgWo]);
+$bgRules = new RulesEngine($pdo);
+$bgEvals = [];
+foreach ([$bgWo, 74, 173] as $bgO) {
+    $bgEvals[$bgO] = in_array('V-35', array_column($bgRules->evaluate($bgO)['items'], 'rule_code'), true);
+}
+assertTrue($bgEvals === [$bgWo => false, 74 => false, 173 => false] && CalculationEngine::validateQuantityMagnitude(11932.0, '305020102', 'EA') !== null,
+    'AG-5 #2: V-35 never fires on a SAP material (11,932 of cable 08114004, even stored as EA; orders 74 / 173) — and still guards a BOQ line in a count unit (' . json_encode($bgEvals) . ')');
+
+// --- 4 / 5. one blocker count: tab badge = alerts card = readiness box = frame footer = status label (header, frame, certificate)
+$bgSyn = RulesEngine::approvalBlockers(
+    [['severity' => 'error'], ['severity' => 'warning'], ['severity' => 'info'], ['severity' => 'error']],
+    [['verification_state' => 'auto_extracted'], ['verification_state' => 'user_reviewed']],
+    [['answered' => false, 'blocking' => true], ['answered' => false, 'blocking' => false], ['answered' => true, 'blocking' => true, 'pending_year' => true]],
+    ['blockers' => 3]
+);
+assertTrue($bgSyn === ['rule_errors' => 2, 'advisories' => 1, 'questions' => 2, 'unverified' => 1, 'frame' => 3, 'total' => 8]
+    && \MiPro\Helpers::statusMeta('ready', 0)['label'] === 'جاهزة للاعتماد' && \MiPro\Helpers::statusMeta('ready', null)['label'] === 'جاهزة للاعتماد'
+    && \MiPro\Helpers::statusMeta('ready', 3)['label'] === 'تحتاج مراجعة — بقي 3 مانع' && \MiPro\Helpers::statusMeta('approved', 3)['label'] === 'معتمدة',
+    'AG-5 #4/#5: RulesEngine::approvalBlockers counts rule errors + gate questions + unverified lines + frame blockers; «جاهزة للاعتماد» only with 0 open blockers (' . json_encode($bgSyn) . ')');
+$bgNums = [];
+foreach ([4, 74, 172, 173] as $bgO) {
+    $bgRev = hReq($baseUrl . '/orders/' . $bgO . '?tab=review', $bgAdm)['body'];
+    $bgBoqP = hReq($baseUrl . '/orders/' . $bgO . '?tab=boq', $bgAdm)['body'];
+    $bgNums[$bgO] = [
+        'badge'  => preg_match('#\?tab=review"\s*>\s*المراجعة\s*<span class="tab-count num">(\d+)</span>#u', $bgRev, $bgM1) === 1 ? (int)$bgM1[1] : -1,
+        'alerts' => preg_match('#(\d+) مانع · \d+ تنبيه#u', $bgRev, $bgM2) === 1 ? (int)$bgM2[1] : -1,
+        'aside'  => preg_match('#بقي (\d+) مانع\s*</strong>|✓ جاهز للاعتماد#u', $bgRev, $bgM3) === 1 ? (int)($bgM3[1] ?? 0) : -1,
+        'footer' => preg_match('#موانع/بنود غير مؤكدة \((\d+)\)#u', $bgBoqP, $bgM4) === 1 ? (int)$bgM4[1] : 0,
+    ];
+}
+$bgSame = true;
+foreach ($bgNums as $bgN) {
+    $bgSame = $bgSame && count(array_unique($bgN)) === 1;
+}
+$bg4Rev = hReq($baseUrl . '/orders/4?tab=review', $bgAdm)['body'];
+$bg4Cert = hReq($baseUrl . '/orders/4/export/certificate', $bgAdm)['body'];
+$bg4Open = $bgNums[4]['badge'];
+$bg4Status = (string)$pdo->query('SELECT status FROM work_orders WHERE id = 4')->fetchColumn();
+assertTrue($bgSame && ($bg4Status !== 'ready' || $bg4Open === 0
+        || (!str_contains($bg4Rev, '<span class="badge badge-ready">جاهزة للاعتماد</span>') && str_contains($bg4Rev, 'تحتاج مراجعة — بقي ' . $bg4Open . ' مانع')
+            && str_contains($bg4Cert, 'تحتاج مراجعة — بقي ' . $bg4Open . ' مانع'))),
+    'AG-5 #4/#5: on 4 / 74 / 172 / 173 the review tab badge, the alerts card, the readiness box and the «اعتمد» lock message show one number; order 4 («ready» with open blockers) is labelled «تحتاج مراجعة — بقي N مانع» in the header, frame and certificate (' . json_encode($bgNums) . ')');
+
+// --- 5. the review tab reads the same drawing read as the excavation tab (172)
+$bgO172 = $abWoRepo->findById(172);
+$bgRead = (new \MiPro\DrawingReader(new DocumentRepository($pdo, $root), $root))->latest($bgO172);
+$bgRc = \MiPro\DrawingCompare::readerCounts($bgO172, $bgRead);
+$bgOther = \MiPro\DrawingCompare::readerCounts($bgO172, ['network_summary' => ['nodes' => ['joints_500' => 3]], 'identity' => ['work_order' => '999999999']]);
+$bgRev172 = hReq($baseUrl . '/orders/172?tab=review', $bgAdm)['body'];
+assertTrue($bgOther === null && ($bgRc === null || (($bgRc['counts']['mv_500_joints'] ?? null) !== null && str_contains($bgRev172, 'المخطط اتقرا (' . $bgRc['points'] . ' نقطة')
+        && substr_count($bgRev172, 'لم يُستورد المخطط بعد') === 0)),
+    'AG-5 #5: with a drawing read for 172 the review tab says «المخطط اتقرا (N نقطة)» with the reader\'s counts, never «لم يُستورد المخطط بعد»; a cache of another order is ignored (' . json_encode($bgRc['counts'] ?? null) . ')');
+
+// --- 4. §13 reads the same excavation rows and frame state (order 4: asphalt excavation + milling, no excavation rows)
+$bgO4 = $abWoRepo->findById(4);
+$bgFc = new \MiPro\OrderFrameChecks($pdo);
+$bgPp = \MiPro\SubmissionPackDataBuilder::prePrintChecklist($bgO4, $bgBoq->listByOrder(4), (new ExcelParserService($pdo, $bgCat, $bgBoq))->listMaterials(4),
+    (new TrenchCalcEngine($pdo, $bgCat, $bgBoq))->listCalcTrenchRows(4), $bgRules->listWarnings(4), $bgFc->evaluate(4));
+$bgPpBy = array_column($bgPp, null, 'num');
+assertTrue(!$bgPpBy[1]['ok'] && !$bgPpBy[3]['ok'] && !str_contains($bgPpBy[3]['detail'], 'لا توجد حفريات إسفلتية') && str_contains($bgPpBy[3]['detail'], '6,118.50')
+    && !$bgPpBy[6]['ok'] && str_contains($bgPpBy[6]['detail'], 'RN061-3') && str_contains(hReq($baseUrl . '/orders/4?tab=review', $bgAdm)['body'], 'مراجعة ما قبل الطباعة (§13) — <span class="num">3 / 6'),
+    'AG-5 #4: §13 on order 4 is no longer 6/6 — K-06 not verified (no excavation rows), V-11 names the 6,118.50 m asphalt excavation and the milling, D-09/V-35 names the open RN061-3 markers (' . json_encode(array_map(static fn(array $c): array => [$c['ok'], $c['detail']], $bgPp), JSON_UNESCAPED_UNICODE) . ')');
+
+assertTrue($bgTotals() === $bgTotals0, 'AG-5: no BOQ total of 4 / 74 / 172 / 173 changed (' . json_encode($bgTotals0) . ')');
+foreach (['wo_boq_items_archive', 'wo_materials_archive', 'wo_qty_calc_rows_archive', 'wo_trench_rows_archive', 'wo_site_answers_archive'] as $bgArch) {
+    $pdo->prepare("DELETE FROM {$bgArch} WHERE work_order_id = :id")->execute([':id' => $bgWo]);
+}
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $bgWo]);
+@unlink($bgAdm);
+echo "PASS [Suite BG - AG-5 HIGH findings]: one material unit (SAP document, else catalog) on every table; UDS summary keeps materials and works apart; V-35 on BOQ lines only; YSMS0H9 «I,OO» = 1 with no row shift or loss; one blocker count for badge / alerts / readiness / «اعتمد» / status label (order 4 no longer «جاهزة للاعتماد»); §13 and the review drawing table read the same state as the excavation tab; no total changed.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
     echo "=== ALL 30 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";

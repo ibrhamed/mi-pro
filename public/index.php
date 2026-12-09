@@ -2897,7 +2897,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/review/run$#', $routePa
 }
 
 // Task 7: Delegated Order Export Controller (/xlsx, /full-pack, /print, /form155, /certificate)
-if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks, $sapRepo)) {
+if (\MiPro\Http\OrderExportController::handle($routePath, $method, $woRepo, $boqRepo, $excelParser, $rulesEngine, $docRepo, $lifecycleRp, $trenchCalc, $sendXlsxDownload, $frameChecks, $sapRepo, $siteQService)) {
     exit;
 }
 
@@ -3015,10 +3015,11 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $catalog               = $catalogRepo->searchFast('', 40);
     $readinessGate         = RulesEngine::buildReadinessGate($order, $documents, $boqItems, $qtyRows, $materials);
     $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $calcTrenchRows, $materials);
-    $prePrintChecks        = SubmissionPackDataBuilder::prePrintChecklist($order, $boqItems, array_merge($materials, $sapMatched), $calcTrenchRows, $warnings);
-    $packageOrder          = SubmissionPackDataBuilder::packageOrderForType((string)($order['wo_type'] ?? ''));
     // RN-061 §5 (review H2 / M1): the frame markers come from the service only — templates show them, never compute them
     $frameChecksResult     = $frameChecks->evaluate($orderId);
+    // AG-5: §13 reads the same excavation rows and frame state as the excavation tab and the readiness box
+    $prePrintChecks        = SubmissionPackDataBuilder::prePrintChecklist($order, $boqItems, array_merge($materials, $sapMatched), $calcTrenchRows, $warnings, $frameChecksResult);
+    $packageOrder          = SubmissionPackDataBuilder::packageOrderForType((string)($order['wo_type'] ?? ''));
     // owner 2026-12-08 (task_reader_compare_mode.md step 2): the drawing reader's cache and the drawing vs BOQ comparison —
     // read only (DrawingCompare writes nothing); the quantities tab only shows them
     $readerCacheData       = (new DrawingReader($docRepo, $rootDir))->latest($order);

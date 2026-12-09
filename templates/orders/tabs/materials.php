@@ -45,9 +45,10 @@ use MiPro\TrenchCalcEngine;
                             <?php foreach ($frameMatRows as $mIdx => $mat): ?>
                                 <?php
                                 $mCode   = trim((string)($mat['material_code'] ?? ''));
-                                // group code + unit come from the owner's materials catalog by material code (never from the description)
+                                // group code from the owner's materials catalog by material code (never from the description);
+                                // AG-5: the unit from the ONE resolver (the SAP document's unit, else the catalog) — same as the tables below
                                 $cat      = MaterialCatalog::lookup($mCode);
-                                $dispUnit = $cat['unit'] ?? '—';
+                                $dispUnit = MaterialCatalog::unitOf($mat);
                                 $grpCode  = $cat['group_code'] ?? '—';
                                 // H3 (RN-061 §4): EXEC comes ONLY from drawing reader (horus-asbuilt-review/1), NEVER from SAP net_qty
                                 $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
@@ -143,7 +144,7 @@ use MiPro\TrenchCalcEngine;
                                                 <?= Security::csrfField() ?>
                                                 <input type="hidden" name="material_code" value="<?= Security::e((string)$rm['material_code']) ?>">
                                                 <input type="hidden" name="description" value="<?= Security::e((string)$rm['label']) ?>">
-                                                <input type="hidden" name="unit" value="<?= str_starts_with((string)$rm['boq_code'], '304') ? 'M' : 'KIT' ?>">
+                                                <input type="hidden" name="unit" value="<?= Security::e(MaterialCatalog::unitOf(['material_code' => (string)$rm['material_code'], 'unit' => str_starts_with((string)$rm['boq_code'], '304') ? 'M' : 'KIT'])) ?>">
                                                 <input type="hidden" name="disbursed_qty" value="<?= Security::e((string)$rm['expected_qty']) ?>">
                                                 <input type="hidden" name="returned_qty" value="0">
                                                 <input type="hidden" name="unit_cost" value="0">
@@ -279,7 +280,7 @@ use MiPro\TrenchCalcEngine;
                                 <tr>
                                     <td><span class="code"><?= Security::e((string)$mat['material_code']) ?></span></td>
                                     <td><?= Security::e((string)$mat['description']) ?></td>
-                                    <td><?= Security::e((string)$mat['unit']) ?></td>
+                                    <td><?= Security::e(MaterialCatalog::unitOf($mat)) ?></td>
                                     <td class="num"><?= Security::e((string)$mat['disbursed_qty']) ?></td>
                                     <td class="num"><?= Security::e((string)$mat['returned_qty']) ?></td>
                                     <td class="num"><strong><?= Security::e((string)$mat['net_qty']) ?></strong></td>
@@ -320,7 +321,7 @@ use MiPro\TrenchCalcEngine;
                                     <tr>
                                         <td><span class="code"><?= Security::e((string)$sm['material_code']) ?></span></td>
                                         <td><?= Security::e((string)$sm['description']) ?></td>
-                                        <td><?= Security::e((string)$sm['unit']) ?></td>
+                                        <td><?= Security::e(MaterialCatalog::unitOf($sm)) ?></td>
                                         <td class="num"><?= Security::e((string)$sm['disbursed_qty']) ?></td>
                                         <td class="num"><?= Security::e((string)$sm['returned_qty']) ?></td>
                                         <td class="num"><strong><?= Security::e((string)$sm['net_qty']) ?></strong></td>

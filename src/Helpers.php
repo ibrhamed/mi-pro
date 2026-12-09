@@ -140,10 +140,21 @@ final class Helpers
     }
 
     /**
+     * Label of an order status. `$openBlockers` = RulesEngine::approvalBlockers()['total'] of the order (AG-5): a stored
+     * «ready» status with blockers still open is shown as needing review, with the count — the label never says «جاهزة
+     * للاعتماد» while «اعتمد» is locked. Null = not known here (lists): the stored status as it is.
+     *
      * @return array{label:string,short:string,class:string}
      */
-    public static function statusMeta(?string $status): array
+    public static function statusMeta(?string $status, ?int $openBlockers = null): array
     {
+        if ($status === 'ready' && $openBlockers !== null && $openBlockers > 0) {
+            return [
+                'label' => 'تحتاج مراجعة — بقي ' . $openBlockers . ' مانع',
+                'short' => 'للمراجعة',
+                'class' => 'badge-review',
+            ];
+        }
         return match ($status) {
             'review' => [
                 'label' => 'تحتاج مراجعة',

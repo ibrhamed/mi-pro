@@ -91,7 +91,7 @@ use MiPro\Security;
                             <td><span class="code"><?= Security::e((string)$mv['wo_number']) ?></span></td>
                             <td><span class="code"><?= Security::e((string)$mv['material_code']) ?></span></td>
                             <td><?= Security::e((string)$mv['description']) ?></td>
-                            <td><?= Security::e((string)$mv['unit']) ?></td>
+                            <td><?= Security::e(\MiPro\MaterialCatalog::unitOf($mv)) ?></td>
                             <td class="num"><?= Security::e((string)$mv['disbursed_qty']) ?></td>
                             <td class="num"><?= Security::e((string)$mv['returned_qty']) ?></td>
                             <td class="num"><strong><?= Security::e((string)$mv['net_qty']) ?></strong></td>

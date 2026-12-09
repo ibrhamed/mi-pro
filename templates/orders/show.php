@@ -6,6 +6,7 @@ use MiPro\CalculationEngine;
 use MiPro\DocumentRepository;
 use MiPro\Helpers;
 use MiPro\LifecycleRepository;
+use MiPro\RulesEngine;
 use MiPro\Security;
 use MiPro\TrenchCalcEngine;
 
@@ -57,7 +58,6 @@ $orderId = (int)$order['id'];
 $currentStatus = (string)$order['status'];
 $isLocked = ($currentStatus === 'approved');
 $versionNo = (int)($order['version_no'] ?? 1);
-$statusMeta = Helpers::statusMeta($currentStatus);
 $readinessScore = (int)($order['readiness_score'] ?? 0);
 $contractorTotal = (float)($order['contractor_total'] ?? 0);
 $consultantTotal = (float)($order['consultant_total'] ?? 0);
@@ -87,18 +87,22 @@ require __DIR__ . '/partials/frame_checks.php';
 
 // tabs follow the work order (owner 2026-12-08): sources → quantities → statements → exceptions → the output forms
 $missing155 = count(array_filter($pre155Audit ?? [], static fn(array $c): bool => !empty($c['applicable']) && empty($c['ready'])));
+// AG-5: ONE blocker count for every screen of the order (tab badge, alerts card, readiness box, frame footer, status label)
+$blockerCount    = RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, is_array($frameChecks ?? null) ? $frameChecks : null);
+$approveBlockers = $blockerCount['total'];
+$statusBlockers  = $isLocked ? null : $approveBlockers; // read by the frame header too
+$statusMeta      = Helpers::statusMeta($currentStatus, $statusBlockers);
 $tabs = [
     'documents'   => ['title' => 'المستندات', 'count' => count($documents)],
     'quantities'  => ['title' => 'الحفريات', 'count' => count($trenchRows) + count($qtyRows)],
     'boq'         => ['title' => 'المقايسة', 'count' => count($boqItems)],
     'materials'   => ['title' => 'موازنة المواد', 'count' => count($materials) + count($sapMatched)],
-    'review'      => ['title' => 'المراجعة', 'count' => $errorCount + $warnCount], // RN-045: information is not counted as an exception
+    'review'      => ['title' => 'المراجعة', 'count' => $approveBlockers], // AG-5: the same blocker count as the readiness box / «اعتمد»
     // owner 2026-12-08: «شهادة المقايسة» merged into «المقايسة» (its OLAP row + «طباعة الشهادة» live in tabs/boq.php)
     'form155'     => ['title' => 'نموذج 155', 'count' => $missing155 > 0 ? $missing155 : null], // missing documents only
     'log'         => ['title' => 'التسليم والسجل', 'count' => null],
 ];
-$unansweredSiteCount = count(array_filter($siteQuestionsCatalog, static fn(array $q): bool => empty($q['answered']) && ($q['blocking'] ?? true)));
-$approveBlockers = $errorCount + count($unverifiedBoqItems) + $unansweredSiteCount;
+$unansweredSiteCount = $blockerCount['questions'];
 $packageOrder = $packageOrder ?? [];
 $prePrintChecks = $prePrintChecks ?? [];
 ?>
