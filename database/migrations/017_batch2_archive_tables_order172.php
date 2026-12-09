@@ -127,6 +127,11 @@ $near = static fn(?float $a, float $b): bool => $a !== null && abs($a - $b) <= M
 
 $pdo->beginTransaction();
 try {
+    // ---- 0. applied before? (the audit mark of the first real apply — never on --dry-run, which rolls back)
+    $am = $pdo->prepare("SELECT COUNT(*) FROM audit_events WHERE work_order_id = :id AND event_type = 'data.migration_017'");
+    $am->execute([':id' => M017_ORDER['id']]);
+    $appliedBefore = (int)$am->fetchColumn() > 0;
+
     // ---- 2. order 172: the order, the owner account, the catalog rows
     $o = $pdo->prepare('SELECT * FROM work_orders WHERE id = :id FOR UPDATE');
     $o->execute([':id' => M017_ORDER['id']]);
@@ -140,11 +145,11 @@ try {
         (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending') AS certified");
     $lk->execute([':a' => M017_ORDER['id'], ':b' => M017_ORDER['id']]);
     $lock = $lk->fetch(PDO::FETCH_ASSOC);
-    if ((string)$order['status'] === 'approved' || (int)$lock['versions'] > 0 || (int)$lock['certified'] > 0) {
+    if (!$appliedBefore && ((string)$order['status'] === 'approved' || (int)$lock['versions'] > 0 || (int)$lock['certified'] > 0)) {
         throw new RuntimeException('order ' . M017_ORDER['wo_number'] . ' is approved / has an approved version / is certified (locked: status '
             . $order['status'] . ', wo_versions ' . (int)$lock['versions'] . ', certified ' . (int)$lock['certified'] . ') — nothing written.');
     }
-    if (CatalogRepository::detectPriceYear($order) !== 2026) {
+    if (!$appliedBefore && CatalogRepository::detectPriceYear($order) !== 2026) {
         throw new RuntimeException('order ' . M017_ORDER['wo_number'] . ': price year is not 2026 — the spec prices do not apply.');
     }
     $ownerId = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
@@ -170,68 +175,79 @@ try {
     // ---- classify every step: before | already | mismatch (any mismatch = stop, nothing written)
     $states = [];
     $why = [];
-    foreach (M017_EDITS as $id => $e) {
-        $x = $row($id);
-        $c = $cat($e['ci']);
-        if ($x === null) {
-            $why[] = "#{$id}: الصف مش موجود على الأمر";
-            continue;
+    if ($appliedBefore) {
+        // 017 already applied here (its own audit mark data.migration_017 on the order): a re-run checks nothing of the
+        // order's current lines and writes nothing. Later decisions (020, 026…), the owner's own edits or an approval
+        // legitimately move them (batch 2 review: the tests re-run every migration and must not depend on the state of 172).
+        $states = ['applied' => 'already'];
+        $kinds = ['already'];
+        foreach (array_keys(M017_DECISIONS) as $dc) {
+            $states["decision:{$dc}"] = 'already';
         }
-        $samePrice = $p2($x['contractor_unit_price']) === $p2($c['contractor_price']) && $p2($x['consultant_unit_price']) === $p2($c['consultant_price'])
-            && (int)($x['contract_item_id'] ?? 0) === $e['ci'];
-        if (trim((string)$x['item_code']) !== $e['code'] || (string)$c['item_code'] !== $e['code'] || !$samePrice) {
-            $why[] = "#{$id}: الكود/السعر/ربط الكتالوج مش زي المواصفة (" . $x['item_code'] . ' ' . $x['contractor_unit_price'] . '/' . $x['consultant_unit_price'] . ' ci ' . ($x['contract_item_id'] ?? 'NULL') . ')';
-            continue;
-        }
-        // migration 026 (owner 2026-12-08) set a newer figure on a batch-2 row (3221: 62 → 64): a later decision on an
-        // applied step, never «before» again
-        if (str_starts_with((string)$x['source_ref'], 'owner_decision_drawing | was: ' . M017_SOURCE_REF)) {
-            $states["edit:{$id}"] = 'already';
-        } elseif (abs($q3($x['quantity']) - $e['before']) < 0.0005) {
-            $states["edit:{$id}"] = 'before';
-        } elseif (abs($q3($x['quantity']) - $e['after']) < 0.0005 && m017IsOwnerRef($x['source_ref'])) {
-            $states["edit:{$id}"] = 'already';
-        } else {
-            $why[] = "#{$id} ({$e['code']}): الكمية الحالية " . $q3($x['quantity']) . " مش {$e['before']} (قبل) ولا {$e['after']} (بعد بقرار المالك)";
-        }
-    }
-    $arch = new RowArchive($pdo);
-    $ax = $row(M017_ARCHIVE['id']);
-    if ($ax !== null) {
-        if (trim((string)$ax['item_code']) === M017_ARCHIVE['code'] && abs($q3($ax['quantity']) - M017_ARCHIVE['qty']) < 0.0005) {
-            $states['archive'] = 'before';
-        } else {
-            $why[] = '#' . M017_ARCHIVE['id'] . ': مش ' . M017_ARCHIVE['code'] . ' × ' . M017_ARCHIVE['qty'] . ' (' . $ax['item_code'] . ' × ' . $q3($ax['quantity']) . ')';
-        }
-    } elseif ($arch->isArchived('wo_boq_items', M017_ARCHIVE['id'], M017_ORDER['id'])) {
-        $states['archive'] = 'already';
     } else {
-        $why[] = '#' . M017_ARCHIVE['id'] . ': الصف مش موجود ومش في الأرشيف';
-    }
-    $addCat = $cat(M017_ADD['ci']);
-    if ((string)$addCat['item_code'] !== M017_ADD['code'] || $p2($addCat['contractor_price']) !== M017_ADD['contractor'] || $p2($addCat['consultant_price']) !== M017_ADD['consultant']) {
-        $why[] = 'ci ' . M017_ADD['ci'] . ': مش ' . M017_ADD['code'] . ' بسعر ' . M017_ADD['contractor'] . ' / ' . M017_ADD['consultant'] . ' (' . $addCat['item_code'] . ' ' . $addCat['contractor_price'] . '/' . $addCat['consultant_price'] . ')';
-    }
-    $addRows = $pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :c ORDER BY id');
-    $addRows->execute([':wo' => M017_ORDER['id'], ':c' => M017_ADD['code']]);
-    $addRows = $addRows->fetchAll(PDO::FETCH_ASSOC);
-    if ($addRows === []) {
-        $states['add'] = 'before';
-    } elseif (count($addRows) === 1 && m017IsOwnerRef($addRows[0]['source_ref']) && abs($q3($addRows[0]['quantity']) - M017_ADD['qty']) < 0.0005) {
-        $states['add'] = 'already';
-    } else {
-        $why[] = M017_ADD['code'] . ': موجود على الأمر من قبل (' . count($addRows) . ' صف) بغير قرار المالك';
-    }
-    $decStmt = $pdo->prepare('SELECT rule_code FROM wo_decisions WHERE work_order_id = :wo');
-    $decStmt->execute([':wo' => M017_ORDER['id']]);
-    $haveDec = array_flip(array_map('strtoupper', $decStmt->fetchAll(PDO::FETCH_COLUMN) ?: []));
-    foreach (array_keys(M017_DECISIONS) as $dc) {
-        $states["decision:{$dc}"] = isset($haveDec[$dc]) ? 'already' : 'before';
-    }
-    $dataStates = array_filter($states, static fn(string $k): bool => !str_starts_with($k, 'decision:'), ARRAY_FILTER_USE_KEY);
-    $kinds = array_values(array_unique($dataStates));
-    if ($why === [] && count($kinds) > 1) {
-        $why[] = 'حالة مختلطة: بعض الخطوات اتطبقت وبعضها لأ (' . json_encode($dataStates, JSON_UNESCAPED_UNICODE) . ')';
+        foreach (M017_EDITS as $id => $e) {
+            $x = $row($id);
+            $c = $cat($e['ci']);
+            if ($x === null) {
+                $why[] = "#{$id}: الصف مش موجود على الأمر";
+                continue;
+            }
+            $samePrice = $p2($x['contractor_unit_price']) === $p2($c['contractor_price']) && $p2($x['consultant_unit_price']) === $p2($c['consultant_price'])
+                && (int)($x['contract_item_id'] ?? 0) === $e['ci'];
+            if (trim((string)$x['item_code']) !== $e['code'] || (string)$c['item_code'] !== $e['code'] || !$samePrice) {
+                $why[] = "#{$id}: الكود/السعر/ربط الكتالوج مش زي المواصفة (" . $x['item_code'] . ' ' . $x['contractor_unit_price'] . '/' . $x['consultant_unit_price'] . ' ci ' . ($x['contract_item_id'] ?? 'NULL') . ')';
+                continue;
+            }
+            // migration 026 (owner 2026-12-08) set a newer figure on a batch-2 row (3221: 62 → 64): a later decision on an
+            // applied step, never «before» again
+            if (str_starts_with((string)$x['source_ref'], 'owner_decision_drawing | was: ' . M017_SOURCE_REF)) {
+                $states["edit:{$id}"] = 'already';
+            } elseif (abs($q3($x['quantity']) - $e['before']) < 0.0005) {
+                $states["edit:{$id}"] = 'before';
+            } elseif (abs($q3($x['quantity']) - $e['after']) < 0.0005 && m017IsOwnerRef($x['source_ref'])) {
+                $states["edit:{$id}"] = 'already';
+            } else {
+                $why[] = "#{$id} ({$e['code']}): الكمية الحالية " . $q3($x['quantity']) . " مش {$e['before']} (قبل) ولا {$e['after']} (بعد بقرار المالك)";
+            }
+        }
+        $arch = new RowArchive($pdo);
+        $ax = $row(M017_ARCHIVE['id']);
+        if ($ax !== null) {
+            if (trim((string)$ax['item_code']) === M017_ARCHIVE['code'] && abs($q3($ax['quantity']) - M017_ARCHIVE['qty']) < 0.0005) {
+                $states['archive'] = 'before';
+            } else {
+                $why[] = '#' . M017_ARCHIVE['id'] . ': مش ' . M017_ARCHIVE['code'] . ' × ' . M017_ARCHIVE['qty'] . ' (' . $ax['item_code'] . ' × ' . $q3($ax['quantity']) . ')';
+            }
+        } elseif ($arch->isArchived('wo_boq_items', M017_ARCHIVE['id'], M017_ORDER['id'])) {
+            $states['archive'] = 'already';
+        } else {
+            $why[] = '#' . M017_ARCHIVE['id'] . ': الصف مش موجود ومش في الأرشيف';
+        }
+        $addCat = $cat(M017_ADD['ci']);
+        if ((string)$addCat['item_code'] !== M017_ADD['code'] || $p2($addCat['contractor_price']) !== M017_ADD['contractor'] || $p2($addCat['consultant_price']) !== M017_ADD['consultant']) {
+            $why[] = 'ci ' . M017_ADD['ci'] . ': مش ' . M017_ADD['code'] . ' بسعر ' . M017_ADD['contractor'] . ' / ' . M017_ADD['consultant'] . ' (' . $addCat['item_code'] . ' ' . $addCat['contractor_price'] . '/' . $addCat['consultant_price'] . ')';
+        }
+        $addRows = $pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo AND item_code = :c ORDER BY id');
+        $addRows->execute([':wo' => M017_ORDER['id'], ':c' => M017_ADD['code']]);
+        $addRows = $addRows->fetchAll(PDO::FETCH_ASSOC);
+        if ($addRows === []) {
+            $states['add'] = 'before';
+        } elseif (count($addRows) === 1 && m017IsOwnerRef($addRows[0]['source_ref']) && abs($q3($addRows[0]['quantity']) - M017_ADD['qty']) < 0.0005) {
+            $states['add'] = 'already';
+        } else {
+            $why[] = M017_ADD['code'] . ': موجود على الأمر من قبل (' . count($addRows) . ' صف) بغير قرار المالك';
+        }
+        $decStmt = $pdo->prepare('SELECT rule_code FROM wo_decisions WHERE work_order_id = :wo');
+        $decStmt->execute([':wo' => M017_ORDER['id']]);
+        $haveDec = array_flip(array_map('strtoupper', $decStmt->fetchAll(PDO::FETCH_COLUMN) ?: []));
+        foreach (array_keys(M017_DECISIONS) as $dc) {
+            $states["decision:{$dc}"] = isset($haveDec[$dc]) ? 'already' : 'before';
+        }
+        $dataStates = array_filter($states, static fn(string $k): bool => !str_starts_with($k, 'decision:'), ARRAY_FILTER_USE_KEY);
+        $kinds = array_values(array_unique($dataStates));
+        if ($why === [] && count($kinds) > 1) {
+            $why[] = 'حالة مختلطة: بعض الخطوات اتطبقت وبعضها لأ (' . json_encode($dataStates, JSON_UNESCAPED_UNICODE) . ')';
+        }
     }
     if ($why !== []) {
         throw new RuntimeException('order ' . M017_ORDER['wo_number'] . ' is not in the state of the spec — nothing written: ' . implode(' | ', $why));
