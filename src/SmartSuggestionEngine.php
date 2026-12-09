@@ -91,6 +91,165 @@ final class SmartSuggestionEngine
         '1010301' => ['boq_code' => '305010301', 'label' => 'نهاية جهد منخفض (مجموعة 1010301)'],
     ];
 
+    /** The derivation of the supplementary-item rules (L1 / L2 / L3 / P1 / P2 / M2 / D1 / T2) from the approved certificates. */
+    public const SUPPLEMENTARY_RULES_SPEC = 'docs/supplementary_rules_derivation_2026-12-09.md';
+
+    /**
+     * Source of each derived supplementary rule (spec §2): what it was fitted on, n and fit. «مقترحة» = n ≥ 5 supporting
+     * orders, else «استرشادية». Every one is a suggestion only (suggest_only): never staged into the BOQ by itself.
+     *
+     * @var array<string, string>
+     */
+    public const SUPPLEMENTARY_RULE_SOURCES = [
+        'L1'   => '19 شهادة معتمدة (n=19، ملاءمة 18/19) — §3',
+        'L2'   => '19 شهادة معتمدة (البندين ظاهرين في 4/8 أوامر إسفلت صغيرة، ومساويين لـ 307040001 لما يظهروا) — §3',
+        'L3'   => '19 شهادة معتمدة + 252065378 (n=10، ملاءمة 9/10) — §3',
+        'S-05' => 'نسبة S-05 القديمة (بلا مرجع: L4 مفيش قاعدة، 3 نقاط متعارضة) — §3',
+        'P1'   => '19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4',
+        'P2'   => 'تصاريح المرفقات المقروءة (PERMITS: unique=) — مطابقة 14/16 أمر تدريب — §4',
+        'M2'   => '19 شهادة معتمدة + 252065378 / 262089911 / 252107706 / 252113059 (موجب 4/4، سالب n=1) — §5',
+        'D1'   => '19 شهادة معتمدة (7 أوامر عدادات: 5/7 بالظبط، و7/7 جوه سماحية المالك RN-019) — §6',
+        'T2'   => '242139214 (قيد المراجعة، n=1): 305020405 = 6 لـ 30 م كابل 1×50 — §8',
+    ];
+
+    /** Rule M2: the site question raised when the order has a 3-core MV cable and no tested-path count. */
+    public const MV_PATHS_QUESTION = 'عدد مسارات الكابل المتوسط المختبرة؟';
+
+    /** LV work-order types P1 applies to; MV-only types get no LV work permit (P1 = 0). 430 and others stay on Q-01. */
+    public const P1_LV_TYPES = ['401', '402', '801', '802', '804', '806'];
+    public const P1_MV_ONLY_TYPES = ['341', '444', '450', '460'];
+
+    /**
+     * Rule meta of a derived supplementary suggestion: id, status «مقترحة» / «استرشادية», formula and source.
+     *
+     * @return array{id:string, status:string, formula:string, source:string, stageable:bool}
+     */
+    public static function supplementaryRule(string $ruleId, string $status, string $formula, bool $stageable = false): array
+    {
+        return [
+            'id'        => $ruleId,
+            'status'    => $status,
+            'formula'   => $formula,
+            'source'    => (self::SUPPLEMENTARY_RULE_SOURCES[$ruleId] ?? '') . ' — ' . self::SUPPLEMENTARY_RULES_SPEC,
+            'stageable' => $stageable,
+        ];
+    }
+
+    /** The suggestion reason line of a rule meta: «[L1 · مقترحة] formula · المصدر: …». */
+    public static function supplementaryRuleNote(array $rule): string
+    {
+        return '[' . $rule['id'] . ' · ' . $rule['status'] . '] ' . $rule['formula'] . ' · المصدر: ' . $rule['source'];
+    }
+
+    /**
+     * The card fields of a rule meta: rule id / status / formula / source, and suggest_only — a derived supplementary
+     * rule is a suggestion only (auto-prepare never stages it, BoqPreparationService::stageable) unless the rule keeps
+     * the behaviour it had before the derivation (P2 on 402 / 430 / 441 / 460).
+     *
+     * @param array<string, mixed> $rule supplementaryRule() or []
+     * @return array{rule_id:?string, rule_status:?string, rule_formula:?string, rule_source:?string, suggest_only:bool}
+     */
+    public static function ruleFields(array $rule): array
+    {
+        return [
+            'rule_id'      => $rule['id'] ?? null,
+            'rule_status'  => $rule['status'] ?? null,
+            'rule_formula' => $rule['formula'] ?? null,
+            'rule_source'  => $rule['source'] ?? null,
+            'suggest_only' => $rule !== [] && empty($rule['stageable']),
+        ];
+    }
+
+    /**
+     * Rule T2 (spec §8): material 8121037 (1-core 15 kV elbow / straight termination 1×50) → 305020405, «استرشادية».
+     * The link itself comes from MATERIAL_TO_BOQ_MAP or material_item_links (migration 036); this only tags the card.
+     *
+     * @return array<string, mixed> rule meta, or [] for any other material / item
+     */
+    public static function elbowRule(string $normMaterialCode, string $itemCode, float $qty): array
+    {
+        if ($normMaterialCode !== '8121037' || $itemCode !== '305020405') {
+            return [];
+        }
+        return self::supplementaryRule('T2', 'استرشادية', "مادة 8121037 (كوع/نهاية آحادي 15 ك.ف) × {$qty} ← 305020405 = {$qty} (مش 305020407)");
+    }
+
+    /**
+     * Rule P1 (spec §4): the LV work permits 309010515 (2026: 308010515) from the order type and its trench surface.
+     * MV-only types 0; LV types: no trench 1, earth / tiles 2, asphalt 4 (type 402 with asphalt 5, «استرشادية»).
+     * NULL = P1 does not apply (430 / other types stay on Q-01; trench lines in the BOQ but no trench rows = surface
+     * unknown). P2 (the permits read from the documents) is applied by the caller and always wins.
+     *
+     * @param array<int, array<string, mixed>> $calcRows
+     * @param array<string, float|int> $boqCodes
+     * @return array{qty:float, status:string, formula:string, branch:string}|null
+     */
+    public static function permitsExpected(string $woType, array $calcRows, array $boqCodes): ?array
+    {
+        if (in_array($woType, self::P1_MV_ONLY_TYPES, true)) {
+            return ['qty' => 0.0, 'status' => 'مقترحة', 'formula' => "نوع {$woType} جهد متوسط بس ← مفيش تصريح عمل جهد منخفض (0)", 'branch' => 'mv_only'];
+        }
+        if (!in_array($woType, self::P1_LV_TYPES, true)) {
+            return null;
+        }
+        $asphaltM = 0.0;
+        $allM = 0.0;
+        foreach ($calcRows as $r) {
+            $len = max(0.0, (float)($r['length_m'] ?? 0));
+            $allM += $len;
+            if (str_contains((string)($r['street_layer'] ?? ''), 'إسفلت')) {
+                $asphaltM += $len;
+            }
+        }
+        if ($allM <= 0.0) {
+            foreach (array_keys($boqCodes) as $c) {
+                if (str_starts_with((string)$c, '301')) {
+                    return null; // excavation lines without trench rows: the surface is unknown
+                }
+            }
+            return ['qty' => 1.0, 'status' => 'مقترحة', 'formula' => "نوع {$woType} من غير حفر ← 1 تصريح", 'branch' => 'no_trench'];
+        }
+        if ($asphaltM <= 0.0) {
+            return ['qty' => 2.0, 'status' => 'مقترحة', 'formula' => 'حفر ترابي/بلاط من غير إسفلت (' . round($allM, 2) . ' م) ← 2 تصريح (حفر ومد + ردم)', 'branch' => 'earth'];
+        }
+        if ($woType === '402') {
+            return ['qty' => 5.0, 'status' => 'استرشادية', 'formula' => 'نوع 402 فيه حفر إسفلت (' . round($asphaltM, 2) . ' م) ← 5 تصاريح (الأساس 4 + فرع 402، n=1)', 'branch' => 'asphalt_402'];
+        }
+        return ['qty' => 4.0, 'status' => 'مقترحة', 'formula' => 'حفر فيه إسفلت (' . round($asphaltM, 2) . ' م) ← 4 تصاريح (حفر ومد، ردم، كشط، سفلتة)', 'branch' => 'asphalt'];
+    }
+
+    /**
+     * Rule D1 / RN-019 (spec §6): the wall PVC duct 505020002 (m) = new meter boxes (501010001..501010005) + relocated
+     * boxes (503010001 / 503010003) + cable loops. The loops are in no parsed field today (0 here; the engineer adds them
+     * in Q-06). The relocation branch is «استرشادية» (n=1). NULL = no box on the order.
+     *
+     * @param array<string, float|int> $boqCodes
+     * @return array{qty:float, new_boxes:float, relocated:float, loops:float, status:string, formula:string}|null
+     */
+    public static function wallDuctExpected(array $boqCodes, float $relocatedFromAnswers = 0.0): ?array
+    {
+        $new = 0.0;
+        foreach (['501010001', '501010002', '501010003', '501010004', '501010005'] as $c) {
+            $new += max(0.0, (float)($boqCodes[$c] ?? 0));
+        }
+        $reloc = max(0.0, (float)($boqCodes['503010001'] ?? 0)) + max(0.0, (float)($boqCodes['503010003'] ?? 0));
+        if ($reloc <= 0.0) {
+            $reloc = max(0.0, $relocatedFromAnswers);
+        }
+        if ($new + $reloc <= 0.0) {
+            return null;
+        }
+        $qty = round($new + $reloc, 3);
+        return [
+            'qty'       => $qty,
+            'new_boxes' => $new,
+            'relocated' => $reloc,
+            'loops'     => 0.0,
+            'status'    => $reloc > 0 ? 'استرشادية' : 'مقترحة',
+            'formula'   => "صناديق جديدة (501010001..005) {$new} + إزاحة (503010001/503010003) {$reloc} + لوبات 0 (مش في البيانات — زوّدها في Q-06 لو فيه) = {$qty} م",
+        ];
+    }
+
     /**
      * A distribution cabinet (mini-pillar) material description (upper-case) of the fiberglass type — base item
      * 307010102 (2021: 308010102) instead of the steel 307010101 (2021: 308010101). Shared by the suggestion engine and
@@ -615,8 +774,11 @@ final class SmartSuggestionEngine
         array $ocrResults
     ): array {
         $existingCodes = [];
+        $boqQtyByCode = []; // summed per code (the derived rules L1 / P1 / M2 / D1 read quantities)
         foreach ($boqItems as $b) {
-            $existingCodes[strtoupper(trim((string)$b['item_code']))] = (float)$b['quantity'];
+            $bCode = strtoupper(trim((string)$b['item_code']));
+            $existingCodes[$bCode] = (float)$b['quantity'];
+            $boqQtyByCode[$bCode] = ($boqQtyByCode[$bCode] ?? 0.0) + (float)$b['quantity'];
         }
 
         $orderId = (int)($order['id'] ?? 0);
@@ -656,11 +818,16 @@ final class SmartSuggestionEngine
             string $sourceTag,
             string $sourceId = 'S-01',
             string $tier = 'B',
-            string $sourceRefLink = ''
+            string $sourceRefLink = '',
+            array $rule = []
         ) use (&$candidates, $existingCodes, $typeStatsByCode): void {
             $code = strtoupper(trim($code));
             if ($qty <= 0 || isset($existingCodes[$code])) {
                 return;
+            }
+            if ($rule !== []) {
+                // a derived supplementary rule (spec 2026-12-09): its id, status, formula and source travel with the card
+                $reason .= ' · ' . self::supplementaryRuleNote($rule);
             }
             // Apply Learning Engine B->C auto-downgrade if flagged in type_stats (§7 #2)
             $effectiveTier = $tier;
@@ -680,8 +847,12 @@ final class SmartSuggestionEngine
                     'merged_sources'  => [$sourceId],
                     'confidence_tier' => $effectiveTier,
                     'source_ref_link' => $sourceRefLink !== '' ? $sourceRefLink : ('?tab=' . ($sourceTag === 'sap' ? 'materials' : ($sourceTag === 'ocr' ? 'documents' : 'quantities'))),
+                    'rule'            => $rule,
                 ];
             } else {
+                if ($candidates[$code]['rule'] === [] && $rule !== []) {
+                    $candidates[$code]['rule'] = $rule;
+                }
                 if (!in_array($sourceId, $candidates[$code]['merged_sources'], true)) {
                     // Merge from two distinct sources into 1 card & upgrade confidence tier by 1 (§4.4)
                     // Never upgrade to A unless one of the sources is already A (vector+formula)
@@ -723,6 +894,7 @@ final class SmartSuggestionEngine
         // -----------------------------------------------------------------
         $mvTermCountFromSap = 0.0;
         $hasMvCable = false;
+        $hasMv3Core = false; // M2: VLF / PD are billed only with a 3-core MV cable (304010201 / 304010202)
         $detectedMvSizes = [];
         $matLinkRepo = new MaterialLinkRepository($this->pdo);
         $rmuNet = 0.0; // ground-equipment earthing: one quantity for the whole order, added after the loop
@@ -759,11 +931,14 @@ final class SmartSuggestionEngine
                     if ($boqCode === '304010202' || $boqCode === '304010203') {
                         $hasMvCable = true;
                     }
+                    if ($boqCode === '304010201' || $boqCode === '304010202') {
+                        $hasMv3Core = true;
+                    }
                     if ($boqCode === '305020402' || $boqCode === '305020405' || $boqCode === '305020407') {
                         $mvTermCountFromSap += $qtyVal;
                     }
                     $lbl = trim((string)($dl['item_desc'] ?? '')) !== '' ? (string)$dl['item_desc'] : $boqCode;
-                    $addCandidate($boqCode, $qtyVal, 'ربط رسمي من قاعدة المواد (DB-1)', "مادة {$mcStr} × {$qtyVal} ← {$lbl} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials');
+                    $addCandidate($boqCode, $qtyVal, 'ربط رسمي من قاعدة المواد (DB-1)', "مادة {$mcStr} × {$qtyVal} ← {$lbl} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $qtyVal));
                 }
                 continue;
             }
@@ -780,10 +955,13 @@ final class SmartSuggestionEngine
                 if ($boqCode === '304010202' || $boqCode === '304010203') {
                     $hasMvCable = true;
                 }
+                if ($boqCode === '304010201' || $boqCode === '304010202') {
+                    $hasMv3Core = true;
+                }
                 if ($boqCode === '305020402' || $boqCode === '305020405') {
                     $mvTermCountFromSap += $net;
                 }
-                $addCandidate($boqCode, $net, 'ربط رسمي من كشف المواد (SAP)', "مادة {$mcStr} × {$net} ← {$mapEntry['label']} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials');
+                $addCandidate($boqCode, $net, 'ربط رسمي من كشف المواد (SAP)', "مادة {$mcStr} × {$net} ← {$mapEntry['label']} ({$boqCode})", 'sap', $srcId, 'B', '?tab=materials', self::elbowRule($normCode, $boqCode, $net));
                 continue;
             }
 
@@ -801,6 +979,9 @@ final class SmartSuggestionEngine
             if (str_contains($desc, 'CABLE') && (str_contains($desc, '15KV') || str_contains($desc, '13.8') || str_contains($desc, '33KV'))) {
                 $hasMvCable = true;
                 $cCode = (str_contains($desc, '500') || str_contains($desc, '300')) ? '304010202' : '304010201';
+                if (preg_match('/(?<![\dX])1\s*X\s*\d/', $desc) !== 1) {
+                    $hasMv3Core = true; // a «1X…» description is a single-core cable (M2: no VLF / PD)
+                }
                 $addCandidate($cCode, $net, 'مقترح بالوصف من المواد (SAP)', "مادة SAP ({$mcStr}): كابل ج.متوسط بصافي {$net}م", 'sap', 'S-01', 'B', '?tab=materials');
             } elseif (str_contains($desc, 'CABLE') && (str_contains($desc, '1KV') || str_contains($desc, '600V') || str_contains($desc, '4X') || str_contains($desc, '4C'))) {
                 if (!in_array($woType, ['401', '801'], true)) {
@@ -887,6 +1068,23 @@ final class SmartSuggestionEngine
             $addCandidate('102000003', 1.0, 'بند فني إضافي ملازم (S-06)', "رفع مساحي GIS للعداد لأمر النوع {$woType} (أكّد عدد العدادات)", 'rules', 'S-06', 'B', '?tab=boq');
         }
 
+        // S-13 / D1 (RN-019, spec §6): wall PVC duct 505020002 = new meter boxes + relocated boxes + loops — next to the
+        // meter bundle. Q-06 is the same item: answered «نعم» = the line is in the BOQ (excluded above); «لا» = no card.
+        $siteAnswers = [];
+        if ($orderId > 0) {
+            $saStmt = $this->pdo->prepare("SELECT question_key, answer, quantity FROM wo_site_answers WHERE work_order_id = :wo AND question_key IN ('Q-06', 'Q-14')");
+            $saStmt->execute([':wo' => $orderId]);
+            foreach ($saStmt->fetchAll() as $sa) {
+                $siteAnswers[(string)$sa['question_key']] = $sa;
+            }
+        }
+        $q14Reloc = ($siteAnswers['Q-14']['answer'] ?? '') === 'yes' ? (float)$siteAnswers['Q-14']['quantity'] : 0.0;
+        $duct = self::wallDuctExpected($boqQtyByCode, $q14Reloc);
+        if ($duct !== null && ($siteAnswers['Q-06']['answer'] ?? '') !== 'no') {
+            $addCandidate('505020002', $duct['qty'], 'ماسورة حماية الكابل على الجدار (S-13 · D1 / RN-019)', 'ماسورة PVC ≤3 بوصة على الجدار لكل صندوق عداد (سؤال الموقع Q-06)', 'rules', 'S-13',
+                $duct['status'] === 'مقترحة' ? 'B' : 'C', '?tab=boq', self::supplementaryRule('D1', $duct['status'], $duct['formula']));
+        }
+
         // -----------------------------------------------------------------
         // 2. AutoCAD Sketch OCR -> SP Joints, 9X5P Crossing Ducts (S-10: Class A), Balady Permits (S-07: Class A) & Lab Cert PDF (Class B)
         // -----------------------------------------------------------------
@@ -915,12 +1113,21 @@ final class SmartSuggestionEngine
         if ($crossingPipeM > 0) {
             $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (9X*P) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'A', '?tab=documents');
         }
-        if ($uniquePermits > 0 && in_array($woType, ['402', '430', '441', '460'], true)) {
-            // البند التعاقدي الصحيح: «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515)
-            // تصاريح بلدي للحفر ليست بالضرورة تصاريح عمل SEC ← فئة C (تأكيد بشري عبر سؤال الموقع Q-01)
-            $permitCode = $priceYear === 2021 ? '309010515' : '308010515';
-            if ($this->catalogRepo->findByCodeForYear($permitCode, $priceYear) !== null) {
-                $addCandidate($permitCode, (float)$uniquePermits, 'تصاريح مقروءة من المرفقات (S-07)', "تم رصد {$uniquePermits} تصريح فريد في مرفقات بلدي — تأكد أنها تصاريح عمل جهد منخفض صدرت وأُغلقت", 'ocr', 'S-07', 'C', '?tab=documents');
+        // S-07: البند التعاقدي «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515).
+        // P2 first (the permits read from the documents win); else P1 from the type and the trench surface (spec §4).
+        $permitCode = $priceYear === 2021 ? '309010515' : '308010515';
+        if (($uniquePermits > 0 || $woType !== '') && $this->catalogRepo->findByCodeForYear($permitCode, $priceYear) !== null) {
+            if ($uniquePermits > 0) {
+                // تصاريح بلدي للحفر ليست بالضرورة تصاريح عمل SEC ← فئة C (تأكيد بشري عبر سؤال الموقع Q-01). Staged by
+                // auto-prepare as before on 402 / 430 / 441 / 460 only; on the other types a suggestion only.
+                $addCandidate($permitCode, (float)$uniquePermits, 'تصاريح مقروءة من المرفقات (S-07)', "تم رصد {$uniquePermits} تصريح فريد في مرفقات بلدي — تأكد أنها تصاريح عمل جهد منخفض صدرت وأُغلقت", 'ocr', 'S-07', 'C', '?tab=documents',
+                    self::supplementaryRule('P2', 'مقترحة', "عدد أطقم التصاريح المقروءة من المرفقات = {$uniquePermits} (بيغلب P1)", in_array($woType, ['402', '430', '441', '460'], true)));
+            } else {
+                $p1 = self::permitsExpected($woType, $trenchRows, $boqQtyByCode);
+                if ($p1 !== null && $p1['qty'] > 0) {
+                    $addCandidate($permitCode, $p1['qty'], 'تصاريح العمل حسب النوع وسطح الحفر (S-07 · P1)', 'تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر (أكّد من التصاريح المغلقة — Q-01)', 'rules', 'S-07',
+                        $p1['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule('P1', $p1['status'], $p1['formula']));
+                }
             }
         }
         // Scanned Lab Certificate PDF direct extraction = Class B (verified document read)
@@ -931,49 +1138,55 @@ final class SmartSuggestionEngine
         // -----------------------------------------------------------------
         // 3. Contract-Year Specific MV Cable Tests (K-07 / S-03: 2026=310000020/23 vs 2021=311000016/18)
         // -----------------------------------------------------------------
-        $mvTermsInBoq = ($existingCodes['305020402'] ?? 0.0) + ($existingCodes['305020401'] ?? 0.0) + ($existingCodes['305020405'] ?? 0.0);
-        $effectiveTerms = $mvTermsInBoq > 0 ? $mvTermsInBoq : $mvTermCountFromSap;
-        $mvTestQty = $effectiveTerms >= 2 ? (float)max(1, (int)floor($effectiveTerms / 2)) : ($hasMvCable ? 1.0 : 0.0);
-        if ($mvTestQty > 0) {
-            $vlfCode = PricingService::resolveMvTestCodeForOrder($order, false);
-            $pdCode  = PricingService::resolveMvTestCodeForOrder($order, true);
-            $addCandidate($vlfCode, $mvTestQty, "اختبارات تشغيلية (S-03 · عقد {$priceYear})", "اختبار كابل ضغط متوسط VLF/موجات: {$mvTestQty} مسار (تأكد من محاضر الاختبار)", 'rules', 'S-03', 'B', '?tab=quantities');
-            $addCandidate($pdCode, $mvTestQty, "اختبارات تشغيلية (S-03 · عقد {$priceYear})", "اختبار التفريغ الجزئي PD لكابل الجهد المتوسط: {$mvTestQty} مسار (تأكد من التقرير)", 'rules', 'S-03', 'B', '?tab=quantities');
+        // M2 (spec §5): billed only with a 3-core MV cable (304010201 / 304010202) — never for the short 1-core cable with
+        // elbows — and PD = VLF. The count = the tested MV cable paths (K-07: wo_drawing_counts.mv_tests_count from the
+        // drawing), else the VLF / PD already on the order; never ceil(length / 500) (M1, 0/4) nor floor(terminations / 2)
+        // (0/4). No path count = a card with a blank quantity and the site question «عدد مسارات الكابل المتوسط المختبرة؟».
+        $vlfCode = PricingService::resolveMvTestCodeForOrder($order, false);
+        $pdCode  = PricingService::resolveMvTestCodeForOrder($order, true);
+        $has3Core = $hasMv3Core || (($boqQtyByCode['304010201'] ?? 0.0) + ($boqQtyByCode['304010202'] ?? 0.0)) > 0;
+        $mvQuestionCards = [];
+        if ($has3Core) {
+            $mvPaths = $orderId > 0 ? (int)((new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo))->getDrawingCounts($orderId)['mv_tests_count'] ?? 0) : 0;
+            $vlfInBoq = ($boqQtyByCode['311000016'] ?? 0.0) + ($boqQtyByCode['310000020'] ?? 0.0);
+            $pdInBoq = ($boqQtyByCode['311000018'] ?? 0.0) + ($boqQtyByCode['310000023'] ?? 0.0);
+            $mvTerms = ($boqQtyByCode['305020401'] ?? 0.0) + ($boqQtyByCode['305020402'] ?? 0.0) + ($boqQtyByCode['305020405'] ?? 0.0);
+            $mvTermsAny = $mvTerms > 0 ? $mvTerms : $mvTermCountFromSap;
+            $termsNote = $mvTermsAny > 0 ? " — النهايات ({$mvTermsAny}) مش أساس للعدد" : '';
+            $mvCount = null;
+            $mvFormula = '';
+            if ($mvPaths > 0) {
+                $mvCount = (float)$mvPaths;
+                $mvFormula = "كابل متوسط ثلاثي القلب ← VLF = PD = عدد المسارات المختبرة من الكروكي (K-07) = {$mvPaths}{$termsNote}";
+            } elseif ($vlfInBoq > 0 || $pdInBoq > 0) {
+                $mvCount = max($vlfInBoq, $pdInBoq);
+                $mvFormula = "PD = VLF: الموجود في المقايسة (VLF {$vlfInBoq} / PD {$pdInBoq}) ← {$mvCount}";
+            }
+            if ($mvCount !== null) {
+                $mvRule = self::supplementaryRule('M2', 'استرشادية', $mvFormula);
+                $addCandidate($vlfCode, $mvCount, "اختبارات تشغيلية (S-03 · M2 · عقد {$priceYear})", "اختبار كابل ضغط متوسط VLF/موجات: {$mvCount} مسار (تأكد من محاضر الاختبار)", 'rules', 'S-03', 'C', '?tab=quantities', $mvRule);
+                $addCandidate($pdCode, $mvCount, "اختبارات تشغيلية (S-03 · M2 · عقد {$priceYear})", "اختبار التفريغ الجزئي PD لكابل الجهد المتوسط: {$mvCount} مسار (تأكد من التقرير)", 'rules', 'S-03', 'C', '?tab=quantities', $mvRule);
+            } else {
+                foreach ([[$vlfCode, 'Q-02', 'اختبار كابل ضغط متوسط VLF/موجات'], [$pdCode, 'Q-04', 'اختبار التفريغ الجزئي PD']] as [$mqCode, $mqQ, $mqLbl]) {
+                    if (!isset($existingCodes[$mqCode])) {
+                        $mvQuestionCards[$mqCode] = [$mqQ, $mqLbl, self::supplementaryRule('M2', 'استرشادية',
+                            'كابل متوسط ثلاثي القلب ← VLF = PD = عدد المسارات المختبرة، ومفيش عدد من الكروكي (K-07) — الكمية فاضية لحد إجابة السؤال' . $termsNote)];
+                    }
+                }
+            }
         }
 
         // -----------------------------------------------------------------
-        // 4. S-05: Unreferenced Soil & Asphalt Lab Ratios -> Strictly Class C (Phase 0 Decision #4)
+        // 4. S-05: lab tests from the trench surface — rules L1 / L2 / L3 (TrenchCalcEngine::labTestsExpected, the one
+        //    formula; spec §3). A lab certificate read from the documents (LAB_CERT:, class B above) wins over it.
         // -----------------------------------------------------------------
-        $asphaltM = 0.0;
-        $tileM = 0.0;
-        $totalTrenchM = 0.0;
-        foreach ($trenchRows as $tr) {
-            $len = (float)($tr['length_m'] ?? 0);
-            $totalTrenchM += $len;
-            $ly = (string)($tr['street_layer'] ?? '');
-            if (str_contains($ly, 'إسفلت')) {
-                $asphaltM += $len;
-            } elseif ($ly === 'بلاط' || $ly === 'صبات') {
-                $tileM += $len;
+        $lab = TrenchCalcEngine::labTestsExpected($trenchRows, $boqQtyByCode);
+        foreach ($lab['items'] as $labCode => $li) {
+            if (isset($labCertItems[(string)$labCode])) {
+                continue;
             }
-        }
-        if ($totalTrenchM >= 50.0) {
-            $soilTests = (float)max(1, (int)ceil($totalTrenchM / 100.0));
-            $addCandidate('307010005', $soilTests, 'تقدير مختبر من طول الحفر (S-05 · فئة C بلا مرجع)', "تقدير أولي دك تربة (1/100م × " . round($totalTrenchM, 1) . "م = {$soilTests}) — بلا مرجع موثق؛ طابق مع شهادة المختبر", 'rules', 'S-05', 'C', '?tab=quantities');
-        }
-        if ($asphaltM >= 50.0) {
-            $asphaltTests = (float)max(1, (int)ceil($asphaltM / 400.0));
-            $addCandidate('307040001', $asphaltTests, 'تقدير مختبر من طول الحفر (S-05 · فئة C بلا مرجع)', "تقدير أولي قوالب إسفلت (1/400م × " . round($asphaltM, 1) . "م = {$asphaltTests}) — طابق مع شهادة المختبر", 'rules', 'S-05', 'C', '?tab=quantities');
-            $addCandidate('307020001', $asphaltTests, 'تقدير مختبر من طول الحفر (S-05 · فئة C بلا مرجع)', "تقييم رش MC1/RC2 ({$asphaltTests} موقع) — طابق مع شهادة المختبر", 'rules', 'S-05', 'C', '?tab=quantities');
-            if ($asphaltM >= 200.0) {
-                $marshallQty = (float)max(1, (int)ceil($asphaltM / 650.0));
-                $addCandidate('307040002', $marshallQty, 'تقدير مختبر فني إضافي (S-05 · فئة C)', "تعيين نسبة الإسفلت والتدرج الحبيبي ({$marshallQty} عينة)", 'rules', 'S-05', 'C', '?tab=quantities');
-                $addCandidate('307040003', $marshallQty, 'تقدير مختبر فني إضافي (S-05 · فئة C)', "اختبار مارشال للخلطة الإسفلتية ({$marshallQty} عينة)", 'rules', 'S-05', 'C', '?tab=quantities');
-            }
-        }
-        if ($tileM >= 10.0) {
-            $addCandidate('307020002', 1.0, 'تقدير مختبر فني إضافي (S-05 · فئة C)', 'تقييم بلاط الأرصفة والبردورات (طابق مع شهادة المختبر)', 'rules', 'S-05', 'C', '?tab=quantities');
-            $addCandidate('307030001', 1.0, 'تقدير مختبر فني إضافي (S-05 · فئة C)', 'اختبار هبوط الخرسانة لأعمال البلاط/الصبات', 'rules', 'S-05', 'C', '?tab=quantities');
+            $addCandidate((string)$labCode, (float)$li['qty'], "اختبارات المختبر من سطح الحفر (S-05 · {$li['rule']})", 'اختبار مختبر متوقع من أطوال الحفر (طابق مع شهادة المختبر)', 'rules', 'S-05',
+                $li['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule((string)$li['rule'], (string)$li['status'], (string)$li['formula']));
         }
 
         // -----------------------------------------------------------------
@@ -1083,7 +1296,41 @@ final class SmartSuggestionEngine
                 'source_ref_link'       => $cand['source_ref_link'],
                 'source_hash'           => $sourceHash,
                 'small_sample_badge'    => str_contains((string)$cand['category'], 'عينة صغيرة'),
-            ];
+            ] + self::ruleFields($cand['rule'] ?? []);
+        }
+
+        // M2: a 3-core MV cable without a tested-path count — the card carries a blank quantity and the site question;
+        // it is never applied with a quantity of 0 (applySuggestions skips it until the engineer types the count)
+        foreach ($mvQuestionCards as $mqCode => [$mqQ, $mqLbl, $mqRule]) {
+            $mqCodeStr = (string)$mqCode;
+            $resolved = $pricing->resolveItemForOrder($mqCodeStr, $order, "بند مقترح {$mqCodeStr}", 'EA');
+            $targetCode = $resolved['target_code'] !== '' ? $resolved['target_code'] : $mqCodeStr;
+            if (isset($existingCodes[$targetCode]) || isset($rejectedHashes[$targetCode . '|' . sha1('S-03|' . $targetCode . '|blank')])) {
+                continue;
+            }
+            $results[] = [
+                'key'                   => $targetCode,
+                'category'              => "اختبارات تشغيلية (S-03 · M2 · عقد {$priceYear})",
+                'item_code'             => $targetCode,
+                'description'           => $resolved['description'] ?? "بند مقترح {$targetCode}",
+                'unit'                  => $resolved['unit'] ?? 'EA',
+                'quantity'              => 0.0,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
+                'estimated_total'       => 0.0,
+                'reason'                => "{$mqLbl}: الكمية فاضية — سؤال الموقع {$mqQ}: " . self::MV_PATHS_QUESTION . ' · ' . self::supplementaryRuleNote($mqRule),
+                'source_tag'            => 'rules',
+                'source_id'             => 'S-03',
+                'merged_sources'        => ['S-03'],
+                'confidence_tier'       => 'C',
+                'confidence_score'      => self::TIER_SCORES['C'],
+                'priority_score'        => 0.0,
+                'source_ref_link'       => '?tab=review',
+                'source_hash'           => sha1('S-03|' . $targetCode . '|blank'),
+                'small_sample_badge'    => false,
+                'quantity_blank'        => true,
+                'site_question'         => ['q_id' => $mqQ, 'text' => self::MV_PATHS_QUESTION],
+            ] + self::ruleFields($mqRule);
         }
 
         usort($results, static function (array $a, array $b): int {
@@ -1123,6 +1370,9 @@ final class SmartSuggestionEngine
             $suggestedQty = (float)$s['quantity'];
             $isEdited = ($onlyCode !== null && $customQty !== null && $customQty > 0 && abs($customQty - $suggestedQty) > 0.001);
             $qty = ($onlyCode !== null && $customQty !== null && $customQty > 0) ? round($customQty, 3) : $suggestedQty;
+            if ($qty <= 0) {
+                continue; // a card with a blank quantity (M2 site question) is applied only with a typed quantity
+            }
             $resolved = $pricing->resolveItemForOrder($code, $order, (string)$s['description'], (string)$s['unit']);
             $cPrice = $resolved['contractor_price'];
             $sPrice = $resolved['consultant_price'];
@@ -1237,8 +1487,8 @@ final class SmartSuggestionEngine
         // 2. Build scenario-specific electrical, test, GIS & lab items (contract-year aware!)
         $vlfCode = $priceYear === 2021 ? '311000016' : '310000020';
         $pdCode  = $priceYear === 2021 ? '311000018' : '310000023';
-        $soilLabQty = max(1.0, (float)ceil($lengthM / 100.0));
-        $asphLabQty = in_array($layer, ['إسفلتي مصان', 'إسفلتي رئيسي / فرعي'], true) ? max(1.0, (float)ceil($lengthM / 250.0)) : 0.0;
+        // lab tests: the one formula L1 / L2 / L3 (TrenchCalcEngine::labTestsExpected) on the scenario's trench row
+        $scenarioLab = TrenchCalcEngine::labTestsExpected([['street_layer' => $layer, 'length_m' => $lengthM, 'tile_type' => $layer === 'بلاط' ? '306020003' : '']], []);
 
         /** @var array<int, array{0:string,1:float,2:string}> $itemsToAdd */
         $itemsToAdd = [];
@@ -1280,10 +1530,9 @@ final class SmartSuggestionEngine
             $itemsToAdd[] = ['305010101', (float)$lvCount, 'وصلة مستقيمة لإصلاح عطل ج.منخفض'];
         }
 
-        // Scaled Lab tests
-        $itemsToAdd[] = ['307010005', $soilLabQty, "اختبار دك تربة مقترح (1 اختبار / 100م من {$lengthM}م)"];
-        if ($asphLabQty > 0) {
-            $itemsToAdd[] = ['307040001', $asphLabQty, "اختبار دك إسفلت مقترح (1 اختبار / 250م)"];
+        // Lab tests from the trench surface (rules L1 / L2 / L3, with their status «مقترحة» / «استرشادية»)
+        foreach ($scenarioLab['items'] as $labCode => $li) {
+            $itemsToAdd[] = [(string)$labCode, (float)$li['qty'], self::supplementaryRuleNote(self::supplementaryRule((string)$li['rule'], (string)$li['status'], (string)$li['formula']))];
         }
 
         $existingCodes = [];

@@ -214,7 +214,18 @@ $tfSumLen = array_sum(array_column($tfGroups, 'length_m'));
             <?php if ($tfExcluded !== []): ?>
                 <tr class="no-print">
                     <td colspan="12" class="tf-section">
-                        <button type="button" class="tf-toggle" data-target="out" aria-expanded="false"><?= Security::e((string)count($tfExcluded)) ?> مقطع مش داخلين في الحساب ▾</button>
+                        <button type="button" class="tf-toggle" data-target="out" aria-expanded="false"><?php
+                            // owner 2026-12-09 «ليه بقي؟»: the button says why (duplicate copy / not Confirmed / reader doubt) and how long
+                            $tfWhy = [];
+                            $tfOutM = 0.0;
+                            foreach ($tfExcluded as $tfXid) {
+                                $tfOutM += (float)($tfById[$tfXid]['length_m'] ?? 0);
+                                $tfR = HorusReviewImporter::excludedReason($tfById[$tfXid]);
+                                $tfR = str_starts_with($tfR, 'مقطع مكرر') ? 'نسخة مكررة من مقطع محسوب' : $tfR;
+                                $tfWhy[$tfR] = ($tfWhy[$tfR] ?? 0) + 1;
+                            }
+                            $tfWhyText = implode('، ', array_map(static fn(string $k, int $v): string => $v . ' ' . $k, array_keys($tfWhy), $tfWhy));
+                            ?><?= Security::e((string)count($tfExcluded)) ?> مقطع مش داخلين في الحساب (<span dir="ltr"><?= Security::e(number_format($tfOutM, 1)) ?></span> م): <?= Security::e($tfWhyText) ?> ▾</button>
                     </td>
                 </tr>
                 <?= $tfSegmentRows($tfExcluded, 'out') ?>

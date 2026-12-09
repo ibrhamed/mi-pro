@@ -108,6 +108,19 @@ final class BoqPreparationService
     }
 
     /**
+     * The suggestions auto-prepare may stage by itself: never a derived supplementary rule (suggest_only — L1 / L2 / L3 /
+     * P1 / M2 / D1 / T2, docs/supplementary_rules_derivation_2026-12-09.md: «suggestions only, never auto-written») and
+     * never a card without a quantity (M2 site question). A person still applies them with one click.
+     *
+     * @param list<array<string, mixed>> $suggestions
+     * @return list<array<string, mixed>>
+     */
+    public static function stageable(array $suggestions): array
+    {
+        return array_values(array_filter($suggestions, static fn(array $s): bool => empty($s['suggest_only']) && (float)($s['quantity'] ?? 0) > 0));
+    }
+
+    /**
      * Drops every suggestion whose code is in $rejected (BoqRepository::rejectedSuggestionCodes, normalized codes).
      *
      * @param list<array<string, mixed>> $suggestions
@@ -321,6 +334,7 @@ final class BoqPreparationService
             // Owner rule 2026-12-08 (order 74, migrations 021 / 028): a suggestion archived from this order was
             // rejected — the automatic run never stages it again (a person can still add it on purpose).
             [$suggList, $smartRejected] = self::withoutRejected($suggList, $this->boqRepo->rejectedSuggestionCodes($workOrderId));
+            $suggList = self::stageable($suggList);
             if ($suggList !== []) {
                 $stRes = $this->smartEngine->applySuggestions(
                     $orderRow,

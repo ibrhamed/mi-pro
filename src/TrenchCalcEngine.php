@@ -1988,6 +1988,88 @@ final class TrenchCalcEngine
         ];
     }
 
+    /** L1: the longest asphalt trench of the 19 approved certificates (262006330) — the proven range of the small-order formula. */
+    public const LAB_SMALL_ASPHALT_MAX_M = 100.4;
+    /** L1: the longest non-asphalt trench of the 19 approved certificates (262005849, 116 m ترابي → one theoretical test). */
+    public const LAB_SOIL_PROVEN_MAX_M = 116.0;
+
+    /**
+     * Rules L1 / L2 / L3 (docs/supplementary_rules_derivation_2026-12-09.md §3, 19 approved certificates): the lab tests
+     * (307xxxxx) an order needs, from its calc trench rows (the asphalt / other surface lengths) and its BOQ codes (the
+     * ceramic tile supply 306020005). The ONE formula used by the suggestion S-05 and the scenario bundle
+     * (SmartSuggestionEngine) — no caller keeps its own ratios. A lab certificate read from the documents (LAB_CERT:,
+     * S-05 class B) still wins over this estimate in the suggestion engine.
+     *   - no trench: nothing;
+     *   - trench without asphalt (ترابي / بلاط / صبات): 307020003 = 1 (L1, «مقترحة» up to 116 m — the proven range);
+     *   - asphalt ≤ 100.4 m (L1, «مقترحة», 18/19): 307010005 = 2 (one site × two sub-base layers), 307020001 = 1,
+     *     307040001 = 1, and 307020002 = 1 only with a ceramic / mosaic tile supply (306020005);
+     *   - asphalt > 100.4 m (outside the proven range, «استرشادية»): 307010005 = 2 × ceil(asphalt / 200) (L3, 9/10);
+     *     307020001 / 307040001 keep the former ratio 1 / 400 m (L4: no rule fits the approved large orders — the lab
+     *     certificate decides);
+     *   - L2 («استرشادية», 4/8 small asphalt orders): 307040002 = 307040003 = 307040001 — a one-click line the lab confirms.
+     *
+     * @param array<int, array<string, mixed>> $calcRows calc trench rows (self::calcRows): street_layer, length_m, tile_type
+     * @param array<string, float|int> $boqCodes the order's BOQ quantities by item code
+     * @return array{asphalt_m:float, other_m:float, ceramic:bool, branch:string,
+     *   items:array<string, array{qty:float, rule:string, status:string, formula:string}>}
+     */
+    public static function labTestsExpected(array $calcRows, array $boqCodes): array
+    {
+        $asphaltM = 0.0;
+        $otherM = 0.0;
+        $ceramic = (float)($boqCodes['306020005'] ?? 0) > 0;
+        foreach ($calcRows as $r) {
+            $len = max(0.0, (float)($r['length_m'] ?? 0));
+            if (str_contains((string)($r['street_layer'] ?? ''), 'إسفلت')) {
+                $asphaltM += $len;
+            } else {
+                $otherM += $len;
+            }
+            if (trim((string)($r['tile_type'] ?? '')) === '306020005') {
+                $ceramic = true;
+            }
+        }
+        $asphaltM = round($asphaltM, 2);
+        $otherM = round($otherM, 2);
+        $items = [];
+        $add = static function (string $code, float $qty, string $rule, string $status, string $formula) use (&$items): void {
+            $items[$code] = ['qty' => $qty, 'rule' => $rule, 'status' => $status, 'formula' => $formula];
+        };
+        $sug = 'مقترحة';
+        $ind = 'استرشادية';
+        if ($asphaltM <= 0.0) {
+            if ($otherM <= 0.0) {
+                return ['asphalt_m' => 0.0, 'other_m' => 0.0, 'ceramic' => $ceramic, 'branch' => 'none', 'items' => []];
+            }
+            $inRange = $otherM <= self::LAB_SOIL_PROVEN_MAX_M;
+            $add('307020003', 1.0, 'L1', $inRange ? $sug : $ind, 'حفر من غير إسفلت (' . $otherM . ' م) ← 307020003 = 1 (الاختبار النظري للمواقع الترابية)'
+                . ($inRange ? '' : ' — أطول من المدى المثبت ' . self::LAB_SOIL_PROVEN_MAX_M . ' م'));
+            return ['asphalt_m' => 0.0, 'other_m' => $otherM, 'ceramic' => $ceramic, 'branch' => 'soil', 'items' => $items];
+        }
+        if ($asphaltM <= self::LAB_SMALL_ASPHALT_MAX_M) {
+            $branch = 'small_asphalt';
+            $add('307010005', 2.0, 'L1', $sug, 'حفر إسفلت ' . $asphaltM . ' م (≤ ' . self::LAB_SMALL_ASPHALT_MAX_M . ' م) ← دك تربة = موقع واحد × طبقتين = 2');
+            $add('307020001', 1.0, 'L1', $sug, 'حفر إسفلت ' . $asphaltM . ' م ← تقييم الرش = 1');
+            $add('307040001', 1.0, 'L1', $sug, 'حفر إسفلت ' . $asphaltM . ' م ← دك الإسفلت = 1');
+            if ($ceramic) {
+                $add('307020002', 1.0, 'L1', $sug, 'أمر فيه إسفلت + توريد بلاط سيراميك/موزايكو 306020005 ← تقييم البلاط = 1');
+            }
+        } else {
+            $branch = 'large_asphalt';
+            $compaction = 2.0 * (float)ceil($asphaltM / 200.0);
+            $add('307010005', $compaction, 'L3', $ind, 'حفر إسفلت ' . $asphaltM . ' م (أكبر من المدى المثبت ' . self::LAB_SMALL_ASPHALT_MAX_M . ' م) ← 2 × ceil(' . $asphaltM . ' / 200) = ' . $compaction);
+            $old = (float)max(1, (int)ceil($asphaltM / 400.0));
+            foreach (['307020001' => 'تقييم الرش', '307040001' => 'دك الإسفلت'] as $c => $lbl) {
+                $add((string)$c, $old, 'S-05', $ind, $lbl . ' بالنسبة القديمة 1 / 400 م × ' . $asphaltM . ' م = ' . $old . ' — L4: مفيش قاعدة مثبتة للأوامر الكبيرة، وشهادة المختبر بتحسم');
+            }
+        }
+        $asphTests = $items['307040001']['qty'];
+        foreach (['307040002' => 'نسبة الإسفلت', '307040003' => 'مارشال'] as $c => $lbl) {
+            $add((string)$c, $asphTests, 'L2', $ind, $lbl . ' = 307040001 (' . $asphTests . ') — بضغطة، والمختبر يأكد');
+        }
+        return ['asphalt_m' => $asphaltM, 'other_m' => $otherM, 'ceramic' => $ceramic, 'branch' => $branch, 'items' => $items];
+    }
+
     /** The explicit confirmation of the drawing-counts form (incident 2026-12-08 22:04:53, order 172, migration 033). */
     public const CONFIRM_ZERO_FIELD = 'confirm_zero_counts';
     public const CONFIRM_ZERO_LABEL = 'أيوه، صفّر الأعداد وأرشف البنود المرتبطة';
