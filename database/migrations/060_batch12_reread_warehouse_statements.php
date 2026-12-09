@@ -57,7 +57,7 @@ $allTotals = static fn(): array => array_map(static fn(array $t): array => [roun
 $whLike = static fn(string $t): bool => OcrService::parseWarehouseReportScreen($t) !== []
     || preg_match('/(?:موازن[ةه]\s*مواد|TOTAL\s+[89]\d{6})/u', $t) === 1;
 
-$r = ['state' => '', 'docs' => [], 'orders' => [], 'refused' => [], 'watch' => [], 'totals_changed' => []];
+$r = ['state' => '', 'docs' => [], 'orders' => [], 'refused' => [], 'refused_docs' => [], 'watch' => [], 'totals_changed' => []];
 $audit = new AuditLogger($pdo);
 $boqRepo = new BoqRepository($pdo);
 $docRepo = new DocumentRepository($pdo, $rootDir);
@@ -91,6 +91,13 @@ try {
             if (!in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'pdf'], true)) {
                 continue;
             }
+            $lockQ = $pdo->prepare("SELECT (w.status = 'approved') + (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = w.id)
+                + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = w.id AND collection_status <> 'pending') FROM work_orders w WHERE w.id = :id");
+            $lockQ->execute([':id' => (int)$o['work_order_id']]);
+            if ((int)$lockQ->fetchColumn() > 0) { // reviewer batch 12 M3: approved / locked = listed, nothing written
+                $r['refused_docs'][] = ['doc' => (int)$o['document_id'], 'wo' => (int)$o['work_order_id'], 'name' => (string)$o['original_name']];
+                continue;
+            }
             $path = $docRepo->getFilePath($o);
             $before = OcrService::parseWarehouseReportScreen($text);
             $entry = ['doc' => (int)$o['document_id'], 'wo' => (int)$o['work_order_id'], 'name' => (string)$o['original_name'],
@@ -111,6 +118,15 @@ try {
                      'rows' => count($entry['rows_after']), 'rows_ok' => $ok($entry['rows_after'])], M060_REASON);
             }
             $r['docs'][] = $entry;
+        }
+
+        // reviewer batch 12 M1: a statement whose file is there but gave no grid = the reader did not run (Python / PyMuPDF /
+        // Tesseract missing or failed). If no statement at all was read, nothing is written and the run fails (re-run it on a
+        // machine with the reader); one that failed among others is listed and keeps no grid block, so a re-run reads it again.
+        $withFile = array_filter($r['docs'], static fn(array $d): bool => $d['file']);
+        $readOk = array_filter($r['docs'], static fn(array $d): bool => $d['written']);
+        if ($withFile !== [] && $readOk === []) {
+            throw new RuntimeException(count($withFile) . ' warehouse statement(s) on disk and none read cell by cell — is Python + PyMuPDF + Tesseract installed? Nothing written.');
         }
 
         // ---- 2. the materials of those orders (the plan of auto-prepare / migration 035)
@@ -153,7 +169,7 @@ try {
             $entry['totals_after'] = $totals($wo);
             $r['orders'][] = $entry;
         }
-        $audit->log(null, 'data.migration_060', $ownerId, 'admin', null,
+        if ($readOk !== []) $audit->log(null, 'data.migration_060', $ownerId, 'admin', null,
             ['documents' => count(array_filter($r['docs'], static fn(array $d): bool => $d['written'])),
              'cells' => array_sum(array_map(static fn(array $e): int => $e['applied'], $r['orders'])),
              'refused' => array_column($r['refused'], 'wo_number')], M060_REASON);

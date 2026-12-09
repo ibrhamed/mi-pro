@@ -1451,7 +1451,7 @@ final class OcrService
         $byCode = self::warehouseGridRows($norm);
         $gridFaults = array_filter($byCode, static fn(array $g): bool => $g['check'] === 'fault');
         $byCode = array_diff_key($byCode, $gridFaults);
-        $fromGrid = array_fill_keys(array_keys($byCode), true);
+        $fromGrid = array_fill_keys(array_keys(array_filter($byCode, static fn(array $g): bool => $g['check'] === 'ok')), true); // reviewer batch 12 M2
         foreach (preg_split('/\r?\n/', $norm) ?: [] as $rawLine) {
             $line = trim($rawLine);
             if ($line === '' || str_starts_with($line, 'WHGRID|')) {
