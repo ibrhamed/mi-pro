@@ -5163,11 +5163,13 @@ echo "PASS [Suite J - Real SEC BOQ Preparation E2E]: Parsed real horus_master.cs
 // -------------------------------------------------------------------------
 // SUITE K: Lab Tests Certificate, Form 155, Official Certificate Parity & Quick Modal
 // -------------------------------------------------------------------------
+// The lab items 307010001-307050003 are 2021 items cancelled from the 2026 contract (decision file
+// docs/team_prices_2021_decision_2026-12-09.md ق1 / §3.3): the lab certificate is priced on a 2021-contract order.
 $pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026999999'")->execute();
 $labWoId = $woRepo->create([
     'wo_number'   => '2026999999',
     'wo_type'     => '460',
-    'contract_no' => '4400023690',
+    'contract_no' => '4400014765',
     'location'    => 'جدة — اختبار شهادة المختبر',
 ], $adminId);
 $labRes = $trench->addLabTestItems($labWoId, [
@@ -5176,7 +5178,7 @@ $labRes = $trench->addLabTestItems($labWoId, [
 ], $adminId);
 assertTrue($labRes['added'] === 2, 'addLabTestItems added 2 real SEC lab items');
 $labOrder = $woRepo->findById($labWoId);
-assertTrue(abs((float)$labOrder['contractor_total'] - 1648.0) < 0.01, 'Lab tests exact SEC total = 1648.00 SAR');
+assertTrue(abs((float)$labOrder['contractor_total'] - 1648.0) < 0.01 && (int)$labOrder['price_year'] === 2021, 'Lab tests exact SEC total on a 2021-contract order = 1648.00 SAR');
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $labWoId]);
 
 $admCk3 = tempnam(sys_get_temp_dir(), 'adm3_');
