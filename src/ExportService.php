@@ -156,7 +156,9 @@ final class ExportService
                 $planned ?? '—',
                 $exec ?? '—',
                 $var === null ? '—' : (($var['value'] > 0 ? '+' : '') . $var['value'] . ' ' . $var['label']),
-            ], $withIssued ? [(float)$m['disbursed_qty'], (float)$m['returned_qty'], (float)$m['net_qty']] : [], [
+            ], $withIssued ? (MaterialScreenFill::issuedEmpty($m) // ISSUED = the warehouse «المستخدم بالموقع» only
+                ? ['— ' . MaterialScreenFill::ISSUED_EMPTY_REASON, (float)$m['returned_qty'], '—']
+                : [(float)$m['disbursed_qty'], (float)$m['returned_qty'], (float)$m['net_qty']]) : [], [
                 $m['unit_cost'] === null ? 'ناقصة' : (float)$m['unit_cost'],
                 (string)($m['notes'] ?? '') . ($exec === null && (string)($m['exec_hint'] ?? '') !== '' ? ' · المنفذة: ' . $m['exec_hint'] : ''),
             ]);

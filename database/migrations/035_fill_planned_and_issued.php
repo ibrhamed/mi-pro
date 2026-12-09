@@ -6,15 +6,21 @@ declare(strict_types=1);
  * on the orders' EXISTING material rows from the screenshots already stored (wo_ocr_results of documents not deleted),
  * with the same plan as auto-prepare (MaterialScreenFill):
  *   - planned_qty ← the «الكمية الفعلية» column of the UDS screen «عرض موازنة المواد YSMS0H9», only where it is empty;
- *   - disbursed_qty (net_qty = disbursed − returned) ← the warehouse statement's «المستخدم بالموقع»; a code without a
- *     statement keeps the UDS «الكمية المصروفة» (read again per cell, AG-5 / M-2) — only on rows the system itself made
- *     from a screen (notes «مستخرج آلياً …»), or a UDS-estimate row with nothing disbursed. A row a person entered, a
- *     SAP sheet row, a reverse suggestion the owner clicked or an older migration's row is never changed (listed «kept»).
+ *   - disbursed_qty (net_qty = disbursed − returned) ← ONLY the warehouse statement's «المستخدم بالموقع» (owner 2026-12-09:
+ *     «لا ماياخدش المصروفه من uds لان العمود خاص بكمية المستودع»). A value in ISSUED whose provenance is a UDS document
+ *     (MaterialScreenFill::issuedSource: a row made from the YSMS0H9 screen, order 74's hydrated YSMS0H9 page, or a
+ *     materials-review export whose `uds_actual` column the SAP upload took as issued — decided by the stored file's
+ *     header, else by its document type / name) is replaced by the statement's value, or — no statement for the code —
+ *     moved out (ISSUED empty); the old row is archived first in full (wo_materials_archive, migration '035'), never
+ *     deleted. A `uds_actual` value becomes the row's PLANNED when that is empty. A row a person entered, a SAP sheet with
+ *     a real issued column, a reverse suggestion the owner clicked or a warehouse row is never moved (listed «kept»).
  * Not added here: a screen code that has no row on the order (listed; auto-prepare adds it).
  * Approved / locked orders (approved, an approved version, a certificate / collection) are refused (listed, unchanged).
  * When a change moves what the rules count (ExcelParserService::withPlannedEstimate: a new net, or a planned quantity on a
- * row with nothing disbursed), the order's totals are recalculated (BoqRepository::recalculateTotals) and its rules
- * evaluated; the report gives the totals before / after per order (and for 4 / 16 / 74 / 172 / 173 always).
+ * row with nothing disbursed — with ISSUED empty the rules count PLANNED), the order's totals are recalculated
+ * (BoqRepository::recalculateTotals) and its rules evaluated; the report gives the totals before / after per order (and
+ * for 4 / 16 / 74 / 172 / 173 always). The contractor / consultant total of EVERY order must stay the same: if one would
+ * change, nothing is written (rolled back, the order and its totals listed) — the dry-run reports it.
  * One transaction. Applied once (audit data.migration_035): a re-run writes nothing. --dry-run applies, measures and
  * rolls back. Writes docs/reports/migration035_<db>_<dryrun|apply>.md (every changed cell, before → after).
  * Usage: php database/migrations/035_fill_planned_and_issued.php [--dry-run]
@@ -27,6 +33,7 @@ use MiPro\AuditLogger;
 use MiPro\BoqRepository;
 use MiPro\CalculationEngine;
 use MiPro\Database;
+use MiPro\DocumentRepository;
 use MiPro\MaterialScreenFill;
 use MiPro\RulesEngine;
 
@@ -71,15 +78,20 @@ try {
         $r['watch'][$w] = ['before' => $totals($w), 'after' => null];
     }
 
+    $allTotals = static fn(): array => array_map(static fn(array $t): array => [round((float)$t['contractor_total'], 2), round((float)$t['consultant_total'], 2)],
+        array_column($pdo->query('SELECT id, contractor_total, consultant_total FROM work_orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC), null, 'id'));
+    $allBefore = $allTotals();
     if ($r['state'] === 'before') {
         $ownerId = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
         if ($ownerId <= 0) {
             throw new RuntimeException('no admin (owner) account.');
         }
-        $orderIds = $pdo->query('SELECT DISTINCT o.work_order_id FROM wo_ocr_results o
-            INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
-            INNER JOIN work_orders w ON w.id = o.work_order_id AND w.deleted_at IS NULL
-            ORDER BY o.work_order_id')->fetchAll(PDO::FETCH_COLUMN);
+        // every order with a stored screen or a material row (a UDS value in ISSUED needs no screen to be moved out)
+        $orderIds = $pdo->query('SELECT id FROM work_orders w WHERE w.deleted_at IS NULL AND (
+                EXISTS (SELECT 1 FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL WHERE o.work_order_id = w.id)
+                OR EXISTS (SELECT 1 FROM wo_materials m WHERE m.work_order_id = w.id))
+            ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+        $docRepo = new DocumentRepository($pdo, $rootDir);
         $ocrSt = $pdo->prepare('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
             WHERE o.work_order_id = :wo ORDER BY o.created_at DESC, o.id DESC');
         $matSt = $pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :wo ORDER BY id');
@@ -90,14 +102,15 @@ try {
         foreach (array_map('intval', $orderIds) as $wo) {
             $ocrSt->execute([':wo' => $wo]);
             $values = MaterialScreenFill::valuesByCode(MaterialScreenFill::screensFromOcr($ocrSt->fetchAll(PDO::FETCH_ASSOC)));
-            if ($values === []) {
+            $udsDocs = MaterialScreenFill::udsActualDocs($pdo, $docRepo, $wo);
+            $matSt->execute([':wo' => $wo]);
+            $plan = MaterialScreenFill::plan($matSt->fetchAll(PDO::FETCH_ASSOC), $values, $udsDocs);
+            if ($values === [] && $plan['updates'] === []) {
                 continue;
             }
-            $matSt->execute([':wo' => $wo]);
-            $plan = MaterialScreenFill::plan($matSt->fetchAll(PDO::FETCH_ASSOC), $values);
             $ordSt->execute([':id' => $wo]);
             $order = $ordSt->fetch(PDO::FETCH_ASSOC);
-            $entry = ['id' => $wo, 'wo_number' => (string)$order['wo_number'], 'plan' => $plan, 'applied' => 0, 'rules' => false,
+            $entry = ['id' => $wo, 'wo_number' => (string)$order['wo_number'], 'plan' => $plan, 'uds_docs' => $udsDocs, 'applied' => 0, 'rules' => false,
                 'totals_before' => null, 'totals_after' => null, 'net_before' => [], 'net_after' => []];
             if ($plan['updates'] !== []) {
                 $lkSt->execute([':a' => $wo, ':b' => $wo]);
@@ -107,7 +120,7 @@ try {
                 }
                 $entry['totals_before'] = $totals($wo);
                 $entry['net_before'] = $rulesNet($wo);
-                $entry['applied'] = MaterialScreenFill::applyUpdates($pdo, $wo, $plan['updates']);
+                $entry['applied'] = MaterialScreenFill::applyUpdates($pdo, $wo, $plan['updates'], $ownerId, '035');
                 if ($entry['applied'] !== count($plan['updates'])) {
                     throw new RuntimeException("order {$order['wo_number']}: " . count($plan['updates']) . " rows planned, {$entry['applied']} written — rolled back.");
                 }
@@ -135,7 +148,18 @@ try {
     foreach (M035_WATCH as $w) {
         $r['watch'][$w]['after'] = $totals($w);
     }
-
+    // no order's contractor / consultant total may change: listed, and an apply is refused (rolled back)
+    $r['totals_changed'] = [];
+    foreach ($allTotals() as $id => $t) {
+        if (($allBefore[$id] ?? null) !== $t) {
+            $r['totals_changed'][$id] = ['before' => $allBefore[$id] ?? null, 'after' => $t];
+        }
+    }
+    if (!$dryRun && $r['totals_changed'] !== []) {
+        $pdo->rollBack();
+        fwrite(STDERR, 'MIGRATION 035 REFUSED, rolled back: order totals would change: ' . json_encode($r['totals_changed']) . "\n");
+        exit(2);
+    }
     $dryRun ? $pdo->rollBack() : $pdo->commit();
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
@@ -158,25 +182,26 @@ if ($changedRows > 0 || !is_file($reportFile)) {
         '- السبب: «' . M035_REASON . '».',
         '- الحالة قبل التشغيل: ' . ($r['state'] === 'before' ? 'أول تشغيل' : 'متطبق من قبل (ولا تغيير)'),
         '- المصدر: نص الـ OCR المخزن لكل مستند مش محذوف (wo_ocr_results)، متقري تاني بنفس المحلل (OcrService::parseYsms0h9Screen / parseWarehouseReportScreen).',
-        '- القاعدة: PLANNED بيتملى بس لو فاضي؛ ISSUED بيتغير بس في الصفوف اللي النظام عملها من لقطة شاشة (أو صف مقايسة UDS مفيهوش صرف). أي صف مدخل من مستخدم أو SAP أو ترحيل قديم ما بيتلمسش.', ''];
+        '- القاعدة: PLANNED بيتملى بس لو فاضي. ISSUED = «المستخدم بالموقع» من بيان المستودع بس؛ أي قيمة في ISSUED مصدرها مستند UDS (لقطة YSMS0H9 «المصروفة»، أو عمود uds_actual في ملف مراجعة المواد) بتتأرشف (wo_materials_archive، migration 035) وبعدين بتتبدل ببيان المستودع أو بتفضى. أي صف مدخل من مستخدم أو SAP حقيقي أو بيان مستودع ما بيتلمسش.',
+        '- مستندات ملف مراجعة المواد اللي عمود الكمية فيها كان uds_actual: ' . (implode('، ', array_merge([], ...array_map(static fn(array $e): array => array_map(static fn($d, $how): string => "{$e['wo_number']} مستند #{$d} (" . ($how === 'header' ? 'من عناوين الملف' : 'من نوع / اسم المستند') . ')', array_keys($e['uds_docs']), $e['uds_docs']), array_merge($r['orders'], $r['refused'])))) ?: 'مفيش') . '.', ''];
     $L[] = '## الخلايا اللي اتغيرت (قبل ← بعد)';
     $L[] = '';
-    $L[] = '| الأمر | الصف | الكود | المصدر | العمود | قبل | بعد | يأثر على القواعد |';
-    $L[] = '|---|---:|---|---|---|---:|---:|---|';
+    $L[] = '| الأمر | الصف | الكود | الأصل / مصدر ISSUED | العمود | قبل | بعد | يأثر على القواعد | اتأرشف |';
+    $L[] = '|---|---:|---|---|---|---:|---:|---|---|';
     $any = false;
     foreach ($r['orders'] as $e) {
         foreach ($e['plan']['updates'] as $u) {
             foreach (['planned_qty', 'disbursed_qty', 'net_qty'] as $col) {
                 if (array_key_exists($col, $u['after'])) {
                     $any = true;
-                    $L[] = "| {$e['wo_number']} (#{$e['id']}) | {$u['id']} | {$u['code']} | {$u['origin']} | {$col} | {$q($u['before'][$col] ?? null)} | {$q($u['after'][$col])} | " . ($u['rules'] ? 'نعم' : 'لا') . ' |';
+                    $L[] = "| {$e['wo_number']} (#{$e['id']}) | {$u['id']} | {$u['code']} | {$u['origin']} / " . ($u['source'] ?? '—') . " | {$col} | {$q($u['before'][$col] ?? null)} | {$q($u['after'][$col])} | " . ($u['rules'] ? 'نعم' : 'لا') . ' | ' . (empty($u['archive']) ? '' : 'نعم') . ' |';
                 }
             }
-            $L[] = "| | | | | notes (+) | | " . $cell($u['notes']) . ' | |';
+            $L[] = "| | | | | notes (+) | | " . $cell($u['notes']) . ' | | |';
         }
     }
     if (!$any) {
-        $L[] = '| — | | | | | | | |';
+        $L[] = '| — | | | | | | | | |';
     }
     $L[] = '';
     $L[] = '## صافي القواعد لكل كود (ExcelParserService::withPlannedEstimate) قبل ← بعد — الأوامر اللي اتغيرت';
@@ -213,6 +238,31 @@ if ($changedRows > 0 || !is_file($reportFile)) {
         if (!isset($shown[$w])) {
             $L[] = "| #{$w} (ما اتغيرش) | لا | {$n2($t['before']['contractor'])} | {$n2($t['after']['contractor'])} | {$n2($t['before']['consultant'])} | {$n2($t['after']['consultant'])} |";
         }
+    }
+    $L[] = '';
+    $L[] = '## إجمالي أي أمر اتغير؟ (لازم يفضل زي ما هو)';
+    $L[] = '';
+    $L[] = $r['totals_changed'] === [] ? '- لا — إجمالي المقاول والاستشاري لكل أوامر القاعدة (' . count($allBefore) . ' أمر) زي ما هو.'
+        : implode("\n", array_map(static fn($id, array $t): string => "- **#{$id}: المقاول {$n2($t['before'][0] ?? 0)} → {$n2($t['after'][0])} · الاستشاري {$n2($t['before'][1] ?? 0)} → {$n2($t['after'][1])}** — التطبيق مرفوض", array_keys($r['totals_changed']), $r['totals_changed']));
+    $L[] = '';
+    $L[] = '## القيم اللي اتأرشفت واتشالت من ISSUED (مصدرها UDS مش بيان مستودع)';
+    $L[] = '';
+    $L[] = '| الأمر | الصف | الكود | مصدر القيمة القديمة | ISSUED قبل | ISSUED بعد | PLANNED بعد | السبب في الأرشيف |';
+    $L[] = '|---|---:|---|---|---:|---:|---:|---|';
+    $arch = false;
+    foreach ($r['orders'] as $e) {
+        foreach ($e['plan']['updates'] as $u) {
+            if (empty($u['archive'])) {
+                continue;
+            }
+            $arch = true;
+            $L[] = "| {$e['wo_number']} | {$u['id']} | {$u['code']} | {$u['source']} | {$q($u['before']['disbursed_qty'] ?? null)} | "
+                . (abs((float)($u['after']['disbursed_qty'] ?? 0)) < 0.0005 ? '— (فاضي)' : $q($u['after']['disbursed_qty'])) . ' | '
+                . $q(array_key_exists('planned_qty', $u['after']) ? $u['after']['planned_qty'] : ($u['planned_now'] ?? null)) . ' | ' . $cell((string)$u['archive']) . ' |';
+        }
+    }
+    if (!$arch) {
+        $L[] = '| — | | | | | | | |';
     }
     $L[] = '';
     $L[] = '## صفوف ما اتغيرتش (قيمة مدخلة من مصدر تاني)';

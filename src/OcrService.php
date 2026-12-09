@@ -389,11 +389,14 @@ final class OcrService
             foreach ($ysms as $ym) {
                 // AG-5: an unread quantity stays on its row, empty in the context and marked for review (never 0)
                 // UDS materials (2026-12-09): the context gains a 4th field, the «الكمية الفعلية» cell (empty = not read);
-                // a stored context with 3 fields still parses (ysmsContext)
+                // a stored context with 3 fields still parses (ysmsContext). Owner 2026-12-09: the 3rd field (the UDS
+                // «المصروفة») is NOT a warehouse quantity — nothing takes it as ISSUED (MaterialScreenFill: PLANNED ← the 4th
+                // field, ISSUED ← a warehouse statement only); it is kept for the OCR check and labelled as UDS here
                 $items[] = [
                     'code'    => 'YSMS0H9 مادة ' . $ym['material_code'],
-                    'qty'     => ($ym['qty'] === null ? 'الكمية ما اتقراتش — راجع' : (string)$ym['qty']) . ($ym['mat_group'] !== '' ? (' · مجموعة ' . $ym['mat_group']) : '')
-                        . ($ym['actual'] !== null ? (' · الفعلية ' . $ym['actual']) : ''),
+                    'qty'     => 'الفعلية (المخططة) ' . ($ym['actual'] === null ? 'ما اتقراتش — راجع' : (string)$ym['actual'])
+                        . ' · المصروفة UDS ' . ($ym['qty'] === null ? 'ما اتقراتش' : (string)$ym['qty'])
+                        . ($ym['mat_group'] !== '' ? (' · مجموعة ' . $ym['mat_group']) : ''),
                     'context' => "YSMS0H9: {$ym['material_code']}|{$ym['mat_group']}|" . ($ym['qty'] === null ? '' : (string)$ym['qty'])
                         . '|' . ($ym['actual'] === null ? '' : (string)$ym['actual']),
                 ];

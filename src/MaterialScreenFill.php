@@ -4,17 +4,20 @@ declare(strict_types=1);
 namespace MiPro;
 
 use PDO;
+use Throwable;
 
 /**
- * UDS materials (owner 2026-12-09): fills the materials tab from the two official screenshots of a work order.
+ * UDS materials (owner 2026-12-09): fills the materials tab from the official documents of a work order.
  *  - «الكمية المخططة / PLANNED» (wo_materials.planned_qty) ← the «الكمية الفعلية» column of the UDS screen
- *    «عرض موازنة المواد YSMS0H9»;
- *  - «كمية المستودع / ISSUED» (wo_materials.disbursed_qty) ← the «المستخدم بالموقع» column of the warehouse statement
- *    («تقرير موازنة مواد أمر عمل / بيان المستودع»); a code without a warehouse statement keeps the YSMS0H9 «الكمية
- *    المصروفة» (the behaviour before), so no order loses a quantity.
+ *    «عرض موازنة المواد YSMS0H9» (or the `uds_actual` column of the materials-review export);
+ *  - «كمية المستودع / ISSUED» (wo_materials.disbursed_qty) ← ONLY the «المستخدم بالموقع» column of a warehouse statement
+ *    («تقرير موازنة مواد أمر عمل / بيان المستودع»). Owner, 2026-12-09: «لا ماياخدش المصروفه من uds لان العمود خاص بكمية
+ *    المستودع» — the UDS «المصروفة» / «الفعلية» is never a warehouse quantity. No statement = ISSUED stays empty (stored 0,
+ *    shown «—» «لا يوجد بيان مستودع مرفق»); the rules then count the row's PLANNED (ExcelParserService::withPlannedEstimate).
  * One plan for both callers: BoqPreparationService::buildBoq (auto-prepare, new codes + existing rows) and migration 035
- * (existing rows of every order, from the OCR already stored). A value a person entered is never overwritten: only rows
- * the system itself made from a screen (notes mark them) get a new ISSUED; PLANNED is only filled when it is empty.
+ * (existing rows of every order). A value a person entered (or a SAP / warehouse source) is never overwritten: only a
+ * value whose provenance is a UDS document (issuedSource) is moved out of ISSUED — archived first (wo_materials_archive,
+ * RowArchive), never deleted. PLANNED is only filled when it is empty.
  */
 final class MaterialScreenFill
 {
@@ -22,10 +25,21 @@ final class MaterialScreenFill
     public const MARK_YSMS = 'مستخرج آلياً من لقطة شاشة YSMS0H9';
     public const MARK_WAREHOUSE = 'مستخرج آلياً من تقرير المستودع';
     public const MARK_UDS = 'مستورد تلقائياً من مقايسة UDS التقديرية';
+    /** Rows of order 74 hydrated from its YSMS0H9 disbursement page (audit order.hydrated_real_docs, 2026-12-06). */
+    public const MARK_YSMS_HYDRATED = 'صفحة صرفية YSMS0H9';
     /** Source notes written with each filled cell (%d = the document id). */
     public const NOTE_PLANNED = 'الكمية المخططة من عمود الكمية الفعلية — موازنة مواد UDS، مستند #%d';
+    public const NOTE_PLANNED_REVIEW = 'الكمية المخططة من عمود uds_actual (الكمية الفعلية) — ملف مراجعة المواد، مستند #%d';
     public const NOTE_ISSUED_WAREHOUSE = 'كمية المستودع من عمود المستخدم بالموقع — بيان المستودع، مستند #%d';
+    /** Never written any more (the UDS «المصروفة» is not a warehouse quantity); recognised as a UDS provenance. */
     public const NOTE_ISSUED_YSMS = 'كمية المستودع من عمود الكمية المصروفة — موازنة مواد UDS، مستند #%d';
+    /** Why ISSUED is empty (the cell shows «—» with this). */
+    public const ISSUED_EMPTY_REASON = 'لا يوجد بيان مستودع مرفق';
+    /** Note on a row whose UDS value was moved out of ISSUED (%s = old value, %s = its column). */
+    public const NOTE_ISSUED_MOVED = 'كمية المستودع فاضية: لا يوجد بيان مستودع مرفق — القيمة القديمة %s (%s) في أرشيف المواد';
+    /** Note on a UDS-sourced row whose ISSUED was already 0 (nothing to move): marks it empty. */
+    public const NOTE_ISSUED_NONE = 'كمية المستودع فاضية: لا يوجد بيان مستودع مرفق';
+    private const MOVED_PREFIX = 'كمية المستودع فاضية:';
 
     public static function norm(string $code): string
     {
@@ -35,6 +49,7 @@ final class MaterialScreenFill
     /**
      * The screens of an order, read from its OCR rows: the stored text is read again with the current parsers (so every
      * column is there); a row without text falls back to its stored item contexts (older contexts have no «الفعلية»).
+     * The YSMS0H9 «المصروفة» is kept as `disbursed` for the OCR sanity check only (valuesByCode), never as ISSUED.
      *
      * @param array<int, array<string, mixed>> $ocrRows wo_ocr_results rows (document_id, extracted_text, extracted_items_json)
      * @return array{ysms:list<array{code:string,group:string,disbursed:?float,actual:?float,doc:int}>,warehouse:list<array{code:string,used:float,issued:float,doc:int}>}
@@ -48,8 +63,6 @@ final class MaterialScreenFill
             $text = (string)($o['extracted_text'] ?? '');
             if (trim($text) !== '') {
                 foreach (OcrService::parseYsms0h9Screen($text) as $y) {
-                    // ISSUED from the screen = its «المصروفة» column (each cell checked on its own row: a column that
-                    // could not be placed is null = not read); no «المصروفة» header on the screen = the old one-block read (qty)
                     $ysms[] = ['code' => (string)$y['material_code'], 'group' => (string)$y['mat_group'],
                         'disbursed' => in_array('disbursed', $y['columns_found'] ?? [], true) ? $y['disbursed'] : $y['qty'],
                         'actual' => $y['actual'] ?? null, 'doc' => $doc];
@@ -75,7 +88,8 @@ final class MaterialScreenFill
      * One set of values per material code (codes in the order the screens list them). Two screens that disagree on a
      * value give no value for it (listed in `conflicts`), never one of the two. A warehouse «المستخدم بالموقع» larger than
      * every issued quantity known for that code (the statement's own «المصروف», the UDS «المصروفة» / «الفعلية») is an OCR
-     * misread: not used, listed in `conflicts`.
+     * misread: not used, listed in `conflicts`. `issued` = the warehouse «المستخدم بالموقع» only (null = no statement for
+     * the code); `unread` = the UDS «الفعلية» of a YSMS0H9 code was not read.
      *
      * @param array{ysms:list<array<string,mixed>>,warehouse:list<array<string,mixed>>} $screens
      * @return array<string, array{code:string,group:string,in_ysms:bool,unread:bool,planned:?float,planned_doc:?int,ysms_disbursed:?float,ysms_doc:?int,wh_used:?float,wh_issued:?float,wh_doc:?int,issued:?float,issued_src:?string,issued_doc:?int,conflicts:list<string>}>
@@ -126,11 +140,12 @@ final class MaterialScreenFill
             if (isset($ys[$n])) {
                 [$v['planned'], $v['planned_doc']] = $agree($ys[$n]['actual'], 'الكمية الفعلية (UDS)', $v['conflicts']);
                 [$v['ysms_disbursed'], $v['ysms_doc']] = $agree($ys[$n]['disbursed'], 'الكمية المصروفة (UDS)', $v['conflicts']);
-                $v['unread'] = $v['ysms_disbursed'] === null;
+                $v['unread'] = $v['planned'] === null;
             }
             if (isset($wh[$n])) {
                 [$v['wh_used'], $v['wh_doc']] = $agree($wh[$n]['used'], 'المستخدم بالموقع (المستودع)', $v['conflicts']);
                 [$v['wh_issued']] = $agree($wh[$n]['issued'], 'المصروف من الكهرباء (المستودع)', $v['conflicts']);
+                // OCR sanity only: the UDS quantities bound what the warehouse can say was used — never a fallback
                 $ceiling = max((float)($v['wh_issued'] ?? 0), (float)($v['ysms_disbursed'] ?? 0), (float)($v['planned'] ?? 0));
                 if ($v['wh_used'] !== null && $ceiling > 0 && $v['wh_used'] > $ceiling + 0.0005) {
                     $v['conflicts'][] = "المستخدم بالموقع {$v['wh_used']} (مستند #{$v['wh_doc']}) أكبر من كل كمية مصروفة معروفة ({$ceiling}) — قراءة OCR غلط، ما اتاخدتش";
@@ -139,8 +154,6 @@ final class MaterialScreenFill
             }
             if ($v['wh_used'] !== null) {
                 [$v['issued'], $v['issued_src'], $v['issued_doc']] = [$v['wh_used'], 'warehouse', $v['wh_doc']];
-            } elseif ($v['ysms_disbursed'] !== null) {
-                [$v['issued'], $v['issued_src'], $v['issued_doc']] = [$v['ysms_disbursed'], 'ysms', $v['ysms_doc']];
             }
         }
         unset($v);
@@ -166,20 +179,127 @@ final class MaterialScreenFill
         return 'user';
     }
 
+    /** The row's ISSUED came from a warehouse statement «المستخدم بالموقع» (its note says so). */
+    private static function hasWarehouseIssued(array $m): bool
+    {
+        return str_contains((string)($m['notes'] ?? ''), explode('%d', self::NOTE_ISSUED_WAREHOUSE)[0]);
+    }
+
     /**
-     * What the screens change on the order's existing material rows.
-     *  - PLANNED: filled when it is empty (any row — no form ever types it), from the UDS «الفعلية».
-     *  - ISSUED: a row the system made from a screen ('ysms' / 'warehouse') takes the warehouse «المستخدم بالموقع», else
-     *    the UDS «المصروفة»; a UDS-estimate row only while nothing was disbursed / returned on it; a 'user' row never
-     *    (a different screen value is listed in `kept`). net_qty = disbursed − returned, as everywhere.
+     * Provenance of the quantity stored in a row's ISSUED (disbursed_qty), when it is a UDS value and not a warehouse one:
+     *  - 'ysms': the YSMS0H9 «المصروفة» (a row auto-prepare made from the screen, order 74's hydrated disbursement page,
+     *    or a cell this class once filled with NOTE_ISSUED_YSMS);
+     *  - 'uds_actual': the UDS «الكمية الفعلية» imported through the SAP upload from a materials-review export
+     *    (`uds_actual` column; see udsActualDocs);
+     *  - null: a warehouse statement, a SAP / manual entry, a reverse suggestion — kept as it is.
+     *
+     * @param array<int, string> $udsActualDocs document id => how it was decided (udsActualDocs)
+     */
+    public static function issuedSource(array $m, array $udsActualDocs = []): ?string
+    {
+        if (self::hasWarehouseIssued($m)) {
+            return null;
+        }
+        $notes = (string)($m['notes'] ?? '');
+        if (str_contains($notes, self::MARK_YSMS) || str_contains($notes, self::MARK_YSMS_HYDRATED)
+            || str_contains($notes, explode('%d', self::NOTE_ISSUED_YSMS)[0])) {
+            return 'ysms';
+        }
+        $doc = (int)($m['document_id'] ?? 0);
+        if ($doc > 0 && isset($udsActualDocs[$doc])) {
+            return 'uds_actual';
+        }
+        return null;
+    }
+
+    /**
+     * The order's SAP-upload documents whose ISSUED column was really the UDS «الكمية الفعلية»: before 2026-12-09 the
+     * importer took a `uds_actual` / `actual` header as the issued quantity (FIX_PLAN P0-4). Decided by the stored file's
+     * header (the first quantity header the old mapping picked); a file that is not on disk is decided by its document type
+     * and name (a «materials-review» export = the UDS review sheet). Returns document id => 'header' | 'name'.
+     *
+     * @return array<int, string>
+     */
+    public static function udsActualDocs(PDO $pdo, DocumentRepository $docs, int $workOrderId): array
+    {
+        $oldIssued = ['issued', 'issued qty', 'issue qty', 'disbursed', 'disbursed qty', 'uds actual', 'actual', 'qty', 'quantity',
+            'warehouse qty', 'الكمية', 'الكمية المصروفة', 'مصروف', 'المصروف', 'كمية المستودع', 'الكمية المنصرفة'];
+        $st = $pdo->prepare("SELECT * FROM wo_documents WHERE work_order_id = :wo AND doc_type = 'sap_excel' AND deleted_at IS NULL");
+        $st->execute([':wo' => $workOrderId]);
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $d) {
+            $path = $docs->getFilePath($d);
+            $ext = strtolower(pathinfo((string)$d['stored_name'], PATHINFO_EXTENSION));
+            $rows = [];
+            if (is_file($path) && in_array($ext, ['csv', 'xlsx', 'xls'], true)) {
+                try {
+                    $rows = SimpleXlsx::readFile($path, $ext);
+                } catch (Throwable) {
+                    $rows = [];
+                }
+            }
+            if ($rows === []) {
+                if (preg_match('/materials[\s_-]*review/i', (string)$d['original_name']) === 1) {
+                    $out[(int)$d['id']] = 'name';
+                }
+                continue;
+            }
+            foreach (array_slice($rows, 0, 25) as $row) {
+                $first = null;
+                foreach ($row as $cell) {
+                    $h = ExcelParserService::normalizeHeader((string)$cell);
+                    if (in_array($h, $oldIssued, true)) {
+                        $first = $h;
+                        break;
+                    }
+                }
+                if ($first !== null) {
+                    if (in_array($first, ['uds actual', 'actual'], true)) {
+                        $out[(int)$d['id']] = 'header';
+                    }
+                    break;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * ISSUED is empty on this row: nothing stored (0 issued, 0 returned) and no warehouse statement behind it — a row the
+     * system made from a UDS document, or one whose UDS value was moved out. The cell shows «—» + ISSUED_EMPTY_REASON.
+     * A row a person typed (or a SAP sheet) with 0 keeps its 0.
+     */
+    public static function issuedEmpty(array $m): bool
+    {
+        if (abs((float)($m['disbursed_qty'] ?? 0)) >= 0.0005 || abs((float)($m['returned_qty'] ?? 0)) >= 0.0005) {
+            return false;
+        }
+        if (self::hasWarehouseIssued($m) || self::origin($m) === 'warehouse') {
+            return false;
+        }
+        if (str_contains((string)($m['notes'] ?? ''), self::MOVED_PREFIX)) {
+            return true;
+        }
+        return in_array(self::origin($m), ['ysms', 'uds'], true);
+    }
+
+    /**
+     * What the documents change on the order's existing material rows.
+     *  - PLANNED: filled when it is empty, from the UDS «الفعلية» on the screens; a row whose ISSUED held the UDS
+     *    «الفعلية» (materials-review `uds_actual`) gets that value as its PLANNED.
+     *  - ISSUED: the warehouse «المستخدم بالموقع» only. A row the system made from a screen, or whose ISSUED is a UDS
+     *    value (issuedSource), takes it; a UDS-estimate row only while nothing was disbursed / returned on it; any other
+     *    row never (a different statement value is listed in `kept`). A UDS value in ISSUED with no statement for the code
+     *    is moved out (ISSUED empty), the old row archived first (`archive` = the reason). net_qty = disbursed − returned.
      *  - `rules`: the change moves what the rules count (ExcelParserService::withPlannedEstimate): a new net, or a planned
      *    quantity on a row with nothing disbursed / returned (an estimate row counts its planned quantity).
      *
      * @param array<int, array<string, mixed>> $materials wo_materials rows of one order
      * @param array<string, array<string, mixed>> $values valuesByCode()
-     * @return array{updates:list<array{id:int,code:string,origin:string,before:array<string,mixed>,after:array<string,mixed>,notes:string,rules:bool}>,kept:list<array{id:int,code:string,why:string}>,missing:array<string,array<string,mixed>>,conflicts:array<string,list<string>>}
+     * @param array<int, string> $udsActualDocs udsActualDocs()
+     * @return array{updates:list<array{id:int,code:string,origin:string,source:?string,before:array<string,mixed>,after:array<string,mixed>,notes:string,rules:bool,archive:?string}>,kept:list<array{id:int,code:string,why:string}>,missing:array<string,array<string,mixed>>,conflicts:array<string,list<string>>}
      */
-    public static function plan(array $materials, array $values): array
+    public static function plan(array $materials, array $values, array $udsActualDocs = []): array
     {
         $byNorm = [];
         foreach ($materials as $m) {
@@ -192,67 +312,108 @@ final class MaterialScreenFill
             }
             if (!isset($byNorm[$n])) {
                 $res['missing'][$n] = $v;
-                continue;
             }
-            if (count($byNorm[$n]) > 1) {
-                foreach ($byNorm[$n] as $m) {
-                    $res['kept'][] = ['id' => (int)$m['id'], 'code' => (string)$m['material_code'], 'why' => 'الكود متكرر على الأمر (' . count($byNorm[$n]) . ' صفوف) — مش معروف أنهي صف'];
+        }
+        $srcLabel = ['ysms' => 'الكمية المصروفة UDS', 'uds_actual' => 'الكمية الفعلية UDS — ملف مراجعة المواد'];
+        foreach ($byNorm as $n => $rows) {
+            $v = $values[$n] ?? null;
+            $dup = count($rows) > 1;
+            if ($dup && $v !== null) {
+                foreach ($rows as $m) {
+                    $res['kept'][] = ['id' => (int)$m['id'], 'code' => (string)$m['material_code'], 'why' => 'الكود متكرر على الأمر (' . count($rows) . ' صفوف) — مش معروف أنهي صف ياخد قيم الشاشة'];
                 }
-                continue;
             }
-            $m = $byNorm[$n][0];
-            $origin = self::origin($m);
-            $disb = (float)$m['disbursed_qty'];
-            $ret = (float)$m['returned_qty'];
-            $before = [];
-            $after = [];
-            $notes = [];
-            if (($m['planned_qty'] ?? null) === null && $v['planned'] !== null) {
-                $before['planned_qty'] = null;
-                $after['planned_qty'] = $v['planned'];
-                $notes[] = sprintf(self::NOTE_PLANNED, (int)$v['planned_doc']);
-            }
-            if ($v['issued'] !== null && abs($v['issued'] - $disb) >= 0.0005) {
-                $may = in_array($origin, ['ysms', 'warehouse'], true) || ($origin === 'uds' && $disb == 0.0 && $ret == 0.0);
-                if ($may) {
+            foreach ($rows as $m) {
+                $origin = self::origin($m);
+                $source = self::issuedSource($m, $udsActualDocs);
+                $disb = (float)$m['disbursed_qty'];
+                $ret = (float)$m['returned_qty'];
+                $before = [];
+                $after = [];
+                $notes = [];
+                $archive = null;
+                $sv = $dup ? null : $v;
+                // PLANNED (empty only)
+                if (($m['planned_qty'] ?? null) === null) {
+                    if ($sv !== null && $sv['planned'] !== null) {
+                        $before['planned_qty'] = null;
+                        $after['planned_qty'] = $sv['planned'];
+                        $notes[] = sprintf(self::NOTE_PLANNED, (int)$sv['planned_doc']);
+                    } elseif ($source === 'uds_actual' && $disb > 0) {
+                        $before['planned_qty'] = null;
+                        $after['planned_qty'] = $disb;
+                        $notes[] = sprintf(self::NOTE_PLANNED_REVIEW, (int)$m['document_id']);
+                    }
+                }
+                // ISSUED (the warehouse «المستخدم بالموقع» only)
+                $wh = $sv['issued'] ?? null;
+                if ($wh !== null) {
+                    if (abs($wh - $disb) >= 0.0005) {
+                        $may = in_array($origin, ['ysms', 'warehouse'], true) || $source !== null || ($origin === 'uds' && $disb == 0.0 && $ret == 0.0);
+                        if ($may) {
+                            $before['disbursed_qty'] = $disb;
+                            $before['net_qty'] = (float)$m['net_qty'];
+                            $after['disbursed_qty'] = $wh;
+                            $after['net_qty'] = round($wh - $ret, 3);
+                            $notes[] = sprintf(self::NOTE_ISSUED_WAREHOUSE, (int)$sv['issued_doc']);
+                            if ($source !== null) {
+                                $archive = "كمية المستودع {$disb} كانت من {$srcLabel[$source]} — اتبدلت بالمستخدم بالموقع {$wh} من بيان المستودع (مستند #{$sv['issued_doc']}); الصف لسه موجود";
+                            }
+                        } else {
+                            $res['kept'][] = ['id' => (int)$m['id'], 'code' => (string)$m['material_code'],
+                                'why' => 'كمية المستودع ' . $disb . ' مدخلة من مصدر تاني (مستخدم / SAP / ترحيل) — بيان المستودع بيقول ' . $wh . ' (المستخدم بالموقع)؛ ما اتغيرتش'];
+                        }
+                    } elseif ($source !== null && !self::hasWarehouseIssued($m)) {
+                        // same number, but its provenance becomes the statement
+                        $notes[] = sprintf(self::NOTE_ISSUED_WAREHOUSE, (int)$sv['issued_doc']);
+                    }
+                } elseif ($source !== null && abs($disb) >= 0.0005) {
+                    // a UDS value in ISSUED and no warehouse statement for the code: ISSUED becomes empty, the value archived
                     $before['disbursed_qty'] = $disb;
                     $before['net_qty'] = (float)$m['net_qty'];
-                    $after['disbursed_qty'] = $v['issued'];
-                    $after['net_qty'] = round($v['issued'] - $ret, 3);
-                    $notes[] = sprintf($v['issued_src'] === 'warehouse' ? self::NOTE_ISSUED_WAREHOUSE : self::NOTE_ISSUED_YSMS, (int)$v['issued_doc']);
-                } else {
-                    $res['kept'][] = ['id' => (int)$m['id'], 'code' => (string)$m['material_code'],
-                        'why' => 'كمية المستودع ' . $disb . ' مدخلة من مصدر تاني (مستخدم / SAP / ترحيل) — الشاشة بتقول ' . $v['issued']
-                            . ($v['issued_src'] === 'warehouse' ? ' (المستخدم بالموقع)' : ' (المصروفة UDS)') . '؛ ما اتغيرتش'];
+                    $after['disbursed_qty'] = 0.0;
+                    $after['net_qty'] = round(0.0 - $ret, 3);
+                    $notes[] = sprintf(self::NOTE_ISSUED_MOVED, rtrim(rtrim(number_format($disb, 3, '.', ''), '0'), '.'), $srcLabel[$source]);
+                    $archive = "كمية المستودع {$disb} كانت من {$srcLabel[$source]} (مش من بيان المستودع) — اتشالت من ISSUED؛ الصف لسه موجود";
+                } elseif ($source !== null && abs($ret) < 0.0005 && !str_contains((string)($m['notes'] ?? ''), self::MOVED_PREFIX)) {
+                    // a UDS row with nothing in ISSUED: marked empty (shown «—»), nothing to archive
+                    $notes[] = self::NOTE_ISSUED_NONE;
                 }
-            }
-            if ($after === []) {
-                continue;
-            }
-            $newDisb = (float)($after['disbursed_qty'] ?? $disb);
-            $rules = isset($after['disbursed_qty']) || (isset($after['planned_qty']) && $after['planned_qty'] > 0 && $newDisb == 0.0 && $ret == 0.0);
-            $oldNotes = (string)($m['notes'] ?? '');
-            foreach ($notes as $nt) {
-                if (!str_contains($oldNotes, $nt)) {
-                    $oldNotes = trim($oldNotes . ' · ' . $nt, ' ·');
+                if ($after === [] && $notes === []) {
+                    continue;
                 }
+                $newDisb = (float)($after['disbursed_qty'] ?? $disb);
+                $rules = isset($after['disbursed_qty']) || (isset($after['planned_qty']) && $after['planned_qty'] > 0 && $newDisb == 0.0 && $ret == 0.0);
+                $oldNotes = (string)($m['notes'] ?? '');
+                foreach ($notes as $nt) {
+                    if (!str_contains($oldNotes, $nt)) {
+                        $oldNotes = trim($oldNotes . ' · ' . $nt, ' ·');
+                    }
+                }
+                if ($oldNotes === (string)($m['notes'] ?? '') && $after === []) {
+                    continue;
+                }
+                $before['notes'] = $m['notes'];
+                $after['notes'] = Helpers::strSub($oldNotes, 0, 500);
+                $res['updates'][] = ['id' => (int)$m['id'], 'code' => (string)$m['material_code'], 'origin' => $origin, 'source' => $source,
+                    'before' => $before, 'after' => $after, 'notes' => implode(' · ', $notes), 'rules' => $rules, 'archive' => $archive,
+                    'planned_now' => $m['planned_qty'] ?? null];
             }
-            $before['notes'] = $m['notes'];
-            $after['notes'] = Helpers::strSub($oldNotes, 0, 500);
-            $res['updates'][] = ['id' => (int)$m['id'], 'code' => (string)$m['material_code'], 'origin' => $origin,
-                'before' => $before, 'after' => $after, 'notes' => implode(' · ', $notes), 'rules' => $rules];
         }
         return $res;
     }
 
     /**
-     * Writes plan() updates (the caller holds the transaction). Returns the number of rows changed.
+     * Writes plan() updates (the caller holds the transaction): a row with `archive` is first copied in full into
+     * wo_materials_archive (RowArchive: reason, migration, who) — the old value is kept, never deleted. Returns the number
+     * of rows changed.
      *
      * @param list<array<string, mixed>> $updates
      */
-    public static function applyUpdates(PDO $pdo, int $workOrderId, array $updates): int
+    public static function applyUpdates(PDO $pdo, int $workOrderId, array $updates, ?int $userId = null, ?string $migration = null): int
     {
         $n = 0;
+        $archiver = new RowArchive($pdo);
         foreach ($updates as $u) {
             $set = [];
             $params = [':id' => (int)$u['id'], ':wo' => $workOrderId];
@@ -265,6 +426,9 @@ final class MaterialScreenFill
             }
             if ($set === []) {
                 continue;
+            }
+            if (!empty($u['archive'])) {
+                $archiver->archive('wo_materials', (int)$u['id'], $workOrderId, (string)$u['archive'], $userId, $migration);
             }
             $st = $pdo->prepare('UPDATE wo_materials SET ' . implode(', ', $set) . ' WHERE id = :id AND work_order_id = :wo');
             $st->execute($params);

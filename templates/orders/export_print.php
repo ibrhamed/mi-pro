@@ -166,7 +166,7 @@ $showIssued = (bool)($showIssued ?? false);
                             $dispUnit = MaterialCatalog::unitOf($mat); // AG-5: the one unit resolver (SAP document, else catalog)
                             $grpCode  = $cat['group_code'] ?? '—';
                             $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
-                            $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
+                            $issued  = !\MiPro\MaterialScreenFill::issuedEmpty($mat) && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
                             $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
                             $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
                             $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned);
@@ -185,7 +185,7 @@ $showIssued = (bool)($showIssued ?? false);
                                 <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
                                 <?php if ($showIssued): ?>
                                 <td class="num" style="text-align:center;">
-                                    <?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?>
+                                    <?= $issued !== null ? Security::e(number_format($issued, 2)) : '—<span class="form-hint" style="display:block; font-size:0.68rem;">' . Security::e(\MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) . '</span>' ?>
                                     <?php if ($retQty !== null && $retQty > 0): ?>
                                         <span class="form-hint" style="display:block; font-size:0.68rem;">مرتجع: <?= Security::e(number_format($retQty, 2)) ?><?= isset($mat['net_qty']) && $mat['net_qty'] !== '' ? ' · صافي: ' . Security::e(number_format((float)$mat['net_qty'], 2)) : '' ?></span>
                                     <?php endif; ?>

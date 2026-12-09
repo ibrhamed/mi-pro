@@ -211,8 +211,9 @@ final class BoqPreparationService
             $existingMatNorms[ltrim(strtoupper((string)$em['material_code']), '0')] = true;
         }
         // UDS materials (owner 2026-12-09, MaterialScreenFill): PLANNED ← the UDS «الكمية الفعلية», ISSUED (disbursed) ← the
-        // warehouse «المستخدم بالموقع» (no statement for the code = the UDS «المصروفة», as before); new codes are added,
-        // existing rows the system made from a screen are filled too (a value a person entered is never overwritten)
+        // warehouse «المستخدم بالموقع» ONLY («لا ماياخدش المصروفه من uds لان العمود خاص بكمية المستودع»): a code without a
+        // statement keeps ISSUED empty (0, shown «—»), the rules count its PLANNED. New codes are added; existing rows are
+        // filled too (a value a person entered is never overwritten; a UDS value found in ISSUED is archived, then moved out)
         $screenValues = MaterialScreenFill::valuesByCode(MaterialScreenFill::screensFromOcr($ocrResults));
         $ysmsImported = 0;
         foreach ($screenValues as $normMc => $sv) {
@@ -221,11 +222,11 @@ final class BoqPreparationService
             }
             $mc = $sv['code'];
             $mg = $sv['group'];
+            $issued = $sv['issued']; // the warehouse «المستخدم بالموقع», null = no statement for the code
             if ($sv['in_ysms']) {
-                // AG-5: an unread quantity = the OCR cell was not read — the row is kept (0, flagged for review), never dropped
-                $unread = $sv['issued'] === null;
-                $mq = $unread ? 0.0 : (float)$sv['issued'];
-                if (!($mq > 0 || $unread)) {
+                // AG-5: an unread «الفعلية» = the OCR cell was not read — the row is kept (flagged for review), never dropped
+                $unread = $sv['unread'];
+                if (!($unread || (float)$sv['planned'] > 0 || (float)$issued > 0)) {
                     continue;
                 }
                 $this->excelParser->addManualMaterial(
@@ -233,37 +234,36 @@ final class BoqPreparationService
                     $mc,
                     'مادة مستخرجة من شاشة YSMS0H9' . ($mg !== '' ? " (مجموعة {$mg})" : ''),
                     MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the screen has no unit column
-                    $mq,
+                    (float)($issued ?? 0.0),
                     0.0,
                     0.0,
-                    ($unread ? 'راجع: الكمية ما اتقراتش من لقطة YSMS0H9 (OCR) · ' : '')
+                    ($unread ? 'راجع: الكمية الفعلية ما اتقراتش من لقطة YSMS0H9 (OCR) · ' : '')
                     . MaterialScreenFill::MARK_YSMS . ($mg !== '' ? " · MAT_GROUP={$mg}" : '')
-                    . ($unread ? '' : ' · ' . sprintf($sv['issued_src'] === 'warehouse' ? MaterialScreenFill::NOTE_ISSUED_WAREHOUSE : MaterialScreenFill::NOTE_ISSUED_YSMS, (int)$sv['issued_doc']))
+                    . ($issued !== null ? ' · ' . sprintf(MaterialScreenFill::NOTE_ISSUED_WAREHOUSE, (int)$sv['issued_doc']) : '')
                 );
             } else {
-                $usedQ = (float)($sv['wh_used'] ?? 0);
-                $issQ  = (float)($sv['wh_issued'] ?? 0);
-                if (!($usedQ > 0 || $issQ > 0)) {
-                    continue;
+                if ($issued === null || $issued <= 0) {
+                    continue; // nothing used on site per the statement: no row (its «المصروف» is not ISSUED)
                 }
                 $this->excelParser->addManualMaterial(
                     $workOrderId,
                     $mc,
                     'مادة مستخرجة من تقرير موازنة المستودع',
                     MaterialCatalog::unitOf(['material_code' => $mc, 'unit' => 'EA']), // the report has no unit column
-                    $usedQ > 0 ? $usedQ : $issQ, // «كمية المستودع» = المستخدم بالموقع (owner 2026-12-09)
+                    (float)$issued, // «كمية المستودع» = المستخدم بالموقع (owner 2026-12-09)
                     0.0,
                     0.0,
-                    MaterialScreenFill::MARK_WAREHOUSE . " · منفذ={$usedQ} · مصروف={$issQ}"
-                    . ($usedQ > 0 ? ' · ' . sprintf(MaterialScreenFill::NOTE_ISSUED_WAREHOUSE, (int)$sv['wh_doc']) : '')
+                    MaterialScreenFill::MARK_WAREHOUSE . ' · منفذ=' . $issued . ' · مصروف=' . (float)($sv['wh_issued'] ?? 0)
+                    . ' · ' . sprintf(MaterialScreenFill::NOTE_ISSUED_WAREHOUSE, (int)$sv['wh_doc'])
                 );
             }
             $existingMatNorms[$normMc] = true;
             $ysmsImported++;
         }
-        // every row of a screen code (the new ones get their PLANNED here): fill what is empty / made by the system
-        $screenPlan = MaterialScreenFill::plan($this->excelParser->listMaterials($workOrderId), $screenValues);
-        $ysmsImported += MaterialScreenFill::applyUpdates($this->pdo, $workOrderId, $screenPlan['updates']);
+        // every row of the order (the new ones get their PLANNED here): fill what is empty, move a UDS value out of ISSUED
+        $screenPlan = MaterialScreenFill::plan($this->excelParser->listMaterials($workOrderId), $screenValues,
+            MaterialScreenFill::udsActualDocs($this->pdo, $this->docRepo, $workOrderId));
+        $ysmsImported += MaterialScreenFill::applyUpdates($this->pdo, $workOrderId, $screenPlan['updates'], $userId);
         if ($ysmsImported > 0) {
             $materials = $this->excelParser->listMaterials($workOrderId);
         }

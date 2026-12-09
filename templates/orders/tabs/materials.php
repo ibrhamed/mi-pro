@@ -67,7 +67,9 @@ use MiPro\TrenchCalcEngine;
                                 // EXEC = the surveyed BOQ quantity through the material keys (SmartSuggestionEngine::withMaterialExec —
                                 // never SAP net_qty, never a guess: no / ambiguous key = «—» with the reason); VAR = EXEC − PLANNED
                                 $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
-                                $issued  = isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
+                                // ISSUED = the warehouse «المستخدم بالموقع» only — no statement = empty «—» (never the UDS «المصروفة»)
+                                $issuedEmpty = \MiPro\MaterialScreenFill::issuedEmpty($mat);
+                                $issued  = !$issuedEmpty && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
                                 $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
                                 $execHint = (string)($mat['exec_hint'] ?? '');
                                 $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned);
@@ -86,7 +88,7 @@ use MiPro\TrenchCalcEngine;
                                     <td style="text-align:left; direction:ltr;"><?= Security::e((string)($mat['description'] ?? '—')) ?></td>
                                     <td class="<?= $cat === null ? 'rn061-cell-blue' : '' ?>" style="text-align:center;"><?= Security::e($dispUnit) ?></td>
                                     <td class="num" style="text-align:center;"><?= $planned !== null ? Security::e(number_format($planned, 2)) : '—' ?></td>
-                                    <td class="num rn061-col-issued" style="text-align:center; background:#F8FAFC;" title="من بيان المستودع (المستخدم بالموقع) / SAP — للقراءة فقط"><?= $issued !== null ? Security::e(number_format($issued, 2)) : '—' ?></td>
+                                    <td class="num rn061-col-issued" style="text-align:center; background:#F8FAFC;" title="من بيان المستودع (المستخدم بالموقع) — للقراءة فقط"><?php if ($issued !== null): ?><?= Security::e(number_format($issued, 2)) ?><?php else: ?>—<span class="rn061-cell-note"><?= Security::e(\MiPro\MaterialScreenFill::ISSUED_EMPTY_REASON) ?></span><?php endif; ?></td>
                                     <td class="num <?= Security::e($mMarkCls) ?>" style="text-align:center;" title="<?= Security::e($execHint) ?>">
                                         <?php if ($execVal !== null): ?>
                                             <strong><?= Security::e(number_format($execVal, 2)) ?></strong>
