@@ -96,6 +96,12 @@ final class NetworkRepository
             if ($old !== null && $old['archived_at'] === null) {
                 throw new NetworkConflict('المسار ده محفوظ من قبل');
             }
+            // re-review M2: one active route per place on the drawing (page + run id), whatever reading named its ends
+            $st = $this->pdo->prepare('SELECT id FROM wo_cable_routes WHERE work_order_id = ? AND document_sha = ? AND route_key LIKE ? AND archived_at IS NULL FOR UPDATE');
+            $st->execute([$woId, $sha, addcslashes(FeederLinks::routeSlot($key), '%_' . chr(92)) . '%']);
+            if ($st->fetchColumn() !== false) {
+                throw new NetworkConflict('المسار ده محفوظ من قبل من قراءة أقدم للمخطط؛ شيله الأول لو عايز تحفظه من جديد');
+            }
             $proposal = json_encode($run, JSON_UNESCAPED_UNICODE);
             if ($old === null) {
                 $this->pdo->prepare('INSERT INTO wo_cable_routes (work_order_id, document_sha, page, route_key, from_equipment, to_equipment, voltage, size,

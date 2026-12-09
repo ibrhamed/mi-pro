@@ -20,7 +20,6 @@ final class FeederLinks
 
     public const NOTE = 'طول المغذي من مقاطع المخطط المربوطة بيه: المقطع المشترك بيتحسب لكل مغذي بيعدّي فيه، والحفرية مرة واحدة. واللي مالوش ربط مؤكد «غير محسوم».';
 
-    /** A route's display name: «from ← to» (HORUS endLabel without the hash placeholders MI PRO never writes). */
     /**
      * The key a reader run is saved under (review H1 / M1): its page and run id (the id restarts on every page) and a short
      * signature of its ends, size and voltage, so a run renumbered by a later reading of the same drawing never takes the
@@ -34,12 +33,25 @@ final class FeederLinks
         return max(1, (int)($run['page'] ?? 1)) . ':' . trim((string)($run['id'] ?? '')) . ':' . substr(sha1(json_encode($sig, JSON_UNESCAPED_UNICODE)), 0, 10);
     }
 
-    /** A run end's equipment name to keep: none for an end the reader left without equipment (review L6). */
-    public static function endName(array $run, string $side): string
+    /**
+     * The run's place on the drawing, «page:run id:» (the start of its routeKey). One saved route per place (re-review M2):
+     * a later reading of the same drawing that names an end differently changes the signature, not the place, so the run
+     * is never offered again beside the route saved from the older reading.
+     */
+    public static function routeSlot(string $routeKey): string
     {
-        return ($run[$side . '_kind'] ?? null) === 'unknown' ? '' : trim((string)($run[$side] ?? ''));
+        $p = explode(':', $routeKey);
+        return count($p) >= 3 ? $p[0] . ':' . $p[1] . ':' : $routeKey;
     }
 
+    /** A run end's equipment name to keep: none for the reader's «no equipment» placeholder (review L6). */
+    public static function endName(array $run, string $side): string
+    {
+        $v = trim((string)($run[$side] ?? ''));
+        return $v === HorusReviewImporter::NO_EQUIPMENT ? '' : $v;
+    }
+
+    /** A route's display name: «from ← to» (HORUS endLabel without the hash placeholders MI PRO never writes). */
     public static function name(array $route): string
     {
         $end = static fn($v): string => trim((string)$v) === '' ? '؟' : trim((string)$v);

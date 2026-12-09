@@ -4047,9 +4047,9 @@ $p6Bad = $p6Link(2, ['not-a-reading' => 1]);
 // a segment of the same page whose cable count is not read is never linked (HORUS SourceRouteLinks)
 $p6Unread = array_values(array_filter((array)($p6H['data']['extraction']['observations'] ?? []), static fn($o): bool => is_array($o)
     && ($o['kind'] ?? '') === 'segment' && (int)($o['page'] ?? 0) === (int)($p6Run['page'] ?? 1) && ($o['state'] ?? '') !== 'excluded' && \MiPro\FeederLinks::cableCount($o) === null));
-$p6UnreadR = $p6Unread === [] ? ['code' => 422, 'body' => ''] : $p6Link(2, [(string)$p6Unread[0]['source_id'] => 1]);
-// another order's URL for this route (IDOR): refused, the links stay
-$p6Other = hReq($baseUrl . '/orders/4/network/routes/' . (int)($p6Row['id'] ?? 0) . '/links', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '2', 'links' => json_encode([$p6Ids[0] => 1])], [], 60);
+$p6UnreadR = $p6Unread === [] ? ['code' => 0, 'body' => ''] : $p6Link(2, [(string)$p6Unread[0]['source_id'] => 1]);
+// another order's URL for this route (IDOR; order 16 has a reading, so the route check itself answers): refused, the links stay
+$p6Other = hReq($baseUrl . '/orders/16/network/routes/' . (int)($p6Row['id'] ?? 0) . '/links', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '2', 'links' => json_encode([$p6Ids[0] => 1])], [], 60);
 $p6BadCsrf = hReq($p6Url, $a2Ck, ['_csrf_token' => 'x', 'version' => '2', 'links' => json_encode([$p6Ids[0] => 1])], [], 60);
 $p6OkJ = json_decode($p6Ok['body'], true) ?: [];
 $p6Links = $pdo->query('SELECT observation_id FROM wo_route_links WHERE archived_at IS NULL AND route_id = ' . (int)($p6Row['id'] ?? 0) . ' ORDER BY observation_id')->fetchAll(PDO::FETCH_COLUMN);
@@ -4057,8 +4057,8 @@ $p6Exp = $p6Ids;
 sort($p6Exp);
 assertTrue($p6Ok['code'] === 200 && ($p6OkJ['ok'] ?? false) === true && ($p6OkJ['version'] ?? null) === 2 && $p6Links === $p6Exp
     && $p6Stale['code'] === 409 && $p6Over['code'] === 422 && $p6Bad['code'] === 422 && $p6UnreadR['code'] === 422
-    && in_array($p6Other['code'], [404, 422], true) && $p6BadCsrf['code'] === 403,
-    'P6a links: 2 segments linked (version 2); a stale version 409; 2 cables of a 1-cable route 422; a segment not in the reading / with no cable count read 422; another order 404/422; bad CSRF 403 (' . json_encode([$p6Ok['code'], $p6Stale['code'], $p6Over['code'], $p6Bad['code'], $p6UnreadR['code'], $p6Other['code'], $p6BadCsrf['code'], count($p6Unread), $p6OkJ]) . ')');
+    && $p6Other['code'] === 422 && str_contains($p6Other['body'], 'مش موجود على الأمر ده') && $p6BadCsrf['code'] === 403,
+    'P6a links: 2 segments linked (version 2); a stale version 409; 2 cables of a 1-cable route 422; a segment not in the reading / with no cable count read 422; the route under order 16 422; bad CSRF 403 (' . json_encode([$p6Ok['code'], $p6Stale['code'], $p6Over['code'], $p6Bad['code'], $p6UnreadR['code'], $p6Other['code'], $p6BadCsrf['code'], count($p6Unread), $p6OkJ]) . ')');
 $p6Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
 assertTrue($p6Page['code'] === 200 && str_contains($p6Page['body'], 'id="network-feeders-table"') && str_contains($p6Page['body'], 'data-feeder="' . (int)($p6Row['id'] ?? 0) . '"')
     && str_contains($p6Page['body'], 'data-link-route="' . (int)($p6Row['id'] ?? 0) . '"') && str_contains($p6Page['body'], 'مربوط (2 مقطع)'),

@@ -317,6 +317,7 @@ $asphaltRuns = is_array($asphaltRuns ?? null) ? $asphaltRuns : ['segments' => 0,
                                                         <span class="badge badge-review"><?= Security::e(\MiPro\FeederLinks::UNRESOLVED) ?></span>
                                                     <?php endif; ?>
                                                     <?php if ((string)($nf['reason'] ?? '') !== ''): ?><span class="form-hint"><?= Security::e((string)$nf['reason']) ?></span><?php endif; ?>
+                                                    <?php if (!empty($nfR['older_reading'])): ?><span class="form-hint">اتحفظ من قراءة أقدم للمخطط، وأطرافه بتتقري دلوقتي بشكل تاني</span><?php endif; ?>
                                                 </td>
                                                 <td class="num"><?= Security::e((string)($nf['length'] ?? '—')) ?></td>
                                                 <td class="num"><?= Security::e((string)($nf['cable_length'] ?? '—')) ?></td>

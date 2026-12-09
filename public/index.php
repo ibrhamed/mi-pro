@@ -2001,7 +2001,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
     } catch (\PDOException $e) {
         // review M5: two people on the same route / segment at once (deadlock, lock wait, duplicate key) -> 409; never raw SQL
         error_log('network routes: ' . $e->getMessage());
-        $netLock = in_array((string)$e->getCode(), ['40001', '23000', 'HY000'], true) && preg_match('/1213|1205|1062/', $e->getMessage());
+        $netLock = in_array((int)($e->errorInfo[1] ?? 0), [1213, 1205, 1062], true);   // deadlock, lock wait, duplicate key
         $netFail($netLock ? 'حد تاني بيعدّل نفس المسار دلوقتي؛ حدّث الصفحة وجرّب تاني' : 'حصل خطأ في الحفظ، ومفيش حاجة اتغيرت', $netLock ? 409 : 500);
     } catch (\RuntimeException $e) {
         $netFail($e->getMessage(), 422);
@@ -3525,18 +3525,28 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     }
     // HORUS port P6a: the saved feeder routes of this drawing, their linked segments and the reader's runs not saved yet
     $networkFeeders        = null;
+    $nfRepo                = null;
     if (($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) && is_array($readerCacheData['network_summary']['runs'] ?? null)) {
         $nfSha = (string)($horusLatest['data']['source_sha'] ?? '');
         $nfRepo = new \MiPro\NetworkRepository($pdo);
     }
-    if (isset($nfRepo) && $nfRepo->tableExists()) {
+    if ($nfRepo !== null && $nfRepo->tableExists()) {
         $nfRoutes = $nfRepo->routes((int)$order['id'], $nfSha);
         $nfLinks = $nfRepo->links(array_column($nfRoutes, 'id'));
-        $nfSaved = array_flip(array_map('strval', array_column($nfRoutes, 'route_key')));
+        $nfSaved = array_flip(array_map(static fn($k): string => \MiPro\FeederLinks::routeSlot((string)$k), array_column($nfRoutes, 'route_key')));
+        $nfNow = [];
+        foreach ((array)$readerCacheData['network_summary']['runs'] as $r) {
+            if (is_array($r) && trim((string)($r['id'] ?? '')) !== '') {
+                $nfNow[\MiPro\FeederLinks::routeKey($r)] = true;
+            }
+        }
+        foreach ($nfRoutes as $i => $r) {   // saved from an older reading of this drawing whose ends read differently now
+            $nfRoutes[$i]['older_reading'] = !isset($nfNow[(string)$r['route_key']]);
+        }
         $networkFeeders = \MiPro\FeederLinks::feeders($nfRoutes, $nfLinks, (array)($horusLatest['data']['extraction']['observations'] ?? [])) + [
             'proposed' => array_values(array_filter(array_map(static fn($r) => is_array($r) && trim((string)($r['id'] ?? '')) !== ''
                 ? $r + ['route_key' => \MiPro\FeederLinks::routeKey($r)] : null, (array)$readerCacheData['network_summary']['runs']),
-                static fn($r): bool => is_array($r) && !isset($nfSaved[$r['route_key']]))),
+                static fn($r): bool => is_array($r) && !isset($nfSaved[\MiPro\FeederLinks::routeSlot($r['route_key'])]))),
             'links' => $nfLinks, 'routes' => $nfRoutes];
     }
     $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);

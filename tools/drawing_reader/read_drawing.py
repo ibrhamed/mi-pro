@@ -122,7 +122,9 @@ INVENTORY_REACH = 1.0  # pt, as the pillar check (RN-047: < 1.0)
 # station number of the title block) is that substation's symbol, not a cabinet. As xc.equipment_inventory names a symbol
 # (nearest name, none when the second is within 2 pt), but measured edge to edge: the frame is small and the name sits next
 # to it. The name must classify as a substation by this reader's own rule (classify_end_kind).
-INVENTORY_NAME_REACH = 10.0  # pt, edge of the word to edge of the box (the name sits beside a small frame)
+# Measured on the 31 sketches on this machine: the six frames named this way sit 2.4..9.96 pt from their station name,
+# and no unnamed frame has a substation word between 10 and 238 pt; 15 pt keeps a margin on both sides.
+INVENTORY_NAME_REACH = 15.0  # pt, edge of the word to edge of the box (the name sits beside a small frame)
 
 
 def _rect_gap(a, b) -> float:
