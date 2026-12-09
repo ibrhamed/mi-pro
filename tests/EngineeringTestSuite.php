@@ -5220,6 +5220,67 @@ assertTrue($wo74Log['code'] === 200 && $wo74Boq['code'] === 200 && $wo74One && !
 echo "PASS [Suite K - Lab Tests, Form 155, Certificate & Quick Modal]: Lab pricing (1,648.00 SAR), Form 155, Certificate parity ({$expectedGrand} SAR), WO 252065378 (2,576,651.26 SAR), and Quick Create Modal verified.\n";
 
 // -------------------------------------------------------------------------
+// SUITE K2: the cancelled 2021 lab items on a 2026-contract order (decision ق1, docs/team_prices_2021_decision_2026-12-09.md)
+// — addLabTestItems refuses them; migration 063's reading (CatalogRepository::cancelled2021LinesPlan) archives only the
+// lines of a 2026 order that is not approved / locked, leaves a 2021 order alone, and holds a line the owner entered or
+// decided (manual / owner_decision…) unless the decision names it. Test orders only (created here, removed at the end).
+// -------------------------------------------------------------------------
+$k2Nums = ['2026999990', '2026999991', '2026999992', '2026999993'];
+$k2Clean = static function () use ($pdo, $k2Nums): void {
+    $in = "'" . implode("','", $k2Nums) . "'";
+    $pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id IN (SELECT id FROM work_orders WHERE wo_number IN ({$in}))");
+    $pdo->exec("DELETE FROM work_orders WHERE wo_number IN ({$in})");
+};
+$k2Clean();
+$k2Mk = static fn(string $wo, string $contract): int => $woRepo->create(['wo_number' => $wo, 'wo_type' => '460', 'contract_no' => $contract, 'location' => 'جدة — اختبار بنود 2021 الملغية'], $adminId);
+$k2Line = static function (int $woId, string $code, string $source, ?string $ref) use ($pdo, $adminId): int {
+    $pdo->prepare("INSERT INTO wo_boq_items (work_order_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price, source, source_ref, created_by)
+        VALUES (:wo, :c, 'اختبار K2', 'EA', 1.000, 100.00, 0, :s, :r, :u)")->execute([':wo' => $woId, ':c' => $code, ':s' => $source, ':r' => $ref, ':u' => $adminId]);
+    return (int)$pdo->lastInsertId();
+};
+// (a) addLabTestItems on a 2026-contract order: refused, nothing added
+$k2Lab26 = $k2Mk('2026999990', '4400023690');
+$k2Msg = '';
+try {
+    $trench->addLabTestItems($k2Lab26, ['lab_307010005' => '10', 'lab_307040003' => '2'], $adminId);
+} catch (\InvalidArgumentException $e) {
+    $k2Msg = $e->getMessage();
+}
+$k2LabRows = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = ' . $k2Lab26)->fetchColumn();
+assertTrue(str_contains($k2Msg, 'ملغية من عقد 2026') && $k2LabRows === 0, 'K2 (a): addLabTestItems on a 2026-contract order refuses the 2021 lab items and adds none (' . $k2Msg . ')');
+// (b) / (d): a 2026 order with a rules line (archived), a manual line and an owner_decision line (held); a 2021 order untouched
+$k2Rules = $k2Line($k2Lab26, '307010005', 'rules', 'S-05 اختبار');
+$k2Manual = $k2Line($k2Lab26, '307010001', 'manual', 'اختبار K2 يدوي');
+$k2Owner = $k2Line($k2Lab26, '307020001', 'rules', 'owner_decision_k2_test');
+$k2O21 = $k2Mk('2026999991', '4400014765');
+$k2L21 = $k2Line($k2O21, '307010005', 'rules', 'S-05 اختبار');
+$k2Plan = $catRepo->cancelled2021LinesPlan();
+$k2Ids = static fn(array $p, int $wo): array => array_map(static fn(array $b): int => (int)$b['id'], $p['orders'][$wo]['lines'] ?? []);
+$k2Held = static fn(array $p, int $wo): array => array_values(array_map(static fn(array $h): int => $h['id'], array_filter($p['held'], static fn(array $h): bool => $h['order'] === $wo)));
+assertTrue(!isset($k2Plan['orders'][$k2O21]) && $k2Held($k2Plan, $k2O21) === [] && !array_filter($k2Plan['refused'], static fn(string $w): bool => str_contains($w, '2026999991')),
+    'K2 (b): 063 leaves a 2021-contract order with the same codes untouched (not archived, not held, not refused)');
+assertTrue($k2Ids($k2Plan, $k2Lab26) === [$k2Rules] && $k2Held($k2Plan, $k2Lab26) === [$k2Manual, $k2Owner]
+    && str_contains(implode(' ', array_column(array_filter($k2Plan['held'], static fn(array $h): bool => $h['order'] === $k2Lab26), 'reason')), 'source = manual'),
+    'K2 (d): 063 archives the rules line and HOLDS the manual and owner_decision lines with their reason (' . json_encode([$k2Ids($k2Plan, $k2Lab26), $k2Held($k2Plan, $k2Lab26)]) . ')');
+$k2Named = $catRepo->cancelled2021LinesPlan([$k2Lab26 => [$k2Manual]]);
+assertTrue($k2Ids($k2Named, $k2Lab26) === [$k2Rules, $k2Manual] && $k2Held($k2Named, $k2Lab26) === [$k2Owner],
+    'K2 (d): a manual line the decision names (like 3244 on 172) is archived; the unnamed owner_decision line stays held');
+// (c) an approved 2026 order in the set → refused (the migration writes nothing at all)
+$k2Appr = $k2Mk('2026999992', '4400023690');
+$k2Line($k2Appr, '307010005', 'rules', 'S-05 اختبار');
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $k2Appr]);
+$k2Locked = $k2Mk('2026999993', '4400023690');
+$k2LockedLine = $k2Line($k2Locked, '307010005', 'rules', 'S-05 اختبار');
+$pdo->prepare("UPDATE wo_boq_items SET verification_state = 'approved_locked' WHERE id = :id")->execute([':id' => $k2LockedLine]);
+$k2Plan2 = $catRepo->cancelled2021LinesPlan();
+assertTrue((bool)array_filter($k2Plan2['refused'], static fn(string $w): bool => str_contains($w, '2026999992'))
+    && (bool)array_filter($k2Plan2['refused'], static fn(string $w): bool => str_contains($w, '#' . $k2LockedLine)),
+    'K2 (c): 063 refuses (nothing written) when a targeted order is approved or a targeted line is approved_locked (' . json_encode($k2Plan2['refused'], JSON_UNESCAPED_UNICODE) . ')');
+$k2Clean();
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number IN ('" . implode("','", $k2Nums) . "')")->fetchColumn() === 0, 'K2: test orders removed');
+echo "PASS [Suite K2 - cancelled 2021 lab items on 2026 orders]: addLabTestItems refuses them on a 2026 order; 063's plan leaves 2021 orders alone, refuses approved / locked, holds manual / owner_decision lines unless named.\n";
+
+// -------------------------------------------------------------------------
 // SUITE L: Deep AutoCAD Sketch Parser (9X/6X, 4M, SP), Offline Image OCR & Scheduled Backup
 // -------------------------------------------------------------------------
 $ocrL = new OcrService($pdo);
