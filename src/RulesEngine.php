@@ -381,15 +381,26 @@ final class RulesEngine
         $drawingMvTests = (int)($drawingCounts['mv_tests_count'] ?? 0);
 
         if (($mvTermsQty > 0 || $drawingMvTests > 0) && $maxMvTests > 0) {
-            $maxPhysicalRuns = max($drawingMvTests, (int)floor($mvTermsQty / 2));
-            if ($maxPhysicalRuns > 0 && $maxMvTests > $maxPhysicalRuns) {
-                $excess = (int)round($maxMvTests - $maxPhysicalRuns);
+            // M2 (docs/supplementary_rules_derivation_2026-12-09.md §5): the cap is the tested paths from the drawing
+            // (K-07) only. floor(terminations / 2) fitted 0 of 4 approved / signed orders (252065378: 32 approved vs 26),
+            // so without a drawing count the billed tests are not flagged — an info line says they were not checked.
+            $termsCap = (int)floor($mvTermsQty / 2);
+            if ($drawingMvTests > 0 && $maxMvTests > $drawingMvTests) {
+                $excess = (int)round($maxMvTests - $drawingMvTests);
                 $addFinding(
                     'D-10',
                     'warning',
                     'عدد اختبارات كوابل الجهد المتوسط يتجاوز عدد المسارات الفيزيائية',
-                    "تمت فوترة {$maxMvTests} اختبار VLF/PD بينما الحد المعتمد للمسارات هو {$maxPhysicalRuns} مسار (من الكروكي/النهايات {$mvTermsQty} بما فيها الكوعية — زيادة +{$excess} اختبار). يلزم إرفاق كامل شهادات VLF وتقارير PD وتوثيق أي اختبارات مرحلية.",
+                    "تمت فوترة {$maxMvTests} اختبار VLF/PD بينما عدد المسارات المختبرة من الكروكي (K-07) هو {$drawingMvTests} مسار (زيادة +{$excess} اختبار). يلزم إرفاق كامل شهادات VLF وتقارير PD وتوثيق أي اختبارات مرحلية.",
                     8
+                );
+            } elseif ($drawingMvTests <= 0 && $termsCap > 0 && $maxMvTests > $termsCap) {
+                $addFinding(
+                    'D-10',
+                    'info',
+                    'ما اتفحصش: عدد مسارات الجهد المتوسط مش مدخل من الكروكي',
+                    "اتفوتر {$maxMvTests} اختبار VLF/PD، وعدد المسارات المختبرة مش مدخل (K-07). نص النهايات ({$termsCap} من {$mvTermsQty}) مش مرجع للعدد (M2: 0/4 على المقايسات المعتمدة)، فالعدد ما اتعلّمش كزيادة. طابقه مع محاضر الاختبار (Q-02 / Q-04).",
+                    0
                 );
             }
             if ($vlfQty > 0 && $pdQty > 0 && abs($vlfQty - $pdQty) > 0.01) {
@@ -1505,7 +1516,9 @@ final class RulesEngine
         if ($hasStationOrRmu && !$hasEarthing) {
             $v29Missing[] = 'محطة/RMU بدون بند تأريض (309020001 / 310020001)';
         }
-        $mvTermsPresent = (($boqQtyByCode['305020401'] ?? 0) + ($boqQtyByCode['305020402'] ?? 0) + ($boqQtyByCode['305020405'] ?? 0)) > 0;
+        // 3-core MV terminations only: the short 1-core cable with elbows / straight terminations (305020405) carries no
+        // VLF / PD (M2, docs/supplementary_rules_derivation_2026-12-09.md §5 — 242139214)
+        $mvTermsPresent = (($boqQtyByCode['305020401'] ?? 0) + ($boqQtyByCode['305020402'] ?? 0)) > 0;
         $mvTestsPresent = (($boqQtyByCode['311000016'] ?? 0) + ($boqQtyByCode['310000020'] ?? 0) + ($boqQtyByCode['311000018'] ?? 0) + ($boqQtyByCode['310000023'] ?? 0)) > 0;
         if ($mvTermsPresent && !$mvTestsPresent) {
             $v29Missing[] = 'نهايات جهد متوسط بدون اختبارات VLF/PD';

@@ -574,9 +574,10 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <?php $sgTier = (string)($sg['confidence_tier'] ?? 'B'); ?>
                                     <?php $sgSrcLink = (string)($sg['source_ref_link'] ?? '?tab=review'); ?>
                                     <tr>
-                                        <td><span class="code"><?= Security::e((string)$sg['item_code']) ?></span> <span class="conf-pill conf-<?= strtolower($sgTier) ?>"><?= Security::e($sgTier) ?></span></td>
+                                        <?php $sgBlank = !empty($sg['quantity_blank']); ?>
+                                        <td><span class="code"><?= Security::e((string)$sg['item_code']) ?></span> <span class="conf-pill conf-<?= strtolower($sgTier) ?>"><?= Security::e($sgTier) ?></span><?php if (!empty($sg['rule_id'])): ?> <span class="conf-pill" data-rule-status title="<?= Security::e((string)($sg['rule_source'] ?? '')) ?>"><?= Security::e((string)$sg['rule_id'] . ' · ' . (string)($sg['rule_status'] ?? '')) ?></span><?php endif; ?></td>
                                         <td><strong><?= Security::e((string)$sg['description']) ?></strong><div class="form-hint"><?= Security::e((string)$sg['reason']) ?> · <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . $sgSrcLink)) ?>">عرض المصدر ↗</a></div></td>
-                                        <td class="num"><?= Security::e((string)$sg['quantity']) ?> <?= Security::e((string)$sg['unit']) ?></td>
+                                        <td class="num"><?= $sgBlank ? '—' : Security::e((string)$sg['quantity']) ?> <?= Security::e((string)$sg['unit']) ?></td>
                                         <td class="num"><?= Security::e(number_format((float)$sg['estimated_total'], 2)) ?></td>
                                         <?php if (Auth::can('orders.edit')): ?>
                                             <td>
@@ -584,7 +585,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/suggestions/apply')) ?>" class="rn040-q-form" data-suggestion-apply-one>
                                                     <?= Security::csrfField() ?>
                                                     <input type="hidden" name="item_code" value="<?= Security::e((string)$sg['item_code']) ?>">
-                                                    <input class="input input-compact num" type="text" inputmode="decimal" name="custom_qty" value="<?= Security::e((string)$sg['quantity']) ?>" style="width:64px;" dir="ltr" aria-label="الكمية قبل التطبيق" title="عدّل الكمية قبل التطبيق">
+                                                    <input class="input input-compact num" type="text" inputmode="decimal" name="custom_qty" value="<?= $sgBlank ? '' : Security::e((string)$sg['quantity']) ?>"<?= $sgBlank ? ' placeholder="العدد"' : '' ?> style="width:64px;" dir="ltr" aria-label="الكمية قبل التطبيق" title="عدّل الكمية قبل التطبيق">
                                                     <button type="submit" class="btn btn-secondary btn-sm">طبّق</button>
                                                 </form>
                                                 <!-- رفض الاقتراح بسبب (POST suggestions/reject — السبب يغذّي محرك التعلم) -->

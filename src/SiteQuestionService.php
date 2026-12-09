@@ -176,13 +176,9 @@ final class SiteQuestionService
 
         // Precompute evidence signals from order documents / SAP / trenches / drawing counts
         $boqCodes = [];
-        $mvTermsQty = 0.0;
         foreach ($boqItems as $b) {
             $bc = strtoupper(trim((string)$b['item_code']));
             $boqCodes[$bc] = ($boqCodes[$bc] ?? 0.0) + (float)$b['quantity'];
-            if (in_array($bc, ['305020401', '305020402', '305020405'], true)) {
-                $mvTermsQty += (float)$b['quantity'];
-            }
         }
 
         $uniquePermits = 0;
@@ -235,7 +231,12 @@ final class SiteQuestionService
             }
         }
 
-        $mvPaths = max((int)($drawingCounts['mv_tests_count'] ?? 0), (int)floor($mvTermsQty / 2));
+        // M2 (docs/supplementary_rules_derivation_2026-12-09.md §5): the tested MV paths come from the drawing (K-07) only —
+        // floor(terminations / 2) fitted 0 of 4 approved / signed orders, so it no longer suggests a count
+        $mvPaths = (int)($drawingCounts['mv_tests_count'] ?? 0);
+        $mv3Core = (($boqCodes['304010201'] ?? 0.0) + ($boqCodes['304010202'] ?? 0.0)) > 0;
+        // D1 / RN-019: Q-06 (wall PVC duct 505020002) = new boxes + relocated boxes + loops (SmartSuggestionEngine::wallDuctExpected)
+        $wallDuct = SmartSuggestionEngine::wallDuctExpected($boqCodes);
         $pillarsTotal = max((float)($drawingCounts['pillars_count'] ?? 0), $pillarsMat);
         // RN-015 (Q-08 steel / Q-08B fiberglass): the sketch count does not tell the cabinet type → it goes to steel
         // (the owner's default) only while SAP shows no fiberglass cabinet; SAP fiberglass cabinets go to Q-08B.
@@ -281,6 +282,8 @@ final class SiteQuestionService
                         $suggestedQty = (float)$mvPaths;
                         $suggestedTier = 'B';
                         $suggestedBasis = "محسوب من مسارات الجهد المتوسط ({$mvPaths} مسار)";
+                    } elseif ($mv3Core) {
+                        $suggestedBasis = SmartSuggestionEngine::MV_PATHS_QUESTION . ' — الأمر فيه كابل متوسط ثلاثي القلب ومفيش عدد مسارات من الكروكي (M2: مش من الطول ولا من النهايات)';
                     }
                     break;
                 case 'protected_asphalt':
@@ -347,6 +350,11 @@ final class SiteQuestionService
                         $evidence = "صرفية SAP فيها كابل جهد منخفض ({$lvCableM}م)";
                     }
                     break;
+            }
+            if ($qid === 'Q-06' && $suggestedQty === null && $wallDuct !== null) {
+                $suggestedQty = $wallDuct['qty'];
+                $suggestedTier = $wallDuct['status'] === 'مقترحة' ? 'B' : 'C';
+                $suggestedBasis = '[D1 · ' . $wallDuct['status'] . '] ' . $wallDuct['formula'];
             }
             if ((string)$q['default_source'] === 'pillars_fiber' && $pillarsFiberMat > 0) {
                 $evidence = "صرفية SAP فيها {$pillarsFiberMat} كبينة ألياف زجاجية";

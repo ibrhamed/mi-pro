@@ -4975,19 +4975,22 @@ $qCodes = array_column($qBoq, 'item_code');
 
 assertTrue((string)$qOrd['contract_no'] === '4400014765' && (int)$qOrd['price_year'] === 2021, 'Lightning Auto-Prepare auto-bound 2021 contract 4400014765 from attachment');
 assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] >= 5, "Lightning Auto-Prepare created {$qAuto['ocr_trenches']} OCR trench rows & {$qAuto['trench_items']} excavation/reinstatement items");
-assertTrue((int)$qAuto['smart_staged'] >= 10, "Lightning Auto-Prepare auto-staged {$qAuto['smart_staged']} additional technical works from attachments");
+// Derived supplementary rules (docs/supplementary_rules_derivation_2026-12-09.md §10): the lab estimates (L1 / L2 / L3) and
+// VLF / PD (M2: count = tested MV paths, none on this order → a blank card + site question) are suggestions only now,
+// never staged by auto-prepare — 10 → 8 staged, and 311000016 / 311000018 / 307040003 stay out of the BOQ (Suite BI).
+assertTrue((int)$qAuto['smart_staged'] >= 8, "Lightning Auto-Prepare auto-staged {$qAuto['smart_staged']} additional technical works from attachments");
 assertTrue(
     in_array('302010002', $qCodes, true)
     && in_array('304010202', $qCodes, true)
-    && in_array('311000016', $qCodes, true)
-    && in_array('311000018', $qCodes, true)
+    && !in_array('311000016', $qCodes, true)
+    && !in_array('311000018', $qCodes, true)
     // P0-2 (approved): 2021 pillar concrete base = 308010101, 2021 unit substation <=1000kVA = 309020203
     // (the old 309010515 = LV work permit and 308020101 = RMU base were wrong mappings)
     && in_array('308010101', $qCodes, true)
     && in_array('309020203', $qCodes, true)
     && in_array('102000002', $qCodes, true)
-    && in_array('307040003', $qCodes, true),
-    'Lightning pipeline inferred crossing pipes (9X5P), MV cable, 2021 VLF/PD, 2021 Pillar/Transformer, GIS & Marshall Lab!'
+    && !in_array('307040003', $qCodes, true),
+    'Lightning pipeline inferred crossing pipes (9X5P), MV cable, 2021 Pillar/Transformer & GIS; VLF/PD (M2) and the lab tests (L1/L2/L3) stay suggestions, not staged'
 );
 assertTrue((float)$qOrd['contractor_total'] > 100000.0 && (int)$qAuto['errors'] >= 1, 'D-09 strictly flags auto-staged items until human confirmation');
 
@@ -5005,7 +5008,7 @@ foreach (['/dashboard', '/orders', '/orders/74?tab=review', '/orders/74?tab=quan
 }
 @unlink($admCkQ);
 
-echo "PASS [Suite Q - Lightning Auto-Prepare & Additional Technical Works Engine]: 1-click Auto-Prepare bound 2021 contract, built {$qAuto['trench_items']} trench items + {$qAuto['smart_staged']} additional technical works (9X5P, VLF/PD, Pillar, Transformer, GIS, Lab 5-pack) under D-09 + 8/8 live endpoints HTTP 200!\n";
+echo "PASS [Suite Q - Lightning Auto-Prepare & Additional Technical Works Engine]: 1-click Auto-Prepare bound 2021 contract, built {$qAuto['trench_items']} trench items + {$qAuto['smart_staged']} additional technical works (9X5P, Pillar, Transformer, GIS; VLF/PD and lab = suggestions only) under D-09 + 8/8 live endpoints HTTP 200!\n";
 
 // -------------------------------------------------------------------------
 // SUITE R: Real Raw SEC Source File Parsers (UDS Excel, Scanned Lab PDF, YSMS0H9 Screenshot)
@@ -6366,9 +6369,335 @@ foreach ([$be5Wo, $be6Wo, $be8Wo, $be15Wo, $be16Wo] as $beWo) {
 $_SESSION = [];
 echo "PASS [Suite BE - preview before the BOQ buttons]: the 19:22 incident shows Δ +527,827.06 in the shadow with nothing written; 172 / 74 / 173 agree with boqSyncPlan (noop); every preview leaves every table unchanged; confirmations need the one-time token (forged, reused, other order / user, changed state or result, approved order → refused) and run with the previewed inputs; approved_locked lines are never touched; quick review and uploads (ق-1) stop at the preview; 24 routes guarded (catalog = phase 3).\n";
 
+// =====================================================================================================================
+// Suite BI — derived supplementary-item rules (docs/supplementary_rules_derivation_2026-12-09.md §10): L1 / L2 / L3 lab
+// tests (TrenchCalcEngine::labTestsExpected, one formula for S-05 and the scenario bundle), P1 / P2 work permits (S-07),
+// M2 VLF / PD (S-03 + V-10 / V-29), D1 wall duct 505020002 (S-13, Q-06), T2 8121037 → 305020405 (migration 036).
+// Every one is a SUGGESTION with its rule id, formula, source and status «مقترحة» / «استرشادية»: auto-prepare never
+// stages it, and no existing order changes (4 / 16 / 46 / 74 / 172 / 173). Synthetic orders are made and dropped here.
+// The 19 training certificates are not in the repo as golden JSON (the derivation read them from
+// D:\Deskt\mq-cert-verify\tests\golden): their inputs and approved figures are the spec's tables §3 (L1) and §4 (P1).
+// =====================================================================================================================
+$biCat = new CatalogRepository($pdo);
+$biBoq = new BoqRepository($pdo);
+$biAudit = new AuditLogger($pdo);
+$biTrench = new TrenchCalcEngine($pdo, $biCat, $biBoq);
+$biEngine = new SmartSuggestionEngine($pdo, $biCat, $biBoq, $biAudit);
+$biQs = new SiteQuestionService($pdo, $biCat, $biBoq, $biAudit);
+$biRules = new RulesEngine($pdo);
+$biRefIds = [4, 16, 46, 74, 172, 173];
+$biRefSig = static function () use ($pdo, $biRefIds): string {
+    $in = implode(',', $biRefIds);
+    return (string)json_encode([
+        $pdo->query("SELECT id, contractor_total, consultant_total FROM work_orders WHERE id IN ({$in}) ORDER BY id")->fetchAll(PDO::FETCH_NUM),
+        $pdo->query("SELECT work_order_id, id, item_code, quantity, contractor_line_total, consultant_line_total, verification_state FROM wo_boq_items WHERE work_order_id IN ({$in}) ORDER BY id")->fetchAll(PDO::FETCH_NUM),
+    ]);
+};
+$biRefBefore = $biRefSig();
+$biNew = static function (string $no, string $type, string $contract) use ($pdo, $abWoRepo, $abAdminId): int {
+    $pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => $no]);
+    return $abWoRepo->create(['wo_number' => $no, 'wo_type' => $type, 'contract_no' => $contract, 'location' => 'اختبار القواعد التكميلية (BI)'], $abAdminId);
+};
+$biDrop = static function (int $wo) use ($pdo): void {
+    foreach (['wo_boq_items_archive', 'wo_trench_rows_archive'] as $t) {
+        $pdo->prepare("DELETE FROM {$t} WHERE work_order_id = :id")->execute([':id' => $wo]);
+    }
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $wo]);
+};
+// calc trench rows of a certificate: asphalt / earth / tile lengths (tile type: ceramic 306020005 or another)
+$biRows = static function (float $asph, float $soil, float $tile, string $tileType = '306020003'): array {
+    $rows = [];
+    if ($asph > 0) {
+        $rows[] = ['street_layer' => 'إسفلتي رئيسي / فرعي', 'length_m' => $asph, 'tile_type' => ''];
+    }
+    if ($soil > 0) {
+        $rows[] = ['street_layer' => 'ترابي', 'length_m' => $soil, 'tile_type' => ''];
+    }
+    if ($tile > 0) {
+        $rows[] = ['street_layer' => 'بلاط', 'length_m' => $tile, 'tile_type' => $tileType];
+    }
+    return $rows;
+};
+$biCard = static function (array $sugg, string $code): ?array {
+    foreach ($sugg as $s) {
+        if ((string)($s['item_code'] ?? '') === $code) {
+            return $s;
+        }
+    }
+    return null;
+};
+$biQty = static function (array $lab): array {
+    $o = [];
+    foreach ($lab['items'] as $c => $li) {
+        $o[(string)$c] = (float)$li['qty'];
+    }
+    ksort($o);
+    return $o;
+};
+
+// --- BI-1 L1 on the 19 approved certificates (spec §3 table): asphalt / earth / tile m, ceramic 306020005?, approved
+//     307xxxxx without 307040002 / 307040003 (L2). Fit 18/19; the one miss is 252112714 (402: 307020002 instead of 307020003)
+$biL1Cases = [
+    '252031455' => [0, 0, 0, '', []], '252084100' => [0, 0, 0, '', []], '252105378' => [0, 0, 0, '', []], '252112159' => [0, 0, 0, '', []],
+    '252087748' => [0, 50.2, 4.5, '306020003', ['307020003' => 1.0]], '252109093' => [0, 11, 0, '', ['307020003' => 1.0]],
+    '262004163' => [0, 3, 0, '', ['307020003' => 1.0]], '262004489' => [0, 7, 0, '', ['307020003' => 1.0]],
+    '262005318' => [0, 1.2, 6.8, '306020005', ['307020003' => 1.0]], '262005849' => [0, 116, 0, '', ['307020003' => 1.0]],
+    '252112714' => [0, 2, 1, '306020003', ['307020002' => 1.0]],
+    '252109136' => [29.3, 1.4, 0.8, '306020005', ['307010005' => 2.0, '307020001' => 1.0, '307020002' => 1.0, '307040001' => 1.0]],
+    '252119001' => [64.3, 3, 0, '', ['307010005' => 2.0, '307020001' => 1.0, '307040001' => 1.0]],
+    '262003121' => [60.2, 4.2, 3, '306020003', ['307010005' => 2.0, '307020001' => 1.0, '307040001' => 1.0]],
+    '262005827' => [35.8, 1.7, 4.5, '306020005', ['307010005' => 2.0, '307020001' => 1.0, '307020002' => 1.0, '307040001' => 1.0]],
+    '262006330' => [100.4, 9.8, 0, '', ['307010005' => 2.0, '307020001' => 1.0, '307040001' => 1.0]],
+    '262008615' => [70.0, 0, 6.4, '306020001', ['307010005' => 2.0, '307020001' => 1.0, '307040001' => 1.0]],
+    '262008879' => [52.2, 0, 1.2, '306020005', ['307010005' => 2.0, '307020001' => 1.0, '307020002' => 1.0, '307040001' => 1.0]],
+    '262012833' => [27.8, 1.7, 2.5, '306020005', ['307010005' => 2.0, '307020001' => 1.0, '307020002' => 1.0, '307040001' => 1.0]],
+];
+$biL1Miss = [];
+foreach ($biL1Cases as $biNo => [$biA, $biS, $biT, $biTt, $biApproved]) {
+    $biLab = TrenchCalcEngine::labTestsExpected($biRows((float)$biA, (float)$biS, (float)$biT, $biTt), []);
+    $biL1 = array_filter($biQty($biLab), static fn(string $c): bool => !in_array($c, ['307040002', '307040003'], true), ARRAY_FILTER_USE_KEY);
+    ksort($biApproved);
+    if ($biL1 !== $biApproved) {
+        $biL1Miss[$biNo] = $biL1;
+    }
+    $biStatuses = array_unique(array_column(array_filter($biLab['items'], static fn(array $li): bool => $li['rule'] === 'L1'), 'status'));
+    assertTrue($biStatuses === [] || $biStatuses === ['مقترحة'], "BI-1 L1 inside the proven range is «مقترحة» ({$biNo}: " . json_encode($biStatuses, JSON_UNESCAPED_UNICODE) . ')');
+}
+assertTrue(count($biL1Cases) === 19 && array_map('strval', array_keys($biL1Miss)) === ['252112714'],
+    'BI-1 L1 fits 18/19 approved certificates; the one miss is 252112714 (' . json_encode($biL1Miss) . ')');
+
+// --- BI-2 L1 / L2 / L3 branches: no trench; earth beyond 116 m = «استرشادية»; L2 = 307040001 («استرشادية»); a ceramic
+//     tile supply as a BOQ line counts too; large asphalt (252065378, 6142.5 m) → L3 2 × ceil(/200) = 62 (approved 62)
+$biNone = TrenchCalcEngine::labTestsExpected([], []);
+$biSoilBig = TrenchCalcEngine::labTestsExpected($biRows(0, 500, 0), []);
+$biSmall = TrenchCalcEngine::labTestsExpected($biRows(60, 3, 0), ['306020005' => 4.0]);
+$biLarge = TrenchCalcEngine::labTestsExpected($biRows(6142.5, 86, 64), []);
+assertTrue($biNone['branch'] === 'none' && $biNone['items'] === []
+    && $biSoilBig['items']['307020003']['qty'] === 1.0 && $biSoilBig['items']['307020003']['status'] === 'استرشادية'
+    && $biQty($biSmall) === ['307010005' => 2.0, '307020001' => 1.0, '307020002' => 1.0, '307040001' => 1.0, '307040002' => 1.0, '307040003' => 1.0]
+    && $biSmall['items']['307040002']['rule'] === 'L2' && $biSmall['items']['307040002']['status'] === 'استرشادية'
+    && $biLarge['branch'] === 'large_asphalt' && $biLarge['items']['307010005']['qty'] === 62.0 && $biLarge['items']['307010005']['rule'] === 'L3'
+    && $biLarge['items']['307010005']['status'] === 'استرشادية' && !isset($biLarge['items']['307020002'])
+    && $biLarge['items']['307040003']['qty'] === $biLarge['items']['307040001']['qty'],
+    'BI-2 lab branches: none / earth > 116 m «استرشادية» / small asphalt + ceramic BOQ line / large asphalt L3 = 62 for 252065378 (' . json_encode([$biQty($biSmall), $biQty($biLarge)]) . ')');
+
+// --- BI-3 P1 on the 19 approved certificates (spec §4): fit 18/19 with the 402 branch; the miss is 252112714 (3 vs 2).
+//     MV-only types 0; 430 / unknown types = no P1 (Q-01)
+$biP1Cases = [
+    ['252031455', '801', 0, 0, 1], ['252084100', '801', 0, 0, 1], ['252105378', '801', 0, 0, 1], ['252112159', '401', 0, 0, 1],
+    ['252087748', '802', 0, 54.7, 2], ['252109093', '402', 0, 11, 2], ['262004163', '802', 0, 3, 2], ['262004489', '802', 0, 7, 2],
+    ['262005318', '802', 0, 8, 2], ['262005849', '802', 0, 116, 2], ['252112714', '402', 0, 3, 3],
+    ['252119001', '802', 64.3, 3, 4], ['262003121', '802', 60.2, 7.2, 4], ['262005827', '802', 35.8, 6.2, 4], ['262006330', '802', 100.4, 9.8, 4],
+    ['262008615', '802', 70.0, 6.4, 4], ['262008879', '802', 52.2, 1.2, 4], ['262012833', '802', 27.8, 4.2, 4], ['252109136', '402', 29.3, 2.2, 5],
+];
+$biP1Miss = [];
+foreach ($biP1Cases as [$biNo, $biType, $biA, $biS, $biApproved]) {
+    $biP = SmartSuggestionEngine::permitsExpected($biType, $biRows((float)$biA, (float)$biS, 0), []);
+    if ($biP === null || $biP['qty'] !== (float)$biApproved) {
+        $biP1Miss[$biNo] = $biP['qty'] ?? null;
+    }
+}
+$biP402 = SmartSuggestionEngine::permitsExpected('402', $biRows(29.3, 2.2, 0), []);
+assertTrue(array_map('strval', array_keys($biP1Miss)) === ['252112714'] && $biP402['status'] === 'استرشادية'
+    && SmartSuggestionEngine::permitsExpected('460', $biRows(6142.5, 0, 0), [])['qty'] === 0.0
+    && SmartSuggestionEngine::permitsExpected('430', $biRows(0, 7959, 0), []) === null
+    && SmartSuggestionEngine::permitsExpected('802', [], ['301010201' => 50.0]) === null
+    && SmartSuggestionEngine::permitsExpected('802', $biRows(40, 0, 0), [])['status'] === 'مقترحة',
+    'BI-3 P1 fits 18/19 (miss 252112714); 402 + asphalt = 5 «استرشادية»; 460 = 0; 430 = Q-01; excavation lines without trench rows = no P1 (' . json_encode($biP1Miss) . ')');
+
+// --- BI-4 the suggestion cards (synthetic 802 order, 2026): L1 / L2 / P1 carry rule id, formula, source «19 شهادة
+//     معتمدة» with n and fit, status — and suggest_only; a lab certificate read from the documents wins over L1
+$biWo802 = $biNew('2026771801', '802', '4400023690');
+$biO802 = $abWoRepo->findById($biWo802);
+$biS802 = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(35.8, 1.7, 4.5, '306020005'), []);
+$biC = static fn(string $code): array => $biCard($biS802, $code) ?? [];
+assertTrue(($biC('307010005')['quantity'] ?? null) === 2.0 && ($biC('307010005')['rule_id'] ?? '') === 'L1' && ($biC('307010005')['rule_status'] ?? '') === 'مقترحة'
+    && ($biC('307020002')['quantity'] ?? null) === 1.0 && ($biC('307040003')['rule_id'] ?? '') === 'L2' && ($biC('307040003')['rule_status'] ?? '') === 'استرشادية'
+    && ($biC('308010515')['quantity'] ?? null) === 4.0 && ($biC('308010515')['rule_id'] ?? '') === 'P1' && ($biC('308010515')['rule_status'] ?? '') === 'مقترحة'
+    && str_contains((string)($biC('307010005')['rule_source'] ?? ''), '19 شهادة معتمدة (n=19، ملاءمة 18/19)')
+    && str_contains((string)($biC('307010005')['reason'] ?? ''), '[L1 · مقترحة]') && str_contains((string)($biC('307010005')['rule_formula'] ?? ''), '35.8')
+    && str_contains((string)($biC('308010515')['rule_source'] ?? ''), 'n=19') && ($biC('307010005')['suggest_only'] ?? false) === true
+    && ($biC('308010515')['suggest_only'] ?? false) === true && ($biC('307030001')['source_id'] ?? '') !== 'S-05',
+    'BI-4 802 + 35.8 m asphalt + ceramic: L1 2/1/1/1, L2 «استرشادية», P1 4 «مقترحة», each with formula and source, suggestion only (' . json_encode(array_map(static fn(array $s): array => [$s['item_code'], $s['quantity'], $s['rule_id'] ?? null], $biS802), JSON_UNESCAPED_UNICODE) . ')');
+$biLabCert = [['extracted_items_json' => json_encode([['context' => 'LAB_CERT: 307010005=7']])]];
+$biS802c = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(35.8, 1.7, 0), $biLabCert);
+assertTrue(($biCard($biS802c, '307010005')['quantity'] ?? null) === 7.0 && array_key_exists('rule_id', $biCard($biS802c, '307010005') ?? []) && ($biCard($biS802c, '307010005')['rule_id'] ?? null) === null,
+    'BI-4 a lab certificate read from the documents (LAB_CERT, class B) wins over L1 for its item');
+
+// --- BI-5 P2 wins over P1; on 402 / 430 / 441 / 460 it stays stageable as before (no rule change), elsewhere a
+//     suggestion only; 402 + asphalt = 5 «استرشادية»; 801 without trench = 1; 460 without documents = no card
+$biPermits = [['extracted_items_json' => json_encode([['context' => 'PERMITS: unique=3, total_m=10, max_mill=none, dups=']])]];
+$biP2On802 = $biCard($biEngine->buildSuggestions($biO802, [], [], [], $biRows(35.8, 0, 0), $biPermits), '308010515') ?? [];
+$biWo402 = $biNew('2026771402', '402', '4400023690');
+$biO402 = $abWoRepo->findById($biWo402);
+$biP402c = $biCard($biEngine->buildSuggestions($biO402, [], [], [], $biRows(29.3, 2.2, 0), []), '308010515') ?? [];
+$biP2On402 = $biCard($biEngine->buildSuggestions($biO402, [], [], [], $biRows(29.3, 2.2, 0), $biPermits), '308010515') ?? [];
+$biWo801 = $biNew('2026771810', '801', '4400023690');
+$biP801 = $biCard($biEngine->buildSuggestions($abWoRepo->findById($biWo801), [], [], [], [], []), '308010515') ?? [];
+$biWo460 = $biNew('2026771460', '460', '4400014765');
+$biO460 = $abWoRepo->findById($biWo460);
+$biS460 = $biEngine->buildSuggestions($biO460, [], [], [], $biRows(200, 0, 0), []);
+assertTrue(($biP2On802['quantity'] ?? null) === 3.0 && ($biP2On802['rule_id'] ?? '') === 'P2' && ($biP2On802['suggest_only'] ?? false) === true
+    && ($biP402c['quantity'] ?? null) === 5.0 && ($biP402c['rule_status'] ?? '') === 'استرشادية' && ($biP402c['confidence_tier'] ?? '') === 'C'
+    && ($biP2On402['quantity'] ?? null) === 3.0 && ($biP2On402['suggest_only'] ?? true) === false
+    && ($biP801['quantity'] ?? null) === 1.0 && $biCard($biS460, '309010515') === null,
+    'BI-5 permits: P2 (documents) wins, stageable only on 402 / 430 / 441 / 460 as before; 402 + asphalt 5 «استرشادية»; 801 no trench 1; 460 no card (' . json_encode([$biP2On802['quantity'] ?? null, $biP402c['quantity'] ?? null, $biP801['quantity'] ?? null]) . ')');
+
+// --- BI-6 M2 (2021 order 450): no 3-core MV cable = no VLF / PD (1-core 304010203 + 6 elbows, as 242139214); 3-core
+//     without a path count = blank cards + the site question; drawing count 3 = 3 / 3; VLF 6 in the BOQ = PD 6
+$biWo450 = $biNew('2026771450', '450', '4400014765');
+$biO450 = $abWoRepo->findById($biWo450);
+$bi1Core = $biEngine->buildSuggestions($biO450, [['item_code' => '304010203', 'quantity' => 30], ['item_code' => '305020405', 'quantity' => 6]], [], [], [], []);
+$bi1CoreMat = $biEngine->buildSuggestions($biO450, [], [['material_code' => '8113005', 'description' => 'CABLE,15KV,1X185', 'net_qty' => 30]], [], [], []);
+$bi3Boq = [['item_code' => '304010202', 'quantity' => 3000], ['item_code' => '305020402', 'quantity' => 8]];
+$biBlank = $biEngine->buildSuggestions($biO450, $bi3Boq, [], [], [], []);
+$biVlfB = $biCard($biBlank, '311000016') ?? [];
+$biPdB = $biCard($biBlank, '311000018') ?? [];
+$biApplyBlank = $biEngine->applySuggestions($biO450, [$biVlfB], null, $abAdminId, 'admin');
+$biQ450 = array_column($biQs->listForOrder($biO450, $bi3Boq, [], [], [], [], ['mv_tests_count' => 0]), null, 'q_id');
+$pdo->prepare('INSERT INTO wo_drawing_counts (work_order_id, mv_tests_count) VALUES (:wo, 3)')->execute([':wo' => $biWo450]);
+$biPaths = $biEngine->buildSuggestions($biO450, $bi3Boq, [], [], [], []);
+$biQ450p = array_column($biQs->listForOrder($biO450, $bi3Boq, [], [], [], [], ['mv_tests_count' => 3]), null, 'q_id');
+$pdo->prepare('DELETE FROM wo_drawing_counts WHERE work_order_id = :wo')->execute([':wo' => $biWo450]);
+$biPdEq = $biEngine->buildSuggestions($biO450, array_merge($bi3Boq, [['item_code' => '311000016', 'quantity' => 6]]), [], [], [], []);
+$biMat3 = $biEngine->buildSuggestions($biO450, [], [['material_code' => '08114004', 'description' => 'CABLE,PWR,15KV,AL,3X500MM2', 'net_qty' => 900]], [], [], []);
+assertTrue($biCard($bi1Core, '311000016') === null && $biCard($bi1Core, '311000018') === null && $biCard($bi1CoreMat, '311000016') === null
+    && ($biVlfB['quantity'] ?? null) === 0.0 && ($biVlfB['quantity_blank'] ?? false) === true && ($biVlfB['site_question']['text'] ?? '') === SmartSuggestionEngine::MV_PATHS_QUESTION
+    && ($biVlfB['site_question']['q_id'] ?? '') === 'Q-02' && ($biPdB['site_question']['q_id'] ?? '') === 'Q-04' && ($biVlfB['rule_id'] ?? '') === 'M2'
+    && ($biVlfB['rule_status'] ?? '') === 'استرشادية' && str_contains((string)($biVlfB['reason'] ?? ''), 'عدد مسارات الكابل المتوسط المختبرة؟')
+    && $biApplyBlank['applied'] === 0 && $biBoq->listByOrder($biWo450) === []
+    && $biQ450['Q-02']['suggested_qty'] === null && str_contains((string)$biQ450['Q-02']['suggested_basis'], SmartSuggestionEngine::MV_PATHS_QUESTION)
+    && (float)$biQ450p['Q-02']['suggested_qty'] === 3.0
+    && ($biCard($biPaths, '311000016')['quantity'] ?? null) === 3.0 && ($biCard($biPaths, '311000018')['quantity'] ?? null) === 3.0
+    && str_contains((string)($biCard($biPaths, '311000016')['rule_formula'] ?? ''), 'K-07')
+    && $biCard($biPdEq, '311000016') === null && ($biCard($biPdEq, '311000018')['quantity'] ?? null) === 6.0
+    && ($biCard($biMat3, '311000016')['quantity_blank'] ?? false) === true,
+    'BI-6 M2: no VLF / PD without a 3-core MV cable; 3-core + no path count = blank cards (never applied at 0) + «عدد مسارات الكابل المتوسط المختبرة؟» (Q-02 / Q-04 no floor(terminations/2)); K-07 count 3 = 3 / 3; PD = VLF (' . json_encode([$biVlfB['quantity'] ?? null, $biQ450['Q-02']['suggested_qty']]) . ')');
+
+// --- BI-7 V-10 / V-29: 32 billed for 52 terminations with no drawing count (252065378, approved 32) is no longer a
+//     warning (info «ما اتفحصش»); a drawing count still caps it; a 1-core elbow order without VLF / PD is not «missing»
+$biAdd = static function (int $wo, string $code, float $qty) use ($biBoq, $abAdminId): void {
+    $biBoq->addItem($wo, ['item_code' => $code, 'description' => "بند اختبار BI {$code}", 'unit' => str_starts_with($code, '3040') ? 'M' : 'EA', 'quantity' => $qty, 'source' => 'manual'], $abAdminId);
+};
+foreach ([['304010202', 15222.0], ['305020402', 52.0], ['311000016', 32.0], ['311000018', 32.0]] as [$c, $q]) {
+    $biAdd($biWo450, $c, $q);
+}
+$biD10 = static function (int $wo) use ($biRules): array {
+    $o = [];
+    foreach ($biRules->evaluate($wo)['items'] as $f) {
+        if (str_starts_with((string)$f['rule_code'], 'D-10') || (string)$f['rule_code'] === 'V-29') {
+            $o[] = $f['rule_code'] . ':' . $f['severity'] . (str_contains((string)$f['message'], 'نهايات جهد متوسط بدون اختبارات') ? ':mv-missing' : '');
+        }
+    }
+    return $o;
+};
+$biV10a = $biD10($biWo450);
+$pdo->prepare('INSERT INTO wo_drawing_counts (work_order_id, mv_tests_count) VALUES (:wo, 30)')->execute([':wo' => $biWo450]);
+$biV10b = $biD10($biWo450);
+$pdo->prepare('UPDATE wo_drawing_counts SET mv_tests_count = 32 WHERE work_order_id = :wo')->execute([':wo' => $biWo450]);
+$biV10c = $biD10($biWo450);
+$biWoEl = $biNew('2026771804', '804', '4400014765');
+$biAdd($biWoEl, '304010203', 30.0);
+$biAdd($biWoEl, '305020405', 6.0);
+$biV29 = $biD10($biWoEl);
+assertTrue($biV10a === ['D-10:info'] && $biV10b === ['D-10:warning'] && $biV10c === [] && !in_array('V-29:warning:mv-missing', $biV29, true),
+    'BI-7 V-10: 32 / 52 terminations without a drawing count = info, not a warning; drawing 30 = warning; drawing 32 = clean; V-29 does not ask VLF / PD of a 1-core elbow order (' . json_encode([$biV10a, $biV10b, $biV10c, $biV29]) . ')');
+
+// --- BI-8 D1 (S-13): 505020002 = new boxes + relocated boxes (+ loops); relocation = «استرشادية»; Q-06 «لا» = no card;
+//     Q-06 suggests the same quantity; the Q-06 «نعم» line in the BOQ = no card
+$biBoxes = [['item_code' => '501010001', 'quantity' => 2], ['item_code' => '501010003', 'quantity' => 1]];
+$biD1a = $biCard($biEngine->buildSuggestions($biO402, $biBoxes, [], [], [], []), '505020002') ?? [];
+$biBoxesR = array_merge($biBoxes, [['item_code' => '503010001', 'quantity' => 2], ['item_code' => '503010003', 'quantity' => 1]]);
+$biD1b = $biCard($biEngine->buildSuggestions($biO402, $biBoxesR, [], [], [], []), '505020002') ?? [];
+$biQ06 = array_column($biQs->listForOrder($biO402, $biBoxesR, [], [], [], [], []), null, 'q_id')['Q-06'] ?? [];
+$biD1in = $biCard($biEngine->buildSuggestions($biO402, array_merge($biBoxes, [['item_code' => '505020002', 'quantity' => 4]]), [], [], [], []), '505020002');
+$pdo->prepare("INSERT INTO wo_site_answers (work_order_id, question_key, item_code, answer, quantity, answered_by) VALUES (:wo, 'Q-06', '505020002', 'no', 0, :u)")
+    ->execute([':wo' => $biWo402, ':u' => $abAdminId]);
+$biD1no = $biCard($biEngine->buildSuggestions($biO402, $biBoxes, [], [], [], []), '505020002');
+assertTrue(($biD1a['quantity'] ?? null) === 3.0 && ($biD1a['rule_id'] ?? '') === 'D1' && ($biD1a['rule_status'] ?? '') === 'مقترحة' && ($biD1a['source_id'] ?? '') === 'S-13'
+    && ($biD1a['suggest_only'] ?? false) === true
+    && ($biD1b['quantity'] ?? null) === 6.0 && ($biD1b['rule_status'] ?? '') === 'استرشادية'
+    && (float)($biQ06['suggested_qty'] ?? 0) === 6.0 && str_contains((string)($biQ06['suggested_basis'] ?? ''), 'D1')
+    && $biD1in === null && $biD1no === null,
+    'BI-8 D1: 3 new boxes = 3 «مقترحة»; + 3 relocated = 6 «استرشادية»; Q-06 suggests 6; a 505020002 line or a Q-06 «لا» = no card (' . json_encode([$biD1a['quantity'] ?? null, $biD1b['quantity'] ?? null, $biQ06['suggested_qty'] ?? null]) . ')');
+
+// --- BI-9 T2: 8121037 → 305020405 «استرشادية» (code map and, after migration 036, the links table); migration 036:
+//     --dry-run writes nothing, apply activates the two 023 rows, a re-run changes nothing
+$biT2Mat = [['material_code' => '08121037', 'description' => 'TERM KIT,RT,15KV,1X50/16MM2,CU', 'net_qty' => 6]];
+$biT2 = $biCard($biEngine->buildSuggestions($biO450, [], $biT2Mat, [], [], []), '305020405') ?? [];
+$biLinkRows = static fn(): array => $pdo->query("SELECT id, status, source, confirmed_by, confirmed_at FROM material_item_links WHERE material_code = '8121037' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$biLinkKeep = $biLinkRows();
+$biRun036 = static function (bool $dry) use ($phpBin, $root): array {
+    $out = [];
+    $code = 0;
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/036_t2_elbow_8121037_link.php') . ($dry ? ' --dry-run' : '') . ' 2>&1', $out, $code);
+    return [$code, implode(' ', $out)];
+};
+$biWasActive = count(array_filter($biLinkKeep, static fn(array $r): bool => $r['status'] === 'active')) === 2;
+$biM1 = $biRun036(true);
+$biAfterDry = $biLinkRows();
+$biM2 = $biRun036(false);
+$biAfterApply = $biLinkRows();
+$biM3 = $biRun036(false);
+SmartSuggestionEngine::$useMaterialLinks = true;
+$biT2Db = $biCard($biEngine->buildSuggestions($biO450, [], $biT2Mat, [], [], []), '305020405') ?? [];
+SmartSuggestionEngine::$useMaterialLinks = false;
+$biActive = array_values(array_filter($biAfterApply, static fn(array $r): bool => $r['status'] === 'active'));
+assertTrue(($biT2['quantity'] ?? null) === 6.0 && ($biT2['rule_id'] ?? '') === 'T2' && ($biT2['rule_status'] ?? '') === 'استرشادية' && ($biT2['suggest_only'] ?? false) === true
+    && $biM1[0] === 0 && $biAfterDry === $biLinkKeep && str_contains($biM1[1], $biWasActive ? 'state=already' : 'changed=2')
+    && $biM2[0] === 0 && count($biActive) === 2 && str_contains((string)$biActive[0]['source'], 'T2') && $biActive[0]['confirmed_at'] === null
+    && $biM3[0] === 0 && str_contains($biM3[1], 'changed=0 state=already')
+    && ($biT2Db['quantity'] ?? null) === 6.0 && str_contains((string)($biT2Db['category'] ?? ''), 'DB-1') && ($biT2Db['rule_id'] ?? '') === 'T2',
+    'BI-9 T2: 8121037 → 305020405 ×6 «استرشادية» from the code map and from the links table; 036 dry-run writes nothing, apply activates 2 rows (no owner signature), re-run = already (' . json_encode([$biM1, $biM2[1], $biM3[1]], JSON_UNESCAPED_UNICODE) . ')');
+if (!$biWasActive) { // the 036 run above was this suite's own: the snapshot keeps the 023 state for the other suites
+    $biBack = $pdo->prepare('UPDATE material_item_links SET status = :s, source = :src WHERE id = :id');
+    foreach ($biLinkKeep as $r) {
+        $biBack->execute([':s' => $r['status'], ':src' => $r['source'], ':id' => $r['id']]);
+    }
+    $pdo->exec("DELETE FROM audit_events WHERE event_type = 'data.migration_036'");
+}
+
+// --- BI-10 suggestions only: auto-prepare's filter drops every derived-rule card and every blank card; the scenario
+//     bundle uses the same lab formula (earth → 307020003, no 1/100 m compaction; asphalt 60 m → L1 + L2)
+$biStage = BoqPreparationService::stageable(array_merge($biS802, $biBlank, [$biP2On402]));
+$biStageCodes = array_column($biStage, 'item_code');
+$biWoSc = $biNew('2026771999', '402', '4400023690');
+$biEngine->applyScenarioPreset($abWoRepo->findById($biWoSc), 'lv_service_402', ['length_m' => '30', 'cables' => '1', 'street_layer' => 'ترابي'], $biTrench, $abAdminId, 'admin');
+$biScBoq = array_column($biBoq->listByOrder($biWoSc), 'quantity', 'item_code');
+$biWoSc2 = $biNew('2026771998', '402', '4400023690');
+$biEngine->applyScenarioPreset($abWoRepo->findById($biWoSc2), 'lv_service_402', ['length_m' => '60', 'cables' => '1', 'street_layer' => 'إسفلتي رئيسي / فرعي'], $biTrench, $abAdminId, 'admin');
+$biScBoq2 = array_column($biBoq->listByOrder($biWoSc2), 'quantity', 'item_code');
+assertTrue(array_intersect($biStageCodes, ['307010005', '307020001', '307020002', '307040001', '307040002', '307040003', '311000016', '311000018']) === []
+    && in_array('308010515', $biStageCodes, true)
+    && (float)($biScBoq['307020003'] ?? 0) === 1.0 && !isset($biScBoq['307010005'])
+    && (float)($biScBoq2['307010005'] ?? 0) === 2.0 && (float)($biScBoq2['307040001'] ?? 0) === 1.0 && (float)($biScBoq2['307040003'] ?? 0) === 1.0,
+    'BI-10 auto-prepare stages no derived-rule or blank card (P2 on 402 stays stageable as before); the scenario bundle reads the same L1 / L2 formula (' . json_encode([$biStageCodes, $biScBoq, $biScBoq2]) . ')');
+
+// --- BI-11 the six reference orders: suggestions + rules run on them and nothing changes (totals and every BOQ line);
+//     every derived-rule card on them is a suggestion only (P2 on 74 = stageable as before); D-10 on 74 is info now
+$biRefCards = [];
+foreach ($biRefIds as $biId) {
+    $biO = $abWoRepo->findById($biId);
+    foreach ($biEngine->buildSuggestions($biO, $biBoq->listByOrder($biId), (new ExcelParserService($pdo, $biCat, $biBoq))->listMaterials($biId),
+        (new \MiPro\SapRepository($pdo))->listByWoNumber((string)$biO['wo_number']), $biTrench->listCalcTrenchRows($biId), (new OcrService($pdo))->listByOrder($biId)) as $s) {
+        if (!empty($s['rule_id'])) {
+            $biRefCards[] = [$biId, $s['item_code'], $s['rule_id'], (bool)$s['suggest_only']];
+        }
+    }
+}
+$biD10on74 = $biD10(74);
+$biRefOk = array_filter($biRefCards, static fn(array $c): bool => !$c[3] && !($c[0] === 74 && $c[2] === 'P2')) === [];
+assertTrue($biRefSig() === $biRefBefore && $biRefOk && $biD10on74 === ['D-10:info'],
+    'BI-11 orders 4 / 16 / 46 / 74 / 172 / 173: totals and BOQ lines unchanged; their derived-rule cards are suggestions only; D-10 on 74 (32 approved) = info (' . json_encode([$biRefCards, $biD10on74]) . ')');
+
+foreach ([$biWo802, $biWo402, $biWo801, $biWo460, $biWo450, $biWoEl, $biWoSc, $biWoSc2] as $biWo) {
+    $biDrop($biWo);
+}
+echo "PASS [Suite BI - derived supplementary-item rules]: L1 18/19 and P1 18/19 on the 19 approved certificates; L2 / L3 «استرشادية»; one lab formula for S-05 and the scenario bundle; P2 wins over P1; M2 = 3-core MV only, PD = VLF, K-07 path count or a blank card with «عدد مسارات الكابل المتوسط المختبرة؟»; V-10 no longer flags 32 on 52 terminations; D1 505020002 = boxes + relocations (Q-06 reused); T2 8121037 → 305020405 (migration 036 dry-run / apply / re-run); every rule a suggestion only; 4 / 16 / 46 / 74 / 172 / 173 unchanged.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 33 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 34 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 34 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 35 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
