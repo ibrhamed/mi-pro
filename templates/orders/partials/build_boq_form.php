@@ -21,10 +21,12 @@ use MiPro\TrenchCalcEngine;
 /** @var bool $buildBoqWide  true = a full-width card (fields side by side), false = the review sidebar */
 
 $buildBoqWide = $buildBoqWide ?? false;
+// review M1: the scenario fields only when the route will take the scenario path (no attachment AND nothing entered)
+$buildScenarioMode = $buildScenarioMode ?? ($documents === []);
 ?>
 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/auto-prepare')) ?>" style="margin:0;" id="build-boq">
     <?= Security::csrfField() ?>
-    <?php if ($documents === []): ?>
+    <?php if ($buildScenarioMode): ?>
         <?php $scPick = (string)($typeScenario['scenario'] ?? ''); ?>
         <p class="form-hint" style="margin:0 0 0.45rem;">الأمر مالوش مرفقات: المقايسة هتتبني بالسيناريو — الحفريات والإعادات وتمديد الكابلات والوصلات والنهايات واختبارات VLF/PD والمختبر بسعر العقد المربوط.</p>
         <div class="<?= $buildBoqWide ? 'form-grid-4' : '' ?>">
@@ -60,6 +62,8 @@ $buildBoqWide = $buildBoqWide ?? false;
                 <input class="input" type="text" inputmode="decimal" name="protected_width" value="" placeholder="2م" dir="ltr">
             </div>
         </div>
+    <?php elseif ($documents === []): ?>
+        <p class="form-hint" style="margin:0 0 0.45rem;">الأمر مالوش مرفقات: المقايسة هتتبني من اللي اتدخّل (صفوف الحفريات والمواد وأعداد المخطط).</p>
     <?php endif; ?>
     <button type="submit" class="btn btn-primary btn-block">جهّز المقايسة</button>
 </form>

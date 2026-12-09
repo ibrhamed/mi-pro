@@ -65,6 +65,7 @@ use MiPro\TrenchCalcEngine;
                 </script>
             <?php endif; ?>
 
+            <?php if (!$isLocked && Auth::can('orders.edit')): // review M3: editors only (the route asks orders.edit) ?>
             <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/upload')) ?>" enctype="multipart/form-data">
                 <?= Security::csrfField() ?>
                 <div class="form-grid">
@@ -85,6 +86,7 @@ use MiPro\TrenchCalcEngine;
                     <button type="submit" class="btn btn-primary">رفع المستند وتحليله</button>
                 </div>
             </form>
+            <?php endif; ?>
 
             <?php if ($documents === []): ?>
                 <div class="empty-state" style="padding:1.75rem;">
@@ -133,6 +135,7 @@ use MiPro\TrenchCalcEngine;
                                                 <a class="btn btn-primary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/view')) ?>" target="_blank" rel="noopener">معاينة</a>
                                             <?php endif; ?>
                                             <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/download')) ?>">تنزيل</a>
+                                            <?php if (Auth::can('orders.edit')): // review M3: parse / delete need orders.edit ?>
                                             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/parse')) ?>" style="margin:0;">
                                                 <?= Security::csrfField() ?>
                                                 <button type="submit" class="btn btn-secondary btn-sm">قراءة / OCR</button>
@@ -141,6 +144,7 @@ use MiPro\TrenchCalcEngine;
                                                 <?= Security::csrfField() ?>
                                                 <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
                                             </form>
+                                            <?php endif; ?>
                                         </div>
                                     </td>
                                 </tr>

@@ -23,6 +23,8 @@ final class Auth
     /** @var array<string, array<int, string>> */
     private const PERMISSIONS = [
         'orders.view'      => ['admin', 'rule_owner', 'engineer', 'reviewer', 'approver', 'finance', 'viewer'],
+        // owner decision G1 «الرفع مسموح، التجهيز لأ»: uploading through /orders/intake (every role but the read-only viewer)
+        'documents.upload' => ['admin', 'rule_owner', 'engineer', 'reviewer', 'approver', 'finance'],
         'orders.create'    => ['admin', 'engineer', 'reviewer', 'approver'],
         'orders.edit'      => ['admin', 'engineer', 'reviewer', 'approver'],
         'orders.verify'    => ['admin', 'engineer', 'reviewer', 'approver'],

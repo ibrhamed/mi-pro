@@ -528,6 +528,24 @@ final class WorkOrderRepository
      *
      * @return array{scenario:string, status:string, notes:string}|null
      */
+    public function hasEnteredBuildInputs(int $orderId): bool
+    {
+        // ق-ز review M1: «جهّز المقايسة» with no attachment falls back to the scenario ONLY when nothing was entered by
+        // hand either; trench rows (archived ones live in wo_trench_rows_archive), SAP / warehouse materials and the
+        // drawing counts are the inputs BoqPreparationService::buildBoq reads, so with any of them the build uses them.
+        foreach (['wo_trench_rows', 'wo_materials', 'wo_drawing_counts'] as $t) {
+            $stmt = $this->pdo->prepare("SELECT 1 FROM {$t} WHERE work_order_id = :id LIMIT 1");
+            $stmt->execute([':id' => $orderId]);
+            if ($stmt->fetchColumn() !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @return array{scenario:string, status:string, notes:string}|null
+     */
     public function typeScenario(string $woType): ?array
     {
         try {

@@ -1243,7 +1243,7 @@ $uiSum = $uiDash->getTodayDecisionSummary();
 $uiCards = $uiDash->getTodayDecisionCards(50);
 $uiToday = hReq($baseUrl . '/today', $uiCk);
 preg_match('/<span class="side-badge num"[^>]*>(\d+)<\/span>/', $uiToday['body'], $uiBadge);
-preg_match('/<h1><span class="num"[^>]*>(\d+)<\/span>/', $uiToday['body'], $uiHead);
+preg_match('/<h1><(?:span|a)\b[^>]*class="num"[^>]*>(\d+)<\/(?:span|a)>/', $uiToday['body'], $uiHead);
 assertTrue($uiDash->countNeedDecision() === $uiNeedSql && $uiSum['total'] === $uiNeedSql && $uiSum['red'] + $uiSum['amber'] + $uiSum['blue'] + $uiSum['teal'] === $uiNeedSql
     && count($uiCards) === min(50, $uiNeedSql) && (int)($uiBadge[1] ?? -1) === $uiNeedSql && (int)($uiHead[1] ?? -2) === $uiNeedSql,
     "1.12 B6: badge (" . ($uiBadge[1] ?? 'none') . ") = /today headline (" . ($uiHead[1] ?? 'none') . ") = non-approved BOQ orders ({$uiNeedSql}) = red+amber+blue+teal " . json_encode($uiSum));

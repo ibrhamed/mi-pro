@@ -758,8 +758,9 @@ if ($routePath === '/sap/import' && $method === 'POST') {
 // Unified Multi-File / Folder Intake (POST /orders/intake)
 // -------------------------------------------------------------------------
 if ($routePath === '/orders/intake' && $method === 'POST') {
-    // NO orders.create gate here: owner decision G1 «الرفع مسموح، التجهيز لأ» (Suite BF G1) - any signed-in user may upload;
-    // the auto-prepare that follows is gated by orders.edit further down.
+    // owner decision G1 «الرفع مسموح، التجهيز لأ» (Suite BF G1): finance / rule_owner upload here (documents.upload, not the
+    // read-only viewer); the auto-prepare that follows is gated by orders.edit further down.
+    Auth::requirePermission('documents.upload');
     $requirePostCsrf('/orders');
     $files = $_FILES['intake_files'] ?? null;
     if (!is_array($files) || empty($files['name']) || !is_array($files['name'])) {
@@ -1526,7 +1527,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     // ق-ز (owner register 2026-12-09, ROADMAP أ2): ONE build button «جهّز المقايسة». With attachments it builds from them
     // (below); an order with no attachment (the same test the page uses to show the scenario fields, 1.11 #8) falls back
     // to the scenario build. The preview's confirmation posts back here and takes the same branch.
-    if ($docRepo->listByOrder($orderId) === []) {
+    if ($docRepo->listByOrder($orderId) === [] && !$woRepo->hasEnteredBuildInputs($orderId)) { // review M1: entered inputs → built from them
         $res = $scenarioBuild($orderId, $order, '/orders/' . $orderId . '?tab=review');
         Security::flash(
             'success',
@@ -3775,6 +3776,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'olapJob'               => $olapJob,
         'olapOfficial'          => $olapOfficial,
         'typeScenario'          => $typeScenario,
+        'buildScenarioMode'     => $documents === [] && !$woRepo->hasEnteredBuildInputs($orderId),
         'activeTab'             => $activeTab,
     ], 'orders');
     exit;
