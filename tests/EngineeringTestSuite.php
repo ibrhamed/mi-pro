@@ -7026,8 +7026,13 @@ foreach (preg_split('/^(?=if \((?:\$method === \'POST\' && preg_match\(\'#\^|\$r
         }
     }
 }
-assertTrue(count($be13Guarded) === 24 && $be13Open === ['/catalog/save', '/catalog/import'],
-    'BE-13 static coverage: the 24 BOQ-changing order routes (A1–A15, B1–B9) all go through $guardedBoqAction; only /catalog/save and /catalog/import (A16 / A17, spec phase 3) call an engine directly (' . json_encode([$be13Guarded, $be13Open]) . ')');
+// ق-ز (one build button): /scenario/apply and the no-attachment branch of /auto-prepare share the $scenarioBuild closure,
+// which is the guarded call — so the scenario route has no engine call of its own (23 routes + the closure)
+$be13Scen = preg_match('/^\$scenarioBuild = static function.*?^};/ms', $be13Src, $be13SM) === 1 ? $be13SM[0] : '';
+$be13ScenOk = $be13Scen !== '' && str_contains($be13Scen, '$guardedBoqAction(') && str_contains($be13Scen, 'applyScenarioPreset(')
+    && preg_match('/scenario\\/apply\$#.*?\$scenarioBuild\(/s', $be13Src) === 1;
+assertTrue(count($be13Guarded) === 23 && $be13ScenOk && $be13Open === ['/catalog/save', '/catalog/import'],
+    'BE-13 static coverage: the 23 BOQ-changing order routes (A1–A15, B1–B9; /scenario/apply through the guarded $scenarioBuild closure) all go through $guardedBoqAction; only /catalog/save and /catalog/import (A16 / A17, spec phase 3) call an engine directly (' . json_encode([$be13Guarded, $be13Open]) . ')');
 
 foreach ([$be5Wo, $be6Wo, $be8Wo, $be15Wo, $be16Wo] as $beWo) {
     $beDrop($beWo);
