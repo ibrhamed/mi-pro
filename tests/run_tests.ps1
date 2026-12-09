@@ -223,7 +223,10 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   OLAP action-203 date (2026-12-09, wip-olap-cert): scripts\import_olap.php now adds olap_work_orders.network_done_at
 #   and fills it (652 jobs) - first apply on the clone (its --dry-run only lists the DDL), then the re-run must change
 #   nothing; Suites BN / BH check it. Remove it here after the gated batch runs import_olap.php on live + -RefreshGolden.
-$firstApplyOnClone = @('database\migrations\034_work_order_consultant.php', 'scripts\import_olap.php', 'database\migrations\035_fill_planned_and_issued.php', 'database\migrations\037_consultant_price_no_supervision.php', 'database\migrations\038_catalog_sweep_leftovers.php', 'database\migrations\039_b2_station_questions_rules.php', 'scripts\recalc_all_step.php')
+#   Batch 10 was applied to live mi_pro on 2026-12-09 14:14 (docs\reports\batch10_mi_pro_apply.md): 034, import_olap.php,
+#   035, 037, 038, 039 and recalc_all_step.php are removed from this list - the snapshot carries them, so they only
+#   re-run for idempotency like every step.
+$firstApplyOnClone = @()
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
