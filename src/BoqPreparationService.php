@@ -137,9 +137,23 @@ final class BoqPreparationService
      * parses pending docs, calculates trenches, syncs qty calc rows, applies drawing counts,
      * and evaluates all rules (D-01..D-09).
      *
+     * Spec «preview before dangerous buttons» §3-6: the run is two steps — parsePendingDocuments() (reads the files,
+     * never touches the BOQ; runs outside the preview guard) and buildBoq() (everything that changes the BOQ; the routes
+     * run it inside BoqChangeGuard, one transaction). autoPrepare() keeps calling both (scripts / tests).
+     *
      * @return array{parsed_docs:int,trench_items:int,qty_items:int,drawing_items:int,score:int,errors:int}
      */
     public function autoPrepare(int $workOrderId, int $userId, string $actorRole): array
+    {
+        return $this->buildBoq($workOrderId, $userId, $actorRole, $this->parsePendingDocuments($workOrderId));
+    }
+
+    /**
+     * Step 1 of autoPrepare: reads the order's pending documents (SAP / quantity-calc / UDS Excel, OCR of sketches and
+     * PDFs) into the input tables and marks their parse status. Never writes a BOQ line. Some parsers open their own
+     * transaction, so this never runs inside the preview guard. Returns the number of documents read.
+     */
+    public function parsePendingDocuments(int $workOrderId): int
     {
         $parsedDocs = 0;
         $docs = $this->docRepo->listByOrder($workOrderId);
@@ -177,7 +191,18 @@ final class BoqPreparationService
                 $this->docRepo->updateParseStatus((int)$doc['id'], 'failed', $e->getMessage());
             }
         }
+        return $parsedDocs;
+    }
 
+    /**
+     * Step 2 of autoPrepare: everything that builds / changes the BOQ from the inputs already read (materials from OCR
+     * screenshots, empty header fields, sketch trench rows, trench rules, quantity-calc sync, drawing rules, staged
+     * suggestions, rules evaluation, audit). No transaction of its own: inside the preview guard it is one transaction.
+     *
+     * @return array{parsed_docs:int,trench_items:int,qty_items:int,drawing_items:int,score:int,errors:int}
+     */
+    public function buildBoq(int $workOrderId, int $userId, string $actorRole, int $parsedDocs = 0): array
+    {
         // Lightning Step 1B: Auto-import materials from any YSMS0H9 OCR screenshots if not yet in wo_materials
         $ocrResults = $this->ocrService->listByOrder($workOrderId);
         $materials  = $this->excelParser->listMaterials($workOrderId);
