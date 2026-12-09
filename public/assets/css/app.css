@@ -843,16 +843,19 @@ input[type="file"].input::file-selector-button {
 /* Tabs */
 .tabs-nav {
     display: flex;
-    gap: 0.25rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem;
     border-bottom: 1px solid var(--border);
-    padding: 0.45rem 0.75rem 0;
-    overflow-x: auto;
+    padding: 0.45rem 0.65rem 0;
     background: var(--surface-muted);
     border-radius: var(--radius) var(--radius) 0 0;
 }
 .tab-link {
-    padding: 0.65rem 0.95rem;
-    font-size: 0.9rem;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.55rem 0.72rem;
+    font-size: 0.86rem;
     font-weight: 600;
     color: var(--text-soft);
     border-bottom: 2.5px solid transparent;
@@ -870,9 +873,13 @@ input[type="file"].input::file-selector-button {
     background: var(--border);
     color: var(--text-muted);
     border-radius: 999px;
-    padding: 0.04rem 0.45rem;
-    font-size: 0.74rem;
-    margin-right: 0.3rem;
+    padding: 0.04rem 0.38rem;
+    font-size: 0.72rem;
+    margin-right: 0.25rem;
+}
+.tab-link.is-active .tab-count {
+    background: var(--brand-soft);
+    color: var(--brand);
 }
 .tab-panel { padding: 1.35rem 1.2rem; }
 .section-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
