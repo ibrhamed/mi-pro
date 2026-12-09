@@ -1028,6 +1028,22 @@ final class BoqRepository
         return $stmt->rowCount() > 0;
     }
 
+    /**
+     * ق-ط (2): a second source of the same line (a quick-add / lab entry merged into it) — « + <source>» appended to its
+     * source_ref once (capped at the column's 180 characters), so the line names both sources.
+     */
+    public function appendSourceRef(int $workOrderId, int $itemId, string $sourceRef): void
+    {
+        $sourceRef = trim($sourceRef);
+        if ($sourceRef === '') {
+            return;
+        }
+        $this->pdo->prepare("
+            UPDATE wo_boq_items SET source_ref = LEFT(CONCAT(COALESCE(NULLIF(source_ref, ''), ''), IF(COALESCE(source_ref, '') = '', '', ' + '), :r), 180)
+            WHERE id = :id AND work_order_id = :wo AND (source_ref IS NULL OR LOCATE(:r2, source_ref) = 0)
+        ")->execute([':r' => $sourceRef, ':r2' => $sourceRef, ':id' => $itemId, ':wo' => $workOrderId]);
+    }
+
     /** Appends a system marker to a row's notes once (migrations: the trace of a system change, like migration 005). */
     public function appendNote(int $workOrderId, int $itemId, string $marker): void
     {

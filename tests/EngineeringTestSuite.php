@@ -4705,7 +4705,9 @@ assertTrue($evalBefore['errors'] > 0, 'Unverified auto items must produce blocki
 
 // After human verification -> D-09 MUST clear!
 $verifiedCount = $boqRepo->verifyAllAutoItems($testWoId, $adminId);
-assertTrue($verifiedCount === 5, "Expected 5 auto items verified, got {$verifiedCount}");
+// ق-ط (docs/owner_questions_from_refs_2026-12-09.md): the row's soil is «عاديه», so the official model (T21 / T26 J9 /
+// BO9 / BQ9) bills no tile reinstatement and no curbs on it — 3 auto items (MV trench, re-asphalt, milling), not 5
+assertTrue($verifiedCount === 3, "Expected 3 auto items verified, got {$verifiedCount}");
 $evalAfter = $rules->evaluate($testWoId);
 $codesAfter = array_column($evalAfter['items'], 'rule_code');
 assertTrue(!in_array('D-09', $codesAfter, true), 'Rule D-09 must clear after human verification');

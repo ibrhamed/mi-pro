@@ -2748,7 +2748,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/extras/save$#', $routeP
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     $rulesEngine->evaluate($orderId);
-    Security::flash('success', $res['added'] > 0 ? "تمت إضافة {$res['added']} بند تمديد/حفر أفقي إلى بيان الأعمال." : 'لم يتم إدخال أي كميات موجبة.');
+    // ق-ط (2): an item already on the order took the quantity on its line (one line per item)
+    $mergedMsg = ($res['merged'] ?? 0) > 0 ? " واتضافت كمية {$res['merged']} بند على سطره الموجود (سطر واحد للبند، والمصدرين مكتوبين عليه)." : '';
+    Security::flash('success', $res['added'] > 0 || ($res['merged'] ?? 0) > 0 ? "تمت إضافة {$res['added']} بند تمديد/حفر أفقي إلى بيان الأعمال." . $mergedMsg : 'لم يتم إدخال أي كميات موجبة.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -2768,7 +2770,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $rou
     try {
         $res = $guardedBoqAction('lab-tests.save', $orderId, '/orders/' . $orderId . '?tab=quantities', static function () use ($trenchCalc, $auditLogger, $orderId, $currentUser): array {
             $res = $trenchCalc->addLabTestItems($orderId, $_POST, $currentUser['id']);
-            if ($res['added'] > 0) {
+            if ($res['added'] > 0 || ($res['merged'] ?? 0) > 0) {
                 $auditLogger->log($orderId, 'boq.lab_tests_added', $currentUser['id'], Auth::role(), null, $res, 'إضافة بنود شهادة اختبارات التربة والإسفلت والدك');
             }
             return $res;
@@ -2781,8 +2783,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $rou
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     $rulesEngine->evaluate($orderId);
-    if ($res['added'] > 0) {
-        Security::flash('success', "تمت إضافة {$res['added']} بند من شهادة اختبارات التربة والإسفلت إلى بيان الأعمال.");
+    if ($res['added'] > 0 || ($res['merged'] ?? 0) > 0) {
+        Security::flash('success', "تمت إضافة {$res['added']} بند من شهادة اختبارات التربة والإسفلت إلى بيان الأعمال."
+            . (($res['merged'] ?? 0) > 0 ? " واتضاف عدد {$res['merged']} بند على سطره الموجود (سطر واحد للبند، ق-ط)." : ''));
     } else {
         Security::flash('info', 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
     }
