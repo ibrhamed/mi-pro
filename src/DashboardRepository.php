@@ -370,10 +370,11 @@ final class DashboardRepository
      * match the job first) and whether ANY work order of that number has BOQ lines. Days late: OLAP delay_days when
      * present, else DATEDIFF(CURDATE(), the OLAP stage date) ($stageDateSql / $stageFieldSql = OlapRepository::stageDateSql
      * / stageFieldSql over alias o), else DATEDIFF(CURDATE(), work_orders.delivery_date) (all from MySQL, one clock).
+     * $networkDoneSql = OlapRepository::networkDoneSql (the 203 date, the «executed» reason of group B).
      *
      * @return list<array<string, mixed>>
      */
-    public function getRadarOlapRows(string $groupCaseSql, string $finishedStatus, string $stageDateSql = 'NULL', string $stageFieldSql = 'NULL'): array
+    public function getRadarOlapRows(string $groupCaseSql, string $finishedStatus, string $stageDateSql = 'NULL', string $stageFieldSql = 'NULL', string $networkDoneSql = 'NULL'): array
     {
         $stmt = $this->pdo->prepare("
             SELECT t.*, w.wo_type AS wo_wo_type, w.status, w.operational_stage, w.readiness_score, w.delivery_date,
@@ -381,7 +382,7 @@ final class DashboardRepository
             FROM (
                 SELECT o.wo_number, o.wo_type_code, o.contract_no, o.wo_status, o.last_action, o.delay_days,
                        {$groupCaseSql} AS olap_group,
-                       {$stageDateSql} AS stage_date, {$stageFieldSql} AS stage_field,
+                       {$stageDateSql} AS stage_date, {$stageFieldSql} AS stage_field, {$networkDoneSql} AS network_done_at,
                        DATEDIFF(CURDATE(), {$stageDateSql}) AS stage_days,
                        (SELECT w1.id FROM work_orders w1 WHERE w1.wo_number = o.wo_number AND w1.deleted_at IS NULL
                          ORDER BY (w1.wo_type = o.wo_type_code AND w1.contract_no = o.contract_no) DESC, w1.id ASC LIMIT 1) AS wo_id,

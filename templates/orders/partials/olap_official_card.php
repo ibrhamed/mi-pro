@@ -16,6 +16,7 @@ if ($oo === null) {
 }
 $ooMoney = static fn(?float $v): string => $v === null ? '—' : number_format($v, 2) . ' ر.س';
 $ooText = static fn(?string $v): string => $v === null || trim($v) === '' ? '—' : $v;
+$ooHasCert = $oo['found'] && $oo['certificate_amount'] !== null && $oo['certificate_amount'] > 0;
 $ooOthers = array_map(static fn(array $j): string => $j['wo_type'] . ($j['status'] !== null ? ' (' . $j['status'] . ')' : ''), $oo['other_jobs'] ?? []);
 ?>
 <section class="card olap-official no-print" data-olap-official aria-label="الموقف الرسمي (SEC / أولاب)">
@@ -31,9 +32,13 @@ $ooOthers = array_map(static fn(array $j): string => $j['wo_type'] . ($j['status
         <p class="form-hint" data-olap-missing>لا يوجد في أولاب أمر بنفس الرقم <span class="num"><?= Security::e($oo['wo_number']) ?></span> والنوع <span class="num"><?= Security::e($oo['wo_type']) ?></span>.<?php if ($ooOthers !== []): ?> أنواع الرقم ده في أولاب: <span class="num"><?= Security::e(implode('، ', $ooOthers)) ?></span>.<?php endif; ?></p>
     <?php else: ?>
         <div class="olap-official-facts">
-            <div><span class="form-hint">مبلغ شهادة الإنجاز</span><strong class="num" data-olap-cert><?= Security::e($ooMoney($oo['certificate_amount'])) ?></strong></div>
-            <div><span class="form-hint">إجمالي المقاول (MI PRO)</span><strong class="num" data-olap-engine><?= Security::e($ooMoney($oo['engine_total'])) ?></strong></div>
-            <div><span class="form-hint">الفرق (MI PRO − الشهادة)</span>
+            <?php if ($ooHasCert): // the certificate amount IS the labour cost (أجور) of the job (profile §2) ?>
+                <div><span class="form-hint">أجور الشهادة (أولاب) — مبلغ شهادة الإنجاز</span><strong class="num" data-olap-cert><?= Security::e($ooMoney($oo['certificate_amount'])) ?></strong></div>
+            <?php else: // no certificate yet: OLAP's labour cost is an ESTIMATE, never shown as a certificate ?>
+                <div><span class="form-hint">تكلفة الأجور التقديرية (أولاب) — مش شهادة</span><strong class="num" data-olap-estimate><?= Security::e($ooMoney($oo['labor_cost'])) ?></strong></div>
+            <?php endif; ?>
+            <div><span class="form-hint">إجمالي المقاول في MI PRO</span><strong class="num" data-olap-engine><?= Security::e($ooMoney($oo['engine_total'])) ?></strong></div>
+            <div><span class="form-hint">أجور الشهادة (أولاب) ↔ إجمالي المقاول في MI PRO (الفرق والنسبة)</span>
                 <?php if ($oo['engine_compare'] !== null): ?>
                     <strong class="num" dir="ltr" data-olap-diff><?= Security::e(number_format($oo['engine_compare']['diff'], 2)) ?> (<?= Security::e(number_format($oo['engine_compare']['pct'], 2)) ?>%)</strong>
                 <?php else: ?>

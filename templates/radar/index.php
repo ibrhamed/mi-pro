@@ -107,7 +107,7 @@ $val = static fn(?string $text, string $missing = RadarService::MISSING_TEXT): s
                             <span class="mp-tag mp-tag--<?= Security::e($pick['tone']) ?>"><?= Security::e($pick['text']['tone_label']) ?></span>
                         </div>
                         <dl>
-                            <dt>مجموعة أولاب</dt><dd><?= RadarService::valueHtml($pick['text']['group_label'], false) ?></dd>
+                            <dt>مجموعة أولاب</dt><dd><?= RadarService::valueHtml($pick['text']['group_label'], false) ?><?php if ($pick['text']['group_reason'] !== null): ?> <span class="mp-src" data-group-reason><?= Security::e($pick['text']['group_reason']) ?></span><?php endif; ?></dd>
                             <dt>حالة أولاب</dt><dd><?= RadarService::valueHtml($pick['olap_status'], false) ?></dd>
                             <dt>آخر إجراء</dt><dd><?= RadarService::valueHtml($pick['last_action'], false) ?></dd>
                             <dt>الموقف الرسمي (SEC / أولاب)</dt><dd><?= RadarService::valueHtml($pick['text']['official'] ?? null, false) ?></dd>

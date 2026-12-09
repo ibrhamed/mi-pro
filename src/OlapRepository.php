@@ -50,6 +50,9 @@ final class OlapRepository
     /** @var array<string, list<array<string, mixed>>> */
     private array $jobsCache = [];
 
+    /** @var array<int, bool> per PDO connection: does olap_work_orders carry network_done_at yet */
+    private static array $networkColumn = [];
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -67,6 +70,23 @@ final class OlapRepository
     {
         $p = $alias !== '' ? $alias . '.' : '';
         return "({$p}wo_status = " . $pdo->quote(self::FINISHED_STATUS) . " OR {$p}certificate_amount > 0)";
+    }
+
+    /**
+     * SQL for olap_work_orders.network_done_at («تاريخ اجراء 203»), or NULL while the column is not there yet (a DB the
+     * next scripts/import_olap.php has not reached): the radar keeps working, the 203 rule simply has no date.
+     */
+    public static function networkDoneSql(PDO $pdo, string $alias = 'o'): string
+    {
+        $k = spl_object_id($pdo);
+        if (!isset(self::$networkColumn[$k])) {
+            try {
+                self::$networkColumn[$k] = $pdo->query("SHOW COLUMNS FROM olap_work_orders LIKE 'network_done_at'")->fetch() !== false;
+            } catch (PDOException) {
+                self::$networkColumn[$k] = false;
+            }
+        }
+        return self::$networkColumn[$k] ? ($alias !== '' ? $alias . '.' : '') . 'network_done_at' : 'NULL';
     }
 
     /** SQL: the stage date of a job = the first of STAGE_DATE_FIELDS that OLAP has. */
@@ -271,7 +291,8 @@ final class OlapRepository
     }
 
     /**
-     * One line for the approve flow / the radar panel: «status · شهادة الإنجاز <amount> ر.س بتاريخ <date>», else
+     * One line for the approve flow / the radar panel: «status · أجور الشهادة <amount> ر.س بتاريخ <date>» (the certificate
+     * amount = the labour cost, profile §2), else
      * «status · <stage> <date>». NULL when OLAP has no job of that type.
      *
      * @param array<string, mixed> $s officialState()
@@ -283,7 +304,7 @@ final class OlapRepository
         }
         $parts = [$s['status'] ?? 'بدون موقف'];
         if (($s['certificate_amount'] ?? null) !== null && $s['certificate_amount'] > 0) {
-            $parts[] = 'شهادة الإنجاز ' . number_format((float)$s['certificate_amount'], 2, '.', ',') . ' ر.س' . ($s['cert_date'] !== null ? ' بتاريخ ' . $s['cert_date'] : '');
+            $parts[] = 'أجور الشهادة ' . number_format((float)$s['certificate_amount'], 2, '.', ',') . ' ر.س' . ($s['cert_date'] !== null ? ' بتاريخ ' . $s['cert_date'] : '');
         } elseif (($s['stage']['date'] ?? null) !== null) {
             $parts[] = $s['stage']['label'] . ' ' . $s['stage']['date'];
         }

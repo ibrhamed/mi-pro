@@ -127,15 +127,21 @@ So `labor_cost` holds the SEC labour value before a certificate exists, and the 
   - A finished job stays off the radar.
   - A certified job that is not finished is D «في المستخلص/الشهادة».
   - Execution (B / C) = «تم تسليم المقاول ولم يتم الاستلام» with `received_from_contractor_at` NULL.
+  - **Executed (B)** = a 203 date (`network_done_at`, SEC's own «network execution finished» action) OR an executed last action. This is one rule: `RadarService::executedSql` / `isExecuted`. The radar panel shows the reason: «تم إجراء 203 في <date>» first, else «آخر إجراء: …».
+  - Coordinator decision 2026-12-09: a 203 date counts as executed. A certificate amount moves the job out of the queue, because the last action «قبول المقاول لبيانات الشهادة» means the data was already accepted.
 - **Radar stage date:** cert_date, else received_from_contractor_at, else delivered_to_contractor_at. When OLAP has no delay_days, the days late are counted from this date.
+- **Order card wording:** the certificate amount is shown as «أجور الشهادة (أولاب)», because it equals the labour cost (§2). The comparison is labelled «أجور الشهادة (أولاب) ↔ إجمالي المقاول في MI PRO». A job without a certificate shows OLAP's labour cost as «تكلفة الأجور التقديرية (أولاب) — مش شهادة», never as a certificate.
+- **Live DB without the new column:** until the next `scripts/import_olap.php` adds `network_done_at`, `OlapRepository::networkDoneSql` returns NULL. The radar keeps working; only the 203 part of the rule has no date.
 
-**Effect on the scratch clone (golden + 034):**
+**Effect on the scratch clone (golden + 034 + re-import with `network_done_at`):**
 
-| Card | Before | After | Why |
+| Group (jobs / without BOQ) | Before (7ed51f3) | After certified rule (5d13b30) | After 203 = executed (this commit) |
 |---|---|---|---|
-| A without BOQ | 292 | 241 | −51 jobs: the ones that have a certificate amount (finding #1) |
-| D | 640 | 691 | +51 jobs, same as above |
-| «منفّذ ومحتاج مقايسة» | 694 | 643 | −51 |
-| B / C | 402 / 776 | 402 / 776 | unchanged |
+| A منفذ ومستلم بدون شهادة | 293 / 292 | 242 / 241 | 242 / 241 |
+| B منفذ ولم يستلم | 413 / 402 | 413 / 402 | **495 / 477** |
+| C تحت التنفيذ | 776 / 760 | 776 / 760 | **694 / 685** |
+| D في المستخلص/الشهادة | 640 | 691 | 691 |
+| Card «منفّذ ومحتاج مقايسة» (A + B without BOQ) | 694 | 643 | **718** |
 
-**Open for the owner:** 82 C jobs («تحت التنفيذ») already have a 203 date (network finished) but no «executed» last action. Should a 203 date also count as executed (group B)? This is not changed here.
+- A → D: the 51 received jobs that carry a certificate amount (finding #1).
+- C → B: the 82 handed, not-received jobs whose only evidence of execution is the 203 date.

@@ -26,7 +26,9 @@ use PDOException;
  * out; the groups are OLAP_GROUPS (one list, reused by the stats, the radar and the test suite). A job that is certified
  * (OlapRepository::isCertified: «منتهي» or a certificate amount > 0) is never in the prep queue (A / B) nor in execution
  * (C): a not-finished certified job is D «في المستخلص/الشهادة» (owner 2026-12-09). Execution (B / C) = «تم تسليم المقاول
- * ولم يتم الاستلام» with no received_from_contractor_at; handed with a receipt date counts as received (A).
+ * ولم يتم الاستلام» with no received_from_contractor_at; handed with a receipt date counts as received (A). Executed (B)
+ * = executedSql / isExecuted (ONE rule): a date of OLAP action 203 «الانتهاء من تنفيذ الشبكة» (network_done_at — SEC's own
+ * action, stronger than the status text) or one of OLAP_EXECUTED_ACTIONS as the last action; the reason is executedReason.
  */
 final class RadarService
 {
@@ -56,6 +58,8 @@ final class RadarService
         'فحصالمعدات بالموقع',
         'طلب فحصمعدات',
     ];
+    /** reason shown for a job executed by its 203 date (executedReason) */
+    public const REASON_203 = 'تم إجراء 203 في ';
     /** OLAP groups of a not-finished job (the ONE list: stats, radar and tests read it) */
     public const OLAP_GROUPS = [
         'A' => 'منفذ ومستلم بدون شهادة',
@@ -85,22 +89,48 @@ final class RadarService
     public static function olapGroupCaseSql(PDO $pdo, string $alias = 'o'): string
     {
         $p = $alias !== '' ? $alias . '.' : '';
-        $actions = implode(', ', array_map([$pdo, 'quote'], self::OLAP_EXECUTED_ACTIONS));
         $handed = "{$p}wo_status = " . $pdo->quote(self::OLAP_STATUS_HANDED);
         return "(CASE WHEN {$p}wo_status = " . $pdo->quote(self::OLAP_FINISHED_STATUS) . " THEN ''"
             . ' WHEN ' . OlapRepository::certifiedSql($pdo, $alias) . " THEN 'D'"
             . " WHEN {$p}wo_status = " . $pdo->quote(self::OLAP_STATUS_RECEIVED) . " THEN 'A'"
             . " WHEN {$handed} AND {$p}received_from_contractor_at IS NOT NULL THEN 'A'"
-            . " WHEN {$handed} AND {$p}last_action IN ({$actions}) THEN 'B'"
+            . " WHEN {$handed} AND " . self::executedSql($pdo, $alias) . " THEN 'B'"
             . " WHEN {$handed} THEN 'C'"
             . " ELSE 'D' END)";
     }
 
     /**
-     * The same grouping for one row in PHP (used by the tests to recompute independently of SQL).
-     * $certificateAmount / $receivedAt: olap_work_orders.certificate_amount / received_from_contractor_at.
+     * «Executed» (group B for a job handed and not received) — the ONE rule, as SQL: an OLAP 203 date
+     * (OlapRepository::networkDoneSql; NULL until the column exists) or an executed last action.
      */
-    public static function olapGroupOf(string $woStatus, ?string $lastAction, mixed $certificateAmount = null, ?string $receivedAt = null): string
+    public static function executedSql(PDO $pdo, string $alias = 'o'): string
+    {
+        $p = $alias !== '' ? $alias . '.' : '';
+        $actions = implode(', ', array_map([$pdo, 'quote'], self::OLAP_EXECUTED_ACTIONS));
+        return '(' . OlapRepository::networkDoneSql($pdo, $alias) . " IS NOT NULL OR {$p}last_action IN ({$actions}))";
+    }
+
+    /** The same rule in PHP. */
+    public static function isExecuted(?string $lastAction, ?string $networkDoneAt): bool
+    {
+        return ($networkDoneAt !== null && trim($networkDoneAt) !== '') || in_array((string)$lastAction, self::OLAP_EXECUTED_ACTIONS, true);
+    }
+
+    /** Why a job counts as executed: «تم إجراء 203 في <date>» first (SEC's own action), else «آخر إجراء: <action>»; NULL = not executed. */
+    public static function executedReason(?string $lastAction, ?string $networkDoneAt): ?string
+    {
+        if ($networkDoneAt !== null && trim($networkDoneAt) !== '') {
+            return self::REASON_203 . substr(trim($networkDoneAt), 0, 10);
+        }
+        return in_array((string)$lastAction, self::OLAP_EXECUTED_ACTIONS, true) ? 'آخر إجراء: ' . $lastAction : null;
+    }
+
+    /**
+     * The same grouping for one row in PHP (used by the tests to recompute independently of SQL).
+     * $certificateAmount / $receivedAt / $networkDoneAt: olap_work_orders.certificate_amount / received_from_contractor_at /
+     * network_done_at.
+     */
+    public static function olapGroupOf(string $woStatus, ?string $lastAction, mixed $certificateAmount = null, ?string $receivedAt = null, ?string $networkDoneAt = null): string
     {
         if ($woStatus === self::OLAP_FINISHED_STATUS) {
             return '';
@@ -115,7 +145,7 @@ final class RadarService
             if ($receivedAt !== null && trim($receivedAt) !== '') {
                 return 'A';
             }
-            return in_array((string)$lastAction, self::OLAP_EXECUTED_ACTIONS, true) ? 'B' : 'C';
+            return self::isExecuted($lastAction, $networkDoneAt) ? 'B' : 'C';
         }
         return 'D';
     }
@@ -178,7 +208,7 @@ final class RadarService
         $olapAvailable = true;
         try {
             $olapRows = $this->dashRepo->getRadarOlapRows(self::olapGroupCaseSql($this->pdo), self::OLAP_FINISHED_STATUS,
-                OlapRepository::stageDateSql('o'), OlapRepository::stageFieldSql('o'));
+                OlapRepository::stageDateSql('o'), OlapRepository::stageFieldSql('o'), OlapRepository::networkDoneSql($this->pdo, 'o'));
         } catch (PDOException $e) {
             error_log('MI PRO radar: olap_work_orders not readable: ' . $e->getMessage());
             $olapRows = [];
@@ -199,6 +229,7 @@ final class RadarService
                 'group'            => (string)$r['olap_group'],
                 'olap_status'      => (string)$r['wo_status'],
                 'last_action'      => $r['last_action'] !== null ? (string)$r['last_action'] : null,
+                'network_done_at'  => $r['network_done_at'] !== null ? (string)$r['network_done_at'] : null,
                 'has_boq'          => (int)$r['has_boq'] === 1,
                 'delay_days'       => $r['delay_days'] !== null ? (int)$r['delay_days'] : null,
                 'stage_days'       => $r['stage_days'] !== null ? (int)$r['stage_days'] : null,
@@ -219,7 +250,7 @@ final class RadarService
             if (!isset($dots[$key])) {
                 $dots[$key] = [
                     'wo_id' => (int)$r['wo_id'], 'wo_number' => (string)$r['wo_number'], 'wo_type' => (string)$r['wo_wo_type'],
-                    'group' => '', 'olap_status' => null, 'last_action' => null, 'has_boq' => false, 'delay_days' => null,
+                    'group' => '', 'olap_status' => null, 'last_action' => null, 'network_done_at' => null, 'has_boq' => false, 'delay_days' => null,
                     'stage_days' => null, 'stage_field' => null, 'stage_date' => null,
                     'delivery_days' => $r['delivery_days'] !== null ? (int)$r['delivery_days'] : null,
                     'delivery_date' => $r['delivery_date'] !== null ? (string)$r['delivery_date'] : null,
@@ -405,6 +436,7 @@ final class RadarService
             'المسافة من المركز = 1 − الاستعجال (الأقرب للمركز = الأكثر استعجالاً).',
             'الأحمر: مانع مفتوح أو تأخير أكتر من ' . self::RED_LATE_DAYS . ' يوم. العنبري: قرار مفتوح. التركواز: متابعة.',
             'محتاج انتباه: أمر مقايسة مستني قرار، أو أمر منفّذ (المجموعة A أو B في أولاب) من غير مقايسة. الباقي نقط باهتة من غير أسماء.',
+            'منفّذ ولم يستلم (B): أمر مسلّم للمقاول من غير تاريخ استلام، وليه تاريخ إجراء 203 «الانتهاء من تنفيذ الشبكة» في أولاب، أو آخر إجراء من إجراءات التنفيذ.',
             'المعتمد (موقف أولاب «منتهي» أو ليه مبلغ شهادة إنجاز) خارج طابور المقايسات: المنتهي مش على الرادار، والباقي في D «في المستخلص/الشهادة».',
         ];
     }
@@ -463,6 +495,8 @@ final class RadarService
         return [
             'tone_label'  => $toneLabel,
             'group_label' => $d['group'] !== '' ? $d['group'] . ' — ' . self::OLAP_GROUPS[$d['group']] : null,
+            // why the job is «executed» (group B): the 203 date first (owner 2026-12-09), else the executed last action
+            'group_reason'=> $d['group'] === 'B' ? self::executedReason($d['last_action'], $d['network_done_at']) : null,
             'days'        => $d['days_source'] !== null ? self::fmtInt($d['days_late']) : null,
             'days_source' => $d['days_source'],
             'readiness'   => self::fmtInt($d['readiness']),
