@@ -511,12 +511,15 @@ final class BoqRepository
      *    whose price differs (typed by hand, V-26 / D-03B fix, another source) is kept and reported as skipped;
      *  - a NULL / 0 new catalog price never overwrites a row price (an empty price cell in an import is not a price).
      * The contractor and consultant prices are judged separately with the same rule.
+     * $priceYear (default 2026 = the catalog form / import): a data migration that corrects the 2021 prices (price_2021 /
+     * consultant_price_2021, migration 037) passes 2021 — then only 2021 orders are taken, with the same rules; unlinked
+     * rows match the change's item_code, so a 2021 change passes the 2021 code there.
      *
      * @param array<int, array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}> $changes
      *        CatalogRepository::upsertTracked() price changes (before = catalog row before the save, NULL if new)
      * @return array<int, array<string, mixed>> work_order_id => work_orders row of every order that may be affected
      */
-    public function findOpenOrdersForCatalogChanges(array $changes): array
+    public function findOpenOrdersForCatalogChanges(array $changes, int $priceYear = 2026): array
     {
         $ids = [];
         $codes = [];
@@ -541,7 +544,7 @@ final class BoqRepository
         $out = [];
         foreach ($stmt->fetchAll() as $order) {
             $info = CatalogRepository::priceYearInfo($order);
-            if ($info['year'] === 2026 && $info['source'] !== 'unknown') {
+            if ($info['year'] === $priceYear && $info['source'] !== 'unknown') {
                 $out[(int)$order['id']] = $order;
             }
         }
@@ -556,11 +559,12 @@ final class BoqRepository
      *
      * @param array<int, array{catalog_id:int, item_code:string, before:array<string, mixed>|null, after:array<string, mixed>}> $changes
      * @param callable(array<string, mixed>): void|null $beforeCommit
+     * @param int $priceYear the price list the changes are for (as findOpenOrdersForCatalogChanges); another year = locked
      * @return array{updated:int, skipped_manual:int, skipped_no_price:int, year:int, locked:bool, before:array<string, mixed>, after:array<string, mixed>, skipped:array<int, array<string, mixed>>}
      */
-    public function repriceOrderForCatalogChanges(int $workOrderId, array $changes, ?callable $beforeCommit = null): array
+    public function repriceOrderForCatalogChanges(int $workOrderId, array $changes, ?callable $beforeCommit = null, int $priceYear = 2026): array
     {
-        $res = ['updated' => 0, 'skipped_manual' => 0, 'skipped_no_price' => 0, 'year' => 2026, 'locked' => false,
+        $res = ['updated' => 0, 'skipped_manual' => 0, 'skipped_no_price' => 0, 'year' => $priceYear, 'locked' => false,
             'before' => ['rows' => []], 'after' => ['rows' => []], 'skipped' => []];
         $byId = [];
         $byCode = [];
@@ -585,8 +589,8 @@ final class BoqRepository
             $order = $oStmt->fetch();
             $info = is_array($order) ? CatalogRepository::priceYearInfo($order) : null;
             if (!is_array($order) || $order['deleted_at'] !== null || (string)$order['status'] === 'approved'
-                || $info === null || $info['year'] !== 2026 || $info['source'] === 'unknown') {
-                $res['locked'] = true; // approved / deleted / not a 2026 order (anymore): nothing is touched
+                || $info === null || $info['year'] !== $priceYear || $info['source'] === 'unknown') {
+                $res['locked'] = true; // approved / deleted / not an order of that price year (anymore): nothing is touched
                 if ($ownTx) {
                     $this->pdo->commit();
                 }

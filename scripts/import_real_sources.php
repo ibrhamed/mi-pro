@@ -180,6 +180,7 @@ if (is_dir($alsahlyDir)) {
 // 1. Load Consultant Prices Map from عقد الأستشاري
 // -------------------------------------------------------------------------
 $consultantPrices = [];
+$noConsultantLine = [];
 if ($calc2026Path !== '') {
     $cRows = readXlsxNamedSheet($calc2026Path, 'عقد الأستشاري');
     for ($i = 1; $i < count($cRows); $i++) {
@@ -214,7 +215,7 @@ if (is_file($boqPath)) {
                 unit = VALUES(unit),
                 category = VALUES(category),
                 contractor_price = VALUES(contractor_price),
-                consultant_price = VALUES(consultant_price),
+                consultant_price = IF(:has_s = 1, VALUES(consultant_price), consultant_price),
                 is_active = 1
         ");
 
@@ -235,7 +236,14 @@ if (is_file($boqPath)) {
             }
 
             $cPrice = round(max(0.0, $price), 2);
-            $sPrice = $consultantPrices[$code] ?? $cPrice;
+            // «عقد الأستشاري» is the only source of the consultant price: an item without a line there is NEVER given the
+            // contractor price (docs/audit_102000003_prices_2026-12-09.md). An existing row keeps its consultant price, a
+            // new row gets the column default (no price); both are listed at the end as pending the official reference.
+            $hasS = isset($consultantPrices[$code]);
+            $sPrice = $hasS ? $consultantPrices[$code] : 0.0;
+            if (!$hasS && $calc2026Path !== '') {
+                $noConsultantLine[$code] = true;
+            }
 
             $stmt->execute([
                 ':code'    => Helpers::strSub($code, 0, 40),
@@ -244,6 +252,7 @@ if (is_file($boqPath)) {
                 ':cat'     => Helpers::strSub($category, 0, 150),
                 ':c_price' => $cPrice,
                 ':s_price' => $sPrice,
+                ':has_s'   => $hasS ? 1 : 0,
             ]);
             $catalogCount++;
         }
@@ -279,7 +288,10 @@ if ($calc2026Path !== '') {
             if (!preg_match('/^[0-9]{6,12}$/', $code) || $desc === '' || $price <= 0) {
                 continue;
             }
-            $sPrice = $consultantPrices[$code] ?? round($price, 2);
+            if (!isset($consultantPrices[$code])) {
+                $noConsultantLine[$code] = true; // never the contractor price (see above)
+            }
+            $sPrice = $consultantPrices[$code] ?? 0.0;
             $stmt->execute([
                 ':code'    => $code,
                 ':desc'    => Helpers::strSub($desc, 0, 500),
@@ -299,6 +311,11 @@ if ($calc2026Path !== '') {
         throw $e;
     }
     echo "Supplemented {$added2} additional items from العقد الموحد.\n";
+}
+if ($noConsultantLine !== []) {
+    ksort($noConsultantLine);
+    echo 'Items with NO line in عقد الأستشاري (consultant price pending the official reference, never the contractor price): '
+        . count($noConsultantLine) . ' - ' . implode(', ', array_keys($noConsultantLine)) . "\n";
 }
 
 // -------------------------------------------------------------------------

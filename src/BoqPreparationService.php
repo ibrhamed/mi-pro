@@ -486,7 +486,8 @@ final class BoqPreparationService
                 'unit'                  => is_array($ci) ? (string)$ci['unit'] : 'EA',
                 'quantity'              => $targetQty,
                 'contractor_unit_price' => is_array($ci) ? CatalogRepository::resolvePriceForOrder($ci, $order) : null,
-                'consultant_unit_price' => is_array($ci) && $ci['consultant_price'] !== null ? (float)$ci['consultant_price'] : null,
+                // the order's own contract year (a 2021 order never takes the 2026 consultant price)
+                'consultant_unit_price' => is_array($ci) ? CatalogRepository::resolveConsultantPriceForOrder($ci, $order) : null,
                 'source'                => 'calc_excel',
                 'verification_state'    => 'user_reviewed',
                 'notes'                 => 'أُضيف عبر تسوية فارق الحصر مع بيان الأعمال',

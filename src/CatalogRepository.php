@@ -89,6 +89,9 @@ final class CatalogRepository
     /**
      * Resolves the authoritative consultant supervision unit price for 2021 vs 2026
      * (backed by official contract consultant rate tables).
+     * «كل أمر بعقده» (docs/audit_102000003_prices_2026-12-09.md): a 2021 order takes consultant_price_2021 ONLY — never
+     * the 2026 consultant price. A 2021 item without one (not in Cnslt21) returns NULL = unpriced for the consultant,
+     * pending the official reference; it is never filled from another year or from the contractor price.
      *
      * @param array<string, mixed> $catalogItem
      * @param array<string, mixed> $order
@@ -96,8 +99,10 @@ final class CatalogRepository
     public static function resolveConsultantPriceForOrder(array $catalogItem, array $order): ?float
     {
         $year = self::detectPriceYear($order);
-        if ($year === 2021 && isset($catalogItem['consultant_price_2021']) && $catalogItem['consultant_price_2021'] !== null) {
-            return round((float)$catalogItem['consultant_price_2021'], 4);
+        if ($year === 2021) {
+            return isset($catalogItem['consultant_price_2021']) && $catalogItem['consultant_price_2021'] !== null
+                ? round((float)$catalogItem['consultant_price_2021'], 4)
+                : null;
         }
         if (isset($catalogItem['consultant_price']) && $catalogItem['consultant_price'] !== null) {
             return round((float)$catalogItem['consultant_price'], 4);
