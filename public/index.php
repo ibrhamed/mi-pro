@@ -2739,8 +2739,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/extras/save$#', $routeP
     try {
         $res = $guardedBoqAction('extras.save', $orderId, '/orders/' . $orderId . '?tab=quantities',
             static fn() => $trenchCalc->addQuickSecExtras($orderId, $_POST, $currentUser['id']),
-            ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
-                Security::flash('success', 'لم يتم إدخال أي كميات موجبة.');
+            ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function ($r) use ($orderId): void {
+                // review of 851eee5 (M): every item already on the order → added 0 = noop; name the existing lines
+                $exMsg = implode(' · ', array_column(is_array($r) ? ($r['existing'] ?? []) : [], 'message'));
+                Security::flash($exMsg !== '' ? 'info' : 'success', $exMsg !== '' ? $exMsg : 'لم يتم إدخال أي كميات موجبة.');
                 Helpers::redirect('/orders/' . $orderId . '?tab=boq');
             }]);
     } catch (\InvalidArgumentException $e) {
@@ -2778,8 +2780,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/lab-tests/save$#', $rou
                 $auditLogger->log($orderId, 'boq.lab_tests_added', $currentUser['id'], Auth::role(), null, $res, 'إضافة بنود شهادة اختبارات التربة والإسفلت والدك');
             }
             return $res;
-        }, ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
-            Security::flash('info', 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
+        }, ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.', 'on_noop' => static function ($r) use ($orderId): void {
+            // review of 851eee5 (M): every lab item already on the order → added 0 = noop; name the existing lines
+            $exMsg = implode(' · ', array_column(is_array($r) ? ($r['existing'] ?? []) : [], 'message'));
+            Security::flash('info', $exMsg !== '' ? $exMsg : 'لم يتم إدخال أي كميات موجبة لبنود المختبر.');
             Helpers::redirect('/orders/' . $orderId . '?tab=boq');
         }]);
     } catch (\InvalidArgumentException $e) {
