@@ -20,6 +20,9 @@ declare(strict_types=1);
  * '063') with one data.row_archived audit event; each order's totals must drop by exactly the archived line totals and
  * #172 must land on M063_EXPECT_172; every other order's totals must be unchanged — else everything is rolled back.
  * The rules are evaluated again on each touched order. A 2021 order keeps these items (they are priced as before).
+ * A line the owner entered or decided (source 'manual', or source_ref 'owner_decision…') is HELD — listed in the report
+ * and the data.migration_063 event with its reason, never archived — unless the decision names it (M063_EXPECT_172:
+ * 3244 is manual and named by ق1). The reading is CatalogRepository::cancelled2021LinesPlan (the tests check it).
  *
  * Applied once (audit data.migration_063; a re-run changes nothing: state=already). --dry-run applies, measures and rolls
  * back. Writes docs/reports/migration063_<db>_<dryrun|apply>.md.
@@ -61,7 +64,7 @@ $totalsAll = static function () use ($pdo): array {
     return $out;
 };
 
-$r = ['state' => '', 'orders' => [], 'lines' => [], 'unknown' => []];
+$r = ['state' => '', 'orders' => [], 'lines' => [], 'unknown' => [], 'held' => []];
 $audit = new AuditLogger($pdo);
 $boqRepo = new BoqRepository($pdo);
 $catRepo = new CatalogRepository($pdo);
@@ -74,44 +77,14 @@ try {
     $r['state'] = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_063'")->fetchColumn() > 0 ? 'already' : 'before';
 
     if ($r['state'] === 'before') {
-        // ---- the set, by rule: every not-deleted order with a line on a cancelled 2021 item
-        $codes = array_merge(CatalogRepository::CANCELLED_2021_CODES, array_map(static fn(string $c): string => '21/' . $c, CatalogRepository::CANCELLED_2021_CODES));
-        $inC = implode(',', array_fill(0, count($codes), '?'));
-        $q = $pdo->prepare("SELECT DISTINCT wo.* FROM work_orders wo INNER JOIN wo_boq_items b ON b.work_order_id = wo.id
-            LEFT JOIN contract_items ci ON ci.id = b.contract_item_id
-            WHERE wo.deleted_at IS NULL AND (b.item_code IN ({$inC}) OR ci.cancelled_in_2026 = 1) ORDER BY wo.id FOR UPDATE");
-        $q->execute($codes);
-        $lk = $pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
-            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
-        $bq = $pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id FOR UPDATE');
-        $plan = []; // order id => [order, lines]
-        $why = [];
-        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) {
-            $woId = (int)$o['id'];
-            $info = CatalogRepository::priceYearInfo($o);
-            if ($info['year'] !== 2026) {
-                continue; // a 2021 order prices these items as before
-            }
-            $bq->execute([':wo' => $woId]);
-            $lines = array_values(array_filter($bq->fetchAll(PDO::FETCH_ASSOC), static fn(array $b): bool => $catRepo->cancelledIn2026Items([$b]) !== []));
-            if ($lines === []) {
-                continue;
-            }
-            if ($info['source'] === 'unknown') {
-                $r['unknown'][] = $woId . ' (' . $o['wo_number'] . '): ' . implode('، ', array_map(static fn(array $b): string => '#' . $b['id'] . ' ' . $b['item_code'], $lines));
-                continue; // the contract year is not known: reported, never touched
-            }
-            $lk->execute([':a' => $woId, ':b' => $woId]);
-            if ((string)$o['status'] === 'approved' || (int)$lk->fetchColumn() > 0) {
-                $why[] = "الأمر {$woId} ({$o['wo_number']}) معتمد / بنسخة / بشهادة (مقفول)";
-            }
-            foreach ($lines as $b) {
-                if ((string)$b['verification_state'] === 'approved_locked') {
-                    $why[] = "الأمر {$woId} سطر #{$b['id']} ({$b['item_code']}) approved_locked";
-                }
-            }
-            $plan[$woId] = ['order' => $o, 'lines' => $lines];
-        }
+        // ---- the set, by rule (CatalogRepository::cancelled2021LinesPlan, the same reading the tests check): every not-deleted
+        // 2026-contract order with a line on a cancelled 2021 item. A line the owner entered or decided (manual / owner_decision…)
+        // is held — reported, not archived — unless decision ق1 names it (172: 3244 is manual and named).
+        $pl = $catRepo->cancelled2021LinesPlan([172 => M063_EXPECT_172['lines']], true);
+        $plan = $pl['orders'];
+        $r['unknown'] = $pl['unknown'];
+        $r['held'] = $pl['held'];
+        $why = $pl['refused'];
         if (isset($plan[172])) {
             $ids172 = array_map(static fn(array $b): int => (int)$b['id'], $plan[172]['lines']);
             if ((string)$plan[172]['order']['wo_number'] !== M063_EXPECT_172['wo_number'] || $ids172 !== M063_EXPECT_172['lines']) {
@@ -172,7 +145,7 @@ try {
         $audit->log(null, 'data.migration_063', $ownerId, 'admin', ['orders' => array_map(static fn(array $o): array => ['id' => $o['id'], 'totals' => $o['before']], $r['orders'])],
             ['orders' => array_map(static fn(array $o): array => ['id' => $o['id'], 'totals' => $o['after']], $r['orders']),
              'archived_lines' => array_map(static fn(array $l): array => ['order' => $l['order'], 'id' => $l['id'], 'item_code' => $l['item_code']], $r['lines']),
-             'unknown_year' => $r['unknown'], 'source' => M063_SOURCE], M063_REASON);
+             'unknown_year' => $r['unknown'], 'held_lines' => $r['held'], 'source' => M063_SOURCE], M063_REASON);
     }
     $dryRun ? $pdo->rollBack() : $pdo->commit();
 } catch (Throwable $e) {
@@ -187,7 +160,7 @@ $changed = count($r['lines']);
 $n = static fn($v): string => $v === null ? 'NULL' : number_format((float)$v, 2);
 $reportDir = $rootDir . '/docs/reports';
 $reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration063', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
-if ($changed > 0 || !is_file($reportFile)) {
+if ($changed > 0 || $r['held'] !== [] || !is_file($reportFile)) {
     $L = ['# Migration 063 — أرشفة سطور بنود 2021 الملغية على أوامر عقد 2026 (القرار ق1)', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),
         '- حالة القاعدة قبل التشغيل: ' . ($r['state'] === 'before' ? 'قبل 063' : 'متطبق من قبل (ولا تغيير)'),
@@ -212,6 +185,15 @@ if ($changed > 0 || !is_file($reportFile)) {
         $L[] = "| {$l['order']} | {$l['id']} | {$l['item_code']} | {$l['qty']} | {$n($l['price'])} | {$n($l['c'])} | {$n($l['s'])} | {$l['state']} |";
     }
     $L[] = '';
+    $L[] = '## سطور اتسابت (يدوي / بقرار المالك، والقرار ما سمّاهاش) — ما اتأرشفتش (' . count($r['held']) . ')';
+    $L[] = '';
+    foreach ($r['held'] as $h) {
+        $L[] = "- الأمر {$h['order']} ({$h['wo_number']}) سطر #{$h['id']} {$h['item_code']}: {$h['reason']}";
+    }
+    if ($r['held'] === []) {
+        $L[] = '- مفيش.';
+    }
+    $L[] = '';
     $L[] = '- أوامر سنة عقدها مش معروفة وعليها البنود دي (ما اتلمستش): ' . ($r['unknown'] === [] ? 'مفيش' : implode('؛ ', $r['unknown'])) . '.';
     $L[] = '- كل الأوامر التانية (ومنها أوامر 2021): الإجماليات زي ما هي (اتقاست قبل وبعد).';
     if (!is_dir($reportDir)) {
@@ -222,5 +204,5 @@ if ($changed > 0 || !is_file($reportFile)) {
 
 echo ($dryRun ? 'DRY-RUN (rolled back) ' : 'APPLIED ') . "MIGRATION 063 on DB={$dbName}: changed={$changed} state={$r['state']} orders="
     . (count($r['orders']) === 0 ? 'none' : implode(',', array_map(static fn(array $o): string => $o['id'] . ':' . number_format($o['before'][0], 2, '.', '') . '->' . number_format($o['after'][0], 2, '.', ''), $r['orders'])))
-    . ' unknown_year=' . count($r['unknown']) . "\n";
+    . ' unknown_year=' . count($r['unknown']) . ' held=' . count($r['held']) . "\n";
 echo 'report: ' . $reportFile . "\n";

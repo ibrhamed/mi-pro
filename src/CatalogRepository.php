@@ -311,6 +311,78 @@ final class CatalogRepository
     }
 
     /**
+     * Decision ق1 (migration 063): what archiving the cancelled 2021 lines of 2026-contract orders would do, read from the
+     * DB as it stands (no write). The orders: not deleted, contract year 2026 (priceYearInfo), with a line that
+     * cancelledIn2026Items flags. Per order:
+     *   - year from neither contract nor order field  → `unknown` (reported, never touched);
+     *   - approved / with a version / a certificate or collection, or a flagged line approved_locked → `refused`
+     *     (the caller writes nothing at all);
+     *   - a flagged line the owner entered or decided (source 'manual', or source_ref starting with 'owner_decision') is
+     *     `held` — reported with its reason, never archived — unless the decision names it ($named: order id => line ids,
+     *     e.g. 172 => [2374, 3244, 3252]: 3244 is manual and named by ق1);
+     *   - every other flagged line → `orders[id]['lines']` (to archive).
+     * A 2021-contract order is never in it. $forUpdate locks the rows read (inside the caller's transaction).
+     *
+     * @param array<int, list<int>> $named
+     * @return array{orders: array<int, array{order: array<string, mixed>, lines: list<array<string, mixed>>}>,
+     *   held: list<array{order:int, wo_number:string, id:int, item_code:string, source:string, source_ref:string, reason:string}>,
+     *   unknown: list<string>, refused: list<string>}
+     */
+    public function cancelled2021LinesPlan(array $named = [], bool $forUpdate = false): array
+    {
+        $lock = $forUpdate ? ' FOR UPDATE' : '';
+        $codes = array_merge(self::CANCELLED_2021_CODES, array_map(static fn(string $c): string => '21/' . $c, self::CANCELLED_2021_CODES));
+        $q = $this->pdo->prepare('SELECT DISTINCT wo.* FROM work_orders wo INNER JOIN wo_boq_items b ON b.work_order_id = wo.id
+            LEFT JOIN contract_items ci ON ci.id = b.contract_item_id
+            WHERE wo.deleted_at IS NULL AND (b.item_code IN (' . implode(',', array_fill(0, count($codes), '?')) . ') OR ci.cancelled_in_2026 = 1) ORDER BY wo.id' . $lock);
+        $q->execute($codes);
+        $lk = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
+            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
+        $bq = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id' . $lock);
+        $out = ['orders' => [], 'held' => [], 'unknown' => [], 'refused' => []];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) {
+            $woId = (int)$o['id'];
+            $info = self::priceYearInfo($o);
+            if ($info['year'] !== 2026) {
+                continue; // a 2021 order prices these items as before
+            }
+            $bq->execute([':wo' => $woId]);
+            $lines = array_values(array_filter($bq->fetchAll(PDO::FETCH_ASSOC), fn(array $b): bool => $this->cancelledIn2026Items([$b]) !== []));
+            if ($lines === []) {
+                continue;
+            }
+            if ($info['source'] === 'unknown') {
+                $out['unknown'][] = $woId . ' (' . $o['wo_number'] . '): ' . implode('، ', array_map(static fn(array $b): string => '#' . $b['id'] . ' ' . $b['item_code'], $lines));
+                continue;
+            }
+            $lk->execute([':a' => $woId, ':b' => $woId]);
+            if ((string)$o['status'] === 'approved' || (int)$lk->fetchColumn() > 0) {
+                $out['refused'][] = "الأمر {$woId} ({$o['wo_number']}) معتمد / بنسخة / بشهادة (مقفول)";
+            }
+            $archive = [];
+            foreach ($lines as $b) {
+                if ((string)$b['verification_state'] === 'approved_locked') {
+                    $out['refused'][] = "الأمر {$woId} سطر #{$b['id']} ({$b['item_code']}) approved_locked";
+                }
+                $src = (string)$b['source'];
+                $ref = (string)($b['source_ref'] ?? '');
+                $owner = $src === 'manual' || str_starts_with($ref, 'owner_decision');
+                if ($owner && !in_array((int)$b['id'], $named[$woId] ?? [], true)) {
+                    $out['held'][] = ['order' => $woId, 'wo_number' => (string)$o['wo_number'], 'id' => (int)$b['id'], 'item_code' => (string)$b['item_code'],
+                        'source' => $src, 'source_ref' => $ref, 'reason' => $src === 'manual' ? 'سطر يدوي (source = manual) — قرار صاحبه، ما يتأرشفش من غير ما القرار يسمّيه'
+                            : 'سطر بقرار المالك (source_ref = ' . $ref . ') — ما يتأرشفش من غير ما القرار يسمّيه'];
+                    continue;
+                }
+                $archive[] = $b;
+            }
+            if ($archive !== []) {
+                $out['orders'][$woId] = ['order' => $o, 'lines' => $archive];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Paginated catalog listing for fast rendering with 900+ SEC items.
      *
      * @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int,per_page:int}
