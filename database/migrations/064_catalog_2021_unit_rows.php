@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 /**
  * MI PRO Migration 064 — the 2021 price of two catalog rows whose 2026 unit is not the 2021 unit (decisions ق3 / ق4,
- * docs/team_prices_2021_decision_2026-12-09.md §1 / §4.5). Runs AFTER 063 (refused without data.migration_063). No money.
+ * docs/team_prices_2021_decision_2026-12-09.md §1 / §4.5). Catalog only: no prerequisite
+ * migration (its guard reads only 2021-order lines, which 061 / 063 never change; batch 14 runs it last). No money.
  *
  *   ق4 row 141 (204010201, unit M in 2026): price_2021 334.00 / consultant_price_2021 40.0800 are the price of ONE cable
  *      (2021 unit EA), not of a metre → both back to NULL; the old values are kept in the audit event
@@ -138,9 +139,6 @@ $r = ['state' => '', 'cleared' => [], 'added' => [], 'kept' => [], 'sources' => 
 $audit = new AuditLogger($pdo);
 $pdo->beginTransaction();
 try {
-    if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_063'")->fetchColumn() === 0) {
-        throw new RuntimeException('migration 063 is not applied — run 063 first. Nothing written.');
-    }
     $r['state'] = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_064'")->fetchColumn() > 0 ? 'already' : 'before';
 
     if ($r['state'] === 'before') {
