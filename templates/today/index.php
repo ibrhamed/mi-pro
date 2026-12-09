@@ -206,7 +206,7 @@ $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : 
                 <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--approved-text);"><?= Security::e($readyCount) ?></div>
             </a>
             <div style="background:var(--surface-muted); border:1px dashed var(--border-strong); border-radius:11px; padding:0.45rem 0.8rem; display:flex; align-items:center;">
-                <span class="form-hint" style="margin:0;">تفصيل المراحل الـ 12 (العدد · المتأخر · القيمة بالملايين) يظهر تلقائياً عند تزويد <code>$pipeline['stages']</code> من أولاب (RN-057)</span>
+                <span class="form-hint" style="margin:0;">تفصيل المراحل الـ 12 (العدد · المتأخر · القيمة بالملايين) يظهر تلقائياً فور توفر بيانات مراحل أولاب.</span>
             </div>
         <?php endif; ?>
     </div>

@@ -89,7 +89,7 @@ use MiPro\Security;
                     <?php foreach ($movements as $mv): ?>
                         <tr>
                             <td><span class="code"><?= Security::e((string)$mv['wo_number']) ?></span></td>
-                            <td><span class="code"><?= Security::e((string)$mv['material_code']) ?></span></td>
+                            <td><span class="code"><?= Security::e(Helpers::formatMaterialCode((string)$mv['material_code'])) ?></span></td>
                             <td><?= Security::e((string)$mv['description']) ?></td>
                             <td><?= Security::e(\MiPro\MaterialCatalog::unitOf($mv)) ?></td>
                             <td class="num"><?= Security::e((string)$mv['disbursed_qty']) ?></td>

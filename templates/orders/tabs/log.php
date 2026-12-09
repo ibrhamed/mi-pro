@@ -27,6 +27,26 @@ $lcField = static function (string $name, string $label, string $current, string
 };
 $lcDate = ' inputmode="numeric" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" maxlength="10"';
 $lcNum = ' inputmode="decimal"';
+$cleanLogText = static function (?string $raw): string {
+    $text = trim((string)($raw ?? ''));
+    if ($text === '') {
+        return '';
+    }
+    $text = (string)preg_replace('/docs\/[A-Za-z0-9_.\-\/]+\.md(?:\s*§[0-9A-Za-z.\-]+)?/u', 'المرجع المعتمد', $text);
+    $text = (string)preg_replace('/\bdata\.migration[_0-9A-Za-z-]*\b/i', 'تحديث بيانات', $text);
+    $text = (string)preg_replace('/\bmigration[_\s-]*\d+\b/i', 'تحديث بيانات', $text);
+    $text = (string)preg_replace('/\bmigrations?\b/i', 'تحديث بيانات', $text);
+    $text = (string)preg_replace('/(?:على|on)\s+live\b/iu', 'على النظام', $text);
+    $text = (string)preg_replace('/\blive\b/i', 'النظام', $text);
+    $text = (string)preg_replace('/\s{2,}/u', ' ', $text);
+    return trim($text);
+};
+$cleanEventLabel = static function (string $eventType): string {
+    if (stripos($eventType, 'migration') !== false) {
+        return 'تحديث بيانات معتمد';
+    }
+    return $eventType;
+};
 ?>
             <!-- ========================================================= -->
             <!-- TAB 6: التسليم والسجل (RN-040 §2.4: جدول الإصدارات + مسودة) -->
@@ -281,7 +301,7 @@ $lcNum = ' inputmode="decimal"';
                                     <span class="code"><?= Security::e((string)$dec['rule_code']) ?></span>
                                     <span class="log-meta">بواسطة <strong><?= Security::e((string)($dec['user_name'] ?: '—')) ?></strong> · <span class="num"><?= Security::e(Helpers::formatDateTime((string)$dec['created_at'])) ?></span></span>
                                 </div>
-                                <p class="log-note"><?= Security::e((string)$dec['decision_note']) ?></p>
+                                <p class="log-note"><?= Security::e($cleanLogText((string)$dec['decision_note'])) ?></p>
                             </div>
                         <?php endforeach; ?>
                     </div>
@@ -318,7 +338,7 @@ $lcNum = ' inputmode="decimal"';
                                 </div>
                             </div>
                             <?php if (!empty($entry['note'])): ?>
-                                <p class="log-note"><?= Security::e((string)$entry['note']) ?></p>
+                                <p class="log-note"><?= Security::e($cleanLogText((string)$entry['note'])) ?></p>
                             <?php endif; ?>
                         </article>
                     <?php endforeach; ?>
@@ -342,9 +362,9 @@ $lcNum = ' inputmode="decimal"';
                                 <tr>
                                     <td class="num"><?= Security::e(Helpers::formatDateTime((string)$ae['created_at'])) ?></td>
                                     <td><?= Security::e((string)($ae['actor_name'] ?: 'النظام')) ?> <span class="form-hint">(<?= Security::e(Auth::roleLabel((string)$ae['actor_role'])) ?>)</span></td>
-                                    <td><span class="code"><?= Security::e((string)$ae['event_type']) ?></span></td>
+                                    <td><span class="code"><?= Security::e($cleanEventLabel((string)$ae['event_type'])) ?></span></td>
                                     <td><span class="form-hint num"><?= Security::e((string)$ae['engine_version']) ?></span></td>
-                                    <td><?= Security::e((string)($ae['reason'] ?: '—')) ?></td>
+                                    <td><?= Security::e($cleanLogText((string)($ae['reason'] ?? '')) ?: '—') ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>

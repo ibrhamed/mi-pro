@@ -284,6 +284,22 @@ final class Helpers
     }
 
     /**
+     * Display-only formatting for SEC/SAP material codes so 7-digit numeric codes (e.g. 8114004)
+     * render consistently with a leading zero (08114004) across screens without altering stored values.
+     */
+    public static function formatMaterialCode(?string $code): string
+    {
+        $c = trim((string)($code ?? ''));
+        if ($c === '') {
+            return '—';
+        }
+        if (preg_match('/^\d{7}$/', $c) === 1) {
+            return '0' . $c;
+        }
+        return $c;
+    }
+
+    /**
      * B7 (UI_UX_AUDIT): one digit system in MI PRO — Western 0-9. Arabic-Indic (٠-٩) and Eastern Arabic-Indic (۰-۹)
      * digits become 0-9, and the Arabic decimal / thousands separators become «.» / «,». Used on every request input
      * (public/index.php) so a value typed on an Arabic keyboard is stored and computed like one typed in Western digits.

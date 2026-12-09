@@ -211,8 +211,15 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                                 </thead>
                                 <tbody>
                                     <?php foreach ($dcShown as $dcRow): ?>
-                                        <?php $dcStatus = (string)($dcRow['status'] ?? 'not_read'); ?>
-                                        <tr data-compare-key="<?= Security::e((string)($dcRow['key'] ?? '')) ?>">
+                                        <?php
+                                        $dcKey = (string)($dcRow['key'] ?? '');
+                                        $dcStatus = (string)($dcRow['status'] ?? 'not_read');
+                                        $dcNote = (string)($dcRow['note'] ?? '');
+                                        if ($dcKey === 'excavation_table' && $dcNote !== '') {
+                                            $dcNote = str_replace(['جدول «تمديد»', 'جدول تمديد'], 'جدول الحفر', $dcNote);
+                                        }
+                                        ?>
+                                        <tr data-compare-key="<?= Security::e($dcKey) ?>">
                                             <td><strong><?= Security::e((string)($dcRow['label'] ?? '')) ?></strong></td>
                                             <td>
                                                 <strong class="num"><?= Security::e($dcRow['drawing'] === null ? '—' : (string)$dcRow['drawing']) ?></strong>
@@ -226,8 +233,8 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                                             </td>
                                             <td>
                                                 <span class="badge <?= Security::e(\MiPro\DrawingCompare::statusBadge($dcStatus)) ?>"><?= Security::e(\MiPro\DrawingCompare::statusLabel($dcStatus)) ?></span>
-                                                <?php if ((string)($dcRow['note'] ?? '') !== ''): ?>
-                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['note']) ?></span>
+                                                <?php if ($dcNote !== ''): ?>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e($dcNote) ?></span>
                                                 <?php endif; ?>
                                             </td>
                                         </tr>

@@ -166,7 +166,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     </h2>
                     <span class="form-hint">
                         <?= $autoAudit === null
-                            ? 'المراجع الآلي (OrderAuditor — RN-044): يعرض التصحيحات التلقائية (A) مع زر تراجع فور تفعيل المحرك من Ultra.'
+                            ? 'المراجع الآلي: يعرض التصحيحات التلقائية الموثّقة مع خيار التراجع عند تفعيل المراجعة التلقائية.'
                             : 'كل تصحيح تلقائي قابل للتراجع وموثّق بمصدره ومعادلته.' ?>
                     </span>
                 </div>
@@ -275,8 +275,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <li>
                         <span class="conf-pill conf-a">A</span>
                         <span class="form-hint">
-                            سماح مغذي LV = <strong class="num"><?= Security::e(number_format((float)($cableAllowances['rates']['lv_feeder_m'] ?? \MiPro\SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M), 2)) ?> م</strong> لكل وصلة (2.5 م لكل طرف) — بقاعدة المالك
-                            (<span class="code">docs/MASTER_PROMPT.md</span> المرحلة 4-أ، الخطوة 5)، تلقائي ولا يُدخل لكل أمر.
+                            سماح مغذي LV = <strong class="num"><?= Security::e(number_format((float)($cableAllowances['rates']['lv_feeder_m'] ?? \MiPro\SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M), 2)) ?> م</strong> لكل وصلة (2.5 م لكل طرف) — بقاعدة العقد المعتمدة، تلقائي ولا يُدخل لكل أمر.
                         </span>
                     </li>
                     <?php if ($olapLabor !== null): ?>

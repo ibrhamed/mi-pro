@@ -176,7 +176,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
                 <?php else: $mi = 1; foreach ($materials as $m): ?>
                     <tr>
                         <td class="ctr"><?= $mi++ ?></td>
-                        <td class="num"><?= Security::e((string)$m['material_code']) ?></td>
+                        <td class="num"><?= Security::e(Helpers::formatMaterialCode((string)$m['material_code'])) ?></td>
                         <td><?= Security::e((string)$m['description']) ?></td>
                         <td class="ctr"><?= Security::e(\MiPro\MaterialCatalog::unitOf($m)) ?></td>
                         <?php $plannedOnly = (float)$m['disbursed_qty'] == 0.0 && (float)($m['planned_qty'] ?? 0) > 0; // UDS estimate: planned, nothing disbursed ?>
