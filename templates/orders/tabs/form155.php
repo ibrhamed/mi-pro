@@ -30,7 +30,11 @@ require dirname(__DIR__) . '/partials/frame_header.php';
                 <td class="rn061-val num" style="width:30%;"><?= Security::e((string)($order['wo_number'] ?? '—')) ?> · <?= Security::e((string)($order['contract_no'] ?: '—')) ?></td>
             </tr>
             <tr>
+                <?php // OWNER DECISION PENDING (review of batch 2): no official source was found for the wording below (not in
+                      // references/, docs/ or the 155 checklist) — kept as is, never reworded here, until the owner gives the
+                      // text of the official form 155 declaration (file + page). ?>
                 <td colspan="4" style="padding:0.55rem 0.75rem; line-height:1.7;">
+                    <span class="form-hint no-print" style="display:block; margin-bottom:0.25rem;">⚠ صيغة الإقرار دي مؤقتة ومن غير مصدر رسمي لحد دلوقتي — مستنية نص نموذج 155 الرسمي من المالك.</span>
                     نقرّ نحن مؤسسة السهلي للمقاولات بأن جميع الأعمال الواردة في بيان الأعمال والمواد والحفريات قد تم تنفيذها وفق مواصفات الشركة السعودية للكهرباء والعقد الموحّد، وأن الكميات مطابقة للواقع المنفّذ بالطبيعة.
                 </td>
             </tr>
