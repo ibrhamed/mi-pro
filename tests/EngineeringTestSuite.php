@@ -7751,16 +7751,21 @@ $bivV = OcrService::parseLabVisualInspection($bivForm2 . "
 $bivEnt = array_values(array_filter($ocrL->detectEntities($bivForm2 . "
 " . $bivPage11), static fn(array $e): bool => str_starts_with((string)($e['context'] ?? ''), 'LAB_CERT:')));
 $bivFail = OcrService::parseLabVisualInspection(str_replace('ناجح', 'راسب', $bivPage11));
+// review M1: «غير ناجح» / a page with no lab / an asphalt trench = nothing
+$bivNot = OcrService::parseLabVisualInspection(str_replace('ناجح', 'غير ناجح', $bivPage11)) === null
+    && OcrService::parseLabVisualInspection(str_replace(['Laboratory Of', 'عبدالكريم'], ['', ''], $bivPage11)) === null;
 $bivSrc = (string)file_get_contents($root . '/scripts/extract_pdf.py');
 $bivNoCap = preg_match('/max_ocr_pages\s*=\s*6(?!\d)/', $bivSrc) !== 1;
 $bivWo21 = $biNew('2026771831', '802', '4400014765');
 $bivS21 = $biEngine->buildSuggestions($abWoRepo->findById($bivWo21), [], [], [], $biRows(0, 995, 0), [['extracted_items_json' => json_encode($bivEnt, JSON_UNESCAPED_UNICODE)]]);
 $bivS26 = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(0, 995, 0), [['extracted_items_json' => json_encode($bivEnt, JSON_UNESCAPED_UNICODE)]]);
 $bivC21 = $biCard($bivS21, '307020003') ?? [];
+$bivSAs = $biEngine->buildSuggestions($abWoRepo->findById($bivWo21), [], [], [], $biRows(40, 995, 0), [['extracted_items_json' => json_encode($bivEnt, JSON_UNESCAPED_UNICODE)]]);
+$bivNot = $bivNot && ($biCard($bivSAs, '307020003')['source_tag'] ?? '') !== 'ocr';
 assertTrue(($bivV['page'] ?? null) === 11 && ($bivV['code'] ?? '') === '307020003' && OcrService::parseLabVisualInspection($bivForm2) === null && $bivFail === null
-    && count($bivEnt) === 1 && ($bivEnt[0]['context'] ?? '') === 'LAB_CERT: 307020003=1' && str_contains((string)($bivEnt[0]['code'] ?? ''), 'ص 11')
+    && count($bivEnt) === 1 && ($bivEnt[0]['context'] ?? '') === 'LAB_CERT: 307020003=1 VISUAL' && str_contains((string)($bivEnt[0]['code'] ?? ''), 'ص 11')
     && $bivNoCap && ($bivC21['quantity'] ?? null) === 1.0 && ($bivC21['confidence_tier'] ?? '') === 'B' && ($bivC21['source_id'] ?? '') === 'S-05'
-    && $biCard($bivS26, '307020003') === null,
+    && $biCard($bivS26, '307020003') === null && $bivNot,
     'BI-4V the visual inspection page (الفحص البصري … ناجح, page 11) = LAB_CERT 307020003=1; the blank quality form and a failed inspection = nothing; extract_pdf.py reads every scanned page; class B on a 2021 earth order (995 m), not proposed on a 2026 order (ق1) (' . json_encode([$bivV, $bivEnt, $bivC21], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- BI-5 P2 wins over P1; on 402 / 430 / 441 / 460 it stays stageable as before (no rule change), elsewhere a
@@ -7935,7 +7940,7 @@ $biRefOk = array_filter($biRefCards, static fn(array $c): bool => !$c[3] && !($c
 assertTrue($biRefSig() === $biRefBefore && $biRefOk && $biD10on74 === ['D-10:info'],
     'BI-11 orders 4 / 16 / 46 / 74 / 172 / 173: totals and BOQ lines unchanged; their derived-rule cards are suggestions only; D-10 on 74 (32 approved) = info (' . json_encode([$biRefCards, $biD10on74]) . ')');
 
-foreach ([$biWo802, $biWo802L, $biWo402, $biWo801, $biWo460, $biWo450, $biWoEl, $biWoSc, $biWoSc2, $biWoSc3] as $biWo) {
+foreach ([$biWo802, $biWo802L, $bivWo21, $biWo402, $biWo801, $biWo460, $biWo450, $biWoEl, $biWoSc, $biWoSc2, $biWoSc3] as $biWo) {
     $biDrop($biWo);
 }
 echo "PASS [Suite BI - derived supplementary-item rules]: L1 18/19 and P1 18/19 on the 19 approved certificates; L2 / L3 «استرشادية»; one lab formula for S-05 and the scenario bundle; P2 wins over P1; M2 = 3-core MV only, PD = VLF, K-07 path count or a blank card with «عدد مسارات الكابل المتوسط المختبرة؟»; V-10 no longer flags 32 on 52 terminations; D1 505020002 = boxes + relocations (Q-06 reused); T2 8121037 → 305020405 (migration 036 dry-run / apply / re-run); every rule a suggestion only; 4 / 16 / 46 / 74 / 172 / 173 unchanged.\n";

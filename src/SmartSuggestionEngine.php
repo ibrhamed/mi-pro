@@ -1827,6 +1827,7 @@ final class SmartSuggestionEngine
         $spFromOcr = 0;
         $crossingPipeM = 0.0;
         $labCertItems = [];
+        $labCertVisual = [];
         $uniquePermits = 0;
         foreach ($ocrResults as $o) {
             $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
@@ -1838,6 +1839,9 @@ final class SmartSuggestionEngine
                     $crossingPipeM += (float)$m[1];
                 } elseif (preg_match('/^LAB_CERT:\s*(3070\d{5})=(\d+)/', $ctx, $m)) {
                     $labCertItems[$m[1]] = (float)$m[2];
+                    if (str_ends_with($ctx, ' VISUAL')) {
+                        $labCertVisual[$m[1]] = true;
+                    }
                 } elseif (preg_match('/^PERMITS:\s*unique=(\d+)/', $ctx, $m)) {
                     $uniquePermits += (int)$m[1];
                 }
@@ -1874,6 +1878,11 @@ final class SmartSuggestionEngine
             }
         }
         // Scanned Lab Certificate PDF direct extraction = Class B (verified document read)
+        // review M1: the visual inspection stands for 307020003 (الاختبار النظري للمواقع الترابية) only on a trench with no
+        // asphalt (rule L1) — on an asphalt trench it is not a card
+        if (isset($labCertVisual['307020003']) && TrenchCalcEngine::labTestsExpected($trenchRows, $boqQtyByCode)['asphalt_m'] > 0) {
+            unset($labCertItems['307020003']);
+        }
         foreach ($labCertItems as $lcCode => $lcQty) {
             $addCandidate((string)$lcCode, $lcQty, 'شهادة المختبر المرفقة PDF (B)', "قراءة مباشرة من شهادة المختبر المرفقة: {$lcQty} عينة/اختبار", 'ocr', 'S-05', 'B', '?tab=documents');
         }

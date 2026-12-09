@@ -399,7 +399,7 @@ final class OcrService
             $items[] = [
                 'code'    => 'مختبر (الفحص البصري — ص ' . $visual['page'] . ') 307020003',
                 'qty'     => '1',
-                'context' => 'LAB_CERT: 307020003=1',
+                'context' => 'LAB_CERT: 307020003=1 VISUAL',
             ];
         }
 
@@ -930,7 +930,11 @@ final class OcrService
             if (preg_match('/الفحص\s+البصر[يى]|البصر[يى]\s+الفحص/u', $pg) !== 1) {
                 continue;
             }
-            if (preg_match('/نتيجة\s+الاختبار|الاختبار\s+نتيجة/u', $pg) !== 1 || !str_contains($pg, 'ناجح') || str_contains($pg, 'راسب')) {
+            // review M1: a lab's page (مختبر / Laboratory on the same page), the result «ناجح» as a word of its own — never
+            // «غير ناجح» / «ناجحة» — and no «راسب»
+            if (preg_match('/مختبر|laboratory/iu', $pg) !== 1 || preg_match('/نتيجة\s+الاختبار|الاختبار\s+نتيجة/u', $pg) !== 1
+                || preg_match('/(?<![\p{L}])ناجح(?![\p{L}])/u', $pg) !== 1 || preg_match('/غير\s+ناجح|ناجح\s+غير/u', $pg) === 1
+                || str_contains($pg, 'راسب')) {
                 continue;
             }
             return ['page' => preg_match('/^--- PAGE (\d+)/u', $pg, $m) === 1 ? (int)$m[1] : 1, 'code' => '307020003', 'qty' => 1];
