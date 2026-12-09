@@ -89,7 +89,7 @@ final class OrderFrameChecks
         self::CODE_CABLE         => 'المنفّذ ≠ المقايسة',
         self::CODE_MILLING_BASIS => 'كشط/سفلتة من غير أساس حفر',
         self::CODE_MILLING_WIDTH => 'العرض الضمني كبير',
-        self::CODE_HORUS_DIFF    => 'فرق مع HORUS',
+        self::CODE_HORUS_DIFF    => 'فرق مع ملف المراجعة',
     ];
 
     /** When two markers share one cell, the cell takes the strongest tone. */
@@ -518,7 +518,7 @@ final class OrderFrameChecks
     private static function checkHorusLines(array $boq, ?array $horusItems, array &$notRun): array
     {
         if ($horusItems === null) {
-            $notRun[] = ['code' => self::CODE_HORUS_DIFF, 'text' => 'فحص بنود HORUS مقابل الموقع ما اشتغلش: مفيش ملف مراجعة (' . self::SOURCE_SCHEMA . ') ولا بيانات HORUS مخزنة لبنود الأمر.'];
+            $notRun[] = ['code' => self::CODE_HORUS_DIFF, 'text' => 'فحص بنود ملف المراجعة مقابل الموقع ما اشتغلش: مفيش ملف مراجعة (' . self::SOURCE_SCHEMA . ') ولا بيانات مراجعة مخزنة لبنود الأمر.'];
             return [];
         }
         $horus = [];
@@ -534,14 +534,14 @@ final class OrderFrameChecks
         foreach ($horus as $code => $h) {
             $code = (string)$code;
             if (!isset($site[$code])) {
-                $out[] = self::marker('blue', self::CODE_HORUS_DIFF, "بند {$code} موجود في HORUS (" . number_format($h['qty'], 3)
+                $out[] = self::marker('blue', self::CODE_HORUS_DIFF, "بند {$code} موجود في ملف المراجعة (" . number_format($h['qty'], 3)
                     . ($h['value'] !== null ? ' بقيمة ' . number_format($h['value'], 2) : '') . ') ومش موجود في مقايسة الموقع.', 'boq', $code, $h['value'] ?? $h['qty']);
             }
         }
         foreach ($site as $code => $s) {
             $code = (string)$code;
             if (!isset($horus[$code])) {
-                $out[] = self::marker('blue', self::CODE_HORUS_DIFF, "بند {$code} موجود في مقايسة الموقع (" . number_format($s['qty'], 3) . ' بقيمة ' . number_format($s['value'], 2) . ') ومش موجود في HORUS.', 'boq', $code, $s['value']);
+                $out[] = self::marker('blue', self::CODE_HORUS_DIFF, "بند {$code} موجود في مقايسة الموقع (" . number_format($s['qty'], 3) . ' بقيمة ' . number_format($s['value'], 2) . ') ومش موجود في ملف المراجعة.', 'boq', $code, $s['value']);
             }
         }
         return $out;

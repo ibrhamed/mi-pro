@@ -1449,9 +1449,12 @@ final class OcrService
         // (a grid row that does not add up does not hide an OCR line of the same code that does — it is kept only when no
         // line reads the code)
         $byCode = self::warehouseGridRows($norm);
-        $gridFaults = array_filter($byCode, static fn(array $g): bool => $g['check'] === 'fault');
+        // reviewer batch 12 M2: a grid row that was not checked ('unchecked' — a cell not read — or 'fault') is set aside like
+        // a fault, so a whole-page OCR line of the same code that adds up wins over it, TOTAL row or not; it comes back only
+        // when no line reads the code
+        $gridFaults = array_filter($byCode, static fn(array $g): bool => $g['check'] !== 'ok');
         $byCode = array_diff_key($byCode, $gridFaults);
-        $fromGrid = array_fill_keys(array_keys(array_filter($byCode, static fn(array $g): bool => $g['check'] === 'ok')), true); // reviewer batch 12 M2
+        $fromGrid = array_fill_keys(array_keys($byCode), true);
         foreach (preg_split('/\r?\n/', $norm) ?: [] as $rawLine) {
             $line = trim($rawLine);
             if ($line === '' || str_starts_with($line, 'WHGRID|')) {

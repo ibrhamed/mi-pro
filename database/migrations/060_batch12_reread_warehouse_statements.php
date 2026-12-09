@@ -120,13 +120,16 @@ try {
             $r['docs'][] = $entry;
         }
 
-        // reviewer batch 12 M1: a statement whose file is there but gave no grid = the reader did not run (Python / PyMuPDF /
-        // Tesseract missing or failed). If no statement at all was read, nothing is written and the run fails (re-run it on a
-        // machine with the reader); one that failed among others is listed and keeps no grid block, so a re-run reads it again.
-        $withFile = array_filter($r['docs'], static fn(array $d): bool => $d['file']);
+        // reviewer batch 12 M1: a statement to read whose file is not there (uploads folder missing in this checkout), or whose
+        // file gave no grid (Python / PyMuPDF / Tesseract missing or failed) = the reader did not run on it. Any such statement
+        // fails the whole run with nothing written: the migration is applied once (audit data.migration_060), so a statement
+        // skipped now would never be read again. Fix the machine / the path and run again.
         $readOk = array_filter($r['docs'], static fn(array $d): bool => $d['written']);
-        if ($withFile !== [] && $readOk === []) {
-            throw new RuntimeException(count($withFile) . ' warehouse statement(s) on disk and none read cell by cell — is Python + PyMuPDF + Tesseract installed? Nothing written.');
+        $notRead = array_filter($r['docs'], static fn(array $d): bool => !$d['written']);
+        if ($notRead !== []) {
+            throw new RuntimeException(count($notRead) . ' warehouse statement(s) not read cell by cell (' . implode(', ', array_map(
+                static fn(array $d): string => '#' . $d['doc'] . ($d['file'] ? ' (file there, no grid read — is Python + PyMuPDF + Tesseract installed?)' : ' (file not found — uploads folder?)'),
+                $notRead)) . '). Nothing written.');
         }
 
         // ---- 2. the materials of those orders (the plan of auto-prepare / migration 035)
@@ -275,6 +278,6 @@ if ($docsWritten > 0 || !is_file($reportFile)) {
     file_put_contents($reportFile, implode("\n", $L) . "\n");
 }
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 060 on DB={$dbName}: state={$r['state']} changed={$changed} documents_reread={$docsWritten} refused=" . count($r['refused'])
-    . ' totals_changed=' . count($r['totals_changed']) . "
+    . ' refused_docs=' . count($r['refused_docs']) . ' totals_changed=' . count($r['totals_changed']) . "
 report: {$reportFile}
 "; // the one summary line format of every step (run_tests idempotency check)

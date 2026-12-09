@@ -8217,6 +8217,18 @@ $bk173Wh = OcrService::parseWarehouseReportScreen($bk173Text);
 $bkSorted = static function (array $rows, string $col): array { $o = array_map('floatval', array_column($rows, $col, 'material_code')); ksort($o, SORT_STRING); return $o; };
 assertTrue($bkSorted($bk173Wh, 'used_qty') === ['8114004' => 2982.0, '8121144' => 0.0, '8121150' => 10.0] && $bkSorted($bk173Wh, 'issued_qty') === ['8114004' => 13050.0, '8121144' => 1.0, '8121150' => 20.0],
     'BK-1: the warehouse statement on page 2 of the same 173 PDF is read (page 1 = YSMS0H9 is left out): 8114004 used 2982 / issued 13050, 8121150 used 10 / issued 20 (' . json_encode($bk173Wh) . ')');
+assertTrue(array_unique(array_column($bk173Wh, 'check')) === ['ok'], 'BK-1: every row of the 173 statement adds up (' . json_encode(array_column($bk173Wh, 'check', 'material_code')) . ')');
+// reviewer batch 12 M2: a grid TOTAL row with a cell not read never hides a whole-page OCR line of the same code that adds up
+$m2Rows = OcrService::parseWarehouseReportScreen("
+WHGRID|8312027|TOTAL|?|1|0|31|PILAR,STEEL
+31 0 1 32 TOTAL 8312027
+");
+$m2Only = OcrService::parseWarehouseReportScreen("
+WHGRID|8312027|TOTAL|?|1|0|31|PILAR,STEEL
+");
+assertTrue(count($m2Rows) === 1 && $m2Rows[0]['check'] === 'ok' && (float)$m2Rows[0]['issued_qty'] === 32.0 && (float)$m2Rows[0]['used_qty'] === 1.0
+    && count($m2Only) === 1 && $m2Only[0]['check'] === 'unchecked' && $m2Only[0]['issued_qty'] === null,
+    'M2 (batch 12): an unchecked grid TOTAL row gives way to an OCR line that adds up, and is kept only when no line reads the code (' . json_encode([$m2Rows, $m2Only]) . ')');
 // owner 2026-12-09 («المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط»): a ratio between columns never drops a reading —
 // order 74's statement (OCR lines of 252065378.jpeg, checked against the image): used 15507 > issued 11932 is taken; only a
 // row that does not add up (المتبقي ≠ المصروف − المستخدم: «31 2 53» where the image says 22) is a misread cell, not taken
