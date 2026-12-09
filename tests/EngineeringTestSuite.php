@@ -3730,7 +3730,7 @@ $pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '
 $auArabic = $auV42();
 $pdo->rollBack();
 $auEngine->evaluate(172);
-assertTrue(isset($auArabic['V-42:308010101:32']), 'V-42: the pillar is still seen when its row has an Arabic description (' . json_encode($auArabic) . ')');
+assertTrue(isset($auArabic['V-42:308010101:1']), 'V-42: the pillar is still seen when its row has an Arabic description (used on site 1, document #64; ' . json_encode($auArabic) . ')');
 assertTrue((int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id = 'V-42' AND severity = 'block_approve' AND is_active = 1")->fetchColumn() === 1,
     'V-42 is registered as block_approve');
 echo "PASS [Suite AU - B-007 + V-42]: issued equipment and cables must have their items, the held cable blocks until decided.\n";
@@ -8213,7 +8213,9 @@ assertTrue(in_array('YSMS0H9: 08121144|1010302007|1|1', $bkCtx, true)
     && OcrService::ysmsContext('YSMS0H9: 08121144|1010302007|') === ['material_code' => '08121144', 'mat_group' => '1010302007', 'qty' => null, 'actual' => null],
     'BK-1: the OCR context is «YSMS0H9: code|group|qty|actual»; an older 3-field context (and an unread qty) still parses, its «الفعلية» unknown (' . json_encode($bkCtx, JSON_UNESCAPED_UNICODE) . ')');
 $bk173Wh = OcrService::parseWarehouseReportScreen($bk173Text);
-assertTrue(array_column($bk173Wh, 'used_qty', 'material_code') === ['8114004' => 2982.0, '8121150' => 10.0] && array_column($bk173Wh, 'issued_qty', 'material_code') === ['8114004' => 13050.0, '8121150' => 20.0],
+// batch 12 (060): the statement read cell by cell also gives 8121144 (issued 1, used 0 — its row adds up), order by code
+$bkSorted = static function (array $rows, string $col): array { $o = array_map('floatval', array_column($rows, $col, 'material_code')); ksort($o, SORT_STRING); return $o; };
+assertTrue($bkSorted($bk173Wh, 'used_qty') === ['8114004' => 2982.0, '8121144' => 0.0, '8121150' => 10.0] && $bkSorted($bk173Wh, 'issued_qty') === ['8114004' => 13050.0, '8121144' => 1.0, '8121150' => 20.0],
     'BK-1: the warehouse statement on page 2 of the same 173 PDF is read (page 1 = YSMS0H9 is left out): 8114004 used 2982 / issued 13050, 8121150 used 10 / issued 20 (' . json_encode($bk173Wh) . ')');
 // owner 2026-12-09 («المستخدم في الموقع طبيعي يكون اكتر او اقل من المخطط»): a ratio between columns never drops a reading —
 // order 74's statement (OCR lines of 252065378.jpeg, checked against the image): used 15507 > issued 11932 is taken; only a
