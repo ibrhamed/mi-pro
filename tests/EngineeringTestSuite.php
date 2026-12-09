@@ -9343,6 +9343,321 @@ assertTrue(is_array($bqRule) && $bqRule['severity'] === 'info' && $bqRule['confi
     'V-43 registered by migration 042 = RuleRegistry (info, B, v1) (' . json_encode($bqRule, JSON_UNESCAPED_UNICODE) . ')');
 echo "PASS [Suite BQ - RN-038 network ends / V-43]: connected ends only on the drawing's network (subscriber ends excluded, 300 ends on no equipment B), V-43 info beside the drawing comparison, nothing written.\n";
 
+// -------------------------------------------------------------------------
+// SUITE B2N: batch 2 review notes (wip-batch2-notes d0f47dc … cedb969). (1) a 017 re-run after its own mark
+// data.migration_017 is «already» and reads none of 172's current lines; (2) ApplyGuard::migrationReportFile never
+// overwrites the first apply report on mi_pro (unit level, a temp folder, no DB); (3) the routes that asked for a sign-in
+// only now ask for a permission (finance 403, engineer allowed); (4) the «عملي اليوم» count cards open the same orders
+// they count; (5) the frame markers bar shows on the empty BOQ tab (RN061-4); (6) the figures moved out of the templates
+// into the services equal the template formulas they replaced, on the real orders 172 and #4.
+// -------------------------------------------------------------------------
+$b2nCsrf = static fn(string $body): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
+$b2nAdmin = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+$b2nWo = new \MiPro\WorkOrderRepository($pdo);
+$b2nBoq = new \MiPro\BoqRepository($pdo);
+
+// --- (1) migration 017 re-run after data.migration_017: an owner edit on 172 after 017 (3250 neither 6860 «before» nor
+//     6818 «after», totals recalculated as the screen does) → exit 0, state=already, changed=0, nothing written
+$b2n017 = static function () use ($phpBin, $root): array {
+    $out = [];
+    $code = 0;
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/017_batch2_archive_tables_order172.php') . ' 2>&1', $out, $code);
+    return ['code' => $code, 'out' => implode("\n", $out)];
+};
+$b2nSig172 = static function () use ($pdo): string {
+    return (string)json_encode([
+        $pdo->query('SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price, contract_item_id, source_ref, verification_state FROM wo_boq_items WHERE work_order_id = 172 ORDER BY id')->fetchAll(PDO::FETCH_NUM),
+        $pdo->query('SELECT status, contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_NUM),
+        $pdo->query('SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = 172')->fetchColumn(),
+        $pdo->query('SELECT COUNT(*) FROM wo_decisions WHERE work_order_id = 172')->fetchColumn(),
+        $pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type IN ('data.migration_017', 'boq.item_edited', 'data.row_archived')")->fetchColumn(),
+    ]);
+};
+$b2nMark = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 172 AND event_type = 'data.migration_017'")->fetchColumn();
+$b2nQ3250 = $pdo->query('SELECT quantity FROM wo_boq_items WHERE id = 3250 AND work_order_id = 172')->fetchColumn();
+$pdo->exec('UPDATE wo_boq_items SET quantity = 6000 WHERE id = 3250 AND work_order_id = 172');
+$b2nBoq->recalculateTotals(172);
+$b2nSig0 = $b2nSig172();
+$b2nRun = $b2n017();
+$b2nSig1 = $b2nSig172();
+$pdo->prepare('UPDATE wo_boq_items SET quantity = :q WHERE id = 3250 AND work_order_id = 172')->execute([':q' => $b2nQ3250]);
+$b2nBoq->recalculateTotals(172);
+assertTrue($b2nMark >= 1 && $b2nQ3250 !== false && $b2nRun['code'] === 0 && str_contains($b2nRun['out'], 'state=already') && str_contains($b2nRun['out'], 'changed=0')
+    && !str_contains($b2nRun['out'], '#3250') && !str_contains($b2nRun['out'], 'FAILED') && $b2nSig0 === $b2nSig1,
+    'B2N-1 migration 017: after its mark data.migration_017 a re-run checks none of 172\'s current lines (3250 = 6000 after an owner edit) → exit 0, state=already, changed=0, 172 unchanged (' . $b2nRun['out'] . ')');
+
+// --- (2) ApplyGuard::migrationReportFile (pure: a temp folder, no DB — nothing runs against mi_pro)
+$b2nDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_b2n_reports_' . getmypid();
+if (!is_dir($b2nDir)) {
+    mkdir($b2nDir, 0775, true);
+}
+$b2nRf = static fn(string $db, bool $dry): string => str_replace('\\', '/', \MiPro\ApplyGuard::migrationReportFile($b2nDir, 'migration099', $db, $dry));
+$b2nBase = str_replace('\\', '/', $b2nDir) . '/migration099_';
+$b2nLiveFirst = $b2nRf('mi_pro', false);
+file_put_contents($b2nLiveFirst, 'first apply');
+$b2nLiveRe = $b2nRf('mi_pro', false);
+file_put_contents($b2nLiveRe, 'rerun');
+$b2nLiveRe2 = $b2nRf('mi_pro', false);
+file_put_contents($b2nBase . 'mi_pro_dryrun.md', 'dry');
+$b2nLiveDry = $b2nRf('mi_pro', true);
+file_put_contents($b2nBase . 'mipro_test_apply.md', 'test apply');
+$b2nTestRe = $b2nRf('mipro_test', false);
+$b2nOtherRe = $b2nRf('mipro_wt_b2', false);
+$b2nOldPattern = [];
+foreach (glob($root . '/database/migrations/*.php') ?: [] as $b2nMf) {
+    if (str_contains((string)file_get_contents($b2nMf), "'dryrun' : 'apply') . '.md'")) {
+        $b2nOldPattern[] = basename($b2nMf);
+    }
+}
+assertTrue($b2nLiveFirst === $b2nBase . 'mi_pro_apply.md'
+    && preg_match('#^' . preg_quote($b2nBase, '#') . 'mi_pro_apply_rerun_\d{8}_\d{6}\.md$#', $b2nLiveRe) === 1
+    && $b2nLiveRe2 !== $b2nLiveRe && $b2nLiveRe2 !== $b2nLiveFirst && str_starts_with($b2nLiveRe2, $b2nBase . 'mi_pro_apply_rerun_')
+    && (string)file_get_contents($b2nLiveFirst) === 'first apply'
+    && $b2nLiveDry === $b2nBase . 'mi_pro_dryrun.md' && $b2nTestRe === $b2nBase . 'mipro_test_apply.md' && $b2nOtherRe === $b2nBase . 'mipro_wt_b2_apply.md'
+    && $b2nOldPattern === [],
+    'B2N-2 ApplyGuard::migrationReportFile: on mi_pro the first apply keeps <db>_apply.md and a re-run gets _apply_rerun_<ts> (never the same name twice); a dry-run and a test DB keep the one name as before; no migration builds the report name by hand ('
+    . json_encode([$b2nLiveFirst, $b2nLiveRe, $b2nLiveRe2, $b2nLiveDry, $b2nTestRe, $b2nOldPattern]) . ')');
+foreach (glob($b2nDir . '/*.md') ?: [] as $b2nTmp) {
+    @unlink($b2nTmp);
+}
+@rmdir($b2nDir);
+
+// --- (3) route permissions (Auth::PERMISSIONS): finance (no orders.edit / orders.create / orders.verify) → 403 on the routes
+//     that asked for a sign-in only; the engineer passes the permission (the route's own validation answers), nothing written
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555701', '2026555702')");
+$b2nOrd = $b2nWo->create(['wo_number' => '2026555701', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار B2N صلاحيات'], $b2nAdmin);
+$b2nCk = [];
+foreach (['b2n_fin' => 'finance', 'b2n_eng' => 'engineer'] as $b2nUser => $b2nRole) {
+    $pdo->prepare('DELETE FROM users WHERE username = :u')->execute([':u' => $b2nUser]);
+    Auth::createUser($pdo, 'اختبار B2N ' . $b2nRole, $b2nUser, 'B2nPass#2026x', $b2nRole);
+    $b2nCk[$b2nUser] = (string)tempnam(sys_get_temp_dir(), 'b2nCk_');
+    $b2nLg = hReq($baseUrl . '/login', $b2nCk[$b2nUser]);
+    hReq($baseUrl . '/login', $b2nCk[$b2nUser], ['_csrf_token' => $b2nCsrf($b2nLg['body']), 'username' => $b2nUser, 'password' => 'B2nPass#2026x']);
+}
+$b2nTok = [];
+foreach ($b2nCk as $b2nUser => $b2nC) {
+    $b2nTok[$b2nUser] = $b2nCsrf(hReq($baseUrl . '/orders/' . $b2nOrd . '?tab=materials', $b2nC)['body']);
+}
+$b2nState = static function () use ($pdo, $b2nOrd): string {
+    return (string)json_encode([
+        $pdo->query("SELECT COUNT(*) FROM wo_materials WHERE work_order_id = {$b2nOrd}")->fetchColumn(),
+        $pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$b2nOrd}")->fetchColumn(),
+        $pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$b2nOrd}")->fetchColumn(),
+        $pdo->query("SELECT status FROM work_orders WHERE id = {$b2nOrd}")->fetchColumn(),
+        $pdo->query("SELECT COUNT(*) FROM work_orders WHERE deleted_at IS NULL")->fetchColumn(),
+    ]);
+};
+// orders/intake is left out here on purpose: Suite BF G1 (owner 2026-12-09 «الرفع مسموح، التجهيز لأ») keeps the upload
+// open to finance / rule_owner, so a 403 there would contradict a recorded owner decision.
+$b2nRoutes = [
+    'sap/import'         => ['POST', '/sap/import', 'orders.edit'],
+    'documents/upload'   => ['POST', '/orders/' . $b2nOrd . '/documents/upload', 'orders.edit'],
+    'documents/parse'    => ['POST', '/orders/' . $b2nOrd . '/documents/999999999/parse', 'orders.edit'],
+    'documents/ocr'      => ['POST', '/orders/' . $b2nOrd . '/documents/999999999/ocr-manual', 'orders.edit'],
+    'documents/delete'   => ['POST', '/orders/' . $b2nOrd . '/documents/999999999/delete', 'orders.edit'],
+    'materials/add'      => ['POST', '/orders/' . $b2nOrd . '/materials/add', 'orders.edit'],
+    'orders/create GET'  => ['GET', '/orders/create', 'orders.create'],
+    'orders/create POST' => ['POST', '/orders/create', 'orders.create'],
+    'review/run'         => ['POST', '/orders/' . $b2nOrd . '/review/run', 'orders.verify'],
+];
+$b2nState0 = $b2nState();
+$b2nFin = [];
+foreach ($b2nRoutes as $b2nName => [$b2nMethod, $b2nPath, $b2nPerm]) {
+    $b2nR = hReq($baseUrl . $b2nPath, $b2nCk['b2n_fin'], $b2nMethod === 'POST' ? ['_csrf_token' => $b2nTok['b2n_fin'], 'wo_number' => '2026555799', 'material_code' => '', 'description' => ''] : null, [], 30);
+    $b2nFin[$b2nName] = $b2nR['code'] . ($b2nR['code'] === 403 && !str_contains($b2nR['body'], 'صلاحية غير كافية') ? ' (no 403 page)' : '');
+}
+$b2nFinState = $b2nState();
+assertTrue(array_unique(array_values($b2nFin)) === ['403'] && $b2nFinState === $b2nState0
+    && (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '2026555799'")->fetchColumn() === 0,
+    'B2N-3 permissions: finance → 403 («صلاحية غير كافية») on sap/import, documents/upload|parse|ocr-manual|delete, materials/add (orders.edit), orders/create GET+POST (orders.create), review/run (orders.verify); nothing written ('
+    . json_encode($b2nFin) . ')');
+// the engineer has the three permissions: the same requests reach the route (validation redirect / the form), never 403
+$b2nEng = [];
+foreach (['sap/import', 'documents/upload', 'materials/add', 'orders/create GET', 'review/run'] as $b2nName) {
+    [$b2nMethod, $b2nPath] = $b2nRoutes[$b2nName];
+    $b2nEng[$b2nName] = hReq($baseUrl . $b2nPath, $b2nCk['b2n_eng'], $b2nMethod === 'POST' ? ['_csrf_token' => $b2nTok['b2n_eng'], 'material_code' => '', 'description' => ''] : null, [], 60)['code'];
+}
+assertTrue($b2nEng['orders/create GET'] === 200 && $b2nEng['sap/import'] === 302 && $b2nEng['documents/upload'] === 302 && $b2nEng['materials/add'] === 302 && $b2nEng['review/run'] === 302
+    && $b2nState() === $b2nState0,
+    'B2N-3 permissions: the engineer passes (orders/create form 200; sap/import, documents/upload, materials/add with nothing to save and review/run → redirect, not 403); no material / document / BOQ line written ('
+    . json_encode($b2nEng) . ')');
+
+// --- (5) frame_markers.php: RN061-4 («جاهز للاعتماد» + 0 lines) shows on the empty BOQ tab, above the empty state
+$b2nReady = $b2nWo->create(['wo_number' => '2026555702', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار B2N مقايسة فاضية'], $b2nAdmin);
+$pdo->prepare("UPDATE work_orders SET status = 'ready' WHERE id = :id")->execute([':id' => $b2nReady]);
+$b2nEmpty = hReq($baseUrl . '/orders/' . $b2nReady . '?tab=boq', $b2nCk['b2n_eng'], null, [], 60);
+$b2nEmptyDraft = hReq($baseUrl . '/orders/' . $b2nOrd . '?tab=boq', $b2nCk['b2n_eng'], null, [], 60)['body'];
+$b2nBarAt = strpos($b2nEmpty['body'], 'rn061-markers-bar');
+$b2nEmptyAt = strpos($b2nEmpty['body'], 'لا توجد بنود في بيان الأعمال بعد');
+$b2nHeaderTpl = (string)file_get_contents($root . '/templates/orders/partials/frame_header.php');
+assertTrue($b2nEmpty['code'] === 200 && $b2nBarAt !== false && $b2nEmptyAt !== false && $b2nBarAt < $b2nEmptyAt
+    && str_contains($b2nEmpty['body'], 'rn061-marker-pill is-red') && str_contains($b2nEmpty['body'], \MiPro\OrderFrameChecks::CODE_READY_EMPTY)
+    && str_contains($b2nEmptyDraft, 'لا توجد بنود في بيان الأعمال بعد') && !str_contains($b2nEmptyDraft, \MiPro\OrderFrameChecks::CODE_READY_EMPTY)
+    && str_contains($b2nHeaderTpl, "require __DIR__ . '/frame_markers.php'") && !str_contains($b2nHeaderTpl, 'rn061-marker-pill'),
+    'B2N-5 frame_markers.php: an empty BOQ tab of a «ready» order shows the red RN061-4 marker above «لا توجد بنود»; an empty order under review shows none; frame_header.php reads the same partial ('
+    . json_encode([$b2nEmpty['code'], $b2nBarAt, $b2nEmptyAt]) . ')');
+
+// --- (4) the «عملي اليوم» cards link /orders?stage=decide|decide_red|decide_ready and each list counts what its card counts
+$b2nSum = (new \MiPro\DashboardRepository($pdo))->getTodayDecisionSummary();
+$b2nToday = hReq($baseUrl . '/today', $b2nCk['b2n_eng'], null, [], 60)['body'];
+$b2nCards = ['decide' => 'total', 'decide_red' => 'red', 'decide_ready' => 'teal'];
+$b2nList = [];
+foreach ($b2nCards as $b2nStage => $b2nKey) {
+    $b2nHttp = hReq($baseUrl . '/orders?stage=' . $b2nStage, $b2nCk['b2n_eng'], null, [], 60)['body'];
+    $b2nList[$b2nStage] = [
+        'card' => $b2nSum[$b2nKey],
+        'repo' => (int)$b2nWo->listPaginated('', '', 1, 50, '', $b2nStage)['total'],
+        'http' => preg_match('/سجل أوامر العمل \((\d+) —/u', $b2nHttp, $b2nM) === 1 ? (int)$b2nM[1] : -1,
+        'link' => str_contains($b2nToday, 'orders?stage=' . $b2nStage . '"'),
+        'label' => str_contains($b2nHttp, 'من «عملي اليوم»: ' . \MiPro\WorkOrderRepository::DECISION_STAGES[$b2nStage]['label']),
+    ];
+}
+$b2nCardsOk = $b2nSum['total'] > 0;
+foreach ($b2nList as $b2nL) {
+    $b2nCardsOk = $b2nCardsOk && $b2nL['repo'] === $b2nL['card'] && $b2nL['http'] === $b2nL['card'] && $b2nL['label'];
+}
+$b2nLinksOk = array_filter(array_column($b2nList, 'link')) !== [] && count(array_filter(array_column($b2nList, 'link'))) === count($b2nCards);
+$b2nUnknown = hReq($baseUrl . '/orders?stage=decide_bogus', $b2nCk['b2n_eng'], null, [], 60)['body'];
+assertTrue($b2nCardsOk && $b2nSum['red'] + $b2nSum['amber'] + $b2nSum['blue'] + $b2nSum['teal'] === $b2nSum['total']
+    && !str_contains($b2nToday, 'orders?filter=blockers') && !str_contains($b2nToday, 'orders?filter=review') && !str_contains($b2nToday, 'orders?filter=ready')
+    && !str_contains($b2nUnknown, 'من «عملي اليوم»'),
+    'B2N-4 «عملي اليوم»: /orders?stage=decide|decide_red|decide_ready — each list (repository and page header, with its «من عملي اليوم» label) counts exactly its card (getTodayDecisionSummary); no old ?filter= link; an unknown stage is no filter ('
+    . json_encode([$b2nSum, $b2nList], JSON_UNESCAPED_UNICODE) . ')');
+// the page itself must carry the three links whatever the pipeline strip shows (the counts are in the hero KPIs too)
+assertTrue($b2nLinksOk,
+    'B2N-4 «عملي اليوم»: /today links its three count cards to /orders?stage=decide|decide_red|decide_ready ('
+    . json_encode(array_map(static fn(array $l): bool => $l['link'], $b2nList)) . ')');
+
+// --- (6) the figures moved from the templates into the services = the template formulas they replaced (cedb969 / 9e5c27b),
+//     on the real orders 172 and #4. Each «old» closure below is the removed template code, verbatim in meaning.
+$b2nCat = new \MiPro\CatalogRepository($pdo);
+$b2nExcel = new \MiPro\ExcelParserService($pdo, $b2nCat, $b2nBoq);
+$b2nTrench = new \MiPro\TrenchCalcEngine($pdo, $b2nCat, $b2nBoq);
+$b2nLinks = new \MiPro\MaterialLinkRepository($pdo);
+$b2nMatOk = true;
+$b2nVarOk = true;
+$b2nMatSeen = ['rows' => 0, 'var' => 0, 'issued' => 0];
+foreach ([172, 4] as $b2nId) {
+    $b2nOrder = (array)$b2nWo->findById($b2nId);
+    $b2nBoqRows = $b2nBoq->listByOrder($b2nId);
+    $b2nMats = \MiPro\SmartSuggestionEngine::withMaterialExec($b2nExcel->listMaterials($b2nId), $b2nBoqRows, (string)($b2nOrder['wo_type'] ?? ''), $b2nLinks, (int)($b2nOrder['price_year'] ?? 2026));
+    foreach ($b2nMats as $mat) {
+        $dispUnit = \MiPro\MaterialCatalog::unitOf($mat);
+        // the removed lines of templates/orders/tabs/materials.php + export_print.php
+        $planned = isset($mat['planned_qty']) && $mat['planned_qty'] !== null && $mat['planned_qty'] !== '' ? (float)$mat['planned_qty'] : null;
+        $issued  = !\MiPro\MaterialScreenFill::issuedEmpty($mat) && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
+        $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
+        $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
+        $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
+        $varVal  = $varRes['value'] ?? null;
+        $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
+        $b2nNew = \MiPro\SmartSuggestionEngine::materialFrameValues($mat, $dispUnit);
+        $b2nMatOk = $b2nMatOk && $b2nNew === ['planned' => $planned, 'issued' => $issued, 'returned' => $retQty, 'exec' => $execVal, 'var' => $varRes];
+        $b2nVarOk = $b2nVarOk && \MiPro\SmartSuggestionEngine::varianceTone($b2nNew['var']) === $varCls;
+        $b2nMatSeen['rows']++;
+        $b2nMatSeen['var'] += $varRes !== null ? 1 : 0;
+        $b2nMatSeen['issued'] += $issued !== null ? 1 : 0;
+    }
+}
+assertTrue($b2nMatOk && $b2nMatSeen['rows'] > 0 && $b2nMatSeen['var'] > 0,
+    'B2N-6 SmartSuggestionEngine::materialFrameValues = the removed template cells (PLANNED / ISSUED / RETURNED / EXEC / VAR) on every material row of 172 and #4 ('
+    . json_encode($b2nMatSeen) . ')');
+assertTrue($b2nVarOk && \MiPro\SmartSuggestionEngine::varianceTone(null) === 'rn061-var-zero'
+    && \MiPro\SmartSuggestionEngine::varianceTone(['value' => 2.0, 'text' => '+2', 'sign' => 1]) === 'rn061-var-pos'
+    && \MiPro\SmartSuggestionEngine::varianceTone(['value' => -2.0, 'text' => '−2', 'sign' => -1]) === 'rn061-var-neg',
+    'B2N-6 SmartSuggestionEngine::varianceTone = the removed VAR cell class (pos / neg / zero, none = zero) on every material row of 172 and #4');
+
+// formTotals / excludedSummary: the excavation frame of 172 (tab «quantities» reads listTrenchRows)
+$b2nTr = $b2nTrench->listTrenchRows(172);
+$b2nGroupsEff = \MiPro\TrenchCalcEngine::formRows($b2nTr, true);
+$b2nGroupsPrint = \MiPro\TrenchCalcEngine::formRows($b2nTr);
+$b2nTotEff = \MiPro\TrenchCalcEngine::formTotals($b2nGroupsEff);
+$b2nTotPrint = \MiPro\TrenchCalcEngine::formTotals($b2nGroupsPrint);
+$b2nQty = hReq($baseUrl . '/orders/172?tab=quantities', $b2nCk['b2n_eng'], null, [], 60)['body'];
+assertTrue(count($b2nGroupsEff) > 0
+    && $b2nTotEff === ['length_m' => (float)array_sum(array_column($b2nGroupsEff, 'length_m')), 'segments' => (int)array_sum(array_column($b2nGroupsEff, 'segments')), 'rows' => count($b2nGroupsEff)]
+    && $b2nTotPrint['length_m'] === (float)array_sum(array_column($b2nGroupsPrint, 'length_m'))
+    && str_contains($b2nQty, 'إجمالي أطوال الحفرية (' . count($b2nGroupsEff) . ' صف مجمّع من ' . $b2nTotEff['segments'] . ' مقطع)')
+    && str_contains($b2nQty, '<strong>' . number_format($b2nTotEff['length_m'], 1) . '</strong>'),
+    'B2N-6 TrenchCalcEngine::formTotals = the removed array_sum of the excavation frame (172: rows / segments / length) and the screen shows it ('
+    . json_encode([$b2nTotEff, $b2nTotPrint]) . ')');
+$b2nById = [];
+foreach (array_values($b2nTr) as $b2nR) {
+    $b2nById[(int)$b2nR['id']] = $b2nR;
+}
+// the removed lines of templates/orders/partials/trench_frame_edit.php
+$tfExcluded = array_keys(array_filter($b2nById, static fn(array $r): bool => \MiPro\TrenchCalcEngine::isCalcExcluded($r)));
+$tfWhy = [];
+$tfOutM = 0.0;
+foreach ($tfExcluded as $tfXid) {
+    $tfOutM += (float)($b2nById[$tfXid]['length_m'] ?? 0);
+    $tfR = \MiPro\HorusReviewImporter::excludedReason($b2nById[$tfXid]);
+    $tfR = str_starts_with($tfR, 'مقطع مكرر') ? 'نسخة مكررة من مقطع محسوب' : $tfR;
+    $tfWhy[$tfR] = ($tfWhy[$tfR] ?? 0) + 1;
+}
+$b2nOut = \MiPro\TrenchCalcEngine::excludedSummary($b2nById);
+assertTrue($b2nOut['ids'] === $tfExcluded && $b2nOut['length_m'] === $tfOutM && $b2nOut['reasons'] === $tfWhy
+    && ($tfExcluded === [] || str_contains($b2nQty, count($tfExcluded) . ' مقطع مش داخلين في الحساب (<span dir="ltr">' . number_format($tfOutM, 1) . '</span> م)')),
+    'B2N-6 TrenchCalcEngine::excludedSummary = the removed loop of the «N مقطع مش داخلين في الحساب» button (172: ids, length, count per reason) and the screen shows it ('
+    . json_encode([count($tfExcluded), $tfOutM, $tfWhy], JSON_UNESCAPED_UNICODE) . ')');
+
+// certificateSummary: /export/certificate of 172 and #4 (the removed lines of templates/orders/export_certificate.php)
+$b2nCertOk = true;
+$b2nCertSeen = [];
+foreach ([172, 4] as $b2nId) {
+    $order = (array)$b2nWo->findById($b2nId);
+    $boqItems = $b2nBoq->listByOrder($b2nId);
+    $lifecycle = (new \MiPro\LifecycleRepository($pdo))->findByOrder($b2nId);
+    $vatRate = (float)($lifecycle['vat_rate'] ?? ($order['vat_rate'] ?? \MiPro\CalculationEngine::DEFAULT_VAT_RATE));
+    $deduction = (float)($lifecycle['deduction_amount'] ?? ($order['deduction_amount'] ?? 0.0));
+    $fin = \MiPro\CalculationEngine::summarizeBoq($boqItems, $vatRate, $deduction);
+    $collected = isset($lifecycle['collected_amount']) && $lifecycle['collected_amount'] !== null ? (float)$lifecycle['collected_amount'] : 0.0;
+    $remaining = round(max(0.0, $fin['contractor_grand_total'] - $collected), 2);
+    $b2nCert = \MiPro\CalculationEngine::certificateSummary($boqItems, $order, $lifecycle);
+    $b2nCertHtml = hReq($baseUrl . '/orders/' . $b2nId . '/export/certificate', $b2nCk['b2n_eng'], null, [], 60)['body'];
+    $b2nCertOk = $b2nCertOk && $b2nCert === ['fin' => $fin, 'collected' => $collected, 'remaining' => $remaining]
+        && abs((float)$fin['contractor_subtotal'] - (float)$order['contractor_total']) < 0.005
+        && str_contains($b2nCertHtml, number_format($fin['contractor_grand_total'], 2)) && str_contains($b2nCertHtml, number_format($remaining, 2));
+    $b2nCertSeen[$b2nId] = [$fin['contractor_subtotal'], $fin['contractor_grand_total'], $collected, $remaining];
+}
+assertTrue($b2nCertOk,
+    'B2N-6 CalculationEngine::certificateSummary = the removed certificate formulas (lifecycle VAT / deduction else the order\'s, collected, remaining ≥ 0) on 172 and #4; the subtotal = the stored order total and the print shows the grand total and the remainder ('
+    . json_encode($b2nCertSeen) . ')');
+
+// microTrenchLengths: 172's BOQ has no 301020001 / 301020002 line → null («—» in print, no row on screen); with lines the
+// sum per code equals the removed screen loop of trench_frame_edit.php
+$b2nMicroOld = static function (array $boqItems): array {
+    $tfMicro = [
+        '301020001' => ['label' => 'حفريات دقيقة جهد منخفض', 'col' => 'بنود الحفر للحفريات الدقيقة', 'len' => 0.0],
+        '301020002' => ['label' => 'حفريات دقيقة جهد متوسط', 'col' => 'طول الحفرية الدقيقة (HT)', 'len' => 0.0],
+    ];
+    foreach ($boqItems as $tfBi) {
+        $tfCode = (string)($tfBi['item_code'] ?? '');
+        if (isset($tfMicro[$tfCode])) {
+            $tfMicro[$tfCode]['len'] += (float)($tfBi['quantity'] ?? 0);
+        }
+    }
+    return array_filter($tfMicro, static fn(array $m): bool => $m['len'] > 0);
+};
+$b2nScreen = static fn(array $boqItems): array => array_filter(\MiPro\TrenchCalcEngine::microTrenchLengths($boqItems), static fn(array $m): bool => (float)$m['len'] > 0);
+$b2n172Boq = $b2nBoq->listByOrder(172);
+$b2nMicro172 = \MiPro\TrenchCalcEngine::microTrenchLengths($b2n172Boq);
+$b2nSynth = array_merge($b2n172Boq, [['item_code' => '301020001', 'quantity' => '12.5'], ['item_code' => '301020001', 'quantity' => 7.5], ['item_code' => '301020002', 'quantity' => '3']]);
+$b2nMicroSynth = \MiPro\TrenchCalcEngine::microTrenchLengths($b2nSynth);
+$b2nPrint172 = hReq($baseUrl . '/orders/172/export/print', $b2nCk['b2n_eng'], null, [], 90)['body'];
+$b2nHas172Micro = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('301020001', '301020002')")->fetchColumn() > 0;
+assertTrue(array_map('strval', array_keys($b2nMicro172)) === ['301020001', '301020002'] // numeric-string keys come back as int
+    && ($b2nHas172Micro || ($b2nMicro172['301020001']['len'] === null && $b2nMicro172['301020002']['len'] === null))
+    && $b2nScreen($b2n172Boq) === $b2nMicroOld($b2n172Boq)
+    && $b2nMicroSynth['301020001']['len'] === 20.0 && $b2nMicroSynth['301020002']['len'] === 3.0 && $b2nScreen($b2nSynth) === $b2nMicroOld($b2nSynth)
+    && str_contains($b2nPrint172, 'حفريات دقيقة جهد منخفض') && str_contains($b2nPrint172, 'حفريات دقيقة جهد متوسط'),
+    'B2N-6 TrenchCalcEngine::microTrenchLengths: 172 (no micro-trench line) = null for both codes, the screen rows = the removed loop; with lines 12.5 + 7.5 = 20 / 3; the printout carries both micro-trench lines ('
+    . json_encode([$b2nMicro172, $b2nMicroSynth], JSON_UNESCAPED_UNICODE) . ')');
+foreach ($b2nCk as $b2nC) {
+    @unlink($b2nC);
+}
+echo "PASS [Suite B2N - batch 2 review notes]: 017 re-run after its mark, apply report never overwritten on mi_pro, finance 403 on the sign-in-only routes, «عملي اليوم» cards = their lists, RN061-4 on the empty BOQ tab, the moved figures = the template formulas on 172 / #4.\n";
+
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
