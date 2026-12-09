@@ -33,6 +33,91 @@ $drawingCompareRows = $drawingCompareRows ?? [];
             require dirname(__DIR__) . '/partials/frame_header.php';
             ?>
 
+            <!-- Order Metadata Editor (بيانات أمر العمل) — owner 2026-12-09 (one header): the form header above shows the
+                 order data; this is only its edit action, closed by default (same form, fields, route) -->
+            <details class="qty-fold qty-meta-edit no-print" data-fold="meta">
+                <summary>✎ تعديل بيانات الأمر</summary>
+                <div class="section-toolbar" style="margin-bottom:0.75rem;">
+                    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                        <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/autofill')) ?>" style="margin:0;">
+                                <?= Security::csrfField() ?>
+                                <button type="submit" class="btn btn-secondary btn-sm">✨ إكمال تلقائي للناقص</button>
+                            </form>
+                        <?php endif; ?>
+                        <button type="submit" form="meta-update-form" class="btn btn-secondary btn-sm">حفظ البيانات</button>
+                    </div>
+                </div>
+                <form id="meta-update-form" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/update')) ?>">
+                <?= Security::csrfField() ?>
+                <?php
+                $olapHeader = ($order['header_source'] ?? 'manual') === 'olap'; // header from أولاب (OLAP): not entered by hand
+                $olapSrc = ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"';
+                // 1.11: the delivery date is OLAP's «تاريخ التسليم للمقاول» when OLAP has it; otherwise typed (marked)
+                $olapDelivery = $olapHeader && $olapJob !== null && !empty($olapJob['delivered_to_contractor_at']) && (string)($order['delivery_date'] ?? '') !== '';
+                ?>
+                <div class="form-grid-4">
+                    <div class="form-group">
+                        <label class="form-label">النوع<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
+                        <?php if ($olapHeader): // shown, never posted: the header is OLAP's ?>
+                            <input class="input" type="text" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr" readonly<?= $olapSrc ?>>
+                        <?php else: ?>
+                            <input class="input" type="text" name="wo_type" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr">
+                        <?php endif; ?>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">العقد وقائمة الأسعار<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
+                        <?php if ($olapHeader): ?>
+                            <input class="input" type="text" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr" readonly<?= $olapSrc ?>>
+                        <?php else: ?>
+                            <input class="input" type="text" name="contract_no" list="meta-contracts" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr">
+                            <datalist id="meta-contracts">
+                                <?php foreach ($contracts as $con): ?>
+                                    <option value="<?= Security::e((string)$con['contract_no']) ?>"><?= Security::e((string)$con['contractor_name']) ?></option>
+                                <?php endforeach; ?>
+                            </datalist>
+                        <?php endif; ?>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">إدارة الكهرباء (المنطقة)</label>
+                        <select class="select" name="region">
+                            <?php $curReg = (string)($order['region'] ?? 'جدة'); ?>
+                            <?php foreach (TrenchCalcEngine::SEC_REGIONS as $reg): ?>
+                                <option value="<?= Security::e($reg) ?>" <?= $curReg === $reg ? 'selected' : '' ?>><?= Security::e($reg) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">رقم المحطة</label>
+                        <input class="input" type="text" name="station_no" value="<?= Security::e((string)($order['station_no'] ?? '')) ?>" dir="ltr" placeholder="مثال: 45133">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">اسم المشروع <span class="form-hint">(= وصف رمز أمر العمل من أولاب لو سبتها فاضية)</span></label>
+                        <input class="input" type="text" name="project_name" value="<?= Security::e(\MiPro\WorkOrderRepository::effectiveProjectName($order)) ?>" placeholder="وصف رمز أمر العمل">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">الحي / الموقع</label>
+                        <input class="input" type="text" name="location" value="<?= Security::e((string)($order['location'] ?? '')) ?>">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">قائمة الأسعار (تلقائي من عقد الأمر)</label>
+                        <?php $curYr = CatalogRepository::detectPriceYear($order); ?>
+                        <?php $yrUnknown = $olapHeader && ($order['price_year'] ?? null) === null; // contract outside the known price lists ?>
+                        <input class="input" type="text" value="<?= $yrUnknown ? 'غير محددة — العقد خارج قوائم الأسعار المعروفة' : 'العقد الموحد ' . Security::e((string)$curYr) . ($curYr === 2021 ? ' / العدادات' : '') ?>" readonly title="تُشتق القائمة تلقائياً من رقم العقد — غيّر رقم العقد لتغييرها">
+                        <input type="hidden" name="price_year" value="<?= Security::e((string)$curYr) ?>">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">تاريخ التسليم<?= $olapDelivery ? ' (من أولاب)' : ($olapHeader ? ' (لا يوجد في أولاب — يدوي)' : '') ?></label>
+                        <?php if ($olapDelivery): ?>
+                            <input class="input" type="text" value="<?= Security::e((string)$order['delivery_date']) ?>" dir="ltr" readonly<?= $olapSrc ?>>
+                        <?php else: ?>
+                            <input class="input" type="text" inputmode="numeric" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" maxlength="10" name="delivery_date" value="<?= Security::e((string)($order['delivery_date'] ?? '')) ?>" dir="ltr">
+                        <?php endif; ?>
+                    </div>
+                </div>
+                </form>
+            </details>
+
             <?php require dirname(__DIR__) . '/partials/trench_frame_edit.php'; ?>
 
             <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
@@ -150,6 +235,40 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                 </div>
             <?php endif; ?>
 
+            <?php
+            // Extract clickable As-Built drawing symbol pills from OCR JSON results
+            $drawingPills = [];
+            foreach ($ocrResults as $ocrRow) {
+                $extItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
+                foreach ($extItems as $ei) {
+                    $ctx = trim((string)($ei['context'] ?? ''));
+                    $eCode = strtoupper(trim((string)($ei['item_code'] ?? '')));
+                    $eQty = (float)($ei['qty'] ?? 0);
+                    if ($eQty <= 0) {
+                        continue;
+                    }
+                    if ($eCode === '' && str_starts_with($ctx, 'SP:')) {
+                        $eCode = '305020102';
+                    } elseif ($eCode === '' && (str_contains($ctx, '9X5P') || str_contains($ctx, '9X6P'))) {
+                        $eCode = '302010002';
+                    }
+                    if ($eCode !== '') {
+                        $drawingPills[] = [
+                            'code'  => $eCode,
+                            'qty'   => $eQty,
+                            'label' => $ctx !== '' ? $ctx : $eCode,
+                            'doc'   => (string)($ocrRow['original_name'] ?? 'الكروكي'),
+                        ];
+                    }
+                }
+            }
+            $drawingPills = array_slice($drawingPills, 0, 12);
+            $qtyPillsShown = $previewDocUrl !== '' || $ocrResults !== [];
+            ?>
+            <!-- owner 2026-12-09: the drawing reader's map and the as-built sketch with its symbols are one fold, closed by default -->
+            <?php if ($readerCacheData !== null || $qtyPillsShown): ?>
+            <details class="sub-card qty-fold" data-fold="reader">
+            <summary>قارئ المخطط والكروكي</summary>
             <?php if ($readerCacheData !== null): ?>
                 <?php
                 $rcSum   = $readerCacheData['network_summary'] ?? [];
@@ -157,8 +276,7 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                 $rcLv    = $rcSum['lv_ends_by_size'] ?? [];
                 $rcEnts  = $readerCacheData['entities'] ?? [];
                 ?>
-                <details class="qty-fold" data-fold="reader">
-                <summary>خريطة مقاطع المخطط (قراءة قارئ المخطط)</summary>
+                <h3 class="qty-sub-title">خريطة مقاطع المخطط (قراءة قارئ المخطط)</h3>
                 <div class="sub-card" id="rn056-takeoff-viewer" style="border-right:4px solid var(--sem-teal); margin-bottom:1rem;">
                     <div class="section-toolbar" style="margin-bottom:0.65rem;">
                         <div>
@@ -257,44 +375,13 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                     })();
                     </script>
                 </div>
-                </details>
             <?php endif; ?>
             <!-- Interactive As-Built Drawing Viewer (proposal_only -> D-09) -->
-            <?php if ($previewDocUrl !== '' || $ocrResults !== []): ?>
-                <?php
-                // Extract clickable As-Built drawing symbol pills from OCR JSON results
-                $drawingPills = [];
-                foreach ($ocrResults as $ocrRow) {
-                    $extItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
-                    foreach ($extItems as $ei) {
-                        $ctx = trim((string)($ei['context'] ?? ''));
-                        $eCode = strtoupper(trim((string)($ei['item_code'] ?? '')));
-                        $eQty = (float)($ei['qty'] ?? 0);
-                        if ($eQty <= 0) {
-                            continue;
-                        }
-                        if ($eCode === '' && str_starts_with($ctx, 'SP:')) {
-                            $eCode = '305020102';
-                        } elseif ($eCode === '' && (str_contains($ctx, '9X5P') || str_contains($ctx, '9X6P'))) {
-                            $eCode = '302010002';
-                        }
-                        if ($eCode !== '') {
-                            $drawingPills[] = [
-                                'code'  => $eCode,
-                                'qty'   => $eQty,
-                                'label' => $ctx !== '' ? $ctx : $eCode,
-                                'doc'   => (string)($ocrRow['original_name'] ?? 'الكروكي'),
-                            ];
-                        }
-                    }
-                }
-                $drawingPills = array_slice($drawingPills, 0, 12);
-                ?>
-                <details class="sub-card qty-fold" data-fold="pills">
-                    <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
-                        <span><?= Helpers::icon('scan') ?> الكروكي المنفذ والرموز المقروءة منه (اقتراح بس)</span>
-                        <span class="badge badge-neutral num"><?= Security::e(count($drawingPills)) ?> رمز مستخرج</span>
-                    </summary>
+            <?php if ($qtyPillsShown): ?>
+                <h3 class="qty-sub-title">
+                    <span><?= Helpers::icon('scan') ?> الكروكي المنفذ والرموز المقروءة منه (اقتراح بس)</span>
+                    <span class="badge badge-neutral num"><?= Security::e(count($drawingPills)) ?> رمز مستخرج</span>
+                </h3>
                     <div style="margin-top:0.85rem; display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:0.9rem;">
                         <div>
                             <div class="form-hint" style="margin-bottom:0.5rem;">
@@ -335,8 +422,41 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                             </div>
                         <?php endif; ?>
                     </div>
-                </details>
             <?php endif; ?>
+            </details>
+            <?php endif; ?>
+
+            <?php
+            // the one «add a quantities line» form (POST /orders/{id}/quantities/add): under «سطور حصر إضافية» when the order has
+            // lines, else behind «+ سطر حصر إضافي» in «إضافات يدوية» (owner 2026-12-09: no empty fold of its own)
+            $qtyCanAdd = !$isLocked && Auth::can('orders.edit');
+            $qtyAddForm = static function () use ($orderId): void { ?>
+                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/quantities/add')) ?>">
+                    <?= Security::csrfField() ?>
+                    <div class="form-grid-4">
+                        <div class="form-group">
+                            <label class="form-label">رقم البند <span class="required">*</span></label>
+                            <input class="input" type="text" name="item_code" dir="ltr" placeholder="301010213" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">الوصف (تلقائي من الكتالوج)</label>
+                            <input class="input" type="text" name="description" placeholder="اختياري...">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">كمية الكروكي</label>
+                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="sketch_qty" dir="ltr" value="0">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">الكمية المحسوبة</label>
+                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="calc_qty" dir="ltr" value="0" required>
+                        </div>
+                    </div>
+                    <div class="form-actions" style="margin-top:0.7rem;">
+                        <button type="submit" class="btn btn-secondary btn-sm">+ إضافة سطر كميات</button>
+                    </div>
+                </form>
+            <?php };
+            ?>
 
             <!-- Quick Entry: Micro-Trenching, HDD, Cables, Joints & Terminations -->
             <?php if (!$isLocked): ?>
@@ -365,6 +485,13 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                         <div class="form-group"><label class="form-label">نهايات متوسط أكبر من 185 (305020402)</label><input class="input" type="text" inputmode="decimal" step="1" min="0" name="extra_305020402" placeholder="عدد" dir="ltr"></div>
                     </div>
                 </form>
+                <?php if ($qtyRows === [] && $qtyCanAdd): ?>
+                    <details class="qty-sub-toggle">
+                        <summary>+ سطر حصر إضافي</summary>
+                        <span class="form-hint">سطر من ملف Excel «حساب الكميات» أو إدخال مباشر.</span>
+                        <?php $qtyAddForm(); ?>
+                    </details>
+                <?php endif; ?>
 
                 <!-- Quick Entry: SEC Soil, Asphalt & Compaction Lab Tests Certificate -->
                 </details>
@@ -394,7 +521,8 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                 </details>
             <?php endif; ?>
 
-            <details class="sub-card qty-fold" data-fold="qty-lines" <?= $qtyRows !== [] ? 'open' : '' ?>>
+            <?php if ($qtyRows !== []): ?>
+            <details class="sub-card qty-fold" data-fold="qty-lines" open>
             <summary>سطور حصر إضافية / مستوردة (<span class="num"><?= Security::e((string)count($qtyRows)) ?></span>)</summary>
             <div class="section-toolbar">
                 <div>
@@ -408,32 +536,7 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                 <?php endif; ?>
             </div>
 
-            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/quantities/add')) ?>">
-                    <?= Security::csrfField() ?>
-                    <div class="form-grid-4">
-                        <div class="form-group">
-                            <label class="form-label">رقم البند <span class="required">*</span></label>
-                            <input class="input" type="text" name="item_code" dir="ltr" placeholder="301010213" required>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">الوصف (تلقائي من الكتالوج)</label>
-                            <input class="input" type="text" name="description" placeholder="اختياري...">
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">كمية الكروكي</label>
-                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="sketch_qty" dir="ltr" value="0">
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">الكمية المحسوبة</label>
-                            <input class="input" type="text" inputmode="decimal" step="0.001" min="0" name="calc_qty" dir="ltr" value="0" required>
-                        </div>
-                    </div>
-                    <div class="form-actions" style="margin-top:0.7rem;">
-                        <button type="submit" class="btn btn-secondary btn-sm">+ إضافة سطر كميات</button>
-                    </div>
-                </form>
-            <?php endif; ?>
+            <?php if ($qtyCanAdd) { $qtyAddForm(); } ?>
 
             <?php if ($qtyRows !== []): ?>
                 <div class="table-wrap">
@@ -474,89 +577,7 @@ $drawingCompareRows = $drawingCompareRows ?? [];
                 </div>
             <?php endif; ?>
             </details>
-            <!-- Order Metadata Editor (بيانات أمر العمل) -->
-            <details class="sub-card qty-fold" data-fold="meta">
-                <summary>بيانات أمر العمل والمنطقة والعقد</summary>
-                <div class="section-toolbar" style="margin-bottom:0.75rem;">
-                    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
-                        <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/autofill')) ?>" style="margin:0;">
-                                <?= Security::csrfField() ?>
-                                <button type="submit" class="btn btn-secondary btn-sm">✨ إكمال تلقائي للناقص</button>
-                            </form>
-                        <?php endif; ?>
-                        <button type="submit" form="meta-update-form" class="btn btn-secondary btn-sm">حفظ البيانات</button>
-                    </div>
-                </div>
-                <form id="meta-update-form" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/meta/update')) ?>">
-                <?= Security::csrfField() ?>
-                <?php
-                $olapHeader = ($order['header_source'] ?? 'manual') === 'olap'; // header from أولاب (OLAP): not entered by hand
-                $olapSrc = ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"';
-                // 1.11: the delivery date is OLAP's «تاريخ التسليم للمقاول» when OLAP has it; otherwise typed (marked)
-                $olapDelivery = $olapHeader && $olapJob !== null && !empty($olapJob['delivered_to_contractor_at']) && (string)($order['delivery_date'] ?? '') !== '';
-                ?>
-                <div class="form-grid-4">
-                    <div class="form-group">
-                        <label class="form-label">النوع<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
-                        <?php if ($olapHeader): // shown, never posted: the header is OLAP's ?>
-                            <input class="input" type="text" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr" readonly<?= $olapSrc ?>>
-                        <?php else: ?>
-                            <input class="input" type="text" name="wo_type" value="<?= Security::e((string)$order['wo_type']) ?>" dir="ltr">
-                        <?php endif; ?>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">العقد وقائمة الأسعار<?= $olapHeader ? ' (من أولاب)' : '' ?></label>
-                        <?php if ($olapHeader): ?>
-                            <input class="input" type="text" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr" readonly<?= $olapSrc ?>>
-                        <?php else: ?>
-                            <input class="input" type="text" name="contract_no" list="meta-contracts" value="<?= Security::e((string)($order['contract_no'] ?? '')) ?>" dir="ltr">
-                            <datalist id="meta-contracts">
-                                <?php foreach ($contracts as $con): ?>
-                                    <option value="<?= Security::e((string)$con['contract_no']) ?>"><?= Security::e((string)$con['contractor_name']) ?></option>
-                                <?php endforeach; ?>
-                            </datalist>
-                        <?php endif; ?>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">إدارة الكهرباء (المنطقة)</label>
-                        <select class="select" name="region">
-                            <?php $curReg = (string)($order['region'] ?? 'جدة'); ?>
-                            <?php foreach (TrenchCalcEngine::SEC_REGIONS as $reg): ?>
-                                <option value="<?= Security::e($reg) ?>" <?= $curReg === $reg ? 'selected' : '' ?>><?= Security::e($reg) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">رقم المحطة</label>
-                        <input class="input" type="text" name="station_no" value="<?= Security::e((string)($order['station_no'] ?? '')) ?>" dir="ltr" placeholder="مثال: 45133">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">اسم المشروع <span class="form-hint">(= وصف رمز أمر العمل من أولاب لو سبتها فاضية)</span></label>
-                        <input class="input" type="text" name="project_name" value="<?= Security::e(\MiPro\WorkOrderRepository::effectiveProjectName($order)) ?>" placeholder="وصف رمز أمر العمل">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">الحي / الموقع</label>
-                        <input class="input" type="text" name="location" value="<?= Security::e((string)($order['location'] ?? '')) ?>">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">قائمة الأسعار (تلقائي من عقد الأمر)</label>
-                        <?php $curYr = CatalogRepository::detectPriceYear($order); ?>
-                        <?php $yrUnknown = $olapHeader && ($order['price_year'] ?? null) === null; // contract outside the known price lists ?>
-                        <input class="input" type="text" value="<?= $yrUnknown ? 'غير محددة — العقد خارج قوائم الأسعار المعروفة' : 'العقد الموحد ' . Security::e((string)$curYr) . ($curYr === 2021 ? ' / العدادات' : '') ?>" readonly title="تُشتق القائمة تلقائياً من رقم العقد — غيّر رقم العقد لتغييرها">
-                        <input type="hidden" name="price_year" value="<?= Security::e((string)$curYr) ?>">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">تاريخ التسليم<?= $olapDelivery ? ' (من أولاب)' : ($olapHeader ? ' (لا يوجد في أولاب — يدوي)' : '') ?></label>
-                        <?php if ($olapDelivery): ?>
-                            <input class="input" type="text" value="<?= Security::e((string)$order['delivery_date']) ?>" dir="ltr" readonly<?= $olapSrc ?>>
-                        <?php else: ?>
-                            <input class="input" type="text" inputmode="numeric" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" maxlength="10" name="delivery_date" value="<?= Security::e((string)($order['delivery_date'] ?? '')) ?>" dir="ltr">
-                        <?php endif; ?>
-                    </div>
-                </div>
-                </form>
-            </details>
+            <?php endif; ?>
 
 
             <script>
