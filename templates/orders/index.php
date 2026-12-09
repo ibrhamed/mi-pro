@@ -226,7 +226,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
 <!-- Unified Folder / Multi-File Intake Dropzone -->
 <form id="intake-form" class="dropzone" method="post" action="<?= Security::e(Helpers::url('/orders/intake')) ?>" enctype="multipart/form-data">
     <?= Security::csrfField() ?>
-    <h2>ارمِ ملفات المعاملة هنا</h2>
+    <h2>ارفع ملفات أمر العمل هنا</h2>
     <p>اسحب فولدر أمر العمل أو اختر الملفات؛ يتعرّف MI PRO تلقائياً على رقم الأمر ونوعه ويقرأ الكروكي وصرفية SAP ونموذج حساب الكميات ويجهّز المقايسة.</p>
 
     <div style="display:flex; justify-content:center; gap:0.6rem; flex-wrap:wrap;">
@@ -357,7 +357,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
                 <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders')) ?>">عرض كل الأوامر</a>
             <?php else: ?>
                 <h3>لا توجد أوامر عمل بعد</h3>
-                <p>ارمِ ملفات المعاملة أعلاه أو أضف أمر عمل يدوياً للبدء.</p>
+                <p>ارفع ملفات أمر العمل من المربع اللي فوق، أو ضيف أمر عمل يدوي عشان تبدأ.</p>
                 <a class="btn btn-primary" href="<?= Security::e(Helpers::url('/orders/create')) ?>">+ أمر عمل يدوي</a>
             <?php endif; ?>
         </div>

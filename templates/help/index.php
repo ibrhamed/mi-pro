@@ -16,7 +16,7 @@ use MiPro\Security;
 <section class="steps-4">
     <article class="step-card">
         <div class="step-num num">1</div>
-        <h2 class="card-title" style="margin-bottom:0.4rem;">ارمِ ملفات المعاملة</h2>
+        <h2 class="card-title" style="margin-bottom:0.4rem;">ارفع ملفات أمر العمل</h2>
         <p class="form-hint" style="font-size:0.88rem; margin:0;">
             اسحب فولدر أمر العمل أو الملفات (الكروكي PDF، صرفية SAP، نموذج حساب الكميات) في منطقة الإدخال الموحّدة؛ يتعرّف النظام تلقائياً على رقم الأمر ونوعه ويبدأ التحليل.
         </p>

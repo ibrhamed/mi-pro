@@ -215,7 +215,7 @@ $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : 
 <div class="today-search-bar">
     <input type="search" id="today-filter-input" class="input" placeholder="ابحث فوراً برقم أمر العمل أو الموقع أو القاعدة... (Ctrl+K)" autocomplete="off">
     <button type="button" class="btn btn-primary" style="min-height:44px;" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">
-        <?= Helpers::icon('intake') ?> <span>+ ارمي الملفات هنا</span>
+        <?= Helpers::icon('intake') ?> <span>+ ارفع ملفات أمر عمل</span>
     </button>
     <a class="btn btn-secondary" style="min-height:44px;" href="<?= Security::e(Helpers::url('/orders')) ?>">كل الأوامر (<?= Security::e($totalOrders) ?>)</a>
 </div>
@@ -233,8 +233,8 @@ $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : 
 <?php if ($cards === []): ?>
     <div class="card" style="text-align:center; padding:2.5rem 1.25rem;">
         <h3 style="margin:0 0 0.4rem; color:var(--brand);">✓ كل الأوامر النشطة مكتملة ومعتمدة!</h3>
-        <p class="form-hint" style="margin:0 0 1rem;">ارمي ملفات أمر عمل جديد (كروكي / صرفية SAP / ميزانية مواد) للبدء فوراً.</p>
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">+ ارمي الملفات هنا</button>
+        <p class="form-hint" style="margin:0 0 1rem;">ارفع ملفات أمر عمل جديد (كروكي، صرفية SAP، ميزانية مواد) والنظام يبدأ على طول.</p>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">+ ارفع ملفات أمر عمل</button>
     </div>
 <?php else: ?>
     <div class="today-grid" id="today-cards-grid">
@@ -315,13 +315,13 @@ $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : 
 <!-- Floating Quick Intake CTA -->
 <?php if (Auth::can('orders.edit')): ?>
     <button type="button" class="fab-drop" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">
-        <?= Helpers::icon('intake') ?> <span>+ ارمي الملفات هنا</span>
+        <?= Helpers::icon('intake') ?> <span>+ ارفع ملفات أمر عمل</span>
     </button>
 
     <div id="today-drop-modal" class="drop-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="drop-modal-title">
         <div class="drop-modal">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
-                <h2 id="drop-modal-title" style="margin:0; font-size:1.15rem;">ارمي ملفات أمر العمل هنا</h2>
+                <h2 id="drop-modal-title" style="margin:0; font-size:1.15rem;">ارفع ملفات أمر العمل هنا</h2>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('today-drop-modal').classList.remove('is-open')">إغلاق</button>
             </div>
             <p class="form-hint" style="margin:0;">
