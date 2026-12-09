@@ -430,7 +430,9 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     if ($res['status'] !== 'ok') {
         $refuse((string)$res['message']);
     }
-    if (!$json) {
+    // owner 2026-12-09: the summary line only when a BOQ line / total changed (a site answer with no item keeps the
+    // route's own message, never «… 0 بند متغير»)
+    if (!$json && !empty($res['diff']['boq_changed'])) {
         Security::flash('info', 'اتنفذ بعد المعاينة: ' . BoqChangeGuard::summaryLine($res['diff']));
     }
     return $res['result'];
@@ -769,14 +771,30 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         }
     }
 
-    // ق-1 (spec «preview before dangerous buttons» §3-6): the files are read now (inputs, they never touch the BOQ); the
-    // BOQ is no longer built from an upload — the auto-prepare preview is shown and the build waits for the confirmation.
-    // An approved order is refused by the guard (G1): the files stay uploaded, the BOQ is not touched.
-    $prepService->parsePendingDocuments($orderId);
-    $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح. راجع معاينة تجهيز المقايسة وأكّدها.";
+    $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح.";
     if ($skippedDup > 0) {
         $msg .= " (تم تجاهل {$skippedDup} ملف مكرر مرفوع مسبقاً).";
     }
+
+    // G1 (docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md §2-ج; owner 2026-12-09 «الرفع مسموح، التجهيز لأ»): the upload
+    // (and a new order from the file number) stays open to every role that could use it; the BOQ auto-prepare needs
+    // orders.edit (as POST /orders/{id}/auto-prepare) and never runs on an approved (locked) version — files only.
+    if (!Auth::can('orders.edit')) {
+        Security::flash('success', $msg);
+        Security::flash('info', 'اتحفظت الملفات. تجهيز المقايسة تلقائياً للمهندس بس.');
+        Helpers::redirect('/orders/' . $orderId);
+    }
+    $intakeOrder = $woRepo->findById($orderId);
+    if ($intakeOrder !== null && (string)$intakeOrder['status'] === 'approved') {
+        Security::flash('success', $msg);
+        Security::flash('error', 'النسخة معتمدة ومقفلة: اتحفظت الملفات بس، وما اتعملش تجهيز تلقائي للمقايسة. افتح إصداراً جديداً لإعادة التجهيز.');
+        Helpers::redirect('/orders/' . $orderId);
+    }
+
+    // ق-1 (spec «preview before dangerous buttons» §3-6), only for whoever may prepare (G1 above): the files are read now
+    // (inputs, they never touch the BOQ); the BOQ is no longer built from an upload — the auto-prepare preview is shown
+    // and the build waits for the confirmation (POST /orders/{id}/auto-prepare with the token)
+    $prepService->parsePendingDocuments($orderId);
     Security::flash('success', $msg);
     $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
         ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true, 'lock_message' => 'النسخة معتمدة ومقفلة: الملفات اترفعت، لكن المقايسة ما اتلمستش. افتح إصداراً جديداً لإعادة التجهيز.',
@@ -2569,6 +2587,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/new-version$#', $routeP
 
 // Task 3: BOQ Add / Update / Delete (locked when approved)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // G2: as boq/{id}/delete
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
 
@@ -2661,6 +2680,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/allowances/rate$#', $ro
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/update$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit'); // G2: as boq/{id}/delete
     $orderId = (int)$m[1];
     $itemId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');

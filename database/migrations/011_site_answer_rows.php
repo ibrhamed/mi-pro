@@ -241,6 +241,12 @@ try {
                     $exception($woId, $woNumber, $qk, "الإجابة {$fmtQty($qty)} مختلفة عن سطر {$p['target']} (" . implode('، ', array_map($fmtQty, $have)) . ') — إعادة التشغيل ما بتغيرش الكمية: محتاج قرار المالك');
                     continue;
                 }
+                // RE-RUN no-op (batch 9 golden refresh 2026-12-09): a row of the target code with the answer's quantity
+                // already exists (e.g. 032's manual 304010203 x 48 on 172) - the first apply did this step's work; a re-run
+                // must not adopt / relink it (source_ref + archive copy + audit) and so change data.
+                if ($have !== []) {
+                    continue;
+                }
             }
             $res = $trench->syncSiteAnswerBoqRow($woId, $qk, $p['code'], true, $qty, (int)$a['answered_by'], '011');
             if (in_array($res['action'], ['unknown_year', 'unresolved'], true)) {

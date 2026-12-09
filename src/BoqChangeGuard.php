@@ -295,7 +295,10 @@ final class BoqChangeGuard
             $totals[$f] = ['before' => $b, 'after' => $a, 'delta' => round($a - $b, 2), 'pct' => abs($b) >= 0.005 ? round(($a - $b) / $b * 100, 2) : null];
         }
         $dC = abs($totals['contractor_total']['delta']);
-        $big = $dC >= 0.005 && ($dC >= self::BIG_ABS || $dC >= self::BIG_PCT * abs($totals['contractor_total']['before']));
+        // owner 2026-12-09: an order with no BOQ total yet (before = 0, its first build) gets no red banner — the
+        // preview and the confirmation stay; any order that already has a total keeps the ق-3 thresholds
+        $big = abs($totals['contractor_total']['before']) >= 0.005 && $dC >= 0.005
+            && ($dC >= self::BIG_ABS || $dC >= self::BIG_PCT * abs($totals['contractor_total']['before']));
 
         $headerChanges = [];
         foreach ($ah + $bh as $f => $_) {

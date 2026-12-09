@@ -3325,8 +3325,10 @@ echo "PASS [Suite AQ - Earthing]: Q-12 / Q-12B, 172 earthing 9 / 32, CPT sets no
 // -------------------------------------------------------------------------
 $arLocal = ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_HOST' => '127.0.0.1:8085'];
 $arAllowed = static fn(array $s): bool => \MiPro\Auth::isOwnerQuickLoginAllowed($s);
-assertTrue($arAllowed($arLocal) && $arAllowed(['REMOTE_ADDR' => '::1', 'HTTP_HOST' => 'localhost:8085']), 'quick sign-in: allowed on this machine');
-$arDenied = [['HTTP_HOST' => 'abc.trycloudflare.com'], ['HTTP_HOST' => '127.0.0.1:8087'], ['HTTP_HOST' => 'localhost'], ['HTTP_HOST' => '127.0.0.1:8085.evil.test'],
+assertTrue($arAllowed($arLocal) && $arAllowed(['REMOTE_ADDR' => '::1', 'HTTP_HOST' => 'localhost:8085'])
+    && $arAllowed(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_HOST' => '127.0.0.1:8087']) && $arAllowed(['REMOTE_ADDR' => '::1', 'HTTP_HOST' => 'localhost:8087']),
+    'quick sign-in: allowed on this machine (live 8085 and the tryout copy 8087)');
+$arDenied = [['HTTP_HOST' => 'abc.trycloudflare.com'], ['HTTP_HOST' => '127.0.0.1:8086'], ['HTTP_HOST' => '127.0.0.1:8089'], ['HTTP_HOST' => '127.0.0.1:8087.evil.test'], ['HTTP_HOST' => 'localhost'], ['HTTP_HOST' => '127.0.0.1:8085.evil.test'],
     ['REMOTE_ADDR' => '192.168.1.5'], ['HTTP_CF_CONNECTING_IP' => '1.2.3.4'], ['HTTP_X_FORWARDED_FOR' => '1.2.3.4'], ['HTTP_X_FORWARDED_PROTO' => 'https'],
     ['HTTP_X_FORWARDED_HOST' => 'x'], ['HTTP_CF_RAY' => 'x'], ['HTTP_FORWARDED' => 'for=1.2.3.4'], ['HTTP_X_REAL_IP' => '1.2.3.4']];
 assertTrue(array_filter($arDenied, static fn(array $o): bool => $arAllowed(array_merge($arLocal, $o))) === [], 'quick sign-in: refused for a public Host, a remote peer or any proxy header');
@@ -5575,10 +5577,10 @@ $baRefused = static function (int $wo, array $post) use ($baTrench, $abAdminId):
     }
 };
 
-// --- migration 033 on the clone = the fixed snapshot mipro_golden (live after batch 8, tests/golden/GOLDEN.md), which is
-//     BEFORE the 22:04:53 save: line 1157 (305020102 ×19, user_reviewed) is active there and 172 = 1,157,761.74 / 78,666.86
-//     (docs/reports/batch8_mi_pro_apply.md). 033 is written for live after that save, so on this state it must refuse
-//     cleanly and write nothing. Its real run (dry-run, changed=1, re-run changed=0 state=already) is checked by
+// --- migration 033 on the clone = the fixed snapshot mipro_golden, refreshed from live AFTER batch 9 (2026-12-09 02:01,
+//     tests/golden/GOLDEN.md): 033 is applied there (line 1157 = 305020102 ×19, user_reviewed, active; 172 = 1,157,761.74 /
+//     78,666.86 - docs/reports/batch9_mi_pro_apply.md). A re-run must report state=already, changed=0 and write nothing.
+//     (Before the refresh the snapshot was pre-22:04 and 033 refused there - git history of this test.) Its real run (dry-run, changed=1, re-run changed=0 state=already) is checked by
 //     tests/run_tests.ps1 step 2e on the fixed live-state dump (storage/backups/golden/mi_pro_livestate_20261208_234301.sql).
 $ba172 = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC);
 $ba1157 = $pdo->query('SELECT * FROM wo_boq_items WHERE id = 1157 AND work_order_id = 172')->fetch(PDO::FETCH_ASSOC);
@@ -5591,9 +5593,9 @@ exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrat
 $ba033Line = implode(' ', preg_grep('/MIGRATION 033/', $ba033Run) ?: $ba033Run);
 assertTrue(is_array($ba1157) && $ba1157['item_code'] === '305020102' && abs((float)$ba1157['quantity'] - 19.0) < 0.0005 && $ba1157['verification_state'] === 'user_reviewed'
     && abs((float)$ba172['contractor_total'] - 1157761.74) < 0.005 && abs((float)$ba172['consultant_total'] - 78666.86) < 0.005
-    && $ba033Code !== 0 && str_contains($ba033Line, 'MIGRATION 033 FAILED') && str_contains($ba033Line, 'nothing written')
-    && $baState(172) == $ba033Before && $ba033EventsBefore === 0 && $ba033All() === 0,
-    'migration 033 on the snapshot (before the 22:04:53 save): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 78,666.86; 033 refuses cleanly (exit ≠ 0, «nothing written») — 172 counts, BOQ, archive, audit and totals unchanged, no data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
+    && $ba033Code === 0 && str_contains($ba033Line, 'changed=0') && str_contains($ba033Line, 'state=already')
+    && $baState(172) == $ba033Before && $ba033EventsBefore > 0 && $ba033All() === $ba033EventsBefore,
+    'migration 033 on the snapshot (live after batch 9, 033 applied): line 1157 (305020102 ×19, user_reviewed) is active and 172 = 1,157,761.74 / 78,666.86; a re-run of 033 = state=already, changed=0 — 172 counts, BOQ, archive, audit and totals unchanged, no new data.migration_033 / data.row_restored (' . json_encode([$ba172, $ba033Code, $ba033Line], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- (b) on 172 through the route: a zero save is refused with an Arabic message, nothing changes; the form has the box
 $baCk = tempnam(sys_get_temp_dir(), 'baCk_');
@@ -5706,7 +5708,145 @@ assertTrue(count($baJoints) === 1 && (int)$baJoints[0]['id'] === (int)$baSug && 
 $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $baWo]);
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $baWo]);
 @unlink($baCk);
-echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,157,761.74) and 033 refuses cleanly (its real run: run_tests 2e); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
+echo "PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,157,761.74) and a re-run of 033 is a no-op (state=already); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.\n";
+
+// -------------------------------------------------------------------------
+// SUITE BF: permission gaps G1 / G2 (docs/codex_A_permissions.md, docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md
+// §2-ج). G2: POST /orders/{id}/boq/add and /boq/{itemId}/update need orders.edit (as boq/{id}/delete) — finance and
+// rule_owner get 403 and the BOQ does not change. G1 (owner 2026-12-09 «الرفع مسموح، التجهيز لأ»): POST /orders/intake
+// stays open for the upload (and a new order from the file number) to finance / rule_owner, but the BOQ auto-prepare
+// needs orders.edit (as /auto-prepare) and never runs on an approved order: the files are kept, the BOQ and totals do
+// not change, no boq.auto_prepared event. A user with orders.edit (engineer) keeps add / update / intake + auto-prepare
+// on an open order.
+// -------------------------------------------------------------------------
+$bfCsrf = static fn(string $body): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $body, $m) === 1 ? $m[1] : '';
+$bfUsers = ['bf_fin' => 'finance', 'bf_owner' => 'rule_owner', 'bf_eng' => 'engineer'];
+$bfCk = [];
+foreach ($bfUsers as $bfUser => $bfRole) {
+    $pdo->prepare('DELETE FROM users WHERE username = :u')->execute([':u' => $bfUser]);
+    Auth::createUser($pdo, 'اختبار BF ' . $bfRole, $bfUser, 'BfPass#2026x', $bfRole);
+    $bfCk[$bfUser] = (string)tempnam(sys_get_temp_dir(), 'bfCk_');
+    $bfLg = hReq($baseUrl . '/login', $bfCk[$bfUser]);
+    hReq($baseUrl . '/login', $bfCk[$bfUser], ['_csrf_token' => $bfCsrf($bfLg['body']), 'username' => $bfUser, 'password' => 'BfPass#2026x']);
+}
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555601', '2026555602', '2026555603', '2026555604')");
+$bfOpen = $abWoRepo->create(['wo_number' => '2026555601', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF مفتوح'], $abAdminId);
+$bfAppr = $abWoRepo->create(['wo_number' => '2026555602', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF معتمد'], $abAdminId);
+$bfLine = static fn(int $wo): int => (new BoqRepository($pdo))->addItem($wo, ['contract_item_id' => null, 'item_code' => '305020102', 'description' => 'بند اختبار BF', 'unit' => 'EA',
+    'quantity' => 2.0, 'contractor_unit_price' => 100.0, 'consultant_unit_price' => 10.0, 'source' => 'manual', 'notes' => 'BF'], $abAdminId);
+$bfItem = $bfLine($bfOpen);
+$bfLine($bfAppr);
+$pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $bfAppr]);
+$bfState = static function (int $wo) use ($pdo): string {
+    return (string)json_encode([
+        $pdo->query("SELECT id, item_code, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total, verification_state FROM wo_boq_items WHERE work_order_id = {$wo} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC),
+        $pdo->query("SELECT status, contractor_total, consultant_total FROM work_orders WHERE id = {$wo}")->fetch(PDO::FETCH_ASSOC),
+        (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = {$wo}")->fetchColumn(),
+    ]);
+};
+$bfPrepared = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$wo} AND event_type = 'boq.auto_prepared'")->fetchColumn();
+$bfDocs = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$wo} AND deleted_at IS NULL")->fetchColumn();
+$bfIntake = static function (string $ck, string $tok, string $fileName) use ($baseUrl): array {
+    $tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bf_' . getmypid() . '.csv';
+    file_put_contents($tmp, "البند,الوصف,الكمية\n");
+    $ch = curl_init($baseUrl . '/orders/intake');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEJAR => $ck, CURLOPT_COOKIEFILE => $ck, CURLOPT_TIMEOUT => 60, CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => ['_csrf_token' => $tok, 'intake_files[0]' => new CURLFile($tmp, 'text/csv', $fileName)]]);
+    $raw = (string)curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $hs = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+    curl_close($ch);
+    @unlink($tmp);
+    return ['code' => $code, 'headers' => substr($raw, 0, $hs), 'body' => substr($raw, $hs)];
+};
+$bfAdd = static fn(string $tok, string $code): array => ['_csrf_token' => $tok, 'custom_code' => $code, 'custom_description' => 'بند مخصص اختبار BF', 'custom_unit' => 'عدد',
+    'quantity' => '3', 'contractor_unit_price' => '50', 'consultant_unit_price' => '5'];
+$bfUpd = static fn(string $tok, string $qty): array => ['_csrf_token' => $tok, 'quantity' => $qty, 'contractor_unit_price' => '100', 'consultant_unit_price' => '10', 'notes' => 'BF'];
+
+// --- G2: finance / rule_owner (no orders.edit) → 403 on boq/add and boq/{id}/update; the open order's BOQ is unchanged
+$bfOpen0 = $bfState($bfOpen);
+$bfG2 = [];
+foreach (['bf_fin', 'bf_owner'] as $bfUser) {
+    $bfTok = $bfCsrf(hReq($baseUrl . '/orders/' . $bfOpen . '?tab=boq', $bfCk[$bfUser])['body']);
+    $bfG2[$bfUser] = [
+        'tok' => $bfTok !== '',
+        'add' => hReq($baseUrl . '/orders/' . $bfOpen . '/boq/add', $bfCk[$bfUser], $bfAdd($bfTok, 'BF-' . $bfUser))['code'],
+        'upd' => hReq($baseUrl . '/orders/' . $bfOpen . '/boq/' . $bfItem . '/update', $bfCk[$bfUser], $bfUpd($bfTok, '9'))['code'],
+    ];
+}
+assertTrue($bfG2 === ['bf_fin' => ['tok' => true, 'add' => 403, 'upd' => 403], 'bf_owner' => ['tok' => true, 'add' => 403, 'upd' => 403]] && $bfState($bfOpen) === $bfOpen0,
+    'G2: finance and rule_owner (no orders.edit) get 403 on /boq/add and /boq/{id}/update of an open order — no line added, quantity / prices / totals unchanged (' . json_encode($bfG2) . ')');
+
+// --- G2: an engineer (orders.edit) still adds and updates lines as before
+$bfEngTok = $bfCsrf(hReq($baseUrl . '/orders/' . $bfOpen . '?tab=boq', $bfCk['bf_eng'])['body']);
+$bfEngAdd = hReqConfirm($baseUrl . '/orders/' . $bfOpen . '/boq/add', $bfCk['bf_eng'], $bfAdd($bfEngTok, 'BF-ENG-1'));
+$bfEngUpd = hReqConfirm($baseUrl . '/orders/' . $bfOpen . '/boq/' . $bfItem . '/update', $bfCk['bf_eng'], $bfUpd($bfEngTok, '5'));
+$bfEngRow = $pdo->query("SELECT quantity FROM wo_boq_items WHERE id = {$bfItem}")->fetchColumn();
+$bfEngNew = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$bfOpen} AND item_code = 'BF-ENG-1'")->fetchColumn();
+assertTrue($bfEngAdd['code'] === 302 && $bfEngUpd['code'] === 302 && $bfEngNew === 1 && abs((float)$bfEngRow - 5.0) < 0.0005,
+    'G2: an engineer (orders.edit) still adds a line (BF-ENG-1) and updates a quantity (2 → 5) (' . json_encode([$bfEngAdd['code'], $bfEngUpd['code'], $bfEngNew, $bfEngRow]) . ')');
+
+// --- G1: finance / rule_owner (no orders.edit) still use the intake for a new number: the order is created and the file
+//     saved, but no auto-prepare runs (no boq.auto_prepared, no BOQ line) and the Arabic note is shown
+$bfG1 = [];
+$bfNewWos = [];
+foreach (['bf_fin' => '2026555603', 'bf_owner' => '2026555604'] as $bfUser => $bfNum) {
+    $bfTok = $bfCsrf(hReq($baseUrl . '/orders', $bfCk[$bfUser])['body']);
+    $bfRes = $bfIntake($bfCk[$bfUser], $bfTok, 'BF_' . $bfNum . '_402.csv');
+    $bfNewId = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '{$bfNum}' AND deleted_at IS NULL")->fetchColumn();
+    if ($bfNewId > 0) {
+        $bfNewWos[] = $bfNewId;
+    }
+    $bfPage = $bfNewId > 0 ? hReq($baseUrl . '/orders/' . $bfNewId, $bfCk[$bfUser])['body'] : '';
+    $bfG1[$bfUser] = [
+        'code'     => $bfRes['code'],
+        'to_order' => $bfNewId > 0 && str_contains($bfRes['headers'], '/orders/' . $bfNewId),
+        'orders'   => (int)$pdo->query("SELECT COUNT(*) FROM work_orders WHERE wo_number = '{$bfNum}'")->fetchColumn(),
+        'docs'     => $bfNewId > 0 ? $bfDocs($bfNewId) : 0,
+        'prepared' => $bfNewId > 0 ? $bfPrepared($bfNewId) : -1,
+        'boq'      => $bfNewId > 0 ? (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$bfNewId}")->fetchColumn() : -1,
+        'note'     => str_contains($bfPage, 'اتحفظت الملفات. تجهيز المقايسة تلقائياً للمهندس بس.'),
+    ];
+}
+$bfG1Want = ['code' => 302, 'to_order' => true, 'orders' => 1, 'docs' => 1, 'prepared' => 0, 'boq' => 0, 'note' => true];
+assertTrue($bfG1 === ['bf_fin' => $bfG1Want, 'bf_owner' => $bfG1Want],
+    'G1: finance and rule_owner (no orders.edit) still upload through /orders/intake — a new order is created from the file number and the file saved, with no auto-prepare (0 boq.auto_prepared, 0 BOQ lines) and the note shown (' . json_encode($bfG1) . ')');
+
+// --- G1: an engineer's intake on an APPROVED order keeps the file but does not auto-prepare: BOQ / totals / archive
+//     unchanged, no boq.auto_prepared event, the Arabic refusal is shown
+$bfAppr0 = $bfState($bfAppr);
+$bfApprDocs0 = $bfDocs($bfAppr);
+$bfEngTokO = $bfCsrf(hReq($baseUrl . '/orders', $bfCk['bf_eng'])['body']);
+$bfApprRes = $bfIntake($bfCk['bf_eng'], $bfEngTokO, 'BF_2026555602_402.csv');
+$bfApprPage = hReq($baseUrl . '/orders/' . $bfAppr, $bfCk['bf_eng']);
+assertTrue($bfApprRes['code'] === 302 && str_contains($bfApprRes['headers'], '/orders/' . $bfAppr) && $bfState($bfAppr) === $bfAppr0 && $bfPrepared($bfAppr) === 0
+    && $bfDocs($bfAppr) === $bfApprDocs0 + 1 && str_contains($bfApprPage['body'], 'النسخة معتمدة ومقفلة: اتحفظت الملفات بس'),
+    'G1: intake on an approved order stores the file but runs no auto-prepare — BOQ, totals and archive unchanged, no boq.auto_prepared, refusal shown (' . json_encode([$bfApprRes['code'], $bfPrepared($bfAppr), $bfDocs($bfAppr) - $bfApprDocs0]) . ')');
+
+// --- G1: an engineer's intake on an OPEN order auto-prepares as before — through the auto-prepare preview (spec
+//     «preview before dangerous buttons» ق-1, Suite BE): the intake shows it, the token posted to /auto-prepare runs it
+$bfOpenRes = $bfIntake($bfCk['bf_eng'], $bfEngTokO, 'BF_2026555601_402.csv');
+$bfOpenTok = $bfOpenRes['code'] === 200 && preg_match('/name="_confirm_token" value="([0-9a-f]+)"/', $bfOpenRes['body'], $bfOt) === 1 ? $bfOt[1] : '';
+$bfOpenPrep0 = $bfPrepared($bfOpen);
+$bfOpenConf = hReq($baseUrl . '/orders/' . $bfOpen . '/auto-prepare', $bfCk['bf_eng'], ['_csrf_token' => $bfCsrf($bfOpenRes['body']), '_confirm_token' => $bfOpenTok, '_ack_big' => '1', '_ack_human' => '1']);
+assertTrue($bfOpenTok !== '' && str_contains($bfOpenRes['body'], 'action="/orders/' . $bfOpen . '/auto-prepare"') && $bfOpenPrep0 === 0
+    && $bfOpenConf['code'] === 302 && str_contains($bfOpenConf['headers'], '/orders/' . $bfOpen) && $bfPrepared($bfOpen) === 1,
+    'G1: an engineer (orders.edit) still runs the intake + auto-prepare on an open order — the intake shows the auto-prepare preview, the confirmation runs it (boq.auto_prepared = ' . $bfPrepared($bfOpen) . ', ' . json_encode([$bfOpenRes['code'], $bfOpenTok !== '', $bfOpenConf['code']]) . ')');
+
+foreach (array_merge([$bfOpen, $bfAppr], $bfNewWos) as $bfWo) {
+    $pdo->prepare('DELETE FROM wo_boq_items_archive WHERE work_order_id = :id')->execute([':id' => $bfWo]);
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $bfWo]);
+}
+foreach ($bfCk as $bfUser => $bfFile) {
+    try {
+        $pdo->prepare('DELETE FROM users WHERE username = :u')->execute([':u' => $bfUser]);
+    } catch (PDOException $e) {
+        // a row it wrote still points at it (RESTRICT): keep the test user, disabled
+        Auth::setDisabled($pdo, (int)$pdo->query('SELECT id FROM users WHERE username = ' . $pdo->quote($bfUser))->fetchColumn(), true);
+    }
+    @unlink($bfFile);
+}
+echo "PASS [Suite BF - permission gaps G1 / G2]: boq/add and boq/{id}/update need orders.edit (finance / rule_owner 403, BOQ unchanged; engineer unchanged); /orders/intake keeps the upload for everyone (finance / rule_owner: new order + file, no auto-prepare) and never auto-prepares an approved order (file kept, BOQ / totals unchanged, no boq.auto_prepared); an engineer's intake on an open order still auto-prepares.\n";
 
 // =====================================================================================================================
 // Suite BE — preview before the buttons that change the BOQ (docs/SPEC_DANGEROUS_BUTTONS_PREVIEW_2026-12-09.md §5;
@@ -5825,29 +5965,40 @@ assertTrue($be4['code'] === 302 && $beTok($be4['body']) === '' && str_contains($
     'BE-4 incident 22:04 (172): a confirmed zero save of the drawing counts changes nothing (1157 kept, no token, no write); without the confirmation the batch-9 refusal stands; 172 = 1,157,761.74 (' . json_encode([$be4['code'], $be4b['code']]) . ')');
 $beT = $beCsrf($be4bF['body']);
 
-// --- BE-5 / BE-14 a successful confirmation on a test order: the preview page (columns, big banner, CSRF + token),
-//     a confirmation without the acknowledgement is shown again (nothing written), with it the change is written once
-//     (= the preview: totals, boq.change_confirmed), a reuse of the token is refused
+// --- BE-5 / BE-14 the first build of an empty order (owner 2026-12-09: before-total 0 → no red banner): the preview
+//     page (columns, CSRF + token, no big banner / box), the confirmation without any box writes it once (= the preview:
+//     totals, boq.change_confirmed, the flash says so)
 $be5Wo = $beNewOrder('2026555571', 100.0);
 $be5S = $beSums();
 $be5 = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beT]);
 $be5Tok = $beTok($be5['body']);
 $be5Sa = $beSums();
-$be5NoAck = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5['body']), BoqChangeGuard::TOKEN_FIELD => $be5Tok]);
-$be5Sb = $beSums();
-$be5Ok = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5NoAck['body']), BoqChangeGuard::TOKEN_FIELD => $be5Tok, BoqChangeGuard::ACK_BIG => '1']);
+$be5Ok = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5['body']), BoqChangeGuard::TOKEN_FIELD => $be5Tok]);
 $be5F = hReq($baseUrl . '/orders/' . $be5Wo . '?tab=boq', $beCk);
-$be5Rows = $beRows($be5Wo);
-$be5Again = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5F['body']), BoqChangeGuard::TOKEN_FIELD => $be5Tok, BoqChangeGuard::ACK_BIG => '1']);
-$be5F2 = hReq($baseUrl . '/orders/' . $be5Wo . '?tab=boq', $beCk);
 assertTrue($be5['code'] === 200 && $be5Tok !== '' && $beChanged($be5S, $be5Sa) === []
-    && str_contains($be5['body'], 'الكمية قبل ← بعد') && str_contains($be5['body'], 'إجمالي السطر قبل ← بعد') && str_contains($be5['body'], 'id="change-preview-big"')
-    && str_contains($be5['body'], 'name="' . BoqChangeGuard::ACK_BIG . '"') && str_contains($be5['body'], 'name="_csrf_token"') && str_contains($be5['body'], '6,500.00')
-    && $be5NoAck['code'] === 200 && str_contains($be5NoAck['body'], BoqChangeGuard::MSG_NEED_ACK) && $beTok($be5NoAck['body']) === $be5Tok && $beChanged($be5Sa, $be5Sb) === []
-    && $be5Ok['code'] === 302 && count($be5Rows) === 1 && abs($beTotal($be5Wo) - 6500.0) < 0.005 && $beAudit($be5Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1
-    && str_contains($be5F['body'], 'اتنفذ بعد المعاينة') && str_contains($be5F['body'], '6,500.00')
-    && $be5Again['code'] === 302 && str_contains($be5F2['body'], BoqChangeGuard::MSG_EXPIRED) && $beRows($be5Wo) == $be5Rows && $beAudit($be5Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1,
-    'BE-5 / BE-14 test order: the preview page has the columns, the big banner with its required box and the CSRF + token form (nothing written); a confirmation without the box shows the preview again (nothing written); with it the change is written once (1 line, 6,500.00 as previewed, one boq.change_confirmed, the flash says so); the same token again is refused («انتهت أو اتستخدمت») (' . json_encode([$be5['code'], $be5NoAck['code'], $be5Ok['code'], $be5Again['code']]) . ')');
+    && str_contains($be5['body'], 'الكمية قبل ← بعد') && str_contains($be5['body'], 'إجمالي السطر قبل ← بعد') && str_contains($be5['body'], '6,500.00')
+    && !str_contains($be5['body'], 'id="change-preview-big"') && !str_contains($be5['body'], 'name="' . BoqChangeGuard::ACK_BIG . '"') && str_contains($be5['body'], 'name="_csrf_token"')
+    && $be5Ok['code'] === 302 && count($beRows($be5Wo)) === 1 && abs($beTotal($be5Wo) - 6500.0) < 0.005 && $beAudit($be5Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1
+    && str_contains($be5F['body'], 'اتنفذ بعد المعاينة') && str_contains($be5F['body'], '6,500.00'),
+    'BE-5 / BE-14 the first build of an empty order: the preview page has the columns and the CSRF + token form but no red banner / box (before-total 0), nothing written; the confirmation without any box writes it once (1 line, 6,500.00 as previewed, one boq.change_confirmed, the flash says so) (' . json_encode([$be5['code'], $be5Ok['code']]) . ')');
+// --- BE-5b the same order now has a total: +100 m doubles it (≥ 10 %) → red banner with its required box; a confirmation
+//     without the box shows the preview again (nothing written), with it the change is written; the token again is refused
+$beTrench->addTrenchRow($be5Wo, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => '1', 'mv_cables' => '0', 'length_m' => '100', 'protected_width' => '0', 'tile_width' => '0']);
+$be5bS = $beSums();
+$be5b = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5F['body'])]);
+$be5bTok = $beTok($be5b['body']);
+$be5NoAck = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5b['body']), BoqChangeGuard::TOKEN_FIELD => $be5bTok]);
+$be5Sb = $beSums();
+$be5bOk = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5NoAck['body']), BoqChangeGuard::TOKEN_FIELD => $be5bTok, BoqChangeGuard::ACK_BIG => '1']);
+$be5Rows = $beRows($be5Wo);
+$be5bF = hReq($baseUrl . '/orders/' . $be5Wo . '?tab=boq', $beCk);
+$be5Again = hReq($baseUrl . '/orders/' . $be5Wo . '/trench/calculate', $beCk, ['_csrf_token' => $beCsrf($be5bF['body']), BoqChangeGuard::TOKEN_FIELD => $be5bTok, BoqChangeGuard::ACK_BIG => '1']);
+$be5F2 = hReq($baseUrl . '/orders/' . $be5Wo . '?tab=boq', $beCk);
+assertTrue($be5b['code'] === 200 && $be5bTok !== '' && str_contains($be5b['body'], 'id="change-preview-big"') && str_contains($be5b['body'], 'name="' . BoqChangeGuard::ACK_BIG . '"')
+    && $be5NoAck['code'] === 200 && str_contains($be5NoAck['body'], BoqChangeGuard::MSG_NEED_ACK) && $beTok($be5NoAck['body']) === $be5bTok && $beChanged($be5bS, $be5Sb) === []
+    && $be5bOk['code'] === 302 && count($be5Rows) === 1 && abs($beTotal($be5Wo) - 13000.0) < 0.005 && $beAudit($be5Wo, BoqChangeGuard::EVENT_CONFIRMED) === 2
+    && $be5Again['code'] === 302 && str_contains($be5F2['body'], BoqChangeGuard::MSG_EXPIRED) && $beRows($be5Wo) == $be5Rows && $beAudit($be5Wo, BoqChangeGuard::EVENT_CONFIRMED) === 2,
+    'BE-5b an order with a total (6,500 → 13,000, +100 %): red banner and its required box; a confirmation without the box shows the preview again (nothing written); with it the change is written (13,000.00, a second boq.change_confirmed); the same token again is refused («انتهت أو اتستخدمت») (' . json_encode([$be5b['code'], $be5NoAck['code'], $be5bOk['code'], $be5Again['code']]) . ')');
 
 // --- BE-8 forged / reused / other order / other user / other inputs
 $be8Wo = $beNewOrder('2026555572', 50.0);
@@ -6004,6 +6155,14 @@ assertTrue($be16Code === 200 && $beTok($be16Body) !== '' && str_contains($be16Bo
     && $be16C['code'] === 302 && count($beRows($be16Wo)) > 0 && $beAudit($be16Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1,
     'BE-16 ق-1: an upload on an open order stores and reads the file, then shows the auto-prepare preview (form to /auto-prepare) with no BOQ line written; the token posted to /auto-prepare builds it (one boq.change_confirmed) (' . json_encode([$be16Code, $be16Docs, $be16C['code']]) . ')');
 
+// --- BE-17 owner 2026-12-09: a site answer that changes no BOQ line (Q-13 on a 2026 order: no contract item) keeps the
+//     route's own message after the confirmation — never «اتنفذ بعد المعاينة … 0 بند متغير»
+$be17Rows = $beRows($be15Wo);
+$be17 = hReqConfirm($baseUrl . '/orders/' . $be15Wo . '/site-questions/answer', $beCk, ['_csrf_token' => $beT, 'question_key' => 'Q-13', 'item_code' => '', 'answer' => 'yes', 'quantity' => '1']);
+$be17F = hReq($baseUrl . '/orders/' . $be15Wo . '?tab=review', $beCk);
+assertTrue($be17['code'] === 302 && str_contains($be17F['body'], 'اتسجلت الإجابة بس') && !str_contains($be17F['body'], 'اتنفذ بعد المعاينة') && $beRows($be15Wo) == $be17Rows,
+    'BE-17 a site answer with no BOQ item (Q-13): after the confirmation the old message «… اتسجلت الإجابة بس» is shown, not the «اتنفذ بعد المعاينة … 0 بند» summary; BOQ unchanged (' . $be17['code'] . ')');
+
 // --- BE-13 static coverage: every route of public/index.php that calls a BOQ-changing engine goes through
 //     $guardedBoqAction; the catalog routes (A16 / A17, phase 3 of the spec) are the only known exceptions
 $be13Src = (string)file_get_contents($root . '/public/index.php');
@@ -6039,7 +6198,7 @@ echo "PASS [Suite BE - preview before the BOQ buttons]: the 19:22 incident shows
 
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 31 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 32 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 32 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 33 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

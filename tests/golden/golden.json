@@ -1,27 +1,25 @@
 {
     "db":  "mipro_golden",
-    "built_at":  "2026-12-08 23:32:46",
-    "mode":  "build",
-    "as_of":  "2026-12-08 21:23:02",
-    "reason":  "state of live mi_pro after batch 8 (docs/reports/batch8_mi_pro_apply.md)",
+    "built_at":  "2026-12-09 02:02:11",
+    "mode":  "refresh",
+    "as_of":  "2026-12-09 02:01:39",
+    "reason":  "after batch 9 (docs/reports/batch9_mi_pro_apply.md, 033 on live 2026-12-09 01:57)",
     "source":  {
-                   "dump":  "D:\\mi-pro\\storage\\backups\\mi_pro_batch8_apply_20261208_212204.sql",
-                   "sha256":  "0480ca6fde6630df5a1c03af04b318877e6ccf33d3219a1e1e48ee57ce211033",
+                   "dump":  null,
+                   "sha256":  null,
                    "steps":  [
-                                 "database\\migrations\\029_version_items_planned_qty.php",
-                                 "database\\migrations\\030_archive_readded_307020002_order74.php",
-                                 "database\\migrations\\031_archive_sketch_push_order172.php",
-                                 "database\\migrations\\032_order172_recon_lines.php"
+
                              ],
-                   "expect":  "172=1157761.74/78666.86;74=2576651.26/307523.85;4=4573114.02;16=302521.90;46=5715.00;173=2146587.40"
+                   "expect":  "",
+                   "live_db":  "mi_pro"
                },
     "golden_dump":  {
-                        "file":  "D:\\mi-pro\\storage\\backups\\golden\\mipro_golden_build_golden_20261208_233219.sql",
-                        "sha256":  "6313eb7d5136c0ba7e0122d9ba79f0015bb6e7ce3801827ca53f1559dfb2d79b"
+                        "file":  "D:\\mi-pro\\storage\\backups\\golden\\mi_pro_golden_20261209_020139.sql",
+                        "sha256":  "d10930986ba82305165273553abf8bde5b31505b5b768a6f1199b097f81bd541"
                     },
     "tables":  37,
-    "rows":  49108,
-    "audit_max_id":  1762,
+    "rows":  49129,
+    "audit_max_id":  1771,
     "key_totals":  {
                        "172":  "1157761.74/78666.86",
                        "74":  "2576651.26/307523.85",
@@ -30,10 +28,10 @@
                        "46":  "5715.00/364.00",
                        "173":  "2146587.40/256502.05"
                    },
-    "signature_sha256":  "1980a1bf781a50ebc1221608e6dd1c6d56a89b6e58910cf9c258a854ae5a35dd",
+    "signature_sha256":  "7473a7b7cce25fdd673ce22c90e31bc68ff739fce12ab13f66864f8a11fd4e73",
     "signature":  {
-                      "audit_events":  "1566:1780451337",
-                      "backup_runs":  "62:2331713807",
+                      "audit_events":  "1575:1215861660",
+                      "backup_runs":  "64:559154579",
                       "contract_items":  "1003:4261188084",
                       "login_throttle":  "1:2945320613",
                       "material_item_links":  "149:1466287475",
@@ -47,11 +45,11 @@
                       "site_questions":  "17:2566448518",
                       "type_stats":  "95:2746460265",
                       "users":  "6:3104075370",
-                      "wo_boq_items":  "172:4102028262",
-                      "wo_boq_items_archive":  "136:3865454771",
+                      "wo_boq_items":  "172:4193851699",
+                      "wo_boq_items_archive":  "142:2953655035",
                       "wo_decisions":  "2:342101872",
                       "wo_documents":  "41:4038453861",
-                      "wo_drawing_counts":  "2:737751541",
+                      "wo_drawing_counts":  "3:264035855",
                       "wo_financial_lifecycle":  "0:0",
                       "wo_materials":  "43:3637583338",
                       "wo_materials_archive":  "0:0",
@@ -59,15 +57,15 @@
                       "wo_qty_calc_rows":  "12:2504616901",
                       "wo_qty_calc_rows_archive":  "0:0",
                       "wo_rule_recalc_proposals":  "0:0",
-                      "wo_site_answers":  "12:1846715294",
+                      "wo_site_answers":  "14:775304178",
                       "wo_site_answers_archive":  "3:4286223808",
                       "wo_status_log":  "71:975936500",
                       "wo_suggestion_feedback":  "21:1542218884",
                       "wo_trench_rows":  "262:4058047602",
-                      "wo_trench_rows_archive":  "12:2711553699",
+                      "wo_trench_rows_archive":  "12:2902909594",
                       "wo_version_items":  "0:0",
                       "wo_versions":  "0:0",
-                      "wo_warnings":  "339:383992361",
-                      "work_orders":  "22332:1804180019"
+                      "wo_warnings":  "340:1738722291",
+                      "work_orders":  "22332:2973393623"
                   }
 }
