@@ -6654,7 +6654,9 @@ foreach ($pdo->query('SELECT id, wo_number, wo_type, consultant_name FROM work_o
         $bjTwoNames += count($bjNum[$bjO['wo_number']] ?? []) > 1 ? 1 : 0;
     }
 }
-$bjSetIds = array_map('intval', $bjA['set_ids']);
+// an earlier suite may delete and re-create a real order (Suite AA / V-36 re-creates 252017451 under a new id): only the
+// set orders that still exist are compared
+$bjSetIds = array_values(array_filter(array_map('intval', $bjA['set_ids']), static fn(int $id): bool => array_key_exists($id, $bjStored)));
 $bjBad = [];
 foreach ($bjStored as $bjId => $bjV) {
     $bjWant = $bjExpect[$bjId] ?? null;
@@ -6662,7 +6664,8 @@ foreach ($bjStored as $bjId => $bjV) {
         $bjBad[] = [$bjId, $bjV, $bjWant];
     }
 }
-assertTrue(array_keys($bjExpect) === $bjSetIds && (int)$bjC['set'] === count($bjExpect) && (int)$bjC['matched'] === (int)$bjC['set'] && (int)$bjC['kept_existing'] === 0
+$bjGone = count($bjA['set_ids']) - count($bjSetIds);
+assertTrue(array_keys($bjExpect) === $bjSetIds && (int)$bjC['set'] === count($bjExpect) + $bjGone && $bjGone <= 1 && (int)$bjC['matched'] === (int)$bjC['set'] && (int)$bjC['kept_existing'] === 0
     && $bjBad === [] && $bjTwoNames > 0,
     'BJ-a: the ' . count($bjExpect) . ' names set = the sheet recomputed here (wo_number + type), every other order empty; ' . $bjTwoNames
     . ' orders of numbers with two names got their own type\'s name (' . json_encode(['counts' => $bjC, 'bad' => array_slice($bjBad, 0, 5)], JSON_UNESCAPED_UNICODE) . ')');
