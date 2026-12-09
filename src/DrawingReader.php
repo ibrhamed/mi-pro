@@ -130,7 +130,7 @@ final class DrawingReader
             return ['ok' => false, 'message' => 'اتقرا المخطط بس النتيجة ما اتحفظتش.'];
         }
         $horus = $this->startHorus($python, $this->docs->getFilePath($bestDoc), $dir . DIRECTORY_SEPARATOR . substr($name, 0, -5) . self::HORUS_SUFFIX)
-            ? ' وقارئ HORUS شغال عليه في الخلفية (حوالي دقيقة ونص)، وأرقامه بتظهر جنب القارئ الحالي لما يخلص.'
+            ? ' والقارئ الجديد شغال عليه في الخلفية (حوالي دقيقة ونص)، وأرقامه بتظهر جنب القارئ الحالي لما يخلص.'
             : '';
         return ['ok' => true, 'message' => 'اتقرا المخطط «' . $bestDoc['original_name'] . '». المقارنة للعرض بس، والمقايسة ما اتغيرتش.' . $horus];
     }

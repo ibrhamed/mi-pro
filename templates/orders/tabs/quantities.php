@@ -248,11 +248,11 @@ $horusReaderRows = $horusReaderRows ?? [];
                     <?php endif; ?>
                     <?php if ($horusReaderRows !== []): ?>
                         <details class="qty-fold" data-fold="horus-reader" style="margin-top:0.75rem;">
-                            <summary>القارئ الحالي مقابل قارئ HORUS (عرض بس، مقترحات)</summary>
+                            <summary>القارئ الحالي مقابل القارئ الجديد (عرض بس، مقترحات)</summary>
                             <div class="table-wrap">
                                 <table class="table rn040-compact-table" id="horus-reader-table">
                                     <thead>
-                                        <tr><th>العدّ</th><th>القارئ الحالي</th><th>قارئ HORUS</th></tr>
+                                        <tr><th>العدّ</th><th>القارئ الحالي</th><th>القارئ الجديد</th></tr>
                                     </thead>
                                     <tbody>
                                         <?php foreach ($horusReaderRows as $hrRow): ?>

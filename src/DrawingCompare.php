@@ -224,7 +224,7 @@ final class DrawingCompare
             'running' => 'لسه بيقرا (من ' . (string)($horus['started_at'] ?? '') . ')',
             'stale'   => 'القراءة ما خلصتش، اقرا المخطط تاني',
             'failed'  => 'ما اتقراش: ' . (string)($horus['error'] ?? ''),
-            default   => 'مفيش قراءة HORUS لآخر نتيجة، اقرا المخطط تاني',
+            default   => 'مفيش قراءة من القارئ الجديد لآخر نتيجة، اقرا المخطط تاني',
         };
         $rows = [];
         // a HORUS count of 0 can be a missed label or symbol: «ما لقاش», never 0 (as count()); not for the unknown ends
