@@ -1,145 +1,152 @@
-# Migration 037 — أسعار 2021 المزاحة (603000021 وورديات الطوارئ 401000017-21) وسعر استشاري 642
+# Migration 037 — سعر الاستشاري نسبة من سعر المقاول (2021 = 12 %، 2026 بدون سطر = 8 %) + أسعار 2021 المزاحة
 
-- القاعدة: `mipro_catfix_live_copy` — الوضع: **dry-run (اتطبق واتقاس واترجع بالكامل)** — 2026-12-09 04:46
-- المرجع: `docs/audit_102000003_prices_2026-12-09.md` §ج + تصحيح المنسّق 2026-12-09 (سعر الاستشاري نسبة من سعر المقاول؛ اللي ملوش مرجع ما يتكتبش له صفر ولا سعر المقاول).
+- القاعدة: `mipro_catfix_live_copy` — الوضع: **dry-run (اتطبق واتقاس واترجع بالكامل)** — 2026-12-09 05:13
+- المرجع: `docs/audit_102000003_prices_2026-12-09.md` + قرارات المالك 2026-12-09 («سعر الاستشاري نسبة بتتحسب على سعر المقاول»؛ 2026 بدون سطر = 8 %).
+- القاعدة لكل سنة: 2021 = Cnslt21 = 12 % بالظبط من PriceList212 على الـ 788 بند (عمود H = F/G في الشيت)، والبند اللي مش فيها = 12 % × سعر المقاول 2021. 2026 = «عقد الأستشاري» قائمة لكل بند (0.4-8 %، من غير نسبة منصوص عليها)، والبند اللي ملوش سطر = 8 % × سعر المقاول 2026 (قرار المالك)، وبنود النسبة (%) استشاريها = سعر المقاول زي القائمة.
 - حالة القاعدة قبل التشغيل: قبل 037
 
-## الخانات اللي اتغيرت (7)
+## أوامر العمل (قبل ← بعد)
 
-| صف الكتالوج | كود 2026 | كود 2021 | الحقل | قبل | بعد | المصدر |
-|---:|---|---|---|---:|---:|---|
-| 795 | 603000024 | 603000021 | price_2021 | 122.00 | 1,069.00 | PriceList212.csv record 744 (fgetcsv count, header = 1), column «إدارة كهرباء جدة» = 1069 · D:\Deskt\HORUS_LARAVEL_DATA\contract-sources\2021_عقد الكهرباء.xlsx (SHA-256 7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8) Sheet1!K743 · HORUS catalog-4400008652.json (per the audit) |
-| 640 | 401000020 | 401000017 | price_2021 | 467.00 | 968.00 | PriceList212.csv record 612 (fgetcsv count, header = 1), column «إدارة كهرباء جدة» = 968 · D:\Deskt\HORUS_LARAVEL_DATA\contract-sources\2021_عقد الكهرباء.xlsx (SHA-256 7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8) Sheet1!K611 · HORUS catalog-4400008652.json (per the audit) |
-| 641 | 401000021 | 401000018 | price_2021 | 479.00 | 1,757.00 | PriceList212.csv record 613 (fgetcsv count, header = 1), column «إدارة كهرباء جدة» = 1757 · D:\Deskt\HORUS_LARAVEL_DATA\contract-sources\2021_عقد الكهرباء.xlsx (SHA-256 7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8) Sheet1!K612 · HORUS catalog-4400008652.json (per the audit) |
-| 642 | 401000022 | 401000019 | price_2021 | 120.00 | 731.00 | PriceList212.csv record 614 (fgetcsv count, header = 1), column «إدارة كهرباء جدة» = 731 · D:\Deskt\HORUS_LARAVEL_DATA\contract-sources\2021_عقد الكهرباء.xlsx (SHA-256 7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8) Sheet1!K613 · HORUS catalog-4400008652.json (per the audit) |
-| 643 | 401000023 | 401000020 | price_2021 | 474.00 | 467.00 | PriceList212.csv record 615 (fgetcsv count, header = 1), column «إدارة كهرباء جدة» = 467 · D:\Deskt\HORUS_LARAVEL_DATA\contract-sources\2021_عقد الكهرباء.xlsx (SHA-256 7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8) Sheet1!K614 · HORUS catalog-4400008652.json (per the audit) |
-| 644 | 401000024 | 401000021 | price_2021 | 1,021.00 | 479.00 | PriceList212.csv record 616 (fgetcsv count, header = 1), column «إدارة كهرباء جدة» = 479 · D:\Deskt\HORUS_LARAVEL_DATA\contract-sources\2021_عقد الكهرباء.xlsx (SHA-256 7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8) Sheet1!K615 · HORUS catalog-4400008652.json (per the audit) |
-| 642 | 401000022 | 401000019 | consultant_price_2021 | 14.4000 | NULL | 14.40 = 12 % × 120 = سعر الاستشاري لكود 2021 401000022 (PriceList212 120، Cnslt21 صف 691)؛ كود 401000019 ملوش صف في Cnslt21 (ملف 2026_حساب كميات عقد 2026 النهائي.xlsx) ← مستني المرجع الرسمي |
+| الأمر | الرقم | السنة | الحالة | سطور اتسعّرت | المقاول قبل | المقاول بعد | الاستشاري قبل | الاستشاري بعد | الفرق |
+|---:|---|---|---|---:|---:|---:|---:|---:|---:|
+| 16 | 252113059 | 2021 | review | 0 | 302,521.90 | 302,521.90 | 35,828.98 | 35,828.98 | +0.00 / +0.00 |
+| 74 | 252065378 | 2021 | review | 0 | 2,576,651.26 | 2,576,651.26 | 307,523.85 | 307,523.85 | +0.00 / +0.00 |
+| 172 | 262089911 | 2026 | review | 1 | 1,158,151.74 | 1,158,151.74 | 78,690.86 | 77,080.86 | +0.00 / -1610.00 |
+| 173 | 252107706 | 2021 | review | 0 | 2,146,587.40 | 2,146,587.40 | 256,502.05 | 256,502.05 | +0.00 / +0.00 |
 
-- `docs/audits/2021_catalog_exceptions.csv` (ما اتعدلش): صفوف `price_2021_unclear` للكتالوج 640، 641، 642، 643، 644، 795 اتحسمت هنا بالمصادر التلاتة.
-  صف 639 (401000019 / كود 2021 401000016، 731 مقابل 59 في الملف) مذكور في نفس الملف وخارج نطاق 037.
+| الأمر | السطر | البند | المقاول قبل ← بعد | الاستشاري قبل ← بعد |
+|---:|---:|---|---|---|
+| 172 | 3226 | 102000002 | 35.00 ← 35.00 | 35.00 ← 2.80 |
 
-## أوامر العمل
-
-- مفيش أمر مفتوح سنة 2021 عليه سطر من البنود دي — ما اتغيرش أي إجمالي.
-- أوامر معتمدة / بنسخة / بشهادة (ما اتلمستش): مفيش.
-- أوامر سنة تانية (ما اتلمستش): مفيش.
+- أوامر ما اتلمستش (معتمدة / بنسخة / بشهادة / سنة مش معروفة): مفيش.
 - كل الأوامر التانية: الإجماليات زي ما هي (اتقاست قبل وبعد).
 
-## مستني المرجع الرسمي (ما اتكتبش فيهم حاجة)
+## الخانات اللي اتغيرت (118)
 
-### 2021: بنود ليها سعر مقاول 2021 ومالهاش سطر في Cnslt21 (73)
+| صف | كود 2026 | كود 2021 | الحقل | قبل | بعد | المصدر |
+|---:|---|---|---|---:|---:|---|
+| 795 | 603000024 | 603000021 | price_2021 | 122.00 | 1,069.00 | PriceList212.csv record 744 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 1069 · 2021_عقد الكهرباء.xlsx Sheet1!K743 = 1069 |
+| 640 | 401000020 | 401000017 | price_2021 | 467.00 | 968.00 | PriceList212.csv record 612 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 968 · 2021_عقد الكهرباء.xlsx Sheet1!K611 = 968 |
+| 640 | 401000020 | 401000017 | consultant_price_2021 | NULL | 116.1600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 968 |
+| 640 | 401000020 | 401000017 | consultant_price | 1,079.00 | 86.32 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 1079 |
+| 641 | 401000021 | 401000018 | price_2021 | 479.00 | 1,757.00 | PriceList212.csv record 613 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 1757 · 2021_عقد الكهرباء.xlsx Sheet1!K612 = 1757 |
+| 641 | 401000021 | 401000018 | consultant_price_2021 | NULL | 210.8400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 1757 |
+| 641 | 401000021 | 401000018 | consultant_price | 1,959.00 | 156.72 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 1959 |
+| 642 | 401000022 | 401000019 | price_2021 | 120.00 | 731.00 | PriceList212.csv record 614 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 731 · 2021_عقد الكهرباء.xlsx Sheet1!K613 = 731 |
+| 642 | 401000022 | 401000019 | consultant_price_2021 | 14.4000 | 87.7200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 731 — القديم كان 12 % من السعر المزاح 120 |
+| 642 | 401000022 | 401000019 | consultant_price | 815.00 | 65.20 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 815 |
+| 643 | 401000023 | 401000020 | price_2021 | 474.00 | 467.00 | PriceList212.csv record 615 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 467 · 2021_عقد الكهرباء.xlsx Sheet1!K614 = 467 |
+| 643 | 401000023 | 401000020 | consultant_price_2021 | NULL | 56.0400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 467 |
+| 643 | 401000023 | 401000020 | consultant_price | 521.00 | 41.68 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 521 |
+| 644 | 401000024 | 401000021 | price_2021 | 1,021.00 | 479.00 | PriceList212.csv record 616 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 479 · 2021_عقد الكهرباء.xlsx Sheet1!K615 = 479 |
+| 644 | 401000024 | 401000021 | consultant_price_2021 | NULL | 57.4800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 479 |
+| 644 | 401000024 | 401000021 | consultant_price | 534.00 | 42.72 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 534 |
+| 423 | 306010005 | 306010004 | price_2021 | 112.00 | 86.00 | PriceList212.csv record 413 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 86 · 2021_عقد الكهرباء.xlsx Sheet1!K412 = 86 |
+| 628 | 401000008 | 401000023 | price_2021 | 66.00 | 474.00 | PriceList212.csv record 618 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 474 · 2021_عقد الكهرباء.xlsx Sheet1!K617 = 474 |
+| 628 | 401000008 | 401000023 | consultant_price_2021 | 7.9200 | 56.8800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 474 — القديم كان 12 % من السعر المزاح 66 |
+| 629 | 401000009 | 401000024 | price_2021 | 42.00 | 1,021.00 | PriceList212.csv record 619 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 1021 · 2021_عقد الكهرباء.xlsx Sheet1!K618 = 1021 |
+| 629 | 401000009 | 401000024 | consultant_price_2021 | 5.0400 | 122.5200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 1021 — القديم كان 12 % من السعر المزاح 42 |
+| 630 | 401000010 | 401000007 | price_2021 | 40.00 | 162.00 | PriceList212.csv record 602 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 162 · 2021_عقد الكهرباء.xlsx Sheet1!K601 = 162 |
+| 630 | 401000010 | 401000007 | consultant_price_2021 | 4.8000 | 19.4400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 162 — القديم كان 12 % من السعر المزاح 40 |
+| 634 | 401000014 | 401000011 | price_2021 | 627.00 | 24.00 | PriceList212.csv record 606 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 24 · 2021_عقد الكهرباء.xlsx Sheet1!K605 = 24 |
+| 634 | 401000014 | 401000011 | consultant_price_2021 | 75.2400 | 2.8800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 24 — القديم كان 12 % من السعر المزاح 627 |
+| 635 | 401000015 | 401000012 | price_2021 | 297.00 | 44.00 | PriceList212.csv record 607 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 44 · 2021_عقد الكهرباء.xlsx Sheet1!K606 = 44 |
+| 635 | 401000015 | 401000012 | consultant_price_2021 | 35.6400 | 5.2800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 44 — القديم كان 12 % من السعر المزاح 297 |
+| 639 | 401000019 | 401000016 | price_2021 | 731.00 | 59.00 | PriceList212.csv record 611 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 59 · 2021_عقد الكهرباء.xlsx Sheet1!K610 = 59 |
+| 779 | 603000008 | 603000005 | price_2021 | 114.00 | 334.00 | PriceList212.csv record 728 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 334 · 2021_عقد الكهرباء.xlsx Sheet1!K727 = 334 |
+| 779 | 603000008 | 603000005 | consultant_price_2021 | 13.6800 | 40.0800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 334 — القديم كان 12 % من السعر المزاح 114 |
+| 784 | 603000013 | 603000010 | price_2021 | 203.00 | 1,214.00 | PriceList212.csv record 733 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 1214 · 2021_عقد الكهرباء.xlsx Sheet1!K732 = 1214 |
+| 801 | 603000030 | 603000027 | price_2021 | 237.00 | 31.00 | PriceList212.csv record 750 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 31 · 2021_عقد الكهرباء.xlsx Sheet1!K749 = 31 |
+| 802 | 603000031 | 603000028 | price_2021 | 58.00 | 45.00 | PriceList212.csv record 751 (fgetcsv count, header = 1), «إدارة كهرباء جدة» = 45 · 2021_عقد الكهرباء.xlsx Sheet1!K750 = 45 |
+| 16 | 101000001 | 101000001 | consultant_price_2021 | NULL | 183.2400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 1527 |
+| 16 | 101000001 | 101000001 | consultant_price | 1,690.00 | 135.20 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 1690 |
+| 17 | 101000002 | 101000002 | consultant_price_2021 | NULL | 75.4800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 629 |
+| 17 | 101000002 | 101000002 | consultant_price | 700.00 | 56.00 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 700 |
+| 18 | 102000001 | 102000001 | consultant_price_2021 | NULL | 14.4000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 120 |
+| 18 | 102000001 | 102000001 | consultant_price | 137.00 | 10.96 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 137 |
+| 19 | 102000002 | 102000002 | consultant_price_2021 | NULL | 3.6000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 30 |
+| 19 | 102000002 | 102000002 | consultant_price | 35.00 | 2.80 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 35 |
+| 20 | 102000003 | 102000003 | consultant_price_2021 | NULL | 4.8000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 40 |
+| 20 | 102000003 | 102000003 | consultant_price | 46.00 | 3.68 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 46 |
+| 21 | 102000004 | 102000004 | consultant_price_2021 | NULL | 60.0000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 500 |
+| 21 | 102000004 | 102000004 | consultant_price | 556.00 | 44.48 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 556 |
+| 22 | 102000005 | 102000005 | consultant_price_2021 | NULL | 6.0000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 50 |
+| 22 | 102000005 | 102000005 | consultant_price | 59.00 | 4.72 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 59 |
+| 23 | 102000006 | 102000006 | consultant_price_2021 | NULL | 3.6000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 30 |
+| 23 | 102000006 | 102000006 | consultant_price | 35.00 | 2.80 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 35 |
+| 183 | 205020207 | 205020207 | consultant_price_2021 | NULL | 142.5600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 1188 |
+| 234 | 206000020 | 206000020 | consultant_price_2021 | NULL | 54.4800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 454 |
+| 235 | 206000021 | 206000021 | consultant_price_2021 | NULL | 45.6000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 380 |
+| 236 | 206000022 | 206000022 | consultant_price_2021 | NULL | 1.9200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 16 |
+| 237 | 206000023 | 206000023 | consultant_price_2021 | NULL | 2.5200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 21 |
+| 365 | 304040103 | 304040103 | consultant_price_2021 | NULL | 1.6800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 14 |
+| 366 | 304040104 | 304040104 | consultant_price_2021 | NULL | 2.1600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 18 |
+| 438 | 306020014 | 306020014 | consultant_price_2021 | NULL | 10.2000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 85 |
+| 486 | 308010512 | 309010512 | consultant_price_2021 | NULL | 9.3600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 78 |
+| 538 | 308020902 | 309020902 | consultant_price_2021 | NULL | 16.0800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 134 |
+| 539 | 308020903 | 309020902 | consultant_price_2021 | NULL | 16.0800 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 134 |
+| 541 | 308020905 | 309020903 | consultant_price_2021 | NULL | 24.6000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 205 |
+| 543 | 308020907 | 309020905 | consultant_price_2021 | NULL | 28.3200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 236 |
+| 544 | 308020908 | 309020906 | consultant_price_2021 | NULL | 14.0400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 117 |
+| 591 | 310000013 | 311000013 | consultant_price_2021 | NULL | 30.9600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 258 |
+| 594 | 310000016 | 311000015 | consultant_price_2021 | NULL | 48.9600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 408 |
+| 595 | 310000017 | 311000015 | consultant_price_2021 | NULL | 48.9600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 408 |
+| 596 | 310000018 | 311000029 | consultant_price_2021 | NULL | 14.6400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 122 |
+| 597 | 310000019 | 311000029 | consultant_price_2021 | NULL | 14.6400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 122 |
+| 608 | 310000030 | 311000020 | consultant_price_2021 | NULL | 476.0400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 3967 |
+| 609 | 310000031 | 311000021 | consultant_price_2021 | NULL | 216.2400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 1802 |
+| 622 | 401000002 | 401000001 | consultant_price_2021 | NULL | 44.0400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 367 |
+| 622 | 401000002 | 401000001 | consultant_price | 409.00 | 32.72 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 409 |
+| 623 | 401000003 | 401000002 | consultant_price_2021 | NULL | 107.5200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 896 |
+| 623 | 401000003 | 401000002 | consultant_price | 999.00 | 79.92 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 999 |
+| 624 | 401000004 | 401000003 | consultant_price_2021 | NULL | 0.8400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 7 |
+| 624 | 401000004 | 401000003 | consultant_price | 9.00 | 0.72 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 9 |
+| 625 | 401000005 | 401000004 | consultant_price_2021 | NULL | 24.1200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 201 |
+| 625 | 401000005 | 401000004 | consultant_price | 224.00 | 17.92 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 224 |
+| 626 | 401000006 | 401000005 | consultant_price_2021 | NULL | 30.0000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 250 |
+| 627 | 401000007 | 401000006 | consultant_price_2021 | NULL | 25.3200 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 211 |
+| 716 | 505010004 | 505010004 | consultant_price_2021 | NULL | 15.8400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 132 |
+| 718 | 505020001 | 505020001 | consultant_price_2021 | NULL | 3.8400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 32 |
+| 719 | 505020002 | 505020002 | consultant_price_2021 | NULL | 3.3600 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 28 |
+| 725 | 506000006 | 506000006 | consultant_price_2021 | NULL | 2.4000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 20 |
+| 726 | 506000007 | 506000007 | consultant_price_2021 | NULL | 11.6400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 97 |
+| 728 | 506000009 | 506000009 | consultant_price_2021 | NULL | 10.8000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 90 |
+| 729 | 506000010 | 506000010 | consultant_price_2021 | NULL | 6.0000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 50 |
+| 730 | 506000011 | 506000011 | consultant_price_2021 | NULL | 15.2400 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 127 |
+| 768 | 602000008 | 602000008 | consultant_price_2021 | NULL | 96.0000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 800 |
+| 769 | 602000009 | 602000009 | consultant_price_2021 | NULL | 48.0000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 400 |
+| 928 | 801000001 | 801000001 | consultant_price_2021 | NULL | 0.0240 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 0.2 |
+| 929 | 801000002 | 801000002 | consultant_price_2021 | NULL | 0.0300 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 0.25 |
+| 930 | 801000003 | 801000003 | consultant_price_2021 | NULL | 0.0360 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 0.3 |
+| 931 | 801000004 | 801000004 | consultant_price_2021 | NULL | 0.0300 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 0.25 |
+| 935 | 900000001 | 900000001 | consultant_price_2021 | NULL | 1,081.8000 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 9015 |
+| 935 | 900000001 | 900000001 | consultant_price | 9,988.00 | 799.04 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 9988 |
+| 1856 | 307010005 | 307010005 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1857 | 307010001 | 307010001 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1858 | 307010002 | 307010002 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1859 | 307010003 | 307010003 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1860 | 307010004 | 307010004 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1861 | 307020001 | 307020001 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1862 | 307020002 | 307020002 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1863 | 307020003 | 307020003 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1864 | 307020004 | 307020004 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1865 | 307040001 | 307040001 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1866 | 307040002 | 307040002 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1867 | 307040003 | 307040003 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1868 | 307050001 | 307050001 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1869 | 307050002 | 307050002 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1870 | 307050003 | 307050003 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1871 | 307030001 | 307030001 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1872 | 307030002 | 307030002 | consultant_price_2021 | NULL | 0.0000 | owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0 |
+| 1923 | 21/901210000 | 901210000 | consultant_price_2021 | NULL | 2.5500 | derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows) × 21.25 |
+| 645 | 401000025 |  | consultant_price | 521.00 | 41.68 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 521 |
+| 665 | 404000001 |  | consultant_price | 5,281.00 | 422.48 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 5281 |
+| 666 | 404000002 |  | consultant_price | 4,150.00 | 332.00 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 4150 |
+| 667 | 404000003 |  | consultant_price | 3,083.00 | 246.64 | derived: 8% × contractor 2026 (owner decision 2026-12-09: the dominant rate in the 2026 consultant list) × 3083 |
 
-- Cnslt21 (شيت في `2026_حساب كميات عقد 2026 النهائي.xlsx`): 788 بند، كلهم بالظبط 12 % من PriceList212 (عمود H = F/G في نفس الشيت، معادلة صفيف `=F:F/ANCHORARRAY(G1)`). مفيش بند نص فيه على النسبة.
-- نموذج «نموذج استشاري أعمال» في نفس الملف بيجيب سعر الاستشاري بـ XLOOKUP من Cnslt21!F، والبند اللي مش فيه (زي 307010005 و307020001 و307040001-3) بيطلع #N/A وقيمته 0.
-- بعد تصليح الكود، البند ده على أمر 2021 سعر استشاريه NULL (مش مسعّر) لحد قرار المالك: 12 % × سعر المقاول، ولا مفيش إشراف.
+- متصحح من قبل: 795 consultant_price_2021، 423 consultant_price_2021، 639 consultant_price_2021، 784 consultant_price_2021، 801 consultant_price_2021، 802 consultant_price_2021.
 
-| صف | كود 2026 | كود 2021 | الوحدة | سعر المقاول 2021 | 12 % لو اتقرر |
-|---:|---|---|---|---:|---:|
-| 16 | 101000001 | 101000001 | KM | 1,527.00 | 183.2400 |
-| 17 | 101000002 | 101000002 | EA | 629.00 | 75.4800 |
-| 18 | 102000001 | 102000001 | EA | 120.00 | 14.4000 |
-| 19 | 102000002 | 102000002 | EA | 30.00 | 3.6000 |
-| 20 | 102000003 | 102000003 | EA | 40.00 | 4.8000 |
-| 21 | 102000004 | 102000004 | KM | 500.00 | 60.0000 |
-| 22 | 102000005 | 102000005 | KM | 50.00 | 6.0000 |
-| 23 | 102000006 | 102000006 | EA | 30.00 | 3.6000 |
-| 183 | 205020207 | 205020207 | EA | 1,188.00 | 142.5600 |
-| 234 | 206000020 | 206000020 | KM | 454.00 | 54.4800 |
-| 235 | 206000021 | 206000021 | EA | 380.00 | 45.6000 |
-| 236 | 206000022 | 206000022 | M | 16.00 | 1.9200 |
-| 237 | 206000023 | 206000023 | M | 21.00 | 2.5200 |
-| 365 | 304040103 | 304040103 | M | 14.00 | 1.6800 |
-| 366 | 304040104 | 304040104 | M | 18.00 | 2.1600 |
-| 438 | 306020014 | 306020014 | M2 | 85.00 | 10.2000 |
-| 1857 | 307010001 | 307010001 | عينة | 168.00 | 20.1600 |
-| 1858 | 307010002 | 307010002 | عينة | 207.00 | 24.8400 |
-| 1859 | 307010003 | 307010003 | عينة | 401.00 | 48.1200 |
-| 1860 | 307010004 | 307010004 | عينة | 165.00 | 19.8000 |
-| 1856 | 307010005 | 307010005 | اختبار | 102.00 | 12.2400 |
-| 1861 | 307020001 | 307020001 | موقع | 54.00 | 6.4800 |
-| 1862 | 307020002 | 307020002 | موقع | 52.00 | 6.2400 |
-| 1863 | 307020003 | 307020003 | موقع | 58.00 | 6.9600 |
-| 1864 | 307020004 | 307020004 | موقع | 69.00 | 8.2800 |
-| 1871 | 307030001 | 307030001 | عينة | 95.00 | 11.4000 |
-| 1872 | 307030002 | 307030002 | عينة | 177.00 | 21.2400 |
-| 1865 | 307040001 | 307040001 | اختبار | 119.00 | 14.2800 |
-| 1866 | 307040002 | 307040002 | عينة | 227.00 | 27.2400 |
-| 1867 | 307040003 | 307040003 | عينة | 314.00 | 37.6800 |
-| 1868 | 307050001 | 307050001 | موقع | 327.00 | 39.2400 |
-| 1869 | 307050002 | 307050002 | عينة | 235.00 | 28.2000 |
-| 1870 | 307050003 | 307050003 | عينة | 329.00 | 39.4800 |
-| 486 | 308010512 | 309010512 | EA | 78.00 | 9.3600 |
-| 538 | 308020902 | 309020902 | EA | 134.00 | 16.0800 |
-| 539 | 308020903 | 309020902 | EA | 134.00 | 16.0800 |
-| 541 | 308020905 | 309020903 | EA | 205.00 | 24.6000 |
-| 543 | 308020907 | 309020905 | EA | 236.00 | 28.3200 |
-| 544 | 308020908 | 309020906 | EA | 117.00 | 14.0400 |
-| 591 | 310000013 | 311000013 | EA | 258.00 | 30.9600 |
-| 594 | 310000016 | 311000015 | EA | 408.00 | 48.9600 |
-| 595 | 310000017 | 311000015 | EA | 408.00 | 48.9600 |
-| 608 | 310000030 | 311000020 | EA | 3,967.00 | 476.0400 |
-| 609 | 310000031 | 311000021 | EA | 1,802.00 | 216.2400 |
-| 596 | 310000018 | 311000029 | EA | 122.00 | 14.6400 |
-| 597 | 310000019 | 311000029 | EA | 122.00 | 14.6400 |
-| 622 | 401000002 | 401000001 | EA | 367.00 | 44.0400 |
-| 623 | 401000003 | 401000002 | EA | 896.00 | 107.5200 |
-| 624 | 401000004 | 401000003 | KM | 7.00 | 0.8400 |
-| 625 | 401000005 | 401000004 | EA | 201.00 | 24.1200 |
-| 626 | 401000006 | 401000005 | EA | 250.00 | 30.0000 |
-| 627 | 401000007 | 401000006 | H | 211.00 | 25.3200 |
-| 640 | 401000020 | 401000017 | EA | 968.00 | 116.1600 |
-| 641 | 401000021 | 401000018 | EA | 1,757.00 | 210.8400 |
-| 642 | 401000022 | 401000019 | EA | 731.00 | 87.7200 |
-| 643 | 401000023 | 401000020 | EA | 467.00 | 56.0400 |
-| 644 | 401000024 | 401000021 | EA | 479.00 | 57.4800 |
-| 716 | 505010004 | 505010004 | EA | 132.00 | 15.8400 |
-| 718 | 505020001 | 505020001 | M | 32.00 | 3.8400 |
-| 719 | 505020002 | 505020002 | M | 28.00 | 3.3600 |
-| 725 | 506000006 | 506000006 | EA | 20.00 | 2.4000 |
-| 726 | 506000007 | 506000007 | EA | 97.00 | 11.6400 |
-| 728 | 506000009 | 506000009 | EA | 90.00 | 10.8000 |
-| 729 | 506000010 | 506000010 | EA | 50.00 | 6.0000 |
-| 730 | 506000011 | 506000011 | EA | 127.00 | 15.2400 |
-| 768 | 602000008 | 602000008 | M2 | 800.00 | 96.0000 |
-| 769 | 602000009 | 602000009 | M2 | 400.00 | 48.0000 |
-| 928 | 801000001 | 801000001 | % | 0.20 | 0.0240 |
-| 929 | 801000002 | 801000002 | % | 0.25 | 0.0300 |
-| 930 | 801000003 | 801000003 | % | 0.30 | 0.0360 |
-| 931 | 801000004 | 801000004 | % | 0.25 | 0.0300 |
-| 935 | 900000001 | 900000001 | MON | 9,015.00 | 1,081.8000 |
-| 1923 | 21/901210000 | 901210000 | ساعة | 21.25 | 2.5500 |
-
-### 2026: بنود مالهاش سطر في «عقد الأستشاري» 2026 (25)
-
-- «عقد الأستشاري» 2026 قائمة سعر لكل بند (قيم ثابتة، مش معادلة)، ونسبتها لسعر المقاول بتتراوح من 0.4 % لـ 8 % (أغلبها 6-8 %)، ومفيش نسبة منصوص عليها. فمفيش قاعدة تتطبق.
-- «بنود الأستشاري» (نفس الملف) بيجيب السعر بـ VLOOKUP من «عقد الأستشاري»، والبنود دي بتطلع #N/A. وملف `حساب كميات 2027.xlsx` «عقد الأستشاري» صفوف 1250-1290 فيه نفس الأكواد بخانة سعر فاضية.
-- سعر الاستشاري الحالي = سعر المقاول (من المستورد القديم، اتصلّح في الكود). ما اتغيرش هنا.
-
-| صف | الكود | الوحدة | سعر المقاول 2026 | سعر الاستشاري الحالي |
-|---:|---|---|---:|---:|
-| 16 | 101000001 | KM | 1,690.00 | 1,690.00 |
-| 17 | 101000002 | EA | 700.00 | 700.00 |
-| 18 | 102000001 | EA | 137.00 | 137.00 |
-| 19 | 102000002 | EA | 35.00 | 35.00 |
-| 20 | 102000003 | EA | 46.00 | 46.00 |
-| 21 | 102000004 | KM | 556.00 | 556.00 |
-| 22 | 102000005 | KM | 59.00 | 59.00 |
-| 23 | 102000006 | EA | 35.00 | 35.00 |
-| 622 | 401000002 | EA | 409.00 | 409.00 |
-| 623 | 401000003 | EA | 999.00 | 999.00 |
-| 624 | 401000004 | KM | 9.00 | 9.00 |
-| 625 | 401000005 | EA | 224.00 | 224.00 |
-| 640 | 401000020 | EA | 1,079.00 | 1,079.00 |
-| 641 | 401000021 | EA | 1,959.00 | 1,959.00 |
-| 642 | 401000022 | EA | 815.00 | 815.00 |
-| 643 | 401000023 | EA | 521.00 | 521.00 |
-| 644 | 401000024 | EA | 534.00 | 534.00 |
-| 645 | 401000025 | EA | 521.00 | 521.00 |
-| 665 | 404000001 | EA | 5,281.00 | 5,281.00 |
-| 666 | 404000002 | EA | 4,150.00 | 4,150.00 |
-| 667 | 404000003 | EA | 3,083.00 | 3,083.00 |
-| 928 | 801000001 | % | 0.24 | 0.24 |
-| 929 | 801000002 | % | 0.29 | 0.29 |
-| 930 | 801000003 | % | 0.34 | 0.34 |
-| 935 | 900000001 | MON | 9,988.00 | 9,988.00 |
+- `docs/audits/2021_catalog_exceptions.csv` (ما اتعدلش): صفوف `price_2021_unclear` للكتالوج 795، 640، 641، 642، 643، 644، 423، 628، 629، 630، 634، 635، 639، 779، 784، 801، 802 اتحسمت هنا (PriceList212.csv + ملف عقد 2021، الاتنين متطابقين مع القيمة). صف 423 (306010005 «بعرض أكبر من 1 متر») = كود 2021 306010004 زي صف 422 — نفس سعر 2021 (86) للصفين.
+- بنود المختبر (التعريف: تصنيف الكتالوج «اختبارات التربة والإسفلت (المختبر)»، مش بادئة 307 — 307 في 2026 فيها قواعد أكشاك/RMU): استشاري 2021 = 0 واستشاري 2026 = 0 (قرار المالك: مفيش نسبة إشراف على المختبر). 17 بند: 307010001 (2026 = 0.00)، 307010002 (2026 = 0.00)، 307010003 (2026 = 0.00)، 307010004 (2026 = 0.00)، 307010005 (2026 = 0.00)، 307020001 (2026 = 0.00)، 307020002 (2026 = 0.00)، 307020003 (2026 = 0.00)، 307020004 (2026 = 0.00)، 307030001 (2026 = 0.00)، 307030002 (2026 = 0.00)، 307040001 (2026 = 0.00)، 307040002 (2026 = 0.00)، 307040003 (2026 = 0.00)، 307050001 (2026 = 0.00)، 307050002 (2026 = 0.00)، 307050003 (2026 = 0.00).
+- عقود قبل العقد الموحد 2021 (رقم العقد أقل من 4400014762، منها 4400008652 / 4400001618 / 0020841015): مفيش استشاري خالص (قرار المالك «مكنش في استشاري قبل 2021») = 0 على كل سطر وقت التسعير وفي إعادة الحساب، ومن غير D-04. أوامرها اللي عليها سطور BOQ دلوقتي: 0.
+- 928-930 (801000001-3، بنود نسبة): استشاري 2026 = سعر المقاول زي بنود النسبة في القائمة الرسمية (802000001 / 301010307 / 301010308) — ما اتغيرتش.

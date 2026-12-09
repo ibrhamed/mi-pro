@@ -7,6 +7,57 @@ use PDO;
 
 final class CatalogRepository
 {
+    /**
+     * Consultant supervision = a percentage of the contractor price (owner 2026-12-09: «سعر الاستشاري اصلا فهو نسبة
+     * بتتحسب علي سعر المقاول»). 2021: Cnslt21 (sheet of «2026_حساب كميات عقد 2026 النهائي.xlsx») = exactly 12 % of
+     * PriceList212 on all 788 listed items (its column H = F / G), so an item without a Cnslt21 line takes 12 %.
+     */
+    public const CONSULTANT_RATE_2021 = 0.12;
+    /**
+     * 2026: «عقد الأستشاري» is a per-item list (no stated rate). An item WITHOUT a line there takes 8 % of the 2026
+     * contractor price — owner decision 2026-12-09 (the dominant rate of the 2026 consultant list); a percentage item
+     * (unit «%») keeps consultant = contractor, as the list does for 802000001 / 301010307 / 301010308.
+     */
+    public const CONSULTANT_RATE_2026_NO_LINE = 0.08;
+    /**
+     * Lab items get NO consultant percentage in either year (owner 2026-12-09 «بنود المختبر الاستشاري مش بياخد عليها
+     * نسبه»; the official form «نموذج استشاري أعمال» gives the lab rows #N/A = 0). Identified by the catalog's lab
+     * category (17 rows 307010001-307050003) — not by the code prefix 307, which is a pillar / RMU base group in 2026.
+     */
+    public const LAB_CATEGORY = 'اختبارات التربة والإسفلت (المختبر)';
+
+    /**
+     * The first contract number with a consultant (owner 2026-12-09 «مكنش في استشاري قبل 2021»): the consultant
+     * (supervision) exists only from the 2021 unified contract on. SAP contract numbers are sequential; on mi_pro every
+     * contract below this number was delivered before the 2021 unified contract started (0020841015 2009-03 → 2013-07,
+     * 4400001618 2010-02 → 2017-12, 4400008652 2016-11 → 2021-05-30 — the predecessor of 4400014765, which starts
+     * 2021-06-03 —, 4400008646 / 49 / 59 / 4400008716 / 18 2017-08 → 2021-01) and every contract from it on after
+     * (4400014762-80, 44000155xx-156xx, 4400019433: 2021-06 → 2026; 44000236xx-237xx: the 2026 unified contracts).
+     */
+    public const FIRST_CONSULTANT_CONTRACT = '4400014762';
+
+    /**
+     * Whether the order's contract has a consultant at all (FIRST_CONSULTANT_CONTRACT). False = every line's consultant
+     * price is 0 — at pricing time and in every recalculation — with no percentage. An order without a (numeric)
+     * contract number keeps the current behaviour (its contract is unknown — never guessed to «no consultant»).
+     *
+     * @param array<string, mixed> $order
+     */
+    public static function hasConsultant(array $order): bool
+    {
+        $cno = trim((string)($order['contract_no'] ?? ''));
+        if (preg_match('/^[0-9]{10}$/', $cno) !== 1) {
+            return true;
+        }
+        return strcmp($cno, self::FIRST_CONSULTANT_CONTRACT) >= 0;
+    }
+
+    /** @param array<string, mixed> $catalogItem */
+    public static function isLabItem(array $catalogItem): bool
+    {
+        return trim((string)($catalogItem['category'] ?? '')) === self::LAB_CATEGORY;
+    }
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -89,20 +140,28 @@ final class CatalogRepository
     /**
      * Resolves the authoritative consultant supervision unit price for 2021 vs 2026
      * (backed by official contract consultant rate tables).
-     * «كل أمر بعقده» (docs/audit_102000003_prices_2026-12-09.md): a 2021 order takes consultant_price_2021 ONLY — never
-     * the 2026 consultant price. A 2021 item without one (not in Cnslt21) returns NULL = unpriced for the consultant,
-     * pending the official reference; it is never filled from another year or from the contractor price.
+     * «كل أمر بعقده» (docs/audit_102000003_prices_2026-12-09.md): a 2021 order takes the 2021 columns ONLY — never the
+     * 2026 consultant price. The consultant price is a percentage of the contractor price (owner 2026-12-09): a 2021
+     * item without consultant_price_2021 (no line in Cnslt21) = CONSULTANT_RATE_2021 × price_2021, a lab item 0
+     * (isLabItem); no 2021 contractor price = NULL (unpriced). Never the contractor price.
      *
      * @param array<string, mixed> $catalogItem
      * @param array<string, mixed> $order
      */
     public static function resolveConsultantPriceForOrder(array $catalogItem, array $order): ?float
     {
+        if (!self::hasConsultant($order)) {
+            return 0.0; // no consultant before the 2021 unified contract: 0 on every line, no percentage
+        }
         $year = self::detectPriceYear($order);
         if ($year === 2021) {
-            return isset($catalogItem['consultant_price_2021']) && $catalogItem['consultant_price_2021'] !== null
-                ? round((float)$catalogItem['consultant_price_2021'], 4)
-                : null;
+            if (isset($catalogItem['consultant_price_2021']) && $catalogItem['consultant_price_2021'] !== null) {
+                return round((float)$catalogItem['consultant_price_2021'], 4);
+            }
+            if (!isset($catalogItem['price_2021']) || $catalogItem['price_2021'] === null) {
+                return null;
+            }
+            return self::isLabItem($catalogItem) ? 0.0 : round(self::CONSULTANT_RATE_2021 * (float)$catalogItem['price_2021'], 4);
         }
         if (isset($catalogItem['consultant_price']) && $catalogItem['consultant_price'] !== null) {
             return round((float)$catalogItem['consultant_price'], 4);

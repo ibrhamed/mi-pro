@@ -181,6 +181,43 @@ if (is_dir($alsahlyDir)) {
 // -------------------------------------------------------------------------
 $consultantPrices = [];
 $noConsultantLine = [];
+$derivedConsultant = [];
+// An item without a line in «عقد الأستشاري» takes the year's rate × the contractor price (owner 2026-12-09: the consultant
+// price is a percentage of the contractor price; 2026 = 8 %, CatalogRepository::CONSULTANT_RATE_2026_NO_LINE); a «%»
+// item keeps consultant = contractor (as the list does for 802000001 / 301010307 / 301010308). Never 0 by default, never
+// the contractor price of a priced item. --rate-2026=<x> overrides the rate; --rate-2026=none = no rate: the row keeps its
+// current consultant price (a new row gets the column default) and is reported as pending.
+$rate2026 = CatalogRepository::CONSULTANT_RATE_2026_NO_LINE;
+foreach ($argv ?? [] as $arg) {
+    if (str_starts_with((string)$arg, '--rate-2026=')) {
+        $v = substr((string)$arg, 12);
+        if ($v !== 'none' && (!is_numeric($v) || (float)$v <= 0 || (float)$v > 1)) {
+            fwrite(STDERR, "--rate-2026 must be a number in (0, 1] or none\n");
+            exit(1);
+        }
+        $rate2026 = $v === 'none' ? null : (float)$v;
+    }
+}
+/** @return array{0:float, 1:bool} the consultant price and whether it is written */
+$consultantFor = static function (string $code, float $cPrice, string $unit, string $category = '') use (&$consultantPrices, &$noConsultantLine, &$derivedConsultant, $rate2026, &$calc2026Path): array {
+    if (isset($consultantPrices[$code])) {
+        return [$consultantPrices[$code], true];
+    }
+    if (CatalogRepository::isLabItem(['category' => $category])) {
+        $derivedConsultant[$code] = 'lab item: no supervision % (owner 2026-12-09)';
+        return [0.0, true];
+    }
+    if ($calc2026Path !== '' && trim($unit) === '%') {
+        $derivedConsultant[$code] = 'consultant = contractor (% item)';
+        return [$cPrice, true];
+    }
+    if ($calc2026Path !== '' && $rate2026 !== null) {
+        $derivedConsultant[$code] = 'derived: ' . ($rate2026 * 100) . '% × contractor 2026';
+        return [round($cPrice * $rate2026, 2), true];
+    }
+    $noConsultantLine[$code] = true;
+    return [0.0, false];
+};
 if ($calc2026Path !== '') {
     $cRows = readXlsxNamedSheet($calc2026Path, 'عقد الأستشاري');
     for ($i = 1; $i < count($cRows); $i++) {
@@ -236,14 +273,9 @@ if (is_file($boqPath)) {
             }
 
             $cPrice = round(max(0.0, $price), 2);
-            // «عقد الأستشاري» is the only source of the consultant price: an item without a line there is NEVER given the
-            // contractor price (docs/audit_102000003_prices_2026-12-09.md). An existing row keeps its consultant price, a
-            // new row gets the column default (no price); both are listed at the end as pending the official reference.
-            $hasS = isset($consultantPrices[$code]);
-            $sPrice = $hasS ? $consultantPrices[$code] : 0.0;
-            if (!$hasS && $calc2026Path !== '') {
-                $noConsultantLine[$code] = true;
-            }
+            // the consultant price: «عقد الأستشاري», else the year's rate ($consultantFor) — never the contractor price of a
+            // priced item (docs/audit_102000003_prices_2026-12-09.md); no rate = the row keeps its consultant price
+            [$sPrice, $hasS] = $consultantFor($code, $cPrice, $uom, $category);
 
             $stmt->execute([
                 ':code'    => Helpers::strSub($code, 0, 40),
@@ -288,10 +320,7 @@ if ($calc2026Path !== '') {
             if (!preg_match('/^[0-9]{6,12}$/', $code) || $desc === '' || $price <= 0) {
                 continue;
             }
-            if (!isset($consultantPrices[$code])) {
-                $noConsultantLine[$code] = true; // never the contractor price (see above)
-            }
-            $sPrice = $consultantPrices[$code] ?? 0.0;
+            [$sPrice] = $consultantFor($code, round($price, 2), $unit); // a new row only (INSERT IGNORE)
             $stmt->execute([
                 ':code'    => $code,
                 ':desc'    => Helpers::strSub($desc, 0, 500),
@@ -312,9 +341,14 @@ if ($calc2026Path !== '') {
     }
     echo "Supplemented {$added2} additional items from العقد الموحد.\n";
 }
+if ($derivedConsultant !== []) {
+    ksort($derivedConsultant);
+    echo 'Items with NO line in عقد الأستشاري, consultant price from the rate: ' . count($derivedConsultant) . ' - '
+        . implode(', ', array_map(static fn(string $c, string $how): string => "{$c} ({$how})", array_keys($derivedConsultant), $derivedConsultant)) . "\n";
+}
 if ($noConsultantLine !== []) {
     ksort($noConsultantLine);
-    echo 'Items with NO line in عقد الأستشاري (consultant price pending the official reference, never the contractor price): '
+    echo 'Items with NO line in عقد الأستشاري and no rate (consultant price pending, row kept as it is): '
         . count($noConsultantLine) . ' - ' . implode(', ', array_keys($noConsultantLine)) . "\n";
 }
 
@@ -451,6 +485,9 @@ if ($wo252) {
             ['304010202', 6136.00, 'تمديد كابل جهد متوسط 500 مم2'],
             ['305020102', 8.00,    'لحامات الجهد المتوسط 13.8 ك.ف (500 مم2)'],
         ];
+        // the consultant price follows the order's contract (CatalogRepository::resolveConsultantPriceForOrder: a % of
+        // the contractor price per year, lab 0, no consultant at all before the 2021 unified contract)
+        $wo252Row = $pdo->query("SELECT contract_no, price_year FROM work_orders WHERE id = {$wo252Id}")->fetch(PDO::FETCH_ASSOC) ?: [];
         foreach ($realItems as [$code, $qty, $note]) {
             $ci = $catRepo->findByCode($code);
             if ($ci !== null) {
@@ -461,7 +498,7 @@ if ($wo252) {
                     'unit'                  => (string)$ci['unit'],
                     'quantity'              => $qty,
                     'contractor_unit_price' => (float)$ci['contractor_price'],
-                    'consultant_unit_price' => (float)$ci['consultant_price'],
+                    'consultant_unit_price' => CatalogRepository::resolveConsultantPriceForOrder($ci, $wo252Row) ?? 0.0,
                     'source'                => 'calc_excel',
                     'notes'                 => $note,
                 ], $adminId);

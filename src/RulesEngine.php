@@ -175,7 +175,9 @@ final class RulesEngine
         // -----------------------------------------------------------------
         $cTotal = (float)$order['contractor_total'];
         $sTotal = (float)$order['consultant_total'];
-        if ($cTotal > 0 && $sTotal > 0) {
+        if (!CatalogRepository::hasConsultant($order)) {
+            // no consultant before the 2021 unified contract (owner 2026-12-09): a consultant total of 0 is correct, no D-04
+        } elseif ($cTotal > 0 && $sTotal > 0) {
             if ($sTotal > $cTotal) {
                 $addFinding(
                     'D-04',

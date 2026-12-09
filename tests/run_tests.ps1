@@ -152,10 +152,10 @@ $pendingSteps = @(
     # batch 9 (owner 2026-12-08 23:30 «رجّعه + صلّح القاعدة»): line 1157 (305020102 x19) back on 172 after the all-zero
     # drawing-counts save of 22:04:53 - 172 back to 1,157,761.74 / 78,666.86 - its --dry-run runs in 2e only (live-state dump)
     'database\migrations\033_restore_drawing_counts_save_order172.php',
-    # catalog fix (docs\audit_102000003_prices_2026-12-09.md, «كل أمر بعقده»): the shifted 2021 prices of 603000021 and
-    # 401000017-21 from the three agreeing sources (checked against PriceList212.csv), 642's shifted 2021 consultant price
-    # cleared (pending the official reference) - NOT on live yet and written for the snapshot state: first applied on the
-    # clone in 2d ($firstApplyOnClone)
+    # catalog fix (docs\audit_102000003_prices_2026-12-09.md, «كل أمر بعقده», owner 2026-12-09): the 17 shifted 2021
+    # prices (PriceList212.csv + the 2021 contract file), consultant = a % of the contractor price (2021 12 %, a 2026 item
+    # without a consultant line 8 %, lab items 0, no consultant before the 2021 contract), open orders repriced - NOT on
+    # live yet and written for the snapshot state: first applied on the clone in 2d ($firstApplyOnClone)
     'database\migrations\037_consultant_price_no_supervision.php'
 )
 # Steps written AFTER the live apply of 2026-12-06 18:19 (not on mi_pro yet): in 2d they first run for real on the clone
@@ -201,7 +201,7 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 # written for): in 2d they get the full first-apply check ON THE CLONE - --dry-run (no data change), first apply, re-run
 # (no data change) - so the suites run on the clone with them applied. After the batch is applied on live: remove the step
 # here AND refresh the snapshot (-RefreshGolden); then it only re-runs for idempotency like every step.
-#   037: the shifted 2021 prices of the catalog (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
+#   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 $firstApplyOnClone = @('database\migrations\037_consultant_price_no_supervision.php')
 function Invoke-Step([string]$step, [string]$db) {
     $parts = $step -split ' '
