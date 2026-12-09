@@ -103,7 +103,7 @@ try {
 
 $state = $registered !== [] ? 'before' : 'already';
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration062_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration062', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($registered !== [] || !is_file($reportFile)) {
     $L = ['# Migration 062 — تسجيل قاعدتي الأسعار V-58 / V-59', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),

@@ -186,7 +186,7 @@ try {
 $changed = count($r['lines']);
 $n = static fn($v): string => $v === null ? 'NULL' : number_format((float)$v, 2);
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration063_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration063', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = ['# Migration 063 — أرشفة سطور بنود 2021 الملغية على أوامر عقد 2026 (القرار ق1)', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),

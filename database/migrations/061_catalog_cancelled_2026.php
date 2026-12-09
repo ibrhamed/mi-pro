@@ -395,7 +395,7 @@ $changed = count($r['cells']);
 $n = static fn($v): string => $v === null ? 'NULL' : number_format((float)$v, 2);
 
 $reportDir = $rootDir . '/docs/reports';
-$reportFile = $reportDir . '/migration061_' . preg_replace('/[^A-Za-z0-9_]+/', '_', $dbName) . '_' . ($dryRun ? 'dryrun' : 'apply') . '.md';
+$reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration061', $dbName, $dryRun); // a re-apply on mi_pro never overwrites the first apply report
 if ($changed > 0 || !is_file($reportFile)) {
     $L = ['# Migration 061 — بنود عقد 2021 الملغية من عقد 2026', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (الأعمدة اتضافت، البيانات اتطبقت واتقاست واترجعت، والأعمدة اتشالت تاني)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),
