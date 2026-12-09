@@ -70,11 +70,104 @@ final class IntakeService
             if ($woNumber === null && preg_match('/(?<!\d)(2[0-9]{8}|[0-9]{8,10})(?!\d)/', $raw, $wm)) {
                 $woNumber = $wm[1];
             }
-            if ($woType === null && preg_match('/(?<!\d)(401|402|407|410|420|430|434|440|441|442|450|460|467|490|801|802|804|341)(?!\d)/', $raw, $tm)) {
-                $woType = $tm[1];
+            if ($woType === null) {
+                $woType = self::knownTypeInName($raw);
             }
         }
         return ['wo_number' => $woNumber, 'wo_type' => $woType];
+    }
+
+    /** Why a browser upload slot failed (PHP UPLOAD_ERR_*), for the per-file failure list of the upload routes. */
+    public static function uploadErrorReason(int $err): string
+    {
+        return match ($err) {
+            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'الملف أكبر من الحجم المسموح للرفع',
+            UPLOAD_ERR_PARTIAL => 'الملف اترفع جزء منه بس (اتقطع الاتصال)',
+            UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'السيرفر ما قدرش يحفظ الملف المؤقت',
+            UPLOAD_ERR_EXTENSION => 'إضافة في PHP وقفت الرفع',
+            default => 'فشل الرفع (رمز ' . $err . ')',
+        };
+    }
+
+    /**
+     * One flash line naming every file an upload route could not take, with its reason (the routes used to drop them
+     * silently). Empty list → ''.
+     *
+     * @param list<array{name:string, reason:string}> $failed
+     */
+    public static function failedFilesMessage(array $failed): string
+    {
+        if ($failed === []) {
+            return '';
+        }
+        $parts = array_map(static fn(array $f): string => '«' . $f['name'] . '»: ' . Helpers::strSub($f['reason'], 0, 200), $failed);
+        return 'ما اترفعش ' . count($failed) . ' ملف: ' . implode(' · ', $parts);
+    }
+
+    /**
+     * Work-order types recognised in a file name when no order of the number exists yet (a new order gets this type).
+     * The single list for the intake route and the folder importer (it was two lists: index.php lacked 401 / 442 / 467 /
+     * 801 / 802 / 341, both lacked 360 / 444 / 803 / 806 — all real contractor types in olap_wo_types).
+     */
+    public const KNOWN_WO_TYPES = ['401', '402', '407', '410', '420', '430', '434', '440', '441', '442', '444', '450', '460', '467', '490',
+        '801', '802', '803', '804', '806', '341', '360'];
+
+    /** First KNOWN_WO_TYPES code standing alone (digit boundaries) in one file name, else NULL. */
+    public static function knownTypeInName(string $name): ?string
+    {
+        return preg_match('/(?<!\d)(' . implode('|', self::KNOWN_WO_TYPES) . ')(?!\d)/', $name, $tm) === 1 ? $tm[1] : null;
+    }
+
+    /**
+     * The type the file names give for a number that already has orders: a 3-digit type of one of those orders standing
+     * alone in a name («802 262081967.pdf» with orders 801 + 802 → 802). `type` = the one candidate type named; `conflict`
+     * = two or more candidate types named (files of different jobs — never guessed); neither = NULL / [].
+     *
+     * @param list<string> $names
+     * @param list<string> $candidateTypes types of the live orders of the number
+     * @return array{type:?string, conflict:list<string>}
+     */
+    public static function typeFromNames(array $names, array $candidateTypes): array
+    {
+        $found = [];
+        foreach (array_unique(array_map('strval', $candidateTypes)) as $t) {
+            if (preg_match('/^\d{3}$/', $t) !== 1) { // 1- / 2-digit OLAP types would match page numbers / suffixes («… 1.png»)
+                continue;
+            }
+            foreach ($names as $n) {
+                if (preg_match('/(?<!\d)' . $t . '(?!\d)/', (string)$n) === 1) {
+                    $found[$t] = true;
+                    break;
+                }
+            }
+        }
+        $found = array_keys($found);
+        sort($found);
+        return count($found) === 1 ? ['type' => (string)$found[0], 'conflict' => []] : ['type' => null, 'conflict' => array_map('strval', $found)];
+    }
+
+    /**
+     * Type of the upload for this number: the candidate type named in the files (typeFromNames) wins; else the first
+     * KNOWN_WO_TYPES code in a name (as before); a conflict between candidate types is returned, never resolved.
+     *
+     * @param list<string> $names
+     * @return array{type:?string, conflict:list<string>}
+     */
+    public function detectTypeForNumber(string $woNumber, array $names): array
+    {
+        $stmt = $this->pdo->prepare('SELECT DISTINCT wo_type FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL');
+        $stmt->execute([':n' => trim($woNumber)]);
+        $res = self::typeFromNames($names, array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
+        if ($res['type'] !== null || $res['conflict'] !== []) {
+            return $res;
+        }
+        foreach ($names as $n) {
+            $t = self::knownTypeInName((string)$n);
+            if ($t !== null) {
+                return ['type' => $t, 'conflict' => []];
+            }
+        }
+        return ['type' => null, 'conflict' => []];
     }
 
     /**
@@ -236,7 +329,12 @@ final class IntakeService
         $entries = array_values(array_filter(scandir($folder) ?: [], static fn(string $f): bool => $f !== '.' && $f !== '..'));
         $idInfo = self::detectWoIdentityFromNames(array_merge([basename($folder)], $entries));
         $woNumber = $overrideWoNumber ?: ($idInfo['wo_number'] ?: (preg_replace('/\D+/', '', basename($folder)) ?: date('YmdHis')));
-        $woType = $idInfo['wo_type'] ?: 'غير محدد';
+        // a type named in the files decides between the number's orders (801 / 802 …); two named = refused, never guessed
+        $typeInfo = $this->detectTypeForNumber($woNumber, array_merge([basename($folder)], $entries));
+        if ($typeInfo['conflict'] !== []) {
+            throw new \RuntimeException("ملفات المجلد فيها أكتر من نوع لأمر العمل {$woNumber} (" . implode('، ', $typeInfo['conflict']) . ') — افصل ملفات كل أمر وارفعها من داخله.');
+        }
+        $woType = $typeInfo['type'] ?? 'غير محدد';
 
         // Phase 1 key = number + type: the type detected from the file names picks the exact job; an order with BOQ
         // work wins over its OLAP header-only twins; a number already carried by any order never gets a duplicate.

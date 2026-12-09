@@ -344,6 +344,8 @@ final class BoqPreparationService
             'trench_duplicates_skipped' => count($trenchRes['duplicates_skipped'] ?? []),
             'trench_items'   => $trenchRes['generated'],
             'qty_items'      => $qtyRes['added'],
+            // quantity-sheet rows of the trench-rule families left as a comparison (TrenchCalcEngine::TRENCH_RULE_FAMILIES)
+            'qty_comparison_only' => $qtyRes['comparison_only'] ?? [],
             'drawing_items'  => $drawingApplied,
             'smart_staged'   => $smartStaged,
             'smart_skipped_rejected' => $smartRejected,

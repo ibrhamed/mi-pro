@@ -57,14 +57,6 @@ final class BoqRepository
     public function addItem(int $workOrderId, array $data, int $userId): int
     {
         $qty = round((float)$data['quantity'], 3);
-        $v35Err = CalculationEngine::validateQuantityMagnitude(
-            $qty,
-            (string)($data['item_code'] ?? ''),
-            (string)($data['unit'] ?? '')
-        );
-        if ($v35Err !== null) {
-            throw new \InvalidArgumentException($v35Err);
-        }
 
         // البنود تُستمد تلقائياً من كتالوج عقد الأمر (الكود الصحيح لسنة العقد + الوصف والوحدة الرسميين)
         if (($data['price_source'] ?? '') !== 'external_supplier') {
@@ -91,6 +83,15 @@ final class BoqRepository
                     }
                 }
             }
+        }
+        // V-35 after the catalog lookup: the line's unit is the catalog's (a «%» line carries a SAR base, not a count)
+        $v35Err = CalculationEngine::validateQuantityMagnitude(
+            $qty,
+            (string)($data['item_code'] ?? ''),
+            (string)($data['unit'] ?? '')
+        );
+        if ($v35Err !== null) {
+            throw new \InvalidArgumentException($v35Err);
         }
         $cPrice = isset($data['contractor_unit_price']) && $data['contractor_unit_price'] !== null
             ? round((float)$data['contractor_unit_price'], 2)
@@ -192,7 +193,11 @@ final class BoqRepository
         string $auditReason = ''
     ): void {
         $qty = round($quantity, 3);
-        $v35Err = CalculationEngine::validateQuantityMagnitude($qty);
+        // V-35 with the line's own code and unit (the catalog's unit when the line is linked): a «%» line's quantity is a SAR base
+        $uStmt = $this->pdo->prepare('SELECT b.item_code, COALESCE(NULLIF(c.unit, \'\'), b.unit) AS unit FROM wo_boq_items b LEFT JOIN contract_items c ON c.id = b.contract_item_id WHERE b.id = :id AND b.work_order_id = :wo');
+        $uStmt->execute([':id' => $itemId, ':wo' => $workOrderId]);
+        $uRow = $uStmt->fetch(PDO::FETCH_ASSOC) ?: ['item_code' => '', 'unit' => ''];
+        $v35Err = CalculationEngine::validateQuantityMagnitude($qty, (string)$uRow['item_code'], (string)$uRow['unit']);
         if ($v35Err !== null) {
             throw new \InvalidArgumentException($v35Err);
         }

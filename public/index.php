@@ -688,9 +688,15 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     $normalized = [];
     $detectedWo = null;
     $detectedType = null;
+    $failedFiles = []; // every file not taken, with its reason (shown + error_log; never dropped silently)
     $count = count($files['name']);
     for ($i = 0; $i < $count; $i++) {
-        if ((int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        $upErr = (int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+        if ($upErr !== UPLOAD_ERR_OK) {
+            if ($upErr !== UPLOAD_ERR_NO_FILE) {
+                $failedFiles[] = ['name' => basename((string)($files['name'][$i] ?? '')), 'reason' => IntakeService::uploadErrorReason($upErr)];
+                error_log('[MI PRO] /orders/intake file «' . basename((string)($files['name'][$i] ?? '')) . '»: upload error ' . $upErr);
+            }
             continue;
         }
         $rawName = (string)$files['name'][$i];
@@ -698,9 +704,6 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         // Use digit boundaries (?<!\d)...(?!\d) so underscores like recovered_252065378 or WO252065378 match reliably
         if ($detectedWo === null && preg_match('/(?<!\d)([0-9]{7,12})(?!\d)/', $rawName, $wm)) {
             $detectedWo = $wm[1];
-        }
-        if ($detectedType === null && preg_match('/(?<!\d)(402|407|410|420|430|434|440|441|450|460|490|804)(?!\d)/', $rawName, $tm)) {
-            $detectedType = $tm[1];
         }
         $normalized[] = [
             'name'     => $fname,
@@ -712,7 +715,7 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     }
 
     if ($normalized === []) {
-        Security::flash('error', 'لم يتم رفع أي ملف صالح.');
+        Security::flash('error', 'لم يتم رفع أي ملف صالح.' . ($failedFiles !== [] ? ' ' . IntakeService::failedFilesMessage($failedFiles) : ''));
         Helpers::redirect('/orders');
     }
 
@@ -741,7 +744,14 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     }
     unset($_SESSION['intake_need_wo_number']);
 
-    $woType = $detectedType ?? '';
+    // the type named in the file names decides between the number's orders («802 262081967.pdf» with 801 + 802 → 802;
+    // IntakeService::detectTypeForNumber); else the type read inside the PDF; two of the number's types named = refused
+    $typeInfo = $intakeSvc->detectTypeForNumber($woNumber, array_column($normalized, 'name'));
+    if ($typeInfo['conflict'] !== []) {
+        Security::flash('error', "الملفات المرفوعة فيها أكتر من نوع لأمر العمل {$woNumber} (" . implode('، ', $typeInfo['conflict']) . '). ارفع ملفات كل أمر لوحدها، أو من داخل الأمر نفسه.');
+        Helpers::redirect('/orders?q=' . urlencode($woNumber));
+    }
+    $woType = $typeInfo['type'] ?? ($detectedType ?? '');
 
     // Find existing work order or create a new one automatically
     // Phase 1 key = number + type (+ contract): with the detected type the exact job is used; without it the number
@@ -779,8 +789,13 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
                 $skippedDup++;
             }
         } catch (Throwable $e) {
-            // Continue processing remaining files in batch
+            // the other files of the batch go on; this one is named with its reason (flash below) and logged
+            $failedFiles[] = ['name' => (string)$f['name'], 'reason' => $e->getMessage()];
+            error_log('[MI PRO] /orders/intake order ' . $orderId . ' file «' . $f['name'] . '»: ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
         }
+    }
+    if ($failedFiles !== []) {
+        Security::flash('error', IntakeService::failedFilesMessage($failedFiles));
     }
 
     $msg = "تم استلام ومعالجة {$uploaded} ملف لأمر العمل رقم {$woNumber} بنجاح.";
@@ -1671,9 +1686,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload-batch$
     }
     $uploaded = 0;
     $skippedDup = 0;
+    $failedFiles = []; // every file not taken, with its reason (shown + error_log; never dropped silently)
     $count = count($files['name']);
     for ($i = 0; $i < $count; $i++) {
-        if ((int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        $upErr = (int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+        if ($upErr !== UPLOAD_ERR_OK) {
+            if ($upErr !== UPLOAD_ERR_NO_FILE) {
+                $failedFiles[] = ['name' => basename((string)($files['name'][$i] ?? '')), 'reason' => IntakeService::uploadErrorReason($upErr)];
+                error_log('[MI PRO] /orders/' . $orderId . '/documents/upload-batch file «' . basename((string)($files['name'][$i] ?? '')) . '»: upload error ' . $upErr);
+            }
             continue;
         }
         $f = [
@@ -1691,8 +1712,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload-batch$
                 $skippedDup++;
             }
         } catch (Throwable $e) {
-            // Continue with remaining files
+            // the other files go on; this one is named with its reason (flash below) and logged
+            $failedFiles[] = ['name' => (string)$f['name'], 'reason' => $e->getMessage()];
+            error_log('[MI PRO] /orders/' . $orderId . '/documents/upload-batch file «' . $f['name'] . '»: ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
         }
+    }
+    if ($failedFiles !== []) {
+        Security::flash('error', IntakeService::failedFilesMessage($failedFiles));
     }
     $msg = "تم رفع {$uploaded} ملف.";
     if ($skippedDup > 0) {

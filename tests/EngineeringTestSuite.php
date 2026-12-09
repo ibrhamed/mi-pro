@@ -78,6 +78,7 @@ use MiPro\Database;
 use MiPro\DocumentRepository;
 use MiPro\ExcelParserService;
 use MiPro\ExportService;
+use MiPro\IntakeService;
 use MiPro\LifecycleRepository;
 use MiPro\OcrService;
 use MiPro\RulesEngine;
@@ -6366,9 +6367,227 @@ foreach ([$be5Wo, $be6Wo, $be8Wo, $be15Wo, $be16Wo] as $beWo) {
 $_SESSION = [];
 echo "PASS [Suite BE - preview before the BOQ buttons]: the 19:22 incident shows Δ +527,827.06 in the shadow with nothing written; 172 / 74 / 173 agree with boqSyncPlan (noop); every preview leaves every table unchanged; confirmations need the one-time token (forged, reused, other order / user, changed state or result, approved order → refused) and run with the previewed inputs; approved_locked lines are never touched; quick review and uploads (ق-1) stop at the preview; 24 routes guarded (catalog = phase 3).\n";
 
+// -------------------------------------------------------------------------
+// SUITE BL: engine / reader bugs found by the draft-BOQ run on 14 executed orders (docs/draft_boqs_tryout_2026-12-09.md
+// «أعطال المحرك والقارئ»): V-35 on «%» lines, trench rules vs quantity sheet, upload failures shown, type from the file
+// name, approved-package BOQ table read as comparison evidence
+// -------------------------------------------------------------------------
+$blCat = new CatalogRepository($pdo);
+$blBoq = new BoqRepository($pdo);
+$blTrench = new TrenchCalcEngine($pdo, $blCat, $blBoq);
+$blRules = new RulesEngine($pdo);
+$blAudit = new AuditLogger($pdo);
+$blWoRepo = new WorkOrderRepository($pdo);
+$blDocs = new DocumentRepository($pdo, $root);
+$blExcel = new ExcelParserService($pdo, $blCat, $blBoq);
+$blOcr = new OcrService($pdo);
+$blPrep = new BoqPreparationService($pdo, $blDocs, $blExcel, $blOcr, $blTrench, $blBoq, $blRules, $blAudit);
+$blAdmin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$blNew = static function (string $num, string $type, string $contract) use ($pdo, $blWoRepo, $blAdmin): int {
+    $pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => $num]);
+    return $blWoRepo->create(['wo_number' => $num, 'wo_type' => $type, 'contract_no' => $contract, 'location' => 'جدة — Suite BL'], $blAdmin);
+};
+$blLines = static function (int $wo) use ($pdo): array {
+    $s = $pdo->prepare('SELECT id, item_code, unit, quantity, source, source_ref, verification_state FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id');
+    $s->execute([':wo' => $wo]);
+    return $s->fetchAll(PDO::FETCH_ASSOC);
+};
+$blWarn = static function (int $wo) use ($blRules): array {
+    $out = [];
+    foreach ($blRules->listWarnings($wo) as $w) {
+        $out[(string)$w['rule_code']] = (string)$w['message'];
+    }
+    return $out;
+};
+
+// --- BL-1 V-35 on a «%» line (262006808: 301010308 = 459,884.54 SAR base crashed the whole auto-prepare)
+$bl1Pct = CalculationEngine::validateQuantityMagnitude(459884.54, '301010308', '%');
+$bl1PctCap = CalculationEngine::validateQuantityMagnitude(100000000.01, '301010308', '%');
+$bl1PctCode = CalculationEngine::validateQuantityMagnitude(8121008.0, '301010308', '٪'); // material-code shaped SAR base
+$bl1M = CalculationEngine::validateQuantityMagnitude(459884.54, '301010201', 'M');
+$bl1Ea = CalculationEngine::validateQuantityMagnitude(20000.0, '305020405', 'EA');
+assertTrue($bl1Pct === null && $bl1PctCode === null && is_string($bl1PctCap) && str_contains($bl1PctCap, '100,000,000')
+    && is_string($bl1M) && str_contains($bl1M, '100,000') && is_string($bl1Ea) && CalculationEngine::validateQuantityMagnitude(0.0, 'x', '%') !== null,
+    'BL-1a V-35: a «%» line is a SAR base (459,884.54 accepted, no code-pattern / 100,000 limit, cap 100,000,000); metres / counts keep their limits; zero still refused (' . json_encode([$bl1Pct, $bl1PctCap, $bl1M], JSON_UNESCAPED_UNICODE) . ')');
+
+$bl1Wo = $blNew('2026555591', '804', '4400023690');
+// the caller passes a wrong unit ('M'): the catalog's unit ('%') decides before V-35
+$bl1Id = $blBoq->addItem($bl1Wo, ['contract_item_id' => null, 'item_code' => '301010308', 'description' => 'x', 'unit' => 'M', 'quantity' => 459884.54,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'rules', 'source_ref' => 'Suite BL'], $blAdmin);
+$bl1Row = $blLines($bl1Wo)[0];
+$blBoq->updateItem($bl1Wo, $bl1Id, 512345.67, 0.07, 0.07, 'BL-1', $blAdmin);
+$bl1MId = $blBoq->addItem($bl1Wo, ['contract_item_id' => null, 'item_code' => '301010201', 'description' => 'x', 'unit' => 'M', 'quantity' => 50.0,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'manual'], $blAdmin);
+$bl1MErr = '';
+try {
+    $blBoq->updateItem($bl1Wo, $bl1MId, 200000.0, 66.0, 4.2, 'BL-1', $blAdmin);
+} catch (InvalidArgumentException $e) {
+    $bl1MErr = $e->getMessage();
+}
+assertTrue((string)$bl1Row['unit'] === '%' && abs((float)$bl1Row['quantity'] - 459884.54) < 0.0005 && abs((float)$blLines($bl1Wo)[0]['quantity'] - 512345.67) < 0.0005
+    && str_contains($bl1MErr, 'V-35') && str_contains($bl1MErr, '301010201'),
+    'BL-1b addItem checks V-35 with the catalog unit (301010308 «%» at 459,884.54 stored even when the caller says M); updateItem reads the line\'s own unit (512,345.67 on the «%» line kept, 200,000 m on 301010201 refused with the code) (' . $bl1MErr . ')');
+
+// the trench rules R-09 write a «%» base > 100,000 and the whole calculation goes through
+$bl1Row2 = ['id' => 0, 'street_layer' => 'صبات', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 2500.0, 'protected_width' => 0, 'use_paver' => 0, 'tile_width' => 0, 'tile_type' => ''];
+$bl1Acc = TrenchCalcEngine::accumulate([$bl1Row2], 2026);
+$bl1Wo2 = $blNew('2026555592', '804', '4400023690');
+$blTrench->addTrenchRow($bl1Wo2, $bl1Row2);
+$bl1Res = $blTrench->calculateAndSyncBoq($bl1Wo2, $blAdmin);
+$blRules->evaluate($bl1Wo2);
+$bl1Pcts = array_values(array_filter($blLines($bl1Wo2), static fn(array $r): bool => (string)$r['item_code'] === '301010308'));
+assertTrue(isset($bl1Acc['301010308']) && (float)$bl1Acc['301010308']['qty'] > 100000.0 && $bl1Res['generated'] === count($bl1Acc)
+    && count($bl1Pcts) === 1 && abs((float)$bl1Pcts[0]['quantity'] - (float)$bl1Acc['301010308']['qty']) < 0.0005 && (string)$bl1Pcts[0]['unit'] === '%'
+    && !isset($blWarn($bl1Wo2)['V-35']),
+    'BL-1c R-09 on a concrete row (2,500 m) writes 301010308 with its SAR base ' . ($bl1Acc['301010308']['qty'] ?? '?') . ' > 100,000; every rule line is written, no V-35 finding');
+
+// --- BL-2 one source per work (262021044: 301010201 = 587 rules + 5 sheet, 306010004 = 306.6 + 1,165.18)
+$bl2Row = ['id' => 0, 'street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 100.0, 'protected_width' => 0, 'use_paver' => 0, 'tile_width' => 0, 'tile_type' => ''];
+$bl2Acc = TrenchCalcEngine::accumulate([$bl2Row], 2021);
+$bl2Codes = array_map('strval', array_keys($bl2Acc));
+$bl2Exc = array_values(array_filter($bl2Codes, static fn(string $c): bool => str_starts_with($c, '301')))[0] ?? '';
+$bl2Rein = array_values(array_filter($bl2Codes, static fn(string $c): bool => str_starts_with($c, '306')))[0] ?? '';
+$bl2Sheet = static function (int $wo) use ($pdo, $bl2Exc, $bl2Rein): void {
+    $ins = $pdo->prepare('INSERT INTO wo_qty_calc_rows (work_order_id, item_code, description, unit, sketch_qty, calc_qty) VALUES (:wo, :c, :d, :u, 0, :q)');
+    foreach ([[$bl2Exc, 'M', 5.0], [$bl2Rein, 'M2', 1165.18], ['301010202', 'M', 576.0], ['304010202', 'M', 1846.0]] as [$c, $u, $q]) {
+        $ins->execute([':wo' => $wo, ':c' => $c, ':d' => 'Suite BL ' . $c, ':u' => $u, ':q' => $q]);
+    }
+};
+$bl2Wo = $blNew('2026555593', '804', '4400014765');
+$blTrench->addTrenchRow($bl2Wo, $bl2Row);
+$bl2Sheet($bl2Wo);
+// the doubled state of the tryout copy: a sheet line of the trench work already in the BOQ (auto_extracted)
+$bl2OldId = $blBoq->addItem($bl2Wo, ['contract_item_id' => null, 'item_code' => $bl2Exc, 'description' => 'x', 'unit' => 'M', 'quantity' => 5.0,
+    'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'calc_excel', 'source_ref' => 'نموذج حساب الكميات (قائمة 2021)', 'verification_state' => 'auto_extracted'], $blAdmin);
+$bl2Build = $blPrep->buildBoq($bl2Wo, $blAdmin, 'admin');
+$bl2L = $blLines($bl2Wo);
+$bl2By = [];
+foreach ($bl2L as $r) {
+    $bl2By[(string)$r['item_code']][] = (string)$r['source'];
+}
+$bl2SheetFam = array_filter($bl2L, static fn(array $r): bool => (string)$r['source'] === 'calc_excel' && TrenchCalcEngine::isTrenchRuleFamily((string)$r['item_code']));
+$bl2Arch = (int)$pdo->query('SELECT COUNT(*) FROM wo_boq_items_archive WHERE original_id = ' . $bl2OldId)->fetchColumn();
+$bl2W = $blWarn($bl2Wo);
+$bl2Cmp = array_column($bl2Build['qty_comparison_only'] ?? [], 'qty', 'item_code');
+assertTrue($bl2Exc !== '' && $bl2Rein !== '' && ($bl2By[$bl2Exc] ?? []) === ['rules'] && ($bl2By[$bl2Rein] ?? []) === ['rules'] && $bl2SheetFam === []
+    && ($bl2By['304010202'] ?? []) === ['calc_excel'] && !isset($bl2By['301010202']) && $bl2Arch === 1
+    && abs((float)($bl2Cmp[$bl2Exc] ?? -1) - 5.0) < 0.0005 && abs((float)($bl2Cmp[$bl2Rein] ?? -1) - 1165.18) < 0.0005 && abs((float)($bl2Cmp['301010202'] ?? -1) - 576.0) < 0.0005
+    && !isset($bl2W['V-27']) && isset($bl2W['D-05']) && str_contains($bl2W['D-05'], $bl2Exc . ' (الحصر المرفوع: 5 / بيان الأعمال من صفوف الحفر: ' . (float)$bl2Acc[$bl2Exc]['qty'] . ')')
+    && str_contains($bl2W['D-05'], 'RN-027'),
+    'BL-2a trench rows wrote the excavation / reinstatement (' . $bl2Exc . ' / ' . $bl2Rein . '): the sheet\'s 301 / 306 rows are comparison only (incl. 301010202 of another code: no double trench), its 304010202 line is written, the old doubled sheet line archived, no V-27, D-05 shows both numbers (' . json_encode([$bl2By, $bl2Build['qty_comparison_only'] ?? null, $bl2W['D-05'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// no trench rows → the sheet writes every line as before
+$bl2Wo2 = $blNew('2026555594', '804', '4400014765');
+$bl2Sheet($bl2Wo2);
+$bl2Res2 = $blExcel->syncQtyCalcToBoq($bl2Wo2, $blAdmin);
+$bl2L2 = array_column($blLines($bl2Wo2), 'source', 'item_code');
+assertTrue($bl2Res2['added'] === 4 && ($bl2Res2['comparison_only'] ?? null) === [] && ($bl2L2[$bl2Exc] ?? '') === 'calc_excel' && ($bl2L2[$bl2Rein] ?? '') === 'calc_excel',
+    'BL-2b an order without trench-rule lines: the quantity sheet writes all its rows (4, the 301 / 306 ones included), nothing comparison-only');
+
+// --- BL-4 the type in the file name decides between the number's orders (801 + 802, 341, 360)
+$bl4a = IntakeService::typeFromNames(['802 262081967.pdf', '262081967.jpeg'], ['801', '802']);
+$bl4b = IntakeService::typeFromNames(['262081967.pdf'], ['801', '802']);
+$bl4c = IntakeService::typeFromNames(['801 262081967.pdf', '802 262081967.png'], ['802', '801']);
+$bl4d = IntakeService::typeFromNames(['804 262021044 1.png'], ['1', '804']);
+assertTrue($bl4a === ['type' => '802', 'conflict' => []] && $bl4b === ['type' => null, 'conflict' => []] && $bl4c === ['type' => null, 'conflict' => ['801', '802']]
+    && $bl4d === ['type' => '804', 'conflict' => []]
+    && IntakeService::knownTypeInName('341 262032256.pdf') === '341' && IntakeService::knownTypeInName('360 262042115.pdf') === '360'
+    && IntakeService::knownTypeInName('802 262081967.pdf') === '802' && IntakeService::knownTypeInName('F1692__262085524.png') === null
+    && IntakeService::detectWoIdentityFromNames(['801 262007584.pdf'])['wo_type'] === '801',
+    'BL-4a the type named in a file picks among the number\'s orders (802 of 801 + 802; none named = none; both named = conflict, never guessed; 1-digit OLAP types ignored); 341 / 360 / 801 / 802 known for a new order (' . json_encode([$bl4a, $bl4c]) . ')');
+
+// --- BL-3 / BL-4 over HTTP: the upload routes name every failed file (flash + error_log), the intake picks the 802 order
+$blCk = tempnam(sys_get_temp_dir(), 'blCk_');
+$blLg = hReq($baseUrl . '/login', $blCk);
+$blCsrf = static fn(string $html): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $html, $cm) === 1 ? $cm[1] : '';
+hReq($baseUrl . '/login', $blCk, ['_csrf_token' => $blCsrf($blLg['body']), 'username' => 'admin', 'password' => 'admin123']);
+$bl3Wo801 = $blNew('2026555595', '801', '4400023690');
+$bl3Wo802 = $blWoRepo->create(['wo_number' => '2026555595', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'جدة — Suite BL'], $blAdmin);
+$blT = $blCsrf(hReq($baseUrl . '/orders/' . $bl3Wo802 . '?tab=documents', $blCk)['body']);
+$blTmpOk = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3.csv';
+$blTmpBad = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3.txt';
+file_put_contents($blTmpOk, "a,b\nx,y\n");
+file_put_contents($blTmpBad, "not an allowed type\n");
+$blPost = static function (string $url, array $fields) use ($blCk): array {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $blCk, CURLOPT_COOKIEFILE => $blCk, CURLOPT_TIMEOUT => 90, CURLOPT_POST => true, CURLOPT_POSTFIELDS => $fields]);
+    $body = (string)curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return ['code' => $code, 'body' => $body];
+};
+$bl3B = $blPost($baseUrl . '/orders/' . $bl3Wo802 . '/documents/upload-batch', ['_csrf_token' => $blT,
+    'batch_files[0]' => new CURLFile($blTmpOk, 'text/csv', 'bl3_ok.csv'), 'batch_files[1]' => new CURLFile($blTmpBad, 'text/plain', 'bl3_bad.txt')]);
+$bl3BNext = hReq($baseUrl . '/orders/' . $bl3Wo802 . '?tab=review', $blCk)['body'];
+$bl3BAll = $bl3B['body'] . $bl3BNext;
+$bl3BDocs = (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$bl3Wo802} AND deleted_at IS NULL")->fetchColumn();
+assertTrue(in_array($bl3B['code'], [200, 302], true) && $bl3BDocs === 1 && str_contains($bl3BAll, 'ما اترفعش 1 ملف') && str_contains($bl3BAll, '«bl3_bad.txt»')
+    && str_contains($bl3BAll, 'امتداد الملف غير مسموح'),
+    'BL-3a upload-batch: the good file is stored, the refused one is named with its reason in the flash (' . $bl3B['code'] . ', docs ' . $bl3BDocs . ')');
+$blT = $blCsrf(hReq($baseUrl . '/orders', $blCk)['body']);
+$bl3I = $blPost($baseUrl . '/orders/intake', ['_csrf_token' => $blT,
+    'intake_files[0]' => new CURLFile($blTmpOk, 'text/csv', '802 2026555595.csv'), 'intake_files[1]' => new CURLFile($blTmpBad, 'text/plain', '802 2026555595.txt')]);
+$bl3INext = hReq($baseUrl . '/orders/' . $bl3Wo802 . '?tab=review', $blCk)['body'];
+$bl3IAll = $bl3I['body'] . $bl3INext;
+$bl3IDocs = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$wo} AND original_name = '802 2026555595.csv' AND deleted_at IS NULL")->fetchColumn();
+assertTrue($bl3IDocs($bl3Wo802) === 1 && $bl3IDocs($bl3Wo801) === 0 && !str_contains($bl3IAll, 'موجود في أكثر من أمر') && str_contains($bl3IAll, '«802 2026555595.txt»'),
+    'BL-4b /orders/intake: «802 2026555595.csv» goes to the 802 order of a number with 801 + 802 (no «أكثر من أمر» refusal); BL-3b the refused «.txt» is named in the flash (' . $bl3I['code'] . ')');
+$bl3Src = (string)file_get_contents($root . '/public/index.php');
+$bl3Blocks = [];
+foreach (['/orders/intake\' && $method', '/documents/upload-batch$#'] as $blHead) {
+    $blPos = strpos($bl3Src, $blHead);
+    $bl3Blocks[] = $blPos === false ? '' : preg_split('/\R}\R/', substr($bl3Src, $blPos), 2)[0];
+}
+assertTrue(count(array_filter($bl3Blocks, static fn(string $b): bool => str_contains($b, 'error_log(') && str_contains($b, 'IntakeService::failedFilesMessage(') && !str_contains($b, '// Continue'))) === 2,
+    'BL-3c both upload routes log every failed file (error_log) and flash it (failedFilesMessage); no silent «// Continue» catch is left');
+@unlink($blTmpOk);
+@unlink($blTmpBad);
+@unlink($blCk);
+
+// --- BL-5 approved-package reader: the priced «بيان بالأعمال المنفذة» table (242139214 p.4, cells as extract_pdf.py prints
+//     them) is read with its arithmetic checked, as comparison evidence only; one Arabic letter cut by the 60-byte code
+//     window no longer empties the document's items
+$bl5Text = "--- PAGE 4 ---\nQUANTITY\nرﻗﻢ اﻟﺒﻨﺪ\nITEM NO.\nم\nS/N\n"
+    . "177.1\n1476\n8.64\n72\nM\n20.5\n301010107\n1\n"
+    . "2.8\n23.625\n0.0084\n0.07\n%\n337.5\n301010308\n5\n"
+    . "187.8\n1565\n187.8\n1565\nEA\n1\n309020203\n8\n"
+    . "15.8\n999\n5.28\n44\nM2\n3\n306020001\n6\n"            // contractor total ≠ 3 × 44: dropped, never guessed
+    . "1,618.5\n13,862.7\nﺍﻻﺟﻣﺎﻟﻰ\n"
+    . "--- PAGE 5 ---\n42\n21\nM\n1010101006\n8111006\n1\n" // material list (7-digit code): not a BOQ line
+    . "301010101( ﻛﺎﺑﻝ ﺝ ﻣﻧﺧﻔﺽ3) ( إﻟﻰ1) ﺣﻔﺭﯾﺔ ﺗﺭﺍﺑﯾﺔ ﻣﻥ\n"; // the real p.8 line: its 60-byte window ends inside a letter
+$bl5Rows = OcrService::parsePackageBoqTable($bl5Text);
+$bl5Ent = $blOcr->detectEntities($bl5Text);
+$bl5Json = json_encode($bl5Ent['items'], JSON_UNESCAPED_UNICODE);
+$bl5Cut = preg_match('/\b301010101\b[^\n\r]{0,60}/', $bl5Text, $bl5Cm) === 1 && !mb_check_encoding($bl5Cm[0], 'UTF-8');
+assertTrue($bl5Cut && in_array('301010101', array_column($bl5Ent['items'], 'code'), true) &&array_map(static fn(array $r): array => [$r['code'], $r['unit'], $r['qty'], $r['contractor_price'], $r['contractor_total'], $r['page']], $bl5Rows)
+        === [['301010107', 'M', 20.5, 72.0, 1476.0, 4], ['301010308', '%', 337.5, 0.07, 23.625, 4], ['309020203', 'EA', 1.0, 1565.0, 1565.0, 4]]
+    && $bl5Json !== false && count(array_filter($bl5Ent['items'], static fn(array $i): bool => str_starts_with((string)$i['context'], 'PKG_BOQ: '))) === 3,
+    'BL-5a the package BOQ table: 3 lines read (code / unit / qty / price / total / page), the line whose total does not match dropped, the material list ignored; the items encode (cut Arabic letter scrubbed) (' . json_encode($bl5Rows) . ')');
+$bl5Wo = $blNew('2026555596', '804', '4400023690');
+$bl5Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl5.csv';
+file_put_contents($bl5Tmp, "a,b\nx,y\n");
+$bl5Doc = $blDocs->storeUpload($bl5Wo, 'sketch', ['name' => 'bl5 package.csv', 'tmp_name' => $bl5Tmp, 'size' => filesize($bl5Tmp), 'error' => UPLOAD_ERR_OK], $blAdmin);
+@unlink($bl5Tmp);
+$blOcr->saveManualText($bl5Wo, (int)$bl5Doc['id'], $bl5Text);
+$bl5Pkg = OcrService::packageBoqLines($blOcr->listByOrder($bl5Wo));
+$blPrep->buildBoq($bl5Wo, $blAdmin, 'admin');
+$bl5Codes = array_column($blLines($bl5Wo), 'item_code');
+assertTrue(count($bl5Pkg) === 3 && $bl5Pkg[0]['code'] === '301010107' && abs($bl5Pkg[0]['qty'] - 20.5) < 0.0005 && abs($bl5Pkg[2]['contractor_total'] - 1565.0) < 0.005
+    && !in_array('309020203', $bl5Codes, true) && !in_array('301010107', $bl5Codes, true),
+    'BL-5b the stored OCR result keeps the 3 package lines (packageBoqLines) and auto-prepare writes none of them to the BOQ (read-only comparison) (' . json_encode($bl5Codes) . ')');
+
+foreach ([$bl1Wo, $bl1Wo2, $bl2Wo, $bl2Wo2, $bl3Wo801, $bl3Wo802, $bl5Wo] as $blWo) {
+    foreach ($blDocs->listByOrder($blWo) as $blD) {
+        $blDocs->delete($blWo, (int)$blD['id']);
+    }
+    @rmdir(mipro_test_uploads_dir() . '/wo_' . $blWo);
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $blWo]);
+}
+$_SESSION = [];
+echo "PASS [Suite BL - draft-BOQ run engine / reader bugs]: «%» lines are a SAR base under V-35 (catalog unit before the check, updateItem too); trench rules write the 301 / 306 work and the quantity sheet's rows of it are comparison only (D-05 shows both, no V-27); both upload routes name every failed file; the type in the file name picks the 801 / 802 order; the package BOQ table is read (arithmetic-checked) as evidence only.\n";
+
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 33 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 34 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 34 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 35 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
