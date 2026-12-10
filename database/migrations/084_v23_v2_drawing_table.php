@@ -67,6 +67,7 @@ $changed = 0;
 $from = null;
 $to = null;
 $row = [];
+$citationOnly = null;   // [old decided_ref, new decided_ref] when only the citation text changes (review L-5)
 $pdo->beginTransaction();
 try {
     $before = $totalsAll();
@@ -102,6 +103,7 @@ try {
         if ((string)$row['decided_by'] !== $by['decided_by'] || (string)($row['decided_ref'] ?? '') !== (string)$ref) {
             $pdo->prepare('UPDATE rules SET decided_by = :by, decided_ref = :ref WHERE rule_id = :rid')->execute([':by' => $by['decided_by'], ':ref' => $ref, ':rid' => M084_RULE]);
             $from = $to = (int)$row['current_version'];
+            $citationOnly = [(string)($row['decided_ref'] ?? ''), (string)$ref];
             $changed = 1;
         }
     }
@@ -109,7 +111,11 @@ try {
     if ($after !== $before) {
         throw new DomainException('order totals moved — 084 changes no money');
     }
-    if ($changed > 0) {
+    if ($changed > 0 && $citationOnly !== null) {
+        $state = 'citation';
+        $audit->log(null, M084_EVENT, $adminId, 'admin', ['rule_id' => M084_RULE, 'decided_ref' => $citationOnly[0]],
+            ['rule_id' => M084_RULE, 'decided_ref' => $citationOnly[1]], 'migration 084: V-23 citation (calculation rows v1 / drawing table v2) — no new version, no money');
+    } elseif ($changed > 0) {
         $state = 'before';
         $audit->log(null, M084_EVENT, $adminId, 'admin', ['rule_id' => M084_RULE, 'version' => $from, 'source_ref' => (string)$row['source_ref']],
             ['rule_id' => M084_RULE, 'version' => $to, 'source_ref' => (string)$def['source_ref']], 'migration 084: ' . M084_NOTE);
