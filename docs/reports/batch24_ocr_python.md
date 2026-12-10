@@ -67,3 +67,14 @@
 - النتيجة: نجحت كلها لما اتشغلت موجّهة على mipro_wt_b24.
 - `scripts/apply_batch.ps1 -Batch 24`: بيشغّل 079 وبعده recalc_all. بوابة الفلوس على #172، وبوابة النطاق على باقي الأوامر.
 - `tests/run_tests.ps1`: ضفنا 079 لـ `$pendingSteps` و`$firstApplyOnClone`، ومعاها ملاحظة إنها تتشال بعد ما الدفعة 24 تتنشر ويتعمل -RefreshGolden.
+
+## التطبيق والنشر (2026-12-10)
+- التشغيل الكامل m36 على fe39dc4c: 47 سويت + Acceptance 17/0، RUN EXIT 0. والمراجعة المستقلة: APPROVED، 0 HIGH (MEDIUM واحدة قديمة: `saveResult` بيمسح قراية OCR القديمة من غير أرشيف، اتنقلت لدفعة B1/B2).
+- BE-15 فشل في m35 تحت الحمل، واتعاد معزول 3/3 (التأكيد 0.11–0.12 ث، ولوج السيرفر نضيف)، وعدّى في m36.
+- dry-run على mipro_preapply: changed_orders=0، والموانع 382 ← 382، و#172 = 1,151,528.74 / 77,084.86.
+- التطبيق على mi_pro: 079 changed=1، والـ engine = pymupdf+winrt-ar+tesseract (13,549 حرف)، وV-48 زي ما هو، وrecalc_all changed_orders=0 / rules_changed=0.
+- الباك أب: `storage\backups\mi_pro_20261210_153006.sql` (BackupService + verifyRestore) و`storage\backups\mi_pro_batch24_apply_20261210_153134.sql` (فحص الاسترجاع: 44 جدول / 49,897 صف).
+- النشر: live = fe39dc4c (كان a800971d). postdeploy: 34 صفحة bad=0، و172 = 1,151,528.74، و4 = 4,573,114.02.
+- من كود live: `DrawingReader::pythonPath()` = venv maqawelona (0.51 ث)، وimport fitz / PIL / numpy = OK (PyMuPDF 2.1، Pillow 13.0.0، numpy 2.5.5).
+- الأرشيف: `wo_ocr_results_archive` فيه صف واحد (original_id 179).
+- اتضاف معاها واجهة OS الاختيارية (4c2208bb). الشكل العادي ما اتغيرش.
