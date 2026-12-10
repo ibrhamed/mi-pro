@@ -292,7 +292,12 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   Batch 13 (scripts\apply_batch.ps1 -Batch 13): 040 - first applied on the clone (its --dry-run only lists the DDL).
 #   Batch 14 (061, 062, 063, 070, 064 + recalc_all) is live since 2026-12-10 02:18 (docs\reports\batch14_mi_pro_apply.md); the golden
 #   is refreshed after it: 061..064 / 070 only re-run for idempotency.
-$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php')   # RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
+#   Batch 20 (CatalogRepository::CONTRACT_PRICE_YEARS: 0020841012 = 2021, owner L-24 docs\CONFLICTS_LEDGER.md): on the snapshot
+#   (live before batch 20) 010 refreshes the one header-only OLAP row of that contract, WO 92030727, NULL -> 2021 /
+#   «العقد الموحد 2021» - the same change migration 075 makes on live. So 010 gets the first-apply check on the clone
+#   (its --dry-run changes nothing, the first run changes that row, the re-run changes nothing). Remove 010 from this list
+#   once batch 20 is live and the golden is refreshed (-RefreshGolden).
+$firstApplyOnClone = @('database\migrations\010_olap_work_order_headers.php', 'database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php')   # RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
