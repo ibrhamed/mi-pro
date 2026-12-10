@@ -156,6 +156,16 @@
 #   (changed_orders = 0). Measured on mipro_wt_b22 (copy of mi_pro after batch 21 + 075): 077 changed=27, re-run
 #   changed=0; recalc_all changed_orders=0, rules_changed=19 (V-33 «بلدي» 19 -> 0)
 #   (docs\reports\migration077_mipro_wt_b22_apply.md, docs\reports\recalc_batch22_mipro_wt_b22_dryrun.md).
+# Batch 24 (coordinator decision 2026-12-10; docs\reports\batch24_ocr_python.md): the OCR of document #173 on #172 ran with
+#   the first python on PATH (3.15, no PyMuPDF) and fell back to pdftotext (row #179, pages 2-7 empty). The code: OcrService
+#   resolves Python through DrawingReader::pythonPath (a Python without PyMuPDF is skipped; none = «القارئ ناقص PyMuPDF»).
+#   Same frame: migration 079 (wo_ocr_results #179 archived in full into wo_ocr_results_archive - created by 079 - then
+#   document #173 read again by OcrService::readDocument into row #179 in place; only that row; the deleted documents
+#   59-67 never read; its own gates: engine 'pymupdf', every order's totals unchanged, #172 exactly, V-48 on #172 the same
+#   after a rules re-evaluation; needs storage\uploads\wo_172 and a Python with PyMuPDF, else refused before any write),
+#   recalc_all. GATE money: #172 1,151,528.74 / 77,084.86 EXACTLY; GATE scope: no other order moves (changed_orders = 0).
+#   Measured on mipro_wt_b24 (copy of mi_pro after batch 22): 079 dry-run / apply changed=1, re-run changed=0 (CHECKSUM
+#   equal); recalc_all changed_orders=0, rules_changed=0 (docs\reports\migration079_mipro_wt_b24_apply.md).
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -215,7 +225,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -243,7 +253,7 @@ $confirmText = 'APPLY-MI_PRO'
 $horusWo  = '262089911'
 $horusSha = '7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d'
 
-if (-not $Batch) { throw 'Choose -Batch 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21 or 22.' }
+if (-not $Batch) { throw 'Choose -Batch 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22 or 24.' }
 $usesHorusFile = ($Batch -eq '1')   # batches 2 / 3 read no review file (the -HorusFile parameter is ignored)
 if (-not $Mode) { throw 'Choose -Mode dryrun or -Mode apply.' }
 if ($Mode -eq 'apply' -and $Confirm -cne $confirmText) {
@@ -298,6 +308,8 @@ $state = [ordered]@{
 }
 # batch 22 (self-contained): its steps line
 if ($Batch -eq '22') { $state.steps_source = 'Batch 22 steps (scripts\apply_batch.ps1): migration 077 (owner 2026-12-10 L-10 / coordinator L-37: rules V-33 / V-13 / V-08B = the registry text with the Balady-permit parts silenced (V-08B warning -> info) and S-07 source_ref = P1 by type / surface, a new version each; the 17 lab rows 307010001-307050003 (cancelled_in_2026 = 1 since 061) + the Contracts.xlsx confirmation on cancelled_2026_ref (file hash checked); decided_by V-12D / V-38 / T-04 / V-47 / S-07 -> ai «محتاج تأكيد المالك», K-02 / S-13 citations -> the current ledger line; no price, no total changes), recalc_all (changed_orders = 0 expected: the code silences V-33 «تصاريح الحفر (بلدي)», D-13 duplicate permits and D-08B; rules re-evaluated, no money).' }
+# batch 24 (self-contained): its steps line
+if ($Batch -eq '24') { $state.steps_source = 'Batch 24 steps (scripts\apply_batch.ps1): migration 079 (coordinator decision 2026-12-10: OCR row #179 of #172 - document #173 read by pdftotext only because the first python on PATH had no PyMuPDF - archived in full into wo_ocr_results_archive, then document #173 read again by the page reader (OcrService::readDocument, Python from DrawingReader::pythonPath) into row #179 in place; only that row; the deleted documents 59-67 never read; gates: engine pymupdf, no order total moves, #172 exactly, V-48 on #172 the same; no money), recalc_all (changed_orders = 0 expected; rules re-evaluated with the new reading).' }
 # batch 21 (self-contained): its steps line
 if ($Batch -eq '21') { $state.steps_source = 'Batch 21 steps (scripts\apply_batch.ps1): migration 076 (schema only: table wo_trench_boxes_archive - the joint boxes «مربع اللحام» are archived from the excavation frame, never deleted; no order, no BOQ line, no money), recalc_all (changed_orders = 0 expected: the code keeps the 073 / 074 citations on a resync and moves no quantity).' }
 Write-Log "MI PRO batch $Batch - mode=$Mode target=$targetDb $($state.started_at)"
@@ -462,6 +474,14 @@ try {
             @{ name = 'migration 015'; file = 'database\migrations\015_trench_row_source.php'; args = @() },
             @{ name = 'migration 016'; file = 'database\migrations\016_rn037_link_external_rows.php'; args = @() },
             @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+    } elseif ($Batch -eq '24') {
+        # batch 24: 079 (idempotent; refuses without the #173 file / a Python with PyMuPDF / when #179 is not the pdftotext
+        # reading of #173; its own gates: engine pymupdf, every order's totals unchanged, #172 = 1,151,528.74 / 77,084.86,
+        # only OCR row #179 changes, V-48 on #172 the same) -> recalc_all (no order moves)
+        $steps = @(
+            @{ name = 'migration 079'; file = 'database\migrations\079_batch24_ocr_reread_179.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
     } elseif ($Batch -eq '22') {
@@ -643,6 +663,7 @@ try {
                 stages = @{ 'migration 037' = '1159951.74 / 77224.86'; 'migration 038' = '1159951.74 / 77084.86' } },
             @{ id = 74; wo = '252065378'; totals = '2576651.26 / 307523.85'; changedBy = 'recalc_all'; then = '2576651.26 / 307518.75' },
             @{ id = 173; wo = '252107706'; totals = '2146587.40 / 256502.05'; changedBy = 'recalc_all'; then = '2146587.40 / 256498.37' }) }
+        elseif ($Batch -eq '24') { @(@{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '22') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
@@ -724,7 +745,7 @@ try {
         $gateMaxId = [long]$mx[0]
     }
     $readOthers = {
-        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
+        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
         $newHeaderRows = $(if ($Batch -eq '15') { " AND NOT (id > $gateMaxId AND operational_stage = 'olap_header' AND contractor_total = 0 AND consultant_total = 0 AND wo_number IN ('262069331', '262076513', '262088399', '262091405'))" } else { '' })
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE id <> 172$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }

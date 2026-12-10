@@ -33,20 +33,88 @@ final class DrawingReader
     {
     }
 
-    /** The Python that has pymupdf: MIPRO_READER_PYTHON, else the reader's own venv (tools/drawing_reader/SOURCE.md). */
-    public static function pythonPath(): ?string
+    /** @var array<string, bool> interpreter => `import fitz` works (one probe per interpreter per process) */
+    private static array $pyMuPdfProbe = [];
+
+    /**
+     * The Python that has PyMuPDF — the ONE resolver of every reader that runs Python on a PDF (this class, OcrService):
+     * MIPRO_READER_PYTHON, else the reader's own venv (tools/drawing_reader/SOURCE.md), else the pythons on PATH (in PATH
+     * order) and the known install folders (%LOCALAPPDATA%\Programs\Python\Python3*). A candidate counts only when
+     * `import fitz` works in it (probed once per process): a Python without PyMuPDF is skipped (batch 24: since 2026-12-09
+     * 18:15 the first python on PATH is 3.15 without PyMuPDF, and OCR silently fell back to pdftotext). Null = no Python
+     * with PyMuPDF on this machine.
+     * `$candidates` / `$probe` are for the tests only (a fixed list, a fake probe), so nothing depends on this machine's
+     * PATH order.
+     *
+     * @param list<string>|null $candidates
+     * @param (callable(string): bool)|null $probe
+     */
+    public static function pythonPath(?array $candidates = null, ?callable $probe = null): ?string
     {
-        $candidates = [trim((string)getenv('MIPRO_READER_PYTHON'))];
-        $home = trim((string)getenv('USERPROFILE'));
-        if ($home !== '') {
-            $candidates[] = $home . '/.venvs/maqawelona/Scripts/python.exe';
-        }
-        foreach ($candidates as $path) {
-            if ($path !== '' && is_file($path)) {
+        $probe ??= self::hasPyMuPdf(...);
+        foreach ($candidates ?? self::pythonCandidates() as $path) {
+            $path = trim((string)$path);
+            if ($path !== '' && is_file($path) && $probe($path)) {
                 return $path;
             }
         }
         return null;
+    }
+
+    /**
+     * The interpreters pythonPath() tries, in order (duplicates and the Windows Store alias stub removed).
+     *
+     * @return list<string>
+     */
+    public static function pythonCandidates(): array
+    {
+        $list = [trim((string)getenv('MIPRO_READER_PYTHON'))];
+        $home = trim((string)getenv('USERPROFILE'));
+        if ($home !== '') {
+            $list[] = $home . '/.venvs/maqawelona/Scripts/python.exe';
+        }
+        $found = @shell_exec(PHP_OS_FAMILY === 'Windows' ? 'where python 2>NUL' : 'command -v python3 python 2>/dev/null');
+        foreach (preg_split('/\R/', (string)$found) ?: [] as $line) {
+            $list[] = trim($line);
+        }
+        $local = trim((string)getenv('LOCALAPPDATA'));
+        if ($local === '' && $home !== '') {
+            $local = $home . '/AppData/Local';
+        }
+        if ($local !== '') {
+            $installed = glob($local . '/Programs/Python/Python3*/python.exe') ?: [];
+            rsort($installed, SORT_NATURAL);
+            array_push($list, ...$installed);
+        }
+        $out = [];
+        foreach ($list as $path) {
+            $key = strtolower(str_replace('\\', '/', $path));
+            if ($path === '' || isset($out[$key]) || str_contains($key, '/windowsapps/')) {
+                continue;
+            }
+            $out[$key] = $path;
+        }
+        return array_values($out);
+    }
+
+    /** Whether `import fitz` (PyMuPDF) works in this interpreter (isolated mode, no shell); cached per process. */
+    public static function hasPyMuPdf(string $python): bool
+    {
+        $key = strtolower(str_replace('\\', '/', $python));
+        if (!isset(self::$pyMuPdfProbe[$key])) {
+            $ok = false;
+            $proc = @proc_open([$python, '-I', '-B', '-c', 'import fitz'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            if (is_resource($proc)) {
+                fclose($pipes[0]);
+                stream_get_contents($pipes[1]);
+                stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                $ok = proc_close($proc) === 0;
+            }
+            self::$pyMuPdfProbe[$key] = $ok;
+        }
+        return self::$pyMuPdfProbe[$key];
     }
 
     /**

@@ -14,8 +14,22 @@ use PDO;
  */
 final class OcrService
 {
-    public function __construct(private readonly PDO $pdo)
+    /**
+     * @param (\Closure(): ?string)|null $pythonResolver the Python with PyMuPDF; default DrawingReader::pythonPath() (the one
+     *        resolver of the readers, batch 24). Injected by the tests only (a fixed candidate list / a fake probe).
+     */
+    public function __construct(private readonly PDO $pdo, private readonly ?\Closure $pythonResolver = null)
     {
+    }
+
+    /** The Python that runs scripts/extract_pdf.py; null = none has PyMuPDF (the reading then carries PYMUPDF_MISSING). */
+    private function pythonPath(): ?string
+    {
+        $py = $this->pythonResolver !== null ? ($this->pythonResolver)() : DrawingReader::pythonPath();
+        if ($py === null) {
+            $this->pyMuPdfMissing = true;
+        }
+        return $py;
     }
 
     /**
@@ -60,6 +74,28 @@ final class OcrService
      */
     public function processDocument(int $workOrderId, array $doc, string $filePath): array
     {
+        $read = $this->readDocument($doc, $filePath);
+        return $this->saveResult($workOrderId, (int)$doc['id'], $read['engine'], $read['text'], $read['confidence'])
+            + ['warning' => $read['warning']];
+    }
+
+    /**
+     * The warning a reading carries (in its engine, shown as «المحرك» on the documents tab and in the parse summary) when no
+     * Python with PyMuPDF is on the machine (DrawingReader::pythonPath): the PDF / image was read without the page reader
+     * and OCR (pdftotext / the PHP extractor / Tesseract only) — batch 24, never a silent downgrade.
+     */
+    public const PYMUPDF_MISSING = 'القارئ ناقص PyMuPDF';
+
+    /**
+     * Reads a stored document (text extraction / OCR) WITHOUT saving it: what processDocument saves. Also used by
+     * migration 079 (batch 24) to read one document again into its own OCR row.
+     *
+     * @param array<string, mixed> $doc
+     * @return array{engine:string, text:string, confidence:int, warning:string}
+     */
+    public function readDocument(array $doc, string $filePath): array
+    {
+        $this->pyMuPdfMissing = false;
         $ext = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
         $engine = 'native';
         $text = '';
@@ -139,7 +175,35 @@ final class OcrService
             }
         }
 
-        return $this->saveResult($workOrderId, (int)$doc['id'], $engine, $text, $confidence);
+        $warning = $this->pyMuPdfMissing ? self::PYMUPDF_MISSING : '';
+        if ($warning !== '') {
+            $engine .= ' · ' . $warning;
+        }
+        return ['engine' => $engine, 'text' => $text, 'confidence' => $confidence, 'warning' => $warning];
+    }
+
+    /** Set by extractWithPyMuPdf / warehouseGridText when no Python with PyMuPDF was found (reset per readDocument). */
+    private bool $pyMuPdfMissing = false;
+
+    /**
+     * The stored columns of one reading — the same for every writer of wo_ocr_results (saveResult, migration 079):
+     * the engine, the text, the detected WO number / type, the items (JSON) and the confidence.
+     *
+     * @return array{engine:string, extracted_text:string, detected_wo_number:?string, detected_wo_type:?string, extracted_items_json:string|false, confidence:int, items:array<int, array<string, string>>}
+     */
+    public function resultColumns(string $engine, string $text, int $confidence): array
+    {
+        $entities = $this->detectEntities($text);
+        return [
+            'engine'               => $engine,
+            'extracted_text'       => $text,
+            'detected_wo_number'   => $entities['wo_number'],
+            'detected_wo_type'     => $entities['wo_type'],
+            // one bad byte in one item must never drop every item of the document (json_encode → false → '')
+            'extracted_items_json' => json_encode($entities['items'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            'confidence'           => $confidence,
+            'items'                => $entities['items'],
+        ];
     }
 
     /**
@@ -157,7 +221,7 @@ final class OcrService
      */
     private function saveResult(int $workOrderId, int $docId, string $engine, string $text, int $confidence): array
     {
-        $entities = $this->detectEntities($text);
+        $cols = $this->resultColumns($engine, $text, $confidence);
 
         $del = $this->pdo->prepare('DELETE FROM wo_ocr_results WHERE work_order_id = :wo_id AND document_id = :doc_id');
         $del->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
@@ -174,21 +238,20 @@ final class OcrService
         $ins->execute([
             ':wo_id'      => $workOrderId,
             ':doc_id'     => $docId,
-            ':engine'     => $engine,
-            ':text'       => $text,
-            ':wo_num'     => $entities['wo_number'],
-            ':wo_type'    => $entities['wo_type'],
-            // one bad byte in one item must never drop every item of the document (json_encode → false → '')
-            ':items_json' => json_encode($entities['items'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
-            ':confidence' => $confidence,
+            ':engine'     => $cols['engine'],
+            ':text'       => $cols['extracted_text'],
+            ':wo_num'     => $cols['detected_wo_number'],
+            ':wo_type'    => $cols['detected_wo_type'],
+            ':items_json' => $cols['extracted_items_json'],
+            ':confidence' => $cols['confidence'],
         ]);
 
         return [
             'engine'             => $engine,
             'extracted_text'     => $text,
-            'detected_wo_number' => $entities['wo_number'],
-            'detected_wo_type'   => $entities['wo_type'],
-            'items'              => $entities['items'],
+            'detected_wo_number' => $cols['detected_wo_number'],
+            'detected_wo_type'   => $cols['detected_wo_type'],
+            'items'              => $cols['items'],
             'confidence'         => $confidence,
         ];
     }
@@ -1507,11 +1570,7 @@ final class OcrService
         if (!is_file($script) || !is_file($filePath)) {
             return '';
         }
-        $py = $this->findBinary([
-            'python',
-            'python.exe',
-            'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python312\\python.exe',
-        ]);
+        $py = $this->pythonPath();
         if ($py === null) {
             return '';
         }
@@ -2005,11 +2064,7 @@ final class OcrService
         if (!is_file($script)) {
             return null;
         }
-        $py = $this->findBinary([
-            'python',
-            'python.exe',
-            'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python312\\python.exe',
-        ]);
+        $py = $this->pythonPath();
         if ($py === null) {
             return null;
         }

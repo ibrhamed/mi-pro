@@ -11296,13 +11296,170 @@ assertTrue(count($b22Pk4) === 1 && $b22Pk4[0] === '4. الكروكي المنف�
     'B22-8: pack heading 4 = a document attachment only, no permit-derived number (no number in the line, no permit reader / OCR in the pack code, build() without OCR, permit warnings move no item) (' . json_encode([$b22Pk4, $b22BuildParams], JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B22-END
 echo "PASS [Suite B22 - batch 22 (migration 077)]: V-33 / D-13 / D-08B silent on the Balady permits, the 17 lab items not in 2026, decided_by of five rules = ai «محتاج تأكيد المالك», ledger citations, S-07 source.\n";
+// -------------------------------------------------------------------------
+// SUITE B24 (batch 24, migration 079; docs/reports/batch24_ocr_python.md — قرار المنسّق 2026-12-10): OcrService took the
+// first `python` on PATH (3.15 since 2026-12-09 18:15, no PyMuPDF) and silently read PDFs with pdftotext only. Now ONE
+// resolver (DrawingReader::pythonPath) for every reader: a Python without PyMuPDF is skipped; with none, the reading says
+// «القارئ ناقص PyMuPDF». Migration 079 read document #173 of #172 again into OCR row #179 (old row archived).
+// -------------------------------------------------------------------------
+// @@SUITE-B24-BEGIN
+$b24Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_b24_' . getmypid();
+@mkdir($b24Tmp, 0775, true);
+$b24Py315 = $b24Tmp . DIRECTORY_SEPARATOR . 'Python315' . DIRECTORY_SEPARATOR . 'python.exe';
+$b24Py312 = $b24Tmp . DIRECTORY_SEPARATOR . 'Python312' . DIRECTORY_SEPARATOR . 'python.exe';
+foreach ([$b24Py315, $b24Py312] as $b24F) {
+    @mkdir(dirname($b24F), 0775, true);
+    file_put_contents($b24F, 'fake interpreter (Suite B24)');
+}
+// B24-1 (i): the resolver skips a Python without PyMuPDF — a fixed candidate list + a fake probe, never this machine's PATH
+$b24Probed = [];
+$b24Probe = static function (string $py) use (&$b24Probed, $b24Py312): bool {
+    $b24Probed[] = $py;
+    return $py === $b24Py312;
+};
+$b24Pick = \MiPro\DrawingReader::pythonPath(['', $b24Tmp . DIRECTORY_SEPARATOR . 'missing.exe', $b24Py315, $b24Py312], $b24Probe);
+assertTrue($b24Pick === $b24Py312 && $b24Probed === [$b24Py315, $b24Py312],
+    'B24-1 (i): DrawingReader::pythonPath skips a Python without PyMuPDF (Python315 probed and skipped, Python312 picked; empty / missing paths never probed) (' . json_encode([$b24Pick, $b24Probed]) . ')');
+$b24Real315 = (string)getenv('LOCALAPPDATA') . '\\Programs\\Python\\Python315\\python.exe';
+if (is_file($b24Real315)) {
+    assertTrue(\MiPro\DrawingReader::hasPyMuPdf($b24Real315) || \MiPro\DrawingReader::pythonPath() !== $b24Real315,
+        'B24-1b: this machine\'s Python315 without PyMuPDF is never the one the readers use');
+}
+$b24Real = \MiPro\DrawingReader::pythonPath();
+assertTrue($b24Real !== null && \MiPro\DrawingReader::hasPyMuPdf($b24Real) && in_array($b24Real, \MiPro\DrawingReader::pythonCandidates(), true),
+    'B24-1c: the default resolver finds a Python with PyMuPDF among its candidates (' . $b24Real . ')');
+// B24-2: ONE resolver — OcrService has no python list of its own and asks DrawingReader::pythonPath
+$b24OcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
+assertTrue(!preg_match("/findBinary\(\[\s*'python'/", $b24OcrSrc) && !str_contains($b24OcrSrc, 'Python312') && substr_count($b24OcrSrc, ': DrawingReader::pythonPath();') === 1
+    && substr_count($b24OcrSrc, '$this->pythonPath()') === 2,
+    'B24-2: OcrService (extractWithPyMuPdf / warehouseGridText) resolves Python only through DrawingReader::pythonPath (no python list of its own)');
+// a one-page vector PDF (text drawn with a base font) for the reading checks
+$b24Objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', null,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+$b24Stream = "BT /F1 14 Tf 20 120 Td (B24 WO 262089911 TYPE 430) Tj ET";
+$b24Objs[3] = '<< /Length ' . strlen($b24Stream) . " >>\nstream\n{$b24Stream}\nendstream";
+$b24Pdf = "%PDF-1.4\n";
+$b24Off = [];
+foreach ($b24Objs as $i => $o) {
+    $b24Off[] = strlen($b24Pdf);
+    $b24Pdf .= ($i + 1) . " 0 obj\n{$o}\nendobj\n";
+}
+$b24X = strlen($b24Pdf);
+$b24Pdf .= "xref\n0 " . (count($b24Objs) + 1) . "\n0000000000 65535 f \n";
+foreach ($b24Off as $o) {
+    $b24Pdf .= sprintf("%010d 00000 n \n", $o);
+}
+$b24Pdf .= 'trailer << /Size ' . (count($b24Objs) + 1) . " /Root 1 0 R >>\nstartxref\n{$b24X}\n%%EOF\n";
+$b24PdfFile = $b24Tmp . DIRECTORY_SEPARATOR . 'b24_vector.pdf';
+file_put_contents($b24PdfFile, $b24Pdf);
+$b24Doc = ['id' => 0, 'original_name' => 'b24_vector.pdf'];
+// B24-3 (ii): no candidate has PyMuPDF → the reading carries «القارئ ناقص PyMuPDF» (pdftotext / the PHP extractor may still read)
+$b24NoFitz = new \MiPro\OcrService($pdo, static fn(): ?string => \MiPro\DrawingReader::pythonPath([$b24Py315], static fn(string $p): bool => false));
+$b24Miss = $b24NoFitz->readDocument($b24Doc, $b24PdfFile);
+assertTrue($b24Miss['warning'] === \MiPro\OcrService::PYMUPDF_MISSING && str_contains($b24Miss['engine'], 'القارئ ناقص PyMuPDF')
+    && !str_contains($b24Miss['engine'], 'pymupdf') && mb_strlen($b24Miss['engine']) <= 60,
+    'B24-3 (ii): no Python with PyMuPDF → the engine carries «القارئ ناقص PyMuPDF» (fits wo_ocr_results.engine VARCHAR(60)), never a silent pdftotext (' . json_encode($b24Miss, JSON_UNESCAPED_UNICODE) . ')');
+// B24-4 (iii): the normal path still reads with the page reader — engine 'pymupdf', no warning, the drawn text read
+$b24Ok = (new \MiPro\OcrService($pdo))->readDocument($b24Doc, $b24PdfFile);
+assertTrue(str_contains($b24Ok['engine'], 'pymupdf') && $b24Ok['warning'] === '' && str_contains($b24Ok['text'], '262089911')
+    && (new \MiPro\OcrService($pdo))->resultColumns($b24Ok['engine'], $b24Ok['text'], $b24Ok['confidence'])['detected_wo_number'] === '262089911',
+    'B24-4 (iii): with the default resolver the sample PDF is read by the page reader (engine ' . $b24Ok['engine'] . ', no warning, WO 262089911 detected)');
+foreach ([$b24PdfFile, $b24Py315, $b24Py312] as $b24F) {
+    @unlink($b24F);
+}
+@rmdir(dirname($b24Py315));
+@rmdir(dirname($b24Py312));
+@rmdir($b24Tmp);
+// B24-5: wiring — apply_batch -Batch 24 = 079 then recalc_all (money gate #172, scope gate on every other order);
+// run_tests: 079 first applied on the clone until batch 24 is live
+$b24Ab = (string)file_get_contents($root . '/scripts/apply_batch.ps1');
+$b24Rt = (string)file_get_contents($root . '/tests/run_tests.ps1');
+assertTrue(preg_match("/\\\$Batch -eq '24'\) \{\s*(?:#[^\n]*\n\s*)*\\\$steps = @\(\s*@\{ name = 'migration 079'; file = 'database\\\\migrations\\\\079_batch24_ocr_reread_179\.php'; args = @\('--apply'\) \},\s*@\{ name = 'recalc_all'/u", $b24Ab) === 1
+    && str_contains($b24Ab, "elseif (\$Batch -eq '24') { @(@{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'")
+    && str_contains($b24Rt, "'database\\migrations\\079_batch24_ocr_reread_179.php --apply',")
+    && preg_match("/\\\$firstApplyOnClone = @\([^\n]*'database\\\\migrations\\\\079_batch24_ocr_reread_179\.php --apply'/", $b24Rt) === 1,
+    'B24-5: apply_batch -Batch 24 runs 079 then recalc_all with the #172 money gate; run_tests lists 079 in $pendingSteps and $firstApplyOnClone');
+// B24-6 (079 applied): row #179 = the page reader's reading of #173, the old pdftotext row in wo_ocr_results_archive; a re-run
+// (--dry-run, then --apply) reads and writes nothing
+$b24Applied = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_079'")->fetchColumn() > 0;
+if (!$b24Applied) {
+    echo "NOTE [Suite B24]: migration 079 not applied in this DB — the row #179 / archive checks and the re-run skipped.\n";
+} else {
+    $b24Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+    $b24Row = $pdo->query('SELECT work_order_id, document_id, engine, CHAR_LENGTH(extracted_text) AS n FROM wo_ocr_results WHERE id = 179')->fetch(PDO::FETCH_ASSOC) ?: [];
+    $b24Arc = $pdo->query("SELECT work_order_id, document_id, engine, migration, row_json FROM wo_ocr_results_archive WHERE original_id = 179")->fetchAll(PDO::FETCH_ASSOC);
+    $b24ArcRow = json_decode((string)($b24Arc[0]['row_json'] ?? ''), true);
+    assertTrue((int)($b24Row['work_order_id'] ?? 0) === 172 && (int)$b24Row['document_id'] === 173 && str_contains((string)$b24Row['engine'], 'pymupdf') && (int)$b24Row['n'] > 10000
+        && count($b24Arc) === 1 && $b24Arc[0]['migration'] === '079' && $b24Arc[0]['engine'] === 'pdftotext' && (int)$b24Arc[0]['document_id'] === 173
+        && is_array($b24ArcRow) && (int)$b24ArcRow['id'] === 179 && $b24ArcRow['engine'] === 'pdftotext',
+        'B24-6a (079): OCR row #179 (order #172, document #173) = the page reader (' . ($b24Row['engine'] ?? '?') . ', ' . ($b24Row['n'] ?? 0) . ' chars); the old pdftotext row archived in full (migration 079)');
+    $b24Ck = static fn(): array => $pdo->query('CHECKSUM TABLE wo_ocr_results, wo_ocr_results_archive, work_orders, wo_boq_items, wo_warnings, audit_events')->fetchAll(PDO::FETCH_NUM);
+    $b24Run = static function (string $mode) use ($phpBin, $root): array {
+        $out = [];
+        exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/079_batch24_ocr_reread_179.php') . ' ' . $mode . ' 2>&1', $out, $code);
+        return [$code, implode(' ', $out)];
+    };
+    $b24Ck0 = $b24Ck();
+    $b24Dry = $b24Run('--dry-run');
+    $b24App = $b24Run('--apply');
+    $b24Ck1 = $b24Ck();
+    assertTrue($b24Dry[0] === 0 && str_contains($b24Dry[1], "DB={$b24Db}: state=already changed=0 changed_orders=0") && $b24App[0] === 0
+        && str_contains($b24App[1], "DB={$b24Db}: state=already changed=0 changed_orders=0") && $b24Ck0 === $b24Ck1,
+        'B24-6b (079): a re-run (--dry-run, then --apply) changes nothing: changed=0, CHECKSUM unchanged (' . json_encode([$b24Dry, $b24App], JSON_UNESCAPED_UNICODE) . ')');
+    $b24T = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_NUM);
+    assertTrue(round((float)$b24T[0], 2) === 1151528.74 && round((float)$b24T[1], 2) === 77084.86,
+        'B24-6c: #172 = 1,151,528.74 / 77,084.86 after 079 (' . json_encode($b24T) . ')');
+}
+// @@SUITE-B24-END
+echo "PASS [Suite B24 - batch 24 (migration 079)]: one Python resolver (a Python without PyMuPDF skipped), «القارئ ناقص PyMuPDF» when none has it, the page reader on the normal path, OCR #179 read again (old row archived), #172 unchanged.\n";
+// -------------------------------------------------------------------------
+// SUITE B24U (batch 24, the OS look from wip-ui-os-pack 4c2208bb): the studio has no export links — one link to «ملفات
+// التسليم» (?tab=log#delivery-files, قاعدة البساطة 2026-12-08); the classic page gets nothing from the OS partials; the
+// hook with ?ui=os never writes the cookie mipro_ui=os (only the top bar's toggle button does, mi-pro-os.js).
+// -------------------------------------------------------------------------
+// @@SUITE-B24U-BEGIN
+$b24uRender =static function (string $file, array $get, array $cookie, array $vars = []): string {
+    [$saveGet, $saveCookie] = [$_GET, $_COOKIE];
+    [$_GET, $_COOKIE] = [$get, $cookie];
+    try {
+        ob_start();
+        (static function (string $__f, array $__v): void {
+            extract($__v);
+            require $__f;
+        })($file, $vars);
+        return (string)ob_get_clean();
+    } finally {
+        [$_GET, $_COOKIE] = [$saveGet, $saveCookie];
+    }
+};
+$b24uHook = $root . '/templates/partials/os_hook.php';
+$b24uBar = $root . '/templates/orders/partials/os_order_bar.php';
+$b24uPanel = $root . '/templates/orders/partials/os_studio_panel.php';
+$b24uVars = ['orderId' => 172, 'order' => ['id' => 172], 'boqItems' => [], 'trenchRows' => [], 'materials' => [],
+    'contractorTotal' => 1151528.74, 'consultantTotal' => 77084.86, 'readinessScore' => 0, 'approveBlockers' => 0, 'isLocked' => true];
+// B24U-1: the studio panel (ui=os): no /export/ link, exactly one «ملفات التسليم» link ?tab=log#delivery-files
+$b24uPanelOs = $b24uRender($b24uPanel, ['ui' => 'os'], [], $b24uVars);
+assertTrue($b24uPanelOs !== '' && !str_contains($b24uPanelOs, '/export/') && substr_count($b24uPanelOs, '?tab=log#delivery-files') === 1
+    && preg_match_all('/<a\b[^>]*href="[^"]*\?tab=log#delivery-files"/u', $b24uPanelOs) === 1,
+    'B24U-1: os_studio_panel.php with ?ui=os has no /export/ link and exactly one ?tab=log#delivery-files link (قاعدة البساطة)');
+// B24U-2: the classic look (no ?ui, no cookie): os_hook / os_order_bar / os_studio_panel emit nothing at all
+$b24uClassic = [$b24uRender($b24uHook, [], []), $b24uRender($b24uBar, [], [], $b24uVars), $b24uRender($b24uPanel, [], [], $b24uVars)];
+assertTrue($b24uClassic === ['', '', ''],
+    'B24U-2: without ?ui=os and without the cookie, os_hook / os_order_bar / os_studio_panel output an empty string (' . json_encode(array_map('strlen', $b24uClassic)) . ')');
+// B24U-3: os_hook with ?ui=os loads the look but never writes the cookie (no «mipro_ui=os» in its output)
+$b24uHookOs = $b24uRender($b24uHook, ['ui' => 'os'], []);
+assertTrue(str_contains($b24uHookOs, "setAttribute('data-ui', 'os')") && !str_contains($b24uHookOs, 'mipro_ui=os'),
+    'B24U-3: os_hook.php with ?ui=os sets data-ui=os and does not contain «mipro_ui=os» (the cookie is set only by the toggle button)');
+// @@SUITE-B24U-END
+echo "PASS [Suite B24U - batch 24 OS look (4c2208bb)]: the studio has one «ملفات التسليم» link and no export link; the classic page gets nothing from the OS partials; ?ui=os writes no cookie.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
 }
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 44 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 46 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 45 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 47 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

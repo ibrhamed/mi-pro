@@ -8,6 +8,15 @@
   try { savedTheme = localStorage.getItem('mipro_os_theme') || 'obsidian'; } catch (e) {}
   document.documentElement.setAttribute('data-os-theme', savedTheme);
 
+  // cookie path = the app's base path (os_hook.php puts Helpers::url('/') in data-os-base), not a hard-coded «/»
+  var osBase = document.documentElement.getAttribute('data-os-base') || '/';
+  function isRemembered() { return /(?:^|;\s*)mipro_ui=os(?:;|$)/.test(document.cookie); }
+  function setUiCookie(on) {
+    document.cookie = on
+      ? 'mipro_ui=os; path=' + osBase + '; max-age=31536000; SameSite=Lax'
+      : 'mipro_ui=; path=' + osBase + '; max-age=0; SameSite=Lax';
+  }
+
   function buildNavRoutes() {
     var routes = [];
     document.querySelectorAll('#mipro-sidebar .side-link').forEach(function (a) {
@@ -27,7 +36,7 @@
     bar.className = 'mipro-os-topbar';
     bar.innerHTML =
       '<button type="button" id="mipro-os-cmd-trigger" class="mipro-os-cmd-btn">' +
-      '<span>⌘K</span><span>أمر سريع — تنقل ذكي بين شاشات MI PRO...</span>' +
+      '<span>Ctrl+Shift+K</span><span>أمر سريع — تنقل ذكي بين شاشات MI PRO...</span>' +
       '</button>' +
       '<div class="mipro-os-controls">' +
       '<select id="mipro-os-theme-select" class="mipro-os-select" aria-label="ثيم الواجهة">' +
@@ -44,7 +53,6 @@
     // The ONLY place that sets the cookie mipro_ui=os (coordinator's condition): this toggle, on the user's click.
     // ?ui=os alone shows the OS look for one page and saves nothing.
     var remember = document.getElementById('mipro-os-remember-btn');
-    function isRemembered() { return /(?:^|;\s*)mipro_ui=os(?:;|$)/.test(document.cookie); }
     function paintRemember() {
       var on = isRemembered();
       remember.textContent = on ? 'الواجهة الجديدة مثبّتة ✓ (إلغاء التثبيت)' : 'ثبّت الواجهة الجديدة لكل الصفحات';
@@ -52,9 +60,7 @@
     }
     paintRemember();
     remember.addEventListener('click', function () {
-      document.cookie = isRemembered()
-        ? 'mipro_ui=; path=/; max-age=0; SameSite=Lax'
-        : 'mipro_ui=os; path=/; max-age=31536000; SameSite=Lax';
+      setUiCookie(!isRemembered());
       paintRemember();
     });
 
@@ -66,7 +72,7 @@
     });
 
     document.getElementById('mipro-os-classic-btn').addEventListener('click', function () {
-      document.cookie = 'mipro_ui=; path=/; max-age=0; SameSite=Lax'; // os_hook.php also clears it on ?ui=classic
+      setUiCookie(false); // os_hook.php also clears it on ?ui=classic
       var url = new URL(window.location.href);
       url.searchParams.set('ui', 'classic');
       window.location.href = url.toString();
@@ -123,7 +129,8 @@
     input.addEventListener('input', function () { render(input.value); });
 
     document.addEventListener('keydown', function (e) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openModal(); }
+      // Ctrl+Shift+K: plain Ctrl+K stays with the pages' own search box (orders/index.php, today/index.php)
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openModal(); }
       else if (e.key === 'Escape') closeModal();
     });
   }
@@ -187,7 +194,22 @@
     }
   }
 
+  // Shown through ?ui=os without the cookie: the order page's own links (tabs, OS bar, studio) keep ui=os so the
+  // user stays in the OS look; the cookie is still set only by the toggle button.
+  function carryUiParam() {
+    if (isRemembered() || new URL(window.location.href).searchParams.get('ui') !== 'os') return;
+    document.querySelectorAll('.tabs-nav .tab-link, .mipro-os-guard-bar a, #mipro-os-studio-panel a').forEach(function (a) {
+      var href = a.getAttribute('href');
+      if (!href || href.indexOf('/documents/') !== -1) return; // document previews are not pages of the look
+      var u = new URL(href, window.location.href);
+      if (u.origin !== window.location.origin) return;
+      u.searchParams.set('ui', 'os');
+      a.setAttribute('href', u.pathname + u.search + u.hash);
+    });
+  }
+
   function initOs() {
+    carryUiParam();
     injectTopBar();
     injectCmdModal();
     initPhase2Tabs();
