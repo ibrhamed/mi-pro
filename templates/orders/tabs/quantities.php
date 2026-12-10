@@ -116,10 +116,12 @@ require __DIR__ . '/quantities_context.php';
                 <?php require dirname(__DIR__) . '/partials/trench_frame_edit.php'; ?>
             <?php else: // the official frame as it prints — no input until «✎ تعديل الجدول» (order wizard 2026-12-10, spec §3) ?>
                 <?php $rn061PrintMode = false; require dirname(__DIR__) . '/partials/frame_excavation_table.php'; ?>
+                <?php if (!$isLocked && Auth::can('orders.edit')): // review LOW 8: the edit link only where the grid can be saved (= $tfEdit) ?>
                 <div class="tf-ro-bar no-print">
                     <span class="form-hint">ده الفريم الرسمي زي ما بيتطبع. أي تعديل في المقاطع أو الصناديق أو «داخل / مش داخل في الحساب» من هنا:</span>
                     <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . (int)$orderId) . '?tab=quantities&edit=1#rn061-excavation-table') ?>">✎ تعديل الجدول</a>
                 </div>
+                <?php endif; ?>
             <?php endif; ?>
 
             <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>

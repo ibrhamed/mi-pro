@@ -48,7 +48,7 @@ $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
 <?php $shellCrumbs = [['سجل الأوامر', '/orders'], ['معالج إعداد المقايسة', '']]; $shellOrderId = (int)$order['id']; // top bar: the number is only in the title below ?>
 <header class="order-head" data-order-head>
     <div class="oh-row">
-        <h1 class="oh-title"><span class="oh-pill num" title="رقم أمر العمل"><?= Security::e((string)$order['wo_number']) ?></span><span class="oh-kind">أمر العمل</span><button type="button" class="oh-star<?= !empty($order['is_starred']) ? ' is-starred' : '' ?>" data-star-wo="<?= Security::e((int)$order['id']) ?>" title="تثبيت في المفضلة (★ في سجل الأوامر)" aria-label="تثبيت في المفضلة">★</button></h1>
+        <h1 class="oh-title"><span class="oh-pill num" title="رقم أمر العمل"><?= Security::e((string)$order['wo_number']) ?></span><span class="oh-kind">أمر العمل</span><?php if (\MiPro\Auth::can('orders.edit')): ?><button type="button" class="oh-star<?= !empty($order['is_starred']) ? ' is-starred' : '' ?>" data-star-wo="<?= Security::e((int)$order['id']) ?>" title="تثبيت في المفضلة (★ في سجل الأوامر)" aria-label="تثبيت في المفضلة">★</button><?php elseif (!empty($order['is_starred'])): ?><span class="oh-star is-starred" title="مثبّت في المفضلة">★</span><?php endif; ?></h1>
         <script>
         (function () {
             var b = document.currentScript.previousElementSibling.querySelector('[data-star-wo]');

@@ -1277,6 +1277,13 @@ if ($routePath === '/orders/export.csv' && $method === 'GET') {
 // AJAX Star / Favorite Order Toggle (POST /orders/{id}/star)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/star$#', $routePath, $m)) {
     header('Content-Type: application/json; charset=UTF-8');
+    // review LOW 9 (2026-12-10): starring is a write — orders.edit (there is no star permission of its own); JSON 403 for the
+    // header button's fetch, the same answer as Auth::requirePermission
+    if (!Auth::can('orders.edit')) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'صلاحية غير كافية (orders.edit)'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($csrf)) {
         http_response_code(403);
@@ -2369,23 +2376,23 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     $order = $woRepo->findById($orderId);
     if ($order !== null && (string)$order['status'] === 'approved') {
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     try {
         $trenchCalc->addTrenchRow($orderId, $_POST);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتضافش صف الحفرية.');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/trench/add', 'ما اتضافش صف الحفرية: ');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     Security::flash('success', 'تمت إضافة صف الحفرية. اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.');
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 // RN-043 §3 (row 237 on live was removed with no archive and no audit): removing a trench / BOQ row from the UI is an
@@ -2451,7 +2458,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/delete$
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $rowId = (int)$m[2];
-    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     $order = $woRepo->findById($orderId);
     if ($order === null) {
         Security::flash('error', 'أمر العمل مش موجود.');
@@ -2461,17 +2468,17 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/delete$
         $archived = $archiveRowFromUi('wo_trench_rows', $orderId, $rowId, $uiDeleteReason(), TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/trench/delete', 'ما اتأرشفش صف الحفرية: ');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     } catch (\RuntimeException $e) {
         Security::flash('error', $e->getMessage());
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     if ($archived === null) {
         Security::flash('error', 'صف الحفرية مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     Security::flash('success', 'اتأرشف الصف (مش اتمسح نهائياً). اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.');
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 // RN-031 (migration 015): an imported segment of tier B «بضغطة» (a duplicate group) counts only after the user includes
@@ -2480,7 +2487,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $rowId = (int)$m[2];
-    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     $order = $woRepo->findById($orderId);
     if ($order === null) {
         Security::flash('error', 'أمر العمل مش موجود.');
@@ -2488,7 +2495,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
     }
     if ((string)$order['status'] === 'approved') {
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     $tRow = null;
     foreach ($trenchCalc->listTrenchRows($orderId) as $r) {
@@ -2498,12 +2505,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
     }
     if ($tRow === null || (string)($tRow['confidence_tier'] ?? '') !== 'B') {
         Security::flash('error', 'الصف ده مش مقطع مستورد من الفئة B «بضغطة» — ما اتغيرش حاجة.');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     $include = (string)($_POST['include'] ?? '') === '1';
     try {
         // one transaction = the preview guard's (spec A3: previewed, then confirmed)
-        [$changed, $generated] = $guardedBoqAction('trench.include', $orderId, '/orders/' . $orderId . '?tab=quantities',
+        [$changed, $generated] = $guardedBoqAction('trench.include', $orderId, '/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table',
             static function () use ($trenchCalc, $rulesEngine, $auditLogger, $orderId, $rowId, $include, $tRow, $currentUser): array {
                 $changed = $trenchCalc->setCalcExcluded($orderId, $rowId, !$include);
                 $generated = 0;
@@ -2519,7 +2526,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
             },
             ['on_noop' => static function () use ($orderId, $include): void {
                 Security::flash('success', 'الصف كان بالفعل ' . ($include ? 'داخل في الحساب.' : 'برّه الحساب.'));
-                Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+                Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
             }]);
         Security::flash('success', !$changed ? 'الصف كان بالفعل ' . ($include ? 'داخل في الحساب.' : 'برّه الحساب.')
             : ($include ? 'المقطع دخل في الحساب' : 'المقطع اتشال من الحساب') . " واتعاد حساب المقايسة ({$generated} بند من صفوف الحفر).");
@@ -2534,7 +2541,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
         }
         Security::flash('error', 'ما اتغيرش الصف (ولا حاجة اتغيرت): ' . $e->getMessage());
     }
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 // RN-061 §1/§4: the excavation frame is the place of editing. One save for every changed row: the changed cells only,
@@ -2543,7 +2550,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $back = '/orders/' . $orderId . '?tab=quantities';
+    $back = '/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table';
     $requirePostCsrf($back);
     $posted = is_array($_POST['rows'] ?? null) ? $_POST['rows'] : [];
     if ((string)($_POST['complete'] ?? '') !== '1') {
@@ -2627,7 +2634,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routeP
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/box$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $back = '/orders/' . $orderId . '?tab=quantities';
+    $back = '/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table';
     $requirePostCsrf($back);
     $op = (string)($_POST['op'] ?? '');
     $boxId = (int)($_POST['box_id'] ?? 0);
@@ -3531,7 +3538,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
             Security::flash($rej !== [] ? 'error' : 'info', ($dup > 0 || $rej !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')
                 . ($dup > 0 ? " · تم تجاهل {$dup} صف موجود مسبقاً (منع التكرار)" : '')
                 . ($rej !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rej) : ''));
-            Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
         };
         try {
             $ext = $guardedBoqAction('ocr-to-trench', $orderId, '/orders/' . $orderId . '?tab=documents', $pushRun, [
@@ -3541,7 +3548,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
             ]);
         } catch (\DomainException $e) {
             Security::flash($e->getCode() === 409 ? 'info' : 'error', $e->getMessage());
-            Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
         }
         $addedRows = $ext['added'];
         $skippedDup = $ext['duplicates'];
@@ -3551,7 +3558,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     $extraMsg = ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
         . ($rejectedLen !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rejectedLen) : '');
     Security::flash($addedRows > 0 ? 'success' : ($rejectedLen !== [] ? 'error' : 'info'), ($addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : ($skippedDup > 0 || $rejectedLen !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')) . $extraMsg);
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/delete$#', $routePath, $m)) {

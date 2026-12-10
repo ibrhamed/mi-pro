@@ -10636,6 +10636,51 @@ $phRowB = array_column($phTE->listTrenchRows($phWo), null, 'id')[$phB] ?? [];
 assertTrue(TrenchCalcEngine::streetClassPending($phRowB) && (float)$phRowB['protected_width'] === 0.0 && $phMill() === ['306010004' => 60.0]
     && str_contains($phPage3['body'], 'محتاج عرض الشارع المصان') && str_contains($phD18(), 'صف ' . $phB),
     'P1E-H: choosing «مصان» with no paved width is refused with «… محتاج عرض الشارع المصان …» — the segment stays pending, no width default and no milling written (' . json_encode([$phSave2['code'], $phRowB['protected_width'] ?? null, $phMill()]) . ')');
+// @@REDESIGN-2026-12-10 (review of ae955fd7: M2 / M3 / LOW 6 / LOW 8)
+// LOW 6: the DEFAULT (read-only) view of the quantities tab still shows the pending segment as «معلّق» in the official frame,
+// with no grid input, and «✎ تعديل الجدول» for a user who can edit
+$phRo = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+// M2: a trench POST that is refused on validation lands back in the edit mode at the frame (here «مصان» with no width)
+$phLoc2 = preg_match('/^Location:\s*(\S+)/mi', (string)$phSave2['headers'], $phLm2) === 1 ? $phLm2[1] : '';
+// M2 (every trench POST): add / delete (archive) / include / save / box / ocr-to-trench never send the user to the plain tab
+$phIdx = (string)file_get_contents($root . '/public/index.php');
+$phBare = [];
+foreach (['/trench/add$#', '/trench/([0-9]+)/delete$#', '/trench/([0-9]+)/include$#', '/trench/save$#', '/trench/box$#', '/ocr-to-trench$#'] as $phRt) {
+    $phAt = strpos($phIdx, $phRt);
+    $phEnd = $phAt === false ? false : strpos($phIdx, "\nif (\$method", $phAt);
+    $phBlk = $phAt === false ? '' : substr($phIdx, $phAt, ($phEnd === false ? strlen($phIdx) : $phEnd) - $phAt);
+    if ($phBlk === '' || substr_count($phBlk, "?tab=quantities'") > 0 || substr_count($phBlk, "?tab=quantities&edit=1#rn061-excavation-table'") === 0) {
+        $phBare[] = $phRt;
+    }
+}
+// M3: a segment left out of the calculation stays visible in the read-only frame: «مش داخل في الحساب» + reason on its row,
+// count + length in the frame, «ضمّه للحساب» → the edit mode at that segment (#seg-ID, the row carries the id)
+$phTE->setCalcExcluded($phWo, $phA, true);
+$phRo2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phEd2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk);
+$phTE->setCalcExcluded($phWo, $phA, false);
+assertTrue(str_contains($phRo['body'], 'id="rn061-excavation-table"') && str_contains($phRo['body'], TrenchCalcEngine::STREET_CLASS_PENDING_LABEL)
+    && !str_contains($phRo['body'], 'name="rows[') && str_contains($phRo['body'], '✎ تعديل الجدول')
+    && str_contains($phLoc2, '?tab=quantities&edit=1#rn061-excavation-table') && $phBare === []
+    && str_contains($phRo2['body'], 'data-out-seg="' . $phA . '"') && str_contains($phRo2['body'], 'مش داخل في الحساب')
+    && str_contains($phRo2['body'], '1</span> مقطع مش داخلين في الحساب') && str_contains($phRo2['body'], '?tab=quantities&amp;edit=1#seg-' . $phA)
+    && str_contains($phRo2['body'], 'ضمّه للحساب') && str_contains($phEd2['body'], 'id="seg-' . $phA . '"') && !str_contains($phRo['body'], 'data-out-seg='),
+    'REDESIGN M2/M3/LOW 6: the default frame shows «معلّق» with no grid input; a refused trench save lands on «' . $phLoc2 . '»; trench routes without the edit target: '
+    . json_encode($phBare) . '; an excluded segment shows «مش داخل في الحساب» + count + «ضمّه للحساب» → #seg-' . $phA);
+// LOW 8: a viewer (no orders.edit) sees the read-only frame without «✎ تعديل الجدول»
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_rd_viewer'")->execute();
+Auth::createUser($pdo, 'مشاهد إعادة التصميم', 'qa_rd_viewer', 'RdView#2026', 'viewer');
+$phVCk = $ahLogin('qa_rd_viewer', 'RdView#2026');
+$phVRo = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phVCk);
+// LOW 9: POST /orders/{id}/star needs orders.edit — a viewer is refused and nothing is starred
+$phStar0 = (int)$pdo->query('SELECT COUNT(*) FROM work_orders WHERE id = ' . (int)$phWo . ' AND is_starred = 1')->fetchColumn();
+$phVStar = hReq($baseUrl . '/orders/' . $phWo . '/star', $phVCk, ['_csrf_token' => $ahCsrf($phVRo['body'])], ['Accept: application/json']);
+assertTrue($phVRo['code'] === 200 && str_contains($phVRo['body'], 'id="rn061-excavation-table"') && !str_contains($phVRo['body'], '✎ تعديل الجدول')
+    && $phVStar['code'] === 403 && (int)$pdo->query('SELECT COUNT(*) FROM work_orders WHERE id = ' . (int)$phWo . ' AND is_starred = 1')->fetchColumn() === $phStar0,
+    'REDESIGN LOW 8/9: a viewer sees the frame without «✎ تعديل الجدول» and POST /star is refused (' . $phVStar['code'] . ')');
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_rd_viewer'")->execute();
+@unlink($phVCk);
+// @@REDESIGN-END
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $phWo]);
 @unlink($phCk);
 // @@SUITE-P1E-H-END

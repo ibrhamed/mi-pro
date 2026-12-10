@@ -1565,3 +1565,8 @@ input[type="file"].input::file-selector-button {
 .user-menu form { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0 0 0.35rem; }
 .user-menu .form-label { margin: 0.2rem 0 0; font-size: 0.78rem; }
 .oh-ready { font-weight: 600; opacity: 0.9; margin-inline-start: 0.25rem; }
+/* review M3: segments out of the calculation, shown in the read-only excavation frame (screen only) */
+.rn061-excav-out-head td { background: var(--surface-muted); color: var(--text); font-size: 0.82rem; }
+.rn061-excav-out-row td { color: var(--text-muted); }
+.excav-out-mark { font-weight: 700; color: var(--review-text); }
+.tf-seg.is-target td { outline: 2px solid var(--brand); outline-offset: -2px; }

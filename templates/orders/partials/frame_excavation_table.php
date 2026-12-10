@@ -55,6 +55,17 @@ $excavMicro = TrenchCalcEngine::microTrenchLengths($boqItems ?? []);
 $excavBoxes = $boxBreakdown['boxes'] ?? array_values($trenchBoxes ?? []);
 $excavBoxItems = $boxBreakdown['items'] ?? [];
 $excavN = static fn(mixed $v): string => rtrim(rtrim(number_format((float)$v, 2, '.', ''), '0'), '.');
+// spec §2.3 point 2 (review M3): on the screen the segments left out of the calculation stay visible in the read-only frame —
+// «مش داخل في الحساب» + the reason on the row itself, their count and length in the frame footer, and «ضمّه للحساب» opening
+// the edit mode at that segment. The engine decides (TrenchCalcEngine::excludedSummary), nothing is summed here; never printed.
+$excavById = [];
+foreach ($trenchRows as $tr) {
+    if (isset($tr['id'])) {
+        $excavById[(int)$tr['id']] = $tr;
+    }
+}
+$excavOut = !$rn061PrintMode ? TrenchCalcEngine::excludedSummary($excavById) : ['ids' => [], 'length_m' => 0.0, 'reasons' => []];
+$excavOutEdit = !$rn061PrintMode && !($isLocked ?? true) && \MiPro\Auth::can('orders.edit');
 ?>
 <?php if (!$rn061PrintMode && $excavRawCount > $excavRowShown): ?>
     <div class="no-print" style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem; padding:0.45rem 0.7rem; background:#F8FAFC; border:1px solid #CBD5E1; border-bottom:0; font-size:0.8rem;">
@@ -156,6 +167,32 @@ $excavN = static fn(mixed $v): string => rtrim(rtrim(number_format((float)$v, 2,
                     <td class="num"><strong><?= Security::e(number_format($excavSumLen, 1)) ?></strong></td>
                     <td colspan="5"></td>
                 </tr>
+            <?php endif; ?>
+
+            <?php if ($excavOut['ids'] !== []): ?>
+                <tr class="rn061-excav-out-head no-print" id="rn061-excav-out">
+                    <td colspan="12"><strong><span class="num"><?= Security::e((string)count($excavOut['ids'])) ?></span> مقطع مش داخلين في الحساب
+                        (<span class="num" dir="ltr"><?= Security::e(number_format((float)$excavOut['length_m'], 1)) ?></span> م)</strong>:
+                        <?= Security::e(implode('، ', array_map(static fn(string $k, int $v): string => $v . ' ' . $k, array_keys($excavOut['reasons']), $excavOut['reasons']))) ?></td>
+                </tr>
+                <?php foreach ($excavOut['ids'] as $exId): ?>
+                    <?php $exR = $excavById[$exId]; ?>
+                    <tr class="rn061-excav-out-row no-print" data-out-seg="<?= Security::e((string)$exId) ?>">
+                        <td><?= Security::e(TrenchCalcEngine::streetLayerLabel($exR)) ?></td>
+                        <td><?= Security::e((string)($exR['soil_type'] ?? '')) ?></td>
+                        <td class="num">0.65</td>
+                        <td class="num"><?= (int)($exR['lv_cables'] ?? 0) > 0 ? Security::e((string)(int)$exR['lv_cables']) : '' ?></td>
+                        <td class="num">0.80</td>
+                        <td class="num"><?= (int)($exR['mv_cables'] ?? 0) > 0 ? Security::e((string)(int)$exR['mv_cables']) : '' ?></td>
+                        <td class="num"><s><?= Security::e(number_format((float)($exR['length_m'] ?? 0), 1)) ?></s></td>
+                        <td colspan="5"><span class="excav-out-mark">مش داخل في الحساب</span>
+                            <span class="form-hint">(<?= Security::e(\MiPro\HorusReviewImporter::excludedReason($exR)) ?>)</span>
+                            <?php if ($excavOutEdit): ?>
+                                <a class="action-link" href="<?= Security::e(\MiPro\Helpers::url('/orders/' . (int)($order['id'] ?? 0)) . '?tab=quantities&edit=1#seg-' . $exId) ?>">ضمّه للحساب ←</a>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
             <?php endif; ?>
 
             <!-- حفريات دقيقة (Micro-trenching section — RN-061 §3): both lines of the official form; the length is the

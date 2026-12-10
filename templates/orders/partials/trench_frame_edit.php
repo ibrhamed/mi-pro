@@ -148,7 +148,7 @@ $tfSegmentRows = static function (array $ids, string $parent) use ($tfById, $tfC
     foreach ($ids as $id) {
         $r = $tfById[$id];
         $key = 's' . $id;
-        $html .= '<tr class="tf-seg no-print" data-parent="' . $parent . '" data-row="' . $key . '" hidden>'
+        $html .= '<tr class="tf-seg no-print" id="seg-' . (int)$id . '" data-parent="' . $parent . '" data-row="' . $key . '" hidden>'
             . $tfCells($key, [$id], $tfRaw($r), $tfCell($key, 'length_m', $tfNum($r['length_m']))) . '</tr>'
             . '<tr class="tf-meta no-print" data-parent="' . $parent . '" hidden><td colspan="12">' . $tfMeta($r) . '</td></tr>';
     }
@@ -411,6 +411,18 @@ $tfBoxForm = static function (string $op, ?array $bx) use ($orderId, $tfListLaye
             table.querySelectorAll('tr[data-parent="' + btn.getAttribute('data-target') + '"]').forEach(function (tr) { tr.hidden = !open; });
         });
     });
+    // «ضمّه للحساب» from the read-only frame (#seg-ID): open that segment's group and bring it into view
+    var segHash = /^#seg-(\d+)$/.exec(location.hash || '');
+    var seg = segHash ? document.getElementById('seg-' + segHash[1]) : null;
+    if (seg) {
+        var grp = seg.getAttribute('data-parent');
+        var gBtn = grp ? table.querySelector('.tf-toggle[data-target="' + grp + '"]') : null;
+        if (gBtn && gBtn.getAttribute('aria-expanded') !== 'true') { gBtn.click(); }
+        seg.hidden = false;
+        if (seg.nextElementSibling && seg.nextElementSibling.classList.contains('tf-meta')) { seg.nextElementSibling.hidden = false; }
+        seg.classList.add('is-target');
+        seg.scrollIntoView({ block: 'center' });
+    }
 
     var form = document.getElementById('trench-edit');
     if (!form) return;
