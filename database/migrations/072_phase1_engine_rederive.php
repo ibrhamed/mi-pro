@@ -5,37 +5,47 @@ declare(strict_types=1);
  * MI PRO Migration 072 — Phase 1 (engine): the orders whose lines came from the readers / inferences fixed in this batch
  * are derived again by the fixed engine (fix the engine, never the order). Owner decisions 2026-12-10:
  *
- *  D1  #173: the drawing's own table «حفرية X م» governs the asphalt length (2,638.5 — the labels summed 3,639 with the
- *      «999.0AS» artifact); «15.5M» is the road width, never a 5 m protected width (OcrService width regex) — so R-07
- *      16,739.4 m² had no source.
+ *  D1  the drawing's own table «حفرية X م» is the ASPHALT cell (review M7: the group header «حفرية» over أسفلت / سحب /
+ *      ترابي / بلاط / صبة — #173 2,638.5 vs the signed statement p5 asphalt 2,630 + 8.5 m pit; 9 LV drawings = Σ AS
+ *      labels exactly): it governs the AS row only. «15.5M» is the road width, never a 5 m protected width.
  *  D2  an «L.T-» drawing on an order with the OLAP job = LV (the LV 1–3 family, one item and one 0.40 m width for 1–3);
  *      #16 = 2 MV cables (owner BOQ: 301010214 ×1518); never a default «1 MV cable»; the crossing labels «NXmP» are
- *      pipes, never cables (OcrService::suggestTrenchRows / sketchItems). No source for the cables = 0 cables: the row
- *      stays, counts in nothing and asks the site (#173, #22696).
- *  D3  S-01 on #16 / #173: the quantity is the engine's material card (UDS planned / warehouse issued) — #173
- *      terminations 32 → 5.
- *  D4  a lab / VLF line added earlier with no lab certificate on the active attachments stays on the order but out of
- *      the totals: wo_boq_items.excluded_from_total = «مضافة سابقاً بدون شهادة» (column added here; «+» on panel 13a
- *      counts it again). A line with a certificate keeps the certificate quantity (none on the orders of this run).
- *  D5  the active attachments only (OcrService::listByOrder): a line whose source document was deleted is listed
- *      «مصدرها محذوف» in the report only.
+ *      pipes, never cables. No source for the cables = 0 cables: the row stays, counts in nothing and asks the site.
+ *  D3  S-01 material lines: the quantity is the engine's material card (UDS planned / warehouse issued).
+ *  D4  a lab / VLF line (CatalogRepository::isLabItem, 311000016 / 311000018) added earlier with no lab certificate on the
+ *      active attachments stays on the order but out of the totals: wo_boq_items.excluded_from_total = «مضافة سابقاً
+ *      بدون شهادة» (column added here). A line a person counted back («+», audit boq.counted_again) or that carries any
+ *      exclusion reason already is never touched again (review M2).
+ *  D5  the active attachments only (OcrService::listByOrder).
  *  §3a the inference paths with no direct proof are suggestions only (SmartSuggestionEngine SO_*): a line auto-prepare
  *      staged from one of them, with no stageable card left, is archived (no source).
+ *  D-173 (#173 = 252107706, coordinator 2026-12-10): the signed «بيان الأعمال المنفذة» pp 5–6 is the source of the
+ *      cable count; the per-segment re-derive of #173 is a later batch. Here, on #173 ONLY: the R-07 line 306010004
+ *      ×16,739.4 is archived as an owner decision (TrenchCalcEngine::ownerRemovedItems keeps the engine from writing it
+ *      again while its trench rows are unchanged), the S-01 lines follow the material card, the lab / VLF lines are
+ *      flagged (D4). Its trench rows and other excavation lines stay exactly as they are, their notes marked
+ *      «يُعاد اشتقاقه من البيان الموقّع ص5–6».
+ *  D-16 (#16 = 252113059): R-07 306010004 = the owner's BOQ value 4,984.2 (docs/reports/order_252113059_diagnosis.md:
+ *      (4 − 0.6) × 1,459 + (1 − 0.6) × 59, «إشتراط فئة أ بعرض 4 متر»), written as an owner-decided engine line
+ *      (TrenchCalcEngine::OWNER_DECISION_MARK) the engine keeps; the rest of #16 is derived again.
  *
  * Steps per order (every non-deleted order with sketch-extracted trench rows or auto-prepare lines; never #74 (not
  * decided — the report shows what the engine would give) nor #172 (detailed drawing segments, gated money)):
  *  1. each sketch trench row is read again from its sketch (OcrService::trenchRowsFromOcr, newest active sketch with
- *     rows, the tagged one when tagged): cables / length / protected width / layer follow the fixed reader, the stored
- *     soil stays (066). A changed row is archived (RowArchive, migration '072') and written again; a row a person
- *     edited (TrenchCalcEngine::userEditedFields) is left and listed.
+ *     rows, the tagged one when tagged) and UPDATED in place (review H1 / M3: created_at, curbs, the source columns and
+ *     the flags stay; V-46 is not cleared): cables / length / protected width / layer follow the fixed reader, the stored
+ *     soil stays (066). A row the current reading gives no excavation for (CP = cable pulled in an existing duct, or a
+ *     surface the reading no longer has) is never rewritten as excavation: it is taken out of the calculation
+ *     (calc_excluded = 1, row kept, note added). A row a person edited (TrenchCalcEngine::userEditedFields) is left.
  *  2. TrenchCalcEngine::calculateAndSyncBoq(…, '072'): the trench-generated lines follow (archived, never deleted;
- *     reviewed / manual lines kept by the engine and listed).
- *  3. the auto-prepare lines («استنتاج تلقائي من المرفقات»): lab / VLF → step D4; S-01 material lines → the material
- *     card's quantity (D3); others → kept when a stageable card gives the same quantity, else archived.
+ *     reviewed / manual / owner-decided lines kept by the engine and listed).
+ *  3. the auto-prepare lines («استنتاج تلقائي من المرفقات»): lab / VLF → D4; S-01 material lines → the material card's
+ *     quantity (D3); others → kept when a stageable card gives the same quantity, else archived.
  *  4. totals recalculated, rules evaluated.
  * Refused (nothing written) when such an order is approved / has a version / a certificate or collection, or a touched
  * line is approved_locked. Gates: #172 = 1,151,528.74 / 77,084.86 and #4 = 4,573,114.02 unchanged, every order outside
- * the set unchanged — else everything is rolled back.
+ * the set unchanged — else everything is rolled back. The report compares each order with its OLAP labour estimate
+ * (olap_work_orders.labor_cost) and names every order more than 30 % above it.
  *
  * Idempotent (a second run finds every row / line as the engine gives it: changed=0; audit data.migration_072 once per
  * apply that changed something). --dry-run applies, measures and rolls back (the DDL is only listed: without the column
@@ -52,7 +62,9 @@ use MiPro\CalculationEngine;
 use MiPro\CatalogRepository;
 use MiPro\Database;
 use MiPro\ExcelParserService;
+use MiPro\Helpers;
 use MiPro\OcrService;
+use MiPro\PricingService;
 use MiPro\RowArchive;
 use MiPro\RulesEngine;
 use MiPro\SapRepository;
@@ -70,14 +82,22 @@ const M072_CABLES = [16 => ['MV', 2, 'قرار D2 (2026-12-10): مقايسة ا�
 const M072_GATES = [172 => [1151528.74, 77084.86], 4 => [4573114.02, null]];
 const M072_SMART_PREFIX = 'استنتاج تلقائي من المرفقات';
 const M072_S01_REF = 'ربط رسمي من كشف المواد';
-const M072_LAB_PREFIXES = ['307'];
 const M072_VLF_CODES = ['311000016', '311000018'];
-const M072_REASON_ROW = 'Phase 1 (D1/D2): صف الكروكي اتقرا تاني بالقارئ المصلّح — الصف القديم اتأرشف، مش اتمسح';
+/** Decision D-173: the order (by wo_number) whose trench rows wait for the signed statement — the engine line removed. */
+const M072_D173 = ['252107706' => ['item' => '306010004', 'qty' => 16739.4]];
+const M072_D173_MARK = 'يُعاد اشتقاقه من البيان الموقّع ص5–6';
+const M072_D173_REASON = 'owner_decision D-173 (2026-12-10): R-07 306010004 ×16,739.4 مالوش مصدر («15.5M» عرض الشارع اتقرا 5م مصان) — يُعاد اشتقاقه من البيان الموقّع ص5–6؛ اتأرشف، مش اتمسح';
+/** Decision D-16: the owner's BOQ value of an engine item (by wo_number). */
+const M072_D16 = ['252113059' => ['item' => '306010004', 'qty' => 4984.2, 'rule' => 'R-07',
+    'formula' => 'مقايسة المالك R2 (D-16): (4 − 0.6) × 1,459 + (1 − 0.6) × 59 = 4,984.2 م2 — «إشتراط فئة أ بعرض 4 متر» (docs/reports/order_252113059_diagnosis.md)']];
+const M072_REASON_D16 = 'Phase 1 (D-16): 306010004 = قيمة مقايسة المالك 4,984.2 (قرار المالك) — السطر القديم اتأرشف، مش اتمسح';
 const M072_REASON_S01 = 'Phase 1 (D3): كمية S-01 من كارت المواد (UDS الفعلية / بيان المستودع) — السطر القديم اتأرشف';
 const M072_REASON_NOSRC = 'Phase 1 (§3a): السطر اتجهّز من استنتاج مالوش إثبات مباشر وبقى اقتراح بس — مالوش مصدر؛ اتأرشف، مش اتمسح';
 const M072_REASON_QTY = 'Phase 1: الكارت بيدي كمية تانية — السطر القديم اتأرشف';
+const M072_OLAP_FLAG_PCT = 30.0;
+const M072_LV_REASON = 'R-07 حسب الدليل §9-3، فئة A';
 
-foreach (['work_orders', 'wo_boq_items', 'wo_boq_items_archive', 'wo_trench_rows', 'wo_trench_rows_archive', 'wo_ocr_results', 'wo_documents', 'audit_events', 'wo_versions', 'wo_financial_lifecycle', 'users'] as $t) {
+foreach (['work_orders', 'wo_boq_items', 'wo_boq_items_archive', 'wo_trench_rows', 'wo_trench_rows_archive', 'wo_ocr_results', 'wo_documents', 'audit_events', 'wo_versions', 'wo_financial_lifecycle', 'users', 'olap_work_orders'] as $t) {
     if (!(bool)$pdo->query('SHOW TABLES LIKE ' . $pdo->quote($t))->fetchColumn()) {
         fwrite(STDERR, "Table {$t} missing — apply the base schema first.\n");
         exit(1);
@@ -108,22 +128,50 @@ $linesOf = static function (int $woId) use ($pdo): array {
     $st->execute([':wo' => $woId]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 };
-$isLabVlf = static fn(string $code): bool => in_array($code, M072_VLF_CODES, true) || array_filter(M072_LAB_PREFIXES, static fn(string $p): bool => str_starts_with($code, $p)) !== [];
-$surfaceOf = static fn(array $row): string => preg_match('/\((AS|NG|T|I|CONC)\)/', (string)($row['notes'] ?? ''), $m) === 1 ? $m[1] : '';
+$catalog = new CatalogRepository($pdo);
+// review M1: a lab line by its catalog category (LAB_CATEGORY), never by the «307» prefix (307 also holds equipment bases)
+$labCache = [];
+$isLabVlf = static function (array $b) use ($catalog, &$labCache): bool {
+    if (in_array((string)$b['item_code'], M072_VLF_CODES, true)) {
+        return true;
+    }
+    $cid = (int)($b['contract_item_id'] ?? 0);
+    if ($cid <= 0) {
+        return false;
+    }
+    if (!array_key_exists($cid, $labCache)) {
+        $ci = $catalog->findById($cid);
+        $labCache[$cid] = $ci !== null && CatalogRepository::isLabItem($ci);
+    }
+    return $labCache[$cid];
+};
+$surfaceOf = static fn(array $row): string => preg_match('/\((AS|NG|T|I|CONC|CP)\)/', (string)($row['notes'] ?? ''), $m) === 1 ? $m[1] : '';
 $tagOf = static fn(array $row): string => preg_match('/\[sketch:doc\d+#\d+:[A-Z]+\]/', (string)($row['notes'] ?? ''), $m) === 1 ? $m[0] : '';
 $docOfTag = static fn(string $tag): int => preg_match('/doc(\d+)#/', $tag, $m) === 1 ? (int)$m[1] : 0;
+$fmtRow = static fn(array $t): string => sprintf('%s · LV %d / MV %d · %s م · مصان %s', $t['street_layer'], $t['lv_cables'], $t['mv_cables'],
+    rtrim(rtrim(number_format((float)$t['length_m'], 2, '.', ''), '0'), '.'), (float)$t['protected_width']);
+// a note appended to a stored note (VARCHAR(300) on trench rows / 500 on BOQ lines): only when it fits whole
+$appendNote = static function (string $note, string $add, int $max): ?string {
+    if (str_contains($note, $add)) {
+        return null;
+    }
+    $new = trim($note) === '' ? $add : rtrim($note) . ' · ' . $add;
+    return mb_strlen($new) <= $max ? $new : null;
+};
 
-$r = ['orders' => [], 'rows' => [], 'rows_left' => [], 'lines' => [], 'flags' => [], 'kept_human' => [], 'refused' => [], 'deleted_src' => [], 'missing' => [], 'skip' => [], 'p74' => null, 'trench' => []];
+$r = ['orders' => [], 'rows' => [], 'rows_out' => [], 'rows_left' => [], 'lines' => [], 'flags' => [], 'kept_human' => [], 'refused' => [], 'deleted_src' => [],
+    'missing' => [], 'skip' => [], 'p74' => null, 'trench' => [], 'd173' => [], 'd16' => [], 'marks' => [], 'm2' => [], 'owner_kept' => []];
 $audit = new AuditLogger($pdo);
-$catalog = new CatalogRepository($pdo);
 $boqRepo = new BoqRepository($pdo);
 $trench = new TrenchCalcEngine($pdo, $catalog, $boqRepo);
 $ocr = new OcrService($pdo);
 $excel = new ExcelParserService($pdo, $catalog, $boqRepo);
 $sap = new SapRepository($pdo);
 $engine = new SmartSuggestionEngine($pdo, $catalog, $boqRepo, $audit);
+$pricing = new PricingService($catalog);
 $changedOrders = [];
 $flagSums = []; // dry-run without the column: the D4 sums measured, not written
+$olap = [];
 
 $pdo->beginTransaction();
 try {
@@ -177,18 +225,58 @@ try {
     if ($r['refused'] !== []) {
         throw new RuntimeException('refused, nothing written: ' . implode(' | ', $r['refused']));
     }
+    $olapStmt = $pdo->prepare('SELECT labor_cost FROM olap_work_orders WHERE wo_number = :n ORDER BY imported_at DESC LIMIT 1');
 
     $rules = new RulesEngine($pdo);
     foreach ($orders as $woId => $order) {
         $woType = (string)($order['wo_type'] ?? '');
+        $woNumber = trim((string)$order['wo_number']);
+        $frozen = isset(M072_D173[$woNumber]); // D-173: rows / excavation lines wait for the signed statement
         $before = $linesOf($woId);
-        $byIdBefore = array_column($before, null, 'id');
         $touched = false;
         $ocrRows = $ocr->listByOrder($woId); // D5: active attachments only
+        $olapStmt->execute([':n' => $woNumber]);
+        $lab = $olapStmt->fetchColumn();
+        $olap[$woId] = $lab === false || $lab === null ? null : round((float)$lab, 2);
 
-        // ---- 1. the sketch trench rows read again
+        if ($frozen) {
+            // ---- D-173: the R-07 line archived as an owner decision; rows and other excavation lines only marked
+            $d = M072_D173[$woNumber];
+            foreach ($before as $b) {
+                if ((string)$b['item_code'] === $d['item'] && str_starts_with((string)$b['source_ref'], TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF)
+                    && abs((float)$b['quantity'] - $d['qty']) < 0.0005 && !TrenchCalcEngine::isHumanDecidedBoqRow($b)) {
+                    $row = $boqRepo->archiveItem($woId, (int)$b['id'], M072_D173_REASON, $ownerId, '072');
+                    if ($row === null) {
+                        throw new RuntimeException("order {$woId} line #{$b['id']} was not archived.");
+                    }
+                    $audit->log($woId, 'data.row_archived', $ownerId, 'admin',
+                        array_intersect_key($row, array_flip(['id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price', 'contractor_line_total', 'consultant_line_total', 'source', 'source_ref'])),
+                        ['table' => 'wo_boq_items', 'archived_to' => RowArchive::archiveTableOf('wo_boq_items'), 'original_id' => (int)$b['id'], 'migration' => '072'], M072_D173_REASON);
+                    $r['d173'][] = ['order' => $woId, 'id' => (int)$b['id'], 'code' => $d['item'], 'qty' => (float)$b['quantity'], 'c' => (float)$row['contractor_line_total'], 's' => (float)$row['consultant_line_total']];
+                    $touched = true;
+                }
+            }
+            foreach ($trench->listTrenchRows($woId) as $t) {
+                $nn = TrenchCalcEngine::isAutoExtracted($t) ? $appendNote((string)$t['notes'], M072_D173_MARK, 300) : null;
+                if ($nn !== null) {
+                    $pdo->prepare('UPDATE wo_trench_rows SET notes = :n WHERE id = :id AND work_order_id = :wo')->execute([':n' => $nn, ':id' => (int)$t['id'], ':wo' => $woId]);
+                    $r['marks'][] = "#{$woId} صف حفر {$t['id']} ({$surfaceOf($t)}): " . M072_D173_MARK;
+                    $touched = true;
+                }
+            }
+            foreach ($linesOf($woId) as $b) {
+                $nn = str_starts_with((string)$b['source_ref'], TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF) ? $appendNote((string)$b['notes'], M072_D173_MARK, 500) : null;
+                if ($nn !== null) {
+                    $pdo->prepare('UPDATE wo_boq_items SET notes = :n, updated_at = updated_at WHERE id = :id AND work_order_id = :wo')->execute([':n' => $nn, ':id' => (int)$b['id'], ':wo' => $woId]);
+                    $r['marks'][] = "#{$woId} سطر {$b['id']} ({$b['item_code']} ×{$b['quantity']}): " . M072_D173_MARK;
+                    $touched = true;
+                }
+            }
+        }
+
+        // ---- 1. the sketch trench rows read again (updated in place)
         $edited = $trench->userEditedFields($woId);
-        $autoRows = array_values(array_filter($trench->listTrenchRows($woId), static fn(array $t): bool => TrenchCalcEngine::isAutoExtracted($t) && empty($t['calc_excluded'])));
+        $autoRows = $frozen ? [] : array_values(array_filter($trench->listTrenchRows($woId), static fn(array $t): bool => TrenchCalcEngine::isAutoExtracted($t) && empty($t['calc_excluded'])));
         if ($autoRows !== []) {
             [$cVolt, $cCount, $cSrc] = M072_CABLES[$woId] ?? [null, 0, ''];
             $read = null;
@@ -200,8 +288,9 @@ try {
                 }
                 $res = OcrService::trenchRowsFromOcr($oRow, $woType, $cVolt === null ? 0 : $cCount);
                 if ($cVolt !== null && $res['voltage'] === null) { // a source gave the voltage the drawing name does not state
-                    $res = OcrService::suggestTrenchRows(OcrService::sketchItems(strtr((string)$oRow['extracted_text'], ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9'])), $cVolt, $cCount, OcrService::sketchTable((string)$oRow['extracted_text'])['dug'], $cSrc)
-                        + ['voltage' => $cVolt, 'voltage_evidence' => $cSrc, 'table_asphalt' => OcrService::sketchTable((string)$oRow['extracted_text'])['dug']];
+                    $tbl = OcrService::sketchTable((string)$oRow['extracted_text'])['dug'];
+                    $res = OcrService::suggestTrenchRows(OcrService::sketchItems(strtr((string)$oRow['extracted_text'], ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9'])), $cVolt, $cCount, $tbl, $cSrc)
+                        + ['voltage' => $cVolt, 'voltage_evidence' => $cSrc, 'table_asphalt' => $tbl];
                 }
                 if ($res['rows'] !== []) {
                     $read = $res;
@@ -230,55 +319,112 @@ try {
                         continue;
                     }
                     $surf = $surfaceOf($t);
-                    $src = ($surf !== '' && !isset($usedSurf[$surf])) ? ($readBySurf[$surf] ?? null) : null;
-                    $usedSurf[$surf] = true;
+                    $src = ($surf !== '' && $surf !== 'CP' && !isset($usedSurf[$surf])) ? ($readBySurf[$surf] ?? null) : null;
+                    if ($surf !== '') {
+                        $usedSurf[$surf] = true;
+                    }
+                    if ($src === null) {
+                        // H1: no excavation in the current reading (CP = pulled in an existing duct, or a surface the reading
+                        // no longer has) — never rewritten as excavation: the row stays (created_at, notes, flags), out of
+                        // the calculation
+                        $why = $surf === 'CP' ? 'CP = سحب الكابل في ماسورة قائمة، مفيش حفر' : 'السطح ' . ($surf !== '' ? $surf : '؟') . ' مش في قراءة الكروكي الحالية';
+                        $trench->setCalcExcluded($woId, $tid, true);
+                        $nn = $appendNote((string)$t['notes'], 'Phase 1 (H1): ' . $why . ' — برّه الحساب', 300);
+                        if ($nn !== null) {
+                            $pdo->prepare('UPDATE wo_trench_rows SET notes = :n WHERE id = :id AND work_order_id = :wo')->execute([':n' => $nn, ':id' => $tid, ':wo' => $woId]);
+                        }
+                        $audit->log($woId, 'data.trench_row_excluded', $ownerId, 'admin', ['row_id' => $tid, 'calc_excluded' => 0],
+                            ['row_id' => $tid, 'calc_excluded' => 1, 'length_m' => (float)$t['length_m'], 'migration' => '072'], 'Phase 1 (H1): ' . $why);
+                        $r['rows_out'][] = ['order' => $woId, 'id' => $tid, 'surf' => $surf, 'b' => $fmtRow($t), 'why' => $why];
+                        $touched = true;
+                        continue;
+                    }
                     $new = [
-                        'street_layer'    => $src['street_layer'] ?? (string)$t['street_layer'],
+                        'street_layer'    => (string)$src['street_layer'],
                         'soil_type'       => (string)$t['soil_type'], // the stored soil stays (066)
                         'lv_cables'       => (int)$read['lv'],
                         'mv_cables'       => (int)$read['mv'],
-                        'length_m'        => $src !== null ? (float)$src['length_m'] : (float)$t['length_m'],
-                        'protected_width' => $src !== null ? (float)$src['protected_width'] : (float)$t['protected_width'],
-                        'use_paver'       => $src !== null ? (int)$src['use_paver'] : (int)$t['use_paver'],
-                        'tile_width'      => $src !== null ? (float)$src['tile_width'] : (float)$t['tile_width'],
-                        'tile_type'       => $src !== null ? (string)$src['tile_type'] : (string)$t['tile_type'],
-                        'notes'           => trim(($src !== null ? (string)$src['notes']
-                            : TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$surf}) — " . $read['cable_note'] . ' — يرجى المراجعة البشرية (السطح مش في القراءة الحالية: الطول المخزّن)')
-                            . ' ' . $tagOf($t)),
+                        'length_m'        => (float)$src['length_m'],
+                        'protected_width' => (float)$src['protected_width'],
+                        'use_paver'       => (int)$src['use_paver'],
+                        'tile_width'      => (float)$src['tile_width'],
+                        'tile_type'       => (string)$src['tile_type'],
+                        'notes'           => trim((string)$src['notes'] . ' ' . $tagOf($t)),
                     ];
                     $same = (string)$t['street_layer'] === $new['street_layer'] && (int)$t['lv_cables'] === $new['lv_cables'] && (int)$t['mv_cables'] === $new['mv_cables']
                         && abs((float)$t['length_m'] - $new['length_m']) < 0.005 && abs((float)$t['protected_width'] - $new['protected_width']) < 0.005
-                        && (int)$t['use_paver'] === $new['use_paver'] && trim((string)$t['notes']) === $new['notes'];
+                        && (int)$t['use_paver'] === $new['use_paver'] && abs((float)$t['tile_width'] - $new['tile_width']) < 0.005
+                        && (string)$t['tile_type'] === $new['tile_type'] && trim((string)$t['notes']) === $new['notes'];
                     if ($same) {
                         continue;
                     }
-                    $arch = $trench->archiveTrenchRow($woId, $tid, M072_REASON_ROW, null, '072');
-                    if ($arch === null) {
-                        throw new RuntimeException("order {$woId} trench row {$tid} was not archived.");
-                    }
-                    $newId = $trench->addTrenchRow($woId, $new);
-                    $audit->log($woId, 'data.row_archived', $ownerId, 'admin',
-                        array_intersect_key($t, array_flip(['id', 'street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'protected_width', 'use_paver'])),
-                        ['table' => 'wo_trench_rows', 'archived_to' => RowArchive::archiveTableOf('wo_trench_rows'), 'original_id' => $tid, 'migration' => '072', 'new_row' => $newId], M072_REASON_ROW);
-                    $r['rows'][] = ['order' => $woId, 'old' => $tid, 'new' => $newId, 'surf' => $surf,
-                        'b' => sprintf('%s · LV %d / MV %d · %s م · مصان %s', $t['street_layer'], $t['lv_cables'], $t['mv_cables'], rtrim(rtrim((string)$t['length_m'], '0'), '.'), (float)$t['protected_width']),
-                        'a' => sprintf('%s · LV %d / MV %d · %s م · مصان %s', $new['street_layer'], $new['lv_cables'], $new['mv_cables'], rtrim(rtrim(number_format($new['length_m'], 2, '.', ''), '0'), '.'), $new['protected_width']),
-                        'src' => "المستند {$readDoc} — " . ($read['voltage_evidence'] !== '' ? $read['voltage_evidence'] : 'الجهد مش مقروء') . ($read['table_asphalt'] !== null && $surf === 'AS' ? " — جدول «حفرية {$read['table_asphalt']}م»" : '')];
+                    // review H1 / M3: updated in place — created_at (V-46), curbs, source columns and flags stay
+                    $trench->updateTrenchRow($woId, $tid, $new);
+                    $audit->log($woId, 'data.trench_row_reread', $ownerId, 'admin',
+                        array_intersect_key($t, array_flip(['id', 'street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'protected_width', 'use_paver', 'tile_width', 'tile_type', 'notes'])),
+                        ['row_id' => $tid, 'migration' => '072'] + array_diff_key($new, ['notes' => true]), 'Phase 1 (D1/D2): صف الكروكي اتقرا تاني بالقارئ المصلّح (تحديث في مكانه)');
+                    $r['rows'][] = ['order' => $woId, 'id' => $tid, 'surf' => $surf, 'b' => $fmtRow($t), 'a' => $fmtRow($new),
+                        'src' => "المستند {$readDoc} — " . ($read['voltage_evidence'] !== '' ? $read['voltage_evidence'] : 'الجهد مش مقروء') . ($read['table_asphalt'] !== null && $surf === 'AS' ? " — جدول «حفرية {$read['table_asphalt']}م» (خلية الأسفلت)" : '')];
                     $touched = true;
                 }
             }
-            // ---- 2. the trench-generated lines follow the rows (reviewed / manual lines kept by the engine)
-            // (the kept lines are listed from the order's lines below)
-            $trench->calculateAndSyncBoq($woId, $ownerId, '072');
+        }
+
+        // ---- D-16: the owner's BOQ value of an engine item, written as an owner-decided engine line (kept by the sync)
+        if (!$frozen && isset(M072_D16[$woNumber]) && $trench->listTrenchRows($woId) !== []) {
+            $d = M072_D16[$woNumber];
+            $cur = array_values(array_filter($linesOf($woId), static fn(array $b): bool => (string)$b['item_code'] === $d['item']
+                && str_starts_with((string)$b['source_ref'], TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF)));
+            $done = array_filter($cur, static fn(array $b): bool => TrenchCalcEngine::isHumanDecidedBoqRow($b));
+            if ($done === []) {
+                $was = [];
+                foreach ($cur as $b) {
+                    $row = $boqRepo->archiveItem($woId, (int)$b['id'], M072_REASON_D16, $ownerId, '072');
+                    if ($row === null) {
+                        throw new RuntimeException("order {$woId} line #{$b['id']} was not archived.");
+                    }
+                    $audit->log($woId, 'data.row_archived', $ownerId, 'admin',
+                        array_intersect_key($row, array_flip(['id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price', 'contractor_line_total', 'consultant_line_total', 'source', 'source_ref'])),
+                        ['table' => 'wo_boq_items', 'archived_to' => RowArchive::archiveTableOf('wo_boq_items'), 'original_id' => (int)$b['id'], 'migration' => '072'], M072_REASON_D16);
+                    $was[] = (int)$b['id'] . ' ×' . (float)$b['quantity'];
+                }
+                $res = $pricing->resolveItemForOrder($d['item'], $order, "بند عقد موحد {$d['item']}", 'M');
+                $newId = $boqRepo->addItem($woId, [
+                    'contract_item_id'      => $res['catalog_id'],
+                    'item_code'             => $res['target_code'],
+                    'description'           => $res['description'] ?? "بند عقد موحد {$d['item']}",
+                    'unit'                  => $res['unit'] ?? 'M2',
+                    'quantity'              => $d['qty'],
+                    'contractor_unit_price' => $res['contractor_price'],
+                    'consultant_unit_price' => $res['consultant_price'],
+                    'source'                => 'rules',
+                    'source_ref'            => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . ' ' . $d['rule'] . ' ' . TrenchCalcEngine::OWNER_DECISION_MARK . ' D-16]',
+                    'notes'                 => "[{$d['rule']}] " . $d['formula'],
+                ], $ownerId);
+                $r['d16'][] = ['order' => $woId, 'old' => $was === [] ? '—' : implode('، ', $was), 'new' => $newId, 'code' => (string)$res['target_code'], 'qty' => $d['qty'], 'price' => $res['contractor_price']];
+                $touched = true;
+            }
+        }
+
+        // ---- 2. the trench-generated lines follow the rows (reviewed / manual / owner-decided lines kept by the engine)
+        if (!$frozen && $trench->listTrenchRows($woId) !== [] && ($touched || $autoRows !== []) && $trench->boqSyncPlan($woId)['differs']) {
+            $sync = $trench->calculateAndSyncBoq($woId, $ownerId, '072');
+            foreach ($sync['manual_kept'] ?? [] as $mk) {
+                if (!empty($mk['differs'])) {
+                    $r['owner_kept'][] = "#{$woId} سطر {$mk['row_id']} ({$mk['item_code']}): المحفوظ " . $mk['quantity'] . ' — المحرك ' . $mk['engine_quantity'] . ' (V-47)';
+                }
+            }
         }
 
         // ---- 3. the auto-prepare lines
         $now = $linesOf($woId);
         $smart = array_values(array_filter($now, static fn(array $b): bool => str_starts_with((string)$b['source_ref'], M072_SMART_PREFIX) && (string)$b['verification_state'] === 'auto_extracted'));
         if ($smart !== []) {
+            // review M2: a line a person counted back («+», audit boq.counted_again) is never excluded again
+            $countedAgain = $boqRepo->countedAgainItemIds($woId);
             $smartIds = array_flip(array_map('intval', array_column($smart, 'id')));
             $others = array_values(array_filter($boqRepo->listByOrder($woId), static fn(array $b): bool => !isset($smartIds[(int)$b['id']])));
-            $cards = $engine->buildSuggestions($order, $others, $excel->listMaterials($woId), $sap->listByWoNumber((string)$order['wo_number']),
+            $cards = $engine->buildSuggestions($order, $others, $excel->listMaterials($woId), $sap->listByWoNumber($woNumber),
                 TrenchCalcEngine::calcRows($trench->listTrenchRows($woId)), $ocrRows);
             $cardBy = [];
             foreach ($cards as $c) {
@@ -296,12 +442,16 @@ try {
             foreach ($smart as $b) {
                 $code = (string)$b['item_code'];
                 $bid = (int)$b['id'];
-                if ($isLabVlf($code)) {
+                if ($isLabVlf($b)) {
                     if (isset($labCert[$code])) {
                         $r['lines'][] = ['order' => $woId, 'id' => $bid, 'code' => $code, 'b' => (float)$b['quantity'], 'a' => (float)$b['quantity'], 'c' => 0.0, 'why' => 'شهادة مختبر على الأمر: ' . $labCert[$code] . ' — زي ما هو (D4)', 'src' => 'LAB_CERT'];
                         continue;
                     }
-                    if (trim((string)($b[$col] ?? '')) === CalculationEngine::EXCLUDED_NO_CERTIFICATE) {
+                    if (trim((string)($b[$col] ?? '')) !== '') {
+                        continue; // already out of the totals (any reason) — never touched again (M2)
+                    }
+                    if (isset($countedAgain[$bid])) {
+                        $r['m2'][] = "#{$woId} سطر {$bid} ({$code} ×{$b['quantity']}): شخص رجّعه للإجمالي بـ «+» — زي ما هو";
                         continue;
                     }
                     if ($hasCol) {
@@ -320,9 +470,11 @@ try {
                 // can be another one, e.g. an unconfirmed material link): the card's quantity governs, any tier
                 $isS01 = str_contains((string)$b['source_ref'], M072_S01_REF)
                     || ($cardIsS01 && str_contains((string)$b['source_ref'], (string)$card['category']));
-                $useCard = $isS01
-                    ? ($card !== null && (string)($card['source_id'] ?? '') === 'S-01' && (float)$card['quantity'] > 0 ? $card : null)
-                    : ($stageable[$code] ?? null);
+                if ($frozen && !$isS01) {
+                    $r['rows_left'][] = "#{$woId} سطر {$bid} ({$code} ×{$b['quantity']}): D-173 — زي ما هو (" . M072_D173_MARK . ')';
+                    continue;
+                }
+                $useCard = $isS01 ? ($cardIsS01 ? $card : null) : ($stageable[$code] ?? null);
                 if ($useCard !== null && abs((float)$useCard['quantity'] - (float)$b['quantity']) < 0.0005) {
                     continue; // the engine gives the same line
                 }
@@ -379,7 +531,10 @@ try {
         if (isset($flagSums[$woId])) {
             $tNow = [round($tNow[0] - $flagSums[$woId][0], 2), round($tNow[1] - $flagSums[$woId][1], 2)];
         }
-        $missing = \MiPro\BoqPreparationService::missingSources($ocrRows, $excel->listMaterials($woId), $trench->listTrenchRows($woId));
+        $missing = \MiPro\BoqPreparationService::missingSources($ocrRows, $excel->listMaterials($woId), $trench->listTrenchRows($woId), count($sap->listByWoNumber($woNumber)));
+        if ($frozen) {
+            $missing[] = 'عدد الكابلات وأطوال المقاطع: ' . M072_D173_MARK . ' (دفعة لاحقة)';
+        }
         if ($missing !== []) {
             $r['missing'][] = "#{$woId}: " . implode('، ', $missing);
         }
@@ -388,7 +543,8 @@ try {
                 $r['kept_human'][] = "#{$woId} سطر {$l['id']} ({$l['item_code']} ×{$l['quantity']}, {$l['verification_state']}, " . mb_substr((string)$l['source_ref'], 0, 50) . ') — زي ما هو';
             }
         }
-        $r['orders'][] = ['id' => $woId, 'wo_number' => (string)$order['wo_number'], 'type' => $woType, 'before' => $totalsBefore[$woId], 'after' => $tNow, 'diff' => $diff, 'touched' => $touched];
+        $r['orders'][] = ['id' => $woId, 'wo_number' => (string)$order['wo_number'], 'type' => $woType, 'before' => $totalsBefore[$woId], 'after' => $tNow, 'diff' => $diff, 'touched' => $touched,
+            'olap' => $olap[$woId] ?? null, 'voltage' => $r['trench'][$woId]['voltage'] ?? null, 'frozen' => $frozen];
     }
 
     // --- #74: what the engine would give (nothing written)
@@ -425,7 +581,10 @@ try {
         $audit->log(null, 'data.migration_072', $ownerId, 'admin',
             ['orders' => array_map(static fn(array $o): array => ['id' => $o['id'], 'totals' => $o['before']], array_values(array_filter($r['orders'], static fn(array $o): bool => $o['touched'])))],
             ['orders' => array_map(static fn(array $o): array => ['id' => $o['id'], 'totals' => $o['after']], array_values(array_filter($r['orders'], static fn(array $o): bool => $o['touched']))),
-             'trench_rows' => array_map(static fn(array $x): array => ['order' => $x['order'], 'old' => $x['old'], 'new' => $x['new']], $r['rows']),
+             'trench_rows' => array_map(static fn(array $x): array => ['order' => $x['order'], 'id' => $x['id']], $r['rows']),
+             'trench_rows_excluded' => array_map(static fn(array $x): array => ['order' => $x['order'], 'id' => $x['id'], 'surface' => $x['surf']], $r['rows_out']),
+             'd173_archived' => array_map(static fn(array $x): array => ['order' => $x['order'], 'id' => $x['id'], 'item_code' => $x['code']], $r['d173']),
+             'd16' => $r['d16'],
              'archived_lines' => array_map(static fn(array $x): array => ['order' => $x['order'], 'id' => $x['id'], 'item_code' => $x['code']], $r['lines']),
              'excluded_lines' => array_map(static fn(array $x): array => ['order' => $x['order'], 'id' => $x['id'], 'item_code' => $x['code']], $r['flags']),
              'ddl' => $ddl], 'Phase 1: إعادة اشتقاق بالمحرك المصلّح (D1–D5، §3a)');
@@ -439,7 +598,8 @@ try {
     exit(1);
 }
 
-$changed = count($r['rows']) + count(array_filter($r['lines'], static fn(array $l): bool => $l['src'] !== 'LAB_CERT')) + count($r['flags']) + count($dryRun ? $ddl : []);
+$changed = count($r['rows']) + count($r['rows_out']) + count(array_filter($r['lines'], static fn(array $l): bool => $l['src'] !== 'LAB_CERT')) + count($r['flags'])
+    + count($r['d173']) + count($r['d16']) + count($r['marks']) + count($dryRun ? $ddl : []);
 $trenchLineChanges = 0;
 foreach ($r['orders'] as $o) {
     $trenchLineChanges += count($o['diff']);
@@ -455,11 +615,49 @@ if ($changed > 0 || !is_file($reportFile)) {
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واتقاس واترجع بالكامل)' : 'تطبيق') . '** — ' . date('Y-m-d H:i'),
         '- DDL: ' . ($ddl === [] ? 'العمود `' . $col . '` موجود' : '`' . $ddl[0] . '`' . ($dryRun ? ' (dry-run: اتسجّل بس؛ الاستبعاد اتقاس من غير ما يتكتب)' : ' (اتطبق)')),
         '- برّه المجموعة: ' . ($r['skip'] === [] ? 'مفيش' : implode(' · ', $r['skip'])), '',
-        '## الأوامر (قبل ← بعد)', '',
-        '| الأمر | الرقم | النوع | المقاول قبل | المقاول بعد | الاستشاري قبل | الاستشاري بعد | التغيير |', '|---:|---|---|---:|---:|---:|---:|---:|'];
+        '## الأوامر (قبل ← بعد) ومقارنتها بتقدير العمالة في أولاب (`olap_work_orders.labor_cost`)', '',
+        '| الأمر | الرقم | النوع | المقاول قبل | المقاول بعد | الاستشاري قبل | الاستشاري بعد | التغيير | أولاب العمالة | الفرق عن أولاب قبل | الفرق عن أولاب بعد | ملاحظة |',
+        '|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|'];
+    $overOlap = [];
+    $gapTxt = static function (float $v, ?float $olapV) use ($n): string {
+        if ($olapV === null || $olapV <= 0) {
+            return '—';
+        }
+        return $n($v - $olapV) . ' (' . ($v - $olapV >= 0 ? '+' : '') . round(($v - $olapV) / $olapV * 100, 1) . '%)';
+    };
     foreach ($r['orders'] as $o) {
         $pct = $o['before'][0] > 0 ? round(($o['after'][0] - $o['before'][0]) / $o['before'][0] * 100, 1) . '%' : '—';
-        $L[] = "| {$o['id']} | {$o['wo_number']} | {$o['type']} | {$n($o['before'][0])} | {$n($o['after'][0])} | {$n($o['before'][1])} | {$n($o['after'][1])} | {$pct} |";
+        $ol = $o['olap'];
+        $note = [];
+        if ($ol !== null && $ol > 0 && $o['after'][0] > $ol * (1 + M072_OLAP_FLAG_PCT / 100)) {
+            $note[] = '**فوق أولاب بأكتر من ' . (int)M072_OLAP_FLAG_PCT . '%**';
+            $overOlap[] = "#{$o['id']} ({$o['wo_number']}): " . $n($o['after'][0]) . ' مقابل ' . $n($ol) . ' (+' . round(($o['after'][0] - $ol) / $ol * 100, 1) . '%)';
+        }
+        if (($o['voltage'] ?? null) === 'LV' && $o['after'][0] > $o['before'][0] + 0.005) {
+            $note[] = 'الزيادة: ' . M072_LV_REASON . ' (مقبولة)';
+        }
+        if ($o['frozen']) {
+            $note[] = 'D-173: ' . M072_D173_MARK;
+        }
+        $L[] = "| {$o['id']} | {$o['wo_number']} | {$o['type']} | {$n($o['before'][0])} | {$n($o['after'][0])} | {$n($o['before'][1])} | {$n($o['after'][1])} | {$pct} | "
+            . ($ol === null ? '—' : $n($ol)) . ' | ' . $gapTxt($o['before'][0], $ol) . ' | ' . $gapTxt($o['after'][0], $ol) . ' | ' . implode(' · ', $note) . ' |';
+    }
+    $L[] = '';
+    $L[] = '**فوق تقدير أولاب بأكتر من ' . (int)M072_OLAP_FLAG_PCT . '% بعد الاشتقاق:** ' . ($overOlap === [] ? 'مفيش.' : implode(' · ', $overOlap));
+    $L[] = '';
+    $L[] = '## D-173 (#173) و D-16 (#16)';
+    $L[] = '';
+    foreach ($r['d173'] as $x) {
+        $L[] = "- #{$x['order']} سطر {$x['id']} ({$x['code']} ×{$x['qty']} = {$n($x['c'])} / {$n($x['s'])}) اتأرشف كقرار مالك — المحرك ما يكتبوش تاني طول ما صفوف الحفر زي ما هي (TrenchCalcEngine::ownerRemovedItems).";
+    }
+    foreach ($r['d16'] as $x) {
+        $L[] = "- #{$x['order']} {$x['code']}: القديم ({$x['old']}) اتأرشف، والجديد سطر {$x['new']} = {$x['qty']} × {$n($x['price'])} — قرار مالك (D-16) المحرك بيسيبه (V-47 بيوري قيمة المحرك).";
+    }
+    foreach (array_merge($r['marks'], $r['owner_kept']) as $x) {
+        $L[] = '- ' . $x;
+    }
+    if ($r['d173'] === [] && $r['d16'] === [] && $r['marks'] === [] && $r['owner_kept'] === []) {
+        $L[] = '- مفيش (اتعمل في تشغيل قبل كده).';
     }
     $L[] = '';
     $L[] = '## البنود اللي اتغيرت (لكل أمر، بالبند)';
@@ -472,12 +670,21 @@ if ($changed > 0 || !is_file($reportFile)) {
         }
     }
     $L[] = '';
-    $L[] = '## صفوف الحفر اللي اتقرت تاني (' . count($r['rows']) . ')';
+    $L[] = '## صفوف الحفر اللي اتقرت تاني — اتحدّثت في مكانها (' . count($r['rows']) . ')';
     $L[] = '';
-    $L[] = '| الأمر | الصف القديم ← الجديد | السطح | قبل | بعد | المصدر |';
-    $L[] = '|---:|---|---|---|---|---|';
+    $L[] = '| الأمر | الصف | السطح | قبل | بعد | المصدر |';
+    $L[] = '|---:|---:|---|---|---|---|';
     foreach ($r['rows'] as $x) {
-        $L[] = "| {$x['order']} | {$x['old']} ← {$x['new']} | {$x['surf']} | {$x['b']} | {$x['a']} | {$x['src']} |";
+        $L[] = "| {$x['order']} | {$x['id']} | {$x['surf']} | {$x['b']} | {$x['a']} | {$x['src']} |";
+    }
+    $L[] = '';
+    $L[] = '## صفوف من غير حفر في القراءة الحالية — برّه الحساب، الصف زي ما هو (H1) (' . count($r['rows_out']) . ')';
+    $L[] = '';
+    foreach ($r['rows_out'] as $x) {
+        $L[] = "- #{$x['order']} صف {$x['id']} ({$x['surf']}): {$x['b']} — {$x['why']}";
+    }
+    if ($r['rows_out'] === []) {
+        $L[] = '- مفيش.';
     }
     $L[] = '';
     $L[] = '## سطور التجهيز التلقائي (' . count($r['lines']) . ')';
@@ -498,17 +705,17 @@ if ($changed > 0 || !is_file($reportFile)) {
     $L[] = '';
     $L[] = '## اتسابت زي ما هي (مراجَعة / يدوي / قرار المالك / صف اتعدّل بشرياً)';
     $L[] = '';
-    foreach (array_merge($r['rows_left'], array_values(array_unique($r['kept_human']))) as $x) {
+    foreach (array_merge($r['rows_left'], $r['m2'], array_values(array_unique($r['kept_human']))) as $x) {
         $L[] = '- ' . $x;
     }
-    if ($r['rows_left'] === [] && $r['kept_human'] === []) {
+    if ($r['rows_left'] === [] && $r['m2'] === [] && $r['kept_human'] === []) {
         $L[] = '- مفيش.';
     }
     $L[] = '';
     $L[] = '## قراءة الكروكي لكل أمر';
     $L[] = '';
     foreach ($r['trench'] as $wid => $t) {
-        $L[] = "- #{$wid}: المستند {$t['doc']} — الجهد " . ($t['voltage'] ?? 'مش مقروء (سؤال للموقع)') . ($t['evidence'] !== '' ? " ({$t['evidence']})" : '') . ($t['table'] !== null ? " — جدول «حفرية {$t['table']}م»" : '');
+        $L[] = "- #{$wid}: المستند {$t['doc']} — الجهد " . ($t['voltage'] ?? 'مش مقروء (سؤال للموقع)') . ($t['evidence'] !== '' ? " ({$t['evidence']})" : '') . ($t['table'] !== null ? " — جدول «حفرية {$t['table']}م» (خلية الأسفلت، M7)" : '');
     }
     $L[] = '';
     $L[] = '## #74 (مش متقرر — مفيش حاجة اتكتبت): المحرك هيدي';
