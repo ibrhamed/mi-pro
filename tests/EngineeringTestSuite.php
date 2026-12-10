@@ -2517,7 +2517,7 @@ $al74Total = isset($alCarve['252065378']) ? round((float)$pdo->query('SELECT con
 $al173Total = isset($alCarve['252107706']) ? round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252107706'])->fetchColumn(), 2) : null;
 // Phase 1 (migration 072, decisions D1–D4): #173 derived again by the fixed engine — 44,572.00 (no cable source: the trench
 // lines archived, S-01 from the material cards, lab / VLF lines out of the totals); before 072 the batch-1 figure
-$al173Want = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_072'")->fetchColumn() > 0 ? 475988.00 : 2146587.40;
+$al173Want = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_072'")->fetchColumn() > 0 ? 600794.00 : 2146587.40;
 $al173Synced = isset($alCarve['252107706']) && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $al173Total === $al173Want;
 // --- HIGH 1 (pure): 2021 code 306010004 resolves to two catalog rows with different prices; 2026 codes are unique.
 // Migration 037 corrected row 423's price_2021 (112 → 86 = PriceList212 record 412), so the real catalog no longer has
@@ -10135,8 +10135,8 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
 } else {
     $p1T = static fn(string $wn): array => array_map('floatval', (array)$pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL")->fetch(PDO::FETCH_NUM));
     $p1Excl = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number IN ('252113059', '252107706') AND b.excluded_from_total = '" . CalculationEngine::EXCLUDED_NO_CERTIFICATE . "'")->fetchColumn();
-    assertTrue($p1T('252107706') === [475988.0, 57118.56] && $p1T('252113059') === [700208.4, 84025.0] && $p1T('262089911') === [1151528.74, 77084.86] && $p1T('252042997')[0] === 4573114.02 && $p1Excl === 16,
-        'P1E-10 (072): #173 = 475,988.00 / 57,118.56 (D-173), #16 = 700,208.40 / 84,025.00 (D-16), 16 lab / VLF lines «مضافة سابقاً بدون شهادة», #172 and #4 unchanged (' . json_encode([$p1T('252107706'), $p1T('252113059'), $p1T('262089911'), $p1T('252042997'), $p1Excl]) . ')');
+    assertTrue($p1T('252107706') === [600794.0, 72095.28] && $p1T('252113059') === [700208.4, 84025.0] && $p1T('262089911') === [1151528.74, 77084.86] && $p1T('252042997')[0] === 4573114.02 && $p1Excl === 16,
+        'P1E-10 (072): #173 = 600,794.00 / 72,095.28 (D-173: R-07 archived + lab / VLF out, no S-01), #16 = 700,208.40 / 84,025.00 (D-16), 16 lab / VLF lines «مضافة سابقاً بدون شهادة», #172 and #4 unchanged (' . json_encode([$p1T('252107706'), $p1T('252113059'), $p1T('262089911'), $p1T('252042997'), $p1Excl]) . ')');
     $p1Line = $pdo->query("SELECT b.id, b.work_order_id, b.contractor_line_total FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number = '252107706' AND b.item_code = '311000016' AND b.excluded_from_total IS NOT NULL LIMIT 1")->fetch(PDO::FETCH_ASSOC);
     if (is_array($p1Line)) {
         $p1Repo = new BoqRepository($pdo);
@@ -10146,8 +10146,8 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
         $p1After = $p1T('252107706')[0];
         $p1Again = $p1Repo->setExcludedFromTotal((int)$p1Line['work_order_id'], (int)$p1Line['id'], null, $p1Admin);
         $pdo->rollBack();
-        assertTrue($p1Plus && !$p1Again && abs($p1After - (475988.0 + (float)$p1Line['contractor_line_total'])) < 0.005 && $p1T('252107706')[0] === 475988.0,
-            'P1E-10 (D4): «+» counts the 311000016 line of #173 in the totals again (475,988.00 + ' . $p1Line['contractor_line_total'] . ' = ' . $p1After . '), a second «+» changes nothing; rolled back');
+        assertTrue($p1Plus && !$p1Again && abs($p1After - (600794.0 + (float)$p1Line['contractor_line_total'])) < 0.005 && $p1T('252107706')[0] === 600794.0,
+            'P1E-10 (D4): «+» counts the 311000016 line of #173 in the totals again (600,794.00 + ' . $p1Line['contractor_line_total'] . ' = ' . $p1After . '), a second «+» changes nothing; rolled back');
     }
     $p1Id = static fn(string $wn): int => (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL")->fetchColumn();
     $p1C = new CatalogRepository($pdo);
@@ -10237,6 +10237,13 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
     $p1Rm = $p1TE->ownerRemovedItems($p1W173, array_column($p1Rows173, null, 'id'));
     $p1Has07 = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W173} AND item_code = '306010004'")->fetchColumn();
     $p1L16 = $pdo->query("SELECT quantity, source_ref FROM wo_boq_items WHERE work_order_id = {$p1W16} AND item_code = '306010004'")->fetchAll(PDO::FETCH_ASSOC);
+    // D-173 (coordinator 2026-12-10): no S-01 on #173 — the material lines stay as they were (the signed statement governs), marked
+    $p1Mat = $pdo->query("SELECT item_code, quantity, notes FROM wo_boq_items WHERE work_order_id = {$p1W173} AND item_code IN ('304010202', '305020402', '305020102') ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+    $p1R06 = (float)$pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM wo_boq_items WHERE work_order_id = {$p1W16} AND item_code = '306010001'")->fetchColumn();
+    assertTrue(array_map(static fn(array $b): string => $b['item_code'] . '=' . (float)$b['quantity'], $p1Mat) === ['304010202=13050', '305020102=4', '305020402=32']
+        && count(array_filter($p1Mat, static fn(array $b): bool => str_contains((string)$b['notes'], 'يُعاد اشتقاقه من البيان الموقّع ص5–6'))) === 3
+        && abs($p1R06 - 910.8) < 0.0005,
+        'P1E-16 (D-173 / D-16): #173 material lines untouched by 072 (cable 304010202 = 13,050, terminations 32, joints 4), each marked for the signed statement; #16 306010001 = 910.8 from the engine (owner 0.6 × 1,518) (' . json_encode([array_map(static fn(array $b): array => [$b['item_code'], $b['quantity']], $p1Mat), $p1R06]) . ')');
     assertTrue(isset($p1Rm['306010004']) && $p1Has07 === 0 && $p1TE->boqSyncPlan($p1W173)['differs'] === false
         && array_map(static fn(array $t): float => (float)$t['length_m'], $p1Rows173) === [3639.0, 141.5, 42.0, 8.0]
         && count(array_filter($p1Rows173, static fn(array $t): bool => str_contains((string)$t['notes'], 'يُعاد اشتقاقه من البيان الموقّع ص5–6'))) === 4
