@@ -1163,9 +1163,20 @@ if ($routePath === '/contracts' && $method === 'GET') {
             ];
             $hubData['calcIn'] = $hubCalcIn;
             $hubData['calc'] = $hub->excavationCalc($hubCalcIn['lv'], $hubCalcIn['mv'], $hubCalcIn['len'], $hubCalcIn['layer'], $hubCalcIn['soil'], $hubCalcIn['year']);
+            $hubData['engineStages'] = $hub->engineStages();
             break;
         case 'cancelled':
             $hubData['rows'] = $hub->cancelledRows($hubQ);
+            break;
+        case 'ops':
+            $hubOpsF = ['src' => trim((string)($_GET['src'] ?? '')), 'volt' => trim((string)($_GET['volt'] ?? '')), 'arch' => trim((string)($_GET['arch'] ?? ''))];
+            $hubData['opsFilter'] = $hubOpsF;
+            $hubData['opsFacets'] = $hub->opsFacets();
+            $hubData['opsInOlap'] = $hub->opsInOlap();
+            $hubData['paged'] = \MiPro\ContractsHubRepository::paginate($hub->ops($hubQ, $hubOpsF['src'], $hubOpsF['volt'], $hubOpsF['arch']), $hubPage);
+            break;
+        case 'stations':
+            $hubData['rows'] = $hub->stations($hubQ);
             break;
     }
     $renderPage('contracts/index', ['pageTitle' => 'الكتالوج الهندسي الشامل — ' . $hubTabs[$hubTab][0]] + $hubData, 'contracts');
@@ -1200,6 +1211,14 @@ if ($routePath === '/catalog' && $method === 'GET') {
     $page = max(1, (int)($_GET['page'] ?? 1));
     $paged = $catalogRepo->listPaginated($q, $cat, $page, 50, $catStatus);
     $categories = $catalogRepo->getCategories();
+    // «الأسعار والمناطق» (owner's catalog v3, migration 082): a region column + the 20-region table of one item, display only
+    $catHub = new \MiPro\ContractsHubRepository($pdo);
+    $catRegions = $catHub->regions();
+    $catRegionNo = (int)($_GET['region'] ?? 0);
+    if (!isset($catRegions[$catRegionNo]) || $catRegionNo === 1) {
+        $catRegionNo = 0; // 1 = جدة = the catalog price already shown
+    }
+    $catPricesCode = trim((string)($_GET['prices'] ?? ''));
 
     $renderPage('catalog/index', [
         'pageTitle'    => 'كتالوج بنود العقد الموحد',
@@ -1212,7 +1231,13 @@ if ($routePath === '/catalog' && $method === 'GET') {
         'category'     => $cat,
         'catStatus'    => $catStatus,
         'statusCounts' => $catalogRepo->catalogStatusCounts($q, $cat),
-        'hubStats'     => (new \MiPro\ContractsHubRepository($pdo))->stats(),
+        'hubStats'     => $catHub->stats(),
+        'regions'      => $catRegions,
+        'regionNo'     => $catRegionNo,
+        'regionPrices' => $catRegionNo > 0 ? $catHub->regionPricesFor($paged['items'], $catRegionNo) : [],
+        'regionReady'  => $catHub->regionTableExists(),
+        'pricesCode'   => $catPricesCode,
+        'pricesTable'  => $catPricesCode !== '' ? $catHub->regionTable($catPricesCode) : null,
     ], 'catalog');
     exit;
 }

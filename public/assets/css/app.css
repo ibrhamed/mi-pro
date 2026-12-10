@@ -1613,3 +1613,5 @@ input[type="file"].input::file-selector-button {
 .hub-dist-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-dist-bar { display: block; height: 0.5rem; border-radius: 999px; background: var(--brand); min-width: 2px; }
 .hub-qty th { text-align: center; }
+.hub-mini { font-size: 0.74rem; font-weight: 600; }
+.hub-region-col { background: var(--surface-muted); }

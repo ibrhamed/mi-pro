@@ -7,7 +7,7 @@ use MiPro\Security;
 
 /**
  * «الكتالوج الهندسي الشامل» = section «العقود والأسعار والتحويل» (owner's page mi_pro_2021_2026_2.html, 2026-12-10).
- * Header stat tiles + the 10-tab bar (the owner's 9 tabs in his order + صرفيات SAP). /catalog, /material-links and /sap keep
+ * Header stat tiles + the 12-tab bar (the owner's 11 v3 tabs in his order + صرفيات SAP). /catalog, /material-links and /sap keep
  * their own URLs and pages (every form / import / edit action stays there); the other tabs are /contracts?tab=…
  * Reads $contractsTab (catalog|links|sap, the old pages) or $hubTab (a ContractsHubRepository::TABS key) and $hubStats.
  */
@@ -17,7 +17,7 @@ $hubCurrent = $hubTab ?? match ($contractsTab ?? 'catalog') {
     default => 'schedule',
 };
 $hubStats = $hubStats ?? [];
-$hubExportable = ['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'];
+$hubExportable = ['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'ops', 'stations', 'cancelled'];
 $hubSearch = trim((string)($q ?? $search ?? ''));
 ?>
 <div class="hub-head">

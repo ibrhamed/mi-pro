@@ -20,22 +20,28 @@ use PDO;
  */
 final class ContractsHubRepository
 {
-    public const OWNER_SOURCE = 'ملف المالك mi_pro_2021_2026_2.html';
+    public const OWNER_SOURCE = 'ملف المالك v3 mi_pro_2021_2026_3.html';
     public const OWNER_REFERENCE_FILE = 'docs/data/owner_catalog_reference_2026-12-10.json';
+    /** v3 registers (regions, ops, stations, engineStages) — read-only references, never fed to blockers / OLAP / /today */
+    public const OWNER_REGISTERS_FILE = 'docs/data/owner_catalog_v3_registers_2026-12-10.json';
+    /** migration 082: the 20-region prices (display / comparison only — pricing stays جدة = region 1) */
+    public const REGION_TABLE = 'ref_region_prices';
     public const PER_PAGE = 50;
 
-    /** tab key => [label, url] in the owner's order; schedule / links / sap stay on their own (old) URLs */
+    /** tab key => [label, url] in the owner's v3 order (11 tabs) + صرفيات SAP; schedule / links / sap stay on their old URLs */
     public const TABS = [
-        'schedule'  => ['بنود المقايسات (Schedule C)', '/catalog'],
-        'assemblies' => ['البنود التجميعية + BOM', '/contracts?tab=assemblies'],
-        'materials' => ['كتالوج المواد', '/contracts?tab=materials'],
-        'links'     => ['ربط المواد بالبنود', '/material-links'],
-        'codes'     => ['رموز المقاول ↔ الاستشاري', '/contracts?tab=codes'],
-        'lists'     => ['القوائم الرسمية', '/contracts?tab=lists'],
-        'qty'       => ['قاعدة الكميات (1–50 كابل)', '/contracts?tab=qty'],
-        'calc'      => ['الحاسبات والإحصائيات', '/contracts?tab=calc'],
-        'cancelled' => ['بنود ملغية 2026', '/contracts?tab=cancelled'],
-        'sap'       => ['صرفيات SAP', '/sap'],
+        'schedule'   => ['الأسعار والمناطق (Schedule C)', '/catalog'],
+        'assemblies' => ['البنود التجميعية (BOM)', '/contracts?tab=assemblies'],
+        'materials'  => ['المواد والمجموعات', '/contracts?tab=materials'],
+        'links'      => ['ربط المواد بالبنود', '/material-links'],
+        'codes'      => ['رموز المقاول ↔ الاستشاري', '/contracts?tab=codes'],
+        'lists'      => ['القوائم الرسمية', '/contracts?tab=lists'],
+        'qty'        => ['قاعدة الكميات والصيغ', '/contracts?tab=qty'],
+        'calc'       => ['الحاسبات ومحرك الإغلاق', '/contracts?tab=calc'],
+        'ops'        => ['العمليات والطوارئ', '/contracts?tab=ops'],
+        'stations'   => ['سجل المحطات', '/contracts?tab=stations'],
+        'cancelled'  => ['الملغية (2026)', '/contracts?tab=cancelled'],
+        'sap'        => ['صرفيات SAP', '/sap'],
     ];
 
     /** the contract of each price year used by the excavation calculator (CatalogRepository::CONTRACT_PRICE_YEARS) */
@@ -43,6 +49,9 @@ final class ContractsHubRepository
 
     /** @var array<string, mixed>|null */
     private static ?array $ownerRef = null;
+
+    /** @var array<string, mixed>|null */
+    private static ?array $ownerRegisters = null;
 
     public function __construct(private readonly PDO $pdo)
     {
@@ -62,6 +71,162 @@ final class ContractsHubRepository
             self::$ownerRef = is_array($data) ? $data : ['assemblies' => [], 'asmDetails' => [], 'orderTypes' => []];
         }
         return self::$ownerRef;
+    }
+
+    /** @return array<string, mixed> the v3 registers file (regions / ops / stations / engineStages) */
+    public static function ownerRegisters(): array
+    {
+        if (self::$ownerRegisters === null) {
+            $path = self::root() . '/' . self::OWNER_REGISTERS_FILE;
+            $data = is_file($path) ? json_decode((string)file_get_contents($path), true) : null;
+            self::$ownerRegisters = is_array($data) ? $data : ['regions' => [], 'ops' => [], 'stations' => [], 'engineStages' => []];
+        }
+        return self::$ownerRegisters;
+    }
+
+    // ---- 20-region prices (migration 082, ref_region_prices): display / comparison only ----
+
+    public function regionTableExists(): bool
+    {
+        static $exists = [];
+        $key = spl_object_id($this->pdo);
+        return $exists[$key] ??= (bool)$this->pdo->query("SHOW TABLES LIKE '" . self::REGION_TABLE . "'")->fetchColumn();
+    }
+
+    /** @return array<int, string> region_no => region (1 = جدة) */
+    public function regions(): array
+    {
+        if ($this->regionTableExists()) {
+            $out = [];
+            foreach ($this->pdo->query('SELECT DISTINCT region_no, region FROM ' . self::REGION_TABLE . ' ORDER BY region_no')->fetchAll() as $r) {
+                $out[(int)$r['region_no']] = (string)$r['region'];
+            }
+            if ($out !== []) {
+                return $out;
+            }
+        }
+        $out = [];
+        foreach (self::ownerRegisters()['regions'] ?? [] as $i => $name) {
+            $out[$i + 1] = (string)$name;
+        }
+        return $out;
+    }
+
+    /**
+     * Region prices of catalog rows: the 2026 contractor price by item_code and the 2021 consultant price by code_2021.
+     *
+     * @param list<array<string, mixed>> $items contract_items rows
+     * @return array<string, array{contractor_2026:?float, consultant_2021:?float}> by item_code
+     */
+    public function regionPricesFor(array $items, int $regionNo): array
+    {
+        if (!$this->regionTableExists() || $items === []) {
+            return [];
+        }
+        $codes26 = array_values(array_unique(array_map(static fn(array $i): string => (string)$i['item_code'], $items)));
+        $codes21 = array_values(array_unique(array_filter(array_map(static fn(array $i): string => trim((string)($i['code_2021'] ?? '')), $items))));
+        $fetch = function (string $kind, array $codes) use ($regionNo): array {
+            if ($codes === []) {
+                return [];
+            }
+            $in = implode(',', array_fill(0, count($codes), '?'));
+            $st = $this->pdo->prepare('SELECT code, price FROM ' . self::REGION_TABLE . " WHERE price_kind = ? AND region_no = ? AND code IN ({$in})");
+            $st->execute(array_merge([$kind, $regionNo], $codes));
+            $m = [];
+            foreach ($st->fetchAll() as $r) {
+                $m[(string)$r['code']] = (float)$r['price'];
+            }
+            return $m;
+        };
+        $p26 = $fetch('contractor_2026', $codes26);
+        $p21 = $fetch('consultant_2021', $codes21);
+        $out = [];
+        foreach ($items as $i) {
+            $c21 = trim((string)($i['code_2021'] ?? ''));
+            $out[(string)$i['item_code']] = ['contractor_2026' => $p26[(string)$i['item_code']] ?? null, 'consultant_2021' => $c21 !== '' ? ($p21[$c21] ?? null) : null];
+        }
+        return $out;
+    }
+
+    /**
+     * The 20-region table of one catalog item (2026 contractor by item_code, 2021 consultant by its code_2021), with the
+     * catalog (جدة) price for comparison. null = no such active item.
+     *
+     * @return array{item: array<string, mixed>, rows: list<array{no:int, region:string, contractor_2026:?float, consultant_2021:?float}>}|null
+     */
+    public function regionTable(string $itemCode): ?array
+    {
+        $st = $this->pdo->prepare('SELECT item_code, code_2021, description, unit, contractor_price, consultant_price_2021 FROM contract_items WHERE item_code = :c AND is_active = 1 LIMIT 1');
+        $st->execute([':c' => $itemCode]);
+        $item = $st->fetch();
+        if (!is_array($item)) {
+            return null;
+        }
+        $rows = [];
+        foreach ($this->regions() as $no => $name) {
+            $p = $this->regionPricesFor([$item], $no)[(string)$item['item_code']] ?? ['contractor_2026' => null, 'consultant_2021' => null];
+            $rows[] = ['no' => $no, 'region' => $name, 'contractor_2026' => $p['contractor_2026'], 'consultant_2021' => $p['consultant_2021']];
+        }
+        return ['item' => $item, 'rows' => $rows];
+    }
+
+    // ---- v3 registers: read-only references with their source ----
+
+    /** @return list<array<string, mixed>> the owner's operations / emergency register (EST / PDC), filtered */
+    public function ops(string $q = '', string $src = '', string $volt = '', string $arch = ''): array
+    {
+        return array_values(array_filter(self::ownerRegisters()['ops'] ?? [], static fn(array $o): bool =>
+            ($src === '' || (string)($o['src'] ?? '') === $src) && ($volt === '' || (string)($o['volt'] ?? '') === $volt)
+            && ($arch === '' || (string)($o['arch'] ?? '') === $arch)
+            && self::matches($q, (string)($o['wo'] ?? ''), (string)($o['mc'] ?? ''), (string)($o['cat'] ?? ''), (string)($o['st'] ?? ''))));
+    }
+
+    /** @return array<string, array<string, int>> counts by source / voltage / archive state (for the filters) */
+    public function opsFacets(): array
+    {
+        $f = ['src' => [], 'volt' => [], 'arch' => []];
+        foreach (self::ownerRegisters()['ops'] ?? [] as $o) {
+            foreach ($f as $k => $_) {
+                $v = (string)($o[$k] ?? '');
+                $f[$k][$v] = ($f[$k][$v] ?? 0) + 1;
+            }
+        }
+        foreach ($f as $k => $_) {
+            arsort($f[$k]);
+        }
+        return $f;
+    }
+
+    /** @return array<string, true> the ops order numbers that are also in olap_work_orders (shown, never linked into any counter) */
+    public function opsInOlap(): array
+    {
+        $nums = array_values(array_unique(array_filter(array_map(static fn(array $o): string => trim((string)($o['wo'] ?? '')), self::ownerRegisters()['ops'] ?? []))));
+        if ($nums === []) {
+            return [];
+        }
+        $out = [];
+        foreach (array_chunk($nums, 1000) as $chunk) {
+            $st = $this->pdo->prepare('SELECT DISTINCT wo_number FROM olap_work_orders WHERE wo_number IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+            $st->execute($chunk);
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $n) {
+                $out[(string)$n] = true;
+            }
+        }
+        return $out;
+    }
+
+    /** @return list<array<string, mixed>> the owner's stations register */
+    public function stations(string $q = ''): array
+    {
+        return array_values(array_filter(self::ownerRegisters()['stations'] ?? [], static fn(array $s): bool =>
+            self::matches($q, (string)($s['station'] ?? ''), (string)($s['notif'] ?? ''), (string)($s['work'] ?? ''), (string)($s['status'] ?? ''), (string)($s['cons'] ?? ''))));
+    }
+
+    /** @return list<array{engine:string, leader:string, count:int}> HORUS follow-up / closing stages (leader × engine) */
+    public function engineStages(): array
+    {
+        return array_map(static fn(array $e): array => ['engine' => (string)($e['engine'] ?? ''), 'leader' => (string)($e['leader'] ?? ''), 'count' => (int)($e['count'] ?? 0)],
+            self::ownerRegisters()['engineStages'] ?? []);
     }
 
     /** header tiles @return list<array{key:string, status?:string, label:string, value:int, source:string}> */
@@ -373,6 +538,42 @@ final class ContractsHubRepository
     public function export(string $tab, string $q = ''): ?array
     {
         switch ($tab) {
+            case 'regions':
+                $regions = $this->regions();
+                $rows = [array_merge(['البند 2026', 'كود 2021', 'الوصف', 'النوع'], array_values($regions))];
+                if ($this->regionTableExists()) {
+                    $items = $this->pdo->query('SELECT item_code, code_2021, description FROM contract_items WHERE is_active = 1 ORDER BY item_code')->fetchAll();
+                    $byKind = [];
+                    foreach ($this->pdo->query('SELECT price_kind, code, region_no, price FROM ' . self::REGION_TABLE)->fetchAll() as $r) {
+                        $byKind[(string)$r['price_kind']][(string)$r['code']][(int)$r['region_no']] = (float)$r['price'];
+                    }
+                    foreach ($items as $i) {
+                        $c21 = trim((string)($i['code_2021'] ?? ''));
+                        foreach (['contractor_2026' => [(string)$i['item_code'], 'مقاول 2026'], 'consultant_2021' => [$c21, 'استشاري 2021 (بكود 2021)']] as $kind => [$code, $label]) {
+                            if ($code === '' || !isset($byKind[$kind][$code]) || !self::matches($q, (string)$i['item_code'], $c21, (string)$i['description'])) {
+                                continue;
+                            }
+                            $line = [$i['item_code'], $c21, $i['description'], $label];
+                            foreach (array_keys($regions) as $no) {
+                                $line[] = $byKind[$kind][$code][$no] ?? null;
+                            }
+                            $rows[] = $line;
+                        }
+                    }
+                }
+                return ['name' => 'region_prices_v3', 'rows' => $rows];
+            case 'ops':
+                $rows = [['م', 'المصدر', 'التصنيف', 'الحالة', 'الجهد', 'رقم الإشعار', 'رقم الأمر', 'الأرشفة', 'المبلغ', 'المصدر']];
+                foreach ($this->ops($q) as $o) {
+                    $rows[] = [$o['sn'] ?? '', $o['src'] ?? '', $o['cat'] ?? '', $o['st'] ?? '', $o['volt'] ?? '', $o['mc'] ?? '', $o['wo'] ?? '', $o['arch'] ?? '', $o['amt'] ?? '', self::OWNER_SOURCE];
+                }
+                return ['name' => 'ops_register_v3', 'rows' => $rows];
+            case 'stations':
+                $rows = [['م', 'المحطة', 'الإشعار', 'SAP', 'UDS', 'الاستشاري', 'الحالة', 'التاريخ', 'المقايسة', 'العمل', 'المصدر']];
+                foreach ($this->stations($q) as $st) {
+                    $rows[] = [$st['sn'] ?? '', $st['station'] ?? '', $st['notif'] ?? '', $st['sap'] ?? '', $st['uds'] ?? '', $st['cons'] ?? '', $st['status'] ?? '', $st['date'] ?? '', $st['boq'] ?? '', $st['work'] ?? '', self::OWNER_SOURCE];
+                }
+                return ['name' => 'stations_v3', 'rows' => $rows];
             case 'assemblies':
                 $rows = [['رقم التجميعة', 'الوصف', 'ملاحظة', 'عدد سطور BOM', 'المصدر']];
                 foreach ($this->assemblyRows($q) as $r) {

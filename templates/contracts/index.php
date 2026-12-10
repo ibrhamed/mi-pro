@@ -231,7 +231,7 @@ case 'calc':
                     <label>سنة الأسعار<select class="input" name="year"><option value="2026"<?= (int)$calcIn['year'] === 2026 ? ' selected' : '' ?>>2026 (جدة)</option><option value="2021"<?= (int)$calcIn['year'] === 2021 ? ' selected' : '' ?>>2021</option></select></label>
                     <button type="submit" class="btn btn-primary btn-sm">احسب</button>
                 </form>
-                <p class="hub-note">نفس دوال تسعير الأوامر: <code>TrenchCalcEngine::accumulate</code> + <code>PricingService::resolveItemForOrder</code> على عقد <span class="num" dir="ltr"><?= Security::e($calc['contract'] ?? '') ?></span> — فمستحيل تختلف عن تسعير أمر بنفس المقطع. الحاسبة مش بتكتب أي حاجة.</p>
+                <p class="hub-note">نفس دوال تسعير الأوامر: <code>TrenchCalcEngine::accumulate</code> + <code>PricingService::resolveItemForOrder</code> على عقد <span class="num" dir="ltr"><?= Security::e($calc['contract'] ?? '') ?></span> — فمستحيل تختلف عن تسعير أمر بنفس المقطع. الحاسبة مش بتكتب أي حاجة. (حاسبة صفحة المالك v3 ما اتنقلتش لأنها بتسقط الكشط 306010004 في الشارع الرئيسي/الفرعي — المحرك بيحسبه (1 − العرض) × الطول.)</p>
                 <?php if (($calc['lines'] ?? []) === []): ?>
                     <p class="hub-note">مفيش بنود (حط عدد كابلات وطول أكبر من صفر).</p>
                 <?php else: ?>
@@ -273,7 +273,90 @@ case 'calc':
                 <p class="form-hint">المصدر: <code>olap_work_orders</code> (كل تقارير OLAP المستوردة)، و<code>olap_wo_types</code> للأسماء.</p>
             </div>
         </section>
+        <section class="card hub-card" id="hub-engine-stages" data-hub-engine-stages="<?= count($engineStages ?? []) ?>">
+            <div class="card-header"><h2 class="card-title">محرك الإغلاق: مراحل المتابعة والإغلاق (القائد × المحرك)</h2></div>
+            <p class="hub-note hub-note-warn">مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (سجل HORUS). <strong>مش متربط</strong> بحالات OLAP ولا بموانع الاعتماد ولا بعدّادات «عملي اليوم» — مفيش جدول ربط رسمي بين المجموعتين لسه.</p>
+            <div class="table-wrap"><table class="table table-compact">
+                <thead><tr><th>#</th><th>مرحلة المحرك</th><th>القائد</th><th>أوامر في ملف المالك</th></tr></thead>
+                <tbody>
+                <?php foreach (($engineStages ?? []) as $esI => $es): ?>
+                    <tr><td class="num"><?= $esI + 1 ?></td><td><?= Security::e($es['engine']) ?></td><td><?= Security::e($es['leader']) ?></td><td class="num"><?= number_format($es['count']) ?></td></tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table></div>
+        </section>
     </div>
+    <?php break;
+
+case 'ops':
+    $paged = $paged ?? ['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1];
+    $opsFilter = $opsFilter ?? ['src' => '', 'volt' => '', 'arch' => ''];
+    $opsInOlap = $opsInOlap ?? [];
+    $opsUrl = static fn(int $p): string => $hubUrl(['tab' => 'ops', 'q' => $q, 'src' => $opsFilter['src'], 'volt' => $opsFilter['volt'], 'arch' => $opsFilter['arch'], 'page' => $p]); ?>
+    <div class="card-header hub-panel-head">
+        <h2 class="card-title">العمليات والطوارئ (EST / PDC): <span class="num"><?= number_format((int)$paged['total']) ?></span> سجل</h2>
+        <form method="get" action="<?= Security::e(Helpers::url('/contracts')) ?>" class="hub-search" role="search">
+            <input type="hidden" name="tab" value="ops">
+            <input class="input" type="search" name="q" value="<?= Security::e($q) ?>" placeholder="رقم الأمر أو الإشعار أو التصنيف" aria-label="بحث">
+            <?php foreach (['src' => 'المصدر', 'volt' => 'الجهد', 'arch' => 'الأرشفة'] as $ofKey => $ofLabel): ?>
+                <select class="input" name="<?= $ofKey ?>" aria-label="<?= Security::e($ofLabel) ?>">
+                    <option value="">كل <?= Security::e($ofLabel) ?></option>
+                    <?php foreach (($opsFacets[$ofKey] ?? []) as $ofVal => $ofN): ?>
+                        <option value="<?= Security::e((string)$ofVal) ?>"<?= $opsFilter[$ofKey] === (string)$ofVal ? ' selected' : '' ?>><?= Security::e((string)$ofVal) ?> (<?= number_format($ofN) ?>)</option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endforeach; ?>
+            <button type="submit" class="btn btn-primary btn-sm">بحث</button>
+        </form>
+    </div>
+    <p class="hub-note hub-note-warn" data-hub-reference-only>مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>: سجل بلاغات وإشعارات صيانة (EST / PDC)، <strong>مش</strong> من أوامر الإنشاءات اللي في النظام — منه <span class="num" data-ops-in-olap><?= count($opsInOlap) ?></span> رقم أمر بس موجود في <code>olap_work_orders</code> (متعلّم ✓). مش داخل في الموانع ولا في حالات OLAP ولا في عدّادات «عملي اليوم».</p>
+    <div class="table-wrap"><table class="table table-compact">
+        <thead><tr><th>م</th><th>المصدر</th><th>التصنيف</th><th>الحالة</th><th>الجهد</th><th>رقم الإشعار</th><th>رقم الأمر</th><th>الأرشفة</th><th>المبلغ</th></tr></thead>
+        <tbody>
+        <?php foreach ($paged['rows'] as $o): $oWo = (string)($o['wo'] ?? ''); ?>
+            <tr>
+                <td class="num"><?= Security::e((string)($o['sn'] ?? '')) ?></td>
+                <td><?= Security::e((string)($o['src'] ?? '')) ?></td>
+                <td><?= Security::e((string)($o['cat'] ?? '')) ?></td>
+                <td><?= Security::e((string)($o['st'] ?? '')) ?></td>
+                <td><?= Security::e((string)($o['volt'] ?? '')) ?></td>
+                <td class="num" dir="ltr"><?= Security::e((string)($o['mc'] ?? '')) ?></td>
+                <td class="num" dir="ltr"><?= Security::e($oWo) ?><?= isset($opsInOlap[$oWo]) ? ' <span class="badge badge-neutral" title="الرقم موجود في olap_work_orders">✓ OLAP</span>' : '' ?></td>
+                <td><?= Security::e((string)($o['arch'] ?? '')) ?></td>
+                <td class="num"><?= (float)($o['amt'] ?? 0) > 0 ? Security::e(Helpers::formatMoney($o['amt'])) : '—' ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
+    <?php $pager($paged, $opsUrl);
+    break;
+
+case 'stations':
+    $rows = $rows ?? []; ?>
+    <div class="card-header hub-panel-head">
+        <h2 class="card-title">سجل المحطات: <span class="num"><?= count($rows) ?></span> محطة</h2>
+        <?php $searchForm('stations', $q, 'رقم المحطة أو الإشعار أو نوع العمل'); ?>
+    </div>
+    <p class="hub-note hub-note-warn" data-hub-reference-only>مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> — مفيش مقابل ليه في النظام، ومش داخل في أي حساب ولا مانع ولا عدّاد.</p>
+    <div class="table-wrap"><table class="table table-compact">
+        <thead><tr><th>م</th><th>المحطة</th><th>الإشعار</th><th>SAP</th><th>UDS</th><th>الاستشاري</th><th>الحالة</th><th>التاريخ</th><th>المقايسة</th><th>العمل</th></tr></thead>
+        <tbody>
+        <?php foreach ($rows as $st): ?>
+            <tr>
+                <td class="num"><?= Security::e((string)($st['sn'] ?? '')) ?></td>
+                <td class="num" dir="ltr"><strong><?= Security::e((string)($st['station'] ?? '')) ?></strong></td>
+                <td class="num" dir="ltr"><?= Security::e((string)($st['notif'] ?? '')) ?></td>
+                <td class="num" dir="ltr"><?= Security::e((string)($st['sap'] ?? '')) ?></td>
+                <td class="num" dir="ltr"><?= Security::e((string)($st['uds'] ?? '')) ?></td>
+                <td><?= Security::e((string)($st['cons'] ?? '')) ?></td>
+                <td><?= Security::e((string)($st['status'] ?? '')) ?></td>
+                <td class="num" dir="ltr"><?= Security::e((string)($st['date'] ?? '')) ?></td>
+                <td><?= Security::e((string)($st['boq'] ?? '')) ?></td>
+                <td><?= Security::e((string)($st['work'] ?? '')) ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
     <?php break;
 
 case 'cancelled':
