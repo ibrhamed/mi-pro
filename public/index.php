@@ -1111,20 +1111,65 @@ if ($routePath === '/material-links' && $method === 'GET') {
 if ($routePath === '/catalog' && $method === 'GET') {
     $q = trim((string)($_GET['q'] ?? ''));
     $cat = trim((string)($_GET['category'] ?? ''));
+    $catStatus = trim((string)($_GET['status'] ?? ''));
+    if (!isset(CatalogRepository::CATALOG_STATUSES[$catStatus])) {
+        $catStatus = '';
+    }
     $page = max(1, (int)($_GET['page'] ?? 1));
-    $paged = $catalogRepo->listPaginated($q, $cat, $page, 50);
+    $paged = $catalogRepo->listPaginated($q, $cat, $page, 50, $catStatus);
     $categories = $catalogRepo->getCategories();
 
     $renderPage('catalog/index', [
-        'pageTitle'  => 'كتالوج بنود العقد الموحد',
-        'items'      => $paged['items'],
-        'total'      => $paged['total'],
-        'page'       => $paged['page'],
-        'pages'      => $paged['pages'],
-        'categories' => $categories,
-        'search'     => $q,
-        'category'   => $cat,
+        'pageTitle'    => 'كتالوج بنود العقد الموحد',
+        'items'        => $paged['items'],
+        'total'        => $paged['total'],
+        'page'         => $paged['page'],
+        'pages'        => $paged['pages'],
+        'categories'   => $categories,
+        'search'       => $q,
+        'category'     => $cat,
+        'catStatus'    => $catStatus,
+        'statusCounts' => $catalogRepo->catalogStatusCounts($q, $cat),
     ], 'catalog');
+    exit;
+}
+
+// The catalog as CSV with the page's filters (search, category, status): both codes, both years' prices, the status
+if ($routePath === '/catalog/export' && $method === 'GET') {
+    $q = trim((string)($_GET['q'] ?? ''));
+    $cat = trim((string)($_GET['category'] ?? ''));
+    $catStatus = trim((string)($_GET['status'] ?? ''));
+    if (!isset(CatalogRepository::CATALOG_STATUSES[$catStatus])) {
+        $catStatus = '';
+    }
+    $rows = $catalogRepo->listFiltered($q, $cat, $catStatus);
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="mi-pro-catalog-' . date('Ymd-His') . '.csv"');
+    echo "\xEF\xBB\xBF";
+    $out = fopen('php://output', 'w');
+    if ($out !== false) {
+        fputcsv($out, ['كود 2026', 'كود 2021', 'الوصف', 'التصنيف', 'الوحدة', 'سعر المقاول 2026', 'سعر المقاول 2021', 'سعر الاستشاري 2026', 'سعر الاستشاري 2021', 'الحالة', 'الأنواع']);
+        // a missing price stays blank, never 0; stored values only (a blank 2021 consultant price is derived at pricing time)
+        $num = static fn($v): string => $v === null ? '' : number_format((float)$v, 2, '.', '');
+        foreach ($rows as $r) {
+            $st = CatalogRepository::catalogStatus($r);
+            $no2026 = $st === 'cancelled' || $st === 'only2021'; // a 2021 code has no 2026 price (resolvePriceForOrder)
+            fputcsv($out, [
+                (string)$r['item_code'],
+                (string)($r['code_2021'] ?? ''),
+                (string)$r['description'],
+                (string)$r['category'],
+                (string)$r['unit'],
+                $no2026 ? '' : $num($r['contractor_price'] ?? null),
+                $num($r['price_2021'] ?? null),
+                $no2026 ? '' : $num($r['consultant_price'] ?? null),
+                $num($r['consultant_price_2021'] ?? null),
+                CatalogRepository::CATALOG_STATUSES[$st],
+                (string)($r['wo_types'] ?? ''),
+            ]);
+        }
+        fclose($out);
+    }
     exit;
 }
 
