@@ -264,7 +264,9 @@ final class SmartSuggestionEngine
         'L3'   => '19 شهادة معتمدة + 252065378 (n=10، ملاءمة 9/10) — §3',
         'S-05' => 'نسبة S-05 القديمة (بلا مرجع: L4 مفيش قاعدة، 3 نقاط متعارضة) — §3',
         'P1'   => '19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4',
-        'P2'   => 'تصاريح المرفقات المقروءة (PERMITS: unique=) — مطابقة 14/16 أمر تدريب — §4',
+        // P2 (the count of Balady permits read from the documents) is out of every calculation since batch 20 (owner
+        // 2026-12-10, memory «permits-out-of-scope»; docs/CONFLICTS_LEDGER.md L-09) — kept as a source label only
+        'P2'   => 'تصاريح المرفقات المقروءة (PERMITS: unique=) — مطابقة 14/16 أمر تدريب — §4 — اتشالت من الحساب (الدفعة 20)',
         'M2'   => '19 شهادة معتمدة + 252065378 / 262089911 / 252107706 / 252113059 (موجب 4/4، سالب n=1) — §5',
         'D1'   => '19 شهادة معتمدة (7 أوامر عدادات: 5/7 بالظبط، و7/7 جوه سماحية المالك RN-019) — §6',
         'T2'   => '242139214 (قيد المراجعة، n=1): 305020405 = 6 لـ 30 م كابل 1×50 — §8',
@@ -336,7 +338,9 @@ final class SmartSuggestionEngine
      * Rule P1 (spec §4): the LV work permits 309010515 (2026: 308010515) from the order type and its trench surface.
      * MV-only types 0; LV types: no trench 1, earth / tiles 2, asphalt 4 (type 402 with asphalt 5, «استرشادية»).
      * NULL = P1 does not apply (430 / other types stay on Q-01; trench lines in the BOQ but no trench rows = surface
-     * unknown). P2 (the permits read from the documents) is applied by the caller and always wins.
+     * unknown). A guidance suggestion the user overrides: the quantity = the isolation / energising operations (owner
+     * RN-030 correction 02:08, 2026-12-07 — the certificates' 1–5). Batch 20: P2 (the count of Balady permits read from
+     * the documents) is removed — the Balady permits count in no calculation (owner 2026-12-10, L-09).
      *
      * @param array<int, array<string, mixed>> $calcRows
      * @param array<string, float|int> $boqCodes
@@ -1872,7 +1876,6 @@ final class SmartSuggestionEngine
         $crossingPipeM = 0.0;
         $labCertItems = [];
         $labCertVisual = [];
-        $uniquePermits = 0;
         foreach ($ocrResults as $o) {
             $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
             // Phase 1 (decision D2, 2026-12-10): the crossing pipes of a document with its text are read again with the current
@@ -1894,9 +1897,9 @@ final class SmartSuggestionEngine
                     if (str_ends_with($ctx, ' VISUAL')) {
                         $labCertVisual[$m[1]] = true;
                     }
-                } elseif (preg_match('/^PERMITS:\s*unique=(\d+)/', $ctx, $m)) {
-                    $uniquePermits += (int)$m[1];
                 }
+                // «PERMITS: unique=» (the Balady excavation permits read from the documents): read, never counted — batch 20,
+                // owner 2026-12-10 «permits-out-of-scope» (P2 removed from the calculation, docs/CONFLICTS_LEDGER.md L-09)
             }
         }
         if ($spFromOcr > 0) {
@@ -1914,21 +1917,16 @@ final class SmartSuggestionEngine
             $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (NXmP) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'C', '?tab=documents',
                 [], false, self::SO_CROSSING);
         }
-        // S-07: البند التعاقدي «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515).
-        // P2 first (the permits read from the documents win); else P1 from the type and the trench surface (spec §4).
+        // S-07: البند التعاقدي «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515). P1 from the type and the
+        // trench surface (spec §4) = a guidance suggestion the user overrides (quantity = isolation / energising operations,
+        // RN-030 02:08). Batch 20: the Balady permits read from the documents (P2) count in no calculation (owner 2026-12-10,
+        // L-09); a manual line / a Q-01 answer is never touched.
         $permitCode = $priceYear === 2021 ? '309010515' : '308010515';
-        if (($uniquePermits > 0 || $woType !== '') && $this->catalogRepo->findByCodeForYear($permitCode, $priceYear) !== null) {
-            if ($uniquePermits > 0) {
-                // تصاريح بلدي للحفر ليست بالضرورة تصاريح عمل SEC ← فئة C (تأكيد بشري عبر سؤال الموقع Q-01). Staged by
-                // auto-prepare as before on 402 / 430 / 441 / 460 only; on the other types a suggestion only.
-                $addCandidate($permitCode, (float)$uniquePermits, 'تصاريح مقروءة من المرفقات (S-07)', "تم رصد {$uniquePermits} تصريح فريد في مرفقات بلدي — تأكد أنها تصاريح عمل جهد منخفض صدرت وأُغلقت", 'ocr', 'S-07', 'C', '?tab=documents',
-                    self::supplementaryRule('P2', 'مقترحة', "عدد أطقم التصاريح المقروءة من المرفقات = {$uniquePermits} (بيغلب P1)"), false, self::SO_PERMITS);
-            } else {
-                $p1 = self::permitsExpected($woType, $trenchRows, $boqQtyByCode);
-                if ($p1 !== null && $p1['qty'] > 0) {
-                    $addCandidate($permitCode, $p1['qty'], 'تصاريح العمل حسب النوع وسطح الحفر (S-07 · P1)', 'تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر (أكّد من التصاريح المغلقة — Q-01)', 'rules', 'S-07',
-                        $p1['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule('P1', $p1['status'], $p1['formula']));
-                }
+        if ($woType !== '' && $this->catalogRepo->findByCodeForYear($permitCode, $priceYear) !== null) {
+            $p1 = self::permitsExpected($woType, $trenchRows, $boqQtyByCode);
+            if ($p1 !== null && $p1['qty'] > 0) {
+                $addCandidate($permitCode, $p1['qty'], 'تصاريح العمل حسب النوع وسطح الحفر (S-07 · P1)', 'تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01)', 'rules', 'S-07',
+                    $p1['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule('P1', $p1['status'], $p1['formula']));
             }
         }
         // Scanned Lab Certificate PDF direct extraction = Class B (verified document read)

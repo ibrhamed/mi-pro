@@ -178,14 +178,19 @@ final class SubmissionPackDataBuilder
                 'ok'     => !isset($warnByCode['V-22']) && !isset($warnByCode['V-24']) && ($materials !== [] || $boqItems !== []),
                 'detail' => isset($warnByCode['V-22']) ? 'فارق بين SP بالرسم وأطقم اللحام بالمستودع.' : 'موازنة الوصلات والنهايات سليمة.',
             ],
+            // batch 20 (owner 2026-12-10 «permits-out-of-scope»; docs/CONFLICTS_LEDGER.md:39 L-10 «وبند الحزمة يتشال منه شرط
+            // التصريح»): no Balady permit in the title or the ok / fail — V-11 / D-11B (the permit comparisons) are silenced;
+            // the item rests on the trench rows and D-11's non-permit branch (protected milling with no utility request)
             [
                 'num'    => 3,
-                'title'  => 'نوع الشارع الإسفلتي وعرض الكشط يطابق تصاريح بلدي (V-11)',
-                'ok'     => !isset($warnByCode['D-11']) && !isset($warnByCode['D-11B']) && !isset($warnByCode['V-11']) && !$asphaltUnverified,
+                'title'  => 'نوع الشارع الإسفلتي وعرض الكشط مثبتين بصفوف الحفر وطلب الجهة الخدمية (D-11)',
+                'ok'     => !isset($warnByCode['D-11']) && !$asphaltUnverified,
                 'detail' => $asphaltUnverified
                     ? 'ما اتراجعش: المقايسة فيها حفر إسفلت ' . $fmt($boqAsphaltM) . ' م وكشط / سفلتة ' . $fmt($boqMillingM2) . ' م²'
                         . ($noRows ? ' ومفيش صفوف حفر تثبتها' : '') . ($openMilling !== [] ? ' — علامات مفتوحة: ' . implode('، ', $openMilling) : '') . '.'
-                    : (($hasAsphalt || $boqAsphalt) ? 'تم التحقق من طبقة الشارع وعرض الكشط مقابل التصاريح.' : 'لا توجد حفريات إسفلتية في هذا الأمر.'),
+                    : (isset($warnByCode['D-11'])
+                        ? 'كشط شوارع مصانة من غير مرفق طلب الجهة الخدمية للكشط والزفلتة (D-11).'
+                        : (($hasAsphalt || $boqAsphalt) ? 'طبقة الشارع وعرض الكشط مثبتين بصفوف الحفر (ومرفق طلب الجهة الخدمية لو فيه كشط مصان).' : 'لا توجد حفريات إسفلتية في هذا الأمر.')),
             ],
             [
                 'num'    => 4,
@@ -230,8 +235,11 @@ final class SubmissionPackDataBuilder
             ];
         }
         return [
-            '1. بيان الأعمال المنفذة (عقد المقاول والاستشاري)',
-            '2. جدول حساب الكميات والحفريات (As-Built Take-Off)',
+            // owner 2026-12-05 «الكميات أولاً» (docs/CONFLICTS_LEDGER.md L-19, the decided part only — batch 20): the
+            // quantity calculation sheet comes before the statement of executed works; the place of 155 / the checklist
+            // stays open (L-19)
+            '1. جدول حساب الكميات والحفريات (As-Built Take-Off)',
+            '2. بيان الأعمال المنفذة (عقد المقاول والاستشاري)',
             '3. قائمة المواد وموازنة المستودع + كشف النهايات والسماحات',
             '4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)',
             '5. شهادات الاختبارات (VLF / PD / المختبر / SEC-08)',
