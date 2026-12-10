@@ -258,6 +258,15 @@
 #                «live واقف عمداً. الجاي: scripts\Deploy-Live.ps1 -Commit <sha>» (Deploy-Live starts it, /login 200).
 #            Do not run it while the test suite runs (both use the mi_pro_restore_verify / check / mipro_preapply schemas).
 #
+# G-2 (pre-apply, engine batches = every batch whose steps include recalc_all): before the steps of the dry run,
+#   scripts\exam_golden.php --compare runs the engine on the 23 approved HORUS packages on mipro_test (each order rolled
+#   back) against the baseline (scripts\lib\golden_compare.php GOLDEN_BASELINE_DEFAULT). It stops the batch (exit 1,
+#   nothing applied) ONLY when a certificate line that matched in the baseline no longer matches; order totals and new
+#   matches are report only (owner 2026-12-10: «المهم الإصلاح يغير النتايج إلى الصح»). Golden folder / held-out list
+#   missing = SKIP, written in the batch report. -Mode apply gets it through its pre-flight dry run (M1). It reads
+#   mipro_test as the last tests\run_tests.ps1 left it - do not run both at once.
+# G-1 is report only, inside recalc_all (its report: every changed line with its source_ref).
+#
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode dryrun [-Reasons <json file>]
 #        powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode apply -Confirm "APPLY-MI_PRO" -BatchCommit <sha> [-Reasons <json file>]
 #        (-HorusFile <review json>: batch 1 only)
@@ -869,6 +878,25 @@ try {
             throw "Money gate: order #$($mn.id) totals $got <> expected $($mn.totals). Nothing was applied."
         }
         $state.notes += "- gate money #$($mn.id) ($($mn.wo)): before the steps $got = expected $($mn.totals)"
+    }
+    # --- G-2 (engine batch = a batch with a recalc_all step): scripts\exam_golden.php --compare on mipro_test before the
+    #     steps. Stops the batch ONLY when a certificate line of the 23 approved HORUS packages that matched in the baseline
+    #     no longer matches (exit 5); totals / new matches are report only. Exit 9 = SKIP (inputs missing), logged + noted.
+    #     Dry run only: -Mode apply runs it through its pre-flight dry run (M1), before anything is written on live.
+    if ($Mode -eq 'dryrun' -and @($steps | Where-Object { $_.name -eq 'recalc_all' }).Count -gt 0) {
+        Write-Log '=== G-2 golden compare (scripts\exam_golden.php --compare on mipro_test, rolled back) ==='
+        $env:MIPRO_DB_NAME = 'mipro_test'
+        try { $g2 = Invoke-Logged $php @((Join-Path $root 'scripts\exam_golden.php'), '--compare') } finally { $env:MIPRO_DB_NAME = $targetDb }
+        $g2Line = "$($g2.Lines | Where-Object { $_ -match '^(G-2|SKIP G-2)' } | Select-Object -Last 1)"
+        if ($g2.Code -eq 9) {
+            $state.notes += "- G-2 golden compare: SKIP - $g2Line"
+        } elseif ($g2.Code -ne 0) {
+            $state.notes += "- **G-2 golden compare FAILED (exit $($g2.Code))**: $g2Line"
+            $state.result = "ABORTED: G-2 golden compare exit $($g2.Code) - nothing was applied"
+            throw "G-2: a certificate line that matched in the baseline no longer matches (or the exam failed, exit $($g2.Code)). Nothing was applied."
+        } else {
+            $state.notes += "- G-2 golden compare: OK - $g2Line"
+        }
     }
     Write-Log "=== (3..6) steps on $targetDb ==="
     $failedStep = $null

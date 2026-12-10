@@ -12,6 +12,8 @@
 #    change no data (idempotent on the applied state).
 # 3) Serves the app on 127.0.0.1:8086 against `mipro_test` (the live :8085 server is never touched).
 # 4) Runs EngineeringTestSuite then AcceptanceTestSuite with the test environment.
+# 5) G-2: scripts\exam_golden.php --compare on mipro_test - fails only when a baseline-matched certificate line of the 23
+#    approved HORUS packages no longer matches; SKIP (with the reason) when the golden folder / held-out list is missing.
 # Usage: powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 [-Suite engineering|acceptance|all]
 #        powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 -RefreshGolden -GoldenReason "after batch N (...)"
 param(
@@ -505,6 +507,21 @@ try {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL, Env:MIPRO_ENV, Env:MIPRO_UPLOADS_DIR -ErrorAction SilentlyContinue
 }
+# --- 5. G-2 after the suites: the engine on the 23 approved HORUS packages vs the baseline (scripts\exam_golden.php
+#        --compare, default baseline in scripts\lib\golden_compare.php). Fails ONLY when a certificate line that matched in
+#        the baseline no longer matches (exit 5); totals / new matches are report only. Exit 9 = SKIP (golden folder or
+#        held-out list missing: printed with the reason, counted neither as a pass nor as a failure). Each order runs in a
+#        rolled-back transaction on $testDb (checksum of every table before / after).
+Write-Log '=== G-2 golden compare (scripts\exam_golden.php --compare) ==='
+$env:MIPRO_DB_NAME = $testDb
+try {
+    $g2 = Invoke-Logged $php @((Join-Path $root 'scripts\exam_golden.php'), '--compare')
+} finally {
+    Remove-Item Env:MIPRO_DB_NAME -ErrorAction SilentlyContinue
+}
+if ($g2 -eq 9) { Write-Log '=== G-2 SKIP (inputs missing - see the reason above; not a pass) ===' }
+elseif ($g2 -eq 0) { Write-Log '=== G-2 EXIT 0 ===' }
+else { Write-Log "=== G-2 EXIT $g2 (FAILED) ==="; $failed++ }
 Write-Log "=== RUN EXIT $failed ==="
 $logWriter.Dispose()
 exit $failed
