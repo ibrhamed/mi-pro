@@ -12393,7 +12393,8 @@ assertTrue(is_string($b27bQ['detailed']['refused']) && str_contains($b27bQ['deta
 // transaction», the caller keeps its transaction) and outside one (its own, closed after); while a caller's transaction holds
 // the move, a second connection cannot lock the order row (innodb_lock_wait_timeout = 1 → lock wait timeout)
 $b27bM1 = ['nested' => null, 'nestedTx' => null, 'lockWait' => null, 'unnested' => null, 'unnestedTx' => null];
-$b27bPdo2 = \MiPro\Database::connect($config['db']);
+$b27bPdo2 = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $config['db']['host'], $config['db']['port'], $config['db']['name'], $config['db']['charset']),
+    $config['db']['user'], $config['db']['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);   // a SECOND connection (Database::connect is one shared PDO)
 $b27bPdo2->exec('SET SESSION innodb_lock_wait_timeout = 1');
 $pdo->beginTransaction();
 try {

@@ -171,3 +171,16 @@
 | **L7 (مفتوح)** | الـ scenario أو الـ apply بيضيف صف حفر من غير الفحص ده (`applyScenarioPreset`). برة نطاق 27b، ومحتاج متابعة | — |
 
 **دمج wip-b29-closeout (7178baf0، فيه 28b):** `ValidateSet` بقت فيها '27b' و'29'. في RuleRegistry، V-22 من b29 وV-23 من b27. ترتيب `$pendingSteps` بقى 085 ثم 086 ثم 084، و`$firstApplyOnClone` اتجمعوا. استشهادات سطور CONFLICTS_LEDGER سليمة.
+
+### 27b — إعادة مراجعة f452d0a6
+
+| البند | اتعمل إيه | الاختبار |
+|---|---|---|
+| M-A | صف «إضافة مسار جديد» بقى بيبدأ بـ `AUTO_NOTE_PREFIX`: «مستخرج آلياً من الكروكي — مسار: X — (AS) …» (`TrenchCalcEngine::routeNoted`، والاسم أقصاه 120 حرف). كده `isAutoExtracted` و`dedupeAutoRows` وHorusReviewImporter وعدّ الصفوف اليدوية شغالين صح. الشكل الغلط مش موجود في dump mi_pro (0 صف)، والكود ده لسه ما نزلش على live | B27-9b (`isAutoExtracted` = true، و manual_rows = 0) |
+| LOW 1 | تعليقات `$firstApplyOnClone` رجعت («085 / 086: remove after batch 29 is live»، «084: after batch 27b») | — |
+| LOW 2 | `WorkOrderRepository::lockedOrder` (public static) بقت الفحص الوحيد: OlapReportImporter وTrenchCalcEngine وCatalogRepository (نفس الشروط، مش أضيق). recalc_all فضل بالـ SQL، وعليه تعليق بيشاور على نسخة الـ PHP | B27-14 |
+| LOW 3 | اختبار سلوك M1: النقل جوه transaction بتاعة الـ caller مش بيرمي exception والـ transaction بتفضل مفتوحة، ووصلة تانية بـ `innodb_lock_wait_timeout = 1` بتاخد timeout على سطر الأمر. وبرة أي transaction النقل بيفتح transaction بتاعته ويقفلها | B27-14c |
+| LOW 4 | الشاشة بتعدّ مرة واحدة من غير تداخل: «منها N صف مدخل يدوي أو مستبعد من الحساب — هيتأرشفوا مع الاستبدال» | B27-14b |
+| LOW 5 | علم صريح `showFileName` (`Helpers::canSeeTech()`) بيتبعت للقالب | — |
+
+**الفلوس:** أرقام البوابة اللي فوق (`mipro_wt_b27q` و`mipro_test_b27gate`) جاية من dump قديم لـ mi_pro (#4 = 4,573,114.02، والقيمة على live = 6,173,404.77)، فما ينفعش تتعتمد. البوابة الحقيقية هي dry-run بتاع `apply_batch -Batch 27b` على dump جديد، والمنسّق هو اللي بيشغّلها.
