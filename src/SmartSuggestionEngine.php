@@ -1961,6 +1961,9 @@ final class SmartSuggestionEngine
         $labCertVisual = [];
         foreach ($ocrResults as $o) {
             $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
+            // S-14 (batch 27b, review L-4): the newest reading of each document governs — taken before its items are looked
+            // at, so a newer reading without boxes is never passed over for an older one with boxes
+            $sldDocRow[(int)($o['document_id'] ?? 0)] ??= (int)($o['id'] ?? 0);
             // Phase 1 (decision D2, 2026-12-10): the crossing pipes of a document with its text are read again with the current
             // rule (a label glued to Arabic text counts — #173 = 129 m); the stored CROSSING item is used only without a text
             $oText = (string)($o['extracted_text'] ?? '');
@@ -1988,7 +1991,7 @@ final class SmartSuggestionEngine
                 $sldBox = self::sldBoxFromContext($ctx);
                 $sldItem = $sldBox !== null ? self::sldBoxItem($sldBox) : null;
                 $sldDoc = (int)($o['document_id'] ?? 0);
-                if ($sldItem !== null && ($sldDocRow[$sldDoc] ??= (int)($o['id'] ?? 0)) === (int)($o['id'] ?? 0)) {
+                if ($sldItem !== null && $sldDocRow[$sldDoc] === (int)($o['id'] ?? 0)) {
                     $sldPerDoc[$sldDoc][$sldItem['code']]['n'] = ($sldPerDoc[$sldDoc][$sldItem['code']]['n'] ?? 0) + 1;
                     $sldPerDoc[$sldDoc][$sldItem['code']]['src'][] = 'المستند ' . $sldDoc . ($sldBox['ref'] !== '' ? ' ' . $sldBox['ref'] : '') . ': ' . $sldItem['why'] . ' + علامة × (جديد)';
                 }

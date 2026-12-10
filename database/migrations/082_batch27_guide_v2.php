@@ -189,6 +189,11 @@ $state = 'already';
 $pdo->beginTransaction();
 try {
     $before = $totalsAll();
+    // pre-gate (batch 27b, review L-3): #46 is the state 082 was written for (5,292.80 / 338.56) or already its target
+    if (($before[$woId] ?? null) !== M082_BEFORE && ($before[$woId] ?? null) !== M082_TARGET) {
+        throw new RuntimeException("#{$woId} = " . json_encode($before[$woId] ?? null) . ' is neither ' . json_encode(M082_BEFORE) . ' (before 082) nor '
+            . json_encode(M082_TARGET) . ' (after it): its rows / lines changed since — 082 refuses. Nothing written.');
+    }
     $linesBefore = $linesOf();
     $rowsBefore = $engine->listTrenchRows($woId);
 

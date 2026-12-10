@@ -295,6 +295,15 @@ final class Helpers
     }
 
     /**
+     * A length / quantity in meters for messages and notes (batch 27b, review L-1: the one helper behind OcrService,
+     * RulesEngine, TrenchCalcEngine and DrawingCompare): $decimals places, trailing zeros and a trailing point dropped.
+     */
+    public static function formatMeters(float $v, int $decimals = 2, string $thousands = ''): string
+    {
+        return rtrim(rtrim(number_format($v, $decimals, '.', $thousands), '0'), '.');
+    }
+
+    /**
      * One CSV row made safe against formula injection (review of 2dec90f2, LOW 1): a text cell that starts with = + - @ or a
      * tab / CR gets a leading «'» so a spreadsheet shows it as text and never runs it; numbers (and numeric text such as
      * «-3.00») are left as they are; null = ''. Used by every CSV export (/catalog/export, /contracts/export).

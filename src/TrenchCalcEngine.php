@@ -1390,53 +1390,213 @@ final class TrenchCalcEngine
         return ['lv' => $lv, 'mv' => $mv, 'source' => 'boq'];
     }
 
+    /** The user's choice when a drawing is moved onto an order that already has trench rows (coordinator 2026-12-10). */
+    public const MOVE_REPLACE = 'replace';
+    public const MOVE_ADD_ROUTE = 'add_route';
+
+    /** The refusal of a move on an approved / delivered order (plain Arabic, employee-facing). */
+    public const MOVE_LOCKED_MESSAGE = 'الأمر معتمد أو اتسلّم، فما ينفعش نغيّر جدول الحفر. افتح إصدار جديد الأول.';
+
+    /** The refusal of «إضافة مسار جديد» without the route's name. */
+    public const MOVE_NOTE_REQUIRED = 'اكتب اسم المسار الجديد (مثلاً: من المحطة لغرفة التفتيش) عشان نعرف إنه مسار تاني مش نفس المسار.';
+
+    /** The refusal of «إضافة مسار جديد» when this very drawing is on the order already (review L4b of 0f3f2b89). */
+    public const MOVE_SAME_DOC_ROUTE = 'المخطط ده متنقل على الأمر قبل كده، فما ينفعش يتضاف كمسار جديد. استخدم «استبدال» لو ده تعديل أو نفس الملف اترفع تاني.';
+
+    /** The refusal of «استبدال» when the drawing's lengths do not pass the cable check (review M2 of 0f3f2b89). */
+    public const MOVE_REPLACE_REJECTED = 'الاستبدال اتلغى وما اتأرشفش أي حاجة: أطوال المخطط ده مش مقبولة كلها (أطول من الكابل المسحوب أو مفيش أطوال). راجع المخطط الأول.';
+
+    /** The longest route name kept (review L3 of 0f3f2b89). */
+    public const ROUTE_NOTE_MAX = 120;
+
     /**
-     * P0-1: the single entry point for pushing sketch-extracted rows into the trench table.
-     * Idempotent: a segment already present (same source tag, or an identical legacy auto row) is skipped.
-     * Implausible lengths (longer than the cable pulled) are NOT inserted; they are returned for human review.
+     * The existing trench rows and the length a move would bring (the choice screen «الموجود: X م · المخطط الجديد: Y م»).
+     * Every row of the order counts, the ones excluded from the calculation too (re-including them later would add
+     * them); `manual_rows` = typed by hand (not from a drawing), `excluded_rows` = left out of the calculation — both get
+     * archived by «استبدال» (review M3 of 0f3f2b89); `manual_or_excluded_rows` = the rows that are either (counted once,
+     * the screen's number — re-review LOW 4 of f452d0a6); `same_doc_rows` = rows from this very document ($docId).
+     *
+     * @param array<int, array<string, mixed>> $newRows rows from OcrService::suggestTrenchRows()
+     * @return array{existing_rows: int, existing_m: float, new_m: float, manual_rows: int, excluded_rows: int, same_doc_rows: int, manual_or_excluded_rows: int}
+     */
+    public function moveSummary(int $workOrderId, array $newRows, ?int $docId = null): array
+    {
+        $st = $this->pdo->prepare('SELECT COUNT(*), COALESCE(SUM(length_m), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(notes, \'\') NOT LIKE :auto THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN calc_excluded = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN notes LIKE :doc THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(notes, \'\') NOT LIKE :auto2 OR calc_excluded = 1 THEN 1 ELSE 0 END), 0)
+            FROM wo_trench_rows WHERE work_order_id = :wo');
+        $st->execute([':wo' => $workOrderId, ':auto' => self::AUTO_NOTE_PREFIX . '%', ':auto2' => self::AUTO_NOTE_PREFIX . '%',
+            ':doc' => $docId !== null ? '%[sketch:doc' . $docId . '#%' : '%[sketch:doc-none#%']);
+        [$n, $len, $manual, $excluded, $same, $either] = $st->fetch(PDO::FETCH_NUM) ?: [0, 0, 0, 0, 0, 0];
+        return ['existing_rows' => (int)$n, 'existing_m' => round((float)$len, 2),
+            'new_m' => round(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $newRows)), 2),
+            'manual_rows' => (int)$manual, 'excluded_rows' => (int)$excluded, 'same_doc_rows' => (int)$same, 'manual_or_excluded_rows' => (int)$either];
+    }
+
+    /** Approved / delivered order: the shared test (WorkOrderRepository::lockedOrder, review L4a of 0f3f2b89 / f452d0a6). */
+    public function isApprovedOrDelivered(int $workOrderId): bool
+    {
+        return WorkOrderRepository::lockedOrder($this->pdo, $workOrderId);
+    }
+
+    /**
+     * The note of a row moved as «إضافة مسار جديد»: AUTO_NOTE_PREFIX stays FIRST (isAutoExtracted, HorusReviewImporter,
+     * dedupeAutoRows and moveSummary's manual count read it), then the route's name, then the rest —
+     * «مستخرج آلياً من الكروكي — مسار: <X> — (AS) …» (re-review M-A of f452d0a6; L3 of 0f3f2b89: the name near the start).
+     */
+    public static function routeNoted(string $note, string $routeNote): string
+    {
+        $note = trim($note);
+        $rest = str_starts_with($note, self::AUTO_NOTE_PREFIX) ? trim(substr($note, strlen(self::AUTO_NOTE_PREFIX))) : $note;
+        return self::AUTO_NOTE_PREFIX . ' — مسار: ' . self::cleanRouteNote($routeNote) . ($rest !== '' ? ' — ' . $rest : '');
+    }
+
+    /**
+     * The route's name as kept: one line, at most ROUTE_NOTE_MAX characters (review L3 of 0f3f2b89), with no square
+     * brackets — a typed «[sketch:doc…]» can never pass for a source tag (autoRowKey / same_doc_rows; re-review LOW 4 of
+     * ea02f058).
+     */
+    public static function cleanRouteNote(string $note): string
+    {
+        $note = str_replace(['[', ']'], '', $note);
+        return trim(Helpers::strSub(trim((string)preg_replace('/\s+/u', ' ', $note)), 0, self::ROUTE_NOTE_MAX));
+    }
+
+    /**
+     * P0-1: the single entry point for pushing sketch-extracted rows into the trench table. Implausible lengths (longer
+     * than the cable pulled) are NOT inserted; they are returned for human review.
      *
      * Refused (nothing written, `refused` = the Arabic message) when the order already has detailed trench segments from
      * a drawing (detailedSegmentCount): the sketch totals are the same lengths again (order 172, 2026-12-08 19:22 —
      * owner: «Not intended — archive», migration 031).
      *
+     * The user decides (coordinator 2026-12-10, replacing every guess of «same drawing?» from names or document ids —
+     * batch 27b review of 5458ceec): an order with NO trench rows takes the move as it is. An order WITH trench rows (the
+     * ones excluded from the calculation too) never gets rows on its own: with no $choice nothing is written and
+     * `needs_choice` = moveSummary (the choice screen). MOVE_REPLACE archives ALL its trench rows (the user-archive path
+     * like the UI delete: archived_by + reason «استُبدل بمخطط <المستند> بقرار <المستخدم>») then inserts the new rows — a
+     * revision or a re-upload of the same drawing; it is refused, with nothing archived, when a length is rejected or no
+     * row would be added (review M2 of 0f3f2b89). MOVE_ADD_ROUTE needs the route's name ($routeNote, refused when empty;
+     * it leads the note, capped at ROUTE_NOTE_MAX) and is refused when rows of this very document are on the order
+     * already (L4b: exact, by the source tag). Both refused on an approved / delivered order. One transaction that first
+     * locks the order row (SELECT … FOR UPDATE, as trench/save) and reads the rows after the lock, so two moves at once
+     * cannot both add (review M1 of 0f3f2b89). The audit row (X, Y, the choice, the note, the document) is written by
+     * the caller.
+     *
      * @param array<int, array<string, mixed>> $rows rows from OcrService::suggestTrenchRows()
-     * @return array{added: int, duplicates: int, implausible: array<int, string>, refused: ?string}
+     * @return array{added: int, duplicates: int, implausible: array<int, string>, refused: ?string, needs_choice: ?array, archived: int, choice: ?string, existing_m: float, new_m: float}
      */
-    public function addExtractedRows(int $workOrderId, array $rows, ?int $docId): array
+    public function addExtractedRows(int $workOrderId, array $rows, ?int $docId, ?string $choice = null, string $routeNote = '', ?int $userId = null,
+        string $docName = '', string $userName = ''): array
     {
-        $detailed = $this->detailedSegmentCount($workOrderId);
-        if ($detailed > 0) {
-            return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId))];
+        $out = ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => null, 'needs_choice' => null, 'archived' => 0, 'choice' => null,
+            'existing_m' => 0.0, 'new_m' => 0.0];
+        $routeNote = self::cleanRouteNote($routeNote);
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
         }
-        // Tags of already-inserted segments, plus (only) the fingerprints of untagged legacy auto rows,
-        // so a sketch pushed before P0-1 is not pushed a second time. Rows of this batch are matched by tag only.
-        $existingKeys = [];
-        foreach ($this->listTrenchRows($workOrderId) as $ex) {
-            if (self::isAutoExtracted($ex)) {
-                $existingKeys[self::autoRowKey($ex)] = true;
+        $stop = function (array $res) use ($ownTx): array {   // a refusal / the choice: nothing written, the lock let go
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
             }
+            return $res;
+        };
+        try {
+            $this->pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $workOrderId]);
+            $sum = $this->moveSummary($workOrderId, $rows, $docId);   // read AFTER the lock
+            $out['existing_m'] = $sum['existing_m'];
+            $out['new_m'] = $sum['new_m'];
+            $detailed = $this->detailedSegmentCount($workOrderId);
+            if ($detailed > 0) {
+                return $stop(['refused' => self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId))] + $out);
+            }
+            if ($this->isApprovedOrDelivered($workOrderId)) {
+                return $stop(['refused' => self::MOVE_LOCKED_MESSAGE] + $out);
+            }
+            if ($sum['existing_rows'] > 0) {
+                if ($choice === null || $choice === '') {
+                    return $stop(['needs_choice' => $sum] + $out);
+                }
+                if ($choice !== self::MOVE_REPLACE && $choice !== self::MOVE_ADD_ROUTE) {
+                    return $stop(['refused' => 'اختار «استبدال» أو «إضافة مسار جديد».'] + $out);
+                }
+                if ($choice === self::MOVE_ADD_ROUTE && $routeNote === '') {
+                    return $stop(['refused' => self::MOVE_NOTE_REQUIRED] + $out);
+                }
+                if ($choice === self::MOVE_ADD_ROUTE && $sum['same_doc_rows'] > 0) {
+                    return $stop(['refused' => self::MOVE_SAME_DOC_ROUTE] + $out);
+                }
+            } else {
+                $choice = null;   // nothing on the order: a normal move
+            }
+            $out['choice'] = $choice;
+
+            // the plan first (tags, the cable check) — nothing is archived before the new lengths pass (M2)
+            $existingKeys = [];
+            if ($choice !== self::MOVE_REPLACE) {   // after a replace nothing is left; a new route never matches another route's row
+                foreach ($this->listTrenchRows($workOrderId) as $ex) {
+                    if (self::isAutoExtracted($ex) && preg_match('/\[sketch:[^\]]+\]/u', (string)($ex['notes'] ?? ''), $tm) === 1) {
+                        $existingKeys[$tm[0]] = true;
+                    }
+                }
+            }
+            $pull = $this->cablePullTotals($workOrderId);
+            $plan = [];
+            foreach (array_values($rows) as $i => $row) {
+                $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
+                $tag = self::sourceTag($docId, $i + 1, $surface);
+                if (isset($existingKeys[$tag])) {
+                    $out['duplicates']++;
+                    continue;
+                }
+                if (!self::isPlausibleExtractedLength($row, $pull)) {
+                    $out['implausible'][] = sprintf('%s %sم (الكابل %s: منخفض %.0fم / متوسط %.0fم)', $surface, self::fmtLength((float)$row['length_m']), $pull['source'] === 'sap' ? 'المصروف في SAP' : 'المسحوب في المقايسة', $pull['lv'], $pull['mv']);
+                    continue;
+                }
+                $existingKeys[$tag] = true;
+                $plan[] = [$row, $tag];
+            }
+            if ($choice === self::MOVE_REPLACE && ($plan === [] || $out['implausible'] !== [])) {
+                return $stop(['refused' => self::MOVE_REPLACE_REJECTED, 'choice' => null] + $out);
+            }
+
+            if ($choice === self::MOVE_REPLACE) {
+                $reason = Helpers::strSub('استُبدل بمخطط ' . ($docName !== '' ? '«' . $docName . '»' : 'جديد') . ' بقرار ' . ($userName !== '' ? $userName : 'المستخدم'), 0, 500);
+                $ids = $this->pdo->prepare('SELECT id FROM wo_trench_rows WHERE work_order_id = :wo ORDER BY id');
+                $ids->execute([':wo' => $workOrderId]);
+                foreach ($ids->fetchAll(PDO::FETCH_COLUMN) as $rid) {
+                    if ($this->archiveTrenchRow($workOrderId, (int)$rid, $reason, $userId) !== null) {   // the user path (L2)
+                        $out['archived']++;
+                    }
+                }
+            }
+            foreach ($plan as [$row, $tag]) {
+                $note = trim((string)($row['notes'] ?? ''));
+                if ($choice === self::MOVE_ADD_ROUTE) {
+                    $note = self::routeNoted($note, $routeNote);
+                }
+                $row['notes'] = Helpers::strSub($note, 0, 299 - mb_strlen($tag)) . ' ' . $tag;   // notes = varchar(300), the tag kept whole
+                $this->addTrenchRow($workOrderId, $row);
+                $out['added']++;
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
         }
-        $pull = $this->cablePullTotals($workOrderId);
-        $added = 0;
-        $dups = 0;
-        $implausible = [];
-        foreach (array_values($rows) as $i => $row) {
-            $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
-            $tag = self::sourceTag($docId, $i + 1, $surface);
-            if (isset($existingKeys[$tag]) || isset($existingKeys['fp:' . self::rowFingerprint($row)])) {
-                $dups++;
-                continue;
-            }
-            if (!self::isPlausibleExtractedLength($row, $pull)) {
-                $implausible[] = sprintf('%s %sم (الكابل %s: منخفض %.0fم / متوسط %.0fم)', $surface, rtrim(rtrim(number_format((float)$row['length_m'], 2, '.', ''), '0'), '.'), $pull['source'] === 'sap' ? 'المصروف في SAP' : 'المسحوب في المقايسة', $pull['lv'], $pull['mv']);
-                continue;
-            }
-            $row['notes'] = trim((string)($row['notes'] ?? '')) . ' ' . $tag;
-            $this->addTrenchRow($workOrderId, $row);
-            $existingKeys[$tag] = true;
-            $added++;
-        }
-        return ['added' => $added, 'duplicates' => $dups, 'implausible' => $implausible, 'refused' => null];
+        return $out;
+    }
+
+    private static function fmtLength(float $v): string
+    {
+        return Helpers::formatMeters($v);
     }
 
     /**

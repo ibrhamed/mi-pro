@@ -847,13 +847,7 @@ final class OlapReportImporter
      */
     private function isLockedOrder(array $order): bool
     {
-        if ((string)($order['status'] ?? '') === 'approved') {
-            return true;
-        }
-        $st = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
-            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
-        $st->execute([':a' => (int)$order['id'], ':b' => (int)$order['id']]);
-        return (int)$st->fetchColumn() > 0;
+        return WorkOrderRepository::lockedOrder($this->pdo, (int)$order['id'], (string)($order['status'] ?? ''));   // the one shared test
     }
 
     /**
