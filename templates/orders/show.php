@@ -36,77 +36,7 @@ use MiPro\TrenchCalcEngine;
 /** @var array<int, array{name:string,requirement:string,status:string,class:string}> $readinessGate */
 /** @var string $activeTab */
 
-$smartSuggestions      = $smartSuggestions ?? [];
-$reverseMatSuggestions = $reverseMatSuggestions ?? [];
-$returnMatSuggestions  = $returnMatSuggestions ?? [];
-$siteQuestionsCatalog  = $siteQuestionsCatalog ?? [];
-$pendingProposals      = $pendingProposals ?? [];
-$cableAllowances       = $cableAllowances ?? ['lv_ends_m' => 0, 'mv_ends_m' => 0, 'sp_m' => 0, 'total_allowance_m' => 0, 'sp_count' => 0, 'mv_500_ends' => 0, 'lv_joints' => 0];
-$approvalAuthority     = $approvalAuthority ?? null;
-// decision D4 (review M4): a line out of the totals (panel 13a) is not in the review queue
-$unverifiedBoqItems = array_values(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'
-    && !CalculationEngine::isExcludedFromTotal($bi)));
-$previewDocUrl = '';
-$previewDocName = '';
-foreach ($documents as $d) {
-    if (DocumentRepository::previewMime((string)$d['original_name']) !== null) {
-        $previewDocUrl = Helpers::url('/orders/' . (int)$order['id'] . '/documents/' . (int)$d['id'] . '/view');
-        $previewDocName = (string)$d['original_name'];
-        break;
-    }
-}
-
-$orderId = (int)$order['id'];
-$currentStatus = (string)$order['status'];
-$isLocked = ($currentStatus === 'approved');
-$versionNo = (int)($order['version_no'] ?? 1);
-$readinessScore = (int)($order['readiness_score'] ?? 0);
-$contractorTotal = (float)($order['contractor_total'] ?? 0);
-$consultantTotal = (float)($order['consultant_total'] ?? 0);
-$diffAmount = round($contractorTotal - $consultantTotal, 2);
-
-$errorCount = 0;
-$warnCount = 0;
-foreach ($warnings as $w) {
-    if ($w['severity'] === 'error') {
-        $errorCount++;
-    } elseif ($w['severity'] === 'warning') {
-        $warnCount++;
-    }
-}
-
-$scoreClass = $readinessScore >= 85 ? 'score-high' : ($readinessScore >= 55 ? 'score-mid' : 'score-low');
-$donutCircumference = 2 * M_PI * 30; // r=30 -> 188.495
-$donutDash = round(($readinessScore / 100) * $donutCircumference, 1);
-
-$siteQuestions = TrenchCalcEngine::siteQuestions();
-$answeredSiteCount = count($siteAnswers);
-$totalSiteCount = count($siteQuestions);
-
-// RN-061 §5 (review H2 / M1): $rn061Markers comes from OrderFrameChecks (public/index.php); this partial only gives the
-// empty default — no check is computed in a template
-require __DIR__ . '/partials/frame_checks.php';
-
-// tabs follow the work order (owner 2026-12-08): sources → quantities → statements → exceptions → the output forms
-$missing155 = count(array_filter($pre155Audit ?? [], static fn(array $c): bool => !empty($c['applicable']) && empty($c['ready'])));
-// AG-5: ONE blocker count for every screen of the order (tab badge, alerts card, readiness box, frame footer, status label)
-$blockerCount    = RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, is_array($frameChecks ?? null) ? $frameChecks : null);
-$approveBlockers = $blockerCount['total'];
-$statusBlockers  = $isLocked ? null : $approveBlockers; // read by the frame header too
-$statusMeta      = Helpers::statusMeta($currentStatus, $statusBlockers);
-$tabs = [
-    'documents'   => ['title' => 'المستندات', 'count' => count($documents)],
-    'quantities'  => ['title' => 'الحفريات', 'count' => count($trenchRows) + count($qtyRows)],
-    'boq'         => ['title' => 'المقايسة', 'count' => count($boqItems)],
-    'materials'   => ['title' => 'موازنة المواد', 'count' => count($materials) + count($sapMatched)],
-    'review'      => ['title' => 'المراجعة', 'count' => $approveBlockers], // AG-5: the same blocker count as the readiness box / «اعتمد»
-    // owner 2026-12-08: «شهادة المقايسة» merged into «المقايسة» (its OLAP row + «طباعة الشهادة» live in tabs/boq.php)
-    'form155'     => ['title' => 'نموذج 155', 'count' => $missing155 > 0 ? $missing155 : null], // missing documents only
-    'log'         => ['title' => 'التسليم والسجل', 'count' => null],
-];
-$unansweredSiteCount = $blockerCount['questions'];
-$packageOrder = $packageOrder ?? [];
-$prePrintChecks = $prePrintChecks ?? [];
+require __DIR__ . '/partials/order_context.php'; // the shared view data (also used by the lazy parts)
 ?>
 
 <?php
@@ -126,10 +56,10 @@ $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
         </span>
         <div class="oh-totals">
             <?php if ($hdrPriced): ?>
-                <span class="oh-total">المقاول <strong class="num" data-hdr-num="contractor"><?= Security::e(number_format($contractorTotal, 2)) ?></strong></span>
+                <span class="oh-total">المقاول <strong class="num" data-hdr-num="contractor"><?= Security::e(number_format($contractorTotal, 2)) ?></strong> <span class="oh-unit">ر.س</span></span>
             <?php endif; ?>
-            <span class="oh-total">الاستشاري: <strong data-consultant><?= Security::e($hdrConsultant ?: '—') ?></strong><?php if ($hdrPriced): ?> <strong class="num" data-hdr-num="consultant"><?= Security::e(number_format($consultantTotal, 2)) ?></strong><?php endif; ?></span>
-            <?php if ($hdrPriced): ?><span class="oh-unit">ر.س</span><?php else: ?><span class="oh-unit">المقايسة لسه ما اتسعّرتش</span><?php endif; ?>
+            <span class="oh-total">الاستشاري: <strong data-consultant><?= Security::e($hdrConsultant ?: '—') ?></strong><?php if ($hdrPriced): ?> <strong class="num" data-hdr-num="consultant"><?= Security::e(number_format($consultantTotal, 2)) ?></strong> <span class="oh-unit">ر.س</span><?php endif; ?></span>
+            <?php if (!$hdrPriced): ?><span class="oh-unit">المقايسة لسه ما اتسعّرتش</span><?php endif; ?>
         </div>
     </div>
     <div class="oh-row oh-row-2">
@@ -138,18 +68,72 @@ $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
     </div>
 </header>
 
-<section class="card">
-    <nav class="tabs-nav" aria-label="أقسام أمر العمل">
-        <?php foreach ($tabs as $key => $tab): ?>
-            <a
-                class="tab-link <?= $activeTab === $key ? 'is-active' : '' ?>"
-                href="<?= Security::e(Helpers::url('/orders/' . $orderId) . '?tab=' . $key) ?>"
-            >
-                <?= Security::e($tab['title']) ?>
-                <?php if ($tab['count'] !== null): ?><span class="tab-count num"><?= Security::e($tab['count']) ?></span><?php endif; ?>
-            </a>
-        <?php endforeach; ?>
-    </nav>
+<?php
+// the order page as a 4-step wizard (owner design 2026-12-10, spec §5): free navigation — no step is ever disabled; the
+// only lock stays «اعتمد» (step 4, existing rules). Every old ?tab= value is a sub-tab of one step (one place per item).
+$wzSub = [
+    'documents'  => 'المستندات',
+    'materials'  => 'موازنة المواد',
+    'quantities' => 'قراءة المخطط وجدول الحصر',
+    'compare'    => 'المطابقة الثلاثية',
+    'boq'        => 'المقايسة',
+    'review'     => 'المراجعة',
+    'form155'    => 'نموذج 155',
+    'log'        => 'التسليم والسجل',
+];
+$wzCount = [
+    'documents'  => $tabs['documents']['count'],
+    'materials'  => $tabs['materials']['count'],
+    'quantities' => $tabs['quantities']['count'],
+    'compare'    => null,
+    'boq'        => $tabs['boq']['count'],
+    'review'     => $tabs['review']['count'],
+    'form155'    => $tabs['form155']['count'],
+    'log'        => null,
+];
+$wfDone = [];
+foreach ($workflowSteps ?? [] as $wf) {
+    $wfDone[(int)$wf['num']] = ($wf['state'] ?? '') === 'done';
+}
+$wzSteps = [
+    1 => ['title' => 'الهوية والحزمة', 'hint' => 'المستندات وبيانات الأمر', 'tabs' => ['documents'], 'done' => !empty($wfDone[1])],
+    2 => ['title' => 'المواد والرسم', 'hint' => 'المواد · المخطط والحصر · المطابقة', 'tabs' => ['materials', 'quantities', 'compare'], 'done' => !empty($wfDone[3])],
+    3 => ['title' => 'المقايسة والكميات', 'hint' => 'بيان الأعمال والأسعار', 'tabs' => ['boq'], 'done' => !empty($wfDone[4])],
+    4 => ['title' => 'بوابة 155 والتصدير', 'hint' => 'المراجعة · 155 · التسليم', 'tabs' => ['review', 'form155', 'log'], 'done' => $isLocked],
+];
+$wzOrder = array_merge(...array_map(static fn(array $st): array => $st['tabs'], array_values($wzSteps)));
+$wzCur = 1;
+foreach ($wzSteps as $n => $st) {
+    if (in_array($activeTab, $st['tabs'], true)) {
+        $wzCur = $n;
+    }
+}
+$wzUrl = static fn(string $tab): string => Helpers::url('/orders/' . $orderId) . '?tab=' . $tab;
+$wzPos = (int)array_search($activeTab, $wzOrder, true);
+$wzPrev = $wzPos > 0 ? $wzOrder[$wzPos - 1] : null;
+$wzNext = $wzPos < count($wzOrder) - 1 ? $wzOrder[$wzPos + 1] : null;
+?>
+<nav class="wz-stepper no-print" aria-label="خطوات إعداد المقايسة">
+    <?php foreach ($wzSteps as $n => $st): ?>
+        <?php $wzState = $n === $wzCur ? 'is-current' : ($st['done'] ? 'is-done' : 'is-pending'); ?>
+        <a class="wz-step <?= $wzState ?><?= $st['done'] ? ' has-done' : '' ?>" href="<?= Security::e($wzUrl($st['tabs'][0])) ?>"<?= $n === $wzCur ? ' aria-current="step"' : '' ?>>
+            <span class="wz-dot num"><?= $st['done'] ? '✓' : $n ?></span>
+            <span class="wz-txt"><strong><?= Security::e($st['title']) ?></strong><span class="wz-hint"><?= Security::e($st['hint']) ?></span></span>
+        </a>
+    <?php endforeach; ?>
+</nav>
+
+<section class="card wz-card">
+    <?php if (count($wzSteps[$wzCur]['tabs']) > 1): ?>
+        <nav class="tabs-nav wz-subtabs" aria-label="أقسام الخطوة <?= $wzCur ?>">
+            <?php foreach ($wzSteps[$wzCur]['tabs'] as $key): ?>
+                <a class="tab-link <?= $activeTab === $key ? 'is-active' : '' ?>" href="<?= Security::e($wzUrl($key)) ?>">
+                    <?= Security::e($wzSub[$key]) ?>
+                    <?php if ($wzCount[$key] !== null): ?><span class="tab-count num"><?= Security::e($wzCount[$key]) ?></span><?php endif; ?>
+                </a>
+            <?php endforeach; ?>
+        </nav>
+    <?php endif; ?>
 
     <div class="tab-panel">
         <?php if ($activeTab === 'review'): ?>
@@ -158,6 +142,8 @@ $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
             <?php require __DIR__ . '/tabs/documents.php'; ?>
         <?php elseif ($activeTab === 'quantities'): ?>
             <?php require __DIR__ . '/tabs/quantities.php'; ?>
+        <?php elseif ($activeTab === 'compare'): ?>
+            <?php require __DIR__ . '/tabs/compare.php'; ?>
         <?php elseif ($activeTab === 'boq'): ?>
             <?php require __DIR__ . '/tabs/boq.php'; ?>
         <?php elseif ($activeTab === 'materials'): ?>
@@ -168,6 +154,15 @@ $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
             <?php require __DIR__ . '/tabs/log.php'; ?>
         <?php endif; ?>
     </div>
+
+    <nav class="wz-footer no-print" aria-label="التنقل بين الأقسام">
+        <?php if ($wzPrev !== null): ?>
+            <a class="wz-nav" href="<?= Security::e($wzUrl($wzPrev)) ?>">→ <?= Security::e($wzSub[$wzPrev]) ?></a>
+        <?php else: ?><span></span><?php endif; ?>
+        <?php if ($wzNext !== null): ?>
+            <a class="wz-nav wz-nav-next" href="<?= Security::e($wzUrl($wzNext)) ?>"><?= Security::e($wzSub[$wzNext]) ?> ←</a>
+        <?php endif; ?>
+    </nav>
 </section>
 
 <?php if (!$isLocked && $unverifiedBoqItems !== [] && Auth::can('orders.verify')): ?>

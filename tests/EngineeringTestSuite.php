@@ -6893,9 +6893,10 @@ foreach ([4, 74, 172, 173] as $bgO) {
     $bgBoqP = hReq($baseUrl . '/orders/' . $bgO . '?tab=boq', $bgAdm)['body'];
     $bgNums[$bgO] = [
         'badge'  => preg_match('#\?tab=review"\s*>\s*المراجعة\s*<span class="tab-count num">(\d+)</span>#u', $bgRev, $bgM1) === 1 ? (int)$bgM1[1] : -1,
-        'alerts' => preg_match('#(\d+) مانع · \d+ تنبيه#u', $bgRev, $bgM2) === 1 ? (int)$bgM2[1] : -1,
+        // @@REDESIGN-2026-12-10 §6: the «تنبيه» part shows only when there is one — the alerts number is read from its card title
+        'alerts' => preg_match('#التنبيهات والقرارات\s*<span[^>]*>\s*(\d+) مانع#u', $bgRev, $bgM2) === 1 ? (int)$bgM2[1] : -1, // @@REDESIGN-END
         'aside'  => preg_match('#بقي (\d+) مانع\s*</strong>|✓ جاهز للاعتماد#u', $bgRev, $bgM3) === 1 ? (int)($bgM3[1] ?? 0) : -1,
-        'footer' => preg_match('#موانع/بنود غير مؤكدة \((\d+)\)#u', $bgBoqP, $bgM4) === 1 ? (int)$bgM4[1] : 0,
+        'footer' => preg_match('#موانع الاعتماد \((\d+)\)#u', $bgBoqP, $bgM4) === 1 ? (int)$bgM4[1] : 0, // @@REDESIGN-2026-12-10: one name «موانع الاعتماد» @@REDESIGN-END
     ];
 }
 $bgSame = true;

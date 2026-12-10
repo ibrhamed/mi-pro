@@ -63,7 +63,7 @@ $canApproveNow = !$isLocked && $approveBlockers === 0 && empty($rn061Markers['ha
             </form>
             <?php if (!$canApproveNow): ?>
                 <span class="form-hint">
-                    زر «اعتمد» مقفل: موانع/بنود غير مؤكدة (<?= Security::e((string)$approveBlockers) ?>)
+                    زر «اعتمد» مقفل: موانع الاعتماد (<?= Security::e((string)$approveBlockers) ?>)
                     <?= !empty($rn061Markers['has_red']) ? ' · علامة حمراء مانعة' : '' ?>
                     <?= !empty($rn061Markers['has_amber']) ? ' · قرار عنبري مفتوح' : '' ?>
                 </span>

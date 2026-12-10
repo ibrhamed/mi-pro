@@ -3688,7 +3688,9 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         exit;
     }
 
-    $allowedTabs = ['review', 'documents', 'quantities', 'boq', 'materials', 'form155', 'log'];
+    // order wizard (owner 2026-12-10): «compare» = «المطابقة الثلاثية» sub-tab of step 2 (the drawing ↔ BOQ panels that
+    // were under the excavation frame); every old ?tab= value still opens the same content
+    $allowedTabs = ['review', 'documents', 'quantities', 'compare', 'boq', 'materials', 'form155', 'log'];
     $activeTab = trim((string)($_GET['tab'] ?? 'review'));
     // owner 2026-12-08: «شهادة المقايسة» is part of «المقايسة» now — an old ?tab=certificate link opens the BOQ tab
     if ($activeTab === 'certificate') {
@@ -3849,7 +3851,13 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
     $summaryTableCheck     = \MiPro\DrawingSummaryCheck::check(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
 
-    $renderPage('orders/show', [
+    // order wizard (2026-12-10): a heavy fold of a sub-tab is served on its own, read only, when its drawer opens —
+    // GET /orders/{id}?tab=quantities&part=reader → the same data, the same template part, no layout
+    $orderPart = $activeTab === 'quantities' && (string)($_GET['part'] ?? '') === 'reader' ? 'reader' : '';
+    $renderOrder = $orderPart === '' ? $renderPage : static function (string $tpl, array $data) use ($orderPart): void {
+        Helpers::render('orders/part', $data + ['orderPart' => $orderPart], false);
+    };
+    $renderOrder('orders/show', [
         'pageTitle'             => 'أمر عمل #' . $order['wo_number'],
         'order'                 => $order,
         'boqItems'              => $boqItems,
@@ -3907,6 +3915,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'typeScenario'          => $typeScenario,
         'buildScenarioMode'     => $documents === [] && !$woRepo->hasEnteredBuildInputs($orderId),
         'activeTab'             => $activeTab,
+        // read-only GET flag: the excavation frame opens as the editable grid (trench_frame_edit) only on «✎ تعديل»
+        'trenchEditMode'        => $activeTab === 'quantities' && (string)($_GET['edit'] ?? '') === '1',
     ], 'orders');
     exit;
 }

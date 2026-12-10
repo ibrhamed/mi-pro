@@ -510,6 +510,8 @@ a:hover {
 .alert-success { background: var(--approved-bg); color: var(--approved-text); border-color: var(--approved-border); }
 .alert-error   { background: var(--danger-bg);   color: var(--danger-text);   border-color: var(--danger-border); }
 .alert-info    { background: var(--ready-bg);    color: var(--ready-text);    border-color: var(--ready-border); }
+.alert-autohide { transition: opacity 0.35s ease, margin 0.35s ease; }
+.alert-autohide.is-hiding { opacity: 0; }
 
 /* Unified Dropzone (ارفع ملفات أمر العمل هنا) */
 .dropzone {
@@ -1463,3 +1465,31 @@ input[type="file"].input::file-selector-button {
 .tf-table.rn061-excav-table tbody td { padding: 0.26rem 0.22rem; }
 .tf-table.rn061-excav-table thead th { padding: 0.32rem 0.22rem; }
 @media print { .qty-meta-edit, .qty-sub-toggle { display: none !important; } }
+
+/* ============================================================================
+   Order wizard (owner design 2026-12-10): 4 steps, free navigation; done = emerald, current = indigo, pending = subtle
+   ============================================================================ */
+.wz-stepper { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; margin-bottom: 0.75rem; }
+.wz-step { display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 0.75rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); color: var(--text-soft); text-decoration: none; min-width: 0; transition: border-color 0.15s ease, background 0.15s ease; }
+.wz-step:hover { border-color: var(--brand-line); text-decoration: none; }
+.wz-dot { width: 28px; height: 28px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.85rem; flex-shrink: 0; background: var(--surface-muted); border: 1px solid var(--border-strong); color: var(--text-muted); }
+.wz-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.wz-txt strong { font-size: 0.9rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wz-hint { font-size: 0.74rem; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wz-step.has-done .wz-dot { background: var(--approved-bg); border-color: var(--approved-border); color: var(--approved-text); }
+.wz-step.is-current { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 2px var(--brand-line); }
+.wz-step.is-current .wz-dot { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.wz-step.is-current .wz-txt strong { color: var(--brand-ink); }
+.wz-card { overflow: visible; }
+.wz-subtabs { padding-top: 0.35rem; }
+.wz-footer { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 1.2rem; border-top: 1px solid var(--border); }
+.wz-nav { font-weight: 700; font-size: 0.9rem; color: var(--brand-ink); padding: 0.35rem 0.75rem; border-radius: var(--radius-sm); border: 1px solid var(--brand-line); background: var(--brand-soft); }
+.wz-nav:hover { text-decoration: none; filter: brightness(0.97); }
+/* the closed drawer «أدوات المخطط والإضافات»: every input tool of a step, after the official frame */
+.wz-drawer { margin-top: 1rem; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-muted); }
+.wz-drawer > .wz-drawer-sum { cursor: pointer; padding: 0.65rem 0.9rem; font-weight: 700; color: var(--text); }
+.wz-drawer[open] > .wz-drawer-sum { border-bottom: 1px solid var(--border); }
+.wz-drawer-body { padding: 0.9rem; background: var(--surface); border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+.tf-ro-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-top: 0; background: var(--surface-muted); }
+@media (max-width: 860px) { .wz-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media print { .wz-stepper, .wz-footer, .wz-drawer, .wz-subtabs { display: none !important; } }

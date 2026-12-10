@@ -154,15 +154,19 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
         $auDecide  = is_array($autoAudit) ? ($autoAudit['need_decision_count'] ?? '—') : '—';
         $auNoSrc   = is_array($autoAudit) ? ($autoAudit['no_source_count'] ?? '—') : '—';
         $auItems   = is_array($autoAudit) && is_array($autoAudit['items'] ?? null) ? $autoAudit['items'] : [];
+        // owner 2026-12-10 (§6): a chip with no value («—» / 0) is hidden; with no chip and no item the card is not shown
+        $auHas = static fn(mixed $v): bool => $v !== '—' && $v !== null && (string)$v !== '' && (string)$v !== '0';
+        $auShow = $auHas($auFixed) || $auHas($auDecide) || $auHas($auNoSrc) || $auItems !== [];
         ?>
+        <?php if ($auShow): ?>
         <section class="sub-card rn040-card" style="border-right:4px solid var(--sem-teal); margin-bottom:0.85rem;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
                 <div>
                     <h2 class="card-title" style="margin:0; font-size:1rem;">
                         راجعت الأمر:
-                        <span class="badge badge-approved num" style="margin-right:0.35rem;">صحّحت <?= Security::e((string)$auFixed) ?></span>
-                        <span class="badge badge-review num">محتاج قرارك <?= Security::e((string)$auDecide) ?></span>
-                        <span class="badge badge-ready num">بدون مصدر <?= Security::e((string)$auNoSrc) ?></span>
+                        <?php if ($auHas($auFixed)): ?><span class="badge badge-approved num" style="margin-right:0.35rem;">صحّحت <?= Security::e((string)$auFixed) ?></span><?php endif; ?>
+                        <?php if ($auHas($auDecide)): ?><span class="badge badge-review num">محتاج قرارك <?= Security::e((string)$auDecide) ?></span><?php endif; ?>
+                        <?php if ($auHas($auNoSrc)): ?><span class="badge badge-ready num">بدون مصدر <?= Security::e((string)$auNoSrc) ?></span><?php endif; ?>
                     </h2>
                     <span class="form-hint">
                         <?= $autoAudit === null
@@ -190,6 +194,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 </div>
             <?php endif; ?>
         </section>
+        <?php endif; ?>
 
         <!-- =============================================================== -->
         <!-- البطاقة (أ): أعداد من المخطط والكميات الناتجة (RN-040 §2.3-أ)   -->
@@ -356,7 +361,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <h2 class="card-title">
                         التنبيهات والقرارات
                         <span class="badge <?= $approveBlockers > 0 ? 'badge-error' : 'badge-approved' ?> num" style="margin-right:0.35rem;">
-                            <?= Security::e($approveBlockers) ?> مانع · <?= Security::e(count($advisoryWarnings)) ?> تنبيه
+                            <?= Security::e($approveBlockers) ?> مانع<?php if ($advisoryWarnings !== []): ?> · <?= Security::e(count($advisoryWarnings)) ?> تنبيه (مش مانع)<?php endif; ?>
                         </span>
                         <?php if ($blockerParts !== []): ?>
                             <span class="form-hint num" style="font-weight:400;">(<?= Security::e(implode(' · ', array_map(static fn(string $k, int $v): string => $k . ' ' . $v, array_keys($blockerParts), $blockerParts))) ?>)</span>
@@ -670,17 +675,25 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 <span>بيان الأعمال</span>
                 <strong class="num" style="color:<?= $boqItems !== [] ? 'var(--brand)' : 'var(--danger-text)' ?>;"><?= $boqItems !== [] ? ('✓ ' . count($boqItems)) : 'فارغ' ?></strong>
             </div>
-            <div class="check-row">
-                <span>الأسئلة</span>
-                <strong class="num" style="color:<?= $blockingUnansweredQs === [] ? 'var(--brand)' : 'var(--review-text)' ?>;"><?= $blockingUnansweredQs === [] ? '✓ مكتمل' : ('بقي ' . count($blockingUnansweredQs)) ?></strong>
-            </div>
+            <?php // owner 2026-12-10 (one name per count): «موانع الاعتماد» = the number above (RulesEngine::approvalBlockers
+                  // total) and its parts, each under its own name; the «تنبيه» count (warnings) is NOT a blocker ?>
+            <?php foreach (['أخطاء قواعد' => $blockerCount['rule_errors'], 'أسئلة موقع' => $blockerCount['questions'], 'بنود غير مؤكدة' => $blockerCount['unverified'], 'علامات الفريمات' => $blockerCount['frame']] as $bpName => $bpN): ?>
+                <?php if ($bpN > 0): ?>
+                    <div class="check-row">
+                        <span>مانع: <?= Security::e($bpName) ?></span>
+                        <strong class="num" style="color:var(--danger-text);"><?= Security::e($bpN) ?></strong>
+                    </div>
+                <?php endif; ?>
+            <?php endforeach; ?>
+            <?php if ($advisoryWarnings !== []): ?>
+                <div class="check-row">
+                    <span>تنبيهات (مش مانعة)</span>
+                    <strong class="num" style="color:var(--review-text);"><?= Security::e(count($advisoryWarnings)) ?></strong>
+                </div>
+            <?php endif; ?>
             <div class="check-row">
                 <span>المواد (SAP)</span>
                 <strong class="num"><?= count($materials) + count($sapMatched) ?></strong>
-            </div>
-            <div class="check-row">
-                <span>الأخطاء</span>
-                <strong class="num" style="color:<?= count($blockingWarnings) === 0 ? 'var(--brand)' : 'var(--danger-text)' ?>;"><?= count($blockingWarnings) === 0 ? '✓ 0' : count($blockingWarnings) ?></strong>
             </div>
             <div class="check-row">
                 <span>الاعتماد</span>

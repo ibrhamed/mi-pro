@@ -145,7 +145,8 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                         default   => 'alert-info',
                     };
                     ?>
-                    <div class="alert <?= $alertClass ?>" role="alert">
+                    <?php // owner 2026-12-10 (§6 «no noise»): a success note (welcome, «اتحفظ») fades after 3 s; errors stay ?>
+                    <div class="alert <?= $alertClass ?><?= $flash['type'] === 'success' ? ' alert-autohide' : '' ?>" role="alert">
                         <?= Security::e($flash['message']) ?>
                     </div>
                 <?php endforeach; ?>
@@ -188,5 +189,6 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
             });
         })();
     </script>
+    <script src="<?= Security::e(Helpers::asset('js/app-shell.js')) ?>" defer></script>
 </body>
 </html>
