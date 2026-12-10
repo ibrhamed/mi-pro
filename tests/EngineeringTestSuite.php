@@ -8458,13 +8458,17 @@ assertTrue($bnClean($bn172) && $bn172S['found'] && str_contains($bn172['body'], 
     // «تقدير أولاب» (never as a certificate); review LOW 6: the difference is engine_compare only — «—» with no certificate
     && substr_count($bn172['body'], 'data-hdr-num="contractor">' . number_format((float)$bn172S['engine_total'], 2) . '<') === 1 && !str_contains($bn172['body'], 'data-olap-engine')
     // @@28B-2026-12-10 (owner rule 4 «أجور أولاب 935,272 · الفرق 23%»): ONE line — the estimate is «أجور أولاب» (its tooltip
-    // says «مش شهادة») and, with no certificate, the difference is the MI PRO total against that estimate, as a whole %
+    // says «مش شهادة») and, with no certificate, the difference is OlapRepository::compareWithEstimate (review 28b M2: the
+    // template computes nothing), shown as a whole % marked «تقديري» in the neutral style (M3: never the oh-diff warning)
     && str_contains($bn172['body'], 'أجور أولاب</span> <strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . '<')
     && $bn172S['engine_compare'] === null && !str_contains($bn172['body'], 'data-olap-diff>')
-    && str_contains($bn172['body'], 'data-olap-diff-estimate>' . number_format(((float)$bn172S['engine_total'] - (float)$bn172S['labor_cost']) / (float)$bn172S['labor_cost'] * 100, 0) . '%<')
+    && is_array($bn172S['estimate_compare'] ?? null) && $bn172S['estimate_compare'] == \MiPro\OlapRepository::compareWithEstimate($bn172S['certificate_amount'], $bn172S['labor_cost'], $bn172S['engine_total'])
+    && abs((float)$bn172S['estimate_compare']['pct'] - round(((float)$bn172S['engine_total'] - (float)$bn172S['labor_cost']) / (float)$bn172S['labor_cost'] * 100, 2)) < 0.005
+    && str_contains($bn172['body'], '<strong class="num oh-diff-est" dir="ltr" data-olap-diff-estimate>' . number_format((float)$bn172S['estimate_compare']['pct'], 0) . '%</strong> <span class="oh-est-tag" data-olap-estimate-tag>تقديري</span>')
+    && \MiPro\OlapRepository::compareWithEstimate(1000, 900, 1200) === null && \MiPro\OlapRepository::compareWithEstimate(null, 0, 1200) === null
     // @@28B-END
     && !str_contains($bn172['body'], 'data-olap-cert') && !str_contains($bn172['body'], 'معتمد بشهادة'),
-    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «تقدير أولاب» (never as a certificate), «—» for the difference, no «certified» tag');
+    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «أجور أولاب» (never as a certificate) and the difference on the same line = OlapRepository::compareWithEstimate (total vs the labour estimate, whole %, «تقديري», neutral style; NULL with a certificate or no estimate), no data-olap-diff, no «certified» tag');
     // @@REDESIGN-END
 $bnManual = null;
 foreach ($pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.deleted_at IS NULL AND w.operational_stage <> 'olap_header'
@@ -12583,7 +12587,28 @@ $_SESSION['user']['role'] = 'admin';
 $p28OwnTech = \MiPro\Helpers::canSeeTech() && str_contains(\MiPro\Helpers::techDetails(['القاعدة' => 'K-02']), '<summary>تفاصيل فنية</summary>');
 $_SESSION['user']['role'] = 'rule_owner';
 $p28DevTech = \MiPro\Helpers::canSeeTech();
+// review 28b L7: canSeeTech() = Auth::can('rules.manage') — every other role reads the plain view
+$p28OtherTech = [];
+foreach (['reviewer', 'approver', 'finance', 'viewer'] as $p28Role) {
+    $_SESSION['user']['role'] = $p28Role;
+    if (\MiPro\Helpers::canSeeTech() || \MiPro\Helpers::userText('K-08 — السماح') !== 'السماح') {
+        $p28OtherTech[] = $p28Role;
+    }
+}
 $_SESSION = $p28SessWas ?? [];
+// review 28b L1-L4 / M4: «—» stays, only KNOWN codes go (N-1 / C-01 stay), «migration» keeps its spacing, a code-only
+// message falls back to the title, D-10 keeps its message; sources by whole token, ocr never guessed as the sketch
+$p28Fix = [
+    \MiPro\Helpers::plain('—') === '—',
+    \MiPro\Helpers::plain('كابل N-1 ولوحة C-01 وبند 301010213') === 'كابل N-1 ولوحة C-01 وبند 301010213',
+    \MiPro\Helpers::plain('اتعدل في migration 011 بعدها') === 'اتعدل في تحديث بيانات بعدها',
+    \MiPro\Helpers::plain('السماح بقى قاعدة ثابتة 5 م (2.5 م لكل طرف) — K-08') === 'السماح بقى قاعدة ثابتة 5 م (2.5 م لكل طرف)',
+    \MiPro\Helpers::ruleTitle('X-9', 'K-08') !== '' && \MiPro\Helpers::ruleMessage('K-08', 'K-08', 'السماح') === 'السماح',
+    \MiPro\Helpers::ruleMessage('D-10', 'عدد المسارات (D-10) ناقص') === 'عدد المسارات ناقص',
+    \MiPro\Helpers::sourceName('translab') === 'من مستندات الأمر' && \MiPro\Helpers::sourceName('Sapphire') === 'من مستندات الأمر' && \MiPro\Helpers::sourceName('packaged_cable') === 'من مستندات الأمر',
+    \MiPro\Helpers::sourceName('المخطط (ocr)') === 'من المخطط' && \MiPro\Helpers::sourceName('ocr') === 'من المستندات المرفقة' && \MiPro\Helpers::sourceName('ocr', 'sketch') === 'من الكروكي',
+    \MiPro\Helpers::sourceName('uds') === 'من UDS الفعلية' && \MiPro\Helpers::sourceName('sap') === 'من صرفية SAP',
+];
 $p28Plain = [
     \MiPro\Helpers::plain('الوصلات والنهايات تطابق صرفية المستودع (V-22 / V-24)'),
     \MiPro\Helpers::plain('مرتجعات مستودع مقترحة (S-12 / V-31 — 1)'),
@@ -12591,13 +12616,13 @@ $p28Plain = [
     \MiPro\Helpers::plain('306010004: متراجع 4,984.2 ← المحرك 607.2'),
     \MiPro\Helpers::plain('موقف_أوامر_عمل_مقاول.xlsx sha256:89b8823c8b1d1f74'),
 ];
-assertTrue(!$p28EngTech && $p28OwnTech && $p28DevTech
+assertTrue(!$p28EngTech && $p28OwnTech && $p28DevTech && $p28OtherTech === [] && !in_array(false, $p28Fix, true)
     && $p28Plain === ['الوصلات والنهايات تطابق صرفية المستودع', 'مرتجعات مستودع مقترحة (1)', 'منها 22,270 رأس من أولاب بلا مقايسة بعد', '306010004: متراجع 4,984.2 ← الحساب الآلي 607.2', 'تقرير أولاب الرسمي']
     && \MiPro\Helpers::ruleTitle('S1-DRAWING', 'ما اتفحصتش: مفيش أعداد من المخطط') === 'ناقص: ارفع المخطط' && \MiPro\Helpers::ruleMessage('S1-DRAWING', 'x (V-22 / V-24) — القاعدة محتاجة مدخلات') === ''
     && \MiPro\Helpers::sourceName('موقف_أوامر_عمل_مقاول.xlsx') === 'من تقرير أولاب الرسمي' && \MiPro\Helpers::sourceName('الكروكي') === 'من الكروكي'
     && \MiPro\Helpers::plain('301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)') === '301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)',
     '28B-1: canSeeTech = admin / rule_owner only (engineer: no «تفاصيل فنية»); plain() drops codes / sha / file names, OLAP → أولاب, «المحرك» → «الحساب الآلي», keeps item codes and numbers; S1-DRAWING → «ناقص: ارفع المخطط» with no message ('
-    . json_encode($p28Plain, JSON_UNESCAPED_UNICODE) . ')');
+    . json_encode($p28Plain, JSON_UNESCAPED_UNICODE) . '; review fixes ' . json_encode($p28Fix) . ', other roles with tech ' . json_encode($p28OtherTech) . ')');
 // (b) over HTTP: /orders/172 (default, quantities, review) and /today — employee vs owner
 $pdo->prepare("DELETE FROM users WHERE username = 'qa_28b_eng'")->execute();
 Auth::createUser($pdo, 'موظف 28B', 'qa_28b_eng', 'Eng28b#2026', 'engineer');
@@ -12607,16 +12632,20 @@ $p28OwnCk = $ahLogin('admin', 'admin123');
 $p28Hits = [];
 $p28OwnOk = [];
 $p28Total172 = number_format((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 172')->fetchColumn(), 2);
-foreach (['/orders/172', '/orders/172?tab=quantities', '/orders/172?tab=review', '/today'] as $p28Path) {
+// review 28b L6: the employee check covers every order tab, the approve flow and the radar too (the owner check: the first four)
+$p28OwnPaths = ['/orders/172', '/orders/172?tab=quantities', '/orders/172?tab=review', '/today'];
+foreach (array_merge($p28OwnPaths, ['/orders/172?tab=boq', '/orders/172?tab=compare', '/orders/172?tab=documents', '/orders/172?tab=form155', '/orders/172?tab=log', '/orders/172/approve-flow', '/radar']) as $p28Path) {
     $p28E = hReq($baseUrl . $p28Path, $p28EngCk, null, [], 90);
-    $p28O = hReq($baseUrl . $p28Path, $p28OwnCk, null, [], 90);
+    $p28O = in_array($p28Path, $p28OwnPaths, true) ? hReq($baseUrl . $p28Path, $p28OwnCk, null, [], 90) : null;
     $p28Clean = static fn(array $r): bool => $r['code'] === 200 && preg_match('/Warning:|Fatal error|Notice:|Deprecated:|Uncaught/', $r['body']) !== 1;
     $p28Seen1 = $p28Seen($p28E['body']);
     $p28Hits[$p28Path] = array_values(array_filter($p28Bad, static fn(string $t): bool => str_contains($p28Seen1, $t)));
     if (!$p28Clean($p28E) || str_contains($p28E['body'], '<!--') || str_contains($p28E['body'], 'data-tech-details')) {
         $p28Hits[$p28Path][] = 'code ' . $p28E['code'] . ' / comments or tech box in the employee page';
     }
-    $p28OwnOk[$p28Path] = $p28Clean($p28O) && str_contains($p28O['body'], 'تفاصيل فنية');
+    if ($p28O !== null) {
+        $p28OwnOk[$p28Path] = $p28Clean($p28O) && str_contains($p28O['body'], 'تفاصيل فنية');
+    }
     if ($p28Path === '/orders/172?tab=review') {
         // rule 4: the contractor total once on the employee's page (the header), the OLAP comparison one line in the header
         $p28TotalN = substr_count(strip_tags($p28Seen1), $p28Total172);
@@ -12626,7 +12655,7 @@ foreach (['/orders/172', '/orders/172?tab=quantities', '/orders/172?tab=review',
 }
 $p28Hits = array_filter($p28Hits);
 assertTrue($p28Hits === [] && !in_array(false, $p28OwnOk, true) && ($p28TotalN ?? 0) === 1 && ($p28OneLine ?? false) && ($p28S1 ?? false),
-    '28B-2: /orders/172 (default / quantities / review) and /today as the employee show none of sha256:, RN-0, K-0, V-4, D-1, «المحرك», «مستوى الثقة», OLAP, «ما اتفحصتش», «تفاصيل فنية» (hits '
+    '28B-2: /orders/172 (every tab), its approve flow, /radar and /today as the employee show none of sha256:, RN-0, K-0, V-4, D-1, «المحرك», «مستوى الثقة», OLAP, «ما اتفحصتش», «تفاصيل فنية» (hits '
     . json_encode($p28Hits, JSON_UNESCAPED_UNICODE) . '); the owner gets «تفاصيل فنية» on each (' . json_encode($p28OwnOk) . '); the review tab shows the contractor total once ('
     . ($p28TotalN ?? -1) . '), the OLAP comparison as one header line, and «ناقص: ارفع المخطط» for the drawing rule that could not run');
 @unlink($p28EngCk);

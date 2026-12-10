@@ -209,7 +209,7 @@ $boqYearLabel = match (true) {
                         'rules'      => 'قاعدة',
                         'calc_excel' => 'حصر',
                         'sap'        => 'SAP',
-                        'ocr'        => 'كروكي', // batch 28b: a plain name, not «OCR»
+                        'ocr'        => 'مستند مرفق', // batch 28b: a plain name, not «OCR» (the row names no document: never «كروكي» by guess)
                         default      => 'يدوي',
                     };
                     $vState = (string)($bi['verification_state'] ?? 'user_reviewed');

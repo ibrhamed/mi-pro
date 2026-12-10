@@ -242,7 +242,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <span class="badge <?= $isErr ? 'badge-error' : ($isInfo ? 'badge-neutral' : 'badge-review') ?>"><?= $isErr ? 'مانع' : ($isInfo ? 'معلومة' : 'تنبيه') ?></span>
                                     <strong><?= Security::e(Helpers::ruleTitle($wCode, (string)$w['title'])) ?></strong>
                                 </div>
-                                <?php $wMsg = Helpers::ruleMessage($wCode, (string)$w['message']); ?>
+                                <?php $wMsg = Helpers::ruleMessage($wCode, (string)$w['message'], (string)$w['title']); ?>
                                 <?php if ($wMsg !== ''): ?><div class="form-hint rn040-alert-msg"><?= Security::e($wMsg) ?></div><?php endif; ?>
                                 <?= Helpers::techDetails(['القاعدة' => $wCode, 'العنوان الأصلي' => (string)$w['title'], 'الرسالة الأصلية' => (string)$w['message']]) ?>
                             </div>
@@ -269,7 +269,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <button type="submit" class="btn btn-primary btn-sm">اقبل <?= Security::e(count($autoSuggestedQs)) ?> إجابة من المخطط/SAP</button>
                                 </form>
                             <?php endif; ?>
-                            <?php if (count($openManualQs) > 0 && Auth::can('orders.edit')): ?><?php // batch 29 (coordinator 2026-12-10): «الباقي: لا» from the first open question ?>
+                            <?php if (count($openManualQs) > 3 && Auth::can('orders.edit')): ?>
                                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/bulk-no')) ?>" style="margin:0;">
                                     <?= Security::csrfField() ?>
                                     <button type="submit" class="btn btn-secondary btn-sm">الباقي: لا</button>

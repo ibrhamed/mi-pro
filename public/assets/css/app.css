@@ -844,6 +844,9 @@ input[type="file"].input::file-selector-button {
 .oh-src { text-decoration: underline dotted; cursor: help; }
 .oh-fact strong { color: var(--text); font-weight: 700; }
 .oh-diff.is-amber { color: var(--review-text); background: var(--review-bg); border: 1px solid var(--review-border); border-radius: 999px; padding: 0.05rem 0.5rem; font-weight: 700; }
+/* batch 28b review M3: the ESTIMATE difference (no certificate) is neutral, never the certificate warning colour */
+.oh-diff-est { color: var(--text-muted); font-weight: 600; }
+.oh-est-tag { font-size: 0.72rem; color: var(--text-muted); border: 1px solid var(--border); border-radius: 999px; padding: 0 0.4rem; }
 .oh-warn strong { color: var(--danger-text); }
 @media print { .order-head { display: none !important; } }
 

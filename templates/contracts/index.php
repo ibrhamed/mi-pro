@@ -48,7 +48,7 @@ $classifyCard = static function (string $tab, string $code, ?array $t) { ?>
                 <button type="submit" class="btn btn-primary btn-sm">صنّف</button>
             </form>
             <?php if ($code !== '' && $t === null): ?>
-                <p class="hub-note hub-note-warn">الرمز <strong dir="ltr"><?= Security::e($code) ?></strong> مش موجود في olap_wo_types ولا في رموز الاستشاري.</p>
+                <p class="hub-note hub-note-warn">الرمز <strong dir="ltr"><?= Security::e($code) ?></strong> مش موجود في <?= Helpers::canSeeTech() ? 'olap_wo_types' : 'أنواع أوامر أولاب' ?> ولا في رموز الاستشاري.</p>
             <?php elseif ($t !== null): ?>
                 <dl class="hub-dl">
                     <div><dt>نوع الأمر</dt><dd><strong class="num" dir="ltr"><?= Security::e($t['code']) ?></strong> — <?= Security::e($t['name']) ?></dd></div>
@@ -59,7 +59,11 @@ $classifyCard = static function (string $tab, string $code, ?array $t) { ?>
                     <div><dt>أوامر في أولاب</dt><dd class="num"><?= number_format($t['olap_count']) ?></dd></div>
                     <div><dt>سيناريو المقايسة</dt><dd><?= Security::e($t['scenario'] !== '' ? $t['scenario'] . ' (' . $t['mapping'] . ')' : '— (' . $t['mapping'] . ')') ?></dd></div>
                 </dl>
+                <?php if (Helpers::canSeeTech()): ?>
                 <p class="form-hint">نوع الأمر وعدد أوامره من olap_wo_types؛ رمز الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (مفيش جدول رسمي عندنا بيحفظهم).</p>
+                <?php else: ?>
+                <p class="form-hint">نوع الأمر وعدد أوامره من تقارير أولاب؛ رمز الاستشاري والقسم والنطاق والحفرية من ملف المالك.</p>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </section>
@@ -151,7 +155,11 @@ case 'codes':
         <?php $searchForm('codes', $q, 'نوع الأمر أو الاسم أو رمز الاستشاري أو القسم'); ?>
     </div>
     <div class="card-body"><?php $classifyCard('codes', (string)($classifyCode ?? ''), $classified ?? null); ?></div>
+    <?php if (Helpers::canSeeTech()): ?>
     <p class="hub-note">نوع الأمر واسمه وعدد أوامره من <code>olap_wo_types</code>؛ «شائع» = في <code>Helpers::commonWoTypes</code>. أعمدة الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>.</p>
+    <?php else: ?>
+    <p class="hub-note">نوع الأمر واسمه وعدد أوامره من تقارير أولاب؛ «شائع» = من الأنواع الأكثر استخداماً. أعمدة الاستشاري والقسم والنطاق والحفرية من ملف المالك.</p>
+    <?php endif; ?>
     <div class="table-wrap"><table class="table table-compact">
         <thead><tr><th>نوع الأمر</th><th>الاسم</th><th>أوامر أولاب</th><th>شائع</th><th>سيناريو المقايسة</th><th>رمز الاستشاري</th><th>وصف الاستشاري</th><th>القسم</th><th>النطاق</th><th>حفرية</th></tr></thead>
         <tbody>

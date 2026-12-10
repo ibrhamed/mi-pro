@@ -29,11 +29,9 @@ $ooSrcTip = trim($ooText($oo['amount_source'] ?? null) . ($ooText($oo['imported_
     . ($ooOthers !== [] ? ' · أنواع تانية بنفس الرقم: ' . implode('، ', $ooOthers) : ''));
 // batch 28b (owner 2026-12-10): the employee sees «من تقرير أولاب الرسمي»; the file names, sha256 and import stamp go to
 // «تفاصيل فنية» (owner / developer). The OLAP comparison is ONE line «أجور أولاب … · الفرق …%»: with no certificate the
-// difference is the MI PRO total against OLAP's labour estimate (display only — the certificate difference stays
-// OlapRepository::compareWithEngine, data-olap-diff).
-$ooEngineTotal = isset($oo['engine_total']) && $oo['engine_total'] !== null ? (float)$oo['engine_total'] : null;
-$ooEstPct = (!$ooHasCert && $ooAmount !== null && $ooAmount > 0 && $ooEngineTotal !== null && $ooEngineTotal > 0)
-    ? ($ooEngineTotal - $ooAmount) / $ooAmount * 100 : null;
+// difference is OlapRepository::compareWithEstimate (MI PRO total vs OLAP's labour estimate, marked «تقديري», neutral
+// style); with a certificate it stays OlapRepository::compareWithEngine (data-olap-diff). Nothing is computed here.
+$ooEst = is_array($oo['estimate_compare'] ?? null) ? $oo['estimate_compare'] : null;
 ?>
 <div class="oh-sec no-print" data-olap-official role="group" aria-label="الموقف الرسمي (SEC / أولاب)">
     <?php if (!$oo['found']): ?>
@@ -76,9 +74,9 @@ $ooEstPct = (!$ooHasCert && $ooAmount !== null && $ooAmount > 0 && $ooEngineTota
                 <?php if ($ooCmp !== null): ?>
                     · <span title="إجمالي المقاول ناقص أجور الشهادة (أولاب)، والنسبة من الشهادة">الفرق</span>
                     <strong class="num oh-diff<?= abs((float)$ooCmp['pct']) > 30 ? ' is-amber' : '' ?>" dir="ltr" data-olap-diff><?= Security::e(number_format((float)$ooCmp['diff'], 2)) ?> (<?= Security::e(number_format((float)$ooCmp['pct'], 2)) ?>%)</strong>
-                <?php elseif ($ooEstPct !== null): ?>
+                <?php elseif ($ooEst !== null): ?>
                     · <span title="إجمالي المقاول مقارنة بأجور أولاب التقديرية (مش شهادة)">الفرق</span>
-                    <strong class="num oh-diff<?= abs($ooEstPct) > 30 ? ' is-amber' : '' ?>" dir="ltr" data-olap-diff-estimate><?= Security::e(number_format($ooEstPct, 0)) ?>%</strong>
+                    <strong class="num oh-diff-est" dir="ltr" data-olap-diff-estimate><?= Security::e(number_format((float)$ooEst['pct'], 0)) ?>%</strong> <span class="oh-est-tag" data-olap-estimate-tag>تقديري</span>
                 <?php else: ?>
                     · الفرق <strong data-olap-diff>—</strong>
                 <?php endif; ?>

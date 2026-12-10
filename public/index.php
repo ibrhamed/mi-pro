@@ -381,7 +381,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     $refuse = static function (string $msg) use ($json, $back): void {
         if ($json) {
             http_response_code(409);
-            echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($msg)], JSON_UNESCAPED_UNICODE); // batch 28b: codes for the owner only
             exit;
         }
         Security::flash('error', $msg);
@@ -1932,7 +1932,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
             $newQty = Helpers::parseUserNumber($qtyRaw, 'الكمية');
         } catch (\InvalidArgumentException $e) {
             http_response_code(400);
-            echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($e->getMessage())], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         foreach ($boqRepo->listByOrder($orderId) as $bi) {
@@ -2181,7 +2181,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
         if ($netJson) {
             http_response_code($code);
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode(['ok' => false, 'message' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'message' => Helpers::userText($msg)], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         Security::flash('error', $msg);

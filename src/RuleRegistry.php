@@ -556,6 +556,24 @@ final class RuleRegistry
         return self::batch20RefusalFor($col, $ev);
     }
 
+    /**
+     * Every rule id and alias of the canonical set (K-01 … V-61, D-01 … D-16B, R-04 …, RN-038): read only, the exact list
+     * Helpers::plain() takes out of employee-facing text (batch 28b L3).
+     *
+     * @return list<string>
+     */
+    public static function knownCodes(): array
+    {
+        $codes = array_keys(self::DECIDED_BY);
+        foreach (self::canonicalDefinitions() as $d) {
+            $codes[] = (string)$d['rule_id'];
+            foreach (explode(',', (string)($d['aliases'] ?? '')) as $alias) {
+                $codes[] = trim($alias);
+            }
+        }
+        return array_values(array_unique(array_filter($codes, static fn(string $c): bool => $c !== '')));
+    }
+
     public static function canonicalDefinition(string $ruleId): ?array
     {
         foreach (self::canonicalDefinitions() as $d) {

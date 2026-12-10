@@ -129,7 +129,7 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
                             <td><span class="num"><?= Security::e($o['wo_number']) ?></span> <span class="form-hint">نوع <span class="num"><?= Security::e($o['wo_type']) ?></span><?= $o['location'] !== '' ? ' · ' . Security::e($o['location']) : '' ?></span></td>
                             <td class="num"><?= Security::e(number_format($o['contractor_total'], 2)) ?></td>
                             <td class="num"><?= Security::e($o['readiness_score']) ?>%</td>
-                            <td class="form-hint"><?= Security::e(Helpers::ruleMessage((string)$g['code'], (string)$o['message']) ?: '—') ?></td>
+                            <td class="form-hint"><?= Security::e(Helpers::ruleMessage((string)$g['code'], (string)$o['message'], (string)$g['title']) ?: '—') ?></td>
                             <td><a href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=' . ($o['target_tab'] ?? 'review'))) ?>"><?= Security::e(($o['cta'] ?? '') !== '' ? $o['cta'] . ' ←' : 'افتح ←') ?></a></td>
                         </tr>
                     <?php endforeach; ?>

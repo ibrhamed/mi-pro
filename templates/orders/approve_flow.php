@@ -235,7 +235,7 @@ $stateTag = ['done' => ['تم', 'green'], 'current' => ['الخطوة الحال
                 <div class="mp-card">
                     <div class="mp-row"><span class="mp-lbl">موانع الاعتماد (نفس بوابات زرار «اعتمد»)</span><span class="mp-val"><?= $val($s['gate_total']) ?></span></div>
                     <?php foreach ($s['gate'] as $g): ?>
-                        <div class="mp-row" style="margin-top:6px;"><span class="mp-lbl"><?= Security::e(Helpers::plain($g['label'])) ?></span><?= $val($g['text']) ?></div>
+                        <div class="mp-row" style="margin-top:6px;"><span class="mp-lbl"><?= Security::e(Helpers::plain($g['label'])) ?></span><?= $val($g['text'] === null ? null : Helpers::userText((string)$g['text'])) ?></div>
                     <?php endforeach; ?>
                 </div>
                 <?php if (Auth::can('orders.approve') && !$flow['approved']): ?>
