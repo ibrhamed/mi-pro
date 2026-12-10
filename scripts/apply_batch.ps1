@@ -731,7 +731,8 @@ try {
         elseif ($Batch -eq '28') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-28 (money gates; #4 after batch 26)
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
-            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' }) }
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
+            @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }  # #16 like batch 26 (review LOW 6)
         elseif ($Batch -eq '25') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = ''; then = '' },  # @@BATCH-25 (money gates)
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
