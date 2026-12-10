@@ -3440,7 +3440,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
             // P0-1: idempotent (pushing the same sketch twice adds nothing) + plausibility check against the cable pulled
             $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId);
             if ($ext['refused'] !== null) { // the order has detailed drawing segments: nothing written (migration 031 rule)
-                throw new \DomainException($ext['refused']);
+                throw new \DomainException($ext['refused'], 409); // 409 = a reasoned refusal, shown as info (not an error)
             }
             $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $ext['added'], 'duplicates_skipped' => $ext['duplicates'], 'rejected_lengths' => $ext['implausible'], 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
             return $ext;
@@ -3460,7 +3460,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
                 'projection'   => static fn() => $trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id']),
             ]);
         } catch (\DomainException $e) {
-            Security::flash('error', $e->getMessage());
+            Security::flash($e->getCode() === 409 ? 'info' : 'error', $e->getMessage());
             Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
         }
         $addedRows = $ext['added'];

@@ -4753,6 +4753,18 @@ assertTrue($amTrench->detailedSegmentCount(172) === 198 && $amTrench->detailedSe
     && $ayRoute172['code'] === 302 && str_contains($ayFlash172['body'], 'لم تُوجد أطوال حفريات كروكي') && $ay172After === 198
     && $ayPushNew['refused'] === null && $ayPushNew['added'] === 2 && count($amTrench->listTrenchRows($ay5)) === 2,
     'Rule: the sketch push is refused with an Arabic message and writes nothing on 172 (198 detailed drawing segments — engine and route); 74 has 21 (owner_doc p1 rows, batch 18); an order without detailed segments still takes the sketch rows (' . json_encode([$ayPush172, $ayRoute172['code'], $ay172After, $ayPushNew], JSON_UNESCAPED_UNICODE) . ')');
+// coordinator 2026-12-10 (after batch 18 / 073: the owner's segment table on #74 is the reference): a sketch push on 74 is
+// refused with a message naming that reason («جدول المالك هو المرجع», not the drawing wording), writes nothing, and the route
+// shows such a reasoned refusal as info (alert-info), not as an error; 172 keeps the drawing wording (checked above).
+$ay74Before = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 74')->fetchColumn();
+$ayPush74 = $amTrench->addExtractedRows(74, $aySketch, 66);
+$ay74After = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 74')->fetchColumn();
+$ayInfoFlash = str_contains((string)$ayFlashAct['body'], 'alert-info') && !preg_match('/alert-error[^>]*>\s*الأمر عليه/u', (string)$ayFlashAct['body']);
+assertTrue($amTrench->ownerDocSegmentCount(74) === 21 && $amTrench->ownerDocSegmentCount(172) === 0
+    && $ayPush74['added'] === 0 && is_string($ayPush74['refused']) && str_contains($ayPush74['refused'], '21 صف حفر من جدول المالك')
+    && str_contains($ayPush74['refused'], 'جدول المالك هو المرجع') && !str_contains($ayPush74['refused'], 'من المخطط')
+    && $ay74Before === 21 && $ay74After === 21 && !str_contains((string)$ayPush172['refused'], 'جدول المالك') && $ayInfoFlash,
+    'Rule (coordinator 2026-12-10): the sketch push on 74 is refused with «… 21 صف حفر من جدول المالك، وجدول المالك هو المرجع …» (not the drawing wording), writes nothing (21 → 21), and the route shows the refusal as info, not error (' . json_encode([$ayPush74['refused'], $ay74Before, $ay74After, $ayInfoFlash], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- migration 032: the three owner lines on 172, priced from the order's contract catalog
 $ayOrder172 = $abWoRepo->findById(172);

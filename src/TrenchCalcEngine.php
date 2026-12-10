@@ -1387,7 +1387,7 @@ final class TrenchCalcEngine
     {
         $detailed = $this->detailedSegmentCount($workOrderId);
         if ($detailed > 0) {
-            return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => self::detailedSegmentsRefusal($detailed)];
+            return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId))];
         }
         // Tags of already-inserted segments, plus (only) the fingerprints of untagged legacy auto rows,
         // so a sketch pushed before P0-1 is not pushed a second time. Rows of this batch are matched by tag only.
@@ -1436,9 +1436,28 @@ final class TrenchCalcEngine
         return (int)$stmt->fetchColumn();
     }
 
-    /** The message of a refused sketch push (addExtractedRows). */
-    public static function detailedSegmentsRefusal(int $detailed): string
+    /** Rows of the order taken from the owner's own document (source_ref «owner_doc:…», e.g. migration 073 on #74). */
+    public function ownerDocSegmentCount(int $workOrderId): int
     {
+        if (!$this->hasSourceColumns()) {
+            return 0;
+        }
+        $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = :wo AND source_ref LIKE 'owner_doc:%'");
+        $stmt->execute([':wo' => $workOrderId]);
+        return (int)$stmt->fetchColumn();
+    }
+
+    /**
+     * The message of a refused sketch push (addExtractedRows): informational, it names the reason. Rows from the owner's
+     * table (coordinator 2026-12-10, after batch 18: «جدول المالك هو المرجع», shown as info, not as an error) get their own
+     * wording; the drawing's detailed segments (172) keep theirs.
+     */
+    public static function detailedSegmentsRefusal(int $detailed, int $ownerDoc = 0): string
+    {
+        if ($ownerDoc > 0 && $ownerDoc >= $detailed) {
+            return "الأمر عليه {$detailed} صف حفر من جدول المالك، وجدول المالك هو المرجع لأطوال الحفر، فأطوال الكروكي المجمّعة ما بتتنقلش عليه عشان ما تتكررش. ما اتضافش أي صف. "
+                . 'لو فيه طول ناقص أو غلط، عدّله أو ضيفه يدوي في جدول الحفريات.';
+        }
         return "الأمر عليه {$detailed} مقطع حفر مفصّل من المخطط، فنقل أطوال الكروكي المجمّعة هيكرر نفس الأطوال. ما اتضافش أي صف. "
             . 'لو فيه طول ناقص أو غلط، عدّله أو ضيفه يدوي في جدول الحفريات.';
     }
