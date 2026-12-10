@@ -164,8 +164,9 @@
 #   59-67 never read; its own gates: engine 'pymupdf', every order's totals unchanged, #172 exactly, V-48 on #172 the same
 #   after a rules re-evaluation; needs storage\uploads\wo_172 and a Python with PyMuPDF, else refused before any write),
 #   recalc_all. GATE money: #172 1,151,528.74 / 77,084.86 EXACTLY; GATE scope: no other order moves (changed_orders = 0).
-#   Measured on mipro_wt_b24 (copy of mi_pro after batch 22): 079 dry-run / apply changed=1, re-run changed=0 (CHECKSUM
-#   equal); recalc_all changed_orders=0, rules_changed=0 (docs\reports\migration079_mipro_wt_b24_apply.md).
+#   Measured on mipro_wt_b24b (copy of mi_pro after batch 22): 079 dry-run / apply changed=1, re-run changed=0 (CHECKSUM
+#   equal); recalc_all changed_orders=0, rules_changed=0 (docs\reports\migration079_mipro_wt_b24b_apply.md,
+#   docs\reports\recalc_batch24_mipro_wt_b24b_dryrun.md; batch 25 L8: the reference named a report that never existed).
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
