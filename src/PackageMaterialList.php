@@ -23,7 +23,8 @@ namespace MiPro;
  *  - a scanned list is never parsed from its OCR text (the whole-page OCR reads the table column by column and drops its
  *    blank cells, so the cell order is not known); it is read only from the cell-grid block extract_pdf.py adds for it
  *    («--- MATERIAL LIST GRID (cells) ---», gridRows: every row checked by Balance = Planned − Actual and the S/N run;
- *    docs/matlist_reader_cause_2026-12-10.md).
+ *    docs/matlist_reader_cause_2026-12-10.md). Batch 31 (A2): a scanned list is accepted row by row, not page by page — a
+ *    row that does not check, or whose «المنفذ» was not read, is «غير مقروء: أدخله» for its material only.
  * Read-only: nothing is stored; the engine (SmartSuggestionEngine) and the rules (RulesEngine V-48 / V-49) read it.
  */
 final class PackageMaterialList
@@ -40,13 +41,19 @@ final class PackageMaterialList
     /**
      * The material-list rows of one OCR text.
      *
-     * @return array{rows:list<array{code:string,norm:string,group:string,unit:string,actual:float,planned:float,sn:int,page:int}>, pages:list<int>, unreadable:list<int>}
+     * Batch 31 (A2): `unread` = the rows of a scanned list whose «المنفذ» (or whole row) was not confirmed, by material —
+     * «غير مقروء: أدخله», never a figure; `partial` = the scanned pages where a row's material was not read or a S/N was
+     * skipped (gridRows).
+     *
+     * @return array{rows:list<array{code:string,norm:string,group:string,unit:string,actual:float,planned:float,sn:int,page:int}>, pages:list<int>, unreadable:list<int>, unread:list<array{code:string,norm:string,group:string,unit:string,planned:?float,sn:?int,why:string,page:int}>, partial:list<int>}
      */
     public static function parse(string $text): array
     {
         $rows = [];
         $pages = [];
         $unreadable = [];
+        $unread = [];
+        $partial = [];
         $gridPages = [];
         $gridUnreadable = false;
         $prevGridLastSn = null;
@@ -74,7 +81,7 @@ final class PackageMaterialList
             }
             if (!$isList) {
                 if ($grid !== null) {
-                    self::takeGrid($grid, $pageNo, $prevGridLastSn, $rows, $pages, $unreadable, $gridPages, $gridUnreadable);
+                    self::takeGrid($grid, $pageNo, $prevGridLastSn, $rows, $pages, $unreadable, $gridPages, $gridUnreadable, $unread, $partial);
                     $prevGridPage = $pageNo;
                 }
                 continue;
@@ -99,7 +106,7 @@ final class PackageMaterialList
             }
             if ($pageRows === []) {
                 if ($grid !== null) {
-                    self::takeGrid($grid, $pageNo, $prevGridLastSn, $rows, $pages, $unreadable, $gridPages, $gridUnreadable);
+                    self::takeGrid($grid, $pageNo, $prevGridLastSn, $rows, $pages, $unreadable, $gridPages, $gridUnreadable, $unread, $partial);
                     $prevGridPage = $pageNo;
                     continue;
                 }
@@ -117,7 +124,7 @@ final class PackageMaterialList
             }
             if (!$ok) {
                 if ($grid !== null) {
-                    self::takeGrid($grid, $pageNo, $prevGridLastSn, $rows, $pages, $unreadable, $gridPages, $gridUnreadable);
+                    self::takeGrid($grid, $pageNo, $prevGridLastSn, $rows, $pages, $unreadable, $gridPages, $gridUnreadable, $unread, $partial);
                     $prevGridPage = $pageNo;
                     continue;
                 }
@@ -133,52 +140,65 @@ final class PackageMaterialList
             // continuation page the reader did not recognise as the form at all (no grid block) is not seen here; its
             // first page is then taken alone — a page starting past S/N 1 is still refused (takeGrid)
             $rows = array_values(array_filter($rows, static fn(array $r): bool => !in_array($r['page'], $gridPages, true)));
+            $unread = array_values(array_filter($unread, static fn(array $r): bool => !in_array($r['page'], $gridPages, true)));
+            $partial = array_values(array_diff($partial, $gridPages));
             $pages = array_values(array_diff($pages, $gridPages));
             $unreadable = array_values(array_unique(array_merge($unreadable, $gridPages)));
             sort($unreadable);
         }
-        return ['rows' => $rows, 'pages' => $pages, 'unreadable' => $unreadable];
+        return ['rows' => $rows, 'pages' => $pages, 'unreadable' => $unreadable, 'unread' => $unread, 'partial' => $partial];
     }
 
     /**
      * One page's cell-grid block into the page's rows (or the page unreadable). A page that starts past S/N 1 is taken
      * only right after a grid page of the same document that ends at the S/N before it (a first row lost at the top of a
-     * page would otherwise go unnoticed).
+     * page would otherwise go unnoticed). Batch 31 (A2): the page's first S/N is the one its run of read S/N gives
+     * (gridRows `start`); a page with no S/N read at all is taken as `partial` (whether a row was lost is not known).
      *
      * @param list<array<string, mixed>> $rows
      * @param list<int> $pages
      * @param list<int> $unreadable
      * @param list<int> $gridPages
+     * @param list<array<string, mixed>> $unread
+     * @param list<int> $partial
      */
     private static function takeGrid(string $grid, int $pageNo, ?int &$prevGridLastSn, array &$rows, array &$pages, array &$unreadable,
-        array &$gridPages, bool &$gridUnreadable): void
+        array &$gridPages, bool &$gridUnreadable, array &$unread, array &$partial): void
     {
-        $pageRows = self::gridRows($grid);
-        if ($pageRows !== null && $pageRows[0]['sn'] !== 1 && ($prevGridLastSn === null || $pageRows[0]['sn'] !== $prevGridLastSn + 1)) {
-            $pageRows = null;
+        $g = self::gridRows($grid);
+        if ($g !== null && $g['start'] > 0 && $g['start'] !== 1 && ($prevGridLastSn === null || $g['start'] !== $prevGridLastSn + 1)) {
+            $g = null;
         }
-        if ($pageRows === null) {
+        if ($g === null) {
             $unreadable[] = $pageNo;
             $gridUnreadable = true;
             $prevGridLastSn = null;
             return;
         }
-        foreach ($pageRows as $k => $r) {
-            $pageRows[$k]['page'] = $pageNo;
+        foreach ($g['rows'] as $r) {
+            $rows[] = $r + ['page' => $pageNo];
+        }
+        foreach ($g['unread'] as $r) {
+            $unread[] = $r + ['page' => $pageNo];
+        }
+        if ($g['partial'] || $g['start'] === 0) {
+            $partial[] = $pageNo;
         }
         $pages[] = $pageNo;
         $gridPages[] = $pageNo;
-        $prevGridLastSn = $pageRows[count($pageRows) - 1]['sn'];
-        array_push($rows, ...$pageRows);
+        $prevGridLastSn = $g['last'] > 0 ? $g['last'] : null;
     }
 
     /**
      * The as-built of an order from its OCR rows (wo_ocr_results; the newest row of each document only).
      * `found` = at least one readable material-list page; `rows` by material code without leading zeros; a material with
-     * two different figures is in `conflicts` (and not in `rows`).
+     * two different figures is in `conflicts` (and not in `rows`). Batch 31 (A2): `unread` = a listed material whose row
+     * was read but whose «المنفذ» was not (or whose row did not check), and that no other page / document gives — the
+     * employee enters it («غير مقروء: أدخله»); `partial` = the list pages where a row's material was not read (a material
+     * not in `rows` may still be on them).
      *
      * @param array<int, array<string, mixed>> $ocrRows
-     * @return array{found:bool, rows:array<string, array{code:string,group:string,unit:string,actual:float,planned:float,page:int,doc:int}>, conflicts:array<string, string>, sources:list<string>, unreadable:list<string>}
+     * @return array{found:bool, rows:array<string, array{code:string,group:string,unit:string,actual:float,planned:float,page:int,doc:int}>, conflicts:array<string, string>, sources:list<string>, unreadable:list<string>, unread:array<string, array{code:string,page:int,doc:int,why:string,where:string}>, partial:list<string>}
      */
     public static function fromOcrResults(array $ocrRows): array
     {
@@ -195,6 +215,8 @@ final class PackageMaterialList
         $conflicts = [];
         $sources = [];
         $unreadable = [];
+        $unread = [];
+        $partial = [];
         foreach ($latest as $o) {
             $doc = (int)($o['document_id'] ?? 0);
             $parsed = self::parse((string)($o['extracted_text'] ?? ''));
@@ -203,6 +225,13 @@ final class PackageMaterialList
             }
             foreach ($parsed['unreadable'] as $p) {
                 $unreadable[] = ($doc > 0 ? 'مستند #' . $doc . ' ' : '') . 'ص' . $p;
+            }
+            foreach ($parsed['partial'] as $p) {
+                $partial[] = ($doc > 0 ? 'مستند #' . $doc . ' ' : '') . 'ص' . $p;
+            }
+            foreach ($parsed['unread'] as $r) {
+                $unread[$r['norm']] ??= ['code' => $r['code'], 'page' => $r['page'], 'doc' => $doc, 'why' => $r['why'],
+                    'where' => ($doc > 0 ? 'مستند #' . $doc . ' ' : '') . 'ص' . $r['page'] . ($r['sn'] !== null ? ' مسلسل ' . $r['sn'] : '')];
             }
             foreach ($parsed['rows'] as $r) {
                 $norm = $r['norm'];
@@ -222,7 +251,10 @@ final class PackageMaterialList
                     'planned' => $r['planned'], 'page' => $r['page'], 'doc' => $doc];
             }
         }
-        return ['found' => $sources !== [], 'rows' => $rows, 'conflicts' => $conflicts, 'sources' => $sources, 'unreadable' => $unreadable];
+        // a material another page / document gives (or holds in conflict) is not «unread»
+        $unread = array_diff_key($unread, $rows, $conflicts);
+        return ['found' => $sources !== [], 'rows' => $rows, 'conflicts' => $conflicts, 'sources' => $sources, 'unreadable' => $unreadable,
+            'unread' => $unread, 'partial' => $partial];
     }
 
     /** «8111007 (ص5: المنفذ 90)» — the provenance text of one as-built row. */
@@ -284,64 +316,144 @@ final class PackageMaterialList
 
     /**
      * The rows of one cell-grid block («MLGRID|sn|code|group|unit|planned|actual|balance», «?» = a cell not read), or null
-     * when the page is unreadable: every row must be read whole, must hold «الفارق Balance = المخطط − المنفذ» (the form's
-     * own arithmetic: a third cell read on its own) and the rows must run S/N 1, 2, 3 … (or k, k+1 … on a continuation
-     * page). One row that fails makes the whole page unreadable — no row of it is used, nothing is filled. Limit: with a
+     * when the page gives no row at all. Batch 31 (A2, coordinator's design note docs/design_A2_C_D_exit_test_2026-12-11.md,
+     * exit test 262003121 p.4: 11 rows read, S/N «?» on the first and last, two «المنفذ» «?» — the old page-level rule
+     * dropped the whole page, so every 304 / 305 line went): acceptance is per ROW, never per page.
+     *  1. a row is accepted when its material code (a known material, references/materials_catalog.csv) and its group were
+     *     read AND its own arithmetic holds: «الفارق Balance = المخطط − المنفذ» (a third cell read on its own);
+     *  2. the S/N that were read must increase with no duplicate (the longest run that leaves room for the unread S/N
+     *     between them); an unread S/N does not reject its row as long as its place keeps that order; a read S/N off that
+     *     run rejects its row;
+     *  3. a row whose «المنفذ» was not read («?»), its code and group read, is `unread`: «غير مقروء: أدخله» for that
+     *     material only — never guessed (not even from Planned − Balance), never 0, nothing filled from elsewhere;
+     *  4. a rejected row whose code was read is `unread` too (its figures not confirmed: the employee enters it); a row whose
+     *     code was not read, or a run that skips a S/N, makes the page `partial` (a material of the list may be unknown).
+     * The same material with two different figures stays a conflict (fromOcrResults, unchanged). Limit (as before): with a
      * Balance of 0 the check only says Planned = Actual, so the same digit misread alike in both cells would pass; the
      * reader's per-glyph width check (extract_pdf.py _ml_shape_ok) is what guards that case.
      *
-     * @return list<array{code:string,norm:string,group:string,unit:string,actual:float,planned:float,sn:int}>|null
+     * @return array{rows:list<array{code:string,norm:string,group:string,unit:string,actual:float,planned:float,sn:int}>, unread:list<array{code:string,norm:string,group:string,unit:string,planned:?float,sn:?int,why:string}>, partial:bool, start:int, last:int}|null
      */
     private static function gridRows(string $pageText): ?array
     {
-        $rows = [];
+        $lines = [];
         foreach (preg_split('/\R/u', $pageText) ?: [] as $line) {
             $line = trim($line);
-            if (!str_starts_with($line, 'MLGRID|')) {
-                continue;
+            if (str_starts_with($line, 'MLGRID|')) {
+                $lines[] = explode('|', $line);
             }
-            $c = explode('|', $line);
-            if (count($c) !== 8) {
-                return null;
-            }
-            [, $sn, $code, $group, $unit, $plannedCell, $actualCell, $balanceCell] = $c;
-            // whole numbers only (none of the 242 figures of the 23 approved golden packages has a fraction; a «.» read is a
-            // fraction or a thousands separator read wrong — not read)
-            if (preg_match('/^\d*$/', $plannedCell) !== 1 || preg_match('/^\d*$/', $actualCell) !== 1 || preg_match('/^-?\d+$|^$/', $balanceCell) !== 1) {
-                return null;
-            }
-            $planned = self::num($plannedCell === '' ? '0' : $plannedCell);
-            $actual = self::num($actualCell === '' ? '0' : $actualCell);
-            $neg = str_starts_with($balanceCell, '-');
-            $balanceAbs = self::num($balanceCell === '' ? '0' : ($neg ? substr($balanceCell, 1) : $balanceCell));
-            if ($planned === null || $actual === null || $balanceAbs === null || preg_match(self::UNIT_RE, $unit) !== 1
-                || preg_match('/^[1-9]\d{9}$/', $group) !== 1 || preg_match('/^0?[1-9]\d{6}$/', $code) !== 1
-                || preg_match('/^[1-9]\d{0,3}$/', $sn) !== 1) {
-                return null;
-            }
-            if (abs(($planned - $actual) - ($neg ? -$balanceAbs : $balanceAbs)) > 0.0005) {
-                return null;
-            }
-            // the code must be a known material (references/materials_catalog.csv): neither the Balance nor the S/N run
-            // checks the code, and a digit read wrong alike in every variant (252062016 row 14: 8372001 read 6372001)
-            // would bill a material that is not on the list and leave the real one «not on the list». The group is not
-            // checked against the catalog: the SEC form and the catalog differ on it (8421001: 1030101001 on 3 packages,
-            // 1030101011 in the catalog)
-            if (MaterialCatalog::lookup($code) === null) {
-                return null;
-            }
-            $rows[] = ['code' => $code, 'norm' => ltrim($code, '0'), 'group' => $group, 'unit' => $unit, 'actual' => $actual,
-                'planned' => $planned, 'sn' => (int)$sn];
         }
-        if ($rows === []) {
+        if ($lines === []) {
             return null;
         }
-        foreach ($rows as $k => $r) {
-            if ($r['sn'] !== $rows[0]['sn'] + $k) {
-                return null;
+        // each printed row: its S/N (null = not read) and what its cells say
+        $cand = [];
+        foreach ($lines as $pos => $c) {
+            $snCell = count($c) === 8 ? $c[1] : '?';
+            $sn = preg_match('/^[1-9]\d{0,3}$/', $snCell) === 1 ? (int)$snCell : null;
+            $cand[$pos] = ['sn' => $sn, 'row' => count($c) === 8 ? self::gridRow($c) : ['state' => 'unknown']];
+        }
+        // rule 2: the longest run of read S/N that increases and leaves room for every row between two of them
+        // (S/N j − S/N i ≥ rows between); the first needs room for the rows above it (S/N ≥ its place + 1)
+        $read = array_values(array_filter(array_keys($cand), static fn(int $p): bool => $cand[$p]['sn'] !== null));
+        $best = [];
+        $prev = [];
+        foreach ($read as $k => $p) {
+            $best[$k] = $cand[$p]['sn'] >= $p + 1 ? 1 : 0;
+            $prev[$k] = null;
+            for ($j = 0; $j < $k; $j++) {
+                $q = $read[$j];
+                if ($best[$j] > 0 && $cand[$p]['sn'] - $cand[$q]['sn'] >= $p - $q && $best[$j] + 1 > $best[$k]) {
+                    $best[$k] = $best[$j] + 1;
+                    $prev[$k] = $j;
+                }
             }
         }
-        return $rows;
+        $inRun = [];
+        if ($best !== [] && max($best) > 0) {
+            $k = (int)array_search(max($best), $best, true);
+            for (; $k !== null; $k = $prev[$k]) {
+                $inRun[$read[$k]] = true;
+            }
+        }
+        $runPos = array_keys($inRun);
+        sort($runPos);
+        $partial = false;
+        foreach ($runPos as $i => $p) {
+            if ($i > 0 && $cand[$p]['sn'] - $cand[$runPos[$i - 1]]['sn'] !== $p - $runPos[$i - 1]) {
+                $partial = true; // a S/N skipped: a printed row the reader did not give
+            }
+        }
+        $rows = [];
+        $unread = [];
+        foreach ($cand as $pos => $cd) {
+            $r = $cd['row'];
+            if ($r['state'] === 'unknown') {
+                $partial = true;
+                continue;
+            }
+            $snOk = $cd['sn'] === null || isset($inRun[$pos]);
+            if ($r['state'] === 'ok' && $snOk) {
+                $rows[] = $r['row'] + ['sn' => (int)$cd['sn'], 'pos' => $pos];
+                continue;
+            }
+            $unread[] = ['code' => $r['row']['code'], 'norm' => $r['row']['norm'], 'group' => $r['row']['group'], 'unit' => $r['row']['unit'],
+                'planned' => $r['row']['planned'], 'sn' => $cd['sn'], 'why' => !$snOk ? 'sn' : $r['state']];
+        }
+        if ($rows === [] && $unread === []) {
+            return null;
+        }
+        // the page's first and last S/N (by the run): a continuation page is checked against them (takeGrid)
+        $start = $runPos === [] ? 0 : $cand[$runPos[0]]['sn'] - $runPos[0];
+        $last = $runPos === [] ? 0 : $cand[$runPos[count($runPos) - 1]]['sn'] + (count($cand) - 1 - $runPos[count($runPos) - 1]);
+        // an accepted row whose S/N was not read takes the S/N its place gives (only where the run fixes it: no skip)
+        foreach ($rows as $i => $r) {
+            if ($r['sn'] === 0 && $start > 0 && !$partial) {
+                $rows[$i]['sn'] = $start + $r['pos'];
+            }
+            unset($rows[$i]['pos']);
+        }
+        return ['rows' => array_values($rows), 'unread' => $unread, 'partial' => $partial, 'start' => $start, 'last' => $last];
+    }
+
+    /**
+     * One MLGRID line read on its own (batch 31 A2): state ok (code + group read, Balance = Planned − Actual), actual (the
+     * «المنفذ» cell not read), check (a figure not read / not whole, a unit read wrong, or the Balance does not hold), or
+     * unknown (the code or the group not read: which material is not known).
+     *
+     * @param list<string> $c the 8 cells of the line
+     * @return array{state:string, row?:array{code:string,norm:string,group:string,unit:string,actual:?float,planned:?float}}
+     */
+    private static function gridRow(array $c): array
+    {
+        [, , $code, $group, $unit, $plannedCell, $actualCell, $balanceCell] = $c;
+        // the code must be a known material (references/materials_catalog.csv): neither the Balance nor the S/N run checks
+        // the code, and a digit read wrong alike in every variant (252062016 row 14: 8372001 read 6372001) would bill a
+        // material that is not on the list. The group is not checked against the catalog: the SEC form and the catalog
+        // differ on it (8421001: 1030101001 on 3 packages, 1030101011 in the catalog)
+        if (preg_match('/^[1-9]\d{9}$/', $group) !== 1 || preg_match('/^0?[1-9]\d{6}$/', $code) !== 1 || MaterialCatalog::lookup($code) === null) {
+            return ['state' => 'unknown'];
+        }
+        // whole numbers only (none of the 242 figures of the 23 approved golden packages has a fraction; a «.» read is a
+        // fraction or a thousands separator read wrong — not read). A blank cell = 0 (the form leaves 0 blank)
+        $whole = static fn(string $v): ?float => preg_match('/^\d*$/', $v) === 1 ? (float)($v === '' ? '0' : $v) : null;
+        $planned = $whole($plannedCell);
+        $actual = $actualCell === '?' ? null : $whole($actualCell);
+        $unitOk = $unit === '?' || preg_match(self::UNIT_RE, $unit) === 1;
+        $row = ['code' => $code, 'norm' => ltrim($code, '0'), 'group' => $group, 'unit' => $unit === '?' ? '' : $unit,
+            'actual' => $actual, 'planned' => $planned];
+        if ($actualCell === '?') {
+            return ['state' => 'actual', 'row' => $row];
+        }
+        if ($planned === null || $actual === null || !$unitOk || preg_match('/^-?\d+$|^$/', $balanceCell) !== 1) {
+            return ['state' => 'check', 'row' => $row];
+        }
+        $neg = str_starts_with($balanceCell, '-');
+        $balanceAbs = (float)($balanceCell === '' ? '0' : ($neg ? substr($balanceCell, 1) : $balanceCell));
+        if (abs(($planned - $actual) - ($neg ? -$balanceAbs : $balanceAbs)) > 0.0005) {
+            return ['state' => 'check', 'row' => $row];
+        }
+        return ['state' => 'ok', 'row' => $row];
     }
 
     /** A non-negative quantity cell («90», «7,877», «12.5»), or null. */

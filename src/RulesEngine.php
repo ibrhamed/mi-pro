@@ -992,12 +992,20 @@ final class RulesEngine
         // (planned 0) whose laying item is not billed (its kits are).
         $asbList = PackageMaterialList::fromOcrResults($ocrResults);
         $asb = SmartSuggestionEngine::asbuiltIssues($materials, $asbList, $woType, new MaterialLinkRepository($this->pdo), $priceYear);
+        // batch 31 (A2): a row of the list whose «المنفذ» was not read — that material only, entered by the employee (never
+        // guessed); the other rows of the page are taken. Same rule V-48 (the as-built source of the item is not there), one
+        // finding: its message names the unread materials after the missing ones
+        $asbUnread = $asb['unread'] ?? [];
+        $unreadText = $asbUnread === [] ? '' : 'خانة «المنفذ» ما اتقراتش في قائمة مواد الحزمة، فبند المادة ما اتحسبش لحد ما تدخل المنفذ (غير مقروء: أدخله): '
+            . implode(' · ', array_slice($asbUnread, 0, 6)) . (count($asbUnread) > 6 ? '…' : '') . '.';
         if ($asb['missing'] !== [] && !isset($decidedRules['V-48'])) {
             $addFinding('V-48', 'warning', $asb['found'] ? 'مادة بتتحاسب في بند كابل / طقم ومنفذها مش في قائمة مواد الحزمة' : 'مصدر المنفذ (قائمة مواد الحزمة) مش موجود',
                 ($asb['found'] ? 'المنفذ من «قائمة المواد» في الحزمة بس (ADR-154)، والمادة دي مش فيها، فبندها ما اتحسبش: '
                     : 'مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: ')
                 . implode(' · ', array_slice($asb['missing'], 0, 6)) . (count($asb['missing']) > 6 ? '…' : '')
-                . '. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.', 2);
+                . '. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.' . ($unreadText !== '' ? ' ' . $unreadText : ''), 2);
+        } elseif ($asbUnread !== [] && !isset($decidedRules['V-48'])) {
+            $addFinding('V-48', 'warning', 'منفذ مادة في قائمة مواد الحزمة غير مقروء: أدخله', 'المنفذ من «قائمة المواد» في الحزمة بس (ADR-154). ' . $unreadText, 2);
         }
         if ($asb['unplanned'] !== [] && !isset($decidedRules['V-49'])) {
             $addFinding('V-49', 'warning', 'كابل غير مخطط: بند تمديده ما بيتحسبش (ADR-020)',

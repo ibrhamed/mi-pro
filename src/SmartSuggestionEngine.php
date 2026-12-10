@@ -1061,6 +1061,15 @@ final class SmartSuggestionEngine
                 return ['qty' => null, 'status' => 'conflict', 'note' => 'قائمة مواد الحزمة فيها رقمين مختلفين للمادة'];
             }
             $row = $list['rows'][$normMaterial] ?? null;
+            // batch 31 (A2): a listed material whose «المنفذ» was not read (or whose row did not check) is entered by the
+            // employee — never guessed, never 0; on a list with a row whose material was not read, a material not found may
+            // be that row: entered too, not «not on the list»
+            if ($row === null && isset($list['unread'][$normMaterial])) {
+                return ['qty' => null, 'status' => 'unread', 'note' => 'غير مقروء في قائمة مواد الحزمة (' . $list['unread'][$normMaterial]['where'] . '): أدخل المنفذ'];
+            }
+            if ($row === null && !empty($list['partial'])) {
+                return ['qty' => null, 'status' => 'unread', 'note' => 'قائمة مواد الحزمة فيها صف ما اتقراش (' . implode('، ', $list['partial']) . '): أدخل منفذ المادة لو كانت عليها'];
+            }
             if ($row === null) {
                 return ['qty' => null, 'status' => 'missing', 'note' => 'المادة مش في قائمة مواد الحزمة (المنفذ غير مدخل)'];
             }
@@ -1121,11 +1130,12 @@ final class SmartSuggestionEngine
      * does not carry the material / carries it twice) and V-49 «unplanned» (ADR-020: an unplanned cable, its laying item
      * not billed). `notBilled` = the material codes (no leading zeros) whose 304* / 305* item the engine does not bill
      * (V-42 does not ask for their laying item). The keys: active material_item_links (when on) else MATERIAL_TO_BOQ_MAP —
-     * the same as withMaterialExec.
+     * the same as withMaterialExec. Batch 31 (A2): `unread` = a listed material whose «المنفذ» was not read (status unread:
+     * not billed, the employee enters it — «غير مقروء: أدخله»).
      *
      * @param array<int, array<string, mixed>> $materials wo_materials rows through ExcelParserService::withPlannedEstimate
      * @param array{found:bool, rows:array<string, array<string, mixed>>, conflicts:array<string, string>} $list
-     * @return array{missing:list<string>, unplanned:list<string>, notBilled:list<string>, found:bool}
+     * @return array{missing:list<string>, unread:list<string>, unplanned:list<string>, notBilled:list<string>, found:bool}
      */
     public static function asbuiltIssues(array $materials, array $list, string $woType, ?MaterialLinkRepository $links = null, int $priceYear = 2026): array
     {
@@ -1169,9 +1179,13 @@ final class SmartSuggestionEngine
             foreach (array_keys($list['conflicts']) as $norm) {
                 $mats[(string)$norm] ??= ['net' => 0.0, 'planned' => null];
             }
+            foreach ((array)($list['unread'] ?? []) as $norm => $u) {
+                $mats[(string)$norm] ??= ['net' => 0.0, 'planned' => null];
+            }
         }
         $n = static fn(float $v): string => PackageMaterialList::fmt($v);
         $missing = [];
+        $unread = [];
         $unplanned = [];
         $notBilled = [];
         foreach ($mats as $norm => $mv) {
@@ -1180,13 +1194,16 @@ final class SmartSuggestionEngine
                 if (!self::isAsbuiltItem($k['item'])) {
                     continue;
                 }
-                $listed = !empty($list['found']) && (isset($list['rows'][$norm]) || isset($list['conflicts'][$norm]));
+                $listed = !empty($list['found']) && (isset($list['rows'][$norm]) || isset($list['conflicts'][$norm]) || isset($list['unread'][$norm]));
                 if (!$listed && $mv['net'] <= 0.0005) {
                     continue; // nothing on the order bills it
                 }
                 $b = self::asbuiltQuantity($k['item'], $norm, max(0.0, $mv['net']), $k['mult'], $mv['planned'], $list);
                 if ($b['status'] === 'missing' || $b['status'] === 'conflict') {
                     $missing[] = "{$norm} (البند {$k['item']}): " . ($b['status'] === 'conflict' ? $list['conflicts'][$norm] : $b['note'] . ' · صافي المواد ' . $n($mv['net']));
+                    $notBilled[] = $norm;
+                } elseif ($b['status'] === 'unread') {
+                    $unread[] = "{$norm} (البند {$k['item']}): " . $b['note'];
                     $notBilled[] = $norm;
                 } elseif ($b['status'] === 'no_list') {
                     $missing[] = "{$norm} (البند {$k['item']}): الكمية مؤقتاً {$n($mv['net'])} من صافي المواد";
@@ -1199,7 +1216,7 @@ final class SmartSuggestionEngine
                 }
             }
         }
-        return ['missing' => array_values(array_unique($missing)), 'unplanned' => array_values(array_unique($unplanned)),
+        return ['missing' => array_values(array_unique($missing)), 'unread' => array_values(array_unique($unread)), 'unplanned' => array_values(array_unique($unplanned)),
             'notBilled' => array_values(array_unique($notBilled)), 'found' => !empty($list['found'])];
     }
 

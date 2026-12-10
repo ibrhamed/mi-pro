@@ -13946,4 +13946,73 @@ foreach (glob($b30Tmp . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
 @rmdir($b30Tmp);
 // @@SUITE-B30-END
 echo "PASS [Suite B30 - bundle PDF split into typed sections (migration 087) + «ليه مفيش بنود»]: page kinds / 0.7 threshold / continuation, vector drawing unsplit, 9 child documents each with its own reading, readers fed by reader kinds only, «حدّد النوع» with audit, «أعد التقسيم» from the stored reading, sections deleted with the bundle, why-empty card, 087 changes 0 rows\n";
-echo "=== ALL 50 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+// -------------------------------------------------------------------------
+// SUITE B31 (batch 31, the coordinator's design note docs/design_A2_C_D_exit_test_2026-12-11.md, after the exit test on
+// 262003121). A2: a scanned «Material List» (MLGRID cell grid) is accepted per ROW, not per page — a row = code + group
+// read and Planned − Actual = Balance; the read S/N increase with no duplicate (an unread S/N keeps its row while its
+// place keeps the order); an unread «المنفذ» = «غير مقروء: أدخله» for that material only (never guessed, never 0).
+// -------------------------------------------------------------------------
+// @@SUITE-B31-A2-BEGIN
+$b31Grid = static function (array $lines, int $page = 1): string {
+    return "--- PAGE {$page} (OCR:winrt-ar+tesseract) ---\nMaterial List garbled\n" . \MiPro\PackageMaterialList::GRID_HEADER . "\n"
+        . implode("\n", array_map(static fn(array $c): string => 'MLGRID|' . implode('|', $c), $lines)) . "\n";
+};
+// the exit-test page shape (262003121 p.4): S/N «?» on the first and last rows, «المنفذ» «?» on two rows
+$b31Exit = [['?', '8020201', '1050401003', 'EA', '1', '?', '0'], ['2', '8111006', '1010101006', 'M', '30', '52', '-22'],
+    ['3', '8111007', '1010101007', 'M', '182', '186', '-4'], ['4', '8111101', '1040101001', 'M', '10', '5', '5'],
+    ['5', '8121010', '1010301003', 'KIT', '2', '2', '0'], ['6', '8122012', '1050301012', 'EA', '0', '3', '-3'],
+    ['7', '8202030', '1050301003', 'EA', '2', '2', '0'], ['8', '8202054', '1040202002', 'EA', '2', '2', '0'],
+    ['9', '8202098', '1049901001', 'EA', '2', '2', '0'], ['10', '8312027', '1010401001', 'EA', '1', '?', '0'],
+    ['?', '8372001', '1019907001', 'EA', '3', '1', '2']];
+$b31L = \MiPro\PackageMaterialList::fromOcrResults([['id' => 1, 'document_id' => 0, 'extracted_text' => $b31Grid($b31Exit, 4)]]);
+assertTrue($b31L['found'] && count($b31L['rows']) === 9 && $b31L['unreadable'] === [] && $b31L['partial'] === []
+    && (float)$b31L['rows']['8111006']['actual'] === 52.0 && (float)$b31L['rows']['8111006']['planned'] === 30.0
+    && (float)$b31L['rows']['8111007']['actual'] === 186.0 && (float)$b31L['rows']['8111007']['planned'] === 182.0
+    && (float)$b31L['rows']['8372001']['actual'] === 1.0 && array_map('strval', array_keys($b31L['unread'])) === ['8020201', '8312027']
+    && $b31L['unread']['8020201']['why'] === 'actual' && $b31L['unread']['8312027']['why'] === 'actual'
+    && !isset($b31L['rows']['8020201']) && !isset($b31L['rows']['8312027']),
+    'B31-A2a: the exit-test page — S/N «?» on the first and last rows do not reject them (their place keeps the order), the 9 rows that check are accepted (185 = 30 / 52, 300 = 182 / 186), the two «المنفذ ?» are «أدخله» only (' . json_encode([array_keys($b31L['rows']), $b31L['unread']], JSON_UNESCAPED_UNICODE) . ')');
+// the unread material is never billed from a guess (Planned − Balance would say 1): status unread, qty null; the others asbuilt
+$b31Q = \MiPro\SmartSuggestionEngine::asbuiltQuantity('305010101', '8312027', 1.0, 1.0, 1.0, $b31L);
+$b31Q2 = \MiPro\SmartSuggestionEngine::asbuiltQuantity('304010102', '8111007', 999.0, 1.0, 182.0, $b31L);
+$b31Iss = \MiPro\SmartSuggestionEngine::asbuiltIssues([['material_code' => '8312027', 'net_qty' => 1, 'planned_qty' => 1]], $b31L, '802');
+assertTrue($b31Q['qty'] === null && $b31Q['status'] === 'unread' && str_contains($b31Q['note'], 'أدخل المنفذ')
+    && $b31Q2['status'] === 'asbuilt' && (float)$b31Q2['qty'] === 186.0,
+    'B31-A2b: an unread «المنفذ» bills nothing (status unread, «أدخل المنفذ»), never Planned − Balance; 8111007 bills its read 186 (' . json_encode([$b31Q, $b31Q2, $b31Iss], JSON_UNESCAPED_UNICODE) . ')');
+// a row whose Balance does not hold is rejected (its material «أدخله»), the rest of the page stays
+$b31V = \MiPro\PackageMaterialList::parse($b31Grid([['1', '8111007', '1010101007', 'M', '95', '90', '5'], ['2', '8113005', '1010301002', 'M', '24', '30', '6'],
+    ['3', '8121150', '1010301003', 'EA', '', '7', '-7']]));
+assertTrue(array_column($b31V['rows'], 'norm') === ['8111007', '8121150'] && $b31V['unreadable'] === [] && count($b31V['unread']) === 1
+    && $b31V['unread'][0]['norm'] === '8113005' && $b31V['unread'][0]['why'] === 'check',
+    'B31-A2c: a row whose Planned − Actual ≠ Balance (24 − 30 ≠ +6) is rejected alone, the other rows of the page accepted (' . json_encode($b31V, JSON_UNESCAPED_UNICODE) . ')');
+// duplicate / decreasing S/N: the off-order row is rejected
+$b31D = \MiPro\PackageMaterialList::parse($b31Grid([['1', '8111007', '1010101007', 'M', '95', '90', '5'], ['2', '8113005', '1010301002', 'M', '24', '30', '-6'],
+    ['2', '8121150', '1010301003', 'EA', '', '7', '-7'], ['3', '8020201', '1050401003', 'EA', '1', '1', '0']]));
+$b31E = \MiPro\PackageMaterialList::parse($b31Grid([['1', '8111007', '1010101007', 'M', '95', '90', '5'], ['5', '8113005', '1010301002', 'M', '24', '30', '-6'],
+    ['3', '8121150', '1010301003', 'EA', '', '7', '-7'], ['4', '8020201', '1050401003', 'EA', '1', '1', '0']]));
+$b31F = \MiPro\PackageMaterialList::parse($b31Grid([['1', '8111007', '1010101007', 'M', '95', '90', '5'], ['?', '8113005', '1010301002', 'M', '24', '30', '-6'],
+    ['2', '8121150', '1010301003', 'EA', '', '7', '-7']]));
+assertTrue(array_column($b31D['rows'], 'sn') === [1, 2] && array_column($b31D['unread'], 'why') === ['sn', 'sn'] && array_column($b31D['unread'], 'sn') === [2, 3]
+    && count($b31E['rows']) === 3 && count($b31E['unread']) === 1 && $b31E['unread'][0]['norm'] === '8113005' && $b31E['unread'][0]['why'] === 'sn'
+    && count($b31F['rows']) === 2 && count($b31F['unread']) === 1 && in_array($b31F['unread'][0]['norm'], ['8113005', '8121150'], true),
+    'B31-A2d: a duplicate S/N (1, 2, 2, 3: the second «2» and the «3» after it — 4 rows cannot end at 3) or a decreasing one (1, 5, 3, 4) rejects the off-order rows («أدخله»); an unread S/N with no room between 1 and 2 breaks the order: one of the two is rejected (' . json_encode([$b31D['unread'], $b31E['unread'], $b31F['unread']], JSON_UNESCAPED_UNICODE) . ')');
+// the old fully valid page: unchanged (every row, S/N run, no unread, no partial); a code not read = the page partial
+$b31Ok = \MiPro\PackageMaterialList::parse($b31Grid([['1', '8111007', '1010101007', 'M', '95', '90', '5'], ['2', '08113005', '1010301002', 'M', '24', '30', '-6'],
+    ['3', '8121150', '1010301003', 'EA', '', '7', '-7'], ['4', '8020201', '1050401003', 'EA', '1', '', '1']]));
+$b31Pa = \MiPro\PackageMaterialList::fromOcrResults([['id' => 2, 'document_id' => 0, 'extracted_text' => $b31Grid([['1', '8111007', '1010101007', 'M', '95', '90', '5'],
+    ['2', '6372001', '1019907001', 'EA', '0', '1', '-1']])]]);
+$b31PaQ = \MiPro\SmartSuggestionEngine::asbuiltQuantity('304010102', '8113005', 30.0, 1.0, 24.0, $b31Pa);
+assertTrue(array_column($b31Ok['rows'], 'sn') === [1, 2, 3, 4] && array_column($b31Ok['rows'], 'norm') === ['8111007', '8113005', '8121150', '8020201']
+    && $b31Ok['pages'] === [1] && $b31Ok['unread'] === [] && $b31Ok['partial'] === [] && $b31Ok['unreadable'] === [] && (float)$b31Ok['rows'][3]['actual'] === 0.0
+    && count($b31Pa['rows']) === 1 && $b31Pa['partial'] === ['ص1'] && $b31Pa['unread'] === [] && $b31PaQ['status'] === 'unread' && $b31PaQ['qty'] === null,
+    'B31-A2e: a fully valid page reads as before (4 rows, S/N 1–4, blank = 0); a row whose code is not a known material makes the page partial — a material not found on it is «أدخله», not «not on the list» (' . json_encode([$b31Pa, $b31PaQ], JSON_UNESCAPED_UNICODE) . ')');
+// conflict rule unchanged: the same material on two documents with two figures; an unread row of one document does not hide the other's figure
+$b31C = \MiPro\PackageMaterialList::fromOcrResults([
+    ['id' => 3, 'document_id' => 31, 'extracted_text' => $b31Grid([['1', '8111007', '1010101007', 'M', '95', '90', '5'], ['2', '8113005', '1010301002', 'M', '24', '?', '-6']])],
+    ['id' => 4, 'document_id' => 32, 'extracted_text' => $b31Grid([['1', '8111007', '1010101007', 'M', '95', '80', '15'], ['2', '8113005', '1010301002', 'M', '24', '30', '-6']])],
+]);
+assertTrue(isset($b31C['conflicts']['8111007']) && !isset($b31C['rows']['8111007']) && (float)$b31C['rows']['8113005']['actual'] === 30.0 && $b31C['unread'] === [],
+    'B31-A2f: the same material with two figures stays a conflict; a material unread on one document and read on another takes the read figure (' . json_encode($b31C, JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B31-A2-END
+echo "PASS [Suite B31 A2 - material list accepted per row]: exit-test page 9 rows + 2 «أدخله», a row that does not check / off-order S/N rejected alone, the valid page unchanged, conflict rule kept\n";
+echo "=== ALL 51 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
