@@ -18,7 +18,7 @@ use MiPro\Security;
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
         <a class="btn btn-primary" href="<?= Security::e(Helpers::url('/reports/daily-brief')) ?>">التقرير اليومي التنفيذي ⚡</a>
         <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/dashboard/export.xlsx')) ?>">تصدير تقرير المحفظة (Excel)</a>
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders')) ?>">سجل أوامر العمل</a>
+        <?php // «سجل أوامر العمل» moved to the sidebar ?>
     </div>
 </div>
 
@@ -115,10 +115,11 @@ use MiPro\Security;
 </section>
 
 <!-- Open Blocking Exceptions & Unverified Items Queue -->
-<section class="card">
-    <div class="card-header">
-        <h2 class="card-title">الاستثناءات الحرجة والأوامر التي تتطلب تدخلاً (<?= Security::e(count($exceptions)) ?>)</h2>
-    </div>
+<details class="card" id="dash-exceptions">
+    <summary class="card-header" style="cursor:pointer;">
+        <h2 class="card-title" style="display:inline;">الاستثناءات الحرجة والأوامر التي تتطلب تدخلاً (<?= Security::e(count($exceptions)) ?>)</h2>
+        <span class="form-hint">— نفس موانع <a href="<?= Security::e(Helpers::url('/today')) ?>">«عملي اليوم»</a> لكن لكل أمر (أخطاء · غير مؤكد · أبرز تنبيه)</span>
+    </summary>
 
     <?php if ($exceptions === []): ?>
         <div class="empty-state">
@@ -150,11 +151,11 @@ use MiPro\Security;
                             <td class="num"><span class="badge badge-error"><?= Security::e((int)$ex['err_count']) ?></span></td>
                             <td class="num"><?= Security::e((int)$ex['unverified_count']) ?></td>
                             <td><?= Security::e((string)($ex['top_warning'] ?: '—')) ?></td>
-                            <td><a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . (int)$ex['id'] . '?tab=review')) ?>">معالجة</a></td>
+                            <td><a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . (int)$ex['id'] . '?tab=review')) ?>">افتح ←</a></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
             </table>
         </div>
     <?php endif; ?>
-</section>
+</details>

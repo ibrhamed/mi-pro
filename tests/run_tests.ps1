@@ -255,6 +255,11 @@ $pendingSteps = @(
     # Python with PyMuPDF). --dry-run wins over --apply in 082. NOT on live yet: $firstApplyOnClone - remove after batch 27
     # is live + -RefreshGolden
     'database\migrations\082_batch27_guide_v2.php --apply',
+    # batch 28 (coordinator 2026-12-10, docs\catalog_v3_and_trench_calc_check_2026-12-10.md): the owner's catalog v3 20-region
+    # prices as a READ-ONLY reference table ref_region_prices (source «ملف المالك v3», data file hash checked; region 1 جدة =
+    # the catalog price 920/920 and 788/788 by code_2021) - display / comparison only, no order / line / price / money.
+    # --dry-run wins over --apply in 083. NOT on live yet: $firstApplyOnClone - remove after batch 28 is live + -RefreshGolden
+    'database\migrations\083_region_prices_reference.php --apply',
     # batch 27b (review M-3 of 22795da4): V-23 v2 (the drawing table «تمديد» source, docs\drawing_symbols_guide_v2:55) in
     # rules / rule_versions, decided_by official; no money (Suite B27 B27-10 / B27-12). --dry-run wins over --apply in 084.
     # NOT on live yet: $firstApplyOnClone - remove after batch 27b is live + -RefreshGolden
@@ -323,7 +328,7 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   is refreshed after it: 061..064 / 070 only re-run for idempotency.
 #   Batch 22: the batch-20 relaxation of 010 (first apply on the clone, scoped to WO 92030727) is removed - 010 is back to
 #   the strict re-run check (the golden is refreshed from live after batch 20 is deployed, -RefreshGolden).
-$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php', 'database\migrations\077_batch22_permits_lab_decided.php --apply', 'database\migrations\079_batch24_ocr_reread_179.php --apply', 'database\migrations\081_order4_submitted_statement.php --apply', 'database\migrations\082_batch27_guide_v2.php --apply', 'database\migrations\084_v23_v2_drawing_table.php --apply')   # 082: remove after batch 27 is live + -RefreshGolden; 084: after batch 27b; 077: remove after batch 22 is live + -RefreshGolden; 079: remove after batch 24 is live + -RefreshGolden; 081: remove after batch 26 is live + -RefreshGolden; RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
+$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php', 'database\migrations\077_batch22_permits_lab_decided.php --apply', 'database\migrations\079_batch24_ocr_reread_179.php --apply', 'database\migrations\081_order4_submitted_statement.php --apply', 'database\migrations\082_batch27_guide_v2.php --apply', 'database\migrations\083_region_prices_reference.php --apply', 'database\migrations\084_v23_v2_drawing_table.php --apply')   # 082: remove after batch 27 is live + -RefreshGolden; 083: remove after batch 28 is live + -RefreshGolden; 084: after batch 27b; 077: remove after batch 22 is live + -RefreshGolden; 079: remove after batch 24 is live + -RefreshGolden; 081: remove after batch 26 is live + -RefreshGolden; RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -

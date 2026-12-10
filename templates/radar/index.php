@@ -60,23 +60,33 @@ $val = static fn(?string $text, string $missing = RadarService::MISSING_TEXT): s
             <div class="mp-radar" role="img" aria-label="رادار الأوامر">
                 <span class="mp-cross"></span><span class="mp-cross mp-cross--h"></span>
                 <svg class="mp-plot" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" style="direction:ltr" aria-hidden="false">
-                    <?php foreach (array_reverse($dots) as $d): ?>
-                        <?php if (!$d['attention']): ?>
-                            <circle class="mp-dot mp-dot--faint" cx="<?= Security::e($d['x']) ?>" cy="<?= Security::e($d['y']) ?>"></circle>
-                        <?php else: ?>
-                            <?php $picked = $pick !== null && $pick['wo_id'] === $d['wo_id']; ?>
-                            <a href="<?= Security::e(Helpers::url('/radar?pick=' . (int)$d['wo_id'])) ?>#mp-panel">
-                                <title><?= Security::e($d['text']['title']) ?></title>
-                                <?php if ($d['show_label']): ?>
-                                    <circle class="mp-pulse mp-pulse--<?= Security::e($d['tone']) ?>" cx="<?= Security::e($d['x']) ?>" cy="<?= Security::e($d['y']) ?>"></circle>
-                                <?php endif; ?>
-                                <circle class="mp-dot mp-dot--<?= Security::e($d['tone']) ?><?= $picked ? ' is-picked' : '' ?>" cx="<?= Security::e($d['x']) ?>" cy="<?= Security::e($d['y']) ?>"></circle>
-                                <?php if ($d['show_label']): ?>
-                                    <text class="mp-dlabel" x="<?= Security::e($d['x']) ?>" y="<?= Security::e($d['y']) ?>" dx="2" dy="1"><?= Security::e($d['wo_number']) ?></text>
-                                <?php endif; ?>
-                            </a>
-                        <?php endif; ?>
-                    <?php endforeach; ?>
+                    <?php
+                    // redesign 2026-12-10 (page < 250 KB): the same dots and classes (one class="mp-dot …" per dot, BH-a), one
+                    // line each without the template indentation; the faint (no-attention) dots first, then the coloured ones.
+                    $rdDots = array_reverse($dots);
+                    foreach ($rdDots as $d) {
+                        if (!$d['attention']) {
+                            echo '<circle class="mp-dot mp-dot--faint" cx="', Security::e($d['x']), '" cy="', Security::e($d['y']), '"/>';
+                        }
+                    }
+                    echo "\n";
+                    foreach ($rdDots as $d) {
+                        if (!$d['attention']) {
+                            continue;
+                        }
+                        $picked = $pick !== null && $pick['wo_id'] === $d['wo_id'];
+                        $xy = 'cx="' . Security::e($d['x']) . '" cy="' . Security::e($d['y']) . '"';
+                        echo '<a href="', Security::e(Helpers::url('/radar?pick=' . (int)$d['wo_id'])), '#mp-panel"><title>', Security::e($d['text']['title']), '</title>';
+                        if ($d['show_label']) {
+                            echo '<circle class="mp-pulse mp-pulse--', Security::e($d['tone']), '" ', $xy, '/>';
+                        }
+                        echo '<circle class="mp-dot mp-dot--', Security::e($d['tone']), $picked ? ' is-picked' : '', '" ', $xy, '/>';
+                        if ($d['show_label']) {
+                            echo '<text class="mp-dlabel" x="', Security::e($d['x']), '" y="', Security::e($d['y']), '" dx="2" dy="1">', Security::e($d['wo_number']), '</text>';
+                        }
+                        echo "</a>\n";
+                    }
+                    ?>
                 </svg>
                 <span class="mp-sweep"></span>
                 <span class="mp-ctr"></span>

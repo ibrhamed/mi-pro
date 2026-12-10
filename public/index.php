@@ -725,6 +725,7 @@ if ($routePath === '/sap' && $method === 'GET') {
         'stats'     => $sapRepo->getStats(),
         'movements' => $sapRepo->listRecent($q, 100),
         'search'    => $q,
+        'hubStats'  => (new \MiPro\ContractsHubRepository($pdo))->stats(),
     ], 'sap');
     exit;
 }
@@ -1104,7 +1105,99 @@ if ($routePath === '/material-links' && $method === 'GET') {
         'statusFilter' => $statusFilter,
         'yearFilter'   => $yearFilter,
         'onlyUsed'     => $onlyUsed,
+        'hubStats'     => (new \MiPro\ContractsHubRepository($pdo))->stats(),
     ], 'material_links');
+    exit;
+}
+
+// «الكتالوج الهندسي الشامل» = section «العقود والأسعار والتحويل» (owner's page, 2026-12-10): read-only GET tabs. Schedule C,
+// material links and SAP keep their own (old) URLs and pages with every form / import / edit action; /contracts?tab= of
+// those three just redirects there. Nothing here writes; the excavation calculator runs the engine's own functions.
+if ($routePath === '/contracts' && $method === 'GET') {
+    $hubTab = (string)($_GET['tab'] ?? 'assemblies');
+    $hubTabs = \MiPro\ContractsHubRepository::TABS;
+    if (!isset($hubTabs[$hubTab])) {
+        $hubTab = 'assemblies';
+    }
+    $hubQ = trim((string)($_GET['q'] ?? ''));
+    if (in_array($hubTab, ['schedule', 'links', 'sap'], true)) {
+        Helpers::redirect($hubTabs[$hubTab][1] . ($hubQ !== '' ? '?q=' . rawurlencode($hubQ) : ''));
+    }
+    $hub = new \MiPro\ContractsHubRepository($pdo);
+    $hubPage = max(1, (int)($_GET['page'] ?? 1));
+    $hubData = ['hubTab' => $hubTab, 'q' => $hubQ, 'hubStats' => $hub->stats()];
+    switch ($hubTab) {
+        case 'assemblies':
+            $hubData['paged'] = \MiPro\ContractsHubRepository::paginate($hub->assemblyRows($hubQ), $hubPage);
+            $hubAsm = trim((string)($_GET['asm'] ?? ''));
+            $hubData['asmCode'] = $hubAsm;
+            $hubData['asmTitle'] = $hubAsm !== '' ? $hub->assemblyTitle($hubAsm) : '';
+            $hubData['asmBom'] = $hubAsm !== '' ? $hub->assemblyBom($hubAsm) : null;
+            break;
+        case 'materials':
+            $hubData['paged'] = \MiPro\ContractsHubRepository::paginate($hub->materials($hubQ), $hubPage);
+            break;
+        case 'codes':
+            $hubData['rows'] = $hub->typeCodes($hubQ);
+            $hubCode = trim((string)($_GET['code'] ?? ''));
+            $hubData['classifyCode'] = $hubCode;
+            $hubData['classified'] = $hub->classify($hubCode);
+            break;
+        case 'lists':
+            $hubData['lists'] = $hub->officialLists();
+            break;
+        case 'qty':
+            $hubData['rows'] = $hub->qtyRule();
+            break;
+        case 'calc':
+            $hubCode = trim((string)($_GET['code'] ?? ''));
+            $hubData['classifyCode'] = $hubCode;
+            $hubData['classified'] = $hub->classify($hubCode);
+            $hubData['register'] = $hub->registerStats();
+            $hubCalcIn = [
+                'lv' => max(0, min(50, (int)($_GET['lv'] ?? 2))), 'mv' => max(0, min(50, (int)($_GET['mv'] ?? 0))),
+                'len' => max(0.0, min(100000.0, (float)($_GET['len'] ?? 100))),
+                'layer' => in_array((string)($_GET['layer'] ?? ''), \MiPro\TrenchCalcEngine::STREET_LAYERS, true) ? (string)$_GET['layer'] : \MiPro\TrenchCalcEngine::STREET_LAYERS[1],
+                'soil' => in_array((string)($_GET['soil'] ?? ''), \MiPro\TrenchCalcEngine::SOIL_TYPES, true) ? (string)$_GET['soil'] : \MiPro\TrenchCalcEngine::SOIL_TYPES[0],
+                'year' => (int)($_GET['year'] ?? 2026) === 2021 ? 2021 : 2026,
+            ];
+            $hubData['calcIn'] = $hubCalcIn;
+            $hubData['calc'] = $hub->excavationCalc($hubCalcIn['lv'], $hubCalcIn['mv'], $hubCalcIn['len'], $hubCalcIn['layer'], $hubCalcIn['soil'], $hubCalcIn['year']);
+            $hubData['engineStages'] = $hub->engineStages();
+            break;
+        case 'cancelled':
+            $hubData['rows'] = $hub->cancelledRows($hubQ);
+            break;
+        case 'ops':
+            $hubOpsF = ['src' => trim((string)($_GET['src'] ?? '')), 'volt' => trim((string)($_GET['volt'] ?? '')), 'arch' => trim((string)($_GET['arch'] ?? ''))];
+            $hubData['opsFilter'] = $hubOpsF;
+            $hubData['opsFacets'] = $hub->opsFacets();
+            $hubData['opsInOlap'] = $hub->opsInOlap();
+            $hubData['paged'] = \MiPro\ContractsHubRepository::paginate($hub->ops($hubQ, $hubOpsF['src'], $hubOpsF['volt'], $hubOpsF['arch']), $hubPage);
+            break;
+        case 'stations':
+            $hubData['rows'] = $hub->stations($hubQ);
+            break;
+    }
+    $renderPage('contracts/index', ['pageTitle' => 'الكتالوج الهندسي الشامل — ' . $hubTabs[$hubTab][0]] + $hubData, 'contracts');
+    exit;
+}
+
+if ($routePath === '/contracts/export' && $method === 'GET') {
+    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')), trim((string)($_GET['code'] ?? '')));
+    if ($hubExport === null) {
+        http_response_code(404);
+        echo 'لا يوجد تصدير لهذا التبويب';
+        exit;
+    }
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="MI-PRO-' . $hubExport['name'] . '.csv"');
+    $hubOut = fopen('php://output', 'w');
+    fwrite($hubOut, "\xEF\xBB\xBF");
+    foreach ($hubExport['rows'] as $hubRow) {
+        fputcsv($hubOut, Helpers::csvSafeRow($hubRow)); // formula-injection guard (one helper for every CSV export)
+    }
+    fclose($hubOut);
     exit;
 }
 
@@ -1118,6 +1211,14 @@ if ($routePath === '/catalog' && $method === 'GET') {
     $page = max(1, (int)($_GET['page'] ?? 1));
     $paged = $catalogRepo->listPaginated($q, $cat, $page, 50, $catStatus);
     $categories = $catalogRepo->getCategories();
+    // «الأسعار والمناطق» (owner's catalog v3, migration 083): a region column + the 20-region table of one item, display only
+    $catHub = new \MiPro\ContractsHubRepository($pdo);
+    $catRegions = $catHub->regions();
+    $catRegionNo = (int)($_GET['region'] ?? 0);
+    if (!isset($catRegions[$catRegionNo]) || $catRegionNo === 1) {
+        $catRegionNo = 0; // 1 = جدة = the catalog price already shown
+    }
+    $catPricesCode = trim((string)($_GET['prices'] ?? ''));
 
     $renderPage('catalog/index', [
         'pageTitle'    => 'كتالوج بنود العقد الموحد',
@@ -1130,6 +1231,13 @@ if ($routePath === '/catalog' && $method === 'GET') {
         'category'     => $cat,
         'catStatus'    => $catStatus,
         'statusCounts' => $catalogRepo->catalogStatusCounts($q, $cat),
+        'hubStats'     => $catHub->stats(),
+        'regions'      => $catRegions,
+        'regionNo'     => $catRegionNo,
+        'regionPrices' => $catRegionNo > 0 ? $catHub->regionPricesFor($paged['items'], $catRegionNo) : [],
+        'regionReady'  => $catHub->regionTableExists(),
+        'pricesCode'   => $catPricesCode,
+        'pricesTable'  => $catPricesCode !== '' ? $catHub->regionTable($catPricesCode) : null,
     ], 'catalog');
     exit;
 }
@@ -1148,13 +1256,13 @@ if ($routePath === '/catalog/export' && $method === 'GET') {
     echo "\xEF\xBB\xBF";
     $out = fopen('php://output', 'w');
     if ($out !== false) {
-        fputcsv($out, ['كود 2026', 'كود 2021', 'الوصف', 'التصنيف', 'الوحدة', 'سعر المقاول 2026', 'سعر المقاول 2021', 'سعر الاستشاري 2026', 'سعر الاستشاري 2021', 'الحالة', 'الأنواع']);
+        fputcsv($out, Helpers::csvSafeRow(['كود 2026', 'كود 2021', 'الوصف', 'التصنيف', 'الوحدة', 'سعر المقاول 2026', 'سعر المقاول 2021', 'سعر الاستشاري 2026', 'سعر الاستشاري 2021', 'الحالة', 'الأنواع']));
         // a missing price stays blank, never 0; stored values only (a blank 2021 consultant price is derived at pricing time)
         $num = static fn($v): string => $v === null ? '' : number_format((float)$v, 2, '.', '');
         foreach ($rows as $r) {
             $st = CatalogRepository::catalogStatus($r);
             $no2026 = $st === 'cancelled' || $st === 'only2021'; // a 2021 code has no 2026 price (resolvePriceForOrder)
-            fputcsv($out, [
+            fputcsv($out, Helpers::csvSafeRow([ // formula-injection guard (one helper for every CSV export)
                 (string)$r['item_code'],
                 (string)($r['code_2021'] ?? ''),
                 (string)$r['description'],
@@ -1166,7 +1274,7 @@ if ($routePath === '/catalog/export' && $method === 'GET') {
                 $num($r['consultant_price_2021'] ?? null),
                 CatalogRepository::CATALOG_STATUSES[$st],
                 (string)($r['wo_types'] ?? ''),
-            ]);
+            ]));
         }
         fclose($out);
     }
@@ -1322,6 +1430,13 @@ if ($routePath === '/orders/export.csv' && $method === 'GET') {
 // AJAX Star / Favorite Order Toggle (POST /orders/{id}/star)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/star$#', $routePath, $m)) {
     header('Content-Type: application/json; charset=UTF-8');
+    // review LOW 9 (2026-12-10): starring is a write — orders.edit (there is no star permission of its own); JSON 403 for the
+    // header button's fetch, the same answer as Auth::requirePermission
+    if (!Auth::can('orders.edit')) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'صلاحية غير كافية (orders.edit)'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($csrf)) {
         http_response_code(403);
@@ -1688,6 +1803,40 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     Helpers::redirect('/orders/' . $orderId . '?tab=' . ($onlyCode !== '' ? 'review' : 'boq'));
 }
 
+// «اتراجع» — the 2026 template header was reviewed visually before signing (new-employee guide pre-export check, coordinator
+// 2026-12-10): one audit_events row (RulesEngine::HEADER_REVIEW_EVENT) with the reviewer + time, the same logger as the D-09
+// confirmation; no new table, no money. orders.edit, CSRF, the approved lock respected; a second click records nothing.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/header-review$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $back = '/orders/' . $orderId . '?tab=review#pre-export-checks';
+    $requirePostCsrf($back);
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect($back);
+    }
+    if (\MiPro\PricingService::detectPriceYear($order) !== 2026) {
+        Security::flash('info', 'مراجعة ترويسة قالب 2026 لأوامر عقد 2026 بس.');
+        Helpers::redirect($back);
+    }
+    // a review still valid for the current frame totals is not recorded twice; totals changed since = a new review (LOW 5)
+    $hrSeen = $pdo->prepare('SELECT after_json FROM audit_events WHERE work_order_id = :wo AND event_type = :ev ORDER BY id DESC LIMIT 1');
+    $hrSeen->execute([':wo' => $orderId, ':ev' => RulesEngine::HEADER_REVIEW_EVENT]);
+    $hrLast = $hrSeen->fetchColumn();
+    if ($hrLast !== false && RulesEngine::headerReviewCurrent($pdo, $orderId, (string)$hrLast)) {
+        Security::flash('info', 'مراجعة الترويسة متسجّلة قبل كده.');
+        Helpers::redirect($back);
+    }
+    $auditLogger->log($orderId, RulesEngine::HEADER_REVIEW_EVENT, (int)$currentUser['id'], Auth::role(), null,
+        ['reviewed' => true] + RulesEngine::headerReviewTotals($pdo, $orderId), 'المراجعة البصرية لترويسة قالب 2026 قبل التوقيع — اتراجعت');
+    Security::flash('success', 'اتسجّلت مراجعة ترويسة قالب 2026 باسمك.');
+    Helpers::redirect($back);
+}
+
 // Reject Smart Suggestion with Mandatory Short Reason (POST /orders/{id}/suggestions/reject)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/reject$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
@@ -2015,7 +2164,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $route
     $readResult = (new DrawingReader($docRepo, $rootDir))->read($order);
     $auditLogger->log($orderId, 'drawing.read', $currentUser['id'], Auth::role(), null, ['ok' => $readResult['ok']], $readResult['message']);
     Security::flash($readResult['ok'] ? 'success' : 'error', $readResult['message']);
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities#drawing-compare');
+    Helpers::redirect('/orders/' . $orderId . '?tab=compare#drawing-compare');
 }
 
 // HORUS port P6a (docs/horus_asbuilt_port_spec_2026-12-09.md §2.4): a person's feeder routes and the segments they pass
@@ -2026,7 +2175,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $route
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9]+)/(archive|links))?$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $netBack = '/orders/' . $orderId . '?tab=quantities#network-feeders';
+    $netBack = '/orders/' . $orderId . '?tab=compare#network-feeders';
     $netJson = ($m[3] ?? '') === 'links';
     $netFail = static function (string $msg, int $code = 422) use ($netJson, $netBack): never {
         if ($netJson) {
@@ -2122,7 +2271,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/carry-over$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $coBack = '/orders/' . $orderId . '?tab=quantities#network-carry';
+    $coBack = '/orders/' . $orderId . '?tab=compare#network-carry';
     $coToken = is_string($_POST['_csrf_token'] ?? null) ? $_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($coToken)) {
         Security::flash('error', 'انتهت صلاحية رمز الحماية (CSRF). حدّث الصفحة وجرّب تاني.');
@@ -2160,7 +2309,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/carry-over$#', 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/(devices|connections)(?:/([0-9]+)/archive)?$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $eqBack = '/orders/' . $orderId . '?tab=quantities#network-devices';
+    $eqBack = '/orders/' . $orderId . '?tab=compare#network-devices';
     $eqPost = static fn(string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
     $eqFail = static function (string $msg) use ($eqBack): never {
         Security::flash('error', $msg);
@@ -2382,23 +2531,23 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     $order = $woRepo->findById($orderId);
     if ($order !== null && (string)$order['status'] === 'approved') {
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     try {
         $trenchCalc->addTrenchRow($orderId, $_POST);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتضافش صف الحفرية.');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/trench/add', 'ما اتضافش صف الحفرية: ');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     Security::flash('success', 'تمت إضافة صف الحفرية. اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.');
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 // RN-043 §3 (row 237 on live was removed with no archive and no audit): removing a trench / BOQ row from the UI is an
@@ -2464,7 +2613,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/delete$
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $rowId = (int)$m[2];
-    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     $order = $woRepo->findById($orderId);
     if ($order === null) {
         Security::flash('error', 'أمر العمل مش موجود.');
@@ -2474,17 +2623,17 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/delete$
         $archived = $archiveRowFromUi('wo_trench_rows', $orderId, $rowId, $uiDeleteReason(), TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/trench/delete', 'ما اتأرشفش صف الحفرية: ');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     } catch (\RuntimeException $e) {
         Security::flash('error', $e->getMessage());
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     if ($archived === null) {
         Security::flash('error', 'صف الحفرية مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     Security::flash('success', 'اتأرشف الصف (مش اتمسح نهائياً). اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.');
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 // RN-031 (migration 015): an imported segment of tier B «بضغطة» (a duplicate group) counts only after the user includes
@@ -2493,7 +2642,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
     $rowId = (int)$m[2];
-    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities');
+    $requirePostCsrf('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     $order = $woRepo->findById($orderId);
     if ($order === null) {
         Security::flash('error', 'أمر العمل مش موجود.');
@@ -2501,7 +2650,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
     }
     if ((string)$order['status'] === 'approved') {
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     $tRow = null;
     foreach ($trenchCalc->listTrenchRows($orderId) as $r) {
@@ -2511,12 +2660,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
     }
     if ($tRow === null || (string)($tRow['confidence_tier'] ?? '') !== 'B') {
         Security::flash('error', 'الصف ده مش مقطع مستورد من الفئة B «بضغطة» — ما اتغيرش حاجة.');
-        Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+        Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     $include = (string)($_POST['include'] ?? '') === '1';
     try {
         // one transaction = the preview guard's (spec A3: previewed, then confirmed)
-        [$changed, $generated] = $guardedBoqAction('trench.include', $orderId, '/orders/' . $orderId . '?tab=quantities',
+        [$changed, $generated] = $guardedBoqAction('trench.include', $orderId, '/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table',
             static function () use ($trenchCalc, $rulesEngine, $auditLogger, $orderId, $rowId, $include, $tRow, $currentUser): array {
                 $changed = $trenchCalc->setCalcExcluded($orderId, $rowId, !$include);
                 $generated = 0;
@@ -2532,7 +2681,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
             },
             ['on_noop' => static function () use ($orderId, $include): void {
                 Security::flash('success', 'الصف كان بالفعل ' . ($include ? 'داخل في الحساب.' : 'برّه الحساب.'));
-                Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+                Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
             }]);
         Security::flash('success', !$changed ? 'الصف كان بالفعل ' . ($include ? 'داخل في الحساب.' : 'برّه الحساب.')
             : ($include ? 'المقطع دخل في الحساب' : 'المقطع اتشال من الحساب') . " واتعاد حساب المقايسة ({$generated} بند من صفوف الحفر).");
@@ -2547,7 +2696,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
         }
         Security::flash('error', 'ما اتغيرش الصف (ولا حاجة اتغيرت): ' . $e->getMessage());
     }
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 // RN-061 §1/§4: the excavation frame is the place of editing. One save for every changed row: the changed cells only,
@@ -2556,7 +2705,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/([0-9]+)/include
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $back = '/orders/' . $orderId . '?tab=quantities';
+    $back = '/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table';
     $requirePostCsrf($back);
     $posted = is_array($_POST['rows'] ?? null) ? $_POST['rows'] : [];
     if ((string)($_POST['complete'] ?? '') !== '1') {
@@ -2640,7 +2789,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routeP
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/box$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $back = '/orders/' . $orderId . '?tab=quantities';
+    $back = '/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table';
     $requirePostCsrf($back);
     $op = (string)($_POST['op'] ?? '');
     $boxId = (int)($_POST['box_id'] ?? 0);
@@ -3546,7 +3695,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
             Security::flash($rej !== [] ? 'error' : 'info', ($dup > 0 || $rej !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')
                 . ($dup > 0 ? " · تم تجاهل {$dup} صف موجود مسبقاً (منع التكرار)" : '')
                 . ($rej !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rej) : ''));
-            Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
         };
         try {
             $ext = $guardedBoqAction('ocr-to-trench', $orderId, '/orders/' . $orderId . '?tab=documents', $pushRun, [
@@ -3556,7 +3705,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
             ]);
         } catch (\DomainException $e) {
             Security::flash($e->getCode() === 409 ? 'info' : 'error', $e->getMessage());
-            Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
         }
         $addedRows = $ext['added'];
         $skippedDup = $ext['duplicates'];
@@ -3566,7 +3715,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     $extraMsg = ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
         . ($rejectedLen !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rejectedLen) : '');
     Security::flash($addedRows > 0 ? 'success' : ($rejectedLen !== [] ? 'error' : 'info'), ($addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : ($skippedDup > 0 || $rejectedLen !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')) . $extraMsg);
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
+    Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/delete$#', $routePath, $m)) {
@@ -3789,7 +3938,9 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         exit;
     }
 
-    $allowedTabs = ['review', 'documents', 'quantities', 'boq', 'materials', 'form155', 'log'];
+    // order wizard (owner 2026-12-10): «compare» = «المطابقة الثلاثية» sub-tab of step 2 (the drawing ↔ BOQ panels that
+    // were under the excavation frame); every old ?tab= value still opens the same content
+    $allowedTabs = ['review', 'documents', 'quantities', 'compare', 'boq', 'materials', 'form155', 'log'];
     $activeTab = trim((string)($_GET['tab'] ?? 'review'));
     // owner 2026-12-08: «شهادة المقايسة» is part of «المقايسة» now — an old ?tab=certificate link opens the BOQ tab
     if ($activeTab === 'certificate') {
@@ -3865,6 +4016,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $catalog               = $catalogRepo->searchFast('', 40);
     $readinessGate         = RulesEngine::buildReadinessGate($order, $documents, $boqItems, $qtyRows, $materials);
     $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $calcTrenchRows, $materials);
+    // guide pre-export checks (coordinator 2026-12-10): reject reasons, actual «تم إعداد المقايسة» date, 2026 header review — warnings only
+    $preExportChecks       = RulesEngine::buildPreExportChecks($pdo, $order);
     // RN-061 §5 (review H2 / M1): the frame markers come from the service only — templates show them, never compute them
     $frameChecksResult     = $frameChecks->evaluate($orderId);
     // AG-5: §13 reads the same excavation rows and frame state as the excavation tab and the readiness box
@@ -3950,7 +4103,13 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $asphaltRuns           = \MiPro\AsphaltRuns::forResult(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
     $summaryTableCheck     = \MiPro\DrawingSummaryCheck::check(($horusLatest['status'] ?? '') === 'done' && is_array($horusLatest['data'] ?? null) ? $horusLatest['data'] : null);
 
-    $renderPage('orders/show', [
+    // order wizard (2026-12-10): a heavy fold of a sub-tab is served on its own, read only, when its drawer opens —
+    // GET /orders/{id}?tab=quantities&part=reader → the same data, the same template part, no layout
+    $orderPart = $activeTab === 'quantities' && (string)($_GET['part'] ?? '') === 'reader' ? 'reader' : '';
+    $renderOrder = $orderPart === '' ? $renderPage : static function (string $tpl, array $data) use ($orderPart): void {
+        Helpers::render('orders/part', $data + ['orderPart' => $orderPart], false);
+    };
+    $renderOrder('orders/show', [
         'pageTitle'             => 'أمر عمل #' . $order['wo_number'],
         'order'                 => $order,
         'boqItems'              => $boqItems,
@@ -3988,6 +4147,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'catalog'               => $catalog,
         'readinessGate'         => $readinessGate,
         'pre155Audit'           => $pre155Audit,
+        'preExportChecks'       => $preExportChecks,
         'prePrintChecks'        => $prePrintChecks,
         'packageOrder'          => $packageOrder,
         'frameChecks'           => $frameChecksResult,
@@ -4008,6 +4168,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'typeScenario'          => $typeScenario,
         'buildScenarioMode'     => $documents === [] && !$woRepo->hasEnteredBuildInputs($orderId),
         'activeTab'             => $activeTab,
+        // read-only GET flag: the excavation frame opens as the editable grid (trench_frame_edit) only on «✎ تعديل»
+        'trenchEditMode'        => $activeTab === 'quantities' && (string)($_GET['edit'] ?? '') === '1',
     ], 'orders');
     exit;
 }

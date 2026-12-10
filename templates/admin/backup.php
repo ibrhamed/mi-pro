@@ -19,6 +19,7 @@ use MiPro\Security;
     </form>
 </div>
 
+<?php $settingsTab = 'backup'; require __DIR__ . '/../partials/settings_tabs.php'; ?>
 <section class="card">
     <div class="card-header">
         <h2 class="card-title">سجل النسخ الاحتياطية ونتائج الاستعادة (<?= Security::e(count($runs)) ?>)</h2>
@@ -60,10 +61,12 @@ use MiPro\Security;
                             </td>
                             <td class="num"><?= Security::e(Helpers::formatDateTime((string)$run['created_at'])) ?></td>
                             <td>
+                                <details class="row-more"><summary title="إجراءات النسخة" aria-label="إجراءات النسخة">⋯</summary><div class="row-more-menu">
                                 <form method="post" action="<?= Security::e(Helpers::url('/admin/backup/' . (int)$run['id'] . '/verify')) ?>" style="margin:0;">
                                     <?= Security::csrfField() ?>
                                     <button type="submit" class="btn btn-secondary btn-sm">اختبار استعادة فعلي</button>
                                 </form>
+                                </div></details>
                             </td>
                         </tr>
                     <?php endforeach; ?>

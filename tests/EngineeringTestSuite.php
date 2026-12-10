@@ -1909,7 +1909,7 @@ $aiBRow = $pdo->query("SELECT * FROM wo_trench_rows WHERE work_order_id = 172 AN
 $aiARow = reset($aiTierA);
 $aiBAdd = TrenchCalcEngine::accumulate([array_merge($aiBRow, ['calc_excluded' => 0])], 2026);
 $aiCk = $ahLogin('admin', 'admin123');
-$aiPage = hReq($baseUrl . '/orders/172?tab=quantities', $aiCk);
+$aiPage = hReq($baseUrl . '/orders/172?tab=quantities&edit=1', $aiCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 assertTrue($aiPage['code'] === 200 && str_contains($aiPage['body'], 'A «جاهز»') && str_contains($aiPage['body'], 'B «بضغطة»') && str_contains($aiPage['body'], 'مراجعة مقاطع الكروكي rev 2455')
     && str_contains($aiPage['body'], '/orders/172/trench/' . (int)$aiBRow['id'] . '/include') && !str_contains($aiPage['body'], '/orders/172/trench/' . (int)$aiARow['id'] . '/include')
     && str_contains($aiPage['body'], 'مش داخل في الحساب') && preg_match('/HORUS|حورس/iu', $aiPage['body']) === 0
@@ -2248,7 +2248,7 @@ assertTrue(\MiPro\HorusReviewImporter::excludedReason(['notes' => 'x — مكر�
     && \MiPro\HorusReviewImporter::excludedReason(['notes' => '']) === 'اتشال من الحساب',
     'LOW 6: excludedReason names duplicate group + status, with a neutral fallback');
 $akCk = $ahLogin('admin', 'admin123');
-$akQ172 = hReq($baseUrl . '/orders/172?tab=quantities', $akCk);
+$akQ172 = hReq($baseUrl . '/orders/172?tab=quantities&edit=1', $akCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 assertTrue($akQ172['code'] === 200 && str_contains($akQ172['body'], 'مش داخل في الحساب</strong> (مقطع مكرر (مجموعة'),
     'LOW 6: the quantities tab of 172 shows the real reason of each excluded B row (duplicate group)');
 
@@ -4015,7 +4015,7 @@ $a2Py = 'import sys; sys.path.insert(0, sys.argv[1]); import read_drawing as r; 
 $a2Out = [];
 exec(escapeshellarg((string)\MiPro\DrawingReader::pythonPath()) . ' -I -B -c ' . escapeshellarg($a2Py) . ' ' . escapeshellarg($root . '/tools/drawing_reader'), $a2Out);
 assertTrue(trim(implode('', $a2Out)) === 'unclear 203.0 blank', 'table cells: [500, 500] unclear, [203, 196, 7] = 203, empty = blank (' . implode(' ', $a2Out) . ')');
-$a2Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck);
+$a2Page = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 assertTrue($a2Page['code'] === 200 && str_contains($a2Page['body'], 'id="drawing-compare-table"') && str_contains($a2Page['body'], 'data-compare-key="cable_300"')
     && str_contains($a2Page['body'], '/orders/172/drawing/read'),
     'quantities tab of 172 shows the comparison with the table rows and the read button');
@@ -4168,7 +4168,7 @@ assertTrue($p6Ok['code'] === 200 && ($p6OkJ['ok'] ?? false) === true && ($p6OkJ[
     && $p6Stale['code'] === 409 && $p6Over['code'] === 422 && $p6Bad['code'] === 422 && $p6UnreadR['code'] === 422
     && $p6Other['code'] === 422 && str_contains($p6Other['body'], 'مش موجود على الأمر ده') && $p6BadCsrf['code'] === 403,
     'P6a links: 2 segments linked (version 2); a stale version 409; 2 cables of a 1-cable route 422; a segment not in the reading / with no cable count read 422; the route under order 16 422; bad CSRF 403 (' . json_encode([$p6Ok['code'], $p6Stale['code'], $p6Over['code'], $p6Bad['code'], $p6UnreadR['code'], $p6Other['code'], $p6BadCsrf['code'], count($p6Unread), $p6OkJ]) . ')');
-$p6Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+$p6Page = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck, null, [], 60); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 assertTrue($p6Page['code'] === 200 && str_contains($p6Page['body'], 'id="network-feeders-table"') && str_contains($p6Page['body'], 'data-feeder="' . (int)($p6Row['id'] ?? 0) . '"')
     && str_contains($p6Page['body'], 'data-link-route="' . (int)($p6Row['id'] ?? 0) . '"') && str_contains($p6Page['body'], 'مربوط (2 مقطع)'),
     'P6a: the quantities tab lists the saved route as linked (2 segments) with its «اربط مقاطع» button');
@@ -4194,7 +4194,7 @@ assertTrue($p6SlotWhy !== '' && str_contains($p6SlotWhy, 'قراءة أقدم') 
 $p6Gone = $p6Moved;
 $p6Gone['id'] = 'r9999';
 $p6GoneRow = (new \MiPro\NetworkRepository($pdo))->saveRoute(172, $p6Sha, $p6Gone, 1, null);
-$p6GonePage = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+$p6GonePage = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck, null, [], 60); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 (new \MiPro\NetworkRepository($pdo))->archiveRoute(172, (int)($p6GoneRow['id'] ?? 0), 1, null, 'اختبار');
 assertTrue(($p6GoneRow['route_key'] ?? '') === \MiPro\FeederLinks::routeKey($p6Gone) && str_contains($p6GonePage['body'], 'data-feeder="' . (int)($p6GoneRow['id'] ?? 0) . '"')
     && str_contains($p6GonePage['body'], 'اتحفظ من قراءة أقدم للمخطط'),
@@ -4305,7 +4305,7 @@ $p6bYes = hReq($baseUrl . '/orders/172/network/devices', $a2Ck, ['_csrf_token' =
 $p6bSt = $pdo->prepare('SELECT * FROM wo_network_nodes WHERE work_order_id = 172 AND document_sha = ? AND name = ? AND archived_at IS NULL');
 $p6bSt->execute([$p6Sha, 'S-TEST']);
 $p6bRow = $p6bSt->fetch(PDO::FETCH_ASSOC) ?: [];
-$p6bPage = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+$p6bPage = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck, null, [], 60); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 $p6bGone = hReq($baseUrl . '/orders/172/network/devices/' . (int)($p6bRow['id'] ?? 0) . '/archive', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '1'], [], 60);
 $p6bSt->execute([$p6Sha, 'S-TEST']);
 assertTrue($p6bNo['code'] === 302 && $p6bAfterNo === $p6bBefore && $p6bYes['code'] === 302 && ($p6bRow['basis'] ?? '') === 'user_entered'
@@ -6923,9 +6923,10 @@ foreach ([4, 74, 172, 173] as $bgO) {
     $bgBoqP = hReq($baseUrl . '/orders/' . $bgO . '?tab=boq', $bgAdm)['body'];
     $bgNums[$bgO] = [
         'badge'  => preg_match('#\?tab=review"\s*>\s*المراجعة\s*<span class="tab-count num">(\d+)</span>#u', $bgRev, $bgM1) === 1 ? (int)$bgM1[1] : -1,
-        'alerts' => preg_match('#(\d+) مانع · \d+ تنبيه#u', $bgRev, $bgM2) === 1 ? (int)$bgM2[1] : -1,
+        // @@REDESIGN-2026-12-10 §6: the «تنبيه» part shows only when there is one — the alerts number is read from its card title
+        'alerts' => preg_match('#التنبيهات والقرارات\s*<span[^>]*>\s*(\d+) مانع#u', $bgRev, $bgM2) === 1 ? (int)$bgM2[1] : -1, // @@REDESIGN-END
         'aside'  => preg_match('#بقي (\d+) مانع\s*</strong>|✓ جاهز للاعتماد#u', $bgRev, $bgM3) === 1 ? (int)($bgM3[1] ?? 0) : -1,
-        'footer' => preg_match('#موانع/بنود غير مؤكدة \((\d+)\)#u', $bgBoqP, $bgM4) === 1 ? (int)$bgM4[1] : 0,
+        'footer' => preg_match('#موانع الاعتماد \((\d+)\)#u', $bgBoqP, $bgM4) === 1 ? (int)$bgM4[1] : 0, // @@REDESIGN-2026-12-10: one name «موانع الاعتماد» @@REDESIGN-END
     ];
 }
 $bgSame = true;
@@ -8437,18 +8438,29 @@ foreach ($bnS['steps'] as $bnSt) {
 }
 assertTrue($bnClean($bnPage) && str_contains($bnPage['body'], 'data-olap-official') && str_contains($bnPage['body'], 'الموقف الرسمي (SEC / أولاب)')
     && str_contains($bnPage['body'], 'data-olap-status>' . $bnE(\MiPro\OlapRepository::FINISHED_STATUS) . '<')
-    && str_contains($bnPage['body'], 'أجور الشهادة (أولاب) — مبلغ شهادة الإنجاز</span><strong class="num" data-olap-cert>' . number_format((float)$bnJob['certificate_amount'], 2) . ' ر.س<')
-    && str_contains($bnPage['body'], 'أجور الشهادة (أولاب) ↔ إجمالي المقاول في MI PRO') && !str_contains($bnPage['body'], 'data-olap-estimate')
-    && str_contains($bnPage['body'], 'data-olap-extract>' . $bnE((string)$bnJob['extract_no']) . ' · ' . $bnJob['extract_date'] . '<')
+    // @@REDESIGN-2026-12-10 §6.1 (order header, owner): the SEC part of the header — certificate amount without the
+    // repeated «ر.س» (the header carries the unit once), the extract as «رقم … بتاريخ …», empty fields hidden
+    && str_contains($bnPage['body'], 'أجور الشهادة (أولاب) <strong class="num" data-olap-cert>' . number_format((float)$bnJob['certificate_amount'], 2) . '<')
+    && !str_contains($bnPage['body'], 'data-olap-estimate')
+    // review LOW 6: the certified difference line in SAR with 2 decimals = OlapRepository::compareWithEngine (engine_compare)
+    && (($bnCmpC = $bnRepo->forOrder($pdo->query('SELECT * FROM work_orders WHERE id = ' . $bnWoId)->fetch(PDO::FETCH_ASSOC))['engine_compare']) === null
+        ? str_contains($bnPage['body'], 'data-olap-diff>—<')
+        : str_contains($bnPage['body'], 'data-olap-diff>' . number_format((float)$bnCmpC['diff'], 2) . ' (' . number_format((float)$bnCmpC['pct'], 2) . '%)<'))
+    && str_contains($bnPage['body'], 'data-olap-extract>' . $bnE(trim((trim((string)$bnJob['extract_no']) !== '' ? 'رقم ' . trim((string)$bnJob['extract_no']) : '') . ((string)$bnJob['extract_date'] !== '' ? ' بتاريخ ' . substr((string)$bnJob['extract_date'], 0, 10) : ''))) . '<')
+    // @@REDESIGN-END
     && str_contains($bnPage['body'], 'معتمد بشهادة') && $bnStepsOk && substr_count($bnPage['body'], 'class="olap-gap') === count($bnS['steps']) - 1,
     'BN-b: GET /orders/' . $bnWoId . ' shows the card: status, certificate amount, extract, every dated step in order with the gaps (' . $bnPage['code'] . ')');
 $bn172 = $bnGet('/orders/172');
 $bn172S = $bnRepo->forOrder($pdo->query('SELECT * FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC));
 assertTrue($bnClean($bn172) && $bn172S['found'] && str_contains($bn172['body'], 'data-olap-status>' . $bnE((string)$bn172S['status']) . '<')
-    && str_contains($bn172['body'], 'data-olap-engine>' . number_format((float)$bn172S['engine_total'], 2) . ' ر.س<')
-    && str_contains($bn172['body'], 'تكلفة الأجور التقديرية (أولاب) — مش شهادة</span><strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . ' ر.س<')
-    && !str_contains($bn172['body'], 'data-olap-cert') && str_contains($bn172['body'], 'data-olap-diff>—<') && !str_contains($bn172['body'], 'معتمد بشهادة'),
-    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total, the OLAP labour cost labelled «تكلفة الأجور التقديرية» (never as a certificate), «—» for the difference, no «certified» tag');
+    // @@REDESIGN-2026-12-10 §6.1 (order header, owner): the MI PRO total ONCE (header, data-hdr-num), the OLAP estimate
+    // «تقدير أولاب» (never as a certificate); review LOW 6: the difference is engine_compare only — «—» with no certificate
+    && substr_count($bn172['body'], 'data-hdr-num="contractor">' . number_format((float)$bn172S['engine_total'], 2) . '<') === 1 && !str_contains($bn172['body'], 'data-olap-engine')
+    && str_contains($bn172['body'], 'تقدير أولاب</span> <strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . '<')
+    && $bn172S['engine_compare'] === null && str_contains($bn172['body'], 'data-olap-diff>—<')
+    && !str_contains($bn172['body'], 'data-olap-cert') && !str_contains($bn172['body'], 'معتمد بشهادة'),
+    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «تقدير أولاب» (never as a certificate), «—» for the difference, no «certified» tag');
+    // @@REDESIGN-END
 $bnManual = null;
 foreach ($pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.deleted_at IS NULL AND w.operational_stage <> 'olap_header'
     AND EXISTS (SELECT 1 FROM olap_work_orders o WHERE o.wo_number = w.wo_number)
@@ -10025,7 +10037,7 @@ $b2nGroupsEff = \MiPro\TrenchCalcEngine::formRows($b2nTr, true);
 $b2nGroupsPrint = \MiPro\TrenchCalcEngine::formRows($b2nTr);
 $b2nTotEff = \MiPro\TrenchCalcEngine::formTotals($b2nGroupsEff);
 $b2nTotPrint = \MiPro\TrenchCalcEngine::formTotals($b2nGroupsPrint);
-$b2nQty = hReq($baseUrl . '/orders/172?tab=quantities', $b2nCk['b2n_eng'], null, [], 60)['body'];
+$b2nQty = hReq($baseUrl . '/orders/172?tab=quantities&edit=1', $b2nCk['b2n_eng'], null, [], 60)['body']; // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 assertTrue(count($b2nGroupsEff) > 0
     && $b2nTotEff === ['length_m' => (float)array_sum(array_column($b2nGroupsEff, 'length_m')), 'segments' => (int)array_sum(array_column($b2nGroupsEff, 'segments')), 'rows' => count($b2nGroupsEff)]
     && $b2nTotPrint['length_m'] === (float)array_sum(array_column($b2nGroupsPrint, 'length_m'))
@@ -10601,7 +10613,7 @@ $phCk = tempnam(sys_get_temp_dir(), 'phCk_');
 $phLg = hReq($baseUrl . '/login', $phCk);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phLg['body'], $phLm);
 hReq($baseUrl . '/login', $phCk, ['_csrf_token' => $phLm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
-$phPage = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phPage = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phPage['body'], $phMc);
 $phA = $phIds[0] ?? 0;
 $phB = $phIds[1] ?? 0;
@@ -10619,15 +10631,60 @@ $phD18After = $phD18();
 assertTrue($phSave['code'] === 302 && !TrenchCalcEngine::streetClassPending($phRowA) && TrenchCalcEngine::streetClassSource($phRowA) === 'user'
     && $phMill() === ['306010004' => 60.0] && !str_contains($phD18After, 'صف ' . $phA) && str_contains($phD18After, 'صف ' . $phB),
     'P1E-H: choosing «رئيسي / فرعي» on the pending segment through POST /trench/save clears the mark (class source = user), writes R-07 306010004 = (1 − 0.4) × 100 = 60 and clears D-18 for that segment only (' . json_encode([$phSave['code'], $phMill(), mb_substr($phD18After, 0, 120)], JSON_UNESCAPED_UNICODE) . ')');
-$phPage2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phPage2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phPage2['body'], $phMc2);
 $phSave2 = hReqConfirm($baseUrl . '/orders/' . $phWo . '/trench/save', $phCk, ['_csrf_token' => $phMc2[1] ?? '', 'complete' => '1',
     'rows' => ['s' . $phB => ['ids' => (string)$phB, 'street_layer' => 'إسفلتي مصان', 'was_street_layer' => '']]]);
-$phPage3 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phPage3 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 $phRowB = array_column($phTE->listTrenchRows($phWo), null, 'id')[$phB] ?? [];
 assertTrue(TrenchCalcEngine::streetClassPending($phRowB) && (float)$phRowB['protected_width'] === 0.0 && $phMill() === ['306010004' => 60.0]
     && str_contains($phPage3['body'], 'محتاج عرض الشارع المصان') && str_contains($phD18(), 'صف ' . $phB),
     'P1E-H: choosing «مصان» with no paved width is refused with «… محتاج عرض الشارع المصان …» — the segment stays pending, no width default and no milling written (' . json_encode([$phSave2['code'], $phRowB['protected_width'] ?? null, $phMill()]) . ')');
+// @@REDESIGN-2026-12-10 (review of ae955fd7: M2 / M3 / LOW 6 / LOW 8)
+// LOW 6: the DEFAULT (read-only) view of the quantities tab still shows the pending segment as «معلّق» in the official frame,
+// with no grid input, and «✎ تعديل الجدول» for a user who can edit
+$phRo = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+// M2: a trench POST that is refused on validation lands back in the edit mode at the frame (here «مصان» with no width)
+$phLoc2 = preg_match('/^Location:\s*(\S+)/mi', (string)$phSave2['headers'], $phLm2) === 1 ? $phLm2[1] : '';
+// M2 (every trench POST): add / delete (archive) / include / save / box / ocr-to-trench never send the user to the plain tab
+$phIdx = (string)file_get_contents($root . '/public/index.php');
+$phBare = [];
+foreach (['/trench/add$#', '/trench/([0-9]+)/delete$#', '/trench/([0-9]+)/include$#', '/trench/save$#', '/trench/box$#', '/ocr-to-trench$#'] as $phRt) {
+    $phAt = strpos($phIdx, $phRt);
+    $phEnd = $phAt === false ? false : strpos($phIdx, "\nif (\$method", $phAt);
+    $phBlk = $phAt === false ? '' : substr($phIdx, $phAt, ($phEnd === false ? strlen($phIdx) : $phEnd) - $phAt);
+    if ($phBlk === '' || substr_count($phBlk, "?tab=quantities'") > 0 || substr_count($phBlk, "?tab=quantities&edit=1#rn061-excavation-table'") === 0) {
+        $phBare[] = $phRt;
+    }
+}
+// M3: a segment left out of the calculation stays visible in the read-only frame: «مش داخل في الحساب» + reason on its row,
+// count + length in the frame, «ضمّه للحساب» → the edit mode at that segment (#seg-ID, the row carries the id)
+$phTE->setCalcExcluded($phWo, $phA, true);
+$phRo2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phEd2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk);
+$phTE->setCalcExcluded($phWo, $phA, false);
+assertTrue(str_contains($phRo['body'], 'id="rn061-excavation-table"') && str_contains($phRo['body'], TrenchCalcEngine::STREET_CLASS_PENDING_LABEL)
+    && !str_contains($phRo['body'], 'name="rows[') && str_contains($phRo['body'], '✎ تعديل الجدول')
+    && str_contains($phLoc2, '?tab=quantities&edit=1#rn061-excavation-table') && $phBare === []
+    && str_contains($phRo2['body'], 'data-out-seg="' . $phA . '"') && str_contains($phRo2['body'], 'مش داخل في الحساب')
+    && str_contains($phRo2['body'], '1</span> مقطع مش داخلين في الحساب') && str_contains($phRo2['body'], '?tab=quantities&amp;edit=1#seg-' . $phA)
+    && str_contains($phRo2['body'], 'ضمّه للحساب') && str_contains($phEd2['body'], 'id="seg-' . $phA . '"') && !str_contains($phRo['body'], 'data-out-seg='),
+    'REDESIGN M2/M3/LOW 6: the default frame shows «معلّق» with no grid input; a refused trench save lands on «' . $phLoc2 . '»; trench routes without the edit target: '
+    . json_encode($phBare) . '; an excluded segment shows «مش داخل في الحساب» + count + «ضمّه للحساب» → #seg-' . $phA);
+// LOW 8: a viewer (no orders.edit) sees the read-only frame without «✎ تعديل الجدول»
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_rd_viewer'")->execute();
+Auth::createUser($pdo, 'مشاهد إعادة التصميم', 'qa_rd_viewer', 'RdView#2026', 'viewer');
+$phVCk = $ahLogin('qa_rd_viewer', 'RdView#2026');
+$phVRo = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phVCk);
+// LOW 9: POST /orders/{id}/star needs orders.edit — a viewer is refused and nothing is starred
+$phStar0 = (int)$pdo->query('SELECT COUNT(*) FROM work_orders WHERE id = ' . (int)$phWo . ' AND is_starred = 1')->fetchColumn();
+$phVStar = hReq($baseUrl . '/orders/' . $phWo . '/star', $phVCk, ['_csrf_token' => $ahCsrf($phVRo['body'])], ['Accept: application/json']);
+assertTrue($phVRo['code'] === 200 && str_contains($phVRo['body'], 'id="rn061-excavation-table"') && !str_contains($phVRo['body'], '✎ تعديل الجدول')
+    && $phVStar['code'] === 403 && (int)$pdo->query('SELECT COUNT(*) FROM work_orders WHERE id = ' . (int)$phWo . ' AND is_starred = 1')->fetchColumn() === $phStar0,
+    'REDESIGN LOW 8/9: a viewer sees the frame without «✎ تعديل الجدول» and POST /star is refused (' . $phVStar['code'] . ')');
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_rd_viewer'")->execute();
+@unlink($phVCk);
+// @@REDESIGN-END
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $phWo]);
 @unlink($phCk);
 // @@SUITE-P1E-H-END
@@ -10912,7 +10969,7 @@ if ($b21Boxes) {
     $b21Add = $b21Post(['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 1'] + $b21Fields);
     $b21Bx = $pdo->query("SELECT * FROM wo_trench_boxes WHERE work_order_id = {$b21Wo}")->fetch(PDO::FETCH_ASSOC) ?: [];
     $b21Q1 = $b21Qty();
-    $b21Page = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21Ck);
+    $b21Page = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities&edit=1', $b21Ck); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
     assertTrue($b21Add['code'] === 302 && $b21Cnt() === 1 && ($b21Bx['soil_type'] ?? '') === 'عاديه' && ($b21Bx['source_ref'] ?? '') === 'owner_doc:b21 p1 box 1'
         && ($b21Q1['301010304'] ?? null) === 8.288 && abs(($b21Q1['306010001'] ?? 0) - ($b21Q0['306010001'] ?? 0) - 12.75) < 0.0005
         && str_contains($b21Page['body'], 'class="tf-box-row"') && str_contains($b21Page['body'], 'owner_doc:b21 p1 box 1') && str_contains($b21Page['body'], 'name="op" value="archive"'),
@@ -10950,7 +11007,7 @@ if ($b21Boxes) {
     $b21VLg = hReq($baseUrl . '/login', $b21VCk);
     preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $b21VLg['body'], $b21VLm);
     hReq($baseUrl . '/login', $b21VCk, ['_csrf_token' => $b21VLm[1] ?? '', 'username' => 'qa_b21_viewer_tmp', 'password' => 'ViewPass123!']);
-    $b21VPg = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21VCk);
+    $b21VPg = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities&edit=1', $b21VCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
     preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $b21VPg['body'], $b21VMc);
     $b21View = hReq($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21VCk, ['_csrf_token' => $b21VMc[1] ?? '', 'op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 4'] + $b21Fields);
     $pdo->prepare("DELETE FROM users WHERE username = 'qa_b21_viewer_tmp'")->execute();
@@ -12334,6 +12391,348 @@ assertTrue($b27bDry[0] === 0 && str_contains($b27bDry[1], 'state=already changed
 $b27bClean();
 // @@SUITE-B27-END
 echo "PASS [Suite B27 - the owner's guide v2 (migration 082)]: surface split by the drawing table (#46 = asphalt 32 + CONC 3, 5,603.45 / 371.29), V-60 CP ≥ 100 m warning, V-23 drawing table «تمديد» vs the billed cable (3 %), S-14 S.L.D box codes (suggestion only), V-61 joint boxes > 3 warning\n";
+// @@REDESIGN-2026-12-10 (order page redesign, /today grouped by finding code over ALL orders of the title — coordinator)
+// RD-1: DashboardRepository::getDecisionGroupsByCode() is read-only and reconciles with the title: the distinct orders across
+// the error groups = getTodayDecisionSummary()['red'] («فيها مانع حرج»), the group counts add up to at least that, and every
+// (order, error code) pair of the needDecision set appears under its code (an order sits under each of its codes).
+$rdDash = new \MiPro\DashboardRepository($pdo);
+$rdSig = static fn(): string => (string)json_encode($pdo->query('SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, work_order_id, severity, rule_code))), 0) FROM wo_warnings')->fetch(PDO::FETCH_NUM));
+$rdBefore = $rdSig();
+$rdGroups = $rdDash->getDecisionGroupsByCode();
+$rdRed = $rdDash->getTodayDecisionSummary()['red'];
+$rdIds = [];
+$rdSum = 0;
+$rdPairs = [];
+foreach ($rdGroups['error'] as $rdG) {
+    $rdSum += count($rdG['orders']);
+    foreach ($rdG['orders'] as $rdO) {
+        $rdIds[$rdO['id']] = true;
+        $rdPairs[$rdO['id'] . '|' . $rdG['code']] = true;
+    }
+}
+$rdExpected = $pdo->query("SELECT DISTINCT wo.id, COALESCE(NULLIF(w.rule_code, ''), '') AS code FROM wo_warnings w JOIN work_orders wo ON wo.id = w.work_order_id
+    WHERE w.severity = 'error' AND " . \MiPro\DashboardRepository::needDecisionWhereSql('wo'))->fetchAll();
+$rdMissing = array_values(array_filter($rdExpected, static fn(array $r): bool => !isset($rdPairs[(int)$r['id'] . '|' . (string)$r['code']])));
+assertTrue(count($rdIds) === $rdRed && $rdSum >= $rdRed && $rdMissing === [] && count($rdPairs) === count($rdExpected) && $rdSig() === $rdBefore
+    && array_filter($rdGroups['warning'], static fn(array $g): bool => $g['severity'] !== 'warning') === [],
+    'RD-1: /today groups by code — distinct orders in the error groups (' . count($rdIds) . ') = «فيها مانع حرج» (' . $rdRed . '), sum of group counts ' . $rdSum
+    . ' >= it, every (order, error code) pair listed (missing ' . count($rdMissing) . '), warnings apart, nothing written');
+// review M4: every order the title counts is reachable — the error groups ∪ the no-blocker groups (D-09 / no BOQ / ready,
+// getDecisionGroupsByTone) = getTodayDecisionSummary()['total'] = countNeedDecision(), each order of a tone group under its
+// card's tone and target tab; and /today links each of them
+$rdAll = $rdIds;
+$rdToneOk = true;
+foreach ($rdDash->getDecisionGroupsByTone() as $rdT) {
+    foreach ($rdT['orders'] as $rdO) {
+        $rdAll[$rdO['id']] = true;
+        $rdToneOk = $rdToneOk && !isset($rdIds[$rdO['id']]) && in_array($rdO['target_tab'], ['review', 'quantities', 'documents'], true);
+    }
+}
+$rdTotal = $rdDash->getTodayDecisionSummary()['total'];
+$rdTodayCk = $ahLogin('admin', 'admin123');
+$rdToday = hReq($baseUrl . '/today', $rdTodayCk, null, [], 60);
+preg_match_all('#href="/orders/(\d+)\?tab=#', $rdToday['body'], $rdTm);
+$rdLinked = array_flip(array_map('intval', $rdTm[1]));
+$rdUnlinked = array_values(array_diff(array_keys($rdAll), array_keys($rdLinked)));
+assertTrue(count($rdAll) === $rdTotal && $rdTotal === $rdDash->countNeedDecision() && $rdToneOk && $rdUnlinked === [],
+    'RD-1 (M4): the union of distinct orders over all /today groups (' . count($rdAll) . ') = the title N (' . $rdTotal . '), no-blocker groups hold no order with an error, every one linked on /today (missing ' . json_encode($rdUnlinked) . ')');
+@unlink($rdTodayCk);
+// @@REDESIGN-END
+// @@REDESIGN-2026-12-10 (pre-export checks of the new-employee guide — coordinator 2026-12-10: warnings only, no money)
+// Fixture orders only (deleted at the end); the existing orders' totals and BOQ lines are signed before and after (changed_orders = 0).
+$rdMoney = static fn(): string => (string)json_encode([
+    $pdo->query("SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS('|', id, contractor_total, consultant_total, status))), 0) FROM work_orders WHERE wo_number NOT LIKE '20267779%'")->fetch(PDO::FETCH_NUM),
+    $pdo->query("SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS('|', b.id, b.item_code, b.quantity, b.contractor_line_total))), 0) FROM wo_boq_items b JOIN work_orders o ON o.id = b.work_order_id WHERE o.wo_number NOT LIKE '20267779%'")->fetch(PDO::FETCH_NUM),
+]);
+$rdMoney0 = $rdMoney();
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026777901', '2026777902', '2026777903', '2026777904')");
+$rdWoA = $woRepo->create(['wo_number' => '2026777901', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdWoB = $woRepo->create(['wo_number' => '2026777902', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdWoC = $woRepo->create(['wo_number' => '2026777903', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdWoD = $woRepo->create(['wo_number' => '2026777904', 'wo_type' => '402', 'contract_no' => '4400014765', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdCheck = static function (int $wo, string $key) use ($pdo): ?array {
+    $o = $pdo->query('SELECT * FROM work_orders WHERE id = ' . $wo)->fetch(PDO::FETCH_ASSOC);
+    foreach (RulesEngine::buildPreExportChecks($pdo, $o) as $c) {
+        if ($c['key'] === $key) {
+            return $c;
+        }
+    }
+    return null;
+};
+// RD-2: REJECT is a closed decision — a rejected suggestion with no reason / a reason outside the 4 gives a WARNING listing the
+// line; the 4 fixed reasons give none (never a blocker: approvalBlockers is not touched)
+$rdFb = $pdo->prepare("INSERT INTO wo_suggestion_feedback (work_order_id, wo_type, item_code, source_id, confidence_tier, action, rejection_reason, suggested_qty, source_hash, actor_id)
+    VALUES (:wo, '402', :code, 'S-01', 'B', 'rejected', :r, 1, 'rd2', :u)");
+$rdFb->execute([':wo' => $rdWoA, ':code' => '301010101', ':r' => SmartSuggestionEngine::REJECTION_REASONS[0], ':u' => $adminId]);
+$rdRejOk = $rdCheck($rdWoA, 'reject_reasons');
+$rdFb->execute([':wo' => $rdWoA, ':code' => '305010001', ':r' => null, ':u' => $adminId]);
+$rdFb->execute([':wo' => $rdWoA, ':code' => '305010002', ':r' => 'شكله غلط', ':u' => $adminId]);
+$rdRejBad = $rdCheck($rdWoA, 'reject_reasons');
+assertTrue(($rdRejOk['status'] ?? '') === 'ok' && ($rdRejBad['status'] ?? '') === 'warning' && count($rdRejBad['lines']) === 2
+    && str_contains(implode(' ', $rdRejBad['lines']), '305010001') && str_contains(implode(' ', $rdRejBad['lines']), 'شكله غلط')
+    && !str_contains(implode(' ', $rdRejBad['lines']), '301010101') && ($rdCheck($rdWoB, 'reject_reasons')['status'] ?? '') === 'na',
+    'RD-2: a rejected suggestion without one of the 4 reasons is a pre-export WARNING listing the line (' . json_encode($rdRejBad['lines'] ?? null, JSON_UNESCAPED_UNICODE)
+    . '); a valid reason gives none (' . ($rdRejOk['status'] ?? '?') . ')');
+// RD-3: the actual «تم إعداد المقايسة» date = the review → ready row of wo_status_log; the same second on ≥ 2 orders (a bulk
+// carry-over) is labelled «تاريخ غير فعلي — ترحيل جماعي» + a WARNING; a single person's transition shows the name and the date
+$rdLog = $pdo->prepare("INSERT INTO wo_status_log (work_order_id, from_status, to_status, user_id, note, created_at) VALUES (:wo, 'review', 'ready', :u, :n, :t)");
+$rdLog->execute([':wo' => $rdWoA, ':u' => $adminId, ':n' => 'اختبار', ':t' => '2001-02-03 04:05:06']);
+$rdLog->execute([':wo' => $rdWoB, ':u' => $adminId, ':n' => 'اختبار', ':t' => '2001-02-03 04:05:06']);
+$rdLog->execute([':wo' => $rdWoC, ':u' => $adminId, ':n' => 'راجعت المقايسة', ':t' => '2001-02-03 04:05:17']);
+// coordinator 2026-12-10: a person's own transition is never bulk because of its note («ترحيل» here) — only with no human user
+$rdLog->execute([':wo' => $rdWoD, ':u' => $adminId, ':n' => 'ترحيل الأمر بعد المراجعة', ':t' => '2001-02-03 04:05:29']);
+$rdAdminName = (string)$pdo->query('SELECT name FROM users WHERE id = ' . (int)$adminId)->fetchColumn();
+$rdBulk = $rdCheck($rdWoA, 'ready_date');
+$rdOne = $rdCheck($rdWoC, 'ready_date');
+$rdCk = $ahLogin('admin', 'admin123');
+$rdPageA = hReq($baseUrl . '/orders/' . $rdWoA . '?tab=review', $rdCk);
+$rdPageC = hReq($baseUrl . '/orders/' . $rdWoC . '?tab=review', $rdCk);
+assertTrue(($rdBulk['status'] ?? '') === 'warning' && !empty($rdBulk['meta']['ready']['bulk']) && str_contains((string)$rdBulk['note'], 'تاريخ غير فعلي — ترحيل جماعي')
+    && ($rdOne['status'] ?? '') === 'ok' && !empty($rdOne['meta']['ready']['actual']) && ($rdOne['meta']['ready']['at'] ?? '') === '2001-02-03 04:05:17'
+    && ($rdOne['meta']['ready']['by'] ?? '') === $rdAdminName
+    && ($rdCheck($rdWoD, 'ready_date')['status'] ?? '') === 'ok' && !empty($rdCheck($rdWoD, 'ready_date')['meta']['ready']['actual'])
+    && str_contains($rdPageA['body'], 'data-hdr-ready="bulk"') && str_contains($rdPageA['body'], 'تاريخ غير فعلي — ترحيل جماعي')
+    && str_contains($rdPageC['body'], 'data-hdr-ready="actual"') && str_contains($rdPageC['body'], '2001-02-03') && str_contains($rdPageC['body'], $rdAdminName),
+    'RD-3: a ready date shared by 2 orders in the same second is «تاريخ غير فعلي — ترحيل جماعي» + a warning (' . ($rdBulk['status'] ?? '?')
+    . '); a single person\'s transition (even with «ترحيل» in its note) shows the name and the date in step 4 and the header chip (' . json_encode($rdOne['meta']['ready'] ?? null, JSON_UNESCAPED_UNICODE) . ')');
+// RD-4: «اتراجع» (2026 header review) — POST + CSRF + orders.edit writes ONE audit_events row with the reviewer, the warning
+// clears; a second click writes nothing; a 2021 contract order has no such item
+$rdAud = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$rdWoC} AND event_type = '" . RulesEngine::HEADER_REVIEW_EVENT . "'")->fetchColumn();
+$rdHr0 = $rdCheck($rdWoC, 'header_review');
+$rdPost1 = hReq($baseUrl . '/orders/' . $rdWoC . '/header-review', $rdCk, ['_csrf_token' => $ahCsrf($rdPageC['body'])]);
+$rdAud1 = $rdAud();
+$rdHr1 = $rdCheck($rdWoC, 'header_review');
+$rdPageC2 = hReq($baseUrl . '/orders/' . $rdWoC . '?tab=review', $rdCk);
+hReq($baseUrl . '/orders/' . $rdWoC . '/header-review', $rdCk, ['_csrf_token' => $ahCsrf($rdPageC2['body'])]);
+$rdAud2 = $rdAud();
+$rdNoCsrf = hReq($baseUrl . '/orders/' . $rdWoA . '/header-review', $rdCk, ['_csrf_token' => 'x']);
+assertTrue(($rdHr0['status'] ?? '') === 'warning' && str_contains($rdPageC['body'], '/header-review') && $rdPost1['code'] === 302
+    && $rdAud1 === 1 && ($rdHr1['status'] ?? '') === 'ok' && str_contains((string)$rdHr1['note'], $rdAdminName) && $rdAud2 === 1
+    && !str_contains($rdPageC2['body'], '/orders/' . $rdWoC . '/header-review') && str_contains($rdPageC2['body'], 'data-pre-export="header_review" data-status="ok"')
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$rdWoA} AND event_type = '" . RulesEngine::HEADER_REVIEW_EVENT . "'")->fetchColumn() === 0
+    && $rdCheck($rdWoD, 'header_review') === null && $rdMoney() === $rdMoney0,
+    'RD-4: «اتراجع» writes one audit_events row (' . $rdAud1 . '), the warning clears (' . ($rdHr1['status'] ?? '?') . '), a second click adds nothing (' . $rdAud2
+    . '), a bad CSRF writes nothing (' . $rdNoCsrf['code'] . '), 2021 orders have no item; existing totals and BOQ lines unchanged');
+// RD-4b (review of 2dec90f2, LOW 5): the review stores the frame totals it saw; when the fixture order's totals change afterwards
+// the ✓ is reset (warning + the button again) and a new «اتراجع» is recorded; a review event without totals counts as not current
+$rdHrJson = json_decode((string)$pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = {$rdWoC} AND event_type = '" . RulesEngine::HEADER_REVIEW_EVENT . "' ORDER BY id DESC LIMIT 1")->fetchColumn(), true);
+$pdo->exec("UPDATE work_orders SET contractor_total = contractor_total + 1.25 WHERE id = {$rdWoC}");
+$rdHr2 = $rdCheck($rdWoC, 'header_review');
+$rdPageC3 = hReq($baseUrl . '/orders/' . $rdWoC . '?tab=review', $rdCk);
+hReq($baseUrl . '/orders/' . $rdWoC . '/header-review', $rdCk, ['_csrf_token' => $ahCsrf($rdPageC3['body'])]);
+$rdAud3 = $rdAud();
+$rdHr3 = $rdCheck($rdWoC, 'header_review');
+assertTrue(is_array($rdHrJson) && isset($rdHrJson['contractor_total'], $rdHrJson['consultant_total'])
+    && ($rdHr2['status'] ?? '') === 'warning' && !empty($rdHr2['meta']['stale']) && str_contains((string)$rdHr2['note'], 'اتغيّرت بعد المراجعة')
+    && str_contains($rdPageC3['body'], '/orders/' . $rdWoC . '/header-review') && $rdAud3 === 2 && ($rdHr3['status'] ?? '') === 'ok'
+    && !RulesEngine::headerReviewCurrent($pdo, $rdWoC, '{"reviewed":true}') && $rdMoney() === $rdMoney0,
+    'RD-4b: totals stored in the review (' . json_encode($rdHrJson) . '); a change after it resets the ✓ (' . ($rdHr2['status'] ?? '?') . ' / '
+    . ($rdHr2['note'] ?? '') . '), a new review is recorded (' . $rdAud3 . ' events) and clears it (' . ($rdHr3['status'] ?? '?') . ')');
+$pdo->exec("DELETE FROM audit_events WHERE work_order_id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {$rdWoD})");
+$pdo->exec("DELETE FROM work_orders WHERE id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {$rdWoD})");
+@unlink($rdCk);
+// @@REDESIGN-END
+// @@REDESIGN-2026-12-10 («الكتالوج الهندسي الشامل» = section «العقود والأسعار والتحويل», owner's page — coordinator 2026-12-10)
+// CH-1: the 12 tabs answer (the 11 of the owner's v3 + SAP); schedule / links / sap stay on /catalog, /material-links, /sap (the old
+// URLs, with every form) and /contracts?tab= of those redirects there; every tab page is < 250 KB with ≤ 20 visible buttons
+// counted roughly (<button> + .btn links outside a closed <details>); CSV export answers for the 8 exportable tabs; nothing is written.
+$chSig = static fn(): string => (string)json_encode($pdo->query('SELECT (SELECT COUNT(*) FROM contract_items), (SELECT COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, item_code, contractor_price, consultant_price, IFNULL(price_2021, \'\')))), 0) FROM contract_items), (SELECT COUNT(*) FROM wo_boq_items), (SELECT COUNT(*) FROM material_item_links), (SELECT COUNT(*) FROM audit_events)')->fetch(PDO::FETCH_NUM));
+$chBefore = $chSig();
+$chCk = $ahLogin('admin', 'admin123');
+$chBad = [];
+$chVisibleButtons = static function (string $html): int {
+    $html = preg_replace('#<details(?![^>]*\sopen)[^>]*>.*?</details>#su', '', $html) ?? $html; // closed drawers (no nesting on these pages)
+    return preg_match_all('#<button\b#u', $html) + preg_match_all('#<a\b[^>]*class="[^"]*\bbtn\b#u', $html);
+};
+foreach (\MiPro\ContractsHubRepository::TABS as $chKey => [$chLabel, $chHref]) {
+    $chHub = hReq($baseUrl . '/contracts?tab=' . $chKey, $chCk, null, [], 60);
+    $chPage = hReq($baseUrl . $chHref, $chCk, null, [], 60);
+    if (in_array($chKey, ['schedule', 'links', 'sap'], true)) {
+        if ($chHub['code'] !== 302 || !preg_match('#^Location: ' . preg_quote($chHref, '#') . '\s*$#mi', $chHub['headers'])) {
+            $chBad[] = $chKey . ': /contracts?tab= no redirect to ' . $chHref . ' (' . $chHub['code'] . ')';
+        }
+    } elseif ($chHub['code'] !== 200 || !str_contains($chHub['body'], 'data-hub-panel="' . $chKey . '"')) {
+        $chBad[] = $chKey . ': /contracts?tab= → ' . $chHub['code'];
+    }
+    $chB = $chPage['body'];
+    if ($chPage['code'] !== 200 || !preg_match('#class="tab-link is-active" data-hub-tab="' . $chKey . '"#u', $chB)) {
+        $chBad[] = $chKey . ': ' . $chHref . ' → ' . $chPage['code'] . ' / tab not active';
+    }
+    if (strlen($chB) >= 250 * 1024 || $chVisibleButtons($chB) > 20) {
+        $chBad[] = $chKey . ': ' . round(strlen($chB) / 1024, 1) . ' KB, ' . $chVisibleButtons($chB) . ' buttons';
+    }
+    if (preg_match('#cdn\.tailwindcss|unpkg\.com|fonts\.googleapis#u', $chB)) {
+        $chBad[] = $chKey . ': external CDN';
+    }
+}
+foreach (['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'ops', 'stations', 'cancelled', 'regions'] as $chKey) { // Schedule C: /catalog/export (main)
+    $chCsv = hReq($baseUrl . '/contracts/export?tab=' . $chKey, $chCk, null, [], 60);
+    if ($chCsv['code'] !== 200 || stripos($chCsv['headers'], 'text/csv') === false || !str_starts_with($chCsv['body'], "\xEF\xBB\xBF")) {
+        $chBad[] = $chKey . ': export ' . $chCsv['code'];
+    }
+}
+$chNoExport = hReq($baseUrl . '/contracts/export?tab=nope', $chCk);
+// the old pages keep their forms: catalog import / save (catalog.edit), links confirm, SAP import — each with its CSRF field
+$chCat = hReq($baseUrl . '/catalog', $chCk, null, [], 60)['body'];
+$chSap = hReq($baseUrl . '/sap', $chCk, null, [], 60)['body'];
+$chOldForms = str_contains($chCat, 'action="/catalog/import"') && str_contains($chCat, 'action="/catalog/save"') && str_contains($chCat, '/catalog/template') && str_contains($chCat, '/catalog/export')
+    && str_contains($chSap, 'action="/sap/import"') && substr_count($chCat, 'name="_csrf_token"') >= 2;
+assertTrue($chBad === [] && $chNoExport['code'] === 404 && $chOldForms && $chSig() === $chBefore,
+    'CH-1: the 12 catalog-hub tabs (owner\'s v3 11 + SAP) answer in his order, /catalog /material-links /sap keep their URLs + forms (' . ($chOldForms ? 'yes' : 'NO')
+    . '), /contracts?tab= of those redirects there, every tab < 250 KB and ≤ 20 visible buttons, no CDN, CSV export for the 10 hub exports (Schedule C keeps /catalog/export), an unknown export = 404 ('
+    . $chNoExport['code'] . '), nothing written (' . json_encode($chBad, JSON_UNESCAPED_UNICODE) . ')');
+
+// CH-2: a 2021 price is the price of the row's code_2021 (docs/prices2021_shift_audit_2026-12-10.md): 2026 item 201040003
+// «إزالة عمود خرساني<=15م» = code_2021 201040004 → 556 (2021_عقد الكهرباء.xlsx Sheet1!L65), never 358 (the 2021 price of the
+// same number 201040003 = another line, kept on its own 2021-only row 21/201040003).
+$chHubRepo = new \MiPro\ContractsHubRepository($pdo);
+$chRow = null;
+foreach ((new \MiPro\CatalogRepository($pdo))->listFiltered('201040003', '', '') as $chR) {
+    if ((string)$chR['item_code'] === '201040003') {
+        $chRow = $chR;
+    }
+}
+$chCatQ = hReq($baseUrl . '/catalog?q=201040003', $chCk, null, [], 60)['body'];
+$chTr = preg_match('#<tr data-item-code="201040003">(.*?)</tr>#su', $chCatQ, $chM) === 1 ? $chM[1] : '';
+$chCsvQ = hReq($baseUrl . '/catalog/export?q=201040003', $chCk, null, [], 60)['body'];
+$chCsvLine = preg_match('#^201040003,201040004,[^\n]*#mu', $chCsvQ, $chM2) === 1 ? $chM2[0] : '';
+assertTrue($chRow !== null && (string)$chRow['code_2021'] === '201040004' && abs((float)$chRow['price_2021'] - 556.0) < 0.001
+    && preg_match('#data-code-2021>201040004<#u', $chTr) === 1 && preg_match('#data-price-2021>556\.00#u', $chTr) === 1 && !str_contains($chTr, '358')
+    && str_contains($chCsvLine, ',556.00,') && !str_contains($chCsvLine, '358'),
+    'CH-2: 201040003 shows its 2021 price through code_2021 201040004 = 556 (repository ' . json_encode($chRow['price_2021'] ?? null) . ', /catalog row, CSV «'
+    . mb_substr($chCsvLine, 0, 80) . '»), never 358');
+
+// CH-3: the excavation calculator = the engine: its lines are TrenchCalcEngine::accumulate + PricingService::resolveItemForOrder
+// for the contract of the year (the same calls calculateAndSyncBoq makes), and the page shows that total; the assemblies tab says
+// it is a reference only (not used in any calculation); the type 801 classifies to consultant 912 (owner's file).
+$chCalc = $chHubRepo->excavationCalc(3, 2, 25.5, \MiPro\TrenchCalcEngine::STREET_LAYERS[1], 'صخرية', 2026);
+$chAcc = \MiPro\TrenchCalcEngine::accumulate([0 => ['id' => 1, 'street_layer' => \MiPro\TrenchCalcEngine::STREET_LAYERS[1], 'soil_type' => 'صخرية', 'lv_cables' => 3,
+    'mv_cables' => 2, 'length_m' => 25.5, 'tile_width' => 0, 'tile_type' => '', 'use_paver' => 0, 'protected_width' => 0, 'milling_by_other' => 0]], 2026);
+$chPricing = new \MiPro\PricingService(new \MiPro\CatalogRepository($pdo));
+$chEngineTotal = 0.0;
+foreach ($chAcc as $chCode => $chInfo) {
+    $chRes = $chPricing->resolveItemForOrder((string)$chCode, ['contract_no' => '4400023690', 'price_year' => 2026]);
+    $chEngineTotal += round(round((float)$chInfo['qty'], 3) * (float)$chRes['contractor_price'], 2);
+}
+$chCalcPage = hReq($baseUrl . '/contracts?tab=calc&lv=3&mv=2&len=25.5&soil=' . rawurlencode('صخرية'), $chCk, null, [], 60)['body'];
+$chAsm = hReq($baseUrl . '/contracts?tab=assemblies&asm=11101', $chCk, null, [], 60)['body'];
+$chCls = $chHubRepo->classify('801');
+assertTrue(count($chCalc['lines']) === count($chAcc) && $chCalc['lines'] !== [] && abs($chCalc['contractor_total'] - round($chEngineTotal, 2)) < 0.005
+    && str_contains($chCalcPage, 'data-hub-calc-total="' . number_format($chCalc['contractor_total'], 2, '.', '') . '"')
+    && str_contains($chAsm, 'data-hub-reference-only') && str_contains($chAsm, 'data-hub-bom="11101"') && ($chCls['cons'] ?? '') === '912' && $chSig() === $chBefore,
+    'CH-3: the excavation calculator = accumulate + resolveItemForOrder (' . count($chCalc['lines']) . ' lines, ' . $chCalc['contractor_total'] . ' = '
+    . round($chEngineTotal, 2) . '), the page shows it, assemblies are marked reference-only with their BOM, 801 → 912, nothing written');
+
+// CH-4: migration 083 = the owner's v3 20-region prices as a READ-ONLY reference (ref_region_prices, source «ملف المالك v3»):
+// apply then re-apply = changed 0 (idempotent); region 1 (جدة) = the catalog price (2026 contractor by item_code, 2021
+// consultant by code_2021); no catalog price / BOQ line / order total moves; /catalog shows a region column and the 20-region
+// table of an item (301010101: الرياض 65, مكة المكرمة 62, الطائف 59 / 4.92) as a comparison, and the pricing never reads it.
+$chMoney = static fn(): string => (string)json_encode($pdo->query('SELECT (SELECT COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, item_code, contractor_price, consultant_price, IFNULL(price_2021, \'\'), IFNULL(consultant_price_2021, \'\')))), 0) FROM contract_items),
+    (SELECT COUNT(*) FROM wo_boq_items), (SELECT COALESCE(SUM(contractor_total), 0) FROM work_orders), (SELECT COALESCE(SUM(consultant_total), 0) FROM work_orders)')->fetch(PDO::FETCH_NUM));
+$chMoney0 = $chMoney();
+$ch083 = static function (string $mode) use ($root): string {
+    return (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/083_region_prices_reference.php') . ' ' . $mode . ' 2>&1');
+};
+$ch083Dry = $ch083('--dry-run');
+$ch083A = $ch083('--apply');
+$ch083B = $ch083('--apply');
+$chRp = static fn(string $kind, string $code, int $no) => $pdo->query("SELECT price FROM ref_region_prices WHERE price_kind = " . $pdo->quote($kind) . " AND code = " . $pdo->quote($code) . " AND region_no = {$no}")->fetchColumn();
+$chJedBad = (int)$pdo->query("SELECT COUNT(*) FROM ref_region_prices r JOIN contract_items c ON c.item_code = r.code AND c.is_active = 1
+    WHERE r.price_kind = 'contractor_2026' AND r.region_no = 1 AND ABS(c.contractor_price - r.price) >= 0.005")->fetchColumn();
+$chRows = (int)$pdo->query('SELECT COUNT(*) FROM ref_region_prices')->fetchColumn();
+$chSrc = (int)$pdo->query("SELECT COUNT(*) FROM ref_region_prices WHERE source <> 'ملف المالك v3 mi_pro_2021_2026_3.html'")->fetchColumn();
+$chCatR = hReq($baseUrl . '/catalog?q=301010101&region=3&prices=301010101', $chCk, null, [], 60)['body'];
+$chRiy = preg_match('#<tr data-region-no="2"[^>]*>.*?data-r26>([^<]*)<#su', $chCatR, $chM3) === 1 ? $chM3[1] : '';
+$chTai = preg_match('#<tr data-region-no="5"[^>]*>.*?data-r26>([^<]*)<.*?data-rc21>([^<]*)<#su', $chCatR, $chM4) === 1 ? [$chM4[1], $chM4[2]] : [];
+$chRegionCol = preg_match('#<tr data-item-code="301010101">.*?data-region-price>62\.00#su', $chCatR) === 1;
+// only the hub reads the region table / the v3 registers: no engine, service, rule, blocker or dashboard file
+$chReaders = [];
+foreach (glob($root . '/src/*.php') ?: [] as $chF) {
+    $chTxt = (string)file_get_contents($chF);
+    if (basename($chF) !== 'ContractsHubRepository.php' && preg_match('#ref_region_prices|REGION_TABLE|owner_catalog_v3_registers|ownerRegisters\(#', $chTxt) === 1) {
+        $chReaders[] = basename($chF);
+    }
+}
+assertTrue(str_contains($ch083Dry, 'DRY-RUN migration 083') && str_contains($ch083A, 'APPLIED migration 083') && str_contains($ch083B, 'state=already insert=0 update=0 changed=0')
+    && str_contains($ch083A, 'jeddah_2026=920') && str_contains($ch083A, 'jeddah_c2021=788') && $chRows === 34160 && $chSrc === 0 && $chJedBad === 0
+    && abs((float)$chRp('contractor_2026', '301010101', 3) - 62.0) < 0.001 && abs((float)$chRp('consultant_2021', '301010101', 5) - 4.92) < 0.001
+    && str_contains($chRiy, '65.00') && ($chTai[0] ?? '') !== '' && str_contains($chTai[0], '59.00') && str_contains($chTai[1] ?? '', '4.92') && $chRegionCol
+    && $chReaders === [] && $chMoney() === $chMoney0,
+    'CH-4: migration 083 (dry-run / apply / re-apply = changed 0: «' . trim(strtok($ch083B, "\n")) . '»), ' . $chRows . ' region prices with the v3 source, جدة = catalog ('
+    . $chJedBad . ' off), /catalog region column + the 20-region table (الرياض ' . trim(strip_tags($chRiy)) . ', الطائف ' . json_encode($chTai, JSON_UNESCAPED_UNICODE)
+    . '), read by no other src file (' . json_encode($chReaders) . '), no price / line / total moved');
+
+// CH-5: the catalog excavation calculator = TrenchCalcEngine (coordinator 2026-12-10, docs/catalog_v3_and_trench_calc_check_2026-12-10.md):
+// 35 m LT (1–3 cables) in a main / sub asphalt street → 301010107 = 35 m, 306010001 = 0.4 × 35 = 14 m2, 306010004 = (1 − 0.4) × 35 = 21 m2
+// (the owner's v3 page calculator drops the milling; it is not ported). The page shows the same three lines.
+$chT = $chHubRepo->excavationCalc(1, 0, 35.0, 'إسفلتي رئيسي / فرعي', 'عاديه', 2026);
+$chTq = [];
+foreach ($chT['lines'] as $chL) {
+    $chTq[$chL['code']] = $chL['qty'];
+}
+$chTPage = hReq($baseUrl . '/contracts?tab=calc&lv=1&mv=0&len=35&layer=' . rawurlencode('إسفلتي رئيسي / فرعي') . '&soil=' . rawurlencode('عاديه') . '&year=2026', $chCk, null, [], 60)['body'];
+assertTrue(abs(($chTq['301010107'] ?? 0) - 35.0) < 0.0005 && abs(($chTq['306010001'] ?? 0) - 14.0) < 0.0005 && abs(($chTq['306010004'] ?? 0) - 21.0) < 0.0005
+    && str_contains($chTPage, 'data-calc-code="306010004"') && str_contains($chTPage, 'data-calc-code="306010001"') && str_contains($chTPage, 'data-calc-code="301010107"'),
+    'CH-5: 35 m LT 1–3 main / sub asphalt → ' . json_encode($chTq) . ' (301010107 = 35, 306010001 = 14, 306010004 = 21 = (1 − 0.4) × 35), shown on the calculator');
+
+// CH-6: the v3 registers are read-only references with their source: ops (3,031, EST / PDC; the numbers also in OLAP are only
+// marked), stations (60), closing-engine stages (23) — and they feed no blocker / OLAP status / «عملي اليوم» counter (CH-4 scan).
+$chOps = hReq($baseUrl . '/contracts?tab=ops', $chCk, null, [], 60)['body'];
+$chSt = hReq($baseUrl . '/contracts?tab=stations', $chCk, null, [], 60)['body'];
+$chCalcP = hReq($baseUrl . '/contracts?tab=calc', $chCk, null, [], 60)['body'];
+assertTrue(count($chHubRepo->ops()) === 3031 && count($chHubRepo->stations()) === 60 && count($chHubRepo->engineStages()) === 23
+    && str_contains($chOps, 'data-hub-reference-only') && str_contains($chOps, 'data-ops-in-olap>') && str_contains($chSt, 'data-hub-reference-only')
+    && str_contains($chCalcP, 'data-hub-engine-stages="23"') && str_contains($chOps, \MiPro\ContractsHubRepository::OWNER_SOURCE),
+    'CH-6: ops 3,031 / stations 60 / closing stages 23 shown read-only with the source «' . \MiPro\ContractsHubRepository::OWNER_SOURCE . '»');
+// CH-7 (review of 2dec90f2, LOWs 1-4): (1) every CSV export goes through Helpers::csvSafeRow — a description «=HYPERLINK(...)» is
+// exported as «'=HYPERLINK(...)», numbers stay numbers; (2) a DB without material_item_links: /catalog, /sap, /material-links and the
+// links export answer (no 500), /material-links falls back to the seed CSV; (3) «القوائم الرسمية» shows the engine's 16 regions and
+// the price list's 20 apart, linked by identical names only; (4) the one-item 20-region export is by exact code (no «21/…» leak).
+$chCsvCode = 'ZZCSV7001';
+$pdo->prepare('DELETE FROM contract_items WHERE item_code = :c')->execute([':c' => $chCsvCode]);
+$pdo->prepare("INSERT INTO contract_items (item_code, description, unit, category, contractor_price, consultant_price, wo_types, is_active)
+    VALUES (:c, :d, 'EA', '@اختبار', -3, 0, '', 1)")->execute([':c' => $chCsvCode, ':d' => '=HYPERLINK("http://example.invalid","x")']);
+$chCsv = hReq($baseUrl . '/catalog/export?q=' . $chCsvCode, $chCk, null, [], 60)['body'];
+$pdo->prepare('DELETE FROM contract_items WHERE item_code = :c')->execute([':c' => $chCsvCode]);
+$chCsvLine = '';
+foreach (preg_split('/\R/u', $chCsv) as $chL) {
+    if (str_starts_with($chL, $chCsvCode . ',')) {
+        $chCsvLine = $chL;
+    }
+}
+$chSafe = \MiPro\Helpers::csvSafeRow(['=1+1', '+x', '-y', '@z', "\tq", -5, 2.5, '-3.00', null, 'نص']);
+$chIdx = (string)file_get_contents($root . '/public/index.php');
+$chCsvOk = str_contains($chCsvLine, '"\'=HYPERLINK(""http://example.invalid"",""x"")"') && str_contains($chCsvLine, ",'@اختبار,") && str_contains($chCsvLine, ',-3.00,')
+    && $chSafe === ["'=1+1", "'+x", "'-y", "'@z", "'\tq", '-5', '2.5', '-3.00', '', 'نص']
+    && substr_count($chIdx, 'fputcsv($hubOut, Helpers::csvSafeRow(') === 1 && substr_count($chIdx, 'fputcsv($out, Helpers::csvSafeRow([') === 2;
+$chNoLinks = [];
+$pdo->exec('RENAME TABLE material_item_links TO material_item_links_ch7');
+try {
+    foreach (['/catalog', '/sap', '/material-links', '/contracts/export?tab=links', '/contracts?tab=assemblies'] as $chP) {
+        $chR = hReq($baseUrl . $chP, $chCk, null, [], 60);
+        $chNoLinks[$chP] = $chR['code'];
+        if ($chP === '/material-links' && !str_contains($chR['body'], '023_material_links_seed.csv')) {
+            $chNoLinks[$chP] = 'no seed fallback';
+        }
+    }
+} finally {
+    $pdo->exec('RENAME TABLE material_item_links_ch7 TO material_item_links');
+}
+$chLists = hReq($baseUrl . '/contracts?tab=lists', $chCk, null, [], 60)['body'];
+$chMap = (new \MiPro\ContractsHubRepository($pdo))->engineRegionMap();
+$chRegCsv = hReq($baseUrl . '/contracts/export?tab=regions&code=201040003', $chCk, null, [], 60)['body'];
+$chRegLines = array_values(array_filter(preg_split('/\R/u', $chRegCsv), static fn(string $l): bool => $l !== '' && !str_starts_with($l, "\xEF\xBB\xBF")));
+$chCat = hReq($baseUrl . '/catalog?prices=201040003', $chCk, null, [], 60)['body'];
+assertTrue($chCsvOk && $chNoLinks === ['/catalog' => 200, '/sap' => 200, '/material-links' => 200, '/contracts/export?tab=links' => 200, '/contracts?tab=assemblies' => 200]
+    && str_contains($chLists, 'مناطق محرك الحفر (16)') && str_contains($chLists, 'مناطق قائمة الأسعار — ملف المالك v3 (20)') && str_contains($chLists, 'data-hub-region-map')
+    && count($chMap) === 16 && $chMap[0] === '1. جدة' && $chMap[4] === '' && $chMap[12] === '' && count(array_filter($chMap)) === 14
+    && $chRegLines !== [] && array_filter($chRegLines, static fn(string $l): bool => !str_starts_with($l, '201040003,')) === []
+    && str_contains($chCat, 'tab=regions&amp;code=201040003') && $chSig() === $chBefore,
+    'CH-7: CSV cells starting with = + - @ / tab are prefixed with \' (' . $chCsvLine . '), numbers untouched; no material_item_links = no 500 ('
+    . json_encode($chNoLinks) . '); engine regions 16 vs price list 20, 14 identical names linked; the one-item region export has only 201040003 ('
+    . count($chRegLines) . ' lines)');
+@unlink($chCk);
+// @@REDESIGN-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);

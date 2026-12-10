@@ -35,8 +35,9 @@ final class DashboardController
         if ($routePath === '/today' && $method === 'GET') {
             $renderPage('today/index', [
                 'pageTitle'  => 'عملي اليوم',
-                'cards'      => $dashRepo->getTodayDecisionCards(24),
                 'decision'   => $dashRepo->getTodayDecisionSummary(), // B6: counts over ALL orders, not the 24 cards
+                'decisionGroups' => $dashRepo->getDecisionGroupsByCode(), // redesign 2026-12-10: grouped by code over ALL of them (read-only)
+                'toneGroups'     => $dashRepo->getDecisionGroupsByTone(), // review M4: the counted orders without a blocking error (D-09 / no BOQ / ready)
                 'recentAuto' => $dashRepo->getRecentAutoActivity(12),
                 'pipeline'   => $woRepo->getExecutivePipelineSummary(),
             ], 'today');

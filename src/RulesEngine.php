@@ -1126,6 +1126,140 @@ final class RulesEngine
         return false;
     }
 
+    /** audit_events.event_type of «ترويسة قالب 2026 اتراجعت» (new-employee guide, pre-export checks — coordinator 2026-12-10) */
+    public const HEADER_REVIEW_EVENT = 'frame_header.reviewed';
+
+    /** users.username of a service / system account (not a person) — the only accounts whose status note can mark a bulk carry-over */
+    private const SYSTEM_USERNAME = '/^(system|service|svc|cli|script|bot|import|migration)([_.-].*)?$/i';
+
+    /** wo_status_log.note words of an import / script (counted only when the transition has no human user) */
+    private const NON_PERSON_STATUS_NOTE = '/مستورد|استيراد|ترحيل|تلقائي|migration|script|import|seed/ui';
+
+    /**
+     * Pre-export checks of the new-employee guide (docs/new_employee_guide_outline_2026-12-10.md, «التنبيهات الوقائية»), as
+     * decided by the coordinator 2026-12-10. READ ONLY, display only: every item is a WARNING (never a blocker), no money.
+     *  - reject_reasons: every rejected suggestion (wo_suggestion_feedback, action rejected) carries one of the 4 fixed
+     *    SmartSuggestionEngine::REJECTION_REASONS (the closed REJECT decision; no free text).
+     *  - ready_date: the actual date of «تم إعداد المقايسة» = the latest transition to 'ready' in wo_status_log (created_at +
+     *    the user who made it). A bulk / script carry-over (the same created_at second shared by ≥ 2 orders, no user, or a
+     *    note that is not a person's action) is labelled «تاريخ غير فعلي — ترحيل جماعي». Nothing is invented or backfilled.
+     *  - header_review (2026 contract orders only): «اتراجع» recorded in audit_events (HEADER_REVIEW_EVENT) with name + time.
+     *
+     * @param array<string, mixed> $order
+     * @return array<int, array{key:string,label:string,status:string,note:string,lines:list<string>,meta:array<string,mixed>}>
+     */
+    public static function buildPreExportChecks(PDO $pdo, array $order): array
+    {
+        $orderId = (int)($order['id'] ?? 0);
+        $out = [];
+
+        // 1) REJECT = a closed decision with one of the 4 reasons
+        $st = $pdo->prepare("SELECT item_code, source_id, rejection_reason FROM wo_suggestion_feedback
+            WHERE work_order_id = :wo AND action = 'rejected' ORDER BY id");
+        $st->execute([':wo' => $orderId]);
+        $rej = $st->fetchAll(PDO::FETCH_ASSOC);
+        $bad = [];
+        foreach ($rej as $r) {
+            $reason = trim((string)($r['rejection_reason'] ?? ''));
+            if (!in_array($reason, SmartSuggestionEngine::REJECTION_REASONS, true)) {
+                $bad[] = trim((string)$r['item_code']) . ' (' . trim((string)$r['source_id']) . ') — ' . ($reason === '' ? 'من غير سبب' : 'سبب برّه القائمة: «' . $reason . '»');
+            }
+        }
+        $out[] = [
+            'key' => 'reject_reasons', 'label' => 'صيغة الرفض (REJECT): سبب من الأسباب الأربعة',
+            'status' => $rej === [] ? 'na' : ($bad === [] ? 'ok' : 'warning'),
+            'note' => $rej === [] ? 'مفيش مقترحات مرفوضة على الأمر' : ($bad === [] ? count($rej) . ' رفض، وكلهم بسبب من القائمة'
+                : count($bad) . ' من ' . count($rej) . ' رفض من غير سبب من القائمة (' . implode(' / ', SmartSuggestionEngine::REJECTION_REASONS) . ')'),
+            'lines' => $bad, 'meta' => [],
+        ];
+
+        // 2) the actual date of «تم إعداد المقايسة» (review → ready)
+        $st = $pdo->prepare("SELECT l.created_at, l.user_id, l.note, u.name AS user_name, u.username,
+                   (SELECT COUNT(DISTINCT l2.work_order_id) FROM wo_status_log l2 WHERE l2.to_status = 'ready' AND l2.created_at = l.created_at) AS same_second
+            FROM wo_status_log l LEFT JOIN users u ON u.id = l.user_id
+            WHERE l.work_order_id = :wo AND l.to_status = 'ready' ORDER BY l.created_at DESC, l.id DESC LIMIT 1");
+        $st->execute([':wo' => $orderId]);
+        $rd = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+        $status = (string)($order['status'] ?? '');
+        if ($rd === null) {
+            $ready = ['at' => null, 'by' => null, 'actual' => false, 'bulk' => false];
+            $out[] = [
+                'key' => 'ready_date', 'label' => 'تاريخ «تم إعداد المقايسة» الفعلي',
+                'status' => in_array($status, ['ready', 'approved'], true) ? 'warning' : 'na',
+                'note' => in_array($status, ['ready', 'approved'], true) ? 'الأمر جاهز لكن مفيش انتقال لـ «جاهز» مسجّل في سجل الحالة — مش متسجّل'
+                    : 'لسه ما اتنقلش لـ «جاهزة للاعتماد»',
+                'lines' => [], 'meta' => ['ready' => $ready],
+            ];
+        } else {
+            $noUser = (int)($rd['user_id'] ?? 0) <= 0 || ($rd['user_name'] ?? null) === null;
+            // coordinator 2026-12-10: the note counts ONLY for a transition with no human user (none, or a system / service
+            // account); a real person's move is never labelled bulk because of its note. The same-second rule stays.
+            $systemUser = $noUser || preg_match(self::SYSTEM_USERNAME, (string)($rd['username'] ?? '')) === 1;
+            $scriptNote = $systemUser && preg_match(self::NON_PERSON_STATUS_NOTE, (string)($rd['note'] ?? '')) === 1;
+            $bulk = (int)$rd['same_second'] >= 2 || $noUser || $scriptNote;
+            $why = [];
+            if ((int)$rd['same_second'] >= 2) { $why[] = 'نفس الثانية لـ ' . (int)$rd['same_second'] . ' أمر'; }
+            if ($noUser) { $why[] = 'من غير مستخدم'; }
+            if ($scriptNote) { $why[] = 'ملاحظة استيراد: «' . trim((string)$rd['note']) . '»'; }
+            $ready = ['at' => (string)$rd['created_at'], 'by' => $noUser ? null : (string)$rd['user_name'], 'actual' => !$bulk, 'bulk' => $bulk];
+            $out[] = [
+                'key' => 'ready_date', 'label' => 'تاريخ «تم إعداد المقايسة» الفعلي',
+                'status' => $bulk ? 'warning' : 'ok',
+                'note' => $bulk ? 'تاريخ غير فعلي — ترحيل جماعي (' . (string)$rd['created_at'] . '؛ ' . implode('، ', $why) . ')، لحد ما حد ينقل الأمر بنفسه'
+                    : (string)$rd['created_at'] . ' — ' . (string)$rd['user_name'],
+                'lines' => [], 'meta' => ['ready' => $ready],
+            ];
+        }
+
+        // 3) visual review of the 2026 template header (2026 contract orders only)
+        if (PricingService::detectPriceYear($order) === 2026) {
+            $st = $pdo->prepare('SELECT e.created_at, e.after_json, u.name AS user_name FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
+                WHERE e.work_order_id = :wo AND e.event_type = :ev ORDER BY e.id DESC LIMIT 1');
+            $st->execute([':wo' => $orderId, ':ev' => self::HEADER_REVIEW_EVENT]);
+            $hr = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+            // review of 2dec90f2 (LOW 5): the ✓ holds only while the frame totals are the ones the reviewer saw (stored in the
+            // event); totals changed after the review (or a review recorded without totals) = review again
+            $stale = $hr !== null && !self::headerReviewCurrent($pdo, $orderId, (string)($hr['after_json'] ?? ''));
+            $reviewedBy = $hr === null ? '' : (string)($hr['user_name'] ?? '—') . ' · ' . (string)$hr['created_at'];
+            $out[] = [
+                'key' => 'header_review', 'label' => 'المراجعة البصرية لترويسة قالب 2026 قبل التوقيع',
+                'status' => $hr === null || $stale ? 'warning' : 'ok',
+                'note' => $hr === null ? 'لسه ما اتسجّلتش'
+                    : ($stale ? 'إجماليات الإطار اتغيّرت بعد المراجعة (' . $reviewedBy . ') — راجعها تاني' : 'اتراجعت: ' . $reviewedBy),
+                'lines' => [], 'meta' => ['reviewed' => $stale ? null : $hr, 'stale' => $stale],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * The frame totals a header review is tied to: work_orders.contractor_total / consultant_total as stored (2 decimals).
+     *
+     * @return array{contractor_total:string, consultant_total:string}
+     */
+    public static function headerReviewTotals(PDO $pdo, int $orderId): array
+    {
+        $st = $pdo->prepare('SELECT contractor_total, consultant_total FROM work_orders WHERE id = :id');
+        $st->execute([':id' => $orderId]);
+        $t = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+        return [
+            'contractor_total' => number_format((float)($t['contractor_total'] ?? 0), 2, '.', ''),
+            'consultant_total' => number_format((float)($t['consultant_total'] ?? 0), 2, '.', ''),
+        ];
+    }
+
+    /** true when a header-review event's stored totals equal the order's current frame totals */
+    public static function headerReviewCurrent(PDO $pdo, int $orderId, string $afterJson): bool
+    {
+        $seen = json_decode($afterJson, true);
+        if (!is_array($seen) || !isset($seen['contractor_total'], $seen['consultant_total'])) {
+            return false;
+        }
+        $now = self::headerReviewTotals($pdo, $orderId);
+        return number_format((float)$seen['contractor_total'], 2, '.', '') === $now['contractor_total']
+            && number_format((float)$seen['consultant_total'], 2, '.', '') === $now['consultant_total'];
+    }
+
     /**
      * D-15: Auto-evaluates all 23 Official SEC Pre-155 Submission Package Checklist Items
      * directly from live work order data, BOQ items, trench rows, materials, and attached docs.

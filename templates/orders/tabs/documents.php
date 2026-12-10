@@ -18,11 +18,28 @@ use MiPro\TrenchCalcEngine;
                     <h2 class="card-title">مستندات أمر العمل والقراءة التلقائية (Excel / OCR)</h2>
                     <p class="form-hint" style="margin:0.2rem 0 0;">ارفع الكروكي وصرفية SAP؛ يقوم النظام بالقراءة والتحليل تلقائياً. نموذج حساب الكميات بيطلّعه النظام، ولو رفعت نسخة معمولة قبل كده بتتقارن بحساب النظام بس.</p>
                 </div>
-                <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
-                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/templates/sap')) ?>">قالب صرفية SAP</a>
-                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/templates/qty-calc')) ?>">قالب حساب الكميات</a>
-                </div>
             </div>
+
+            <?php // step 1 «الهوية والحزمة» (owner 2026-12-10): first what the system read — the package check of RulesEngine::buildReadinessGate
+                  // (إلزامي / مشروط / مخرج النظام and its state), the exceptions on top; no input here ?>
+            <?php $rgRows = is_array($readinessGate ?? null) ? $readinessGate : []; ?>
+            <?php if ($rgRows !== []): ?>
+                <?php usort($rgRows, static fn(array $x, array $y): int => (($x['class'] ?? '') === 'badge-approved') <=> (($y['class'] ?? '') === 'badge-approved')); ?>
+                <div class="table-wrap pkg-check" id="package-check">
+                    <table class="table rn040-compact-table">
+                        <thead><tr><th>مستند / بيان الحزمة</th><th style="width:110px;">النوع</th><th style="width:220px;">الحالة</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($rgRows as $rg): ?>
+                                <tr>
+                                    <td><?= Security::e((string)$rg['name']) ?></td>
+                                    <td class="form-hint"><?= Security::e((string)$rg['requirement']) ?></td>
+                                    <td><span class="badge <?= Security::e((string)$rg['class']) ?>"><?= Security::e((string)$rg['status']) ?></span></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
 
             <!-- Inline Multi-File Drag-Drop Zone Directly Inside Order -->
             <?php if (!$isLocked && Auth::can('orders.edit')): ?>
@@ -65,28 +82,6 @@ use MiPro\TrenchCalcEngine;
                 </script>
             <?php endif; ?>
 
-            <?php if (!$isLocked && Auth::can('orders.edit')): // review M3: editors only (the route asks orders.edit) ?>
-            <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/upload')) ?>" enctype="multipart/form-data">
-                <?= Security::csrfField() ?>
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label class="form-label" for="doc_type">نوع المستند</label>
-                        <select class="select" id="doc_type" name="doc_type">
-                            <?php foreach (DocumentRepository::DOC_TYPES as $tKey => $tLabel): ?>
-                                <option value="<?= Security::e($tKey) ?>"><?= Security::e($tLabel) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="document_file">اختر الملف (PDF, PNG, JPG, XLSX, CSV)</label>
-                        <input class="input" type="file" id="document_file" name="document_file" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv" required>
-                    </div>
-                </div>
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">رفع المستند وتحليله</button>
-                </div>
-            </form>
-            <?php endif; ?>
 
             <?php if ($documents === []): ?>
                 <div class="empty-state" style="padding:1.75rem;">
@@ -134,6 +129,9 @@ use MiPro\TrenchCalcEngine;
                                             ?>
                                                 <a class="btn btn-primary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/view')) ?>" target="_blank" rel="noopener">معاينة</a>
                                             <?php endif; ?>
+                                            <details class="row-more">
+                                                <summary title="باقي إجراءات المستند" aria-label="باقي إجراءات المستند">⋯</summary>
+                                                <div class="row-more-menu">
                                             <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/download')) ?>">تنزيل</a>
                                             <?php if (Auth::can('orders.edit')): // review M3: parse / delete need orders.edit ?>
                                             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/parse')) ?>" style="margin:0;">
@@ -145,6 +143,8 @@ use MiPro\TrenchCalcEngine;
                                                 <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
                                             </form>
                                             <?php endif; ?>
+                                                </div>
+                                            </details>
                                         </div>
                                     </td>
                                 </tr>
@@ -157,6 +157,37 @@ use MiPro\TrenchCalcEngine;
                 <p class="form-hint doc-hidden-copy" style="margin:0.4rem 0 0;"><?= Security::e($hiddenLine) ?></p>
             <?php endforeach; ?>
 
+            <!-- «أدوات المستندات والقراءة» (order wizard 2026-12-10): the input tools of step 1, closed — content unchanged -->
+            <details class="wz-drawer no-print" id="doc-tools" data-fold="doc-tools">
+                <summary class="wz-drawer-sum">أدوات المستندات والقراءة <span class="form-hint">(رفع مستند بنوعه، القوالب، نتائج القراءة OCR)</span></summary>
+                <div class="wz-drawer-body">
+                <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/templates/sap')) ?>">قالب صرفية SAP</a>
+                    <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/templates/qty-calc')) ?>">قالب حساب الكميات</a>
+                </div>
+                </div>
+            <?php if (!$isLocked && Auth::can('orders.edit')): // review M3: editors only (the route asks orders.edit) ?>
+            <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/upload')) ?>" enctype="multipart/form-data">
+                <?= Security::csrfField() ?>
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="doc_type">نوع المستند</label>
+                        <select class="select" id="doc_type" name="doc_type">
+                            <?php foreach (DocumentRepository::DOC_TYPES as $tKey => $tLabel): ?>
+                                <option value="<?= Security::e($tKey) ?>"><?= Security::e($tLabel) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="document_file">اختر الملف (PDF, PNG, JPG, XLSX, CSV)</label>
+                        <input class="input" type="file" id="document_file" name="document_file" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv" required>
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">رفع المستند وتحليله</button>
+                </div>
+            </form>
+            <?php endif; ?>
             <?php if ($ocrResults !== []): ?>
                 <?php
                 // owner 2026-12-08: the order already has the detailed drawing segments (imported rows carry ext_key / source_ref / from_ref) —
@@ -222,3 +253,5 @@ use MiPro\TrenchCalcEngine;
                 </div>
             <?php endif; ?>
 
+                </div>
+            </details>

@@ -42,7 +42,7 @@ use MiPro\TrenchCalcEngine;
                     data-show-label="+ كمية المستودع" data-hide-label="إخفاء كمية المستودع" aria-controls="rn061-materials-table">+ كمية المستودع</button>
             </div>
             <div class="table-wrap">
-                <table class="rn061-frame-table" id="rn061-materials-table">
+                <table class="rn061-frame-table rn061-show-issued" id="rn061-materials-table"><?php /* RN-061 :59 (coordinator 2026-12-10): the 9 columns incl. ISSUED are shown by default; the button can still hide it */ ?>
                     <thead>
                         <tr>
                             <th style="width:42px;">م<br>S/N</th>
@@ -131,8 +131,8 @@ use MiPro\TrenchCalcEngine;
                         a.href = u.pathname + u.search;
                     });
                 }
-                var on = false;
-                try { on = localStorage.getItem(key) === '1'; } catch (e) {}
+                var on = true; // RN-061 :59: ISSUED is one of the frame's 9 columns — shown unless this user hid it
+                try { on = localStorage.getItem(key) !== '0'; } catch (e) {}
                 show(on);
                 btn.addEventListener('click', function () {
                     on = !tbl.classList.contains('rn061-show-issued');

@@ -41,14 +41,14 @@ $readinessTxt    = isset($order['readiness_score']) ? ((int)$order['readiness_sc
                     <?php if ($alsahlyLogoUrl !== ''): ?>
                         <img src="<?= Security::e($alsahlyLogoUrl) ?>" alt="مؤسسة السهلي للمقاولات" style="max-height:66px; max-width:140px;">
                     <?php else: ?>
-                        <div class="rn061-logo-placeholder">شعار<br><small>مؤسسة السهلي للمقاولات</small></div>
+                        <?php /* coordinator 2026-12-10: no drawn / placeholder logo — the cell stays empty until the owner's file is in public/assets/brand/ */ ?>
                     <?php endif; ?>
                 </td>
                 <td rowspan="4" class="rn061-logo-cell" style="width:23%;">
                     <?php if ($secLogoUrl !== ''): ?>
                         <img src="<?= Security::e($secLogoUrl) ?>" alt="الشركة السعودية للكهرباء" style="max-height:66px; max-width:140px;">
                     <?php else: ?>
-                        <div class="rn061-logo-placeholder">شعار<br><small>السعودية للطاقة SEC</small></div>
+                        <?php /* coordinator 2026-12-10: no drawn / placeholder logo — the cell stays empty until the owner's file is in public/assets/brand/ */ ?>
                     <?php endif; ?>
                 </td>
             </tr>
