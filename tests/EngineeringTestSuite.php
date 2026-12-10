@@ -12036,6 +12036,82 @@ assertTrue(count($rdIds) === $rdRed && $rdSum >= $rdRed && $rdMissing === [] && 
     'RD-1: /today groups by code — distinct orders in the error groups (' . count($rdIds) . ') = «فيها مانع حرج» (' . $rdRed . '), sum of group counts ' . $rdSum
     . ' >= it, every (order, error code) pair listed (missing ' . count($rdMissing) . '), warnings apart, nothing written');
 // @@REDESIGN-END
+// @@REDESIGN-2026-12-10 (pre-export checks of the new-employee guide — coordinator 2026-12-10: warnings only, no money)
+// Fixture orders only (deleted at the end); the existing orders' totals and BOQ lines are signed before and after (changed_orders = 0).
+$rdMoney = static fn(): string => (string)json_encode([
+    $pdo->query("SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS('|', id, contractor_total, consultant_total, status))), 0) FROM work_orders WHERE wo_number NOT LIKE '20267779%'")->fetch(PDO::FETCH_NUM),
+    $pdo->query("SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS('|', b.id, b.item_code, b.quantity, b.contractor_line_total))), 0) FROM wo_boq_items b JOIN work_orders o ON o.id = b.work_order_id WHERE o.wo_number NOT LIKE '20267779%'")->fetch(PDO::FETCH_NUM),
+]);
+$rdMoney0 = $rdMoney();
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026777901', '2026777902', '2026777903', '2026777904')");
+$rdWoA = $woRepo->create(['wo_number' => '2026777901', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdWoB = $woRepo->create(['wo_number' => '2026777902', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdWoC = $woRepo->create(['wo_number' => '2026777903', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdWoD = $woRepo->create(['wo_number' => '2026777904', 'wo_type' => '402', 'contract_no' => '4400014765', 'location' => 'اختبار فحوص قبل التصدير'], $adminId);
+$rdCheck = static function (int $wo, string $key) use ($pdo): ?array {
+    $o = $pdo->query('SELECT * FROM work_orders WHERE id = ' . $wo)->fetch(PDO::FETCH_ASSOC);
+    foreach (RulesEngine::buildPreExportChecks($pdo, $o) as $c) {
+        if ($c['key'] === $key) {
+            return $c;
+        }
+    }
+    return null;
+};
+// RD-2: REJECT is a closed decision — a rejected suggestion with no reason / a reason outside the 4 gives a WARNING listing the
+// line; the 4 fixed reasons give none (never a blocker: approvalBlockers is not touched)
+$rdFb = $pdo->prepare("INSERT INTO wo_suggestion_feedback (work_order_id, wo_type, item_code, source_id, confidence_tier, action, rejection_reason, suggested_qty, source_hash, actor_id)
+    VALUES (:wo, '402', :code, 'S-01', 'B', 'rejected', :r, 1, 'rd2', :u)");
+$rdFb->execute([':wo' => $rdWoA, ':code' => '301010101', ':r' => SmartSuggestionEngine::REJECTION_REASONS[0], ':u' => $adminId]);
+$rdRejOk = $rdCheck($rdWoA, 'reject_reasons');
+$rdFb->execute([':wo' => $rdWoA, ':code' => '305010001', ':r' => null, ':u' => $adminId]);
+$rdFb->execute([':wo' => $rdWoA, ':code' => '305010002', ':r' => 'شكله غلط', ':u' => $adminId]);
+$rdRejBad = $rdCheck($rdWoA, 'reject_reasons');
+assertTrue(($rdRejOk['status'] ?? '') === 'ok' && ($rdRejBad['status'] ?? '') === 'warning' && count($rdRejBad['lines']) === 2
+    && str_contains(implode(' ', $rdRejBad['lines']), '305010001') && str_contains(implode(' ', $rdRejBad['lines']), 'شكله غلط')
+    && !str_contains(implode(' ', $rdRejBad['lines']), '301010101') && ($rdCheck($rdWoB, 'reject_reasons')['status'] ?? '') === 'na',
+    'RD-2: a rejected suggestion without one of the 4 reasons is a pre-export WARNING listing the line (' . json_encode($rdRejBad['lines'] ?? null, JSON_UNESCAPED_UNICODE)
+    . '); a valid reason gives none (' . ($rdRejOk['status'] ?? '?') . ')');
+// RD-3: the actual «تم إعداد المقايسة» date = the review → ready row of wo_status_log; the same second on ≥ 2 orders (a bulk
+// carry-over) is labelled «تاريخ غير فعلي — ترحيل جماعي» + a WARNING; a single person's transition shows the name and the date
+$rdLog = $pdo->prepare("INSERT INTO wo_status_log (work_order_id, from_status, to_status, user_id, note, created_at) VALUES (:wo, 'review', 'ready', :u, :n, :t)");
+$rdLog->execute([':wo' => $rdWoA, ':u' => $adminId, ':n' => 'اختبار', ':t' => '2001-02-03 04:05:06']);
+$rdLog->execute([':wo' => $rdWoB, ':u' => $adminId, ':n' => 'اختبار', ':t' => '2001-02-03 04:05:06']);
+$rdLog->execute([':wo' => $rdWoC, ':u' => $adminId, ':n' => 'راجعت المقايسة', ':t' => '2001-02-03 04:05:17']);
+$rdAdminName = (string)$pdo->query('SELECT name FROM users WHERE id = ' . (int)$adminId)->fetchColumn();
+$rdBulk = $rdCheck($rdWoA, 'ready_date');
+$rdOne = $rdCheck($rdWoC, 'ready_date');
+$rdCk = $ahLogin('admin', 'admin123');
+$rdPageA = hReq($baseUrl . '/orders/' . $rdWoA . '?tab=review', $rdCk);
+$rdPageC = hReq($baseUrl . '/orders/' . $rdWoC . '?tab=review', $rdCk);
+assertTrue(($rdBulk['status'] ?? '') === 'warning' && !empty($rdBulk['meta']['ready']['bulk']) && str_contains((string)$rdBulk['note'], 'تاريخ غير فعلي — ترحيل جماعي')
+    && ($rdOne['status'] ?? '') === 'ok' && !empty($rdOne['meta']['ready']['actual']) && ($rdOne['meta']['ready']['at'] ?? '') === '2001-02-03 04:05:17'
+    && ($rdOne['meta']['ready']['by'] ?? '') === $rdAdminName
+    && str_contains($rdPageA['body'], 'data-hdr-ready="bulk"') && str_contains($rdPageA['body'], 'تاريخ غير فعلي — ترحيل جماعي')
+    && str_contains($rdPageC['body'], 'data-hdr-ready="actual"') && str_contains($rdPageC['body'], '2001-02-03') && str_contains($rdPageC['body'], $rdAdminName),
+    'RD-3: a ready date shared by 2 orders in the same second is «تاريخ غير فعلي — ترحيل جماعي» + a warning (' . ($rdBulk['status'] ?? '?')
+    . '); a single person\'s transition shows the name and the date in step 4 and the header chip (' . json_encode($rdOne['meta']['ready'] ?? null, JSON_UNESCAPED_UNICODE) . ')');
+// RD-4: «اتراجع» (2026 header review) — POST + CSRF + orders.edit writes ONE audit_events row with the reviewer, the warning
+// clears; a second click writes nothing; a 2021 contract order has no such item
+$rdAud = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$rdWoC} AND event_type = '" . RulesEngine::HEADER_REVIEW_EVENT . "'")->fetchColumn();
+$rdHr0 = $rdCheck($rdWoC, 'header_review');
+$rdPost1 = hReq($baseUrl . '/orders/' . $rdWoC . '/header-review', $rdCk, ['_csrf_token' => $ahCsrf($rdPageC['body'])]);
+$rdAud1 = $rdAud();
+$rdHr1 = $rdCheck($rdWoC, 'header_review');
+$rdPageC2 = hReq($baseUrl . '/orders/' . $rdWoC . '?tab=review', $rdCk);
+hReq($baseUrl . '/orders/' . $rdWoC . '/header-review', $rdCk, ['_csrf_token' => $ahCsrf($rdPageC2['body'])]);
+$rdAud2 = $rdAud();
+$rdNoCsrf = hReq($baseUrl . '/orders/' . $rdWoA . '/header-review', $rdCk, ['_csrf_token' => 'x']);
+assertTrue(($rdHr0['status'] ?? '') === 'warning' && str_contains($rdPageC['body'], '/header-review') && $rdPost1['code'] === 302
+    && $rdAud1 === 1 && ($rdHr1['status'] ?? '') === 'ok' && str_contains((string)$rdHr1['note'], $rdAdminName) && $rdAud2 === 1
+    && !str_contains($rdPageC2['body'], '/orders/' . $rdWoC . '/header-review') && str_contains($rdPageC2['body'], 'data-pre-export="header_review" data-status="ok"')
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$rdWoA} AND event_type = '" . RulesEngine::HEADER_REVIEW_EVENT . "'")->fetchColumn() === 0
+    && $rdCheck($rdWoD, 'header_review') === null && $rdMoney() === $rdMoney0,
+    'RD-4: «اتراجع» writes one audit_events row (' . $rdAud1 . '), the warning clears (' . ($rdHr1['status'] ?? '?') . '), a second click adds nothing (' . $rdAud2
+    . '), a bad CSRF writes nothing (' . $rdNoCsrf['code'] . '), 2021 orders have no item; existing totals and BOQ lines unchanged');
+$pdo->exec("DELETE FROM audit_events WHERE work_order_id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {$rdWoD})");
+$pdo->exec("DELETE FROM work_orders WHERE id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {$rdWoD})");
+@unlink($rdCk);
+// @@REDESIGN-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);

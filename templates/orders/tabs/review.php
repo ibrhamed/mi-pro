@@ -38,6 +38,7 @@ use MiPro\TrenchCalcEngine;
 $siteQuestionsCatalog = $siteQuestionsCatalog ?? [];
 $pendingProposals     = $pendingProposals ?? [];
 $pre155Audit          = $pre155Audit ?? [];
+$preExportChecks      = $preExportChecks ?? []; // RulesEngine::buildPreExportChecks — warnings only, never a blocker
 $olapJob              = $olapJob ?? null;
 $returnMatSuggestions = $returnMatSuggestions ?? [];
 $prePrintChecks       = $prePrintChecks ?? [];
@@ -491,6 +492,44 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 </p>
             <?php endif; ?>
         </section>
+
+        <?php if ($preExportChecks !== []): ?>
+        <?php $pxWarn = count(array_filter($preExportChecks, static fn(array $c): bool => $c['status'] === 'warning')); ?>
+        <!-- «فحوص قبل التصدير» (new-employee guide, coordinator 2026-12-10): warnings, not blockers; values from RulesEngine::buildPreExportChecks -->
+        <section class="card" id="pre-export-checks" data-pre-export-warnings="<?= Security::e($pxWarn) ?>">
+            <div class="card-header">
+                <h2 class="card-title">فحوص قبل التصدير (دليل الموظف)</h2>
+                <?php if ($pxWarn > 0): ?><span class="badge badge-review"><span class="num"><?= Security::e($pxWarn) ?></span> تنبيه (مش مانع)</span><?php else: ?><span class="badge badge-approved">سليمة</span><?php endif; ?>
+            </div>
+            <div class="table-wrap">
+                <table class="table">
+                    <tbody>
+                    <?php foreach ($preExportChecks as $px): ?>
+                        <tr data-pre-export="<?= Security::e($px['key']) ?>" data-status="<?= Security::e($px['status']) ?>">
+                            <td style="width:2rem;"><?= $px['status'] === 'ok' ? '✓' : ($px['status'] === 'warning' ? '⚠' : '—') ?></td>
+                            <td><strong><?= Security::e($px['label']) ?></strong>
+                                <div class="form-hint"><?= Security::e($px['note']) ?></div>
+                                <?php if ($px['lines'] !== []): ?>
+                                    <ul class="form-hint" style="margin:0.3rem 0 0; padding-inline-start:1.2rem;">
+                                        <?php foreach ($px['lines'] as $pxLine): ?><li><?= Security::e($pxLine) ?></li><?php endforeach; ?>
+                                    </ul>
+                                <?php endif; ?>
+                            </td>
+                            <td style="width:9rem;">
+                                <?php if ($px['key'] === 'header_review' && $px['status'] === 'warning' && !$isLocked && \MiPro\Auth::can('orders.edit')): ?>
+                                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/header-review')) ?>" style="margin:0;">
+                                        <?= Security::csrfField() ?>
+                                        <button type="submit" class="btn btn-secondary btn-sm">اتراجع ✓</button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <?php endif; ?>
 
         <!-- «أدوات المخطط والكميات» (order wizard 2026-12-10, step 4 frame-first): the drawing-count inputs + «صحّح وأعد الحساب»,
              the engine outputs and the حصر ↔ بيان الأعمال differences — closed; content unchanged -->

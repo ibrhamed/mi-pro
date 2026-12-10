@@ -1564,3 +1564,4 @@ input[type="file"].input::file-selector-button {
 .user-menu { min-width: 260px; display: grid; gap: 0.35rem; }
 .user-menu form { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0 0 0.35rem; }
 .user-menu .form-label { margin: 0.2rem 0 0; font-size: 0.78rem; }
+.oh-ready { font-weight: 600; opacity: 0.9; margin-inline-start: 0.25rem; }

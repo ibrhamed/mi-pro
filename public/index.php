@@ -1643,6 +1643,38 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     Helpers::redirect('/orders/' . $orderId . '?tab=' . ($onlyCode !== '' ? 'review' : 'boq'));
 }
 
+// «اتراجع» — the 2026 template header was reviewed visually before signing (new-employee guide pre-export check, coordinator
+// 2026-12-10): one audit_events row (RulesEngine::HEADER_REVIEW_EVENT) with the reviewer + time, the same logger as the D-09
+// confirmation; no new table, no money. orders.edit, CSRF, the approved lock respected; a second click records nothing.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/header-review$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $back = '/orders/' . $orderId . '?tab=review#pre-export-checks';
+    $requirePostCsrf($back);
+    $order = $woRepo->findById($orderId);
+    if ($order === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$order['status'] === 'approved') {
+        Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+        Helpers::redirect($back);
+    }
+    if (\MiPro\PricingService::detectPriceYear($order) !== 2026) {
+        Security::flash('info', 'مراجعة ترويسة قالب 2026 لأوامر عقد 2026 بس.');
+        Helpers::redirect($back);
+    }
+    $hrSeen = $pdo->prepare('SELECT COUNT(*) FROM audit_events WHERE work_order_id = :wo AND event_type = :ev');
+    $hrSeen->execute([':wo' => $orderId, ':ev' => RulesEngine::HEADER_REVIEW_EVENT]);
+    if ((int)$hrSeen->fetchColumn() > 0) {
+        Security::flash('info', 'مراجعة الترويسة متسجّلة قبل كده.');
+        Helpers::redirect($back);
+    }
+    $auditLogger->log($orderId, RulesEngine::HEADER_REVIEW_EVENT, (int)$currentUser['id'], Auth::role(), null,
+        ['reviewed' => true], 'المراجعة البصرية لترويسة قالب 2026 قبل التوقيع — اتراجعت');
+    Security::flash('success', 'اتسجّلت مراجعة ترويسة قالب 2026 باسمك.');
+    Helpers::redirect($back);
+}
+
 // Reject Smart Suggestion with Mandatory Short Reason (POST /orders/{id}/suggestions/reject)
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/reject$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
@@ -3820,6 +3852,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
     $catalog               = $catalogRepo->searchFast('', 40);
     $readinessGate         = RulesEngine::buildReadinessGate($order, $documents, $boqItems, $qtyRows, $materials);
     $pre155Audit           = RulesEngine::buildPre155Checklist($order, $documents, $boqItems, $calcTrenchRows, $materials);
+    // guide pre-export checks (coordinator 2026-12-10): reject reasons, actual «تم إعداد المقايسة» date, 2026 header review — warnings only
+    $preExportChecks       = RulesEngine::buildPreExportChecks($pdo, $order);
     // RN-061 §5 (review H2 / M1): the frame markers come from the service only — templates show them, never compute them
     $frameChecksResult     = $frameChecks->evaluate($orderId);
     // AG-5: §13 reads the same excavation rows and frame state as the excavation tab and the readiness box
@@ -3949,6 +3983,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'catalog'               => $catalog,
         'readinessGate'         => $readinessGate,
         'pre155Audit'           => $pre155Audit,
+        'preExportChecks'       => $preExportChecks,
         'prePrintChecks'        => $prePrintChecks,
         'packageOrder'          => $packageOrder,
         'frameChecks'           => $frameChecksResult,

@@ -78,7 +78,17 @@ $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
         </div>
     </div>
     <div class="oh-row oh-row-2">
-        <span class="oh-chip <?= Security::e($statusMeta['class']) ?>" data-hdr-status>MI PRO: <?= Security::e($statusMeta['label']) ?></span>
+        <?php
+        // the actual «تم إعداد المقايسة» date (wo_status_log, RulesEngine::buildPreExportChecks) — never typed, never invented
+        $hdrReady = null;
+        foreach ($preExportChecks ?? [] as $pxc) {
+            if ($pxc['key'] === 'ready_date' && !empty($pxc['meta']['ready']['at'])) { $hdrReady = $pxc['meta']['ready']; }
+        }
+        ?>
+        <span class="oh-chip <?= Security::e($statusMeta['class']) ?>" data-hdr-status>MI PRO: <?= Security::e($statusMeta['label']) ?><?php if ($hdrReady !== null): ?>
+            <span class="oh-ready" data-hdr-ready="<?= $hdrReady['actual'] ? 'actual' : 'bulk' ?>" title="<?= Security::e('تم إعداد المقايسة: ' . $hdrReady['at'] . ($hdrReady['by'] !== null ? ' — ' . $hdrReady['by'] : '')) ?>">· <?= $hdrReady['actual']
+                ? 'تم إعداد المقايسة <span class="num">' . Security::e(substr((string)$hdrReady['at'], 0, 10)) . '</span> — ' . Security::e((string)$hdrReady['by'])
+                : 'تاريخ غير فعلي — ترحيل جماعي' ?></span><?php endif; ?></span>
         <?php require __DIR__ . '/partials/olap_official_card.php'; // SEC / أولاب (OlapRepository), display only ?>
     </div>
 </header>
