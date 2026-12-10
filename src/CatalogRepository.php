@@ -383,17 +383,76 @@ final class CatalogRepository
     }
 
     /**
-     * Paginated catalog listing for fast rendering with 900+ SEC items.
-     *
-     * @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int,per_page:int}
+     * The catalog page's «الحالة» of an item between the two contracts, from the stored columns only (migration 061 set
+     * cancelled_in_2026 from the official «بنود عمل ملغية من العقد» sheet; a «21/…» row is a 2021 code kept for 2021
+     * orders; code_2021 is the official crosswalk). Display and filter only — prices read resolvePriceForOrder.
      */
-    public function listPaginated(string $search = '', string $category = '', int $page = 1, int $perPage = 50): array
+    public const CATALOG_STATUSES = [
+        'both'      => 'عقد 2021 + 2026',
+        'new2026'   => 'جديد في 2026',
+        'only2021'  => 'عقد 2021 بس',
+        'cancelled' => 'ملغي في 2026',
+    ];
+
+    /** @var array<string, string> the SQL condition of each CATALOG_STATUSES key (same order of checks as catalogStatus) */
+    private const CATALOG_STATUS_SQL = [
+        'cancelled' => 'cancelled_in_2026 = 1',
+        'only2021'  => "cancelled_in_2026 = 0 AND item_code LIKE '21/%'",
+        'new2026'   => "cancelled_in_2026 = 0 AND item_code NOT LIKE '21/%' AND (code_2021 IS NULL OR code_2021 = '')",
+        'both'      => "cancelled_in_2026 = 0 AND item_code NOT LIKE '21/%' AND code_2021 IS NOT NULL AND code_2021 <> ''",
+    ];
+
+    /** @param array<string, mixed> $item a contract_items row */
+    public static function catalogStatus(array $item): string
+    {
+        if (self::isCancelledIn2026($item)) { // one judge with the pricing (cancelled_in_2026 + the official code list)
+            return 'cancelled';
+        }
+        if (str_starts_with((string)($item['item_code'] ?? ''), '21/')) {
+            return 'only2021';
+        }
+        return trim((string)($item['code_2021'] ?? '')) === '' ? 'new2026' : 'both';
+    }
+
+    /**
+     * Active items per catalog status (for the filter's counts), with the same search / category as the list.
+     *
+     * @return array<string, int>
+     */
+    public function catalogStatusCounts(string $search = '', string $category = ''): array
+    {
+        [$where, $params] = $this->catalogWhere($search, $category, '');
+        $out = array_fill_keys(array_keys(self::CATALOG_STATUSES), 0);
+        foreach (self::CATALOG_STATUS_SQL as $key => $cond) {
+            $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM contract_items' . $where . ' AND (' . $cond . ')');
+            $stmt->execute($params);
+            $out[$key] = (int)$stmt->fetchColumn();
+        }
+        return $out;
+    }
+
+    /**
+     * Every active item matching the filters, in code order (the catalog CSV export).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listFiltered(string $search = '', string $category = '', string $status = ''): array
+    {
+        [$where, $params] = $this->catalogWhere($search, $category, $status);
+        $stmt = $this->pdo->prepare('SELECT * FROM contract_items' . $where . ' ORDER BY item_code ASC');
+        $stmt->execute($params);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * The catalog list's WHERE (always « WHERE is_active = 1 …») and its parameters. An unknown status is ignored.
+     *
+     * @return array{0:string, 1:array<string, string>}
+     */
+    private function catalogWhere(string $search, string $category, string $status): array
     {
         $search = trim($search);
         $category = trim($category);
-        $page = max(1, $page);
-        $perPage = max(10, min(200, $perPage));
-
         $clauses = ['is_active = 1'];
         $params = [];
 
@@ -410,8 +469,22 @@ final class CatalogRepository
             $clauses[] = 'category = :category';
             $params[':category'] = $category;
         }
+        if (isset(self::CATALOG_STATUS_SQL[$status])) {
+            $clauses[] = '(' . self::CATALOG_STATUS_SQL[$status] . ')';
+        }
+        return [' WHERE ' . implode(' AND ', $clauses), $params];
+    }
 
-        $where = $clauses !== [] ? (' WHERE ' . implode(' AND ', $clauses)) : '';
+    /**
+     * Paginated catalog listing for fast rendering with 900+ SEC items.
+     *
+     * @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int,per_page:int}
+     */
+    public function listPaginated(string $search = '', string $category = '', int $page = 1, int $perPage = 50, string $status = ''): array
+    {
+        $page = max(1, $page);
+        $perPage = max(10, min(200, $perPage));
+        [$where, $params] = $this->catalogWhere($search, $category, $status);
 
         $countStmt = $this->pdo->prepare('SELECT COUNT(*) FROM contract_items' . $where);
         $countStmt->execute($params);
