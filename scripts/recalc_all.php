@@ -50,6 +50,7 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__);
 require_once $root . '/src/bootstrap.php';
+require_once $root . '/scripts/lib/recalc_g1.php';
 
 use MiPro\ApplyGuard;
 use MiPro\AuditLogger;
@@ -196,34 +197,7 @@ $snapshot = static function (int $id) use ($pdo): array {
     }
     return ['total' => round((float)($t['contractor_total'] ?? 0), 2), 'consultant' => round((float)($t['consultant_total'] ?? 0), 2), 'codes' => $codes, 'rows' => $rows];
 };
-/**
- * G-1 (report only — owner 2026-12-10: «لو أصلحنا خطأ فطبيعي المبلغ يزيد أو ينقص، المهم الإصلاح يغير النتايج إلى الصح»):
- * the source of a changed line. Empty / NULL = no source; the engine's own mark with no rule tag after it
- * («توليد آلي بقواعد الحفريات» alone) = no source either (the rule tag R-xx IS the engine line's source).
- */
-$hasSource = static fn(?string $ref): bool => $ref !== null && trim($ref) !== '' && trim($ref) !== TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF;
-/**
- * G-1: the lines behind one changed item code — added (a row id only after), removed (only before) or changed (same id,
- * other quantity / amount); each with the source_ref after (a removed line: before). Rows of the code that did not move
- * are not listed (an untouched hand line without a source is not this batch's change).
- */
-$changedLines = static function (array $before, array $after, string $code) use ($hasSource): array {
-    $out = [];
-    foreach ($before['rows'] + $after['rows'] as $rid => $_) {
-        $b = $before['rows'][$rid] ?? null;
-        $a = $after['rows'][$rid] ?? null;
-        if (($b['code'] ?? $a['code']) !== $code && ($a['code'] ?? $b['code']) !== $code) {
-            continue;
-        }
-        if ($b !== null && $a !== null && abs($a['qty'] - $b['qty']) < 0.0005 && abs($a['amt'] - $b['amt']) < 0.005 && $a['code'] === $b['code']) {
-            continue;
-        }
-        $kind = $b === null ? 'added' : ($a === null ? 'removed' : 'changed');
-        $ref = $kind === 'removed' ? $b['ref'] : $a['ref'];
-        $out[] = ['row' => (int)$rid, 'kind' => $kind, 'ref' => $ref, 'sourced' => $hasSource($ref)];
-    }
-    return $out;
-};
+// G-1 (report only): the changed lines of an item code and their source — scripts/lib/recalc_g1.php
 $pctOf = static fn(float $before, float $after): float => $before > 0 ? round(($after - $before) / $before * 100, 2) : ($after > 0 ? INF : 0.0);
 
 $scope = $pdo->query("SELECT wo.id, wo.wo_number, wo.status, wo.created_by, wo.contractor_total FROM work_orders wo WHERE wo.deleted_at IS NULL AND {$scopeSql} AND NOT {$lockedSql} ORDER BY wo.id")->fetchAll(PDO::FETCH_ASSOC);
@@ -275,7 +249,7 @@ try {
             $a = $after['codes'][$code] ?? ['qty' => 0.0, 'amt' => 0.0];
             if (abs($a['qty'] - $b['qty']) > 0.0005 || abs($a['amt'] - $b['amt']) > 0.005) {
                 $changes[] = ['code' => (string)$code, 'qty_before' => $b['qty'], 'qty_after' => $a['qty'], 'amt_delta' => round($a['amt'] - $b['amt'], 2),
-                    'amt_before' => $b['amt'], 'amt_after' => $a['amt'], 'lines' => $changedLines($before, $after, (string)$code)];
+                    'amt_before' => $b['amt'], 'amt_after' => $a['amt'], 'lines' => recalcChangedLines($before['rows'], $after['rows'], (string)$code)];
             }
         }
         usort($changes, static fn(array $x, array $y): int => abs($y['amt_delta']) <=> abs($x['amt_delta']));

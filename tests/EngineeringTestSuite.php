@@ -2933,16 +2933,52 @@ assertTrue($g2CmpSame['regressions'] === [] && $g2CmpSame['baseline_matched'] ==
     && $g2Skip['code'] === 9 && str_contains($g2Skip['out'], 'SKIP G-2: golden folder not found'),
     'G-2: a baseline line that matched and no longer matches is a regression (and every matched line of an order that fails); a new match is an improvement; an already-wrong line moving / a total moving is report only; a missing golden folder = SKIP exit 9 (' . json_encode([count($g2Cmp['regressions']), count($g2CmpFail['regressions']), $g2CmpBetter['regressions'], $g2Skip['code']], JSON_UNESCAPED_UNICODE) . ')');
 
+// G-1 «changed, same id» (scripts/lib/recalc_g1.php): a row that keeps its id but moves is «changed» with its source after;
+// an untouched row of the same code is not listed; a re-coded row counts for both codes
+require_once $root . '/scripts/lib/recalc_g1.php';
+$g1B = [10 => ['code' => '301010101', 'qty' => 5.0, 'amt' => 50.0, 'ref' => 'owner_doc:x p1 row 1'],
+    11 => ['code' => '301010101', 'qty' => 2.0, 'amt' => 20.0, 'ref' => null],
+    12 => ['code' => '301010201', 'qty' => 1.0, 'amt' => 46.0, 'ref' => 'توليد آلي بقواعد الحفريات R-04']];
+$g1A = [10 => ['code' => '301010101', 'qty' => 7.0, 'amt' => 70.0, 'ref' => null], 11 => $g1B[11],
+    12 => ['code' => '301010202', 'qty' => 1.0, 'amt' => 59.0, 'ref' => 'توليد آلي بقواعد الحفريات R-05']];
+$g1Same = recalcChangedLines($g1B, $g1A, '301010101');
+$g1Recode = recalcChangedLines($g1B, $g1A, '301010202');
+assertTrue($g1Same === [['row' => 10, 'kind' => 'changed', 'ref' => null, 'sourced' => false]]
+    && $g1Recode === [['row' => 12, 'kind' => 'changed', 'ref' => 'توليد آلي بقواعد الحفريات R-05', 'sourced' => true]]
+    && recalcHasSource('owner_doc:x') && !recalcHasSource('  ') && !recalcHasSource(TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . ' '),
+    'G-1: a line that keeps its id and moves is «changed» with its source after (none here = not sourced); the untouched row of the code is not listed; a re-coded row is «changed» under its new code (' . json_encode([$g1Same, $g1Recode], JSON_UNESCAPED_UNICODE) . ')');
+
+// G-2 CLI: a crafted golden order + a baseline that says a line matched → the engine does not produce it → exit 5;
+// --out onto the default baseline is refused in any mode; --texts with --compare is refused
+@mkdir($g1Tmp . '/golden', 0775, true);
+file_put_contents($g1Tmp . '/golden/2026555591.json', json_encode(['order' => ['wo_number' => '2026555591', 'wo_type' => '802', 'contract' => '2026', 'region' => '',
+    'segments' => [['layer' => 'ترابي', 'soil' => 'عاديه', 'length' => 10, 'lv_cables' => 1, 'mv_cables' => 0]], 'materials' => []],
+    'expected_statement' => ['301010101' => [10, 65, 7.8]]], JSON_UNESCAPED_UNICODE));
+file_put_contents($g1Tmp . '/held_out.csv', "wo_number,wo_type,decision\n");
+file_put_contents($g1Tmp . '/base5.csv', "wo,type,partition,code,status,exp_qty,got_qty,exp_cu,got_cu,exp_cc,got_cc,exp_value,got_value,suggested_only\n"
+    . "2026555591,802,development,999000001,match,1,1,10,10,1,1,10,10,0\n");
+$g2Run5 = $akCli('scripts/exam_golden.php', ['--compare=' . $g1Tmp . '/base5.csv', '--golden=' . $g1Tmp . '/golden', '--heldout=' . $g1Tmp . '/held_out.csv']);
+$g2OutBase = $akCli('scripts/exam_golden.php', ['--out=docs/exam/golden_exam_2026-12-10.md']);
+$g2Texts = $akCli('scripts/exam_golden.php', ['--compare', '--texts=' . $g1Tmp]);
+assertTrue($g2Run5['code'] === 5 && str_contains($g2Run5['out'], 'REGRESSION 2026555591/802 999000001: match -> line gone') && str_contains($g2Run5['out'], 'G-2 FAILED: 1')
+    && str_contains($g2Run5['out'], 'checksum (') && str_contains($g2Run5['out'], 'UNCHANGED')
+    && $g2OutBase['code'] === 2 && str_contains($g2OutBase['out'], 'would overwrite the baseline')
+    && $g2Texts['code'] === 2 && str_contains($g2Texts['out'], '--texts cannot be used with --compare'),
+    'G-2 CLI: a crafted regression (a baseline-matched line the engine no longer gives) exits 5 with the line named, every table unchanged; --out onto golden_exam_2026-12-10 is refused (exit 2); --texts with --compare is refused (' . json_encode([$g2Run5['code'], $g2OutBase['code'], $g2Texts['code']]) . ')');
+
 // cleanup (the test order and the test files only)
 foreach (['wo_warnings', 'wo_trench_rows', 'wo_boq_items'] as $g1Tb) {
     $pdo->prepare("DELETE FROM {$g1Tb} WHERE work_order_id = :id")->execute([':id' => $g1Id]);
 }
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $g1Id]);
-foreach ((array)glob($g1Tmp . '/*') as $g1F) {
-    @unlink((string)$g1F);
+foreach (array_merge((array)glob($g1Tmp . '/golden/*'), (array)glob($g1Tmp . '/*')) as $g1F) {
+    if (is_file((string)$g1F)) {
+        @unlink((string)$g1F);
+    }
 }
+@rmdir($g1Tmp . '/golden');
 @rmdir($g1Tmp);
-echo "PASS [Suite G12 - engine-change gates]: G-1 changed lines + source_ref in the recalc report (report only, no exit / reason), G-2 matched -> not matched = regression, improvements / totals report only, missing golden = SKIP.\n";
+echo "PASS [Suite G12 - engine-change gates]: G-1 changed lines + source_ref in the recalc report (report only, no exit / reason), G-1 changed-same-id / re-coded lines, G-2 matched -> not matched = regression (exit 5 from the CLI), improvements / totals report only, missing golden = SKIP, the baseline never overwritten, --texts refused with --compare.\n";
 
 // -------------------------------------------------------------------------
 // SUITE AM: Batch 2 — RN-061 §5 frame markers (src/OrderFrameChecks.php: the five checks, «not run» without a source,

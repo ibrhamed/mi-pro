@@ -40,6 +40,12 @@ declare(strict_types=1);
  *   listed (held-out orders: a count, never a code). REPORT ONLY (never an exit code): new matches, lines that were
  *   already wrong and moved, order totals (owner 2026-12-10: «المهم الإصلاح يغير النتايج إلى الصح»). Exit 9 = SKIP: the
  *   golden folder or the held-out list is missing (the reason is printed; the caller shows SKIP — never a silent pass).
+ *   Protected = the development lines the baseline carries (2026-12-10: 16 development orders / 61 matched lines); the
+ *   7 held-out orders are NOT protected line by line (totals only, report). An order already holding rows in the DB =
+ *   «SKIP for this order» (not a regression). --texts is refused with --compare. Worktrees: the held-out list is not
+ *   tracked → SKIP unless --heldout=PATH. Refreshing the baseline (who / when / command): scripts/lib/golden_compare.php.
+ *   No run ever writes over the default baseline (its .csv / .md, by real path) — e.g. a plain run on 2026-12-10 is
+ *   refused; pass --out=docs/exam/<new name>.md.
  *   Writes no report file unless --out is given (and --out never overwrites the baseline). Called by tests/run_tests.ps1
  *   before the suites (on the fresh clone) and by scripts/apply_batch.ps1 before the steps of an engine batch (a batch with recalc_all).
  * Exit: 0 OK, 2 abort, 3 checksum changed, 4 implicit commit, 5 G-2 regression, 9 G-2 skipped (inputs missing).
@@ -136,6 +142,23 @@ foreach (array_slice($argv ?? [], 1) as $a) {
     }
 }
 $csvOut = preg_replace('/\.md$/', '.csv', $out);
+// M-2: never write over a baseline (the default one in every mode — a plain run on its date would name the same file —
+// and the --compare one), by real path, its .csv or its .md
+$normPath = static fn(string $p): string => strtolower(str_replace('\\', '/', realpath($p) ?: $p));
+// (a --compare run without --out writes no file: nothing to guard)
+foreach ($compare !== null && !$outGiven ? [] : array_filter([$root . '/' . GOLDEN_BASELINE_DEFAULT, $compare !== null ? (is_file($compare) ? $compare : $root . '/' . $compare) : null]) as $bl) {
+    foreach ([$bl, (string)preg_replace('/\.csv$/', '.md', $bl)] as $blFile) {
+        if ($normPath($blFile) === $normPath((string)$csvOut) || $normPath($blFile) === $normPath($out)) {
+            fwrite(STDERR, 'ABORT: the report would overwrite the baseline ' . $blFile . " — pass --out=docs/exam/<new name>.md\n");
+            exit(2);
+        }
+    }
+}
+if ($compare !== null && $texts !== null) {
+    // L-5: the baseline is the engine level (no material-list text); a --texts run is another level
+    fwrite(STDERR, "ABORT: --texts cannot be used with --compare (the baseline is the engine level, no --texts)\n");
+    exit(2);
+}
 $baseline = null;
 if ($compare !== null) {
     // G-2: a missing input = SKIP with the reason (exit 9), never a silent pass nor a failure
@@ -155,10 +178,6 @@ if ($compare !== null) {
         $baseline = goldenBaselineRead($compare); // read BEFORE anything is written
     } catch (Throwable $e) {
         fwrite(STDERR, 'ABORT: ' . $e->getMessage() . "\n");
-        exit(2);
-    }
-    if ($outGiven && realpath($compare) !== false && strcasecmp((string)realpath($compare), str_replace('/', DIRECTORY_SEPARATOR, (string)$csvOut)) === 0) {
-        fwrite(STDERR, "ABORT: --out would overwrite the baseline {$compare}\n");
         exit(2);
     }
 }
@@ -239,7 +258,7 @@ $csv = [['wo', 'type', 'partition', 'code', 'status', 'exp_qty', 'got_qty', 'exp
 
 foreach ($files as $f) {
     $res = ['wo' => basename($f, '.json'), 'type' => '?', 'year' => '?', 'partition' => '?', 'error' => null, 'doubts' => [],
-            'lines' => [], 'summary' => [], 'created' => false, 'materials' => [], 'exp_total' => 0.0, 'engine_total' => null, 'stmt_total' => 0.0];
+            'lines' => [], 'summary' => [], 'created' => false, 'skipped' => null, 'materials' => [], 'exp_total' => 0.0, 'engine_total' => null, 'stmt_total' => 0.0];
     $g = json_decode((string)file_get_contents($f), true);
     if (!is_array($g) || !isset($g['order'], $g['expected_statement'])) {
         $res['error'] = 'ملف golden مش مقروء (JSON بايظ أو ناقص order / expected_statement)';
@@ -282,7 +301,8 @@ foreach ($files as $f) {
             $c = $pdo->prepare("SELECT COUNT(*) FROM `{$t}` WHERE work_order_id = :id");
             $c->execute([':id' => $id]);
             if ((int)$c->fetchColumn() > 0) {
-                throw new RuntimeException("الأمر عنده صفوف في {$t} على " . $examDb . ' — اتساب (الامتحان محتاج أمر فاضي)');
+                // code 77: G-2 shows it as «SKIP for this order», never as a regression (M-3)
+                throw new RuntimeException("الأمر عنده صفوف في {$t} على " . $examDb . ' — اتساب (الامتحان محتاج أمر فاضي)', 77);
             }
         }
 
@@ -408,6 +428,9 @@ foreach ($files as $f) {
         $res['engine_total'] = round(array_sum(array_column($got, 'value')), 2);
     } catch (Throwable $e) {
         $res['error'] = $e->getMessage();
+        if ($e->getCode() === 77) {
+            $res['skipped'] = "golden order has rows in the DB ({$examDb}, a copy of mipro_golden): " . $e->getMessage() . ' → SKIP for this order';
+        }
         $frame = null;
         foreach ($e->getTrace() as $t) { // the frames inside src/ = where the engine failed, innermost first
             if (isset($t['file']) && str_contains(str_replace('\\', '/', $t['file']), '/src/')) {

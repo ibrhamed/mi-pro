@@ -2,15 +2,30 @@
 declare(strict_types=1);
 
 /**
- * G-2: the 23 approved HORUS packages as the referee of an engine change (scripts/exam_golden.php --compare).
+ * G-2: the approved HORUS packages as the referee of an engine change (scripts/exam_golden.php --compare).
+ *
+ * WHAT IS PROTECTED: the baseline CSV carries the DEVELOPMENT orders only (held-out lines are never written, so they stay
+ * unseen): with docs/exam/golden_exam_2026-12-10.csv that is 16 development orders / 61 matched certificate lines. The 7
+ * held-out orders of the 23 are NOT protected line by line (only their totals are printed, report only).
  *
  * Owner 2026-12-10: «لو أصلحنا خطأ فطبيعي المبلغ يزيد أو ينقص، المهم الإصلاح يغير النتايج إلى الصح». So the compare
  * STOPS on one thing only: a certificate line that MATCHED in the baseline and no longer matches (right → wrong) —
  * its status is not `match` now, its order failed to run, or its order was not run at all. Everything else is
  * report only: a line that newly matches (improvement), a line that was already wrong and moved, order totals.
  *
- * The baseline = an exam CSV (docs/exam/golden_exam_<date>.csv: development lines only — held-out lines are never
- * written). Pure functions, no DB: tests/EngineeringTestSuite.php calls them on crafted rows.
+ * An order the exam could not start because it already has rows in the DB (a copy of mipro_golden: the exam needs an
+ * empty order) prints «SKIP for this order» — not a regression, not a pass.
+ *
+ * REFRESHING THE BASELINE (only the executor holding docs/AGENT_LOCK.md, only after an engine change whose compare shows
+ * improvements and no regression has been accepted / applied — never to make a regression go away):
+ *   $env:MIPRO_DB_NAME='mipro_test'; php scripts/exam_golden.php --out=docs/exam/golden_exam_<YYYY-MM-DD>.md
+ *   (on a fresh clone of mipro_golden + the pending steps, e.g. right after tests/run_tests.ps1 step 2; a NEW file name:
+ *   the script refuses to write over GOLDEN_BASELINE_DEFAULT), then set GOLDEN_BASELINE_DEFAULT below to the new .csv and
+ *   commit both with the compare output in the commit message.
+ * Worktrees: docs/reviewer/team/held_out_proposed.csv is not tracked, so a worktree run is SKIP (exit 9) unless
+ * --heldout=PATH is given.
+ *
+ * Pure functions, no DB: tests/EngineeringTestSuite.php (Suite G12) calls them on crafted rows.
  */
 
 /** The default baseline (engine level, no --texts): the first measured exam, 2026-12-10 (commit ef21a74d / d815415f). */
@@ -52,6 +67,7 @@ function goldenBaselineRead(string $csvPath): array
  * Compares the exam results now ($results = exam_golden.php's per-order list: wo, type, partition, error, lines[code,
  * status, got_v, exp_v], engine_total, exp_total) with the baseline rows.
  * $onlyRan = true when the run was limited (--only): baseline orders that did not run are left out, not regressions.
+ * An order with 'skipped' set (rows already in the DB) is listed in 'skipped' and its lines are not compared.
  * @return array{regressions: list<array{wo:string, type:string, code:string, partition:string, now:string}>,
  *               improvements: list<array{wo:string, type:string, code:string, partition:string, was:string}>,
  *               moved_wrong: list<array{wo:string, type:string, code:string, was:string, now:string}>,
@@ -68,7 +84,12 @@ function goldenCompare(array $baseline, array $results, bool $onlyRan = false): 
             $now[$ok . '|' . $l['code']] = $l;
         }
     }
-    $out = ['regressions' => [], 'improvements' => [], 'moved_wrong' => [], 'totals' => [], 'baseline_matched' => 0];
+    $out = ['regressions' => [], 'improvements' => [], 'moved_wrong' => [], 'totals' => [], 'skipped' => [], 'baseline_matched' => 0];
+    foreach ($orders as $ok => $r) {
+        if (($r['skipped'] ?? null) !== null) {
+            $out['skipped'][] = ['wo' => (string)$r['wo'], 'type' => (string)$r['type'], 'partition' => (string)$r['partition'], 'why' => (string)$r['skipped']];
+        }
+    }
     $baseOrders = [];
     foreach ($baseline as $k => $b) {
         $ok = $b['wo'] . '|' . $b['type'];
@@ -79,6 +100,12 @@ function goldenCompare(array $baseline, array $results, bool $onlyRan = false): 
             continue;
         }
         $order = $orders[$ok] ?? null;
+        if (($order['skipped'] ?? null) !== null) {
+            if ($b['status'] === 'match') {
+                $out['baseline_matched']++;
+            }
+            continue; // listed in 'skipped': not a regression, not a pass
+        }
         $l = $now[$k] ?? null;
         $nowStatus = $order === null ? 'order not run' : ($order['error'] !== null ? 'order failed: ' . $order['error'] : ($l['status'] ?? 'line gone'));
         $part = (string)($order['partition'] ?? $b['partition']);
@@ -90,19 +117,22 @@ function goldenCompare(array $baseline, array $results, bool $onlyRan = false): 
         } elseif ($nowStatus === 'match') {
             $out['improvements'][] = ['wo' => $b['wo'], 'type' => $b['type'], 'code' => $b['code'], 'partition' => $part, 'was' => $b['status']];
         } elseif ($l !== null && ($l['status'] !== $b['status'] || abs((float)$l['got_v'] - $b['got_value']) > 0.005)) {
-            $out['moved_wrong'][] = ['wo' => $b['wo'], 'type' => $b['type'], 'code' => $b['code'], 'was' => $b['status'], 'now' => (string)$l['status']];
+            $out['moved_wrong'][] = ['wo' => $b['wo'], 'type' => $b['type'], 'code' => $b['code'], 'partition' => $part, 'was' => $b['status'], 'now' => (string)$l['status']];
         }
     }
     // lines matching now that the baseline did not list at all (an order in the baseline: a new certificate line match)
     foreach ($now as $k => $l) {
         [$wo, $type] = explode('|', $k);
-        if (!isset($baseline[$k]) && isset($baseOrders[$wo . '|' . $type]) && $l['status'] === 'match') {
+        if (!isset($baseline[$k]) && isset($baseOrders[$wo . '|' . $type]) && $l['status'] === 'match' && ($orders[$wo . '|' . $type]['skipped'] ?? null) === null) {
             $out['improvements'][] = ['wo' => $wo, 'type' => $type, 'code' => (string)$l['code'], 'partition' => (string)$orders[$wo . '|' . $type]['partition'], 'was' => 'not in baseline'];
         }
     }
     // order totals (development orders of the baseline): report only
     foreach ($baseOrders as $ok => $bo) {
         $o = $orders[$ok] ?? null;
+        if ($onlyRan && $o === null) {
+            continue;
+        }
         $out['totals'][] = ['wo' => $bo['wo'], 'type' => $bo['type'], 'base_err' => round($bo['got'] - $bo['exp'], 2),
             'now_err' => $o === null || $o['error'] !== null ? null : round((float)$o['engine_total'] - (float)$o['exp_total'], 2)];
     }
@@ -115,7 +145,10 @@ function goldenCompareLines(array $cmp, string $baselinePath): array
     $L = [];
     $L[] = 'G-2 compare vs baseline ' . $baselinePath . ': baseline matched lines=' . $cmp['baseline_matched']
         . ' regressions(matched->not)=' . count($cmp['regressions']) . ' improvements=' . count($cmp['improvements'])
-        . ' wrong_lines_moved=' . count($cmp['moved_wrong']);
+        . ' wrong_lines_moved=' . count($cmp['moved_wrong']) . ' skipped_orders=' . count($cmp['skipped'] ?? []);
+    foreach ($cmp['skipped'] ?? [] as $x) {
+        $L[] = '  SKIP ' . $x['wo'] . '/' . $x['type'] . ($x['partition'] === 'held_out' ? ' (held_out)' : '') . ': ' . $x['why'];
+    }
     $held = [];
     foreach ($cmp['regressions'] as $x) {
         if ($x['partition'] === 'held_out') {
@@ -131,7 +164,8 @@ function goldenCompareLines(array $cmp, string $baselinePath): array
         $L[] = '  improved ' . $x['wo'] . '/' . $x['type'] . ($x['partition'] === 'held_out' ? ' (held_out)' : ' ' . $x['code']) . ': ' . $x['was'] . ' -> match';
     }
     foreach ($cmp['moved_wrong'] as $x) {
-        $L[] = '  (report) still not matching ' . $x['wo'] . '/' . $x['type'] . ' ' . $x['code'] . ': ' . $x['was'] . ' -> ' . $x['now'];
+        $L[] = '  (report) still not matching ' . $x['wo'] . '/' . $x['type']
+            . (($x['partition'] ?? '') === 'held_out' ? ' (held_out): a line moved' : ' ' . $x['code'] . ': ' . $x['was'] . ' -> ' . $x['now']);
     }
     foreach ($cmp['totals'] as $t) {
         if ($t['now_err'] === null || abs($t['now_err'] - $t['base_err']) > 0.005) {
