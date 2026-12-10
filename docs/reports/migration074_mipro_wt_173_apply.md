@@ -1,6 +1,6 @@
 # Migration 074 — أمر 173 (252107706) = بيان الأعمال المنفذة الموقّع (الدفعة 19)
 
-- القاعدة: `mipro_wt_173` — الوضع: **تطبيق** — 2026-12-10 09:37 — 0.7 ث — state=before changed=44.
+- القاعدة: `mipro_wt_173` — الوضع: **تطبيق** — 2026-12-10 09:57 — 0.4 ث — state=before changed=44.
 - المصدر: `OneDrive\Alsahly\مساحة العمل HORUS\لتجهيز المعاملات\252107706    450 (1).pdf` (ص3 البيان الموقّع، ص5–6 حساب الكميات)؛ قرار المالك / المنسّق 2026-12-10: بيان الأعمال المنفذة الموقّع (ص3) وحساب الكميات (ص5–6) هما اللي بيحكموا أمر 173. القيم: `database/migrations/data/074_order173_signed_statement.json`. جدول المنسّق: `docs/order173_signed_target_2026-12-10.md`.
 - جدول wo_trench_boxes (مربع اللحام): اتعمل.
 
@@ -32,16 +32,16 @@
 
 ## صفوف ص5 اللي اتضافت
 
-- {"id":662,"row":1,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":1055,"protected_width":15.5,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #1 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":663,"row":2,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":417,"protected_width":12,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #2 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":664,"row":3,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":13,"protected_width":4,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #3 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":665,"row":4,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":1,"length_m":240,"protected_width":4,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #4 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":666,"row":5,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":233,"protected_width":2,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #5 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":667,"row":6,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":1,"length_m":672,"protected_width":2,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #6 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":668,"row":8,"street_layer":"ترابي","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":6,"length_m":132,"protected_width":0,"use_paver":0,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #8 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":669,"row":9,"street_layer":"ترابي","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":4,"length_m":9.5,"protected_width":0,"use_paver":0,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #9 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":670,"row":10,"street_layer":"بلاط","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":4,"length_m":23,"protected_width":0,"use_paver":0,"tile_width":1.2,"tile_type":"306020003","curbs":0,"notes":"صف #10 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
-- {"id":671,"row":12,"street_layer":"بلاط","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":1,"length_m":19,"protected_width":0,"use_paver":0,"tile_width":0.4,"tile_type":"306020003","curbs":0,"notes":"صف #12 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":672,"row":1,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":1055,"protected_width":15.5,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #1 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":673,"row":2,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":417,"protected_width":12,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #2 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":674,"row":3,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":13,"protected_width":4,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #3 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":675,"row":4,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":1,"length_m":240,"protected_width":4,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #4 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":676,"row":5,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":4,"length_m":233,"protected_width":2,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #5 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":677,"row":6,"street_layer":"إسفلتي مصان","soil_type":"عاديه","lv_cables":0,"mv_cables":1,"length_m":672,"protected_width":2,"use_paver":1,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #6 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":678,"row":8,"street_layer":"ترابي","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":6,"length_m":132,"protected_width":0,"use_paver":0,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #8 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":679,"row":9,"street_layer":"ترابي","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":4,"length_m":9.5,"protected_width":0,"use_paver":0,"tile_width":0,"tile_type":"","curbs":0,"notes":"صف #9 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":680,"row":10,"street_layer":"بلاط","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":4,"length_m":23,"protected_width":0,"use_paver":0,"tile_width":1.2,"tile_type":"306020003","curbs":0,"notes":"صف #10 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
+- {"id":681,"row":12,"street_layer":"بلاط","soil_type":"باستخدام نواتج الحفريه","lv_cables":0,"mv_cables":1,"length_m":19,"protected_width":0,"use_paver":0,"tile_width":0.4,"tile_type":"306020003","curbs":0,"notes":"صف #12 من جدول المقاطع ص5 — البيان الموقّع 252107706 (حساب الكميات الموقّع)"}
 
 ## مربع اللحام
 
@@ -62,16 +62,16 @@
 
 ## سطور اتبدلت (أرشفة + سطر جديد)
 
-- {"old":1131,"new":3579,"code":"302010002","from":57,"to":129}
-- {"old":1128,"new":3581,"code":"304010202","from":13050,"to":13262}
-- {"old":1130,"new":3582,"code":"305020102","from":4,"to":27}
-- {"old":1129,"new":3583,"code":"305020402","from":32,"to":7}
-- {"old":1132,"new":3584,"code":"311000016","from":16,"to":6}
-- {"old":1133,"new":3585,"code":"311000018","from":16,"to":6}
+- {"old":1131,"new":3597,"code":"302010002","from":57,"to":129,"old_notes":"مجموع أطوال مواسير العبور بالكروكي = 57م — راجع المقاس 6\"\/4\""}
+- {"old":1128,"new":3599,"code":"304010202","from":13050,"to":13262,"old_notes":"مادة 08114004 ← تمديد كابل ج.متوسط 3×500 (الكمية = المنفذ بلا سماحية) (صافي 13050)"}
+- {"old":1130,"new":3600,"code":"305020102","from":4,"to":27,"old_notes":"مادة 08121150 ← وصلة مستقيمة 15 ك.ف (صافي 4)"}
+- {"old":1129,"new":3601,"code":"305020402","from":32,"to":7,"old_notes":"مادة 08121144 ← نهاية طرفية 15 ك.ف أكبر من 185 (صافي 20) + مادة 08121152 ← نهاية طرفية 15 ك.ف أكبر من 185 (صافي 12)"}
+- {"old":1132,"new":3602,"code":"311000016","from":16,"to":6,"old_notes":"اختبار كابل ضغط متوسط VLF\/موجات: 16 مسار (بلا مستند اختبار — أكّد العدد أو ألغِ)"}
+- {"old":1133,"new":3603,"code":"311000018","from":16,"to":6,"old_notes":"اختبار التفريغ الجزئي PD لكابل الجهد المتوسط: 16 مسار (يحتاج تأكيد من تقرير الاختبار)"}
 
 ## سطور اتضافت
 
-- {"new":3580,"code":"302020003","qty":235}
+- {"new":3598,"code":"302020003","qty":235}
 
 ## أمر 173 بعد 074 مقابل ص3 (سطر بسطر)
 

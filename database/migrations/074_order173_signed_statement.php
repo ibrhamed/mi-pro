@@ -356,10 +356,12 @@ try {
             'description' => (string)$b['description'], 'unit' => (string)$b['unit'], 'quantity' => $wq,
             'contractor_unit_price' => $b['contractor_unit_price'], 'consultant_unit_price' => $b['consultant_unit_price'],
             'source' => (string)$b['source'], 'confidence_tier' => (string)$b['confidence_tier'], 'verification_state' => 'auto_extracted',
-            'source_ref' => $sourceRefFor($code), 'notes' => (string)($b['notes'] ?? ''),
+            // the old line's note described the old quantity (e.g. «صافي 13050», «= 57م»): never copied — it stays in the
+            // archive row (row_json) of the old line; the new line's note is the statement's
+            'source_ref' => $sourceRefFor($code), 'notes' => "[البيان الموقّع ص3 S/N {$l['sn']} = {$wq}؛ {$l['p56']} — migration 074]",
         ], $adminId);
         $boqRepo->inheritReview($woId, $newId, $b, "[الكمية من البيان الموقّع ص3 S/N {$l['sn']} = {$wq} بدل " . (float)$b['quantity'] . " — المراجعة موروثة من الصف #{$b['id']} (migration 074)]");
-        $res['replaced'][] = ['old' => (int)$b['id'], 'new' => $newId, 'code' => $code, 'from' => (float)$b['quantity'], 'to' => $wq];
+        $res['replaced'][] = ['old' => (int)$b['id'], 'new' => $newId, 'code' => $code, 'from' => (float)$b['quantity'], 'to' => $wq, 'old_notes' => (string)($b['notes'] ?? '')];
         $changed++;
     }
 
