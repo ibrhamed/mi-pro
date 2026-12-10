@@ -7449,9 +7449,12 @@ $bhCounted = (new BoqRepository($pdo))->hasExcludedColumn() ? ' AND ' . Calculat
 foreach (array_chunk($bhIds, 500) as $bhChunk) {
     $in = implode(',', $bhChunk);
     foreach ($pdo->query("SELECT w.id, w.readiness_score, DATEDIFF(CURDATE(), w.delivery_date) AS dd,
-            (SELECT COUNT(*) FROM wo_warnings x WHERE x.work_order_id = w.id AND x.severity = 'error') AS err,
+            (SELECT COUNT(*) FROM wo_warnings x WHERE x.work_order_id = w.id AND x.severity = 'error' AND x.rule_code NOT IN ('" . implode("','", RulesEngine::COUNTED_AS_LINES_RULES) . "')
+                AND NOT " . \MiPro\DashboardRepository::awaitingDocsSql('x', 'w') . ") AS err,
             (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = w.id AND b.verification_state = 'auto_extracted'{$bhCounted}) AS unv
             FROM work_orders w WHERE w.id IN ({$in})") as $bhR) {
+        // batch 29 (fix 4 + review M6): an open rule error = the page's count — D-09 counts as its lines (unv) and the D-03
+        // of an order with no document is «مستني المستندات», not a blocker (DashboardRepository::blockerSourceCounts)
         $bhWoRows[(int)$bhR['id']] = $bhR;
     }
 }
@@ -7491,7 +7494,7 @@ foreach ($bhDots as $d) {
     $tone = !$att ? 'faint' : (($err > 0 || $days > 30) ? 'red' : ($unv > 0 ? 'amber' : 'teal'));
     if ($d['days_late'] !== $days || abs($d['urgency'] - $exp) > 1e-9 || abs($d['radius'] - round(1 - $exp, 4)) > 1e-9 || $d['tone'] !== $tone
         || $d['attention'] !== $att || !$grpOk || $d['rule_errors'] !== $err || $d['unverified'] !== $unv) {
-        $bhBad[] = [$d['wo_number'], $d['days_late'], $days, $d['urgency'], $exp, $d['tone'], $tone, $d['attention'], $att, $grpOk];
+        $bhBad[] = [$d['wo_number'], $d['days_late'], $days, $d['urgency'], $exp, $d['tone'], $tone, $d['attention'], $att, $grpOk, 'err', $d['rule_errors'], $err, 'unv', $d['unverified'], $unv];
     }
 }
 assertTrue($bhBad === [], 'BH-a: every dot = urgency 0.5×min(days,60)/60 + 0.3×(1 − readiness/100) + 0.2×blocker recomputed from SQL, radius 1 − urgency, colour red/amber/teal/faint (' . json_encode(array_slice($bhBad, 0, 5), JSON_UNESCAPED_UNICODE) . ')');
