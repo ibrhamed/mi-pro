@@ -7344,7 +7344,8 @@ assertTrue($be17['code'] === 302 && str_contains($be17F['body'], 'اتسجلت �
 $be13Src = (string)file_get_contents($root . '/public/index.php');
 $be13Engines = '/calculateAndSyncBoq\(|autoPrepareRun\(|->autoPrepare\(|->buildBoq\(|saveAndApplyDrawingCounts\(|applySuggestions\(|applyScenarioPreset\(|syncQtyCalcToBoq\(|repriceForOrderContract\('
     . '|->addItem\(|->updateItem\(|archiveRowFromUi\(\'wo_boq_items\'|applyCalcQtyToBoq\(|addQuickSecExtras\(|addLabTestItems\(|saveSiteAnswer\(|->saveAnswer\(|acceptAllSuggested\(|bulkAnswerNo\('
-    . '|addExtractedRows\(|editTrenchRows\(|setCalcExcluded\(|autoRepriceForCatalog\(/';
+    // batch 25 (review M-2): /boq/add goes through TrenchCalcEngine::addLineAndResyncMilling and /boq/delete re-syncs the milling
+    . '|addExtractedRows\(|editTrenchRows\(|setCalcExcluded\(|autoRepriceForCatalog\(|addLineAndResyncMilling\(|resyncMillingByOther\(/';
 $be13Head = '/^if \((?:\$method === \'POST\' && preg_match\(\'#\^([^#]+)\$#\'|\$routePath === \'([^\']+)\')/';
 $be13Guarded = [];
 $be13Open = [];
