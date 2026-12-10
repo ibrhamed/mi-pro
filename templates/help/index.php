@@ -10,8 +10,36 @@ use MiPro\Security;
         <h1 class="page-title">طريقة العمل في MI PRO</h1>
         <p class="page-desc">دورة تجهيز ومراجعة واعتماد مقايسات أوامر عمل التوزيع تحت العقد الموحد</p>
     </div>
-    <a class="btn btn-primary" href="<?= Security::e(Helpers::url('/orders')) ?>">الانتقال إلى أوامر العمل</a>
+    <?php // «الانتقال إلى أوامر العمل» moved to the sidebar («سجل الأوامر») ?>
 </div>
+
+<?php
+// «مكتبة الأدلة» (owner §6.2, 2026-12-10): the new-employee guide (docs/new_employee_guide_outline_2026-12-10.md, owner's
+// 7 stages, names verbatim) next to where each stage is done in the order wizard.
+$guideStages = [
+    [1, 'تفعيل أمر العمل وربط الهوية الثلاثية', 'رأس صفحة الأمر + الخطوة 1 «المستندات»'],
+    [2, 'رفع الحزمة وفرز الجاهزية', 'الخطوة 1 «المستندات» (جدول فحص الحزمة)'],
+    [3, 'موازنة المواد وربطها بالبنود', 'الخطوة 2 «موازنة المواد»'],
+    [4, 'قراءة المخطط (As-Built) والحصر الهندسي', 'الخطوة 2 «قراءة المخطط وجدول الحصر» و«المطابقة الثلاثية»'],
+    [5, 'التسعير الآلي والمراجعة الرباعية', 'الخطوة 3 «المقايسة»'],
+    [6, 'بوابة التدقيق (155) وتصدير حزمة التسليم', 'الخطوة 4 «المراجعة» و«نموذج 155» و«التسليم والسجل»'],
+    [7, 'مسار ما بعد "مرفق" حتى الصرف', '«ما بعد مرفق والتحصيل» (/dashboard)، وخطوات أولاب في شارة SEC برأس الأمر، وتنبيه مهلة الـ 60 يوم = القاعدة D-14'],
+];
+?>
+<section class="card" id="employee-guide" style="margin-bottom:1rem;">
+    <div class="card-header"><h2 class="card-title">دليل الموظف الجديد — المراحل السبع وفين تتعمل</h2></div>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>#</th><th>المرحلة (من الدليل)</th><th>مكانها في النظام</th></tr></thead>
+            <tbody>
+            <?php foreach ($guideStages as [$gn, $gName, $gWhere]): ?>
+                <tr><td class="num"><?= Security::e($gn) ?></td><td><strong><?= Security::e($gName) ?></strong></td><td><?= Security::e($gWhere) ?></td></tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+    <p class="form-hint" style="padding:0.5rem 1rem;">القواعد الذهبية: عدم التخمين، الخانة الفارغة = «غير معروف»، التزام معادلات القالب حرفياً، استقلالية التواريخ، وتأكيد مقترحات النظام.</p>
+</section>
 
 <section class="steps-4">
     <article class="step-card">

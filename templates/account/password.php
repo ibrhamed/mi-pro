@@ -8,6 +8,7 @@ use MiPro\Security;
 /** @var bool $forced */
 /** @var ?string $error */
 ?>
+<?php if (!$forced) { $settingsTab = 'account'; require __DIR__ . '/../partials/settings_tabs.php'; } // «الإعدادات» tabs (not on the forced first-login change) ?>
 <div class="card" style="max-width:520px;margin:2rem auto;">
   <div class="card-header">
     <div>

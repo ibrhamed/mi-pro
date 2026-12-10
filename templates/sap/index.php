@@ -17,6 +17,7 @@ use MiPro\Security;
     <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/templates/sap')) ?>">تحميل قالب Excel</a>
 </div>
 
+<?php $contractsTab = 'sap'; require __DIR__ . '/../partials/contracts_tabs.php'; ?>
 <section class="stats-grid" aria-label="إحصائيات صرفيات SAP">
     <div class="stat-card">
         <span class="stat-label">حركة صرف مخزّنة</span>

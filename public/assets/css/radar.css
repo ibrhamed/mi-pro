@@ -4,8 +4,7 @@
  * (mi-pro-radar-v2-desktop / mi-pro-order-262089911-flow-desktop). No number shown to the user lives here: every
  * value is printed by the templates from RadarService / ApproveFlowService.
  */
-/* Noto Kufi Arabic when online; offline the local copy / Tahoma (no blocking: the @import only adds the web font) */
-@import url('https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;600;700;800&display=swap');
+/* No CDN (owner design 2026-12-10): the installed Noto Kufi Arabic when present, else the system stack */
 @font-face {
     font-family: 'MP Kufi Local';
     src: local('Noto Kufi Arabic'), local('NotoKufiArabic-Regular'), local('Noto Sans Arabic');

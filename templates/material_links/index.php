@@ -36,6 +36,7 @@ $statusMeta = [
     </div>
 </div>
 
+<?php $contractsTab = 'links'; require __DIR__ . '/../partials/contracts_tabs.php'; ?>
 <div class="alert alert-info" role="note" style="margin-bottom:0.85rem;">
     للمراجعة بس: «تأكيد» بيتسجل باسمك، والجدول لسه <strong>مش مستخدم</strong> في اقتراحات المقايسة ولا في أي حساب.
 </div>
@@ -105,6 +106,35 @@ $statusMeta = [
 <!-- Toast banner for preview confirm clicks -->
 <div id="ag3-confirm-toast" class="alert alert-info" style="display:none; margin-bottom:0.85rem;"></div>
 
+<style>
+    /* material-links rows (redesign 2026-12-10: classes instead of the same inline style on every link line — the page was 330 KB) */
+    #ag3-material-links-table td { vertical-align: top; }
+    .ml-code { font-weight: 800; }
+    .ml-used { font-size: 0.7rem; color: #0F766E; font-weight: 600; margin-top: 0.2rem; }
+    .ml-desc { direction: ltr; text-align: left; font-size: 0.8rem; }
+    .ml-links { font-size: 0.8rem; }
+    .ml-link { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; padding: 0.28rem 0; border-bottom: 1px dashed var(--border); }
+    .ml-b { font-weight: 700; }
+    .ml-none { color: var(--text-soft); font-style: italic; }
+    .ml-sm { font-size: 0.7rem; }
+    .ml-price { font-size: 0.74rem; color: var(--text-muted); font-weight: 700; }
+    .ml-st { font-size: 0.68rem; padding: 0.08rem 0.4rem; border-radius: 999px; font-weight: 700; }
+    .ml-src { font-size: 0.76rem; color: var(--text-muted); line-height: 1.5; }
+</style>
+<?php
+// view-level paging (redesign 2026-12-10, page < 250 KB): 25 materials per page over the list the controller already filtered;
+// ?p= keeps the other filters. Counts above stay over the whole list.
+$mlPer = 25;
+$mlTotal = count($materials);
+$mlPages = max(1, (int)ceil($mlTotal / $mlPer));
+$mlPage = min($mlPages, max(1, (int)($_GET['p'] ?? 1)));
+$materials = array_slice($materials, ($mlPage - 1) * $mlPer, $mlPer);
+$mlUrl = static function (int $p): string {
+    $qs = $_GET;
+    $qs['p'] = $p;
+    return \MiPro\Helpers::url('/material-links') . '?' . http_build_query($qs);
+};
+?>
 <!-- Material Links Table -->
 <div class="sub-card" style="padding:0; overflow:hidden;">
     <div class="table-wrap">
@@ -132,43 +162,43 @@ $statusMeta = [
                         $rowBg = $stKey === 'conflict' ? 'background:#FFFBEB;' : ($stKey === 'proposed' ? 'background:#EFF6FF;' : '');
                         ?>
                         <tr style="<?= $rowBg ?>" data-mat-code="<?= Security::e((string)$m['material_code']) ?>" data-status="<?= Security::e($stKey) ?>">
-                            <td class="num" style="font-weight:800; vertical-align:top;">
+                            <td class="num ml-code">
                                 <?= Security::e(Helpers::formatMaterialCode((string)$m['material_code'])) ?>
                                 <?php if ((int)$m['orders_using'] > 0): ?>
-                                    <div style="font-size:0.7rem; color:#0F766E; font-weight:600; margin-top:0.2rem;"><?= Security::e((string)$m['orders_using']) ?> أوامر</div>
+                                    <div class="ml-used"><?= Security::e((string)$m['orders_using']) ?> أوامر</div>
                                 <?php endif; ?>
                             </td>
-                            <td style="direction:ltr; text-align:left; font-size:0.8rem; vertical-align:top;">
+                            <td class="ml-desc">
                                 <strong><?= Security::e((string)$m['material_desc']) ?></strong>
                             </td>
-                            <td style="vertical-align:top; font-size:0.8rem;">
+                            <td class="ml-links">
                                 <?php foreach ($m['links'] as $lk): ?>
                                     <?php
                                     $lkSt = (string)$lk['ui_status'];
                                     $lkSm = $statusMeta[$lkSt] ?? $statusMeta['unlinked'];
                                     $ic = trim((string)$lk['item_code']);
                                     ?>
-                                    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.35rem; padding:0.28rem 0; border-bottom:1px dashed #E2E8F0;">
+                                    <div class="ml-link">
                                         <?php if ($ic !== '' && $ic !== 'NONE'): ?>
-                                            <span class="code num" style="font-weight:700;"><?= Security::e($ic) ?></span>
+                                            <span class="code num ml-b"><?= Security::e($ic) ?></span>
                                             <span><?= Security::e((string)$lk['item_desc']) ?></span>
                                         <?php else: ?>
-                                            <span style="color:#64748B; font-style:italic;">— بدون بند مقايسة —</span>
+                                            <span class="ml-none">— بدون بند مقايسة —</span>
                                         <?php endif; ?>
-                                        <span class="badge badge-neutral num" style="font-size:0.7rem;"><?= Security::e((string)$lk['price_year']) ?></span>
+                                        <span class="badge badge-neutral num ml-sm"><?= Security::e((string)$lk['price_year']) ?></span>
                                         <?php if (trim((string)$lk['relation']) !== ''): ?>
-                                            <span class="badge badge-neutral" style="font-size:0.7rem;"><?= Security::e((string)$lk['relation']) ?></span>
+                                            <span class="badge badge-neutral ml-sm"><?= Security::e((string)$lk['relation']) ?></span>
                                         <?php endif; ?>
                                         <?php if (trim((string)$lk['price']) !== ''): ?>
-                                            <span class="num" style="font-size:0.74rem; color:#334155; font-weight:700;"><?= Security::e((string)$lk['price']) ?> ر.س / <?= Security::e((string)$lk['unit']) ?></span>
+                                            <span class="num ml-price"><?= Security::e((string)$lk['price']) ?> ر.س / <?= Security::e((string)$lk['unit']) ?></span>
                                         <?php endif; ?>
                                         <?php if ($lkSt !== $stKey): ?>
-                                            <span style="font-size:0.68rem; padding:0.08rem 0.4rem; border-radius:999px; background:<?= Security::e($lkSm['bg']) ?>; color:<?= Security::e($lkSm['color']) ?>; font-weight:700;"><?= Security::e($lkSm['label']) ?></span>
+                                            <span class="ml-st" style="background:<?= Security::e($lkSm['bg']) ?>; color:<?= Security::e($lkSm['color']) ?>;"><?= Security::e($lkSm['label']) ?></span>
                                         <?php endif; ?>
                                     </div>
                                 <?php endforeach; ?>
                             </td>
-                            <td style="font-size:0.76rem; color:var(--text-muted); vertical-align:top; line-height:1.5;">
+                            <td class="ml-src">
                                 <?= Security::e(implode(' · ', $m['sources'])) ?>
                             </td>
                             <td style="text-align:center; vertical-align:top;">
@@ -214,6 +244,13 @@ $statusMeta = [
             </tbody>
         </table>
     </div>
+    <?php if ($mlPages > 1): ?>
+        <div class="card-body" style="display:flex; gap:0.5rem; justify-content:center; align-items:center; border-top:1px solid var(--border);">
+            <?php if ($mlPage > 1): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e($mlUrl($mlPage - 1)) ?>">السابق</a><?php endif; ?>
+            <span class="form-hint">مواد <span class="num"><?= Security::e((($mlPage - 1) * $mlPer) + 1) ?>–<?= Security::e(min($mlTotal, $mlPage * $mlPer)) ?></span> من <span class="num"><?= Security::e($mlTotal) ?></span></span>
+            <?php if ($mlPage < $mlPages): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e($mlUrl($mlPage + 1)) ?>">التالي</a><?php endif; ?>
+        </div>
+    <?php endif; ?>
 </div>
 
 <script>
