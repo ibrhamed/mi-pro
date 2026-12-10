@@ -16,7 +16,9 @@ declare(strict_types=1);
  *              (pages.materials; e.g. the 252017451 doubt «material list p5 planned 0, actual 7»), taken as MI PRO's
  *              PLANNED (owner 2026-12-09: PLANNED = UDS «الفعلية») — ASSUMPTION, not checked against the UDS screen;
  *              disbursed_qty = `warehouse` (بيان المستودع «المستخدم بالموقع») only, 0 when the package has none.
- *              `asbuilt` has NO column in MI PRO yet (HORUS port item #1): not fed; the cable section measures its cost.
+ *              `asbuilt` is not fed as a row: MI PRO reads «الكمية المنفذة» from the package material-list page
+ *              (PackageMaterialList, ADR-154). With --texts=DIR that page's extracted text is fed (see LEVEL below);
+ *              without it the engine falls back to planned (V-48) and the cable section measures that cost.
  *   lab (307…, 2021): golden `lab` = the certificate's own lab quantities (21 of 23 files; 4 have none) — feeding it
  *              would hand the engine the answer, and MI PRO takes lab input from the reader. Those certificate lines
  *              are «not_fed», counted outside every accuracy figure and listed apart.
@@ -45,6 +47,7 @@ use MiPro\DocumentRepository;
 use MiPro\ExcelParserService;
 use MiPro\MaterialCatalog;
 use MiPro\OcrService;
+use MiPro\PackageMaterialList;
 use MiPro\RulesEngine;
 use MiPro\SmartSuggestionEngine;
 use MiPro\TrenchCalcEngine;
@@ -93,6 +96,8 @@ function notFed(string $code, string $year): bool
 $golden = 'G:/My Drive/HORUS ACOS  MAQAWELONA/tests/golden';
 $out = $root . '/docs/exam/golden_exam_' . date('Y-m-d') . '.md';
 $only = null;
+$heldOutArg = null; // --heldout=PATH: the held-out list (needed in a worktree: docs/reviewer/team/held_out_proposed.csv is not tracked)
+$texts = null; // --texts=DIR: <wo>.json = scripts/extract_pdf.py output of the package (feeds its material-list page(s) only)
 foreach (array_slice($argv ?? [], 1) as $a) {
     if (str_starts_with($a, '--golden=')) {
         $golden = substr($a, 9);
@@ -103,6 +108,10 @@ foreach (array_slice($argv ?? [], 1) as $a) {
             exit(2);
         }
         $out = $root . '/' . $rel;
+    } elseif (str_starts_with($a, '--heldout=')) {
+        $heldOutArg = substr($a, 10);
+    } elseif (str_starts_with($a, '--texts=')) {
+        $texts = rtrim(substr($a, 8), '/\\');
     } elseif (str_starts_with($a, '--only=')) {
         $only = substr($a, 7);
     }
@@ -120,8 +129,13 @@ if ((string)$pdo->query('SELECT DATABASE()')->fetchColumn() !== EXAM_DB) {
     exit(2);
 }
 
-$heldOutFile = is_file($root . '/docs/exam/held_out.csv') ? $root . '/docs/exam/held_out.csv' : $root . '/docs/reviewer/team/held_out_proposed.csv';
-$heldOutProposed = !str_ends_with($heldOutFile, 'docs/exam/held_out.csv');
+$heldOutFile = $heldOutArg ?? (is_file($root . '/docs/exam/held_out.csv') ? $root . '/docs/exam/held_out.csv' : $root . '/docs/reviewer/team/held_out_proposed.csv');
+if (!is_file($heldOutFile)) {
+    // never a silent «all development»: the held-out orders would be shown line by line
+    fwrite(STDERR, "ABORT: held-out list not found ({$heldOutFile}). Pass --heldout=PATH\n");
+    exit(2);
+}
+$heldOutProposed = !str_ends_with(str_replace('\\', '/', $heldOutFile), 'docs/exam/held_out.csv');
 $heldOut = [];
 if (is_file($heldOutFile) && ($fh = fopen($heldOutFile, 'r')) !== false) {
     $hdr = array_map(static fn($h) => trim((string)$h, "\xEF\xBB\xBF \t"), (array)fgetcsv($fh));
@@ -194,7 +208,7 @@ foreach ($files as $f) {
     $res = array_merge($res, ['wo' => $wo, 'type' => $type, 'year' => $year,
         'partition' => isset($heldOut[$wo . '|' . $type]) ? 'held_out' : 'development',
         'doubts' => $g['doubts'] ?? [], 'materials' => $o['materials'] ?? [],
-        'stmt_total' => (float)($g['statement_totals']['total'] ?? 0)]);
+        'stmt_total' => (float)($g['statement_totals']['total'] ?? 0), 'list' => null]);
 
     $pdo->beginTransaction();
     try {
@@ -254,6 +268,43 @@ foreach ($files as $f) {
             $insM->execute([':id' => $id, ':code' => $code, ':d' => MaterialCatalog::catalogDescription($code) ?: (string)($m['desc'] ?? ''),
                 ':u' => MaterialCatalog::unitOf(['material_code' => $code, 'unit' => 'EA']), ':dis' => $wh, ':dis2' => $wh,
                 ':pl' => (float)($m['planned'] ?? 0), ':n' => 'golden exam (rolled back) · asbuilt=' . (float)($m['asbuilt'] ?? 0)]);
+        }
+
+        // LEVEL «material list»: the package text as MI PRO stores it at intake (scripts/extract_pdf.py, «--- PAGE n ---»
+        // blocks), its material-list page(s) ONLY (golden pages.materials) — never the statement page (= the answer).
+        if ($texts !== null) {
+            $tf = $texts . '/' . $wo . '.json';
+            $mp = array_map('intval', (array)($g['pages']['materials'] ?? []));
+            // the guard is in code, not in the golden data: a material-list page that is also a statement page is dropped
+            $mpShared = array_values(array_intersect($mp, array_map('intval', (array)($g['pages']['statement'] ?? []))));
+            $mp = array_values(array_diff($mp, $mpShared));
+            $tj = is_file($tf) ? json_decode((string)file_get_contents($tf), true) : null;
+            if ($mp === []) {
+                $res['list'] = ['fed' => false, 'why' => $mpShared !== [] ? 'صفحة القائمة هي صفحة البيان (ص' . implode('،', $mpShared) . ') فاتشالت' : 'golden ما فيهوش صفحة قائمة مواد'];
+            } elseif (!is_array($tj) || empty($tj['ok'])) {
+                $res['list'] = ['fed' => false, 'why' => 'نص الحزمة مش مستخرج' . (is_array($tj) && isset($tj['error']) ? ' (' . $tj['error'] . ')' : '')];
+            } else {
+                $blocks = preg_split('/^(?=--- PAGE \d+)/mu', (string)$tj['text']) ?: [];
+                $keep = [];
+                foreach ($blocks as $bl) {
+                    if (preg_match('/^--- PAGE (\d+)/u', $bl, $mm) && in_array((int)$mm[1], $mp, true)) {
+                        $keep[] = rtrim($bl);
+                    }
+                }
+                $pdo->prepare("INSERT INTO wo_documents (work_order_id, mime_type, original_name, stored_name, uploaded_by, parse_status)
+                               VALUES (:id, 'application/pdf', :o, 'golden-exam-rolled-back', :u, 'ocr_done')")
+                    ->execute([':id' => $id, ':o' => basename((string)$g['file']) . ' (ص' . implode('،', $mp) . ')', ':u' => $adminId]);
+                $docId = (int)$pdo->lastInsertId();
+                $txt = implode("\n", $keep);
+                $pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, confidence) VALUES (:id, :d, 'native-pdf', :t, 90)")
+                    ->execute([':id' => $id, ':d' => $docId, ':t' => $txt]);
+                $pl = PackageMaterialList::fromOcrResults([['id' => 1, 'document_id' => $docId, 'extracted_text' => $txt]]);
+                $res['list'] = ['fed' => true, 'found' => $pl['found'], 'rows' => count($pl['rows']),
+                    'unreadable' => array_map(static fn($u) => trim((string)preg_replace('/مستند #\d+\s*/u', '', (string)$u)), $pl['unreadable']),
+                    'why' => $keep === [] ? 'صفحة القائمة مش في النص المستخرج'
+                        : (!$pl['found'] && $pl['unreadable'] === [] ? 'الصفحة مش متعرفة كقائمة مواد: عناوين «Material List / Actual Quantity / Planned Quantity» مش في النص المستخرج (حدّ في القارئ، مش في الامتحان)' : '')
+                        . ($mpShared !== [] ? ($keep === [] ? '' : '؛ ') . 'ص' . implode('،', $mpShared) . ' اتشالت لأنها صفحة البيان' : '')];
+            }
         }
 
         $res['summary'] = $prep->buildBoq($id, $adminId, 'admin');
@@ -410,10 +461,11 @@ $L[] = '# امتحان دقة المحرك على حزم HORUS المعتمدة 
 $L[] = '';
 $L[] = '> **قراءة بس للنتيجة.** اتشغّل على `' . EXAM_DB . '`، وكل أمر جوّه transaction رجعت (rollback). ما اتكتبش حاجة في `mi_pro` ولا الحي.';
 $L[] = '> **فحص السلامة:** checksum لكل جداول القاعدة (' . count($TABLES) . ' جدول) قبل وبعد: ' . ($clean ? '**متطابق ✓**' : '**مختلف ✗ — ' . implode('، ', $changed) . '**') . '.';
-$L[] = '> **المستوى: المحرك.** المدخلات صفوف (المقاطع والمواد من `order` في ملف golden)، من غير PDF ولا قارئ. والتشغيل هو نفس زرار «إعداد مقايسة» (`BoqPreparationService::buildBoq`).';
+$L[] = '> **المستوى: المحرك' . ($texts === null ? '.** المدخلات صفوف (المقاطع والمواد من `order` في ملف golden)، من غير PDF ولا قارئ.' : ' + قائمة المواد.** المدخلات صفوف (المقاطع والمواد من `order` في ملف golden)، ومعاها نص صفحة قائمة المواد من PDF الحزمة (`scripts/extract_pdf.py`)، من غير قارئ تاني.') . ' والتشغيل هو نفس زرار «إعداد مقايسة» (`BoqPreparationService::buildBoq`).';
 $L[] = '> **المصدر:** `' . $golden . '` (الإجابة = بيان الشهادة المعتمدة لكل حزمة). السكريبت: `scripts/exam_golden.php`. التفاصيل بند بند (التطوير بس): `' . basename($csvOut) . '`.';
-$L[] = '> **التقسيمة:** المحجوزة من `' . str_replace($root . '/', '', $heldOutFile) . '` (' . count($heldOut) . ' أمر' . ($heldOutProposed ? '، **مقترحة ولسه ما اتعتمدتش**' : '') . ')، والباقي تطوير. رقم الدقة الرسمي = المحجوزة، وبتظهر إجماليات بس من غير تفاصيل بنود.';
-$L[] = '> **ما اتدخلش في المحرك:** (1) الكمية المنفذة (As-Built)، لأن مفيش ليها عمود في MI PRO (بند النقل رقم 1). (2) نتايج المختبر (307): `lab` في golden هو كميات الشهادة نفسها (21 من 23)، فإدخاله يبقى نقل للإجابة، ومدخل المختبر في MI PRO بييجي من القارئ. بنود 307 حالتها `not_fed` وبرّه كل الأرقام.';
+$L[] = '> **التقسيمة:** المحجوزة من `' . (str_starts_with(str_replace('\\', '/', $heldOutFile), str_replace('\\', '/', $root) . '/') ? substr(str_replace('\\', '/', $heldOutFile), strlen($root) + 1) : basename($heldOutFile)) . '` (' . count($heldOut) . ' أمر' . ($heldOutProposed ? '، **مقترحة ولسه ما اتعتمدتش**' : '') . ')، والباقي تطوير. رقم الدقة الرسمي = المحجوزة، وبتظهر إجماليات بس من غير تفاصيل بنود.';
+$L[] = '> **مستوى قائمة المواد:** ' . ($texts === null ? '**مش متدخلة** (من غير `--texts`): المحرك ما عندوش «الكمية المنفذة» فبيرجع للمخطط (V-48).' : '**متدخلة**: نص صفحة «قائمة المواد» بس من الحزمة (`scripts/extract_pdf.py`، صفحات `pages.materials`)، من غير صفحة البيان. والمحرك بيقرا منها «الكمية المنفذة» (`PackageMaterialList`، ADR-154).') . '';
+$L[] = '> **ما اتدخلش في المحرك:** (2) نتايج المختبر (307): `lab` في golden هو كميات الشهادة نفسها (21 من 23)، فإدخاله يبقى نقل للإجابة، ومدخل المختبر في MI PRO بييجي من القارئ. بنود 307 حالتها `not_fed` وبرّه كل الأرقام.';
 $L[] = '> **افتراض:** `planned` في golden = عمود «المخطط» في قائمة مواد الحزمة، واتاخد على إنه PLANNED بتاع MI PRO («الفعلية» في UDS). ما اتطابقش مع شاشة UDS نفسها. والمصروف = بيان المستودع بس.';
 $L[] = '';
 $L[] = '## الخلاصة';
@@ -429,6 +481,11 @@ foreach ($parts as $name => $rs) {
 }
 $L[] = sprintf('| أوامر فيها خطأ تشغيل | %d | | | | | | | | | | | | | | |', count($errors));
 $L[] = '';
+if ($texts !== null) {
+    $lc = static fn(array $rs): string => count(array_filter($rs, static fn($r) => !empty($r['list']['found']))) . ' من ' . count($rs);
+    $L[] = '- **قائمة المواد اتقرت في:** ' . implode('، ', array_map(static fn($n) => $n . ' ' . $lc($parts[$n]), array_keys($parts)))
+        . '. الأمر اللي قائمته ما اتقراتش رقمه زي مستوى المحرك بالظبط (المخطط، V-48). والصفحة اللي اتدخلت هي صفحة الحزمة المعتمدة لوحدها، فده أفضل حالة، مش تمثيل للاستلام الحقيقي.';
+}
 $L[] = '- **دقة البنود** = المطابق ÷ بنود الشهادة (من غير `not_fed`).';
 $L[] = '- **خطأ البنود المطلق** (الرقم الأساسي) = مجموع |المحرك − الشهادة| لكل بند، والزيادة محسوبة، ÷ مجموع الشهادة. الفروق ما بتلغيش بعضها.';
 $L[] = '- **وسيط خطأ الأمر** = وسيط خطأ البنود المطلق محسوب لكل أمر لوحده، فكل أمر ليه نفس الوزن (أمر 252017451 لوحده حوالي 90% من قيمة التطوير).';
@@ -546,7 +603,10 @@ foreach ($results as $r) {
         count($r['lines']) - $c['extra'], $c['match'], $c['missing'], $c['extra'], $c['not_fed'], $fmt($r['exp_total']), $fmt((float)$r['engine_total']),
         $fmt((float)$r['engine_total'] - $r['exp_total']),
         ($r['created'] ? 'رأس اتعمل مؤقتاً · ' : '') . (abs($r['stmt_total'] - $r['exp_total'] - array_sum(array_map(static fn($l) => $l['status'] === 'not_fed' ? $l['exp_v'] : 0.0, $r['lines']))) > 1 ? 'إجمالي البيان ' . $fmt($r['stmt_total']) . ' · ' : '')
-        . 'ناقص المصادر: ' . (implode('، ', (array)($r['summary']['missing_sources'] ?? [])) ?: '—'));
+        . 'ناقص المصادر: ' . (implode('، ', (array)($r['summary']['missing_sources'] ?? [])) ?: '—')
+        . ($r['list'] === null ? '' : ' · قائمة المواد: ' . (!$r['list']['fed'] ? 'مش متدخلة (' . $r['list']['why'] . ')'
+            : ($r['list']['found'] ? 'اتقرت (' . $r['list']['rows'] . ' مادة)' : 'ما اتقراتش' . ($r['list']['why'] !== '' ? ' (' . $r['list']['why'] . ')' : ''))
+              . ($r['list']['unreadable'] !== [] ? '، صفحات مش مقروءة: ' . implode('، ', $r['list']['unreadable']) : ''))));
 }
 $L[] = '';
 $L[] = '## الشكوك المكتوبة في ملفات golden (أوامر التطوير، من HORUS، للعلم)';
