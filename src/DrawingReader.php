@@ -33,14 +33,30 @@ final class DrawingReader
     {
     }
 
-    /** @var array<string, bool> interpreter => `import fitz` works (one probe per interpreter per process) */
+    /** @var array<string, bool> interpreter => the probe imports work (one probe per interpreter per request under php -S — no static survives
+     *  between its requests — and per run in the CLI) */
     private static array $pyMuPdfProbe = [];
+
+    /** @var list<string>|null the candidate list of pythonCandidates(), built once per request under php -S (per run in the CLI; batch 25 L1) */
+    private static ?array $candidateCache = null;
+
+    /**
+     * Batch 25 L3: what a Python must import to read a PDF here — PyMuPDF (fitz) and, for scripts/extract_pdf.py (the
+     * scanned-page OCR and the warehouse grid), Pillow (PIL) and numpy.
+     */
+    public const PROBE_IMPORTS = 'import fitz, PIL, numpy';
+
+    /**
+     * Batch 25 L2: the probe's time limit (seconds). The live server is one php -S process: a Python that hangs on import
+     * would freeze every request, so a probe past this is killed and counts as «no PyMuPDF».
+     */
+    public const PROBE_TIMEOUT_SECONDS = 8.0;
 
     /**
      * The Python that has PyMuPDF — the ONE resolver of every reader that runs Python on a PDF (this class, OcrService):
      * MIPRO_READER_PYTHON, else the reader's own venv (tools/drawing_reader/SOURCE.md), else the pythons on PATH (in PATH
      * order) and the known install folders (%LOCALAPPDATA%\Programs\Python\Python3*). A candidate counts only when
-     * `import fitz` works in it (probed once per process): a Python without PyMuPDF is skipped (batch 24: since 2026-12-09
+     * PROBE_IMPORTS work in it (fitz + PIL + numpy, probed once per request under php -S / per CLI run, with a time limit — batch 25 L2 / L3): a Python without them is skipped (batch 24: since 2026-12-09
      * 18:15 the first python on PATH is 3.15 without PyMuPDF, and OCR silently fell back to pdftotext). Null = no Python
      * with PyMuPDF on this machine.
      * `$candidates` / `$probe` are for the tests only (a fixed list, a fake probe), so nothing depends on this machine's
@@ -67,6 +83,12 @@ final class DrawingReader
      * @return list<string>
      */
     public static function pythonCandidates(): array
+    {
+        return self::$candidateCache ??= self::buildPythonCandidates();
+    }
+
+    /** @return list<string> pythonCandidates() without the per-process cache (`where python` + the install folders) */
+    private static function buildPythonCandidates(): array
     {
         $list = [trim((string)getenv('MIPRO_READER_PYTHON'))];
         $home = trim((string)getenv('USERPROFILE'));
@@ -97,24 +119,41 @@ final class DrawingReader
         return array_values($out);
     }
 
-    /** Whether `import fitz` (PyMuPDF) works in this interpreter (isolated mode, no shell); cached per process. */
+    /**
+     * Whether PROBE_IMPORTS (fitz + PIL + numpy) work in this interpreter (isolated mode, no shell, at most
+     * PROBE_TIMEOUT_SECONDS); cached per request under php -S (per run in the CLI).
+     */
     public static function hasPyMuPdf(string $python): bool
     {
         $key = strtolower(str_replace('\\', '/', $python));
-        if (!isset(self::$pyMuPdfProbe[$key])) {
-            $ok = false;
-            $proc = @proc_open([$python, '-I', '-B', '-c', 'import fitz'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-            if (is_resource($proc)) {
-                fclose($pipes[0]);
-                stream_get_contents($pipes[1]);
-                stream_get_contents($pipes[2]);
-                fclose($pipes[1]);
-                fclose($pipes[2]);
-                $ok = proc_close($proc) === 0;
-            }
-            self::$pyMuPdfProbe[$key] = $ok;
+        return self::$pyMuPdfProbe[$key] ??= self::probe($python);
+    }
+
+    /**
+     * Runs `python -I -B -c $code` and tells whether it exited 0 within `$timeout` seconds (batch 25 L2). The output goes
+     * to the null device (nothing to read, so no pipe can fill and block); the process is polled and killed past the
+     * limit — a timeout = false, like a failed import.
+     */
+    public static function probe(string $python, string $code = self::PROBE_IMPORTS, float $timeout = self::PROBE_TIMEOUT_SECONDS): bool
+    {
+        $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+        $proc = @proc_open([$python, '-I', '-B', '-c', $code], [0 => ['pipe', 'r'], 1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']], $pipes);
+        if (!is_resource($proc)) {
+            return false;
         }
-        return self::$pyMuPdfProbe[$key];
+        fclose($pipes[0]);
+        $deadline = microtime(true) + max(0.1, $timeout);
+        while (($status = proc_get_status($proc))['running'] && microtime(true) < $deadline) {
+            usleep(20000);
+        }
+        if ($status['running']) {
+            proc_terminate($proc);
+            proc_close($proc);
+            error_log('python probe timed out after ' . $timeout . ' s: ' . $python);
+            return false;
+        }
+        proc_close($proc);
+        return $status['exitcode'] === 0;
     }
 
     /**

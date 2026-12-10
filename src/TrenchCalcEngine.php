@@ -1450,12 +1450,16 @@ final class TrenchCalcEngine
     /**
      * The message of a refused sketch push (addExtractedRows): informational, it names the reason. Rows from the owner's
      * table (coordinator 2026-12-10, after batch 18: «جدول المالك هو المرجع», shown as info, not as an error) get their own
-     * wording; the drawing's detailed segments (172) keep theirs.
+     * wording; the drawing's detailed segments (172) keep theirs. Batch 25 (LOW b of a800971d): a mixed order — owner_doc rows
+     * AND drawing segments — gets the owner wording whenever owner_doc rows are present (the owner's table is the reference),
+     * naming both counts.
      */
     public static function detailedSegmentsRefusal(int $detailed, int $ownerDoc = 0): string
     {
-        if ($ownerDoc > 0 && $ownerDoc >= $detailed) {
-            return "الأمر عليه {$detailed} صف حفر من جدول المالك، وجدول المالك هو المرجع لأطوال الحفر، فأطوال الكروكي المجمّعة ما بتتنقلش عليه عشان ما تتكررش. ما اتضافش أي صف. "
+        if ($ownerDoc > 0) {
+            $drawing = max(0, $detailed - $ownerDoc);
+            return "الأمر عليه {$ownerDoc} صف حفر من جدول المالك" . ($drawing > 0 ? " (و{$drawing} مقطع تاني من المخطط)" : '')
+                . '، وجدول المالك هو المرجع لأطوال الحفر، فأطوال الكروكي المجمّعة ما بتتنقلش عليه عشان ما تتكررش. ما اتضافش أي صف. '
                 . 'لو فيه طول ناقص أو غلط، عدّله أو ضيفه يدوي في جدول الحفريات.';
         }
         return "الأمر عليه {$detailed} مقطع حفر مفصّل من المخطط، فنقل أطوال الكروكي المجمّعة هيكرر نفس الأطوال. ما اتضافش أي صف. "
@@ -1583,7 +1587,7 @@ final class TrenchCalcEngine
         $priceYear = CatalogRepository::detectPriceYear($order);
 
         // Quantities per SEC item code with exact formula lines and the trench rows each one comes from
-        $acc = self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate($rows, $priceYear));
+        $acc = self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate($this->withMillingByOther($workOrderId, $rows), $priceYear));
 
         // Replace ONLY the rows this engine generated (source_ref «توليد آلي بقواعد الحفريات …»), each archived first.
         // Other source='rules' rows — human-confirmed smart suggestions («مقترح ذكي مؤكد بشرياً …»), scenario templates —
@@ -1897,7 +1901,7 @@ final class TrenchCalcEngine
                 $rowsById[(int)$r['id']] = $r;
             }
             $ownerRemoved = $this->ownerRemovedItems($workOrderId, $rowsById); // decision D-173: not planned again
-            foreach (self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear)) as $code => $info) {
+            foreach (self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate($this->withMillingByOther($workOrderId, self::dedupeAutoRows($rows)['rows']), $priceYear)) as $code => $info) {
                 $resolved = $pricing->resolveItemForOrder((string)$code, $order, "بند عقد موحد {$code}", 'M');
                 if (isset($ownerRemoved[(string)$resolved['target_code']])) {
                     continue;
@@ -2287,6 +2291,9 @@ final class TrenchCalcEngine
             $isMain       = ($layer === 'إسفلتي رئيسي / فرعي') && !self::streetClassPending($r); // M-C: no class, no milling
             $isAlley      = ($layer === 'إسفلتي ممرات');
             $isTile       = self::isTileLayer($layer);
+            // batch 25 (L-01 closed, قرار المنسّق 2026-12-10): a segment whose milling another agency did (a manual 306010006
+            // line naming it, with its evidence document — millingByOtherRowIds) gets no 306010004 / 306010005 of its own
+            $millByOther  = !empty($r['milling_by_other']);
             $isConcrete   = ($layer === 'صبات' || $soil === 'صبة خرسانية');
             $useBackfill  = self::isBackfillSoil($soil);
             $isManual     = ($soil === 'يدوية');
@@ -2368,7 +2375,9 @@ final class TrenchCalcEngine
                 $asphaltArea = round($trenchWidth * $len, 2);
                 $push($tid, '306010001', $asphaltArea, 'R-06', "R-06 · صف {$rowNum}: إعادة سفلتة عرض {$trenchWidth} × طول {$len} = {$asphaltArea} م2");
 
-                if ($isMain && $trenchWidth < 1.0) {
+                if ($millByOther) {
+                    // no milling line: 306010006 (manual, evidence document) bills this segment's milling — never twice
+                } elseif ($isMain && $trenchWidth < 1.0) {
                     $mainMill = round((1.0 - $trenchWidth) * $len, 2);
                     $push($tid, '306010004', $mainMill, 'R-07', "R-07 · صف {$rowNum}: كشط رئيسي/فرعي (1 − {$trenchWidth}) × {$len} = {$mainMill} م2");
                 } elseif ($isProtected && $pWidth > 1.0 && self::protectedMilling($pWidth, $trenchWidth, $len) > 0) {
@@ -2691,6 +2700,20 @@ final class TrenchCalcEngine
         }
 
         if ($keep === null) {
+            // review of #4 (batch 26): the engine's own trench line of the item (never adopted, above) already carries the
+            // answer's quantity → the answer adds nothing (a second line = the same work billed twice, e.g. Q-05 «yes 57,336»
+            // on 306010004). The same no-op as migration 011's re-run guard. A different quantity keeps the behaviour below.
+            $trenchSame = array_values(array_filter($rows, static fn(array $r): bool => (string)$r['item_code'] === $target
+                && $trenchGenerated($r) && !CalculationEngine::isExcludedFromTotal($r)));
+            if ($trenchSame !== []) {
+                $tSum = array_sum(array_map(static fn(array $r): float => (float)$r['quantity'], $trenchSame));
+                $tOne = array_values(array_filter($trenchSame, static fn(array $r): bool => abs((float)$r['quantity'] - round($quantity, 3)) < 0.0005));
+                if ($tOne !== [] || abs($tSum - round($quantity, 3)) < 0.0005) {
+                    $tKeep = $tOne[0] ?? $trenchSame[0];
+                    return $out('unchanged', "اتسجلت إجابة {$questionKey}؛ البند {$target} موجود في المقايسة من صفوف الحفر بنفس الكمية " . round($quantity, 3) . ' — ما اتضافش سطر تاني (من غير ازدواج).',
+                        $target, (int)$tKeep['id'], $snap($tKeep), $snap($tKeep), true);
+                }
+            }
             $data = [
                 'contract_item_id'      => $resolved['catalog_id'],
                 'item_code'             => $target,
@@ -2965,11 +2988,187 @@ final class TrenchCalcEngine
     public const LAB_SOIL_PROVEN_MAX_M = 116.0;
 
     /**
+     * Batch 25 — L-01 / T-14 closed (قرار المنسّق 2026-12-10, docs/CONFLICTS_LEDGER.md; decided_by = official: the 2026
+     * contract text + the approved packages): milling = 306010004 on a 2021 order and, on a 2026 order, 306010004 up to
+     * 1 m (main / secondary) and 306010005 for a maintained street wider than 1 m (rows and boxes, R-07). 306010006 (2021:
+     * 306010005) «عن طريق مقاولي الأمانة أو الهيئة الملكية أو الجهات الأخرى» (consultant 0) is NEVER generated: a person
+     * enters it by hand with the document that proves the other agency milled, naming the segments (trench row ids) —
+     * BoqRepository::addItem refuses it otherwise. Those segments then get no 306010004 / 306010005 (no double billing:
+     * the HORUS defect 8,267 → 11,480 on 262027502).
+     */
+    public const MILLING_OTHER_AGENCY_CODE = '306010006';
+    public const MILLING_OTHER_AGENCY_REF = 'كشط جهة أخرى 306010006';
+
+    /**
+     * The source_ref of a manual 306010006 line: the evidence document and the segments it covers (parsed back by
+     * millingByOtherRowIds).
+     *
+     * @param list<int> $rowIds
+     */
+    public static function millingOtherAgencyRef(int $docId, array $rowIds): string
+    {
+        return self::MILLING_OTHER_AGENCY_REF . ' — مستند #' . $docId . ' — مقاطع ' . implode(',', array_map('intval', $rowIds));
+    }
+
+    /**
+     * Trench row ids whose milling another agency did: the segments named by the order's manual 306010006 lines
+     * (millingOtherAgencyRef). Lines out of the totals (excluded_from_total) count too — the segment is still not milled
+     * by the contractor.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<int, true>
+     */
+    public static function millingByOtherRowIds(array $boqItems): array
+    {
+        $out = [];
+        foreach ($boqItems as $b) {
+            foreach (self::millingRefRowIds((string)($b['source_ref'] ?? '')) as $id) {
+                $out[$id] = true;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The trench row ids a manual 306010006 line's source_ref names (millingOtherAgencyRef); [] for any other line.
+     *
+     * @return list<int>
+     */
+    public static function millingRefRowIds(string $sourceRef): array
+    {
+        if (!str_starts_with($sourceRef, self::MILLING_OTHER_AGENCY_REF) || preg_match('/مقاطع ([0-9,]+)/u', $sourceRef, $m) !== 1) {
+            return [];
+        }
+        return array_values(array_unique(array_filter(array_map('intval', explode(',', $m[1])), static fn(int $i): bool => $i > 0)));
+    }
+
+    /**
+     * Batch 25 review M-3: the segments named by the order's manual 306010006 lines that are no live trench row of the
+     * order any more (the rows were re-imported / re-extracted: archived and inserted again under new ids). Those lines
+     * then no longer cover the new rows, so 306010004 / 306010005 come back next to 306010006 — RulesEngine shows it
+     * (D-17M warning); nothing is remapped by guess.
+     *
+     * @param array<int, array<string, mixed>> $boqItems all the order's lines (excluded ones too)
+     * @param array<int, array<string, mixed>> $trenchRows all the order's live trench rows
+     * @return list<int>
+     */
+    public static function millingByOtherStaleRowIds(array $boqItems, array $trenchRows): array
+    {
+        $live = [];
+        foreach ($trenchRows as $r) {
+            $live[(int)($r['id'] ?? 0)] = true;
+        }
+        $stale = [];
+        foreach (array_keys(self::millingByOtherRowIds($boqItems)) as $id) {
+            if (!isset($live[$id])) {
+                $stale[] = $id;
+            }
+        }
+        sort($stale);
+        return $stale;
+    }
+
+    /**
+     * Batch 25 review M-2: a manual 306010006 line (with its evidence, millingOtherAgencyRef) added or archived → the
+     * order's 306010004 / 306010005 follow at once — calculateAndSyncBoq, the same recalculation as the trench screens —
+     * never a window where the same segments are billed twice. `$line` = the added / archived row. Null = not such a line
+     * (nothing recalculated). Runs inside the caller's transaction (the preview guard).
+     *
+     * @param array<string, mixed>|null $line
+     * @return array<string, mixed>|null
+     */
+    public function resyncMillingByOther(int $workOrderId, ?array $line, int $userId): ?array
+    {
+        if ($line === null || self::millingRefRowIds((string)($line['source_ref'] ?? '')) === []) {
+            return null;
+        }
+        return $this->calculateAndSyncBoq($workOrderId, $userId);
+    }
+
+    /**
+     * Review M-2: the boq/add line (BoqRepository::addItem, the manual path with `milling_evidence`) and, when it is a
+     * 306010006 line with its segments, the recalculation of the order's milling in the same run (resyncMillingByOther).
+     *
+     * @param array<string, mixed> $data
+     */
+    public function addLineAndResyncMilling(int $workOrderId, array $data, int $userId): int
+    {
+        $id = $this->boqRepo->addItem($workOrderId, $data, $userId);
+        $st = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE id = :id AND work_order_id = :wo');
+        $st->execute([':id' => $id, ':wo' => $workOrderId]);
+        $this->resyncMillingByOther($workOrderId, $st->fetch(PDO::FETCH_ASSOC) ?: null, $userId);
+        return $id;
+    }
+
+    /**
+     * The order's trench rows with `milling_by_other` set on the segments of its manual 306010006 lines (accumulate()
+     * then gives them no 306010004 / 306010005).
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function withMillingByOther(int $workOrderId, array $rows): array
+    {
+        $ids = self::millingByOtherRowIds($this->boqRepo->listByOrder($workOrderId));
+        if ($ids === []) {
+            return $rows;
+        }
+        foreach ($rows as $k => $r) {
+            if (isset($ids[(int)($r['id'] ?? 0)])) {
+                $rows[$k]['milling_by_other'] = true;
+            }
+        }
+        return $rows;
+    }
+
+    /**
+     * Batch 25 B2 (docs/order4_exam_vs_submitted_p3_2026-12-10.md:83, قرار المنسّق 2026-12-10): the work 307020002
+     * («تقييم بلاط الأرصفة والبردورات») evaluates — a tile supply (concrete 306020003 / ceramic 306020005) or curbs
+     * 306020012 on the order's BOQ, or a calc trench row on the «بلاط» surface (any tile but the remove-and-reinstall
+     * 306020001: 262008615, 6.4 m خلع, approved without 307020002 — spec §3).
+     */
+    public const LAB_TILE_EVAL_CODES = ['306020003', '306020005', '306020012'];
+    public const LAB_TILE_EVAL_NOT_TILE = '306020001';
+
+    /**
+     * Batch 25 B1 (قرار المنسّق 2026-12-10): source_ref of a lab line entered from the lab certificate (addLabTestItems).
+     * Such a line — or a lab line of the owner's own document («owner_doc:…», e.g. #74 = the certificate «نتائج المختبر
+     * 252065378» 62 / 14 / 14 / 9 / 9 / 4) — means the order HAS its certificate: every lab number comes from it.
+     */
+    public const LAB_CERT_SOURCE_REF = 'شهادة اختبارات التربة والإسفلت والدك';
+
+    /**
+     * Batch 25 B1: the order's lab lines that come from its certificate (LAB_CERT_SOURCE_REF or an «owner_doc:» line of a
+     * 307… lab code), code => summed quantity. Non-empty = the certificate is on the order, so the guidance rules
+     * (labTestsExpected) give no quantity at all: what the certificate leaves blank is 0.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<string, float>
+     */
+    public static function labCertificateLines(array $boqItems): array
+    {
+        $out = [];
+        foreach ($boqItems as $b) {
+            $code = strtoupper(trim((string)($b['item_code'] ?? '')));
+            $sr = (string)($b['source_ref'] ?? '');
+            if (!in_array($code, CatalogRepository::CANCELLED_2021_CODES, true) || !str_starts_with($code, '3070')) {
+                continue;
+            }
+            if ($sr === self::LAB_CERT_SOURCE_REF || str_starts_with($sr, 'owner_doc:')) {
+                $out[$code] = ($out[$code] ?? 0.0) + (float)($b['quantity'] ?? 0);
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Rules L1 / L2 / L3 (docs/supplementary_rules_derivation_2026-12-09.md §3, 19 approved certificates): the lab tests
      * (307xxxxx) an order needs, from its calc trench rows (the asphalt / other surface lengths) and its BOQ codes (the
      * ceramic tile supply 306020005). The ONE formula used by the suggestion S-05 and the scenario bundle
-     * (SmartSuggestionEngine) — no caller keeps its own ratios. A lab certificate read from the documents (LAB_CERT:,
-     * S-05 class B) still wins over this estimate in the suggestion engine.
+     * (SmartSuggestionEngine) — no caller keeps its own ratios. GUIDANCE ONLY (batch 25 B1, قرار المنسّق 2026-12-10): with
+     * a lab certificate on the order (LAB_CERT: read from the documents, or labCertificateLines) the lab numbers come
+     * from the certificate and these rules give no quantity at all (the suggestion engine shows them next to the
+     * certificate card only); a certificate's blank = 0.
      *   - no trench: nothing;
      *   - trench without asphalt (ترابي / بلاط / صبات): 307020003 = 1 (L1, «مقترحة» up to 116 m — the proven range);
      *   - asphalt ≤ 100.4 m (L1, «مقترحة», 18/19): 307010005 = 2 (one site × two sub-base layers), 307020001 = 1,
@@ -2977,18 +3176,28 @@ final class TrenchCalcEngine
      *   - asphalt > 100.4 m (outside the proven range, «استرشادية»): 307010005 = 2 × ceil(asphalt / 200) (L3, 9/10);
      *     307020001 / 307040001 keep the former ratio 1 / 400 m (L4: no rule fits the approved large orders — the lab
      *     certificate decides);
-     *   - L2 («استرشادية», 4/8 small asphalt orders): 307040002 = 307040003 = 307040001 — a one-click line the lab confirms.
+     *   - L2 («استرشادية», 4/8 small asphalt orders): 307040002 = 307040003 = 307040001 — a one-click line the lab confirms;
+     *   - L5 (batch 25 B2, «استرشادية»): tile / curb work (LAB_TILE_EVAL_CODES, a «بلاط» trench row) and no L1 307020002
+     *     → 307020002 in `blank`: a card WITHOUT a quantity — the count is the certificate's (#4 = 3 with concrete tile +
+     *     curbs, 252112714 = 1 with concrete tile; 252087748 / 262003121 concrete tile and 262005318 ceramic on earth = 0).
+     *     Large asphalt (L3 / S-05) never invents one either (#4's certificate: 8,360 m → 70 / 10 / 10 / 10 / 10 against
+     *     the rule's 80 / 20 / 20 / 20 / 20 — the rule stays a suggestion, the certificate decides).
      *
      * @param array<int, array<string, mixed>> $calcRows calc trench rows (self::calcRows): street_layer, length_m, tile_type
      * @param array<string, float|int> $boqCodes the order's BOQ quantities by item code
-     * @return array{asphalt_m:float, other_m:float, ceramic:bool, branch:string,
-     *   items:array<string, array{qty:float, rule:string, status:string, formula:string}>}
+     * @return array{asphalt_m:float, other_m:float, ceramic:bool, tiles:bool, branch:string,
+     *   items:array<string, array{qty:float, rule:string, status:string, formula:string}>,
+     *   blank:array<string, array{rule:string, status:string, formula:string}>}
      */
     public static function labTestsExpected(array $calcRows, array $boqCodes): array
     {
         $asphaltM = 0.0;
         $otherM = 0.0;
         $ceramic = (float)($boqCodes['306020005'] ?? 0) > 0;
+        $tiles = false;
+        foreach (self::LAB_TILE_EVAL_CODES as $tc) {
+            $tiles = $tiles || (float)($boqCodes[$tc] ?? 0) > 0;
+        }
         foreach ($calcRows as $r) {
             $len = max(0.0, (float)($r['length_m'] ?? 0));
             if (str_contains((string)($r['street_layer'] ?? ''), 'إسفلت')) {
@@ -2999,7 +3208,11 @@ final class TrenchCalcEngine
             if (trim((string)($r['tile_type'] ?? '')) === '306020005') {
                 $ceramic = true;
             }
+            if ((string)($r['street_layer'] ?? '') === 'بلاط' && $len > 0 && trim((string)($r['tile_type'] ?? '')) !== self::LAB_TILE_EVAL_NOT_TILE) {
+                $tiles = true;
+            }
         }
+        $tiles = $tiles || $ceramic;
         $asphaltM = round($asphaltM, 2);
         $otherM = round($otherM, 2);
         $items = [];
@@ -3008,14 +3221,22 @@ final class TrenchCalcEngine
         };
         $sug = 'مقترحة';
         $ind = 'استرشادية';
+        // L5 (batch 25 B2): tile / curb work with no proven L1 count → 307020002 without a quantity (the certificate's)
+        $blank = static function () use (&$items, $tiles, $ind): array {
+            if (!$tiles || isset($items['307020002'])) {
+                return [];
+            }
+            return ['307020002' => ['rule' => 'L5', 'status' => $ind,
+                'formula' => 'أمر فيه بلاط أرصفة / بردورات (306020003 / 306020005 / 306020012 أو صف حفر «بلاط») ← تقييم البلاط والبردورات 307020002: العدد من شهادة المختبر بس (من غير كمية مقترحة)']];
+        };
         if ($asphaltM <= 0.0) {
             if ($otherM <= 0.0) {
-                return ['asphalt_m' => 0.0, 'other_m' => 0.0, 'ceramic' => $ceramic, 'branch' => 'none', 'items' => []];
+                return ['asphalt_m' => 0.0, 'other_m' => 0.0, 'ceramic' => $ceramic, 'tiles' => $tiles, 'branch' => 'none', 'items' => [], 'blank' => $blank()];
             }
             $inRange = $otherM <= self::LAB_SOIL_PROVEN_MAX_M;
             $add('307020003', 1.0, 'L1', $inRange ? $sug : $ind, 'حفر من غير إسفلت (' . $otherM . ' م) ← 307020003 = 1 (الاختبار النظري للمواقع الترابية)'
                 . ($inRange ? '' : ' — أطول من المدى المثبت ' . self::LAB_SOIL_PROVEN_MAX_M . ' م'));
-            return ['asphalt_m' => 0.0, 'other_m' => $otherM, 'ceramic' => $ceramic, 'branch' => 'soil', 'items' => $items];
+            return ['asphalt_m' => 0.0, 'other_m' => $otherM, 'ceramic' => $ceramic, 'tiles' => $tiles, 'branch' => 'soil', 'items' => $items, 'blank' => $blank()];
         }
         if ($asphaltM <= self::LAB_SMALL_ASPHALT_MAX_M) {
             $branch = 'small_asphalt';
@@ -3028,7 +3249,8 @@ final class TrenchCalcEngine
         } else {
             $branch = 'large_asphalt';
             $compaction = 2.0 * (float)ceil($asphaltM / 200.0);
-            $add('307010005', $compaction, 'L3', $ind, 'حفر إسفلت ' . $asphaltM . ' م (أكبر من المدى المثبت ' . self::LAB_SMALL_ASPHALT_MAX_M . ' م) ← 2 × ceil(' . $asphaltM . ' / 200) = ' . $compaction);
+            $add('307010005', $compaction, 'L3', $ind, 'حفر إسفلت ' . $asphaltM . ' م (أكبر من المدى المثبت ' . self::LAB_SMALL_ASPHALT_MAX_M . ' م) ← 2 × ceil(' . $asphaltM . ' / 200) = ' . $compaction
+                . ' — استرشادي: شهادة المختبر بتحسم (252042997: 8,360 م = 70)');
             $old = (float)max(1, (int)ceil($asphaltM / 400.0));
             foreach (['307020001' => 'تقييم الرش', '307040001' => 'دك الإسفلت'] as $c => $lbl) {
                 $add((string)$c, $old, 'S-05', $ind, $lbl . ' بالنسبة القديمة 1 / 400 م × ' . $asphaltM . ' م = ' . $old . ' — L4: مفيش قاعدة مثبتة للأوامر الكبيرة، وشهادة المختبر بتحسم');
@@ -3038,7 +3260,7 @@ final class TrenchCalcEngine
         foreach (['307040002' => 'نسبة الإسفلت', '307040003' => 'مارشال'] as $c => $lbl) {
             $add((string)$c, $asphTests, 'L2', $ind, $lbl . ' = 307040001 (' . $asphTests . ') — بضغطة، والمختبر يأكد');
         }
-        return ['asphalt_m' => $asphaltM, 'other_m' => $otherM, 'ceramic' => $ceramic, 'branch' => $branch, 'items' => $items];
+        return ['asphalt_m' => $asphaltM, 'other_m' => $otherM, 'ceramic' => $ceramic, 'tiles' => $tiles, 'branch' => $branch, 'items' => $items, 'blank' => $blank()];
     }
 
     /** The explicit confirmation of the drawing-counts form (incident 2026-12-08 22:04:53, order 172, migration 033). */
@@ -3486,7 +3708,7 @@ final class TrenchCalcEngine
                 'contractor_unit_price' => $resolved['contractor_price'],
                 'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'manual',
-                'source_ref'            => 'شهادة اختبارات التربة والإسفلت والدك',
+                'source_ref'            => self::LAB_CERT_SOURCE_REF,
                 'notes'                 => "بند شهادة مختبر ({$label})",
             ], $userId);
             $added++;

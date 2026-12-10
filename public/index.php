@@ -906,9 +906,13 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     // and the build waits for the confirmation (POST /orders/{id}/auto-prepare with the token)
     $prepService->parsePendingDocuments($orderId);
     Security::flash('success', $msg);
-    $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
-        ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true, 'lock_message' => 'النسخة معتمدة ومقفلة: الملفات اترفعت، لكن المقايسة ما اتلمستش. افتح إصداراً جديداً لإعادة التجهيز.',
-            'on_noop' => static fn() => Helpers::redirect('/orders/' . $orderId)]);
+    try {
+        $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
+            ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true, 'lock_message' => 'النسخة معتمدة ومقفلة: الملفات اترفعت، لكن المقايسة ما اتلمستش. افتح إصداراً جديداً لإعادة التجهيز.',
+                'on_noop' => static fn() => Helpers::redirect('/orders/' . $orderId)]);
+    } catch (\InvalidArgumentException $e) { // batch 25 review M-1: a refused line is a message, never a 500 (nothing written)
+        Security::flash('error', $e->getMessage() . ' — ما اتجهزتش المقايسة (ما اتغيرش أي بند).');
+    }
     Helpers::redirect('/orders/' . $orderId);
 }
 
@@ -1538,8 +1542,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     // spec §3-6: the pending documents are read first (inputs, outside the guard), then the BOQ build is previewed /
     // confirmed as ONE transaction (G4: no half-done preparation)
     $parsedDocs = $prepService->parsePendingDocuments($orderId);
-    $res = $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId, $parsedDocs),
-        ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التجهيز.']);
+    try {
+        $res = $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId, $parsedDocs),
+            ['lock_message' => 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً لإعادة التجهيز.']);
+    } catch (\InvalidArgumentException $e) { // batch 25 review M-1: a refused line is a message, never a 500 (nothing written)
+        Security::flash('error', $e->getMessage() . ' — ما اتجهزتش المقايسة (ما اتغيرش أي بند).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     $autoMeta = $res['auto_meta'];
     $metaSuffix = $autoMeta['updated_fields'] !== [] ? (' · تم إكمال ' . count($autoMeta['updated_fields']) . ' حقول تلقائياً') : '';
     if (!empty($res['ocr_trenches_rejected'])) {
@@ -1553,6 +1562,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     }
     if (!empty($res['missing_sources'])) { // decision D5: stated, never a refusal
         $metaSuffix .= ' · مصادر ناقصة: ' . implode('، ', $res['missing_sources']);
+    }
+    // batch 25 M3: no contract on the header nor in OLAP — «عقد غير معروف», the order stays unpriced (never a guessed contract)
+    foreach (array_unique(array_merge((array)($res['meta_alerts'] ?? []), (array)($autoMeta['alerts'] ?? []))) as $metaAlert) {
+        $metaSuffix .= ' · ⚠ ' . $metaAlert;
     }
     Security::flash(
         'success',
@@ -1604,15 +1617,20 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     );
     // «تطبيق الكل» never brings back an item removed from this order
     [$suggestions, $skippedRejected] = \MiPro\BoqPreparationService::withoutRejected($suggestions, $rejectedCodes);
-    $res = $guardedBoqAction('suggestions.apply', $orderId, '/orders/' . $orderId . '?tab=review',
-        static fn() => $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty),
-        ['on_noop' => static function () use ($orderId, $skippedRejected): void {
-            if ($skippedRejected !== []) {
-                Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
-            }
-            Security::flash('info', 'كل المقترحات مطبّقة مسبقاً على بيان الأعمال.');
-            Helpers::redirect('/orders/' . $orderId . '?tab=review');
-        }]);
+    try {
+        $res = $guardedBoqAction('suggestions.apply', $orderId, '/orders/' . $orderId . '?tab=review',
+            static fn() => $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty),
+            ['on_noop' => static function () use ($orderId, $skippedRejected): void {
+                if ($skippedRejected !== []) {
+                    Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
+                }
+                Security::flash('info', 'كل المقترحات مطبّقة مسبقاً على بيان الأعمال.');
+                Helpers::redirect('/orders/' . $orderId . '?tab=review');
+            }]);
+    } catch (\InvalidArgumentException $e) { // batch 25 review M-1: a refused line is a message, never a 500 (nothing written)
+        Security::flash('error', $e->getMessage() . ' — ما اتطبقتش المقترحات (ما اتغيرش أي بند).');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     $rulesEngine->evaluate($orderId);
     if ($skippedRejected !== []) {
         Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
@@ -1680,8 +1698,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/autofill$#', $rout
             $auditLogger->log($orderId, 'order.meta_autofilled', $currentUser['id'], Auth::role(), null, $res['updated_fields'], 'إكمال تلقائي لبيانات أمر العمل الناقصة من المستندات');
             $rulesEngine->evaluate($orderId);
             Security::flash('success', 'تم الإكمال التلقائي لـ ' . count($res['updated_fields']) . ' حقل ناقص من المستندات والبيانات المتاحة.');
-        } else {
+        } elseif ($res['alerts'] === []) {
             Security::flash('info', 'جميع الحقول القابلة للاستنتاج مكتملة بالفعل.');
+        }
+        foreach ($res['alerts'] as $metaAlert) { // batch 25 M3: «عقد غير معروف» — the order stays unpriced
+            Security::flash('warning', $metaAlert);
         }
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
@@ -1827,9 +1848,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload-batch$
         // preview is shown and the build waits for the confirmation
         $prepService->parsePendingDocuments($orderId);
         Security::flash('success', $msg . ' اتقرت الملفات. راجع معاينة تجهيز المقايسة وأكّدها.');
-        $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
-            ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true,
-                'on_noop' => static fn() => Helpers::redirect('/orders/' . $orderId . '?tab=review')]);
+        try {
+            $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
+                ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true,
+                    'on_noop' => static fn() => Helpers::redirect('/orders/' . $orderId . '?tab=review')]);
+        } catch (\InvalidArgumentException $e) { // batch 25 review M-1: a refused line is a message, never a 500 (nothing written)
+            Security::flash('error', $e->getMessage() . ' — ما اتجهزتش المقايسة (ما اتغيرش أي بند).');
+        }
     }
     Security::flash('success', $msg);
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -2279,12 +2304,17 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/count-agai
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
     // review M9: a money button — previewed and confirmed like the others (BoqChangeGuard: the order row is locked and
     // an approved order refused inside the transaction, on the preview and on the confirmation)
-    $done = (bool)$guardedBoqAction('boq.count-again', $orderId, '/orders/' . $orderId . '?tab=boq',
-        static fn(): bool => $boqRepo->setExcludedFromTotal($orderId, $itemId, null, (int)$currentUser['id']),
-        ['on_noop' => static function () use ($orderId): void {
-            Security::flash('info', 'السطر محسوب في الإجمالي أصلاً.');
-            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
-        }]);
+    try {
+        $done = (bool)$guardedBoqAction('boq.count-again', $orderId, '/orders/' . $orderId . '?tab=boq',
+            static fn(): bool => $boqRepo->setExcludedFromTotal($orderId, $itemId, null, (int)$currentUser['id']),
+            ['on_noop' => static function () use ($orderId): void {
+                Security::flash('info', 'السطر محسوب في الإجمالي أصلاً.');
+                Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+            }]);
+    } catch (\InvalidArgumentException $e) { // batch 25 review M-1: an imported 306010006 never counts by «+» (no evidence document)
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
     if ($done) {
         $rulesEngine->evaluate($orderId);
     }
@@ -3125,6 +3155,12 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
 
+    // batch 25 (L-01): the evidence of a manual 306010006 line (other agency's milling) — the document + the segments it
+    // covers; BoqRepository::addItem refuses that item without them (other items ignore it)
+    $millingEvidence = ['doc_id' => (int)($_POST['milling_doc_id'] ?? 0), 'row_ids' => (string)($_POST['milling_row_ids'] ?? '')];
+    // review M-2: a 306010006 line with its segments → the order's 306010004 / 306010005 on them drop in the SAME run
+    // (TrenchCalcEngine::resyncMillingByOther = calculateAndSyncBoq), previewed with the line — never both billed
+    $addManualLine = static fn(array $data): int => $trenchCalc->addLineAndResyncMilling($orderId, $data, (int)$currentUser['id']);
     if ($catalogId > 0) {
         $resolved = $pricingSvc->resolveCatalogIdForOrder($catalogId, $order);
         if (!$resolved['found']) {
@@ -3137,17 +3173,23 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         $resolvedCPrice = $cOverride ?? $resolved['contractor_price'];
         $resolvedSPrice = $sOverride ?? $resolved['consultant_price'];
 
-        $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $boqRepo->addItem($orderId, [
-            'contract_item_id'      => $resolved['catalog_id'],
-            'item_code'             => $resolved['target_code'],
-            'description'           => $resolved['description'] ?? '',
-            'unit'                  => $resolved['unit'] ?? 'EA',
-            'quantity'              => $qty,
-            'contractor_unit_price' => $resolvedCPrice,
-            'consultant_unit_price' => $resolvedSPrice,
-            'source'                => 'manual',
-            'notes'                 => $notes,
-        ], $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
+        try {
+            $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $addManualLine([
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'],
+                'description'           => $resolved['description'] ?? '',
+                'unit'                  => $resolved['unit'] ?? 'EA',
+                'quantity'              => $qty,
+                'contractor_unit_price' => $resolvedCPrice,
+                'consultant_unit_price' => $resolvedSPrice,
+                'source'                => 'manual',
+                'notes'                 => $notes,
+                'milling_evidence'      => $millingEvidence,
+            ]), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
+        } catch (\InvalidArgumentException $e) {
+            Security::flash('error', $e->getMessage());
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }
     } else {
         $code = trim((string)($_POST['custom_code'] ?? ''));
         $desc = trim((string)($_POST['custom_description'] ?? ''));
@@ -3161,7 +3203,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         }
 
         try {
-            $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $boqRepo->addItem($orderId, [
+            $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $addManualLine([
                 'contract_item_id'      => null,
                 'item_code'             => Helpers::strSub($code, 0, 40),
                 'description'           => Helpers::strSub($desc, 0, 500),
@@ -3172,7 +3214,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
                 'source'                => 'manual',
                 'price_source'          => 'external_supplier',
                 'notes'                 => $notes,
-            ], $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
+                'milling_evidence'      => $millingEvidence,
+            ]), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
         } catch (\InvalidArgumentException $e) {
             Security::flash('error', $e->getMessage());
             Helpers::redirect('/orders/' . $orderId . '?tab=boq');
@@ -3240,8 +3283,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/delete$#',
     try {
         // totals recalculated inside; the approved lock is checked inside the transaction (spec B3: previewed first)
         $delReason = $uiDeleteReason();
+        // review M-2: removing a 306010006 line with its segments gives them back their 306010004 / 306010005 in the same run
         $archived = $guardedBoqAction('boq.delete', $orderId, '/orders/' . $orderId . '?tab=boq',
-            static fn() => $archiveRowFromUi('wo_boq_items', $orderId, $itemId, $delReason, 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.'),
+            static function () use ($archiveRowFromUi, $trenchCalc, $orderId, $itemId, $delReason, $currentUser): ?array {
+                $row = $archiveRowFromUi('wo_boq_items', $orderId, $itemId, $delReason, 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.');
+                $trenchCalc->resyncMillingByOther($orderId, $row, (int)$currentUser['id']);
+                return $row;
+            },
             ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.', 'on_noop' => static function () use ($orderId): void {
                 Security::flash('error', 'البند مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
                 Helpers::redirect('/orders/' . $orderId . '?tab=boq');
@@ -3619,11 +3667,17 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/sync-boq$#',
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/quantities/sync-boq', 'ما اترحّلش نموذج حساب الكميات: ');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
-    } catch (\RuntimeException $e) {
+    } catch (\RuntimeException | \InvalidArgumentException $e) { // batch 25 review M-1: a refused line too — a message, never a 500
         Security::flash('error', $e->getMessage() . ' — ما اترحّلش نموذج حساب الكميات (ما اتغيرش أي بند).');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
     }
     $rulesEngine->evaluate($orderId);
+    // batch 25 review M-1: the sheet's 306010006 rows were kept for comparison only (out of the totals) — said here
+    $millCmp = array_values(array_filter((array)($res['comparison_only'] ?? []), static fn(array $c): bool => ($c['reason'] ?? '') === \MiPro\BoqRepository::MILLING_COMPARISON_ONLY));
+    if ($millCmp !== []) {
+        Security::flash('warning', 'سطر ' . implode('، ', array_unique(array_column($millCmp, 'item_code'))) . ' في نموذج الكميات اتسجل برّه الإجمالي — '
+            . \MiPro\BoqRepository::MILLING_COMPARISON_ONLY . '.');
+    }
 
     if (!empty($res['unchanged'])) {
         Security::flash('info', 'بنود نموذج حساب الكميات المرحّلة هي هي من غير تغيير (ما اتأرشفش ولا اتضاف أي بند).');

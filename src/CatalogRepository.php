@@ -640,6 +640,13 @@ final class CatalogRepository
     public const OUT_OF_PRICING_LABEL = 'عقد خارج التسعير';
 
     /**
+     * Batch 25 M3 (coordinator 2026-12-10): the label of an order with NO contract number — neither on its header nor in
+     * أولاب (OLAP). Nothing guesses one (no permit / attachment text, no 4400023690 default): with no contract and no
+     * stored year the order is not priced (isPriced() false — every price NULL) until a person or OLAP gives it.
+     */
+    public const UNKNOWN_CONTRACT_LABEL = 'عقد غير معروف';
+
+    /**
      * Whether the order's lines get a price at all (ق-هـ, docs/owner_questions_from_refs_2026-12-09.md, type A — دليل الموظف
      * :14, RN-033 §2, RN-035 §1). True for a contract of CONTRACT_PRICE_YEARS. A contract number outside it (the old
      * contracts 0020841015 / 4400001618 — 0020841012 is priced since batch 20, L-24 —, the small contracts, any typo) = «عقد خارج التسعير»: every price

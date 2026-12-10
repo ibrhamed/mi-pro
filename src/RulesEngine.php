@@ -11,6 +11,12 @@ use Throwable;
  */
 final class RulesEngine
 {
+    /** Batch 25 (L-01): the information note of an office file / draft with 306010006 next to the engine's 306010004. */
+    public const MILLING_OFFICE_006_NOTE = 'ملف المكتب فيه 306010006 (كشط مقاول الأمانة)، والمحرك طلّع 306010004 بالفرادة. لو مقاول الأمانة هو اللي نفّذ فعلاً ارفع المستند';
+
+    /** Batch 25 review M-3: a manual 306010006 line whose segments (trench row ids) were archived — pick them again. */
+    public const MILLING_STALE_SEGMENTS_NOTE = 'سطر 306010006 بيشاور على مقاطع حفر اتأرشفت؛ حدّد المقاطع تاني';
+
     /**
      * «Now» for the date-based findings (D-14). A test run fixes it once for every process (MIPRO_FIXED_NOW, set by
      * tests/run_tests.ps1), so a run that crosses midnight reads the same day count in its pre-steps and its suites.
@@ -390,6 +396,30 @@ final class RulesEngine
                     0
                 );
             }
+        }
+
+        // Batch 25 (L-01 closed, قرار المنسّق 2026-12-10): an office file / imported draft / approved package with
+        // 306010006 (كشط مقاولي الأمانة — the old hidden «2026» sheet renamed 004 → 006 by itself) next to the engine's
+        // 306010004 bills the same milling under the other agency's code. Information only: no blocker, no penalty, no line
+        $officeMill6 = isset($pkgByCode[TrenchCalcEngine::MILLING_OTHER_AGENCY_CODE]);
+        // review M-1: every line, the excluded ones too — an imported 306010006 is kept out of the totals (comparison only,
+        // BoqRepository::MILLING_COMPARISON_ONLY); on a 2021 order its code is 306010005 (code_2021)
+        foreach ($allBoqItems as $b) {
+            if (BoqRepository::isMillingOtherAgencyCode(null, (string)$b['item_code'], $priceYear)
+                && !str_starts_with((string)($b['source_ref'] ?? ''), TrenchCalcEngine::MILLING_OTHER_AGENCY_REF)) {
+                $officeMill6 = true; // an imported / office line, not a manual entry with its evidence document
+            }
+        }
+        if ($officeMill6 && ($boqQtyByCode['306010004'] ?? 0.0) > 0) {
+            $addFinding('D-17M', 'info', 'كشط 306010006 في ملف المكتب', self::MILLING_OFFICE_006_NOTE, 0);
+        }
+        // review M-3: a manual 306010006 line naming segments that are no live trench row any more (re-imported /
+        // re-extracted under new ids) no longer covers them — 306010004 / 306010005 come back next to it. A warning (not a
+        // blocker); the person picks the segments again, nothing is remapped by guess
+        $staleMill = TrenchCalcEngine::millingByOtherStaleRowIds($allBoqItems, $allTrenchRows);
+        if ($staleMill !== []) {
+            $addFinding('D-17M', 'warning', 'سطر 306010006 على مقاطع مؤرشفة',
+                self::MILLING_STALE_SEGMENTS_NOTE . ' (المقاطع: ' . implode('، ', $staleMill) . ') — لحد ما تتحدد، المقاطع الحالية بيتحسبلها 306010004 / 306010005 جنب 306010006.', 0);
         }
 
         // RN-044 / RN-045 (D-13): copies of the SAME file (same SHA-256) are one document — the extra copies are hidden on

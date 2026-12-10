@@ -57,16 +57,18 @@ final class BoqRepository
     public function addItem(int $workOrderId, array $data, int $userId): int
     {
         $qty = round((float)$data['quantity'], 3);
+        $catalogCode = null; // the 2026 catalog code of the line (when it resolves in the order's catalog)
+        $ordStmt = $this->pdo->prepare('SELECT contract_no, price_year FROM work_orders WHERE id = :id LIMIT 1');
+        $ordStmt->execute([':id' => $workOrderId]);
+        $ordRow = $ordStmt->fetch();
+        $yr = is_array($ordRow) ? CatalogRepository::detectPriceYear($ordRow) : null;
 
         // البنود تُستمد تلقائياً من كتالوج عقد الأمر (الكود الصحيح لسنة العقد + الوصف والوحدة الرسميين)
         if (($data['price_source'] ?? '') !== 'external_supplier') {
-            $ordStmt = $this->pdo->prepare('SELECT contract_no, price_year FROM work_orders WHERE id = :id LIMIT 1');
-            $ordStmt->execute([':id' => $workOrderId]);
-            $ordRow = $ordStmt->fetch();
             if (is_array($ordRow)) {
-                $yr = CatalogRepository::detectPriceYear($ordRow);
                 $catRow = (new CatalogRepository($this->pdo))->findByCodeForYear(trim((string)($data['item_code'] ?? '')), $yr);
                 if ($catRow !== null) {
+                    $catalogCode = trim((string)$catRow['item_code']);
                     $data['contract_item_id'] = (int)$catRow['id'];
                     $official = ($yr === 2021 && trim((string)($catRow['code_2021'] ?? '')) !== '')
                         ? trim((string)$catRow['code_2021'])
@@ -86,6 +88,24 @@ final class BoqRepository
                 }
             }
         }
+        // batch 25 (L-01 closed): 306010006 «كشط عن طريق مقاولي الأمانة / الهيئة الملكية / الجهات الأخرى» (2021 code
+        // 306010005) is never generated — a person adds it with the evidence document and the segments it covers, else refused.
+        // Review M-1: that refusal is the MANUAL path's only (source «manual» — boq/add); a 006 line of an import / office
+        // sheet / automatic run is stored as a comparison only (excluded_from_total, MILLING_COMPARISON_ONLY: never billed,
+        // never an exception that rolls the whole import back). LOW 3: a custom-code / external-supplier line is checked by
+        // its code + the order's contract year too (it skips the catalog lookup).
+        $millingExcluded = null;
+        if (self::isMillingOtherAgencyCode($catalogCode, (string)($data['item_code'] ?? ''), $yr)) {
+            if ((string)($data['source'] ?? 'manual') === 'manual') {
+                $data['source_ref'] = $this->millingEvidenceRef($workOrderId, $data['milling_evidence'] ?? null);
+            } else {
+                if (!$this->hasExcludedColumn()) {
+                    throw new \RuntimeException('سطر 306010006 ما اتسجلش: جدول المقايسة من غير عمود «برّه الإجمالي» (migration 072).');
+                }
+                $millingExcluded = self::MILLING_COMPARISON_ONLY;
+            }
+        }
+        unset($data['milling_evidence']);
         // V-35 after the catalog lookup: the line's unit is the catalog's (a «%» line carries a SAR base, not a count)
         $v35Err = CalculationEngine::validateQuantityMagnitude(
             $qty,
@@ -129,16 +149,16 @@ final class BoqRepository
                     quantity, contractor_unit_price, consultant_unit_price,
                     contractor_line_total, consultant_line_total,
                     source, price_source, confidence_tier, verification_state, rule_version, source_ref,
-                    verified_by, verified_at, notes, created_by
+                    verified_by, verified_at, notes, created_by" . ($millingExcluded !== null ? ', ' . CalculationEngine::EXCLUDED_COLUMN : '') . "
                 ) VALUES (
                     :work_order_id, :contract_item_id, :item_code, :description, :unit,
                     :quantity, :contractor_unit_price, :consultant_unit_price,
                     :contractor_line_total, :consultant_line_total,
                     :source, :price_source, :c_tier, :v_state, :r_ver, :s_ref,
-                    :v_by, :v_at, :notes, :created_by
+                    :v_by, :v_at, :notes, :created_by" . ($millingExcluded !== null ? ', :excluded' : '') . "
                 )
             ");
-            $stmt->execute([
+            $params = [
                 ':work_order_id'         => $workOrderId,
                 ':contract_item_id'      => $data['contract_item_id'],
                 ':item_code'             => $data['item_code'],
@@ -159,7 +179,11 @@ final class BoqRepository
                 ':v_at'                  => $verifiedAt,
                 ':notes'                 => ($data['notes'] ?? '') !== '' ? $data['notes'] : null,
                 ':created_by'            => $userId,
-            ]);
+            ];
+            if ($millingExcluded !== null) {
+                $params[':excluded'] = $millingExcluded;
+            }
+            $stmt->execute($params);
 
             $id = (int)$this->pdo->lastInsertId();
             $this->recalculateTotalsInTx($workOrderId);
@@ -414,6 +438,20 @@ final class BoqRepository
             return false;
         }
         $reason = $reason !== null && trim($reason) !== '' ? Helpers::strSub(trim($reason), 0, 160) : null;
+        if ($reason === null) {
+            // review M-1: a 306010006 line with no evidence document (an import's comparison line) never counts by «+» —
+            // it is added by hand with the document and the segments (BoqRepository::addItem)
+            $mStmt = $this->pdo->prepare('SELECT b.item_code, b.source_ref, c.item_code AS catalog_code, w.contract_no, w.price_year
+                FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id LEFT JOIN contract_items c ON c.id = b.contract_item_id
+                WHERE b.id = :id AND b.work_order_id = :wo');
+            $mStmt->execute([':id' => $itemId, ':wo' => $workOrderId]);
+            $mRow = $mStmt->fetch(PDO::FETCH_ASSOC);
+            if (is_array($mRow)
+                && self::isMillingOtherAgencyCode($mRow['catalog_code'] !== null ? (string)$mRow['catalog_code'] : null, (string)$mRow['item_code'], CatalogRepository::detectPriceYear($mRow))
+                && !str_starts_with((string)($mRow['source_ref'] ?? ''), TrenchCalcEngine::MILLING_OTHER_AGENCY_REF)) {
+                throw new \InvalidArgumentException(self::MILLING_EVIDENCE_REFUSAL);
+            }
+        }
         $ownTx = !$this->pdo->inTransaction();
         if ($ownTx) {
             $this->pdo->beginTransaction();
@@ -938,6 +976,61 @@ final class BoqRepository
             }
         }
         return $out;
+    }
+
+    /**
+     * Batch 25 review M-1: the excluded-from-total reason of a 306010006 line that came from an import / office sheet /
+     * automatic run (no evidence document): kept on the order for comparison, never billed (CalculationEngine D4).
+     */
+    public const MILLING_COMPARISON_ONLY = 'للمقارنة بس: 306010006 (كشط جهة أخرى) من ملف / تجهيز من غير مستند إثبات — بيتضاف يدوي بس ومعاه المستند والمقاطع';
+
+    /** The 2021 contract code of 306010006 (catalog code_2021): on a 2021 order «306010005» is the other agency's milling. */
+    public const MILLING_OTHER_AGENCY_CODE_2021 = '306010005';
+
+    /**
+     * Batch 25 (L-01) + review LOW 3: whether a line is 306010006 «كشط عن طريق مقاولي الأمانة / الهيئة الملكية / الجهات
+     * الأخرى» — by its catalog row (2026 item_code), else by the code typed: 306010006 on any order, 306010005 on a 2021
+     * order (its 2021 code; on a 2026 order 306010005 is the contractor's wider milling).
+     */
+    public static function isMillingOtherAgencyCode(?string $catalogCode, string $code, ?int $priceYear): bool
+    {
+        if ($catalogCode !== null && trim($catalogCode) !== '') {
+            return trim($catalogCode) === TrenchCalcEngine::MILLING_OTHER_AGENCY_CODE;
+        }
+        $code = strtoupper(trim($code));
+        return $code === TrenchCalcEngine::MILLING_OTHER_AGENCY_CODE || ($priceYear === 2021 && $code === self::MILLING_OTHER_AGENCY_CODE_2021);
+    }
+
+    /** Batch 25: the refusal of a 306010006 line without its evidence document / segments. */
+    public const MILLING_EVIDENCE_REFUSAL = 'البند 306010006 (كشط وإعادة السفلتة عن طريق مقاولي الأمانة أو الهيئة الملكية أو الجهات الأخرى) ما بيتضافش غير يدوي ومعاه مستند مرفوع على الأمر يثبت إن الجهة دي هي اللي نفّذت الكشط، والمقاطع (صفوف الحفر) اللي كشطتها — المحرك ما بيطلعهوش أبداً. ارفع المستند واختاره واكتب أرقام المقاطع.';
+
+    /**
+     * Batch 25 (L-01): checks the evidence of a manual 306010006 line — an active document of the order and at least one
+     * trench row of the order — and returns its source_ref (TrenchCalcEngine::millingOtherAgencyRef). Refused otherwise.
+     *
+     * @param mixed $evidence ['doc_id' => int, 'row_ids' => list<int>|string]
+     */
+    private function millingEvidenceRef(int $workOrderId, mixed $evidence): string
+    {
+        $docId = is_array($evidence) ? (int)($evidence['doc_id'] ?? 0) : 0;
+        $raw = is_array($evidence) ? ($evidence['row_ids'] ?? []) : [];
+        $ids = array_values(array_unique(array_filter(array_map('intval', is_array($raw) ? $raw : (preg_split('/[^0-9]+/', (string)$raw) ?: [])), static fn(int $i): bool => $i > 0)));
+        if ($docId <= 0 || $ids === []) {
+            throw new \InvalidArgumentException(self::MILLING_EVIDENCE_REFUSAL);
+        }
+        $doc = $this->pdo->prepare('SELECT COUNT(*) FROM wo_documents WHERE id = :d AND work_order_id = :wo AND deleted_at IS NULL');
+        $doc->execute([':d' => $docId, ':wo' => $workOrderId]);
+        $in = implode(',', $ids);
+        $rows = $this->pdo->prepare("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = :wo AND id IN ({$in})");
+        $rows->execute([':wo' => $workOrderId]);
+        if ((int)$doc->fetchColumn() !== 1 || (int)$rows->fetchColumn() !== count($ids)) {
+            throw new \InvalidArgumentException(self::MILLING_EVIDENCE_REFUSAL . ' (المستند #' . $docId . ' أو مقطع من ' . $in . ' مش على الأمر ده)');
+        }
+        $ref = TrenchCalcEngine::millingOtherAgencyRef($docId, $ids);
+        if (mb_strlen($ref) > 180) { // wo_boq_items.source_ref VARCHAR(180): a clear refusal, never a database error
+            throw new \InvalidArgumentException('أرقام المقاطع كتير على سطر 306010006 واحد (' . count($ids) . ' مقطع) — قسّم الكشط على أكتر من سطر، كل سطر بمقاطعه.');
+        }
+        return $ref;
     }
 
     /** Upper case, leading zeros trimmed — the code form rejectedSuggestionCodes keys by. */

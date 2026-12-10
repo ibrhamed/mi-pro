@@ -261,7 +261,8 @@ final class SmartSuggestionEngine
     public const SUPPLEMENTARY_RULE_SOURCES = [
         'L1'   => '19 شهادة معتمدة (n=19، ملاءمة 18/19) — §3',
         'L2'   => '19 شهادة معتمدة (البندين ظاهرين في 4/8 أوامر إسفلت صغيرة، ومساويين لـ 307040001 لما يظهروا) — §3',
-        'L3'   => '19 شهادة معتمدة + 252065378 (n=10، ملاءمة 9/10) — §3',
+        'L3'   => '19 شهادة معتمدة + 252065378 (n=10، ملاءمة 9/10) — §3 · شهادة 252042997 ص28 (8,360 م = 70) مخالفة: استرشادية، والشهادة بتحسم (الدفعة 25)',
+        'L5'   => 'شهادة 252042997 ص28 (3 مع بلاط خرساني + بردورات) و252112714 (1 مع بلاط خرساني) قصاد 252087748 / 262003121 / 262005318 (0) — مفيش عدد ثابت، العدد من الشهادة (قرار المنسّق 2026-12-10، الدفعة 25) — §3',
         'S-05' => 'نسبة S-05 القديمة (بلا مرجع: L4 مفيش قاعدة، 3 نقاط متعارضة) — §3',
         'P1'   => '19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4',
         // P2 (the count of Balady permits read from the documents) is out of every calculation since batch 20 (owner
@@ -912,12 +913,14 @@ final class SmartSuggestionEngine
         $num = static fn(string $k): ?float => isset($mat[$k]) && $mat[$k] !== null && $mat[$k] !== '' ? (float)$mat[$k] : null;
         $planned = $num('planned_qty');
         $exec = $num('exec_qty');
+        $issued = MaterialScreenFill::issuedEmpty($mat) ? null : $num('disbursed_qty');
         return [
             'planned'  => $planned,
-            'issued'   => MaterialScreenFill::issuedEmpty($mat) ? null : $num('disbursed_qty'),
+            'issued'   => $issued,
             'returned' => $num('returned_qty'),
             'exec'     => $exec,
-            'var'      => self::materialVariance($exec, $planned, $unit),
+            // RN-061 :60 (coordinator 2026-12-10): VAR = EXEC − (ISSUED when the warehouse statement has it, else PLANNED)
+            'var'      => self::materialVariance($exec, $issued ?? $planned, $unit),
         ];
     }
 
@@ -1252,13 +1255,14 @@ final class SmartSuggestionEngine
 
     /**
      * Auto-fills ONLY empty metadata fields on a work order using OCR text, SAP materials, and BOQ items.
-     * Never overwrites existing non-empty user values (Principle 4 & 5).
+     * Never overwrites existing non-empty user values (Principle 4 & 5). The contract number / price year come from
+     * أولاب (OLAP) only (batch 25 M3); none = `contract_unknown` + an alert «عقد غير معروف».
      *
      * @param array<string, mixed> $order
      * @param array<int, array<string, mixed>> $ocrResults
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $trenchRows
-     * @return array{updated_fields:array<string,string>}
+     * @return array{updated_fields:array<string,string>, provenance:array<string,string>, alerts:list<string>, contract_unknown:bool}
      */
     public function autoFillOrderMetadata(
         array $order,
@@ -1288,20 +1292,28 @@ final class SmartSuggestionEngine
             $provenance['wo_type'] = "مستخرج من {$typeSourceDoc}";
         }
 
-        // 2. Contract No + Price Year (auto-binds 2021 for 4400014765/4400008652 from Balady permits / OCR)
+        // 2. Contract No + Price Year — batch 25 M3 (coordinator 2026-12-10): ONLY from أولاب (OLAP) or the order header;
+        //    never from the permits / attachment text, never the 4400023690 default; an existing value (OLAP or manual) is
+        //    never overwritten. No contract anywhere = «عقد غير معروف» + an alert; the order stays unpriced (no contract and
+        //    no stored year → CatalogRepository::isPriced() false, every price NULL) until OLAP or a person gives it.
+        $alerts = [];
+        $contractUnknown = false;
         $curContract = trim((string)($order['contract_no'] ?? ''));
         if ($curContract === '') {
-            if (preg_match('/\b(4400014765|4400008652|4400023690)\b/', $combinedText, $cm)) {
-                $updates['contract_no'] = $cm[1];
-                $provenance['contract_no'] = 'تصاريح بلدي / نص المرفقات';
+            $olapContract = WorkOrderRepository::olapContractFor($this->pdo, (string)($order['wo_number'] ?? ''), (string)($order['wo_type'] ?? ''));
+            if ($olapContract !== null) {
+                $updates['contract_no'] = $olapContract;
+                $provenance['contract_no'] = 'تقرير أولاب (OLAP) — أمر ' . (string)($order['wo_number'] ?? '');
+                $olapYear = CatalogRepository::contractPriceYear(['contract_no' => $olapContract]);
+                if ($olapYear !== null && trim((string)($order['price_year'] ?? '')) === '') {
+                    $updates['price_year'] = (string)$olapYear;
+                    $updates['price_list_ref'] = CatalogRepository::priceListRef($olapYear);
+                    $provenance['price_year'] = 'مربوط بعقد أولاب ' . $olapContract;
+                }
             } else {
-                $updates['contract_no'] = '4400023690';
-                $provenance['contract_no'] = 'العقد الافتراضي 2026';
-            }
-            if (in_array($updates['contract_no'], ['4400014765', '4400008652'], true)) {
-                $updates['price_year'] = '2021';
-                $updates['price_list_ref'] = 'العقد الموحد 2021';
-                $provenance['price_year'] = 'مربوط تلقائياً بالعقد ' . $updates['contract_no'];
+                $contractUnknown = true;
+                $alerts[] = CatalogRepository::UNKNOWN_CONTRACT_LABEL . ': رقم العقد مش على رأس الأمر ولا في تقرير أولاب (OLAP) — التسعير واقف للأمر ده لحد ما العقد يتحدد'
+                    . ' (ما بيتاخدش من التصاريح ولا نص المرفقات، ومفيش عقد افتراضي).';
             }
         }
 
@@ -1360,7 +1372,7 @@ final class SmartSuggestionEngine
             $this->pdo->prepare($sql)->execute($params);
         }
 
-        return ['updated_fields' => $updates, 'provenance' => $provenance];
+        return ['updated_fields' => $updates, 'provenance' => $provenance, 'alerts' => $alerts, 'contract_unknown' => $contractUnknown];
     }
 
     /**
@@ -1932,11 +1944,21 @@ final class SmartSuggestionEngine
         // Scanned Lab Certificate PDF direct extraction = Class B (verified document read)
         // review M1: the visual inspection stands for 307020003 (الاختبار النظري للمواقع الترابية) only on a trench with no
         // asphalt (rule L1) — on an asphalt trench it is not a card
-        if (isset($labCertVisual['307020003']) && TrenchCalcEngine::labTestsExpected($trenchRows, $boqQtyByCode)['asphalt_m'] > 0) {
+        $lab = TrenchCalcEngine::labTestsExpected($trenchRows, $boqQtyByCode);
+        if (isset($labCertVisual['307020003']) && $lab['asphalt_m'] > 0) {
             unset($labCertItems['307020003']);
         }
+        // batch 25 B1 (docs/order4_exam_vs_submitted_p3_2026-12-10.md:82, قرار المنسّق 2026-12-10): a lab certificate on the
+        // order — read from the documents (LAB_CERT:, not the visual-inspection page alone) or its lines on the BOQ (the
+        // certificate form / the owner's document) — gives EVERY lab number; the guidance rules (S-05 below) give none, and
+        // a code the certificate leaves blank is 0. The rule's figure is shown on the certificate card only.
+        $labCertOnOrder = array_diff_key($labCertItems, $labCertVisual) !== [] || TrenchCalcEngine::labCertificateLines($boqItems) !== [];
         foreach ($labCertItems as $lcCode => $lcQty) {
-            $addCandidate((string)$lcCode, $lcQty, 'شهادة المختبر المرفقة PDF (B)', "قراءة مباشرة من شهادة المختبر المرفقة: {$lcQty} عينة/اختبار", 'ocr', 'S-05', 'B', '?tab=documents');
+            $ruleLi = $lab['items'][(string)$lcCode] ?? null;
+            $ruleNote = $ruleLi !== null && (float)$ruleLi['qty'] !== (float)$lcQty
+                ? " · القاعدة الاسترشادية ({$ruleLi['rule']}) كانت هتقترح " . (float)$ruleLi['qty'] . ' — الشهادة بتحسم'
+                : '';
+            $addCandidate((string)$lcCode, $lcQty, 'شهادة المختبر المرفقة PDF (B)', "قراءة مباشرة من شهادة المختبر المرفقة: {$lcQty} عينة/اختبار{$ruleNote}", 'ocr', 'S-05', 'B', '?tab=documents');
         }
 
         // -----------------------------------------------------------------
@@ -1984,13 +2006,24 @@ final class SmartSuggestionEngine
         // 4. S-05: lab tests from the trench surface — rules L1 / L2 / L3 (TrenchCalcEngine::labTestsExpected, the one
         //    formula; spec §3). A lab certificate read from the documents (LAB_CERT:, class B above) wins over it.
         // -----------------------------------------------------------------
-        $lab = TrenchCalcEngine::labTestsExpected($trenchRows, $boqQtyByCode);
-        foreach ($lab['items'] as $labCode => $li) {
-            if (isset($labCertItems[(string)$labCode])) {
-                continue;
+        // batch 25 B1: guidance only — nothing at all when the certificate is on the order ($labCertOnOrder above)
+        $labBlankCards = [];
+        if (!$labCertOnOrder) {
+            foreach ($lab['items'] as $labCode => $li) {
+                if (isset($labCertItems[(string)$labCode])) {
+                    continue;
+                }
+                $addCandidate((string)$labCode, (float)$li['qty'], "اختبارات المختبر من سطح الحفر (S-05 · {$li['rule']})", 'اختبار مختبر متوقع من أطوال الحفر (طابق مع شهادة المختبر)', 'rules', 'S-05',
+                    $li['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule((string)$li['rule'], (string)$li['status'], (string)$li['formula']));
             }
-            $addCandidate((string)$labCode, (float)$li['qty'], "اختبارات المختبر من سطح الحفر (S-05 · {$li['rule']})", 'اختبار مختبر متوقع من أطوال الحفر (طابق مع شهادة المختبر)', 'rules', 'S-05',
-                $li['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule((string)$li['rule'], (string)$li['status'], (string)$li['formula']));
+            // batch 25 B2 (L5): 307020002 with tile / curb work and no proven count — a card without a quantity (the
+            // certificate's count), never on a 2026 order (decision ق1) nor when the code is already on the order
+            foreach ($lab['blank'] as $lbCode => $lb) {
+                $lbCode = (string)$lbCode;
+                if (!isset($labCertItems[$lbCode]) && !isset($existingCodes[$lbCode]) && !CatalogRepository::isCancelledCodeForYear($lbCode, $priceYear)) {
+                    $labBlankCards[$lbCode] = $lb;
+                }
+            }
         }
 
         // -----------------------------------------------------------------
@@ -2149,6 +2182,40 @@ final class SmartSuggestionEngine
                 'quantity_blank'        => true,
                 'site_question'         => ['q_id' => $mqQ, 'text' => self::MV_PATHS_QUESTION],
             ] + self::ruleFields($mqRule);
+        }
+
+        // batch 25 B2 (L5): the lab card without a quantity — like the M2 cards: blank, never applied with 0 (applySuggestions
+        // skips it until the engineer types the certificate's count), never staged (suggest_only)
+        foreach ($labBlankCards as $lbCode => $lb) {
+            $lbCode = (string)$lbCode; // a numeric array key comes back as an int
+            $resolved = $pricing->resolveItemForOrder($lbCode, $order, "بند مقترح {$lbCode}", 'EA');
+            $targetCode = $resolved['target_code'] !== '' ? $resolved['target_code'] : $lbCode;
+            $lbRule = self::supplementaryRule((string)$lb['rule'], (string)$lb['status'], (string)$lb['formula']);
+            if (isset($existingCodes[$targetCode]) || isset($rejectedHashes[$targetCode . '|' . sha1('S-05|' . $targetCode . '|blank')])) {
+                continue;
+            }
+            $results[] = [
+                'key'                   => $targetCode,
+                'category'              => "اختبارات المختبر (S-05 · {$lb['rule']})",
+                'item_code'             => $targetCode,
+                'description'           => $resolved['description'] ?? "بند مقترح {$targetCode}",
+                'unit'                  => $resolved['unit'] ?? 'EA',
+                'quantity'              => 0.0,
+                'contractor_unit_price' => $resolved['contractor_price'],
+                'consultant_unit_price' => $resolved['consultant_price'],
+                'estimated_total'       => 0.0,
+                'reason'                => 'تقييم بلاط الأرصفة والبردورات: الكمية فاضية — العدد من شهادة المختبر · ' . self::supplementaryRuleNote($lbRule),
+                'source_tag'            => 'rules',
+                'source_id'             => 'S-05',
+                'merged_sources'        => ['S-05'],
+                'confidence_tier'       => 'C',
+                'confidence_score'      => self::TIER_SCORES['C'],
+                'priority_score'        => 0.0,
+                'source_ref_link'       => '?tab=documents',
+                'source_hash'           => sha1('S-05|' . $targetCode . '|blank'),
+                'small_sample_badge'    => false,
+                'quantity_blank'        => true,
+            ] + self::ruleFields($lbRule);
         }
 
         usort($results, static function (array $a, array $b): int {
@@ -2354,7 +2421,10 @@ final class SmartSuggestionEngine
 
         // Lab tests from the trench surface (rules L1 / L2 / L3, with their status «مقترحة» / «استرشادية») — on a 2021 order
         // only: the lab items are cancelled from the 2026 contract (decision ق1, CatalogRepository::isCancelledCodeForYear)
-        foreach ($scenarioLab['items'] as $labCode => $li) {
+        // batch 25 B1: never when the order already carries its lab certificate (its lines from the certificate form / the
+        // owner's document): the certificate gives every lab number, a code it leaves blank is 0
+        $scenarioBoq = $this->boqRepo->listByOrder($orderId);
+        foreach (TrenchCalcEngine::labCertificateLines($scenarioBoq) !== [] ? [] : $scenarioLab['items'] as $labCode => $li) {
             if (CatalogRepository::isCancelledCodeForYear((string)$labCode, $priceYear)) {
                 continue;
             }
@@ -2362,7 +2432,7 @@ final class SmartSuggestionEngine
         }
 
         $existingCodes = [];
-        foreach ($this->boqRepo->listByOrder($orderId) as $bi) {
+        foreach ($scenarioBoq as $bi) {
             $existingCodes[strtoupper((string)$bi['item_code'])] = true;
         }
 

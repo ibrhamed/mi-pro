@@ -89,6 +89,19 @@ $boqYearLabel = match (true) {
                     <label class="form-label">سعر الاستشاري (اختياري)</label>
                     <input class="input" type="text" inputmode="decimal" name="consultant_unit_price" dir="ltr" placeholder="تلقائي من الكتالوج">
                 </div>
+                <div class="form-group full" data-milling-evidence>
+                    <label class="form-label" for="milling_doc_id">للبند 306010006 بس (كشط مقاولي الأمانة / الهيئة الملكية / جهة أخرى): مستند الإثبات + المقاطع</label>
+                    <div style="display:flex; gap:0.5rem;">
+                        <select class="select" id="milling_doc_id" name="milling_doc_id" style="flex:1;">
+                            <option value="0">— المستند اللي يثبت إن الجهة دي نفّذت الكشط —</option>
+                            <?php foreach (($documents ?? []) as $md): ?>
+                                <option value="<?= Security::e((int)$md['id']) ?>">#<?= Security::e((int)$md['id']) ?> — <?= Security::e((string)($md['original_name'] ?? '')) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <input class="input" type="text" name="milling_row_ids" dir="ltr" placeholder="أرقام صفوف الحفر: 12,13" style="width:180px;">
+                    </div>
+                    <div class="form-hint">المحرك ما بيطلعش 306010006 أبداً؛ المقاطع دي ما بيتحسبلهاش 306010004 / 306010005 (من غير ازدواج).</div>
+                </div>
                 <div class="form-group">
                     <label class="form-label">كود بند مخصص</label>
                     <input class="input" type="text" name="custom_code" dir="ltr" placeholder="مثال: SP-01">
