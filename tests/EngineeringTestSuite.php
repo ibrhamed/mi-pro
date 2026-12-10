@@ -2517,7 +2517,7 @@ $al74Total = isset($alCarve['252065378']) ? round((float)$pdo->query('SELECT con
 $al173Total = isset($alCarve['252107706']) ? round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252107706'])->fetchColumn(), 2) : null;
 // Phase 1 (migration 072, decisions D1–D4): #173 derived again by the fixed engine — 44,572.00 (no cable source: the trench
 // lines archived, S-01 from the material cards, lab / VLF lines out of the totals); before 072 the batch-1 figure
-$al173Want = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_072'")->fetchColumn() > 0 ? 600794.00 : 2146587.40;
+$al173Want = 2146587.40; // migration 072 leaves #173 as it is (coordinator 2026-12-10: #173 → batch 17b, the signed statement)
 $al173Synced = isset($alCarve['252107706']) && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $al173Total === $al173Want;
 // --- HIGH 1 (pure): 2021 code 306010004 resolves to two catalog rows with different prices; 2026 codes are unique.
 // Migration 037 corrected row 423's price_2021 (112 → 86 = PriceList212 record 412), so the real catalog no longer has
@@ -10135,19 +10135,19 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
 } else {
     $p1T = static fn(string $wn): array => array_map('floatval', (array)$pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL")->fetch(PDO::FETCH_NUM));
     $p1Excl = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number IN ('252113059', '252107706') AND b.excluded_from_total = '" . CalculationEngine::EXCLUDED_NO_CERTIFICATE . "'")->fetchColumn();
-    assertTrue($p1T('252107706') === [600794.0, 72095.28] && $p1T('252113059') === [700208.4, 84025.0] && $p1T('262089911') === [1151528.74, 77084.86] && $p1T('252042997')[0] === 4573114.02 && $p1Excl === 16,
-        'P1E-10 (072): #173 = 600,794.00 / 72,095.28 (D-173: R-07 archived + lab / VLF out, no S-01), #16 = 700,208.40 / 84,025.00 (D-16), 16 lab / VLF lines «مضافة سابقاً بدون شهادة», #172 and #4 unchanged (' . json_encode([$p1T('252107706'), $p1T('252113059'), $p1T('262089911'), $p1T('252042997'), $p1Excl]) . ')');
-    $p1Line = $pdo->query("SELECT b.id, b.work_order_id, b.contractor_line_total FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number = '252107706' AND b.item_code = '311000016' AND b.excluded_from_total IS NOT NULL LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    assertTrue($p1T('252107706') === [2146587.4, 256498.37] && $p1T('252113059') === [700208.4, 84025.0] && $p1T('262089911') === [1151528.74, 77084.86] && $p1T('252042997')[0] === 4573114.02 && $p1Excl === 7,
+        'P1E-10 (072): #173 unchanged 2,146,587.40 / 256,498.37 (out of 072 → batch 17b), #16 = 700,208.40 / 84,025.00 (D-16), its 7 lab / VLF lines «مضافة سابقاً بدون شهادة», #172 and #4 unchanged (' . json_encode([$p1T('252107706'), $p1T('252113059'), $p1T('262089911'), $p1T('252042997'), $p1Excl]) . ')');
+    $p1Line = $pdo->query("SELECT b.id, b.work_order_id, b.contractor_line_total FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number = '252113059' AND b.item_code = '311000016' AND b.excluded_from_total IS NOT NULL LIMIT 1")->fetch(PDO::FETCH_ASSOC);
     if (is_array($p1Line)) {
         $p1Repo = new BoqRepository($pdo);
         $p1Admin = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
         $pdo->beginTransaction();
         $p1Plus = $p1Repo->setExcludedFromTotal((int)$p1Line['work_order_id'], (int)$p1Line['id'], null, $p1Admin);
-        $p1After = $p1T('252107706')[0];
+        $p1After = $p1T('252113059')[0];
         $p1Again = $p1Repo->setExcludedFromTotal((int)$p1Line['work_order_id'], (int)$p1Line['id'], null, $p1Admin);
         $pdo->rollBack();
-        assertTrue($p1Plus && !$p1Again && abs($p1After - (600794.0 + (float)$p1Line['contractor_line_total'])) < 0.005 && $p1T('252107706')[0] === 600794.0,
-            'P1E-10 (D4): «+» counts the 311000016 line of #173 in the totals again (600,794.00 + ' . $p1Line['contractor_line_total'] . ' = ' . $p1After . '), a second «+» changes nothing; rolled back');
+        assertTrue($p1Plus && !$p1Again && abs($p1After - (700208.4 + (float)$p1Line['contractor_line_total'])) < 0.005 && $p1T('252113059')[0] === 700208.4,
+            'P1E-10 (D4): «+» counts the 311000016 line of #16 in the totals again (700,208.40 + ' . $p1Line['contractor_line_total'] . ' = ' . $p1After . '), a second «+» changes nothing; rolled back');
     }
     $p1Id = static fn(string $wn): int => (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL")->fetchColumn();
     $p1C = new CatalogRepository($pdo);
@@ -10182,34 +10182,33 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
             'P1E-12 (H2): on #16 the 7 lines out of the totals are not locked and not in the version; version = ' . $p1VI['n'] . ' counted lines, total ' . $p1Ver['contractor_total'] . ' = its lines\' sum ' . $p1VI['c'] . '; rolled back');
     }
     // P1E-13 (review M2): a line a person counted back («+») is known to the re-run (072 skips it)
-    $p1W173 = $p1Id('252107706');
-    $p1Lab = (int)$pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$p1W173} AND item_code = '311000018' AND NOT " . CalculationEngine::countedSql() . " LIMIT 1")->fetchColumn();
+    $p1Lab = (int)$pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$p1W16} AND item_code = '311000018' AND NOT " . CalculationEngine::countedSql() . " LIMIT 1")->fetchColumn();
     $p1Mig = (string)file_get_contents($root . '/database/migrations/072_phase1_engine_rederive.php');
     if ($p1Lab > 0) {
         $pdo->beginTransaction();
-        $p1Before = $p1B->countedAgainItemIds($p1W173);
-        $p1B->setExcludedFromTotal($p1W173, $p1Lab, null, (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn());
-        $p1AfterIds = $p1B->countedAgainItemIds($p1W173);
+        $p1Before = $p1B->countedAgainItemIds($p1W16);
+        $p1B->setExcludedFromTotal($p1W16, $p1Lab, null, (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn());
+        $p1AfterIds = $p1B->countedAgainItemIds($p1W16);
         $pdo->rollBack();
         assertTrue(!isset($p1Before[$p1Lab]) && isset($p1AfterIds[$p1Lab]) && str_contains($p1Mig, '$countedAgain = $boqRepo->countedAgainItemIds($woId);')
             && str_contains($p1Mig, 'if (isset($countedAgain[$bid])) {'),
-            'P1E-13 (M2): «+» on #173 line ' . $p1Lab . ' is recorded (BoqRepository::countedAgainItemIds) and migration 072 skips such a line on a re-run; rolled back');
+            'P1E-13 (M2): «+» on #16 line ' . $p1Lab . ' is recorded (BoqRepository::countedAgainItemIds) and migration 072 skips such a line on a re-run; rolled back');
     }
     // P1E-14 (review M4): a line out of the totals is in no «unverified» count (D-09, approval blockers, dashboard / radar)
     // and «تأكيد الكل» never marks it reviewed
     $pdo->beginTransaction();
-    $p1L173 = $p1B->listByOrder($p1W173);
-    $p1Auto = count(array_filter(CalculationEngine::countedItems($p1L173), static fn(array $b): bool => (string)$b['verification_state'] === 'auto_extracted'));
-    $p1ExAuto = count(array_filter($p1L173, static fn(array $b): bool => CalculationEngine::isExcludedFromTotal($b) && (string)$b['verification_state'] === 'auto_extracted'));
-    $p1Blk = RulesEngine::approvalBlockers([], $p1L173, [], null)['unverified'];
-    $p1Dash = (new \MiPro\DashboardRepository($pdo))->blockerSourceCounts([$p1W173])[$p1W173]['unverified'];
-    (new RulesEngine($pdo))->evaluate($p1W173);
-    $p1D09 = (string)$pdo->query("SELECT message FROM wo_warnings WHERE work_order_id = {$p1W173} AND rule_code = 'D-09' LIMIT 1")->fetchColumn();
-    $p1Ver = $p1B->verifyAllAutoItems($p1W173, (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn());
-    $p1ExStill = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W173} AND NOT " . CalculationEngine::countedSql() . " AND verification_state = 'auto_extracted'")->fetchColumn();
+    $p1L16x = $p1B->listByOrder($p1W16);
+    $p1Auto = count(array_filter(CalculationEngine::countedItems($p1L16x), static fn(array $b): bool => (string)$b['verification_state'] === 'auto_extracted'));
+    $p1ExAuto = count(array_filter($p1L16x, static fn(array $b): bool => CalculationEngine::isExcludedFromTotal($b) && (string)$b['verification_state'] === 'auto_extracted'));
+    $p1Blk = RulesEngine::approvalBlockers([], $p1L16x, [], null)['unverified'];
+    $p1Dash = (new \MiPro\DashboardRepository($pdo))->blockerSourceCounts([$p1W16])[$p1W16]['unverified'];
+    (new RulesEngine($pdo))->evaluate($p1W16);
+    $p1D09 = (string)$pdo->query("SELECT message FROM wo_warnings WHERE work_order_id = {$p1W16} AND rule_code = 'D-09' LIMIT 1")->fetchColumn();
+    $p1Ver = $p1B->verifyAllAutoItems($p1W16, (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn());
+    $p1ExStill = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W16} AND NOT " . CalculationEngine::countedSql() . " AND verification_state = 'auto_extracted'")->fetchColumn();
     $pdo->rollBack();
     assertTrue($p1ExAuto > 0 && $p1Blk === $p1Auto && $p1Dash === $p1Auto && str_contains($p1D09, "يوجد {$p1Auto} بند") && $p1Ver === $p1Auto && $p1ExStill === $p1ExAuto,
-        'P1E-14 (M4): #173 — ' . $p1ExAuto . ' excluded auto lines are in none of: approval blockers / dashboard (' . $p1Blk . ' / ' . $p1Dash . ' = ' . $p1Auto . '), D-09, «تأكيد الكل» (' . $p1Ver . ' confirmed, the excluded stay auto_extracted); rolled back');
+        'P1E-14 (M4): #16 — ' . $p1ExAuto . ' excluded auto lines are in none of: approval blockers / dashboard (' . $p1Blk . ' / ' . $p1Dash . ' = ' . $p1Auto . '), D-09, «تأكيد الكل» (' . $p1Ver . ' confirmed, the excluded stay auto_extracted); rolled back');
     // P1E-15 (review M6 / D5): the OCR of a deleted document changes no rule, question or sketch check (#172: 8 of 9 OCR
     // rows on deleted documents); #172's money stays
     $p1W172 = $p1Id('262089911');
@@ -10231,25 +10230,24 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
         assertTrue($p1A === $p1Bs && $p1T('262089911') === [1151528.74, 77084.86],
             'P1E-15 (M6): #172 rules / site questions / sketch checks are the same with or without the ' . count($p1DelOcr) . ' OCR rows of its deleted documents; money 1,151,528.74 / 77,084.86; rolled back');
     }
-    // P1E-16 (D-173 / D-16): #173 — R-07 306010004 archived as an owner decision and not written again by the engine while
-    // its trench rows are unchanged (rows / other excavation lines as they were, marked); #16 — 306010004 = 4,984.2 kept
+    // P1E-16 (D-173 / D-16): #173 is out of 072 (coordinator 2026-12-10: batch 17b moves it in one step to the signed
+    // statement): its lines, rows and money are as before, nothing archived / flagged / marked, and the engine's plan for
+    // its stored rows is in sync (recalc_all moves nothing); #16 — 306010004 = 4,984.2 kept, 306010001 = 910.8
+    $p1W173 = $p1Id('252107706');
     $p1Rows173 = $p1TE->listTrenchRows($p1W173);
-    $p1Rm = $p1TE->ownerRemovedItems($p1W173, array_column($p1Rows173, null, 'id'));
-    $p1Has07 = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W173} AND item_code = '306010004'")->fetchColumn();
+    $p1Has07 = $pdo->query("SELECT quantity FROM wo_boq_items WHERE work_order_id = {$p1W173} AND item_code = '306010004'")->fetchAll(PDO::FETCH_COLUMN);
+    $p1Touch173 = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W173} AND (NOT " . CalculationEngine::countedSql() . " OR notes LIKE '%يُعاد اشتقاقه من البيان الموقّع ص5–6%')")->fetchColumn()
+        + (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = {$p1W173} AND migration = '072'")->fetchColumn()
+        + (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$p1W173} AND (after_json LIKE '%\"migration\":\"072\"%' OR reason LIKE '%Phase 1%')")->fetchColumn();
     $p1L16 = $pdo->query("SELECT quantity, source_ref FROM wo_boq_items WHERE work_order_id = {$p1W16} AND item_code = '306010004'")->fetchAll(PDO::FETCH_ASSOC);
-    // D-173 (coordinator 2026-12-10): no S-01 on #173 — the material lines stay as they were (the signed statement governs), marked
-    $p1Mat = $pdo->query("SELECT item_code, quantity, notes FROM wo_boq_items WHERE work_order_id = {$p1W173} AND item_code IN ('304010202', '305020402', '305020102') ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
     $p1R06 = (float)$pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM wo_boq_items WHERE work_order_id = {$p1W16} AND item_code = '306010001'")->fetchColumn();
-    assertTrue(array_map(static fn(array $b): string => $b['item_code'] . '=' . (float)$b['quantity'], $p1Mat) === ['304010202=13050', '305020102=4', '305020402=32']
-        && count(array_filter($p1Mat, static fn(array $b): bool => str_contains((string)$b['notes'], 'يُعاد اشتقاقه من البيان الموقّع ص5–6'))) === 3
-        && abs($p1R06 - 910.8) < 0.0005,
-        'P1E-16 (D-173 / D-16): #173 material lines untouched by 072 (cable 304010202 = 13,050, terminations 32, joints 4), each marked for the signed statement; #16 306010001 = 910.8 from the engine (owner 0.6 × 1,518) (' . json_encode([array_map(static fn(array $b): array => [$b['item_code'], $b['quantity']], $p1Mat), $p1R06]) . ')');
-    assertTrue(isset($p1Rm['306010004']) && $p1Has07 === 0 && $p1TE->boqSyncPlan($p1W173)['differs'] === false
-        && array_map(static fn(array $t): float => (float)$t['length_m'], $p1Rows173) === [3639.0, 141.5, 42.0, 8.0]
-        && count(array_filter($p1Rows173, static fn(array $t): bool => str_contains((string)$t['notes'], 'يُعاد اشتقاقه من البيان الموقّع ص5–6'))) === 4
-        && count($p1L16) === 1 && abs((float)$p1L16[0]['quantity'] - 4984.2) < 0.0005 && TrenchCalcEngine::isHumanDecidedBoqRow($p1L16[0])
-        && $p1TE->boqSyncPlan($p1W16)['differs'] === false,
-        'P1E-16 (D-173 / D-16): #173 306010004 owner-removed (archive ' . ($p1Rm['306010004'] ?? '—') . '), not planned again, rows 3,639 / 141.5 / 42 / 8 kept and marked; #16 306010004 = 4,984.2 owner-decided and kept by the sync (' . json_encode($p1L16, JSON_UNESCAPED_UNICODE) . ')');
+    assertTrue($p1T('252107706') === [2146587.4, 256498.37] && array_map('floatval', $p1Has07) === [16739.4] && $p1Touch173 === 0
+        && $p1TE->ownerRemovedItems($p1W173, array_column($p1Rows173, null, 'id')) === [] && $p1TE->boqSyncPlan($p1W173)['differs'] === false
+        && array_map(static fn(array $t): float => (float)$t['length_m'], $p1Rows173) === [3639.0, 141.5, 42.0, 8.0],
+        'P1E-16 (D-173 → 17b): #173 untouched by 072 — 2,146,587.40 / 256,498.37, R-07 306010004 ×16,739.4 still there, nothing archived / flagged / marked (' . $p1Touch173 . '), rows 3,639 / 141.5 / 42 / 8, the engine plan for its rows in sync (recalc_all moves nothing)');
+    assertTrue(count($p1L16) === 1 && abs((float)$p1L16[0]['quantity'] - 4984.2) < 0.0005 && TrenchCalcEngine::isHumanDecidedBoqRow($p1L16[0])
+        && $p1TE->boqSyncPlan($p1W16)['differs'] === false && abs($p1R06 - 910.8) < 0.0005,
+        'P1E-16 (D-16): #16 306010004 = 4,984.2 owner-decided and kept by the sync; 306010001 = 910.8 from the engine (owner 0.6 × 1,518) (' . json_encode([$p1L16, $p1R06], JSON_UNESCAPED_UNICODE) . ')');
 }
 echo "PASS [Suite P1E - Phase 1 engine]: crossing pipes / road widths / drawing table / voltage from the drawing name (D1, D2), no default cable, suggestion-only paths (§3a), lines out of the totals (D4), migration 072 data.\n";
 
