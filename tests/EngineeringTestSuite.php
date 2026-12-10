@@ -5462,6 +5462,13 @@ assertTrue(($metaFill['updated_fields']['wo_type'] ?? '') === '460', 'Metadata a
 assertTrue(($metaFill['updated_fields']['station_no'] ?? '') === 'S-7489', 'Metadata auto-fill detected station S-7489');
 assertTrue(str_contains((string)($metaFill['updated_fields']['location'] ?? ''), 'النزلة'), 'Metadata auto-fill detected district النزلة');
 assertTrue(!empty($metaFill['updated_fields']['project_name']), 'Metadata auto-fill synthesized engineering project name');
+// batch 25 M3 (coordinator 2026-12-10): the contract «4400023690» in the attachment text is NOT taken (OLAP / header only, no
+// 2026 default) — the order has no OLAP job, so it stays without a contract: «عقد غير معروف» + an alert, unpriced
+assertTrue(!isset($metaFill['updated_fields']['contract_no']) && !isset($metaFill['updated_fields']['price_year']) && $metaFill['contract_unknown'] === true
+    && str_contains(implode(' ', $metaFill['alerts']), 'عقد غير معروف') && !CatalogRepository::isPriced($woRepo->findById($mWoId)),
+    'Metadata auto-fill takes no contract from the attachment text: «عقد غير معروف» + alert, the order unpriced (' . json_encode($metaFill, JSON_UNESCAPED_UNICODE) . ')');
+// the rest of Suite M prices a 2026 order: its contract is entered on the header (the person / OLAP gives it)
+$pdo->prepare("UPDATE work_orders SET contract_no = '4400023690', price_year = 2026, price_list_ref = 'العقد الموحد 2026' WHERE id = :id")->execute([':id' => $mWoId]);
 
 // 2. Smart Suggestions derived from SAP + OCR + Trench Length + MV Tests
 $mOrderFresh = $woRepo->findById($mWoId);
@@ -5827,12 +5834,17 @@ $excelP->addManualMaterial($qWoId, '08312002', 'DISTRIBUTION PILLAR 8-WAY', 'EA'
 $excelP->addManualMaterial($qWoId, '08410001', 'PACKAGE SUB TRANSFORMER 1000KVA', 'EA', 1.0, 0.0, 95000.0, 'SAP');
 
 $prepQ = new BoqPreparationService($pdo, $docP, $excelP, $ocrL, $trench, $boqRepo, $rulesO, $audit, $smartM);
+// batch 25 M3 (coordinator 2026-12-10): the contract comes from أولاب (OLAP) / the header only — never from the attachment
+// text above. The order's job is staged in OLAP for this run (removed right after), so auto-prepare binds 4400014765 from it.
+$pdo->prepare('DELETE FROM olap_work_orders WHERE wo_number = :w')->execute([':w' => '2026222222']);
+$pdo->prepare("INSERT INTO olap_work_orders (wo_number, wo_type_code, contract_no) VALUES ('2026222222', '460', '4400014765')")->execute();
 $qAuto = $prepQ->autoPrepare($qWoId, $adminId, 'admin');
+$pdo->prepare('DELETE FROM olap_work_orders WHERE wo_number = :w')->execute([':w' => '2026222222']);
 $qOrd  = $woRepo->findById($qWoId);
 $qBoq  = $boqRepo->listByOrder($qWoId);
 $qCodes = array_column($qBoq, 'item_code');
 
-assertTrue((string)$qOrd['contract_no'] === '4400014765' && (int)$qOrd['price_year'] === 2021, 'Lightning Auto-Prepare auto-bound 2021 contract 4400014765 from attachment');
+assertTrue((string)$qOrd['contract_no'] === '4400014765' && (int)$qOrd['price_year'] === 2021, 'Lightning Auto-Prepare bound the 2021 contract 4400014765 from أولاب (OLAP), not from the attachment text (batch 25 M3)');
 // Decision D2 (Phase 1, 2026-12-10): the cable voltage / count of a sketch trench is read, never inferred — no «1 MV cable»
 // default, and «NXmP» is crossing PIPES, not cables («Cable voltage / count of every sketch trench is inferred, not read»,
 // docs/auto_lines_audit_2026-12-10.md:49-50, §1 findings 2–3; src/OcrService.php:1756 «decision D2»). This sketch

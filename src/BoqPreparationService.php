@@ -347,8 +347,10 @@ final class BoqPreparationService
         $orderRow = $woStmt->fetch() ?: [];
         $trenchRows = $this->trenchCalc->listTrenchRows($workOrderId);
 
+        $metaAlerts = [];
         if ($this->smartEngine !== null && $orderRow !== []) {
-            $this->smartEngine->autoFillOrderMetadata($orderRow, $ocrResults, $materials, TrenchCalcEngine::calcRows($trenchRows));
+            // batch 25 M3: the contract only from OLAP / the header; none = «عقد غير معروف» (stated in the summary)
+            $metaAlerts = $this->smartEngine->autoFillOrderMetadata($orderRow, $ocrResults, $materials, TrenchCalcEngine::calcRows($trenchRows))['alerts'];
             $woStmt->execute([':id' => $workOrderId]);
             $orderRow = $woStmt->fetch() ?: $orderRow;
         }
@@ -426,6 +428,7 @@ final class BoqPreparationService
         $summary = [
             'parsed_docs'    => $parsedDocs,
             'missing_sources' => $missingSources,
+            'meta_alerts'    => $metaAlerts,
             'ocr_trenches'   => $ocrTrenchesAdded,
             'ocr_trenches_rejected' => $ocrTrenchesImplausible,
             'trench_duplicates_skipped' => count($trenchRes['duplicates_skipped'] ?? []),

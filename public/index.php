@@ -1554,6 +1554,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     if (!empty($res['missing_sources'])) { // decision D5: stated, never a refusal
         $metaSuffix .= ' · مصادر ناقصة: ' . implode('، ', $res['missing_sources']);
     }
+    // batch 25 M3: no contract on the header nor in OLAP — «عقد غير معروف», the order stays unpriced (never a guessed contract)
+    foreach (array_unique(array_merge((array)($res['meta_alerts'] ?? []), (array)($autoMeta['alerts'] ?? []))) as $metaAlert) {
+        $metaSuffix .= ' · ⚠ ' . $metaAlert;
+    }
     Security::flash(
         'success',
         sprintf(
@@ -1680,8 +1684,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/autofill$#', $rout
             $auditLogger->log($orderId, 'order.meta_autofilled', $currentUser['id'], Auth::role(), null, $res['updated_fields'], 'إكمال تلقائي لبيانات أمر العمل الناقصة من المستندات');
             $rulesEngine->evaluate($orderId);
             Security::flash('success', 'تم الإكمال التلقائي لـ ' . count($res['updated_fields']) . ' حقل ناقص من المستندات والبيانات المتاحة.');
-        } else {
+        } elseif ($res['alerts'] === []) {
             Security::flash('info', 'جميع الحقول القابلة للاستنتاج مكتملة بالفعل.');
+        }
+        foreach ($res['alerts'] as $metaAlert) { // batch 25 M3: «عقد غير معروف» — the order stays unpriced
+            Security::flash('warning', $metaAlert);
         }
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');

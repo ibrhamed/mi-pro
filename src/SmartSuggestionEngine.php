@@ -1253,13 +1253,14 @@ final class SmartSuggestionEngine
 
     /**
      * Auto-fills ONLY empty metadata fields on a work order using OCR text, SAP materials, and BOQ items.
-     * Never overwrites existing non-empty user values (Principle 4 & 5).
+     * Never overwrites existing non-empty user values (Principle 4 & 5). The contract number / price year come from
+     * أولاب (OLAP) only (batch 25 M3); none = `contract_unknown` + an alert «عقد غير معروف».
      *
      * @param array<string, mixed> $order
      * @param array<int, array<string, mixed>> $ocrResults
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $trenchRows
-     * @return array{updated_fields:array<string,string>}
+     * @return array{updated_fields:array<string,string>, provenance:array<string,string>, alerts:list<string>, contract_unknown:bool}
      */
     public function autoFillOrderMetadata(
         array $order,
@@ -1289,20 +1290,28 @@ final class SmartSuggestionEngine
             $provenance['wo_type'] = "مستخرج من {$typeSourceDoc}";
         }
 
-        // 2. Contract No + Price Year (auto-binds 2021 for 4400014765/4400008652 from Balady permits / OCR)
+        // 2. Contract No + Price Year — batch 25 M3 (coordinator 2026-12-10): ONLY from أولاب (OLAP) or the order header;
+        //    never from the permits / attachment text, never the 4400023690 default; an existing value (OLAP or manual) is
+        //    never overwritten. No contract anywhere = «عقد غير معروف» + an alert; the order stays unpriced (no contract and
+        //    no stored year → CatalogRepository::isPriced() false, every price NULL) until OLAP or a person gives it.
+        $alerts = [];
+        $contractUnknown = false;
         $curContract = trim((string)($order['contract_no'] ?? ''));
         if ($curContract === '') {
-            if (preg_match('/\b(4400014765|4400008652|4400023690)\b/', $combinedText, $cm)) {
-                $updates['contract_no'] = $cm[1];
-                $provenance['contract_no'] = 'تصاريح بلدي / نص المرفقات';
+            $olapContract = WorkOrderRepository::olapContractFor($this->pdo, (string)($order['wo_number'] ?? ''), (string)($order['wo_type'] ?? ''));
+            if ($olapContract !== null) {
+                $updates['contract_no'] = $olapContract;
+                $provenance['contract_no'] = 'تقرير أولاب (OLAP) — أمر ' . (string)($order['wo_number'] ?? '');
+                $olapYear = CatalogRepository::contractPriceYear(['contract_no' => $olapContract]);
+                if ($olapYear !== null && trim((string)($order['price_year'] ?? '')) === '') {
+                    $updates['price_year'] = (string)$olapYear;
+                    $updates['price_list_ref'] = CatalogRepository::priceListRef($olapYear);
+                    $provenance['price_year'] = 'مربوط بعقد أولاب ' . $olapContract;
+                }
             } else {
-                $updates['contract_no'] = '4400023690';
-                $provenance['contract_no'] = 'العقد الافتراضي 2026';
-            }
-            if (in_array($updates['contract_no'], ['4400014765', '4400008652'], true)) {
-                $updates['price_year'] = '2021';
-                $updates['price_list_ref'] = 'العقد الموحد 2021';
-                $provenance['price_year'] = 'مربوط تلقائياً بالعقد ' . $updates['contract_no'];
+                $contractUnknown = true;
+                $alerts[] = CatalogRepository::UNKNOWN_CONTRACT_LABEL . ': رقم العقد مش على رأس الأمر ولا في تقرير أولاب (OLAP) — التسعير واقف للأمر ده لحد ما العقد يتحدد'
+                    . ' (ما بيتاخدش من التصاريح ولا نص المرفقات، ومفيش عقد افتراضي).';
             }
         }
 
@@ -1361,7 +1370,7 @@ final class SmartSuggestionEngine
             $this->pdo->prepare($sql)->execute($params);
         }
 
-        return ['updated_fields' => $updates, 'provenance' => $provenance];
+        return ['updated_fields' => $updates, 'provenance' => $provenance, 'alerts' => $alerts, 'contract_unknown' => $contractUnknown];
     }
 
     /**
