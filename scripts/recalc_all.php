@@ -38,12 +38,19 @@ declare(strict_types=1);
  *       → listed, the order needs a reason (HIGH 1);
  *   (5) one item (item code) moved more than RECALC_GATE_ABS_SAR (absolute — an item added or removed counts with its
  *       whole value) → the order needs a reason, even when the order's net change is small (MEDIUM 2).
+ * G-1 (REPORT ONLY, not a gate — owner 2026-12-10: «لو أصلحنا خطأ فطبيعي المبلغ يزيد أو ينقص، المهم الإصلاح يغير النتايج
+ *   إلى الصح»): for every changed order the report lists each changed item code (qty before → after, contractor line
+ *   total before → after) and the lines behind it — added / removed / changed, each with its source_ref (after; a removed
+ *   line: before). A line with no source (NULL / empty, or the engine mark «توليد آلي بقواعد الحفريات» with no rule tag)
+ *   is counted and marked «مفيش مصدر»: no exit code, no reason needed, the gates above unchanged. Summary tokens
+ *   g1_lines=<n> g1_no_source=<n>.
  * Exit: 0 = gates pass (dry-run done / applied); 3 = an approved / delivered order changed (A rolled back);
  *       4 = an order a money gate stopped has no reason (A rolled back); 1 = refused / failed (nothing changed).
  */
 
 $root = dirname(__DIR__);
 require_once $root . '/src/bootstrap.php';
+require_once $root . '/scripts/lib/recalc_g1.php';
 
 use MiPro\ApplyGuard;
 use MiPro\AuditLogger;
@@ -174,14 +181,24 @@ $snapshot = static function (int $id) use ($pdo): array {
     // decision D4 (panel 13a): the per-item figures are the counted lines' (a line out of the totals is not billed)
     static $counted = null;
     $counted ??= (new \MiPro\BoqRepository($pdo))->hasExcludedColumn() ? ' AND ' . \MiPro\CalculationEngine::countedSql() : '';
-    $q = $pdo->prepare("SELECT item_code, SUM(quantity) AS qty, SUM(contractor_line_total) AS amt FROM wo_boq_items WHERE work_order_id = :id{$counted} GROUP BY item_code");
+    $q = $pdo->prepare("SELECT id, item_code, quantity, contractor_line_total, source_ref FROM wo_boq_items WHERE work_order_id = :id{$counted} ORDER BY id");
     $q->execute([':id' => $id]);
     $codes = [];
+    $rows = []; // G-1: the counted lines one by one (id => code / qty / amount / source_ref), to name the lines that changed
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
-        $codes[(string)$r['item_code']] = ['qty' => round((float)$r['qty'], 3), 'amt' => round((float)$r['amt'], 2)];
+        $c = (string)$r['item_code'];
+        $codes[$c] ??= ['qty' => 0.0, 'amt' => 0.0];
+        $codes[$c]['qty'] += (float)$r['quantity'];
+        $codes[$c]['amt'] += (float)$r['contractor_line_total'];
+        $rows[(int)$r['id']] = ['code' => $c, 'qty' => round((float)$r['quantity'], 3), 'amt' => round((float)$r['contractor_line_total'], 2),
+            'ref' => $r['source_ref'] === null ? null : trim((string)$r['source_ref'])];
     }
-    return ['total' => round((float)($t['contractor_total'] ?? 0), 2), 'consultant' => round((float)($t['consultant_total'] ?? 0), 2), 'codes' => $codes];
+    foreach ($codes as $c => $v) {
+        $codes[$c] = ['qty' => round($v['qty'], 3), 'amt' => round($v['amt'], 2)];
+    }
+    return ['total' => round((float)($t['contractor_total'] ?? 0), 2), 'consultant' => round((float)($t['consultant_total'] ?? 0), 2), 'codes' => $codes, 'rows' => $rows];
 };
+// G-1 (report only): the changed lines of an item code and their source — scripts/lib/recalc_g1.php
 $pctOf = static fn(float $before, float $after): float => $before > 0 ? round(($after - $before) / $before * 100, 2) : ($after > 0 ? INF : 0.0);
 
 $scope = $pdo->query("SELECT wo.id, wo.wo_number, wo.status, wo.created_by, wo.contractor_total FROM work_orders wo WHERE wo.deleted_at IS NULL AND {$scopeSql} AND NOT {$lockedSql} ORDER BY wo.id")->fetchAll(PDO::FETCH_ASSOC);
@@ -232,7 +249,8 @@ try {
             $b = $before['codes'][$code] ?? ['qty' => 0.0, 'amt' => 0.0];
             $a = $after['codes'][$code] ?? ['qty' => 0.0, 'amt' => 0.0];
             if (abs($a['qty'] - $b['qty']) > 0.0005 || abs($a['amt'] - $b['amt']) > 0.005) {
-                $changes[] = ['code' => (string)$code, 'qty_before' => $b['qty'], 'qty_after' => $a['qty'], 'amt_delta' => round($a['amt'] - $b['amt'], 2)];
+                $changes[] = ['code' => (string)$code, 'qty_before' => $b['qty'], 'qty_after' => $a['qty'], 'amt_delta' => round($a['amt'] - $b['amt'], 2),
+                    'amt_before' => $b['amt'], 'amt_after' => $a['amt'], 'lines' => recalcChangedLines($before['rows'], $after['rows'], (string)$code)];
             }
         }
         usort($changes, static fn(array $x, array $y): int => abs($y['amt_delta']) <=> abs($x['amt_delta']));
@@ -242,6 +260,7 @@ try {
             'before' => $before['total'], 'after' => $after['total'], 'pct' => $pctOf($before['total'], $after['total']),
             'cons_before' => $before['consultant'], 'cons_after' => $after['consultant'], 'cons_pct' => $pctOf($before['consultant'], $after['consultant']),
             'delta' => round($after['total'] - $before['total'], 2), 'top' => array_slice($changes, 0, 3), 'totals_changed' => $totalsChanged,
+            'changes' => $changes, // G-1: every changed item code with its lines (report only)
             // gate 5: every item code whose value moved more than the absolute limit (added / removed = its whole value)
             'big_items' => array_values(array_filter($changes, static fn(array $c): bool => abs($c['amt_delta']) > RECALC_GATE_ABS_SAR)),
         ];
@@ -259,7 +278,8 @@ try {
         }
         $audit->log($id, 'data.recalc_all', null, 'system',
             ['contractor_total' => $before['total'], 'consultant_total' => $before['consultant']],
-            ['contractor_total' => $after['total'], 'consultant_total' => $after['consultant'], 'label' => $label, 'top_changes' => array_slice($changes, 0, 3)],
+            ['contractor_total' => $after['total'], 'consultant_total' => $after['consultant'], 'label' => $label,
+                'top_changes' => array_map(static fn(array $c): array => array_intersect_key($c, ['code' => 1, 'qty_before' => 1, 'qty_after' => 1, 'amt_delta' => 1]), array_slice($changes, 0, 3))],
             "RN-050 — إعادة حساب شاملة ({$label}): المقايسة اتحسبت من صفوف الحفر بالمحرك الحالي");
     }
 
@@ -370,6 +390,17 @@ $changedOrders = array_filter($res['orders'], static fn(array $r): bool => $r['t
 $sumBefore = round(array_sum(array_column($changedOrders, 'before')), 2);
 $sumAfter = round(array_sum(array_column($changedOrders, 'after')), 2);
 $excludedTotal = round(array_sum(array_column($res['excluded'], 'total')), 2);
+// G-1 (report only): every line of a changed order that was added / removed / changed, and those without a source
+$g1Lines = 0;
+$g1NoSource = 0;
+foreach ($changedOrders as $r) {
+    foreach ($r['changes'] ?? [] as $c) {
+        foreach ($c['lines'] as $ln) {
+            $g1Lines++;
+            $g1NoSource += $ln['sourced'] ? 0 : 1;
+        }
+    }
+}
 $fmt = static fn(float $v): string => number_format($v, 2);
 $fmtPct = static fn(float $p): string => is_infinite($p) ? '∞' : (($p > 0 ? '+' : '') . number_format($p, 2) . '%');
 $gateTxt = static function (array $ids) use ($reasonOf): string {
@@ -390,6 +421,7 @@ $summary = "RECALC {$mode} on DB={$db} label={$label}: scope={$res['scope']} exc
     . ' auto_confirmed=' . array_sum(array_map(static fn(array $a): int => count($a['ids']), $res['auto_confirmed']))
     . " total_before={$sumBefore} total_after={$sumAfter} gate_approved=" . ($allApprovedChanged === [] ? 'OK' : 'FAIL(' . implode(',', $allApprovedChanged) . ')')
     . ' gate_30pct=' . $gateTxt($g30) . ' gate_50k=' . $gateTxt($g50) . ' gate_catalog=' . $gateTxt($gCat) . ' gate_item50k=' . $gateTxt($gItem)
+    . " g1_lines={$g1Lines} g1_no_source={$g1NoSource}"
     . ' money=' . ($moneyCommitted ? 'committed' : 'rolled_back') . ' rules=' . ($rulesCommitted ? 'committed' : 'rolled_back');
 $gateRow = static function (array $ids, string $none) use ($reasonOf): string {
     if ($ids === []) {
@@ -426,6 +458,7 @@ $L = [
     '| بوابة 5: بند واحد اتغير أكتر من ' . number_format(RECALC_GATE_ABS_SAR, 0) . ' ر.س (أو اتضاف / اتشال بالقيمة دي) له سبب | ' . $gateRow($gItem, 'مفيش') . ' |',
     '| مطابقة أرقام الأسباب (expected_before / expected_after ± ' . RECALC_REASON_TOLERANCE_SAR . ') | ' . ($need === [] ? 'مفيش أسباب مطلوبة'
         : count(array_filter(array_keys($need), static fn(int $id): bool => $reasonEntry($id) !== null && $reasonMismatch($id) === null)) . ' مطابق من ' . count($need)) . ' |',
+    '| G-1 (تقرير بس، مش بوابة): سطور اتضافت / اتشالت / اتغيرت في الأوامر اللي اتغيرت — منها من غير مصدر | ' . $g1Lines . ' — من غير مصدر: ' . $g1NoSource . ' |',
     '| كود الخروج | ' . $exit . ' |',
     '',
     '## الأوامر',
@@ -439,6 +472,28 @@ foreach ($res['orders'] as $id => $r) {
 }
 if ($res['orders'] === []) {
     $L[] = '| — | — | — | — | ولا أمر اتغير |';
+}
+$L[] = '';
+$L[] = '## السطور اللي اتغيرت ومصدرها (G-1 — تقرير بس)';
+$L[] = '';
+$L[] = 'لكل أمر اتغيرت مقايسته: كل بند اتغير، الكمية والإجمالي (المقاول) قبل ← بعد، والسطور ورا التغيير ومصدرها (source_ref بعد التغيير؛ السطر اللي اتشال: قبله). '
+    . 'السطر من غير مصدر ملاحظة بس: مش بوابة، ومالوش كود خروج ولا محتاج سبب (المالك 2026-12-10: «لو أصلحنا خطأ فطبيعي المبلغ يزيد أو ينقص، المهم الإصلاح يغير النتايج إلى الصح»). '
+    . 'مصدر سطر المحرك = علامة الحفريات ومعاها القاعدة (R-xx)؛ العلامة لوحدها من غير قاعدة = من غير مصدر. السطور: **' . $g1Lines . '** — من غير مصدر: **' . $g1NoSource . '**.';
+$L[] = '';
+if ($changedOrders === []) {
+    $L[] = 'مفيش أمر اتغيرت مقايسته.';
+} else {
+    $L[] = '| الأمر | البند | الكمية قبل ← بعد | إجمالي المقاول قبل ← بعد | السطور (صف: نوع — المصدر) |';
+    $L[] = '|---|---|---|---|---|';
+    $kindAr = ['added' => 'اتضاف', 'removed' => 'اتشال', 'changed' => 'اتغير'];
+    foreach ($changedOrders as $id => $r) {
+        foreach ($r['changes'] ?? [] as $c) {
+            $lines = implode('<br>', array_map(static fn(array $ln): string => '#' . $ln['row'] . ': ' . $kindAr[$ln['kind']] . ' — '
+                . ($ln['sourced'] ? '`' . str_replace('|', '/', (string)$ln['ref']) . '`' : '**مفيش مصدر**' . ($ln['ref'] !== null && $ln['ref'] !== '' ? ' (`' . str_replace('|', '/', $ln['ref']) . '`)' : '')), $c['lines']));
+            $L[] = '| ' . $r['wo_number'] . ' (#' . $id . ') | `' . $c['code'] . '` | ' . $c['qty_before'] . ' ← ' . $c['qty_after'] . ' | '
+                . $fmt($c['amt_before']) . ' ← ' . $fmt($c['amt_after']) . ' | ' . ($lines !== '' ? $lines : '—') . ' |';
+        }
+    }
 }
 $L[] = '';
 $L[] = '## سطور اتأكدت آلي من مصدرها (الدفعة 29 b-4، G-01)';

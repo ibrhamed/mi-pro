@@ -280,6 +280,17 @@
 #                «live واقف عمداً. الجاي: scripts\Deploy-Live.ps1 -Commit <sha>» (Deploy-Live starts it, /login 200).
 #            Do not run it while the test suite runs (both use the mi_pro_restore_verify / check / mipro_preapply schemas).
 #
+# G-2 (pre-apply, engine batches = every batch whose steps include recalc_all): before the steps of the dry run,
+#   scripts\g2_compare.ps1 makes a fresh mipro_test_g2_<pid> (its own name + TMP per run; mipro_golden + the pending steps, as tests\run_tests.ps1 does),
+#   runs scripts\exam_golden.php --compare on it (the approved HORUS packages, each order rolled back, against the
+#   baseline scripts\lib\golden_compare.php GOLDEN_BASELINE_DEFAULT) and drops it. It stops the batch (exit 1, nothing
+#   applied) ONLY when a certificate line that matched in the baseline no longer matches - protected: the development
+#   orders of the baseline (16 orders / 61 lines on 2026-12-10), not the held-out ones; order totals and new matches are
+#   report only (owner 2026-12-10: «المهم الإصلاح يغير النتايج إلى الصح»). Golden folder / held-out list missing (a
+#   worktree: the list is not tracked) = SKIP, written in the batch report. -Mode apply gets it through its pre-flight dry
+#   run (M1). Refused while tests\run_tests.ps1 runs (same mutex).
+# G-1 is report only, inside recalc_all (its report: every changed line with its source_ref).
+#
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode dryrun [-Reasons <json file>]
 #        powershell -ExecutionPolicy Bypass -File scripts\apply_batch.ps1 -Batch 1|2 -Mode apply -Confirm "APPLY-MI_PRO" -BatchCommit <sha> [-Reasons <json file>]
 #        (-HorusFile <review json>: batch 1 only)
@@ -926,6 +937,25 @@ try {
             throw "Money gate: order #$($mn.id) totals $got <> expected $($mn.totals). Nothing was applied."
         }
         $state.notes += "- gate money #$($mn.id) ($($mn.wo)): before the steps $got = expected $($mn.totals)"
+    }
+    # --- G-2 (engine batch = a batch with a recalc_all step): scripts\g2_compare.ps1 before the steps = a fresh
+    #     mipro_test_g2_<pid> (mipro_golden + the pending steps, as tests\run_tests.ps1 step 2d) -> exam_golden.php --compare ->
+    #     the clone dropped. Stops the batch ONLY when a baseline-matched certificate line no longer matches (exit 5);
+    #     totals / new matches are report only. Exit 9 = SKIP (inputs missing), logged + noted.
+    #     Dry run only: -Mode apply runs it through its pre-flight dry run (M1), before anything is written on live.
+    if ($Mode -eq 'dryrun' -and @($steps | Where-Object { $_.name -eq 'recalc_all' }).Count -gt 0) {
+        Write-Log '=== G-2 golden compare (scripts\g2_compare.ps1: fresh mipro_test_g2_<pid>, rolled back, dropped) ==='
+        $g2 = Invoke-Logged 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'g2_compare.ps1'))
+        $g2Line = "$($g2.Lines | Where-Object { $_ -match '^(G-2 (OK|FAILED|REFUSED)|SKIP G-2)' } | Select-Object -Last 1)"
+        if ($g2.Code -eq 9) {
+            $state.notes += "- G-2 golden compare: SKIP - $g2Line"
+        } elseif ($g2.Code -ne 0) {
+            $state.notes += "- **G-2 golden compare FAILED (exit $($g2.Code))**: $g2Line"
+            $state.result = "ABORTED: G-2 golden compare exit $($g2.Code) - nothing was applied"
+            throw "G-2: a certificate line that matched in the baseline no longer matches (or the exam failed, exit $($g2.Code)). Nothing was applied."
+        } else {
+            $state.notes += "- G-2 golden compare: OK - $g2Line"
+        }
     }
     Write-Log "=== (3..6) steps on $targetDb ==="
     $failedStep = $null

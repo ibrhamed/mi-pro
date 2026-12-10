@@ -26,16 +26,34 @@ declare(strict_types=1);
  * SPLIT: held-out orders = docs/exam/held_out.csv when approved, else the PROPOSAL docs/reviewer/team/held_out_proposed.csv.
  * The held-out orders appear only as totals: no line, family or cable detail (CSV included), so they stay unseen.
  *
- * SAFETY: mipro_test ONLY (two guards). Each order runs inside one transaction that is ROLLED BACK; if the engine ends
+ * SAFETY: mipro_test ONLY, or a clone named mipro_test_<suffix> (two guards). Each order runs inside one transaction that is ROLLED BACK; if the engine ends
  * the transaction (implicit commit) the run stops at once (exit 4). A CHECKSUM of EVERY base table of the DB before /
  * after must be equal (exit 3 otherwise). Nothing is written to mi_pro or live.
  *
  * Usage (from D:\mi-pro):
  *   $env:MIPRO_DB_NAME='mipro_test'; php scripts/exam_golden.php [--golden=DIR] [--only=WO] [--out=docs/exam/NAME.md]
+ *   $env:MIPRO_DB_NAME='mipro_test'; php scripts/exam_golden.php --compare[=<baseline.csv>] [--golden=DIR] [--heldout=PATH]
+ *
+ * G-2 --compare (scripts/lib/golden_compare.php; default baseline GOLDEN_BASELINE_DEFAULT = the engine-level exam
+ *   docs/exam/golden_exam_2026-12-10.csv — compare the same level: no --texts against it): the same run, then every
+ *   certificate line that MATCHED in the baseline must still match. Exit 5 = a line went match -> not (right -> wrong),
+ *   listed (held-out orders: a count, never a code). REPORT ONLY (never an exit code): new matches, lines that were
+ *   already wrong and moved, order totals (owner 2026-12-10: «المهم الإصلاح يغير النتايج إلى الصح»). Exit 9 = SKIP: the
+ *   golden folder or the held-out list is missing (the reason is printed; the caller shows SKIP — never a silent pass).
+ *   Protected = the development lines the baseline carries (2026-12-10: 16 development orders / 61 matched lines); the
+ *   7 held-out orders are NOT protected line by line (totals only, report). An order already holding rows in the DB =
+ *   «SKIP for this order» (not a regression). --texts is refused with --compare. Worktrees: the held-out list is not
+ *   tracked → SKIP unless --heldout=PATH. Refreshing the baseline (who / when / command): scripts/lib/golden_compare.php.
+ *   No run ever writes over the default baseline (its .csv / .md, by real path) — e.g. a plain run on 2026-12-10 is
+ *   refused; pass --out=docs/exam/<new name>.md.
+ *   Writes no report file unless --out is given (and --out never overwrites the baseline). Called by tests/run_tests.ps1
+ *   before the suites (on the fresh clone) and by scripts/apply_batch.ps1 before the steps of an engine batch (a batch with recalc_all).
+ * Exit: 0 OK, 2 abort, 3 checksum changed, 4 implicit commit, 5 G-2 regression, 9 G-2 skipped (inputs missing).
  */
 
 $root = dirname(__DIR__);
 require_once $root . '/src/bootstrap.php';
+require_once $root . '/scripts/lib/golden_compare.php';
 
 use MiPro\AuditLogger;
 use MiPro\BoqPreparationService;
@@ -97,6 +115,8 @@ $golden = 'G:/My Drive/HORUS ACOS  MAQAWELONA/tests/golden';
 $out = $root . '/docs/exam/golden_exam_' . date('Y-m-d') . '.md';
 $only = null;
 $heldOutArg = null; // --heldout=PATH: the held-out list (needed in a worktree: docs/reviewer/team/held_out_proposed.csv is not tracked)
+$compare = null; // --compare[=CSV]: G-2 (scripts/lib/golden_compare.php)
+$outGiven = false;
 $texts = null; // --texts=DIR: <wo>.json = scripts/extract_pdf.py output of the package (feeds its material-list page(s) only)
 foreach (array_slice($argv ?? [], 1) as $a) {
     if (str_starts_with($a, '--golden=')) {
@@ -108,6 +128,11 @@ foreach (array_slice($argv ?? [], 1) as $a) {
             exit(2);
         }
         $out = $root . '/' . $rel;
+        $outGiven = true;
+    } elseif ($a === '--compare') {
+        $compare = $root . '/' . GOLDEN_BASELINE_DEFAULT;
+    } elseif (str_starts_with($a, '--compare=')) {
+        $compare = substr($a, 10);
     } elseif (str_starts_with($a, '--heldout=')) {
         $heldOutArg = substr($a, 10);
     } elseif (str_starts_with($a, '--texts=')) {
@@ -117,15 +142,56 @@ foreach (array_slice($argv ?? [], 1) as $a) {
     }
 }
 $csvOut = preg_replace('/\.md$/', '.csv', $out);
+// M-2: never write over a baseline (the default one in every mode — a plain run on its date would name the same file —
+// and the --compare one), by real path, its .csv or its .md
+$normPath = static fn(string $p): string => strtolower(str_replace('\\', '/', realpath($p) ?: $p));
+// (a --compare run without --out writes no file: nothing to guard)
+foreach ($compare !== null && !$outGiven ? [] : array_filter([$root . '/' . GOLDEN_BASELINE_DEFAULT, $compare !== null ? (is_file($compare) ? $compare : $root . '/' . $compare) : null]) as $bl) {
+    foreach ([$bl, (string)preg_replace('/\.csv$/', '.md', $bl)] as $blFile) {
+        if ($normPath($blFile) === $normPath((string)$csvOut) || $normPath($blFile) === $normPath($out)) {
+            fwrite(STDERR, 'ABORT: the report would overwrite the baseline ' . $blFile . " — pass --out=docs/exam/<new name>.md\n");
+            exit(2);
+        }
+    }
+}
+if ($compare !== null && $texts !== null) {
+    // L-5: the baseline is the engine level (no material-list text); a --texts run is another level
+    fwrite(STDERR, "ABORT: --texts cannot be used with --compare (the baseline is the engine level, no --texts)\n");
+    exit(2);
+}
+$baseline = null;
+if ($compare !== null) {
+    // G-2: a missing input = SKIP with the reason (exit 9), never a silent pass nor a failure
+    if (!is_dir($golden)) {
+        fwrite(STDOUT, "SKIP G-2: golden folder not found ({$golden})\n");
+        exit(9);
+    }
+    $hoProbe = $heldOutArg ?? (is_file($root . '/docs/exam/held_out.csv') ? $root . '/docs/exam/held_out.csv' : $root . '/docs/reviewer/team/held_out_proposed.csv');
+    if (!is_file($hoProbe)) {
+        fwrite(STDOUT, "SKIP G-2: held-out list not found ({$hoProbe}; pass --heldout=PATH)\n");
+        exit(9);
+    }
+    if (!is_file($compare) && is_file($root . '/' . $compare)) {
+        $compare = $root . '/' . $compare;
+    }
+    try {
+        $baseline = goldenBaselineRead($compare); // read BEFORE anything is written
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'ABORT: ' . $e->getMessage() . "\n");
+        exit(2);
+    }
+}
 
 $config = require $root . '/config/config.php';
-if ((string)($config['db']['name'] ?? '') !== EXAM_DB) {
-    fwrite(STDERR, "ABORT: the exam runs on '" . EXAM_DB . "' only (got '" . ($config['db']['name'] ?? '?') . "'). Set MIPRO_DB_NAME=" . EXAM_DB . "\n");
+// mipro_test, or a clone of it named mipro_test_<suffix> (a worktree's own copy while the main test run holds mipro_test)
+$examDb = (string)($config['db']['name'] ?? '');
+if (preg_match('/^' . EXAM_DB . '(_[a-z0-9_]+)?$/', $examDb) !== 1) {
+    fwrite(STDERR, "ABORT: the exam runs on '" . EXAM_DB . "' (or a mipro_test_<suffix> clone) only (got '" . ($config['db']['name'] ?? '?') . "'). Set MIPRO_DB_NAME=" . EXAM_DB . "\n");
     exit(2);
 }
 $pdo = Database::connect($config['db']);
-if ((string)$pdo->query('SELECT DATABASE()')->fetchColumn() !== EXAM_DB) {
-    fwrite(STDERR, "ABORT: connected DB is not " . EXAM_DB . "\n");
+if ((string)$pdo->query('SELECT DATABASE()')->fetchColumn() !== $examDb) {
+    fwrite(STDERR, "ABORT: connected DB is not " . $examDb . "\n");
     exit(2);
 }
 
@@ -192,7 +258,7 @@ $csv = [['wo', 'type', 'partition', 'code', 'status', 'exp_qty', 'got_qty', 'exp
 
 foreach ($files as $f) {
     $res = ['wo' => basename($f, '.json'), 'type' => '?', 'year' => '?', 'partition' => '?', 'error' => null, 'doubts' => [],
-            'lines' => [], 'summary' => [], 'created' => false, 'materials' => [], 'exp_total' => 0.0, 'engine_total' => null, 'stmt_total' => 0.0];
+            'lines' => [], 'summary' => [], 'created' => false, 'skipped' => null, 'materials' => [], 'exp_total' => 0.0, 'engine_total' => null, 'stmt_total' => 0.0];
     $g = json_decode((string)file_get_contents($f), true);
     if (!is_array($g) || !isset($g['order'], $g['expected_statement'])) {
         $res['error'] = 'ملف golden مش مقروء (JSON بايظ أو ناقص order / expected_statement)';
@@ -235,7 +301,8 @@ foreach ($files as $f) {
             $c = $pdo->prepare("SELECT COUNT(*) FROM `{$t}` WHERE work_order_id = :id");
             $c->execute([':id' => $id]);
             if ((int)$c->fetchColumn() > 0) {
-                throw new RuntimeException("الأمر عنده صفوف في {$t} على " . EXAM_DB . ' — اتساب (الامتحان محتاج أمر فاضي)');
+                // code 77: G-2 shows it as «SKIP for this order», never as a regression (M-3)
+                throw new RuntimeException("الأمر عنده صفوف في {$t} على " . $examDb . ' — اتساب (الامتحان محتاج أمر فاضي)', 77);
             }
         }
 
@@ -361,6 +428,9 @@ foreach ($files as $f) {
         $res['engine_total'] = round(array_sum(array_column($got, 'value')), 2);
     } catch (Throwable $e) {
         $res['error'] = $e->getMessage();
+        if ($e->getCode() === 77) {
+            $res['skipped'] = "golden order has rows in the DB ({$examDb}, a copy of mipro_golden): " . $e->getMessage() . ' → SKIP for this order';
+        }
         $frame = null;
         foreach ($e->getTrace() as $t) { // the frames inside src/ = where the engine failed, innermost first
             if (isset($t['file']) && str_contains(str_replace('\\', '/', $t['file']), '/src/')) {
@@ -373,7 +443,7 @@ foreach ($files as $f) {
         if (!$pdo->inTransaction()) {
             // the engine ended our transaction (implicit commit): what follows would stay in the DB — stop now
             fwrite(STDERR, "ABORT: the transaction was ended inside the engine on {$wo}/{$type} (implicit commit). "
-                . "Rows of this order may have stayed in " . EXAM_DB . " — check the checksum. No report written.\n");
+                . "Rows of this order may have stayed in " . $examDb . " — check the checksum. No report written.\n");
             exit(4);
         }
         $pdo->rollBack();
@@ -459,7 +529,7 @@ $parts = ['المحجوزة (held_out)' => $held, 'التطوير (development)'
 $L = [];
 $L[] = '# امتحان دقة المحرك على حزم HORUS المعتمدة — ' . date('Y-m-d H:i');
 $L[] = '';
-$L[] = '> **قراءة بس للنتيجة.** اتشغّل على `' . EXAM_DB . '`، وكل أمر جوّه transaction رجعت (rollback). ما اتكتبش حاجة في `mi_pro` ولا الحي.';
+$L[] = '> **قراءة بس للنتيجة.** اتشغّل على `' . $examDb . '`، وكل أمر جوّه transaction رجعت (rollback). ما اتكتبش حاجة في `mi_pro` ولا الحي.';
 $L[] = '> **فحص السلامة:** checksum لكل جداول القاعدة (' . count($TABLES) . ' جدول) قبل وبعد: ' . ($clean ? '**متطابق ✓**' : '**مختلف ✗ — ' . implode('، ', $changed) . '**') . '.';
 $L[] = '> **المستوى: المحرك' . ($texts === null ? '.** المدخلات صفوف (المقاطع والمواد من `order` في ملف golden)، من غير PDF ولا قارئ.' : ' + قائمة المواد.** المدخلات صفوف (المقاطع والمواد من `order` في ملف golden)، ومعاها نص صفحة قائمة المواد من PDF الحزمة (`scripts/extract_pdf.py`)، من غير قارئ تاني.') . ' والتشغيل هو نفس زرار «إعداد مقايسة» (`BoqPreparationService::buildBoq`).';
 $L[] = '> **المصدر:** `' . $golden . '` (الإجابة = بيان الشهادة المعتمدة لكل حزمة). السكريبت: `scripts/exam_golden.php`. التفاصيل بند بند (التطوير بس): `' . basename($csvOut) . '`.';
@@ -618,14 +688,25 @@ foreach ($dev as $r) {
 }
 $L[] = '';
 
-@mkdir(dirname($out), 0777, true);
-file_put_contents($out, implode("\n", $L) . "\n");
-$fh = fopen($csvOut, 'w');
-fwrite($fh, "\xEF\xBB\xBF");
-foreach ($csv as $row) {
-    fputcsv($fh, $row);
+if ($compare === null || $outGiven) {
+    @mkdir(dirname($out), 0777, true);
+    file_put_contents($out, implode("\n", $L) . "\n");
+    $fh = fopen($csvOut, 'w');
+    fwrite($fh, "\xEF\xBB\xBF");
+    foreach ($csv as $row) {
+        fputcsv($fh, $row);
+    }
+    fclose($fh);
+    fwrite(STDOUT, "\nreport: {$out}\ncsv:    {$csvOut}\n");
 }
-fclose($fh);
-
-fwrite(STDOUT, "\nreport: {$out}\ncsv:    {$csvOut}\nchecksum (" . count($TABLES) . ' tables) ' . ($clean ? 'UNCHANGED' : 'CHANGED: ' . implode(', ', $changed)) . "\n");
+fwrite(STDOUT, 'checksum (' . count($TABLES) . ' tables) ' . ($clean ? 'UNCHANGED' : 'CHANGED: ' . implode(', ', $changed)) . "\n");
+if ($baseline !== null) {
+    $cmp = goldenCompare($baseline, $results, $only !== null);
+    fwrite(STDOUT, implode("\n", goldenCompareLines($cmp, $compare)) . "\n");
+    if (!$clean) {
+        exit(3);
+    }
+    fwrite(STDOUT, $cmp['regressions'] === [] ? "G-2 OK: every baseline match still matches\n" : 'G-2 FAILED: ' . count($cmp['regressions']) . " matched line(s) no longer match\n");
+    exit($cmp['regressions'] === [] ? 0 : 5);
+}
 exit($clean ? 0 : 3);

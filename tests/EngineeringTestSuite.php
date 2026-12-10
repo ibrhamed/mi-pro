@@ -2863,6 +2863,125 @@ foreach ((array)glob($alTmp . '/*') as $alF0) {
 echo "PASS [Suite AL - Batch-1 gate review]: RN-059 §1 pre-git orders excluded + V-46, 50,000 SAR and catalog-conflict gates, approved = status / wo_versions / lifecycle, hand edit kept + V-47, rules committed apart from the money gate, backup reuse ≤ 30 min audited, the five review-tab features folded with no extra visible button.\n";
 
 // -------------------------------------------------------------------------
+// SUITE G12: the two engine-change gates (owner 2026-12-10: «لو أصلحنا خطأ فطبيعي المبلغ يزيد أو ينقص، المهم الإصلاح
+//            يغير النتايج إلى الصح»).
+//   G-1 (scripts/recalc_all.php, REPORT ONLY): every changed line of a changed order with its source_ref; a line with no
+//       source is a note / count — never an exit code, never a reason.
+//   G-2 (scripts/lib/golden_compare.php, scripts/exam_golden.php --compare): stops only when a line that MATCHED the
+//       certificate in the baseline no longer matches.
+// -------------------------------------------------------------------------
+$g1Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_g12_' . getmypid();
+@mkdir($g1Tmp, 0775, true);
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555590'")->execute();
+$g1Id = $abWoRepo->create(['wo_number' => '2026555590', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار G-1'], $abAdminId);
+$akTrench->addTrenchRow($g1Id, ['street_layer' => 'ترابي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 120, 'notes' => 'اختبار G-1']);
+$akTrench->calculateAndSyncBoq($g1Id, $abAdminId);
+// stale generated rows (as before an engine change); one of them carries the engine mark with no rule tag = no source
+$pdo->prepare("UPDATE wo_boq_items SET quantity = 0.001, contractor_line_total = ROUND(0.001 * COALESCE(contractor_unit_price, 0), 2), consultant_line_total = ROUND(0.001 * COALESCE(consultant_unit_price, 0), 2) WHERE work_order_id = :id AND source = 'rules'")->execute([':id' => $g1Id]);
+$g1NoSrc = $pdo->query("SELECT id, item_code FROM wo_boq_items WHERE work_order_id = {$g1Id} AND source = 'rules' ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$pdo->prepare('UPDATE wo_boq_items SET source_ref = :r WHERE id = :id')->execute([':r' => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF, ':id' => (int)$g1NoSrc['id']]);
+(new BoqRepository($pdo))->recalculateTotals($g1Id);
+$g1Sig0 = $aiSig();
+$g1Run1 = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=g1_gate', '--report-dir=' . $g1Tmp]);
+$g1Rep1 = (string)@file_get_contents($g1Tmp . '/recalc_g1_gate.md');
+$g1Need = $recalcNeedRows($g1Rep1);
+file_put_contents($g1Tmp . '/reasons.json', json_encode($recalcReasons($g1Need, 'سبب اختبار G-1'), JSON_UNESCAPED_UNICODE));
+$g1Run2 = $akCli('scripts/recalc_all.php', ['--dry-run', '--db=' . MIPRO_TEST_DB, '--label=g1_gate2', '--report-dir=' . $g1Tmp, '--reasons=' . $g1Tmp . '/reasons.json']);
+$g1Rep2 = (string)@file_get_contents($g1Tmp . '/recalc_g1_gate2.md');
+$g1Sig1 = $aiSig();
+$g1Sec = (string)strstr((string)strstr($g1Rep2, '## السطور اللي اتغيرت ومصدرها (G-1'), '## مستثناة (RN-059 §1)', true);
+$g1Row = preg_match('/^\| 2026555590 \(#' . $g1Id . '\) \| `' . preg_quote((string)$g1NoSrc['item_code'], '/') . '` \| 0\.001 ← [\d.]+ \| [\d,.]+ ← [\d,.]+ \| [^\n]*#' . (int)$g1NoSrc['id'] . ': اتشال — \*\*مفيش مصدر\*\*/mu', $g1Sec) === 1;
+$g1Sourced = preg_match('/^\| 2026555590 \(#' . $g1Id . '\) \|[^\n]*اتضاف — `توليد آلي بقواعد الحفريات R-/mu', $g1Sec) === 1;
+assertTrue($g1Run1['code'] === 4 && isset($g1Need['2026555590']) && !str_contains($g1Need['2026555590']['gates'], 'مصدر')
+    && $g1Run2['code'] === 0 && $g1Row && $g1Sourced
+    && preg_match('/g1_lines=(\d+) g1_no_source=(\d+)/', $g1Run2['out'], $g1Cnt) === 1 && (int)$g1Cnt[2] >= 1 && (int)$g1Cnt[1] > (int)$g1Cnt[2]
+    && str_contains($g1Rep2, '| G-1 (تقرير بس، مش بوابة)') && str_contains($g1Rep2, 'من غير مصدر: ' . $g1Cnt[2]) && $g1Sig0 === $g1Sig1,
+    'G-1 report only: the recalc report lists every changed line of 2026555590 (code, qty, contractor total before → after, row: added / removed — source_ref); the removed line with the bare engine mark is «مفيش مصدر» and counted (g1_no_source), the ±30 % gate alone asks the reason (no source gate), with the reason the run exits 0 (' . json_encode([$g1Run1['code'], $g1Run2['code'], $g1Cnt ?? null, $g1Row, $g1Sourced], JSON_UNESCAPED_UNICODE) . ')');
+
+// G-2: a crafted baseline — line A matched, B was a quantity difference, order Y matched; now A no longer matches
+require_once $root . '/scripts/lib/golden_compare.php';
+$g2Csv = $g1Tmp . '/baseline.csv';
+file_put_contents($g2Csv, "\xEF\xBB\xBF" . "wo,type,partition,code,status,exp_qty,got_qty,exp_cu,got_cu,exp_cc,got_cc,exp_value,got_value,suggested_only\n"
+    . "900001,802,development,301010213,match,10,10,69,69,8.28,8.28,690,690,0\n"
+    . "900001,802,development,301010201,qty,5,4,46,46,5.52,5.52,230,184,0\n"
+    . "900002,802,development,306010001,match,2,2,70,70,8,8,140,140,0\n");
+$g2Base = goldenBaselineRead($g2Csv);
+$g2Line = static fn(string $c, string $s, float $got, float $exp): array => ['code' => $c, 'status' => $s, 'got_v' => $got, 'exp_v' => $exp];
+$g2Same = [['wo' => '900001', 'type' => '802', 'partition' => 'development', 'error' => null, 'engine_total' => 874.0, 'exp_total' => 920.0,
+        'lines' => [$g2Line('301010213', 'match', 690, 690), $g2Line('301010201', 'qty', 184, 230)]],
+    ['wo' => '900002', 'type' => '802', 'partition' => 'development', 'error' => null, 'engine_total' => 140.0, 'exp_total' => 140.0, 'lines' => [$g2Line('306010001', 'match', 140, 140)]]];
+$g2Now = $g2Same;
+$g2Now[0]['lines'] = [$g2Line('301010213', 'qty', 621, 690), $g2Line('301010201', 'match', 230, 230)]; // A right → wrong, B wrong → right
+$g2Now[0]['engine_total'] = 851.0;
+$g2Fail = $g2Now;
+$g2Fail[1]['error'] = 'engine failed';
+$g2Fail[1]['lines'] = [];
+$g2CmpSame = goldenCompare($g2Base, $g2Same);
+$g2Cmp = goldenCompare($g2Base, $g2Now);
+$g2CmpFail = goldenCompare($g2Base, $g2Fail);
+$g2Better = $g2Same; // only the already-wrong line moves (still wrong) and the total moves: report only
+$g2Better[0]['lines'][1] = $g2Line('301010201', 'qty', 207, 230);
+$g2Better[0]['engine_total'] = 897.0;
+$g2CmpBetter = goldenCompare($g2Base, $g2Better);
+$g2Txt = implode("\n", goldenCompareLines($g2Cmp, 'baseline.csv'));
+$g2Skip = $akCli('scripts/exam_golden.php', ['--compare=' . $g2Csv, '--golden=' . $g1Tmp . '/no_such_golden']);
+assertTrue($g2CmpSame['regressions'] === [] && $g2CmpSame['baseline_matched'] === 2
+    && count($g2Cmp['regressions']) === 1 && $g2Cmp['regressions'][0]['code'] === '301010213' && $g2Cmp['regressions'][0]['now'] === 'qty'
+    && count($g2Cmp['improvements']) === 1 && $g2Cmp['improvements'][0]['code'] === '301010201'
+    && count($g2CmpFail['regressions']) === 2 && str_starts_with($g2CmpFail['regressions'][1]['now'], 'order failed')
+    && $g2CmpBetter['regressions'] === [] && count($g2CmpBetter['moved_wrong']) === 1
+    && str_contains($g2Txt, 'REGRESSION 900001/802 301010213: match -> qty') && str_contains($g2Txt, 'improved 900001/802 301010201: qty -> match')
+    && $g2Skip['code'] === 9 && str_contains($g2Skip['out'], 'SKIP G-2: golden folder not found'),
+    'G-2: a baseline line that matched and no longer matches is a regression (and every matched line of an order that fails); a new match is an improvement; an already-wrong line moving / a total moving is report only; a missing golden folder = SKIP exit 9 (' . json_encode([count($g2Cmp['regressions']), count($g2CmpFail['regressions']), $g2CmpBetter['regressions'], $g2Skip['code']], JSON_UNESCAPED_UNICODE) . ')');
+
+// G-1 «changed, same id» (scripts/lib/recalc_g1.php): a row that keeps its id but moves is «changed» with its source after;
+// an untouched row of the same code is not listed; a re-coded row counts for both codes
+require_once $root . '/scripts/lib/recalc_g1.php';
+$g1B = [10 => ['code' => '301010101', 'qty' => 5.0, 'amt' => 50.0, 'ref' => 'owner_doc:x p1 row 1'],
+    11 => ['code' => '301010101', 'qty' => 2.0, 'amt' => 20.0, 'ref' => null],
+    12 => ['code' => '301010201', 'qty' => 1.0, 'amt' => 46.0, 'ref' => 'توليد آلي بقواعد الحفريات R-04']];
+$g1A = [10 => ['code' => '301010101', 'qty' => 7.0, 'amt' => 70.0, 'ref' => null], 11 => $g1B[11],
+    12 => ['code' => '301010202', 'qty' => 1.0, 'amt' => 59.0, 'ref' => 'توليد آلي بقواعد الحفريات R-05']];
+$g1Same = recalcChangedLines($g1B, $g1A, '301010101');
+$g1Recode = recalcChangedLines($g1B, $g1A, '301010202');
+assertTrue($g1Same === [['row' => 10, 'kind' => 'changed', 'ref' => null, 'sourced' => false]]
+    && $g1Recode === [['row' => 12, 'kind' => 'changed', 'ref' => 'توليد آلي بقواعد الحفريات R-05', 'sourced' => true]]
+    && recalcHasSource('owner_doc:x') && !recalcHasSource('  ') && !recalcHasSource(TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . ' '),
+    'G-1: a line that keeps its id and moves is «changed» with its source after (none here = not sourced); the untouched row of the code is not listed; a re-coded row is «changed» under its new code (' . json_encode([$g1Same, $g1Recode], JSON_UNESCAPED_UNICODE) . ')');
+
+// G-2 CLI: a crafted golden order + a baseline that says a line matched → the engine does not produce it → exit 5;
+// --out onto the default baseline is refused in any mode; --texts with --compare is refused
+@mkdir($g1Tmp . '/golden', 0775, true);
+file_put_contents($g1Tmp . '/golden/2026555591.json', json_encode(['order' => ['wo_number' => '2026555591', 'wo_type' => '802', 'contract' => '2026', 'region' => '',
+    'segments' => [['layer' => 'ترابي', 'soil' => 'عاديه', 'length' => 10, 'lv_cables' => 1, 'mv_cables' => 0]], 'materials' => []],
+    'expected_statement' => ['301010101' => [10, 65, 7.8]]], JSON_UNESCAPED_UNICODE));
+file_put_contents($g1Tmp . '/held_out.csv', "wo_number,wo_type,decision\n");
+file_put_contents($g1Tmp . '/base5.csv', "wo,type,partition,code,status,exp_qty,got_qty,exp_cu,got_cu,exp_cc,got_cc,exp_value,got_value,suggested_only\n"
+    . "2026555591,802,development,999000001,match,1,1,10,10,1,1,10,10,0\n");
+$g2Run5 = $akCli('scripts/exam_golden.php', ['--compare=' . $g1Tmp . '/base5.csv', '--golden=' . $g1Tmp . '/golden', '--heldout=' . $g1Tmp . '/held_out.csv']);
+$g2OutBase = $akCli('scripts/exam_golden.php', ['--out=docs/exam/golden_exam_2026-12-10.md']);
+$g2Texts = $akCli('scripts/exam_golden.php', ['--compare', '--texts=' . $g1Tmp]);
+assertTrue($g2Run5['code'] === 5 && str_contains($g2Run5['out'], 'REGRESSION 2026555591/802 999000001: match -> line gone') && str_contains($g2Run5['out'], 'G-2 FAILED: 1')
+    && str_contains($g2Run5['out'], 'checksum (') && str_contains($g2Run5['out'], 'UNCHANGED')
+    && $g2OutBase['code'] === 2 && str_contains($g2OutBase['out'], 'would overwrite the baseline')
+    && $g2Texts['code'] === 2 && str_contains($g2Texts['out'], '--texts cannot be used with --compare'),
+    'G-2 CLI: a crafted regression (a baseline-matched line the engine no longer gives) exits 5 with the line named, every table unchanged; --out onto golden_exam_2026-12-10 is refused (exit 2); --texts with --compare is refused (' . json_encode([$g2Run5['code'], $g2OutBase['code'], $g2Texts['code']]) . ')');
+
+// cleanup (the test order and the test files only)
+foreach (['wo_warnings', 'wo_trench_rows', 'wo_boq_items'] as $g1Tb) {
+    $pdo->prepare("DELETE FROM {$g1Tb} WHERE work_order_id = :id")->execute([':id' => $g1Id]);
+}
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $g1Id]);
+foreach (array_merge((array)glob($g1Tmp . '/golden/*'), (array)glob($g1Tmp . '/*')) as $g1F) {
+    if (is_file((string)$g1F)) {
+        @unlink((string)$g1F);
+    }
+}
+@rmdir($g1Tmp . '/golden');
+@rmdir($g1Tmp);
+echo "PASS [Suite G12 - engine-change gates]: G-1 changed lines + source_ref in the recalc report (report only, no exit / reason), G-1 changed-same-id / re-coded lines, G-2 matched -> not matched = regression (exit 5 from the CLI), improvements / totals report only, missing golden = SKIP, the baseline never overwritten, --texts refused with --compare.\n";
+
+// -------------------------------------------------------------------------
 // SUITE AM: Batch 2 — RN-061 §5 frame markers (src/OrderFrameChecks.php: the five checks, «not run» without a source,
 //           string keys on real numeric codes — review H1), the approval gate on the server (H2: /status + every
 //           changeStatus path, amber decision POST /orders/{id}/frame-decisions → wo_decisions), M12 (materials /
