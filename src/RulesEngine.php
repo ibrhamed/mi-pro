@@ -1100,7 +1100,10 @@ final class RulesEngine
     /** audit_events.event_type of «ترويسة قالب 2026 اتراجعت» (new-employee guide, pre-export checks — coordinator 2026-12-10) */
     public const HEADER_REVIEW_EVENT = 'frame_header.reviewed';
 
-    /** wo_status_log.note of a status written by an import / script, not by a person (bulk carry-over) */
+    /** users.username of a service / system account (not a person) — the only accounts whose status note can mark a bulk carry-over */
+    private const SYSTEM_USERNAME = '/^(system|service|svc|cli|script|bot|import|migration)([_.-].*)?$/i';
+
+    /** wo_status_log.note words of an import / script (counted only when the transition has no human user) */
     private const NON_PERSON_STATUS_NOTE = '/مستورد|استيراد|ترحيل|تلقائي|migration|script|import|seed/ui';
 
     /**
@@ -1160,7 +1163,10 @@ final class RulesEngine
             ];
         } else {
             $noUser = (int)($rd['user_id'] ?? 0) <= 0 || ($rd['user_name'] ?? null) === null;
-            $scriptNote = preg_match(self::NON_PERSON_STATUS_NOTE, (string)($rd['note'] ?? '')) === 1;
+            // coordinator 2026-12-10: the note counts ONLY for a transition with no human user (none, or a system / service
+            // account); a real person's move is never labelled bulk because of its note. The same-second rule stays.
+            $systemUser = $noUser || preg_match(self::SYSTEM_USERNAME, (string)($rd['username'] ?? '')) === 1;
+            $scriptNote = $systemUser && preg_match(self::NON_PERSON_STATUS_NOTE, (string)($rd['note'] ?? '')) === 1;
             $bulk = (int)$rd['same_second'] >= 2 || $noUser || $scriptNote;
             $why = [];
             if ((int)$rd['same_second'] >= 2) { $why[] = 'نفس الثانية لـ ' . (int)$rd['same_second'] . ' أمر'; }

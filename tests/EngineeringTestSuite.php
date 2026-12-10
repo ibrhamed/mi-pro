@@ -12147,6 +12147,8 @@ $rdLog = $pdo->prepare("INSERT INTO wo_status_log (work_order_id, from_status, t
 $rdLog->execute([':wo' => $rdWoA, ':u' => $adminId, ':n' => 'اختبار', ':t' => '2001-02-03 04:05:06']);
 $rdLog->execute([':wo' => $rdWoB, ':u' => $adminId, ':n' => 'اختبار', ':t' => '2001-02-03 04:05:06']);
 $rdLog->execute([':wo' => $rdWoC, ':u' => $adminId, ':n' => 'راجعت المقايسة', ':t' => '2001-02-03 04:05:17']);
+// coordinator 2026-12-10: a person's own transition is never bulk because of its note («ترحيل» here) — only with no human user
+$rdLog->execute([':wo' => $rdWoD, ':u' => $adminId, ':n' => 'ترحيل الأمر بعد المراجعة', ':t' => '2001-02-03 04:05:29']);
 $rdAdminName = (string)$pdo->query('SELECT name FROM users WHERE id = ' . (int)$adminId)->fetchColumn();
 $rdBulk = $rdCheck($rdWoA, 'ready_date');
 $rdOne = $rdCheck($rdWoC, 'ready_date');
@@ -12156,10 +12158,11 @@ $rdPageC = hReq($baseUrl . '/orders/' . $rdWoC . '?tab=review', $rdCk);
 assertTrue(($rdBulk['status'] ?? '') === 'warning' && !empty($rdBulk['meta']['ready']['bulk']) && str_contains((string)$rdBulk['note'], 'تاريخ غير فعلي — ترحيل جماعي')
     && ($rdOne['status'] ?? '') === 'ok' && !empty($rdOne['meta']['ready']['actual']) && ($rdOne['meta']['ready']['at'] ?? '') === '2001-02-03 04:05:17'
     && ($rdOne['meta']['ready']['by'] ?? '') === $rdAdminName
+    && ($rdCheck($rdWoD, 'ready_date')['status'] ?? '') === 'ok' && !empty($rdCheck($rdWoD, 'ready_date')['meta']['ready']['actual'])
     && str_contains($rdPageA['body'], 'data-hdr-ready="bulk"') && str_contains($rdPageA['body'], 'تاريخ غير فعلي — ترحيل جماعي')
     && str_contains($rdPageC['body'], 'data-hdr-ready="actual"') && str_contains($rdPageC['body'], '2001-02-03') && str_contains($rdPageC['body'], $rdAdminName),
     'RD-3: a ready date shared by 2 orders in the same second is «تاريخ غير فعلي — ترحيل جماعي» + a warning (' . ($rdBulk['status'] ?? '?')
-    . '); a single person\'s transition shows the name and the date in step 4 and the header chip (' . json_encode($rdOne['meta']['ready'] ?? null, JSON_UNESCAPED_UNICODE) . ')');
+    . '); a single person\'s transition (even with «ترحيل» in its note) shows the name and the date in step 4 and the header chip (' . json_encode($rdOne['meta']['ready'] ?? null, JSON_UNESCAPED_UNICODE) . ')');
 // RD-4: «اتراجع» (2026 header review) — POST + CSRF + orders.edit writes ONE audit_events row with the reviewer, the warning
 // clears; a second click writes nothing; a 2021 contract order has no such item
 $rdAud = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$rdWoC} AND event_type = '" . RulesEngine::HEADER_REVIEW_EVENT . "'")->fetchColumn();
