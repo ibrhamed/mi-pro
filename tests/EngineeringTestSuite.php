@@ -12181,6 +12181,21 @@ assertTrue(($rdHr0['status'] ?? '') === 'warning' && str_contains($rdPageC['body
     && $rdCheck($rdWoD, 'header_review') === null && $rdMoney() === $rdMoney0,
     'RD-4: «اتراجع» writes one audit_events row (' . $rdAud1 . '), the warning clears (' . ($rdHr1['status'] ?? '?') . '), a second click adds nothing (' . $rdAud2
     . '), a bad CSRF writes nothing (' . $rdNoCsrf['code'] . '), 2021 orders have no item; existing totals and BOQ lines unchanged');
+// RD-4b (review of 2dec90f2, LOW 5): the review stores the frame totals it saw; when the fixture order's totals change afterwards
+// the ✓ is reset (warning + the button again) and a new «اتراجع» is recorded; a review event without totals counts as not current
+$rdHrJson = json_decode((string)$pdo->query("SELECT after_json FROM audit_events WHERE work_order_id = {$rdWoC} AND event_type = '" . RulesEngine::HEADER_REVIEW_EVENT . "' ORDER BY id DESC LIMIT 1")->fetchColumn(), true);
+$pdo->exec("UPDATE work_orders SET contractor_total = contractor_total + 1.25 WHERE id = {$rdWoC}");
+$rdHr2 = $rdCheck($rdWoC, 'header_review');
+$rdPageC3 = hReq($baseUrl . '/orders/' . $rdWoC . '?tab=review', $rdCk);
+hReq($baseUrl . '/orders/' . $rdWoC . '/header-review', $rdCk, ['_csrf_token' => $ahCsrf($rdPageC3['body'])]);
+$rdAud3 = $rdAud();
+$rdHr3 = $rdCheck($rdWoC, 'header_review');
+assertTrue(is_array($rdHrJson) && isset($rdHrJson['contractor_total'], $rdHrJson['consultant_total'])
+    && ($rdHr2['status'] ?? '') === 'warning' && !empty($rdHr2['meta']['stale']) && str_contains((string)$rdHr2['note'], 'اتغيّرت بعد المراجعة')
+    && str_contains($rdPageC3['body'], '/orders/' . $rdWoC . '/header-review') && $rdAud3 === 2 && ($rdHr3['status'] ?? '') === 'ok'
+    && !RulesEngine::headerReviewCurrent($pdo, $rdWoC, '{"reviewed":true}') && $rdMoney() === $rdMoney0,
+    'RD-4b: totals stored in the review (' . json_encode($rdHrJson) . '); a change after it resets the ✓ (' . ($rdHr2['status'] ?? '?') . ' / '
+    . ($rdHr2['note'] ?? '') . '), a new review is recorded (' . $rdAud3 . ' events) and clears it (' . ($rdHr3['status'] ?? '?') . ')');
 $pdo->exec("DELETE FROM audit_events WHERE work_order_id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {$rdWoD})");
 $pdo->exec("DELETE FROM work_orders WHERE id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {$rdWoD})");
 @unlink($rdCk);
@@ -12337,6 +12352,53 @@ assertTrue(count($chHubRepo->ops()) === 3031 && count($chHubRepo->stations()) ==
     && str_contains($chOps, 'data-hub-reference-only') && str_contains($chOps, 'data-ops-in-olap>') && str_contains($chSt, 'data-hub-reference-only')
     && str_contains($chCalcP, 'data-hub-engine-stages="23"') && str_contains($chOps, \MiPro\ContractsHubRepository::OWNER_SOURCE),
     'CH-6: ops 3,031 / stations 60 / closing stages 23 shown read-only with the source «' . \MiPro\ContractsHubRepository::OWNER_SOURCE . '»');
+// CH-7 (review of 2dec90f2, LOWs 1-4): (1) every CSV export goes through Helpers::csvSafeRow — a description «=HYPERLINK(...)» is
+// exported as «'=HYPERLINK(...)», numbers stay numbers; (2) a DB without material_item_links: /catalog, /sap, /material-links and the
+// links export answer (no 500), /material-links falls back to the seed CSV; (3) «القوائم الرسمية» shows the engine's 16 regions and
+// the price list's 20 apart, linked by identical names only; (4) the one-item 20-region export is by exact code (no «21/…» leak).
+$chCsvCode = 'ZZCSV7001';
+$pdo->prepare('DELETE FROM contract_items WHERE item_code = :c')->execute([':c' => $chCsvCode]);
+$pdo->prepare("INSERT INTO contract_items (item_code, description, unit, category, contractor_price, consultant_price, wo_types, is_active)
+    VALUES (:c, :d, 'EA', '@اختبار', -3, 0, '', 1)")->execute([':c' => $chCsvCode, ':d' => '=HYPERLINK("http://example.invalid","x")']);
+$chCsv = hReq($baseUrl . '/catalog/export?q=' . $chCsvCode, $chCk, null, [], 60)['body'];
+$pdo->prepare('DELETE FROM contract_items WHERE item_code = :c')->execute([':c' => $chCsvCode]);
+$chCsvLine = '';
+foreach (preg_split('/\R/u', $chCsv) as $chL) {
+    if (str_starts_with($chL, $chCsvCode . ',')) {
+        $chCsvLine = $chL;
+    }
+}
+$chSafe = \MiPro\Helpers::csvSafeRow(['=1+1', '+x', '-y', '@z', "\tq", -5, 2.5, '-3.00', null, 'نص']);
+$chIdx = (string)file_get_contents($root . '/public/index.php');
+$chCsvOk = str_contains($chCsvLine, '"\'=HYPERLINK(""http://example.invalid"",""x"")"') && str_contains($chCsvLine, ",'@اختبار,") && str_contains($chCsvLine, ',-3.00,')
+    && $chSafe === ["'=1+1", "'+x", "'-y", "'@z", "'\tq", '-5', '2.5', '-3.00', '', 'نص']
+    && substr_count($chIdx, 'fputcsv($hubOut, Helpers::csvSafeRow(') === 1 && substr_count($chIdx, 'fputcsv($out, Helpers::csvSafeRow([') === 2;
+$chNoLinks = [];
+$pdo->exec('RENAME TABLE material_item_links TO material_item_links_ch7');
+try {
+    foreach (['/catalog', '/sap', '/material-links', '/contracts/export?tab=links', '/contracts?tab=assemblies'] as $chP) {
+        $chR = hReq($baseUrl . $chP, $chCk, null, [], 60);
+        $chNoLinks[$chP] = $chR['code'];
+        if ($chP === '/material-links' && !str_contains($chR['body'], '023_material_links_seed.csv')) {
+            $chNoLinks[$chP] = 'no seed fallback';
+        }
+    }
+} finally {
+    $pdo->exec('RENAME TABLE material_item_links_ch7 TO material_item_links');
+}
+$chLists = hReq($baseUrl . '/contracts?tab=lists', $chCk, null, [], 60)['body'];
+$chMap = (new \MiPro\ContractsHubRepository($pdo))->engineRegionMap();
+$chRegCsv = hReq($baseUrl . '/contracts/export?tab=regions&code=201040003', $chCk, null, [], 60)['body'];
+$chRegLines = array_values(array_filter(preg_split('/\R/u', $chRegCsv), static fn(string $l): bool => $l !== '' && !str_starts_with($l, "\xEF\xBB\xBF")));
+$chCat = hReq($baseUrl . '/catalog?prices=201040003', $chCk, null, [], 60)['body'];
+assertTrue($chCsvOk && $chNoLinks === ['/catalog' => 200, '/sap' => 200, '/material-links' => 200, '/contracts/export?tab=links' => 200, '/contracts?tab=assemblies' => 200]
+    && str_contains($chLists, 'مناطق محرك الحفر (16)') && str_contains($chLists, 'مناطق قائمة الأسعار — ملف المالك v3 (20)') && str_contains($chLists, 'data-hub-region-map')
+    && count($chMap) === 16 && $chMap[0] === '1. جدة' && $chMap[4] === '' && $chMap[12] === '' && count(array_filter($chMap)) === 14
+    && $chRegLines !== [] && array_filter($chRegLines, static fn(string $l): bool => !str_starts_with($l, '201040003,')) === []
+    && str_contains($chCat, 'tab=regions&amp;code=201040003') && $chSig() === $chBefore,
+    'CH-7: CSV cells starting with = + - @ / tab are prefixed with \' (' . $chCsvLine . '), numbers untouched; no material_item_links = no 500 ('
+    . json_encode($chNoLinks) . '); engine regions 16 vs price list 20, 14 identical names linked; the one-item region export has only 201040003 ('
+    . count($chRegLines) . ' lines)');
 @unlink($chCk);
 // @@REDESIGN-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {

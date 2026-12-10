@@ -1184,7 +1184,7 @@ if ($routePath === '/contracts' && $method === 'GET') {
 }
 
 if ($routePath === '/contracts/export' && $method === 'GET') {
-    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')));
+    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')), trim((string)($_GET['code'] ?? '')));
     if ($hubExport === null) {
         http_response_code(404);
         echo 'لا يوجد تصدير لهذا التبويب';
@@ -1195,7 +1195,7 @@ if ($routePath === '/contracts/export' && $method === 'GET') {
     $hubOut = fopen('php://output', 'w');
     fwrite($hubOut, "\xEF\xBB\xBF");
     foreach ($hubExport['rows'] as $hubRow) {
-        fputcsv($hubOut, array_map(static fn($v): string => $v === null ? '' : (string)$v, $hubRow));
+        fputcsv($hubOut, Helpers::csvSafeRow($hubRow)); // formula-injection guard (one helper for every CSV export)
     }
     fclose($hubOut);
     exit;
@@ -1256,13 +1256,13 @@ if ($routePath === '/catalog/export' && $method === 'GET') {
     echo "\xEF\xBB\xBF";
     $out = fopen('php://output', 'w');
     if ($out !== false) {
-        fputcsv($out, ['كود 2026', 'كود 2021', 'الوصف', 'التصنيف', 'الوحدة', 'سعر المقاول 2026', 'سعر المقاول 2021', 'سعر الاستشاري 2026', 'سعر الاستشاري 2021', 'الحالة', 'الأنواع']);
+        fputcsv($out, Helpers::csvSafeRow(['كود 2026', 'كود 2021', 'الوصف', 'التصنيف', 'الوحدة', 'سعر المقاول 2026', 'سعر المقاول 2021', 'سعر الاستشاري 2026', 'سعر الاستشاري 2021', 'الحالة', 'الأنواع']));
         // a missing price stays blank, never 0; stored values only (a blank 2021 consultant price is derived at pricing time)
         $num = static fn($v): string => $v === null ? '' : number_format((float)$v, 2, '.', '');
         foreach ($rows as $r) {
             $st = CatalogRepository::catalogStatus($r);
             $no2026 = $st === 'cancelled' || $st === 'only2021'; // a 2021 code has no 2026 price (resolvePriceForOrder)
-            fputcsv($out, [
+            fputcsv($out, Helpers::csvSafeRow([ // formula-injection guard (one helper for every CSV export)
                 (string)$r['item_code'],
                 (string)($r['code_2021'] ?? ''),
                 (string)$r['description'],
@@ -1274,7 +1274,7 @@ if ($routePath === '/catalog/export' && $method === 'GET') {
                 $num($r['consultant_price_2021'] ?? null),
                 CatalogRepository::CATALOG_STATUSES[$st],
                 (string)($r['wo_types'] ?? ''),
-            ]);
+            ]));
         }
         fclose($out);
     }
@@ -1823,14 +1823,16 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/header-review$#', $rout
         Security::flash('info', 'مراجعة ترويسة قالب 2026 لأوامر عقد 2026 بس.');
         Helpers::redirect($back);
     }
-    $hrSeen = $pdo->prepare('SELECT COUNT(*) FROM audit_events WHERE work_order_id = :wo AND event_type = :ev');
+    // a review still valid for the current frame totals is not recorded twice; totals changed since = a new review (LOW 5)
+    $hrSeen = $pdo->prepare('SELECT after_json FROM audit_events WHERE work_order_id = :wo AND event_type = :ev ORDER BY id DESC LIMIT 1');
     $hrSeen->execute([':wo' => $orderId, ':ev' => RulesEngine::HEADER_REVIEW_EVENT]);
-    if ((int)$hrSeen->fetchColumn() > 0) {
+    $hrLast = $hrSeen->fetchColumn();
+    if ($hrLast !== false && RulesEngine::headerReviewCurrent($pdo, $orderId, (string)$hrLast)) {
         Security::flash('info', 'مراجعة الترويسة متسجّلة قبل كده.');
         Helpers::redirect($back);
     }
     $auditLogger->log($orderId, RulesEngine::HEADER_REVIEW_EVENT, (int)$currentUser['id'], Auth::role(), null,
-        ['reviewed' => true], 'المراجعة البصرية لترويسة قالب 2026 قبل التوقيع — اتراجعت');
+        ['reviewed' => true] + RulesEngine::headerReviewTotals($pdo, $orderId), 'المراجعة البصرية لترويسة قالب 2026 قبل التوقيع — اتراجعت');
     Security::flash('success', 'اتسجّلت مراجعة ترويسة قالب 2026 باسمك.');
     Helpers::redirect($back);
 }

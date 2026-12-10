@@ -234,6 +234,7 @@ final class ContractsHubRepository
     {
         $one = fn(string $sql): int => (int)$this->pdo->query($sql)->fetchColumn();
         $ref = self::ownerReference();
+        $linksLive = (new MaterialLinkRepository($this->pdo))->tableExists();
         $counts = (new CatalogRepository($this->pdo))->catalogStatusCounts();
         return [
             // the catalog statuses of main (CatalogRepository::CATALOG_STATUSES / catalogStatusCounts — one source for the
@@ -244,7 +245,9 @@ final class ContractsHubRepository
             ['key' => 'cancelled', 'label' => CatalogRepository::CATALOG_STATUSES['cancelled'], 'value' => $counts['cancelled'] ?? 0, 'source' => 'contract_items.cancelled_in_2026'],
             ['key' => 'assemblies', 'label' => 'البنود التجميعية', 'value' => count($ref['assemblies'] ?? []), 'source' => self::OWNER_SOURCE],
             ['key' => 'materials', 'label' => 'كتالوج المواد', 'value' => count($this->materialRows()), 'source' => 'references/materials_catalog.csv'],
-            ['key' => 'links', 'label' => 'روابط المواد بالبنود', 'value' => $one('SELECT COUNT(*) FROM material_item_links'), 'source' => 'material_item_links'],
+            // a DB without migration 023's table: the tile shows 0 with the seed-file source, never a 500 (review LOW 2)
+            ['key' => 'links', 'label' => 'روابط المواد بالبنود', 'value' => $linksLive ? $one('SELECT COUNT(*) FROM material_item_links') : 0,
+                'source' => $linksLive ? 'material_item_links' : 'الجدول غير موجود — database/migrations/data/023_material_links_seed.csv'],
             ['key' => 'codes', 'label' => 'أنواع الأوامر', 'value' => $one('SELECT COUNT(*) FROM olap_wo_types'), 'source' => 'olap_wo_types'],
         ];
     }
@@ -363,6 +366,9 @@ final class ContractsHubRepository
     /** material_item_links for the export (the /material-links page keeps its own view) */
     public function linkRows(): array
     {
+        if (!(new MaterialLinkRepository($this->pdo))->tableExists()) {
+            return []; // no material_item_links on this DB (review LOW 2): an empty export, not a 500
+        }
         return $this->pdo->query('SELECT material_code, material_desc, price_year, relation, item_code, item_desc, unit, price, qty_basis,
                 qty_multiplier, exclude_wo_types, status, orders_using, source FROM material_item_links ORDER BY material_code, price_year, item_code')->fetchAll();
     }
@@ -420,6 +426,7 @@ final class ContractsHubRepository
                 $tiles[] = $v;
             }
         }
+        $priceRegions = $this->regions();
         return [
             ['title' => 'حالة الأمر في OLAP', 'source' => 'olap_work_orders.wo_status', 'items' => array_values($olapStatus)],
             ['title' => 'مراحل التشغيل', 'source' => 'LifecycleRepository::OPERATIONAL_STAGES', 'items' => array_values($stages)],
@@ -429,9 +436,29 @@ final class ContractsHubRepository
             ['title' => 'نوع التربة', 'source' => 'TrenchCalcEngine::SOIL_TYPES', 'items' => array_values(TrenchCalcEngine::SOIL_TYPES)],
             ['title' => 'البلاط', 'source' => 'TrenchCalcEngine::TILE_TYPES', 'items' => $tiles],
             ['title' => 'صناديق الوصلات', 'source' => 'TrenchCalcEngine::BOX_TYPES', 'items' => array_values(TrenchCalcEngine::BOX_TYPES)],
-            ['title' => 'مناطق SEC', 'source' => 'TrenchCalcEngine::SEC_REGIONS', 'items' => array_values(TrenchCalcEngine::SEC_REGIONS)],
+            // two different region lists (review LOW 3): the engine's 16 and the owner's v3 price list (20). The engine is not
+            // changed; the mapping column links a name only when it is spelled exactly the same in both, nothing guessed.
+            ['title' => 'مناطق محرك الحفر (' . count(TrenchCalcEngine::SEC_REGIONS) . ')', 'source' => 'TrenchCalcEngine::SEC_REGIONS',
+                'items' => array_values(TrenchCalcEngine::SEC_REGIONS), 'map' => $this->engineRegionMap(),
+                'map_label' => 'نفس الاسم في قائمة الأسعار'],
+            ['title' => 'مناطق قائمة الأسعار — ملف المالك v3 (' . count($priceRegions) . ')',
+                'source' => $this->regionTableExists() ? self::REGION_TABLE : self::OWNER_REGISTERS_FILE,
+                'items' => array_map(static fn(int $no, string $n): string => $no . '. ' . $n, array_keys($priceRegions), array_values($priceRegions))],
             ['title' => 'أنواع الأوامر الشائعة', 'source' => 'Helpers::commonWoTypes', 'items' => array_values(Helpers::commonWoTypes())],
         ];
+    }
+
+    /**
+     * Engine region (TrenchCalcEngine::SEC_REGIONS) => «no. name» in the price list when the name is identical letter for
+     * letter, else '' (e.g. «مدينة الرياض» / «الرياض» and «الأحساء» / «الاحساء» stay unlinked: a spelling match is not proof).
+     *
+     * @return list<string>
+     */
+    public function engineRegionMap(): array
+    {
+        $byName = array_flip($this->regions());
+        return array_map(static fn(string $n): string => isset($byName[$n]) ? $byName[$n] . '. ' . $n : '',
+            array_values(TrenchCalcEngine::SEC_REGIONS));
     }
 
     /** one engine trench row (1 street layer / soil, no tiles) */
@@ -535,7 +562,11 @@ final class ContractsHubRepository
      *
      * @return array{name:string, rows:list<list<scalar|null>>}|null
      */
-    public function export(string $tab, string $q = ''): ?array
+    /**
+     * @param string $code exact item_code for the one-item 20-region export (review LOW 4): «201040003» must not pull in
+     *                     «21/201040003» the way the free-text $q (mb_stripos) does
+     */
+    public function export(string $tab, string $q = '', string $code = ''): ?array
     {
         switch ($tab) {
             case 'regions':
@@ -548,14 +579,17 @@ final class ContractsHubRepository
                         $byKind[(string)$r['price_kind']][(string)$r['code']][(int)$r['region_no']] = (float)$r['price'];
                     }
                     foreach ($items as $i) {
+                        if ($code !== '' && (string)$i['item_code'] !== $code) {
+                            continue; // one item: exact code only
+                        }
                         $c21 = trim((string)($i['code_2021'] ?? ''));
-                        foreach (['contractor_2026' => [(string)$i['item_code'], 'مقاول 2026'], 'consultant_2021' => [$c21, 'استشاري 2021 (بكود 2021)']] as $kind => [$code, $label]) {
-                            if ($code === '' || !isset($byKind[$kind][$code]) || !self::matches($q, (string)$i['item_code'], $c21, (string)$i['description'])) {
+                        foreach (['contractor_2026' => [(string)$i['item_code'], 'مقاول 2026'], 'consultant_2021' => [$c21, 'استشاري 2021 (بكود 2021)']] as $kind => [$rc, $label]) {
+                            if ($rc === '' || !isset($byKind[$kind][$rc]) || !self::matches($q, (string)$i['item_code'], $c21, (string)$i['description'])) {
                                 continue;
                             }
                             $line = [$i['item_code'], $c21, $i['description'], $label];
                             foreach (array_keys($regions) as $no) {
-                                $line[] = $byKind[$kind][$code][$no] ?? null;
+                                $line[] = $byKind[$kind][$rc][$no] ?? null;
                             }
                             $rows[] = $line;
                         }
@@ -599,10 +633,10 @@ final class ContractsHubRepository
                 }
                 return ['name' => 'type_codes', 'rows' => $rows];
             case 'lists':
-                $rows = [['القائمة', 'المصدر', 'القيمة']];
+                $rows = [['القائمة', 'المصدر', 'القيمة', 'الربط']];
                 foreach ($this->officialLists() as $l) {
-                    foreach ($l['items'] as $it) {
-                        $rows[] = [$l['title'], $l['source'], $it];
+                    foreach ($l['items'] as $k => $it) {
+                        $rows[] = [$l['title'], $l['source'], $it, $l['map'][$k] ?? ''];
                     }
                 }
                 return ['name' => 'official_lists', 'rows' => $rows];

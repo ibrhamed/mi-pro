@@ -181,9 +181,20 @@ case 'lists': ?>
             <div class="hub-list" data-hub-list="<?= Security::e($l['source']) ?>">
                 <h3 class="hub-list-title"><?= Security::e($l['title']) ?> <span class="hub-count num"><?= count($l['items']) ?></span></h3>
                 <p class="form-hint"><code><?= Security::e($l['source']) ?></code></p>
+                <?php if (isset($l['map'])): // the engine's regions next to the price list's, exact names only ?>
+                <table class="table table-compact" data-hub-region-map>
+                    <thead><tr><th>المحرك</th><th><?= Security::e($l['map_label']) ?></th></tr></thead>
+                    <tbody>
+                    <?php foreach ($l['items'] as $k => $it): $mapped = $l['map'][$k] ?? ''; ?>
+                        <tr><td><?= Security::e($it) ?></td><td<?= $mapped === '' ? ' class="form-hint"' : '' ?>><?= $mapped === '' ? 'مفيش اسم مطابق حرفياً' : Security::e($mapped) ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+                <?php else: ?>
                 <ul>
                     <?php foreach ($l['items'] as $it): ?><li><?= Security::e($it) ?></li><?php endforeach; ?>
                 </ul>
+                <?php endif; ?>
             </div>
         <?php endforeach; ?>
     </div>

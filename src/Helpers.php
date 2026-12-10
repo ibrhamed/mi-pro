@@ -284,6 +284,32 @@ final class Helpers
         return ['label' => 'تطابق كامل', 'class' => 'badge-approved'];
     }
 
+    /**
+     * One CSV row made safe against formula injection (review of 2dec90f2, LOW 1): a text cell that starts with = + - @ or a
+     * tab / CR gets a leading «'» so a spreadsheet shows it as text and never runs it; numbers (and numeric text such as
+     * «-3.00») are left as they are; null = ''. Used by every CSV export (/catalog/export, /contracts/export).
+     *
+     * @param array<int|string, mixed> $row
+     * @return list<string>
+     */
+    public static function csvSafeRow(array $row): array
+    {
+        $out = [];
+        foreach ($row as $v) {
+            if ($v === null) {
+                $out[] = '';
+                continue;
+            }
+            if (is_int($v) || is_float($v) || is_bool($v)) {
+                $out[] = (string)$v;
+                continue;
+            }
+            $s = (string)$v;
+            $out[] = ($s !== '' && !is_numeric($s) && strpbrk($s[0], "=+-@\t\r") !== false) ? "'" . $s : $s;
+        }
+        return $out;
+    }
+
     public static function formatMoney(float|string|null $amount): string
     {
         return number_format((float)($amount ?? 0), 2, '.', ',') . ' ر.س';

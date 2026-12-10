@@ -176,7 +176,7 @@ $pageUrl = static function (int $p) use ($search, $category, $catStatus, $region
 <section class="card" id="region-prices" data-region-prices="<?= Security::e($pricesCode) ?>">
     <div class="card-header hub-panel-head">
         <h2 class="card-title">أسعار البند <span class="num" dir="ltr"><?= Security::e($pricesCode) ?></span> في الـ 20 منطقة<?= $pricesTable !== null ? ' — ' . Security::e((string)$pricesTable['item']['description']) : '' ?></h2>
-        <?php if ($pricesTable !== null): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/contracts/export') . '?' . http_build_query(['tab' => 'regions', 'q' => $pricesCode])) ?>">تصدير CSV</a><?php endif; ?>
+        <?php if ($pricesTable !== null): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/contracts/export') . '?' . http_build_query(['tab' => 'regions', 'code' => $pricesCode])) ?>">تصدير CSV</a><?php endif; ?>
     </div>
     <p class="hub-note hub-note-warn">عرض ومقارنة بس، من <?= Security::e(\MiPro\ContractsHubRepository::OWNER_SOURCE) ?> (migration 083). <strong>التسعير في MI PRO فاضل على جدة</strong>، ومفيش أمر بيتسعّر بسعر منطقة تانية. سعر الاستشاري 2021 متربط بكود 2021 (<?= Security::e((string)($pricesTable['item']['code_2021'] ?? '—') ?: '—') ?>).</p>
     <?php if ($pricesTable === null): ?>

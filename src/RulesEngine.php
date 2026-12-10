@@ -1184,18 +1184,51 @@ final class RulesEngine
 
         // 3) visual review of the 2026 template header (2026 contract orders only)
         if (PricingService::detectPriceYear($order) === 2026) {
-            $st = $pdo->prepare('SELECT e.created_at, u.name AS user_name FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
+            $st = $pdo->prepare('SELECT e.created_at, e.after_json, u.name AS user_name FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
                 WHERE e.work_order_id = :wo AND e.event_type = :ev ORDER BY e.id DESC LIMIT 1');
             $st->execute([':wo' => $orderId, ':ev' => self::HEADER_REVIEW_EVENT]);
             $hr = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+            // review of 2dec90f2 (LOW 5): the ✓ holds only while the frame totals are the ones the reviewer saw (stored in the
+            // event); totals changed after the review (or a review recorded without totals) = review again
+            $stale = $hr !== null && !self::headerReviewCurrent($pdo, $orderId, (string)($hr['after_json'] ?? ''));
+            $reviewedBy = $hr === null ? '' : (string)($hr['user_name'] ?? '—') . ' · ' . (string)$hr['created_at'];
             $out[] = [
                 'key' => 'header_review', 'label' => 'المراجعة البصرية لترويسة قالب 2026 قبل التوقيع',
-                'status' => $hr === null ? 'warning' : 'ok',
-                'note' => $hr === null ? 'لسه ما اتسجّلتش' : 'اتراجعت: ' . (string)($hr['user_name'] ?? '—') . ' · ' . (string)$hr['created_at'],
-                'lines' => [], 'meta' => ['reviewed' => $hr],
+                'status' => $hr === null || $stale ? 'warning' : 'ok',
+                'note' => $hr === null ? 'لسه ما اتسجّلتش'
+                    : ($stale ? 'إجماليات الإطار اتغيّرت بعد المراجعة (' . $reviewedBy . ') — راجعها تاني' : 'اتراجعت: ' . $reviewedBy),
+                'lines' => [], 'meta' => ['reviewed' => $stale ? null : $hr, 'stale' => $stale],
             ];
         }
         return $out;
+    }
+
+    /**
+     * The frame totals a header review is tied to: work_orders.contractor_total / consultant_total as stored (2 decimals).
+     *
+     * @return array{contractor_total:string, consultant_total:string}
+     */
+    public static function headerReviewTotals(PDO $pdo, int $orderId): array
+    {
+        $st = $pdo->prepare('SELECT contractor_total, consultant_total FROM work_orders WHERE id = :id');
+        $st->execute([':id' => $orderId]);
+        $t = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+        return [
+            'contractor_total' => number_format((float)($t['contractor_total'] ?? 0), 2, '.', ''),
+            'consultant_total' => number_format((float)($t['consultant_total'] ?? 0), 2, '.', ''),
+        ];
+    }
+
+    /** true when a header-review event's stored totals equal the order's current frame totals */
+    public static function headerReviewCurrent(PDO $pdo, int $orderId, string $afterJson): bool
+    {
+        $seen = json_decode($afterJson, true);
+        if (!is_array($seen) || !isset($seen['contractor_total'], $seen['consultant_total'])) {
+            return false;
+        }
+        $now = self::headerReviewTotals($pdo, $orderId);
+        return number_format((float)$seen['contractor_total'], 2, '.', '') === $now['contractor_total']
+            && number_format((float)$seen['consultant_total'], 2, '.', '') === $now['consultant_total'];
     }
 
     /**
