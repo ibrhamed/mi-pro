@@ -1155,8 +1155,8 @@ if ($routePath === '/contracts' && $method === 'GET') {
             $hubData['classified'] = $hub->classify($hubCode);
             $hubData['register'] = $hub->registerStats();
             $hubCalcIn = [
-                'lv' => max(0, min(50, (int)($_GET['lv'] ?? 2))), 'mv' => max(0, min(50, (int)($_GET['mv'] ?? 0))),
-                'len' => max(0.0, min(100000.0, (float)($_GET['len'] ?? 100))),
+                'lv' => max(0, min(50, (int)CatalogRepository::parseNumber((string)($_GET['lv'] ?? '2')))), 'mv' => max(0, min(50, (int)CatalogRepository::parseNumber((string)($_GET['mv'] ?? '0')))),
+                'len' => max(0.0, min(100000.0, CatalogRepository::parseNumber((string)($_GET['len'] ?? '100')))),
                 'layer' => in_array((string)($_GET['layer'] ?? ''), \MiPro\TrenchCalcEngine::STREET_LAYERS, true) ? (string)$_GET['layer'] : \MiPro\TrenchCalcEngine::STREET_LAYERS[1],
                 'soil' => in_array((string)($_GET['soil'] ?? ''), \MiPro\TrenchCalcEngine::SOIL_TYPES, true) ? (string)$_GET['soil'] : \MiPro\TrenchCalcEngine::SOIL_TYPES[0],
                 'year' => (int)($_GET['year'] ?? 2026) === 2021 ? 2021 : 2026,

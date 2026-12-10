@@ -234,9 +234,9 @@ case 'calc':
             <div class="card-body">
                 <form method="get" action="<?= Security::e(Helpers::url('/contracts')) ?>#hub-excavation" class="hub-calc-form">
                     <input type="hidden" name="tab" value="calc">
-                    <label>كابلات منخفض<input class="input num" type="number" name="lv" min="0" max="50" value="<?= (int)$calcIn['lv'] ?>"></label>
-                    <label>كابلات متوسط<input class="input num" type="number" name="mv" min="0" max="50" value="<?= (int)$calcIn['mv'] ?>"></label>
-                    <label>الطول (م)<input class="input num" type="number" name="len" min="0" step="0.01" value="<?= Security::e($fmtQty($calcIn['len'])) ?>"></label>
+                    <label>كابلات منخفض<input class="input num" type="text" inputmode="numeric" dir="ltr" name="lv" min="0" max="50" value="<?= (int)$calcIn['lv'] ?>"></label>
+                    <label>كابلات متوسط<input class="input num" type="text" inputmode="numeric" dir="ltr" name="mv" min="0" max="50" value="<?= (int)$calcIn['mv'] ?>"></label>
+                    <label>الطول (م)<input class="input num" type="text" inputmode="decimal" dir="ltr" name="len" min="0" step="0.01" value="<?= Security::e($fmtQty($calcIn['len'])) ?>"></label>
                     <label>طبقة الشارع<select class="input" name="layer"><?php foreach (TrenchCalcEngine::STREET_LAYERS as $sl): ?><option<?= $sl === $calcIn['layer'] ? ' selected' : '' ?>><?= Security::e($sl) ?></option><?php endforeach; ?></select></label>
                     <label>التربة<select class="input" name="soil"><?php foreach (TrenchCalcEngine::SOIL_TYPES as $st): ?><option<?= $st === $calcIn['soil'] ? ' selected' : '' ?>><?= Security::e($st) ?></option><?php endforeach; ?></select></label>
                     <label>سنة الأسعار<select class="input" name="year"><option value="2026"<?= (int)$calcIn['year'] === 2026 ? ' selected' : '' ?>>2026 (جدة)</option><option value="2021"<?= (int)$calcIn['year'] === 2021 ? ' selected' : '' ?>>2021</option></select></label>
