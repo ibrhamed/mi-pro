@@ -316,6 +316,10 @@ final class SiteQuestionService
 
         $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
         $result = [];
+        // a line removed from this order does not come back (owner 2026-12-08, the rule of suggestions/apply): an unanswered
+        // question whose item a person / migration removed from the order is not asked again — the catalog add stays open.
+        // Before decision D5 this held on 74 only because the deleted sketch's permit count answered Q-01 (309010515).
+        $removedCodes = $orderId > 0 ? $this->boqRepo->rejectedSuggestionCodes($orderId) : [];
 
         foreach ($allQs as $q) {
             $wtSpec = trim((string)$q['wo_types']);
@@ -328,6 +332,9 @@ final class SiteQuestionService
 
             $qid = (string)$q['q_id'];
             $itemCode = $priceYear !== null ? self::codeForYear($q, $priceYear) : '';
+            if ($itemCode !== '' && !isset($savedAnswers[$qid]) && isset($removedCodes[BoqRepository::normCode($itemCode)])) {
+                continue;
+            }
             // has an item: in the contract's year; year unknown → in either year (stays blocking, never guessed)
             $hasItem = $priceYear !== null ? $itemCode !== ''
                 : (trim((string)$q['item_code_2021']) !== '' || trim((string)$q['item_code_2026']) !== '');

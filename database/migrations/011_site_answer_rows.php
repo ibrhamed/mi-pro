@@ -395,9 +395,8 @@ try {
 
     // ---- 2c. totals + rules on every BOQ order
     foreach ($scope as $id) {
-        $rowsT = $pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state FROM wo_boq_items WHERE work_order_id = :id');
-        $rowsT->execute([':id' => $id]);
-        $sum = CalculationEngine::summarizeBoq($rowsT->fetchAll());
+        $rowsT = (new \MiPro\BoqRepository($pdo))->rowsForTotals((int)($id));
+        $sum = CalculationEngine::summarizeBoq($rowsT);
         $st = $pdo->prepare('SELECT contractor_total, consultant_total FROM work_orders WHERE id = :id');
         $st->execute([':id' => $id]);
         $stored = $st->fetch(PDO::FETCH_ASSOC);
