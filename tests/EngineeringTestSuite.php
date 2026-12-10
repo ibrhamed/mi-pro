@@ -1401,7 +1401,7 @@ assertTrue(str_contains($oiBoqTab['body'], '/boq/reprice'), '1.11 #12 / RN-017 i
 // consultant price is never propagated, columns are read by header only, a bad price cell rejects its row.
 $oiImport = static function (string $csv) use ($baseUrl, $oiCk, $oiCsrf): array {
     $page = hReq($baseUrl . '/catalog', $oiCk);
-    $file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_cat_import_test.csv';
+    $file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_cat_import_test_' . getmypid() . '.csv';
     file_put_contents($file, $csv);
     $ch = curl_init($baseUrl . '/catalog/import');
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $oiCk, CURLOPT_COOKIEFILE => $oiCk, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true,
@@ -1568,7 +1568,8 @@ assertTrue($oiCr3['code'] === 200 && str_contains($oiCr3['body'], 'الرقم غ
     '1.11 #2: a number not in OLAP → type / contract typed by hand (the exception), nothing created yet');
 // #1 intake: the «رقم أمر العمل» field appears only after an intake whose files did not reveal the number
 $oiT1 = hReq($baseUrl . '/today', $oiCk);
-$oiTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_no_number.csv';
+// unique temp name: a fixed name collided with parallel worktree runs (m45: Permission denied on a locked mipro_no_number.csv)
+$oiTmp = tempnam(sys_get_temp_dir(), 'mipro_nn_');
 file_put_contents($oiTmp, "a,b\nx,y\n");
 $oiCh = curl_init($baseUrl . '/orders/intake');
 curl_setopt_array($oiCh, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $oiCk, CURLOPT_COOKIEFILE => $oiCk, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true,
@@ -7325,7 +7326,7 @@ assertTrue($be15eDry[0] === 0 && str_contains($be15eDry[1], 'changed=2') && $be1
 // --- BE-16 ق-1 upload: an upload on an open order reads the files and shows the auto-prepare preview — the BOQ is
 //     not built until the token is posted to /auto-prepare
 $be16Wo = $beNewOrder('2026555575', 60.0);
-$be16Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_be16.csv';
+$be16Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_be16_' . getmypid() . '.csv';
 file_put_contents($be16Tmp, "a,b\nx,y\n");
 $be16Ch = curl_init($baseUrl . '/orders/' . $be16Wo . '/documents/upload-batch');
 curl_setopt_array($be16Ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $beCk, CURLOPT_COOKIEFILE => $beCk, CURLOPT_TIMEOUT => 60, CURLOPT_POST => true,
@@ -8465,10 +8466,18 @@ assertTrue($bnClean($bn172) && $bn172S['found'] && str_contains($bn172['body'], 
     // @@REDESIGN-2026-12-10 §6.1 (order header, owner): the MI PRO total ONCE (header, data-hdr-num), the OLAP estimate
     // «تقدير أولاب» (never as a certificate); review LOW 6: the difference is engine_compare only — «—» with no certificate
     && substr_count($bn172['body'], 'data-hdr-num="contractor">' . number_format((float)$bn172S['engine_total'], 2) . '<') === 1 && !str_contains($bn172['body'], 'data-olap-engine')
-    && str_contains($bn172['body'], 'تقدير أولاب</span> <strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . '<')
-    && $bn172S['engine_compare'] === null && str_contains($bn172['body'], 'data-olap-diff>—<')
+    // @@28B-2026-12-10 (owner rule 4 «أجور أولاب 935,272 · الفرق 23%»): ONE line — the estimate is «أجور أولاب» (its tooltip
+    // says «مش شهادة») and, with no certificate, the difference is OlapRepository::compareWithEstimate (review 28b M2: the
+    // template computes nothing), shown as a whole % marked «تقديري» in the neutral style (M3: never the oh-diff warning)
+    && str_contains($bn172['body'], 'أجور أولاب</span> <strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . '<')
+    && $bn172S['engine_compare'] === null && !str_contains($bn172['body'], 'data-olap-diff>')
+    && is_array($bn172S['estimate_compare'] ?? null) && $bn172S['estimate_compare'] == \MiPro\OlapRepository::compareWithEstimate($bn172S['certificate_amount'], $bn172S['labor_cost'], $bn172S['engine_total'])
+    && abs((float)$bn172S['estimate_compare']['pct'] - round(((float)$bn172S['engine_total'] - (float)$bn172S['labor_cost']) / (float)$bn172S['labor_cost'] * 100, 2)) < 0.005
+    && str_contains($bn172['body'], '<strong class="num oh-diff-est" dir="ltr" data-olap-diff-estimate>' . number_format((float)$bn172S['estimate_compare']['pct'], 0) . '%</strong> <span class="oh-est-tag" data-olap-estimate-tag>تقديري</span>')
+    && \MiPro\OlapRepository::compareWithEstimate(1000, 900, 1200) === null && \MiPro\OlapRepository::compareWithEstimate(null, 0, 1200) === null
+    // @@28B-END
     && !str_contains($bn172['body'], 'data-olap-cert') && !str_contains($bn172['body'], 'معتمد بشهادة'),
-    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «تقدير أولاب» (never as a certificate), «—» for the difference, no «certified» tag');
+    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «أجور أولاب» (never as a certificate) and the difference on the same line = OlapRepository::compareWithEstimate (total vs the labour estimate, whole %, «تقديري», neutral style; NULL with a certificate or no estimate), no data-olap-diff, no «certified» tag');
     // @@REDESIGN-END
 $bnManual = null;
 foreach ($pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.deleted_at IS NULL AND w.operational_stage <> 'olap_header'
@@ -8661,8 +8670,8 @@ hReq($baseUrl . '/login', $blCk, ['_csrf_token' => $blCsrf($blLg['body']), 'user
 $bl3Wo801 = $blNew('2026555595', '801', '4400023690');
 $bl3Wo802 = $blWoRepo->create(['wo_number' => '2026555595', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'جدة — Suite BL'], $blAdmin);
 $blT = $blCsrf(hReq($baseUrl . '/orders/' . $bl3Wo802 . '?tab=documents', $blCk)['body']);
-$blTmpOk = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3.csv';
-$blTmpBad = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3.txt';
+$blTmpOk = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3_' . getmypid() . '.csv';
+$blTmpBad = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3_' . getmypid() . '.txt';
 file_put_contents($blTmpOk, "a,b\nx,y\n");
 file_put_contents($blTmpBad, "not an allowed type\n");
 $blPost = static function (string $url, array $fields) use ($blCk): array {
@@ -8721,7 +8730,7 @@ assertTrue($bl5Cut && in_array('301010101', array_column($bl5Ent['items'], 'code
     && $bl5Json !== false && count(array_filter($bl5Ent['items'], static fn(array $i): bool => str_starts_with((string)$i['context'], 'PKG_BOQ: '))) === 3,
     'BL-5a the package BOQ table: 3 lines read (code / unit / qty / price / total / page), the line whose total does not match dropped, the material list ignored; the items encode (cut Arabic letter scrubbed) (' . json_encode($bl5Rows) . ')');
 $bl5Wo = $blNew('2026555596', '804', '4400023690');
-$bl5Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl5.csv';
+$bl5Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl5_' . getmypid() . '.csv';
 file_put_contents($bl5Tmp, "a,b\nx,y\n");
 $bl5Doc = $blDocs->storeUpload($bl5Wo, 'sketch', ['name' => 'bl5 package.csv', 'tmp_name' => $bl5Tmp, 'size' => filesize($bl5Tmp), 'error' => UPLOAD_ERR_OK], $blAdmin);
 @unlink($bl5Tmp);
@@ -12843,6 +12852,113 @@ assertTrue($chCsvOk && $chNoLinks === ['/catalog' => 200, '/sap' => 200, '/mater
     . count($chRegLines) . ' lines)');
 @unlink($chCk);
 // @@REDESIGN-END
+// @@28B-2026-12-10 (batch 28b, owner «في حاجات المفروض تبقى وتفضل في الباك اند، المستخدم لما بيشوفها بيتلخبط» — UI only)
+// =====================================================================================================================
+// Suite 28B — the employee sees the item, quantity, price, total and plain warnings; rule codes, sha256, tiers, reader
+// stamps, «المحرك» and OLAP stay in the data and show only to the owner / developer (Helpers::canSeeTech = admin /
+// rule_owner) inside a closed «تفاصيل فنية». The employee is the «مهندس إعداد المقايسات» role (engineer).
+// What «sees» means: the page without <script> / <style>, without HTML comments and without the machine attributes
+// (data-*, value, name, id, class, href, action, for, style) — the rule code still travels in data-open-decision / hidden
+// inputs, which the decision form needs; titles, aria-labels and placeholders ARE checked (the user reads them).
+// =====================================================================================================================
+$p28Seen = static function (string $html): string {
+    $h = preg_replace(['#<script\b.*?</script>#su', '#<style\b.*?</style>#su', '#<!--.*?-->#su'], ' ', $html) ?? $html;
+    return preg_replace('/\s(?:data-[a-z0-9-]+|value|name|id|class|href|action|for|style)="[^"]*"/u', '', $h) ?? $h;
+};
+$p28Bad = ['sha256:', 'RN-0', 'K-0', 'V-4', 'D-1', 'المحرك', 'مستوى الثقة', 'OLAP', 'ما اتفحصتش', 'تفاصيل فنية'];
+// (a) the helpers: one role check, plain text, the RULE_PLAIN map, the human source names
+$p28SessWas = $_SESSION ?? null;
+$_SESSION = ['user' => ['id' => 1, 'name' => 'x', 'username' => 'x', 'role' => 'engineer']];
+$p28EngTech = \MiPro\Helpers::canSeeTech() || \MiPro\Helpers::techDetails(['القاعدة' => 'K-02']) !== '';
+$_SESSION['user']['role'] = 'admin';
+$p28OwnTech = \MiPro\Helpers::canSeeTech() && str_contains(\MiPro\Helpers::techDetails(['القاعدة' => 'K-02']), '<summary>تفاصيل فنية</summary>');
+$_SESSION['user']['role'] = 'rule_owner';
+$p28DevTech = \MiPro\Helpers::canSeeTech();
+// review 28b L7: canSeeTech() = Auth::can('rules.manage') — every other role reads the plain view
+$p28OtherTech = [];
+foreach (['reviewer', 'approver', 'finance', 'viewer'] as $p28Role) {
+    $_SESSION['user']['role'] = $p28Role;
+    if (\MiPro\Helpers::canSeeTech() || \MiPro\Helpers::userText('K-08 — السماح') !== 'السماح') {
+        $p28OtherTech[] = $p28Role;
+    }
+}
+$_SESSION = $p28SessWas ?? [];
+// review 28b L1-L4 / M4: «—» stays, only KNOWN codes go (N-1 / C-01 stay), «migration» keeps its spacing, a code-only
+// message falls back to the title, D-10 keeps its message; sources by whole token, ocr never guessed as the sketch
+$p28Fix = [
+    \MiPro\Helpers::plain('—') === '—',
+    \MiPro\Helpers::plain('كابل N-1 ولوحة C-01 وبند 301010213') === 'كابل N-1 ولوحة C-01 وبند 301010213',
+    \MiPro\Helpers::plain('اتعدل في migration 011 بعدها') === 'اتعدل في تحديث بيانات بعدها',
+    \MiPro\Helpers::plain('السماح بقى قاعدة ثابتة 5 م (2.5 م لكل طرف) — K-08') === 'السماح بقى قاعدة ثابتة 5 م (2.5 م لكل طرف)',
+    \MiPro\Helpers::ruleTitle('X-9', 'K-08') !== '' && \MiPro\Helpers::ruleMessage('K-08', 'K-08', 'السماح') === 'السماح',
+    \MiPro\Helpers::ruleMessage('D-10', 'عدد المسارات (D-10) ناقص') === 'عدد المسارات ناقص',
+    \MiPro\Helpers::sourceName('translab') === 'من مستندات الأمر' && \MiPro\Helpers::sourceName('Sapphire') === 'من مستندات الأمر' && \MiPro\Helpers::sourceName('packaged_cable') === 'من مستندات الأمر',
+    \MiPro\Helpers::sourceName('المخطط (ocr)') === 'من المخطط' && \MiPro\Helpers::sourceName('ocr') === 'من المستندات المرفقة' && \MiPro\Helpers::sourceName('ocr', 'sketch') === 'من الكروكي',
+    \MiPro\Helpers::sourceName('uds') === 'من UDS الفعلية' && \MiPro\Helpers::sourceName('sap') === 'من صرفية SAP',
+];
+// review 28b LOW-3: every quoted rule-like code in src/ (RulesEngine findings, aliases, question ids) is in knownCodes(),
+// so plain() never lets a new code through to the employee — add it to RuleRegistry or Helpers::FINDING_CODES
+$p28Src = '';
+foreach (glob($root . '/src/*.php') ?: [] as $p28F) {
+    $p28Src .= (string)file_get_contents($p28F);
+}
+preg_match_all("/'((?:[DVKSTGRQ])-\\d{1,3}[A-Z]?)'/", $p28Src, $p28Quoted);
+$p28Missing = array_values(array_diff(array_unique($p28Quoted[1]), \MiPro\Helpers::knownCodes()));
+$p28Fix[] = $p28Missing === [] && count($p28Quoted[1]) > 50;
+$p28Plain = [
+    \MiPro\Helpers::plain('الوصلات والنهايات تطابق صرفية المستودع (V-22 / V-24)'),
+    \MiPro\Helpers::plain('مرتجعات مستودع مقترحة (S-12 / V-31 — 1)'),
+    \MiPro\Helpers::plain('منها 22,270 رأس من أولاب (OLAP) بلا مقايسة بعد'),
+    \MiPro\Helpers::plain('306010004: متراجع 4,984.2 ← المحرك 607.2'),
+    \MiPro\Helpers::plain('موقف_أوامر_عمل_مقاول.xlsx sha256:89b8823c8b1d1f74'),
+];
+assertTrue(!$p28EngTech && $p28OwnTech && $p28DevTech && $p28OtherTech === [] && !in_array(false, $p28Fix, true)
+    && $p28Plain === ['الوصلات والنهايات تطابق صرفية المستودع', 'مرتجعات مستودع مقترحة (1)', 'منها 22,270 رأس من أولاب بلا مقايسة بعد', '306010004: متراجع 4,984.2 ← الحساب الآلي 607.2', 'تقرير أولاب الرسمي']
+    && \MiPro\Helpers::ruleTitle('S1-DRAWING', 'ما اتفحصتش: مفيش أعداد من المخطط') === 'ناقص: ارفع المخطط' && \MiPro\Helpers::ruleMessage('S1-DRAWING', 'x (V-22 / V-24) — القاعدة محتاجة مدخلات') === ''
+    && \MiPro\Helpers::sourceName('موقف_أوامر_عمل_مقاول.xlsx') === 'من تقرير أولاب الرسمي' && \MiPro\Helpers::sourceName('الكروكي') === 'من الكروكي'
+    && \MiPro\Helpers::plain('301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)') === '301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)',
+    '28B-1: canSeeTech = admin / rule_owner only (engineer: no «تفاصيل فنية»); plain() drops codes / sha / file names, OLAP → أولاب, «المحرك» → «الحساب الآلي», keeps item codes and numbers; S1-DRAWING → «ناقص: ارفع المخطط» with no message ('
+    . json_encode($p28Plain, JSON_UNESCAPED_UNICODE) . '; review fixes ' . json_encode($p28Fix) . ', other roles with tech ' . json_encode($p28OtherTech) . ', src codes missing from knownCodes ' . json_encode($p28Missing) . ')');
+// (b) over HTTP: /orders/172 (default, quantities, review) and /today — employee vs owner
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_28b_eng'")->execute();
+Auth::createUser($pdo, 'موظف 28B', 'qa_28b_eng', 'Eng28b#2026', 'engineer');
+$pdo->exec("UPDATE users SET must_change_password = 0 WHERE username = 'qa_28b_eng'");
+$p28EngCk = $ahLogin('qa_28b_eng', 'Eng28b#2026');
+$p28OwnCk = $ahLogin('admin', 'admin123');
+$p28Hits = [];
+$p28OwnOk = [];
+$p28Total172 = number_format((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 172')->fetchColumn(), 2);
+// review 28b L6: the employee check covers every order tab, the approve flow and the radar too (the owner check: the first four)
+$p28OwnPaths = ['/orders/172', '/orders/172?tab=quantities', '/orders/172?tab=review', '/today'];
+foreach (array_merge($p28OwnPaths, ['/orders/172?tab=boq', '/orders/172?tab=compare', '/orders/172?tab=documents', '/orders/172?tab=form155', '/orders/172?tab=log', '/orders/172?tab=materials', '/orders/172/approve-flow', '/radar', '/orders', '/contracts', '/catalog']) as $p28Path) {
+    $p28E = hReq($baseUrl . $p28Path, $p28EngCk, null, [], 90);
+    $p28O = in_array($p28Path, $p28OwnPaths, true) ? hReq($baseUrl . $p28Path, $p28OwnCk, null, [], 90) : null;
+    $p28Clean = static fn(array $r): bool => $r['code'] === 200 && preg_match('/Warning:|Fatal error|Notice:|Deprecated:|Uncaught/', $r['body']) !== 1;
+    $p28Seen1 = $p28Seen($p28E['body']);
+    $p28Hits[$p28Path] = array_values(array_filter($p28Bad, static fn(string $t): bool => str_contains($p28Seen1, $t)));
+    if (!$p28Clean($p28E) || str_contains($p28E['body'], '<!--') || str_contains($p28E['body'], 'data-tech-details')) {
+        $p28Hits[$p28Path][] = 'code ' . $p28E['code'] . ' / comments or tech box in the employee page';
+    }
+    if ($p28O !== null) {
+        $p28OwnOk[$p28Path] = $p28Clean($p28O) && str_contains($p28O['body'], 'تفاصيل فنية');
+    }
+    if ($p28Path === '/orders/172?tab=review') {
+        // rule 4: the contractor total once on the employee's page (the header), the OLAP comparison one line in the header
+        $p28TotalN = substr_count(strip_tags($p28Seen1), $p28Total172);
+        $p28OneLine = str_contains($p28E['body'], 'data-olap-estimate>') && str_contains($p28E['body'], 'data-olap-diff-estimate>') && !str_contains($p28Seen1, 'أجور أولاب المسجّلة');
+        $p28S1 = str_contains($p28Seen1, 'ناقص: ارفع المخطط') || !str_contains($p28O['body'], 'S1-DRAWING');
+    }
+}
+$p28Hits = array_filter($p28Hits);
+assertTrue($p28Hits === [] && !in_array(false, $p28OwnOk, true) && ($p28TotalN ?? 0) === 1 && ($p28OneLine ?? false) && ($p28S1 ?? false),
+    '28B-2: /orders/172 (every tab), its approve flow, /radar, /today, /orders, /contracts and /catalog as the employee show none of sha256:, RN-0, K-0, V-4, D-1, «المحرك», «مستوى الثقة», OLAP, «ما اتفحصتش», «تفاصيل فنية» (hits '
+    . json_encode($p28Hits, JSON_UNESCAPED_UNICODE) . '); the owner gets «تفاصيل فنية» on each (' . json_encode($p28OwnOk) . '); the review tab shows the contractor total once ('
+    . ($p28TotalN ?? -1) . '), the OLAP comparison as one header line, and «ناقص: ارفع المخطط» for the drawing rule that could not run');
+@unlink($p28EngCk);
+@unlink($p28OwnCk);
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_28b_eng'")->execute();
+echo "PASS [Suite 28B - plain view for the employee, «تفاصيل فنية» for the owner]: no codes / sha / tiers / reader stamps / OLAP / «المحرك» on /orders/172 and /today for the employee; the owner keeps them in a closed «تفاصيل فنية»; total once; OLAP one line.\n";
+// @@28B-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);

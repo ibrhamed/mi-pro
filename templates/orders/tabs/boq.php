@@ -27,7 +27,7 @@ $boqYearLabel = match (true) {
         <span class="form-hint">
             <?= $isLocked
                 ? 'النسخة معتمدة ومقفلة ضد التعديل المباشر.'
-                : 'اضغط على أي سطر لتعديل الكمية (Enter حفظ · Esc إلغاء) · الأرشفة/الحذف مقفول حالياً (قريباً — RN-043 §3).' ?>
+                : 'اضغط على أي سطر لتعديل الكمية (Enter حفظ · Esc إلغاء) · الأرشفة/الحذف مقفول حالياً (قريباً).' ?>
         </span>
     </div>
     <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
@@ -113,7 +113,7 @@ $boqYearLabel = match (true) {
                         </select>
                         <input class="input" type="text" name="milling_row_ids" dir="ltr" placeholder="أرقام صفوف الحفر: 12,13" style="width:180px;">
                     </div>
-                    <div class="form-hint">المحرك ما بيطلعش 306010006 أبداً؛ المقاطع دي ما بيتحسبلهاش 306010004 / 306010005 (من غير ازدواج).</div>
+                    <div class="form-hint">الحساب الآلي ما بيطلعش 306010006 أبداً؛ المقاطع دي ما بيتحسبلهاش 306010004 / 306010005 (من غير ازدواج).</div>
                 </div>
                 <div class="form-group">
                     <label class="form-label">كود بند مخصص</label>
@@ -222,11 +222,13 @@ $boqYearLabel = match (true) {
                         'rules'      => 'قاعدة',
                         'calc_excel' => 'حصر',
                         'sap'        => 'SAP',
-                        'ocr'        => 'OCR',
+                        'ocr'        => 'مستند مرفق', // batch 28b: a plain name, not «OCR» (the row names no document: never «كروكي» by guess)
                         default      => 'يدوي',
                     };
                     $vState = (string)($bi['verification_state'] ?? 'user_reviewed');
                     $provText = (string)($bi['notes'] ?: ($bi['source_ref'] ?? ('المصدر: ' . $srcTag)));
+                    // batch 28b: the employee reads the plain source / formula; the raw note + source_ref for the owner only
+                    $provPlain = Helpers::plain($provText);
                     $cellMark = $rn061Markers['boq_cells'][$itemCode] ?? null;
                     $markCls = $cellMark ? ('rn061-cell-' . $cellMark['tone']) : '';
                     ?>
@@ -249,11 +251,11 @@ $boqYearLabel = match (true) {
                         </td>
                         <td>
                             <?= Security::e((string)$bi['description']) ?>
-                            <span class="boq-src-tag no-print" data-toggle-prov="<?= Security::e($provId) ?>" title="<?= Security::e($provText) ?>" style="margin-right:0.35rem; font-size:0.68rem;">
+                            <span class="boq-src-tag no-print" data-toggle-prov="<?= Security::e($provId) ?>" title="<?= Security::e($provPlain) ?>" style="margin-right:0.35rem; font-size:0.68rem;">
                                 <?= Security::e($srcTag) ?>
                             </span>
                             <?php if ($vState === 'auto_extracted'): ?>
-                                <span class="badge badge-review no-print" style="font-size:0.66rem;" title="بانتظار التأكيد البشري (D-09)" data-unreviewed>غير مراجَع</span>
+                                <span class="badge badge-review no-print" style="font-size:0.66rem;" title="بانتظار التأكيد البشري" data-unreviewed>غير مراجَع</span>
                             <?php endif; ?>
                             <?php if ($matchMeta['label'] !== 'تطابق كامل'): ?>
                                 <span class="badge <?= Security::e($matchMeta['class']) ?> no-print" style="font-size:0.66rem;"><?= Security::e($matchMeta['label']) ?></span>
@@ -282,7 +284,8 @@ $boqYearLabel = match (true) {
                     </tr>
                     <tr id="<?= Security::e($provId) ?>" class="provenance-row no-print" style="display:none;">
                         <td colspan="<?= $isLocked ? '9' : '10' ?>" class="form-hint" style="background:#F8FAFC;">
-                            <strong>المصدر والمعادلة (<?= Security::e($srcTag) ?>):</strong> <?= Security::e($provText) ?>
+                            <strong>المصدر والمعادلة (<?= Security::e($srcTag) ?>):</strong> <?= Security::e($provPlain) ?>
+                            <?= Helpers::techDetails(['الملاحظة الأصلية' => (string)($bi['notes'] ?? ''), 'مرجع المصدر' => (string)($bi['source_ref'] ?? ''), 'المصدر' => (string)$bi['source']]) ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -356,10 +359,10 @@ $boqYearLabel = match (true) {
         <div id="boq-row-popover" class="boq-popover" role="menu" style="display:none;">
             <a href="javascript:void(0)" class="boq-pop-item" id="bpop-edit">تعديل الكمية (Enter)</a>
             <?php if (Auth::can('orders.verify')): ?>
-                <a href="javascript:void(0)" class="boq-pop-item" id="bpop-verify" style="display:none; color:var(--brand); font-weight:700;">تأكيد البند (D-09) ✓</a>
+                <a href="javascript:void(0)" class="boq-pop-item" id="bpop-verify" style="display:none; color:var(--brand); font-weight:700;">تأكيد البند ✓</a>
             <?php endif; ?>
             <a href="javascript:void(0)" class="boq-pop-item" id="bpop-prov">عرض المصدر والمعادلة</a>
-            <a href="javascript:void(0)" class="boq-pop-item" id="bpop-del" aria-disabled="true" style="color:var(--text-muted); opacity:0.8;" title="الحذف مقفول لحين تفعيل مسار الأرشفة مع السبب (RN-043 §3)">حذف / أرشفة البند <span class="badge badge-neutral" style="font-size:0.66rem; margin-right:0.25rem;">قريباً</span></a>
+            <a href="javascript:void(0)" class="boq-pop-item" id="bpop-del" aria-disabled="true" style="color:var(--text-muted); opacity:0.8;" title="الحذف مقفول لحين تفعيل مسار الأرشفة مع السبب">حذف / أرشفة البند <span class="badge badge-neutral" style="font-size:0.66rem; margin-right:0.25rem;">قريباً</span></a>
         </div>
     <?php endif; ?>
 
@@ -466,7 +469,7 @@ $boqYearLabel = match (true) {
             var code = tr.getAttribute('data-code') || '';
             if (!archiveEndpointReady) {
                 if (arcNotice) {
-                    arcNotice.textContent = 'قريباً — أرشفة/حذف البند (' + code + ') مقفولة حالياً لحين تفعيل مسار الأرشفة مع سطر السبب (RN-043 §3).';
+                    arcNotice.textContent = 'قريباً — أرشفة/حذف البند (' + code + ') مقفولة حالياً لحين تفعيل مسار الأرشفة مع سطر السبب.';
                     arcNotice.style.display = 'block';
                     arcNotice.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }
@@ -478,7 +481,7 @@ $boqYearLabel = match (true) {
             reason = reason.trim();
             if (!reason) {
                 if (arcNotice) {
-                    arcNotice.textContent = 'يجب كتابة سبب الأرشفة قبل المتابعة (RN-043 §3).';
+                    arcNotice.textContent = 'يجب كتابة سبب الأرشفة قبل المتابعة.';
                     arcNotice.style.display = 'block';
                 }
                 return;

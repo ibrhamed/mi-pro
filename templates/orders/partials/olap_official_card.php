@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use MiPro\Helpers;
 use MiPro\Security;
 
 /**
@@ -26,6 +27,11 @@ $ooCmp = is_array($oo['engine_compare'] ?? null) ? $oo['engine_compare'] : null;
 $ooStage = is_array($oo['stage'] ?? null) ? $oo['stage'] : ['label' => null, 'date' => null];
 $ooSrcTip = trim($ooText($oo['amount_source'] ?? null) . ($ooText($oo['imported_at'] ?? null) !== '' ? ' · مستورد ' . $oo['imported_at'] : '')
     . ($ooOthers !== [] ? ' · أنواع تانية بنفس الرقم: ' . implode('، ', $ooOthers) : ''));
+// batch 28b (owner 2026-12-10): the employee sees «من تقرير أولاب الرسمي»; the file names, sha256 and import stamp go to
+// «تفاصيل فنية» (owner / developer). The OLAP comparison is ONE line «أجور أولاب … · الفرق …%»: with no certificate the
+// difference is OlapRepository::compareWithEstimate (MI PRO total vs OLAP's labour estimate, marked «تقديري», neutral
+// style); with a certificate it stays OlapRepository::compareWithEngine (data-olap-diff). Nothing is computed here.
+$ooEst = is_array($oo['estimate_compare'] ?? null) ? $oo['estimate_compare'] : null;
 ?>
 <div class="oh-sec no-print" data-olap-official role="group" aria-label="الموقف الرسمي (SEC / أولاب)">
     <?php if (!$oo['found']): ?>
@@ -46,14 +52,15 @@ $ooSrcTip = trim($ooText($oo['amount_source'] ?? null) . ($ooText($oo['imported_
                             <?php if ($st['days_from_prev'] !== null): ?>
                                 <li class="olap-gap<?= $st['in_order'] ? '' : ' is-out-of-order' ?>" aria-hidden="true"><span class="num" dir="ltr"><?= Security::e(($st['days_from_prev'] > 0 ? '+' : '') . $st['days_from_prev']) ?></span> يوم</li>
                             <?php endif; ?>
-                            <li class="olap-step" data-olap-step="<?= Security::e($st['key']) ?>" title="<?= Security::e('«' . $st['header'] . '» — المصدر: ' . $st['source']) ?>">
+                            <li class="olap-step" data-olap-step="<?= Security::e($st['key']) ?>" title="<?= Security::e('«' . $st['header'] . '» — ' . Helpers::sourceName((string)$st['source'])) ?>">
                                 <span class="olap-step-label"><?= Security::e($st['label']) ?></span>
                                 <span class="olap-step-date num"><?= Security::e($st['date']) ?></span>
                             </li>
                         <?php endforeach; ?>
                     </ol>
                 <?php endif; ?>
-                <p class="oh-pop-line form-hint"><span class="oh-src" tabindex="0" title="<?= Security::e($ooSrcTip) ?>">المصدر</span>: أولاب (OLAP)</p>
+                <p class="oh-pop-line form-hint">المصدر: تقرير أولاب الرسمي<?php if ($ooOthers !== []): ?> · أنواع تانية بنفس الرقم: <span class="num"><?= Security::e(implode('، ', $ooOthers)) ?></span><?php endif; ?></p>
+                <?= Helpers::techDetails(['المصدر' => $ooSrcTip, 'مصادر التواريخ' => array_values(array_unique(array_map(static fn(array $st): string => (string)$st['source'], $oo['steps'] ?? [])))]) ?>
             </div>
         </details>
 
@@ -62,13 +69,16 @@ $ooSrcTip = trim($ooText($oo['amount_source'] ?? null) . ($ooText($oo['imported_
                 <?php if ($ooHasCert): ?>
                     أجور الشهادة (أولاب) <strong class="num" data-olap-cert><?= Security::e(number_format($ooAmount, 2)) ?></strong>
                 <?php else: ?>
-                    <span title="تكلفة الأجور التقديرية في أولاب — مش شهادة">تقدير أولاب</span> <strong class="num" data-olap-estimate><?= Security::e(number_format($ooAmount, 2)) ?></strong>
+                    <span title="تكلفة الأجور التقديرية في أولاب — مش شهادة">أجور أولاب</span> <strong class="num" data-olap-estimate><?= Security::e(number_format($ooAmount, 2)) ?></strong>
                 <?php endif; ?>
-                · <span title="إجمالي المقاول في MI PRO ناقص أجور الشهادة (أولاب)، والنسبة من الشهادة — بيتحسب على الشهادة بس">الفرق مع MI PRO</span>
                 <?php if ($ooCmp !== null): ?>
+                    · <span title="إجمالي المقاول ناقص أجور الشهادة (أولاب)، والنسبة من الشهادة">الفرق</span>
                     <strong class="num oh-diff<?= abs((float)$ooCmp['pct']) > 30 ? ' is-amber' : '' ?>" dir="ltr" data-olap-diff><?= Security::e(number_format((float)$ooCmp['diff'], 2)) ?> (<?= Security::e(number_format((float)$ooCmp['pct'], 2)) ?>%)</strong>
+                <?php elseif ($ooEst !== null): ?>
+                    · <span title="إجمالي المقاول مقارنة بأجور أولاب التقديرية (مش شهادة)">الفرق</span>
+                    <strong class="num oh-diff-est" dir="ltr" data-olap-diff-estimate><?= Security::e(number_format((float)$ooEst['pct'], 0)) ?>%</strong> <span class="oh-est-tag" data-olap-estimate-tag>تقديري</span>
                 <?php else: ?>
-                    <strong data-olap-diff>—</strong>
+                    · الفرق <strong data-olap-diff>—</strong>
                 <?php endif; ?>
             </span>
         <?php endif; ?>

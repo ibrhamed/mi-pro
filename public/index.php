@@ -381,7 +381,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     $refuse = static function (string $msg) use ($json, $back): void {
         if ($json) {
             http_response_code(409);
-            echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($msg)], JSON_UNESCAPED_UNICODE); // batch 28b: codes for the owner only
             exit;
         }
         Security::flash('error', $msg);
@@ -1437,13 +1437,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/star$#', $routePath, $m
     // header button's fetch, the same answer as Auth::requirePermission
     if (!Auth::can('orders.edit')) {
         http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'صلاحية غير كافية (orders.edit)'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => false, 'error' => Helpers::canSeeTech() ? 'صلاحية غير كافية (orders.edit)' : 'مالكش صلاحية تعديل الأمر'], JSON_UNESCAPED_UNICODE); // batch 28b
         exit;
     }
     $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($csrf)) {
         http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'CSRF invalid'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => false, 'error' => Helpers::canSeeTech() ? 'CSRF invalid' : 'انتهت الجلسة، حدّث الصفحة وحاول تاني'], JSON_UNESCAPED_UNICODE); // batch 28b
         exit;
     }
     $newStar = $woRepo->toggleStar((int)$m[1]);
@@ -1935,7 +1935,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
             $newQty = Helpers::parseUserNumber($qtyRaw, 'الكمية');
         } catch (\InvalidArgumentException $e) {
             http_response_code(400);
-            echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($e->getMessage(), 'الكمية مش مقروءة — اكتبها رقم')], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         foreach ($boqRepo->listByOrder($orderId) as $bi) {
@@ -2184,7 +2184,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
         if ($netJson) {
             http_response_code($code);
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode(['ok' => false, 'message' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'message' => Helpers::userText($msg, 'المسار ما اتحفظش — راجع تبويب المقارنة')], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         Security::flash('error', $msg);

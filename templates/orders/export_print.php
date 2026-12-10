@@ -222,7 +222,8 @@ $showIssued = (bool)($showIssued ?? false);
             <?php require __DIR__ . '/tabs/certificate.php'; ?>
         </div>
         <div class="page-break" id="rn061-print-form155">
-            <?php require __DIR__ . '/tabs/form155.php'; ?>
+            <?php $frameOfficialPrint = true; // batch 28b: the official print keeps the original 155 text (no plain())
+            require __DIR__ . '/tabs/form155.php'; ?>
         </div>
     </div>
 </body>

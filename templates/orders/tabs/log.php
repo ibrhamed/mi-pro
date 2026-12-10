@@ -15,7 +15,9 @@ $olapJob = $olapJob ?? null;
 // 1.11 (USER_INPUT_AUDIT #21/#22): fields OLAP has are shown read-only (never posted) with their source; the rest stay
 // typed and say «لا يوجد في أولاب».
 $lcOlap = LifecycleRepository::olapValues($olapJob);
-$lcSrc = ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"';
+$lcSrc = Helpers::canSeeTech() // batch 28b: file names / sha256 for the owner only; the employee reads «من تقرير أولاب الرسمي»
+    ? ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"'
+    : ' title="من تقرير أولاب الرسمي — لا يُعدل يدوياً"';
 $lcNoOlap = $olapJob !== null ? ' (لا يوجد في أولاب — يدوي)' : '';
 $lcField = static function (string $name, string $label, string $current, string $attrs = '') use ($lcOlap, $lcSrc, $lcNoOlap): string {
     if (isset($lcOlap[$name])) {
@@ -39,7 +41,7 @@ $cleanLogText = static function (?string $raw): string {
     $text = (string)preg_replace('/(?:على|on)\s+live\b/iu', 'على النظام', $text);
     $text = (string)preg_replace('/\blive\b/i', 'النظام', $text);
     $text = (string)preg_replace('/\s{2,}/u', ' ', $text);
-    return trim($text);
+    return Helpers::plain($text); // batch 28b: rule / question codes, OLAP, «المحرك» out of what the employee reads
 };
 $cleanEventLabel = static function (string $eventType): string {
     if (stripos($eventType, 'migration') !== false) {
@@ -298,10 +300,11 @@ $cleanEventLabel = static function (string $eventType): string {
                         <?php foreach ($decisions as $dec): ?>
                             <div class="log-item">
                                 <div class="log-top">
-                                    <span class="code"><?= Security::e((string)$dec['rule_code']) ?></span>
+                                    <span class="badge badge-neutral">قرار</span>
                                     <span class="log-meta">بواسطة <strong><?= Security::e((string)($dec['user_name'] ?: '—')) ?></strong> · <span class="num"><?= Security::e(Helpers::formatDateTime((string)$dec['created_at'])) ?></span></span>
                                 </div>
                                 <p class="log-note"><?= Security::e($cleanLogText((string)$dec['decision_note'])) ?></p>
+                                <?= Helpers::techDetails(['القاعدة' => (string)$dec['rule_code'], 'النص الأصلي' => (string)$dec['decision_note']]) ?>
                             </div>
                         <?php endforeach; ?>
                     </div>
@@ -353,7 +356,6 @@ $cleanEventLabel = static function (string $eventType): string {
                                 <th>الوقت</th>
                                 <th>المستخدم / الدور</th>
                                 <th>الحدث</th>
-                                <th>المحرك</th>
                                 <th>السبب / التفاصيل</th>
                             </tr>
                         </thead>
@@ -363,8 +365,7 @@ $cleanEventLabel = static function (string $eventType): string {
                                     <td class="num"><?= Security::e(Helpers::formatDateTime((string)$ae['created_at'])) ?></td>
                                     <td><?= Security::e((string)($ae['actor_name'] ?: 'النظام')) ?> <span class="form-hint">(<?= Security::e(Auth::roleLabel((string)$ae['actor_role'])) ?>)</span></td>
                                     <td><span class="code"><?= Security::e($cleanEventLabel((string)$ae['event_type'])) ?></span></td>
-                                    <td><span class="form-hint num"><?= Security::e((string)$ae['engine_version']) ?></span></td>
-                                    <td><?= Security::e($cleanLogText((string)($ae['reason'] ?? '')) ?: '—') ?></td>
+                                    <td><?= Security::e($cleanLogText((string)($ae['reason'] ?? '')) ?: '—') ?><?= Helpers::techDetails(['إصدار الحساب' => (string)$ae['engine_version'], 'النص الأصلي' => (string)($ae['reason'] ?? '')]) ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
