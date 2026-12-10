@@ -177,7 +177,27 @@ final class BoqChangeGuard
             $other[$t] = (int)$st->fetchColumn();
         }
 
-        return ['header' => $header, 'rows' => $rows, 'trench' => $trench, 'counts' => $counts, 'answers' => $answers, 'other' => $other];
+        // b21: the joint boxes «مربع اللحام» (wo_trench_boxes, migration 074) are an input of the trench engine — a box
+        // added / edited / archived from the frame is a change even when no BOQ line moves (none before 074: [])
+        $boxes = [];
+        try {
+            $st = $this->pdo->prepare('SELECT * FROM wo_trench_boxes WHERE work_order_id = :id ORDER BY id');
+            $st->execute([':id' => $woId]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $b) {
+                $boxes[(int)$b['id']] = [
+                    'street_layer' => self::str($b['street_layer'] ?? null), 'soil_type' => self::str($b['soil_type'] ?? null), 'box_type' => self::str($b['box_type'] ?? null),
+                    'width_m' => self::num($b['width_m'] ?? null, 2), 'length_m' => self::num($b['length_m'] ?? null, 2),
+                    'paved_width' => self::num($b['paved_width'] ?? null, 2), 'paved_length' => self::num($b['paved_length'] ?? null, 2),
+                    'source_ref' => self::str($b['source_ref'] ?? null), 'notes' => self::str($b['notes'] ?? null),
+                ];
+            }
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? null) !== 1146) { // table does not exist (before migration 074)
+                throw $e;
+            }
+        }
+
+        return ['header' => $header, 'rows' => $rows, 'trench' => $trench, 'counts' => $counts, 'answers' => $answers, 'other' => $other, 'boxes' => $boxes];
     }
 
     /** sha256 of the order header + its BOQ lines (no timestamps) — «the state the preview was made on» */
@@ -336,7 +356,11 @@ final class BoqChangeGuard
                 $other[$t] = ['before' => $before['other'][$t] ?? 0, 'after' => $after['other'][$t] ?? 0];
             }
         }
-        $sideChanged = $trench['changed_any'] || $counts !== [] || $answers !== [] || $headerChanges !== [] || $other !== [];
+        // b21: the joint boxes (count before → after when any box changed)
+        $bBoxes = (array)($before['boxes'] ?? []);
+        $aBoxes = (array)($after['boxes'] ?? []);
+        $boxes = $bBoxes !== $aBoxes ? ['before' => count($bBoxes), 'after' => count($aBoxes)] : [];
+        $sideChanged = $trench['changed_any'] || $counts !== [] || $answers !== [] || $headerChanges !== [] || $other !== [] || $boxes !== [];
         $boqChanged = $byCode !== [] || abs($totals['contractor_total']['delta']) >= 0.005 || abs($totals['consultant_total']['delta']) >= 0.005;
 
         return [
@@ -351,6 +375,7 @@ final class BoqChangeGuard
             'counts'      => $counts,
             'answers'     => $answers,
             'other'       => $other,
+            'boxes'       => $boxes,
             'big'         => $big,
             'human'       => $human,
             'locked'      => $locked,
@@ -382,6 +407,7 @@ final class BoqChangeGuard
             'counts'  => $diff['counts'],
             'answers' => $diff['answers'],
             'other'   => $diff['other'],
+            'boxes'   => $diff['boxes'] ?? [],
         ];
         return hash('sha256', (string)json_encode($canon, JSON_UNESCAPED_UNICODE));
     }

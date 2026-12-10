@@ -189,19 +189,20 @@ final class TrenchCalcEngine
             };
             $vol = round($e * $g * $i, 3);
             $area = round($g * $i, 2);
-            $normal = $soil === 'عاديه';
+            // b21 (review LOW): the model's text compares (A / B) through arabicKey, so «عادية» or a stray space is the same
+            $normal = self::sameArabic($soil, 'عاديه');
             $backfill = self::isBackfillSoil($soil);
-            if ($layer === 'إسفلتي رئيسي / فرعي' && $normal) {
+            if (self::sameArabic($layer, 'إسفلتي رئيسي / فرعي') && $normal) {
                 $push('301010304', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
                 $push('306010001', $area, 'R-06', "R-06 · {$tag}: إعادة سفلتة {$g} × {$i} = {$area} م2");
-            } elseif ($layer === 'إسفلتي مصان' && $normal && $k > 0 && $m > 0) {
+            } elseif (self::sameArabic($layer, 'إسفلتي مصان') && $normal && $k > 0 && $m > 0) {
                 $push('301010304', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
                 $push('306010001', $area, 'R-06', "R-06 · {$tag}: إعادة سفلتة {$g} × {$i} = {$area} م2");
                 $mill = round(max(0.0, $k * $m - $g * $i), 2);
                 $push($priceYear === 2021 ? '306010004' : '306010005', $mill, 'R-07', "R-07 · {$tag}: كشط مصان ({$k} × {$m}) − ({$g} × {$i}) = {$mill} م2");
-            } elseif ($layer === 'ترابي' && $backfill) {
+            } elseif (self::sameArabic($layer, 'ترابي') && $backfill) {
                 $push('301010301', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
-            } elseif ($layer === 'إسفلتي ممرات' && $backfill) {
+            } elseif (self::sameArabic($layer, 'إسفلتي ممرات') && $backfill) {
                 $push('301010302', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
                 if ($priceYear === 2021) {
                     $push('306020008', $area, 'R-06', "R-06 · {$tag}: إعادة إسفلت ممرات {$g} × {$i} = {$area} م2");
@@ -209,6 +210,193 @@ final class TrenchCalcEngine
             }
         }
         return $acc;
+    }
+
+    /** b21: joint box types of the official 2021 model (C35:C37 «(HT)مربع» / «(LT)مربع», boxDepth). */
+    public const BOX_TYPES = ['HT' => 'HT — جهد متوسط (عمق 0.80)', 'LT' => 'LT — جهد منخفض (عمق 0.65)'];
+
+    /** b21: the fields of a joint box the frame edits (wo_trench_boxes, migration 074) => label. */
+    public const BOX_FIELDS = [
+        'street_layer' => 'نوع الشارع',
+        'soil_type'    => 'نوع التربة',
+        'box_type'     => 'النوع',
+        'width_m'      => 'عرض المربع',
+        'length_m'     => 'طول المربع',
+        'paved_width'  => 'عرض الشارع المصان',
+        'paved_length' => 'طول الشارع المصان',
+        'source_ref'   => 'المصدر',
+    ];
+
+    /** b21: audit event of a joint box added / edited / archived from the excavation frame. */
+    public const BOX_AUDIT_EVENT = 'data.trench_box_saved';
+
+    /**
+     * b21: one joint box as typed in the frame, checked and normalised (never a default box, never a guessed value):
+     * the street layer / soil from the official lists (compared through arabicKey, stored as the list writes them), type
+     * HT / LT, width and length > 0, paved width / length ≥ 0 (a «مصان» box needs both: AT35 / BG35 need K, M > 0), and
+     * the source (source_ref) — REQUIRED (CLAUDE.md «لا تخمين في البيانات»). Throws InvalidArgumentException (Arabic).
+     *
+     * @param array<string, mixed> $data
+     * @return array{street_layer:string, soil_type:string, box_type:string, width_m:float, length_m:float, paved_width:float, paved_length:float, source_ref:string, notes:?string}
+     */
+    public static function normalizeBox(array $data): array
+    {
+        $pick = static function (string $v, array $list, string $label): string {
+            foreach ($list as $item) {
+                if (self::sameArabic($v, (string)$item)) {
+                    return (string)$item;
+                }
+            }
+            throw new \InvalidArgumentException("{$label} «{$v}» مش من القايمة الرسمية");
+        };
+        $num = static function (string $f, bool $positive) use ($data): float {
+            $label = self::BOX_FIELDS[$f];
+            $raw = trim((string)($data[$f] ?? ''));
+            if ($raw === '' && !$positive) {
+                return 0.0;
+            }
+            $v = Helpers::parseUserNumber($raw, $label);
+            if ($v === null || ($positive && $v <= 0)) {
+                throw new \InvalidArgumentException("{$label} لازم يكون رقم أكبر من صفر");
+            }
+            return round($v, 2);
+        };
+        $source = trim((string)($data['source_ref'] ?? ''));
+        if ($source === '') {
+            throw new \InvalidArgumentException('مربع اللحام محتاج مصدر (الملف + الصفحة أو الصف) — مفيش مربع من غير مصدر');
+        }
+        $type = strtoupper(trim((string)($data['box_type'] ?? '')));
+        if (!isset(self::BOX_TYPES[$type])) {
+            throw new \InvalidArgumentException('نوع مربع اللحام لازم يكون HT أو LT');
+        }
+        $box = [
+            'street_layer' => $pick(trim((string)($data['street_layer'] ?? '')), self::STREET_LAYERS, 'نوع الشارع'),
+            'soil_type'    => $pick(trim((string)($data['soil_type'] ?? '')), self::SOIL_TYPES, 'نوع التربة'),
+            'box_type'     => $type,
+            'width_m'      => $num('width_m', true),
+            'length_m'     => $num('length_m', true),
+            'paved_width'  => $num('paved_width', false),
+            'paved_length' => $num('paved_length', false),
+            'source_ref'   => Helpers::strSub($source, 0, 500),
+            'notes'        => trim((string)($data['notes'] ?? '')) !== '' ? Helpers::strSub(trim((string)$data['notes']), 0, 300) : null,
+        ];
+        if (self::sameArabic($box['street_layer'], 'إسفلتي مصان') && ($box['paved_width'] <= 0 || $box['paved_length'] <= 0)) {
+            throw new \InvalidArgumentException('مربع على شارع مصان محتاج عرض وطول الشارع المصان (من المصدر)');
+        }
+        return $box;
+    }
+
+    /** b21: a new joint box on the order (normalizeBox first); returns its id. */
+    public function addTrenchBox(int $workOrderId, array $data): int
+    {
+        $b = self::normalizeBox($data);
+        $this->pdo->prepare('INSERT INTO wo_trench_boxes (work_order_id, street_layer, soil_type, box_type, width_m, length_m, paved_width, paved_length, source_ref, notes)
+            VALUES (:wo, :layer, :soil, :type, :w, :l, :pw, :pl, :ref, :notes)')
+            ->execute([':wo' => $workOrderId, ':layer' => $b['street_layer'], ':soil' => $b['soil_type'], ':type' => $b['box_type'], ':w' => $b['width_m'],
+                ':l' => $b['length_m'], ':pw' => $b['paved_width'], ':pl' => $b['paved_length'], ':ref' => $b['source_ref'], ':notes' => $b['notes']]);
+        return (int)$this->pdo->lastInsertId();
+    }
+
+    /**
+     * b21: edits one joint box of the order (normalizeBox; the notes are kept unless posted). Returns the fields that
+     * changed, before / after ([] = nothing changed); InvalidArgumentException when the box is not on the order.
+     *
+     * @return array{before: array<string, mixed>, after: array<string, mixed>}
+     */
+    public function updateTrenchBox(int $workOrderId, int $boxId, array $data): array
+    {
+        $cur = null;
+        foreach ($this->listTrenchBoxes($workOrderId) as $bx) {
+            if ((int)$bx['id'] === $boxId) {
+                $cur = $bx;
+            }
+        }
+        if ($cur === null) {
+            throw new \InvalidArgumentException('مربع اللحام مش موجود على الأمر ده (ممكن يكون اتأرشف)');
+        }
+        $b = self::normalizeBox($data + ['notes' => (string)($cur['notes'] ?? '')]);
+        $before = [];
+        $after = [];
+        foreach ($b as $f => $v) {
+            $old = $cur[$f] ?? null;
+            $same = is_float($v) ? abs((float)$old - $v) < 0.005 : (string)($old ?? '') === (string)($v ?? '');
+            if (!$same) {
+                $before[$f] = $old;
+                $after[$f] = $v;
+            }
+        }
+        if ($after !== []) {
+            $this->pdo->prepare('UPDATE wo_trench_boxes SET street_layer = :layer, soil_type = :soil, box_type = :type, width_m = :w, length_m = :l,
+                    paved_width = :pw, paved_length = :pl, source_ref = :ref, notes = :notes WHERE id = :id AND work_order_id = :wo')
+                ->execute([':layer' => $b['street_layer'], ':soil' => $b['soil_type'], ':type' => $b['box_type'], ':w' => $b['width_m'], ':l' => $b['length_m'],
+                    ':pw' => $b['paved_width'], ':pl' => $b['paved_length'], ':ref' => $b['source_ref'], ':notes' => $b['notes'], ':id' => $boxId, ':wo' => $workOrderId]);
+        }
+        return ['before' => $before, 'after' => $after];
+    }
+
+    /**
+     * b21: a joint box removed from the order = ARCHIVED (RowArchive → wo_trench_boxes_archive, migration 076), never a
+     * raw delete; no archive table → nothing removed. Returns the archived box, null when it is not on the order.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function archiveTrenchBox(int $workOrderId, int $boxId, string $reason, ?int $userId = null, ?string $migration = null): ?array
+    {
+        $archiver = new RowArchive($this->pdo);
+        $archiver->requireReady('wo_trench_boxes');
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $row = $archiver->archive('wo_trench_boxes', $boxId, $workOrderId, $reason, $userId, $migration);
+            if ($row !== null) {
+                $del = $this->pdo->prepare('DELETE FROM wo_trench_boxes WHERE id = :id AND work_order_id = :wo');
+                $del->execute([':id' => $boxId, ':wo' => $workOrderId]);
+                if ($del->rowCount() !== 1) {
+                    throw new \RuntimeException("مربع اللحام #{$boxId} ما اتشالش بعد أرشفته: العملية اترجعت.");
+                }
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $row;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * b21 (display only, nothing written): per joint box its model cells — depth E, paved total K × M («الإجمالي للشارع
+     * المصان») — and, for every item a box adds to, the order's quantity split into «from the trench rows» + «from the
+     * boxes» = the total calculateAndSyncBoq writes (the rows as it reads them: dedupeAutoRows, the order's price year).
+     * So the print shows 21,773.35 as 21,752.10 (rows) + 21.25 (box).
+     *
+     * @param list<array<string, mixed>> $trenchRows
+     * @param list<array<string, mixed>> $boxes
+     * @return array{boxes: list<array<string, mixed>>, items: array<string, array{rows:float, boxes:float, total:float}>}
+     */
+    public static function boxBreakdown(array $trenchRows, array $boxes, int $priceYear): array
+    {
+        $out = [];
+        foreach (array_values($boxes) as $b) {
+            $out[] = $b + [
+                'depth'       => self::boxDepth((string)($b['box_type'] ?? '')),
+                'paved_total' => round((float)($b['paved_width'] ?? 0) * (float)($b['paved_length'] ?? 0), 2),
+            ];
+        }
+        $rowsAcc = self::accumulate(self::dedupeAutoRows($trenchRows)['rows'], $priceYear);
+        $boxAcc = self::accumulateBoxes($boxes, $priceYear);
+        $items = [];
+        foreach ($boxAcc as $code => $info) {
+            $r = round((float)($rowsAcc[$code]['qty'] ?? 0.0), 3);
+            $items[(string)$code] = ['rows' => $r, 'boxes' => round((float)$info['qty'], 3), 'total' => round($r + (float)$info['qty'], 3)];
+        }
+        ksort($items);
+        return ['boxes' => $out, 'items' => $items];
     }
 
     /**
@@ -508,6 +696,33 @@ final class TrenchCalcEngine
     private static function arabicKey(string $v): string
     {
         return str_replace('ة', 'ه', (string)preg_replace('/\s+/u', ' ', trim($v)));
+    }
+
+    /**
+     * b21: the reference citation of a generated BOQ row — « [المرجع: …]» (written by migrations 073 / 074: the signed
+     * statement's S/N and the source rows), the first one in the notes, with its leading space; null when there is none.
+     */
+    public static function referenceMarker(string $notes): ?string
+    {
+        return preg_match('/\[المرجع: [^\[\]]*\]/u', $notes, $m) === 1 ? ' ' . $m[0] : null;
+    }
+
+    /**
+     * b21: the engine's notes with the reference citation appended (notes are VARCHAR(500): the calculation text is
+     * shortened, never the citation — the same cut as 073 / 074 made). No citation, or one already there = unchanged.
+     */
+    public static function withReferenceMarker(string $notes, ?string $marker): string
+    {
+        if ($marker === null || $marker === '' || str_contains($notes, trim($marker))) {
+            return $notes;
+        }
+        return mb_substr($notes, 0, max(0, 500 - mb_strlen($marker))) . $marker;
+    }
+
+    /** b21 (review LOW of b173): two Arabic labels are the same after arabicKey (ة = ه, spaces) — «عادية» = «عاديه». */
+    public static function sameArabic(string $a, string $b): bool
+    {
+        return self::arabicKey($a) === self::arabicKey($b);
     }
 
     /** ق-ط: the row's layer is tile (A9 = "بلاط"). */
@@ -1352,6 +1567,16 @@ final class TrenchCalcEngine
             foreach ($oldRows as $old) {
                 $oldSources[(int)$old['id']] = $this->rowSource($workOrderId, $old, $order);
             }
+            // b21: the reference citation «[المرجع: …]» a migration wrote at the end of a generated row's notes (074 on #173:
+            // the signed statement's S/N + the p5 rows / joint box) is not the engine's to drop — the regenerated row of the
+            // same item carries it again (referenceMarker / withReferenceMarker). A row without one: nothing changes.
+            $refMarkers = [];
+            foreach ($oldRows as $old) {
+                $mk = self::referenceMarker((string)($old['notes'] ?? ''));
+                if ($mk !== null && !isset($refMarkers[(string)$old['item_code']])) {
+                    $refMarkers[(string)$old['item_code']] = $mk;
+                }
+            }
             $carried = [];
             $notCarried = [];
             // RN-043 §3: every replaced row archived (archiveItems → archiveItem) + one data.row_archived event with the
@@ -1400,7 +1625,8 @@ final class TrenchCalcEngine
                     'consultant_unit_price' => $resolved['consultant_price'],
                     'source'                => 'rules',
                     'source_ref'            => self::TRENCH_ROWS_SOURCE_REF . ' ' . $ruleTag,
-                    'notes'                 => "[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
+                    'notes'                 => self::withReferenceMarker("[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
+                        $refMarkers[(string)$resolved['target_code']] ?? null),
                 ], $userId);
                 $this->boqRepo->setDerivedFrom($workOrderId, $newId, self::derivedFromJson($info, $rowsById, $priceYear));
                 $generated++;

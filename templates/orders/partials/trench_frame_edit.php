@@ -20,6 +20,8 @@ use MiPro\TrenchCalcEngine;
  * @var array<int, array<string, true>> $trenchEdited cells a user corrected, per row id
  * @var array<int, array<string, mixed>> $boqItems the order's BOQ — read only, for the micro-trench lengths (301020001/2)
  * @var bool $trenchCurbs wo_trench_rows has the curbs flag (migration 045) — else the «بردورات» cells stay empty
+ * @var list<array<string, mixed>> $trenchBoxes b21: the order's joint boxes «مربع اللحام» (wo_trench_boxes, migration 074) —
+ *      shown under the totals, added / edited / archived through POST /orders/{id}/trench/box (op = add / edit / archive)
  */
 $tfEdit = !$isLocked && Auth::can('orders.edit');
 $tfCurbs = (bool)($trenchCurbs ?? false);
@@ -159,6 +161,37 @@ $tfTotals = TrenchCalcEngine::formTotals($tfGroups);
 $tfOut = TrenchCalcEngine::excludedSummary($tfById);
 $tfExcluded = $tfOut['ids'];
 $tfSumLen = $tfTotals['length_m'];
+
+// b21: the joint boxes — the cells of the official model rows 33–37 (depth from the type, TrenchCalcEngine::boxDepth; the
+// paved total K × M), and one form per box (edit) + the archive form + the add form. Nothing is computed here but K × M.
+$tfBoxes = array_values($trenchBoxes ?? []);
+$tfBoxForm = static function (string $op, ?array $bx) use ($orderId, $tfListLayer, $tfListSoil, $tfNum): string {
+    $v = static fn(string $f): string => (string)($bx[$f] ?? '');
+    $sel = static function (string $name, array $list, string $cur, string $label): string {
+        $h = '<label class="tf-box-f"><span>' . Security::e($label) . '</span><select name="' . $name . '" class="input input-compact" required>';
+        if ($cur === '') {
+            $h .= '<option value="" selected>—</option>';
+        }
+        foreach ($list as $val => $text) {
+            $h .= '<option value="' . Security::e((string)$val) . '"' . ((string)$val === $cur ? ' selected' : '') . '>' . Security::e((string)$text) . '</option>';
+        }
+        return $h . '</select></label>';
+    };
+    $inp = static fn(string $name, string $cur, string $label, bool $req, string $dir = 'ltr', string $size = ''): string =>
+        '<label class="tf-box-f"><span>' . Security::e($label) . '</span><input type="text" name="' . $name . '" class="input input-compact" dir="' . $dir . '"'
+        . ($dir === 'ltr' ? ' inputmode="decimal"' : '') . ($size !== '' ? ' size="' . $size . '"' : '') . ' value="' . Security::e($cur) . '"' . ($req ? ' required' : '') . '></label>';
+    return '<form method="post" class="tf-box-form" action="' . Security::e(Helpers::url('/orders/' . $orderId . '/trench/box')) . '">' . Security::csrfField()
+        . '<input type="hidden" name="op" value="' . $op . '">' . ($bx !== null ? '<input type="hidden" name="box_id" value="' . (int)$bx['id'] . '">' : '')
+        . $sel('street_layer', $tfListLayer, $v('street_layer'), TrenchCalcEngine::BOX_FIELDS['street_layer'])
+        . $sel('soil_type', $tfListSoil, $v('soil_type'), TrenchCalcEngine::BOX_FIELDS['soil_type'])
+        . $sel('box_type', TrenchCalcEngine::BOX_TYPES, $v('box_type'), TrenchCalcEngine::BOX_FIELDS['box_type'])
+        . $inp('width_m', $bx !== null ? $tfNum($bx['width_m']) : '', TrenchCalcEngine::BOX_FIELDS['width_m'], true)
+        . $inp('length_m', $bx !== null ? $tfNum($bx['length_m']) : '', TrenchCalcEngine::BOX_FIELDS['length_m'], true)
+        . $inp('paved_width', $bx !== null ? $tfNum($bx['paved_width']) : '', TrenchCalcEngine::BOX_FIELDS['paved_width'], false)
+        . $inp('paved_length', $bx !== null ? $tfNum($bx['paved_length']) : '', TrenchCalcEngine::BOX_FIELDS['paved_length'], false)
+        . $inp('source_ref', $v('source_ref'), TrenchCalcEngine::BOX_FIELDS['source_ref'] . ' (إجباري: الملف + الصفحة)', true, 'auto', '40')
+        . '<button type="submit" class="btn btn-secondary btn-sm">' . ($op === 'add' ? '+ أضف المربع' : 'احفظ المربع') . '</button></form>';
+};
 ?>
 <?php if ($tfEdit): ?>
     <form method="post" id="trench-add-form" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/add')) ?>"><?= Security::csrfField() ?></form>
@@ -289,8 +322,9 @@ $tfSumLen = $tfTotals['length_m'];
                 <?php $tfMicroFirst = false; ?>
             <?php endforeach; ?>
 
-            <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3 / M4: بدون بيانات ثابتة) — no data is stored yet: opens on «+ مربع لحام» -->
-            <tr class="rn061-excav-subhead" data-parent="weld" hidden>
+            <!-- أبعاد مربع اللحام وأبعاد الشارع المصان (RN-061 §3 / M4: بدون بيانات ثابتة) — b21: the order's boxes from
+                 wo_trench_boxes (each with its source), shown when there are any; the add form opens on «+ مربع لحام» -->
+            <tr class="rn061-excav-subhead" id="tf-boxes"<?= $tfBoxes === [] ? ' data-parent="weld" hidden' : '' ?>>
                 <td>نوع الشارع</td>
                 <td>نوع التربة</td>
                 <td>النوع</td>
@@ -301,9 +335,50 @@ $tfSumLen = $tfTotals['length_m'];
                 <td colspan="2">أبعاد الشارع المصان</td>
                 <td colspan="2">الإجمالي للشارع المصان</td>
             </tr>
-            <tr data-parent="weld" hidden>
-                <td colspan="12" class="form-hint" style="padding:0.55rem;">— لا توجد بيانات مربع لحام مسجّلة —</td>
-            </tr>
+            <?php foreach ($tfBoxes as $bi => $bx): ?>
+                <?php
+                $bxW = (float)$bx['width_m'];
+                $bxL = (float)$bx['length_m'];
+                $bxK = (float)$bx['paved_width'];
+                $bxM = (float)$bx['paved_length'];
+                ?>
+                <tr class="tf-box-row" data-box="<?= (int)$bx['id'] ?>">
+                    <td><?= Security::e((string)$bx['street_layer']) ?></td>
+                    <td><?= Security::e((string)$bx['soil_type']) ?></td>
+                    <td class="num"><?= Security::e((string)$bx['box_type']) ?></td>
+                    <td class="num"><?= Security::e(number_format(TrenchCalcEngine::boxDepth((string)$bx['box_type']), 2)) ?></td>
+                    <td class="num"><?= Security::e($tfNum($bxW)) ?></td>
+                    <td class="num"><?= Security::e($tfNum($bxL)) ?></td>
+                    <td colspan="2" class="num" dir="ltr"><?= Security::e($tfNum($bxW) . ' × ' . $tfNum($bxL)) ?></td>
+                    <td colspan="2" class="num" dir="ltr"><?= $bxK > 0 || $bxM > 0 ? Security::e($tfNum($bxK) . ' × ' . $tfNum($bxM)) : '' ?></td>
+                    <td colspan="2" class="num"><?= $bxK > 0 && $bxM > 0 ? Security::e(number_format(round($bxK * $bxM, 2), 2)) : '' ?></td>
+                </tr>
+                <tr class="tf-meta no-print">
+                    <td colspan="12">
+                        <div class="tf-meta-line"><span class="num">مربع <?= (int)$bi + 1 ?></span>
+                            <span class="form-hint">المصدر: <?= Security::e((string)($bx['source_ref'] ?? '')) ?><?= trim((string)($bx['notes'] ?? '')) !== '' ? Security::e(' · ' . $bx['notes']) : '' ?></span>
+                            <?php if ($tfEdit): ?>
+                                <details class="row-del"><summary class="btn btn-secondary btn-sm">تعديل…</summary><?= $tfBoxForm('edit', $bx) ?></details>
+                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/box')) ?>"><?= Security::csrfField() ?>
+                                    <input type="hidden" name="op" value="archive"><input type="hidden" name="box_id" value="<?= (int)$bx['id'] ?>">
+                                    <details class="row-del"><summary class="btn btn-danger-outline btn-sm">حذف…</summary>
+                                        <input type="text" name="reason" maxlength="500" class="input input-compact" placeholder="سبب الحذف (اختياري)" aria-label="سبب الحذف (اختياري)">
+                                        <button type="submit" class="btn btn-danger-outline btn-sm">أرشِف المربع</button></details></form>
+                            <?php endif; ?>
+                        </div>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if ($tfBoxes === []): ?>
+                <tr data-parent="weld" hidden>
+                    <td colspan="12" class="form-hint" style="padding:0.55rem;">— لا توجد بيانات مربع لحام مسجّلة —</td>
+                </tr>
+            <?php endif; ?>
+            <?php if ($tfEdit): ?>
+                <tr class="tf-add no-print" data-parent="weld" hidden>
+                    <td colspan="12" class="tf-section"><strong>مربع لحام جديد</strong> <span class="form-hint">(من مصدر بس — العمق من النوع: HT 0.80 / LT 0.65؛ مربع على شارع مصان محتاج عرض وطول الشارع المصان)</span><?= $tfBoxForm('add', null) ?></td>
+                </tr>
+            <?php endif; ?>
         </tbody>
     </table>
 </div>

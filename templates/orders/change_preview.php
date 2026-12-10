@@ -145,7 +145,7 @@ $renderCodes = static function (array $byCode) use ($kindLabel, $fmt, $fmtQ, $si
 
 <?php
 $tr = $diff['trench'];
-$hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !== [] || $diff['header'] !== [] || $diff['other'] !== [];
+$hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !== [] || $diff['header'] !== [] || $diff['other'] !== [] || ($diff['boxes'] ?? []) !== [];
 ?>
 <?php if ($hasOther): ?>
 <section class="card">
@@ -180,6 +180,11 @@ $hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !==
                 <?php foreach ($diff['header'] as $f => $v): ?>
                     <span class="badge badge-neutral"><?= Security::e($headerLabels[$f] ?? $f) ?>: <?= Security::e((string)($v['before'] ?? '—')) ?> ← <?= Security::e((string)($v['after'] ?? '—')) ?></span>
                 <?php endforeach; ?>
+            </p>
+        <?php endif; ?>
+        <?php if (($diff['boxes'] ?? []) !== []): ?>
+            <p><strong>مربعات اللحام:</strong>
+                <span class="badge badge-neutral">اتغيرت — العدد <?= Security::e((int)$diff['boxes']['before']) ?> ← <?= Security::e((int)$diff['boxes']['after']) ?></span>
             </p>
         <?php endif; ?>
         <?php if ($diff['other'] !== []): ?>
