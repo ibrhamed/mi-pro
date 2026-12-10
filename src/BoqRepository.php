@@ -57,6 +57,7 @@ final class BoqRepository
     public function addItem(int $workOrderId, array $data, int $userId): int
     {
         $qty = round((float)$data['quantity'], 3);
+        $catalogCode = null; // the 2026 catalog code of the line (when it resolves in the order's catalog)
 
         // البنود تُستمد تلقائياً من كتالوج عقد الأمر (الكود الصحيح لسنة العقد + الوصف والوحدة الرسميين)
         if (($data['price_source'] ?? '') !== 'external_supplier') {
@@ -67,6 +68,7 @@ final class BoqRepository
                 $yr = CatalogRepository::detectPriceYear($ordRow);
                 $catRow = (new CatalogRepository($this->pdo))->findByCodeForYear(trim((string)($data['item_code'] ?? '')), $yr);
                 if ($catRow !== null) {
+                    $catalogCode = trim((string)$catRow['item_code']);
                     $data['contract_item_id'] = (int)$catRow['id'];
                     $official = ($yr === 2021 && trim((string)($catRow['code_2021'] ?? '')) !== '')
                         ? trim((string)$catRow['code_2021'])
@@ -86,6 +88,12 @@ final class BoqRepository
                 }
             }
         }
+        // batch 25 (L-01 closed): 306010006 «كشط عن طريق مقاولي الأمانة / الهيئة الملكية / الجهات الأخرى» (2021 code
+        // 306010005) is never generated — a person adds it with the evidence document and the segments it covers, else refused
+        if ($catalogCode === TrenchCalcEngine::MILLING_OTHER_AGENCY_CODE || strtoupper(trim((string)($data['item_code'] ?? ''))) === TrenchCalcEngine::MILLING_OTHER_AGENCY_CODE) {
+            $data['source_ref'] = $this->millingEvidenceRef($workOrderId, $data['milling_evidence'] ?? null);
+        }
+        unset($data['milling_evidence']);
         // V-35 after the catalog lookup: the line's unit is the catalog's (a «%» line carries a SAR base, not a count)
         $v35Err = CalculationEngine::validateQuantityMagnitude(
             $qty,
@@ -938,6 +946,34 @@ final class BoqRepository
             }
         }
         return $out;
+    }
+
+    /** Batch 25: the refusal of a 306010006 line without its evidence document / segments. */
+    public const MILLING_EVIDENCE_REFUSAL = 'البند 306010006 (كشط وإعادة السفلتة عن طريق مقاولي الأمانة أو الهيئة الملكية أو الجهات الأخرى) ما بيتضافش غير يدوي ومعاه مستند مرفوع على الأمر يثبت إن الجهة دي هي اللي نفّذت الكشط، والمقاطع (صفوف الحفر) اللي كشطتها — المحرك ما بيطلعهوش أبداً. ارفع المستند واختاره واكتب أرقام المقاطع.';
+
+    /**
+     * Batch 25 (L-01): checks the evidence of a manual 306010006 line — an active document of the order and at least one
+     * trench row of the order — and returns its source_ref (TrenchCalcEngine::millingOtherAgencyRef). Refused otherwise.
+     *
+     * @param mixed $evidence ['doc_id' => int, 'row_ids' => list<int>|string]
+     */
+    private function millingEvidenceRef(int $workOrderId, mixed $evidence): string
+    {
+        $docId = is_array($evidence) ? (int)($evidence['doc_id'] ?? 0) : 0;
+        $raw = is_array($evidence) ? ($evidence['row_ids'] ?? []) : [];
+        $ids = array_values(array_unique(array_filter(array_map('intval', is_array($raw) ? $raw : (preg_split('/[^0-9]+/', (string)$raw) ?: [])), static fn(int $i): bool => $i > 0)));
+        if ($docId <= 0 || $ids === []) {
+            throw new \InvalidArgumentException(self::MILLING_EVIDENCE_REFUSAL);
+        }
+        $doc = $this->pdo->prepare('SELECT COUNT(*) FROM wo_documents WHERE id = :d AND work_order_id = :wo AND deleted_at IS NULL');
+        $doc->execute([':d' => $docId, ':wo' => $workOrderId]);
+        $in = implode(',', $ids);
+        $rows = $this->pdo->prepare("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = :wo AND id IN ({$in})");
+        $rows->execute([':wo' => $workOrderId]);
+        if ((int)$doc->fetchColumn() !== 1 || (int)$rows->fetchColumn() !== count($ids)) {
+            throw new \InvalidArgumentException(self::MILLING_EVIDENCE_REFUSAL . ' (المستند #' . $docId . ' أو مقطع من ' . $in . ' مش على الأمر ده)');
+        }
+        return TrenchCalcEngine::millingOtherAgencyRef($docId, $ids);
     }
 
     /** Upper case, leading zeros trimmed — the code form rejectedSuggestionCodes keys by. */

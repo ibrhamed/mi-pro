@@ -616,6 +616,23 @@ final class WorkOrderRepository
     }
 
     /**
+     * The contract of a work order from أولاب (OLAP) only — the staged jobs of this number (and type, when the type is
+     * known): their one contract when exactly one distinct contract is listed, else null (none / ambiguous). The ONE
+     * lookup of create() and SmartSuggestionEngine::autoFillOrderMetadata (batch 25 M3: never from permits / attachment
+     * text, never a 2026 default).
+     */
+    public static function olapContractFor(PDO $pdo, string $woNumber, string $type = ''): ?string
+    {
+        $type = trim($type);
+        $jobs = (new OlapReportImporter($pdo))->findStaged($woNumber);
+        if ($type !== '' && $type !== 'غير محدد') {
+            $jobs = array_filter($jobs, static fn(array $j): bool => (string)$j['wo_type_code'] === $type);
+        }
+        $contracts = array_values(array_unique(array_filter(array_map(static fn(array $j): string => trim((string)($j['contract_no'] ?? '')), $jobs))));
+        return count($contracts) === 1 ? $contracts[0] : null;
+    }
+
+    /**
      * Creates a work order. If the key (number + type + contract) already exists as a header-only OLAP row
      * (migration 010), that row is reused: it becomes BOQ work and keeps its OLAP header (type, contract, price
      * year, office, dates) — never a second row, never a manual header over the OLAP one.
@@ -629,11 +646,7 @@ final class WorkOrderRepository
     {
         $type = trim((string)($data['wo_type'] ?? ''));
         if (trim((string)($data['contract_no'] ?? '')) === '' && $type !== '' && $type !== 'غير محدد') {
-            $jobs = array_filter((new OlapReportImporter($this->pdo))->findStaged((string)$data['wo_number']), static fn(array $j): bool => (string)$j['wo_type_code'] === $type);
-            $contracts = array_values(array_unique(array_filter(array_map(static fn(array $j): string => trim((string)($j['contract_no'] ?? '')), $jobs))));
-            if (count($contracts) === 1) {
-                $data['contract_no'] = $contracts[0];
-            }
+            $data['contract_no'] = self::olapContractFor($this->pdo, (string)$data['wo_number'], $type) ?? '';
         }
         $headerOnlyId = $this->findHeaderOnlyIdByKey((string)$data['wo_number'], (string)$data['wo_type'], (string)$data['contract_no']);
         $this->pdo->beginTransaction();

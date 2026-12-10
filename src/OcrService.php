@@ -223,28 +223,59 @@ final class OcrService
     {
         $cols = $this->resultColumns($engine, $text, $confidence);
 
-        $del = $this->pdo->prepare('DELETE FROM wo_ocr_results WHERE work_order_id = :wo_id AND document_id = :doc_id');
-        $del->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
+        // batch 25 M1 (review of batch 24): the old reading of this document is archived in full first (RowArchive,
+        // wo_ocr_results_archive — migration 079), then replaced; a reading is never deleted unarchived. One transaction
+        // (or the caller's): a failed archive removes nothing.
+        $own = !$this->pdo->inTransaction();
+        if ($own) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $old = $this->pdo->prepare('SELECT id FROM wo_ocr_results WHERE work_order_id = :wo_id AND document_id = :doc_id ORDER BY id');
+            $old->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
+            $oldIds = $old->fetchAll(PDO::FETCH_COLUMN);
+            $archiver = new RowArchive($this->pdo);
+            if ($oldIds !== []) {
+                $archiver->requireReady('wo_ocr_results'); // no archive table (before 079) = nothing removed, clear message
+            }
+            $reason = $engine === 'manual-verified'
+                ? 'نص OCR مراجع يدوياً للمستند #' . $docId . ' بدل القراءة دي'
+                : 'إعادة قراءة المستند #' . $docId . ' (' . $engine . ') بدل القراءة دي';
+            $del = $this->pdo->prepare('DELETE FROM wo_ocr_results WHERE id = :id AND work_order_id = :wo_id');
+            foreach ($oldIds as $oldId) {
+                if ($archiver->archive('wo_ocr_results', (int)$oldId, $workOrderId, $reason) !== null) {
+                    $del->execute([':id' => (int)$oldId, ':wo_id' => $workOrderId]);
+                }
+            }
 
-        $ins = $this->pdo->prepare("
-            INSERT INTO wo_ocr_results (
-                work_order_id, document_id, engine, extracted_text,
-                detected_wo_number, detected_wo_type, extracted_items_json, confidence
-            ) VALUES (
-                :wo_id, :doc_id, :engine, :text,
-                :wo_num, :wo_type, :items_json, :confidence
-            )
-        ");
-        $ins->execute([
-            ':wo_id'      => $workOrderId,
-            ':doc_id'     => $docId,
-            ':engine'     => $cols['engine'],
-            ':text'       => $cols['extracted_text'],
-            ':wo_num'     => $cols['detected_wo_number'],
-            ':wo_type'    => $cols['detected_wo_type'],
-            ':items_json' => $cols['extracted_items_json'],
-            ':confidence' => $cols['confidence'],
-        ]);
+            $ins = $this->pdo->prepare("
+                INSERT INTO wo_ocr_results (
+                    work_order_id, document_id, engine, extracted_text,
+                    detected_wo_number, detected_wo_type, extracted_items_json, confidence
+                ) VALUES (
+                    :wo_id, :doc_id, :engine, :text,
+                    :wo_num, :wo_type, :items_json, :confidence
+                )
+            ");
+            $ins->execute([
+                ':wo_id'      => $workOrderId,
+                ':doc_id'     => $docId,
+                ':engine'     => $cols['engine'],
+                ':text'       => $cols['extracted_text'],
+                ':wo_num'     => $cols['detected_wo_number'],
+                ':wo_type'    => $cols['detected_wo_type'],
+                ':items_json' => $cols['extracted_items_json'],
+                ':confidence' => $cols['confidence'],
+            ]);
+            if ($own) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($own && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
 
         return [
             'engine'             => $engine,
