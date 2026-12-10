@@ -44,6 +44,14 @@ final class RowArchive
         'wo_trench_boxes' => 'wo_trench_boxes_archive',
     ];
 
+    /**
+     * Batch 24 (migration 079): an OCR reading replaced by a new reading of the same document (OcrService) is archived
+     * first — the old row (engine, text, items) is never lost. Used by 079 for wo_ocr_results #179 (read by pdftotext only).
+     */
+    public const OCR_TABLES = [
+        'wo_ocr_results' => 'wo_ocr_results_archive',
+    ];
+
     /** Key columns copied out of the row into each archive table (queryable): archive table => column => DDL type. */
     private const KEY_COLUMNS = [
         'wo_trench_boxes_archive'  => ['box_type' => 'VARCHAR(4) NULL', 'source_ref' => 'VARCHAR(500) NULL'],
@@ -52,6 +60,7 @@ final class RowArchive
         'wo_materials_archive'     => ['material_code' => 'VARCHAR(60) NULL', 'net_qty' => 'DECIMAL(14,3) NULL'],
         'wo_qty_calc_rows_archive' => ['item_code' => 'VARCHAR(40) NULL', 'calc_qty' => 'DECIMAL(14,3) NULL'],
         'wo_site_answers_archive'  => ['question_key' => 'VARCHAR(60) NULL', 'quantity' => 'DECIMAL(14,3) NULL'],
+        'wo_ocr_results_archive'   => ['document_id' => 'INT UNSIGNED NULL', 'engine' => 'VARCHAR(60) NULL'],
     ];
 
     public function __construct(private readonly PDO $pdo)
@@ -61,7 +70,7 @@ final class RowArchive
     /** Archive table of `$sourceTable` (TABLES or MANUAL_INPUT_TABLES), or null when it has none (whitelist). */
     public static function archiveTableOf(string $sourceTable): ?string
     {
-        return self::TABLES[$sourceTable] ?? self::MANUAL_INPUT_TABLES[$sourceTable] ?? self::ANSWER_TABLES[$sourceTable] ?? self::BOX_TABLES[$sourceTable] ?? null;
+        return self::TABLES[$sourceTable] ?? self::MANUAL_INPUT_TABLES[$sourceTable] ?? self::ANSWER_TABLES[$sourceTable] ?? self::BOX_TABLES[$sourceTable] ?? self::OCR_TABLES[$sourceTable] ?? null;
     }
 
     /**
@@ -119,7 +128,7 @@ final class RowArchive
     {
         if (!$this->isReady($sourceTable)) {
             $archive = self::archiveTableOf($sourceTable) ?? $sourceTable . '_archive';
-            $migration = isset(self::MANUAL_INPUT_TABLES[$sourceTable]) ? '017' : (isset(self::BOX_TABLES[$sourceTable]) ? '076' : '011');
+            $migration = isset(self::MANUAL_INPUT_TABLES[$sourceTable]) ? '017' : (isset(self::BOX_TABLES[$sourceTable]) ? '076' : (isset(self::OCR_TABLES[$sourceTable]) ? '079' : '011'));
             throw new RuntimeException("جدول الأرشيف {$archive} مش موجود (طبّق migration {$migration} الأول): الصف ما اتمسحش، لأن المسح من غير أرشفة ممنوع.");
         }
     }
