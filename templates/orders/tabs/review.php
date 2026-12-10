@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use MiPro\Auth;
+use MiPro\BoqRepository;
 use MiPro\Helpers;
 use MiPro\RulesEngine;
 use MiPro\Security;
@@ -69,7 +70,10 @@ $frameMarkers    = array_values(array_filter($frameChecks['markers'] ?? [], stat
 $frameBlockers   = (int)($frameChecks['blockers'] ?? 0);
 // AG-5: $approveBlockers / $blockerCount come from show.php (RulesEngine::approvalBlockers) — the same number as the tab
 // badge, the frame footer and the status label; nothing is counted again here
-$blockerCount    = $blockerCount ?? RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, $frameChecks);
+$blockerCount    = $blockerCount ?? RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, $frameChecks, count($documents ?? []));
+// batch 29 (b-1 / M6): «مستني المستندات» = an empty statement on an order with no document (order_context.php) — its site
+// questions are not asked yet and its D-03 points to the documents tab
+$reviewAwaitingDocs = !empty($statusAwaitingDocs);
 $approveBlockers = $blockerCount['total'];
 $blockerParts    = array_filter([
     'أخطاء قواعد'      => $blockerCount['rule_errors'],
@@ -125,6 +129,9 @@ $drawingRows = [
 
 // Map EVERY warning rule_code to its exact fix destination (RN-040 Acceptance: «كل تنبيه فيه زر يودي لمكان الحل»)
 $warningFixTarget = static function (string $code) use ($orderId): array {
+    if ($code === RulesEngine::AWAITING_DOCS_RULE) { // batch 29: an empty statement starts from the order's documents
+        return ['label' => 'افتح المستندات', 'url' => Helpers::url('/orders/' . $orderId . '?tab=documents')];
+    }
     if (in_array($code, ['D-03B', 'D-09', 'D-10', 'D-10B', 'V-20', 'V-24', 'V-26', 'V-27', 'V-28', 'V-30', 'V-35', 'V-36', 'V-37'], true)) {
         return ['label' => 'افتح بيان الأعمال', 'url' => Helpers::url('/orders/' . $orderId . '?tab=boq')];
     }
@@ -210,6 +217,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 <div>
                     <h2 class="card-title">
                         التنبيهات والقرارات
+                        <?php if ($reviewAwaitingDocs): ?><span class="badge badge-neutral" style="margin-right:0.35rem;"><?= Security::e(RulesEngine::AWAITING_DOCS_LABEL) ?></span><?php endif; ?>
                         <span class="badge <?= $approveBlockers > 0 ? 'badge-error' : 'badge-approved' ?> num" style="margin-right:0.35rem;">
                             <?= Security::e($approveBlockers) ?> مانع<?php if ($advisoryWarnings !== []): ?> · <?= Security::e(count($advisoryWarnings)) ?> تنبيه (مش مانع)<?php endif; ?>
                         </span>
@@ -248,7 +256,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             </div>
                             <div class="rn040-alert-actions">
                                 <a class="action-link" href="<?= Security::e($fix['url']) ?>"><?= Security::e($fix['label']) ?> ↗</a>
-                                <?php if (!$isLocked): ?>
+                                <?php if (!$isLocked && ($wCode !== RulesEngine::V25_DECISION_CODE || Auth::can(RulesEngine::V25_DECISION_PERMISSION))): // batch 29 M8: a V-25 decision needs approval rights ?>
                                     <a class="action-link action-link-muted" href="#decision-modal" data-open-decision="<?= Security::e($wCode) ?>" data-decision-label="<?= Helpers::canSeeTech() ? Security::e($wCode) : '' ?>" data-decision-title="<?= Security::e(Helpers::ruleTitle($wCode, (string)$w['title'])) ?>">سجّل قرارًا</a>
                                 <?php endif; ?>
                             </div>
@@ -258,7 +266,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
             <?php endif; ?>
 
             <!-- الأسئلة المتبقية فقط (النظام يخفي ما استطاع الإجابة عنه تلقائياً من المخطط/SAP) -->
-            <?php if (!$isLocked && ($autoSuggestedQs !== [] || $openManualQs !== [])): ?>
+            <?php if (!$isLocked && !$reviewAwaitingDocs && ($autoSuggestedQs !== [] || $openManualQs !== [])): // batch 29: no questions while «مستني المستندات» ?>
                 <div id="rn040-open-questions" class="rn040-q-section">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
                         <strong style="font-size:0.9rem;">أسئلة موقع تحتاج تأكيدك (<span class="num"><?= Security::e(count($blockingUnansweredQs)) ?></span>)</strong>
@@ -727,7 +735,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
             </svg>
             <div>
                 <strong style="display:block; font-size:0.96rem; color:<?= $approveBlockers === 0 ? 'var(--brand)' : 'var(--danger-text)' ?>;">
-                    <?= $isLocked ? '✓ معتمدة' : ($approveBlockers === 0 ? '✓ جاهز للاعتماد' : ('بقي ' . Security::e($approveBlockers) . ' مانع')) ?>
+                    <?= $isLocked ? '✓ معتمدة' : ($reviewAwaitingDocs ? Security::e(RulesEngine::AWAITING_DOCS_LABEL) . ' — ارفع مستندات الأمر' : ($approveBlockers === 0 ? '✓ جاهز للاعتماد' : ('بقي ' . Security::e($approveBlockers) . ' مانع'))) ?>
                 </strong>
                 <span class="form-hint">الإصدار <span class="num">v<?= Security::e($versionNo) ?></span></span>
             </div>
@@ -831,13 +839,20 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
         <?php endif; ?>
 
         <!-- D-09: زر واحد داخل بطاقة الجاهزية لتأكيد البنود الآلية (RN-040 §2.3) -->
+        <?php $rvBySource = BoqRepository::unverifiedBySource($boqItems); // batch 29 / M5: the button confirms lines with a real source only ?>
         <?php if (!$isLocked && $unverifiedBoqItems !== [] && Auth::can('orders.verify')): ?>
             <div style="margin-bottom:0.65rem; padding-top:0.55rem; border-top:1px solid var(--border);">
+                <?php if ($rvBySource['with'] !== []): ?>
                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
                     <?= Security::csrfField() ?>
-                    <?php // TODO batch 29 (wip-b29-closeout, on merge): «أكّد N سطر بمصدر» from BoqRepository::unverifiedBySource + the lines with no source listed; 28b only dropped «(D-09)» here ?>
-                    <button type="submit" class="btn btn-secondary btn-block">أكّد <?= Security::e(count($unverifiedBoqItems)) ?> بنود</button>
+                    <button type="submit" class="btn btn-secondary btn-block">أكّد <?= Security::e(count($rvBySource['with'])) ?> سطر بمصدر</button>
                 </form>
+                <?php endif; ?>
+                <?php foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $rvKey => $rvNote): ?>
+                    <?php if ($rvBySource[$rvKey] !== []): ?>
+                        <div class="form-hint" style="text-align:center; margin-top:0.35rem;"><span class="num"><?= Security::e(count($rvBySource[$rvKey])) ?></span> سطر <?= Security::e($rvNote) ?></div>
+                    <?php endif; ?>
+                <?php endforeach; ?>
                 <div style="text-align:center; margin-top:0.35rem;">
                     <a href="javascript:void(0)" id="open-guided-review" class="action-link" style="font-size:0.8rem;">أو راجعها بجانب المصدر ↗</a>
                 </div>

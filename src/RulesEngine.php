@@ -85,15 +85,15 @@ final class RulesEngine
     }
 
     /**
-     * Batch 29 review L11: how D-18 names a segment to the employee — its place among the counted excavation rows
-     * (TrenchCalcEngine::calcRows, id order) «المقطع رقم N في جدول الحفريات», never the row id.
+     * Batch 29 review L11 + re-review M2: how D-18 names a segment to the employee — «مقطع رقم N في جدول الحفريات» with
+     * the frame's own numbering (TrenchCalcEngine::segmentPositions over ALL the order's rows), never the row id.
      *
-     * @param list<array<string, mixed>> $calcRows
+     * @param list<array<string, mixed>> $allRows every excavation row of the order (excluded ones too)
      */
-    public static function d18SegmentText(array $calcRows, int $rowId): string
+    public static function d18SegmentText(array $allRows, int $rowId): string
     {
-        $pos = array_search($rowId, array_map(static fn(array $r): int => (int)($r['id'] ?? 0), array_values($calcRows)), true);
-        return 'مقطع رقم ' . ($pos === false ? '؟' : (string)($pos + 1)) . ' في جدول الحفريات';
+        $pos = TrenchCalcEngine::segmentPositions($allRows)[$rowId] ?? null;
+        return 'مقطع رقم ' . ($pos === null ? '؟' : (string)$pos) . ' في جدول الحفريات';
     }
 
     /** Batch 29 review M8: the decision code that turns a V-25 block into a warning, its permission and its audit event. */
@@ -865,7 +865,8 @@ final class RulesEngine
             $hasSap,
             $asphaltTrenchM,
             $permitUnique,
-            $addFinding
+            $addFinding,
+            $allTrenchRows
         );
 
         // V-60 (batch 27, owner's guide v2 p1 §1 CP «أمتار تمديد من غير حفر جديد؛ يطلع تنبيه مراجعة لما يوصل ≥ 100 m»): the
@@ -1650,7 +1651,8 @@ final class RulesEngine
         bool $hasSap,
         float $asphaltTrenchM,
         int $permitUnique,
-        callable $addFinding
+        callable $addFinding,
+        array $allTrenchRows = [] // re-review M2: every row (excluded ones too) for the frame's segment numbering
     ): void {
         // Pre-classify SAP cables by voltage & size bracket (<=185 vs >185) + SAP MV joint kits
         $sapCables = ['lv_le185' => false, 'lv_gt185' => false, 'mv_le185' => false, 'mv_gt185' => false];
@@ -2044,7 +2046,7 @@ final class RulesEngine
         foreach ($trenchRows as $tr) {
             if (TrenchCalcEngine::streetClassPending($tr)) {
                 $tbl = preg_match('/حفرية ([\d.]+)م/u', (string)($tr['notes'] ?? ''), $tb) === 1 ? " — في جدول الكروكي «حفرية {$tb[1]}م»" : '';
-                $d18[] = 'حدد نوع الشارع لل' . self::d18SegmentText($trenchRows, (int)($tr['id'] ?? 0)) . ' (' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tbl}) — "
+                $d18[] = 'حدد نوع الشارع لل' . self::d18SegmentText($allTrenchRows, (int)($tr['id'] ?? 0)) . ' (' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tbl}) — "
                     . self::d18Choices();
             }
         }

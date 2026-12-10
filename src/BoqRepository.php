@@ -576,12 +576,13 @@ final class BoqRepository
     public const AUTO_SOURCE_MARK = 'auto-source';
 
     /**
-     * Batch 29 b-4 (G-01) + review M3: the document kind comes from the attached document's own wo_documents.doc_type —
-     * never from words of the source_ref. Only a drawing (sketch) and the warehouse statement (materials_list) have a
-     * doc_type; a lab certificate / an approved UDS are stored as «other» today, so they are not confirmed by the engine
-     * until the document record says what it is.
+     * Batch 29 b-4 (G-01) + review M3 / re-review LOW 4: the document kind comes from the attached document's own
+     * wo_documents.doc_type — never from words of the source_ref — and only an official READ document counts. Today that
+     * is the drawing (sketch) only: «materials_list» (قائمة المواد) is the planned list, not the issued warehouse statement
+     * (DocumentRepository::DOC_TYPES has no «بيان المستودع» type), and a lab certificate / an approved UDS are stored as
+     * «other». Add a kind here only when DOC_TYPES gets its real type.
      */
-    public const AUTO_SOURCE_DOC_TYPES = ['sketch' => 'drawing', 'materials_list' => 'warehouse'];
+    public const AUTO_SOURCE_DOC_TYPES = ['sketch' => 'drawing'];
 
     /**
      * Batch 29 review M3: marks of a line taken from the contractor's submitted statement (its serial «S/N», «البيان»,
@@ -694,10 +695,16 @@ final class BoqRepository
             $docs[trim((string)$doc['original_name'])] ??= ['id' => (int)$doc['id'], 'doc_type' => (string)$doc['doc_type']];
         }
         $readings = $docs === [] ? [] : $this->documentReadings($workOrderId);
+        // re-review HIGH 1: a line a person took back («رجّع غير مؤكد») is never confirmed by the engine again — it waits
+        // for a person (its latest revert is newer than its latest auto-confirm)
+        $reverted = array_flip($this->autoSourceRevertedIds($workOrderId));
         $done = [];
         $upd = $this->pdo->prepare("UPDATE wo_boq_items SET verification_state = 'user_reviewed', verified_by = NULL, verified_at = CURRENT_TIMESTAMP
             WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'");
         foreach ($rows as $r) {
+            if (isset($reverted[(int)$r['id']])) {
+                continue;
+            }
             $m = self::autoSourceMatch($r, $docs, $readings);
             if ($m === null) {
                 continue;
@@ -709,9 +716,35 @@ final class BoqRepository
         }
         if ($done !== []) {
             (new AuditLogger($this->pdo))->log($workOrderId, self::AUTO_SOURCE_EVENT, null, self::AUTO_SOURCE_MARK, null, ['lines' => $done],
-                self::AUTO_SOURCE_MARK . ': سطور اتأكدت من مستند رسمي مرفق (مخطط / بيان مستودع) والكمية = الكمية اللي قراءة المستند سجّلتها (G-01، الدفعة 29 b-4)');
+                self::AUTO_SOURCE_MARK . ': سطور اتأكدت من المخطط (الكروكي) المرفق والكمية = الكمية اللي قراءة المخطط سجّلتها (G-01، الدفعة 29 b-4)');
         }
         return array_column($done, 'item_id');
+    }
+
+    /**
+     * Batch 29 re-review HIGH 1: the lines whose LATEST auto-source event is a revert («رجّع غير مؤكد»,
+     * AUTO_SOURCE_REVERT_EVENT after AUTO_SOURCE_EVENT, by audit id) — autoConfirmFromSource leaves them to a person.
+     *
+     * @return list<int>
+     */
+    public function autoSourceRevertedIds(int $workOrderId): array
+    {
+        $ev = $this->pdo->prepare('SELECT event_type, before_json, after_json FROM audit_events WHERE work_order_id = :wo AND event_type IN (:c, :r) ORDER BY id');
+        $ev->execute([':wo' => $workOrderId, ':c' => self::AUTO_SOURCE_EVENT, ':r' => self::AUTO_SOURCE_REVERT_EVENT]);
+        $last = [];
+        foreach ($ev->fetchAll(PDO::FETCH_ASSOC) as $e) {
+            if ((string)$e['event_type'] === self::AUTO_SOURCE_EVENT) {
+                foreach ((array)(json_decode((string)$e['after_json'], true)['lines'] ?? []) as $l) {
+                    $last[(int)($l['item_id'] ?? 0)] = 'confirmed';
+                }
+            } else {
+                foreach ((array)(json_decode((string)$e['before_json'], true)['item_ids'] ?? []) as $id) {
+                    $last[(int)$id] = 'reverted';
+                }
+            }
+        }
+        unset($last[0]);
+        return array_keys(array_filter($last, static fn(string $s): bool => $s === 'reverted'));
     }
 
     /**
@@ -757,10 +790,26 @@ final class BoqRepository
         if ($ids === []) {
             return [];
         }
-        $this->pdo->exec("UPDATE wo_boq_items SET verification_state = 'auto_extracted', verified_by = NULL, verified_at = NULL
-            WHERE work_order_id = " . $workOrderId . " AND verification_state = 'user_reviewed' AND verified_by IS NULL AND id IN (" . implode(',', $ids) . ')');
-        (new AuditLogger($this->pdo))->log($workOrderId, self::AUTO_SOURCE_REVERT_EVENT, $userId, $role, ['item_ids' => $ids, 'verification_state' => 'user_reviewed'],
-            ['verification_state' => 'auto_extracted'], 'رجّع غير مؤكد: السطور اللي النظام أكّدها من مصدرها رجعت تستنى مراجعة شخص (الدفعة 29 M3)');
+        // re-review LOW 7: the state change and its audit row are one transaction (the event is also what keeps the
+        // engine from confirming the lines again, autoSourceRevertedIds)
+        $own = !$this->pdo->inTransaction();
+        if ($own) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->pdo->exec("UPDATE wo_boq_items SET verification_state = 'auto_extracted', verified_by = NULL, verified_at = NULL
+                WHERE work_order_id = " . $workOrderId . " AND verification_state = 'user_reviewed' AND verified_by IS NULL AND id IN (" . implode(',', $ids) . ')');
+            (new AuditLogger($this->pdo))->log($workOrderId, self::AUTO_SOURCE_REVERT_EVENT, $userId, $role, ['item_ids' => $ids, 'verification_state' => 'user_reviewed'],
+                ['verification_state' => 'auto_extracted'], 'رجّع غير مؤكد: السطور اللي النظام أكّدها من مصدرها رجعت تستنى مراجعة شخص، والنظام مش هيأكدها تاني (الدفعة 29 M3)');
+            if ($own) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($own && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
         return $ids;
     }
 

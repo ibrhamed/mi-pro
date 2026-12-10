@@ -103,6 +103,25 @@ final class TrenchCalcEngine
     /**
      * @return array<int, array<string, mixed>>
      */
+    /**
+     * Batch 29 re-review M2: the ONE numbering of an order's excavation segments — «مقطع N» = the place of the row among
+     * ALL its rows in id order (an excluded row keeps its number). The frame (trench_frame_edit.php) and D-18's text
+     * (RulesEngine::d18SegmentText) both use it, so the number on the screen is the number in the message.
+     *
+     * @param list<array<string, mixed>> $allRows
+     * @return array<int, int> row id => segment number
+     */
+    public static function segmentPositions(array $allRows): array
+    {
+        $ids = array_map(static fn(array $r): int => (int)($r['id'] ?? 0), $allRows);
+        sort($ids);
+        $pos = [];
+        foreach ($ids as $i => $id) {
+            $pos[$id] = $i + 1;
+        }
+        return $pos;
+    }
+
     public function listTrenchRows(int $workOrderId): array
     {
         $stmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC');

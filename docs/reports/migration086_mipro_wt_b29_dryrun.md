@@ -1,6 +1,6 @@
 # Migration 086 — الدفعة 29 b-5: قرارات 4 قواعد (K-06، G-03، V-22، V-42)
 
-- القاعدة: `mipro_wt_b29` — الوضع: **dry-run (اتقاس واترجع، من غير ALTER)** — 2026-12-10 19:47 — 0.2 ث — state=before changed=4.
+- القاعدة: `mipro_wt_b29` — الوضع: **dry-run (اتقاس واترجع، من غير ALTER)** — 2026-12-10 20:02 — 0.1 ث — state=before changed=4.
 - عمود decided_by: ناقص 'engineering' (بيتضاف بـ --apply بس).
 
 | القاعدة | النسخة | الشدة | decided_by | الحقول |

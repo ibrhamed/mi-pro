@@ -120,11 +120,13 @@ final class IntakeService
     }
 
     /**
-     * Batch 29 intake guard (POST /orders/intake; review M7): the work-order number taken from ALL the uploaded file names
-     * at once. First a candidate (woNumberCandidatesFromName, never inside a hex / UUID token) that is a live order
-     * (work_orders) or an OLAP job (olap_work_orders), whatever file it is in; else an unknown number only as a whole name
-     * token shaped like a work order (isWoShapedNumber: 9 digits starting with 1 or 2, or 10 digits starting with 2 — never
-     * a phone «05…», a timestamp or a date run). Anything else = NULL → the «رقم أمر العمل» field (manual entry).
+     * Batch 29 intake guard (POST /orders/intake; review M7 + re-review LOW 5 / LOW 6): the work-order number taken from ALL
+     * the uploaded file names at once (candidates: woNumberCandidatesFromName, never inside a hex / UUID token).
+     *  1. the candidates that are a live order (work_orders) or an OLAP job (olap_work_orders): exactly ONE distinct known
+     *     number → it; two or more DIFFERENT known numbers → NULL (ambiguous: the person types it);
+     *  2. else an unknown number only as a whole name token shaped like a work order (isWoShapedNumber: 9 digits starting
+     *     with 1 or 2, not a date run) and only when the names give ONE such number;
+     *  3. else NULL → the «رقم أمر العمل» field (manual entry).
      *
      * @param list<string> $names
      */
@@ -142,33 +144,38 @@ final class IntakeService
         $wo = $this->pdo->prepare('SELECT 1 FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL LIMIT 1');
         $hasOlap = (bool)$this->pdo->query("SHOW TABLES LIKE 'olap_work_orders'")->fetchColumn();
         $olap = $hasOlap ? $this->pdo->prepare('SELECT 1 FROM olap_work_orders WHERE wo_number = :n LIMIT 1') : null;
+        $known = [];
+        $shaped = [];
         foreach ($cands as $c) {
-            $wo->execute([':n' => $c['number']]);
-            $known = $wo->fetchColumn() !== false;
-            if (!$known && $olap !== null) {
-                $olap->execute([':n' => $c['number']]);
-                $known = $olap->fetchColumn() !== false;
+            $n = (string)$c['number'];
+            $wo->execute([':n' => $n]);
+            $isKnown = $wo->fetchColumn() !== false;
+            if (!$isKnown && $olap !== null) {
+                $olap->execute([':n' => $n]);
+                $isKnown = $olap->fetchColumn() !== false;
             }
-            if ($known) {
-                return $c['number'];
+            if ($isKnown) {
+                $known[$n] = true;
+            } elseif ($c['pure'] && self::isWoShapedNumber($n)) {
+                $shaped[$n] = true;
             }
         }
-        foreach ($cands as $c) {
-            if ($c['pure'] && self::isWoShapedNumber($c['number'])) {
-                return $c['number'];
-            }
+        if ($known !== []) {
+            return count($known) === 1 ? (string)array_key_first($known) : null;
         }
-        return null;
+        return count($shaped) === 1 ? (string)array_key_first($shaped) : null;
     }
 
     /**
-     * Batch 29 review M7: an UNKNOWN number is taken as a work order only when shaped like one — 9 digits starting with 1
-     * or 2 (252068378), or 10 digits starting with 2 (2026555603). A phone (05…), a unix timestamp (1…, 10 digits) and
-     * any other length are refused.
+     * Batch 29 review M7 + re-review LOW 5: an UNKNOWN number is taken as a work order only when shaped like one — 9 digits
+     * starting with 1 or 2 (every real order: OLAP has 22,302 nine-digit numbers, none longer) and not a date run
+     * (YYYYMMDD… with 19xx / 20xx, a valid month and day). A phone (05…), a unix timestamp (10 digits), 10+ digit runs and
+     * any other length are refused. A KNOWN number (an order / OLAP job) is accepted whatever its shape (woNumberFromNames).
      */
     public static function isWoShapedNumber(string $n): bool
     {
-        return preg_match('/^(?:[12][0-9]{8}|2[0-9]{9})$/', $n) === 1;
+        return preg_match('/^[12][0-9]{8}$/', $n) === 1
+            && preg_match('/^(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])/', $n) !== 1;
     }
 
     /** Why a browser upload slot failed (PHP UPLOAD_ERR_*), for the per-file failure list of the upload routes. */

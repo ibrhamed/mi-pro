@@ -2543,8 +2543,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
 }
 
 // Batch 29 review M3 «رجّع غير مؤكد» (POST /orders/{id}/boq/auto-source-revert): the lines the engine confirmed from their
-// source (b-4) go back to «auto_extracted», audited (BoqRepository::revertAutoSource). orders.verify + CSRF; refused on an
-// approved order.
+// source (b-4) go back to «auto_extracted», audited (BoqRepository::revertAutoSource) — and stay there: the engine never
+// confirms a reverted line again (BoqRepository::autoSourceRevertedIds), a person does. orders.verify + CSRF; refused on
+// an approved order.
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/auto-source-revert$#', $routePath, $m)) {
     Auth::requirePermission('orders.verify');
     $orderId = (int)$m[1];
@@ -2553,6 +2554,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/auto-source-revert$
         $reverted = $boqRepo->revertAutoSource($orderId, (int)$currentUser['id'], Auth::role());
     } catch (\DomainException $e) {
         Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    } catch (\PDOException $e) {
+        error_log('auto-source-revert #' . $orderId . ': ' . $e->getMessage());
+        Security::flash('error', 'ما قدرناش نرجّع السطور دلوقتي — ما اتغيرش حاجة، جرّب تاني.');
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
     $rulesEngine->evaluate($orderId);

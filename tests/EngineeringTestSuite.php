@@ -6682,9 +6682,9 @@ foreach ($bfUsers as $bfUser => $bfRole) {
     $bfLg = hReq($baseUrl . '/login', $bfCk[$bfUser]);
     hReq($baseUrl . '/login', $bfCk[$bfUser], ['_csrf_token' => $bfCsrf($bfLg['body']), 'username' => $bfUser, 'password' => 'BfPass#2026x']);
 }
-$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('2026555601', '2026555602', '2026555603', '2026555604')");
-$bfOpen = $abWoRepo->create(['wo_number' => '2026555601', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF مفتوح'], $abAdminId);
-$bfAppr = $abWoRepo->create(['wo_number' => '2026555602', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF معتمد'], $abAdminId);
+$pdo->exec("DELETE FROM work_orders WHERE wo_number IN ('199955601', '199955602', '199955603', '199955604')");
+$bfOpen = $abWoRepo->create(['wo_number' => '199955601', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF مفتوح'], $abAdminId);
+$bfAppr = $abWoRepo->create(['wo_number' => '199955602', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار BF معتمد'], $abAdminId);
 $bfLine = static fn(int $wo): int => (new BoqRepository($pdo))->addItem($wo, ['contract_item_id' => null, 'item_code' => '305020102', 'description' => 'بند اختبار BF', 'unit' => 'EA',
     'quantity' => 2.0, 'contractor_unit_price' => 100.0, 'consultant_unit_price' => 10.0, 'source' => 'manual', 'notes' => 'BF'], $abAdminId);
 $bfItem = $bfLine($bfOpen);
@@ -6743,7 +6743,7 @@ assertTrue($bfEngAdd['code'] === 302 && $bfEngUpd['code'] === 302 && $bfEngNew =
 //     saved, but no auto-prepare runs (no boq.auto_prepared, no BOQ line) and the Arabic note is shown
 $bfG1 = [];
 $bfNewWos = [];
-foreach (['bf_fin' => '2026555603', 'bf_owner' => '2026555604'] as $bfUser => $bfNum) {
+foreach (['bf_fin' => '199955603', 'bf_owner' => '199955604'] as $bfUser => $bfNum) {
     $bfTok = $bfCsrf(hReq($baseUrl . '/orders', $bfCk[$bfUser])['body']);
     $bfRes = $bfIntake($bfCk[$bfUser], $bfTok, 'BF_' . $bfNum . '_402.csv');
     $bfNewId = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '{$bfNum}' AND deleted_at IS NULL")->fetchColumn();
@@ -6770,7 +6770,7 @@ assertTrue($bfG1 === ['bf_fin' => $bfG1Want, 'bf_owner' => $bfG1Want],
 $bfAppr0 = $bfState($bfAppr);
 $bfApprDocs0 = $bfDocs($bfAppr);
 $bfEngTokO = $bfCsrf(hReq($baseUrl . '/orders', $bfCk['bf_eng'])['body']);
-$bfApprRes = $bfIntake($bfCk['bf_eng'], $bfEngTokO, 'BF_2026555602_402.csv');
+$bfApprRes = $bfIntake($bfCk['bf_eng'], $bfEngTokO, 'BF_199955602_402.csv');
 $bfApprPage = hReq($baseUrl . '/orders/' . $bfAppr, $bfCk['bf_eng']);
 assertTrue($bfApprRes['code'] === 302 && str_contains($bfApprRes['headers'], '/orders/' . $bfAppr) && $bfState($bfAppr) === $bfAppr0 && $bfPrepared($bfAppr) === 0
     && $bfDocs($bfAppr) === $bfApprDocs0 + 1 && str_contains($bfApprPage['body'], 'النسخة معتمدة ومقفلة: اتحفظت الملفات بس'),
@@ -6778,7 +6778,7 @@ assertTrue($bfApprRes['code'] === 302 && str_contains($bfApprRes['headers'], '/o
 
 // --- G1: an engineer's intake on an OPEN order auto-prepares as before — through the auto-prepare preview (spec
 //     «preview before dangerous buttons» ق-1, Suite BE): the intake shows it, the token posted to /auto-prepare runs it
-$bfOpenRes = $bfIntake($bfCk['bf_eng'], $bfEngTokO, 'BF_2026555601_402.csv');
+$bfOpenRes = $bfIntake($bfCk['bf_eng'], $bfEngTokO, 'BF_199955601_402.csv');
 $bfOpenTok = $bfOpenRes['code'] === 200 && preg_match('/name="_confirm_token" value="([0-9a-f]+)"/', $bfOpenRes['body'], $bfOt) === 1 ? $bfOt[1] : '';
 $bfOpenPrep0 = $bfPrepared($bfOpen);
 $bfOpenConf = hReq($baseUrl . '/orders/' . $bfOpen . '/auto-prepare', $bfCk['bf_eng'], ['_csrf_token' => $bfCsrf($bfOpenRes['body']), '_confirm_token' => $bfOpenTok, '_ack_big' => '1', '_ack_human' => '1']);
@@ -8577,7 +8577,7 @@ assertTrue($bl1Pct === null && $bl1PctCode === null && is_string($bl1PctCap) && 
     && is_string($bl1M) && str_contains($bl1M, '100,000') && is_string($bl1Ea) && CalculationEngine::validateQuantityMagnitude(0.0, 'x', '%') !== null,
     'BL-1a V-35: a «%» line is a SAR base (459,884.54 accepted, no code-pattern / 100,000 limit, cap 100,000,000); metres / counts keep their limits; zero still refused (' . json_encode([$bl1Pct, $bl1PctCap, $bl1M], JSON_UNESCAPED_UNICODE) . ')');
 
-$bl1Wo = $blNew('2026555591', '804', '4400023690');
+$bl1Wo = $blNew('199955591', '804', '4400023690');
 // the caller passes a wrong unit ('M'): the catalog's unit ('%') decides before V-35
 $bl1Id = $blBoq->addItem($bl1Wo, ['contract_item_id' => null, 'item_code' => '301010308', 'description' => 'x', 'unit' => 'M', 'quantity' => 459884.54,
     'contractor_unit_price' => null, 'consultant_unit_price' => null, 'source' => 'rules', 'source_ref' => 'Suite BL'], $blAdmin);
@@ -8598,7 +8598,7 @@ assertTrue((string)$bl1Row['unit'] === '%' && abs((float)$bl1Row['quantity'] - 4
 // the trench rules R-09 write a «%» base > 100,000 and the whole calculation goes through
 $bl1Row2 = ['id' => 0, 'street_layer' => 'صبات', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 2500.0, 'protected_width' => 0, 'use_paver' => 0, 'tile_width' => 0, 'tile_type' => ''];
 $bl1Acc = TrenchCalcEngine::accumulate([$bl1Row2], 2026);
-$bl1Wo2 = $blNew('2026555592', '804', '4400023690');
+$bl1Wo2 = $blNew('199955592', '804', '4400023690');
 $blTrench->addTrenchRow($bl1Wo2, $bl1Row2);
 $bl1Res = $blTrench->calculateAndSyncBoq($bl1Wo2, $blAdmin);
 $blRules->evaluate($bl1Wo2);
@@ -8620,7 +8620,7 @@ $bl2Sheet = static function (int $wo) use ($pdo, $bl2Exc, $bl2Rein): void {
         $ins->execute([':wo' => $wo, ':c' => $c, ':d' => 'Suite BL ' . $c, ':u' => $u, ':q' => $q]);
     }
 };
-$bl2Wo = $blNew('2026555593', '804', '4400014765');
+$bl2Wo = $blNew('199955593', '804', '4400014765');
 $blTrench->addTrenchRow($bl2Wo, $bl2Row);
 $bl2Sheet($bl2Wo);
 // the doubled state of the tryout copy: a sheet line of the trench work already in the BOQ (auto_extracted)
@@ -8643,7 +8643,7 @@ assertTrue($bl2Exc !== '' && $bl2Rein !== '' && ($bl2By[$bl2Exc] ?? []) === ['ru
     && str_contains($bl2W['D-05'], 'RN-027'),
     'BL-2a trench rows wrote the excavation / reinstatement (' . $bl2Exc . ' / ' . $bl2Rein . '): the sheet\'s 301 / 306 rows are comparison only (incl. 301010202 of another code: no double trench), its 304010202 line is written, the old doubled sheet line archived, no V-27, D-05 shows both numbers (' . json_encode([$bl2By, $bl2Build['qty_comparison_only'] ?? null, $bl2W['D-05'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
 // no trench rows → the sheet writes every line as before
-$bl2Wo2 = $blNew('2026555594', '804', '4400014765');
+$bl2Wo2 = $blNew('199955594', '804', '4400014765');
 $bl2Sheet($bl2Wo2);
 $bl2Res2 = $blExcel->syncQtyCalcToBoq($bl2Wo2, $blAdmin);
 $bl2L2 = array_column($blLines($bl2Wo2), 'source', 'item_code');
@@ -8667,8 +8667,8 @@ $blCk = tempnam(sys_get_temp_dir(), 'blCk_');
 $blLg = hReq($baseUrl . '/login', $blCk);
 $blCsrf = static fn(string $html): string => preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $html, $cm) === 1 ? $cm[1] : '';
 hReq($baseUrl . '/login', $blCk, ['_csrf_token' => $blCsrf($blLg['body']), 'username' => 'admin', 'password' => 'admin123']);
-$bl3Wo801 = $blNew('2026555595', '801', '4400023690');
-$bl3Wo802 = $blWoRepo->create(['wo_number' => '2026555595', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'جدة — Suite BL'], $blAdmin);
+$bl3Wo801 = $blNew('199955595', '801', '4400023690');
+$bl3Wo802 = $blWoRepo->create(['wo_number' => '199955595', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'جدة — Suite BL'], $blAdmin);
 $blT = $blCsrf(hReq($baseUrl . '/orders/' . $bl3Wo802 . '?tab=documents', $blCk)['body']);
 $blTmpOk = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3_' . getmypid() . '.csv';
 $blTmpBad = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3_' . getmypid() . '.txt';
@@ -8692,12 +8692,12 @@ assertTrue(in_array($bl3B['code'], [200, 302], true) && $bl3BDocs === 1 && str_c
     'BL-3a upload-batch: the good file is stored, the refused one is named with its reason in the flash (' . $bl3B['code'] . ', docs ' . $bl3BDocs . ')');
 $blT = $blCsrf(hReq($baseUrl . '/orders', $blCk)['body']);
 $bl3I = $blPost($baseUrl . '/orders/intake', ['_csrf_token' => $blT,
-    'intake_files[0]' => new CURLFile($blTmpOk, 'text/csv', '802 2026555595.csv'), 'intake_files[1]' => new CURLFile($blTmpBad, 'text/plain', '802 2026555595.txt')]);
+    'intake_files[0]' => new CURLFile($blTmpOk, 'text/csv', '802 199955595.csv'), 'intake_files[1]' => new CURLFile($blTmpBad, 'text/plain', '802 199955595.txt')]);
 $bl3INext = hReq($baseUrl . '/orders/' . $bl3Wo802 . '?tab=review', $blCk)['body'];
 $bl3IAll = $bl3I['body'] . $bl3INext;
-$bl3IDocs = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$wo} AND original_name = '802 2026555595.csv' AND deleted_at IS NULL")->fetchColumn();
-assertTrue($bl3IDocs($bl3Wo802) === 1 && $bl3IDocs($bl3Wo801) === 0 && !str_contains($bl3IAll, 'موجود في أكثر من أمر') && str_contains($bl3IAll, '«802 2026555595.txt»'),
-    'BL-4b /orders/intake: «802 2026555595.csv» goes to the 802 order of a number with 801 + 802 (no «أكثر من أمر» refusal); BL-3b the refused «.txt» is named in the flash (' . $bl3I['code'] . ')');
+$bl3IDocs = static fn(int $wo): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$wo} AND original_name = '802 199955595.csv' AND deleted_at IS NULL")->fetchColumn();
+assertTrue($bl3IDocs($bl3Wo802) === 1 && $bl3IDocs($bl3Wo801) === 0 && !str_contains($bl3IAll, 'موجود في أكثر من أمر') && str_contains($bl3IAll, '«802 199955595.txt»'),
+    'BL-4b /orders/intake: «802 199955595.csv» goes to the 802 order of a number with 801 + 802 (no «أكثر من أمر» refusal); BL-3b the refused «.txt» is named in the flash (' . $bl3I['code'] . ')');
 $bl3Src = (string)file_get_contents($root . '/public/index.php');
 $bl3Blocks = [];
 foreach (['/orders/intake\' && $method', '/documents/upload-batch$#'] as $blHead) {
@@ -8729,7 +8729,7 @@ assertTrue($bl5Cut && in_array('301010101', array_column($bl5Ent['items'], 'code
         === [['301010107', 'M', 20.5, 72.0, 1476.0, 4], ['301010308', '%', 337.5, 0.07, 23.625, 4], ['309020203', 'EA', 1.0, 1565.0, 1565.0, 4]]
     && $bl5Json !== false && count(array_filter($bl5Ent['items'], static fn(array $i): bool => str_starts_with((string)$i['context'], 'PKG_BOQ: '))) === 3,
     'BL-5a the package BOQ table: 3 lines read (code / unit / qty / price / total / page), the line whose total does not match dropped, the material list ignored; the items encode (cut Arabic letter scrubbed) (' . json_encode($bl5Rows) . ')');
-$bl5Wo = $blNew('2026555596', '804', '4400023690');
+$bl5Wo = $blNew('199955596', '804', '4400023690');
 $bl5Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl5_' . getmypid() . '.csv';
 file_put_contents($bl5Tmp, "a,b\nx,y\n");
 $bl5Doc = $blDocs->storeUpload($bl5Wo, 'sketch', ['name' => 'bl5 package.csv', 'tmp_name' => $bl5Tmp, 'size' => filesize($bl5Tmp), 'error' => UPLOAD_ERR_OK], $blAdmin);
@@ -10570,7 +10570,7 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
         $p1After51 = $p1TE->listTrenchRows($p1W51);
         $p1Plan51 = $p1TE->boqSyncPlan($p1W51);
         $pdo->rollBack();
-        assertTrue(str_contains($p1D18, RulesEngine::d18SegmentText(TrenchCalcEngine::calcRows($p1TE->listTrenchRows($p1W51)), (int)$p1Row51[0]['id'])) && !TrenchCalcEngine::streetClassPending(array_column($p1After51, null, 'id')[(int)$p1Row51[0]['id']])
+        assertTrue(str_contains($p1D18, RulesEngine::d18SegmentText($p1TE->listTrenchRows($p1W51), (int)$p1Row51[0]['id'])) && !TrenchCalcEngine::streetClassPending(array_column($p1After51, null, 'id')[(int)$p1Row51[0]['id']])
             && $p1Plan51['differs'] === true && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W51} AND item_code = '306010004'")->fetchColumn() === 0,
             'P1E-19 (M-C): #51 — blocker D-18 names row ' . $p1Row51[0]['id'] . ', no 306010004 line; editTrenchRows (the engine call behind the frame save) with «رئيسي / فرعي» removes the pending mark and the engine plans the milling (rolled back; the HTTP route itself: Suite P1E-H)');
     }
@@ -10636,7 +10636,7 @@ preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phPage['body'], $phMc);
 $phA = $phIds[0] ?? 0;
 $phB = $phIds[1] ?? 0;
 // batch 29 review L11: D-18 names a segment by its place in the excavation table, not by its row id
-$phSeg = static fn(int $id): string => RulesEngine::d18SegmentText(TrenchCalcEngine::calcRows($phTE->listTrenchRows($phWo)), $id);
+$phSeg = static fn(int $id): string => RulesEngine::d18SegmentText($phTE->listTrenchRows($phWo), $id);
 assertTrue(count($phIds) === 2 && $phMill() === [] && str_contains($phD18Before, $phSeg($phA)) && str_contains($phD18Before, $phSeg($phB))
     && str_contains($phPage['body'], TrenchCalcEngine::STREET_CLASS_PENDING_LABEL) && str_contains($phPage['body'], '— اختار نوع الشارع —')
     && str_contains($phPage['body'], 'name="rows[s' . $phA . '][was_street_layer]" value=""')
@@ -12267,14 +12267,19 @@ assertTrue(IntakeService::isHexLikeToken('eb5540260ced') && IntakeService::isHex
     'B29-1: the intake never reads a number inside a hex / UUID token («' . $b29Uuid . '» → nothing, manual entry); a 7-digit unknown number is refused; a whole 9-10 digit token or a known order is kept');
 // review M7: all the names at once, a known number first; an unknown one only WO-shaped (9 digits 1/2…, 10 digits 2…)
 $b29KnownWo = (string)$pdo->query('SELECT wo_number FROM work_orders WHERE deleted_at IS NULL AND wo_number REGEXP \'^[0-9]{9}$\' ORDER BY id LIMIT 1')->fetchColumn();
-assertTrue(IntakeService::isWoShapedNumber('252068378') && IntakeService::isWoShapedNumber('152068378') && IntakeService::isWoShapedNumber('2026555603')
+$b29KnownWo2 = (string)$pdo->query('SELECT wo_number FROM work_orders WHERE deleted_at IS NULL AND wo_number REGEXP \'^[0-9]{9}$\' AND wo_number <> ' . $pdo->quote($b29KnownWo) . ' ORDER BY id LIMIT 1')->fetchColumn();
+assertTrue(IntakeService::isWoShapedNumber('252068378') && IntakeService::isWoShapedNumber('152068378') && !IntakeService::isWoShapedNumber('2026555603')
+    && !IntakeService::isWoShapedNumber('202612105') && !IntakeService::isWoShapedNumber('199912311') && IntakeService::isWoShapedNumber('199955601')
     && !IntakeService::isWoShapedNumber('0551234567') && !IntakeService::isWoShapedNumber('1733832000') && !IntakeService::isWoShapedNumber('352068378')
     && !IntakeService::isWoShapedNumber('20261210') && !IntakeService::isWoShapedNumber('20261210143055') && !IntakeService::isWoShapedNumber('5540260')
     && $b29Intake->woNumberFromNames(['IMG_0551234567.jpg']) === null && $b29Intake->woNumberFromNames(['scan 1733832000.pdf']) === null
     && $b29Intake->woNumberFromNames(['IMG_20261210_143055.jpg']) === null && $b29Intake->woNumberFromNames(['20261210143055.pdf']) === null
-    && $b29Intake->woNumberFromNames(['802 2026555603.csv']) === '2026555603'
-    && ($b29KnownWo === '' || $b29Intake->woNumberFromNames(['sketch 252099999.pdf', 'statement ' . $b29KnownWo . '.pdf']) === $b29KnownWo),
-    'B29-1 (M7): an unknown number only when WO-shaped (9 digits starting 1/2, or 10 starting 2) — never a phone 05…, a unix timestamp, a date / time run; across all the names a known order wins (' . $b29KnownWo . ')');
+    && $b29Intake->woNumberFromNames(['802 2026555603.csv']) === null && $b29Intake->woNumberFromNames(['802 199955603.csv']) === '199955603'
+    && $b29Intake->woNumberFromNames(['a 199955603.pdf', 'b 199955604.pdf']) === null
+    && ($b29KnownWo === '' || $b29Intake->woNumberFromNames(['sketch 252099999.pdf', 'statement ' . $b29KnownWo . '.pdf']) === $b29KnownWo)
+    && ($b29KnownWo2 === '' || $b29Intake->woNumberFromNames(['a ' . $b29KnownWo . '.pdf', 'b ' . $b29KnownWo2 . '.pdf']) === null)
+    && ($b29KnownWo === '' || $b29Intake->woNumberFromNames(['a ' . $b29KnownWo . '.pdf', 'b ' . $b29KnownWo . ' p2.pdf']) === $b29KnownWo),
+    'B29-1 (M7 / LOW 5 / LOW 6): an unknown number only when WO-shaped (9 digits starting 1/2, not a date run) — never 10 digits, a phone 05…, a unix timestamp; a known order wins, two DIFFERENT known numbers (' . $b29KnownWo . ' / ' . $b29KnownWo2 . ') = manual entry');
 $b29Src = (string)file_get_contents($root . '/public/index.php');
 assertTrue(str_contains($b29Src, '$detectedWo = $intakeSvc->woNumberFromNames($rawNames);') && !str_contains($b29Src, 'woNumberFromNames([$rawName])')
     && !str_contains($b29Src, "preg_match('/(?<!\\d)([0-9]{7,12})(?!\\d)/', \$rawName"),
@@ -12411,16 +12416,44 @@ if ($b29D18Wo > 0) {
         'B29-7: D-18 on #' . $b29D18Wo . ' asks the street class of each segment (' . RulesEngine::d18Choices() . '), source = the sketch, no default');
 }
 
+// B29-7b (re-review M2): ONE segment numbering for the frame and D-18 — all the order's rows in id order (an excluded row
+// keeps its number, #44 / #49)
+$b29SegRows = [['id' => 9, 'calc_excluded' => 0], ['id' => 3, 'calc_excluded' => 0], ['id' => 5, 'calc_excluded' => 1]];
+$b29FrameTpl = (string)file_get_contents($root . '/templates/orders/partials/trench_frame_edit.php');
+assertTrue(TrenchCalcEngine::segmentPositions($b29SegRows) === [3 => 1, 5 => 2, 9 => 3] && RulesEngine::d18SegmentText($b29SegRows, 9) === 'مقطع رقم 3 في جدول الحفريات'
+    && str_contains($b29FrameTpl, '$tfPos = TrenchCalcEngine::segmentPositions(') && str_contains((string)file_get_contents($root . '/src/RulesEngine.php'), 'self::d18SegmentText($allTrenchRows, '),
+    'B29-7b (M2): «مقطع N» = the place among ALL the order\'s rows (excluded ones too) — the frame and D-18 use TrenchCalcEngine::segmentPositions');
+foreach ($pdo->query("SELECT DISTINCT w.work_order_id FROM wo_warnings w WHERE w.rule_code = 'D-18' AND EXISTS (SELECT 1 FROM wo_trench_rows t WHERE t.work_order_id = w.work_order_id AND t.calc_excluded = 1) ORDER BY w.work_order_id LIMIT 3")->fetchAll(PDO::FETCH_COLUMN) as $b29ExWo) {
+    $b29ExRows = (new TrenchCalcEngine($pdo, $b29Cat, $b29Boq))->listTrenchRows((int)$b29ExWo);
+    $b29ExMsg = (string)$pdo->query("SELECT message FROM wo_warnings WHERE work_order_id = " . (int)$b29ExWo . " AND rule_code = 'D-18' LIMIT 1")->fetchColumn();
+    $b29ExOk = true;
+    foreach ($b29ExRows as $b29ExR) {
+        if (TrenchCalcEngine::streetClassPending($b29ExR) && !TrenchCalcEngine::isCalcExcluded($b29ExR)) {
+            $b29ExOk = $b29ExOk && str_contains($b29ExMsg, RulesEngine::d18SegmentText($b29ExRows, (int)$b29ExR['id']));
+        }
+    }
+    assertTrue($b29ExOk, 'B29-7b (M2): D-18 on #' . $b29ExWo . ' (with excluded rows) names each pending segment by the frame\'s number');
+}
+// B29-11 (re-review M3): the review tab after the 28b merge
+$b29RvTpl = (string)file_get_contents($root . '/templates/orders/tabs/review.php');
+assertTrue(str_contains($b29RvTpl, 'approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, $frameChecks, count($documents ?? []))')
+    && str_contains($b29RvTpl, 'count($rvBySource[\'with\'])) ?> سطر بمصدر') && str_contains($b29RvTpl, 'BoqRepository::RULES_REVIEW_NOTE')
+    && str_contains($b29RvTpl, '!$reviewAwaitingDocs && ($autoSuggestedQs') && str_contains($b29RvTpl, 'RulesEngine::AWAITING_DOCS_LABEL')
+    && str_contains($b29RvTpl, "Auth::can(RulesEngine::V25_DECISION_PERMISSION)") && str_contains($b29RvTpl, 'if ($code === RulesEngine::AWAITING_DOCS_RULE)')
+    && !str_contains($b29RvTpl, 'TODO batch 29'),
+    'B29-11 (M3): review tab — «أكّد N سطر بمصدر» + rule / no-source lines listed, no site questions and «مستني المستندات» on an order with no document, D-03 → documents, V-25 decision only with approval rights, blockers with the document count');
+
 // B29-8: the auto-source confirm (G-01) + review M3 — the document's doc_type decides its kind, the quantity is the one its
 // own reading recorded (never the «= n» of the ref), the contractor's submitted statement is never a source
-$b29Doc = 'بيان_مستودع_252000000.pdf';
-$b29Docs8 = [$b29Doc => ['id' => 901, 'doc_type' => 'materials_list']];
+$b29Doc = 'كروكي_252000000.pdf';
+$b29Docs8 = [$b29Doc => ['id' => 901, 'doc_type' => 'sketch']];
 $b29Read8 = [901 => ['507000001' => 5.0]];
-$b29Base = ['verification_state' => 'auto_extracted', 'source' => 'sap', 'item_code' => '507000001', 'quantity' => 5.0, 'source_ref' => 'owner_doc:' . $b29Doc . ' ص2 «المستخدم بالموقع»'];
-assertTrue(BoqRepository::autoSourceMatch($b29Base, $b29Docs8, $b29Read8) === ['kind' => 'warehouse', 'source_qty' => 5.0, 'document' => $b29Doc, 'document_id' => 901]
+$b29Base = ['verification_state' => 'auto_extracted', 'source' => 'sap', 'item_code' => '507000001', 'quantity' => 5.0, 'source_ref' => 'owner_doc:' . $b29Doc . ' ص2 «جدول الحفريات»'];
+assertTrue(BoqRepository::autoSourceMatch($b29Base, $b29Docs8, $b29Read8) === ['kind' => 'drawing', 'source_qty' => 5.0, 'document' => $b29Doc, 'document_id' => 901]
+    && BoqRepository::AUTO_SOURCE_DOC_TYPES === ['sketch' => 'drawing'] && !isset(\MiPro\DocumentRepository::DOC_TYPES['warehouse_statement'])
+    && BoqRepository::autoSourceMatch($b29Base, [$b29Doc => ['id' => 901, 'doc_type' => 'materials_list']], $b29Read8) === null
     && BoqRepository::autoSourceMatch($b29Base, [], $b29Read8) === null
     && BoqRepository::autoSourceMatch($b29Base, [$b29Doc => ['id' => 901, 'doc_type' => 'other']], $b29Read8) === null
-    && BoqRepository::autoSourceMatch($b29Base, [$b29Doc => ['id' => 901, 'doc_type' => 'sketch']], $b29Read8)['kind'] === 'drawing'
     && BoqRepository::autoSourceMatch($b29Base, $b29Docs8, []) === null
     && BoqRepository::autoSourceMatch(['source_ref' => 'owner_doc:' . $b29Doc . ' بيان المستودع ص2 = 5'] + $b29Base, $b29Docs8, [901 => []]) === null
     && BoqRepository::autoSourceMatch(['quantity' => 4.0] + $b29Base, $b29Docs8, $b29Read8) === null
@@ -12429,13 +12462,13 @@ assertTrue(BoqRepository::autoSourceMatch($b29Base, $b29Docs8, $b29Read8) === ['
     && BoqRepository::autoSourceMatch(['source_ref' => 'owner_doc:' . $b29Doc . ' p3 S/N 12'] + $b29Base, $b29Docs8, $b29Read8) === null
     && BoqRepository::autoSourceMatch(['source_ref' => 'owner_doc:' . $b29Doc . ' + البيان p3'] + $b29Base, $b29Docs8, $b29Read8) === null
     && BoqRepository::autoSourceMatch(['verification_state' => 'user_reviewed'] + $b29Base, $b29Docs8, $b29Read8) === null,
-    'B29-8 (M3): engine confirm only from an attached drawing / warehouse statement (by its doc_type, «other» refused) whose own reading recorded the same quantity; the «= n» of the ref, engine-derived lines and the submitted statement (S/N, البيان) never count');
+    'B29-8 (M3 / LOW 4): engine confirm only from an attached drawing (by its doc_type; «other» and «قائمة المواد» = the planned list refused) whose own reading recorded the same quantity; the «= n» of the ref, engine-derived lines and the submitted statement (S/N, البيان) never count');
 $b29AutoWo = (int)$pdo->query("SELECT w.id FROM work_orders w WHERE w.status <> 'approved' AND w.deleted_at IS NULL
     AND EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = w.id AND " . CalculationEngine::countedSql('b.') . ') ORDER BY w.id LIMIT 1')->fetchColumn();
 if ($b29AutoWo > 0) {
     $b29Uid = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
     $pdo->beginTransaction();
-    $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, uploaded_by) VALUES (:wo, 'materials_list', :n, 'b29_test.pdf', 'application/pdf', 1, (SELECT MIN(id) FROM users))")
+    $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, uploaded_by) VALUES (:wo, 'sketch', :n, 'b29_test.pdf', 'application/pdf', 1, (SELECT MIN(id) FROM users))")
         ->execute([':wo' => $b29AutoWo, ':n' => $b29Doc]);
     $b29DocId = (int)$pdo->lastInsertId();
     $b29Ln = (int)$pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$b29AutoWo} AND " . CalculationEngine::countedSql() . ' ORDER BY id LIMIT 1')->fetchColumn();
@@ -12453,12 +12486,17 @@ if ($b29AutoWo > 0) {
     $b29RevSt = (string)$pdo->query("SELECT verification_state FROM wo_boq_items WHERE id = {$b29Ln}")->fetchColumn();
     $b29RevEv = $pdo->query("SELECT actor_id, before_json FROM audit_events WHERE work_order_id = {$b29AutoWo} AND event_type = '" . BoqRepository::AUTO_SOURCE_REVERT_EVENT . "'")->fetchAll(PDO::FETCH_ASSOC);
     $b29Again = $b29Boq->autoSourceConfirmedIds($b29AutoWo);
+    // re-review HIGH 1: the engine never confirms a reverted line again — not by evaluate() (the route), not by recalc_all
+    $b29Rules->evaluate($b29AutoWo);
+    $b29AfterEval = (string)$pdo->query("SELECT verification_state FROM wo_boq_items WHERE id = {$b29Ln}")->fetchColumn();
+    $b29Recalc = $b29Boq->autoConfirmFromSource($b29AutoWo);
+    $b29RevIds = $b29Boq->autoSourceRevertedIds($b29AutoWo);
     $pdo->rollBack();
     assertTrue($b29NoRead === [] && in_array($b29Ln, $b29AutoIds, true) && ($b29AutoSt['verification_state'] ?? '') === 'user_reviewed' && $b29AutoSt['verified_by'] === null && $b29AutoEv === 1
         && in_array($b29Ln, $b29Confirmed, true) && in_array($b29Ln, $b29Reverted, true) && $b29RevSt === 'auto_extracted'
         && count($b29RevEv) === 1 && (int)$b29RevEv[0]['actor_id'] === $b29Uid && in_array($b29Ln, json_decode((string)$b29RevEv[0]['before_json'], true)['item_ids'] ?? [], true)
-        && $b29Again === [],
-        'B29-8 (M3): on #' . $b29AutoWo . ' no reading = no confirm; with the warehouse statement\'s own reading = 5 the line is confirmed (verified_by NULL, ONE audit «' . BoqRepository::AUTO_SOURCE_EVENT . '»); «رجّع غير مؤكد» puts it back to auto_extracted with ONE audit by the person (rolled back)');
+        && $b29Again === [] && $b29AfterEval === 'auto_extracted' && $b29Recalc === [] && in_array($b29Ln, $b29RevIds, true),
+        'B29-8 (M3): on #' . $b29AutoWo . ' no reading = no confirm; with the drawing\'s own reading = 5 the line is confirmed (verified_by NULL, ONE audit «' . BoqRepository::AUTO_SOURCE_EVENT . '»); «رجّع غير مؤكد» puts it back to auto_extracted with ONE audit by the person, and evaluate() / the recalc path leave it unconfirmed (rolled back)');
 }
 $b29Rev = (string)file_get_contents($root . '/public/index.php');
 assertTrue(str_contains($b29Rev, "#^/orders/([0-9]+)/boq/auto-source-revert$#") && str_contains($b29Rev, '$boqRepo->revertAutoSource(')

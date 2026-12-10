@@ -468,7 +468,7 @@ final class RuleRegistry
         'V-38' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 22: كان owner (2026-12-06) — docs/REVIEW_NOTES.md:108 RN-015 «مبدأ دائم من المالك… النظام بيمسك أخطاء المستخدم»
         'V-39' => ['ai', '', 'no owner/official citation found (reviewer RN-020 under delegation, REVIEW_NOTES.md:303; review note on migration 013)'],
         // batch 29 (coordinator 2026-12-10): the owner's B-007 approval wins — V-42 back to owner (batch 20 had made it ai, L-37)
-        'V-42' => ['owner', '2026-12-08', 'B-007 2026-12-08 — docs/conversation_log_addendum_2026-12-08.md:9 «وافق المالك… «أيوه طبّق الاتنين»… تطبيق B-007» + rule_versions V-42 v1 «RN-039 F-10 + قرار المالك B-007 (2026-12-08)»'],
+        'V-42' => ['owner', '2026-12-08', 'B-007 2026-12-08 — docs/CONFLICTS_LEDGER.md L-37 (موافقة المالك على B-007 «أيوه طبّق الاتنين») + rule_versions V-42 v1 «RN-039 F-10 + قرار المالك B-007 (2026-12-08)»'],
         'V-43' => ['owner', '2026-12-07', 'docs/reviewer/RN-038_LV_ENDS_RULE.md:1-2 «قرار المالك: نهايات الجهد المنخفض… 2026-12-07 03:06 قرار مالك نصي»'],
         'V-44' => ['ai', '', 'no owner/official citation found (source_ref «مراجعة commit 6530b48 MEDIUM 2»)'],
         'V-45' => ['official', '', 'source_ref «PriceList212.csv = قائمة 2021 الوحيدة» (reviewer RN-041 §3, no owner quote)'],

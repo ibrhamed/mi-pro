@@ -55,7 +55,7 @@ const M086_RULES = [
     'K-06' => 'الدفعة 29 b-5: decided_by = official — docs/drawing_symbols_guide_v2_2026-12-10.md ص3 ضابط 1 (:55 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع»)؛ الشدة زي ما هي',
     'G-03' => 'الدفعة 29 b-5: decided_by = engineering (MI PRO engineering — حماية النظام: قفل الإصدار المعتمد والحذف الناعم)؛ بيفضل مانع',
     'V-22' => 'الدفعة 29 b-5: مفيش مصدر رسمي للمنع ← block_approve → warning برسالة للموظف بيراجع إيه؛ يرجع منع لو ظهر مصدر أو طلب المالك',
-    'V-42' => 'الدفعة 29 (المنسق 2026-12-10): موافقة المالك على B-007 (2026-12-08) هي اللي بتحكم ← decided_by = owner «B-007 2026-12-08» (docs/conversation_log_addendum_2026-12-08.md:9 + rule_versions v1)؛ الشدة زي ما وافق عليها المالك (block_approve)، والرسالة للموظف بالعربي البسيط بس',
+    'V-42' => 'الدفعة 29 (المنسق 2026-12-10): موافقة المالك على B-007 (2026-12-08) هي اللي بتحكم ← decided_by = owner «B-007 2026-12-08» (docs/CONFLICTS_LEDGER.md L-37 + rule_versions v1)؛ الشدة زي ما وافق عليها المالك (block_approve)، والرسالة للموظف بالعربي البسيط بس',
 ];
 
 foreach (['rules', 'rule_versions', 'work_orders', 'wo_boq_items', 'audit_events', 'users'] as $t) {
