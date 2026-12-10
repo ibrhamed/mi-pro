@@ -85,10 +85,10 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                     <?= $navSub('sap', '/sap', 'صرفيات SAP', $activeNav) ?>
 
                     <?php if (\MiPro\Auth::can('rules.manage')): ?>
-                        <a class="side-link <?= $activeNav === 'rules' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/rules')) ?>">
+                        <a class="side-link <?= $activeNav === 'rules' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/rules')) ?>" title="سجل القواعد الموحد">
                             <span class="side-link-label"><?= Helpers::icon('rules') ?><span>الذكاء الاصطناعي والتدقيق</span></span>
                         </a>
-                        <?= $navSub('rules', '/admin/rules', 'سجل القواعد الموحد', $activeNav) ?>
+                        <?php /* review LOW 13: no child «سجل القواعد الموحد» — it was the same /admin/rules as its section */ ?>
                     <?php endif; ?>
 
                     <a class="side-link <?= $activeNav === 'help' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/help')) ?>">

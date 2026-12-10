@@ -18,7 +18,7 @@ use MiPro\Security;
     <div style="display:flex; justify-content:center; gap:0.6rem; flex-wrap:wrap;">
         <label class="btn btn-primary" style="cursor:pointer;">
             اختر ملفات
-            <input id="intake-files" type="file" name="intake_files[]" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv" style="display:none;">
+            <input id="intake-files" type="file" name="intake_files[]" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv" style="display:none;">
         </label>
         <label class="btn btn-secondary" style="cursor:pointer;">
             اختر فولدر

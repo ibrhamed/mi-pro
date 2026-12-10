@@ -153,7 +153,7 @@ require __DIR__ . '/quantities_context.php';
             <?php if ($readerCacheData !== null || $qtyPillsShown): ?>
             <?php if (!empty($orderPartReader)): // the lazy part itself never nests ?>
             <?php else: ?>
-            <div class="js-lazy" data-lazy-src="<?= Security::e(Helpers::url('/orders/' . (int)$orderId) . '?tab=quantities&part=reader') ?>" data-lazy-label="قارئ المخطط"></div>
+            <div class="js-lazy" data-lazy-src="<?= Security::e(Helpers::url('/orders/' . (int)$orderId) . '?tab=quantities&part=reader') ?>" data-lazy-label="قارئ المخطط" data-lazy-ids="drawing-scene-card rn056-takeoff-viewer rn056-map-svg rn056-inspector"></div>
             <?php endif; ?>
             <?php endif; ?>
 

@@ -6,8 +6,9 @@ use MiPro\Security;
 /**
  * «الموقف الرسمي (SEC / أولاب)» of the order (owner 2026-12-09), shown as the SEC part of the order header (owner
  * 2026-12-10, spec §6.1: one place per fact, empty «—» / 0 fields hidden, ~2 lines). Display only: every value comes
- * from OlapRepository::forOrder (public/index.php → $olapOfficial); nothing here is stored. The only arithmetic is the
- * display percentage MI PRO ↔ OLAP from the two numbers already on the screen (no engine, no rule).
+ * from OlapRepository::forOrder (public/index.php → $olapOfficial); nothing here is stored or computed — the certificate ↔
+ * MI PRO difference is OlapRepository::compareWithEngine ($olapOfficial['engine_compare'], review LOW 6), «—» when there is
+ * no certificate.
  * The MI PRO contractor total itself is NOT repeated here: it is the header total (data-hdr-num="contractor").
  *
  * @var array<string, mixed>|null $olapOfficial
@@ -21,8 +22,7 @@ $ooHasCert = $oo['found'] && $oo['certificate_amount'] !== null && $oo['certific
 $ooOthers = array_map(static fn(array $j): string => $j['wo_type'] . ($j['status'] !== null ? ' (' . $j['status'] . ')' : ''), $oo['other_jobs'] ?? []);
 // OLAP amount next to the MI PRO total: the certificate (labour cost, profile §2) when issued, else OLAP's ESTIMATE
 $ooAmount = $oo['found'] ? ($ooHasCert ? (float)$oo['certificate_amount'] : ($oo['labor_cost'] !== null && $oo['labor_cost'] > 0 ? (float)$oo['labor_cost'] : null)) : null;
-$ooEngine = isset($oo['engine_total']) && $oo['engine_total'] !== null ? (float)$oo['engine_total'] : null;
-$ooPct = $ooAmount !== null && $ooEngine !== null ? round(($ooEngine - $ooAmount) / $ooAmount * 100, 1) : null;
+$ooCmp = is_array($oo['engine_compare'] ?? null) ? $oo['engine_compare'] : null; // OlapRepository::compareWithEngine (certificate only)
 $ooStage = is_array($oo['stage'] ?? null) ? $oo['stage'] : ['label' => null, 'date' => null];
 $ooSrcTip = trim($ooText($oo['amount_source'] ?? null) . ($ooText($oo['imported_at'] ?? null) !== '' ? ' · مستورد ' . $oo['imported_at'] : '')
     . ($ooOthers !== [] ? ' · أنواع تانية بنفس الرقم: ' . implode('، ', $ooOthers) : ''));
@@ -64,8 +64,11 @@ $ooSrcTip = trim($ooText($oo['amount_source'] ?? null) . ($ooText($oo['imported_
                 <?php else: ?>
                     <span title="تكلفة الأجور التقديرية في أولاب — مش شهادة">تقدير أولاب</span> <strong class="num" data-olap-estimate><?= Security::e(number_format($ooAmount, 2)) ?></strong>
                 <?php endif; ?>
-                <?php if ($ooPct !== null): ?>
-                    · <span class="oh-diff<?= abs($ooPct) > 30 ? ' is-amber' : '' ?>" data-olap-diff title="إجمالي المقاول في MI PRO مقارنة بمبلغ أولاب"><?= $ooPct == 0.0 ? 'مطابق لـ MI PRO' : 'MI PRO ' . ($ooPct > 0 ? 'أعلى' : 'أقل') . ' بـ <span class="num">' . Security::e(number_format(abs($ooPct), 1)) . '%</span>' ?></span>
+                · <span title="إجمالي المقاول في MI PRO ناقص أجور الشهادة (أولاب)، والنسبة من الشهادة — بيتحسب على الشهادة بس">الفرق مع MI PRO</span>
+                <?php if ($ooCmp !== null): ?>
+                    <strong class="num oh-diff<?= abs((float)$ooCmp['pct']) > 30 ? ' is-amber' : '' ?>" dir="ltr" data-olap-diff><?= Security::e(number_format((float)$ooCmp['diff'], 2)) ?> (<?= Security::e(number_format((float)$ooCmp['pct'], 2)) ?>%)</strong>
+                <?php else: ?>
+                    <strong data-olap-diff>—</strong>
                 <?php endif; ?>
             </span>
         <?php endif; ?>

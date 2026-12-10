@@ -58,16 +58,22 @@
     }, true);
 
     function openForHash() {
-        var id = decodeURIComponent((location.hash || '').slice(1));
-        if (!id) return;
-        var here = document.getElementById(id);
+        var id = '';
+        try { id = decodeURIComponent((location.hash || '').slice(1)); } catch (e) { return; } // review LOW 12: a malformed hash («#%E0») is ignored
+        if (!id || !/^[A-Za-z][\w:.-]*$/.test(id)) return;
+        var here = null;
+        try { here = document.getElementById(id); } catch (e) { return; }
         if (here) { // a target inside closed drawers / folds: open them so the link lands on it
             for (var p = here.parentElement; p; p = p.parentElement) { if (p.tagName === 'DETAILS' && !p.open) p.open = true; }
             if (here.tagName === 'DETAILS') here.open = true;
             here.scrollIntoView();
             return;
         }
-        var lazy = document.querySelector('.js-lazy[data-lazy-src]');
+        // fetch a lazy part only when the hash names an element that part is known to hold (data-lazy-ids), never for any hash
+        var lazy = null;
+        document.querySelectorAll('.js-lazy[data-lazy-src][data-lazy-ids]').forEach(function (el) {
+            if (!lazy && (' ' + el.getAttribute('data-lazy-ids') + ' ').indexOf(' ' + id + ' ') !== -1) lazy = el;
+        });
         if (!lazy) return;
         var d = lazy.closest('details');
         if (d) d.open = true;

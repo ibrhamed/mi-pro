@@ -8442,6 +8442,10 @@ assertTrue($bnClean($bnPage) && str_contains($bnPage['body'], 'data-olap-officia
     // repeated «ر.س» (the header carries the unit once), the extract as «رقم … بتاريخ …», empty fields hidden
     && str_contains($bnPage['body'], 'أجور الشهادة (أولاب) <strong class="num" data-olap-cert>' . number_format((float)$bnJob['certificate_amount'], 2) . '<')
     && !str_contains($bnPage['body'], 'data-olap-estimate')
+    // review LOW 6: the certified difference line in SAR with 2 decimals = OlapRepository::compareWithEngine (engine_compare)
+    && (($bnCmpC = $bnRepo->forOrder($pdo->query('SELECT * FROM work_orders WHERE id = ' . $bnWoId)->fetch(PDO::FETCH_ASSOC))['engine_compare']) === null
+        ? str_contains($bnPage['body'], 'data-olap-diff>—<')
+        : str_contains($bnPage['body'], 'data-olap-diff>' . number_format((float)$bnCmpC['diff'], 2) . ' (' . number_format((float)$bnCmpC['pct'], 2) . '%)<'))
     && str_contains($bnPage['body'], 'data-olap-extract>' . $bnE(trim((trim((string)$bnJob['extract_no']) !== '' ? 'رقم ' . trim((string)$bnJob['extract_no']) : '') . ((string)$bnJob['extract_date'] !== '' ? ' بتاريخ ' . substr((string)$bnJob['extract_date'], 0, 10) : ''))) . '<')
     // @@REDESIGN-END
     && str_contains($bnPage['body'], 'معتمد بشهادة') && $bnStepsOk && substr_count($bnPage['body'], 'class="olap-gap') === count($bnS['steps']) - 1,
@@ -8450,12 +8454,12 @@ $bn172 = $bnGet('/orders/172');
 $bn172S = $bnRepo->forOrder($pdo->query('SELECT * FROM work_orders WHERE id = 172')->fetch(PDO::FETCH_ASSOC));
 assertTrue($bnClean($bn172) && $bn172S['found'] && str_contains($bn172['body'], 'data-olap-status>' . $bnE((string)$bn172S['status']) . '<')
     // @@REDESIGN-2026-12-10 §6.1 (order header, owner): the MI PRO total ONCE (header, data-hdr-num), the OLAP estimate
-    // «تقدير أولاب» (never as a certificate), and the display percentage MI PRO ↔ estimate instead of «—»
+    // «تقدير أولاب» (never as a certificate); review LOW 6: the difference is engine_compare only — «—» with no certificate
     && substr_count($bn172['body'], 'data-hdr-num="contractor">' . number_format((float)$bn172S['engine_total'], 2) . '<') === 1 && !str_contains($bn172['body'], 'data-olap-engine')
     && str_contains($bn172['body'], 'تقدير أولاب</span> <strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . '<')
-    && str_contains($bn172['body'], ((float)$bn172S['engine_total'] >= (float)$bn172S['labor_cost'] ? 'أعلى' : 'أقل') . ' بـ <span class="num">' . number_format(abs(round(((float)$bn172S['engine_total'] - (float)$bn172S['labor_cost']) / (float)$bn172S['labor_cost'] * 100, 1)), 1) . '%</span>')
+    && $bn172S['engine_compare'] === null && str_contains($bn172['body'], 'data-olap-diff>—<')
     && !str_contains($bn172['body'], 'data-olap-cert') && !str_contains($bn172['body'], 'معتمد بشهادة'),
-    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «تقدير أولاب» (never as a certificate), the MI PRO ↔ estimate percentage, no «certified» tag');
+    'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «تقدير أولاب» (never as a certificate), «—» for the difference, no «certified» tag');
     // @@REDESIGN-END
 $bnManual = null;
 foreach ($pdo->query("SELECT w.id, w.wo_number, w.wo_type, w.contract_no FROM work_orders w WHERE w.deleted_at IS NULL AND w.operational_stage <> 'olap_header'
