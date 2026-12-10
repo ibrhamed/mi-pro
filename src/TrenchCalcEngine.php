@@ -1587,7 +1587,7 @@ final class TrenchCalcEngine
         $priceYear = CatalogRepository::detectPriceYear($order);
 
         // Quantities per SEC item code with exact formula lines and the trench rows each one comes from
-        $acc = self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate($rows, $priceYear));
+        $acc = self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate($this->withMillingByOther($workOrderId, $rows), $priceYear));
 
         // Replace ONLY the rows this engine generated (source_ref «توليد آلي بقواعد الحفريات …»), each archived first.
         // Other source='rules' rows — human-confirmed smart suggestions («مقترح ذكي مؤكد بشرياً …»), scenario templates —
@@ -1901,7 +1901,7 @@ final class TrenchCalcEngine
                 $rowsById[(int)$r['id']] = $r;
             }
             $ownerRemoved = $this->ownerRemovedItems($workOrderId, $rowsById); // decision D-173: not planned again
-            foreach (self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear)) as $code => $info) {
+            foreach (self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate($this->withMillingByOther($workOrderId, self::dedupeAutoRows($rows)['rows']), $priceYear)) as $code => $info) {
                 $resolved = $pricing->resolveItemForOrder((string)$code, $order, "بند عقد موحد {$code}", 'M');
                 if (isset($ownerRemoved[(string)$resolved['target_code']])) {
                     continue;
@@ -2291,6 +2291,9 @@ final class TrenchCalcEngine
             $isMain       = ($layer === 'إسفلتي رئيسي / فرعي') && !self::streetClassPending($r); // M-C: no class, no milling
             $isAlley      = ($layer === 'إسفلتي ممرات');
             $isTile       = self::isTileLayer($layer);
+            // batch 25 (L-01 closed, قرار المنسّق 2026-12-10): a segment whose milling another agency did (a manual 306010006
+            // line naming it, with its evidence document — millingByOtherRowIds) gets no 306010004 / 306010005 of its own
+            $millByOther  = !empty($r['milling_by_other']);
             $isConcrete   = ($layer === 'صبات' || $soil === 'صبة خرسانية');
             $useBackfill  = self::isBackfillSoil($soil);
             $isManual     = ($soil === 'يدوية');
@@ -2372,7 +2375,9 @@ final class TrenchCalcEngine
                 $asphaltArea = round($trenchWidth * $len, 2);
                 $push($tid, '306010001', $asphaltArea, 'R-06', "R-06 · صف {$rowNum}: إعادة سفلتة عرض {$trenchWidth} × طول {$len} = {$asphaltArea} م2");
 
-                if ($isMain && $trenchWidth < 1.0) {
+                if ($millByOther) {
+                    // no milling line: 306010006 (manual, evidence document) bills this segment's milling — never twice
+                } elseif ($isMain && $trenchWidth < 1.0) {
                     $mainMill = round((1.0 - $trenchWidth) * $len, 2);
                     $push($tid, '306010004', $mainMill, 'R-07', "R-07 · صف {$rowNum}: كشط رئيسي/فرعي (1 − {$trenchWidth}) × {$len} = {$mainMill} م2");
                 } elseif ($isProtected && $pWidth > 1.0 && self::protectedMilling($pWidth, $trenchWidth, $len) > 0) {
@@ -2967,6 +2972,74 @@ final class TrenchCalcEngine
     public const LAB_SMALL_ASPHALT_MAX_M = 100.4;
     /** L1: the longest non-asphalt trench of the 19 approved certificates (262005849, 116 m ترابي → one theoretical test). */
     public const LAB_SOIL_PROVEN_MAX_M = 116.0;
+
+    /**
+     * Batch 25 — L-01 / T-14 closed (قرار المنسّق 2026-12-10, docs/CONFLICTS_LEDGER.md; decided_by = official: the 2026
+     * contract text + the approved packages): milling = 306010004 on a 2021 order and, on a 2026 order, 306010004 up to
+     * 1 m (main / secondary) and 306010005 for a maintained street wider than 1 m (rows and boxes, R-07). 306010006 (2021:
+     * 306010005) «عن طريق مقاولي الأمانة أو الهيئة الملكية أو الجهات الأخرى» (consultant 0) is NEVER generated: a person
+     * enters it by hand with the document that proves the other agency milled, naming the segments (trench row ids) —
+     * BoqRepository::addItem refuses it otherwise. Those segments then get no 306010004 / 306010005 (no double billing:
+     * the HORUS defect 8,267 → 11,480 on 262027502).
+     */
+    public const MILLING_OTHER_AGENCY_CODE = '306010006';
+    public const MILLING_OTHER_AGENCY_REF = 'كشط جهة أخرى 306010006';
+
+    /**
+     * The source_ref of a manual 306010006 line: the evidence document and the segments it covers (parsed back by
+     * millingByOtherRowIds).
+     *
+     * @param list<int> $rowIds
+     */
+    public static function millingOtherAgencyRef(int $docId, array $rowIds): string
+    {
+        return self::MILLING_OTHER_AGENCY_REF . ' — مستند #' . $docId . ' — مقاطع ' . implode(',', array_map('intval', $rowIds));
+    }
+
+    /**
+     * Trench row ids whose milling another agency did: the segments named by the order's manual 306010006 lines
+     * (millingOtherAgencyRef). Lines out of the totals (excluded_from_total) count too — the segment is still not milled
+     * by the contractor.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<int, true>
+     */
+    public static function millingByOtherRowIds(array $boqItems): array
+    {
+        $out = [];
+        foreach ($boqItems as $b) {
+            $sr = (string)($b['source_ref'] ?? '');
+            if (str_starts_with($sr, self::MILLING_OTHER_AGENCY_REF) && preg_match('/مقاطع ([0-9,]+)/u', $sr, $m) === 1) {
+                foreach (explode(',', $m[1]) as $id) {
+                    if ((int)$id > 0) {
+                        $out[(int)$id] = true;
+                    }
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The order's trench rows with `milling_by_other` set on the segments of its manual 306010006 lines (accumulate()
+     * then gives them no 306010004 / 306010005).
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function withMillingByOther(int $workOrderId, array $rows): array
+    {
+        $ids = self::millingByOtherRowIds($this->boqRepo->listByOrder($workOrderId));
+        if ($ids === []) {
+            return $rows;
+        }
+        foreach ($rows as $k => $r) {
+            if (isset($ids[(int)($r['id'] ?? 0)])) {
+                $rows[$k]['milling_by_other'] = true;
+            }
+        }
+        return $rows;
+    }
 
     /**
      * Batch 25 B2 (docs/order4_exam_vs_submitted_p3_2026-12-10.md:83, قرار المنسّق 2026-12-10): the work 307020002
