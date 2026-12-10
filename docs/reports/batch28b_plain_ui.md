@@ -25,10 +25,12 @@
 | مين يشوف التفاصيل الفنية: `Helpers::canSeeTech()` = `Auth::can('rules.manage')`، يعني الأدمن وrule_owner | `src/Helpers.php` |
 | النص البسيط `Helpers::plain()`: بيشيل الأكواد المعروفة بس، وقائمتها بالظبط من `RuleRegistry::knownCodes()` + أسئلة الموقع + `Helpers::FINDING_CODES`، ومعاها RN-0xx وsha وعلامة §. «—» بتفضل زي ما هي، وN-1 وC-01 بيفضلوا | `src/Helpers.php`، `src/RuleRegistry.php` (قراءة بس) |
 | العنوان والرسالة البسيطين `ruleTitle()` و`ruleMessage()` بخريطة `RULE_PLAIN`. الرسالة اللي كانت أكواد بس بترجع لعنوان القاعدة | `src/Helpers.php` |
-| اسم المصدر بالعربي `sourceName()`: بيطابق الكلمة كاملة، والمخطط قبل الكروكي، وocr يتسمّى بنوع المستند أو «من المستندات المرفقة» | `src/Helpers.php` |
+| اسم المصدر بالعربي `sourceName()`: بيطابق الكلمة كاملة، والمخطط قبل الكروكي. ocr بيظهر «من المستندات المرفقة»، لأن صف المقايسة ما فيهوش رقم المستند. الدالة بتقبل نوع المستند (`$docType`)، بس مفيش شاشة بتبعته دلوقتي | `src/Helpers.php` |
 | صندوق «تفاصيل فنية» `techDetails()` | `src/Helpers.php` + `public/assets/css/app.css` |
 | الفرق التقديري مع أولاب `OlapRepository::compareWithEstimate()`. القالب بيعرض بس، ومكتوب جنبه «تقديري» بلون محايد | `src/OlapRepository.php`، `templates/orders/partials/olap_official_card.php` |
-| الشاشات: صفحة الأمر بكل تبويباتها، والاعتماد، و/today، و/radar، وقائمة الأوامر، و/catalog، و/contracts، ورسايل التنبيه، وأخطاء الـ JSON | `templates/**`، `public/index.php` (3 رسايل) |
+| الشاشات: صفحة الأمر بكل تبويباتها، والاعتماد، و/today، و/radar، وقائمة الأوامر، و/catalog، و/contracts، ورسايل التنبيه، وأخطاء الـ JSON | `templates/**`، `public/index.php` (5 رسايل) |
+| الطباعة الرسمية: نموذج 155 في `export_print.php` بيطلع بالنص الأصلي من غير `plain()`، وده للمالك كمان. والخلية عمرها ما بتبقى فاضية | `templates/orders/tabs/form155.php`، `templates/orders/export_print.php` |
+| دليل المخطط في تبويب المقارنة بيظهر زي ما اتقرا، لأنه بيانات مش رسالة قاعدة | `templates/orders/tabs/compare.php` |
 
 ## اللي ما اتغيرش
 - ولا رقم ولا حساب ولا قاعدة. الكود الفني لسه متخزن، وجوه attributes الآلة (زي `data-open-decision` و`data-frame-marker`)، وبيظهر للمالك في «تفاصيل فنية».

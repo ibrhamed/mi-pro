@@ -520,10 +520,13 @@ final class Helpers
         return Auth::can('rules.manage');
     }
 
-    /** The message as the signed-in user should read it: raw for canSeeTech(), plain() for everyone else (flash, JSON errors). */
-    public static function userText(?string $message): string
+    /**
+     * The message as the signed-in user should read it: raw for canSeeTech(), plain() for everyone else (flash, JSON
+     * errors). A message that was only codes becomes a plain sentence ($fallback), never «—» or an empty line.
+     */
+    public static function userText(?string $message, string $fallback = 'فيه مانع، راجع تبويب المراجعة'): string
     {
-        return self::canSeeTech() ? (string)$message : self::plain($message, '—');
+        return self::canSeeTech() ? (string)$message : self::plain($message, $fallback);
     }
 
     /**
@@ -594,6 +597,21 @@ final class Helpers
         $t = preg_replace('/أولاب\s*\(\s*OLAP\s*\)/u', 'أولاب', $t) ?? $t;
         $t = preg_replace('/\(\s*OLAP\s*\)/u', '(أولاب)', $t) ?? $t;
         $t = str_replace(['OLAP', 'المحرك'], ['أولاب', 'الحساب الآلي'], $t);
+        $t = self::stripCodes($t);
+        return $t !== '' ? $t : $fallback;
+    }
+
+    /**
+     * Only the known rule codes (knownCodes(), RN-0xx, a range, a «§ n») and the brackets / separators they leave are
+     * taken out; nothing else is rewritten. For data the employee reads as it is (the drawing evidence, review 28b LOW-4)
+     * that carries a rule citation, e.g. «(طرف المشترك على أمر العدادات، RN-038)».
+     */
+    public static function stripCodes(?string $text): string
+    {
+        $t = trim((string)$text);
+        if ($t === '' || $t === '—') {
+            return $t;
+        }
         // the known codes (and RN-0xx), a range «D-01..D-07», an «§ 3» after one; one separator next to a code goes with it
         $one = '(?:' . implode('|', array_map(static fn(string $c): string => preg_quote($c, '/'), self::knownCodes())) . '|RN-\d{1,3}[A-Z]?)(?:\s*§\s*[\d.]+)?';
         $code = '(?<![\w\-\/.])' . $one . '(?:\s*(?:\.\.|…)\s*' . $one . ')?(?![\w\-])';
@@ -611,8 +629,7 @@ final class Helpers
             $t = preg_replace('/\s*\/\s*(?:\/\s*)+/u', ' / ', $t) ?? $t;
             $t = preg_replace(['/([\(\[])\s+/u', '/\s+([\)\]])/u', '/\|\s*·\s*/u'], ['$1', '$1', '| '], $t) ?? $t;
         }
-        $t = trim(preg_replace('/\s{2,}/u', ' ', $t) ?? $t);
-        return $t !== '' ? $t : $fallback;
+        return trim(preg_replace('/\s{2,}/u', ' ', $t) ?? $t);
     }
 
     /** The title the employee sees for a finding (RULE_PLAIN first, else the stored title made plain; never empty). */

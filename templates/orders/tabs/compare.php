@@ -61,7 +61,7 @@ require __DIR__ . '/quantities_context.php';
                                             <td>
                                                 <strong class="num"><?= Security::e($dcRow['drawing'] === null ? '—' : (string)$dcRow['drawing']) ?></strong>
                                                 <?php if ((string)($dcRow['drawing_evidence'] ?? '') !== ''): ?>
-                                                    <span class="form-hint" style="display:block;"><?= Security::e(\MiPro\Helpers::plain((string)$dcRow['drawing_evidence'])) ?></span>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e(\MiPro\Helpers::canSeeTech() ? (string)$dcRow['drawing_evidence'] : (\MiPro\Helpers::stripCodes((string)$dcRow['drawing_evidence']) ?: (string)$dcRow['drawing_evidence'])) ?><?php // batch 28b review LOW-4: drawing data as read — only the rule citation (RN-038) is dropped for the employee ?></span>
                                                 <?php endif; ?>
                                             </td>
                                             <td>

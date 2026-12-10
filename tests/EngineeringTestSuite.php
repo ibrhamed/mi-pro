@@ -12609,6 +12609,15 @@ $p28Fix = [
     \MiPro\Helpers::sourceName('المخطط (ocr)') === 'من المخطط' && \MiPro\Helpers::sourceName('ocr') === 'من المستندات المرفقة' && \MiPro\Helpers::sourceName('ocr', 'sketch') === 'من الكروكي',
     \MiPro\Helpers::sourceName('uds') === 'من UDS الفعلية' && \MiPro\Helpers::sourceName('sap') === 'من صرفية SAP',
 ];
+// review 28b LOW-3: every quoted rule-like code in src/ (RulesEngine findings, aliases, question ids) is in knownCodes(),
+// so plain() never lets a new code through to the employee — add it to RuleRegistry or Helpers::FINDING_CODES
+$p28Src = '';
+foreach (glob($root . '/src/*.php') ?: [] as $p28F) {
+    $p28Src .= (string)file_get_contents($p28F);
+}
+preg_match_all("/'((?:[DVKSTGRQ])-\\d{1,3}[A-Z]?)'/", $p28Src, $p28Quoted);
+$p28Missing = array_values(array_diff(array_unique($p28Quoted[1]), \MiPro\Helpers::knownCodes()));
+$p28Fix[] = $p28Missing === [] && count($p28Quoted[1]) > 50;
 $p28Plain = [
     \MiPro\Helpers::plain('الوصلات والنهايات تطابق صرفية المستودع (V-22 / V-24)'),
     \MiPro\Helpers::plain('مرتجعات مستودع مقترحة (S-12 / V-31 — 1)'),
@@ -12622,7 +12631,7 @@ assertTrue(!$p28EngTech && $p28OwnTech && $p28DevTech && $p28OtherTech === [] &&
     && \MiPro\Helpers::sourceName('موقف_أوامر_عمل_مقاول.xlsx') === 'من تقرير أولاب الرسمي' && \MiPro\Helpers::sourceName('الكروكي') === 'من الكروكي'
     && \MiPro\Helpers::plain('301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)') === '301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)',
     '28B-1: canSeeTech = admin / rule_owner only (engineer: no «تفاصيل فنية»); plain() drops codes / sha / file names, OLAP → أولاب, «المحرك» → «الحساب الآلي», keeps item codes and numbers; S1-DRAWING → «ناقص: ارفع المخطط» with no message ('
-    . json_encode($p28Plain, JSON_UNESCAPED_UNICODE) . '; review fixes ' . json_encode($p28Fix) . ', other roles with tech ' . json_encode($p28OtherTech) . ')');
+    . json_encode($p28Plain, JSON_UNESCAPED_UNICODE) . '; review fixes ' . json_encode($p28Fix) . ', other roles with tech ' . json_encode($p28OtherTech) . ', src codes missing from knownCodes ' . json_encode($p28Missing) . ')');
 // (b) over HTTP: /orders/172 (default, quantities, review) and /today — employee vs owner
 $pdo->prepare("DELETE FROM users WHERE username = 'qa_28b_eng'")->execute();
 Auth::createUser($pdo, 'موظف 28B', 'qa_28b_eng', 'Eng28b#2026', 'engineer');
@@ -12634,7 +12643,7 @@ $p28OwnOk = [];
 $p28Total172 = number_format((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 172')->fetchColumn(), 2);
 // review 28b L6: the employee check covers every order tab, the approve flow and the radar too (the owner check: the first four)
 $p28OwnPaths = ['/orders/172', '/orders/172?tab=quantities', '/orders/172?tab=review', '/today'];
-foreach (array_merge($p28OwnPaths, ['/orders/172?tab=boq', '/orders/172?tab=compare', '/orders/172?tab=documents', '/orders/172?tab=form155', '/orders/172?tab=log', '/orders/172/approve-flow', '/radar']) as $p28Path) {
+foreach (array_merge($p28OwnPaths, ['/orders/172?tab=boq', '/orders/172?tab=compare', '/orders/172?tab=documents', '/orders/172?tab=form155', '/orders/172?tab=log', '/orders/172?tab=materials', '/orders/172/approve-flow', '/radar', '/orders', '/contracts', '/catalog']) as $p28Path) {
     $p28E = hReq($baseUrl . $p28Path, $p28EngCk, null, [], 90);
     $p28O = in_array($p28Path, $p28OwnPaths, true) ? hReq($baseUrl . $p28Path, $p28OwnCk, null, [], 90) : null;
     $p28Clean = static fn(array $r): bool => $r['code'] === 200 && preg_match('/Warning:|Fatal error|Notice:|Deprecated:|Uncaught/', $r['body']) !== 1;
@@ -12655,7 +12664,7 @@ foreach (array_merge($p28OwnPaths, ['/orders/172?tab=boq', '/orders/172?tab=comp
 }
 $p28Hits = array_filter($p28Hits);
 assertTrue($p28Hits === [] && !in_array(false, $p28OwnOk, true) && ($p28TotalN ?? 0) === 1 && ($p28OneLine ?? false) && ($p28S1 ?? false),
-    '28B-2: /orders/172 (every tab), its approve flow, /radar and /today as the employee show none of sha256:, RN-0, K-0, V-4, D-1, «المحرك», «مستوى الثقة», OLAP, «ما اتفحصتش», «تفاصيل فنية» (hits '
+    '28B-2: /orders/172 (every tab), its approve flow, /radar, /today, /orders, /contracts and /catalog as the employee show none of sha256:, RN-0, K-0, V-4, D-1, «المحرك», «مستوى الثقة», OLAP, «ما اتفحصتش», «تفاصيل فنية» (hits '
     . json_encode($p28Hits, JSON_UNESCAPED_UNICODE) . '); the owner gets «تفاصيل فنية» on each (' . json_encode($p28OwnOk) . '); the review tab shows the contractor total once ('
     . ($p28TotalN ?? -1) . '), the OLAP comparison as one header line, and «ناقص: ارفع المخطط» for the drawing rule that could not run');
 @unlink($p28EngCk);
