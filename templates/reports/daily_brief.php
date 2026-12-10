@@ -18,7 +18,7 @@ $watched  = (array)($brief['watched_folders'] ?? []);
         <p class="page-desc">توليد لحظي لأعلى الأولويات المالية، الأوامر المتأخرة (> 60 يوماً)، والتنبيهات الحرجة قبل التسليم · آخر تحديث: <span class="num"><?= Security::e((string)($brief['generated_at'] ?? date('Y-m-d H:i'))) ?></span></p>
     </div>
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders')) ?>">← سجل الأوامر</a>
+        <?php // «← سجل الأوامر» moved to the sidebar ?>
         <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/dashboard/export.xlsx')) ?>">تصدير Excel</a>
         <button type="button" class="btn btn-primary" onclick="window.print()">طباعة / حفظ PDF</button>
     </div>
@@ -79,7 +79,7 @@ $watched  = (array)($brief['watched_folders'] ?? []);
                             </td>
                             <td><span class="form-hint num"><?= Security::e((string)$c['rules_list']) ?></span></td>
                             <td class="num"><?= Security::e((int)$c['readiness_score']) ?>%</td>
-                            <td><a class="btn btn-primary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . (int)$c['id'] . '?tab=review')) ?>">معالجة ←</a></td>
+                            <td><a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . (int)$c['id'] . '?tab=review')) ?>">افتح ←</a></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
@@ -116,7 +116,7 @@ $watched  = (array)($brief['watched_folders'] ?? []);
                             <td class="num"><?= Security::e((string)$ov['delivery_date']) ?></td>
                             <td><span class="badge badge-error num"><?= Security::e((int)$ov['days_elapsed']) ?> يوماً</span></td>
                             <td class="num"><strong><?= Security::e(number_format((float)$ov['contractor_total'], 2)) ?></strong></td>
-                            <td><a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/' . (int)$ov['id'] . '/export/form155')) ?>" target="_blank" rel="noopener">نموذج 155 ↗</a></td>
+                            <td><a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . (int)$ov['id'] . '/export/form155')) ?>" target="_blank" rel="noopener">نموذج 155 ↗</a></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>

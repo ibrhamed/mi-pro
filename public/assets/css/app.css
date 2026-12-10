@@ -1561,3 +1561,6 @@ input[type="file"].input::file-selector-button {
 .oh-star.is-starred { color: #d97706; }
 .section-tabs { margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 0.5rem; }
 #catalog-tools .two-col-grid { padding: 0.9rem; }
+.user-menu { min-width: 260px; display: grid; gap: 0.35rem; }
+.user-menu form { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0 0 0.35rem; }
+.user-menu .form-label { margin: 0.2rem 0 0; font-size: 0.78rem; }

@@ -31,15 +31,72 @@ $sevLabels = [
             مصدر واحد مُصدَّر بالإصدارات لقواعد K / T / V / S / Q / G · أي تحديث ينشئ إصداراً جديداً و«اقتراحات إعادة حساب» للأوامر المفتوحة فقط دون المساس بالمعتمدة.
         </p>
     </div>
-    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
-        <?php foreach ($prefixTabs as $pKey => $pLbl): ?>
-            <a class="btn btn-sm <?= $filterPrefix === $pKey ? 'btn-primary' : 'btn-secondary' ?>"
-               href="<?= Security::e(Helpers::url('/admin/rules' . ($pKey !== 'all' ? ('?prefix=' . $pKey) : ''))) ?>">
-                <?= Security::e($pLbl) ?>
-            </a>
-        <?php endforeach; ?>
-    </div>
 </div>
+
+<nav class="tabs-nav section-tabs" aria-label="فئات القواعد">
+    <?php foreach ($prefixTabs as $pKey => $pLbl): ?>
+        <a class="tab-link<?= $filterPrefix === $pKey ? ' is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/rules' . ($pKey !== 'all' ? ('?prefix=' . $pKey) : ''))) ?>"><?= Security::e($pLbl) ?></a>
+    <?php endforeach; ?>
+</nav>
+<?php
+// owner §6.2 (2026-12-10): a READ list; one rule is edited at a time (?edit=RULE_ID shows its form above the list).
+// The form and the POST /admin/rules/{id}/update route are unchanged (was: a closed form inside every row — 433 KB, 81 buttons).
+$editId = strtoupper(trim((string)($_GET['edit'] ?? '')));
+$editRule = null;
+foreach ($rules as $r) {
+    if ($editId !== '' && strtoupper((string)$r['rule_id']) === $editId) { $editRule = $r; break; }
+}
+$editUrl = static function (string $rid) use ($filterPrefix): string {
+    $qs = ['edit' => $rid];
+    if ($filterPrefix !== 'all' && $filterPrefix !== '') { $qs['prefix'] = $filterPrefix; }
+    return Helpers::url('/admin/rules') . '?' . http_build_query($qs) . '#rule-edit';
+};
+?>
+<?php if ($editRule !== null): $r = $editRule; $rid = (string)$r['rule_id']; ?>
+<section class="card" id="rule-edit" style="margin-bottom:1rem;">
+    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+        <h2 class="card-title" style="margin:0;">تعديل <span class="num"><?= Security::e($rid) ?></span> — <?= Security::e((string)$r['title']) ?> <span class="form-hint num">(الحالي v<?= (int)$r['current_version'] ?>)</span></h2>
+        <a href="<?= Security::e(Helpers::url('/admin/rules' . ($filterPrefix !== 'all' && $filterPrefix !== '' ? '?prefix=' . rawurlencode($filterPrefix) : ''))) ?>">إلغاء</a>
+    </div>
+    <div class="card-body">
+                                <form method="post" action="<?= Security::e(Helpers::url('/admin/rules/' . rawurlencode($rid) . '/update')) ?>">
+                                    <?= Security::csrfField() ?>
+                                    <div style="margin-bottom:0.45rem;">
+                                        <label style="font-size:0.76rem;font-weight:700;display:block;">المعادلة</label>
+                                        <textarea name="formula" rows="2" class="form-control" style="font-size:0.8rem;"><?= Security::e((string)$r['formula']) ?></textarea>
+                                    </div>
+                                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin-bottom:0.45rem;">
+                                        <div>
+                                            <label style="font-size:0.76rem;font-weight:700;display:block;">الشدة</label>
+                                            <select name="severity" class="form-control" style="font-size:0.8rem;">
+                                                <?php foreach ($sevLabels as $sk => [$sl]): ?>
+                                                    <option value="<?= Security::e($sk) ?>" <?= $r['severity'] === $sk ? 'selected' : '' ?>><?= Security::e($sl) ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label style="font-size:0.76rem;font-weight:700;display:block;">السماح (مثلاً 0.03)</label>
+                                            <input type="text" name="tolerance" class="form-control num" style="font-size:0.8rem;" value="<?= $r['tolerance'] !== null ? Security::e((string)$r['tolerance']) : '' ?>">
+                                        </div>
+                                    </div>
+                                    <div style="margin-bottom:0.45rem;">
+                                        <label style="font-size:0.76rem;font-weight:700;display:block;">المرجع (مستند + صفحة + بند)</label>
+                                        <input type="text" name="source_ref" class="form-control" style="font-size:0.8rem;" value="<?= Security::e((string)$r['source_ref']) ?>">
+                                    </div>
+                                    <div style="margin-bottom:0.45rem;">
+                                        <label style="font-size:0.76rem;font-weight:700;display:block;">سبب الإصدار الجديد</label>
+                                        <input type="text" name="change_note" class="form-control" style="font-size:0.8rem;" required placeholder="مثال: تعديل هامش السماح حسب تعميم SEC">
+                                    </div>
+                                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                                        <label style="font-size:0.78rem;"><input type="checkbox" name="is_active" value="1" <?= (int)$r['is_active'] === 1 ? 'checked' : '' ?>> مفعّلة</label>
+                                        <button type="submit" class="btn btn-primary btn-sm">نشر إصدار v<?= (int)$r['current_version'] + 1 ?></button>
+                                    </div>
+                                </form>
+    </div>
+</section>
+<?php elseif ($editId !== ''): ?>
+<div class="alert alert-error">القاعدة <span class="num"><?= Security::e($editId) ?></span> مش في القائمة دي.</div>
+<?php endif; ?>
 
 <div class="card" style="margin-bottom:1.25rem;">
     <div class="card-body" style="padding:0;overflow-x:auto;">
@@ -79,43 +136,7 @@ $sevLabels = [
                         </td>
                         <td class="num"><strong>v<?= (int)$r['current_version'] ?></strong></td>
                         <td>
-                            <details>
-                                <summary class="btn btn-secondary btn-sm" style="cursor:pointer;list-style:none;">تعديل / إصدار</summary>
-                                <form method="post" action="<?= Security::e(Helpers::url('/admin/rules/' . rawurlencode($rid) . '/update')) ?>"
-                                      style="margin-top:0.5rem;padding:0.65rem;background:var(--surface-2,#f8fafc);border:1px solid var(--border);border-radius:8px;min-width:290px;">
-                                    <?= Security::csrfField() ?>
-                                    <div style="margin-bottom:0.45rem;">
-                                        <label style="font-size:0.76rem;font-weight:700;display:block;">المعادلة</label>
-                                        <textarea name="formula" rows="2" class="form-control" style="font-size:0.8rem;"><?= Security::e((string)$r['formula']) ?></textarea>
-                                    </div>
-                                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin-bottom:0.45rem;">
-                                        <div>
-                                            <label style="font-size:0.76rem;font-weight:700;display:block;">الشدة</label>
-                                            <select name="severity" class="form-control" style="font-size:0.8rem;">
-                                                <?php foreach ($sevLabels as $sk => [$sl]): ?>
-                                                    <option value="<?= Security::e($sk) ?>" <?= $r['severity'] === $sk ? 'selected' : '' ?>><?= Security::e($sl) ?></option>
-                                                <?php endforeach; ?>
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label style="font-size:0.76rem;font-weight:700;display:block;">السماح (مثلاً 0.03)</label>
-                                            <input type="text" name="tolerance" class="form-control num" style="font-size:0.8rem;" value="<?= $r['tolerance'] !== null ? Security::e((string)$r['tolerance']) : '' ?>">
-                                        </div>
-                                    </div>
-                                    <div style="margin-bottom:0.45rem;">
-                                        <label style="font-size:0.76rem;font-weight:700;display:block;">المرجع (مستند + صفحة + بند)</label>
-                                        <input type="text" name="source_ref" class="form-control" style="font-size:0.8rem;" value="<?= Security::e((string)$r['source_ref']) ?>">
-                                    </div>
-                                    <div style="margin-bottom:0.45rem;">
-                                        <label style="font-size:0.76rem;font-weight:700;display:block;">سبب الإصدار الجديد</label>
-                                        <input type="text" name="change_note" class="form-control" style="font-size:0.8rem;" required placeholder="مثال: تعديل هامش السماح حسب تعميم SEC">
-                                    </div>
-                                    <div style="display:flex;justify-content:space-between;align-items:center;">
-                                        <label style="font-size:0.78rem;"><input type="checkbox" name="is_active" value="1" <?= (int)$r['is_active'] === 1 ? 'checked' : '' ?>> مفعّلة</label>
-                                        <button type="submit" class="btn btn-primary btn-sm">نشر إصدار v<?= (int)$r['current_version'] + 1 ?></button>
-                                    </div>
-                                </form>
-                            </details>
+                            <a href="<?= Security::e($editUrl($rid)) ?>"<?= $editId === strtoupper($rid) ? ' aria-current="true"' : '' ?>>تعديل / إصدار</a>
                         </td>
                     </tr>
                 <?php endforeach; ?>
