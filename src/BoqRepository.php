@@ -695,6 +695,9 @@ final class BoqRepository
             $docs[trim((string)$doc['original_name'])] ??= ['id' => (int)$doc['id'], 'doc_type' => (string)$doc['doc_type']];
         }
         $readings = $docs === [] ? [] : $this->documentReadings($workOrderId);
+        if ($readings === []) {
+            return []; // no document / no reading of one → nothing can match (autoSourceMatch needs a reading)
+        }
         // re-review HIGH 1: a line a person took back («رجّع غير مؤكد») is never confirmed by the engine again — it waits
         // for a person (its latest revert is newer than its latest auto-confirm)
         $reverted = array_flip($this->autoSourceRevertedIds($workOrderId));

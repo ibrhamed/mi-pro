@@ -168,9 +168,11 @@ final class IntakeService
 
     /**
      * Batch 29 review M7 + re-review LOW 5: an UNKNOWN number is taken as a work order only when shaped like one — 9 digits
-     * starting with 1 or 2 (every real order: OLAP has 22,302 nine-digit numbers, none longer) and not a date run
-     * (YYYYMMDD… with 19xx / 20xx, a valid month and day). A phone (05…), a unix timestamp (10 digits), 10+ digit runs and
-     * any other length are refused. A KNOWN number (an order / OLAP job) is accepted whatever its shape (woNumberFromNames).
+     * starting with 1 or 2 (olap_work_orders: 18,295 distinct 9-digit numbers and 34 with 8 digits, none longer; work_orders
+     * holds 22,301 rows) and not a date run (YYYYMMDD… with 19xx / 20xx, a valid month and day). A phone (05…), a unix
+     * timestamp (10 digits), 10+ digit runs and any other length are refused. A KNOWN number (an order / OLAP job) is
+     * accepted whatever its shape (woNumberFromNames) — the 163 real OLAP numbers that look like dates come in that way; a
+     * new date-shaped one goes to manual entry.
      */
     public static function isWoShapedNumber(string $n): bool
     {
