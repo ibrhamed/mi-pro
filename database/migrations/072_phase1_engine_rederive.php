@@ -20,6 +20,8 @@ declare(strict_types=1);
  *  D5  the active attachments only (OcrService::listByOrder).
  *  §3a the inference paths with no direct proof are suggestions only (SmartSuggestionEngine SO_*): a line auto-prepare
  *      staged from one of them, with no stageable card left, is archived (no source).
+ *  D-173 — NOT IN THIS RUN: #173 is in M072_SKIP_ORDERS (coordinator 2026-12-10, batch 17b moves it in one step from
+ *      2,146,587.40 to the signed statement); the branch below is kept for 17b and is not reached. The original text:
  *  D-173 (#173 = 252107706, coordinator 2026-12-10): the signed «بيان الأعمال المنفذة» pp 5–6 is the source of the
  *      cable count; the per-segment re-derive of #173 is a later batch. Here, on #173 ONLY: the R-07 line 306010004
  *      ×16,739.4 is archived as an owner decision (TrenchCalcEngine::ownerRemovedItems keeps the engine from writing it
@@ -78,10 +80,14 @@ $pdo = Database::connect($config['db']);
 $dryRun = in_array('--dry-run', $argv ?? [], true);
 $dbName = (string)$config['db']['name'];
 
-const M072_SKIP_ORDERS = [74 => 'مش متقرر (قرار المالك) — التقرير بيوري المحرك هيدي إيه بس', 172 => 'مقاطع رسم مفصّلة + فلوس مقفولة (البوابة)'];
+// coordinator 2026-12-10: #173 is entirely out of 072 / batch 17 — no archive, no lab flag; it moves in ONE step in batch 17b
+// from 2,146,587.40 to the value derived from the signed statement (a partial step would land further from the signed
+// 3,347,334.05). The D-173 branch below ($frozen) is kept for 17b and is not reached while #173 is in this set.
+const M072_SKIP_ORDERS = [74 => 'مش متقرر (قرار المالك) — التقرير بيوري المحرك هيدي إيه بس', 172 => 'مقاطع رسم مفصّلة + فلوس مقفولة (البوابة)',
+    173 => '173 → الدفعة 17b (البيان الموقّع ص5–6)'];
 /** Decision D2: the cable count a source gives (order id => [voltage, cables, source]). */
 const M072_CABLES = [16 => ['MV', 2, 'قرار D2 (2026-12-10): مقايسة المالك لأمر 16 = 301010214 كابلين متوسط ×1518']];
-const M072_GATES = [172 => [1151528.74, 77084.86], 4 => [4573114.02, null]];
+const M072_GATES = [172 => [1151528.74, 77084.86], 4 => [4573114.02, null], 173 => [2146587.40, 256498.37]];
 const M072_SMART_PREFIX = 'استنتاج تلقائي من المرفقات';
 const M072_S01_REF = 'ربط رسمي من كشف المواد';
 const M072_VLF_CODES = ['311000016', '311000018'];
@@ -511,6 +517,7 @@ try {
         // ---- 2. the trench-generated lines follow the rows (reviewed / manual / owner-decided lines kept by the engine)
         if (!$frozen && $trench->listTrenchRows($woId) !== [] && ($touched || $autoRows !== []) && $trench->boqSyncPlan($woId)['differs']) {
             $sync = $trench->calculateAndSyncBoq($woId, $ownerId, '072');
+            $touched = true;
             foreach ($sync['manual_kept'] ?? [] as $mk) {
                 if (!empty($mk['differs'])) {
                     $r['owner_kept'][] = "#{$woId} سطر {$mk['row_id']} ({$mk['item_code']}): المحفوظ " . $mk['quantity'] . ' — المحرك ' . $mk['engine_quantity'] . ' (V-47)';
@@ -609,7 +616,11 @@ try {
         }
 
         // ---- 4. totals + rules
-        $boqRepo->recalculateTotals($woId);
+        // idempotency (run_tests checksum gate): recalculateTotals writes work_orders.updated_at every time — only after a
+        // write of this run on the order; a re-run with nothing to do writes nothing
+        if ($touched) {
+            $boqRepo->recalculateTotals($woId);
+        }
         $after = $linesOf($woId);
         if (isset($r['trace'][$woId])) {
             // the excavation / asphalt lines the trench rows give (new in this run or kept), each with the engine's formula
