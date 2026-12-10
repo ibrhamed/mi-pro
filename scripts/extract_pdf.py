@@ -364,6 +364,471 @@ def warehouse_grid_document(file_path: str) -> str:
     return "\n\n".join(blocks)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Material-list grid reader («قائمة المواد (Material List)» of a work-order package, SEC form: S/N | ITEM NO. | MAT Group. |
+# DESCRIPTION | UNIT | Planned Quantity | Actual Quantity | Balance, right to left).
+# docs/matlist_reader_cause_2026-12-10.md: 18 of the 23 approved golden packages carry this page as a scan — 15 with the
+# scanner's own text layer, garbled (no form header survives), 3 with none — and a whole-page OCR reads the table column by
+# column and drops its blank cells, so no row can be put together. The page is read here cell by cell, like the warehouse
+# statement above (same helpers: _wh_runs / _wh_tsv): the page is turned straight, the 9 column lines and the row bands are
+# found, the column titles must read Planned / Actual / Balance, every cell is cropped at the page's own digit height and
+# read by Tesseract under several variants, and a cell keeps the reading a strict majority agrees on, else «?» (never a
+# guess). A figure must also fit the ink: each «1» a narrow glyph, every other digit a wide one (Tesseract reads a blurred
+# «1» as «4» in every variant alike). A row of the table that cannot be read whole (faint S/N, a cell with ink that is not
+# read, the table running on past the last row read) is still printed, as «?» — PackageMaterialList then refuses the page.
+# Output lines (PackageMaterialList::parse reads them and checks every row: Balance = Planned − Actual, S/N 1, 2, 3 …):
+#   MLGRID|<sn>|<code>|<group>|<unit>|<planned>|<actual>|<balance>     «?» = not read, «» = blank cell
+# Every threshold below was set on the 11 development packages only (the 7 held-out packages were not looked at).
+# ---------------------------------------------------------------------------------------------------------------------
+ML_GRID_HEADER = "--- MATERIAL LIST GRID (cells) ---"
+# a page is a scan when one image covers >= 90% of it: the 18 scanned material-list pages are one image covering 100% of
+# the page; the 5 digital ones carry only a logo image (1% and 9%) or none
+ML_SCAN_COVER = 0.9
+ML_MAX_PAGE_PT = (900.0, 1250.0)   # the form is printed on A4 (595 x 842 pt), at most A3 (842 x 1191): a larger sheet (a
+                                   # drawing) is not read — it would cost seconds and memory for nothing
+ML_DPI = 200            # render resolution of a scanned page (the OCR path's own; digit height 14-17 px on the dev pages)
+ML_QUICK_DPI = 72       # the cheap first look (0.06 s a page): the form's 9 column lines found on a 72 dpi copy, ±2° in 0.5°
+                        # steps, ruling lines thickened by one pixel; on the 11 dev packages it keeps all 11 list pages and
+                        # 26 of the 508 other scanned pages — only those are read at ML_DPI (0.8 s a page saved on the rest)
+ML_LINE_DARK = 235      # ruling lines are light grey on these scans (252062016: the table's right edge is ~220)
+ML_INK = 160            # glyph ink (the warehouse reader's threshold)
+ML_FAINT = 200          # faint ink: a cell with >= ML_MIN_INK pixels this dark but not ML_INK-dark is «not read», never blank
+ML_MIN_INK = 12         # pixels: less than this is scan noise, not a glyph
+ML_HLINE_FILL = 0.5     # a ruling line = a pixel row dark over > 50% of the page width (5%-95%)
+ML_VLINE_FILL = 0.85    # a column line = a pixel column dark over > 85% of a band's height
+ML_LINE_TOL = 12        # px: a column line's crossings in different bands are the same line within ±12 px (200 dpi)
+ML_LINE_SHARE = 0.8     # a column line is crossed in >= 80% of the bands that hold >= 9 crossings
+ML_RUNS_ON_LINES = 7    # the table runs on below the last row read when >= 7 of its 9 column lines go on (the signature
+                        # box under the form has 5 vertical lines, 252109136)
+ML_MIN_COL = 20         # px: the narrowest column of the form (S/N) is ~45 px at 200 dpi; a narrower gap is a double line
+ML_INSET = (5, 3, 4, 3)  # px cut off a cell (left, top, right, bottom) so its ruling lines are not read as ink
+ML_TEXT_RUN = 6         # px: a text line in a cell is >= 6 px tall (a digit is 14-17 px; a dust speck less)
+ML_SKEW = (2.0, 0.5, 0.1)  # deskew: ±2° searched in 0.5° steps, then refined in 0.1° steps (the dev scans are within ±1.2°)
+ML_TARGET = 17.0        # digit height every crop is brought to (dev pages: 17 px read best, 85-88% of cells alone)
+ML_VARIANTS = ((1.0, 0), (0.9, 0), (1.1, 0), (1.0, 170), (1.15, 170))  # (scale on ML_TARGET, threshold; 0 = grey)
+ML_NARROW_MAX = 0.47    # glyph width / digit height: «1» 0.25-0.44, every other digit 0.50-0.78 (dev pages)
+ML_DIGIT_W = {"1": (0.25, 0.47), "*": (0.5, 0.8)}  # the width ranges above, per glyph; touching glyphs: + 0.25 per gap
+ML_MINUS = (0.3, 0.25, 0.2)  # a leading «-»: at most 0.3 x digit height tall, centred within 0.25, at least 0.2 long
+ML_NUM_CHARS = "0123456789."   # «.» is read so that a «7,877» read as «7.877» is refused, not merged into «7877»
+ML_UNIT_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+# quantities are whole numbers: none of the 242 planned / actual figures of the 23 approved golden packages has a fraction,
+# so a reading with a «.» (a fraction or a thousands separator read wrong) is «not read»
+ML_PATTERNS = {"sn": r"[1-9]\d{0,3}", "code": r"0?[1-9]\d{6}", "group": r"[1-9]\d{9}", "unit": r"[A-Z][A-Z0-9]{0,3}",
+               "planned": r"\d+", "actual": r"\d+", "balance": r"\d+"}
+ML_SHAPE_CHECKED = ("sn", "code", "group", "planned", "actual", "balance")
+# the column titles over Planned / Actual / Balance: at least 2 of these words must be read (the form, not another table)
+ML_TITLE_WORDS = (r"PLAN", r"ACTU", r"BAL", r"QUANT")   # the grey shade blurs them: «Balerce», «Actua Quantny» (252062016)
+
+
+def ml_page_fits(page) -> bool:
+    """The page is A4 / A3 sized (ML_MAX_PAGE_PT), either way round."""
+    try:
+        w, h = sorted((float(page.rect.width), float(page.rect.height)))
+        return w <= ML_MAX_PAGE_PT[0] and h <= ML_MAX_PAGE_PT[1]
+    except Exception:
+        return False
+
+
+def page_is_scan(page) -> bool:
+    """One image covers at least ML_SCAN_COVER of the page (a scanned sheet, whatever text layer the scanner added)."""
+    try:
+        area = float(page.rect.width * page.rect.height) or 1.0
+        best = 0.0
+        for img in page.get_images(full=True):
+            for r in page.get_image_rects(img[0]):
+                best = max(best, float(r.width * r.height) / area)
+        return best >= ML_SCAN_COVER
+    except Exception:
+        return False
+
+
+def _ml_quick_table(a, np, scale):
+    """The form's 9 column lines (5th column the widest) on a low-resolution copy (ML_QUICK_DPI): True = worth reading."""
+    from PIL import Image
+    h, w = a.shape
+    im = Image.fromarray(a)
+    lim, coarse, _ = ML_SKEW
+    n = int(round(lim / coarse))
+    best = None
+    for k in range(-n, n + 1):
+        r = np.asarray(im.rotate(k * coarse, fillcolor=255)) if k else a
+        d = r < ML_LINE_DARK
+        dd = d.copy()
+        dd[1:] |= d[:-1]
+        dd[:-1] |= d[1:]
+        hl = _wh_runs(dd[:, int(w * 0.05):int(w * 0.95)].mean(axis=1) > ML_HLINE_FILL, gap=1)
+        if best is None or len(hl) > len(best[1]):
+            best = (d, hl)
+    d, hl = best
+    tol = max(2, round(ML_LINE_TOL * scale))
+    tall = []
+    for i in range(len(hl) - 1):
+        y0, y1 = hl[i][1] + 1, hl[i + 1][0]
+        if y1 - y0 < 3:
+            continue
+        dv = d[y0:y1].copy()
+        dv[:, 1:] |= d[y0:y1, :-1]
+        dv[:, :-1] |= d[y0:y1, 1:]
+        cr = [r for r in _wh_runs(dv.mean(axis=0) > ML_VLINE_FILL, gap=1) if r[0] >= 2 and r[1] <= w - 3]
+        if len(cr) >= 9:
+            tall.append(cr)
+    if not tall:
+        return False
+    xs = sorted((c[0] + c[1]) / 2.0 for b in tall for c in b)
+    clusters = []
+    for x in xs:
+        if clusters and x - clusters[-1][-1] <= tol:
+            clusters[-1].append(x)
+        else:
+            clusters.append([x])
+    cand = [sum(c) / len(c) for c in clusters if len(c) >= ML_LINE_SHARE * len(tall)]
+    for k in range(len(cand) - 8):
+        win = cand[k:k + 9]
+        widths = [win[i + 1] - win[i] for i in range(8)]
+        if widths[4] == max(widths) and min(widths) >= ML_MIN_COL * scale:
+            return True
+    return False
+
+
+def _ml_hlines(a, np):
+    w = a.shape[1]
+    return _wh_runs((a[:, int(w * 0.05):int(w * 0.95)] < ML_LINE_DARK).mean(axis=1) > ML_HLINE_FILL, gap=2)
+
+
+def _ml_deskew(im, np):
+    """The page turned straight: the angle whose row profile is sharpest (the table rules line up), searched coarse then
+    fine (ML_SKEW) on a half-size copy. None when no angle shows 3 ruling lines (not a table: nothing more is done)."""
+    from PIL import Image
+    small = im.resize((max(1, im.width // 2), max(1, im.height // 2)))
+    memo = {}
+
+    def score(ang):
+        if ang not in memo:
+            r = small.rotate(ang, resample=Image.BILINEAR, fillcolor=255) if ang else small
+            prof = (np.asarray(r) < ML_LINE_DARK).mean(axis=1)
+            memo[ang] = (float((prof ** 2).sum()), r)
+        return memo[ang][0]
+
+    lim, coarse, fine = ML_SKEW
+    n = int(round(lim / coarse))
+    best = max((round(k * coarse, 1) for k in range(-n, n + 1)), key=lambda x: (score(x), -abs(x)))
+    m = int(round(coarse / fine))
+    best = max((round(best + k * fine, 1) for k in range(-m + 1, m) if abs(best + k * fine) <= lim + 1e-9),
+               key=lambda x: (score(x), -abs(x)))
+    if len(_ml_hlines(np.asarray(memo[best][1]), np)) < 3:
+        return None
+    return im.rotate(best, resample=Image.BICUBIC, fillcolor=255) if best else im
+
+
+def _ml_ocr_text(im, tess, box, wl, scale=3):
+    from PIL import Image
+    c = im.crop(box)
+    c = c.resize((max(1, c.width * scale), max(1, c.height * scale)), Image.LANCZOS)
+    cv = Image.new("L", (c.width + 80, c.height + 40), 255)
+    cv.paste(c, (40, 20))
+    return " ".join(wd[4] for wd in _wh_tsv(tess, cv, 6, wl))
+
+
+def _ml_cell_box(c, y0, y1):
+    return (c[0] + ML_INSET[0], y0 + ML_INSET[1], c[1] - ML_INSET[2], y1 - ML_INSET[3])
+
+
+def _ml_structure(im, np, tess):
+    """The 8 columns and the body rows of the form, or None when the image is not that table. A row is (y0, y1, whole):
+    whole = False for a row of the table that cannot be read (it is printed all «?»)."""
+    a = np.asarray(im)
+    h, w = a.shape
+    d = a < ML_LINE_DARK
+    hl = _ml_hlines(a, np)
+    if len(hl) < 3:
+        return None
+
+    def crossings(y0, y1):
+        if y1 - y0 < ML_TEXT_RUN:
+            return []
+        return [r for r in _wh_runs(d[y0:y1, :].mean(axis=0) > ML_VLINE_FILL, gap=3) if r[0] >= 8 and r[1] <= w - 9]
+
+    bands = [(hl[i][1] + 1, hl[i + 1][0], crossings(hl[i][1] + 1, hl[i + 1][0])) for i in range(len(hl) - 1)]
+    tall = [b for b in bands if len(b[2]) >= 9]
+    if not tall:
+        return None
+    # column lines: crossings clustered over the tall bands, kept when crossed in most of them (a description that happens
+    # to align, or the scan's page edge, is crossed in a few bands only)
+    xs = sorted((c[0] + c[1]) / 2.0 for b in tall for c in b[2])
+    clusters = []
+    for x in xs:
+        if clusters and x - clusters[-1][-1] <= ML_LINE_TOL:
+            clusters[-1].append(x)
+        else:
+            clusters.append([x])
+    cand = [sum(c) / len(c) for c in clusters if len(c) >= ML_LINE_SHARE * len(tall)]
+    lines = None
+    for k in range(len(cand) - 8):  # the form's 9 lines: the 5th column (the description) is the widest
+        win = cand[k:k + 9]
+        widths = [win[i + 1] - win[i] for i in range(8)]
+        if widths[4] == max(widths) and min(widths) >= ML_MIN_COL:
+            lines = win
+            break
+    if lines is None:
+        return None
+    cols = [(round(lines[i]) + 3, round(lines[i + 1]) - 3) for i in range(8)]
+    bal_c, pln_c, code_c, sn_c = cols[0], cols[2], cols[6], cols[7]
+
+    def crosses_all(cr):
+        return all(any(abs((c[0] + c[1]) / 2.0 - L) <= ML_LINE_TOL for c in cr) for L in lines)
+
+    def crosses_most(cr):  # the table running on: 7 of its 9 lines go on (one faint line must not hide a row)
+        return sum(1 for L in lines if any(abs((c[0] + c[1]) / 2.0 - L) <= ML_LINE_TOL for c in cr)) >= ML_RUNS_ON_LINES
+
+    def text_runs(sub):
+        return [r for r in _wh_runs(sub.any(axis=1), gap=2) if r[1] - r[0] >= ML_TEXT_RUN]
+
+    def any_ink(y0, y1, thr):
+        return any(int((a[y0 + ML_INSET[1]:y1 - ML_INSET[3], c[0] + ML_INSET[0]:c[1] - ML_INSET[2]] < thr).sum()) >= ML_MIN_INK
+                   for c in cols)
+
+    rows, title, last_band = [], None, None
+    for bi, (y0, y1, cr) in enumerate(bands):
+        if not crosses_all(cr):
+            continue
+        cc = a[y0 + 3:y1 - 3, code_c[0] + 5:code_c[1] - 4]
+        if cc.size == 0:
+            continue
+        # the column-title band: its code cell holds two text lines («كود المادة» / «ITEM NO.»), a body cell one per row
+        code_runs = max((text_runs(cc < t) for t in (ML_INK, min(ML_INK, int(cc.min()) + 60))), key=len)
+        sn_runs = text_runs(a[y0 + 2:y1 - 1, sn_c[0] + 3:sn_c[1] - 2] < ML_INK)
+        if len(sn_runs) <= 1 and len(code_runs) >= 2:
+            if not rows:
+                title = (y0, y1)
+                continue
+            rows.append((y0 + 2, y1 - 1, False))  # a body band that looks like a title: not read, never dropped
+            last_band = bi
+            continue
+        if not sn_runs:
+            if rows and any_ink(y0, y1, ML_FAINT):
+                rows.append((y0 + 2, y1 - 1, False))  # a row with ink and no S/N read: not read, never dropped
+                last_band = bi
+            continue
+        if len(sn_runs) == 1:
+            rows.append((y0 + 2, y1 - 1, True))
+        else:  # a faint ruling line merged rows into one band: split at the S/N text lines
+            cuts = [y0 + 2] + [y0 + 2 + (sn_runs[k][1] + sn_runs[k + 1][0]) // 2 for k in range(len(sn_runs) - 1)] + [y1 - 1]
+            rows.extend((cuts[k], cuts[k + 1], True) for k in range(len(sn_runs)))
+        last_band = bi
+    if not rows:
+        return None
+    if title is None:
+        y0, y1, _ = rows[0]
+        if re.search(r"ITEM|NO\.", _ml_ocr_text(im, tess, _ml_cell_box(code_c, y0 - 2, y1 + 1), ML_UNIT_CHARS + ".")):
+            # on a grey-printed scan the column-title band is not told apart by its ink (252112714): its code cell reads
+            # «ITEM NO.»
+            title = (y0 - 2, y1 + 1)
+            rows = rows[1:]
+        else:
+            # the titles right above the first row: printed on a grey shade, they are one thick dark run (the shade is
+            # darker than ML_LINE_DARK, 252109093), else the band between the last two ruling lines above the row
+            above = [r for r in hl if r[1] < y0]
+            if above and above[-1][1] - above[-1][0] >= 2 * ML_TEXT_RUN:
+                title = (above[-1][0], above[-1][1] + 1)
+            elif len(above) >= 2:
+                title = (above[-2][1] + 1, above[-1][0])
+    if not rows or title is None:
+        return None
+    # the form, not another 8-column table: the titles over the three quantity columns read Planned / Actual / Balance
+    # (read with no character list: the titles are in mixed case)
+    tbox = (bal_c[0], title[0], pln_c[1], title[1])
+    words = (_ml_ocr_text(im, tess, tbox, None) + " " + _ml_ocr_text(im.point(lambda p: 0 if p < 170 else 255), tess, tbox, None)).upper()
+    if sum(1 for wd in ML_TITLE_WORDS if re.search(wd, words)) < 2:
+        return None
+    # the table runs on below the last row read (its column lines go on and an S/N cell there holds ink): a row was missed
+    if last_band is not None and last_band + 1 < len(bands):
+        y0, y1, _ = bands[last_band + 1]
+        rh = sorted(r[1] - r[0] for r in rows)[len(rows) // 2]
+        seg = (y0, min(y1, y0 + rh))
+        if crosses_most(crossings(*seg)) and int((a[seg[0] + 2:seg[1] - 2, sn_c[0] + 3:sn_c[1] - 2] < ML_FAINT).sum()) >= ML_MIN_INK:
+            rows.append((seg[0] + 2, seg[1] - 1, False))
+    return a, cols, rows
+
+
+def _ml_ink_box(a, np, bx):
+    """The ink box of a cell, None when blank, «faint» when it holds ink too light to read."""
+    x0, y0, x1, y1 = bx
+    sub = a[y0:y1, x0:x1] < ML_INK
+    ys = np.where(sub.any(axis=1))[0]
+    xs = np.where(sub.any(axis=0))[0]
+    if len(xs) == 0 or int(sub.sum()) < ML_MIN_INK:
+        return "faint" if int((a[y0:y1, x0:x1] < ML_FAINT).sum()) >= ML_MIN_INK else None
+    return (x0 + int(xs[0]), y0 + int(ys[0]), x0 + int(xs[-1]) + 1, y0 + int(ys[-1]) + 1)
+
+
+def _ml_minus(a, np, ib, dh):
+    """A leading minus read from the ink: the leftmost columns hold only a thin stroke at the digits' mid-height (it often
+    touches the first digit on these scans, so it is found column by column, not as a separate ink run)."""
+    x0, y0, x1, y1 = ib
+    sub = a[y0:y1, x0:x1] < ML_INK
+    mid = (y1 - y0 - 1) / 2.0
+    tall, off, length = ML_MINUS
+    k = 0
+    while k < sub.shape[1]:
+        ys = np.where(sub[:, k])[0]
+        if len(ys) == 0:
+            if k > 0:
+                k += 1
+                continue
+            break
+        if ys[-1] - ys[0] + 1 > tall * dh or abs((ys[0] + ys[-1]) / 2.0 - mid) > off * dh:
+            break
+        k += 1
+    if k >= length * dh and k < sub.shape[1] - length * dh:
+        return True, (x0 + k, y0, x1, y1)
+    return False, ib
+
+
+def _ml_shape_ok(a, ib, dh, txt):
+    """The reading fits the ink: each «1» a narrow glyph, every other digit a wide one; touching glyphs: the total width."""
+    digits = [ch for ch in txt if ch.isdigit()]
+    if not digits:
+        return False
+    sub = a[ib[1]:ib[3], ib[0]:ib[2]] < ML_INK
+    runs = [r for r in _wh_runs(sub.any(axis=0), gap=0) if (r[1] - r[0] + 1) >= 0.15 * dh]
+    if len(runs) == len(digits):
+        return all(((r[1] - r[0] + 1) / dh < ML_NARROW_MAX) == (ch == "1") for r, ch in zip(runs, digits))
+    rng = [ML_DIGIT_W["1" if ch == "1" else "*"] for ch in digits]
+    lo = sum(r[0] for r in rng)
+    hi = sum(r[1] for r in rng) + 0.25 * (len(digits) - 1)
+    return lo <= (ib[2] - ib[0]) / dh <= hi
+
+
+def matlist_grid_rows(img_path: str, quick: bool = True) -> list:
+    """The material-list rows read cell by cell (see the block comment above); [] when the image is not that table."""
+    tess = find_tesseract()
+    if not tess:
+        return []
+    try:
+        from PIL import Image
+        import numpy as np
+    except Exception:
+        return []
+    from concurrent.futures import ThreadPoolExecutor
+
+    im = Image.open(img_path).convert("L")
+    sc = ML_QUICK_DPI / float(ML_DPI)
+    if quick and not _ml_quick_table(np.asarray(im.resize((max(1, round(im.width * sc)), max(1, round(im.height * sc))))), np, sc):
+        return []
+    im = _ml_deskew(im, np)
+    if im is None:
+        return []
+    st = _ml_structure(im, np, tess)
+    if st is None:
+        return []
+    a, cols, rows = st
+    bal_c, act_c, pln_c, unit_c, _desc_c, grp_c, code_c, sn_c = cols
+    colmap = (("sn", sn_c), ("code", code_c), ("group", grp_c), ("unit", unit_c), ("planned", pln_c), ("actual", act_c), ("balance", bal_c))
+    hs = [ib[3] - ib[1] for (y0, y1, whole) in rows if whole
+          and isinstance(ib := _ml_ink_box(a, np, _ml_cell_box(code_c, y0, y1)), tuple)]
+    if not hs:
+        return []
+    dh = float(sorted(hs)[len(hs) // 2])
+
+    def read_cell(args):
+        ib, wl, scale, thr, single = args
+        c = im.crop((ib[0] - 4, ib[1] - 4, ib[2] + 4, ib[3] + 4))
+        sc = scale * ML_TARGET / dh
+        c = c.resize((max(1, round(c.width * sc)), max(1, round(c.height * sc))), Image.LANCZOS)
+        if thr:
+            c = c.point(lambda p, t=thr: 0 if p < t else 255)
+        cv = Image.new("L", (c.width + 80, c.height + 40), 255)
+        cv.paste(c, (40, 20))
+        return "".join(t for (_, t) in sorted((wd[0], wd[4]) for wd in _wh_tsv(tess, cv, 10 if single else 7, wl)))
+
+    cells, jobs, late = [], [], []
+    for r, (y0, y1, whole) in enumerate(rows):
+        for name, c in colmap:
+            ib = _ml_ink_box(a, np, _ml_cell_box(c, y0, y1)) if whole else "faint"
+            neg = False
+            if isinstance(ib, tuple) and name == "balance":
+                neg, ib = _ml_minus(a, np, ib, dh)
+            cells.append((r, name, ib, neg))
+            if isinstance(ib, tuple):
+                single = (ib[2] - ib[0]) <= dh
+                for vi, (s, t) in enumerate(ML_VARIANTS):
+                    (jobs if vi < 3 else late).append((len(cells) - 1, (ib, ML_UNIT_CHARS if name == "unit" else ML_NUM_CHARS, s, t, single)))
+    reads = {}
+    with ThreadPoolExecutor(max_workers=max(2, min(8, (os.cpu_count() or 4)))) as ex:
+        for k, txt in ex.map(lambda j: (j[0], read_cell(j[1])), jobs):
+            reads.setdefault(k, []).append(txt)
+        # variants 4 and 5 only where the first 3 do not already agree on one valid reading: 3 of 5 is a strict majority
+        # whatever the last two read, so the vote below is the same as with all 5 read
+        settled = {k for k, v in reads.items() if len(v) == 3 and len(set(v)) == 1
+                   and re.fullmatch(ML_PATTERNS[cells[k][1]], v[0])}
+        for k, txt in ex.map(lambda j: (j[0], read_cell(j[1])), [j for j in late if j[0] not in settled]):
+            reads[k].append(txt)
+    out = [{} for _ in rows]
+    for k, (r, name, ib, neg) in enumerate(cells):
+        if ib is None:
+            out[r][name] = ""
+            continue
+        if ib == "faint":
+            out[r][name] = "?"
+            continue
+        vals = reads.get(k, [])
+        pat = ML_PATTERNS[name]
+        good = [v for v in vals if re.fullmatch(pat, v)]
+        best = max(set(good), key=good.count) if good else None
+        n_all = len(ML_VARIANTS) if k not in settled else len(vals)
+        v = best if best is not None and good.count(best) * 2 > n_all else "?"
+        if name == "unit" and v == "?":
+            # the unit is a label, not a figure (no quantity is taken from it): a one-glyph unit («M») is often not read at
+            # all by some variants; it is kept when >= 2 variants agree and none read anything else
+            nz = [x for x in vals if x]
+            if len(nz) >= 2 and len(set(nz)) == 1 and re.fullmatch(pat, nz[0]):
+                v = nz[0]
+        if v != "?" and name in ML_SHAPE_CHECKED and not _ml_shape_ok(a, ib, dh, v):
+            v = "?"
+        if v != "?" and neg:
+            v = "-" + v
+        out[r][name] = v
+    return out
+
+
+def matlist_grid_text(img_path: str, quick: bool = True) -> str:
+    try:
+        rows = matlist_grid_rows(img_path, quick)
+    except Exception:
+        rows = []
+    if not rows:
+        return ""
+    return ML_GRID_HEADER + "\n" + "\n".join(
+        "MLGRID|" + "|".join(o.get(k, "?") for k in ("sn", "code", "group", "unit", "planned", "actual", "balance")) for o in rows
+    )
+
+
+def matlist_grid_page(page) -> str:
+    """The grid block of one scanned A4 / A3 PDF page (rendered at ML_DPI), or ""."""
+    if not ml_page_fits(page):
+        return ""
+    try:
+        import numpy as np
+        pix = page.get_pixmap(dpi=ML_QUICK_DPI, colorspace=fitz.csGRAY)
+        if pix.n != 1 or not _ml_quick_table(np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, :pix.width].copy(),
+                                             np, ML_QUICK_DPI / float(ML_DPI)):
+            return ""
+    except Exception:
+        return ""
+    fd, tmp_png = tempfile.mkstemp(suffix=".png", prefix="mipro_ml_")
+    os.close(fd)
+    try:
+        page.get_pixmap(dpi=ML_DPI).save(tmp_png)
+        return matlist_grid_text(tmp_png, quick=False)  # the first look was taken on the page itself
+    except Exception:
+        return ""
+    finally:
+        try:
+            os.remove(tmp_png)
+        except Exception:
+            pass
+
+
 def main() -> None:
     if len(sys.argv) < 2:
         print(json.dumps({"ok": False, "error": "missing file path"}))
@@ -424,6 +889,12 @@ def main() -> None:
             txt = (page.get_text("text") or "").strip()
             if txt:
                 vector_pages += 1
+                # a scanned sheet whose text layer the scanner made: that layer is kept as it is; a material list on it
+                # is read again from the image, cell by cell (its block is added only when the page is that table)
+                if page_is_scan(page):
+                    g = matlist_grid_page(page)
+                    if g:
+                        txt = txt + "\n" + g
                 pages_text.append(f"--- PAGE {idx + 1} ---\n{txt}")
             else:
                 scanned_pages += 1
@@ -439,6 +910,10 @@ def main() -> None:
                             g = warehouse_grid_text(tmp_png)
                             if g:
                                 o_txt = o_txt + "\n" + g
+                        if o_txt and ml_page_fits(page):
+                            m = matlist_grid_text(tmp_png)
+                            if m:
+                                o_txt = o_txt + "\n" + m
                         if o_txt:
                             ocr_pages += 1
                             used_ocr_engine = o_eng
