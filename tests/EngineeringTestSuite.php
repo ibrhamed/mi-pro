@@ -2934,6 +2934,34 @@ assertTrue($g2CmpSame['regressions'] === [] && $g2CmpSame['baseline_matched'] ==
     && $g2Skip['code'] === 9 && str_contains($g2Skip['out'], 'SKIP G-2: golden folder not found'),
     'G-2: a baseline line that matched and no longer matches is a regression (and every matched line of an order that fails); a new match is an improvement; an already-wrong line moving / a total moving is report only; a missing golden folder = SKIP exit 9 (' . json_encode([count($g2Cmp['regressions']), count($g2CmpFail['regressions']), $g2CmpBetter['regressions'], $g2Skip['code']], JSON_UNESCAPED_UNICODE) . ')');
 
+// G-2 review MEDIUM-1 / MEDIUM-2 (coordinator design 2026-12-10): a development order left out of the measure (rows in the DB)
+// = SKIP 9 with its number; a held-out order left out = STOP 5 (the blind measurement is lost); a missing golden JSON = SKIP 9,
+// never «order not run» regression; a lost match still wins (5)
+$g2Ho = $g2Same;
+$g2Ho[] = ['wo' => '900003', 'type' => '802', 'partition' => 'held_out', 'error' => null, 'skipped' => null, 'engine_total' => 50.0, 'exp_total' => 60.0, 'lines' => []];
+$g2Wos = ['900001', '900002', '900003'];
+$g2DevSkip = $g2Ho;
+$g2DevSkip[1]['skipped'] = 'golden order has rows in the DB';
+$g2DevSkip[1]['lines'] = [];
+$g2HoSkip = $g2Ho;
+$g2HoSkip[2]['skipped'] = 'golden order has rows in the DB';
+$g2CDev = goldenCompare($g2Base, $g2DevSkip, false, $g2Wos);
+$g2CHo = goldenCompare($g2Base, $g2HoSkip, false, $g2Wos);
+$g2CMiss = goldenCompare($g2Base, [$g2Ho[0], $g2Ho[2]], false, ['900001', '900003']);
+$g2LostSkip = $g2DevSkip;
+$g2LostSkip[0]['lines'][0] = $g2Line('301010213', 'qty', 621, 690);
+$g2CLost = goldenCompare($g2Base, $g2LostSkip, false, $g2Wos);
+$g2TDev = implode("\n", goldenCompareLines($g2CDev, 'baseline.csv'));
+$g2THo = implode("\n", goldenCompareLines($g2CHo, 'baseline.csv'));
+$g2TMiss = implode("\n", goldenCompareLines($g2CMiss, 'baseline.csv'));
+assertTrue(goldenCompareExit(goldenCompare($g2Base, $g2Ho, false, $g2Wos)) === 0
+    && goldenCompareExit($g2CDev) === 9 && $g2CDev['regressions'] === [] && str_contains($g2TDev, 'G2 SKIP dev orders not measured: 900002')
+    && goldenCompareExit($g2CHo) === 5 && $g2CHo['regressions'] === [] && str_contains($g2THo, 'G2 STOP held-out orders not measured (the blind measurement is lost): 900003')
+    && goldenCompareExit($g2CMiss) === 9 && $g2CMiss['regressions'] === [] && count($g2CMiss['missing_golden']) === 1 && str_contains($g2TMiss, 'G2 SKIP golden JSON missing: 900002/802')
+    && goldenCompareExit($g2CLost) === 5 && count($g2CLost['regressions']) === 1
+    && goldenCompareExit(goldenCompare($g2Base, [$g2Ho[0], $g2Ho[2]])) === 5,
+    'G-2 (review MEDIUM-1/2): dev order not measured → SKIP 9 (named); held-out order not measured → STOP 5; golden JSON missing → SKIP 9 (not a regression); a lost match + a skip → 5; without the JSON list the old «order not run» regression stays (' . json_encode([goldenCompareExit($g2CDev), goldenCompareExit($g2CHo), goldenCompareExit($g2CMiss), goldenCompareExit($g2CLost)]) . ')');
+
 // G-1 «changed, same id» (scripts/lib/recalc_g1.php): a row that keeps its id but moves is «changed» with its source after;
 // an untouched row of the same code is not listed; a re-coded row counts for both codes
 require_once $root . '/scripts/lib/recalc_g1.php';
