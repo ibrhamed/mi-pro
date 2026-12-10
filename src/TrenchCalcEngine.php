@@ -2700,6 +2700,20 @@ final class TrenchCalcEngine
         }
 
         if ($keep === null) {
+            // review of #4 (batch 26): the engine's own trench line of the item (never adopted, above) already carries the
+            // answer's quantity → the answer adds nothing (a second line = the same work billed twice, e.g. Q-05 «yes 57,336»
+            // on 306010004). The same no-op as migration 011's re-run guard. A different quantity keeps the behaviour below.
+            $trenchSame = array_values(array_filter($rows, static fn(array $r): bool => (string)$r['item_code'] === $target
+                && $trenchGenerated($r) && !CalculationEngine::isExcludedFromTotal($r)));
+            if ($trenchSame !== []) {
+                $tSum = array_sum(array_map(static fn(array $r): float => (float)$r['quantity'], $trenchSame));
+                $tOne = array_values(array_filter($trenchSame, static fn(array $r): bool => abs((float)$r['quantity'] - round($quantity, 3)) < 0.0005));
+                if ($tOne !== [] || abs($tSum - round($quantity, 3)) < 0.0005) {
+                    $tKeep = $tOne[0] ?? $trenchSame[0];
+                    return $out('unchanged', "اتسجلت إجابة {$questionKey}؛ البند {$target} موجود في المقايسة من صفوف الحفر بنفس الكمية " . round($quantity, 3) . ' — ما اتضافش سطر تاني (من غير ازدواج).',
+                        $target, (int)$tKeep['id'], $snap($tKeep), $snap($tKeep), true);
+                }
+            }
             $data = [
                 'contract_item_id'      => $resolved['catalog_id'],
                 'item_code'             => $target,
@@ -3008,16 +3022,82 @@ final class TrenchCalcEngine
     {
         $out = [];
         foreach ($boqItems as $b) {
-            $sr = (string)($b['source_ref'] ?? '');
-            if (str_starts_with($sr, self::MILLING_OTHER_AGENCY_REF) && preg_match('/مقاطع ([0-9,]+)/u', $sr, $m) === 1) {
-                foreach (explode(',', $m[1]) as $id) {
-                    if ((int)$id > 0) {
-                        $out[(int)$id] = true;
-                    }
-                }
+            foreach (self::millingRefRowIds((string)($b['source_ref'] ?? '')) as $id) {
+                $out[$id] = true;
             }
         }
         return $out;
+    }
+
+    /**
+     * The trench row ids a manual 306010006 line's source_ref names (millingOtherAgencyRef); [] for any other line.
+     *
+     * @return list<int>
+     */
+    public static function millingRefRowIds(string $sourceRef): array
+    {
+        if (!str_starts_with($sourceRef, self::MILLING_OTHER_AGENCY_REF) || preg_match('/مقاطع ([0-9,]+)/u', $sourceRef, $m) !== 1) {
+            return [];
+        }
+        return array_values(array_unique(array_filter(array_map('intval', explode(',', $m[1])), static fn(int $i): bool => $i > 0)));
+    }
+
+    /**
+     * Batch 25 review M-3: the segments named by the order's manual 306010006 lines that are no live trench row of the
+     * order any more (the rows were re-imported / re-extracted: archived and inserted again under new ids). Those lines
+     * then no longer cover the new rows, so 306010004 / 306010005 come back next to 306010006 — RulesEngine shows it
+     * (D-17M warning); nothing is remapped by guess.
+     *
+     * @param array<int, array<string, mixed>> $boqItems all the order's lines (excluded ones too)
+     * @param array<int, array<string, mixed>> $trenchRows all the order's live trench rows
+     * @return list<int>
+     */
+    public static function millingByOtherStaleRowIds(array $boqItems, array $trenchRows): array
+    {
+        $live = [];
+        foreach ($trenchRows as $r) {
+            $live[(int)($r['id'] ?? 0)] = true;
+        }
+        $stale = [];
+        foreach (array_keys(self::millingByOtherRowIds($boqItems)) as $id) {
+            if (!isset($live[$id])) {
+                $stale[] = $id;
+            }
+        }
+        sort($stale);
+        return $stale;
+    }
+
+    /**
+     * Batch 25 review M-2: a manual 306010006 line (with its evidence, millingOtherAgencyRef) added or archived → the
+     * order's 306010004 / 306010005 follow at once — calculateAndSyncBoq, the same recalculation as the trench screens —
+     * never a window where the same segments are billed twice. `$line` = the added / archived row. Null = not such a line
+     * (nothing recalculated). Runs inside the caller's transaction (the preview guard).
+     *
+     * @param array<string, mixed>|null $line
+     * @return array<string, mixed>|null
+     */
+    public function resyncMillingByOther(int $workOrderId, ?array $line, int $userId): ?array
+    {
+        if ($line === null || self::millingRefRowIds((string)($line['source_ref'] ?? '')) === []) {
+            return null;
+        }
+        return $this->calculateAndSyncBoq($workOrderId, $userId);
+    }
+
+    /**
+     * Review M-2: the boq/add line (BoqRepository::addItem, the manual path with `milling_evidence`) and, when it is a
+     * 306010006 line with its segments, the recalculation of the order's milling in the same run (resyncMillingByOther).
+     *
+     * @param array<string, mixed> $data
+     */
+    public function addLineAndResyncMilling(int $workOrderId, array $data, int $userId): int
+    {
+        $id = $this->boqRepo->addItem($workOrderId, $data, $userId);
+        $st = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE id = :id AND work_order_id = :wo');
+        $st->execute([':id' => $id, ':wo' => $workOrderId]);
+        $this->resyncMillingByOther($workOrderId, $st->fetch(PDO::FETCH_ASSOC) ?: null, $userId);
+        return $id;
     }
 
     /**

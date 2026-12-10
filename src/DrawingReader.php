@@ -33,10 +33,11 @@ final class DrawingReader
     {
     }
 
-    /** @var array<string, bool> interpreter => the probe imports work (one probe per interpreter per process) */
+    /** @var array<string, bool> interpreter => the probe imports work (one probe per interpreter per request under php -S — no static survives
+     *  between its requests — and per run in the CLI) */
     private static array $pyMuPdfProbe = [];
 
-    /** @var list<string>|null the candidate list of pythonCandidates(), built once per process (batch 25 L1) */
+    /** @var list<string>|null the candidate list of pythonCandidates(), built once per request under php -S (per run in the CLI; batch 25 L1) */
     private static ?array $candidateCache = null;
 
     /**
@@ -55,7 +56,7 @@ final class DrawingReader
      * The Python that has PyMuPDF — the ONE resolver of every reader that runs Python on a PDF (this class, OcrService):
      * MIPRO_READER_PYTHON, else the reader's own venv (tools/drawing_reader/SOURCE.md), else the pythons on PATH (in PATH
      * order) and the known install folders (%LOCALAPPDATA%\Programs\Python\Python3*). A candidate counts only when
-     * PROBE_IMPORTS work in it (fitz + PIL + numpy, probed once per process with a time limit — batch 25 L2 / L3): a Python without them is skipped (batch 24: since 2026-12-09
+     * PROBE_IMPORTS work in it (fitz + PIL + numpy, probed once per request under php -S / per CLI run, with a time limit — batch 25 L2 / L3): a Python without them is skipped (batch 24: since 2026-12-09
      * 18:15 the first python on PATH is 3.15 without PyMuPDF, and OCR silently fell back to pdftotext). Null = no Python
      * with PyMuPDF on this machine.
      * `$candidates` / `$probe` are for the tests only (a fixed list, a fake probe), so nothing depends on this machine's
@@ -120,7 +121,7 @@ final class DrawingReader
 
     /**
      * Whether PROBE_IMPORTS (fitz + PIL + numpy) work in this interpreter (isolated mode, no shell, at most
-     * PROBE_TIMEOUT_SECONDS); cached per process.
+     * PROBE_TIMEOUT_SECONDS); cached per request under php -S (per run in the CLI).
      */
     public static function hasPyMuPdf(string $python): bool
     {

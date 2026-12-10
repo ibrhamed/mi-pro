@@ -913,12 +913,14 @@ final class SmartSuggestionEngine
         $num = static fn(string $k): ?float => isset($mat[$k]) && $mat[$k] !== null && $mat[$k] !== '' ? (float)$mat[$k] : null;
         $planned = $num('planned_qty');
         $exec = $num('exec_qty');
+        $issued = MaterialScreenFill::issuedEmpty($mat) ? null : $num('disbursed_qty');
         return [
             'planned'  => $planned,
-            'issued'   => MaterialScreenFill::issuedEmpty($mat) ? null : $num('disbursed_qty'),
+            'issued'   => $issued,
             'returned' => $num('returned_qty'),
             'exec'     => $exec,
-            'var'      => self::materialVariance($exec, $planned, $unit),
+            // RN-061 :60 (coordinator 2026-12-10): VAR = EXEC − (ISSUED when the warehouse statement has it, else PLANNED)
+            'var'      => self::materialVariance($exec, $issued ?? $planned, $unit),
         ];
     }
 

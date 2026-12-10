@@ -9982,7 +9982,8 @@ foreach ([172, 4] as $b2nId) {
         $issued  = !\MiPro\MaterialScreenFill::issuedEmpty($mat) && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
         $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
         $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
-        $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
+        // RN-061 :60 (coordinator 2026-12-10, batch 25): VAR is against ISSUED when present, else PLANNED (was PLANNED always)
+        $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $issued ?? $planned, $dispUnit);
         $varVal  = $varRes['value'] ?? null;
         $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
         $b2nNew = \MiPro\SmartSuggestionEngine::materialFrameValues($mat, $dispUnit);
@@ -11680,8 +11681,8 @@ assertTrue(str_contains($b25Mixed, '21 صف حفر من جدول المالك') 
 
 // B25-9 (wiring + ledger): apply_batch -Batch 25 = recalc_all only with the money gates of #4 / #74 / #172 / #173; L-01 and
 // T-14 closed by the official sources; the #172 warehouse-statement reader item open
-$b25Ab = (string)file_get_contents($root . '/scripts/apply_batch.ps1');
-$b25Ld = (string)file_get_contents($root . '/docs/CONFLICTS_LEDGER.md');
+$b25Ab = str_replace("\r\n", "\n", (string)file_get_contents($root . '/scripts/apply_batch.ps1')); // EOL-agnostic: the main checkout is CRLF (core.autocrlf), the worktree LF
+$b25Ld = str_replace("\r\n", "\n", (string)file_get_contents($root . '/docs/CONFLICTS_LEDGER.md'));
 assertTrue(preg_match("/\\\$Batch -eq '25'\) \{\s*(?:#[^\n]*\n\s*)*\\\$steps = @\(\s*@\{ name = 'recalc_all'; file = 'scripts\\\\recalc_all\.php'; args = \\\$recalcArgs \}\s*\)/u", $b25Ab) === 1
     && str_contains($b25Ab, "elseif (\$Batch -eq '25') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'")
     && str_contains($b25Ab, "@{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },\n            @{ id = 172;")
@@ -11689,11 +11690,158 @@ assertTrue(preg_match("/\\\$Batch -eq '25'\) \{\s*(?:#[^\n]*\n\s*)*\\\$steps = @
     && preg_match('/^\| L-40 \|[^\n]*مستند 173[^\n]*\| مفتوح/mu', $b25Ld) === 1,
     'B25-9: apply_batch -Batch 25 = recalc_all with the #4 / #74 / #172 / #173 money gates; ledger L-01 / T-14 closed (official), L-40 (#172 doc 173 p6 warehouse grid) open');
 
-// clean-up of this suite's orders (test DB only)
-$pdo->prepare("DELETE FROM wo_boq_items WHERE work_order_id = :id")->execute([':id' => $b25M1]);
-$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555251', '2026555252')")->execute();
+// B25-10 (review M-1): the 306010006 refusal is the MANUAL path's only. An office / imported quantity sheet with 306010006
+// (2021: 306010005) imports without an exception: the line is kept for comparison only (out of the totals, never billed)
+// and the import result lists it; the manual path without a document is still refused, the custom-code / external
+// supplier path too (LOW 3: by code + contract year); «+» never counts the imported line back in.
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number IN ('2026555253', '2026555254', '2026555255', '2026555256')")->execute();
+$b25Xl = new \MiPro\ExcelParserService($pdo, $b25Cat, $b25Boq);
+$b25Imp = [];
+foreach ([['2026555254', '4400023690', '306010006'], ['2026555255', '4400014765', '306010005']] as [$b25ImpWo, $b25ImpK, $b25ImpCode]) {
+    $b25ImpId = $b25Wo->create(['wo_number' => $b25ImpWo, 'wo_type' => '430', 'contract_no' => $b25ImpK, 'location' => 'اختبار M-1 استيراد'], $b25Admin);
+    $b25QIns = $pdo->prepare("INSERT INTO wo_qty_calc_rows (work_order_id, item_code, description, unit, sketch_qty, calc_qty, notes) VALUES (:wo, :c, :d, 'M2', 0, :q, NULL)");
+    $b25QIns->execute([':wo' => $b25ImpId, ':c' => $b25ImpCode, ':d' => 'كشط عن طريق مقاولي الأمانة (ملف المكتب)', ':q' => 12]);
+    $b25QIns->execute([':wo' => $b25ImpId, ':c' => '306010001', ':d' => 'إعادة سفلتة', ':q' => 5]);
+    $b25ImpErr = null;
+    $b25ImpRes = null;
+    try {
+        $b25ImpRes = $b25Xl->syncQtyCalcToBoq($b25ImpId, $b25Admin);
+    } catch (\Throwable $e) {
+        $b25ImpErr = get_class($e) . ': ' . $e->getMessage();
+    }
+    $b25ImpLines = $pdo->query("SELECT item_code, quantity, contractor_line_total, excluded_from_total FROM wo_boq_items WHERE work_order_id = {$b25ImpId} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $b25ImpTot = (float)$pdo->query("SELECT contractor_total FROM work_orders WHERE id = {$b25ImpId}")->fetchColumn();
+    $b25Mill = array_values(array_filter($b25ImpLines, static fn(array $l): bool => (string)$l['item_code'] === $b25ImpCode));
+    $b25Asph = array_values(array_filter($b25ImpLines, static fn(array $l): bool => (string)$l['item_code'] === '306010001'));
+    $b25Cmp = array_values(array_filter((array)($b25ImpRes['comparison_only'] ?? []), static fn(array $c): bool => ($c['reason'] ?? '') === \MiPro\BoqRepository::MILLING_COMPARISON_ONLY));
+    $b25Imp[$b25ImpWo] = ['id' => $b25ImpId, 'err' => $b25ImpErr, 'mill' => $b25Mill, 'total' => $b25ImpTot, 'asph' => (float)($b25Asph[0]['contractor_line_total'] ?? -1), 'cmp' => $b25Cmp];
+}
+$b25ImpOk = true;
+foreach ($b25Imp as $b25I) {
+    $b25ImpOk = $b25ImpOk && $b25I['err'] === null && count($b25I['mill']) === 1 && (string)$b25I['mill'][0]['excluded_from_total'] === \MiPro\BoqRepository::MILLING_COMPARISON_ONLY
+        && $b25I['asph'] > 0 && abs($b25I['total'] - $b25I['asph']) < 0.005 && count($b25I['cmp']) === 1 && (float)$b25I['cmp'][0]['qty'] === 12.0;
+}
+// «+» on the imported line: refused (it is added by hand with the evidence document), it stays out of the totals
+$b25ImpMillId = (int)$pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = {$b25Imp['2026555254']['id']} AND item_code = '306010006'")->fetchColumn();
+$b25PlusErr = null;
+try {
+    $b25Boq->setExcludedFromTotal($b25Imp['2026555254']['id'], $b25ImpMillId, null, $b25Admin);
+} catch (\InvalidArgumentException $e) {
+    $b25PlusErr = $e->getMessage();
+}
+$b25StillOut = (string)$pdo->query("SELECT excluded_from_total FROM wo_boq_items WHERE id = {$b25ImpMillId}")->fetchColumn();
+// the manual path without a document: refused — catalog code, and the custom / external-supplier path by code + year
+$b25ManErr = [];
+foreach ([[$b25Imp['2026555254']['id'], '306010006', null], [$b25Imp['2026555255']['id'], '306010005', 'external_supplier'], [$b25Imp['2026555254']['id'], '306010006', 'external_supplier']] as [$b25MW, $b25MC, $b25MP]) {
+    try {
+        $b25Boq->addItem($b25MW, ['contract_item_id' => null, 'item_code' => $b25MC, 'description' => 'كشط يدوي', 'unit' => 'M2', 'quantity' => 3, 'contractor_unit_price' => 100, 'consultant_unit_price' => 0,
+            'source' => 'manual', 'milling_evidence' => ['doc_id' => 0, 'row_ids' => '']] + ($b25MP !== null ? ['price_source' => $b25MP] : []), $b25Admin);
+        $b25ManErr[] = 'added';
+    } catch (\InvalidArgumentException $e) {
+        $b25ManErr[] = $e->getMessage() === \MiPro\BoqRepository::MILLING_EVIDENCE_REFUSAL ? 'refused' : $e->getMessage();
+    }
+}
+// on a 2026 order 306010005 is the contractor's wider milling: a custom line of it is not refused
+$b25Wide = $b25Boq->addItem($b25Imp['2026555254']['id'], ['contract_item_id' => null, 'item_code' => '306010005', 'description' => 'كشط مصان', 'unit' => 'M2', 'quantity' => 2,
+    'contractor_unit_price' => 95, 'consultant_unit_price' => 0, 'source' => 'manual', 'price_source' => 'external_supplier', 'milling_evidence' => ['doc_id' => 0, 'row_ids' => '']], $b25Admin);
+assertTrue($b25ImpOk && $b25PlusErr === \MiPro\BoqRepository::MILLING_EVIDENCE_REFUSAL && $b25StillOut === \MiPro\BoqRepository::MILLING_COMPARISON_ONLY
+    && $b25ManErr === ['refused', 'refused', 'refused'] && $b25Wide > 0
+    && \MiPro\BoqRepository::isMillingOtherAgencyCode(null, '306010005', 2021) && !\MiPro\BoqRepository::isMillingOtherAgencyCode(null, '306010005', 2026)
+    && !\MiPro\BoqRepository::isMillingOtherAgencyCode('306010005', '306010004', 2021) && \MiPro\BoqRepository::isMillingOtherAgencyCode('306010006', '306010005', 2021),
+    'B25-10 (review M-1 + LOW 3): an office sheet with 306010006 (2026) / 306010005 (2021) imports without an exception, the line kept out of the totals (comparison only, listed in the result), «+» refused; the manual path without a document refused (catalog + custom / external supplier by code + year); 306010005 on a 2026 order is not refused ('
+    . json_encode([$b25Imp, $b25PlusErr !== null, $b25ManErr], JSON_UNESCAPED_UNICODE) . ')');
+
+// B25-11 (review M-2): a manual 306010006 with its segments drops the engine's 306010004 on them in the SAME run
+// (TrenchCalcEngine::addLineAndResyncMilling — the boq/add route), and archiving it brings 306010004 back at once
+$b25M2 = $b25Wo->create(['wo_number' => '2026555253', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار M-2'], $b25Admin);
+$b25DocIns->execute([':wo' => $b25M2, ':u' => $b25Admin]);
+$b25M2Doc = (int)$pdo->lastInsertId();
+$b25TIns = $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type)
+    VALUES (:wo, 'إسفلتي رئيسي / فرعي', 'عادية', 1, 0, :len, 0, 0, 0, '306020003')");
+$b25TIns->execute([':wo' => $b25M2, ':len' => 40]);
+$b25M2SegA = (int)$pdo->lastInsertId();
+$b25TIns->execute([':wo' => $b25M2, ':len' => 25]);
+$b25M2SegB = (int)$pdo->lastInsertId();
+$b25Trench->calculateAndSyncBoq($b25M2, $b25Admin);
+$b25Mill4 = static fn(int $wo): float => (float)$pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM wo_boq_items WHERE work_order_id = {$wo} AND item_code = '306010004'")->fetchColumn();
+$b25M2Before = $b25Mill4($b25M2);
+$b25M2Id = $b25Trench->addLineAndResyncMilling($b25M2, ['contract_item_id' => null, 'item_code' => '306010006', 'description' => 'x', 'unit' => 'M2', 'quantity' => 10, 'source' => 'manual',
+    'milling_evidence' => ['doc_id' => $b25M2Doc, 'row_ids' => (string)$b25M2SegA]], $b25Admin);
+$b25M2After = $b25Mill4($b25M2);
+$b25M2Row = $b25Boq->archiveItem($b25M2, $b25M2Id, 'B25-11 حذف سطر الكشط', $b25Admin);
+$b25M2Resync = $b25Trench->resyncMillingByOther($b25M2, $b25M2Row, $b25Admin);
+$b25M2Back = $b25Mill4($b25M2);
+assertTrue($b25M2Before > 0 && $b25M2After > 0 && $b25M2After < $b25M2Before && is_array($b25M2Resync) && abs($b25M2Back - $b25M2Before) < 0.0005
+    && $b25Trench->resyncMillingByOther($b25M2, ['source_ref' => 'ملف المكتب'], $b25Admin) === null,
+    'B25-11 (review M-2): adding the manual 306010006 on segment A drops its 306010004 at once (segment B keeps its own), archiving it brings 306010004 back in the same run; a line without segments recalculates nothing ('
+    . json_encode([$b25M2Before, $b25M2After, $b25M2Back]) . ')');
+
+// B25-12 (review M-3): the trench rows re-imported under new ids (the named segment archived) → the manual 306010006 names
+// a segment that is no live row → D-17M warning «… اتأرشفت؛ حدّد المقاطع تاني» (an advisory, never a blocker), no remap
+$b25M3Id = $b25Trench->addLineAndResyncMilling($b25M2, ['contract_item_id' => null, 'item_code' => '306010006', 'description' => 'x', 'unit' => 'M2', 'quantity' => 10, 'source' => 'manual',
+    'milling_evidence' => ['doc_id' => $b25M2Doc, 'row_ids' => (string)$b25M2SegA]], $b25Admin);
+$b25M3Fresh = array_values(array_filter((new \MiPro\RulesEngine($pdo))->evaluate($b25M2)['items'], static fn(array $i): bool => (string)$i['rule_code'] === 'D-17M'));
+$b25Trench->archiveTrenchRow($b25M2, $b25M2SegA, 'B25-12 إعادة استيراد', $b25Admin);
+$b25TIns->execute([':wo' => $b25M2, ':len' => 40]);
+$b25M3Rules = new \MiPro\RulesEngine($pdo);
+$b25M3Ev = array_values(array_filter($b25M3Rules->evaluate($b25M2)['items'], static fn(array $i): bool => (string)$i['rule_code'] === 'D-17M'));
+$b25M3W = array_values(array_filter($b25M3Rules->listWarnings($b25M2), static fn(array $w): bool => (string)$w['rule_code'] === 'D-17M'));
+$b25M3Ref = (string)$pdo->query("SELECT source_ref FROM wo_boq_items WHERE id = {$b25M3Id}")->fetchColumn();
+assertTrue($b25M3Fresh === [] && count($b25M3Ev) === 1 && (string)$b25M3Ev[0]['severity'] === 'warning'
+    && str_contains((string)$b25M3Ev[0]['message'], \MiPro\RulesEngine::MILLING_STALE_SEGMENTS_NOTE) && str_contains((string)$b25M3Ev[0]['message'], (string)$b25M2SegA)
+    && \MiPro\RulesEngine::approvalBlockers($b25M3W, [], [], null)['total'] === 0
+    && \MiPro\TrenchCalcEngine::millingByOtherStaleRowIds($b25Boq->listByOrder($b25M2), $b25Trench->listTrenchRows($b25M2)) === [$b25M2SegA]
+    && $b25M3Ref === \MiPro\TrenchCalcEngine::millingOtherAgencyRef($b25M2Doc, [$b25M2SegA]),
+    'B25-12 (review M-3): live segments → no D-17M; the named segment archived (re-import under a new id) → one D-17M warning naming it, not a blocker, the line not remapped (' . json_encode($b25M3Ev, JSON_UNESCAPED_UNICODE) . ')');
+
+// B25-13 (review of #4, engine-wide): a site answer «yes X» on an item whose ONLY line is the engine's trench line with
+// the same quantity adds nothing — saved twice, the line count and both totals stay identical (idempotent, never a
+// second line of the same work). A different quantity keeps today's behaviour (the answer's own line), and saving it
+// again changes nothing either.
+$b25Sa = $b25Wo->create(['wo_number' => '2026555256', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار أسئلة الموقع'], $b25Admin);
+$b25TIns->execute([':wo' => $b25Sa, ':len' => 50]);
+$b25Trench->calculateAndSyncBoq($b25Sa, $b25Admin);
+$b25SaState = static fn(): array => [
+    (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$b25Sa}")->fetchColumn(),
+    (string)$pdo->query("SELECT CONCAT(contractor_total, ' / ', consultant_total) FROM work_orders WHERE id = {$b25Sa}")->fetchColumn(),
+];
+$b25SaX = $b25Mill4($b25Sa);
+$b25Sa0 = $b25SaState();
+$b25SaR1 = $b25Trench->saveSiteAnswer($b25Sa, 'Q-05', '306010004', 'yes', $b25SaX, $b25Admin);
+$b25Sa1 = $b25SaState();
+$b25SaR2 = $b25Trench->saveSiteAnswer($b25Sa, 'Q-05', '306010004', 'yes', $b25SaX, $b25Admin);
+$b25Sa2 = $b25SaState();
+$b25SaR3 = $b25Trench->saveSiteAnswer($b25Sa, 'Q-05', '306010004', 'yes', $b25SaX + 10, $b25Admin);
+$b25Sa3 = $b25SaState();
+$b25SaR4 = $b25Trench->saveSiteAnswer($b25Sa, 'Q-05', '306010004', 'yes', $b25SaX + 10, $b25Admin);
+$b25Sa4 = $b25SaState();
+$b25SaOwn = (float)$pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM wo_boq_items WHERE work_order_id = {$b25Sa} AND item_code = '306010004' AND source = 'manual'")->fetchColumn();
+assertTrue($b25SaX > 0 && $b25Sa0 === $b25Sa1 && $b25Sa1 === $b25Sa2 && $b25SaR1['action'] === 'unchanged' && $b25SaR2['action'] === 'unchanged'
+    && $b25SaR3['action'] === 'added' && $b25Sa3[0] === $b25Sa2[0] + 1 && abs($b25SaOwn - ($b25SaX + 10)) < 0.0005 && $b25SaR4['action'] === 'unchanged' && $b25Sa4 === $b25Sa3,
+    'B25-13 (site answers, engine-wide): «yes X» equal to the trench line of the item adds nothing — twice the same line count and totals; «yes Y ≠ X» keeps today\'s behaviour (its own line) and re-saving it changes nothing ('
+    . json_encode([$b25SaX, $b25Sa0, $b25Sa2, $b25SaR1['action'], $b25SaR3['action'], $b25Sa4], JSON_UNESCAPED_UNICODE) . ')');
+
+// B25-14 (RN-061 :60, coordinator 2026-12-10): the materials frame VAR = EXEC − (ISSUED if the warehouse statement has it, else
+// PLANNED) — the 3 rows of #172 that showed EXEC − PLANNED (+455 / +4 / 0 → +215 / +7 / +7); a row with no ISSUED keeps PLANNED
+$b25V = static fn(float $e, ?float $i, float $p, string $u): ?string => \MiPro\SmartSuggestionEngine::materialFrameValues(
+    ['planned_qty' => $p, 'disbursed_qty' => $i, 'exec_qty' => $e], $u)['var']['text'] ?? null;
+$b25Vr = [$b25V(8192, 7977, 7737, 'M'), $b25V(9, 2, 5, 'EA'), $b25V(9, 2, 9, 'EA'), $b25V(9, null, 5, 'EA')];
+assertTrue($b25Vr === ['+215.00', '+7', '+7', '+4'],
+    'B25-14: materials VAR = EXEC − ISSUED when present, else PLANNED (08111007 +215, 08321012 +7, 08569114 +7; no ISSUED → +4) (' . json_encode($b25Vr, JSON_UNESCAPED_UNICODE) . ')');
+
+// clean-up of this suite's orders (test DB only; review LOW 4): every row the suite wrote on them — the live tables and
+// their archives (documents, trench rows, OCR readings, BOQ lines, quantity rows, site answers, warnings) — then the orders
+$b25Ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number IN ('2026555251', '2026555252', '2026555253', '2026555254', '2026555255', '2026555256')")->fetchAll(PDO::FETCH_COLUMN));
+if ($b25Ids !== []) {
+    $b25In = implode(',', $b25Ids);
+    foreach (['wo_boq_items', 'wo_boq_items_archive', 'wo_trench_rows', 'wo_trench_rows_archive', 'wo_ocr_results', 'wo_ocr_results_archive', 'wo_documents',
+        'wo_qty_calc_rows', 'wo_qty_calc_rows_archive', 'wo_site_answers', 'wo_site_answers_archive', 'wo_warnings'] as $b25T) {
+        $pdo->exec("DELETE FROM {$b25T} WHERE work_order_id IN ({$b25In})");
+    }
+    $pdo->exec("DELETE FROM work_orders WHERE id IN ({$b25In})");
+}
 // @@SUITE-B25-END
-echo "PASS [Suite B25 - batch 25 (no migration)]: lab tests from the certificate (the rule a guidance), 307020002 a blank card on tile / curb work and dropped where rejected (#74), contract from OLAP / the header only («عقد غير معروف»), one Python resolver with a timed probe, OCR reprocess archived, 306010006 manual with evidence only (no double milling), D-17M an information note.\n";
+echo "PASS [Suite B25 - batch 25 (no migration)]: lab tests from the certificate (the rule a guidance), 307020002 a blank card on tile / curb work and dropped where rejected (#74), contract from OLAP / the header only («عقد غير معروف»), one Python resolver with a timed probe, OCR reprocess archived, 306010006 manual with evidence only (no double milling; an imported one kept out of the totals, the engine's milling resynced at once, archived segments a D-17M warning), D-17M an information note, a site answer equal to the trench line adds nothing.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
