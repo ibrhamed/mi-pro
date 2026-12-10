@@ -276,6 +276,19 @@ final class SmartSuggestionEngine
     /** Rule M2: the site question raised when the order has a 3-core MV cable and no tested-path count. */
     public const MV_PATHS_QUESTION = 'عدد مسارات الكابل المتوسط المختبرة؟';
 
+    /**
+     * Batch 29 b-3 (CONFLICTS_LEDGER L-09, coordinator on the owner's delegation 2026-12-10; RN-033 §3 + RN-030 02:08): the
+     * LV work permit 308010515 / 309010515 = 1 per transaction at least; more only with isolation evidence. Shown on the P1
+     * card (a suggestion, never staged); #172's manual 11 is not touched.
+     */
+    public const PERMIT_MIN_NOTE = 'الحد الأدنى تصريح واحد لكل معاملة؛ أكتر من 1 بدليل عمليات عزل بس (RN-033 / RN-030)';
+
+    /** Batch 29 b-6 (L-07): the 2021 earthing 507000001 of a meter order = ceil(boxes ÷ 4) (the 2021 annex: one per 1–4). */
+    public static function earthingQty2021(float $boxes): float
+    {
+        return $boxes > 0 ? (float)ceil(round($boxes, 6) / 4) : 0.0;
+    }
+
     /** LV work-order types P1 applies to; MV-only types get no LV work permit (P1 = 0). 430 and others stay on Q-01. */
     public const P1_LV_TYPES = ['401', '402', '801', '802', '804', '806'];
     public const P1_MV_ONLY_TYPES = ['341', '444', '450', '460'];
@@ -1855,8 +1868,15 @@ final class SmartSuggestionEngine
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} وحدة RMU", 'rules', 'S-06', 'C', '?tab=materials',
                     [], false, self::SO_GIS);
             } elseif (str_contains($desc, 'METER BOX') || str_contains($desc, 'صندوق عداد')) {
+                // batch 29 b-6 (CONFLICTS_LEDGER L-07, coordinator on the owner's delegation 2026-12-10): 2026 = one earthing per
+                // box (MASTER_PROMPT.md:148 + the circulars 2026-02-15 / 2026-07-21); 2021 = one per 1–4 meters = ceil(boxes ÷ 4)
+                // (the 2021 annex). A suggestion only (SO_EARTHING), never staged
                 if ($priceYear === 2026) {
                     $addCandidate('507000001', $net, 'قاعدة العدادات (4400023690)', "تأريض صناديق العدادات = عدد الصناديق ({$net})", 'rules', 'S-03', 'C', '?tab=materials',
+                        [], false, self::SO_EARTHING);
+                } elseif ($priceYear === 2021) {
+                    $earth21 = self::earthingQty2021($net);
+                    $addCandidate('507000001', $earth21, 'قاعدة العدادات (ملحق 2021)', "تأريض العدادات 2021 = ⌈{$net} صندوق ÷ 4⌉ = {$earth21} (شبكة لكل 1–4 عدادات)", 'rules', 'S-03', 'C', '?tab=materials',
                         [], false, self::SO_EARTHING);
                 }
                 $addCandidate('102000003', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} عداد", 'rules', 'S-06', 'C', '?tab=materials',
@@ -2011,7 +2031,7 @@ final class SmartSuggestionEngine
         if ($woType !== '' && $this->catalogRepo->findByCodeForYear($permitCode, $priceYear) !== null) {
             $p1 = self::permitsExpected($woType, $trenchRows, $boqQtyByCode);
             if ($p1 !== null && $p1['qty'] > 0) {
-                $addCandidate($permitCode, $p1['qty'], 'تصاريح العمل حسب النوع وسطح الحفر (S-07 · P1)', 'تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01)', 'rules', 'S-07',
+                $addCandidate($permitCode, $p1['qty'], 'تصاريح العمل حسب النوع وسطح الحفر (S-07 · P1)', 'تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01). ' . self::PERMIT_MIN_NOTE, 'rules', 'S-07',
                     $p1['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule('P1', $p1['status'], $p1['formula']));
             }
         }

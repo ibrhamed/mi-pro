@@ -372,6 +372,23 @@ final class DashboardRepository
         return $groups;
     }
 
+    /**
+     * Batch 29 b-1: the error groups of getDecisionGroupsByCode() split for /today — `awaiting` = the D-03 group (empty
+     * statement, the computed status «مستني المستندات», RulesEngine::AWAITING_DOCS_RULE) shown as its own queue, `blocking`
+     * = every other error group. The groups themselves are unchanged (RD-1 still reconciles them with the title).
+     *
+     * @param list<array<string, mixed>> $errorGroups
+     * @return array{blocking: list<array<string, mixed>>, awaiting: list<array<string, mixed>>}
+     */
+    public static function splitAwaitingDocs(array $errorGroups): array
+    {
+        $out = ['blocking' => [], 'awaiting' => []];
+        foreach ($errorGroups as $g) {
+            $out[(string)($g['code'] ?? '') === RulesEngine::AWAITING_DOCS_RULE ? 'awaiting' : 'blocking'][] = $g;
+        }
+        return $out;
+    }
+
     /** The SELECT of the decision orders (needDecisionWhereSql) with their counts, priority order — getTodayDecisionCards and getDecisionGroupsByTone. */
     private function decisionOrdersSql(string $extraWhere = ''): string
     {
@@ -575,7 +592,9 @@ final class DashboardRepository
         }
         foreach (array_chunk($ids, 500) as $chunk) {
             $in = implode(',', $chunk);
-            foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_warnings WHERE severity = 'error' AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
+            // batch 29: D-09 is counted once, as its lines (RulesEngine::COUNTED_AS_LINES_RULES, the same as approvalBlockers)
+            $asLines = implode(',', array_map(fn(string $c): string => (string)$this->pdo->quote($c), RulesEngine::COUNTED_AS_LINES_RULES));
+            foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_warnings WHERE severity = 'error' AND rule_code NOT IN ({$asLines}) AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
                 $out[(int)$r['work_order_id']]['rule_errors'] = (int)$r['c'];
             }
             // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review

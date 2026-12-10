@@ -513,6 +513,158 @@ final class BoqRepository
         $stmt->execute([':uid' => $userId, ':id' => $itemId, ':wo_id' => $workOrderId]);
     }
 
+    /** Batch 29 (foundation closeout §4 item 1): the note on an auto line «أكّد الكل» leaves pending (no source_ref). */
+    public const NEEDS_SOURCE_NOTE = 'محتاج مصدر قبل التأكيد';
+
+    /** Batch 29: a line carries a source when its source_ref is not blank (the same test as sourceRefSql). */
+    public static function hasSourceRef(array $item): bool
+    {
+        return trim((string)($item['source_ref'] ?? '')) !== '';
+    }
+
+    /** Batch 29: the SQL condition of a line with a source (hasSourceRef); `$alias` = the table alias with its dot. */
+    public static function sourceRefSql(string $alias = ''): string
+    {
+        return "({$alias}source_ref IS NOT NULL AND TRIM({$alias}source_ref) <> '')";
+    }
+
+    /**
+     * Batch 29: the counted «auto_extracted» lines split by source — `with` = what «أكّد N سطر بمصدر» confirms, `without` =
+     * the lines left pending with NEEDS_SOURCE_NOTE (a line out of the totals is in neither, decision D4).
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array{with: list<array<string, mixed>>, without: list<array<string, mixed>>}
+     */
+    public static function unverifiedBySource(array $boqItems): array
+    {
+        $out = ['with' => [], 'without' => []];
+        foreach ($boqItems as $bi) {
+            if ((string)($bi['verification_state'] ?? '') !== 'auto_extracted' || CalculationEngine::isExcludedFromTotal($bi)) {
+                continue;
+            }
+            $out[self::hasSourceRef($bi) ? 'with' : 'without'][] = $bi;
+        }
+        return $out;
+    }
+
+    /** Batch 29 b-4: the audit event of a line the engine confirmed from its official source (autoConfirmFromSource). */
+    public const AUTO_SOURCE_EVENT = 'boq.auto_source_verified';
+
+    /** Batch 29 b-4: the mark of such a confirmation (audit reason / role) — the line has no person in verified_by. */
+    public const AUTO_SOURCE_MARK = 'auto-source';
+
+    /**
+     * Batch 29 b-4 (coordinator on the owner's delegation 2026-12-10, G-01 gate): the official document kinds a line may be
+     * confirmed from without a person — a drawing, a warehouse statement (بيان المستودع), a lab certificate, an approved UDS.
+     * Keyword => kind, matched in the line's source_ref.
+     */
+    public const AUTO_SOURCE_KINDS = [
+        'بيان المستودع' => 'warehouse',
+        'شهادة المختبر' => 'lab',
+        'شهادة مختبر' => 'lab',
+        'UDS' => 'uds',
+        'مخطط' => 'drawing',
+        'كروكي' => 'drawing',
+        'As-Built' => 'drawing',
+    ];
+
+    /**
+     * Batch 29 b-4: whether an «auto_extracted» line may be confirmed by the engine from its source (pure). ALL of:
+     *  - a counted line whose source is not the engine itself (source 'rules' / «توليد آلي» = engine-derived → stays manual,
+     *    «أكّد N سطر بمصدر»);
+     *  - its source_ref names a document file (owner_doc:<file>) that is attached and active on the order
+     *    (`$activeDocNames`, wo_documents.original_name) — a document actually read, not only quoted;
+     *  - the ref names an official kind (AUTO_SOURCE_KINDS);
+     *  - the ref states the source quantity («= <n>», the last one) and it equals the line quantity (±0.0005).
+     * Returns ['kind', 'source_qty', 'document'] or null.
+     *
+     * @param list<string> $activeDocNames
+     * @return array{kind:string, source_qty:float, document:string}|null
+     */
+    public static function autoSourceMatch(array $item, array $activeDocNames): ?array
+    {
+        $ref = trim((string)($item['source_ref'] ?? ''));
+        if ((string)($item['verification_state'] ?? '') !== 'auto_extracted' || CalculationEngine::isExcludedFromTotal($item)
+            || (string)($item['source'] ?? '') === 'rules' || $ref === '' || str_contains($ref, 'توليد آلي')) {
+            return null;
+        }
+        if (preg_match('/^owner_doc:\s*(.+?\.(?:pdf|xlsx|xls|csv|png|jpe?g))/iu', $ref, $dm) !== 1) {
+            return null;
+        }
+        $doc = trim($dm[1]);
+        $attached = false;
+        foreach ($activeDocNames as $n) {
+            if (trim((string)$n) === $doc) {
+                $attached = true;
+                break;
+            }
+        }
+        if (!$attached) {
+            return null;
+        }
+        $kind = null;
+        foreach (self::AUTO_SOURCE_KINDS as $kw => $k) {
+            if (mb_stripos($ref, $kw) !== false) {
+                $kind = $k;
+                break;
+            }
+        }
+        if ($kind === null || preg_match_all('/=\s*([0-9]+(?:\.[0-9]+)?)/u', $ref, $qm) < 1) {
+            return null;
+        }
+        $srcQty = (float)end($qm[1]);
+        if (abs($srcQty - (float)($item['quantity'] ?? 0)) > 0.0005) {
+            return null;
+        }
+        return ['kind' => $kind, 'source_qty' => $srcQty, 'document' => $doc];
+    }
+
+    /**
+     * Batch 29 b-4: the engine rule — confirms every line of an open order that autoSourceMatch() accepts
+     * (verification_state → user_reviewed, verified_by NULL = no person, verified_at now) and writes ONE audit event
+     * AUTO_SOURCE_EVENT naming each line, its kind and source quantity (reason «auto-source»). An approved order is never
+     * touched. Returns the number of lines confirmed. Called by RulesEngine::evaluate before the rules read the lines.
+     */
+    public function autoConfirmFromSource(int $workOrderId): int
+    {
+        $st = $this->pdo->prepare('SELECT status FROM work_orders WHERE id = :id');
+        $st->execute([':id' => $workOrderId]);
+        if ((string)$st->fetchColumn() === 'approved') {
+            return 0;
+        }
+        $items = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :id AND verification_state = 'auto_extracted'");
+        $items->execute([':id' => $workOrderId]);
+        $rows = $items->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return 0;
+        }
+        $d = $this->pdo->prepare('SELECT original_name FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL');
+        $d->execute([':id' => $workOrderId]);
+        $docs = array_map('strval', $d->fetchAll(PDO::FETCH_COLUMN));
+        $done = [];
+        $upd = $this->pdo->prepare("UPDATE wo_boq_items SET verification_state = 'user_reviewed', verified_by = NULL, verified_at = CURRENT_TIMESTAMP
+            WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'");
+        foreach ($rows as $r) {
+            $m = self::autoSourceMatch($r, $docs);
+            if ($m === null) {
+                continue;
+            }
+            $upd->execute([':id' => (int)$r['id'], ':wo' => $workOrderId]);
+            if ($upd->rowCount() === 1) {
+                $done[] = ['item_id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'quantity' => (float)$r['quantity']] + $m;
+            }
+        }
+        if ($done !== []) {
+            (new AuditLogger($this->pdo))->log($workOrderId, self::AUTO_SOURCE_EVENT, null, self::AUTO_SOURCE_MARK, null, ['lines' => $done],
+                self::AUTO_SOURCE_MARK . ': سطور اتأكدت من مصدرها الرسمي المرفق (مخطط / بيان مستودع / شهادة مختبر / UDS) والكمية = كمية المصدر (G-01، الدفعة 29 b-4)');
+        }
+        return count($done);
+    }
+
+    /**
+     * «أكّد الكل» (POST /orders/{id}/boq/verify-all): confirms the counted «auto_extracted» lines that HAVE a source_ref
+     * (batch 29) — a line with no source stays pending (unverifiedBySource()['without'], «محتاج مصدر قبل التأكيد»).
+     */
     public function verifyAllAutoItems(int $workOrderId, int $userId): int
     {
         $stmt = $this->pdo->prepare("
@@ -520,7 +672,7 @@ final class BoqRepository
             SET verification_state = 'user_reviewed',
                 verified_by = :uid,
                 verified_at = CURRENT_TIMESTAMP
-            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted'" . ($this->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . "
+            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted' AND " . self::sourceRefSql() . ($this->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . "
         ");
         // decision D4 (review M4): a line out of the totals (panel 13a) is never marked reviewed by «تأكيد الكل»
         $stmt->execute([':uid' => $userId, ':wo_id' => $workOrderId]);

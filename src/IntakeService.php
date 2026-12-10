@@ -67,7 +67,8 @@ final class IntakeService
         $woNumber = null;
         $woType = null;
         foreach ($names as $raw) {
-            if ($woNumber === null && preg_match('/(?<!\d)(2[0-9]{8}|[0-9]{8,10})(?!\d)/', $raw, $wm)) {
+            // batch 29: never digits from inside a hex / UUID-looking token («…-eb5540260ced.jpg» gave #22696 = 5540260)
+            if ($woNumber === null && preg_match('/(?<!\d)(2[0-9]{8}|[0-9]{8,10})(?!\d)/', self::withoutHexTokens($raw), $wm)) {
                 $woNumber = $wm[1];
             }
             if ($woType === null) {
@@ -75,6 +76,76 @@ final class IntakeService
             }
         }
         return ['wo_number' => $woNumber, 'wo_type' => $woType];
+    }
+
+    /**
+     * Batch 29: a token of a file name that looks like hex / a UUID part — hex digits only (0-9 a-f), with at least one
+     * letter AND one digit («eb5540260ced», «e6cc6396»). Its digits are never a work-order number.
+     */
+    public static function isHexLikeToken(string $token): bool
+    {
+        return preg_match('/^[0-9a-f]+$/i', $token) === 1 && preg_match('/[a-f]/i', $token) === 1 && preg_match('/\d/', $token) === 1;
+    }
+
+    /** Batch 29: the name with every hex / UUID-looking token (isHexLikeToken) replaced by a space. */
+    public static function withoutHexTokens(string $name): string
+    {
+        return (string)preg_replace_callback('/[0-9A-Za-z]+/', static fn(array $m): string => self::isHexLikeToken($m[0]) ? ' ' : $m[0], $name);
+    }
+
+    /**
+     * Batch 29 (#22696): the work-order numbers a file name can give, in order — a run of 7–12 digits standing alone
+     * (digit boundaries) outside any hex / UUID-looking token. `pure` = the whole token is the digits (a «252068378.pdf»
+     * / «BF_2026555603_402.csv» name), not a part of letters + digits.
+     *
+     * @return list<array{number:string, pure:bool}>
+     */
+    public static function woNumberCandidatesFromName(string $name): array
+    {
+        $out = [];
+        if (preg_match_all('/[0-9A-Za-z]+/', $name, $tm) === false) {
+            return [];
+        }
+        foreach ($tm[0] as $tok) {
+            if (self::isHexLikeToken($tok)) {
+                continue;
+            }
+            if (preg_match_all('/(?<!\d)([0-9]{7,12})(?!\d)/', $tok, $dm) > 0) {
+                foreach ($dm[1] as $d) {
+                    $out[] = ['number' => $d, 'pure' => $d === $tok];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Batch 29 intake guard (POST /orders/intake): the work-order number taken from the uploaded file names. A candidate
+     * (woNumberCandidatesFromName) counts when the number is a live order (work_orders) or an OLAP job (olap_work_orders);
+     * a number known to neither counts only as a whole 9–10 digit name token (a new order from a file named by its
+     * number, Suite BF G1). Anything else = NULL → the «رقم أمر العمل» field (manual entry), never a guessed number.
+     *
+     * @param list<string> $names
+     */
+    public function woNumberFromNames(array $names): ?string
+    {
+        $wo = $this->pdo->prepare('SELECT 1 FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL LIMIT 1');
+        $hasOlap = (bool)$this->pdo->query("SHOW TABLES LIKE 'olap_work_orders'")->fetchColumn();
+        $olap = $hasOlap ? $this->pdo->prepare('SELECT 1 FROM olap_work_orders WHERE wo_number = :n LIMIT 1') : null;
+        foreach ($names as $name) {
+            foreach (self::woNumberCandidatesFromName((string)$name) as $c) {
+                $wo->execute([':n' => $c['number']]);
+                $known = $wo->fetchColumn() !== false;
+                if (!$known && $olap !== null) {
+                    $olap->execute([':n' => $c['number']]);
+                    $known = $olap->fetchColumn() !== false;
+                }
+                if ($known || ($c['pure'] && preg_match('/^[0-9]{9,10}$/', $c['number']) === 1)) {
+                    return $c['number'];
+                }
+            }
+        }
+        return null;
     }
 
     /** Why a browser upload slot failed (PHP UPLOAD_ERR_*), for the per-file failure list of the upload routes. */

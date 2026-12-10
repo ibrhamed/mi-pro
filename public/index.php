@@ -785,9 +785,10 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         }
         $rawName = (string)$files['name'][$i];
         $fname = basename($rawName);
-        // Use digit boundaries (?<!\d)...(?!\d) so underscores like recovered_252065378 or WO252065378 match reliably
-        if ($detectedWo === null && preg_match('/(?<!\d)([0-9]{7,12})(?!\d)/', $rawName, $wm)) {
-            $detectedWo = $wm[1];
+        // batch 29 intake guard (#22696 = 5540260 from «…-eb5540260ced.jpg»): IntakeService::woNumberFromNames — never
+        // digits inside a hex / UUID-looking token; a known order / OLAP job, or a whole 9–10 digit token; else manual entry
+        if ($detectedWo === null) {
+            $detectedWo = $intakeSvc->woNumberFromNames([$rawName]);
         }
         $normalized[] = [
             'name'     => $fname,
@@ -2520,10 +2521,15 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
     Auth::requirePermission('orders.verify');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    // batch 29: only the lines with a source_ref are confirmed; the others stay pending and are named in the message
     $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id']);
+    $noSource = BoqRepository::unverifiedBySource($boqRepo->listByOrder($orderId))['without'];
     $rulesEngine->evaluate($orderId);
-    $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null, ['verified_count' => $cnt], 'تأكيد جماعي للبنود المستخرجة آلياً بعد المراجعة');
-    Security::flash('success', "تم تأكيد {$cnt} بند مستخرج آلياً بنجاح.");
+    $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null,
+        ['verified_count' => $cnt, 'left_without_source' => array_map(static fn(array $b): int => (int)$b['id'], $noSource)], 'تأكيد جماعي للبنود المستخرجة آلياً اللي ليها مصدر بعد المراجعة');
+    $noSourceMsg = $noSource === [] ? '' : ' — ' . count($noSource) . ' سطر ' . BoqRepository::NEEDS_SOURCE_NOTE . ': '
+        . implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], array_slice($noSource, 0, 8))) . (count($noSource) > 8 ? '…' : '');
+    Security::flash($cnt > 0 ? 'success' : 'info', "تم تأكيد {$cnt} سطر بمصدر." . $noSourceMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use MiPro\Auth;
+use MiPro\BoqRepository;
 use MiPro\CalculationEngine;
 use MiPro\CatalogRepository;
 use MiPro\Helpers;
@@ -36,11 +37,15 @@ $boqYearLabel = match (true) {
                 <button type="submit" class="btn btn-secondary btn-sm">إعادة تسعير (<?= Security::e(CatalogRepository::detectPriceYear($order)) ?>)</button>
             </form>
         <?php endif; ?>
-        <?php if (!$isLocked && ($finSummary['unverified_count'] ?? 0) > 0 && Auth::can('orders.verify')): ?>
+        <?php $bySource = BoqRepository::unverifiedBySource($boqItems); // batch 29: only lines with a source are confirmed ?>
+        <?php if (!$isLocked && $bySource['with'] !== [] && Auth::can('orders.verify')): ?>
             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
                 <?= Security::csrfField() ?>
-                <button type="submit" class="btn btn-primary btn-sm">أكّد الكل (<?= Security::e((int)$finSummary['unverified_count']) ?>)</button>
+                <button type="submit" class="btn btn-primary btn-sm">أكّد <?= Security::e(count($bySource['with'])) ?> سطر بمصدر</button>
             </form>
+        <?php endif; ?>
+        <?php if (!$isLocked && $bySource['without'] !== []): ?>
+            <span class="badge badge-review" title="<?= Security::e(implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], $bySource['without']))) ?>"><?= Security::e(count($bySource['without'])) ?> سطر <?= Security::e(BoqRepository::NEEDS_SOURCE_NOTE) ?></span>
         <?php endif; ?>
     </div>
 </div>

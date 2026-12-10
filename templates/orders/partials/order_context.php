@@ -71,7 +71,8 @@ $missing155 = count(array_filter($pre155Audit ?? [], static fn(array $c): bool =
 $blockerCount    = RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, is_array($frameChecks ?? null) ? $frameChecks : null);
 $approveBlockers = $blockerCount['total'];
 $statusBlockers  = $isLocked ? null : $approveBlockers; // read by the frame header too
-$statusMeta      = Helpers::statusMeta($currentStatus, $statusBlockers);
+$statusAwaitingDocs = !$isLocked && RulesEngine::isAwaitingDocs($warnings); // batch 29 b-1: computed «مستني المستندات» (frame header too)
+$statusMeta      = Helpers::statusMeta($currentStatus, $statusBlockers, $statusAwaitingDocs);
 $tabs = [
     'documents'   => ['title' => 'المستندات', 'count' => count($documents)],
     'quantities'  => ['title' => 'الحفريات', 'count' => count($trenchRows) + count($qtyRows)],

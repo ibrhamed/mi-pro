@@ -482,7 +482,11 @@ if ($opsReportPath !== '') {
         }
 
         if ($mappedStatus !== 'review') {
-            $woRepo->changeStatus($newId, 'review', $mappedStatus, $adminId, 'حالة مستوردة من التقرير التشغيلي الموحد (' . $rawSt . ')');
+            try {
+                $woRepo->changeStatus($newId, 'review', $mappedStatus, $adminId, 'حالة مستوردة من التقرير التشغيلي الموحد (' . $rawSt . ')');
+            } catch (\DomainException $e) { // batch 29: a new order has no BOQ line yet — it stays «review», never «ready» empty
+                echo "  WO {$woNum}: stays review ({$e->getMessage()})\n";
+            }
         }
         $rules->evaluate($newId);
         $importedWos++;

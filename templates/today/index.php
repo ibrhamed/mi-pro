@@ -2,7 +2,9 @@
 declare(strict_types=1);
 
 use MiPro\Auth;
+use MiPro\DashboardRepository;
 use MiPro\Helpers;
+use MiPro\RulesEngine;
 use MiPro\Security;
 
 /** @var list<array<string, mixed>> $toneGroups DashboardRepository::getDecisionGroupsByTone — counted orders without a blocking error */
@@ -156,7 +158,12 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
 <?php else: ?>
     <div id="today-cards-grid">
         <h2 class="card-title" style="margin:0 0 0.55rem;">الموانع — حسب الكود <span class="form-hint">(الأمر بيظهر تحت كل كود عليه؛ أكبر قيمة الأول)</span></h2>
-        <?php $renderGroups($decisionGroups['error'], 'red', $blkRowCap); ?>
+        <?php $awaitSplit = DashboardRepository::splitAwaitingDocs($decisionGroups['error']); // batch 29 b-1: «مستني المستندات» = its own queue ?>
+        <?php $renderGroups($awaitSplit['blocking'], 'red', $blkRowCap); ?>
+        <?php if ($awaitSplit['awaiting'] !== []): ?>
+            <h2 class="card-title" id="today-awaiting-docs" style="margin:1rem 0 0.55rem;"><?= Security::e(RulesEngine::AWAITING_DOCS_LABEL) ?> <span class="form-hint">(بيان الأعمال فاضي — ارفع المستندات؛ برّه عدّ الموانع)</span></h2>
+            <?php $renderGroups($awaitSplit['awaiting'], 'blue', $blkRowCap); ?>
+        <?php endif; ?>
         <?php if ($toneGroups !== []): ?>
             <!-- review M4: the orders of the title without a blocking error — each under the reason that waits on you -->
             <h2 class="card-title" id="today-no-blocker" style="margin:1rem 0 0.55rem;">مش مانع حرج، بس مستني خطوة منك <span class="form-hint">(كل أمر بيفتح على المكان اللي بيتحل فيه)</span></h2>

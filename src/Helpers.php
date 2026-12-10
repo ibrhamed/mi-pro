@@ -144,10 +144,20 @@ final class Helpers
      * «ready» status with blockers still open is shown as needing review, with the count — the label never says «جاهزة
      * للاعتماد» while «اعتمد» is locked. Null = not known here (lists): the stored status as it is.
      *
+     * Batch 29 b-1: `$awaitingDocs` (RulesEngine::approvalBlockers()['awaiting_docs'], a D-03 empty statement) = the
+     * computed status «مستني المستندات» on an open order — the stored status is not changed.
+     *
      * @return array{label:string,short:string,class:string}
      */
-    public static function statusMeta(?string $status, ?int $openBlockers = null): array
+    public static function statusMeta(?string $status, ?int $openBlockers = null, bool $awaitingDocs = false): array
     {
+        if ($awaitingDocs && $status !== 'approved') {
+            return [
+                'label' => RulesEngine::AWAITING_DOCS_LABEL,
+                'short' => RulesEngine::AWAITING_DOCS_LABEL,
+                'class' => 'badge-neutral',
+            ];
+        }
         if ($status === 'ready' && $openBlockers !== null && $openBlockers > 0) {
             return [
                 'label' => 'تحتاج مراجعة — بقي ' . $openBlockers . ' مانع',
