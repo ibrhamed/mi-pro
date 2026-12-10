@@ -4463,14 +4463,18 @@ $axLeft = array_intersect(array_map(static fn(array $x): string => (string)($x['
 // item 4 at :30). The source of the old gap on 74 is the sketch document 33, deleted on live 2026-12-09 16:57, so
 // buildSuggestions on the active OCR no longer offers 309010515 / 307020002 at all. The safety property is kept: fed the
 // deleted document's OCR as well (the old input), the permit card comes back and the rejected filter still drops it.
+// Batch 20 (owner 2026-12-10 «ممنوع تصاريح بلدي في أي حساب أو مقارنة أو تنبيه», docs/CONFLICTS_LEDGER.md:39 L-10, and
+// P2 removed from the calculation, L-09; src/SmartSuggestionEngine.php:267): the old gap on 74 was the Balady-permit count
+// (P2) read from that OCR, so even with the deleted document's OCR the card no longer comes back — only this assertion
+// changed (was «!== []»: the card comes back); the rejected filter is still checked on it and by withoutRejected above.
 $axOcrAll = $pdo->query('SELECT * FROM wo_ocr_results WHERE work_order_id = 74 ORDER BY created_at DESC, id DESC')->fetchAll(PDO::FETCH_ASSOC);
 $axRawAll = array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''), (new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), $amBoq, new AuditLogger($pdo)))->buildSuggestions(
     $axOrder74, $amBoq->listByOrder(74), $amExcel->listMaterials(74), [], $amTrench->listCalcTrenchRows(74), $axOcrAll));
 [$axKeptAll] = \MiPro\BoqPreparationService::withoutRejected(array_map(static fn(string $c): array => ['item_code' => $c], $axRawAll), $axRej74);
 assertTrue(array_intersect($axRaw, ['309010515', '307020002']) === [] && $axLeft === []
-    && array_intersect($axRawAll, ['309010515', '307020002']) !== [] && array_intersect(array_column($axKeptAll, 'item_code'), ['309010515', '307020002']) === []
+    && array_intersect($axRawAll, ['309010515', '307020002']) === [] && array_intersect(array_column($axKeptAll, 'item_code'), ['309010515', '307020002']) === []
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('309010515', '307020002')")->fetchColumn() === 0,
-    'Order 74: on the active documents (D5) buildSuggestions offers neither archived 309010515 / 307020002; with the deleted sketch\'s OCR the old gap comes back and autoPrepare\'s filter drops it; the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft), $axRawAll]) . ')');
+    'Order 74: on the active documents (D5) buildSuggestions offers neither archived 309010515 / 307020002; with the deleted sketch\'s OCR too it no longer comes back (P2 removed, batch 20, L-10) and autoPrepare\'s filter would drop it; the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft), $axRawAll]) . ')');
 // H1 (batch 7 review): the engine's own re-sync archives are not rejections, a person's removal is
 $axSrc = (new ReflectionClass(\MiPro\BoqRepository::class))->getConstant('RESYNC_ARCHIVE_PREFIXES');
 $axPick = $pdo->query("SELECT id, work_order_id, item_code, reason, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr FROM wo_boq_items_archive
