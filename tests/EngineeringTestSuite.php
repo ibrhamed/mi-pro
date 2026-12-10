@@ -12498,6 +12498,36 @@ if ($b29AutoWo > 0) {
         && $b29Again === [] && $b29AfterEval === 'auto_extracted' && $b29Recalc === [] && in_array($b29Ln, $b29RevIds, true),
         'B29-8 (M3): on #' . $b29AutoWo . ' no reading = no confirm; with the drawing\'s own reading = 5 the line is confirmed (verified_by NULL, ONE audit «' . BoqRepository::AUTO_SOURCE_EVENT . '»); «رجّع غير مؤكد» puts it back to auto_extracted with ONE audit by the person, and evaluate() / the recalc path leave it unconfirmed (rolled back)');
 }
+// B29-8b (re-review LOW 4 of 7178baf0): the same with NO outer transaction (revertAutoSource opens and commits its own) —
+// a failed revert (its audit refused: an unknown user) rolls back and leaves the line confirmed; a real revert commits, and
+// evaluate() leaves the line unconfirmed. Own test order 199955611, archived (soft delete) at the end.
+$pdo->exec("DELETE FROM work_orders WHERE wo_number = '199955611'");
+$b29OwnWo = $b29Woc->create(['wo_number' => '199955611', 'wo_type' => '402', 'contract_no' => '4400023690', 'location' => 'اختبار B29-8b'], $abAdminId);
+$pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, uploaded_by) VALUES (:wo, 'sketch', :n, 'b29_8b.pdf', 'application/pdf', 1, :u)")
+    ->execute([':wo' => $b29OwnWo, ':n' => $b29Doc, ':u' => $abAdminId]);
+$b29OwnDoc = (int)$pdo->lastInsertId();
+$b29OwnLn = $b29Boq->addItem($b29OwnWo, ['contract_item_id' => null, 'item_code' => '507000001', 'description' => 'بند اختبار B29-8b', 'unit' => 'EA',
+    'quantity' => 5.0, 'contractor_unit_price' => 100.0, 'consultant_unit_price' => 10.0, 'source' => 'sap', 'notes' => 'B29-8b'], $abAdminId);
+$pdo->prepare("UPDATE wo_boq_items SET verification_state = 'auto_extracted', verified_by = NULL, source = 'sap', source_ref = :r WHERE id = :id")->execute([':r' => $b29Base['source_ref'], ':id' => $b29OwnLn]);
+$pdo->prepare('INSERT INTO wo_qty_calc_rows (work_order_id, document_id, item_code, description, sketch_qty, calc_qty, notes) VALUES (:wo, :d, \'507000001\', :ds, 5, 5, :n)')
+    ->execute([':wo' => $b29OwnWo, ':d' => $b29OwnDoc, ':ds' => 'B29-8b', ':n' => 'B29-8b']);
+$b29OwnSt = static fn(): string => (string)$pdo->query("SELECT verification_state FROM wo_boq_items WHERE id = {$b29OwnLn}")->fetchColumn();
+$b29OwnRevEv = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b29OwnWo} AND event_type = '" . BoqRepository::AUTO_SOURCE_REVERT_EVENT . "'")->fetchColumn();
+$b29OwnConf = $b29Boq->autoConfirmFromSource($b29OwnWo);
+$b29OwnBad = '';
+try {
+    $b29Boq->revertAutoSource($b29OwnWo, (int)$pdo->query('SELECT COALESCE(MAX(id), 0) + 1000 FROM users')->fetchColumn(), 'admin');
+} catch (\PDOException $e) {
+    $b29OwnBad = 'PDOException';
+}
+$b29OwnAfterBad = [$b29OwnSt(), $b29OwnRevEv(), $pdo->inTransaction()];
+$b29OwnGood = $b29Boq->revertAutoSource($b29OwnWo, $abAdminId, 'admin');
+$b29Rules->evaluate($b29OwnWo);
+$b29OwnAfter = [$b29OwnSt(), $b29OwnRevEv(), $b29Boq->autoConfirmFromSource($b29OwnWo), $b29Boq->autoSourceConfirmedIds($b29OwnWo)];
+$pdo->exec("UPDATE work_orders SET deleted_at = NOW(), delete_reason = 'اختبار B29-8b' WHERE id = {$b29OwnWo}");
+assertTrue($b29OwnConf === [$b29OwnLn] && $b29OwnBad === 'PDOException' && $b29OwnAfterBad === ['user_reviewed', 0, false]
+    && $b29OwnGood === [$b29OwnLn] && $b29OwnAfter === ['auto_extracted', 1, [], []],
+    'B29-8b: with no outer transaction a failed revert rolls back (line still confirmed, no event) and a real revert commits — evaluate() and the recalc path leave the line unconfirmed (' . json_encode([$b29OwnConf, $b29OwnBad, $b29OwnAfterBad, $b29OwnGood, $b29OwnAfter]) . ')');
 $b29Rev = (string)file_get_contents($root . '/public/index.php');
 assertTrue(str_contains($b29Rev, "#^/orders/([0-9]+)/boq/auto-source-revert$#") && str_contains($b29Rev, '$boqRepo->revertAutoSource(')
     && str_contains((string)file_get_contents($root . '/scripts/recalc_all.php'), '$rules->lastAutoConfirmedIds()')
