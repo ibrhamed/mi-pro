@@ -9982,7 +9982,8 @@ foreach ([172, 4] as $b2nId) {
         $issued  = !\MiPro\MaterialScreenFill::issuedEmpty($mat) && isset($mat['disbursed_qty']) && $mat['disbursed_qty'] !== null && $mat['disbursed_qty'] !== '' ? (float)$mat['disbursed_qty'] : null;
         $retQty  = isset($mat['returned_qty']) && $mat['returned_qty'] !== null && $mat['returned_qty'] !== '' ? (float)$mat['returned_qty'] : null;
         $execVal = isset($mat['exec_qty']) && $mat['exec_qty'] !== null && $mat['exec_qty'] !== '' ? (float)$mat['exec_qty'] : null;
-        $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $planned, $dispUnit);
+        // RN-061 :60 (coordinator 2026-12-10, batch 25): VAR is against ISSUED when present, else PLANNED (was PLANNED always)
+        $varRes  = \MiPro\SmartSuggestionEngine::materialVariance($execVal, $issued ?? $planned, $dispUnit);
         $varVal  = $varRes['value'] ?? null;
         $varCls  = $varVal === null ? 'rn061-var-zero' : ($varVal > 0 ? 'rn061-var-pos' : ($varVal < 0 ? 'rn061-var-neg' : 'rn061-var-zero'));
         $b2nNew = \MiPro\SmartSuggestionEngine::materialFrameValues($mat, $dispUnit);
@@ -11819,6 +11820,14 @@ assertTrue($b25SaX > 0 && $b25Sa0 === $b25Sa1 && $b25Sa1 === $b25Sa2 && $b25SaR1
     && $b25SaR3['action'] === 'added' && $b25Sa3[0] === $b25Sa2[0] + 1 && abs($b25SaOwn - ($b25SaX + 10)) < 0.0005 && $b25SaR4['action'] === 'unchanged' && $b25Sa4 === $b25Sa3,
     'B25-13 (site answers, engine-wide): «yes X» equal to the trench line of the item adds nothing — twice the same line count and totals; «yes Y ≠ X» keeps today\'s behaviour (its own line) and re-saving it changes nothing ('
     . json_encode([$b25SaX, $b25Sa0, $b25Sa2, $b25SaR1['action'], $b25SaR3['action'], $b25Sa4], JSON_UNESCAPED_UNICODE) . ')');
+
+// B25-14 (RN-061 :60, coordinator 2026-12-10): the materials frame VAR = EXEC − (ISSUED if the warehouse statement has it, else
+// PLANNED) — the 3 rows of #172 that showed EXEC − PLANNED (+455 / +4 / 0 → +215 / +7 / +7); a row with no ISSUED keeps PLANNED
+$b25V = static fn(float $e, ?float $i, float $p, string $u): ?string => \MiPro\SmartSuggestionEngine::materialFrameValues(
+    ['planned_qty' => $p, 'disbursed_qty' => $i, 'exec_qty' => $e], $u)['var']['text'] ?? null;
+$b25Vr = [$b25V(8192, 7977, 7737, 'M'), $b25V(9, 2, 5, 'EA'), $b25V(9, 2, 9, 'EA'), $b25V(9, null, 5, 'EA')];
+assertTrue($b25Vr === ['+215.00', '+7', '+7', '+4'],
+    'B25-14: materials VAR = EXEC − ISSUED when present, else PLANNED (08111007 +215, 08321012 +7, 08569114 +7; no ISSUED → +4) (' . json_encode($b25Vr, JSON_UNESCAPED_UNICODE) . ')');
 
 // clean-up of this suite's orders (test DB only; review LOW 4): every row the suite wrote on them — the live tables and
 // their archives (documents, trench rows, OCR readings, BOQ lines, quantity rows, site answers, warnings) — then the orders
