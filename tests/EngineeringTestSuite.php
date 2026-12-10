@@ -3789,11 +3789,10 @@ $pdo->exec("DELETE FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN 
 $auGone = $auV42();
 $pdo->rollBack();
 $auEngine->evaluate(172);
-// batch 29 b-5 (migration 086): V-42 is a warning (no official source for a block; «يرجع منع لو ظهر مصدر أو طلب المالك»)
-assertTrue($auAfter032 === [] && $auOpen === ['V-42:304010201:81' => 'warning'] && $auBare === $auOpen && $auNoQty === $auOpen && $auClosed === []
+assertTrue($auAfter032 === [] && $auOpen === ['V-42:304010201:81' => 'error'] && $auBare === $auOpen && $auNoQty === $auOpen && $auClosed === []
     // batch 12 (060): the warehouse statement of 172 (document #64) read cell by cell gives «المستخدم بالموقع» 8312027 = 1 and
     // 8569114 = 2 (issued 32 / 9) — V-42 asks the base / installation rows for what was used on site
-    && array_map('strval', $auGone) === ['V-42:308010101:1' => 'warning', 'V-42:307020105:2' => 'warning'],
+    && array_map('strval', $auGone) === ['V-42:308010101:1' => 'error', 'V-42:307020105:2' => 'error'],
     'V-42 on 172: no blocker after 032 (304010201 ×81 on the BOQ); without that line the held cable 8113004 is the one blocker; only the decision on that item and quantity closes it; removing the base / installation rows blocks again (' . json_encode([$auAfter032, $auOpen, $auBare, $auNoQty, $auClosed, $auGone]) . ')');
 
 // the pure rule: nothing is asked for accessories, replacements and meter orders are respected, 2021 codes do not collide
@@ -3849,8 +3848,8 @@ $auArabic = $auV42();
 $pdo->rollBack();
 $auEngine->evaluate(172);
 assertTrue(isset($auArabic['V-42:308010101:1']), 'V-42: the pillar is still seen when its row has an Arabic description (used on site 1, document #64; ' . json_encode($auArabic) . ')');
-assertTrue((int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id = 'V-42' AND severity = 'warning' AND is_active = 1")->fetchColumn() === 1,
-    'V-42 is registered as warning (batch 29 b-5, migration 086)');
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM rules WHERE rule_id = 'V-42' AND severity = 'block_approve' AND is_active = 1")->fetchColumn() === 1,
+    'V-42 is registered as block_approve (owner B-007 2026-12-08; batch 29 kept it)');
 echo "PASS [Suite AU - B-007 + V-42]: issued equipment and cables must have their items, the held cable blocks until decided.\n";
 
 // -------------------------------------------------------------------------
@@ -11158,13 +11157,14 @@ if (!$b20Applied) {
     $b20NoBy = array_values(array_filter($b20Rules, static fn(array $r): bool => !in_array((string)$r['decided_by'], \MiPro\RuleRegistry::DECIDED_BY_VALUES, true)));
     $b20NoCite = array_keys(array_filter(\MiPro\RuleRegistry::DECIDED_BY, static fn(array $d): bool => $d[0] !== 'ai' && trim($d[2]) === ''));
     $b20Map = array_column($b20Rules, 'decided_by', 'rule_id');
-    $b20Gen = array_values(array_filter(['S-01', 'S-02', 'S-03', 'S-11', 'K-08', 'V-42', 'V-54', 'V-56'], static fn(string $id): bool => ($b20Map[$id] ?? '') !== 'ai'
+    // batch 29 (coordinator 2026-12-10): V-42 back to owner (B-007 2026-12-08 wins) — out of the «ai» list, owner 10 → 11
+    $b20Gen = array_values(array_filter(['S-01', 'S-02', 'S-03', 'S-11', 'K-08', 'V-54', 'V-56'], static fn(string $id): bool => ($b20Map[$id] ?? '') !== 'ai'
         || !str_contains((string)(array_column($b20Rules, 'decided_ref', 'rule_id')[$id] ?? ''), 'محتاج تأكيد المالك')));
     $b20Owners = count(array_filter(\MiPro\RuleRegistry::DECIDED_BY, static fn(array $d): bool => $d[0] === 'owner'));
     // batch 22 (coordinator 2026-12-10, docs/CONFLICTS_LEDGER.md:52 L-37 «… وV-12D، وV-38، وT-04، وV-47، وS-07 (الدفعة 22)»):
     // S-07 owner → ai (split citation) and V-12D / V-38 / T-04 / V-47 owner → ai, so owner 15 → 10 (migration 077)
     assertTrue($b20Rules !== [] && $b20NoBy === [] && $b20NoCite === [] && ($b20Map['V-11'] ?? '') === 'owner' && ($b20Map['S-07'] ?? '') === 'ai'
-        && $b20Gen === [] && $b20Owners === 10
+        && $b20Gen === [] && $b20Owners === 11 && ($b20Map['V-42'] ?? '') === 'owner'
         && ($b20Map['K-01'] ?? '') === 'official' && ($b20Map['K-05'] ?? '') === 'ai' && count(array_diff(array_column($b20Rules, 'rule_id'), array_keys(\MiPro\RuleRegistry::DECIDED_BY))) === 0,
         'B20-5: every rule has decided_by (owner / official / ai) from RuleRegistry::DECIDED_BY, each owner / official with a citation; owner = 10 (a dated decision on that rule; batch 22 L-37); S-01 / S-02 / S-03 / S-11 / K-08 / V-42 / V-54 / V-56 (+ V-12D / V-38 / T-04 / V-47 / S-07, batch 22) = ai «محتاج تأكيد المالك» (' . json_encode([count($b20Rules), $b20NoBy, $b20NoCite, $b20Gen, $b20Owners], JSON_UNESCAPED_UNICODE) . ')');
     // B20-2d: site question Q-01 — the text says the isolation / energising operations (RN-030), no Balady attachments; the
@@ -11332,7 +11332,7 @@ $b22DbOk = !$b22Applied || (count($b22DbBy) === 5 && array_filter($b22DbBy, stat
 assertTrue($b22By['V-12D'][0] === 'ai' && $b22By['V-12D'][2] === $b22Gen && $b22By['V-38'][0] === 'ai' && $b22By['V-38'][2] === $b22Gen
     && $b22By['T-04'][0] === 'ai' && $b22By['T-04'][2] === $b22Gen && $b22By['V-47'][0] === 'ai' && $b22By['V-47'][2] === $b22Gen
     && $b22By['S-07'][0] === 'ai' && $b22By['S-07'][2] === $b22S07 && str_contains($b22By['K-02'][2], 'CONFLICTS_LEDGER.md:69 L-34') && str_contains($b22By['S-13'][2], 'CONFLICTS_LEDGER.md:68 L-33')
-    && $b22CiteBad === [] && count(array_filter($b22By, static fn(array $d): bool => $d[0] === 'owner')) === 10
+    && $b22CiteBad === [] && count(array_filter($b22By, static fn(array $d): bool => $d[0] === 'owner')) === 11 // batch 29: + V-42 (B-007)
     && $b22L37 !== '' && str_contains($b22L37, 'V-12D') && str_contains($b22L37, 'V-38') && str_contains($b22L37, 'T-04') && str_contains($b22L37, 'V-47') && str_contains($b22L37, 'S-07') && str_contains($b22L37, 'محتاج تأكيد المالك')
     && $b22DbOk,
     'B22-4: V-12D / V-38 / T-04 / V-47 = ai «' . $b22Gen . '», S-07 = ai with the split citation (L-10 P2 / P1 general), owner 10; every CONFLICTS_LEDGER.md:N L-xx citation points at that row; L-37 lists the five' . ($b22Applied ? '; the rules rows the same' : '') . ' (' . json_encode([$b22CiteBad, $b22DbBy], JSON_UNESCAPED_UNICODE) . ')');
@@ -12348,8 +12348,9 @@ if ($b29D18Wo > 0) {
     $pdo->rollBack();
     $b29Rules->evaluate($b29D18Wo);
     assertTrue(count($b29D18) === 1 && $b29D18[0]['severity'] === 'error' && str_contains((string)$b29D18[0]['message'], 'حدد نوع الشارع للمقطع')
-        && str_contains((string)$b29D18[0]['message'], RulesEngine::D18_CHOICES) && str_contains((string)$b29D18[0]['title'], 'كروكي'),
-        'B29-7: D-18 on #' . $b29D18Wo . ' asks the street class of each segment (' . RulesEngine::D18_CHOICES . '), source = the sketch, no default');
+        && str_contains((string)$b29D18[0]['message'], RulesEngine::d18Choices()) && !str_contains((string)$b29D18[0]['message'], 'بدون كشط')
+        && RulesEngine::d18Choices() === 'إسفلتي مصان (+ عرض الشارع المصان)، إسفلتي رئيسي / فرعي، إسفلتي ممرات، ترابي، بلاط، صبات' && str_contains((string)$b29D18[0]['title'], 'كروكي'),
+        'B29-7: D-18 on #' . $b29D18Wo . ' asks the street class of each segment (' . RulesEngine::d18Choices() . '), source = the sketch, no default');
 }
 
 // B29-8: the auto-source confirm (G-01) — only an attached official document with the same quantity
@@ -12418,10 +12419,10 @@ assertTrue(($b29Arc === false || ((string)$b29Arc['wo_number'] === '5540260' && 
     'B29-10 (085): #22696 (5540260) archived with one audit row, no «ready» with an empty statement among 6 / 8 / 9 / 17; re-runs of 085 / 086 change nothing (' . json_encode([$b29R85, $b29R86], JSON_UNESCAPED_UNICODE) . ')');
 $b29RulesNow = $pdo->query("SELECT rule_id, severity, decided_by FROM rules WHERE rule_id IN ('K-06', 'G-03', 'V-22', 'V-42') ORDER BY rule_id")->fetchAll(PDO::FETCH_ASSOC);
 $b29Ver = (int)$pdo->query("SELECT COUNT(DISTINCT rule_id) FROM rule_versions WHERE change_note LIKE '%(migration 086)%'")->fetchColumn();
-assertTrue(array_column($b29RulesNow, 'severity', 'rule_id') === ['G-03' => 'block_approve', 'K-06' => 'block_approve', 'V-22' => 'warning', 'V-42' => 'warning']
-    && array_column($b29RulesNow, 'decided_by', 'rule_id') === ['G-03' => 'engineering', 'K-06' => 'official', 'V-22' => 'ai', 'V-42' => 'ai'] && $b29Ver === 4
+assertTrue(array_column($b29RulesNow, 'severity', 'rule_id') === ['G-03' => 'block_approve', 'K-06' => 'block_approve', 'V-22' => 'warning', 'V-42' => 'block_approve']
+    && array_column($b29RulesNow, 'decided_by', 'rule_id') === ['G-03' => 'engineering', 'K-06' => 'official', 'V-22' => 'ai', 'V-42' => 'owner'] && $b29Ver === 4
     && (string)$pdo->query("SELECT decided_by FROM rules WHERE rule_id = 'V-23'")->fetchColumn() !== 'engineering',
-    'B29-10 (086): K-06 official (guide v2 p3 control 1), G-03 engineering (still a block), V-22 / V-42 warning, a new version each; V-23 untouched (' . json_encode($b29RulesNow) . ')');
+    'B29-10 (086): K-06 official (guide v2 p3 control 1), G-03 engineering (still a block), V-22 warning, V-42 owner B-007 (still a block), a new version each; V-23 untouched (' . json_encode($b29RulesNow) . ')');
 echo "PASS [Suite B29 - batch 29 (migrations 085 / 086)]: intake hex/UUID guard, «أكّد الكل» with a source only, «ready» refused on an empty statement, D-09 counted once, V-25 decision, «مستني المستندات», D-18 per segment, auto-source confirm, 2021 earthing ÷ 4, 085 / 086 idempotent\n";
 // @@B29-END
 // @@REDESIGN-2026-12-10 (order page redesign, /today grouped by finding code over ALL orders of the title — coordinator)

@@ -11,9 +11,10 @@ declare(strict_types=1);
  *  - G-03 (approved-version lock + soft delete): decided_by «engineering» (MI PRO engineering — a system protection); it
  *    stays a block. rules.decided_by gets the ENUM value 'engineering' (--apply only, before the transaction; a dry-run
  *    never ALTERs and reports G-03's decided_by as planned).
- *  - V-22 (SP vs SAP kits) and V-42 (an issued material with no execution item): no official source for a block ⇒
- *    severity block_approve → warning (RuleRegistry::canonicalDefinition), with «يرجع منع لو ظهر مصدر أو طلب المالك».
- *    decided_by stays 'ai' (V-42 keeps «محتاج تأكيد المالك», L-37).
+ *  - V-22 (SP vs SAP kits): no official source for a block ⇒ severity block_approve → warning
+ *    (RuleRegistry::canonicalDefinition), with «يرجع منع لو ظهر مصدر أو طلب المالك». decided_by stays 'ai'.
+ *  - V-42 (an issued material with no execution item): the owner's B-007 approval (2026-12-08) wins (coordinator
+ *    2026-12-10) — NOT downgraded: severity stays block_approve; decided_by ai → owner «B-007 2026-12-08» (L-37).
  *  - V-23 is NOT touched here (migration 084 on wip-b27 makes V-23 v2 official with the same citation).
  * Gates (else rolled back, exit 4): every order's totals unchanged; no BOQ line changes; only the four rules rows change.
  *
@@ -54,7 +55,7 @@ const M086_RULES = [
     'K-06' => 'الدفعة 29 b-5: decided_by = official — docs/drawing_symbols_guide_v2_2026-12-10.md ص3 ضابط 1 (:55 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع»)؛ الشدة زي ما هي',
     'G-03' => 'الدفعة 29 b-5: decided_by = engineering (MI PRO engineering — حماية النظام: قفل الإصدار المعتمد والحذف الناعم)؛ بيفضل مانع',
     'V-22' => 'الدفعة 29 b-5: مفيش مصدر رسمي للمنع ← block_approve → warning برسالة للموظف بيراجع إيه؛ يرجع منع لو ظهر مصدر أو طلب المالك',
-    'V-42' => 'الدفعة 29 b-5: مفيش مصدر رسمي للمنع ← block_approve → warning برسالة للموظف بيراجع إيه؛ يرجع منع لو ظهر مصدر أو طلب المالك (decided_by زي ما هو: ai، L-37)',
+    'V-42' => 'الدفعة 29 (المنسق 2026-12-10): موافقة المالك على B-007 (2026-12-08) هي اللي بتحكم ← decided_by = owner «B-007 2026-12-08» (docs/conversation_log_addendum_2026-12-08.md:9 + rule_versions v1)؛ الشدة زي ما وافق عليها المالك (block_approve)، والرسالة للموظف بالعربي البسيط بس',
 ];
 
 foreach (['rules', 'rule_versions', 'work_orders', 'wo_boq_items', 'audit_events', 'users'] as $t) {
@@ -149,7 +150,7 @@ try {
     }
     if ($changed > 0) {
         $audit->log(null, M086_EVENT, $adminId ?: null, 'admin', null, $res + ['schema_engineering_added' => $schemaAdded],
-            'migration 086 (الدفعة 29 b-5): K-06 official (دليل v2 ص3 ضابط 1)، G-03 engineering (مانع)، V-22 / V-42 تنبيه (مفيش مصدر رسمي للمنع — يرجع منع لو ظهر مصدر أو طلب المالك)؛ مفيش فلوس');
+            'migration 086 (الدفعة 29 b-5): K-06 official (دليل v2 ص3 ضابط 1)، G-03 engineering (مانع)، V-22 تنبيه (مفيش مصدر رسمي للمنع — يرجع منع لو ظهر مصدر أو طلب المالك)، V-42 owner B-007 2026-12-08 (مانع زي ما هو)؛ مفيش فلوس');
     }
     $dryRun ? $pdo->rollBack() : $pdo->commit();
 } catch (DomainException $e) {

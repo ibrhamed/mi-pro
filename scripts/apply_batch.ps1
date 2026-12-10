@@ -211,8 +211,8 @@
 #   the owner's delegation for b-1..b-10): migration 085 (archive #22696 = wo 5540260, the digits of a UUID-like file name,
 #   soft delete + audit, refused if approved / locked or another number; orders stored «ready» with 0 counted BOQ lines
 #   -> «review» with a status log + audit row each: #6 / #8 / #9 / #17), migration 086 (b-5: K-06 official = guide v2 p3
-#   control 1, G-03 decided_by engineering (stays a block; rules.decided_by ENUM + 'engineering'), V-22 / V-42 block ->
-#   warning, a new rule version each; V-23 untouched), recalc_all (changed_orders = 0 expected: the engine fixes of the batch
+#   control 1, G-03 decided_by engineering (stays a block; rules.decided_by ENUM + 'engineering'), V-22 block ->
+#   warning, V-42 decided_by owner B-007 2026-12-08 (stays a block), a new rule version each; V-23 untouched), recalc_all (changed_orders = 0 expected: the engine fixes of the batch
 #   move no money - V-25 decision, D-09 counted once, verify-all with a source only, the intake guard, «ready» refused on an
 #   empty statement, «مستني المستندات», D-18 per-segment request, auto-source confirm, 2021 earthing suggestion, 155 order).
 #   GATE money: #4 / #16 / #46 / #74 / #172 / #173 unchanged; GATE scope: no other order's totals move, and the status of
@@ -367,7 +367,7 @@ if ($Batch -eq '26') { $state.steps_source = 'Batch 26 steps (scripts\apply_batc
 # batch 27 (self-contained): its steps line
 if ($Batch -eq '27') { $state.steps_source = 'Batch 27 steps (scripts\apply_batch.ps1): migration 082 (the owner''s guide v2 p3 check 1, surface split: order #46 262027502 ONLY - the drawing table of doc #6 أسفلت 32 + صبة 3 = 35 = the marks, so the asphalt row stays 32 m and a CONC row 3 m is added (earth excavation + 301010308 + 306020009, no milling, no asphalt reinstatement); the engine re-syncs #46 (changed lines archived); rules V-60 / V-61 / S-14 registered; #46 5,292.80 / 338.56 -> 5,603.45 / 371.29; refuses a locked #46, another PDF or a table that is not 32 / 3 / 1), recalc_all (changed_orders = 0 expected; rules re-evaluated: V-60 on #173).' }
 # @@BATCH-29-BEGIN (steps source)
-if ($Batch -eq '29') { $state.steps_source = 'Batch 29 steps (scripts\apply_batch.ps1): migration 085 (foundation closeout: #22696 wo 5540260 - the digits of a UUID-like file name - archived, soft delete + audit, refused if approved / locked or another number; «ready» orders with 0 counted BOQ lines -> «review», a status log + audit row each (#6 / #8 / #9 / #17); no money), migration 086 (b-5: K-06 official = guide v2 p3 control 1, G-03 decided_by engineering (stays a block), V-22 / V-42 block -> warning, a new rule version each; no money), recalc_all (changed_orders = 0 expected).' }
+if ($Batch -eq '29') { $state.steps_source = 'Batch 29 steps (scripts\apply_batch.ps1): migration 085 (foundation closeout: #22696 wo 5540260 - the digits of a UUID-like file name - archived, soft delete + audit, refused if approved / locked or another number; «ready» orders with 0 counted BOQ lines -> «review», a status log + audit row each (#6 / #8 / #9 / #17); no money), migration 086 (b-5: K-06 official = guide v2 p3 control 1, G-03 decided_by engineering (stays a block), V-22 block -> warning, V-42 decided_by owner B-007 (stays a block), a new rule version each; no money), recalc_all (changed_orders = 0 expected).' }
 # @@BATCH-29-END
 # @@BATCH-28-BEGIN (steps source)
 if ($Batch -eq '28') { $state.steps_source = 'Batch 28 steps (scripts\apply_batch.ps1): migration 083 (the owner''s catalog v3 20-region prices as the read-only reference table ref_region_prices, source «ملف المالك v3», data file hash checked; region 1 جدة = the catalog price; no order, no BOQ line, no catalog price, no money), recalc_all (changed_orders = 0 expected).' }

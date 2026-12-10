@@ -32,11 +32,21 @@ final class RulesEngine
      */
     public const AWAITING_DOCS_RULE = 'D-03';
 
-    /** Batch 29 b-5: the note on a rule turned from a block into a warning for lack of an official source (V-22 / V-42). */
+    /** Batch 29 b-5: the note on a rule turned from a block into a warning for lack of an official source (V-22). */
     public const BLOCK_RETURNS_NOTE = '(تنبيه مش منع — يرجع منع لو ظهر مصدر أو طلب المالك)';
 
-    /** Batch 29 b-2: the choices of a D-18 segment request (no default — L-04). */
-    public const D18_CHOICES = 'رئيسي/فرعي، مصان + العرض، بدون كشط';
+    /** Batch 29 b-2: the layer of the frame that needs its protected width with it (wo_trench_rows.protected_width). */
+    public const D18_WIDTH_LAYER = 'إسفلتي مصان';
+
+    /**
+     * Batch 29 b-2 (L-04, no default): the choices of a D-18 segment request = ONLY the frame's layers
+     * (TrenchCalcEngine::STREET_LAYERS), the protected width named next to «إسفلتي مصان»; an unpaved segment = «ترابي».
+     */
+    public static function d18Choices(): string
+    {
+        return implode('، ', array_map(static fn(string $l): string => $l === self::D18_WIDTH_LAYER ? $l . ' (+ عرض الشارع المصان)' : $l,
+            TrenchCalcEngine::STREET_LAYERS));
+    }
     public const AWAITING_DOCS_LABEL = 'مستني المستندات';
 
     /** Batch 29 b-1: whether the order's stored findings say «مستني المستندات» (a D-03 error). */
@@ -947,9 +957,10 @@ final class RulesEngine
         foreach (self::missingExecutionItems($this->v42Materials(SmartSuggestionEngine::withAsbuilt($materials, $asbList)), $boqItems, $this->v42Catalog(), $priceYear, $woType, $asb['notBilled']) as $v42) {
             $v42Code = 'V-42:' . $v42['key'] . ':' . min(99999, (int)ceil($v42['qty'] - 0.0005));
             if (!isset($decidedRules[$v42Code])) {
-                // batch 29 b-5: no official source for a block ⇒ a warning (a recorded decision per item still closes it)
-                $addFinding($v42Code, 'warning', 'مادة مصروفة من غير بند تنفيذها — راجعها', $v42['message']
-                    . ' راجع: البند اتنفذ ونسيته في البيان؟ ولا المادة رجعت المستودع أو اتركّبت على أمر تاني؟ ' . self::BLOCK_RETURNS_NOTE, 2);
+                // B-007 (owner 2026-12-08): a block until the item is added or a decision is recorded per item; batch 29: the
+                // employee message says in plain Arabic what to check
+                $addFinding($v42Code, 'error', 'مادة مصروفة من غير بند تنفيذها', $v42['message']
+                    . ' راجع: البند اتنفذ ونسيته في البيان؟ ولا المادة رجعت المستودع أو اتركّبت على أمر تاني؟', 5);
             }
         }
 
@@ -1975,7 +1986,7 @@ final class RulesEngine
                 $tag = preg_match('/\[sketch:doc(\d+)#(\d+):([A-Z]+)\]/', (string)($tr['notes'] ?? ''), $tm) === 1 ? " (المستند {$tm[1]}، {$tm[3]})" : '';
                 $tbl = preg_match('/حفرية ([\d.]+)م/u', (string)($tr['notes'] ?? ''), $tb) === 1 ? " — خلية الجدول «حفرية {$tb[1]}م»" : '';
                 $d18[] = 'حدد نوع الشارع للمقطع صف ' . (int)($tr['id'] ?? 0) . ' (' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tag}{$tbl}) — "
-                    . self::D18_CHOICES;
+                    . self::d18Choices();
             }
         }
         if ($d18 !== []) {

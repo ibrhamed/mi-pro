@@ -262,7 +262,7 @@ $pendingSteps = @(
     'database\migrations\083_region_prices_reference.php --apply',
     # batch 29 (foundation closeout 2026-12-10): 085 archives #22696 (wo 5540260 from a UUID file name) and moves «ready»
     # orders with 0 counted BOQ lines to «review» (audit each); 086 = four rule decisions (K-06 official, G-03 engineering,
-    # V-22 / V-42 warning). No money. --dry-run wins over --apply. NOT on live yet: $firstApplyOnClone
+    # V-22 warning, V-42 owner B-007). No money. --dry-run wins over --apply. NOT on live yet: $firstApplyOnClone
     'database\migrations\085_batch29_closeout.php --apply',
     'database\migrations\086_batch29_rule_decisions.php --apply',
     # refs type A (ق-س): database\migrations\067_drawing_counts_from_reader.php (wo_drawing_counts of 172 from the drawing
