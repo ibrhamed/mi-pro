@@ -14015,4 +14015,163 @@ assertTrue(isset($b31C['conflicts']['8111007']) && !isset($b31C['rows']['8111007
     'B31-A2f: the same material with two figures stays a conflict; a material unread on one document and read on another takes the read figure (' . json_encode($b31C, JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B31-A2-END
 echo "PASS [Suite B31 A2 - material list accepted per row]: exit-test page 9 rows + 2 «أدخله», a row that does not check / off-order S/N rejected alone, the valid page unchanged, conflict rule kept\n";
+// -------------------------------------------------------------------------
+// SUITE B31 D: the excavation / extension table printed under a SCANNED sketch is the base (owner's guide v2 p1).
+// scripts/asbuilt_table.py = the owner's mq-whsource ingest_asbuilt.read_table ported as it is (grid from the ruled lines,
+// two readers per excavation cell, extra + trench = total per size); a cell not sure = empty + warning; the marks are
+// compared (±0.5 m متطابق, ≤ 2 % the table, above «راجع» V-55 blocks); the two OCR readings of one page are one reading
+// (21772: 111.4 m = 60.2 + the 25.5 / 25.7 labels read again); milling is never asphalt; the vector path is unchanged.
+// -------------------------------------------------------------------------
+// @@SUITE-B31-D-BEGIN
+$b31dPy = \MiPro\DrawingReader::pythonPath();
+$b31dTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_b31d_' . getmypid();
+if (!is_dir($b31dTmp)) {
+    mkdir($b31dTmp, 0700, true);
+}
+$b31dGen = <<<'PY'
+import sys
+from PIL import Image, ImageDraw, ImageFont
+out, kind = sys.argv[1], sys.argv[2]
+W, H = 2400, 1700
+im = Image.new("L", (W, H), 255)
+d = ImageDraw.Draw(im)
+f = ImageFont.truetype("arial.ttf", 26)
+L, R, LAB = 200, 1700, 1550
+def hline(y, x0=L, x1=R):
+    d.rectangle((x0, y - 1, x1, y + 1), fill=0)
+def vline(x, y0, y1):
+    d.rectangle((x - 1, y0, x + 1, y1), fill=0)
+def value(box, txt, faint_point=False):
+    x0, y0, x1, y1 = box
+    if txt is None:
+        d.text((x0 + 20, y0 + 8), "....", font=f, fill=0)
+        return
+    d.text((x0 + 12, y0 + 12), "\ufee1", font=f, fill=0)  # «م» left of the number
+    x = x0 + 45
+    for ch in txt:
+        if ch == "." and faint_point:
+            bb = f.getbbox("0")
+            d.rectangle((x + 2, y0 + 8 + bb[3] - 4, x + 5, y0 + 8 + bb[3] - 1), fill=200)
+            x += 8
+            continue
+        d.text((x, y0 + 8), ch, font=f, fill=0)
+        x += d.textlength(ch, font=f) + 1
+# excavation: 7 value columns, left to right sp, pull, slab, ceramic, (tiles), (earth), asphalt; label cell on the right
+t, m, b = 1250, 1300, 1350
+hline(t); hline(b); hline(m, L, LAB)
+cw = (LAB - L) / 7
+for i in range(8):
+    vline(int(L + i * cw), t, b)
+vline(R, t, b)
+heads = ["SP", "", "", "", "\ufec1\ufefc\ufe91", "\ufef2\ufe91\ufe8d\ufeae\ufe97", ""]
+vals = {"pass": [None, "9.5", None, None, "3", "4.2", "60.2"], "unsure": [None, "9.5", None, None, "3", "4.2", "60.2"]}[kind]
+for i in range(7):
+    x0 = int(L + i * cw)
+    if heads[i]:
+        d.text((x0 + 60, t + 10), heads[i], font=f, fill=0)
+    value((x0, m, int(L + (i + 1) * cw), b), vals[i], faint_point=(kind == "unsure" and i == 6))
+# extension: 4 sizes × 3 cells (extra | trench | total), label cell on the right
+t, m, b = 1400, 1440, 1480
+hline(t); hline(b); hline(m, L, LAB)
+cw = (LAB - L) / 12
+for i in range(13):
+    vline(int(L + i * cw), (t if i % 3 == 0 else m), b)
+vline(R, t, b)
+ext = [[None, None, None], ["14", "172", "186" if kind == "pass" else "190"], ["9.8", "42.2", "52"], [None, None, None]]
+for s, size in enumerate(["500", "300LT", "185LT", "70LT"]):
+    d.text((int(L + (3 * s + 1) * cw), t + 6), size, font=f, fill=0)
+    for k in range(3):
+        x0 = int(L + (3 * s + k) * cw)
+        value((x0, m, int(L + (3 * s + k + 1) * cw), b), ext[s][k])
+im.save(out)
+PY;
+file_put_contents($b31dTmp . DIRECTORY_SEPARATOR . 'gen.py', $b31dGen);
+$b31dSh = static function (array $args) use ($b31dPy): array {
+    $out = [];
+    exec(implode(' ', array_map('escapeshellarg', array_merge([(string)$b31dPy, '-I', '-B', '-X', 'utf8'], $args))) . ' 2>&1', $out, $code);
+    return [$code, implode("\n", $out)];
+};
+$b31dRead = static function (string $kind) use ($b31dSh, $b31dTmp, $root): ?array {
+    $png = $b31dTmp . DIRECTORY_SEPARATOR . 't_' . $kind . '.png';
+    $b31dSh([$b31dTmp . DIRECTORY_SEPARATOR . 'gen.py', $png, $kind]);
+    [$code, $out] = $b31dSh([$root . '/scripts/asbuilt_table.py', $png]);
+    $j = $code === 0 ? json_decode(substr($out, (int)strpos($out, '{')), true) : null;
+    return is_array($j) ? $j : null;
+};
+assertTrue($b31dPy !== null, 'B31-D: a Python with PyMuPDF (DrawingReader::pythonPath) is needed for the table reader');
+// D-1: a rendered table with a known grid → every cell read (two readers agree), extension sizes checked by extra + trench = total
+$b31dP = $b31dRead('pass');
+assertTrue(is_array($b31dP) && $b31dP['ok'] === true && $b31dP['excavation'] == ['pull' => 9.5, 'tiles' => 3.0, 'earth' => 4.2, 'asphalt' => 60.2]
+    && $b31dP['states']['slab'] === 'blank' && $b31dP['states']['ceramic'] === 'blank'
+    && $b31dP['extension']['300LT'] == ['extra' => 14.0, 'trench' => 172.0, 'total' => 186.0, 'verified' => true]
+    && $b31dP['extension']['185LT'] == ['extra' => 9.8, 'trench' => 42.2, 'total' => 52.0, 'verified' => true] && $b31dP['warnings'] === []
+    && str_contains((string)$b31dP['block'], "ABEXC|asphalt|60.2|ok") && str_contains((string)$b31dP['block'], "ABEXT|300|14|172|186|ok"),
+    'B31-D1: the synthetic table (PIL, known grid) reads asphalt 60.2 / earth 4.2 / tiles 3 / pull 9.5, slab and ceramic blank, 300 = 14 + 172 = 186, 185 = 9.8 + 42.2 = 52 (' . json_encode($b31dP, JSON_UNESCAPED_UNICODE) . ')');
+// D-2: a cell whose decimal point is faint (two readings possible) stays EMPTY with a warning; a size whose total ≠ extra + trench is not adopted
+$b31dU = $b31dRead('unsure');
+$b31dUT = is_array($b31dU) ? \MiPro\OcrService::scannedLengthTable("--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n25.5AS\n2.5AS\n500 SQMM 300 SQMM\n" . $b31dU['block']) : null;
+$b31dUAs = is_array($b31dUT) ? array_values(array_filter($b31dUT['excavation'], static fn(array $e): bool => $e['surface'] === 'AS'))[0] ?? null : null;
+assertTrue(is_array($b31dU) && !isset($b31dU['excavation']['asphalt']) && $b31dU['states']['asphalt'] === 'unsure' && $b31dU['extension']['300LT']['verified'] === false
+    && is_array($b31dUAs) && $b31dUAs['value'] === null && $b31dUAs['status'] === 'unclear' && $b31dUT['cables']['300']['value'] === null
+    && (float)$b31dUT['cables']['185']['value'] === 52.0 && $b31dUT['excavation_dug_m'] === null && count($b31dUT['warnings']) === 2
+    && str_contains($b31dUT['warnings'][0], 'أدخلها') && !preg_match('/V-\d|ABEXC|asbuilt/u', implode(' ', $b31dUT['warnings'])),
+    'B31-D2: an unsure cell (faint decimal point) = empty + a plain-Arabic warning («أدخلها»), never a figure; 300 with 14 + 172 ≠ 190 = not adopted, 185 kept (' . json_encode([$b31dU['warnings'] ?? null, $b31dUT], JSON_UNESCAPED_UNICODE) . ')');
+// D-3: the table is the base, compared with the marks (the block is the exact one D-1 read)
+$b31dPage = static fn(string $labels, string $block = '', string $second = ''): string => "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM 300 SQMM\n"
+    . $labels . ($second !== '' ? "\n" . \MiPro\OcrService::OCR_ENGINE_SEPARATOR . "\n" . $second : '') . ($block !== '' ? "\n" . $block : '') . "\n";
+$b31dBlock = (string)($b31dP['block'] ?? '');
+$b31dRows = static function (string $text): array {
+    $r = \MiPro\OcrService::trenchRowsFromOcr(['extracted_text' => $text, 'original_name' => 'L.T-262000001.pdf'], '802');
+    $by = [];
+    foreach ($r['rows'] as $row) {
+        preg_match('/\((AS|NG|T|I|CONC)\)/u', (string)$row['notes'], $m);
+        $by[$m[1] ?? '?'] = [(float)$row['length_m'], (string)$row['notes']];
+    }
+    return [$by, $r['table_base']];
+};
+[$b31dW, $b31dWc] = $b31dRows($b31dPage('25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 4.2NG 3.0T', $b31dBlock));
+[$b31dA, $b31dAc] = $b31dRows($b31dPage('25.5AS 2.5AS 25.7AS 4.5AS 3.0AS 4.2NG 3.0T', $b31dBlock));
+[$b31dR, $b31dRc] = $b31dRows($b31dPage('25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 25.5AS 25.7AS 4.2NG 3.0T', $b31dBlock));
+[$b31dN, $b31dNc] = $b31dRows($b31dPage('25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 25.5AS 25.7AS 4.2NG 3.0T'));
+assertTrue($b31dWc['status'] === 'متطابق' && $b31dW['AS'][0] === 60.2 && $b31dW['NG'][0] === 4.2 && $b31dW['T'][0] === 3.0 && !isset($b31dW['CONC'])
+    && str_contains($b31dW['AS'][1], \MiPro\OcrService::TABLE_BASE_MARK) && !str_contains($b31dW['AS'][1], 'راجع:')
+    && $b31dAc['status'] === 'ضمن السماح، المعتمد: الجدول' && $b31dA['AS'][0] === 60.2 && !str_contains($b31dA['AS'][1], 'راجع:')
+    && $b31dRc['status'] === 'راجع' && $b31dRc['review'] === true && $b31dR['AS'][0] === 60.2 && str_contains($b31dR['AS'][1], \MiPro\OcrService::TABLE_REVIEW_MARK)
+    && $b31dNc === null && $b31dN['AS'][0] === 111.4,
+    'B31-D3: marks = table → the table (متطابق); marks 61.2 vs 67.4 (0.8 m, ≤ 2 %) → the table; marks 111.4 → rows still from the table (60.2) + «راجع»; no table → the marks as today (' . json_encode([$b31dWc, $b31dAc, $b31dRc, $b31dR, $b31dN], JSON_UNESCAPED_UNICODE) . ')');
+$b31dRv = \MiPro\OcrService::scannedTableReview([['id' => 1, 'document_id' => 9, 'original_name' => 'sk.pdf', 'extracted_text' => $b31dPage('25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 25.5AS 25.7AS 4.2NG 3.0T', $b31dBlock)]]);
+$b31dRvOk = \MiPro\OcrService::scannedTableReview([['id' => 1, 'document_id' => 9, 'extracted_text' => $b31dPage('25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 4.2NG 3.0T', $b31dBlock)]]);
+$b31dV23 = \MiPro\RulesEngine::drawingTableCableTolerance($b31dRv['tables'][0] ?? null, ['304010102' => 200.0, '304010101' => 52.0], 0.03, true);
+assertTrue(count($b31dRv['review']) === 1 && str_contains($b31dRv['review'][0], '«sk.pdf»') && $b31dRvOk['review'] === [] && count($b31dRvOk['tables']) === 1
+    && count($b31dV23['outside']) === 1 && str_contains($b31dV23['outside'][0], '304010102') && $b31dV23['within'] === [],
+    'B31-D3b: the order-level review names the drawing above 2 % (RulesEngine V-55 «راجع» blocks), none when within; the scanned «تمديد» feeds V-23 (300 = 186 vs 200 billed > 3 % = outside, 185 + 70 = 52 = match) (' . json_encode([$b31dRv['review'], $b31dV23], JSON_UNESCAPED_UNICODE) . ')');
+// D-4: one page read by two OCR engines = one reading (21772 p.6: 111.4 m was 60.2 + 25.5 / 25.7 read again); milling is never asphalt
+[$b31dE] = $b31dRows($b31dPage("25.5AS\n2.5AS\n25.7AS\nSP", '', "25.5AS 25.7AS\n4.5AS 2.0AS\nSP"));
+$b31dMill = \MiPro\OcrService::sketchItems("--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n25.5AS\n25.7AS\n9.0AS\nكشط اشتراط فئة أ بعرض 4 متر 51.2\n");
+$b31dMillCtx = array_column($b31dMill, 'context');
+assertTrue($b31dE['AS'][0] === 60.2 && in_array('SP: count=1', array_column(\MiPro\OcrService::sketchItems($b31dPage("25.5AS\n2.5AS\nSP", '', "25.5AS\nSP")), 'context'), true)
+    && in_array('AS: 60.2m', $b31dMillCtx, true) && in_array('MILLING: class=أ width=4', $b31dMillCtx, true)
+    && \MiPro\OcrService::sketchMilling("متر 4 بعرص أ فئة اشتراط كشط") === ['class' => 'أ', 'width' => 4.0, 'text' => 'متر 4 بعرص أ فئة اشتراط كشط'],
+    'B31-D4: the two readings of one page give each mark once (AS 60.2, not 111.4; SP 1, not 2); the milling mark «كشط … فئة أ بعرض 4» (also read right to left) is its own item — its 51.2 never joins the asphalt (' . json_encode([$b31dE, $b31dMillCtx], JSON_UNESCAPED_UNICODE) . ')');
+// D-5: the vector path is unchanged — no stored reading carries a table block or a second-engine line, so every page is read as
+// before (order 172's drawing included: its table is the drawing reader's, batch 27)
+$b31dSame = true;
+$b31dScan = 0;
+foreach ($pdo->query('SELECT id, extracted_text FROM wo_ocr_results')->fetchAll(PDO::FETCH_ASSOC) as $b31dO) {
+    $b31dT = (string)$b31dO['extracted_text'];
+    foreach (\MiPro\OcrService::pageBlocks($b31dT) as $b31dB) {
+        $b31dSame = $b31dSame && \MiPro\OcrService::mergeEngineReadings($b31dB['text']) === $b31dB['text'];
+    }
+    $b31dScan += \MiPro\OcrService::scannedLengthTable($b31dT) !== null ? 1 : 0;
+}
+$b31d172 = $pdo->query("SELECT o.extracted_text, d.original_name FROM wo_ocr_results o JOIN wo_documents d ON d.id = o.document_id JOIN work_orders w ON w.id = d.work_order_id WHERE w.wo_number = '262089911' ORDER BY o.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$b31d172r = is_array($b31d172) ? \MiPro\OcrService::trenchRowsFromOcr($b31d172, '402') : null;
+assertTrue($b31dSame && $b31dScan === 0 && is_array($b31d172r) && $b31d172r['scanned_table'] === null && $b31d172r['table_base'] === null,
+    'B31-D5: no stored reading has a second-engine line or a scanned table block: every page reads as before; 172 (vector drawing) = no scanned table, no table base (' . json_encode([$b31dSame, $b31dScan], JSON_UNESCAPED_UNICODE) . ')');
+foreach (glob($b31dTmp . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+    @unlink($f);
+}
+@rmdir($b31dTmp);
+// @@SUITE-B31-D-END
+echo "PASS [Suite B31 D - the table under a scanned sketch is the base]: synthetic table read (two readers, extra + trench = total), unsure cell empty + warning, ±0.5 m / 2 % / «راجع», two OCR readings = one, milling never asphalt, vector path unchanged\n";
 echo "=== ALL 51 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

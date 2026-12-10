@@ -66,6 +66,9 @@ def ocr_image_winrt(img_path: str) -> str:
     return "\n".join(texts).strip()
 
 
+OCR_ENGINE_SEPARATOR = "--- OCR ENGINE 2 ---"
+
+
 def ocr_image(img_path: str) -> tuple[str, str]:
     tess = find_tesseract()
     if tess:
@@ -85,7 +88,9 @@ def ocr_image(img_path: str) -> tuple[str, str]:
                 if lang == "eng":
                     ar_txt = ocr_image_winrt(img_path)
                     if ar_txt:
-                        return (ar_txt + "\n" + txt).strip(), "winrt-ar+tesseract"
+                        # batch 31 (D): a line between the two readings of the same image (OcrService::OCR_ENGINE_SEPARATOR) —
+                        # a sketch label read by both engines is one label, not two (262003121 p.6: 111.4 m for 60.2)
+                        return (ar_txt + "\n" + OCR_ENGINE_SEPARATOR + "\n" + txt).strip(), "winrt-ar+tesseract"
                 return txt, f"tesseract-{lang}"
         except Exception:
             pass
@@ -829,6 +834,23 @@ def matlist_grid_page(page) -> str:
             pass
 
 
+def asbuilt_table_block(image) -> str:
+    """Batch 31 (D): the excavation / extension table printed under a SCANNED sketch, as its cell block
+    (scripts/asbuilt_table.py, ported from the owner's mq-whsource ingest_asbuilt.read_table), or "" when the page has no
+    such grid. `image` = a PNG path or a PIL image (rendered at 200 dpi, the reference's «≥200 dpi»). A vector page is never
+    read here: its text is exact and the drawing reader reads its table (the vector path is unchanged)."""
+    try:
+        from PIL import Image
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)  # run with -I (no script folder on the path)
+        from asbuilt_table import table_block
+        im = Image.open(image) if isinstance(image, str) else image
+        return table_block(im)
+    except Exception:
+        return ""
+
+
 def main() -> None:
     if len(sys.argv) < 2:
         print(json.dumps({"ok": False, "error": "missing file path"}))
@@ -895,6 +917,14 @@ def main() -> None:
                     g = matlist_grid_page(page)
                     if g:
                         txt = txt + "\n" + g
+                    try:
+                        from PIL import Image
+                        pix = page.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
+                        ab = asbuilt_table_block(Image.frombytes("L", (pix.width, pix.height), pix.samples))
+                    except Exception:
+                        ab = ""
+                    if ab:
+                        txt = txt + "\n" + ab
                 pages_text.append(f"--- PAGE {idx + 1} ---\n{txt}")
             else:
                 scanned_pages += 1
@@ -914,6 +944,10 @@ def main() -> None:
                             m = matlist_grid_text(tmp_png)
                             if m:
                                 o_txt = o_txt + "\n" + m
+                        if o_txt:
+                            ab = asbuilt_table_block(tmp_png)
+                            if ab:
+                                o_txt = o_txt + "\n" + ab
                         if o_txt:
                             ocr_pages += 1
                             used_ocr_engine = o_eng

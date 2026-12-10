@@ -866,8 +866,22 @@ final class RulesEngine
             $asphaltTrenchM,
             $permitUnique,
             $addFinding,
-            $allTrenchRows
+            $allTrenchRows,
+            ($v55Scan = OcrService::scannedTableReview($ocrResults))['tables']
         );
+
+        // V-55 (batch 31 D, owner's guide v2 p1 «جدول الحفرية والتمديد المطبوع أسفل المخطط هو الأساس» + p2 §3 tolerance as the
+        // coordinator's design note reads it): the table printed under a SCANNED sketch is the base of the trench rows; its
+        // marks differ from it above 2 % ⇒ «راجع» blocks (a recorded V-55 decision releases it). Cells the reader was not
+        // sure of stay empty ⇒ a warning to enter them. HORUS (DrawingSummaryCheck) compares only — the guide v2 governs.
+        if ($v55Scan['review'] !== [] && !isset($decidedRules['V-55'])) {
+            $addFinding('V-55', 'error', 'جدول الحفر تحت الكروكي وعلامات الرسم مختلفين أكتر من 2%: راجع',
+                implode(' · ', $v55Scan['review']) . '. الجدول هو الأساس (دليل المالك v2)، والفرق ده أكبر من السماح: راجع الأطوال على الكروكي وسجّل قرار قبل الاعتماد.', 8);
+        }
+        if ($v55Scan['warnings'] !== [] && !isset($decidedRules['V-55'])) {
+            $addFinding('V-55', 'warning', 'خانات في جدول الحفر / التمديد تحت الكروكي ما اتقراتش: أدخلها',
+                implode(' · ', array_slice($v55Scan['warnings'], 0, 6)) . (count($v55Scan['warnings']) > 6 ? '…' : '') . '.', 1);
+        }
 
         // V-60 (batch 27, owner's guide v2 p1 §1 CP «أمتار تمديد من غير حفر جديد؛ يطلع تنبيه مراجعة لما يوصل ≥ 100 m»): the
         // CP labels of the order's drawings (newest reading of each active document; the largest one — two versions of a
@@ -1702,7 +1716,8 @@ final class RulesEngine
         float $asphaltTrenchM,
         int $permitUnique,
         callable $addFinding,
-        array $allTrenchRows = [] // re-review M2: every row (excluded ones too) for the frame's segment numbering
+        array $allTrenchRows = [], // re-review M2: every row (excluded ones too) for the frame's segment numbering
+        array $scannedTables = [] // batch 31 D: the tables read under scanned sketches (OcrService::scannedTableReview)
     ): void {
         // Pre-classify SAP cables by voltage & size bracket (<=185 vs >185) + SAP MV joint kits
         $sapCables = ['lv_le185' => false, 'lv_gt185' => false, 'mv_le185' => false, 'mv_gt185' => false];
@@ -1868,7 +1883,15 @@ final class RulesEngine
         // order's ONLY active drawing document (DrawingReader::tableAuthority); another document's result, a result beside a
         // second drawing, or the reader cache = a warning only
         $v23Auth = (new DrawingReader(new DocumentRepository($this->pdo, dirname(__DIR__)), dirname(__DIR__)))->tableAuthority($order);
-        $v23Drawing = self::drawingTableCableTolerance($v23Auth['length_table'], $boqQtyByCode, $k06Tolerance, $v23Auth['sole']);
+        // batch 31 (D): no drawing-reader table → the «تمديد» table read under a SCANNED sketch (only sizes whose extra +
+        // trench = total; a size left empty is not compared); it blocks only when it is the one scanned table of the order
+        $v23Table = $v23Auth['length_table'];
+        $v23Sole = $v23Auth['sole'];
+        if ($v23Table === null && $scannedTables !== []) {
+            $v23Table = $scannedTables[0];
+            $v23Sole = count($scannedTables) === 1;
+        }
+        $v23Drawing = self::drawingTableCableTolerance($v23Table, $boqQtyByCode, $k06Tolerance, $v23Sole);
         array_push($v23Within, ...$v23Drawing['within']);
         if ($v23Drawing['downgraded'] !== []) {
             $addFinding(

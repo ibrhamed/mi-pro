@@ -4,8 +4,8 @@ declare(strict_types=1);
 namespace MiPro;
 
 /**
- * HORUS port P3 (docs/horus_asbuilt_port_spec_2026-12-09.md §2.8, §4 P3): the AS-BUILT summary table read as a cross-check,
- * never as quantities. Translated from HORUS app/Services/DrawingSummaryTableCheck.php (table() unchanged in logic; check()
+ * HORUS port P3 (docs/horus_asbuilt_port_spec_2026-12-09.md §2.8, §4 P3): the AS-BUILT summary table read as a cross-check
+ * on this screen (batch 31: the guide v2 makes the table the base of the quantities — see NOTE). Translated from HORUS app/Services/DrawingSummaryTableCheck.php (table() unchanged in logic; check()
  * over the new reader's saved result instead of HORUS's tables). Inside the sheet frame (the reader's
  * 'drawing_frame_anchor_cluster' zones, tools/drawing_reader/horus_extract.py «frames»): each cable size row
  * (500 / 300LT / 185LT / 70LT -> metres), the earth-trench row («حفرية ترابي» -> metres) and the joints row («SP 19-500»
@@ -16,7 +16,16 @@ namespace MiPro;
  */
 final class DrawingSummaryCheck
 {
-    public const NOTE = 'جدول المخطط للمقارنة بس ومش بيدخل الكميات؛ كل فرق بند مراجعة ومش بيتصلّح لوحده.';
+    /**
+     * Batch 31 (D, coordinator's design note docs/design_A2_C_D_exit_test_2026-12-11.md): the owner's guide v2 p1 («جدول
+     * الحفرية والتمديد المطبوع أسفل المخطط هو الأساس لو موجود، والرموز والأطوال للمقارنة والتحقق») and its tolerance
+     * (±0.5 m between the drawing and its table; the table adopted up to 2 %, the cable 3 %; above = «راجع»). Documented
+     * conflict: HORUS (DrawingSummaryTableCheck, which this class ports) reads the table as a cross-check only; the guide v2
+     * is the owner's newer document — it governs. This screen (a vector drawing's summary table) still only shows the
+     * comparison and writes nothing; the table as the base of the trench rows is OcrService::suggestTrenchRows (scanned
+     * sketch) and the batch-27 split (vector drawing).
+     */
+    public const NOTE = 'جدول الحفرية والتمديد تحت المخطط هو الأساس لو موجود (دليل المالك v2)، وعلامات الرسم للمقارنة: فرق لحد 0.5 م مطابق، ولحد 2% (الكابل 3%) المعتمد الجدول، وأكتر من كده «راجع» ومحتاج قرار.';
 
     /** HORUS SourceDrawingLayout::inside (tolerance 0.12 pt). */
     public static function inside(array $point, array $box, float $tolerance = .12): bool
