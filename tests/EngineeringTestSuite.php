@@ -7226,12 +7226,14 @@ $be15S = $beSums();
 $be15 = hReq($baseUrl . '/orders/' . $be15Wo . '/boq/' . $be15Item . '/quick-review', $beCk, ['_csrf_token' => $beT, 'quantity' => '33', 'notes' => 'BE-15'], ['X-Requested-With: XMLHttpRequest']);
 $be15J = json_decode($be15['body'], true);
 $be15Sa = $beSums();
+$be15T0 = microtime(true);
 $be15C = hReq($baseUrl . '/orders/' . $be15Wo . '/boq/' . $be15Item . '/quick-review', $beCk, ['_csrf_token' => $beT, 'quantity' => '33', 'notes' => 'BE-15', BoqChangeGuard::TOKEN_FIELD => (string)($be15J['token'] ?? ''), BoqChangeGuard::ACK_BIG => '1', BoqChangeGuard::ACK_HUMAN => '1'], ['X-Requested-With: XMLHttpRequest']);
 $be15CJ = json_decode($be15C['body'], true);
+$be15Secs = round(microtime(true) - $be15T0, 2); // diagnostics only (m35 2026-12-10: the confirm came back empty under load; isolated 3/3 at 0.11 s)
 assertTrue(is_array($be15J) && ($be15J['ok'] ?? null) === false && ($be15J['needs_confirm'] ?? null) === true && (string)($be15J['token'] ?? '') !== ''
     && str_contains((string)($be15J['preview']['summary'] ?? ''), 'إجمالي المقاول') && $beChanged($be15S, $be15Sa) === []
     && is_array($be15CJ) && ($be15CJ['ok'] ?? null) === true && abs((float)$beRows($be15Wo)[0]['quantity'] - 33.0) < 0.0005 && $beAudit($be15Wo, BoqChangeGuard::EVENT_CONFIRMED) === 1,
-    'BE-15 quick review: a new quantity answers {needs_confirm, token, preview} and writes nothing; posted again with the token it is written (×33, one boq.change_confirmed) (' . json_encode([$be15J, $be15CJ], JSON_UNESCAPED_UNICODE) . ')');
+    'BE-15 quick review: a new quantity answers {needs_confirm, token, preview} and writes nothing; posted again with the token it is written (×33, one boq.change_confirmed) (' . json_encode([$be15J, $be15CJ, 'confirm_http' => $be15C['code'], 'confirm_secs' => $be15Secs, 'confirm_body_head' => substr((string)$be15C['body'], 0, 300)], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- BE-15D ق-ط (2) on the drawing reader (#172 2026-12-10: «SP count=19» doubled 305020102 to 38): a drawing proposal
 //     whose item is already on the order adds no second line, sums nothing and gives no preview — the line stays as is
