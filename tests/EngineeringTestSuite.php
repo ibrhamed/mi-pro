@@ -12186,7 +12186,7 @@ $pdo->exec("DELETE FROM work_orders WHERE id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {
 @unlink($rdCk);
 // @@REDESIGN-END
 // @@REDESIGN-2026-12-10 («الكتالوج الهندسي الشامل» = section «العقود والأسعار والتحويل», owner's page — coordinator 2026-12-10)
-// CH-1: the 10 tabs answer (the 9 of the owner + SAP); schedule / links / sap stay on /catalog, /material-links, /sap (the old
+// CH-1: the 12 tabs answer (the 11 of the owner's v3 + SAP); schedule / links / sap stay on /catalog, /material-links, /sap (the old
 // URLs, with every form) and /contracts?tab= of those redirects there; every tab page is < 250 KB with ≤ 20 visible buttons
 // counted roughly (<button> + .btn links outside a closed <details>); CSV export answers for the 8 exportable tabs; nothing is written.
 $chSig = static fn(): string => (string)json_encode($pdo->query('SELECT (SELECT COUNT(*) FROM contract_items), (SELECT COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, item_code, contractor_price, consultant_price, IFNULL(price_2021, \'\')))), 0) FROM contract_items), (SELECT COUNT(*) FROM wo_boq_items), (SELECT COUNT(*) FROM material_item_links), (SELECT COUNT(*) FROM audit_events)')->fetch(PDO::FETCH_NUM));
@@ -12218,7 +12218,7 @@ foreach (\MiPro\ContractsHubRepository::TABS as $chKey => [$chLabel, $chHref]) {
         $chBad[] = $chKey . ': external CDN';
     }
 }
-foreach (['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'] as $chKey) { // Schedule C: /catalog/export (main)
+foreach (['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'ops', 'stations', 'cancelled', 'regions'] as $chKey) { // Schedule C: /catalog/export (main)
     $chCsv = hReq($baseUrl . '/contracts/export?tab=' . $chKey, $chCk, null, [], 60);
     if ($chCsv['code'] !== 200 || stripos($chCsv['headers'], 'text/csv') === false || !str_starts_with($chCsv['body'], "\xEF\xBB\xBF")) {
         $chBad[] = $chKey . ': export ' . $chCsv['code'];
@@ -12231,8 +12231,8 @@ $chSap = hReq($baseUrl . '/sap', $chCk, null, [], 60)['body'];
 $chOldForms = str_contains($chCat, 'action="/catalog/import"') && str_contains($chCat, 'action="/catalog/save"') && str_contains($chCat, '/catalog/template') && str_contains($chCat, '/catalog/export')
     && str_contains($chSap, 'action="/sap/import"') && substr_count($chCat, 'name="_csrf_token"') >= 2;
 assertTrue($chBad === [] && $chNoExport['code'] === 404 && $chOldForms && $chSig() === $chBefore,
-    'CH-1: the 10 catalog-hub tabs answer in the owner\'s order, /catalog /material-links /sap keep their URLs + forms (' . ($chOldForms ? 'yes' : 'NO')
-    . '), /contracts?tab= of those redirects there, every tab < 250 KB and ≤ 20 visible buttons, no CDN, CSV export for the 7 hub tabs (Schedule C keeps /catalog/export), an unknown export = 404 ('
+    'CH-1: the 12 catalog-hub tabs (owner\'s v3 11 + SAP) answer in his order, /catalog /material-links /sap keep their URLs + forms (' . ($chOldForms ? 'yes' : 'NO')
+    . '), /contracts?tab= of those redirects there, every tab < 250 KB and ≤ 20 visible buttons, no CDN, CSV export for the 10 hub exports (Schedule C keeps /catalog/export), an unknown export = 404 ('
     . $chNoExport['code'] . '), nothing written (' . json_encode($chBad, JSON_UNESCAPED_UNICODE) . ')');
 
 // CH-2: a 2021 price is the price of the row's code_2021 (docs/prices2021_shift_audit_2026-12-10.md): 2026 item 201040003
@@ -12275,6 +12275,68 @@ assertTrue(count($chCalc['lines']) === count($chAcc) && $chCalc['lines'] !== [] 
     && str_contains($chAsm, 'data-hub-reference-only') && str_contains($chAsm, 'data-hub-bom="11101"') && ($chCls['cons'] ?? '') === '912' && $chSig() === $chBefore,
     'CH-3: the excavation calculator = accumulate + resolveItemForOrder (' . count($chCalc['lines']) . ' lines, ' . $chCalc['contractor_total'] . ' = '
     . round($chEngineTotal, 2) . '), the page shows it, assemblies are marked reference-only with their BOM, 801 → 912, nothing written');
+
+// CH-4: migration 082 = the owner's v3 20-region prices as a READ-ONLY reference (ref_region_prices, source «ملف المالك v3»):
+// apply then re-apply = changed 0 (idempotent); region 1 (جدة) = the catalog price (2026 contractor by item_code, 2021
+// consultant by code_2021); no catalog price / BOQ line / order total moves; /catalog shows a region column and the 20-region
+// table of an item (301010101: الرياض 65, مكة المكرمة 62, الطائف 59 / 4.92) as a comparison, and the pricing never reads it.
+$chMoney = static fn(): string => (string)json_encode($pdo->query('SELECT (SELECT COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, item_code, contractor_price, consultant_price, IFNULL(price_2021, \'\'), IFNULL(consultant_price_2021, \'\')))), 0) FROM contract_items),
+    (SELECT COUNT(*) FROM wo_boq_items), (SELECT COALESCE(SUM(contractor_total), 0) FROM work_orders), (SELECT COALESCE(SUM(consultant_total), 0) FROM work_orders)')->fetch(PDO::FETCH_NUM));
+$chMoney0 = $chMoney();
+$ch082 = static function (string $mode) use ($root): string {
+    return (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/082_region_prices_reference.php') . ' ' . $mode . ' 2>&1');
+};
+$ch082Dry = $ch082('--dry-run');
+$ch082A = $ch082('--apply');
+$ch082B = $ch082('--apply');
+$chRp = static fn(string $kind, string $code, int $no) => $pdo->query("SELECT price FROM ref_region_prices WHERE price_kind = " . $pdo->quote($kind) . " AND code = " . $pdo->quote($code) . " AND region_no = {$no}")->fetchColumn();
+$chJedBad = (int)$pdo->query("SELECT COUNT(*) FROM ref_region_prices r JOIN contract_items c ON c.item_code = r.code AND c.is_active = 1
+    WHERE r.price_kind = 'contractor_2026' AND r.region_no = 1 AND ABS(c.contractor_price - r.price) >= 0.005")->fetchColumn();
+$chRows = (int)$pdo->query('SELECT COUNT(*) FROM ref_region_prices')->fetchColumn();
+$chSrc = (int)$pdo->query("SELECT COUNT(*) FROM ref_region_prices WHERE source <> 'ملف المالك v3 mi_pro_2021_2026_3.html'")->fetchColumn();
+$chCatR = hReq($baseUrl . '/catalog?q=301010101&region=3&prices=301010101', $chCk, null, [], 60)['body'];
+$chRiy = preg_match('#<tr data-region-no="2"[^>]*>.*?data-r26>([^<]*)<#su', $chCatR, $chM3) === 1 ? $chM3[1] : '';
+$chTai = preg_match('#<tr data-region-no="5"[^>]*>.*?data-r26>([^<]*)<.*?data-rc21>([^<]*)<#su', $chCatR, $chM4) === 1 ? [$chM4[1], $chM4[2]] : [];
+$chRegionCol = preg_match('#<tr data-item-code="301010101">.*?data-region-price>62\.00#su', $chCatR) === 1;
+// only the hub reads the region table / the v3 registers: no engine, service, rule, blocker or dashboard file
+$chReaders = [];
+foreach (glob($root . '/src/*.php') ?: [] as $chF) {
+    $chTxt = (string)file_get_contents($chF);
+    if (basename($chF) !== 'ContractsHubRepository.php' && preg_match('#ref_region_prices|REGION_TABLE|owner_catalog_v3_registers|ownerRegisters\(#', $chTxt) === 1) {
+        $chReaders[] = basename($chF);
+    }
+}
+assertTrue(str_contains($ch082Dry, 'DRY-RUN migration 082') && str_contains($ch082A, 'APPLIED migration 082') && str_contains($ch082B, 'state=already insert=0 update=0 changed=0')
+    && str_contains($ch082A, 'jeddah_2026=920') && str_contains($ch082A, 'jeddah_c2021=788') && $chRows === 34160 && $chSrc === 0 && $chJedBad === 0
+    && abs((float)$chRp('contractor_2026', '301010101', 3) - 62.0) < 0.001 && abs((float)$chRp('consultant_2021', '301010101', 5) - 4.92) < 0.001
+    && str_contains($chRiy, '65.00') && ($chTai[0] ?? '') !== '' && str_contains($chTai[0], '59.00') && str_contains($chTai[1] ?? '', '4.92') && $chRegionCol
+    && $chReaders === [] && $chMoney() === $chMoney0,
+    'CH-4: migration 082 (dry-run / apply / re-apply = changed 0: «' . trim(strtok($ch082B, "\n")) . '»), ' . $chRows . ' region prices with the v3 source, جدة = catalog ('
+    . $chJedBad . ' off), /catalog region column + the 20-region table (الرياض ' . trim(strip_tags($chRiy)) . ', الطائف ' . json_encode($chTai, JSON_UNESCAPED_UNICODE)
+    . '), read by no other src file (' . json_encode($chReaders) . '), no price / line / total moved');
+
+// CH-5: the catalog excavation calculator = TrenchCalcEngine (coordinator 2026-12-10, docs/catalog_v3_and_trench_calc_check_2026-12-10.md):
+// 35 m LT (1–3 cables) in a main / sub asphalt street → 301010107 = 35 m, 306010001 = 0.4 × 35 = 14 m2, 306010004 = (1 − 0.4) × 35 = 21 m2
+// (the owner's v3 page calculator drops the milling; it is not ported). The page shows the same three lines.
+$chT = $chHubRepo->excavationCalc(1, 0, 35.0, 'إسفلتي رئيسي / فرعي', 'عاديه', 2026);
+$chTq = [];
+foreach ($chT['lines'] as $chL) {
+    $chTq[$chL['code']] = $chL['qty'];
+}
+$chTPage = hReq($baseUrl . '/contracts?tab=calc&lv=1&mv=0&len=35&layer=' . rawurlencode('إسفلتي رئيسي / فرعي') . '&soil=' . rawurlencode('عاديه') . '&year=2026', $chCk, null, [], 60)['body'];
+assertTrue(abs(($chTq['301010107'] ?? 0) - 35.0) < 0.0005 && abs(($chTq['306010001'] ?? 0) - 14.0) < 0.0005 && abs(($chTq['306010004'] ?? 0) - 21.0) < 0.0005
+    && str_contains($chTPage, 'data-calc-code="306010004"') && str_contains($chTPage, 'data-calc-code="306010001"') && str_contains($chTPage, 'data-calc-code="301010107"'),
+    'CH-5: 35 m LT 1–3 main / sub asphalt → ' . json_encode($chTq) . ' (301010107 = 35, 306010001 = 14, 306010004 = 21 = (1 − 0.4) × 35), shown on the calculator');
+
+// CH-6: the v3 registers are read-only references with their source: ops (3,031, EST / PDC; the numbers also in OLAP are only
+// marked), stations (60), closing-engine stages (23) — and they feed no blocker / OLAP status / «عملي اليوم» counter (CH-4 scan).
+$chOps = hReq($baseUrl . '/contracts?tab=ops', $chCk, null, [], 60)['body'];
+$chSt = hReq($baseUrl . '/contracts?tab=stations', $chCk, null, [], 60)['body'];
+$chCalcP = hReq($baseUrl . '/contracts?tab=calc', $chCk, null, [], 60)['body'];
+assertTrue(count($chHubRepo->ops()) === 3031 && count($chHubRepo->stations()) === 60 && count($chHubRepo->engineStages()) === 23
+    && str_contains($chOps, 'data-hub-reference-only') && str_contains($chOps, 'data-ops-in-olap>') && str_contains($chSt, 'data-hub-reference-only')
+    && str_contains($chCalcP, 'data-hub-engine-stages="23"') && str_contains($chOps, \MiPro\ContractsHubRepository::OWNER_SOURCE),
+    'CH-6: ops 3,031 / stations 60 / closing stages 23 shown read-only with the source «' . \MiPro\ContractsHubRepository::OWNER_SOURCE . '»');
 @unlink($chCk);
 // @@REDESIGN-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
