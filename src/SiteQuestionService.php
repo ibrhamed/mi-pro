@@ -212,6 +212,7 @@ final class SiteQuestionService
         array $drawingCounts
     ): array {
         $this->ensureSeeded();
+        $boqItems = CalculationEngine::countedItems($boqItems); // review M-B: a line out of the totals answers no question
         $orderId = (int)$order['id'];
         $woType = trim((string)($order['wo_type'] ?? ''));
         $priceYear = CatalogRepository::contractPriceYear($order); // NULL = unknown contract → no guessed codes
@@ -563,9 +564,7 @@ final class SiteQuestionService
         $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id');
         $trenchStmt->execute([':id' => $workOrderId]);
         // decision D5 (review M6): the OCR of the order's active documents only
-        $ocrStmt = $this->pdo->prepare('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
-            WHERE o.work_order_id = :id');
-        $ocrStmt->execute([':id' => $workOrderId]);
+        $ocrRows = (new OcrService($this->pdo))->listByOrder($workOrderId); // review L4: the one shared query
         $qtyStmt = $this->pdo->prepare('SELECT * FROM wo_qty_calc_rows WHERE work_order_id = :id');
         $qtyStmt->execute([':id' => $workOrderId]);
         $trenchCalc = new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo);
@@ -575,7 +574,7 @@ final class SiteQuestionService
             $boqItems,
             $matStmt->fetchAll(),
             TrenchCalcEngine::calcRows($trenchStmt->fetchAll()), // migration 015: excluded rows count in nothing
-            $ocrStmt->fetchAll(),
+            $ocrRows,
             $qtyStmt->fetchAll(),
             $trenchCalc->getDrawingCounts($workOrderId)
         );

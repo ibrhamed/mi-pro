@@ -405,7 +405,8 @@ final class BoqRepository
         }
         try {
             $st = $this->pdo->prepare("UPDATE wo_boq_items SET excluded_from_total = :r, updated_at = updated_at
-                WHERE id = :id AND work_order_id = :wo AND verification_state <> 'approved_locked' AND NOT (excluded_from_total <=> :r2)");
+                WHERE id = :id AND work_order_id = :wo AND verification_state <> 'approved_locked'
+                  AND NOT (NULLIF(TRIM(excluded_from_total), '') <=> :r2)"); // review L3: '' / blanks = NULL = counted (countedSql)
             $st->execute([':r' => $reason, ':r2' => $reason, ':id' => $itemId, ':wo' => $workOrderId]);
             $changed = $st->rowCount() > 0;
             if ($changed) {

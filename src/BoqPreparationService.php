@@ -66,7 +66,7 @@ final class BoqPreparationService
             }
         }
         $unverified = 0;
-        foreach ($boqItems as $b) {
+        foreach (CalculationEngine::countedItems($boqItems) as $b) { // review M-A: lines out of the totals are not «unreviewed»
             if (($b['verification_state'] ?? '') === 'auto_extracted') {
                 $unverified++;
             }
@@ -460,6 +460,7 @@ final class BoqPreparationService
      */
     public static function detectDiscrepancies(array $qtyRows, array $boqItems): array
     {
+        $boqItems = CalculationEngine::countedItems($boqItems); // review M-B: a line out of the totals is not billed
         if ($qtyRows === []) {
             return [];
         }

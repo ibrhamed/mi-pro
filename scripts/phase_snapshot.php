@@ -30,7 +30,9 @@ $m = Olap::merge(Olap::readFile($root . '/references/olap/موقف_أوامر_ع
 $byWo = Olap::groupByWoNumber($m['records']);
 $svc = new SiteQuestionService($pdo, new CatalogRepository($pdo), new BoqRepository($pdo), new AuditLogger($pdo));
 $err = $pdo->prepare("SELECT rule_code FROM wo_warnings WHERE work_order_id = :id AND severity = 'error'");
-$unv = $pdo->prepare("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id AND verification_state = 'auto_extracted'");
+// review M-A: a line out of the totals (decision D4) is not «unreviewed» — the same count as the order page
+$unv = $pdo->prepare("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id AND verification_state = 'auto_extracted'"
+    . ((new BoqRepository($pdo))->hasExcludedColumn() ? ' AND ' . \MiPro\CalculationEngine::countedSql() : ''));
 $rc = $pdo->prepare("SELECT rule_code, severity FROM wo_warnings WHERE work_order_id = :id AND rule_code IN ('D-12B','V-31')");
 
 $L = ['# لقطة الموقع الحي — ' . $label, '', '- الوقت: ' . date('Y-m-d H:i') . ' — قاعدة `' . $config['db']['name'] . '` — قراءة فقط.', '- الموانع = أخطاء القواعد + بنود غير مراجعة + أسئلة مانعة بلا إجابة (نفس معادلة صفحة الأمر).', ''];

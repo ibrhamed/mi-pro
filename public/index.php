@@ -1751,7 +1751,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
     $eval = $rulesEngine->evaluate($orderId);
     $freshOrder = $woRepo->findById($orderId);
     $remaining = 0;
-    foreach ($boqRepo->listByOrder($orderId) as $bi) {
+    foreach (CalculationEngine::countedItems($boqRepo->listByOrder($orderId)) as $bi) { // review M-A: excluded lines are not «unreviewed»
         if ((string)($bi['verification_state'] ?? '') === 'auto_extracted') {
             $remaining++;
         }

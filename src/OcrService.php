@@ -1743,6 +1743,11 @@ final class OcrService
                 'context' => "WIDTHS: dominant={$domW}",
             ];
         }
+        // review M-C: an explicit street-class note on the drawing («شارع رئيسي / فرعي», «MAIN ROAD») — the only source of
+        // the main / sub class besides the user's choice (no mark is NOT main / sub)
+        if (preg_match(self::STREET_CLASS_NOTE_RE, $norm) === 1) {
+            $items[] = ['code' => 'تصنيف الشارع على الرسم', 'qty' => 'رئيسي / فرعي', 'context' => 'STREET_CLASS: main'];
+        }
 
         return $items;
     }
@@ -1877,9 +1882,12 @@ final class OcrService
     {
         $domWidth = 0.0;
         $spCount = 0;
+        $classMain = false;
         foreach ($items as $it) {
             $ctx = (string)($it['context'] ?? '');
-            if (preg_match('/^WIDTHS:\s*dominant=(\d+(?:\.\d+)?)/', $ctx, $wm)) {
+            if ($ctx === 'STREET_CLASS: main') {
+                $classMain = true;
+            } elseif (preg_match('/^WIDTHS:\s*dominant=(\d+(?:\.\d+)?)/', $ctx, $wm)) {
                 $domWidth = (float)$wm[1];
             } elseif (preg_match('/^SP:\s*count=(\d+)/', $ctx, $spm)) {
                 $spCount = (int)$spm[1];
@@ -1922,6 +1930,12 @@ final class OcrService
             }
             $protWidth = $fields['protected_width'];
             $widthNote = $protWidth > 0 ? " · عرض مصان {$protWidth}م" : '';
+            // review M-C: an AS segment with no width mark and no class note = class pending (no milling, blocker D-18)
+            $classMark = '';
+            if ($surf === 'AS' && $protWidth <= 0) {
+                $classMark = $classMain ? '' : ' ' . TrenchCalcEngine::STREET_CLASS_PENDING;
+                $widthNote .= $classMain ? ' · رئيسي/فرعي من ملاحظة على الرسم' : '';
+            }
 
             $rows[] = [
                 'street_layer'    => $fields['street_layer'],
@@ -1933,7 +1947,7 @@ final class OcrService
                 'use_paver'       => $fields['use_paver'],
                 'tile_width'      => $fields['tile_width'],
                 'tile_type'       => $fields['tile_type'],
-                'notes'           => Helpers::strSub("مستخرج آلياً من الكروكي ({$surf}) — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية", 0, 260),
+                'notes'           => Helpers::strSub("مستخرج آلياً من الكروكي ({$surf}){$classMark} — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية", 0, 260),
             ];
         }
 
@@ -1954,6 +1968,9 @@ final class OcrService
      * @param float $width street (protected / milling) width read for the asphalt, 0 = none
      * @return array{street_layer:string, soil_type:string, protected_width:float, use_paver:int, tile_width:float, tile_type:string}|null
      */
+    /** Review M-C: an explicit street-class note on a drawing (main / sub street). */
+    public const STREET_CLASS_NOTE_RE = '/(?:شارع|طريق)\s*(?:رئيسي|فرعي)|\b(?:MAIN|SUB|SECONDARY)\s+(?:ROAD|STREET)\b/iu';
+
     public static function surfaceTrenchFields(string $surface, float $width = 0.0): ?array
     {
         $layerMap = [

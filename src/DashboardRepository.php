@@ -18,7 +18,7 @@ final class DashboardRepository
     private ?string $countedSql = null;
 
     /**
-     * Decision D4 (review M4): « AND <alias>excluded_from_total IS NULL» once the column exists (migration 072) — a line out
+     * Decision D4 (review M4): « AND CalculationEngine::countedSql(<alias>)» (NULL or blank = counted) once the column exists (migration 072) — a line out
      * of the totals (panel 13a) is not awaiting review, so it is in no «unverified» count (cards, lists, radar).
      */
     private function countedOnly(string $alias = ''): string

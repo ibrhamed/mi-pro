@@ -106,7 +106,9 @@ final class LearningService
         $sTot = (float)($wo['consultant_total'] ?? 0);
         $cRatio = ($cTot > 0 && $sTot > 0) ? round($sTot / $cTot, 4) : null;
 
-        $boqStmt = $this->pdo->prepare('SELECT item_code, SUM(quantity) AS qty FROM wo_boq_items WHERE work_order_id = :id GROUP BY item_code');
+        // review M-B: a line out of the totals (decision D4) teaches nothing
+        $boqStmt = $this->pdo->prepare('SELECT item_code, SUM(quantity) AS qty FROM wo_boq_items WHERE work_order_id = :id'
+            . ((new BoqRepository($this->pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . ' GROUP BY item_code');
         $boqStmt->execute([':id' => $workOrderId]);
         $items = $boqStmt->fetchAll();
         if ($items === []) {

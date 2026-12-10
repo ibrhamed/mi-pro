@@ -705,6 +705,10 @@ final class TrenchCalcEngine
                     $diff[$f] = $v;
                 }
             }
+            // M-C: a street layer the user sets on a segment of unknown class IS the class choice — the pending mark goes
+            if (array_key_exists('street_layer', $changes) && self::streetClassPending($row)) {
+                $diff['notes'] = trim(str_replace(self::STREET_CLASS_PENDING, '', (string)$row['notes'])) . ' [نوع الشارع: اختيار المستخدم]';
+            }
             // a stored type that computes nothing was shown as «بدون بلاط»: another cell must not switch it on
             if ($diff !== [] && !array_key_exists('tile_type', $changes) && trim((string)($row['tile_type'] ?? '')) !== ''
                 && !self::tileComputes($row) && self::tileComputes(array_merge($row, $diff))) {
@@ -802,6 +806,24 @@ final class TrenchCalcEngine
 
     /** P0-1: an extracted length is accepted only if length × cables ≤ cable pull × (1 + this tolerance). */
     public const EXTRACTED_LENGTH_TOLERANCE = 0.20;
+
+    /**
+     * Review M-C (coordinator 2026-12-10; HORUS runtime/boq/alameen/reader/asbuilt_calc.py:1-7 + segments_table.py): the
+     * class of an asphalt segment (مصان vs رئيسي/فرعي) comes ONLY from the drawing (a «N M» paved-width mark = مصان, an
+     * explicit class note = رئيسي/فرعي) or from the user's choice. No mark ≠ main / sub — that would be a default. The
+     * sketch reader writes this mark on an AS row with neither; the row keeps its excavation and re-asphalt (R-04 / R-06 are
+     * class-independent) but gives NO milling line (R-07 306010004 / 306010005) until the class is chosen
+     * (editTrenchRows with a street layer removes the mark), and RulesEngine D-18 blocks the order.
+     */
+    public const STREET_CLASS_PENDING = '[نوع الشارع معلّق]';
+    /** The milling width the owner decided for a «مصان» segment with no width mark (HORUS DEFAULT_WIDTH, OR-32) — report only. */
+    public const OWNER_DEFAULT_PROTECTED_WIDTH = 2.0;
+
+    /** True when the row is an asphalt segment whose street class has no source yet (M-C). */
+    public static function streetClassPending(array $row): bool
+    {
+        return (string)($row['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && str_contains((string)($row['notes'] ?? ''), self::STREET_CLASS_PENDING);
+    }
 
     public static function isAutoExtracted(array $row): bool
     {
@@ -1824,7 +1846,7 @@ final class TrenchCalcEngine
 
             $isMainOrProt = in_array($layer, ['إسفلتي مصان', 'إسفلتي رئيسي / فرعي'], true);
             $isProtected  = ($layer === 'إسفلتي مصان');
-            $isMain       = ($layer === 'إسفلتي رئيسي / فرعي');
+            $isMain       = ($layer === 'إسفلتي رئيسي / فرعي') && !self::streetClassPending($r); // M-C: no class, no milling
             $isAlley      = ($layer === 'إسفلتي ممرات');
             $isTile       = self::isTileLayer($layer);
             $isConcrete   = ($layer === 'صبات' || $soil === 'صبة خرسانية');
