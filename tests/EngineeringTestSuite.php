@@ -13642,4 +13642,260 @@ if ($knownFails > 0) {
     echo "=== ALL 49 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
+// -------------------------------------------------------------------------
+// SUITE B30 (batch 30, migration 087; the coordinator 2026-12-11): (A) a bundle PDF is split into typed sections from the
+// text already read for it (scripts/page_kinds.py, ported from the owner's sorter package.py / ADR-047): pages below 0.7
+// are «غير محدد» (doc_type other, suggestion kept); one child document per section; the bundle 'split' is never read
+// again; only reader kinds (sketch / materials_list / warehouse / lab_cert) feed the readers; the employee picks a kind
+// (audit) and «أعد التقسيم» works from the stored reading; (B) «ليه مفيش بنود». Synthetic PDFs only (made here in temp).
+// -------------------------------------------------------------------------
+// @@SUITE-B30-BEGIN
+$b30Py = \MiPro\DrawingReader::pythonPath();
+$b30Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_b30_' . getmypid();
+if (!is_dir($b30Tmp)) {
+    mkdir($b30Tmp, 0700, true);
+}
+$b30Gen = <<<'PY'
+import sys, pymupdf
+out, kind = sys.argv[1], sys.argv[2]
+d = pymupdf.open()
+def page(lines, fill=None, rects=()):
+    p = d.new_page(width=595, height=842)
+    if fill is not None:
+        p.draw_rect(p.rect, color=None, fill=fill)
+    for r, c in rects:
+        p.draw_rect(pymupdf.Rect(*r), color=None, fill=c)
+    if lines:
+        p.insert_htmlbox(pymupdf.Rect(40, 40, 555, 400), "".join("<p>%s</p>" % l for l in lines))
+if kind == "bundle":
+    page(["إجراء 155", "نموذج انتهاء المقاول"])
+    page(["Material List", "Planned Quantity Actual Quantity"])
+    page(["25.5AS 3.0NG 2.0CP 1.0T 25.7AS"])
+    page(["Laboratory Of Building Materials", "Proctor"])
+    page([], fill=(0.55, 0.55, 0.55))
+    page(["EXCAVATION WORK PERMIT تصريح أعمال الحفر"])
+    page(["LV Equipment Pre-commissioning Check List"])
+    page([], rects=[((0, 0, 300, 842), (0.9, 0.2, 0.1)), ((300, 0, 595, 842), (0.1, 0.5, 0.9))])
+    page(["x"])
+else:
+    for n in range(2):
+        p = d.new_page(width=842, height=595)
+        for i in range(120):
+            p.draw_line((20 + i * 6, 40), (20 + i * 6, 500))
+        p.insert_textbox(pymupdf.Rect(20, 510, 820, 590), " ".join("SEG%d LENGTH %d.5M" % (i, i) for i in range(30)), fontsize=7)
+d.save(out)
+PY;
+file_put_contents($b30Tmp . DIRECTORY_SEPARATOR . 'gen.py', $b30Gen);
+$b30Bundle = $b30Tmp . DIRECTORY_SEPARATOR . 'b30_bundle.pdf';
+$b30Vector = $b30Tmp . DIRECTORY_SEPARATOR . 'b30_vector.pdf';
+$b30Sh = static function (array $args) use ($b30Py): array {
+    $out = [];
+    exec(implode(' ', array_map('escapeshellarg', array_merge([(string)$b30Py, '-I', '-B', '-X', 'utf8'], $args))) . ' 2>&1', $out, $code);
+    return [$code, implode("\n", $out)];
+};
+$b30Kinds = static function (string $pdf, array $extra = []) use ($b30Sh, $root): ?array {
+    [$code, $out] = $b30Sh(array_merge([$root . '/scripts/page_kinds.py', $pdf], $extra));
+    $j = $code === 0 ? json_decode(substr($out, (int)strpos($out, '{')), true) : null;
+    return is_array($j) ? $j : null;
+};
+assertTrue($b30Py !== null, 'B30: a Python with PyMuPDF (DrawingReader::pythonPath) is needed for the page sorter');
+$b30Sh([$b30Tmp . DIRECTORY_SEPARATOR . 'gen.py', $b30Bundle, 'bundle']);
+$b30Sh([$b30Tmp . DIRECTORY_SEPARATOR . 'gen.py', $b30Vector, 'vector']);
+
+// B30-1: page kinds, sections and the 0.7 threshold (text layer of the synthetic bundle; Arabic presentation forms → NFKC)
+$b30K = $b30Kinds($b30Bundle);
+$b30Pg = array_column($b30K['pages'] ?? [], null, 'page');
+$b30Want = [1 => 'form155', 2 => 'uds_list', 3 => 'sketch', 4 => 'lab', 5 => 'other', 6 => 'permit', 7 => 'checklist', 8 => 'photos', 9 => 'other'];
+assertTrue(is_array($b30K) && array_map(static fn(array $p): string => (string)$p['kind'], $b30Pg) === $b30Want
+    && array_column($b30K['sections'], 'doc_type') === ['form155', 'materials_list', 'sketch', 'lab_cert', 'other', 'permit', 'checklist', 'photos', 'other']
+    && array_column($b30K['sections'], 'pages') === ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+    && $b30Pg[5]['suggested_kind'] === 'lab' && (float)$b30Pg[5]['confidence'] === 0.6 && $b30Pg[9]['suggested_kind'] === 'sketch' && (float)$b30Pg[9]['confidence'] < 0.7
+    && (float)$b30Pg[8]['confidence'] === 0.85 && (float)$b30Pg[3]['confidence'] === 0.9 && $b30Pg[3]['suggested_kind'] === null,
+    'B30-1: «إجراء 155» → form155, «Material List / Planned / Actual Quantity» → uds_list (materials_list), 5 sketch labels → sketch, «Laboratory» → lab, a title-less same-size page after it → continuation 0.6 < 0.7 → other (suggested lab), «EXCAVATION WORK PERMIT» → permit, «Pre-commissioning Check List» → checklist, a colourful page → photos 0.85, a blank page → other (suggested sketch 0.6) ('
+    . json_encode(array_map(static fn(array $p): array => [$p['kind'], $p['suggested_kind'], $p['confidence']], $b30Pg), JSON_UNESCAPED_UNICODE) . ')');
+// the threshold: at 0.55 the continuation page joins the lab section; texts given (--texts) win over the text layer
+file_put_contents($b30Tmp . DIRECTORY_SEPARATOR . 'texts.json', json_encode(['9' => "تقرير موازنة مواد\nمشروع"], JSON_UNESCAPED_UNICODE));
+$b30K55 = $b30Kinds($b30Bundle, ['--accept', '0.55', '--texts', $b30Tmp . DIRECTORY_SEPARATOR . 'texts.json']);
+assertTrue(is_array($b30K55) && array_column($b30K55['sections'], 'pages') === ['1', '2', '3', '4-5', '6', '7', '8', '9']
+    && $b30K55['sections'][3]['doc_type'] === 'lab_cert' && $b30K55['sections'][7]['doc_type'] === 'warehouse',
+    'B30-1: --accept 0.55 keeps the 0.6 continuation (lab 4-5); the page text given in --texts is the one classified (p9 «تقرير موازنة مواد» → warehouse) (' . json_encode($b30K55['sections'] ?? null, JSON_UNESCAPED_UNICODE) . ')');
+// regression: a vector multi-page drawing = one sketch section (drawing 0.95), split_pdf.py (the page-range label) the same rules
+$b30V = $b30Kinds($b30Vector);
+[$b30SpC, $b30SpO] = $b30Sh([$root . '/scripts/split_pdf.py', $b30Vector]);
+$b30Sp = json_decode(substr($b30SpO, (int)strpos($b30SpO, '{')), true);
+assertTrue(is_array($b30V) && count($b30V['sections']) === 1 && $b30V['sections'][0]['doc_type'] === 'sketch' && $b30V['sections'][0]['pages'] === '1-2'
+    && (float)$b30V['sections'][0]['confidence'] === 0.95 && $b30SpC === 0 && is_array($b30Sp) && !empty($b30Sp['ok']) && count($b30Sp['sections']) === 1
+    && $b30Sp['sections'][0]['type'] === 'sketch' && (int)$b30Sp['page_count'] === 2,
+    'B30-1: a vector drawing PDF of 2 pages = one sketch section (0.95); split_pdf.py gives the same single section (' . json_encode([$b30V['sections'] ?? null, $b30Sp], JSON_UNESCAPED_UNICODE) . ')');
+
+// B30-2 (DB): a NEW auto-classified bundle upload is split; the vector drawing is not
+$b30Docs = new DocumentRepository($pdo, $root);
+$b30Cat = new CatalogRepository($pdo);
+$b30Boq = new BoqRepository($pdo);
+$b30Xl = new ExcelParserService($pdo, $b30Cat, $b30Boq);
+$b30Ocr = new OcrService($pdo);
+$b30Audit = new AuditLogger($pdo);
+$b30Trench = new TrenchCalcEngine($pdo, $b30Cat, $b30Boq);
+$b30Prep = new BoqPreparationService($pdo, $b30Docs, $b30Xl, $b30Ocr, $b30Trench, $b30Boq, new RulesEngine($pdo), $b30Audit, new SmartSuggestionEngine($pdo, $b30Cat, $b30Boq, $b30Audit));
+$b30Woc = new WorkOrderRepository($pdo);
+$b30Intake = new IntakeService($pdo, $root, $b30Woc, $b30Docs, $b30Xl, $b30Ocr, $b30Prep);
+$b30Admin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$b30Nums = ['2026555630', '2026555631', '2026555632'];
+$b30Clean = static function () use ($pdo, $b30Nums): void {
+    $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number IN ('" . implode("','", $b30Nums) . "')")->fetchAll(PDO::FETCH_COLUMN));
+    if ($ids !== []) {
+        $in = implode(',', $ids);
+        foreach (['wo_boq_items', 'wo_boq_items_archive', 'wo_trench_rows', 'wo_trench_rows_archive', 'wo_ocr_results', 'wo_documents', 'wo_warnings', 'wo_decisions', 'wo_qty_calc_rows', 'wo_versions', 'wo_financial_lifecycle'] as $t) {
+            $pdo->exec("DELETE FROM {$t} WHERE work_order_id IN ({$in})");
+        }
+        $pdo->exec("DELETE FROM work_orders WHERE id IN ({$in})");
+    }
+};
+$b30Clean();
+$b30DocSig = static fn(): string => (string)json_encode($pdo->query('SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, work_order_id, doc_type, parse_status, original_name, COALESCE(page_range, \'\')))), 0) FROM wo_documents')->fetch(PDO::FETCH_NUM));
+$b30Sig0 = $b30DocSig();
+$b30A = $b30Woc->create(['wo_number' => $b30Nums[0], 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار B30 حزمة'], $b30Admin);
+$b30Up = static fn(string $path, string $name): array => ['name' => $name, 'tmp_name' => $path, 'size' => filesize($path), 'error' => UPLOAD_ERR_OK, 'type' => 'application/pdf'];
+$b30In = $b30Intake->ingestFile($b30A, $b30Up($b30Bundle, 'b30 bundle.pdf'), $b30Admin);
+$b30Vin = $b30Intake->ingestFile($b30A, $b30Up($b30Vector, 'b30 drawing.pdf'), $b30Admin);
+$b30Parent = (int)($b30In['doc']['id'] ?? 0);
+$b30VDoc = (int)($b30Vin['doc']['id'] ?? 0);
+$b30Kids = $pdo->query("SELECT * FROM wo_documents WHERE parent_doc_id = {$b30Parent} AND deleted_at IS NULL ORDER BY page_from")->fetchAll(PDO::FETCH_ASSOC);
+$b30P = $b30Docs->findById($b30A, $b30Parent);
+$b30Vd = $b30Docs->findById($b30A, $b30VDoc);
+$b30KidOcr = (int)$pdo->query("SELECT COUNT(DISTINCT o.document_id) FROM wo_ocr_results o JOIN wo_documents d ON d.id = o.document_id WHERE d.parent_doc_id = {$b30Parent}")->fetchColumn();
+$b30Txt3 = (string)$pdo->query("SELECT o.extracted_text FROM wo_ocr_results o JOIN wo_documents d ON d.id = o.document_id WHERE d.parent_doc_id = {$b30Parent} AND d.page_from = 3 ORDER BY o.id DESC LIMIT 1")->fetchColumn();
+$b30Files = array_filter($b30Kids, static fn(array $k): bool => is_file($b30Docs->getFilePath($k)) && (string)file_get_contents($b30Docs->getFilePath($k), false, null, 0, 5) === '%PDF-');
+assertTrue(is_array($b30P) && $b30P['parse_status'] === 'split' && $b30P['doc_type'] === 'other' && $b30P['parse_summary'] === 'حزمة اتقسمت لـ 9 أقسام'
+    && array_column($b30Kids, 'doc_type') === ['form155', 'materials_list', 'sketch', 'lab_cert', 'other', 'permit', 'checklist', 'photos', 'other']
+    && array_map('intval', array_column($b30Kids, 'page_from')) === range(1, 9) && array_map('intval', array_column($b30Kids, 'page_to')) === range(1, 9)
+    && $b30Kids[2]['original_name'] === 'b30 bundle ص3.pdf' && (float)$b30Kids[4]['kind_confidence'] === 0.6 && str_contains((string)$b30Kids[4]['kind_why'], 'اقتراح: lab_cert')
+    && DocumentRepository::kindUnset($b30Kids[4]) && DocumentRepository::sectionKindLabel($b30Kids[4]) === DocumentRepository::KIND_UNSET_LABEL
+    && DocumentRepository::suggestedKind($b30Kids[4]) === 'lab_cert' && count($b30Files) === 9 && $b30KidOcr === 9
+    && array_unique(array_column($b30Kids, 'parse_status')) === ['ocr_done'] && $b30Kids[2]['parse_summary'] === 'قسم من الحزمة #' . $b30Parent . ' (ص3)'
+    && preg_match_all('/^--- PAGE \d+/m', $b30Txt3) === 1 && str_contains($b30Txt3, '--- PAGE 1') && preg_match_all('/' . OcrService::SKETCH_LABEL_RE . '/', $b30Txt3) === 5
+    && is_array($b30Vd) && $b30Vd['doc_type'] === 'sketch' && $b30Vd['parse_status'] === 'ocr_done'
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30VDoc}")->fetchColumn() === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.split'")->fetchColumn() === 1,
+    'B30-2: the uploaded bundle → 9 child documents (form155 / materials_list / sketch / lab_cert / other / permit / checklist / photos / other, pages 1..9, «<name> ص<n>.pdf», each its own 1-page PDF and its own reading of its page only), the bundle «split» / other «حزمة اتقسمت لـ 9 أقسام», one audit document.split; the vector drawing stays one sketch document, no child ('
+    . json_encode([$b30P['parse_status'] ?? null, array_column($b30Kids, 'doc_type'), $b30KidOcr, $b30Vd['doc_type'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// readers: never the bundle, only the reader kinds
+$b30Fed = static fn(): array => array_values(array_unique(array_map('intval', array_column($b30Ocr->listByOrder($b30A), 'document_id'))));
+$b30KidId = array_map('intval', array_column($b30Kids, 'id'));
+$b30Fed0 = $b30Fed();
+sort($b30Fed0);
+$b30Exp = [$b30KidId[1], $b30KidId[2], $b30KidId[3], $b30VDoc];
+sort($b30Exp);
+assertTrue($b30Fed0 === $b30Exp, 'B30-2: OcrService::listByOrder reads the vector drawing and the materials_list / sketch / lab_cert sections only — never the split bundle, never a form155 / permit / checklist / photos / undecided section (' . json_encode([$b30Fed0, $b30Exp]) . ')');
+
+// B30-3: the employee picks a kind (audit from → to; the section starts / stops feeding); refused on a non-section
+$b30Ev0 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.kind_changed'")->fetchColumn();
+$b30Ch = $b30Intake->changeSectionKind($b30A, $b30KidId[4], 'lab_cert', $b30Admin, 'admin');
+$b30Fed1 = $b30Fed();
+$b30Ch2 = $b30Intake->changeSectionKind($b30A, $b30KidId[1], 'permit', $b30Admin, 'admin');
+$b30Fed2 = $b30Fed();
+$b30K4 = $b30Docs->findById($b30A, $b30KidId[4]);
+$b30Ev = $pdo->query("SELECT before_json, after_json, actor_id FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.kind_changed' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$b30EvB = json_decode((string)($b30Ev[0]['before_json'] ?? ''), true);
+$b30EvA = json_decode((string)($b30Ev[0]['after_json'] ?? ''), true);
+$b30NoParent = $b30Intake->changeSectionKind($b30A, $b30Parent, 'sketch', $b30Admin, 'admin');
+$b30NoKind = $b30Intake->changeSectionKind($b30A, $b30KidId[0], 'sap_excel', $b30Admin, 'admin');
+assertTrue($b30Ch['ok'] && $b30Ch2['ok'] && is_array($b30K4) && $b30K4['doc_type'] === 'lab_cert' && (float)$b30K4['kind_confidence'] === 1.0
+    && $b30K4['kind_why'] === DocumentRepository::KIND_BY_EMPLOYEE && !DocumentRepository::kindUnset($b30K4) && DocumentRepository::sectionKindLabel($b30K4) === 'شهادة مختبر'
+    && $b30Ev0 === 0 && count($b30Ev) === 2 && ($b30EvB['doc_type'] ?? '') === 'other' && ($b30EvA['doc_type'] ?? '') === 'lab_cert' && (int)$b30Ev[0]['actor_id'] === $b30Admin
+    && in_array($b30KidId[4], $b30Fed1, true) && !in_array($b30KidId[4], $b30Fed0, true) && !in_array($b30KidId[1], $b30Fed2, true) && in_array($b30KidId[1], $b30Fed1, true)
+    && !$b30NoParent['ok'] && !$b30NoKind['ok'] && $b30Docs->findById($b30A, $b30Parent)['doc_type'] === 'other',
+    'B30-3: «حدّد النوع» p5 → شهادة مختبر (confidence 1.00, «اختيار الموظف»), one audit document.kind_changed per change (other → lab_cert, who), the section starts feeding; materials_list → permit stops feeding; the bundle itself / an unknown type refused ('
+    . json_encode([$b30Ch, $b30Ev, $b30Fed1, $b30Fed2], JSON_UNESCAPED_UNICODE) . ')');
+$b30Idx = (string)file_get_contents($root . '/public/index.php');
+$b30KindRoute = substr($b30Idx, (int)strpos($b30Idx, "'#^/orders/([0-9]+)/documents/([0-9]+)/(kind|resplit)\$#'"), 1400);
+assertTrue(str_contains($b30KindRoute, "Auth::requirePermission('orders.edit')") && str_contains($b30KindRoute, '$requirePostCsrf(')
+    && str_contains($b30KindRoute, "=== 'approved'") && str_contains($b30KindRoute, '$intakeSvc->changeSectionKind(') && str_contains($b30KindRoute, '$intakeSvc->resplit('),
+    'B30-3: POST /orders/{id}/documents/{docId}/kind and /resplit = orders.edit + CSRF, refused on an approved (locked) order');
+
+// B30-4: «أعد التقسيم» — refused while the bundle has sections; after they are deleted it splits again from the STORED reading
+$b30Cand0 = $b30Intake->resplitCandidates($b30A);
+$b30Re0 = $b30Intake->resplit($b30A, $b30Parent, $b30Admin, 'admin');
+$b30OcrN = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_ocr_results WHERE document_id = {$b30Parent}")->fetchColumn();
+$b30OcrN0 = $b30OcrN();
+$b30Ocr0 = (string)$pdo->query("SELECT CONCAT(id, '|', MD5(extracted_text)) FROM wo_ocr_results WHERE document_id = {$b30Parent} ORDER BY id DESC LIMIT 1")->fetchColumn();
+foreach ($b30KidId as $k) {
+    $b30Docs->delete($b30A, $k, $b30Admin, 'اختبار B30 إعادة التقسيم');
+}
+$b30Cand1 = $b30Intake->resplitCandidates($b30A);
+$b30Re1 = $b30Intake->resplit($b30A, $b30Parent, $b30Admin, 'admin');
+$b30Kids2 = $pdo->query("SELECT doc_type FROM wo_documents WHERE parent_doc_id = {$b30Parent} AND deleted_at IS NULL ORDER BY page_from")->fetchAll(PDO::FETCH_COLUMN);
+$b30ReV = $b30Intake->resplit($b30A, $b30VDoc, $b30Admin, 'admin');
+assertTrue(!in_array($b30Parent, $b30Cand0, true) && !$b30Re0['ok'] && in_array($b30Parent, $b30Cand1, true) && in_array($b30VDoc, $b30Cand0, true)
+    && $b30Re1['ok'] && $b30Re1['sections'] === 9 && count($b30Kids2) === 9 && $b30OcrN() === $b30OcrN0
+    && (string)$pdo->query("SELECT CONCAT(id, '|', MD5(extracted_text)) FROM wo_ocr_results WHERE document_id = {$b30Parent} ORDER BY id DESC LIMIT 1")->fetchColumn() === $b30Ocr0
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.resplit' AND JSON_EXTRACT(before_json, '$.document_id') = {$b30Parent}")->fetchColumn() === 1
+    && $b30ReV['ok'] && $b30ReV['children'] === [] && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30VDoc}")->fetchColumn() === 0,
+    'B30-4: «أعد التقسيم» refused on a bundle with sections; with its sections deleted it is offered again and splits from the stored reading (no new OCR row, the reading unchanged), audit document.resplit; the vector drawing = one section, no child ('
+    . json_encode([$b30Re0, $b30Re1['sections'] ?? null, $b30ReV['message'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// the bundle deleted → its sections go with it (soft)
+$b30Docs->delete($b30A, $b30Parent, $b30Admin, 'اختبار B30');
+assertTrue((int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30Parent} AND deleted_at IS NULL")->fetchColumn() === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30Parent} AND deleted_at IS NOT NULL")->fetchColumn() === 18,
+    'B30-4: deleting the bundle soft-deletes its sections (kept, deleted_at set)');
+
+// B30-5: the documents tab nests the sections (Arabic kinds; confidence / reason only in «تفاصيل فنية»); readiness slots
+$b30Tab = (string)file_get_contents($root . '/templates/orders/tabs/documents.php');
+assertTrue(str_contains($b30Tab, 'DocumentRepository::sectionKindLabel($doc)') && str_contains($b30Tab, "'/kind'") && str_contains($b30Tab, "'/resplit'")
+    && str_contains($b30Tab, 'Helpers::techDetails([\'ثقة ترتيب الصفحات\'') && str_contains($b30Tab, 'حدّد النوع') && str_contains($b30Tab, 'أعد التقسيم')
+    && DocumentRepository::DOC_TYPES['warehouse'] === 'بيان المستودع' && DocumentRepository::DOC_TYPES['checklist'] === 'قائمة فحص / تدقيق'
+    && DocumentRepository::READER_KINDS === ['sketch', 'materials_list', 'warehouse', 'lab_cert'] && DocumentRepository::KIND_ACCEPT === 0.70,
+    'B30-5: the documents tab lists the sections under the bundle by Arabic kind name, «حدّد النوع» / «أعد التقسيم» forms, confidence and reason inside «تفاصيل فنية» only');
+
+// B30-6 (B «ليه مفيش بنود»): no-cable trench rows → the cables line + the excavation table link; no rows → the sketch line;
+// an order with lines → nothing; plain Arabic, no rule code in any text
+$b30B = $b30Woc->create(['wo_number' => $b30Nums[1], 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار B30 بلا كابلات'], $b30Admin);
+$b30C = $b30Woc->create(['wo_number' => $b30Nums[2], 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار B30 فاضي'], $b30Admin);
+$pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type)
+    VALUES (:wo, 'إسفلتي رئيسي / فرعي', 'عادية', 0, 0, 20, 0, 0, 0, '306020003')")->execute([':wo' => $b30B]);
+$b30WB = $b30Prep->whyEmpty($b30B);
+$b30WC = $b30Prep->whyEmpty($b30C);
+$b30WFull = (int)$pdo->query("SELECT work_order_id FROM wo_boq_items GROUP BY work_order_id ORDER BY work_order_id LIMIT 1")->fetchColumn();
+$b30WAll = array_merge($b30WB, $b30WC);
+$b30Codes = array_filter($b30WAll, static fn(array $l): bool => preg_match('/\b[A-Z]{1,2}-\d{2}\b/', $l['text'] . ' ' . $l['link_label']) === 1);
+assertTrue(($b30WB[0]['text'] ?? '') === 'صفوف الحفر من غير عدد كابلات: أدخل العدد في جدول الحفر أو ارفع بيان التمديد'
+    && $b30WB[0]['link'] === '/orders/' . $b30B . '?tab=quantities&edit=1#rn061-excavation-table' && $b30WB[0]['link_label'] === 'افتح جدول الحفر'
+    && !in_array('مفيش كروكي فيه أطوال الحفر: ارفع الكروكي', array_column($b30WB, 'text'), true)
+    && in_array('مفيش كروكي فيه أطوال الحفر: ارفع الكروكي', array_column($b30WC, 'text'), true) && !in_array($b30WB[0]['text'], array_column($b30WC, 'text'), true)
+    && in_array('/orders/' . $b30C . '?tab=documents', array_column($b30WC, 'link'), true)
+    && $b30WFull > 0 && $b30Prep->whyEmpty($b30WFull) === [] && $b30Codes === []
+    && BoqPreparationService::WHY_EMPTY_ACTIONS === ['auto-prepare', 'trench.calculate']
+    && BoqPreparationService::missingSources([], [], []) === array_column(BoqPreparationService::missingSourceReasons([], [], []), 'text'),
+    'B30-6: «ليه مفيش بنود» — a trench row without cables → «صفوف الحفر من غير عدد كابلات …» + «افتح جدول الحفر» (#rn061-excavation-table); no row → «مفيش كروكي …» → documents; an order with lines → no card; no rule code in the texts ('
+    . json_encode([$b30WB, $b30WC], JSON_UNESCAPED_UNICODE) . ')');
+$b30Prev = (string)file_get_contents($root . '/templates/orders/change_preview.php');
+assertTrue(str_contains($b30Prev, 'ليه مفيش بنود') && str_contains($b30Prev, 'data-why-empty') && str_contains($b30Prev, 'Helpers::techDetails([\'السبب\'')
+    && str_contains($b30Idx, '$prepService->whyEmpty($orderId)') && str_contains($b30Idx, "'whyEmpty'    => \$whyEmpty ?? \$whyEmptyOf(\$tok === null)")
+    && str_contains($b30Idx, "isset(\$opts['on_noop']) && \$whyEmpty === []"),
+    'B30-6: the preview of a no-op build action on an empty BOQ shows the card (computed by the route, codes only in «تفاصيل فنية»); a no-op upload / intake shows it instead of redirecting');
+
+// B30-7 (087): a re-run changes nothing; no document of another order is a section / split / of a new kind
+$b30Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+$b30M = static function (string $mode) use ($phpBin, $root): array {
+    $out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/087_b30_bundle_sections.php') . ' ' . $mode . ' 2>&1', $out, $code);
+    return [$code, implode(' ', $out)];
+};
+$b30Clean();
+$b30Sig1 = $b30DocSig();
+$b30Ck0 = $pdo->query('CHECKSUM TABLE wo_documents, work_orders, wo_boq_items')->fetchAll(PDO::FETCH_ASSOC);
+$b30Dry = $b30M('--dry-run');
+$b30App = $b30M('--apply');
+$b30Ck1 = $pdo->query('CHECKSUM TABLE wo_documents, work_orders, wo_boq_items')->fetchAll(PDO::FETCH_ASSOC);
+assertTrue($b30Sig1 === $b30Sig0 && $b30Dry[0] === 0 && str_contains($b30Dry[1], "DRY-RUN MIGRATION 087 on DB={$b30Db}: state=already changed=0")
+    && $b30App[0] === 0 && str_contains($b30App[1], "APPLIED MIGRATION 087 on DB={$b30Db}: state=already changed=0") && str_contains($b30App[1], 'docs_changed=0 changed_orders=0')
+    && $b30Ck0 === $b30Ck1
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id IS NOT NULL OR parse_status = 'split' OR doc_type IN ('warehouse', 'lab_cert', 'permit', 'photos', 'form155', 'checklist')")->fetchColumn() === 0,
+    'B30-7 (087): schema only — a re-run (--dry-run, --apply) = state=already changed=0 docs_changed=0 changed_orders=0, CHECKSUM unchanged; every other document keeps parent_doc_id NULL, no split, no new kind (' . json_encode([$b30Dry, $b30App], JSON_UNESCAPED_UNICODE) . ')');
+foreach (glob($b30Tmp . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+    @unlink($f);
+}
+@rmdir($b30Tmp);
+// @@SUITE-B30-END
+echo "PASS [Suite B30 - bundle PDF split into typed sections (migration 087) + «ليه مفيش بنود»]: page kinds / 0.7 threshold / continuation, vector drawing unsplit, 9 child documents each with its own reading, readers fed by reader kinds only, «حدّد النوع» with audit, «أعد التقسيم» from the stored reading, sections deleted with the bundle, why-empty card, 087 changes 0 rows\n";
 echo "=== ALL 50 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
