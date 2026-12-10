@@ -1572,7 +1572,7 @@ input[type="file"].input::file-selector-button {
 .tf-seg.is-target td { outline: 2px solid var(--brand); outline-offset: -2px; }
 /* «الكتالوج الهندسي الشامل» (owner's page, 2026-12-10): header tiles, the 10-tab bar, panels — local tokens only */
 .hub-head { margin-bottom: 1rem; }
-.hub-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.65rem; margin-bottom: 0.8rem; }
+.hub-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 0.65rem; margin-bottom: 0.8rem; }
 .hub-tile { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.7rem 0.85rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); box-shadow: var(--shadow-sm); }
 .hub-tile:hover { border-color: var(--brand-line); text-decoration: none; }
 .hub-tile-label { font-size: 0.78rem; color: var(--text-soft); }
