@@ -1,0 +1,60 @@
+{
+ "order_id": 173,
+ "wo_number": "252107706",
+ "document": "252107706    450 (1).pdf",
+ "document_path": "OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات\\252107706    450 (1).pdf",
+ "owner": "قرار المالك / المنسّق 2026-12-10: بيان الأعمال المنفذة الموقّع (ص3) وحساب الكميات (ص5–6) هما اللي بيحكموا أمر 173",
+ "p3_totals": {
+  "contractor": 3347334.05,
+  "consultant": 401680.08
+ },
+ "old_trench_rows": [233, 234, 235, 236],
+ "p5_rows": [
+  {"row": 1, "street_layer": "إسفلتي مصان", "soil_type": "عاديه", "lv_cables": 0, "mv_cables": 4, "length_m": 1055, "protected_width": 15.5, "use_paver": 1, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 2, "street_layer": "إسفلتي مصان", "soil_type": "عاديه", "lv_cables": 0, "mv_cables": 4, "length_m": 417, "protected_width": 12, "use_paver": 1, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 3, "street_layer": "إسفلتي مصان", "soil_type": "عاديه", "lv_cables": 0, "mv_cables": 4, "length_m": 13, "protected_width": 4, "use_paver": 1, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 4, "street_layer": "إسفلتي مصان", "soil_type": "عاديه", "lv_cables": 0, "mv_cables": 1, "length_m": 240, "protected_width": 4, "use_paver": 1, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 5, "street_layer": "إسفلتي مصان", "soil_type": "عاديه", "lv_cables": 0, "mv_cables": 4, "length_m": 233, "protected_width": 2, "use_paver": 1, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 6, "street_layer": "إسفلتي مصان", "soil_type": "عاديه", "lv_cables": 0, "mv_cables": 1, "length_m": 672, "protected_width": 2, "use_paver": 1, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 8, "street_layer": "ترابي", "soil_type": "باستخدام نواتج الحفريه", "lv_cables": 0, "mv_cables": 6, "length_m": 132, "protected_width": 0, "use_paver": 0, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 9, "street_layer": "ترابي", "soil_type": "باستخدام نواتج الحفريه", "lv_cables": 0, "mv_cables": 4, "length_m": 9.5, "protected_width": 0, "use_paver": 0, "tile_width": 0, "tile_type": "", "curbs": 0},
+  {"row": 10, "street_layer": "بلاط", "soil_type": "باستخدام نواتج الحفريه", "lv_cables": 0, "mv_cables": 4, "length_m": 23, "protected_width": 0, "use_paver": 0, "tile_width": 1.2, "tile_type": "306020003", "curbs": 0},
+  {"row": 12, "street_layer": "بلاط", "soil_type": "باستخدام نواتج الحفريه", "lv_cables": 0, "mv_cables": 1, "length_m": 19, "protected_width": 0, "use_paver": 0, "tile_width": 0.4, "tile_type": "306020003", "curbs": 0}
+ ],
+ "p5_boxes": [
+  {"row": 1, "street_layer": "إسفلتي مصان", "soil_type": "عاديه", "box_type": "HT", "depth_m": 0.8, "width_m": 1.5, "length_m": 8.5, "paved_width": 4, "paved_length": 8.5, "paved_total": 21.25}
+ ],
+ "p3_lines": [
+  {"sn": 1, "item_code": "301010213", "quantity": 912, "contractor_rate": 69, "contractor_amount": 62928.0, "consultant_rate": 8.28, "consultant_amount": 7551.36, "engine": true, "p56": "p5 الحفريات الأسفلتية 301010213 = 912"},
+  {"sn": 2, "item_code": "301010216", "quantity": 1718, "contractor_rate": 133, "contractor_amount": 228494.0, "consultant_rate": 15.96, "consultant_amount": 27419.28, "engine": true, "p56": "p5 301010216 = 1718"},
+  {"sn": 3, "item_code": "301010201", "quantity": 19, "contractor_rate": 46, "contractor_amount": 874.0, "consultant_rate": 5.52, "consultant_amount": 104.88, "engine": true, "p56": "p5 الحفريات الترابية 301010201 = 19"},
+  {"sn": 4, "item_code": "301010204", "quantity": 164.5, "contractor_rate": 93, "contractor_amount": 15298.5, "consultant_rate": 11.16, "consultant_amount": 1835.82, "engine": true, "p56": "p5 301010204 = 164.5"},
+  {"sn": 5, "item_code": "306010001", "quantity": 2439.15, "contractor_rate": 114, "contractor_amount": 278063.1, "consultant_rate": 13.68, "consultant_amount": 33367.57, "engine": true, "p56": "p5 بنود الإعادة 306010001 = 2439.15"},
+  {"sn": 6, "item_code": "306010004", "quantity": 21773.35, "contractor_rate": 86, "contractor_amount": 1872508.1, "consultant_rate": 10.32, "consultant_amount": 224700.97, "engine": true, "p56": "p5 306010004 = 21773.35"},
+  {"sn": 7, "item_code": "306010003", "quantity": 343.6, "contractor_rate": 24, "contractor_amount": 8246.4, "consultant_rate": 2.88, "consultant_amount": 989.57, "engine": true, "p56": "p5 306010003 = 343.60"},
+  {"sn": 8, "item_code": "301010304", "quantity": 10.2, "contractor_rate": 158, "contractor_amount": 1611.6, "consultant_rate": 18.96, "consultant_amount": 193.39, "engine": true, "p56": "p5 حفريات إضافية 301010304 = 10.20"},
+  {"sn": 9, "item_code": "301010301", "quantity": 63.36, "contractor_rate": 114, "contractor_amount": 7223.04, "consultant_rate": 13.68, "consultant_amount": 866.76, "engine": true, "p56": "p5 301010301 = 63.36"},
+  {"sn": 10, "item_code": "301010308", "quantity": 3013, "contractor_rate": 0.07, "contractor_amount": 210.91, "consultant_rate": 0.0084, "consultant_amount": 25.31, "engine": true, "p56": "p5 301010308 = 3013.00"},
+  {"sn": 11, "item_code": "306020003", "quantity": 35.2, "contractor_rate": 77, "contractor_amount": 2710.4, "consultant_rate": 9.24, "consultant_amount": 325.25, "engine": true, "p56": "p6 إعادة البلاط 306020003 = 35.20"},
+  {"sn": 12, "item_code": "302010002", "quantity": 129, "contractor_rate": 53, "contractor_amount": 6837.0, "consultant_rate": 6.36, "consultant_amount": 820.44, "engine": false, "p56": "p6 مواسير التقاطعات 302010002 = 129"},
+  {"sn": 13, "item_code": "302020003", "quantity": 235, "contractor_rate": 2778, "contractor_amount": 652830.0, "consultant_rate": 333.36, "consultant_amount": 78339.6, "engine": false, "p56": "p6 الحفر الأفقي 302020003 = 235"},
+  {"sn": 14, "item_code": "304010202", "quantity": 13262, "contractor_rate": 11, "contractor_amount": 145882.0, "consultant_rate": 1.32, "consultant_amount": 17505.84, "engine": false, "p56": "p6 التمديد 304010202 = 13262"},
+  {"sn": 15, "item_code": "305020102", "quantity": 27, "contractor_rate": 825, "contractor_amount": 22275.0, "consultant_rate": 99, "consultant_amount": 2673.0, "engine": false, "p56": "p6 اللحامات 305020102 = 27"},
+  {"sn": 16, "item_code": "305020402", "quantity": 7, "contractor_rate": 704, "contractor_amount": 4928.0, "consultant_rate": 84.48, "consultant_amount": 591.36, "engine": false, "p56": "p6 النهايات 305020402 = 7"},
+  {"sn": 17, "item_code": "311000016", "quantity": 6, "contractor_rate": 2939, "contractor_amount": 17634.0, "consultant_rate": 352.68, "consultant_amount": 2116.08, "engine": false, "p56": "ص3 بس (ص6 ما بتحسبش الاختبارات)"},
+  {"sn": 18, "item_code": "311000018", "quantity": 6, "contractor_rate": 3130, "contractor_amount": 18780.0, "consultant_rate": 375.6, "consultant_amount": 2253.6, "engine": false, "p56": "ص3 بس (ص6 ما بتحسبش الاختبارات)"}
+ ],
+ "archive_lines": {
+  "3400": {"item_code": "306010004", "quantity": 16739.4, "reason": "خط 3400: كشط 16,739.4 م² من عرض مصان 5 م بدون مصدر (القارئ قرا «15.5M» كـ «5M» — docs/auto_lines_audit_2026-12-10.md)؛ البيان الموقّع ص3 S/N 6 = 21,773.35 من جدول المقاطع ص5 (العروض 15.5 / 12 / 4 / 4 / 2 / 2 + مربع اللحام) والمحرك هو اللي بيحسبها"},
+  "3404": {"item_code": "306020012", "quantity": 0.8, "reason": "حساب الكميات ص6: 306020012 = 0.00، ومش في البيان الموقّع ص3"},
+  "3405": {"item_code": "306020002", "quantity": 4.8, "reason": "حساب الكميات ص6: 306020002 = 0.00، ومش في البيان الموقّع ص3"},
+  "1134": {"item_code": "307010005", "quantity": 39, "reason": "M-1"},
+  "1136": {"item_code": "307020001", "quantity": 10, "reason": "M-1"},
+  "1139": {"item_code": "307020002", "quantity": 1, "reason": "M-1"},
+  "1140": {"item_code": "307030001", "quantity": 1, "reason": "M-1"},
+  "1135": {"item_code": "307040001", "quantity": 10, "reason": "M-1"},
+  "1137": {"item_code": "307040002", "quantity": 6, "reason": "M-1"},
+  "1138": {"item_code": "307040003", "quantity": 6, "reason": "M-1"}
+ },
+ "lab_reason": "مفيش شهادة مختبر في الحزمة — قاعدة المالك: كمية المعمل من الشهادة بس (البيان الموقّع ص3 ما فيهوش مختبر؛ M-1، المنسّق 2026-12-10)"
+}

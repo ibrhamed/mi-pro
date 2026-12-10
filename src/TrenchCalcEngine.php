@@ -111,6 +111,107 @@ final class TrenchCalcEngine
     }
 
     /**
+     * The order's joint boxes («مربع اللحام», table wo_trench_boxes, migration 074), [] when the table is not there yet
+     * (a database before 074 computes as before). A TEMPORARY table of the same name (074 --dry-run) is seen too.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listTrenchBoxes(int $workOrderId): array
+    {
+        try {
+            $stmt = $this->pdo->prepare('SELECT * FROM wo_trench_boxes WHERE work_order_id = :id ORDER BY id ASC');
+            $stmt->execute([':id' => $workOrderId]);
+            return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? null) === 1146) { // table does not exist
+                return [];
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Joint box depth by type, the official 2021 model «2021_نموذج حساب الكميات نسخة 2025.xlsx» Sheet1!E35:E37
+     * =IF(C="(LT)مربع",0.65,IF(C="(HT)مربع",0.8,"")).
+     */
+    public static function boxDepth(string $boxType): float
+    {
+        return match (strtoupper(trim($boxType))) {
+            'HT' => 0.80,
+            'LT' => 0.65,
+            default => 0.0,
+        };
+    }
+
+    /**
+     * The quantities of the joint boxes («ابعاد مربع اللحام», the official 2021 model Sheet1 rows 33–37, the same section on
+     * the order's own «حساب كميات العقد الموحد» p1): per box (street A, soil B, type C → depth E, width G, length I, paved
+     * width K, paved length M) —
+     *  - cubic excavation (O48 / O49 / O50) E × G × I: 301010304 on «إسفلتي رئيسي / فرعي» + «عاديه» and on «إسفلتي مصان» +
+     *    «عاديه» with K × M > 0; 301010301 on «ترابي» + «باستخدام نواتج الحفريه»; 301010302 on «إسفلتي ممرات» + backfill;
+     *  - re-asphalt 306010001 (F48 / BG35) G × I on main / sub + «عاديه» and on «مصان» + «عاديه» with K, M > 0;
+     *  - milling of a «مصان» box (F49 / BJ35) max(0, K × M − G × I) — 306010004 (2021) / 306010005 (2026), as R-07 rows;
+     *  - alley re-asphalt 306020008 (F51) G × I on an alley box + backfill (2021 only, as the trench rows).
+     * Contributors are keyed −box id (never a trench row id).
+     *
+     * @param list<array<string, mixed>> $boxes
+     * @param array<string, array{qty:float, rules:list<string>, formulas:list<string>, contributors:array<int, float>}> $acc
+     * @return array<string, array{qty:float, rules:list<string>, formulas:list<string>, contributors:array<int, float>}>
+     */
+    public static function accumulateBoxes(array $boxes, int $priceYear, array $acc = []): array
+    {
+        foreach ($boxes as $n => $b) {
+            $bid = -1 * (int)($b['id'] ?? ($n + 1));
+            $layer = (string)($b['street_layer'] ?? '');
+            $soil = (string)($b['soil_type'] ?? '');
+            $e = self::boxDepth((string)($b['box_type'] ?? ''));
+            $g = (float)($b['width_m'] ?? 0);
+            $i = (float)($b['length_m'] ?? 0);
+            $k = (float)($b['paved_width'] ?? 0);
+            $m = (float)($b['paved_length'] ?? 0);
+            if ($e <= 0 || $g <= 0 || $i <= 0) {
+                continue;
+            }
+            $tag = 'مربع لحام ' . ($n + 1);
+            $push = static function (string $code, float $qty, string $rule, string $formula) use (&$acc, $bid): void {
+                if ($qty <= 0) {
+                    return;
+                }
+                if (!isset($acc[$code])) {
+                    $acc[$code] = ['qty' => 0.0, 'rules' => [], 'formulas' => [], 'contributors' => []];
+                }
+                $acc[$code]['qty'] = round($acc[$code]['qty'] + $qty, 3);
+                if (!in_array($rule, $acc[$code]['rules'], true)) {
+                    $acc[$code]['rules'][] = $rule;
+                }
+                $acc[$code]['formulas'][] = $formula;
+                $acc[$code]['contributors'][$bid] = round(($acc[$code]['contributors'][$bid] ?? 0.0) + $qty, 3);
+            };
+            $vol = round($e * $g * $i, 3);
+            $area = round($g * $i, 2);
+            $normal = $soil === 'عاديه';
+            $backfill = self::isBackfillSoil($soil);
+            if ($layer === 'إسفلتي رئيسي / فرعي' && $normal) {
+                $push('301010304', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
+                $push('306010001', $area, 'R-06', "R-06 · {$tag}: إعادة سفلتة {$g} × {$i} = {$area} م2");
+            } elseif ($layer === 'إسفلتي مصان' && $normal && $k > 0 && $m > 0) {
+                $push('301010304', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
+                $push('306010001', $area, 'R-06', "R-06 · {$tag}: إعادة سفلتة {$g} × {$i} = {$area} م2");
+                $mill = round(max(0.0, $k * $m - $g * $i), 2);
+                $push($priceYear === 2021 ? '306010004' : '306010005', $mill, 'R-07', "R-07 · {$tag}: كشط مصان ({$k} × {$m}) − ({$g} × {$i}) = {$mill} م2");
+            } elseif ($layer === 'ترابي' && $backfill) {
+                $push('301010301', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
+            } elseif ($layer === 'إسفلتي ممرات' && $backfill) {
+                $push('301010302', $vol, 'R-05', "R-05 · {$tag}: حفر تكعيبي {$e} × {$g} × {$i} = {$vol} م3");
+                if ($priceYear === 2021) {
+                    $push('306020008', $area, 'R-06', "R-06 · {$tag}: إعادة إسفلت ممرات {$g} × {$i} = {$area} م2");
+                }
+            }
+        }
+        return $acc;
+    }
+
+    /**
      * The order's trench rows that count in the quantities: every row except those excluded from the calculation
      * (calc_excluded = 1, migration 015 — e.g. an imported segment of a duplicate group until the user includes it).
      * Keys = position in the full trench table (calcRows), so «صف N» in the formulas still matches the table.
@@ -1217,7 +1318,7 @@ final class TrenchCalcEngine
         $priceYear = CatalogRepository::detectPriceYear($order);
 
         // Quantities per SEC item code with exact formula lines and the trench rows each one comes from
-        $acc = self::accumulate($rows, $priceYear);
+        $acc = self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate($rows, $priceYear));
 
         // Replace ONLY the rows this engine generated (source_ref «توليد آلي بقواعد الحفريات …»), each archived first.
         // Other source='rules' rows — human-confirmed smart suggestions («مقترح ذكي مؤكد بشرياً …»), scenario templates —
@@ -1517,7 +1618,7 @@ final class TrenchCalcEngine
                 $rowsById[(int)$r['id']] = $r;
             }
             $ownerRemoved = $this->ownerRemovedItems($workOrderId, $rowsById); // decision D-173: not planned again
-            foreach (self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear) as $code => $info) {
+            foreach (self::accumulateBoxes($this->listTrenchBoxes($workOrderId), $priceYear, self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear)) as $code => $info) {
                 $resolved = $pricing->resolveItemForOrder((string)$code, $order, "بند عقد موحد {$code}", 'M');
                 if (isset($ownerRemoved[(string)$resolved['target_code']])) {
                     continue;
