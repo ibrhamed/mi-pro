@@ -197,162 +197,6 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
         <?php endif; ?>
 
         <!-- =============================================================== -->
-        <!-- البطاقة (أ): أعداد من المخطط والكميات الناتجة (RN-040 §2.3-أ)   -->
-        <!-- =============================================================== -->
-        <section class="sub-card rn040-card">
-            <div class="section-toolbar" style="margin-bottom:0.65rem;">
-                <div>
-                    <h2 class="card-title">أعداد من المخطط والكميات الناتجة</h2>
-                    <span class="form-hint">الأعداد المقروءة من المحرك مع مصدرها ومستوى الثقة — عدّل أي رقم واضغط «صحّح وأعد الحساب».</span>
-                </div>
-            </div>
-
-            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/drawing-counts/save')) ?>">
-                <?= Security::csrfField() ?>
-                <div class="table-wrap">
-                    <table class="table rn040-compact-table">
-                        <thead>
-                            <tr>
-                                <th>العنصر</th>
-                                <th style="width:96px;">العدد</th>
-                                <th>المصدر والثقة</th>
-                                <th style="width:120px;">القاعدة</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($drawingRows as $dr): ?>
-                                <tr>
-                                    <td><strong><?= Security::e($dr['label']) ?></strong></td>
-                                    <td>
-                                        <input class="input input-compact num"
-                                               type="text"
-                                               inputmode="decimal"
-                                               name="<?= Security::e($dr['name']) ?>"
-                                               value="<?= Security::e($dr['val']) ?>"
-                                               placeholder="—"
-                                               dir="ltr"
-                                               style="width:76px;"
-                                               <?= $isLocked ? 'readonly' : '' ?>>
-                                    </td>
-                                    <td>
-                                        <span class="conf-pill conf-<?= strtolower($dr['tier']) ?>"><?= Security::e($dr['tier']) ?></span>
-                                        <span class="form-hint"><?= Security::e($dr['src']) ?></span>
-                                    </td>
-                                    <td><span class="code"><?= Security::e($dr['rule']) ?></span></td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-
-                <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                    <div style="display:flex; justify-content:flex-end; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-top:0.65rem;">
-                        <!-- قاعدة 2026-12-08 (أمر 172): حفظ أصفار فوق أعداد أو بنود موجودة بيترفض من غير التأكيد ده -->
-                        <label class="form-hint" style="display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer;">
-                            <input type="checkbox" name="<?= Security::e(TrenchCalcEngine::CONFIRM_ZERO_FIELD) ?>" value="1">
-                            <?= Security::e(TrenchCalcEngine::CONFIRM_ZERO_LABEL) ?>
-                        </label>
-                        <button type="submit" class="btn btn-primary btn-sm">صحّح وأعد الحساب</button>
-                    </div>
-                <?php endif; ?>
-            </form>
-
-            <!-- قيم المحرك فقط (بلا أي حساب داخل القالب — RN-040 v2) -->
-            <div class="rn040-derived">
-                <div class="rn040-derived-title">مخرجات المحرك والمقارنات</div>
-                <ul class="rn040-eq-list">
-                    <?php if ($allowTotalM > 0): ?>
-                        <li>
-                            <span class="conf-pill conf-b">B</span>
-                            <strong>كشف السماحات من المحرك (K-08 — بلا رقم بند):</strong>
-                            وصلات LV: <span class="num"><?= Security::e((string)($cableAllowances['lv_joints'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['lv_ends_m'] ?? 0), 1)) ?>م</span>)
-                            · لحامات SP: <span class="num"><?= Security::e((string)($cableAllowances['sp_count'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['sp_m'] ?? 0), 1)) ?>م</span>)
-                            · نهايات 500: <span class="num"><?= Security::e((string)($cableAllowances['mv_500_ends'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['mv_ends_m'] ?? 0), 1)) ?>م</span>)
-                            ← الإجمالي: <strong class="num"><?= Security::e(number_format($allowTotalM, 1)) ?>م</strong>
-                        </li>
-                    <?php else: ?>
-                        <li>
-                            <span class="conf-pill conf-c">C</span>
-                            <span class="form-hint">لم تُحسب سماحات كابلات بعد (بانتظار استيراد المخطط أو بنود الوصلات).</span>
-                        </li>
-                    <?php endif; ?>
-                    <!-- RN-020 / 1.11 #17: سماح مغذي LV ثابت بقاعدة المالك — عرض بس، من غير خانة إدخال لكل أمر -->
-                    <li>
-                        <span class="conf-pill conf-a">A</span>
-                        <span class="form-hint">
-                            سماح مغذي LV = <strong class="num"><?= Security::e(number_format((float)($cableAllowances['rates']['lv_feeder_m'] ?? \MiPro\SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M), 2)) ?> م</strong> لكل وصلة (2.5 م لكل طرف) — بقاعدة العقد المعتمدة، تلقائي ولا يُدخل لكل أمر.
-                        </span>
-                    </li>
-                    <?php if ($olapLabor !== null): ?>
-                        <li>
-                            <span class="conf-pill conf-a">A</span>
-                            <strong>مقارنة أولاب (OLAP):</strong>
-                            أجور أولاب المسجّلة: <span class="num"><?= Security::e(number_format($olapLabor, 2)) ?> ر.س</span>
-                            · إجمالي المقايسة الحالي: <span class="num"><?= Security::e(number_format($contractorTot, 2)) ?> ر.س</span>
-                        </li>
-                    <?php endif; ?>
-                    <?php if ($returnMatSuggestions !== [] || $discrepancies !== []): ?>
-                        <li>
-                            <span class="conf-pill conf-b">B</span>
-                            <strong>تسوية المواد والكميات بعد UDS:</strong>
-                            <?php if ($returnMatSuggestions !== []): ?>
-                                <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=materials')) ?>"><?= Security::e(count($returnMatSuggestions)) ?> مرتجع مستودع مقترح ↗</a>
-                            <?php endif; ?>
-                            <?php if ($discrepancies !== []): ?>
-                                · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=quantities')) ?>"><?= Security::e(count($discrepancies)) ?> اختلاف حصر مقابل المقايسة ↗</a>
-                            <?php endif; ?>
-                        </li>
-                    <?php endif; ?>
-                </ul>
-            </div>
-
-            <!-- اختلافات الحصر مقابل المقايسة + «اعتماد كمية الحصر» (POST discrepancies/apply-calc) — مطوية، 0 أزرار ظاهرة -->
-            <?php if ($discrepancies !== []): ?>
-                <details class="rn040-fold" id="rn040-discrepancies">
-                    <summary>اختلافات «حصر الكميات» مقابل «بيان الأعمال» (<span class="num"><?= Security::e(count($discrepancies)) ?></span>) — اضغط لاعتماد كمية الحصر</summary>
-                    <div class="table-wrap" style="margin-top:0.55rem;">
-                        <table class="table rn040-compact-table">
-                            <thead><tr><th>البند</th><th>الوصف</th><th>كمية الحصر</th><th>كمية المقايسة</th><th>الفرق</th><th>قرار الحسم</th></tr></thead>
-                            <tbody>
-                                <?php foreach ($discrepancies as $dc): ?>
-                                    <tr>
-                                        <td><span class="code"><?= Security::e((string)$dc['item_code']) ?></span></td>
-                                        <td><?= Security::e((string)$dc['description']) ?></td>
-                                        <td class="num"><strong><?= Security::e((string)$dc['calc_qty']) ?></strong></td>
-                                        <td class="num"><?= Security::e((string)$dc['boq_qty']) ?></td>
-                                        <td class="num"><span class="badge badge-review"><?= Security::e((string)$dc['diff']) ?></span></td>
-                                        <td>
-                                            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
-                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/discrepancies/apply-calc')) ?>" style="margin:0;">
-                                                    <?= Security::csrfField() ?>
-                                                    <input type="hidden" name="item_code" value="<?= Security::e((string)$dc['item_code']) ?>">
-                                                    <input type="hidden" name="target_qty" value="<?= Security::e((string)$dc['calc_qty']) ?>">
-                                                    <?php if (count($dc['boq_rows'] ?? []) > 1): ?>
-                                                        <select name="boq_item_id" required class="form-control" style="max-width:220px;margin-bottom:4px;" aria-label="الصف اللي هتتعدّل كميته">
-                                                            <option value="">اختار الصف (البند في <?= count($dc['boq_rows']) ?> صفوف)</option>
-                                                            <?php foreach ($dc['boq_rows'] as $br): ?>
-                                                                <option value="<?= (int)$br['id'] ?>">#<?= (int)$br['id'] ?> — كمية <?= Security::e((string)$br['quantity']) ?></option>
-                                                            <?php endforeach; ?>
-                                                        </select>
-                                                    <?php else: ?>
-                                                        <input type="hidden" name="boq_item_id" value="<?= Security::e((string)($dc['boq_item_id'] ?? '')) ?>">
-                                                    <?php endif; ?>
-                                                    <button type="submit" class="btn btn-secondary btn-sm">اعتماد كمية الحصر</button>
-                                                </form>
-                                            <?php else: ?>
-                                                <span class="form-hint">—</span>
-                                            <?php endif; ?>
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                </details>
-            <?php endif; ?>
-        </section>
-
-        <!-- =============================================================== -->
         <!-- البطاقة (ب): التنبيهات والقرارات (مانع أولاً ثم تنبيه + أسئلة)  -->
         <!-- =============================================================== -->
         <section class="sub-card rn040-card">
@@ -647,6 +491,170 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                 </p>
             <?php endif; ?>
         </section>
+
+        <!-- «أدوات المخطط والكميات» (order wizard 2026-12-10, step 4 frame-first): the drawing-count inputs + «صحّح وأعد الحساب»,
+             the engine outputs and the حصر ↔ بيان الأعمال differences — closed; content unchanged -->
+        <details class="wz-drawer no-print" id="review-tools" data-fold="review-tools">
+            <summary class="wz-drawer-sum">أدوات المخطط والكميات <span class="form-hint">(أعداد المخطط وتصحيحها، مخرجات المحرك، اختلافات الحصر)</span></summary>
+            <div class="wz-drawer-body">
+        <!-- =============================================================== -->
+        <!-- البطاقة (أ): أعداد من المخطط والكميات الناتجة (RN-040 §2.3-أ)   -->
+        <!-- =============================================================== -->
+        <section class="sub-card rn040-card">
+            <div class="section-toolbar" style="margin-bottom:0.65rem;">
+                <div>
+                    <h2 class="card-title">أعداد من المخطط والكميات الناتجة</h2>
+                    <span class="form-hint">الأعداد المقروءة من المحرك مع مصدرها ومستوى الثقة — عدّل أي رقم واضغط «صحّح وأعد الحساب».</span>
+                </div>
+            </div>
+
+            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/drawing-counts/save')) ?>">
+                <?= Security::csrfField() ?>
+                <div class="table-wrap">
+                    <table class="table rn040-compact-table">
+                        <thead>
+                            <tr>
+                                <th>العنصر</th>
+                                <th style="width:96px;">العدد</th>
+                                <th>المصدر والثقة</th>
+                                <th style="width:120px;">القاعدة</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($drawingRows as $dr): ?>
+                                <tr>
+                                    <td><strong><?= Security::e($dr['label']) ?></strong></td>
+                                    <td>
+                                        <input class="input input-compact num"
+                                               type="text"
+                                               inputmode="decimal"
+                                               name="<?= Security::e($dr['name']) ?>"
+                                               value="<?= Security::e($dr['val']) ?>"
+                                               placeholder="—"
+                                               dir="ltr"
+                                               style="width:76px;"
+                                               <?= $isLocked ? 'readonly' : '' ?>>
+                                    </td>
+                                    <td>
+                                        <span class="conf-pill conf-<?= strtolower($dr['tier']) ?>"><?= Security::e($dr['tier']) ?></span>
+                                        <span class="form-hint"><?= Security::e($dr['src']) ?></span>
+                                    </td>
+                                    <td><span class="code"><?= Security::e($dr['rule']) ?></span></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+
+                <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                    <div style="display:flex; justify-content:flex-end; align-items:center; gap:0.75rem; flex-wrap:wrap; margin-top:0.65rem;">
+                        <!-- قاعدة 2026-12-08 (أمر 172): حفظ أصفار فوق أعداد أو بنود موجودة بيترفض من غير التأكيد ده -->
+                        <label class="form-hint" style="display:inline-flex; align-items:center; gap:0.35rem; cursor:pointer;">
+                            <input type="checkbox" name="<?= Security::e(TrenchCalcEngine::CONFIRM_ZERO_FIELD) ?>" value="1">
+                            <?= Security::e(TrenchCalcEngine::CONFIRM_ZERO_LABEL) ?>
+                        </label>
+                        <button type="submit" class="btn btn-primary btn-sm">صحّح وأعد الحساب</button>
+                    </div>
+                <?php endif; ?>
+            </form>
+
+            <!-- قيم المحرك فقط (بلا أي حساب داخل القالب — RN-040 v2) -->
+            <div class="rn040-derived">
+                <div class="rn040-derived-title">مخرجات المحرك والمقارنات</div>
+                <ul class="rn040-eq-list">
+                    <?php if ($allowTotalM > 0): ?>
+                        <li>
+                            <span class="conf-pill conf-b">B</span>
+                            <strong>كشف السماحات من المحرك (K-08 — بلا رقم بند):</strong>
+                            وصلات LV: <span class="num"><?= Security::e((string)($cableAllowances['lv_joints'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['lv_ends_m'] ?? 0), 1)) ?>م</span>)
+                            · لحامات SP: <span class="num"><?= Security::e((string)($cableAllowances['sp_count'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['sp_m'] ?? 0), 1)) ?>م</span>)
+                            · نهايات 500: <span class="num"><?= Security::e((string)($cableAllowances['mv_500_ends'] ?? '—')) ?></span> (<span class="num"><?= Security::e(number_format((float)($cableAllowances['mv_ends_m'] ?? 0), 1)) ?>م</span>)
+                            ← الإجمالي: <strong class="num"><?= Security::e(number_format($allowTotalM, 1)) ?>م</strong>
+                        </li>
+                    <?php else: ?>
+                        <li>
+                            <span class="conf-pill conf-c">C</span>
+                            <span class="form-hint">لم تُحسب سماحات كابلات بعد (بانتظار استيراد المخطط أو بنود الوصلات).</span>
+                        </li>
+                    <?php endif; ?>
+                    <!-- RN-020 / 1.11 #17: سماح مغذي LV ثابت بقاعدة المالك — عرض بس، من غير خانة إدخال لكل أمر -->
+                    <li>
+                        <span class="conf-pill conf-a">A</span>
+                        <span class="form-hint">
+                            سماح مغذي LV = <strong class="num"><?= Security::e(number_format((float)($cableAllowances['rates']['lv_feeder_m'] ?? \MiPro\SmartSuggestionEngine::LV_ALLOWANCE_PER_JOINT_M), 2)) ?> م</strong> لكل وصلة (2.5 م لكل طرف) — بقاعدة العقد المعتمدة، تلقائي ولا يُدخل لكل أمر.
+                        </span>
+                    </li>
+                    <?php if ($olapLabor !== null): ?>
+                        <li>
+                            <span class="conf-pill conf-a">A</span>
+                            <strong>مقارنة أولاب (OLAP):</strong>
+                            أجور أولاب المسجّلة: <span class="num"><?= Security::e(number_format($olapLabor, 2)) ?> ر.س</span>
+                            · إجمالي المقايسة الحالي: <span class="num"><?= Security::e(number_format($contractorTot, 2)) ?> ر.س</span>
+                        </li>
+                    <?php endif; ?>
+                    <?php if ($returnMatSuggestions !== [] || $discrepancies !== []): ?>
+                        <li>
+                            <span class="conf-pill conf-b">B</span>
+                            <strong>تسوية المواد والكميات بعد UDS:</strong>
+                            <?php if ($returnMatSuggestions !== []): ?>
+                                <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=materials')) ?>"><?= Security::e(count($returnMatSuggestions)) ?> مرتجع مستودع مقترح ↗</a>
+                            <?php endif; ?>
+                            <?php if ($discrepancies !== []): ?>
+                                · <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=quantities')) ?>"><?= Security::e(count($discrepancies)) ?> اختلاف حصر مقابل المقايسة ↗</a>
+                            <?php endif; ?>
+                        </li>
+                    <?php endif; ?>
+                </ul>
+            </div>
+
+            <!-- اختلافات الحصر مقابل المقايسة + «اعتماد كمية الحصر» (POST discrepancies/apply-calc) — مطوية، 0 أزرار ظاهرة -->
+            <?php if ($discrepancies !== []): ?>
+                <details class="rn040-fold" id="rn040-discrepancies">
+                    <summary>اختلافات «حصر الكميات» مقابل «بيان الأعمال» (<span class="num"><?= Security::e(count($discrepancies)) ?></span>) — اضغط لاعتماد كمية الحصر</summary>
+                    <div class="table-wrap" style="margin-top:0.55rem;">
+                        <table class="table rn040-compact-table">
+                            <thead><tr><th>البند</th><th>الوصف</th><th>كمية الحصر</th><th>كمية المقايسة</th><th>الفرق</th><th>قرار الحسم</th></tr></thead>
+                            <tbody>
+                                <?php foreach ($discrepancies as $dc): ?>
+                                    <tr>
+                                        <td><span class="code"><?= Security::e((string)$dc['item_code']) ?></span></td>
+                                        <td><?= Security::e((string)$dc['description']) ?></td>
+                                        <td class="num"><strong><?= Security::e((string)$dc['calc_qty']) ?></strong></td>
+                                        <td class="num"><?= Security::e((string)$dc['boq_qty']) ?></td>
+                                        <td class="num"><span class="badge badge-review"><?= Security::e((string)$dc['diff']) ?></span></td>
+                                        <td>
+                                            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/discrepancies/apply-calc')) ?>" style="margin:0;">
+                                                    <?= Security::csrfField() ?>
+                                                    <input type="hidden" name="item_code" value="<?= Security::e((string)$dc['item_code']) ?>">
+                                                    <input type="hidden" name="target_qty" value="<?= Security::e((string)$dc['calc_qty']) ?>">
+                                                    <?php if (count($dc['boq_rows'] ?? []) > 1): ?>
+                                                        <select name="boq_item_id" required class="form-control" style="max-width:220px;margin-bottom:4px;" aria-label="الصف اللي هتتعدّل كميته">
+                                                            <option value="">اختار الصف (البند في <?= count($dc['boq_rows']) ?> صفوف)</option>
+                                                            <?php foreach ($dc['boq_rows'] as $br): ?>
+                                                                <option value="<?= (int)$br['id'] ?>">#<?= (int)$br['id'] ?> — كمية <?= Security::e((string)$br['quantity']) ?></option>
+                                                            <?php endforeach; ?>
+                                                        </select>
+                                                    <?php else: ?>
+                                                        <input type="hidden" name="boq_item_id" value="<?= Security::e((string)($dc['boq_item_id'] ?? '')) ?>">
+                                                    <?php endif; ?>
+                                                    <button type="submit" class="btn btn-secondary btn-sm">اعتماد كمية الحصر</button>
+                                                </form>
+                                            <?php else: ?>
+                                                <span class="form-hint">—</span>
+                                            <?php endif; ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            <?php endif; ?>
+        </section>
+
+            </div>
+        </details>
     </div>
 
     <!-- =================================================================== -->

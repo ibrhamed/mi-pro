@@ -101,6 +101,18 @@ $wzSteps = [
     3 => ['title' => 'المقايسة والكميات', 'hint' => 'بيان الأعمال والأسعار', 'tabs' => ['boq'], 'done' => !empty($wfDone[4])],
     4 => ['title' => 'بوابة 155 والتصدير', 'hint' => 'المراجعة · 155 · التسليم', 'tabs' => ['review', 'form155', 'log'], 'done' => $isLocked],
 ];
+// a step is ✓ only with 0 open blockers of its own (owner 2026-12-10): the parts of RulesEngine::approvalBlockers
+// (already counted above — nothing recomputed) + the required documents the package check marks missing
+$wzReqMissing = count(array_filter(is_array($readinessGate ?? null) ? $readinessGate : [], static fn(array $r): bool => ($r['requirement'] ?? '') === 'إلزامي' && ($r['class'] ?? '') !== 'badge-approved'));
+$wzBlock = [
+    1 => ['مستند إلزامي ناقص' => $wzReqMissing],
+    2 => ['أسئلة موقع' => (int)$blockerCount['questions']],
+    3 => ['أخطاء قواعد' => (int)$blockerCount['rule_errors'], 'بنود غير مؤكدة' => (int)$blockerCount['unverified'], 'علامات الفريمات' => (int)$blockerCount['frame']],
+    4 => $isLocked ? [] : ['موانع الاعتماد' => (int)$blockerCount['total']],
+];
+foreach ($wzBlock as $n => $parts) {
+    $wzBlock[$n] = array_filter($parts);
+}
 $wzOrder = array_merge(...array_map(static fn(array $st): array => $st['tabs'], array_values($wzSteps)));
 $wzCur = 1;
 foreach ($wzSteps as $n => $st) {
@@ -115,10 +127,16 @@ $wzNext = $wzPos < count($wzOrder) - 1 ? $wzOrder[$wzPos + 1] : null;
 ?>
 <nav class="wz-stepper no-print" aria-label="خطوات إعداد المقايسة">
     <?php foreach ($wzSteps as $n => $st): ?>
-        <?php $wzState = $n === $wzCur ? 'is-current' : ($st['done'] ? 'is-done' : 'is-pending'); ?>
-        <a class="wz-step <?= $wzState ?><?= $st['done'] ? ' has-done' : '' ?>" href="<?= Security::e($wzUrl($st['tabs'][0])) ?>"<?= $n === $wzCur ? ' aria-current="step"' : '' ?>>
-            <span class="wz-dot num"><?= $st['done'] ? '✓' : $n ?></span>
+        <?php
+        $wzOpen = $wzBlock[$n];
+        $wzOk = $st['done'] && $wzOpen === [];
+        $wzState = ($n === $wzCur ? 'is-current' : 'is-other') . ($wzOk ? ' has-done' : ($wzOpen !== [] ? ' has-open' : ' is-pending'));
+        $wzTip = $wzOpen === [] ? ($wzOk ? 'مكتملة — مفيش موانع في الخطوة دي' : 'لسه ما اتعملتش') : implode(' · ', array_map(static fn(string $k, int $v): string => $k . ' ' . $v, array_keys($wzOpen), $wzOpen));
+        ?>
+        <a class="wz-step <?= $wzState ?>" href="<?= Security::e($wzUrl($st['tabs'][0])) ?>" title="<?= Security::e($wzTip) ?>"<?= $n === $wzCur ? ' aria-current="step"' : '' ?>>
+            <span class="wz-dot num"><?= $wzOk ? '✓' : $n ?></span>
             <span class="wz-txt"><strong><?= Security::e($st['title']) ?></strong><span class="wz-hint"><?= Security::e($st['hint']) ?></span></span>
+            <?php if ($wzOpen !== []): ?><span class="wz-open num" data-step-open="<?= $n ?>"><?= Security::e(implode(' · ', $wzOpen)) ?></span><?php endif; ?>
         </a>
     <?php endforeach; ?>
 </nav>

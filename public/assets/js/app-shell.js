@@ -59,7 +59,14 @@
 
     function openForHash() {
         var id = decodeURIComponent((location.hash || '').slice(1));
-        if (!id || document.getElementById(id)) return;
+        if (!id) return;
+        var here = document.getElementById(id);
+        if (here) { // a target inside closed drawers / folds: open them so the link lands on it
+            for (var p = here.parentElement; p; p = p.parentElement) { if (p.tagName === 'DETAILS' && !p.open) p.open = true; }
+            if (here.tagName === 'DETAILS') here.open = true;
+            here.scrollIntoView();
+            return;
+        }
         var lazy = document.querySelector('.js-lazy[data-lazy-src]');
         if (!lazy) return;
         var d = lazy.closest('details');
@@ -83,8 +90,8 @@
         document.querySelectorAll('.alert-autohide').forEach(function (el) {
             setTimeout(function () {
                 el.classList.add('is-hiding');
-                setTimeout(function () { el.remove(); }, 400);
-            }, 3000);
+                setTimeout(function () { el.style.display = 'none'; el.remove(); }, 350);
+            }, 2500);
         });
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hide); else hide();

@@ -27,7 +27,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
             if (saved === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
         })();
     </script>
-    <link rel="stylesheet" href="<?= Security::e(Helpers::asset('css/app.css')) ?>">
+    <link rel="stylesheet" href="<?= Security::e(Helpers::asset('css/app.css') . '?v=' . (int)@filemtime(dirname(__DIR__) . '/public/assets/css/app.css')) ?>">
 <?php require __DIR__ . '/partials/os_hook.php'; // optional OS look (?ui=os); emits nothing in the classic look ?>
 </head>
 <body>
@@ -189,6 +189,6 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
             });
         })();
     </script>
-    <script src="<?= Security::e(Helpers::asset('js/app-shell.js')) ?>" defer></script>
+    <script src="<?= Security::e(Helpers::asset('js/app-shell.js') . '?v=' . (int)@filemtime(dirname(__DIR__) . '/public/assets/js/app-shell.js')) ?>" defer></script>
 </body>
 </html>
