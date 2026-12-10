@@ -10400,6 +10400,35 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
             && $p1Plan51['differs'] === true && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W51} AND item_code = '306010004'")->fetchColumn() === 0,
             'P1E-19 (M-C): #51 — blocker D-18 names row ' . $p1Row51[0]['id'] . ', no 306010004 line; editTrenchRows (the engine call behind the frame save) with «رئيسي / فرعي» removes the pending mark and the engine plans the milling (rolled back; the HTTP route itself: Suite P1E-H)');
     }
+    // P1E-21 (third review of p1, MEDIUM 1; owner rule 2026-12-08 «a line removed from this order does not come back»):
+    // a site question is hidden only when a PERSON removed its item — a system archive (024 revert of the owner's live
+    // trial, 072 «Phase 1 (D3)» re-derive) is not a rejection. Money guards (coordinator 2026-12-10, binding): the
+    // returned question is a question only — #4 stays 4,573,114.02 and #16 stays 700,208.40, nothing is added or applied.
+    $p1W4 = $p1Id('252042997');
+    $p1W16 = $p1Id('252113059');
+    $p1Q = new SiteQuestionService($pdo, $p1C, $p1B, new AuditLogger($pdo));
+    $p1QIds = static fn(int $wo): array => array_column($p1Q->listForOrderId($wo), 'q_id');
+    $p1Tot0 = [$p1T('252042997')[0], $p1T('252113059')[0]];
+    $p1Q4 = $p1QIds($p1W4);
+    $p1Q16 = $p1QIds($p1W16);
+    $p1Rej16 = $p1B->rejectedSuggestionCodes($p1W16);
+    $p1Rej16U = $p1B->rejectedSuggestionCodes($p1W16, true);
+    $p1Tot1 = [$p1T('252042997')[0], $p1T('252113059')[0]];
+    assertTrue(in_array('Q-02', $p1Q4, true) && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W4} AND item_code = '311000016'")->fetchColumn() === 0
+        && isset($p1Rej16['304010202'], $p1Rej16['305020102']) && !isset($p1Rej16U['304010202']) && !isset($p1Rej16U['305020102'])
+        && $p1Tot0 === [4573114.02, 700208.4] && $p1Tot1 === [4573114.02, 700208.4],
+        'P1E-21 (M1): #4 Q-02 (VLF 311000016) is asked again — 024\'s revert of the owner\'s live trial is not a rejection — and no line is added; #16\'s 072 «Phase 1 (D3)» archives of 304010202 / 305020102 are not user rejections for the questions, while the staging / suggestions rule keeps them (no automatic add); totals #4 4,573,114.02 and #16 700,208.40 unchanged (' . json_encode([$p1Tot0, $p1Tot1, count($p1Q16)]) . ')');
+    // the owner's rule stays: a question whose item a PERSON removed (the UI archive: no migration, the user, a suggestion
+    // source_ref — public/index.php boq archive route) is not asked again; probed inside a rolled-back transaction
+    $p1Admin = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+    $pdo->beginTransaction();
+    $pdo->prepare("INSERT INTO wo_boq_items_archive (original_id, work_order_id, item_code, quantity, row_json, reason, migration, archived_by)
+        VALUES (0, :wo, '311000016', 1, :js, 'المستخدم شال البند من المقايسة', NULL, :u)")
+        ->execute([':wo' => $p1W4, ':js' => json_encode(['item_code' => '311000016', 'source_ref' => 'مقترح ذكي مؤكد بشرياً (اختبار P1E-21)'], JSON_UNESCAPED_UNICODE), ':u' => $p1Admin]);
+    $p1Q4Rej = $p1QIds($p1W4);
+    $pdo->rollBack();
+    assertTrue(!in_array('Q-02', $p1Q4Rej, true) && in_array('Q-02', $p1QIds($p1W4), true) && [$p1T('252042997')[0], $p1T('252113059')[0]] === [4573114.02, 700208.4],
+        'P1E-21 (M1): once a person removes 311000016 from #4 (archive by the user, no migration), Q-02 is not asked again (owner rule 2026-12-08); rolled back → asked again; totals unchanged');
 }
 // @@SUITE-P1E-END
 echo "PASS [Suite P1E - Phase 1 engine]: crossing pipes / road widths / drawing table / voltage from the drawing name (D1, D2), no default cable, suggestion-only paths (§3a), lines out of the totals (D4), migration 072 data.\n";

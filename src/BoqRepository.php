@@ -893,16 +893,27 @@ final class BoqRepository
     public const RESYNC_ARCHIVE_PREFIXES = ['R-04', 'D-01..D-07', 'RN-008', 'نموذج حساب الكميات: إعادة ترحيل'];
 
     /**
+     * Third review of p1 (MEDIUM 1): reason prefixes of archives that a migration / batch wrote and that are NOT a person
+     * saying «no» to the item — the Phase 1 re-derive (072 «Phase 1 (D3) …» / «Phase 1 (D-16) …»: the line was replaced
+     * by its re-derived quantity) and the reverts of test adds on live (018 «إضافة اختبارية على live», 024 «تجربة المالك على
+     * live (2026-12-08)»: a trial undone, not a rejection). Only rejectedSuggestionCodes(…, true) skips them (the site
+     * questions); the staging / suggestions list / apply refusal keep their rule unchanged (no money moves).
+     */
+    public const SYSTEM_ARCHIVE_PREFIXES = ['Phase 1', 'إضافة اختبارية على live', 'تجربة المالك على live'];
+
+    /**
      * Owner rule 2026-12-08 (order 74, migrations 021 / 028): a smart-suggestion row that was archived from an order is a
      * rejection. Returns the normalized codes (upper case, leading zeros trimmed) of every archived row of this order
      * whose source_ref says it came from a smart suggestion: «إعداد المقايسة التلقائي» never stages it again, the
      * suggestions list does not offer it, and applying it as a suggestion (one or all) is refused. A person can still
      * add the item on purpose from the catalog / manual add (the record stays: removing that row again changes nothing).
      * A row archived by an engine re-sync (RESYNC_ARCHIVE_PREFIXES) does not count, whatever its source_ref.
+     * $userOnly (the site questions, third review of p1 MEDIUM 1): a rejection is only a person's removal of the item —
+     * a system archive (SYSTEM_ARCHIVE_PREFIXES: the Phase 1 re-derive, the reverts of test adds) does not count either.
      *
      * @return array<string, true>
      */
-    public function rejectedSuggestionCodes(int $workOrderId): array
+    public function rejectedSuggestionCodes(int $workOrderId, bool $userOnly = false): array
     {
         $tbl = $this->pdo->query("SHOW TABLES LIKE 'wo_boq_items_archive'")->fetchColumn();
         if ($tbl === false) {
@@ -914,7 +925,7 @@ final class BoqRepository
         $out = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $sr = (string)($r['sr'] ?? '');
-            foreach (self::RESYNC_ARCHIVE_PREFIXES as $p) {
+            foreach ($userOnly ? array_merge(self::RESYNC_ARCHIVE_PREFIXES, self::SYSTEM_ARCHIVE_PREFIXES) : self::RESYNC_ARCHIVE_PREFIXES as $p) {
                 if (str_starts_with((string)($r['reason'] ?? ''), $p)) {
                     continue 2;
                 }
