@@ -801,9 +801,10 @@ final class ExcelParserService
      * Deduplicates previous 'calc_excel' rows so re-running never creates duplicate lines (archived, RN-043 §3).
      * `unchanged` = the unverified calc_excel rows were already exactly these (nothing archived / added).
      * `comparison_only` = the sheet's rows of the trench-rule families (301 / 306) NOT written because the order's trench
-     * rows already wrote them (TrenchCalcEngine::TRENCH_RULE_FAMILIES — source precedence; RulesEngine D-05 shows both).
+     * rows already wrote them (TrenchCalcEngine::TRENCH_RULE_FAMILIES — source precedence; RulesEngine D-05 shows both),
+     * and (batch 25 review M-1) the sheet's 306010006 rows, stored out of the totals with their `reason`.
      *
-     * @return array{added:int,unmatched:int,unchanged?:bool,comparison_only?:list<array{item_code:string,qty:float}>}
+     * @return array{added:int,unmatched:int,unchanged?:bool,comparison_only?:list<array{item_code:string,qty:float,reason?:string}>}
      */
     public function syncQtyCalcToBoq(int $workOrderId, int $userId): array
     {
@@ -851,6 +852,13 @@ final class ExcelParserService
                     if ($trenchWins && (TrenchCalcEngine::isTrenchRuleFamily($code) || TrenchCalcEngine::isTrenchRuleFamily((string)($resolved['target_code'] ?? '')))) {
                         $comparisonOnly[] = ['item_code' => (string)($resolved['target_code'] ?? $code), 'qty' => round($qty, 3)];
                         continue;
+                    }
+                    // batch 25 review M-1: a 306010006 row of the sheet (the old «2026» sheet still prints it) is stored for
+                    // comparison only — BoqRepository::addItem keeps it out of the totals (MILLING_COMPARISON_ONLY), never a
+                    // refusal that rolls the whole import back; listed here so the import result says so
+                    if (BoqRepository::isMillingOtherAgencyCode(isset($resolved['catalog_row']['item_code']) ? (string)$resolved['catalog_row']['item_code'] : null,
+                        (string)($resolved['target_code'] ?? $code), (int)$resolved['price_year'])) {
+                        $comparisonOnly[] = ['item_code' => (string)($resolved['target_code'] ?? $code), 'qty' => round($qty, 3), 'reason' => BoqRepository::MILLING_COMPARISON_ONLY];
                     }
 
                     if ($resolved['found']) {
