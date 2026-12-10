@@ -1402,7 +1402,7 @@ final class TrenchCalcEngine
         // order, not the marks' — a second transfer of the same document with another split (AS / NG swapped, a new CONC
         // cell, a split after a plain transfer or the reverse) would get new tags beside the old rows and bill the length
         // twice. Refused (nothing written, the reason named) unless the document's rows are exactly what this transfer reads.
-        $splitClash = self::splitTransferClash($existingRows, array_values($rows), $docId);
+        $splitClash = self::splitTransferClash($existingRows, array_values($rows), $docId, $this->activeDrawingCount($workOrderId));
         if ($splitClash !== null) {
             return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => $splitClash];
         }
@@ -1434,13 +1434,18 @@ final class TrenchCalcEngine
      * when the transfer is safe. Only a transfer where a drawing-table split is involved (the new rows or the document's
      * rows on the order carry OcrService::TABLE_SPLIT_MARK) is judged: the document's auto rows already on the order
      * (tag «[sketch:doc<id>#…]», not excluded) must be exactly the new rows (same tag, same length) or a part of them; an
-     * untagged auto row beside a split transfer must be one of the new rows by its geometry. Anything else = refused, the
-     * rows are edited in the frame or archived first (never doubled, never rewritten silently).
+     * untagged auto row beside a split transfer must be one of the new rows by its geometry — but only when that row can be
+     * this document's (review M-A of 01c16c1c): the order has exactly ONE active drawing document, or this document was
+     * transferred before; an untagged legacy row next to a FIRST transfer of another drawing is another document's and is
+     * left alone (the transfer goes on, nothing of it is archived). Anything else = refused, the rows are edited in the
+     * frame or archived first (never doubled, never rewritten silently); the message names which case it is and never asks
+     * to archive another document's rows.
      *
-     * @param array<int, array<string, mixed>> $existingRows the order's trench rows (listTrenchRows)
-     * @param list<array<string, mixed>>       $newRows      the rows of this transfer (OcrService::suggestTrenchRows), in order
+     * @param array<int, array<string, mixed>> $existingRows   the order's trench rows (listTrenchRows)
+     * @param list<array<string, mixed>>       $newRows        the rows of this transfer (OcrService::suggestTrenchRows), in order
+     * @param int                              $activeDrawings the order's active drawing documents (activeDrawingCount)
      */
-    public static function splitTransferClash(array $existingRows, array $newRows, ?int $docId): ?string
+    public static function splitTransferClash(array $existingRows, array $newRows, ?int $docId, int $activeDrawings = 0): ?string
     {
         $tagRe = '/\[sketch:doc' . (int)($docId ?? 0) . '#\d+:[A-Z]+\]/';
         $newSplit = false;
@@ -1471,6 +1476,7 @@ final class TrenchCalcEngine
             return null;
         }
         $clash = [];
+        $legacy = [];
         foreach ($docRows as $tag => $len) {
             if (!isset($new[$tag])) {
                 $clash[] = $tag . ' ' . self::fmtLength($len) . 'م (مش في النقل الجديد)';
@@ -1478,18 +1484,36 @@ final class TrenchCalcEngine
                 $clash[] = $tag . ' ' . self::fmtLength($len) . 'م ← ' . self::fmtLength($new[$tag]) . 'م';
             }
         }
-        if ($newSplit) {
+        if ($newSplit && ($docRows !== [] || $activeDrawings === 1)) {
             foreach ($untagged as $ex) {
                 if (!isset($newFp['fp:' . self::rowFingerprint($ex)])) {
-                    $clash[] = 'صف #' . (int)($ex['id'] ?? 0) . ' ' . self::fmtLength((float)($ex['length_m'] ?? 0)) . 'م (كروكي من غير مصدر)';
+                    $legacy[] = 'صف #' . (int)($ex['id'] ?? 0) . ' ' . self::fmtLength((float)($ex['length_m'] ?? 0)) . 'م';
                 }
             }
         }
-        if ($clash === []) {
+        if ($clash === [] && $legacy === []) {
             return null;
         }
-        return 'المستند #' . (int)($docId ?? 0) . ' اتنقل قبل كده بتقسيم أسطح تاني (جدول المخطط، دليل v2 ص3 ضابط 1): ' . implode('، ', $clash)
-            . '. النقل تاني كان هيكرر الطول، فما اتكتبش أي صف. عدّل صفوف الحفر من الفريم أو أرشفها، وبعدين انقل تاني.';
+        $doc = 'المستند #' . (int)($docId ?? 0);
+        $msg = [];
+        if ($clash !== []) {
+            $msg[] = $doc . ' اتنقل قبل كده بتقسيم أسطح تاني (جدول المخطط، دليل v2 ص3 ضابط 1): ' . implode('، ', $clash)
+                . '. عدّل صفوف المستند ده من الفريم أو أرشفها، وبعدين انقل تاني.';
+        }
+        if ($legacy !== []) {
+            $msg[] = 'على الأمر صفوف كروكي قديمة من غير مصدر (' . implode('، ', $legacy) . ')، و'
+                . ($docRows !== [] ? $doc . ' اتنقل قبل كده' : $doc . ' هو المخطط الوحيد النشط على الأمر')
+                . '، فالصفوف دي ممكن تكون من نفس المستند. راجعها في الفريم: لو هي من ' . $doc . ' عدّلها هناك أو أرشفها، ولو من مستند تاني سيبها زي ما هي وبلّغ المراجع.';
+        }
+        return 'النقل كان هيكرر الطول، فما اتكتبش أي صف. ' . implode(' ', $msg);
+    }
+
+    /** Active (not deleted) drawing documents (doc_type «sketch») of the order — splitTransferClash (review M-A). */
+    public function activeDrawingCount(int $workOrderId): int
+    {
+        $st = $this->pdo->prepare("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = :wo AND doc_type = 'sketch' AND deleted_at IS NULL");
+        $st->execute([':wo' => $workOrderId]);
+        return (int)$st->fetchColumn();
     }
 
     private static function fmtLength(float $v): string

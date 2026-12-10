@@ -1287,7 +1287,7 @@ final class RulesEngine
      */
     public static function drawingTableCableTolerance(?array $lengthTable, array $boqQtyByCode, float $tolerance = 0.03, bool $blocking = true): array
     {
-        $out = ['within' => [], 'outside' => [], 'rows' => []];
+        $out = ['within' => [], 'outside' => [], 'downgraded' => [], 'rows' => []];
         if (!is_array($lengthTable) || !is_array($lengthTable['cables'] ?? null)) {
             return $out;
         }
@@ -1311,11 +1311,15 @@ final class RulesEngine
             $ev = self::evaluateCableLengthTolerance($boq, $sum, $tolerance);
             // batch 27b (review M-2): a table that is not the order's one drawing never blocks — its «outside» is a warning
             $severity = $ev['severity'] === 'error' && !$blocking ? 'warning' : $ev['severity'];
-            $out['rows'][] = ['code' => $code, 'table' => $sum, 'boq' => $boq, 'status' => $ev['status'], 'severity' => $severity, 'diff_pct' => $ev['diff_pct']];
+            $out['rows'][] = ['code' => $code, 'table' => $sum, 'boq' => $boq, 'status' => $ev['status'], 'severity' => $severity, 'diff_pct' => $ev['diff_pct'],
+                'downgraded' => $severity !== $ev['severity']];
             $line = "{$code} (" . Helpers::formatMeters($boq) . 'م في المقايسة مقابل جدول المخطط «تمديد ' . implode(' + ', $sizes) . '» ' . Helpers::formatMeters($sum)
-                . 'م — فرق ' . number_format($ev['diff_pct'] * 100, 2) . "% — {$ev['status']}"
-                . ($severity !== $ev['severity'] ? ' — تنبيه بس: الجدول مش من المخطط الوحيد للأمر' : '') . ')';
-            if ($severity === 'warning') {
+                . 'م — فرق ' . number_format($ev['diff_pct'] * 100, 2) . "% — {$ev['status']})";
+            // review M-B of 01c16c1c: over the tolerance but not from the order's one drawing = its own warning (outside, to be
+            // reviewed), never under «ضمن السماح، المعتمد: الجدول» (guide :55: above 3 % the table is not adopted)
+            if ($severity !== $ev['severity']) {
+                $out['downgraded'][] = $line;
+            } elseif ($severity === 'warning') {
                 $out['within'][] = $line;
             } elseif ($severity === 'error') {
                 $out['outside'][] = $line;
@@ -1323,6 +1327,9 @@ final class RulesEngine
         }
         return $out;
     }
+
+    /** V-23 (review M-B of 01c16c1c): the title of a table difference over the tolerance that may not block (not the sole drawing). */
+    public const V23_DOWNGRADED_TITLE = 'خارج السماح — الجدول مش من المخطط الوحيد، راجع';
 
     /** V-23 v2 (batch 27b, review M-3): the source_ref prefix of the rule version that added the drawing table source. */
     public const V23_TABLE_SOURCE = 'drawing_symbols_guide_v2:55';
@@ -1587,6 +1594,16 @@ final class RulesEngine
         $v23Auth = (new DrawingReader(new DocumentRepository($this->pdo, dirname(__DIR__)), dirname(__DIR__)))->tableAuthority($order);
         $v23Drawing = self::drawingTableCableTolerance($v23Auth['length_table'], $boqQtyByCode, $k06Tolerance, $v23Auth['sole']);
         array_push($v23Within, ...$v23Drawing['within']);
+        if ($v23Drawing['downgraded'] !== []) {
+            $addFinding(
+                'V-23',
+                'warning',
+                self::V23_DOWNGRADED_TITLE,
+                'فرق أكتر من هامش السماح (' . ($k06Tolerance * 100) . '%) بين الكابل المفوتر وجدول «تمديد»، والجدول ده مش قراءة المخطط الوحيد النشط للأمر (أكتر من مخطط، أو القراءة مش من المستند نفسه، أو من الذاكرة المؤقتة للقارئ)، فما بيمنعش الاعتماد: '
+                    . implode(' · ', $v23Drawing['downgraded']) . '. راجع المخطط الصح وقارن يدوياً.',
+                3
+            );
+        }
         if ($v23Within !== []) {
             $addFinding(
                 'V-23',

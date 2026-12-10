@@ -12167,7 +12167,7 @@ $b27bRows = static fn(array $marks, ?array $cells): array => OcrService::suggest
     $cells === null ? null : OcrService::tableSurfaceCells($b27bTbl($cells)))['rows'];
 // this part's test orders (test DB only): every row written on them, then the orders — before (a crashed run) and after
 $b27bClean = static function () use ($pdo): void {
-    $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number IN ('2026555272', '2026555273', '2026555274')")->fetchAll(PDO::FETCH_COLUMN));
+    $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number IN ('2026555272', '2026555273', '2026555274', '2026555275', '2026555276')")->fetchAll(PDO::FETCH_COLUMN));
     if ($ids === []) {
         return;
     }
@@ -12201,6 +12201,30 @@ assertTrue($b27bT1['added'] === 2 && $b27bL1 === 30.0 && $b27bT2['added'] === 0 
     && is_string($b27bS3['refused']) && is_string($b27bS4['refused']) && $b27bOther['refused'] === null && $b27bOther['added'] === 1 && $b27bL2 === 35.0,
     'B27-9 (M-1): re-transfer of one document never doubles its length — plain NG 10 + AS 20 (30 m), then a table split AS 18 / NG 12 and one with a new CONC cell are refused (nothing written, «كان هيكرر الطول»), still 30 m; a split AS 20 + NG 10 again = 2 duplicates, a changed split / a plain transfer after it refused; another document adds its own 5 m (35) ('
     . json_encode([$b27bT1, $b27bT2['refused'], $b27bT3['added'], $b27bS1, $b27bS2, $b27bL1, $b27bL3, $b27bL2], JSON_UNESCAPED_UNICODE) . ')');
+// B27-9b (review M-A of 01c16c1c): an old untagged sketch row is tied to no document — beside a FIRST table transfer of a
+// drawing on an order with 2 drawings it is another document's: the transfer goes on (old 30 + new 30 = 60), nothing of
+// it archived; with ONE active drawing it may be that drawing's: refused, the message names that case and never asks to
+// archive another document's rows
+$b27bLegacy = $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes)
+    VALUES (:wo, 'إسفلتي رئيسي / فرعي', 'عادية', 1, 0, 30, 0, 0, 0, '306020003', :n)");
+$b27bSk = $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', :n, :s, 'application/pdf', 1, 'parsed', :u)");
+$b27bW4 = $b27bWoRepo->create(['wo_number' => '2026555275', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار M-A'], $b27bAdmin);
+$b27bLegacy->execute([':wo' => $b27bW4, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير مصدر']);
+$b27bSk->execute([':wo' => $b27bW4, ':n' => 'b27b_a.pdf', ':s' => 'b27b_a.pdf', ':u' => $b27bAdmin]);
+$b27bSk->execute([':wo' => $b27bW4, ':n' => 'b27b_b.pdf', ':s' => 'b27b_b.pdf', ':u' => $b27bAdmin]);
+$b27bW4DocB = (int)$pdo->lastInsertId();
+$b27bA1 = $b27bTE->addExtractedRows($b27bW4, $b27bRows(['AS: 30m'], ['AS' => 20, 'NG' => 10]), $b27bW4DocB);
+$b27bA1Len = $b27bLen($b27bW4);
+$b27bW5 = $b27bWoRepo->create(['wo_number' => '2026555276', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار M-A ب'], $b27bAdmin);
+$b27bLegacy->execute([':wo' => $b27bW5, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير مصدر']);
+$b27bSk->execute([':wo' => $b27bW5, ':n' => 'b27b_c.pdf', ':s' => 'b27b_c.pdf', ':u' => $b27bAdmin]);
+$b27bW5Doc = (int)$pdo->lastInsertId();
+$b27bA2 = $b27bTE->addExtractedRows($b27bW5, $b27bRows(['AS: 30m'], ['AS' => 20, 'NG' => 10]), $b27bW5Doc);
+assertTrue($b27bA1['refused'] === null && $b27bA1['added'] === 2 && $b27bA1Len === 60.0
+    && is_string($b27bA2['refused']) && str_contains($b27bA2['refused'], 'هو المخطط الوحيد النشط') && str_contains($b27bA2['refused'], 'ولو من مستند تاني سيبها')
+    && !str_contains($b27bA2['refused'], 'اتنقل قبل كده بتقسيم') && $b27bLen($b27bW5) === 30.0,
+    'B27-9b (M-A): an old untagged sketch row + a first table transfer of another drawing (2 drawings) = allowed, 30 + 30 = 60; with one active drawing = refused, «هو المخطط الوحيد النشط … ولو من مستند تاني سيبها» (no «archive» of another document\'s rows) ('
+    . json_encode([$b27bA1, $b27bA1Len, $b27bA2], JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-10 (M-2 + M-3): the drawing table blocks (V-23 error) only when it is the saved reading of the order's ONE active
 // drawing; two drawings and only one read = a warning. A V-23 decision recorded before V-23 v2 (migration 084) does not
@@ -12213,6 +12237,15 @@ $b27bDocIns->execute([':wo' => $b27bW3, ':n' => 'b27b_layout_a.pdf', ':s' => 'b2
 $b27bDocA = (int)$pdo->lastInsertId();
 $b27bDocIns->execute([':wo' => $b27bW3, ':n' => 'b27b_layout_b.pdf', ':s' => 'b27b_layout_b.pdf', ':u' => $b27bAdmin]);
 $b27bDocB = (int)$pdo->lastInsertId();
+// the two drawings exist as PDFs (DrawingReader::readableDrawings, review L-1: a JPG / a missing file is not a drawing)
+$b27bUp = (new DocumentRepository($pdo, $root))->orderDir($b27bW3);
+@mkdir($b27bUp, 0775, true);
+file_put_contents($b27bUp . DIRECTORY_SEPARATOR . 'b27b_layout_a.pdf', '%PDF-1.4 b27b a');
+file_put_contents($b27bUp . DIRECTORY_SEPARATOR . 'b27b_layout_b.pdf', '%PDF-1.4 b27b b');
+$b27bDocIns->execute([':wo' => $b27bW3, ':n' => 'b27b_layout_c.jpg', ':s' => 'b27b_layout_c.jpg', ':u' => $b27bAdmin]);   // a JPG sketch: not counted
+// a calculation row over the tolerance (wo_qty_calc_rows, V-23 v1): 304010201 1100 vs 1000 = 10 %
+$pdo->prepare("INSERT INTO wo_qty_calc_rows (work_order_id, document_id, item_code, description, unit, sketch_qty, calc_qty, notes) VALUES (:wo, :d, '304010201', 'b27b', 'M', 1000, 1100, 'b27b')")
+    ->execute([':wo' => $b27bW3, ':d' => $b27bDocA]);
 $pdo->prepare("INSERT INTO wo_boq_items (work_order_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total, consultant_line_total, source, price_source, confidence_tier, verification_state, source_ref, created_by)
     VALUES (:wo, '304010202', 'b27b', 'M', 2900, 0, 0, 0, 0, 'manual', 'contract', 'A', 'user_reviewed', 'b27b', :u)")->execute([':wo' => $b27bW3, ':u' => $b27bAdmin]);
 $b27bDir = (new DocumentRepository($pdo, $root))->orderDir($b27bW3) . DIRECTORY_SEPARATOR . \MiPro\DrawingReader::RESULT_DIR;
@@ -12220,21 +12253,38 @@ $b27bDir = (new DocumentRepository($pdo, $root))->orderDir($b27bW3) . DIRECTORY_
 $b27bJson = $b27bDir . DIRECTORY_SEPARATOR . '20261210_120000_b27b.json';
 file_put_contents($b27bJson, json_encode(['schema' => \MiPro\DrawingCompare::SCHEMA, 'mipro' => ['document_id' => $b27bDocA],
     'network_summary' => ['length_table' => ['page' => 1, 'cables' => ['500' => ['value' => 3070, 'status' => 'ok'], '300' => ['value' => null, 'status' => 'blank']]]]]));
-$b27bV23 = static function () use ($pdo, $b27bW3): array {
+$b27bV23All = static function () use ($pdo, $b27bW3): array {
     (new RulesEngine($pdo))->evaluate($b27bW3);
-    return $pdo->query("SELECT severity FROM wo_warnings WHERE work_order_id = {$b27bW3} AND rule_code = 'V-23' ORDER BY severity")->fetchAll(PDO::FETCH_COLUMN);
+    return $pdo->query("SELECT severity, title, message FROM wo_warnings WHERE work_order_id = {$b27bW3} AND rule_code = 'V-23' ORDER BY severity, title")->fetchAll(PDO::FETCH_ASSOC);
 };
-$b27bTwo = $b27bV23();
+$b27bV23 = static fn(): array => array_column($b27bV23All(), 'severity');
+// the calculation row's error is decided first (a decision on v1 — before v2), so the table part is seen alone
+$pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id, created_at) VALUES (:wo, 'V-23', 'قرار قديم على v1 (سطور الحساب)', :u, '2026-01-01 00:00:00')")
+    ->execute([':wo' => $b27bW3, ':u' => $b27bAdmin]);
+$b27bTwoAll = $b27bV23All();
+$b27bTwo = array_column($b27bTwoAll, 'severity');
 $b27bAuthTwo = (new \MiPro\DrawingReader(new DocumentRepository($pdo, $root), $root))->tableAuthority(['id' => $b27bW3, 'wo_number' => '2026555274']);
 $pdo->exec("UPDATE wo_documents SET deleted_at = NOW() WHERE id = {$b27bDocB}");
-$b27bOne = $b27bV23();
-$pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id, created_at) VALUES (:wo, 'V-23', 'قرار قديم على v1', :u, '2026-01-01 00:00:00')")
-    ->execute([':wo' => $b27bW3, ':u' => $b27bAdmin]);
-$b27bOld = $b27bV23();
+$b27bOneAll = $b27bV23All();   // one drawing + an old (v1) decision: the table error stays, the calculation row is silenced
+$b27bOne = array_column($b27bOneAll, 'severity');
+$b27bOld = $b27bOne;
+$b27bOneMsg = implode(' ', array_column($b27bOneAll, 'message'));
 $pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id) VALUES (:wo, 'V-23', 'قرار على v2', :u)")->execute([':wo' => $b27bW3, ':u' => $b27bAdmin]);
 $b27bNew = $b27bV23();
+// a reading from the reader cache (no saved result of a document) never blocks (review L-3)
+$b27bCache = (new \MiPro\DrawingReader(new DocumentRepository($pdo, $root), $root))->tableAuthority(['id' => $b27bW1, 'wo_number' => '262089911']);
+$b27bCacheTol = RulesEngine::drawingTableCableTolerance(['cables' => ['500' => ['value' => 3070, 'status' => 'ok']]], ['304010202' => 2900.0], 0.03, $b27bCache['sole']);
 @unlink($b27bJson);
 @rmdir($b27bDir);
+@unlink($b27bUp . DIRECTORY_SEPARATOR . 'b27b_layout_a.pdf');
+@unlink($b27bUp . DIRECTORY_SEPARATOR . 'b27b_layout_b.pdf');
+@rmdir($b27bUp);
+assertTrue(count($b27bTwoAll) === 1 && $b27bTwoAll[0]['title'] === RulesEngine::V23_DOWNGRADED_TITLE && $b27bTwoAll[0]['severity'] === 'warning'
+    && !str_contains((string)$b27bTwoAll[0]['message'], 'ضمن السماح، المعتمد: الجدول') && !str_contains((string)$b27bTwoAll[0]['message'], '304010201')
+    && $b27bCache['source'] === 'cache' && $b27bCache['sole'] === false && $b27bCacheTol['outside'] === [] && $b27bCacheTol['within'] === [] && count($b27bCacheTol['downgraded']) === 1
+    && str_contains($b27bOneMsg, '304010202') && !str_contains($b27bOneMsg, '304010201'),
+    'B27-10b (M-B / L-3): 2 drawings (+ a JPG sketch not counted), 3070 vs 2900 = its own warning «' . RulesEngine::V23_DOWNGRADED_TITLE . '», nothing under «ضمن السماح»; a reader-cache table never blocks (downgraded); a V-23 decision dated before v2 still silences the calculation row (304010201), not the table ('
+    . json_encode([$b27bTwoAll, $b27bCache, $b27bCacheTol, $b27bOneAll], JSON_UNESCAPED_UNICODE) . ')');
 assertTrue($b27bV2At !== '' && (int)($b27bV23Row['current_version'] ?? 0) >= 2 && str_starts_with((string)($b27bV23Row['source_ref'] ?? ''), RulesEngine::V23_TABLE_SOURCE)
     && ($b27bV23Row['decided_by'] ?? '') === 'official'
     && $b27bAuthTwo['drawings'] === 2 && $b27bAuthTwo['sole'] === false && $b27bAuthTwo['document_id'] === $b27bDocA
@@ -12252,10 +12302,14 @@ $b27bDc = (string)file_get_contents($root . '/src/DrawingCompare.php');
 $b27b82 = null;
 if ($b27Id > 0) {
     $b27bTot = $pdo->query("SELECT contractor_total FROM work_orders WHERE id = {$b27Id}")->fetchColumn();
-    $pdo->exec("UPDATE work_orders SET contractor_total = contractor_total + 1 WHERE id = {$b27Id}");
     $b27bOut = [];
-    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/082_batch27_guide_v2.php') . ' --dry-run 2>&1', $b27bOut, $b27bCode);
-    $pdo->prepare("UPDATE work_orders SET contractor_total = :t WHERE id = {$b27Id}")->execute([':t' => $b27bTot]);
+    $b27bCode = -1;
+    try {   // review L-3 of 01c16c1c: #46 is put back whatever happens
+        $pdo->exec("UPDATE work_orders SET contractor_total = contractor_total + 1 WHERE id = {$b27Id}");
+        exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/082_batch27_guide_v2.php') . ' --dry-run 2>&1', $b27bOut, $b27bCode);
+    } finally {
+        $pdo->prepare("UPDATE work_orders SET contractor_total = :t WHERE id = {$b27Id}")->execute([':t' => $b27bTot]);
+    }
     $b27b82 = [$b27bCode, implode(' ', $b27bOut)];
 }
 assertTrue(array_values(array_filter($b27bSugg, static fn(array $s): bool => (string)$s['source_id'] === 'S-14')) === []

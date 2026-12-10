@@ -166,14 +166,7 @@ final class DrawingReader
     public function read(array $order): array
     {
         $orderId = (int)$order['id'];
-        $drawings = [];
-        foreach ($this->docs->withoutIdenticalCopies($this->docs->listByOrder($orderId))['documents'] as $doc) {
-            if (($doc['doc_type'] ?? '') === 'sketch'
-                && strtolower(pathinfo((string)$doc['stored_name'], PATHINFO_EXTENSION)) === 'pdf'
-                && is_file($this->docs->getFilePath($doc))) {
-                $drawings[] = $doc;
-            }
-        }
+        $drawings = $this->readableDrawings($orderId);
         if ($drawings === []) {
             return ['ok' => false, 'message' => 'ما اتقراش: ارفع المخطط (كروكي PDF) في المستندات الأول.'];
         }
@@ -363,9 +356,28 @@ final class DrawingReader
     }
 
     /**
+     * The drawings the reader can read: active documents of type sketch, a PDF whose file exists, identical copies once.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function readableDrawings(int $orderId): array
+    {
+        $drawings = [];
+        foreach ($this->docs->withoutIdenticalCopies($this->docs->listByOrder($orderId))['documents'] as $doc) {
+            if (($doc['doc_type'] ?? '') === 'sketch'
+                && strtolower(pathinfo((string)$doc['stored_name'], PATHINFO_EXTENSION)) === 'pdf'
+                && is_file($this->docs->getFilePath($doc))) {
+                $drawings[] = $doc;
+            }
+        }
+        return $drawings;
+    }
+
+    /**
      * Batch 27b (review M-2): the drawing table «تمديد» V-23 compares, and whether it may BLOCK approval: `sole` only when the
-     * table comes from the saved reader result of the order's ONE active drawing document (doc_type sketch, identical copies
-     * counted once) and that result read exactly that document. The reader cache (not tied to a document) or a result next
+     * table comes from the saved reader result of the order's ONE active drawing document and that result read exactly that
+     * document. Counted like read() picks its drawings (review L-1 of 01c16c1c): doc_type sketch, a PDF whose file exists,
+     * identical copies once (readableDrawings) — a JPG sketch or a missing file is not a second drawing. The reader cache (not tied to a document) or a result next
      * to a second drawing gives the table with `sole` = false (a warning only).
      *
      * @param array<string, mixed> $order
@@ -379,8 +391,7 @@ final class DrawingReader
             $data = DrawingCompare::loadReaderCache((string)($order['wo_number'] ?? ''));
             $source = $data !== null ? 'cache' : '';
         }
-        $drawings = array_values(array_filter($this->docs->withoutIdenticalCopies($this->docs->listByOrder((int)$order['id']))['documents'],
-            static fn(array $d): bool => ($d['doc_type'] ?? '') === 'sketch'));
+        $drawings = $this->readableDrawings((int)$order['id']);
         $docId = $source === 'result' ? (int)($data['mipro']['document_id'] ?? 0) : 0;
         $table = $data['network_summary']['length_table'] ?? null;
         return [

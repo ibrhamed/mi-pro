@@ -94,6 +94,16 @@ try {
                 ->execute([':by' => $by['decided_by'], ':ref' => Helpers::strSub(trim(($by['date'] !== '' ? $by['date'] . ' — ' : '') . $by['citation']), 0, 255) ?: null, ':rid' => M084_RULE]);
         }
         $changed = 1;
+    } elseif ($hasDecided) {
+        // review L-5 of 01c16c1c: the citation names both parts (v1 calculation rows / v2 table); a DB that got 084 before
+        // that wording takes it now (decided_ref only — no new version, no behaviour change)
+        $by = RuleRegistry::decidedBy(M084_RULE);
+        $ref = Helpers::strSub(trim(($by['date'] !== '' ? $by['date'] . ' — ' : '') . $by['citation']), 0, 255) ?: null;
+        if ((string)$row['decided_by'] !== $by['decided_by'] || (string)($row['decided_ref'] ?? '') !== (string)$ref) {
+            $pdo->prepare('UPDATE rules SET decided_by = :by, decided_ref = :ref WHERE rule_id = :rid')->execute([':by' => $by['decided_by'], ':ref' => $ref, ':rid' => M084_RULE]);
+            $from = $to = (int)$row['current_version'];
+            $changed = 1;
+        }
     }
     $after = $totalsAll();
     if ($after !== $before) {
