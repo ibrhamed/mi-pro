@@ -562,7 +562,9 @@ final class SiteQuestionService
         $matStmt->execute([':id' => $workOrderId]);
         $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id');
         $trenchStmt->execute([':id' => $workOrderId]);
-        $ocrStmt = $this->pdo->prepare('SELECT * FROM wo_ocr_results WHERE work_order_id = :id');
+        // decision D5 (review M6): the OCR of the order's active documents only
+        $ocrStmt = $this->pdo->prepare('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
+            WHERE o.work_order_id = :id');
         $ocrStmt->execute([':id' => $workOrderId]);
         $qtyStmt = $this->pdo->prepare('SELECT * FROM wo_qty_calc_rows WHERE work_order_id = :id');
         $qtyStmt->execute([':id' => $workOrderId]);

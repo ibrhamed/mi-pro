@@ -222,6 +222,56 @@ final class BoqPreparationService
      *
      * @return array{parsed_docs:int,trench_items:int,qty_items:int,drawing_items:int,score:int,errors:int}
      */
+    /**
+     * Decision D5: the sources the preparation did not find on the active attachments (a statement, never a refusal).
+     *
+     * @param array<int, array<string, mixed>> $ocrResults OcrService::listByOrder (active documents only)
+     * @param array<int, array<string, mixed>> $materials
+     * @param array<int, array<string, mixed>> $trenchRows
+     * @param int $sapMovements the order's SAP movements (sap_movements rows) — review L4: a missing UDS / warehouse
+     *        statement is named exactly, and never as «no materials» when SAP issues exist
+     * @return list<string>
+     */
+    public static function missingSources(array $ocrResults, array $materials, array $trenchRows, int $sapMovements = 0): array
+    {
+        $hasSketch = false;
+        foreach ($ocrResults as $o) {
+            foreach ((json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: []) as $it) {
+                if (preg_match('/^(AS|NG|T|I|CONC):\s*\d/', (string)($it['context'] ?? '')) === 1) {
+                    $hasSketch = true;
+                    break 2;
+                }
+            }
+        }
+        $out = [];
+        if (!$hasSketch && $trenchRows === []) {
+            $out[] = 'كروكي بأطوال الحفر (AS / NG / T)';
+        }
+        // the material columns (owner 2026-12-09): planned_qty = UDS «الكمية الفعلية», disbursed_qty = بيان المستودع
+        // «المستخدم بالموقع» only; SAP movements are the issue record, not either of them
+        $hasUds = false;
+        $hasStore = false;
+        foreach ($materials as $m) {
+            $hasUds = $hasUds || (float)($m['planned_qty'] ?? 0) > 0;
+            $hasStore = $hasStore || (float)($m['disbursed_qty'] ?? 0) > 0;
+        }
+        if (!$hasUds && !$hasStore) {
+            $out[] = 'قائمة UDS (الكمية الفعلية) وبيان المستودع (المستخدم بالموقع)'
+                . ($sapMovements > 0 ? ' — موجود ' . $sapMovements . ' حركة صرف SAP بس' : ' — ومفيش حركات صرف SAP');
+        } elseif (!$hasUds) {
+            $out[] = 'قائمة UDS (الكمية الفعلية)';
+        } elseif (!$hasStore) {
+            $out[] = 'بيان المستودع (المستخدم بالموقع)';
+        }
+        foreach ($trenchRows as $tr) {
+            if ((int)($tr['lv_cables'] ?? 0) === 0 && (int)($tr['mv_cables'] ?? 0) === 0 && empty($tr['calc_excluded'])) {
+                $out[] = 'جهد / عدد الكابلات في الحفر (سؤال للموقع)';
+                break;
+            }
+        }
+        return $out;
+    }
+
     public function buildBoq(int $workOrderId, int $userId, string $actorRole, int $parsedDocs = 0): array
     {
         // Lightning Step 1B: Auto-import materials from any YSMS0H9 OCR screenshots if not yet in wo_materials
@@ -306,8 +356,9 @@ final class BoqPreparationService
         $ocrTrenchesImplausible = [];
         if ($trenchRows === [] && $ocrResults !== []) {
             foreach ($ocrResults as $ocrRow) {
-                $oItems = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
-                $suggT = OcrService::suggestTrenchRows($oItems);
+                // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs
+                // the asphalt length, the voltage from the drawing name (L.T / H.T), never a default «1 MV cable»
+                $suggT = OcrService::trenchRowsFromOcr($ocrRow, (string)($orderRow['wo_type'] ?? ''));
                 if ($suggT['rows'] !== []) {
                     // P0-1: idempotent + plausibility-checked insert (no duplicate sketch rows, no lengths longer than the cable pulled)
                     $ext = $this->trenchCalc->addExtractedRows($workOrderId, $suggT['rows'], isset($ocrRow['document_id']) ? (int)$ocrRow['document_id'] : null);
@@ -364,8 +415,15 @@ final class BoqPreparationService
 
         $eval = $this->rulesEngine->evaluate($workOrderId);
 
+        // decision D5 (owner 2026-12-10): the preparation reads the active attachments only and never refuses — it states
+        // which source it did not find, so the person knows what is missing
+        $sapCount = $this->pdo->prepare('SELECT COUNT(*) FROM sap_movements WHERE wo_number = (SELECT wo_number FROM work_orders WHERE id = :id)');
+        $sapCount->execute([':id' => $workOrderId]);
+        $missingSources = self::missingSources($ocrResults, $this->excelParser->listMaterials($workOrderId), $this->trenchCalc->listTrenchRows($workOrderId), (int)$sapCount->fetchColumn());
+
         $summary = [
             'parsed_docs'    => $parsedDocs,
+            'missing_sources' => $missingSources,
             'ocr_trenches'   => $ocrTrenchesAdded,
             'ocr_trenches_rejected' => $ocrTrenchesImplausible,
             'trench_duplicates_skipped' => count($trenchRes['duplicates_skipped'] ?? []),

@@ -43,7 +43,9 @@ $siteQuestionsCatalog  = $siteQuestionsCatalog ?? [];
 $pendingProposals      = $pendingProposals ?? [];
 $cableAllowances       = $cableAllowances ?? ['lv_ends_m' => 0, 'mv_ends_m' => 0, 'sp_m' => 0, 'total_allowance_m' => 0, 'sp_count' => 0, 'mv_500_ends' => 0, 'lv_joints' => 0];
 $approvalAuthority     = $approvalAuthority ?? null;
-$unverifiedBoqItems = array_values(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'));
+// decision D4 (review M4): a line out of the totals (panel 13a) is not in the review queue
+$unverifiedBoqItems = array_values(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'
+    && !CalculationEngine::isExcludedFromTotal($bi)));
 $previewDocUrl = '';
 $previewDocName = '';
 foreach ($documents as $d) {

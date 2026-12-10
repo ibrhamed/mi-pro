@@ -63,7 +63,9 @@ final class RulesEngine
         $qtyStmt->execute([':id' => $workOrderId]);
         $qtyRows = $qtyStmt->fetchAll();
 
-        $ocrStmt = $this->pdo->prepare('SELECT * FROM wo_ocr_results WHERE work_order_id = :id ORDER BY id DESC');
+        // decision D5 (review M6): the OCR of the order's active documents only (a deleted document's reading counts in no rule)
+        $ocrStmt = $this->pdo->prepare('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
+            WHERE o.work_order_id = :id ORDER BY o.id DESC');
         $ocrStmt->execute([':id' => $workOrderId]);
         $ocrResults = $ocrStmt->fetchAll();
 
@@ -162,6 +164,9 @@ final class RulesEngine
             $unlinkedCount = 0;
             $unverifiedAutoCount = 0;
             foreach ($boqItems as $item) {
+                if (CalculationEngine::isExcludedFromTotal($item)) {
+                    continue; // decision D4 (review M4): a line out of the totals (panel 13a) is in none of D-03A/B/C / D-09
+                }
                 if ((float)$item['quantity'] <= 0) {
                     $zeroQtyCount++;
                 }
@@ -937,7 +942,9 @@ final class RulesEngine
                 $advisories++;
             }
         }
-        $unverified = count(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'));
+        // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review
+        $unverified = count(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'
+            && !CalculationEngine::isExcludedFromTotal($bi)));
         $questions = count(SiteQuestionService::gateOpenQuestions($siteQuestions));
         $frame = (int)($frameChecks['blockers'] ?? 0);
         return ['rule_errors' => $errors, 'advisories' => $advisories, 'questions' => $questions, 'unverified' => $unverified,

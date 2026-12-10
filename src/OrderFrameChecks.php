@@ -135,7 +135,9 @@ final class OrderFrameChecks
         if (!is_array($order)) {
             return $out;
         }
-        $b = $this->pdo->prepare('SELECT id, item_code, quantity, contractor_line_total FROM wo_boq_items WHERE work_order_id = :id ORDER BY id');
+        // decision D4 (review M5): a line out of the totals (panel 13a) is in none of the frame checks
+        $b = $this->pdo->prepare('SELECT id, item_code, quantity, contractor_line_total FROM wo_boq_items WHERE work_order_id = :id'
+            . ((new BoqRepository($this->pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . ' ORDER BY id');
         $b->execute([':id' => $woId]);
         $boq = $b->fetchAll(PDO::FETCH_ASSOC);
         $t = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id');
@@ -341,8 +343,8 @@ final class OrderFrameChecks
         $by = [];
         foreach ($boq as $r) {
             $code = trim((string)$r['item_code']);
-            if ($code === '') {
-                continue;
+            if ($code === '' || CalculationEngine::isExcludedFromTotal($r)) {
+                continue; // decision D4 (review M5): a line out of the totals is not in the order's quantities
             }
             $by[$code] ??= ['qty' => 0.0, 'value' => 0.0];
             $by[$code]['qty'] = round($by[$code]['qty'] + (float)$r['quantity'], 3);

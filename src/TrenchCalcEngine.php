@@ -880,12 +880,18 @@ final class TrenchCalcEngine
     /**
      * P0-1 sanity check: a trench length read from a sketch cannot exceed the cable actually pulled
      * (per cable) plus a tolerance. Unknown pull (0) → cannot judge → accepted, V-25 checks later.
+     * A row whose cables the sketch does not state (0 / 0 — decision D2, 2026-12-10: never a default «1 MV cable») is
+     * judged as one cable against the larger pull: a trench longer than all the cable of either voltage is not real.
      *
      * @param array{lv: float, mv: float} $pull
      */
     public static function isPlausibleExtractedLength(array $row, array $pull, float $tolerance = self::EXTRACTED_LENGTH_TOLERANCE): bool
     {
         $len = (float)($row['length_m'] ?? 0);
+        if ((int)($row['lv_cables'] ?? 0) === 0 && (int)($row['mv_cables'] ?? 0) === 0) {
+            $maxPull = max((float)($pull['lv'] ?? 0.0), (float)($pull['mv'] ?? 0.0));
+            return !($maxPull > 0 && $len > $maxPull * (1 + $tolerance));
+        }
         foreach (['lv' => 'lv_cables', 'mv' => 'mv_cables'] as $k => $col) {
             $cables = (int)($row[$col] ?? 0);
             if ($cables > 0 && ($pull[$k] ?? 0.0) > 0 && $len * $cables > $pull[$k] * (1 + $tolerance)) {
@@ -1177,10 +1183,17 @@ final class TrenchCalcEngine
             $pricing = new PricingService($this->catalogRepo);
             $generated = 0;
             $anyRealigned = false;
+            $ownerRemoved = $this->ownerRemovedItems($workOrderId, $rowsById); // decision D-173
+            $ownerSkipped = [];
             $price = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
             foreach ($acc as $code => $info) {
                 $codeStr = (string)$code;
                 $resolved = $pricing->resolveItemForOrder($codeStr, $order, "بند عقد موحد {$codeStr}", 'M');
+                $keptProbe = $keptRows; // a kept (decided / hand-edited) row of the item wins over the removal
+                if (isset($ownerRemoved[(string)$resolved['target_code']]) && self::keptRowFor($keptProbe, (string)$resolved['target_code'], $codeStr, null) === null) {
+                    $ownerSkipped[] = ['item_code' => (string)$resolved['target_code'], 'archive_id' => $ownerRemoved[(string)$resolved['target_code']], 'engine_quantity' => round((float)$info['qty'], 3)];
+                    continue;
+                }
                 $formulaSummary = implode(' | ', $info['formulas']);
                 $ruleTag = implode(',', $info['rules']);
                 $kept = self::keptRowFor($keptRows, (string)$resolved['target_code'], $codeStr, $resolved['catalog_id'] === null ? null : (int)$resolved['catalog_id']);
@@ -1269,7 +1282,7 @@ final class TrenchCalcEngine
             throw $e;
         }
 
-        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'excluded' => $excludedRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried, 'manual_kept' => $manualKept];
+        return ['generated' => $generated, 'duplicates_skipped' => $duplicateRowIds, 'excluded' => $excludedRowIds, 'archived' => $replaced, 'review_carried' => $carried, 'review_not_carried' => $notCarried, 'manual_kept' => $manualKept, 'owner_removed' => $ownerSkipped];
     }
 
     /**
@@ -1419,8 +1432,16 @@ final class TrenchCalcEngine
         $priceYear = CatalogRepository::detectPriceYear($order);
         if ($rows !== []) {
             $pricing = new PricingService($this->catalogRepo);
+            $rowsById = [];
+            foreach ($rows as $r) {
+                $rowsById[(int)$r['id']] = $r;
+            }
+            $ownerRemoved = $this->ownerRemovedItems($workOrderId, $rowsById); // decision D-173: not planned again
             foreach (self::accumulate(self::dedupeAutoRows($rows)['rows'], $priceYear) as $code => $info) {
                 $resolved = $pricing->resolveItemForOrder((string)$code, $order, "بند عقد موحد {$code}", 'M');
+                if (isset($ownerRemoved[(string)$resolved['target_code']])) {
+                    continue;
+                }
                 $planned[] = [
                     'item_code'  => (string)$resolved['target_code'],
                     'quantity'   => round((float)$info['qty'], 3),
@@ -2579,8 +2600,58 @@ final class TrenchCalcEngine
      */
     public static function isHumanDecidedBoqRow(array $row): bool
     {
+        $ref = trim((string)($row['source_ref'] ?? ''));
         return in_array((string)($row['verification_state'] ?? ''), ['user_reviewed', 'approved_locked'], true)
-            || str_starts_with(trim((string)($row['source_ref'] ?? '')), 'owner_decision');
+            || str_starts_with($ref, 'owner_decision') || str_contains($ref, self::OWNER_DECISION_MARK);
+    }
+
+    /**
+     * Mark of an owner decision on a trench-generated line (decision D-16, migration 072): its source_ref keeps the engine
+     * prefix («توليد آلي بقواعد الحفريات R-07 [owner_decision D-16]») so the sync finds it, and the mark makes it decided
+     * (isHumanDecidedBoqRow): kept, never rewritten, the engine's own value listed against it (V-47).
+     */
+    public const OWNER_DECISION_MARK = '[owner_decision';
+
+    /** Archive reason prefix of an engine line the owner removed (decision D-173, migration 072). */
+    public const OWNER_REMOVED_PREFIX = 'owner_decision';
+
+    /**
+     * Decision D-173 (2026-12-10, migration 072): an engine-generated line archived with an owner decision (archive reason
+     * «owner_decision …») is the owner's «this result has no source» — the engine does not write that item again while
+     * every trench row the line was computed from (its derived_from) is still there unchanged (fpHash). Trench rows
+     * re-derived later (archived / changed) lift it, so the engine result of the new rows is written. Item code => the
+     * archive id.
+     *
+     * @param array<int, array<string, mixed>> $rowsById the order's trench rows by id
+     * @return array<string, int>
+     */
+    public function ownerRemovedItems(int $workOrderId, array $rowsById): array
+    {
+        if ($this->pdo->query("SHOW TABLES LIKE 'wo_boq_items_archive'")->fetchColumn() === false) {
+            return [];
+        }
+        $st = $this->pdo->prepare('SELECT id, item_code, row_json FROM wo_boq_items_archive WHERE work_order_id = :wo AND reason LIKE :p ORDER BY id');
+        $st->execute([':wo' => $workOrderId, ':p' => self::OWNER_REMOVED_PREFIX . '%']);
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $a) {
+            $row = json_decode((string)$a['row_json'], true);
+            if (!is_array($row) || !str_starts_with(trim((string)($row['source_ref'] ?? '')), self::TRENCH_ROWS_SOURCE_REF)) {
+                continue;
+            }
+            $from = json_decode((string)($row['derived_from'] ?? ''), true);
+            $srcRows = is_array($from) && is_array($from['rows'] ?? null) ? $from['rows'] : [];
+            if ($srcRows === []) {
+                continue; // no recorded source rows: nothing to hold it to
+            }
+            foreach ($srcRows as $tid => $was) {
+                $cur = $rowsById[(int)$tid] ?? null;
+                if ($cur === null || self::fpHash($cur) !== (string)($was['fp'] ?? '')) {
+                    continue 2;
+                }
+            }
+            $out[(string)$a['item_code']] = (int)$a['id'];
+        }
+        return $out;
     }
 
     /**
@@ -2998,6 +3069,15 @@ final class TrenchCalcEngine
      */
     public function recordApprovedVersion(array $order, int $userId, string $note = ''): void
     {
+        // decision D4 (review H2): the version holds the counted lines only — a line excluded from the totals (panel 13a)
+        // is not copied — and its totals / line count are those lines' own sum (CalculationEngine::summarizeBoq)
+        $counted = $this->boqRepo->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '';
+        $sumStmt = $this->pdo->prepare("SELECT quantity, contractor_unit_price, consultant_unit_price FROM wo_boq_items WHERE work_order_id = :wo_id{$counted}");
+        $sumStmt->execute([':wo_id' => (int)$order['id']]);
+        $sum = CalculationEngine::summarizeBoq($sumStmt->fetchAll());
+        $order['contractor_total'] = $sum['contractor_subtotal'];
+        $order['consultant_total'] = $sum['consultant_subtotal'];
+        $order['items_count'] = $sum['items_count'];
         $stmt = $this->pdo->prepare("
             INSERT INTO wo_versions (
                 work_order_id, version_no, contractor_total, consultant_total,
@@ -3022,7 +3102,7 @@ final class TrenchCalcEngine
             )
             SELECT :vid, id, contract_item_id, item_code, description, unit, quantity, contractor_unit_price,
                    consultant_unit_price, contractor_line_total, consultant_line_total, source, source_ref, rule_version
-            FROM wo_boq_items WHERE work_order_id = :wo_id ORDER BY id
+            FROM wo_boq_items WHERE work_order_id = :wo_id' . $counted . ' ORDER BY id
         ');
         $items->execute([':vid' => (int)$this->pdo->lastInsertId(), ':wo_id' => (int)$order['id']]);
     }

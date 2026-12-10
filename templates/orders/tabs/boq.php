@@ -151,7 +151,16 @@ $boqYearLabel = match (true) {
     <div id="boq-archive-notice" class="alert alert-info" role="status" style="display:none; margin-bottom:0.6rem;"></div>
     <div class="no-print" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.55rem;">
         <input class="input" type="search" id="boq-live-filter" placeholder="تصفية فورية للمقايسة (رقم البند أو الوصف)..." style="flex:1 1 260px;">
-        <span class="form-hint" id="boq-filter-count">إجمالي البنود: <strong class="num"><?= Security::e(count($boqItems)) ?></strong> · <span class="badge badge-neutral"><?= Security::e($boqYearLabel) ?></span></span>
+        <?php
+        // decision D4 (panel 13a): the lines out of the totals are listed apart (below the table), the table and its totals
+        // are the counted lines only; the unreviewed lines (auto_extracted) are counted with their value
+        $boqCounted = CalculationEngine::countedItems($boqItems);
+        $boqExcluded = array_values(array_filter($boqItems, static fn(array $i): bool => CalculationEngine::isExcludedFromTotal($i)));
+        ?>
+        <?php if ((int)($finSummary['unverified_count'] ?? 0) > 0): ?>
+            <span class="badge badge-review" data-unreviewed-summary>غير مراجَع: <span class="num"><?= Security::e((int)$finSummary['unverified_count']) ?></span> سطر بقيمة <span class="num"><?= Security::e(number_format((float)($finSummary['unverified_contractor'] ?? 0), 2)) ?></span> ر.س</span>
+        <?php endif; ?>
+        <span class="form-hint" id="boq-filter-count">إجمالي البنود: <strong class="num"><?= Security::e(count($boqCounted)) ?></strong> · <span class="badge badge-neutral"><?= Security::e($boqYearLabel) ?></span></span>
     </div>
 
     <?php
@@ -177,7 +186,7 @@ $boqYearLabel = match (true) {
                 </tr>
             </thead>
             <tbody>
-                <?php foreach ($boqItems as $bIdx => $bi): ?>
+                <?php foreach ($boqCounted as $bIdx => $bi): ?>
                     <?php
                     $bid = (int)$bi['id'];
                     $itemCode = trim((string)$bi['item_code']);
@@ -218,7 +227,7 @@ $boqYearLabel = match (true) {
                                 <?= Security::e($srcTag) ?>
                             </span>
                             <?php if ($vState === 'auto_extracted'): ?>
-                                <span class="badge badge-review no-print" style="font-size:0.66rem;" title="بانتظار التأكيد البشري (D-09)">D-09</span>
+                                <span class="badge badge-review no-print" style="font-size:0.66rem;" title="بانتظار التأكيد البشري (D-09)" data-unreviewed>غير مراجَع</span>
                             <?php endif; ?>
                             <?php if ($matchMeta['label'] !== 'تطابق كامل'): ?>
                                 <span class="badge <?= Security::e($matchMeta['class']) ?> no-print" style="font-size:0.66rem;"><?= Security::e($matchMeta['label']) ?></span>
@@ -272,6 +281,32 @@ $boqYearLabel = match (true) {
         </table>
     </div>
 
+    <?php if ($boqExcluded !== []): ?>
+        <div class="sub-card no-print" id="boq-excluded-panel" style="margin:0.6rem 0;">
+            <strong>سطور برّه الإجمالي (<?= Security::e(count($boqExcluded)) ?>) — بقيمة <span class="num"><?= Security::e(number_format((float)($finSummary['excluded_contractor'] ?? 0), 2)) ?></span> ر.س مقاول</strong>
+            <div class="form-hint">مش داخلة في الإجمالي ولا في الطباعة. «+» يرجّع السطر للإجمالي.</div>
+            <table class="rn061-frame-table" style="margin-top:0.4rem;">
+                <tbody>
+                <?php foreach ($boqExcluded as $bx): ?>
+                    <tr data-excluded-id="<?= Security::e((int)$bx['id']) ?>">
+                        <td class="num" style="text-align:center;"><?= Security::e((string)$bx['item_code']) ?></td>
+                        <td><?= Security::e((string)$bx['description']) ?> <span class="badge badge-review" style="font-size:0.66rem;"><?= Security::e((string)$bx[CalculationEngine::EXCLUDED_COLUMN]) ?></span></td>
+                        <td class="num" style="text-align:center;"><?= Security::e(number_format((float)$bx['quantity'], 2)) ?> <?= Security::e((string)$bx['unit']) ?></td>
+                        <td class="num" style="text-align:center;"><?= Security::e(number_format((float)$bx['contractor_line_total'], 2)) ?></td>
+                        <td style="text-align:center;">
+                            <?php if (!$isLocked && Auth::can('orders.edit')): ?>
+                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/' . (int)$bx['id'] . '/count-again')) ?>" style="margin:0;">
+                                    <?= Security::csrfField() ?>
+                                    <button type="submit" class="btn btn-secondary btn-sm" title="رجّع السطر للإجمالي">+</button>
+                                </form>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
 
     <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
 
@@ -518,5 +553,13 @@ $boqYearLabel = match (true) {
         <span>حالة الأمر في الموقف (أولاب): <strong><?= Security::e($boqOlapStatus) ?></strong></span>
         <span>تاريخ الإسناد (أولاب): <strong class="num"><?= Security::e($boqOlapAssign) ?></strong></span>
         <span>تقدير العمالة (أولاب): <strong class="num"><?= Security::e($boqOlapLabor) ?></strong></span>
+        <?php
+        // Phase 1: the gap to the OLAP labour estimate — a report only (never a quantity or a line)
+        $boqOlapGap = $boqOlap !== null && isset($boqOlap['labor_cost']) && (float)$boqOlap['labor_cost'] > 0
+            ? round((float)$boqOlap['labor_cost'] - (float)($order['contractor_total'] ?? 0), 2) : null;
+        ?>
+        <?php if ($boqOlapGap !== null): ?>
+            <span data-olap-gap title="تقرير بس: تقدير أولاب − إجمالي المقاول"><?= $boqOlapGap >= 0 ? 'ناقص عن تقدير أولاب' : 'فوق تقدير أولاب' ?>: <strong class="num"><?= Security::e(number_format(abs($boqOlapGap), 2)) ?> ر.س</strong> (تقرير بس)</span>
+        <?php endif; ?>
         <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '/export/certificate')) ?>" target="_blank" rel="noopener">طباعة الشهادة ↗</a>
     </div>

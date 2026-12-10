@@ -1551,6 +1551,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     if (!empty($res['smart_skipped_rejected'])) {
         $metaSuffix .= ' · ما رجعتش بنود شلتها قبل كده: ' . implode('، ', $res['smart_skipped_rejected']);
     }
+    if (!empty($res['missing_sources'])) { // decision D5: stated, never a refusal
+        $metaSuffix .= ' · مصادر ناقصة: ' . implode('، ', $res['missing_sources']);
+    }
     Security::flash(
         'success',
         sprintf(
@@ -2265,6 +2268,27 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/verify$#',
     $rulesEngine->evaluate($orderId);
     $auditLogger->log($orderId, 'boq.item_verified', $currentUser['id'], Auth::role(), ['item_id' => $itemId, 'state' => 'auto_extracted'], ['item_id' => $itemId, 'state' => 'user_reviewed'], 'تأكيد بشري لبند مستخرج آلياً');
     Security::flash('success', 'تم تأكيد البند البشري بنجاح وتحديث تقييم القواعد.');
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// decision D4 (panel 13a): «+» counts a line taken out of the totals (e.g. «مضافة سابقاً بدون شهادة») in them again
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/count-again$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $itemId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    // review M9: a money button — previewed and confirmed like the others (BoqChangeGuard: the order row is locked and
+    // an approved order refused inside the transaction, on the preview and on the confirmation)
+    $done = (bool)$guardedBoqAction('boq.count-again', $orderId, '/orders/' . $orderId . '?tab=boq',
+        static fn(): bool => $boqRepo->setExcludedFromTotal($orderId, $itemId, null, (int)$currentUser['id']),
+        ['on_noop' => static function () use ($orderId): void {
+            Security::flash('info', 'السطر محسوب في الإجمالي أصلاً.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }]);
+    if ($done) {
+        $rulesEngine->evaluate($orderId);
+    }
+    Security::flash($done ? 'success' : 'info', $done ? 'السطر رجع للإجمالي.' : 'السطر محسوب في الإجمالي أصلاً.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -3315,7 +3339,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         Helpers::redirect('/orders/' . $orderId . '?tab=documents');
     }
 
-    $ocrStmt = $pdo->prepare('SELECT * FROM wo_ocr_results WHERE work_order_id = :wo AND document_id = :doc ORDER BY id DESC LIMIT 1');
+    // decision D5: an active attachment only; its name gives the drawing voltage (L.T / H.T, decision D2)
+    $ocrStmt = $pdo->prepare('SELECT o.*, d.original_name FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL WHERE o.work_order_id = :wo AND o.document_id = :doc ORDER BY o.id DESC LIMIT 1');
     $ocrStmt->execute([':wo' => $orderId, ':doc' => $docId]);
     $ocrRow = $ocrStmt->fetch();
     $addedRows = 0;
@@ -3323,8 +3348,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     $rejectedLen = [];
 
     if (is_array($ocrRow)) {
-        $items = json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: [];
-        $suggested = OcrService::suggestTrenchRows($items);
+        // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs the
+        // asphalt length, the voltage from the drawing name, never a default «1 MV cable»
+        $suggested = OcrService::trenchRowsFromOcr($ocrRow, (string)($order['wo_type'] ?? ''));
         // spec A15 (incident 19:22): previewed — the change itself is trench rows only (that is what is confirmed);
         // the preview ALSO shows, for display only, what «احسب المقايسة» would do right after the push (projection)
         $pushRun = static function () use ($trenchCalc, $auditLogger, $orderId, $docId, $suggested, $currentUser): array {

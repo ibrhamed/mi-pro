@@ -84,6 +84,7 @@ final class BoqChangeGuard
         'drawing.propose'          => 'إضافة مقترح من قارئ الرسم',
         'extras.save'              => 'إضافة بنود التمديد / الحفر الأفقي',
         'lab-tests.save'           => 'إضافة بنود شهادة المختبر',
+        'boq.count-again'          => 'رجوع سطر للإجمالي (+)',
     ];
 
     // consultant_name (migration 034): a save that changes only «الاستشاري» is a change, not «مفيش أي حقل اتغير»
@@ -93,7 +94,8 @@ final class BoqChangeGuard
     private const HEADER_MONEY = ['contractor_total', 'consultant_total', 'deduction_amount'];
     /** compared fields of a BOQ line — ids, timestamps, derived_from, verified_* and rule_version are left out (spec §3-2) */
     private const ROW_FIELDS = ['contract_item_id', 'item_code', 'description', 'unit', 'quantity', 'contractor_unit_price', 'consultant_unit_price',
-        'contractor_line_total', 'consultant_line_total', 'source', 'price_source', 'confidence_tier', 'verification_state', 'source_ref', 'notes'];
+        'contractor_line_total', 'consultant_line_total', 'source', 'price_source', 'confidence_tier', 'verification_state', 'source_ref', 'notes',
+        'excluded_from_total']; // migration 072 (decision D4): a line taken out of / counted back in the totals is a change
     private const ROW_QTY = ['quantity'];
     private const ROW_MONEY = ['contractor_unit_price', 'consultant_unit_price', 'contractor_line_total', 'consultant_line_total'];
     private const TRENCH_FIELDS = ['street_layer', 'soil_type', 'lv_cables', 'mv_cables', 'length_m', 'protected_width', 'use_paver', 'tile_width',

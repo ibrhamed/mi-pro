@@ -255,7 +255,9 @@ final class ApproveFlowService
         $clear = [];
         $ambiguous = [];
 
-        $unverified = count(array_filter($boqItems, static fn(array $b): bool => (string)($b['verification_state'] ?? '') === 'auto_extracted'));
+        // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review
+        $unverified = count(array_filter($boqItems, static fn(array $b): bool => (string)($b['verification_state'] ?? '') === 'auto_extracted'
+            && !CalculationEngine::isExcludedFromTotal($b)));
         if ($unverified > 0) {
             $clear[] = ['kind' => 'verify_all', 'title' => 'بنود مستخرجة آلياً مستنية تأكيدك (D-09)', 'detail' => RadarService::fmtInt($unverified) . ' بند',
                 'action' => Helpers::url($base . '/boq/verify-all'), 'button' => 'أكّد البنود', 'fields' => [], 'perm' => 'orders.verify'];
@@ -333,6 +335,10 @@ final class ApproveFlowService
     {
         $year = CatalogRepository::contractPriceYear($order);
         $lines = [];
+        // decision D4 (review M5): the draft lists the counted lines only (its lines add up to its totals); a line out of
+        // the totals (panel 13a) is named in the sub-title as a count
+        $excludedCount = count($boqItems) - count(CalculationEngine::countedItems($boqItems));
+        $boqItems = CalculationEngine::countedItems($boqItems);
         foreach ($boqItems as $b) {
             $cat = $year !== null ? $this->catalogRepo->findByCodeForYear((string)$b['item_code'], $year) : null;
             $catPrice = $cat !== null ? CatalogRepository::resolvePriceForOrder($cat, $order) : null;
@@ -354,7 +360,8 @@ final class ApproveFlowService
         $match = abs($woC - (float)$fin['contractor_subtotal']) < 0.005 && abs($woS - (float)$fin['consultant_subtotal']) < 0.005;
         return [
             'title' => 'مسودة المقايسة',
-            'sub'   => self::DRAFT_LABEL . '. الأسعار من قائمة سنة عقد الأمر بس.',
+            'sub'   => self::DRAFT_LABEL . '. الأسعار من قائمة سنة عقد الأمر بس.'
+                . ($excludedCount > 0 ? ' ' . RadarService::fmtInt($excludedCount) . ' سطر برّه الإجمالي مش ظاهر هنا (لوحة «برّه الإجمالي» في تبويب البنود).' : ''),
             'done'  => $boqItems !== [] && $match,
             'contractor_total' => ['value' => $woC, 'text' => RadarService::fmtMoney($woC), 'source' => 'work_orders.contractor_total'],
             'consultant_total' => ['value' => $woS, 'text' => RadarService::fmtMoney($woS), 'source' => 'work_orders.consultant_total'],

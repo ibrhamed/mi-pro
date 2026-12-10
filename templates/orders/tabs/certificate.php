@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use MiPro\CalculationEngine;
 use MiPro\Helpers;
 use MiPro\Security;
 
@@ -51,7 +52,7 @@ $olapAssignDt = is_array($olapJob) && !empty($olapJob['delivered_to_contractor_a
                 <td class="rn061-lbl">تقدير العمالة (أولاب)</td>
                 <td class="rn061-val num"><?= Security::e($olapLabor) ?></td>
                 <td class="rn061-lbl">عدد بنود المقايسة المعتمدة</td>
-                <td class="rn061-val num"><strong><?= Security::e((string)count($boqItems)) ?></strong></td>
+                <td class="rn061-val num"><strong><?= Security::e((string)count(CalculationEngine::countedItems($boqItems))) /* decision D4 (review M5): counted lines only */ ?></strong></td>
             </tr>
             <tr>
                 <td class="rn061-lbl">إجمالي سعر المقاول (قبل الضريبة)</td>

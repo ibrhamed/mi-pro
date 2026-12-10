@@ -15,6 +15,20 @@ final class DashboardRepository
     {
     }
 
+    private ?string $countedSql = null;
+
+    /**
+     * Decision D4 (review M4): « AND <alias>excluded_from_total IS NULL» once the column exists (migration 072) — a line out
+     * of the totals (panel 13a) is not awaiting review, so it is in no «unverified» count (cards, lists, radar).
+     */
+    private function countedOnly(string $alias = ''): string
+    {
+        if ($this->countedSql === null) {
+            $this->countedSql = (new BoqRepository($this->pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql('{A}') : '';
+        }
+        return str_replace('{A}', $alias, $this->countedSql);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -56,7 +70,7 @@ final class DashboardRepository
         $collected  = (float)($fin['collected_total'] ?? 0);
         $outstanding = round(max(0.0, $netPayable - $collected), 2);
 
-        $unverifiedItems = (int)$this->pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE verification_state = 'auto_extracted'")->fetchColumn();
+        $unverifiedItems = (int)$this->pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE verification_state = 'auto_extracted'{$this->countedOnly()}")->fetchColumn();
         $blockingErrors  = (int)$this->pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE severity = 'error'")->fetchColumn();
         $totalDocs       = (int)$this->pdo->query('SELECT COUNT(*) FROM wo_documents WHERE deleted_at IS NULL')->fetchColumn();
 
@@ -94,7 +108,7 @@ final class DashboardRepository
                 wo.id, wo.wo_number, wo.wo_type, wo.location, wo.status,
                 wo.readiness_score, wo.contractor_total,
                 (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_count,
-                (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_count,
+                (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted'{$this->countedOnly('b.')}) AS unverified_count,
                 (SELECT w2.title FROM wo_warnings w2 WHERE w2.work_order_id = wo.id ORDER BY FIELD(w2.severity,'error','warning','info'), w2.id ASC LIMIT 1) AS top_warning
             FROM work_orders wo
             WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql('wo') . "
@@ -251,11 +265,13 @@ final class DashboardRepository
      * yet, teal = ready for approval. The /orders list filters by it (review of batch 2: the «عملي اليوم» count cards
      * link to the same orders they count).
      */
-    public static function toneWhereSql(string $tone, string $alias = 'wo'): string
+    public static function toneWhereSql(string $tone, string $alias = 'wo', bool $excludedColumn = false): string
     {
         $p = $alias !== '' ? $alias . '.' : '';
         $err = "EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = {$p}id AND w.severity = 'error')";
-        $unv = "EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = {$p}id AND b.verification_state = 'auto_extracted')";
+        // decision D4 (review M4): `$excludedColumn` (BoqRepository::hasExcludedColumn) — a line out of the totals is not «amber»
+        $counted = $excludedColumn ? ' AND ' . CalculationEngine::countedSql('b.') : '';
+        $unv = "EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = {$p}id AND b.verification_state = 'auto_extracted'{$counted})";
         $boq = "EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = {$p}id)";
         return match ($tone) {
             'red'   => $err,
@@ -289,7 +305,7 @@ final class DashboardRepository
                    COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt = 0 AND t.boq_cnt > 0), 0) AS teal
             FROM (
                 SELECT (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_cnt,
-                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_cnt,
+                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted'{$this->countedOnly('b.')}) AS unverified_cnt,
                        (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt
                 FROM work_orders wo
                 WHERE " . self::needDecisionWhereSql('wo') . "
@@ -321,7 +337,7 @@ final class DashboardRepository
                    (SELECT w.rule_code FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_rule,
                    (SELECT w.title FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_title,
                    (SELECT w.message FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_details,
-                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted') AS unverified_cnt,
+                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted'{$this->countedOnly('b.')}) AS unverified_cnt,
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS doc_cnt
             FROM work_orders wo
@@ -459,7 +475,8 @@ final class DashboardRepository
             foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_warnings WHERE severity = 'error' AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
                 $out[(int)$r['work_order_id']]['rule_errors'] = (int)$r['c'];
             }
-            foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_boq_items WHERE verification_state = 'auto_extracted' AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
+            // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review
+            foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_boq_items WHERE verification_state = 'auto_extracted'{$this->countedOnly()} AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
                 $out[(int)$r['work_order_id']]['unverified'] = (int)$r['c'];
             }
         }
