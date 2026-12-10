@@ -12081,6 +12081,26 @@ assertTrue(count($rdIds) === $rdRed && $rdSum >= $rdRed && $rdMissing === [] && 
     && array_filter($rdGroups['warning'], static fn(array $g): bool => $g['severity'] !== 'warning') === [],
     'RD-1: /today groups by code — distinct orders in the error groups (' . count($rdIds) . ') = «فيها مانع حرج» (' . $rdRed . '), sum of group counts ' . $rdSum
     . ' >= it, every (order, error code) pair listed (missing ' . count($rdMissing) . '), warnings apart, nothing written');
+// review M4: every order the title counts is reachable — the error groups ∪ the no-blocker groups (D-09 / no BOQ / ready,
+// getDecisionGroupsByTone) = getTodayDecisionSummary()['total'] = countNeedDecision(), each order of a tone group under its
+// card's tone and target tab; and /today links each of them
+$rdAll = $rdIds;
+$rdToneOk = true;
+foreach ($rdDash->getDecisionGroupsByTone() as $rdT) {
+    foreach ($rdT['orders'] as $rdO) {
+        $rdAll[$rdO['id']] = true;
+        $rdToneOk = $rdToneOk && !isset($rdIds[$rdO['id']]) && in_array($rdO['target_tab'], ['review', 'quantities', 'documents'], true);
+    }
+}
+$rdTotal = $rdDash->getTodayDecisionSummary()['total'];
+$rdTodayCk = $ahLogin('admin', 'admin123');
+$rdToday = hReq($baseUrl . '/today', $rdTodayCk, null, [], 60);
+preg_match_all('#href="/orders/(\d+)\?tab=#', $rdToday['body'], $rdTm);
+$rdLinked = array_flip(array_map('intval', $rdTm[1]));
+$rdUnlinked = array_values(array_diff(array_keys($rdAll), array_keys($rdLinked)));
+assertTrue(count($rdAll) === $rdTotal && $rdTotal === $rdDash->countNeedDecision() && $rdToneOk && $rdUnlinked === [],
+    'RD-1 (M4): the union of distinct orders over all /today groups (' . count($rdAll) . ') = the title N (' . $rdTotal . '), no-blocker groups hold no order with an error, every one linked on /today (missing ' . json_encode($rdUnlinked) . ')');
+@unlink($rdTodayCk);
 // @@REDESIGN-END
 // @@REDESIGN-2026-12-10 (pre-export checks of the new-employee guide — coordinator 2026-12-10: warnings only, no money)
 // Fixture orders only (deleted at the end); the existing orders' totals and BOQ lines are signed before and after (changed_orders = 0).

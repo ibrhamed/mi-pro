@@ -372,15 +372,10 @@ final class DashboardRepository
         return $groups;
     }
 
-    /**
-     * Builds prioritized semantic decision cards for the /today ("عملي اليوم") mobile-first hub:
-     * the top $limit orders of needDecisionWhereSql() by priority.
-     *
-     * @return array<int, array<string, mixed>>
-     */
-    public function getTodayDecisionCards(int $limit = 18): array
+    /** The SELECT of the decision orders (needDecisionWhereSql) with their counts, priority order — getTodayDecisionCards and getDecisionGroupsByTone. */
+    private function decisionOrdersSql(string $extraWhere = ''): string
     {
-        $stmt = $this->pdo->prepare("
+        return "
             SELECT wo.id, wo.wo_number, wo.wo_type, wo.contract_no, wo.location,
                    wo.status, wo.operational_stage, wo.readiness_score,
                    wo.contractor_total, wo.updated_at,
@@ -393,8 +388,52 @@ final class DashboardRepository
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS doc_cnt
             FROM work_orders wo
-            WHERE " . self::needDecisionWhereSql('wo') . "
-            ORDER BY err_cnt DESC, unverified_cnt DESC, wo.contractor_total DESC, wo.updated_at DESC
+            WHERE " . self::needDecisionWhereSql('wo') . $extraWhere . "
+            ORDER BY err_cnt DESC, unverified_cnt DESC, wo.contractor_total DESC, wo.updated_at DESC";
+    }
+
+    /**
+     * /today review M4 (2026-12-10): the orders the title counts that have NO blocking error, grouped by the reason that waits
+     * on the user — the same tones as getTodayDecisionSummary() / cardTone(): amber = unconfirmed D-09 lines, blue = no BOQ yet,
+     * teal = no blocker (ready for approval). Each order carries its card's target tab. Read only. Together with the error
+     * groups of getDecisionGroupsByCode() every order of countNeedDecision() is listed once at least.
+     *
+     * @return list<array{tone:string, code:string, title:string, orders:list<array<string, mixed>>}>
+     */
+    public function getDecisionGroupsByTone(): array
+    {
+        $meta = [
+            'amber' => ['D-09', 'سطور مستخرجة آلياً مستنية تأكيدك'],
+            'blue'  => ['مقايسة', 'لسه من غير مقايسة'],
+            'teal'  => ['✓', 'بلا موانع — جاهزة للمراجعة النهائية والاعتماد'],
+        ];
+        $groups = [];
+        foreach ($this->pdo->query($this->decisionOrdersSql(" AND NOT EXISTS (SELECT 1 FROM wo_warnings w0 WHERE w0.work_order_id = wo.id AND w0.severity = 'error')"))->fetchAll() as $r) {
+            $c = self::cardTone($r);
+            $t = (string)$c['tone'];
+            if (!isset($meta[$t])) {
+                continue;
+            }
+            $groups[$t] ??= ['tone' => $t, 'code' => $meta[$t][0], 'title' => $meta[$t][1], 'orders' => []];
+            $groups[$t]['orders'][] = [
+                'id' => (int)$c['id'], 'wo_number' => (string)$c['wo_number'], 'wo_type' => (string)$c['wo_type'],
+                'location' => (string)($c['location'] ?? ''), 'contractor_total' => (float)$c['contractor_total'],
+                'readiness_score' => (int)$c['readiness_score'], 'message' => (string)$c['headline'],
+                'target_tab' => (string)$c['target_tab'], 'cta' => (string)$c['cta_label'],
+            ];
+        }
+        return array_values(array_filter([$groups['amber'] ?? null, $groups['blue'] ?? null, $groups['teal'] ?? null]));
+    }
+
+    /**
+     * Builds prioritized semantic decision cards for the /today ("عملي اليوم") mobile-first hub:
+     * the top $limit orders of needDecisionWhereSql() by priority.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getTodayDecisionCards(int $limit = 18): array
+    {
+        $stmt = $this->pdo->prepare($this->decisionOrdersSql() . "
             LIMIT :lim
         ");
         $stmt->bindValue(':lim', max(1, min(50, $limit)), PDO::PARAM_INT);
@@ -402,50 +441,62 @@ final class DashboardRepository
 
         $cards = [];
         foreach ($stmt->fetchAll() as $r) {
-            $errs = (int)$r['err_cnt'];
-            $unv  = (int)$r['unverified_cnt'];
-            $boq  = (int)$r['boq_cnt'];
-            $docs = (int)$r['doc_cnt'];
-
-            if ($errs > 0) {
-                $tone = 'red';
-                $toneLabel = "مانع اعتماد ({$errs})";
-                $headline = (string)($r['top_title'] ?: 'توجد أخطاء حرجة تمنع الاعتماد');
-                $why = (string)($r['top_details'] ?: 'راجع تنبيهات القواعد وأغلق الموانع قبل الاعتماد.');
-                $cta = 'حل المانع الآن';
-                $targetTab = 'review';
-            } elseif ($unv > 0) {
-                $tone = 'amber';
-                $toneLabel = "بانتظار تأكيد D-09 ({$unv})";
-                $headline = "{$unv} بند مستخرج آلياً بانتظار تأكيدك البشري";
-                $why = 'قاعدة D-09: لا يُعتمد أي بند مستخرج تلقائياً دون مراجعتك وتأكيدك المباشر.';
-                $cta = 'راجع وأكّد';
-                $targetTab = 'review';
-            } elseif ($boq === 0) {
-                $tone = 'blue';
-                $toneLabel = $docs > 0 ? 'مرفقات جاهزة للحصر' : 'بانتظار الملفات';
-                $headline = $docs > 0 ? "تم رفع {$docs} مستند — جاهز لحساب الكميات تلقائياً" : 'ارفع ملفات الأمر (الكروكي / SAP / UDS) للبدء';
-                $why = $docs > 0 ? 'يمكنك تشغيل «التجهيز التلقائي» لتوليد الحفريات والمقترحات فوراً.' : 'ارفع ملفات الأمر، والنظام يقرا البيانات ويجهّز مسودة المقايسة.';
-                $cta = $docs > 0 ? 'جهّز المقايسة' : 'ارفع الملفات';
-                $targetTab = $docs > 0 ? 'quantities' : 'documents';
-            } else {
-                $tone = 'teal';
-                $toneLabel = 'جاهز للاعتماد';
-                $headline = 'لا توجد موانع حرجة — المقايسة جاهزة للمراجعة النهائية والاعتماد';
-                $why = 'كل البنود مؤكدة ومسعّرة؛ تحقق من أسئلة الموقع ثم اعتمد الحزمة.';
-                $cta = 'اعتمد وجهّز الحزمة';
-                $targetTab = 'review';
-            }
-
-            $r['tone']       = $tone;
-            $r['tone_label'] = $toneLabel;
-            $r['headline']   = $headline;
-            $r['why_text']   = $why;
-            $r['cta_label']  = $cta;
-            $r['target_tab'] = $targetTab;
-            $cards[] = $r;
+            $cards[] = self::cardTone($r);
         }
         return $cards;
+    }
+
+    /**
+     * The tone, the labels and the target tab of one decision order (the row of getTodayDecisionCards' SELECT: err_cnt,
+     * unverified_cnt, boq_cnt, doc_cnt, top_title, top_details) — one place for the cards, the radar and the /today groups.
+     *
+     * @param array<string, mixed> $r
+     * @return array<string, mixed>
+     */
+    private static function cardTone(array $r): array
+    {
+        $errs = (int)$r['err_cnt'];
+        $unv  = (int)$r['unverified_cnt'];
+        $boq  = (int)$r['boq_cnt'];
+        $docs = (int)$r['doc_cnt'];
+
+        if ($errs > 0) {
+            $tone = 'red';
+            $toneLabel = "مانع اعتماد ({$errs})";
+            $headline = (string)($r['top_title'] ?: 'توجد أخطاء حرجة تمنع الاعتماد');
+            $why = (string)($r['top_details'] ?: 'راجع تنبيهات القواعد وأغلق الموانع قبل الاعتماد.');
+            $cta = 'حل المانع الآن';
+            $targetTab = 'review';
+        } elseif ($unv > 0) {
+            $tone = 'amber';
+            $toneLabel = "بانتظار تأكيد D-09 ({$unv})";
+            $headline = "{$unv} بند مستخرج آلياً بانتظار تأكيدك البشري";
+            $why = 'قاعدة D-09: لا يُعتمد أي بند مستخرج تلقائياً دون مراجعتك وتأكيدك المباشر.';
+            $cta = 'راجع وأكّد';
+            $targetTab = 'review';
+        } elseif ($boq === 0) {
+            $tone = 'blue';
+            $toneLabel = $docs > 0 ? 'مرفقات جاهزة للحصر' : 'بانتظار الملفات';
+            $headline = $docs > 0 ? "تم رفع {$docs} مستند — جاهز لحساب الكميات تلقائياً" : 'ارفع ملفات الأمر (الكروكي / SAP / UDS) للبدء';
+            $why = $docs > 0 ? 'يمكنك تشغيل «التجهيز التلقائي» لتوليد الحفريات والمقترحات فوراً.' : 'ارفع ملفات الأمر، والنظام يقرا البيانات ويجهّز مسودة المقايسة.';
+            $cta = $docs > 0 ? 'جهّز المقايسة' : 'ارفع الملفات';
+            $targetTab = $docs > 0 ? 'quantities' : 'documents';
+        } else {
+            $tone = 'teal';
+            $toneLabel = 'جاهز للاعتماد';
+            $headline = 'لا توجد موانع حرجة — المقايسة جاهزة للمراجعة النهائية والاعتماد';
+            $why = 'كل البنود مؤكدة ومسعّرة؛ تحقق من أسئلة الموقع ثم اعتمد الحزمة.';
+            $cta = 'اعتمد وجهّز الحزمة';
+            $targetTab = 'review';
+        }
+
+        $r['tone']       = $tone;
+        $r['tone_label'] = $toneLabel;
+        $r['headline']   = $headline;
+        $r['why_text']   = $why;
+        $r['cta_label']  = $cta;
+        $r['target_tab'] = $targetTab;
+        return $r;
     }
 
     // -------------------------------------------------------------------------

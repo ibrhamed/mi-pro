@@ -5,7 +5,7 @@ use MiPro\Auth;
 use MiPro\Helpers;
 use MiPro\Security;
 
-/** @var array<int, array<string, mixed>> $cards */
+/** @var list<array<string, mixed>> $toneGroups DashboardRepository::getDecisionGroupsByTone — counted orders without a blocking error */
 /** @var array<int, array<string, mixed>> $recentAuto */
 /** @var array<string, mixed> $pipeline */
 
@@ -13,7 +13,8 @@ use MiPro\Security;
 
 // B6: one definition (DashboardRepository::needDecisionWhereSql) for the headline, the KPIs and the sidebar badge —
 // counted over ALL orders needing a decision; the cards below are only the top ones by priority.
-$decision = $decision ?? ['total' => count($cards), 'red' => 0, 'amber' => 0, 'blue' => 0, 'teal' => 0];
+$decision = $decision ?? ['total' => 0, 'red' => 0, 'amber' => 0, 'blue' => 0, 'teal' => 0];
+$toneGroups = $toneGroups ?? [];
 $needDecisionCount = (int)$decision['total'];
 $blockerCount = (int)$decision['red'];
 $readyCount   = (int)$decision['teal'];
@@ -127,7 +128,7 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
                             <td class="num"><?= Security::e(number_format($o['contractor_total'], 2)) ?></td>
                             <td class="num"><?= Security::e($o['readiness_score']) ?>%</td>
                             <td class="form-hint"><?= Security::e($o['message']) ?></td>
-                            <td><a href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=review')) ?>">افتح ←</a></td>
+                            <td><a href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=' . ($o['target_tab'] ?? 'review'))) ?>"><?= Security::e(($o['cta'] ?? '') !== '' ? $o['cta'] . ' ←' : 'افتح ←') ?></a></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -137,7 +138,7 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
                         <summary>+<span class="num"><?= Security::e(count($g['orders']) - $blkRowCap) ?></span> كمان</summary>
                         <p class="blk-more-list">
                             <?php foreach (array_slice($g['orders'], $blkRowCap) as $o): ?>
-                                <a class="num" data-search="<?= Security::e(strtolower($o['wo_number'] . ' ' . $o['location'])) ?>" href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=review')) ?>" title="<?= Security::e(number_format($o['contractor_total'], 2)) ?> ر.س · <?= Security::e($o['readiness_score']) ?>%"><?= Security::e($o['wo_number']) ?></a>
+                                <a class="num" data-search="<?= Security::e(strtolower($o['wo_number'] . ' ' . $o['location'])) ?>" href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=' . ($o['target_tab'] ?? 'review'))) ?>" title="<?= Security::e(number_format($o['contractor_total'], 2)) ?> ر.س · <?= Security::e($o['readiness_score']) ?>%"><?= Security::e($o['wo_number']) ?></a>
                             <?php endforeach; ?>
                         </p>
                     </details>
@@ -156,6 +157,11 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
     <div id="today-cards-grid">
         <h2 class="card-title" style="margin:0 0 0.55rem;">الموانع — حسب الكود <span class="form-hint">(الأمر بيظهر تحت كل كود عليه؛ أكبر قيمة الأول)</span></h2>
         <?php $renderGroups($decisionGroups['error'], 'red', $blkRowCap); ?>
+        <?php if ($toneGroups !== []): ?>
+            <!-- review M4: the orders of the title without a blocking error — each under the reason that waits on you -->
+            <h2 class="card-title" id="today-no-blocker" style="margin:1rem 0 0.55rem;">مش مانع حرج، بس مستني خطوة منك <span class="form-hint">(كل أمر بيفتح على المكان اللي بيتحل فيه)</span></h2>
+            <?php foreach ($toneGroups as $tg) { $renderGroups([$tg], (string)$tg['tone'], $blkRowCap); } ?>
+        <?php endif; ?>
         <?php if ($decisionGroups['warning'] !== []): ?>
             <details class="blk-section" id="today-advisories">
                 <summary class="card-title">تنبيهات (مش مانعة) — <span class="num"><?= Security::e(count($decisionGroups['warning'])) ?></span> كود</summary>
