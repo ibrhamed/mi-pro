@@ -538,7 +538,8 @@ final class RulesEngine
         }
 
         if ($maxProtWidth > 1.0 && $millQty > 0) {
-            if ($permitMaxMill !== null && $permitMaxMill < $maxProtWidth) {
+            // batch 20: the milling width vs the Balady permits is silenced (PERMIT_CHECKS_SILENCED) — code kept for Phase 3
+            if (!self::PERMIT_CHECKS_SILENCED && $permitMaxMill !== null && $permitMaxMill < $maxProtWidth) {
                 $addFinding(
                     'D-11',
                     'warning',
@@ -566,7 +567,8 @@ final class RulesEngine
             }
         }
 
-        if ($permitTotalM > 0 && $asphaltTrenchM > ($permitTotalM + 10.0)) {
+        // batch 20: the asphalt length vs the Balady permits (D-11B) is silenced (PERMIT_CHECKS_SILENCED) — code kept for Phase 3
+        if (!self::PERMIT_CHECKS_SILENCED && $permitTotalM > 0 && $asphaltTrenchM > ($permitTotalM + 10.0)) {
             $shortfall = round($asphaltTrenchM - $permitTotalM, 2);
             $addFinding(
                 'D-11B',
@@ -1801,6 +1803,15 @@ final class RulesEngine
      * (222/155) — LifecycleRepository::OPERATIONAL_STAGES['tech_forms'] (stage 9).
      */
     public const MATERIALS_SETTLEMENT_STAGE = 'tech_forms';
+
+    /**
+     * Batch 20: V-11 / D-11 / D-11B compare the order with the Balady permits read from the documents (milling width, asphalt
+     * length). Silenced — no finding, nothing blocks 155 — by the owner's standing rule 2026-12-10 «permits out of every
+     * calculation, comparison or flag» (memory «permits-out-of-scope»; docs/CONFLICTS_LEDGER.md L-10). The code stays, to be
+     * revisited in Phase 3; the D-11 branch that does not read a permit (milling with no utility-request attachment, checklist
+     * items 22 / 23) is unchanged.
+     */
+    public const PERMIT_CHECKS_SILENCED = true;
 
     /** The material-balance rules that are information under «المواد» before the settlement stage (RN-027 بند 2). */
     public const MATERIAL_INFO_CODES = ['D-12A', 'D-12B', 'V-31'];

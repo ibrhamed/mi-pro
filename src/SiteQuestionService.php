@@ -237,15 +237,9 @@ final class SiteQuestionService
             $boqCodes[$bc] = ($boqCodes[$bc] ?? 0.0) + (float)$b['quantity'];
         }
 
-        $uniquePermits = 0;
-        foreach ($ocrResults as $o) {
-            $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
-            foreach ($items as $it) {
-                if (preg_match('/^PERMITS:\s*unique=(\d+)/', (string)($it['context'] ?? ''), $pm)) {
-                    $uniquePermits += (int)$pm[1];
-                }
-            }
-        }
+        // Q-01 (308010515 / 309010515): the Balady excavation permits read from the documents («PERMITS: unique=») are
+        // counted in no suggestion since batch 20 (owner 2026-12-10, memory «permits-out-of-scope»; docs/CONFLICTS_LEDGER.md
+        // L-09) — the default is 1 per transaction (owner 09-29, RN-033 §3: the engine's S-07 / P1 card)
 
         $pillarsMat = 0.0;
         $pillarsFiberMat = 0.0;
@@ -349,11 +343,10 @@ final class SiteQuestionService
 
             switch ((string)$q['default_source']) {
                 case 'permits':
-                    if ($uniquePermits > 0) {
-                        $suggestedQty = (float)$uniquePermits;
-                        $suggestedTier = 'A';
-                        $suggestedBasis = "مقروء من {$uniquePermits} تصريح فريد بالمرفقات";
-                    }
+                    // batch 20: never the count of Balady permits (owner 2026-12-10). No suggested number here: the default
+                    // «1 per transaction» is the engine's S-07 / P1 card (owner 09-29, RN-033 §3); more only by a person
+                    // with the evidence of more isolation / energising operations (RN-030 02:08)
+                    $suggestedBasis = 'تصريح عمل واحد لكل معاملة (قرار المالك 09-29) — الزيادة بدليل عمليات عزل / إطلاق تيار موثقة، مش من عدد تصاريح بلدي';
                     break;
                 case 'mv_paths':
                     if ($mvPaths > 0) {

@@ -5611,10 +5611,14 @@ $d33After = $pdo->query('SELECT deleted_at FROM wo_documents WHERE id = 33 AND w
 $rulesO->evaluate(74);
 assertTrue($d33Db === MIPRO_TEST_DB && $d33InTx && !$pdo->inTransaction() && $d33Was !== null && $d33After === $d33Was,
     "WO 252065378: the document-33 probe ran on the test DB ({$d33Db}) inside a transaction that was rolled back — document 33 is deleted again ({$d33After})");
-foreach (['D-11B', 'D-13'] as $reqRule) {
+foreach (['D-13'] as $reqRule) {
     assertTrue(!in_array($reqRule, $codes74, true) && in_array($reqRule, $codes74Doc33, true),
         "WO 252065378: {$reqRule} reads the permits of the active documents only (D5) — off with the sketch document 33 deleted, on with it active (rolled back)");
 }
+// batch 20 (owner 2026-12-10 «permits-out-of-scope», L-10): D-11B (asphalt length vs the Balady permits) is silenced
+// (RulesEngine::PERMIT_CHECKS_SILENCED, code kept) — off even with document 33's permits active
+assertTrue(RulesEngine::PERMIT_CHECKS_SILENCED && !in_array('D-11B', $codes74, true) && !in_array('D-11B', $codes74Doc33, true),
+    'WO 252065378: D-11B (permit length) is silenced (batch 20) — not raised with or without document 33');
 assertTrue(array_intersect(RulesEngine::MATERIAL_INFO_CODES, $codes74) === [], 'WO 252065378: no D-12A / D-12B / V-31 note (material-column differences are the VAR column only)');
 
 // Verify Pre-155 23-Item Auto-Checklist renders live on /orders/74/export/form155 with ☑ auto-ticks
@@ -7840,12 +7844,22 @@ foreach ($biP1Cases as [$biNo, $biType, $biA, $biS, $biApproved]) {
     }
 }
 $biP402 = SmartSuggestionEngine::permitsExpected('402', $biRows(29.3, 2.2, 0), []);
-assertTrue(array_map('strval', array_keys($biP1Miss)) === ['252112714'] && $biP402['status'] === 'استرشادية'
+// batch 20 (owner 09-29 «1 لكل معاملة», RN-033 §3; no automatic multiplier): the engine's P1 = 1 on every LV type; the
+// surface fit of spec §4 (18/19) stays in permitsBySurfaceLegacy, for reference only
+$biLegacyMiss = [];
+foreach ($biP1Cases as [$biNo, $biType, $biA, $biS, $biApproved]) {
+    $biL = SmartSuggestionEngine::permitsBySurfaceLegacy($biType, $biRows((float)$biA, (float)$biS, 0), []);
+    if ($biL === null || $biL['qty'] !== (float)$biApproved) {
+        $biLegacyMiss[$biNo] = $biL['qty'] ?? null;
+    }
+}
+$biP1One = array_keys(array_filter($biP1Cases, static fn(array $c): bool => $c[4] !== 1));
+assertTrue(count($biP1Miss) === count($biP1One) && array_map('strval', array_keys($biLegacyMiss)) === ['252112714'] && $biP402['qty'] === 1.0 && $biP402['status'] === 'مقترحة'
     && SmartSuggestionEngine::permitsExpected('460', $biRows(6142.5, 0, 0), [])['qty'] === 0.0
     && SmartSuggestionEngine::permitsExpected('430', $biRows(0, 7959, 0), []) === null
-    && SmartSuggestionEngine::permitsExpected('802', [], ['301010201' => 50.0]) === null
-    && SmartSuggestionEngine::permitsExpected('802', $biRows(40, 0, 0), [])['status'] === 'مقترحة',
-    'BI-3 P1 fits 18/19 (miss 252112714); 402 + asphalt = 5 «استرشادية»; 460 = 0; 430 = Q-01; excavation lines without trench rows = no P1 (' . json_encode($biP1Miss) . ')');
+    && SmartSuggestionEngine::permitsExpected('802', [], ['301010201' => 50.0])['qty'] === 1.0
+    && SmartSuggestionEngine::permitsExpected('802', $biRows(40, 0, 0), [])['qty'] === 1.0,
+    'BI-3 P1 (batch 20) = 1 per transaction on every LV type (402 + asphalt = 1, not 5); 460 = 0; 430 = Q-01; the legacy surface fit stays 18/19 (' . json_encode([$biP1Miss, $biLegacyMiss]) . ')');
 
 // --- BI-4 the suggestion cards (synthetic 802 order, 2026): L1 / L2 / P1 carry rule id, formula, source «19 شهادة
 //     معتمدة» with n and fit, status — and suggest_only; a lab certificate read from the documents wins over L1
@@ -7861,12 +7875,12 @@ $biC = static fn(string $code): array => $biCard(str_starts_with($code, '307') ?
 $biNoLab26 = array_values(array_filter(array_column($biS802, 'item_code'), static fn($c): bool => CatalogRepository::isCancelledCodeForYear((string)$c, 2026))) === [];
 assertTrue(($biC('307010005')['quantity'] ?? null) === 2.0 && ($biC('307010005')['rule_id'] ?? '') === 'L1' && ($biC('307010005')['rule_status'] ?? '') === 'مقترحة'
     && ($biC('307020002')['quantity'] ?? null) === 1.0 && ($biC('307040003')['rule_id'] ?? '') === 'L2' && ($biC('307040003')['rule_status'] ?? '') === 'استرشادية'
-    && ($biC('308010515')['quantity'] ?? null) === 4.0 && ($biC('308010515')['rule_id'] ?? '') === 'P1' && ($biC('308010515')['rule_status'] ?? '') === 'مقترحة'
+    && ($biC('308010515')['quantity'] ?? null) === 1.0 && ($biC('308010515')['rule_id'] ?? '') === 'P1' && ($biC('308010515')['rule_status'] ?? '') === 'مقترحة'
     && str_contains((string)($biC('307010005')['rule_source'] ?? ''), '19 شهادة معتمدة (n=19، ملاءمة 18/19)')
     && str_contains((string)($biC('307010005')['reason'] ?? ''), '[L1 · مقترحة]') && str_contains((string)($biC('307010005')['rule_formula'] ?? ''), '35.8')
-    && str_contains((string)($biC('308010515')['rule_source'] ?? ''), 'n=19') && ($biC('307010005')['suggest_only'] ?? false) === true
+    && str_contains((string)($biC('308010515')['rule_source'] ?? ''), 'RN-033') && ($biC('307010005')['suggest_only'] ?? false) === true
     && ($biC('308010515')['suggest_only'] ?? false) === true && ($biC('307030001')['source_id'] ?? '') !== 'S-05' && $biNoLab26,
-    'BI-4 802 + 35.8 m asphalt + ceramic: L1 2/1/1/1, L2 «استرشادية» (2021 contract), P1 4 «مقترحة», each with formula and source, suggestion only; no lab card on the 2026 order (' . json_encode(array_map(static fn(array $s): array => [$s['item_code'], $s['quantity'], $s['rule_id'] ?? null], array_merge($biS802, $biS802L)), JSON_UNESCAPED_UNICODE) . ')');
+    'BI-4 802 + 35.8 m asphalt + ceramic: L1 2/1/1/1, L2 «استرشادية» (2021 contract), P1 1 «مقترحة» (batch 20: 1 per transaction), each with formula and source, suggestion only; no lab card on the 2026 order (' . json_encode(array_map(static fn(array $s): array => [$s['item_code'], $s['quantity'], $s['rule_id'] ?? null], array_merge($biS802, $biS802L)), JSON_UNESCAPED_UNICODE) . ')');
 $biLabCert = [['extracted_items_json' => json_encode([['context' => 'LAB_CERT: 307010005=7']])]];
 $biS802c = $biEngine->buildSuggestions($biO802L, [], [], [], $biRows(35.8, 1.7, 0), $biLabCert);
 $biS802c26 = $biEngine->buildSuggestions($biO802, [], [], [], $biRows(35.8, 1.7, 0), $biLabCert);
@@ -7942,15 +7956,17 @@ $biP801 = $biCard($biEngine->buildSuggestions($abWoRepo->findById($biWo801), [],
 $biWo460 = $biNew('2026771460', '460', '4400014765');
 $biO460 = $abWoRepo->findById($biWo460);
 $biS460 = $biEngine->buildSuggestions($biO460, [], [], [], $biRows(200, 0, 0), []);
-assertTrue(($biP2On802['quantity'] ?? null) === 3.0 && ($biP2On802['rule_id'] ?? '') === 'P2' && ($biP2On802['suggest_only'] ?? false) === true
-    && ($biP402c['quantity'] ?? null) === 5.0 && ($biP402c['rule_status'] ?? '') === 'استرشادية' && ($biP402c['confidence_tier'] ?? '') === 'C'
+// batch 20 (owner 2026-12-10 «permits-out-of-scope», docs/CONFLICTS_LEDGER.md L-09): the Balady permits read from the
+// documents count in no calculation — P2 is gone; the card is P1 = 1 per transaction, with or without permits
+assertTrue(($biP2On802['quantity'] ?? null) === 1.0 && ($biP2On802['rule_id'] ?? '') === 'P1' && ($biP2On802['suggest_only'] ?? false) === true
+    && ($biP402c['quantity'] ?? null) === 1.0 && ($biP402c['rule_status'] ?? '') === 'مقترحة' && ($biP402c['confidence_tier'] ?? '') === 'B'
     // Decision §3a #13 (Phase 1, 2026-12-10): «Count of Balady excavation permits → SEC LV work-permit item … they are not
     // the same permits; owner: permits out of scope» (docs/auto_lines_audit_2026-12-10.md:199, §3a #13; memory
     // «permits-out-of-scope» = C:\Users\ibrha\.claude\projects\D--mi-pro\memory\permits-out-of-scope.md;
     // src/SmartSuggestionEngine.php:949 SO_PERMITS, :1925) — P2 is a suggestion only on every type, 402 included
-    && ($biP2On402['quantity'] ?? null) === 3.0 && ($biP2On402['suggest_only'] ?? false) === true
+    && ($biP2On402['quantity'] ?? null) === 1.0 && ($biP2On402['rule_id'] ?? '') === 'P1' && ($biP2On402['suggest_only'] ?? false) === true
     && ($biP801['quantity'] ?? null) === 1.0 && $biCard($biS460, '309010515') === null,
-    'BI-5 permits: P2 (documents) wins, a suggestion only on every type (§3a #13, 402 included); 402 + asphalt 5 «استرشادية»; 801 no trench 1; 460 no card (' . json_encode([$biP2On802['quantity'] ?? null, $biP402c['quantity'] ?? null, $biP801['quantity'] ?? null]) . ')');
+    'BI-5 permits (batch 20): the Balady permits of the documents count nothing (no P2) — P1 = 1 per transaction, a suggestion only, 402 + asphalt = 1; 801 no trench 1; 460 no card (' . json_encode([$biP2On802['quantity'] ?? null, $biP402c['quantity'] ?? null, $biP801['quantity'] ?? null]) . ')');
 
 // --- BI-6 M2 (2021 order 450): no 3-core MV cable = no VLF / PD (1-core 304010203 + 6 elbows, as 242139214); 3-core
 //     without a path count = blank cards + the site question; drawing count 3 = 3 / 3; VLF 6 in the BOQ = PD 6
@@ -10659,6 +10675,127 @@ if ($o173Id === 0 || (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE e
 }
 // @@SUITE-O173-END
 echo "PASS [Suite O173 - order #173 = the signed statement (migration 074)]: engine lines from p5 + the joint box (306010004 = 21,773.35), every line = p3, re-run changed=0.\n";
+
+// -------------------------------------------------------------------------
+// SUITE B20 (batch 20, migration 075): the six confirmed fixes, each on a dated owner decision (docs/reports/batch20_six_fixes.md):
+// 1 0020841012 = PriceList212 (L-24); 2 Balady permits out of the calculation (V-11 / D-11 / D-11B silenced, 308010515 = 1 per
+// transaction, a manual line never overwritten — L-09 / L-10); 3 the pack order: quantities first (L-19); 4 the source of each
+// contract_items price; 5 decided_by on every rule; 6 the 4400008652 consultant line of the owner decision document (L-23).
+// -------------------------------------------------------------------------
+$b20Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+$b20Applied = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_075'")->fetchColumn() > 0;
+// B20-1: contract 0020841012 = 2021 (PriceList212), consultant 0; WO 92030727 (no lines) = 0.00 / 0.00, header 2021
+$b20O = ['contract_no' => '0020841012', 'price_year' => null];
+$b20Cat = (new \MiPro\CatalogRepository($pdo))->findByCodeForYear('101000001', 2021) ?? [];
+$b20Wo = $pdo->query("SELECT id, price_year, price_list_ref, contractor_total, consultant_total FROM work_orders WHERE wo_number = '92030727' AND contract_no = '0020841012' AND deleted_at IS NULL")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(\MiPro\CatalogRepository::contractPriceYear($b20O) === 2021 && \MiPro\CatalogRepository::isPriced($b20O) && !\MiPro\CatalogRepository::hasConsultant($b20O)
+    && \MiPro\CatalogRepository::priceYearInfo($b20O)['source'] === 'contract'
+    && \MiPro\CatalogRepository::resolvePriceForOrder($b20Cat, $b20O) === 1527.0 && (float)\MiPro\CatalogRepository::resolveConsultantPriceForOrder($b20Cat, $b20O) === 0.0
+    && (!$b20Applied || (count($b20Wo) === 1 && (int)$b20Wo[0]['price_year'] === 2021 && $b20Wo[0]['price_list_ref'] === 'العقد الموحد 2021'
+        && (float)$b20Wo[0]['contractor_total'] === 0.0 && (float)$b20Wo[0]['consultant_total'] === 0.0)),
+    'B20-1: 0020841012 = 2021 PriceList212 (owner 2026-12-03 / QA 004, L-24): priced (101000001 = 1,527), consultant 0 (hasConsultant, L-23); WO 92030727 header 2021, 0.00 / 0.00 (' . json_encode([$b20Wo, $b20Cat['price_2021'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// B20-2a: V-11 / D-11 / D-11B silenced — no longer block_155; the code is kept (two guarded branches), the rule is not deleted
+$b20Re = (string)file_get_contents($root . '/src/RulesEngine.php');
+$b20V11 = $pdo->query("SELECT severity, is_active FROM rules WHERE rule_id = 'V-11'")->fetch(PDO::FETCH_ASSOC) ?: [];
+assertTrue(RulesEngine::PERMIT_CHECKS_SILENCED && substr_count($b20Re, '!self::PERMIT_CHECKS_SILENCED && ') === 2 && str_contains($b20Re, "'D-11B',")
+    && \MiPro\RuleRegistry::canonicalDefinition('V-11')['severity'] === 'info' && (!$b20Applied || (($b20V11['severity'] ?? '') === 'info' && (int)($b20V11['is_active'] ?? 0) === 1)),
+    'B20-2a: V-11 / D-11 / D-11B on the Balady permits silenced (owner 2026-12-10, L-10): not block_155 (info), the rule kept and active, the permit branches kept in the code (' . json_encode($b20V11) . ')');
+// B20-2b: 308010515 = 1 per transaction (owner 09-29, RN-033 §3): no count from the permits, no surface multiplier;
+// the engine / resync never overwrites a manual line — a manual 309010515 × 11 on a copy (rolled back) stays 11
+$b20Sug = new SmartSuggestionEngine($pdo, new \MiPro\CatalogRepository($pdo), new \MiPro\BoqRepository($pdo), new \MiPro\AuditLogger($pdo));
+$b20Asph = [['id' => 1, 'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 64.3, 'protected_width' => 1, 'use_paver' => 0, 'tile_width' => 0, 'tile_type' => '', 'curbs' => 0, 'notes' => '', 'calc_excluded' => 0]];
+$b20Ocr = [['extracted_items_json' => json_encode([['context' => 'PERMITS: unique=11, total_m=994.75, max_mill=1, dups=']])]];
+$b20Card = null;
+foreach ($b20Sug->buildSuggestions(['id' => 0, 'wo_type' => '802', 'contract_no' => '4400023690', 'price_year' => 2026, 'wo_number' => 'B20'], [], [], [], $b20Asph, $b20Ocr) as $s) {
+    if ((string)$s['item_code'] === '308010515') {
+        $b20Card = $s;
+    }
+}
+$b20Keep = ['done' => false];
+if ((str_starts_with($b20Db, 'mipro_test') || str_starts_with($b20Db, 'mipro_wt_')) && !$pdo->inTransaction()) {
+    $b20Id74 = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '252065378' AND deleted_at IS NULL AND operational_stage <> 'olap_header' ORDER BY id LIMIT 1")->fetchColumn();
+    $b20Admin = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+    if ($b20Id74 > 0) {
+        $pdo->beginTransaction();
+        $pdo->prepare("INSERT INTO wo_boq_items (work_order_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total,
+            consultant_line_total, source, verification_state, source_ref, created_by) VALUES (:wo, '309010515', 'تصريح عمل (اختبار B20)', 'EA', 11, 50, 6, 550, 66, 'manual', 'user_reviewed', 'أسئلة الموقع (Q-01)', :u)")
+            ->execute([':wo' => $b20Id74, ':u' => $b20Admin]);
+        $b20Line = (int)$pdo->lastInsertId();
+        (new TrenchCalcEngine($pdo, new \MiPro\CatalogRepository($pdo), new \MiPro\BoqRepository($pdo)))->calculateAndSyncBoq($b20Id74, $b20Admin);
+        (new \MiPro\BoqRepository($pdo))->recalculateTotals($b20Id74);
+        (new RulesEngine($pdo))->evaluate($b20Id74);
+        $b20After = $pdo->query("SELECT quantity, source FROM wo_boq_items WHERE id = {$b20Line}")->fetch(PDO::FETCH_ASSOC) ?: [];
+        $b20Keep = ['done' => true, 'qty' => (float)($b20After['quantity'] ?? -1), 'source' => $b20After['source'] ?? null,
+            'others' => (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$b20Id74} AND item_code IN ('308010515', '309010515') AND id <> {$b20Line}")->fetchColumn()];
+        $pdo->rollBack();
+    }
+}
+$b20P172 = $pdo->query("SELECT quantity, contractor_line_total, source FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '308010515'")->fetchAll(PDO::FETCH_ASSOC);
+assertTrue(($b20Card['quantity'] ?? null) === 1.0 && ($b20Card['rule_id'] ?? '') === 'P1' && ($b20Card['suggest_only'] ?? false) === true
+    && SmartSuggestionEngine::permitsExpected('402', $b20Asph, [])['qty'] === 1.0 && SmartSuggestionEngine::permitsExpected('460', $b20Asph, [])['qty'] === 0.0
+    && $b20Keep['done'] && $b20Keep['qty'] === 11.0 && $b20Keep['source'] === 'manual' && $b20Keep['others'] === 0
+    && ($b20P172 === [] || ($b20P172[0]['source'] === 'manual' && (float)$b20P172[0]['quantity'] === 11.0 && (float)$b20P172[0]['contractor_line_total'] === 550.0)),
+    'B20-2b: 308010515 = 1 per transaction (owner 09-29): 11 permits read + 64.3 m asphalt = a P1 card of 1 (no P2, no 4), suggestion only; a manual 309010515 × 11 stays 11 after the engine resync / totals / rules on a rolled-back copy; #172 manual 11 × 50 untouched (' . json_encode([$b20Card['quantity'] ?? null, $b20Card['rule_id'] ?? null, $b20Keep, $b20P172]) . ')');
+// B20-3: the pack order — the quantity calculation first, then the statement of executed works (owner 2026-12-05, L-19)
+$b20Pk = \MiPro\SubmissionPackDataBuilder::packageOrderForType('430');
+$b20Pm = \MiPro\SubmissionPackDataBuilder::packageOrderForType('401');
+assertTrue(count($b20Pk) === 7 && str_starts_with($b20Pk[0], '1. جدول حساب الكميات') && str_starts_with($b20Pk[1], '2. بيان الأعمال المنفذة')
+    && str_starts_with($b20Pk[6], '7. نموذج انتهاء المقاول') && str_starts_with($b20Pm[0], '1. بيان الأعمال المنفذة'),
+    'B20-3: the network pack = quantities (1) then the statement (2), 155 stays last (L-19 open part untouched); the meter pack unchanged (' . json_encode($b20Pk, JSON_UNESCAPED_UNICODE) . ')');
+// B20-4 / B20-5 (075 applied): the source of each price = the official row; decided_by on every rule
+if (!$b20Applied) {
+    echo "NOTE [Suite B20]: migration 075 not applied in this DB — the contract_items source / decided_by data checks skipped.\n";
+} else {
+    $b20Src = $pdo->query("SELECT item_code, code_2021, source_2026, consultant_source_2026, source_2021, consultant_source_2021, price_2021, consultant_price_2021 FROM contract_items")->fetchAll(PDO::FETCH_ASSOC);
+    $b20By = array_column($b20Src, null, 'item_code');
+    $b20Cnt = ['s26' => 0, 'c26' => 0, 's21' => 0, 'c21' => 0];
+    $b20Bad = [];
+    foreach ($b20Src as $r) {
+        foreach (['s26' => 'source_2026', 'c26' => 'consultant_source_2026', 's21' => 'source_2021', 'c21' => 'consultant_source_2021'] as $k => $col) {
+            if ($r[$col] !== null) {
+                $b20Cnt[$k]++;
+                if (preg_match('/ › (صف|سجل) \d+$/u', (string)$r[$col]) !== 1) {
+                    $b20Bad[] = [$r['item_code'], $col];
+                }
+            }
+        }
+        if (($r['source_2021'] !== null && $r['price_2021'] === null) || ($r['consultant_source_2021'] !== null && $r['consultant_price_2021'] === null)) {
+            $b20Bad[] = [$r['item_code'], 'source without a price'];
+        }
+    }
+    assertTrue($b20Bad === [] && $b20Cnt === ['s26' => 920, 'c26' => 916, 's21' => 874, 'c21' => 793]
+        && ($b20By['101000001']['source_2026'] ?? '') === '2026_حساب كميات عقد 2026 النهائي.xlsx › العقد الموحد › صف 3'
+        && ($b20By['101000001']['source_2021'] ?? '') === '2026_حساب كميات عقد 2026 النهائي.xlsx › PriceList212 › صف 2',
+        'B20-4: contract_items carries the source of each price (owner 2026-12-06): «file › sheet › row» where the stored price equals the official row (2026 920, consultant 2026 916, 2021 874, consultant 2021 793), NULL elsewhere (' . json_encode([$b20Cnt, array_slice($b20Bad, 0, 5)], JSON_UNESCAPED_UNICODE) . ')');
+    $b20Rules = $pdo->query('SELECT rule_id, decided_by, decided_ref FROM rules')->fetchAll(PDO::FETCH_ASSOC);
+    $b20NoBy = array_values(array_filter($b20Rules, static fn(array $r): bool => !in_array((string)$r['decided_by'], \MiPro\RuleRegistry::DECIDED_BY_VALUES, true)));
+    $b20NoCite = array_keys(array_filter(\MiPro\RuleRegistry::DECIDED_BY, static fn(array $d): bool => $d[0] !== 'ai' && trim($d[2]) === ''));
+    $b20Map = array_column($b20Rules, 'decided_by', 'rule_id');
+    assertTrue($b20Rules !== [] && $b20NoBy === [] && $b20NoCite === [] && ($b20Map['V-11'] ?? '') === 'owner' && ($b20Map['S-07'] ?? '') === 'owner'
+        && ($b20Map['K-01'] ?? '') === 'official' && ($b20Map['K-05'] ?? '') === 'ai' && count(array_diff(array_column($b20Rules, 'rule_id'), array_keys(\MiPro\RuleRegistry::DECIDED_BY))) === 0,
+        'B20-5: every rule has decided_by (owner / official / ai) from RuleRegistry::DECIDED_BY, each owner / official with a citation (' . json_encode([count($b20Rules), $b20NoBy, $b20NoCite]) . ')');
+    // B20-7 idempotency: 075 --dry-run and --apply again write nothing (changed=0, CHECKSUM unchanged)
+    $b20Ck = static fn(): array => $pdo->query('CHECKSUM TABLE contract_items, rules, rule_versions, work_orders, wo_boq_items, audit_events')->fetchAll(PDO::FETCH_NUM);
+    $b20Run = static function (string $mode) use ($phpBin, $root): array {
+        $out = [];
+        exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/075_batch20_six_fixes.php') . ' ' . $mode . ' 2>&1', $out, $code);
+        return [$code, implode(' ', $out)];
+    };
+    $b20Ck0 = $b20Ck();
+    $b20Dry = $b20Run('--dry-run');
+    $b20App = $b20Run('--apply');
+    $b20Ck1 = $b20Ck();
+    assertTrue($b20Dry[0] === 0 && str_contains($b20Dry[1], "DB={$b20Db}: state=already changed=0 changed_orders=0") && $b20App[0] === 0
+        && str_contains($b20App[1], "DB={$b20Db}: state=already changed=0 changed_orders=0") && $b20Ck0 === $b20Ck1,
+        'B20-7 (075): a re-run (--dry-run, then --apply) changes nothing: changed=0, CHECKSUM unchanged (' . json_encode([$b20Dry, $b20App], JSON_UNESCAPED_UNICODE) . ')');
+}
+// B20-6: the owner decision document — 4400008652 = PriceList212 with NO consultant (L-23); the code agrees
+$b20Doc = explode("\n", str_replace("\r\n", "\n", (string)file_get_contents($root . '/docs/owner_decision_4400014765_pricelist_2026-12-10.md')));
+assertTrue(isset($b20Doc[8]) && str_contains($b20Doc[8], '4400008652 = `PriceList212`، **بلا استشاري**') && !str_contains($b20Doc[8], '`PriceList212` + `Cnslt21`')
+    && !\MiPro\CatalogRepository::hasConsultant(['contract_no' => '4400008652']),
+    'B20-6: docs/owner_decision_4400014765_pricelist_2026-12-10.md:9 says 4400008652 = PriceList212, no consultant (L-23) — as CatalogRepository::hasConsultant');
+// @@SUITE-B20-END
+echo "PASS [Suite B20 - batch 20, six confirmed fixes (migration 075)]: 0020841012 = 2021, permits out of the calculation, quantities first, price sources, decided_by, the consultant document line.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);

@@ -230,8 +230,11 @@ final class SubmissionPackDataBuilder
             ];
         }
         return [
-            '1. بيان الأعمال المنفذة (عقد المقاول والاستشاري)',
-            '2. جدول حساب الكميات والحفريات (As-Built Take-Off)',
+            // owner 2026-12-05 «الكميات أولاً» (docs/CONFLICTS_LEDGER.md L-19, the decided part only — batch 20): the
+            // quantity calculation sheet comes before the statement of executed works; the place of 155 / the checklist
+            // stays open (L-19)
+            '1. جدول حساب الكميات والحفريات (As-Built Take-Off)',
+            '2. بيان الأعمال المنفذة (عقد المقاول والاستشاري)',
             '3. قائمة المواد وموازنة المستودع + كشف النهايات والسماحات',
             '4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)',
             '5. شهادات الاختبارات (VLF / PD / المختبر / SEC-08)',

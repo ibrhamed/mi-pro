@@ -595,14 +595,19 @@ final class CatalogRepository
      * Source: sec_contracts labels («العقد الموحد 2021», «عقد العدادات (أسعار 2021)», «العقد الموحد 2026»).
      * ق-هـ (docs/owner_questions_from_refs_2026-12-09.md, type A): these three are the ONLY priced contracts — دليل الموظف
      * (docs/دليل_الموظف_إعداد_المقايسة.md:14 «أي عقد غير دول ما بيتسعّرش تلقائياً»). 4400008652 (the previous contract
-     * 2016-11 → 2021-05) = PriceList212 (the 2021 list), «رسمي تشغيلي» per RN-035 §1 (docs/REVIEW_NOTES.md:769). The old
-     * contracts (0020841015, 0020841012, 4400001618 — RN-033 §2, docs/REVIEW_NOTES.md:728) and every other contract are
-     * «خارج التسعير»: never priced automatically (isPriced()), no 2026 default (HORUS ADR-217 prices them with
-     * PriceList212, but the employee guide ranks above it and ADR-217 itself says it does not prove the list applied).
+     * 2016-11 → 2021-05) = PriceList212 (the 2021 list), «رسمي تشغيلي» per RN-035 §1 (docs/REVIEW_NOTES.md:769).
+     * 0020841012 = PriceList212 too (batch 20): the owner's dated decision 2026-12-03, confirmed 2026-12-10 in xpro-sec
+     * codex-QA 004 «PriceList212 لـ 4400008652 و20841012» (docs/CONFLICTS_LEDGER.md L-24) — a dated owner decision ranks
+     * above the employee guide (a description of the screens), which ق-هـ had put first. Its consultant stays 0
+     * (hasConsultant(): a contract before FIRST_CONSULTANT_CONTRACT, owner 2026-12-09 «مكنش في استشاري قبل 2021», L-23).
+     * The other old contracts (0020841015, 4400001618 — RN-033 §2, docs/REVIEW_NOTES.md:728; 4400001618 = the Jeddah 2013
+     * list, L-25, file missing) and every other contract are «خارج التسعير»: never priced automatically (isPriced()), no
+     * 2026 default.
      */
     public const CONTRACT_PRICE_YEARS = [
         '4400014765' => 2021,
         '4400008652' => 2021,
+        '0020841012' => 2021,
         '4400023690' => 2026,
     ];
 
@@ -637,7 +642,7 @@ final class CatalogRepository
     /**
      * Whether the order's lines get a price at all (ق-هـ, docs/owner_questions_from_refs_2026-12-09.md, type A — دليل الموظف
      * :14, RN-033 §2, RN-035 §1). True for a contract of CONTRACT_PRICE_YEARS. A contract number outside it (the old
-     * contracts 0020841015 / 0020841012 / 4400001618, the small contracts, any typo) = «عقد خارج التسعير»: every price
+     * contracts 0020841015 / 4400001618 — 0020841012 is priced since batch 20, L-24 —, the small contracts, any typo) = «عقد خارج التسعير»: every price
      * NULL (resolvePriceForOrder / resolveConsultantPriceForOrder), whatever work_orders.price_year says — never the old
      * 2026 default. Without any contract number, a stored 2021 / 2026 year is the pricing context the code itself passes
      * (['contract_no' => '', 'price_year' => Y], e.g. TrenchCalcEngine::reviewInheritance) — priced; no year = NULL.
