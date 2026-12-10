@@ -952,7 +952,7 @@ try {
         } elseif ($g2.Code -ne 0) {
             $state.notes += "- **G-2 golden compare FAILED (exit $($g2.Code))**: $g2Line"
             $state.result = "ABORTED: G-2 golden compare exit $($g2.Code) - nothing was applied"
-            throw "G-2: a certificate line that matched in the baseline no longer matches (or the exam failed, exit $($g2.Code)). Nothing was applied."
+            throw "G-2 $(if ($g2.Code -eq 5) { 'exit 5 «تراجع»: سطر كان مطابق في الأساس ما بقاش مطابق، أو أمر محجوز ما اتقاسش' } elseif ($g2.Code -eq 9) { 'exit 9 «SKIP: لم يُقَس»' } else { "فشل (exit $($g2.Code))" }). Nothing was applied."
         } else {
             $state.notes += "- G-2 golden compare: OK - $g2Line"
         }

@@ -48,7 +48,8 @@ declare(strict_types=1);
  *   refused; pass --out=docs/exam/<new name>.md.
  *   Writes no report file unless --out is given (and --out never overwrites the baseline). Called by tests/run_tests.ps1
  *   before the suites (on the fresh clone) and by scripts/apply_batch.ps1 before the steps of an engine batch (a batch with recalc_all).
- * Exit: 0 OK, 2 abort, 3 checksum changed, 4 implicit commit, 5 G-2 regression, 9 G-2 skipped (inputs missing).
+ * Exit: 0 OK, 2 abort, 3 checksum changed, 4 implicit commit, 5 G-2 regression (or a held-out order skipped), 9 G-2 skipped
+ *       (inputs missing, a development order skipped, a golden JSON missing).
  */
 
 $root = dirname(__DIR__);
@@ -215,6 +216,7 @@ if (is_file($heldOutFile) && ($fh = fopen($heldOutFile, 'r')) !== false) {
 }
 $files = glob($golden . '/*.json') ?: [];
 $files = array_values(array_filter($files, static fn(string $f): bool => ctype_digit(basename($f, '.json'))));
+$goldenWos = array_map(static fn(string $f): string => basename($f, '.json'), $files); // G-2: a baseline order with no JSON = SKIP (9)
 sort($files);
 if ($only !== null) {
     $files = array_values(array_filter($files, static fn(string $f): bool => basename($f, '.json') === $only));
@@ -701,12 +703,25 @@ if ($compare === null || $outGiven) {
 }
 fwrite(STDOUT, 'checksum (' . count($TABLES) . ' tables) ' . ($clean ? 'UNCHANGED' : 'CHANGED: ' . implode(', ', $changed)) . "\n");
 if ($baseline !== null) {
-    $cmp = goldenCompare($baseline, $results, $only !== null);
+    $cmp = goldenCompare($baseline, $results, $only !== null, $goldenWos);
     fwrite(STDOUT, implode("\n", goldenCompareLines($cmp, $compare)) . "\n");
     if (!$clean) {
         exit(3);
     }
-    fwrite(STDOUT, $cmp['regressions'] === [] ? "G-2 OK: every baseline match still matches\n" : 'G-2 FAILED: ' . count($cmp['regressions']) . " matched line(s) no longer match\n");
-    exit($cmp['regressions'] === [] ? 0 : 5);
+    // review MEDIUM-1 / MEDIUM-2: 5 = a match lost or a held-out order skipped (wins); 9 = not measured (dev order skipped / JSON missing)
+    $g2Exit = goldenCompareExit($cmp);
+    if ($cmp['regressions'] !== []) {
+        fwrite(STDOUT, 'G-2 FAILED: ' . count($cmp['regressions']) . " matched line(s) no longer match\n");
+    }
+    if ($g2Exit === 5 && $cmp['regressions'] === []) {
+        fwrite(STDOUT, "G-2 FAILED: a held-out order was not measured (the blind measurement is lost)\n");
+    }
+    if ($g2Exit === 9) {
+        fwrite(STDOUT, 'SKIP G-2: not measured - dev orders skipped ' . count($cmp['skipped']) . ', golden JSON missing ' . count($cmp['missing_golden']) . " (see the G2 SKIP lines above)\n");
+    }
+    if ($g2Exit === 0) {
+        fwrite(STDOUT, "G-2 OK: every baseline match still matches\n");
+    }
+    exit($g2Exit);
 }
 exit($clean ? 0 : 3);

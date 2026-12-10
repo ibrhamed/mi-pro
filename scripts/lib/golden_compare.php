@@ -14,7 +14,12 @@ declare(strict_types=1);
  * report only: a line that newly matches (improvement), a line that was already wrong and moved, order totals.
  *
  * An order the exam could not start because it already has rows in the DB (a copy of mipro_golden: the exam needs an
- * empty order) prints «SKIP for this order» — not a regression, not a pass.
+ * empty order) prints «SKIP for this order» — not a regression, not a pass. Exit (goldenCompareExit, review MEDIUM-1 /
+ * MEDIUM-2 of the gates, coordinator 2026-12-10):
+ *   5 = a baseline match lost (right → wrong), OR a HELD-OUT order skipped (the blind measurement is lost) — wins over 9;
+ *   9 = not measured: a DEVELOPMENT order skipped (line «G2 SKIP dev orders not measured: …»), or a baseline order whose
+ *       golden JSON file is missing (line «G2 SKIP golden JSON missing: …») — shown, never a pass, never a regression;
+ *   0 = everything measured, no match lost.
  *
  * REFRESHING THE BASELINE (only the executor holding docs/AGENT_LOCK.md, only after an engine change whose compare shows
  * improvements and no regression has been accepted / applied — never to make a regression go away):
@@ -68,12 +73,14 @@ function goldenBaselineRead(string $csvPath): array
  * status, got_v, exp_v], engine_total, exp_total) with the baseline rows.
  * $onlyRan = true when the run was limited (--only): baseline orders that did not run are left out, not regressions.
  * An order with 'skipped' set (rows already in the DB) is listed in 'skipped' and its lines are not compared.
+ * $goldenWos = the order numbers that have a golden JSON file (null = not checked): a baseline order that did not run
+ * and has no JSON is listed in 'missing_golden' (SKIP, exit 9), not as a regression «order not run».
  * @return array{regressions: list<array{wo:string, type:string, code:string, partition:string, now:string}>,
  *               improvements: list<array{wo:string, type:string, code:string, partition:string, was:string}>,
  *               moved_wrong: list<array{wo:string, type:string, code:string, was:string, now:string}>,
  *               totals: list<array{wo:string, type:string, base_err:float, now_err:?float}>, baseline_matched:int}
  */
-function goldenCompare(array $baseline, array $results, bool $onlyRan = false): array
+function goldenCompare(array $baseline, array $results, bool $onlyRan = false, ?array $goldenWos = null): array
 {
     $now = [];
     $orders = [];
@@ -84,7 +91,7 @@ function goldenCompare(array $baseline, array $results, bool $onlyRan = false): 
             $now[$ok . '|' . $l['code']] = $l;
         }
     }
-    $out = ['regressions' => [], 'improvements' => [], 'moved_wrong' => [], 'totals' => [], 'skipped' => [], 'baseline_matched' => 0];
+    $out = ['regressions' => [], 'improvements' => [], 'moved_wrong' => [], 'totals' => [], 'skipped' => [], 'missing_golden' => [], 'baseline_matched' => 0];
     foreach ($orders as $ok => $r) {
         if (($r['skipped'] ?? null) !== null) {
             $out['skipped'][] = ['wo' => (string)$r['wo'], 'type' => (string)$r['type'], 'partition' => (string)$r['partition'], 'why' => (string)$r['skipped']];
@@ -105,6 +112,13 @@ function goldenCompare(array $baseline, array $results, bool $onlyRan = false): 
                 $out['baseline_matched']++;
             }
             continue; // listed in 'skipped': not a regression, not a pass
+        }
+        if ($order === null && $goldenWos !== null && !in_array($b['wo'], $goldenWos, true)) {
+            if ($b['status'] === 'match') {
+                $out['baseline_matched']++;
+            }
+            $out['missing_golden'][$ok] ??= ['wo' => $b['wo'], 'type' => $b['type'], 'partition' => $b['partition'], 'why' => 'golden JSON missing (' . $b['wo'] . '.json)'];
+            continue; // SKIP (exit 9): not measured, not a regression
         }
         $l = $now[$k] ?? null;
         $nowStatus = $order === null ? 'order not run' : ($order['error'] !== null ? 'order failed: ' . $order['error'] : ($l['status'] ?? 'line gone'));
@@ -136,7 +150,18 @@ function goldenCompare(array $baseline, array $results, bool $onlyRan = false): 
         $out['totals'][] = ['wo' => $bo['wo'], 'type' => $bo['type'], 'base_err' => round($bo['got'] - $bo['exp'], 2),
             'now_err' => $o === null || $o['error'] !== null ? null : round((float)$o['engine_total'] - (float)$o['exp_total'], 2)];
     }
+    $out['missing_golden'] = array_values($out['missing_golden']);
     return $out;
+}
+
+/** G-2 exit: 5 = a match lost or a held-out order skipped (wins); 9 = a development order skipped / a golden JSON missing; 0 = OK. */
+function goldenCompareExit(array $cmp): int
+{
+    $heldOutSkipped = array_filter($cmp['skipped'] ?? [], static fn(array $x): bool => $x['partition'] === 'held_out');
+    if (($cmp['regressions'] ?? []) !== [] || $heldOutSkipped !== []) {
+        return 5;
+    }
+    return (($cmp['skipped'] ?? []) !== [] || ($cmp['missing_golden'] ?? []) !== []) ? 9 : 0;
 }
 
 /** The compare as text lines (held-out orders: counts only, never a code). */
@@ -145,9 +170,21 @@ function goldenCompareLines(array $cmp, string $baselinePath): array
     $L = [];
     $L[] = 'G-2 compare vs baseline ' . $baselinePath . ': baseline matched lines=' . $cmp['baseline_matched']
         . ' regressions(matched->not)=' . count($cmp['regressions']) . ' improvements=' . count($cmp['improvements'])
-        . ' wrong_lines_moved=' . count($cmp['moved_wrong']) . ' skipped_orders=' . count($cmp['skipped'] ?? []);
+        . ' wrong_lines_moved=' . count($cmp['moved_wrong']) . ' skipped_orders=' . count($cmp['skipped'] ?? [])
+        . ' missing_golden=' . count($cmp['missing_golden'] ?? []);
     foreach ($cmp['skipped'] ?? [] as $x) {
         $L[] = '  SKIP ' . $x['wo'] . '/' . $x['type'] . ($x['partition'] === 'held_out' ? ' (held_out)' : '') . ': ' . $x['why'];
+    }
+    $devSkipped = array_values(array_filter($cmp['skipped'] ?? [], static fn(array $x): bool => $x['partition'] !== 'held_out'));
+    $heldSkipped = array_values(array_filter($cmp['skipped'] ?? [], static fn(array $x): bool => $x['partition'] === 'held_out'));
+    if ($devSkipped !== []) {
+        $L[] = 'G2 SKIP dev orders not measured: ' . implode(', ', array_map(static fn(array $x): string => $x['wo'], $devSkipped));
+    }
+    if (($cmp['missing_golden'] ?? []) !== []) {
+        $L[] = 'G2 SKIP golden JSON missing: ' . implode(', ', array_map(static fn(array $x): string => $x['wo'] . '/' . $x['type'] . ' (' . $x['why'] . ')', $cmp['missing_golden']));
+    }
+    if ($heldSkipped !== []) {
+        $L[] = 'G2 STOP held-out orders not measured (the blind measurement is lost): ' . implode(', ', array_map(static fn(array $x): string => $x['wo'], $heldSkipped));
     }
     $held = [];
     foreach ($cmp['regressions'] as $x) {
