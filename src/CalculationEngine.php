@@ -108,7 +108,34 @@ final class CalculationEngine
     public const COUNT_UNITS = ['EA', 'KIT', 'NO', 'SET', 'LOT', 'عدد', 'قطعة', 'طقم'];
 
     /**
+     * Decision D4 (owner 2026-12-10, panel 13a): a BOQ line kept on the order but not counted in its totals — its reason
+     * in wo_boq_items.excluded_from_total (migration 072; NULL / '' = counted). A lab / VLF line added earlier with no
+     * certificate is «مضافة سابقاً بدون شهادة»; «+» on the panel counts it again (the column back to NULL).
+     */
+    public const EXCLUDED_COLUMN = 'excluded_from_total';
+    public const EXCLUDED_NO_CERTIFICATE = 'مضافة سابقاً بدون شهادة';
+
+    public static function isExcludedFromTotal(array $item): bool
+    {
+        return trim((string)($item[self::EXCLUDED_COLUMN] ?? '')) !== '';
+    }
+
+    /**
+     * The lines that count in the totals (every export / print lists these only, so its lines add up to its totals).
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<int, array<string, mixed>>
+     */
+    public static function countedItems(array $boqItems): array
+    {
+        return array_values(array_filter($boqItems, static fn(array $i): bool => !self::isExcludedFromTotal($i)));
+    }
+
+    /**
      * Single unified financial aggregation used identically by Web UI, Excel, and PDF.
+     * A line excluded from the totals (isExcludedFromTotal, decision D4) is in none of the sums or counts — only in
+     * excluded_count / excluded_contractor / excluded_consultant. unverified_contractor / unverified_consultant = the value
+     * of the counted lines nobody reviewed yet (auto_extracted), shown in the order header.
      *
      * @param array<int, array<string, mixed>> $boqItems
      * @return array{
@@ -123,7 +150,12 @@ final class CalculationEngine
      *   contractor_grand_total:float,
      *   unpriced_count:int,
      *   unverified_count:int,
-     *   verified_count:int
+     *   verified_count:int,
+     *   unverified_contractor:float,
+     *   unverified_consultant:float,
+     *   excluded_count:int,
+     *   excluded_contractor:float,
+     *   excluded_consultant:float
      * }
      */
     public static function summarizeBoq(
@@ -136,6 +168,12 @@ final class CalculationEngine
         $unpricedCount = 0;
         $unverifiedCount = 0;
         $verifiedCount = 0;
+        $unverifiedC = 0.0;
+        $unverifiedS = 0.0;
+        $excludedCount = 0;
+        $excludedC = 0.0;
+        $excludedS = 0.0;
+        $countedItems = 0;
 
         foreach ($boqItems as $item) {
             $qty = isset($item['quantity']) && $item['quantity'] !== null ? (float)$item['quantity'] : null;
@@ -148,6 +186,14 @@ final class CalculationEngine
 
             $cLine = self::computeLineTotal($qty, $cPrice);
             $sLine = self::computeLineTotal($qty, $sPrice);
+
+            if (self::isExcludedFromTotal($item)) {
+                $excludedCount++;
+                $excludedC = round($excludedC + (float)($cLine ?? 0.0), 2);
+                $excludedS = round($excludedS + (float)($sLine ?? 0.0), 2);
+                continue;
+            }
+            $countedItems++;
 
             if ($cPrice === null || $cPrice <= 0) {
                 $unpricedCount++;
@@ -162,6 +208,8 @@ final class CalculationEngine
             $vState = (string)($item['verification_state'] ?? 'user_reviewed');
             if ($vState === 'auto_extracted') {
                 $unverifiedCount++;
+                $unverifiedC = round($unverifiedC + (float)($cLine ?? 0.0), 2);
+                $unverifiedS = round($unverifiedS + (float)($sLine ?? 0.0), 2);
             } else {
                 $verifiedCount++;
             }
@@ -174,7 +222,7 @@ final class CalculationEngine
 
         return [
             'engine_version'         => self::ENGINE_VERSION,
-            'items_count'            => count($boqItems),
+            'items_count'            => $countedItems,
             'contractor_subtotal'    => $contractorSubtotal,
             'consultant_subtotal'    => $consultantSubtotal,
             'deduction_amount'       => $deduction,
@@ -185,6 +233,11 @@ final class CalculationEngine
             'unpriced_count'         => $unpricedCount,
             'unverified_count'       => $unverifiedCount,
             'verified_count'         => $verifiedCount,
+            'unverified_contractor'  => $unverifiedC,
+            'unverified_consultant'  => $unverifiedS,
+            'excluded_count'         => $excludedCount,
+            'excluded_contractor'    => $excludedC,
+            'excluded_consultant'    => $excludedS,
         ];
     }
 

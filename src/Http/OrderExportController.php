@@ -70,7 +70,7 @@ final class OrderExportController
             $xlsxDocs = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
             $binary = ExportService::buildOfficial2026Xlsx(
                 $order,
-                $boqRepo->listByOrder($orderId),
+                CalculationEngine::countedItems($boqRepo->listByOrder($orderId)),
                 // owner 2026-12-09: the materials sheet prints PLANNED (UDS) + EXEC (from the survey, SmartSuggestionEngine::withMaterialExec)
                 SmartSuggestionEngine::withMaterialExec($excelParser->listMaterials($orderId), $boqRepo->listByOrder($orderId), (string)($order['wo_type'] ?? ''), $matLinks, (int)($order['price_year'] ?? 2026)),
                 $rulesEngine->listWarnings($orderId),
@@ -88,7 +88,7 @@ final class OrderExportController
         }
 
         if ($kind === 'full-pack') {
-            $boqItems   = $boqRepo->listByOrder($orderId);
+            $boqItems   = CalculationEngine::countedItems($boqRepo->listByOrder($orderId));
             $documents  = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId))['documents'];
             $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
             $materials  = $excelParser->listMaterials($orderId);
@@ -104,7 +104,7 @@ final class OrderExportController
         }
 
         if ($kind === 'print') {
-            $printBoq = $boqRepo->listByOrder($orderId);
+            $printBoq = CalculationEngine::countedItems($boqRepo->listByOrder($orderId));
             // review of batch 2: the PDF prints the five frames of the order screen (BOQ, materials, excavation +
             // certificate + form 155) — the data of frames 4 / 5 comes from the same services as /export/certificate
             // and /export/form155, never computed in the template
@@ -136,7 +136,7 @@ final class OrderExportController
         }
 
         if ($kind === 'form155') {
-            $boqItems   = $boqRepo->listByOrder($orderId);
+            $boqItems   = CalculationEngine::countedItems($boqRepo->listByOrder($orderId));
             $docView    = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId));
             $documents  = $docView['documents'];
             $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
@@ -153,7 +153,7 @@ final class OrderExportController
             return true;
         }
 
-        $certBoq = $boqRepo->listByOrder($orderId);
+        $certBoq = CalculationEngine::countedItems($boqRepo->listByOrder($orderId));
         $certLife = $lifecycleRp->findByOrder($orderId);
         Helpers::render('orders/export_certificate', [
             'pageTitle' => 'شهادة المقايسة والمستخلص — أمر عمل #' . $order['wo_number'],

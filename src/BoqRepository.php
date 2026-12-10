@@ -378,6 +378,55 @@ final class BoqRepository
 
     private ?bool $derivedFromReady = null;
 
+    /** Whether wo_boq_items has the excluded_from_total column (migration 072, decision D4); cached per repository. */
+    public function hasExcludedColumn(): bool
+    {
+        if ($this->excludedReady === null) {
+            $this->excludedReady = (bool)$this->pdo->query("SHOW COLUMNS FROM wo_boq_items LIKE '" . CalculationEngine::EXCLUDED_COLUMN . "'")->fetch();
+        }
+        return $this->excludedReady;
+    }
+
+    private ?bool $excludedReady = null;
+
+    /**
+     * Decision D4 (panel 13a): counts a line in the totals again («+») or takes it out with a reason. The line is never
+     * archived or changed otherwise (updated_at kept); the order totals follow. Refused on an approved / locked line.
+     */
+    public function setExcludedFromTotal(int $workOrderId, int $itemId, ?string $reason, int $userId): bool
+    {
+        if (!$this->hasExcludedColumn()) {
+            return false;
+        }
+        $reason = $reason !== null && trim($reason) !== '' ? Helpers::strSub(trim($reason), 0, 160) : null;
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $st = $this->pdo->prepare("UPDATE wo_boq_items SET excluded_from_total = :r, updated_at = updated_at
+                WHERE id = :id AND work_order_id = :wo AND verification_state <> 'approved_locked' AND NOT (excluded_from_total <=> :r2)");
+            $st->execute([':r' => $reason, ':r2' => $reason, ':id' => $itemId, ':wo' => $workOrderId]);
+            $changed = $st->rowCount() > 0;
+            if ($changed) {
+                $this->recalculateTotalsInTx($workOrderId);
+                $roleStmt = $this->pdo->prepare('SELECT role FROM users WHERE id = :id');
+                $roleStmt->execute([':id' => $userId]);
+                (new AuditLogger($this->pdo))->log($workOrderId, $reason === null ? 'boq.counted_again' : 'boq.excluded_from_total', $userId, (string)($roleStmt->fetchColumn() ?: 'system'), null,
+                    ['item_id' => $itemId, 'reason' => $reason], $reason === null ? 'رجوع السطر للإجمالي (+)' : 'السطر برّه الإجمالي: ' . $reason);
+            }
+            if ($ownTx) {
+                $this->pdo->commit();
+            }
+            return $changed;
+        } catch (\Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
     public function verifyItem(int $workOrderId, int $itemId, int $userId): void
     {
         $stmt = $this->pdo->prepare("
@@ -1056,7 +1105,9 @@ final class BoqRepository
                 WHERE work_order_id = :wo AND (verification_state IS NULL OR verification_state <> 'approved_locked') AND (consultant_unit_price <> 0 OR consultant_line_total <> 0)")
                 ->execute([':wo' => $workOrderId]);
         }
-        $rowsStmt = $this->pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state FROM wo_boq_items WHERE work_order_id = :wo_id');
+        // decision D4: a line excluded from the totals (panel 13a) is in none of them
+        $rowsStmt = $this->pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state'
+            . ($this->hasExcludedColumn() ? ', ' . CalculationEngine::EXCLUDED_COLUMN : '') . ' FROM wo_boq_items WHERE work_order_id = :wo_id');
         $rowsStmt->execute([':wo_id' => $workOrderId]);
         $rows = $rowsStmt->fetchAll();
         if ($noConsultant) {
