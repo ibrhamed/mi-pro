@@ -2,6 +2,11 @@
 declare(strict_types=1);
 
 /**
+ * SUPERSEDED 2026-12-10, user-decides rule (coordinator, batch 27b review of 5458ceec): guessing «same drawing?» from
+ * file names / document ids always left a hole, so a drawing moved onto an order with trench rows now asks the user
+ * («استبدال» / «إضافة مسار جديد», TrenchCalcEngine::addExtractedRows). This migration was never applied anywhere live,
+ * is not a step of any batch / run_tests, and refuses to run; kept for the record only (no file is deleted).
+ *
  * MI PRO Migration 087 — batch 27b (re-review H-1 of 1cc9ebe1, coordinator's refinement): the drawing of the legacy
  * sketch rows.
  *
@@ -28,7 +33,10 @@ declare(strict_types=1);
  * Usage: php database/migrations/087_legacy_sketch_rows_drawing.php [--dry-run|--apply]
  */
 
-$rootDir = dirname(__DIR__, 2);
+fwrite(STDERR, "REFUSED: migration 087 is superseded (2026-12-10, user-decides rule) - nothing to run.\n");
+exit(1);
+
+$rootDir = dirname(__DIR__, 3);
 require_once $rootDir . '/src/bootstrap.php';
 
 use MiPro\AuditLogger;

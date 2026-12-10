@@ -74,6 +74,7 @@ $from = null;
 $to = null;
 $row = [];
 $citationOnly = null;   // [old decided_ref, new decided_ref] when only the citation text changes (review L-5)
+$decidedKept = null;   // the human decided_by kept on the v1 -> v2 path (re-review L4 of 5458ceec)
 $pdo->beginTransaction();
 try {
     $before = $totalsAll();
@@ -97,8 +98,17 @@ try {
                 ':note' => Helpers::strSub(M084_NOTE, 0, 500), ':u' => $adminId ?: null]);
         if ($hasDecided) {
             $by = RuleRegistry::decidedBy(M084_RULE);
-            $pdo->prepare('UPDATE rules SET decided_by = :by, decided_ref = :ref WHERE rule_id = :rid')
-                ->execute([':by' => $by['decided_by'], ':ref' => Helpers::strSub(trim(($by['date'] !== '' ? $by['date'] . ' — ' : '') . $by['citation']), 0, 255) ?: null, ':rid' => M084_RULE]);
+            $newRef = Helpers::strSub(trim(($by['date'] !== '' ? $by['date'] . ' — ' : '') . $by['citation']), 0, 255) ?: null;
+            $oldRefs = array_map(static fn(string $c): string => Helpers::strSub(trim(($by['date'] !== '' ? $by['date'] . ' — ' : '') . $c), 0, 255), M084_OLD_CITATIONS);
+            $curBy = (string)($row['decided_by'] ?? '');
+            $curRef = (string)($row['decided_ref'] ?? '');
+            // re-review L4 of 5458ceec: another human decision on V-23 (not «ai», not a citation 084 wrote) is kept
+            if ($curBy !== '' && $curBy !== 'ai' && $curRef !== (string)$newRef && !in_array($curRef, $oldRefs, true)) {
+                $decidedKept = $curBy;
+            } else {
+                $pdo->prepare('UPDATE rules SET decided_by = :by, decided_ref = :ref WHERE rule_id = :rid')
+                    ->execute([':by' => $by['decided_by'], ':ref' => $newRef, ':rid' => M084_RULE]);
+            }
         }
         $changed = 1;
     } elseif ($hasDecided) {
@@ -178,5 +188,5 @@ if ($state === 'citation' || $state === 'kept') {
         '- الفلوس: إجماليات كل الأوامر زي ما هي (بوابة).', '',
     ]) . "\n");
 }
-echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 084 on DB={$dbName}: state={$state} changed={$changed} version=" . ($to === null ? 'v2-present' : "{$from}->{$to}") . " ({$seconds}s)\n";
+echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 084 on DB={$dbName}: state={$state} changed={$changed} version=" . ($to === null ? 'v2-present' : "{$from}->{$to}") . ($decidedKept !== null ? " decided=kept({$decidedKept})" : '') . " ({$seconds}s)\n";
 echo 'report: ' . $reportFile . "\n";

@@ -1371,240 +1371,144 @@ final class TrenchCalcEngine
         return ['lv' => $lv, 'mv' => $mv, 'source' => 'boq'];
     }
 
+    /** The user's choice when a drawing is moved onto an order that already has trench rows (coordinator 2026-12-10). */
+    public const MOVE_REPLACE = 'replace';
+    public const MOVE_ADD_ROUTE = 'add_route';
+
+    /** The refusal of a move on an approved / delivered order (plain Arabic, employee-facing). */
+    public const MOVE_LOCKED_MESSAGE = 'الأمر معتمد أو اتسلّم، فما ينفعش نغيّر جدول الحفر. افتح إصدار جديد الأول.';
+
+    /** The refusal of «إضافة مسار جديد» without the route's name. */
+    public const MOVE_NOTE_REQUIRED = 'اكتب اسم المسار الجديد (مثلاً: من المحطة لغرفة التفتيش) عشان نعرف إنه مسار تاني مش نفس المسار.';
+
     /**
-     * P0-1: the single entry point for pushing sketch-extracted rows into the trench table.
-     * Idempotent: a segment already present (same source tag, or an identical legacy auto row) is skipped.
-     * Implausible lengths (longer than the cable pulled) are NOT inserted; they are returned for human review.
+     * The existing trench length and the length a move would bring (the choice screen «الموجود: X م · المخطط الجديد: Y م»).
+     * Every row of the order counts, the ones excluded from the calculation too (re-including them later would add them).
+     *
+     * @param array<int, array<string, mixed>> $newRows rows from OcrService::suggestTrenchRows()
+     * @return array{existing_rows: int, existing_m: float, new_m: float}
+     */
+    public function moveSummary(int $workOrderId, array $newRows): array
+    {
+        $st = $this->pdo->prepare('SELECT COUNT(*), COALESCE(SUM(length_m), 0) FROM wo_trench_rows WHERE work_order_id = :wo');
+        $st->execute([':wo' => $workOrderId]);
+        [$n, $len] = $st->fetch(PDO::FETCH_NUM) ?: [0, 0];
+        return ['existing_rows' => (int)$n, 'existing_m' => round((float)$len, 2),
+            'new_m' => round(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $newRows)), 2)];
+    }
+
+    /**
+     * Approved / delivered order (same test as OlapReportImporter::isLockedOrder and scripts/recalc_all.php): status
+     * approved, a version, or a certificate / invoice / collection on its financial lifecycle.
+     */
+    public function isApprovedOrDelivered(int $workOrderId): bool
+    {
+        $st = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM work_orders WHERE id = :o AND status = 'approved')
+            + (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
+            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
+        $st->execute([':o' => $workOrderId, ':a' => $workOrderId, ':b' => $workOrderId]);
+        return (int)$st->fetchColumn() > 0;
+    }
+
+    /**
+     * P0-1: the single entry point for pushing sketch-extracted rows into the trench table. Implausible lengths (longer
+     * than the cable pulled) are NOT inserted; they are returned for human review.
      *
      * Refused (nothing written, `refused` = the Arabic message) when the order already has detailed trench segments from
      * a drawing (detailedSegmentCount): the sketch totals are the same lengths again (order 172, 2026-12-08 19:22 —
      * owner: «Not intended — archive», migration 031).
      *
+     * The user decides (coordinator 2026-12-10, replacing every guess of «same drawing?» from names or document ids —
+     * batch 27b review of 5458ceec): an order with NO trench rows takes the move as it is. An order WITH trench rows (the
+     * ones excluded from the calculation too) never gets rows on its own: with no $choice nothing is written and
+     * `needs_choice` = moveSummary (the choice screen). MOVE_REPLACE archives ALL its trench rows (RowArchive, reason
+     * «استُبدل بمخطط <المستند> بقرار <المستخدم>», source «sketch_move:<doc id>» (archive column migration)) then inserts the new rows — a revision or a
+     * re-upload of the same drawing; MOVE_ADD_ROUTE needs the route's name ($routeNote, refused when empty) and inserts
+     * the new rows carrying it — a second drawing for another route. Both refused on an approved / delivered order, run
+     * in one transaction. The audit row (X, Y, the choice, the note, the document) is written by the caller.
+     *
      * @param array<int, array<string, mixed>> $rows rows from OcrService::suggestTrenchRows()
-     * @return array{added: int, duplicates: int, implausible: array<int, string>, refused: ?string}
+     * @return array{added: int, duplicates: int, implausible: array<int, string>, refused: ?string, needs_choice: ?array, archived: int, choice: ?string, existing_m: float, new_m: float}
      */
-    public function addExtractedRows(int $workOrderId, array $rows, ?int $docId): array
+    public function addExtractedRows(int $workOrderId, array $rows, ?int $docId, ?string $choice = null, string $routeNote = '', ?int $userId = null,
+        string $docName = '', string $userName = ''): array
     {
+        $sum = $this->moveSummary($workOrderId, $rows);
+        $out = ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => null, 'needs_choice' => null, 'archived' => 0, 'choice' => null,
+            'existing_m' => $sum['existing_m'], 'new_m' => $sum['new_m']];
         $detailed = $this->detailedSegmentCount($workOrderId);
         if ($detailed > 0) {
-            return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId))];
+            return ['refused' => self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId))] + $out;
         }
-        // Tags of already-inserted segments, plus (only) the fingerprints of untagged legacy auto rows,
-        // so a sketch pushed before P0-1 is not pushed a second time. Rows of this batch are matched by tag only.
-        $existingKeys = [];
-        $existingRows = $this->listTrenchRows($workOrderId);
-        foreach ($existingRows as $ex) {
-            if (self::isAutoExtracted($ex)) {
-                $existingKeys[self::autoRowKey($ex)] = true;
+        if ($this->isApprovedOrDelivered($workOrderId)) {
+            return ['refused' => self::MOVE_LOCKED_MESSAGE] + $out;
+        }
+        $routeNote = trim((string)preg_replace('/\s+/u', ' ', $routeNote));
+        if ($sum['existing_rows'] > 0) {
+            if ($choice === null || $choice === '') {
+                return ['needs_choice' => $sum] + $out;
             }
-        }
-        // batch 27b (review M-1): a drawing-table split (OcrService::TABLE_SPLIT_MARK) numbers its segments in the table's
-        // order, not the marks' — a second transfer of the same document with another split (AS / NG swapped, a new CONC
-        // cell, a split after a plain transfer or the reverse) would get new tags beside the old rows and bill the length
-        // twice. Refused (nothing written, the reason named) unless the document's rows are exactly what this transfer reads.
-        $splitClash = self::splitTransferClash($existingRows, array_values($rows), $docId, $this->drawingNames($workOrderId, $docId));
-        if ($splitClash !== null) {
-            return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => $splitClash];
-        }
-        $pull = $this->cablePullTotals($workOrderId);
-        $added = 0;
-        $dups = 0;
-        $implausible = [];
-        foreach (array_values($rows) as $i => $row) {
-            $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
-            $tag = self::sourceTag($docId, $i + 1, $surface);
-            if (isset($existingKeys[$tag]) || isset($existingKeys['fp:' . self::rowFingerprint($row)])) {
-                $dups++;
-                continue;
+            if ($choice !== self::MOVE_REPLACE && $choice !== self::MOVE_ADD_ROUTE) {
+                return ['refused' => 'اختار «استبدال» أو «إضافة مسار جديد».'] + $out;
             }
-            if (!self::isPlausibleExtractedLength($row, $pull)) {
-                $implausible[] = sprintf('%s %sم (الكابل %s: منخفض %.0fم / متوسط %.0fم)', $surface, rtrim(rtrim(number_format((float)$row['length_m'], 2, '.', ''), '0'), '.'), $pull['source'] === 'sap' ? 'المصروف في SAP' : 'المسحوب في المقايسة', $pull['lv'], $pull['mv']);
-                continue;
+            if ($choice === self::MOVE_ADD_ROUTE && $routeNote === '') {
+                return ['refused' => self::MOVE_NOTE_REQUIRED] + $out;
             }
-            $row['notes'] = trim((string)($row['notes'] ?? '')) . ' ' . $tag;
-            $this->addTrenchRow($workOrderId, $row);
-            $existingKeys[$tag] = true;
-            $added++;
+        } else {
+            $choice = null;   // nothing on the order: a normal move
         }
-        return ['added' => $added, 'duplicates' => $dups, 'implausible' => $implausible, 'refused' => null];
-    }
-
-    /**
-     * Batch 27b (review M-1): the refusal of a sketch transfer that would add a document's length a second time — null
-     * when the transfer is safe. Where a drawing-table split is involved (the new rows or the document's rows on the order
-     * carry OcrService::TABLE_SPLIT_MARK) the document's auto rows already on the order (tag «[sketch:doc<id>#…]», not
-     * excluded) must be exactly the new rows (same tag, same length) or a part of them; for ANY transfer an untagged auto
-     * row of this drawing must be one of the new rows by its geometry. Untagged («legacy») rows predate
-     * the tags, so they may be this very document's (re-review H-1 of 1cc9ebe1: #16 has 2 drawings and 1,531 m of legacy
-     * rows named «H.T-252113059 Layout1 (1)»). The coordinator's rule: a legacy row belongs to the drawing its note names
-     * (legacyRowMayBe: the marker of migration 087, else «اسم الرسم» by name / base number); when that is unclear — no
-     * name, a name of no drawing of the order, or a base number shared by two drawings — it is taken as THIS drawing's
-     * (conservative). An unmatched legacy row of this drawing blocks
-     * («في سطور حفر قديمة لنفس المسار، راجعها قبل النقل»); one that names another drawing does not. Anything else = refused,
-     * nothing written; a transfer is never allowed when it could double a length, and the message never asks to archive
-     * another document's rows.
-     *
-     * @param array<int, array<string, mixed>> $existingRows the order's trench rows (listTrenchRows)
-     * @param list<array<string, mixed>>       $newRows      the rows of this transfer (OcrService::suggestTrenchRows), in order
-     * @param array<int, string>               $drawings     document id => original name: the order's readable drawings
-     *                                                       (DrawingReader::readableDrawings) + this document (drawingNames)
-     */
-    public static function splitTransferClash(array $existingRows, array $newRows, ?int $docId, array $drawings = []): ?string
-    {
-        $tagRe = '/\[sketch:doc' . (int)($docId ?? 0) . '#\d+:[A-Z]+\]/';
-        $newSplit = false;
-        $new = [];
-        $newFp = [];
-        foreach (array_values($newRows) as $i => $row) {
-            $newSplit = $newSplit || str_contains((string)($row['notes'] ?? ''), OcrService::TABLE_SPLIT_MARK);
-            $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
-            $new[self::sourceTag($docId, $i + 1, $surface)] = (float)($row['length_m'] ?? 0);
-            $newFp['fp:' . self::rowFingerprint($row)] = true;
+        $out['choice'] = $choice;
+        $ownTx = !$this->pdo->inTransaction();
+        if ($ownTx) {
+            $this->pdo->beginTransaction();
         }
-        $docRows = [];
-        $oldSplit = false;
-        $untagged = [];
-        foreach ($existingRows as $ex) {
-            if (!self::isAutoExtracted($ex) || self::isCalcExcluded($ex)) {
-                continue;
+        try {
+            if ($choice === self::MOVE_REPLACE) {
+                $reason = Helpers::strSub('استُبدل بمخطط ' . ($docName !== '' ? '«' . $docName . '»' : 'جديد') . ' بقرار ' . ($userName !== '' ? $userName : 'المستخدم'), 0, 500);
+                $ids = $this->pdo->prepare('SELECT id FROM wo_trench_rows WHERE work_order_id = :wo ORDER BY id');
+                $ids->execute([':wo' => $workOrderId]);
+                foreach ($ids->fetchAll(PDO::FETCH_COLUMN) as $rid) {
+                    if ($this->archiveTrenchRow($workOrderId, (int)$rid, $reason, $userId, 'sketch_move:' . (int)($docId ?? 0)) !== null) {
+                        $out['archived']++;
+                    }
+                }
             }
-            $notes = (string)($ex['notes'] ?? '');
-            if (preg_match($tagRe, $notes, $tm) === 1) {
-                $docRows[$tm[0]] = (float)($ex['length_m'] ?? 0);
-                $oldSplit = $oldSplit || str_contains($notes, OcrService::TABLE_SPLIT_MARK);
-            } elseif (preg_match('/\[sketch:[^\]]+\]/u', $notes) !== 1) {
-                $untagged[] = $ex;
+            // after a replace nothing is left; a new route keeps the order's rows and only skips a segment of this very
+            // document pushed already (same source tag) — never a row of another route that merely looks the same
+            $existingKeys = [];
+            foreach ($this->listTrenchRows($workOrderId) as $ex) {
+                if (self::isAutoExtracted($ex) && preg_match('/\[sketch:[^\]]+\]/u', (string)($ex['notes'] ?? ''), $tm) === 1) {
+                    $existingKeys[$tm[0]] = true;
+                }
             }
-        }
-        $clash = [];
-        $legacy = [];
-        // a legacy row of this drawing (or of an unclear one) that this transfer does not reproduce row for row = the
-        // length twice — refused for a plain transfer too (coordinator: never allowed when it could double a length)
-        foreach ($untagged as $ex) {
-            if (!isset($newFp['fp:' . self::rowFingerprint($ex)]) && self::legacyRowMayBe((string)($ex['notes'] ?? ''), $docId, $drawings)) {
-                $legacy[] = 'صف #' . (int)($ex['id'] ?? 0) . ' ' . self::fmtLength((float)($ex['length_m'] ?? 0)) . 'م';
+            $pull = $this->cablePullTotals($workOrderId);
+            foreach (array_values($rows) as $i => $row) {
+                $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
+                $tag = self::sourceTag($docId, $i + 1, $surface);
+                if (isset($existingKeys[$tag])) {
+                    $out['duplicates']++;
+                    continue;
+                }
+                if (!self::isPlausibleExtractedLength($row, $pull)) {
+                    $out['implausible'][] = sprintf('%s %sم (الكابل %s: منخفض %.0fم / متوسط %.0fم)', $surface, self::fmtLength((float)$row['length_m']), $pull['source'] === 'sap' ? 'المصروف في SAP' : 'المسحوب في المقايسة', $pull['lv'], $pull['mv']);
+                    continue;
+                }
+                $note = trim(trim((string)($row['notes'] ?? '')) . ($choice === self::MOVE_ADD_ROUTE ? ' — مسار: ' . $routeNote : ''));
+                $row['notes'] = Helpers::strSub($note, 0, 299 - mb_strlen($tag)) . ' ' . $tag;   // notes = varchar(300), the tag kept whole
+                $this->addTrenchRow($workOrderId, $row);
+                $existingKeys[$tag] = true;
+                $out['added']++;
             }
-        }
-        foreach (($newSplit || $oldSplit) ? $docRows : [] as $tag => $len) {
-            if (!isset($new[$tag])) {
-                $clash[] = $tag . ' ' . self::fmtLength($len) . 'م (مش في النقل الجديد)';
-            } elseif (abs($new[$tag] - $len) > 0.005) {
-                $clash[] = $tag . ' ' . self::fmtLength($len) . 'م ← ' . self::fmtLength($new[$tag]) . 'م';
+            if ($ownTx) {
+                $this->pdo->commit();
             }
-        }
-        if ($clash === [] && $legacy === []) {
-            return null;
-        }
-        $doc = 'المستند #' . (int)($docId ?? 0);
-        $msg = [];
-        if ($clash !== []) {
-            $msg[] = $doc . ' اتنقل قبل كده بتقسيم أسطح تاني (جدول المخطط، دليل v2 ص3 ضابط 1): ' . implode('، ', $clash)
-                . '. عدّل صفوف المستند ده من الفريم أو أرشفها، وبعدين انقل تاني.';
-        }
-        if ($legacy !== []) {
-            $msg[] = self::LEGACY_ROWS_REFUSAL . ' (' . implode('، ', $legacy) . ': صفوف كروكي قديمة من غير مصدر، اسم الرسم فيها '
-                . $doc . ' أو مش واضح — النقل فوقها هيكرر الطول).';
-        }
-        return 'النقل كان هيكرر الطول، فما اتكتبش أي صف. ' . implode(' ', $msg);
-    }
-
-    /**
-     * The drawings splitTransferClash weighs (re-review M-1 of 1cc9ebe1): the order's readable drawings, counted exactly as
-     * the reader counts them (DrawingReader::readableDrawings: active sketch, an existing PDF, identical copies once), plus
-     * this document by its name even when it is not one of them.
-     *
-     * @return array<int, string> document id => original name
-     */
-    public function drawingNames(int $workOrderId, ?int $docId): array
-    {
-        $root = dirname(__DIR__);
-        $names = [];
-        foreach ((new DrawingReader(new DocumentRepository($this->pdo, $root), $root))->readableDrawings($workOrderId) as $d) {
-            $names[(int)$d['id']] = (string)($d['original_name'] ?? '');
-        }
-        if ($docId !== null && $docId > 0 && !isset($names[$docId])) {
-            $st = $this->pdo->prepare('SELECT original_name FROM wo_documents WHERE id = :id AND work_order_id = :wo');
-            $st->execute([':id' => $docId, ':wo' => $workOrderId]);
-            $names[$docId] = (string)($st->fetchColumn() ?: '');
-        }
-        return $names;
-    }
-
-    /** The refusal when a legacy sketch row may be the transferred drawing's (re-review H-1 of 1cc9ebe1, coordinator's text). */
-    public const LEGACY_ROWS_REFUSAL = 'في سطور حفر قديمة لنفس المسار، راجعها قبل النقل';
-
-    /** The drawing marker migration 087 appends to a legacy sketch row whose note names one drawing of the order. */
-    public const LEGACY_DRAWING_MARK = '[legacy-drawing:doc';
-
-    /**
-     * The drawings of the order a legacy (untagged) sketch row's note may name: the note's «اسم الرسم «…»» without
-     * « Layout…» and a trailing «(n)», matched to each drawing's name (without the extension and «(n)») — the same name, or
-     * a shared base number of 6+ digits (suffixes such as «N», « (1)», «rev» ignored). null = the note names no drawing.
-     *
-     * @param array<int, string> $drawings document id => original name
-     * @return list<int>|null
-     */
-    private static function legacyCandidates(string $notes, array $drawings): ?array
-    {
-        if (preg_match('/اسم الرسم «([^»]+)»/u', $notes, $m) !== 1) {
-            return null;
-        }
-        $stem = self::drawingStem((string)preg_replace('/\s+Layout.*$/iu', '', $m[1]));
-        if ($stem === '') {
-            return null;
-        }
-        preg_match_all('/\d{6,}/', $stem, $num);
-        $out = [];
-        foreach ($drawings as $id => $name) {
-            $other = self::drawingStem((string)preg_replace('/\.[A-Za-z0-9]{2,4}$/', '', (string)$name));
-            if ($other === '') {
-                continue;
+        } catch (Throwable $e) {
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
             }
-            preg_match_all('/\d{6,}/', $other, $on);
-            if ($other === $stem || array_intersect($num[0], $on[0]) !== []) {
-                $out[] = (int)$id;
-            }
+            throw $e;
         }
         return $out;
-    }
-
-    /**
-     * The ONE drawing a legacy (untagged) sketch row belongs to, or null when unclear (migration 087 marks only this): the
-     * marker «[legacy-drawing:doc<id>]» of 087, else exactly one candidate drawing (legacyCandidates). A base number shared
-     * by two drawings of the order (#16: «H.T-252113059.pdf» and «H.T-252113059N (1).pdf») = unclear (coordinator).
-     *
-     * @param array<int, string> $drawings document id => original name
-     */
-    public static function legacyDrawingOwner(string $notes, array $drawings): ?int
-    {
-        if (preg_match('/\[legacy-drawing:doc(\d+)\]/', $notes, $mk) === 1) {
-            return (int)$mk[1];
-        }
-        $cand = self::legacyCandidates($notes, $drawings);
-        return $cand !== null && count($cand) === 1 ? $cand[0] : null;
-    }
-
-    /**
-     * True when a legacy (untagged) sketch row may be the transferred drawing's (it then blocks the transfer unless the
-     * transfer reproduces it): its 087 marker names this drawing; or its note names this drawing (same name / base number,
-     * alone or with others — #16: a move of #3 or of #71 is refused); or its note names no drawing of the order at all
-     * (unclear = the same drawing). False only when it clearly names other drawing(s) of the order — a drawing with another
-     * base number passes.
-     *
-     * @param array<int, string> $drawings document id => original name (drawingNames: the readable drawings + this one)
-     */
-    public static function legacyRowMayBe(string $notes, ?int $docId, array $drawings): bool
-    {
-        if (preg_match('/\[legacy-drawing:doc(\d+)\]/', $notes, $mk) === 1) {
-            return (int)$mk[1] === (int)($docId ?? 0);
-        }
-        $cand = self::legacyCandidates($notes, $drawings);
-        return $cand === null || $cand === [] || in_array((int)($docId ?? 0), $cand, true);
-    }
-
-    private static function drawingStem(string $name): string
-    {
-        return mb_strtolower(trim((string)preg_replace(['/\s*\(\d+\)\s*$/u', '/\s+/u'], ['', ' '], trim($name))));
     }
 
     private static function fmtLength(float $v): string

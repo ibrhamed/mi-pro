@@ -3663,6 +3663,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         Security::flash('error', 'النسخة معتمدة ومقفلة.');
         Helpers::redirect('/orders/' . $orderId . '?tab=documents');
     }
+    // batch 27b (coordinator 2026-12-10): an approved / delivered order never takes a move
+    if ($trenchCalc->isApprovedOrDelivered($orderId)) {
+        Security::flash('error', TrenchCalcEngine::MOVE_LOCKED_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
 
     // decision D5: an active attachment only; its name gives the drawing voltage (L.T / H.T, decision D2)
     $ocrStmt = $pdo->prepare('SELECT o.*, d.original_name FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL WHERE o.work_order_id = :wo AND o.document_id = :doc ORDER BY o.id DESC LIMIT 1');
@@ -3671,6 +3676,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     $addedRows = 0;
     $skippedDup = 0;
     $rejectedLen = [];
+    $archivedRows = 0;
 
     if (is_array($ocrRow)) {
         // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs the
@@ -3678,15 +3684,44 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         // batch 27 (guide v2 p3 check 1): the drawing reader's saved table of this document splits the surfaces
         $suggested = OcrService::trenchRowsFromOcr($ocrRow, (string)($order['wo_type'] ?? ''), 0,
             OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId));
+        // batch 27b (coordinator 2026-12-10, «the user decides»): an order that already has trench rows never takes the
+        // drawing's rows on its own — the choice screen first («استبدال» / «إضافة مسار جديد» with the route's name)
+        $moveChoice = trim((string)($_POST['trench_choice'] ?? ''));
+        $moveNote = trim((string)($_POST['route_note'] ?? ''));
+        $moveDocName = (string)($ocrRow['original_name'] ?? '');
+        $moveSummary = $trenchCalc->moveSummary($orderId, $suggested['rows']);
+        // (an order with detailed drawing segments / the owner's table refuses any push: no choice screen, the reasoned refusal)
+        if ($moveSummary['existing_rows'] > 0 && $suggested['rows'] !== [] && $trenchCalc->detailedSegmentCount($orderId) === 0) {
+            if ($moveChoice === '') {
+                $renderPage('orders/trench_move_choice', [
+                    'pageTitle' => 'نقل أطوال المخطط', 'order' => $order, 'orderId' => $orderId, 'route' => $routePath,
+                    'back' => '/orders/' . $orderId . '?tab=documents', 'docName' => $moveDocName, 'summary' => $moveSummary,
+                ], 'orders');
+                exit;
+            }
+            if ($moveChoice === TrenchCalcEngine::MOVE_ADD_ROUTE && $moveNote === '') {
+                Security::flash('error', TrenchCalcEngine::MOVE_NOTE_REQUIRED);
+                Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+            }
+        }
         // spec A15 (incident 19:22): previewed — the change itself is trench rows only (that is what is confirmed);
         // the preview ALSO shows, for display only, what «احسب المقايسة» would do right after the push (projection)
-        $pushRun = static function () use ($trenchCalc, $auditLogger, $orderId, $docId, $suggested, $currentUser): array {
-            // P0-1: idempotent (pushing the same sketch twice adds nothing) + plausibility check against the cable pulled
-            $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId);
-            if ($ext['refused'] !== null) { // the order has detailed drawing segments: nothing written (migration 031 rule)
+        $pushRun = static function () use ($trenchCalc, $auditLogger, $orderId, $docId, $suggested, $currentUser, $moveChoice, $moveNote, $moveDocName): array {
+            // P0-1: plausibility check against the cable pulled; an order with trench rows takes the move only by the
+            // user's choice (replace = archive all then insert / a new route with its name), one transaction
+            $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId, $moveChoice !== '' ? $moveChoice : null, $moveNote,
+                (int)$currentUser['id'], $moveDocName, (string)($currentUser['name'] ?? ''));
+            if ($ext['refused'] !== null) { // detailed drawing segments / approved order / no route name: nothing written
                 throw new \DomainException($ext['refused'], 409); // 409 = a reasoned refusal, shown as info (not an error)
             }
-            $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $ext['added'], 'duplicates_skipped' => $ext['duplicates'], 'rejected_lengths' => $ext['implausible'], 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
+            if ($ext['needs_choice'] !== null) { // the order got trench rows meanwhile: nothing written, choose again
+                throw new \DomainException('جدول الحفر اتغيّر. انقل تاني واختار «استبدال» أو «إضافة مسار جديد».', 409);
+            }
+            $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), ['existing_m' => $ext['existing_m']],
+                ['doc_id' => $docId, 'existing_m' => $ext['existing_m'], 'new_m' => $ext['new_m'], 'choice' => $ext['choice'], 'route_note' => $moveNote !== '' ? $moveNote : null,
+                    'archived_rows' => $ext['archived'], 'rows' => $ext['added'], 'duplicates_skipped' => $ext['duplicates'], 'rejected_lengths' => $ext['implausible'], 'sp_count' => $suggested['sp_count']],
+                $ext['choice'] === TrenchCalcEngine::MOVE_REPLACE ? 'نقل أطوال الكروكي لجدول الحفر — استبدال الأطوال الموجودة'
+                    : ($ext['choice'] === TrenchCalcEngine::MOVE_ADD_ROUTE ? 'نقل أطوال الكروكي لجدول الحفر — مسار جديد: ' . $moveNote : 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات'));
             return $ext;
         };
         $noopMsg = static function ($ext) use ($orderId): void {
@@ -3710,9 +3745,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         $addedRows = $ext['added'];
         $skippedDup = $ext['duplicates'];
         $rejectedLen = $ext['implausible'];
+        $archivedRows = (int)($ext['archived'] ?? 0);
     }
 
-    $extraMsg = ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
+    $extraMsg = ($archivedRows > 0 ? " · اتأرشف {$archivedRows} صف قديم (استبدال)" : '') . ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
         . ($rejectedLen !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rejectedLen) : '');
     Security::flash($addedRows > 0 ? 'success' : ($rejectedLen !== [] ? 'error' : 'info'), ($addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : ($skippedDup > 0 || $rejectedLen !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')) . $extraMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');

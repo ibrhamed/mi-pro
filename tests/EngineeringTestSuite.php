@@ -6241,10 +6241,13 @@ $xSugg = OcrService::suggestTrenchRows([
 $x1 = $trench->addExtractedRows($xWoId, $xSugg['rows'], 9001);
 assertTrue($x1['added'] === 2 && count($x1['implausible']) === 1 && str_starts_with($x1['implausible'][0], 'NG 7971'), 'P0-1: first push adds T and I, rejects NG 7971 for review (' . json_encode($x1, JSON_UNESCAPED_UNICODE) . ')');
 $x2 = $trench->addExtractedRows($xWoId, $xSugg['rows'], 9001);
-assertTrue($x2['added'] === 0 && $x2['duplicates'] === 2, 'P0-1: pushing the same sketch again adds nothing (' . json_encode($x2, JSON_UNESCAPED_UNICODE) . ')');
+// batch 27b (coordinator 2026-12-10, «the user decides»): an order with trench rows never takes a push on its own — the
+// choice («استبدال» / «إضافة مسار جديد») first, nothing written
+assertTrue($x2['added'] === 0 && is_array($x2['needs_choice']) && $x2['refused'] === null, 'P0-1: pushing the same sketch again adds nothing (the choice first) (' . json_encode($x2, JSON_UNESCAPED_UNICODE) . ')');
 assertTrue(count($trench->listTrenchRows($xWoId)) === 2, 'P0-1: exactly 2 trench rows after two pushes');
-$x3 = $trench->addExtractedRows($xWoId, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m']])['rows'], 9002);
-assertTrue($x3['added'] === 1 && $x3['duplicates'] === 0, 'P0-1: a DIFFERENT sketch with the same T 4 m is a new segment, not a duplicate');
+$x3 = $trench->addExtractedRows($xWoId, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m']])['rows'], 9002,
+    TrenchCalcEngine::MOVE_ADD_ROUTE, 'مسار تاني (اختبار P0-1)', $adminId);
+assertTrue($x3['added'] === 1 && $x3['duplicates'] === 0, 'P0-1: a DIFFERENT sketch with the same T 4 m, added as a new route («إضافة مسار جديد»), is a new segment, not a duplicate');
 $trench->archiveTrenchRow($xWoId, (int)max(array_column($trench->listTrenchRows($xWoId), 'id')), 'اختبار P0-1: شيل صف الكروكي التاني', $adminId);
 $xAgg = (new OcrService($pdo))->detectEntities("12.0AS\n12.0AS\n5.0NG");
 $xAggRows = OcrService::suggestTrenchRows($xAgg['items'])['rows'];
@@ -10601,7 +10604,8 @@ $pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => 
 $phWo = $abWoRepo->create(['wo_number' => $phNo, 'wo_type' => '802', 'contract_no' => '4400014765', 'location' => 'اختبار اختيار نوع الشارع'], $abAdminId);
 $phTE = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
 $phTE->addExtractedRows($phWo, OcrService::suggestTrenchRows([['code' => 'AS', 'qty' => '100', 'context' => 'AS: 100m']], 'LV')['rows'], 9201);
-$phTE->addExtractedRows($phWo, OcrService::suggestTrenchRows([['code' => 'AS', 'qty' => '50', 'context' => 'AS: 50m']], 'LV')['rows'], 9202);
+$phTE->addExtractedRows($phWo, OcrService::suggestTrenchRows([['code' => 'AS', 'qty' => '50', 'context' => 'AS: 50m']], 'LV')['rows'], 9202,
+    TrenchCalcEngine::MOVE_ADD_ROUTE, 'مسار تاني (اختبار نوع الشارع)', $abAdminId);   // batch 27b: a second drawing = an explicit new route
 $phTE->calculateAndSyncBoq($phWo, $abAdminId);
 (new RulesEngine($pdo))->evaluate($phWo);
 $phIds = array_map(static fn(array $t): int => (int)$t['id'], array_values(array_filter($phTE->listTrenchRows($phWo), static fn(array $t): bool => TrenchCalcEngine::streetClassPending($t))));
@@ -12236,105 +12240,86 @@ $b27bClean = static function () use ($pdo): void {
 };
 $b27bClean();
 $b27bWoRepo = new \MiPro\WorkOrderRepository($pdo);
-// B27-9 (M-1): a second transfer of the same document never bills its length twice — a plain transfer (marks NG 10 then
-// AS 20 → NG #1, AS #2), then splits by the table in another order / with a new CONC cell are refused (nothing written,
-// the reason named); the same split again adds nothing; a split first, then another split, refused too
-$b27bW1 = $b27bWoRepo->create(['wo_number' => '2026555272', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار M-1'], $b27bAdmin);
-$b27bT1 = $b27bTE->addExtractedRows($b27bW1, $b27bRows(['NG: 10m', 'AS: 20m'], null), 991);
-$b27bL1 = $b27bLen($b27bW1);
-$b27bT2 = $b27bTE->addExtractedRows($b27bW1, $b27bRows(['NG: 10m', 'AS: 20m'], ['AS' => 18, 'NG' => 12]), 991);
-$b27bT3 = $b27bTE->addExtractedRows($b27bW1, $b27bRows(['NG: 10m', 'AS: 20m'], ['AS' => 20, 'NG' => 7, 'CONC' => 3]), 991);
-$b27bL3 = $b27bLen($b27bW1);
-$b27bW2 = $b27bWoRepo->create(['wo_number' => '2026555273', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار M-1 ب'], $b27bAdmin);
-$b27bS1 = $b27bTE->addExtractedRows($b27bW2, $b27bRows(['AS: 30m'], ['AS' => 20, 'NG' => 10]), 992);
-$b27bS2 = $b27bTE->addExtractedRows($b27bW2, $b27bRows(['AS: 30m'], ['AS' => 20, 'NG' => 10]), 992);
-$b27bS3 = $b27bTE->addExtractedRows($b27bW2, $b27bRows(['AS: 30m'], ['NG' => 10, 'AS' => 17, 'CONC' => 3]), 992);
-$b27bS4 = $b27bTE->addExtractedRows($b27bW2, $b27bRows(['AS: 30m'], null), 992);
-$b27bOther = $b27bTE->addExtractedRows($b27bW2, $b27bRows(['NG: 5m'], null), 993);
-$b27bL2 = $b27bLen($b27bW2);
-assertTrue($b27bT1['added'] === 2 && $b27bL1 === 30.0 && $b27bT2['added'] === 0 && is_string($b27bT2['refused']) && str_contains($b27bT2['refused'], 'المستند #991')
-    && str_contains($b27bT2['refused'], 'كان هيكرر الطول') && $b27bT3['added'] === 0 && is_string($b27bT3['refused']) && $b27bL3 === 30.0
-    && $b27bS1['added'] === 2 && $b27bS2['refused'] === null && $b27bS2['added'] === 0 && $b27bS2['duplicates'] === 2
-    && is_string($b27bS3['refused']) && is_string($b27bS4['refused']) && $b27bOther['refused'] === null && $b27bOther['added'] === 1 && $b27bL2 === 35.0,
-    'B27-9 (M-1): re-transfer of one document never doubles its length — plain NG 10 + AS 20 (30 m), then a table split AS 18 / NG 12 and one with a new CONC cell are refused (nothing written, «كان هيكرر الطول»), still 30 m; a split AS 20 + NG 10 again = 2 duplicates, a changed split / a plain transfer after it refused; another document adds its own 5 m (35) ('
-    . json_encode([$b27bT1, $b27bT2['refused'], $b27bT3['added'], $b27bS1, $b27bS2, $b27bL1, $b27bL3, $b27bL2], JSON_UNESCAPED_UNICODE) . ')');
-// B27-9b (re-review H-1 of 1cc9ebe1 + the coordinator's #71 decision): legacy sketch rows (no source tag) belong to the
-// drawing their note names; unclear = the drawing being transferred. #16's shape: drawings «H.T-2026555275.pdf» (A) and
-// «H.T-2026555275N (1).pdf» (B) share the base number, + «L.T-2026555299.pdf» (C, another base); legacy rows 30 + 3 named
-// «H.T-2026555275 Layout1 (1)» = unclear (A or B): a move of A (split or plain) and of B is refused «في سطور حفر قديمة
-// لنفس المسار، راجعها قبل النقل», total 33 unchanged; C (another path, 40 m) passes = 73; a legacy row naming no drawing
-// blocks C too. Migration 087 leaves those rows unmarked. A clear name (one drawing «H.T-2026555276.pdf» + C) → 087 marks
-// doc A (re-run changed=0); A refused, C passes.
+// B27-9 (coordinator 2026-12-10, «the user decides» — replaces every guess of «same drawing?» from names / document ids):
+// an EMPTY order takes a move as it is; an order WITH trench rows never gets rows on its own — no choice = nothing written
+// + «الموجود: X م · المخطط الجديد: Y م»; «استبدال» archives every row then inserts the new ones (total = new only);
+// «إضافة مسار جديد» needs the route's name (refused without it) and adds; an approved order is refused. The length never
+// doubles without an explicit «إضافة».
+$b27bSk = $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', :n, :s, 'application/pdf', 1, 'parsed', :u)");
+$b27bDoc = static function (int $wo, string $name) use ($pdo, $b27bSk, $b27bAdmin): int {
+    $b27bSk->execute([':wo' => $wo, ':n' => $name, ':s' => 'b27b_ud_' . $wo . '_' . md5($name . microtime()) . '.pdf', ':u' => $b27bAdmin]);
+    return (int)$pdo->lastInsertId();
+};
+$b27bArc = static fn(int $wo): array => $pdo->query("SELECT COUNT(*) AS n, COALESCE(MAX(reason), '') AS reason FROM wo_trench_rows_archive WHERE work_order_id = {$wo}")->fetch(PDO::FETCH_ASSOC) ?: [];
+$b27bMove = static fn(int $wo, array $rows, int $doc, ?string $choice = null, string $note = '', string $name = ''): array
+    => $b27bTE->addExtractedRows($wo, $rows, $doc, $choice, $note, $b27bAdmin, $name, 'مختبر');
+// 1) an empty order: a normal move; the same drawing again = the choice, nothing written
+$b27bW1 = $b27bWoRepo->create(['wo_number' => '2026555272', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار نقل 1'], $b27bAdmin);
+$b27bW1A = $b27bDoc($b27bW1, 'L.T-2026555272.pdf');
+$b27bE1 = $b27bMove($b27bW1, $b27bRows(['NG: 10m', 'AS: 20m'], null), $b27bW1A);
+$b27bE1Len = $b27bLen($b27bW1);
+$b27bE2 = $b27bMove($b27bW1, $b27bRows(['NG: 10m', 'AS: 20m'], ['AS' => 18, 'NG' => 12]), $b27bW1A);
+$b27bE2Len = $b27bLen($b27bW1);
+assertTrue($b27bE1['added'] === 2 && $b27bE1['choice'] === null && $b27bE1['needs_choice'] === null && $b27bE1Len === 30.0
+    && $b27bE2['added'] === 0 && $b27bE2['refused'] === null && is_array($b27bE2['needs_choice']) && $b27bE2['needs_choice']['existing_m'] === 30.0
+    && $b27bE2['needs_choice']['new_m'] === 30.0 && $b27bE2Len === 30.0,
+    'B27-9 (user decides): an empty order = a normal move (30 m); the same drawing again (another split) = the choice «الموجود 30 م · المخطط الجديد 30 م», nothing written ('
+    . json_encode([$b27bE1, $b27bE2, $b27bE1Len, $b27bE2Len], JSON_UNESCAPED_UNICODE) . ')');
+
+// B27-9b: #16's shape (2 drawings + untagged old rows 30 + 3): a move of either drawing = the choice, nothing added; a
+// revision «… rev» → «استبدال» = the new length only (old rows archived with the reason); a soft-deleted drawing uploaded
+// again → choice → «استبدال», no doubling; a second drawing for another route → «إضافة مسار جديد» without a name refused,
+// with one added (old + new); an approved order refused; never a doubled length without an explicit «إضافة»
 $b27bLegacy = $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes)
     VALUES (:wo, 'إسفلتي رئيسي / فرعي', 'عادية', 1, 0, :len, 0, 0, 0, '306020003', :n)");
-$b27bSk = $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', :n, :s, 'application/pdf', 1, 'parsed', :u)");
-$b27bLegNote = static fn(string $surf, string $base): string => TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$surf}) — متوسط 2 كابل (اسم الرسم «H.T-{$base} Layout1 (1)» + نوع الأمر 341) — يرجى المراجعة البشرية";
-$b27bFiles = [];
-$b27bShape = static function (string $woNo, array $names) use ($pdo, $root, $b27bWoRepo, $b27bAdmin, $b27bLegacy, $b27bSk, $b27bLegNote, &$b27bFiles): array {
-    $wo = $b27bWoRepo->create(['wo_number' => $woNo, 'wo_type' => '341', 'contract_no' => '4400023690', 'location' => 'اختبار H-1'], $b27bAdmin);
-    $b27bLegacy->execute([':wo' => $wo, ':len' => 30, ':n' => $b27bLegNote('AS', $woNo)]);
-    $b27bLegacy->execute([':wo' => $wo, ':len' => 3, ':n' => $b27bLegNote('NG', $woNo)]);
-    $dir = (new DocumentRepository($pdo, $root))->orderDir($wo);
-    @mkdir($dir, 0775, true);
-    $ids = ['wo' => $wo];
-    foreach ($names as $k => $name) {
-        $stored = "b27b_h1_{$woNo}_{$k}.pdf";
-        file_put_contents($dir . DIRECTORY_SEPARATOR . $stored, "%PDF-1.4 b27b h1 {$woNo} {$k}");
-        $b27bFiles[] = $dir . DIRECTORY_SEPARATOR . $stored;
-        $b27bSk->execute([':wo' => $wo, ':n' => $name, ':s' => $stored, ':u' => $b27bAdmin]);
-        $ids[$k] = (int)$pdo->lastInsertId();
-    }
-    $b27bFiles[] = $dir;
-    return $ids;
-};
-$b27bRef = static fn(array $r): bool => is_string($r['refused']) && str_contains($r['refused'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL) && !str_contains($r['refused'], 'أرشف');
-$b27b87 = static function (string $mode) use ($phpBin, $root): array {
-    $out = [];
-    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/087_legacy_sketch_rows_drawing.php') . ' ' . $mode . ' 2>&1', $out, $code);
-    return [$code, implode(' ', $out)];
-};
-// #16's shape (A and B share the base number)
-$b27bS = $b27bShape('2026555275', ['a' => 'H.T-2026555275.pdf', 'b' => 'H.T-2026555275N (1).pdf', 'c' => 'L.T-2026555299.pdf']);
-$b27bNames = $b27bTE->drawingNames($b27bS['wo'], null);
-$b27bOwner = TrenchCalcEngine::legacyDrawingOwner($b27bLegNote('AS', '2026555275'), $b27bNames);
-$b27bR = ['len0' => $b27bLen($b27bS['wo'])];
-$b27bR['splitA'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bS['a']);
-$b27bR['plainA'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 25m'], null), $b27bS['a']);
-$b27bR['splitB'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bS['b']);
-$b27bR['plainB'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], null), $b27bS['b']);
-$b27bR['lenAB'] = $b27bLen($b27bS['wo']);
-$b27bR['splitC'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bS['c']);
-$b27bR['lenC'] = $b27bLen($b27bS['wo']);
-// a legacy row naming no drawing = unclear = taken as the transferred drawing's: C is refused too
-$b27bLegacy->execute([':wo' => $b27bS['wo'], ':len' => 7, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير اسم رسم']);
-$b27bR['unclearC'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bS['c']);   // C again, its own rows reproduced
-$b27bR['lenU'] = $b27bLen($b27bS['wo']);
-// a clear name (one drawing of that base) → 087 marks it; that drawing refused, the other passes
-$b27bTs = $b27bShape('2026555276', ['a' => 'H.T-2026555276.pdf', 'c' => 'L.T-2026555298.pdf']);
-$b27bOwnerT = TrenchCalcEngine::legacyDrawingOwner($b27bLegNote('AS', '2026555276'), $b27bTE->drawingNames($b27bTs['wo'], null));
-$b27b87A = $b27b87('--apply');
-$b27bMarksS = $pdo->query("SELECT notes FROM wo_trench_rows WHERE work_order_id = {$b27bS['wo']} AND notes LIKE '%legacy-drawing%'")->fetchAll(PDO::FETCH_COLUMN);
-$b27bMarksT = $pdo->query("SELECT notes FROM wo_trench_rows WHERE work_order_id = {$b27bTs['wo']} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
-$b27b87Again = $b27b87('--dry-run');
-$b27bR['afterSplitB'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bS['b']);
-$b27bR['lenAfterB'] = $b27bLen($b27bS['wo']);
-$b27bTa = $b27bTE->addExtractedRows($b27bTs['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bTs['a']);
-$b27bTc = $b27bTE->addExtractedRows($b27bTs['wo'], $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bTs['c']);
-$b27bTLen = $b27bLen($b27bTs['wo']);
-foreach (array_reverse($b27bFiles) as $f) {
-    is_dir($f) ? @rmdir($f) : @unlink($f);
+$b27bW4 = $b27bWoRepo->create(['wo_number' => '2026555275', 'wo_type' => '341', 'contract_no' => '4400023690', 'location' => 'اختبار شكل #16'], $b27bAdmin);
+foreach ([['AS', 30], ['NG', 3]] as [$b27bSf, $b27bL]) {
+    $b27bLegacy->execute([':wo' => $b27bW4, ':len' => $b27bL, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$b27bSf}) — متوسط 2 كابل (اسم الرسم «H.T-2026555275 Layout1 (1)» + نوع الأمر 341)"]);
 }
-assertTrue($b27bOwner === null && count($b27bNames) === 3 && $b27bR['len0'] === 33.0
-    && $b27bRef($b27bR['splitA']) && $b27bRef($b27bR['plainA']) && $b27bRef($b27bR['splitB']) && $b27bRef($b27bR['plainB']) && $b27bR['lenAB'] === 33.0
-    && $b27bR['splitC']['refused'] === null && $b27bR['splitC']['added'] === 2 && $b27bR['lenC'] === 73.0
-    && $b27bRef($b27bR['unclearC']) && $b27bR['lenU'] === 80.0
-    && $b27bOwnerT === $b27bTs['a'] && $b27b87A[0] === 0 && str_contains($b27b87A[1], 'APPLIED MIGRATION 087') && $b27bMarksS === []
-    && count(array_filter($b27bMarksT, static fn(string $n): bool => str_ends_with($n, TrenchCalcEngine::LEGACY_DRAWING_MARK . $b27bTs['a'] . ']'))) === 2
-    && $b27b87Again[0] === 0 && str_contains($b27b87Again[1], 'state=already changed=0')
-    && $b27bRef($b27bR['afterSplitB']) && $b27bR['lenAfterB'] === 80.0
-    && $b27bRef($b27bTa) && $b27bTc['refused'] === null && $b27bTc['added'] === 2 && $b27bTLen === 73.0,
-    'B27-9b (H-1 / #71): #16\'s shape — A «H.T-2026555275.pdf» and B «…N (1).pdf» share the base number, legacy rows 30 + 3 naming it: moves of A (split / plain) and of B refused «' . TrenchCalcEngine::LEGACY_ROWS_REFUSAL . '», 33 unchanged; C (another base, 40) = 73; a row naming no drawing blocks C; 087 leaves those rows unmarked (still refused after it); a clear name → 087 marks doc A (re-run changed=0), A refused, C = 73 ('
-    . json_encode([$b27bOwner, $b27bR, $b27bOwnerT, $b27b87A, $b27bMarksS, $b27b87Again, $b27bTa['refused'], $b27bTc, $b27bTLen], JSON_UNESCAPED_UNICODE) . ')');
+$b27bW4A = $b27bDoc($b27bW4, 'H.T-2026555275.pdf');
+$b27bW4B = $b27bDoc($b27bW4, 'H.T-2026555275N (1).pdf');
+$b27bR = ['len0' => $b27bLen($b27bW4)];
+$b27bR['A'] = $b27bMove($b27bW4, $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bW4A);
+$b27bR['B'] = $b27bMove($b27bW4, $b27bRows(['AS: 33m'], null), $b27bW4B);
+$b27bR['lenAB'] = $b27bLen($b27bW4);
+// a revision of the same drawing → «استبدال»
+$b27bW4Rev = $b27bDoc($b27bW4, 'H.T-2026555275 rev.pdf');
+$b27bR['rev'] = $b27bMove($b27bW4, $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bW4Rev, TrenchCalcEngine::MOVE_REPLACE, '', 'H.T-2026555275 rev.pdf');
+$b27bR['lenRev'] = $b27bLen($b27bW4);
+$b27bR['arcRev'] = $b27bArc($b27bW4);
+// the same file soft-deleted and uploaded again → the choice, then «استبدال»: no doubling
+$pdo->exec("UPDATE wo_documents SET deleted_at = NOW() WHERE id = {$b27bW4Rev}");
+$b27bW4Re = $b27bDoc($b27bW4, 'H.T-2026555275 rev.pdf');
+$b27bR['reNo'] = $b27bMove($b27bW4, $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bW4Re);
+$b27bR['re'] = $b27bMove($b27bW4, $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bW4Re, TrenchCalcEngine::MOVE_REPLACE, '', 'H.T-2026555275 rev.pdf');
+$b27bR['lenRe'] = $b27bLen($b27bW4);
+// a second drawing for another route: no name = refused; with the name = added (40 + 12)
+$b27bW4C = $b27bDoc($b27bW4, 'L.T-2026555299.pdf');
+$b27bR['routeNoNote'] = $b27bMove($b27bW4, $b27bRows(['AS: 12m'], null), $b27bW4C, TrenchCalcEngine::MOVE_ADD_ROUTE, '  ');
+$b27bR['lenNoNote'] = $b27bLen($b27bW4);
+$b27bR['route'] = $b27bMove($b27bW4, $b27bRows(['AS: 12m'], null), $b27bW4C, TrenchCalcEngine::MOVE_ADD_ROUTE, 'من المحطة لغرفة التفتيش 2');
+$b27bR['lenRoute'] = $b27bLen($b27bW4);
+$b27bR['routeNotes'] = $pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$b27bW4} AND notes LIKE '%مسار: من المحطة لغرفة التفتيش 2%'")->fetchColumn();
+// an approved order: refused, nothing written
+$b27bW5 = $b27bWoRepo->create(['wo_number' => '2026555276', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار معتمد'], $b27bAdmin);
+$b27bLegacy->execute([':wo' => $b27bW5, ':len' => 30, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم']);
+$pdo->exec("UPDATE work_orders SET status = 'approved' WHERE id = {$b27bW5}");
+$b27bR['approved'] = $b27bMove($b27bW5, $b27bRows(['AS: 40m'], null), $b27bDoc($b27bW5, 'L.T-2026555276.pdf'), TrenchCalcEngine::MOVE_REPLACE);
+$b27bR['lenApproved'] = $b27bLen($b27bW5);
+$b27bIdx = (string)file_get_contents($root . '/public/index.php');
+assertTrue($b27bR['len0'] === 33.0
+    && is_array($b27bR['A']['needs_choice']) && $b27bR['A']['added'] === 0 && $b27bR['A']['needs_choice']['existing_m'] === 33.0 && $b27bR['A']['needs_choice']['new_m'] === 33.0
+    && is_array($b27bR['B']['needs_choice']) && $b27bR['B']['added'] === 0 && $b27bR['lenAB'] === 33.0
+    && $b27bR['rev']['choice'] === TrenchCalcEngine::MOVE_REPLACE && $b27bR['rev']['archived'] === 2 && $b27bR['rev']['added'] === 2 && $b27bR['lenRev'] === 40.0
+    && (int)$b27bR['arcRev']['n'] === 2 && str_contains((string)$b27bR['arcRev']['reason'], 'استُبدل بمخطط «H.T-2026555275 rev.pdf» بقرار مختبر')
+    && is_array($b27bR['reNo']['needs_choice']) && $b27bR['reNo']['added'] === 0 && $b27bR['re']['archived'] === 2 && $b27bR['re']['added'] === 2 && $b27bR['lenRe'] === 40.0
+    && $b27bR['routeNoNote']['refused'] === TrenchCalcEngine::MOVE_NOTE_REQUIRED && $b27bR['lenNoNote'] === 40.0
+    && $b27bR['route']['choice'] === TrenchCalcEngine::MOVE_ADD_ROUTE && $b27bR['route']['added'] === 1 && $b27bR['lenRoute'] === 52.0 && (int)$b27bR['routeNotes'] === 1
+    && $b27bR['approved']['refused'] === TrenchCalcEngine::MOVE_LOCKED_MESSAGE && $b27bR['lenApproved'] === 30.0
+    && str_contains($b27bIdx, "'orders/trench_move_choice'") && is_file($root . '/templates/orders/trench_move_choice.php')
+    && !str_contains((string)file_get_contents($root . '/src/TrenchCalcEngine.php'), 'function legacyRowMayBe'),
+    'B27-9b (user decides): #16\'s shape (2 drawings + old rows 30 + 3) — each move = the choice, 33 unchanged; a revision → «استبدال» = 40 (2 rows archived «استُبدل بمخطط … بقرار …»); a re-upload after soft-delete → choice → «استبدال» = 40, no doubling; another route without a name refused, with one = 40 + 12 = 52; an approved order refused; the choice screen is rendered by the route ('
+    . json_encode($b27bR, JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-10 (M-2 + M-3): the drawing table blocks (V-23 error) only when it is the saved reading of the order's ONE active
 // drawing; two drawings and only one read = a warning. A V-23 decision recorded before V-23 v2 (migration 084) does not
@@ -12467,6 +12452,32 @@ try {
 } finally {
     $pdo->prepare("UPDATE rules SET decided_by = :b, decided_ref = :r WHERE rule_id = 'V-23'")->execute([':b' => $b27bR0['decided_by'] ?? null, ':r' => $b27bR0['decided_ref'] ?? null]);
 }
+// re-review L4 of 5458ceec: the v1 -> v2 path (no v2 version yet) keeps a HUMAN decided_by / decided_ref (not «ai», not a
+// citation 084 wrote) — the version still moves to v2. V-23 is put back after (its rules row, the v2 version's source_ref,
+// and the version row this test made).
+$b27bFull = $pdo->query("SELECT * FROM rules WHERE rule_id = 'V-23'")->fetch(PDO::FETCH_ASSOC) ?: [];
+$b27bVMax = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM rule_versions WHERE rule_id = 'V-23'")->fetchColumn();
+$b27bV2 = $pdo->query("SELECT id, source_ref FROM rule_versions WHERE rule_id = 'V-23' AND source_ref LIKE " . $pdo->quote(\MiPro\RulesEngine::V23_TABLE_SOURCE . '%'))->fetchAll(PDO::FETCH_ASSOC);
+$b27bL4 = null;
+try {
+    $pdo->exec("UPDATE rule_versions SET source_ref = CONCAT('b27-l4:', source_ref) WHERE rule_id = 'V-23' AND source_ref LIKE " . $pdo->quote(\MiPro\RulesEngine::V23_TABLE_SOURCE . '%'));
+    $pdo->exec("UPDATE rules SET decided_by = 'owner', decided_ref = 'قرار المالك على V-23 قبل v2 (اختبار L4)' WHERE rule_id = 'V-23'");
+    $b27bL4Run = $b27bRun('--apply');
+    $b27bL4 = [$b27bL4Run, $b27bRule()];
+} finally {
+    $pdo->exec("DELETE FROM rule_versions WHERE rule_id = 'V-23' AND id > {$b27bVMax}");   // only the version row this test made
+    foreach ($b27bV2 as $b27bV) {
+        $pdo->prepare('UPDATE rule_versions SET source_ref = :s WHERE id = :id')->execute([':s' => $b27bV['source_ref'], ':id' => $b27bV['id']]);
+    }
+    $pdo->prepare("UPDATE rules SET formula = :f, severity = :sv, source_ref = :sr, current_version = :v, updated_by = :u, decided_by = :b, decided_ref = :r WHERE rule_id = 'V-23'")
+        ->execute([':f' => $b27bFull['formula'] ?? null, ':sv' => $b27bFull['severity'] ?? null, ':sr' => $b27bFull['source_ref'] ?? null, ':v' => $b27bFull['current_version'] ?? 1,
+            ':u' => $b27bFull['updated_by'] ?? null, ':b' => $b27bFull['decided_by'] ?? null, ':r' => $b27bFull['decided_ref'] ?? null]);
+}
+assertTrue($b27bL4 !== null && $b27bL4[0][0] === 0 && str_contains($b27bL4[0][1], 'decided=kept(owner)')
+    && (int)$b27bL4[1]['current_version'] === (int)($b27bFull['current_version'] ?? 0) + 1 && $b27bL4[1]['decided_by'] === 'owner'
+    && $b27bL4[1]['decided_ref'] === 'قرار المالك على V-23 قبل v2 (اختبار L4)' && $b27bRule() === $b27bR0,
+    'B27-13b (084 L4): the v1 -> v2 path keeps a human decided_by / decided_ref (owner) and still moves the version; V-23 restored after ('
+    . json_encode([$b27bL4, $b27bRule()], JSON_UNESCAPED_UNICODE) . ')');
 assertTrue($b27bCit !== null && $b27bCit[0][0] === 0 && str_contains($b27bCit[0][1], 'state=citation changed=1')
     && (int)$b27bCit[2]['current_version'] === (int)$b27bR0['current_version'] && (int)$b27bCit[2]['versions'] === (int)$b27bR0['versions']
     && str_contains((string)$b27bCit[2]['decided_ref'], 'docs/PHASE0_DECISIONS.md:13') && $b27bCit[3] === 1 && $b27bCit[4]
