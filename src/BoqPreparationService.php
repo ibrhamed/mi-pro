@@ -236,6 +236,18 @@ final class BoqPreparationService
      */
     public static function missingSources(array $ocrResults, array $materials, array $trenchRows, int $sapMovements = 0): array
     {
+        return array_column(self::missingSourceReasons($ocrResults, $materials, $trenchRows, $sapMovements), 'text');
+    }
+
+    /**
+     * missingSources with the key of each reason (batch 30, «ليه مفيش بنود»): sketch (no sketch lengths and no trench
+     * row), materials (neither UDS «الكمية الفعلية» nor a warehouse «المستخدم بالموقع»), uds / store (one of them missing),
+     * cables (a counted trench row with no LV / MV cable — TrenchCalcEngine::accumulate makes no line of it).
+     *
+     * @return list<array{key:string, text:string}>
+     */
+    public static function missingSourceReasons(array $ocrResults, array $materials, array $trenchRows, int $sapMovements = 0): array
+    {
         $hasSketch = false;
         foreach ($ocrResults as $o) {
             foreach ((json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: []) as $it) {
@@ -247,7 +259,7 @@ final class BoqPreparationService
         }
         $out = [];
         if (!$hasSketch && $trenchRows === []) {
-            $out[] = 'كروكي بأطوال الحفر (AS / NG / T)';
+            $out[] = ['key' => 'sketch', 'text' => 'كروكي بأطوال الحفر (AS / NG / T)'];
         }
         // the material columns (owner 2026-12-09): planned_qty = UDS «الكمية الفعلية», disbursed_qty = بيان المستودع
         // «المستخدم بالموقع» only; SAP movements are the issue record, not either of them
@@ -258,20 +270,60 @@ final class BoqPreparationService
             $hasStore = $hasStore || (float)($m['disbursed_qty'] ?? 0) > 0;
         }
         if (!$hasUds && !$hasStore) {
-            $out[] = 'قائمة UDS (الكمية الفعلية) وبيان المستودع (المستخدم بالموقع)'
-                . ($sapMovements > 0 ? ' — موجود ' . $sapMovements . ' حركة صرف SAP بس' : ' — ومفيش حركات صرف SAP');
+            $out[] = ['key' => 'materials', 'text' => 'قائمة UDS (الكمية الفعلية) وبيان المستودع (المستخدم بالموقع)'
+                . ($sapMovements > 0 ? ' — موجود ' . $sapMovements . ' حركة صرف SAP بس' : ' — ومفيش حركات صرف SAP')];
         } elseif (!$hasUds) {
-            $out[] = 'قائمة UDS (الكمية الفعلية)';
+            $out[] = ['key' => 'uds', 'text' => 'قائمة UDS (الكمية الفعلية)'];
         } elseif (!$hasStore) {
-            $out[] = 'بيان المستودع (المستخدم بالموقع)';
+            $out[] = ['key' => 'store', 'text' => 'بيان المستودع (المستخدم بالموقع)'];
         }
         foreach ($trenchRows as $tr) {
             if ((int)($tr['lv_cables'] ?? 0) === 0 && (int)($tr['mv_cables'] ?? 0) === 0 && empty($tr['calc_excluded'])) {
-                $out[] = 'جهد / عدد الكابلات في الحفر (سؤال للموقع)';
+                $out[] = ['key' => 'cables', 'text' => 'جهد / عدد الكابلات في الحفر (سؤال للموقع)'];
                 break;
             }
         }
         return $out;
+    }
+
+    /** Batch 30: the preview actions that build the BOQ — a no-op of one of them on an empty BOQ shows «ليه مفيش بنود». */
+    public const WHY_EMPTY_ACTIONS = ['auto-prepare', 'trench.calculate'];
+
+    /**
+     * Batch 30 «ليه مفيش بنود» (coordinator 2026-12-11): why the order's BOQ has no active line, in plain Arabic, each line
+     * with the tab that fixes it — from the same reasons as missingSources (missingSourceReasons). [] when the BOQ has a
+     * line. tech = the reason key (shown only inside «تفاصيل فنية»). Display only: reads, never writes.
+     *
+     * @return list<array{text:string, link:string, link_label:string, tech:string}>
+     */
+    public function whyEmpty(int $orderId): array
+    {
+        if (CalculationEngine::countedItems($this->boqRepo->listByOrder($orderId)) !== []) { // an active (counted) line = not empty
+            return [];
+        }
+        $sapCount = $this->pdo->prepare('SELECT COUNT(*) FROM sap_movements WHERE wo_number = (SELECT wo_number FROM work_orders WHERE id = :id)');
+        $sapCount->execute([':id' => $orderId]);
+        $keys = array_column(self::missingSourceReasons($this->ocrService->listByOrder($orderId), $this->excelParser->listMaterials($orderId),
+            $this->trenchCalc->listTrenchRows($orderId), (int)$sapCount->fetchColumn()), 'text', 'key');
+        $base = '/orders/' . $orderId;
+        $lines = [];
+        if (isset($keys['cables'])) {
+            $lines[] = ['text' => 'صفوف الحفر من غير عدد كابلات: أدخل العدد في جدول الحفر أو ارفع بيان التمديد',
+                'link' => $base . '?tab=quantities&edit=1#rn061-excavation-table', 'link_label' => 'افتح جدول الحفر', 'tech' => 'missingSources: cables'];
+        }
+        if (isset($keys['sketch'])) {
+            $lines[] = ['text' => 'مفيش كروكي فيه أطوال الحفر: ارفع الكروكي', 'link' => $base . '?tab=documents', 'link_label' => 'افتح المستندات',
+                'tech' => 'missingSources: sketch'];
+        }
+        if (isset($keys['materials'])) {
+            $lines[] = ['text' => 'مفيش قائمة مواد مقروءة ولا بيان مستودع: ارفعهم', 'link' => $base . '?tab=documents', 'link_label' => 'افتح المستندات',
+                'tech' => 'missingSources: materials'];
+        }
+        if ($lines === []) {
+            $lines[] = ['text' => 'النظام ما لقاش بنود يطلّعها من المستندات الحالية: أضف البنود من بيان الأعمال', 'link' => $base . '?tab=boq',
+                'link_label' => 'افتح بيان الأعمال', 'tech' => 'missingSources: none'];
+        }
+        return $lines;
     }
 
     public function buildBoq(int $workOrderId, int $userId, string $actorRole, int $parsedDocs = 0): array

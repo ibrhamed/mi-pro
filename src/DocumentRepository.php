@@ -17,6 +17,36 @@ final class DocumentRepository
         'qty_calc_excel' => 'نموذج حساب الكميات (Excel / CSV)',
         'materials_list' => 'قائمة المواد',
         'other'          => 'مستند آخر',
+        // batch 30 (migration 087): the kinds of a section of a bundle PDF (scripts/page_kinds.py, IntakeService::splitBundle)
+        'warehouse'      => 'بيان المستودع',
+        'lab_cert'       => 'شهادة مختبر',
+        'permit'         => 'تصريح',
+        'photos'         => 'صور الموقع',
+        'form155'        => 'نموذج 155',
+        'checklist'      => 'قائمة فحص / تدقيق',
+    ];
+
+    /** Batch 30: the kinds a section of a split bundle can have (the «حدّد النوع» select), in display order. */
+    public const SECTION_KINDS = ['sketch', 'materials_list', 'warehouse', 'lab_cert', 'permit', 'photos', 'form155', 'checklist', 'other'];
+
+    /**
+     * Batch 30: the section kinds a reader reads (OcrService::listByOrder feeds them): the sketch, the material list (UDS),
+     * the warehouse statement and the lab certificate. A section of any other kind is kept, never read.
+     */
+    public const READER_KINDS = ['sketch', 'materials_list', 'warehouse', 'lab_cert'];
+
+    /** Batch 30: a section below this sorter confidence is «غير محدد» (doc_type other) until the employee picks its kind. */
+    public const KIND_ACCEPT = 0.70;
+    /** kind_why of a kind the employee picked (kind_confidence 1.00). */
+    public const KIND_BY_EMPLOYEE = 'اختيار الموظف';
+    public const KIND_FORM_LABEL = 'نموذج / استمارة';
+    public const KIND_UNSET_LABEL = 'غير محدد — حدّد النوع';
+
+    /** Short Arabic names of the section kinds (documents tab, «حدّد النوع» select) — no codes. */
+    public const SECTION_KIND_LABELS = [
+        'sketch' => 'الكروكي', 'materials_list' => 'قائمة المواد', 'warehouse' => 'بيان المستودع', 'lab_cert' => 'شهادة مختبر',
+        'permit' => 'تصريح', 'photos' => 'صور الموقع', 'form155' => 'نموذج 155', 'checklist' => 'قائمة فحص / تدقيق',
+        'other' => 'نموذج / استمارة / مستند آخر',
     ];
 
     /** @var array<string, array<int, string>> */
@@ -239,13 +269,7 @@ final class DocumentRepository
             }
         }
 
-        $orderDir = $this->storageBase . DIRECTORY_SEPARATOR . 'wo_' . $workOrderId;
-        if (!is_dir($orderDir) && !mkdir($orderDir, 0755, true) && !is_dir($orderDir)) {
-            throw new RuntimeException('تعذر إنشاء مجلد تخزين المستندات.');
-        }
-
-        $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
-        $targetPath = $orderDir . DIRECTORY_SEPARATOR . $storedName;
+        [$storedName, $targetPath] = $this->newStoredPath($workOrderId, $ext);
 
         $moved = is_uploaded_file($tmpName)
             ? move_uploaded_file($tmpName, $targetPath)
@@ -255,29 +279,117 @@ final class DocumentRepository
             throw new RuntimeException('تعذر حفظ الملف المرفوع على القرص.');
         }
 
-        $stmt = $this->pdo->prepare("
-            INSERT INTO wo_documents (
-                work_order_id, doc_type, original_name, stored_name,
-                mime_type, file_size, parse_status, uploaded_by
-            ) VALUES (
-                :work_order_id, :doc_type, :original_name, :stored_name,
-                :mime_type, :file_size, 'pending', :uploaded_by
-            )
-        ");
-        $stmt->execute([
-            ':work_order_id' => $workOrderId,
-            ':doc_type'      => $docType,
-            ':original_name' => Helpers::strSub($origName, 0, 255),
-            ':stored_name'   => $storedName,
-            ':mime_type'     => Helpers::strSub($detectedMime, 0, 120),
-            ':file_size'     => $size,
-            ':uploaded_by'   => $userId,
+        $docId = $this->insertDocument($workOrderId, [
+            'doc_type'      => $docType,
+            'original_name' => Helpers::strSub($origName, 0, 255),
+            'stored_name'   => $storedName,
+            'mime_type'     => Helpers::strSub($detectedMime, 0, 120),
+            'file_size'     => $size,
+            'parse_status'  => 'pending',
+            'uploaded_by'   => $userId,
         ]);
-
-        $docId = (int)$this->pdo->lastInsertId();
         // An attachment means BOQ work has started: a header-only OLAP row (migration 010) joins the BOQ queues.
         (new WorkOrderRepository($this->pdo))->activateHeaderOnly($workOrderId);
         return $this->findById($workOrderId, $docId) ?? [];
+    }
+
+    /**
+     * Batch 30: stores a file the SYSTEM made from an order's document (a section cut out of a bundle PDF by
+     * scripts/page_kinds.py) as a document of the order, the same way as an upload (same folder, same stored-name scheme,
+     * same row) — never through $_FILES. $cols may set parse_status, parse_summary, page_range, action_required and the
+     * section columns of migration 087 (parent_doc_id, page_from, page_to, kind_confidence, kind_why).
+     *
+     * @param array<string, mixed> $cols
+     * @return array<string, mixed> the new document row
+     */
+    public function storeDerivedFile(int $workOrderId, string $docType, string $sourcePath, string $originalName, int $userId, array $cols = []): array
+    {
+        if (!array_key_exists($docType, self::DOC_TYPES)) {
+            $docType = 'other';
+        }
+        $size = is_file($sourcePath) ? (int)filesize($sourcePath) : 0;
+        if ($size <= 0) {
+            throw new RuntimeException('الملف المشتق مش موجود أو فاضي.');
+        }
+        $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        if (!isset(self::ALLOWED_EXTENSIONS[$ext])) {
+            throw new RuntimeException('امتداد الملف المشتق غير مسموح.');
+        }
+        [$storedName, $targetPath] = $this->newStoredPath($workOrderId, $ext);
+        if (!copy($sourcePath, $targetPath)) {
+            throw new RuntimeException('تعذر حفظ الملف المشتق على القرص.');
+        }
+        $allowed = ['parse_status', 'parse_summary', 'page_range', 'action_required', 'parent_doc_id', 'page_from', 'page_to', 'kind_confidence', 'kind_why'];
+        $docId = $this->insertDocument($workOrderId, array_merge([
+            'doc_type'      => $docType,
+            'original_name' => Helpers::strSub(basename($originalName), 0, 255),
+            'stored_name'   => $storedName,
+            'mime_type'     => (string)(self::PREVIEW_MIME[$ext] ?? 'application/octet-stream'),
+            'file_size'     => $size,
+            'parse_status'  => 'pending',
+            'uploaded_by'   => $userId,
+        ], array_intersect_key($cols, array_flip($allowed)))); // $cols win (parse_status …)
+        return $this->findById($workOrderId, $docId) ?? [];
+    }
+
+    /** A new stored name in the order's folder (created when missing): [stored_name, full path]. */
+    private function newStoredPath(int $workOrderId, string $ext): array
+    {
+        $orderDir = $this->orderDir($workOrderId);
+        if (!is_dir($orderDir) && !mkdir($orderDir, 0755, true) && !is_dir($orderDir)) {
+            throw new RuntimeException('تعذر إنشاء مجلد تخزين المستندات.');
+        }
+        $storedName = date('Ymd_His') . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+        return [$storedName, $orderDir . DIRECTORY_SEPARATOR . $storedName];
+    }
+
+    /** @param array<string, mixed> $cols column => value (names are this class's own, never user input) */
+    private function insertDocument(int $workOrderId, array $cols): int
+    {
+        $cols = ['work_order_id' => $workOrderId] + $cols;
+        $names = array_keys($cols);
+        $this->pdo->prepare('INSERT INTO wo_documents (' . implode(', ', $names) . ') VALUES (:' . implode(', :', $names) . ')')
+            ->execute(array_combine(array_map(static fn(string $n): string => ':' . $n, $names), array_values($cols)));
+        return (int)$this->pdo->lastInsertId();
+    }
+
+    /** @var array<string, bool> connection => migration 087 columns present */
+    private static array $splitReady = [];
+
+    /**
+     * Batch 30: wo_documents has the section columns of migration 087 (parent_doc_id …). Before that migration nothing is
+     * split and every reader keeps today's query.
+     */
+    public static function splitReady(PDO $pdo): bool
+    {
+        $k = spl_object_hash($pdo);
+        return self::$splitReady[$k] ??= (bool)$pdo->query("SHOW COLUMNS FROM wo_documents LIKE 'parent_doc_id'")->fetch();
+    }
+
+    /** Batch 30: a section of a bundle whose kind is not decided (sorter below KIND_ACCEPT, not picked by the employee). */
+    public static function kindUnset(array $doc): bool
+    {
+        return ($doc['parent_doc_id'] ?? null) !== null && ($doc['kind_confidence'] ?? null) !== null
+            && (float)$doc['kind_confidence'] < self::KIND_ACCEPT;
+    }
+
+    /** Batch 30: the doc_type the sorter suggested for an undecided section (kind_why «… · اقتراح: <doc_type>»), or null. */
+    public static function suggestedKind(array $doc): ?string
+    {
+        return preg_match('/اقتراح: ([a-z0-9_]+)/', (string)($doc['kind_why'] ?? ''), $m) === 1 && in_array($m[1], self::SECTION_KINDS, true) ? $m[1] : null;
+    }
+
+    /** Batch 30: the Arabic kind name of a section (child) document — never a code. */
+    public static function sectionKindLabel(array $doc): string
+    {
+        if (self::kindUnset($doc)) {
+            return self::KIND_UNSET_LABEL;
+        }
+        $type = (string)($doc['doc_type'] ?? 'other');
+        if ($type === 'other') {
+            return (string)($doc['kind_why'] ?? '') === self::KIND_BY_EMPLOYEE ? self::DOC_TYPES['other'] : self::KIND_FORM_LABEL;
+        }
+        return self::SECTION_KIND_LABELS[$type] ?? self::docTypeLabel($type);
     }
 
     public function updateParseStatus(int $docId, string $status, string $summary): void
@@ -318,6 +430,18 @@ final class DocumentRepository
             ':id'            => $docId,
             ':work_order_id' => $workOrderId,
         ]);
+        // batch 30: the sections of a split bundle go with it (soft delete too, same actor, the bundle named in the reason)
+        if (self::splitReady($this->pdo)) {
+            $this->pdo->prepare("
+                UPDATE wo_documents SET deleted_at = NOW(), deleted_by = :uid, delete_reason = :reason
+                WHERE parent_doc_id = :id AND work_order_id = :work_order_id AND deleted_at IS NULL
+            ")->execute([
+                ':uid'           => $actorId,
+                ':reason'        => Helpers::strSub('قسم من الحزمة #' . $docId . ' اللي اتحذفت: ' . ($reason !== '' ? $reason : 'حذف ناعم من تبويب المستندات'), 0, 500),
+                ':id'            => $docId,
+                ':work_order_id' => $workOrderId,
+            ]);
+        }
     }
 
     public static function docTypeLabel(string $type): string

@@ -1395,7 +1395,16 @@ final class RulesEngine
     ): array {
         $woType = trim((string)($order['wo_type'] ?? ''));
         $docTypes = array_column($docs, 'doc_type');
-        $allDocNames = mb_strtolower(implode(' | ', array_column($docs, 'original_name')), 'UTF-8');
+        // batch 30: a section of a split bundle is named by its kind too («صور الموقع», «شهادة مختبر» …): only the section
+        // kinds of migration 087 — the existing types add nothing (their labels never counted here)
+        $sectionKindNames = [];
+        foreach ($docs as $d) {
+            $t = (string)($d['doc_type'] ?? '');
+            if (in_array($t, ['warehouse', 'lab_cert', 'permit', 'photos', 'form155', 'checklist'], true)) {
+                $sectionKindNames[] = DocumentRepository::docTypeLabel($t);
+            }
+        }
+        $allDocNames = mb_strtolower(implode(' | ', array_merge(array_column($docs, 'original_name'), $sectionKindNames)), 'UTF-8');
 
         $codes = [];
         $hasMvCable = false;

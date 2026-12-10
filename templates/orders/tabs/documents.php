@@ -102,19 +102,78 @@ use MiPro\TrenchCalcEngine;
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($documents as $doc): ?>
-                                <tr>
-                                    <td>
+                            <?php
+                            // batch 30: the sections of a split bundle are listed under it (by page), kind names in Arabic only
+                            $docIdsShown = array_flip(array_map(static fn(array $d): int => (int)$d['id'], $documents));
+                            $docChildren = [];
+                            foreach ($documents as $d) {
+                                $pid = (int)($d['parent_doc_id'] ?? 0);
+                                if ($pid > 0 && isset($docIdsShown[$pid])) {
+                                    $docChildren[$pid][] = $d;
+                                }
+                            }
+                            $docRows = [];
+                            foreach ($documents as $d) {
+                                $pid = (int)($d['parent_doc_id'] ?? 0);
+                                if ($pid > 0 && isset($docIdsShown[$pid])) {
+                                    continue;
+                                }
+                                $docRows[] = [$d, false];
+                                $kids = $docChildren[(int)$d['id']] ?? [];
+                                usort($kids, static fn(array $x, array $y): int => [(int)$x['page_from'], (int)$x['id']] <=> [(int)$y['page_from'], (int)$y['id']]);
+                                foreach ($kids as $kid) {
+                                    $docRows[] = [$kid, true];
+                                }
+                            }
+                            $resplitIds = array_flip($resplitDocIds ?? []);
+                            $canEditDocs = !$isLocked && Auth::can('orders.edit');
+                            ?>
+                            <?php foreach ($docRows as [$doc, $isSection]): ?>
+                                <tr<?= $isSection ? ' class="doc-section" data-doc-section' : '' ?>>
+                                    <td<?= $isSection ? ' style="padding-inline-start:2rem;"' : '' ?>>
+                                        <?php if ($isSection): ?><span aria-hidden="true">↳ </span><?php endif; ?>
                                         <strong><?= Security::e((string)$doc['original_name']) ?></strong>
                                         <?php if (!empty($doc['page_range'])): ?>
                                             <span class="wo-sub"><?= Security::e((string)$doc['page_range']) ?></span>
                                         <?php endif; ?>
+                                        <?php if ($isSection): ?>
+                                            <?= Helpers::techDetails(['ثقة ترتيب الصفحات' => $doc['kind_confidence'] !== null ? number_format((float)$doc['kind_confidence'], 2) : '',
+                                                'السبب' => (string)($doc['kind_why'] ?? ''), 'الصفحات في الحزمة' => (int)$doc['page_from'] . '-' . (int)$doc['page_to']]) ?>
+                                        <?php endif; ?>
                                     </td>
-                                    <td><?= Security::e(DocumentRepository::docTypeLabel((string)$doc['doc_type'])) ?></td>
+                                    <td>
+                                        <?php if ($isSection): ?>
+                                            <?php $kindUnset = DocumentRepository::kindUnset($doc); ?>
+                                            <span class="badge <?= $kindUnset ? 'badge-review' : 'badge-neutral' ?>"><?= Security::e(DocumentRepository::sectionKindLabel($doc)) ?></span>
+                                            <?php if ($canEditDocs): ?>
+                                                <?php $kindPick = $kindUnset ? (DocumentRepository::suggestedKind($doc) ?? 'other') : (string)$doc['doc_type']; ?>
+                                                <<?= $kindUnset ? 'div' : 'details' ?>>
+                                                    <?php if (!$kindUnset): ?><summary class="form-hint" style="cursor:pointer;">غيّر النوع</summary><?php endif; ?>
+                                                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/kind')) ?>" style="margin:0.3rem 0 0; display:flex; gap:0.3rem; flex-wrap:wrap;" data-doc-kind-form>
+                                                        <?= Security::csrfField() ?>
+                                                        <select class="select" name="doc_type" aria-label="نوع القسم">
+                                                            <?php foreach (DocumentRepository::SECTION_KINDS as $sk): ?>
+                                                                <option value="<?= Security::e($sk) ?>"<?= $sk === $kindPick ? ' selected' : '' ?>><?= Security::e(DocumentRepository::SECTION_KIND_LABELS[$sk]) ?></option>
+                                                            <?php endforeach; ?>
+                                                        </select>
+                                                        <button type="submit" class="btn btn-secondary btn-sm"><?= $kindUnset ? 'حدّد النوع' : 'احفظ النوع' ?></button>
+                                                    </form>
+                                                </<?= $kindUnset ? 'div' : 'details' ?>>
+                                            <?php endif; ?>
+                                        <?php else: ?>
+                                            <?= Security::e(DocumentRepository::docTypeLabel((string)$doc['doc_type'])) ?>
+                                            <?php if ($canEditDocs && isset($resplitIds[(int)$doc['id']])): ?>
+                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/resplit')) ?>" style="margin:0.3rem 0 0;" data-doc-resplit>
+                                                    <?= Security::csrfField() ?>
+                                                    <button type="submit" class="btn btn-secondary btn-sm" title="قسّم الملف لأقسام بنوعها من القراءة الموجودة">أعد التقسيم</button>
+                                                </form>
+                                            <?php endif; ?>
+                                        <?php endif; ?>
+                                    </td>
                                     <td class="num"><?= Security::e(DocumentRepository::formatBytes((int)$doc['file_size'])) ?></td>
                                     <td>
                                         <span class="badge <?= $doc['parse_status'] === 'failed' ? 'badge-error' : ($doc['parse_status'] === 'pending' ? 'badge-neutral' : 'badge-approved') ?>">
-                                            <?= Security::e((string)$doc['parse_status']) ?>
+                                            <?= Security::e($doc['parse_status'] === 'split' ? 'حزمة مقسّمة' : (string)$doc['parse_status']) ?>
                                         </span>
                                         <?php if (!empty($doc['parse_summary'])): ?>
                                             <span class="wo-sub"><?= Security::e((string)$doc['parse_summary']) ?></span>

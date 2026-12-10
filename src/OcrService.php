@@ -40,15 +40,46 @@ final class OcrService
      */
     public function listByOrder(int $workOrderId): array
     {
+        // batch 30: a bundle that was split ('split') is read through its sections only, and a section is read only when
+        // its kind is a reader kind (DocumentRepository::READER_KINDS) — so no page is read twice and an undecided or
+        // non-reader section is never read. A document that is not a section (parent_doc_id NULL) is read as before.
+        $sections = DocumentRepository::splitReady($this->pdo)
+            ? " AND d.parse_status <> 'split' AND (d.parent_doc_id IS NULL OR d.doc_type IN ('" . implode("','", DocumentRepository::READER_KINDS) . "'))"
+            : '';
         $stmt = $this->pdo->prepare("
             SELECT o.*, d.original_name, d.doc_type
             FROM wo_ocr_results o
-            INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
+            INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL{$sections}
             WHERE o.work_order_id = :wo_id
             ORDER BY o.created_at DESC, o.id DESC
         ");
         $stmt->execute([':wo_id' => $workOrderId]);
         return $stmt->fetchAll();
+    }
+
+    /**
+     * Batch 30: the newest reading of one document (engine, text, confidence), or null — the stored text a bundle is
+     * split from (IntakeService::splitBundle never reads the file again).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function latestForDocument(int $workOrderId, int $docId): ?array
+    {
+        $st = $this->pdo->prepare('SELECT * FROM wo_ocr_results WHERE work_order_id = :wo AND document_id = :d ORDER BY id DESC LIMIT 1');
+        $st->execute([':wo' => $workOrderId, ':d' => $docId]);
+        $row = $st->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * Batch 30: the reading of one section of a split bundle — the pages' text already read for the bundle, saved as the
+     * section document's own reading through the normal save (detectEntities runs on that slice only).
+     *
+     * @return array<string, mixed>
+     */
+    public function saveSectionText(int $workOrderId, int $docId, string $engine, string $text, int $confidence): array
+    {
+        return $this->saveResult($workOrderId, $docId, $engine, $text, $confidence);
     }
 
     /**
@@ -553,21 +584,47 @@ final class OcrService
      */
     public static function sketchPages(string $text): array
     {
-        $parts = preg_split('/^--- PAGE (\d+)([^\n]*)---[ \t]*\R/m', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
-        if (!is_array($parts) || count($parts) < 7) { // 0 or 1 page break: the whole text is the sketch
+        $blocks = self::pageBlocks($text);
+        if (count($blocks) < 2) { // 0 or 1 page break: the whole text is the sketch
             $one = preg_match('/^--- PAGE (\d+)([^\n]*)---/m', $text, $h) === 1;
             return [['page' => $one ? (int)$h[1] : 0, 'scanned' => $one ? str_contains($h[2], 'OCR') : null, 'text' => $text]];
         }
         $pages = [];
-        for ($i = 1, $n = count($parts); $i + 2 < $n; $i += 3) {
-            $page = (string)$parts[$i + 2];
+        foreach ($blocks as $b) {
+            $page = $b['text'];
             if (preg_match('/(?<![A-Za-z0-9])SQMM(?![A-Za-z])|(?<![A-Za-z0-9])(?:70|185|300)LT(?![A-Za-z])/', $page) === 1
                 // one line: «1238.0⏎I» of a lab sheet is no label; the OCR spellings A5 / N6 / NQ (SKETCH_SURFACE_ALIASES) count
-                || preg_match_all('/(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I|A5|N6|NQ)(?![A-Za-z])/', $page) >= 2) {
-                $pages[] = ['page' => (int)$parts[$i], 'scanned' => str_contains((string)$parts[$i + 1], 'OCR'), 'text' => $page];
+                || preg_match_all('/' . self::SKETCH_LABEL_RE . '/', $page) >= 2) {
+                $pages[] = ['page' => $b['page'], 'scanned' => str_contains($b['header'], 'OCR'), 'text' => $page];
             }
         }
         return $pages;
+    }
+
+    /**
+     * A sketch segment label as written on a page: a decimal length glued to a surface code («25.5AS», «3.0NG», «2,5NG»,
+     * the OCR spellings A5 / N6 / NQ). The page rule of sketchPages; batch 30: scripts/page_kinds.py gets this same text
+     * (--label-re) for its «sketch labels» signal.
+     */
+    public const SKETCH_LABEL_RE = '(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I|A5|N6|NQ)(?![A-Za-z])';
+
+    /**
+     * The «--- PAGE n …---» blocks of a stored reading (scripts/extract_pdf.py), in order: page number, the rest of the
+     * header line («(OCR:winrt-ar+tesseract) ») and the page's text. A text without a page header gives [].
+     *
+     * @return list<array{page:int, header:string, text:string}>
+     */
+    public static function pageBlocks(string $text): array
+    {
+        $parts = preg_split('/^--- PAGE (\d+)([^\n]*)---[ \t]*\R/m', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $out = [];
+        if (!is_array($parts)) {
+            return $out;
+        }
+        for ($i = 1, $n = count($parts); $i + 2 < $n; $i += 3) {
+            $out[] = ['page' => (int)$parts[$i], 'header' => (string)$parts[$i + 1], 'text' => (string)$parts[$i + 2]];
+        }
+        return $out;
     }
 
     /** The surface codes of a sketch segment label (the official as-built legend; CP = pulled in an existing duct, not dug). */

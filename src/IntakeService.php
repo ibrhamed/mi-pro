@@ -288,55 +288,279 @@ final class IntakeService
         if (!is_file($filePath) || strtolower(pathinfo($filePath, PATHINFO_EXTENSION)) !== 'pdf') {
             return $empty;
         }
-        $script = $this->rootDir . DIRECTORY_SEPARATOR . 'scripts' . DIRECTORY_SEPARATOR . 'split_pdf.py';
-        if (!is_file($script)) {
-            return $empty;
+        $decoded = $this->runPythonJson('split_pdf.py', [$filePath], self::SPLIT_PDF_TIMEOUT_SECONDS);
+        if (is_array($decoded) && !empty($decoded['ok'])) {
+            return [
+                'ok'                 => true,
+                'page_count'         => (int)($decoded['page_count'] ?? 0),
+                'sections'           => is_array($decoded['sections'] ?? null) ? $decoded['sections'] : [],
+                'page_range_summary' => (string)($decoded['page_range_summary'] ?? ''),
+            ];
         }
+        return $empty;
+    }
 
-        // batch 25 (coordinator, follow-up of batch 24): the ONE resolver DrawingReader::pythonPath() (a Python with
-        // fitz + PIL + numpy, probed with a time limit) — no list of its own (no bare python, no py launcher, no install paths)
+    /**
+     * Runs one of the scripts/*.py helpers and decodes its UTF-8 JSON (stdout), or NULL (no script / no Python / time
+     * out / not JSON). batch 25 (coordinator, follow-up of batch 24): the ONE resolver DrawingReader::pythonPath() (a Python
+     * with fitz + PIL + numpy, probed with a time limit) — no list of its own (no bare python, no py launcher, no install
+     * paths). Batch 30: shared by the page-range label (split_pdf.py) and the bundle sorter (page_kinds.py).
+     *
+     * @param list<string> $args
+     * @return array<string, mixed>|null
+     */
+    private function runPythonJson(string $scriptName, array $args, float $timeoutSeconds): ?array
+    {
+        $script = $this->rootDir . DIRECTORY_SEPARATOR . 'scripts' . DIRECTORY_SEPARATOR . $scriptName;
+        if (!is_file($script)) {
+            return null;
+        }
         $python = DrawingReader::pythonPath();
         if ($python === null) {
-            return $empty;
+            return null;
         }
         $out = tempnam(sys_get_temp_dir(), 'mipro_sp');
         if ($out === false) {
-            return $empty;
+            return null;
         }
         try {
             // -I: no user site / environment hooks; -B: no __pycache__ in the code folder; no shell (argument array)
-            $proc = @proc_open([$python, '-I', '-B', '-X', 'utf8', $script, $filePath], // -X utf8: the JSON is UTF-8 (ensure_ascii=False)
+            $proc = @proc_open(array_merge([$python, '-I', '-B', '-X', 'utf8', $script], $args), // -X utf8: the JSON is UTF-8 (ensure_ascii=False)
                 [0 => ['pipe', 'r'], 1 => ['file', $out, 'w'], 2 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w']], $pipes);
             if (!is_resource($proc)) {
-                return $empty;
+                return null;
             }
             fclose($pipes[0]);
-            $deadline = microtime(true) + self::SPLIT_PDF_TIMEOUT_SECONDS;
+            $deadline = microtime(true) + $timeoutSeconds;
             while (($status = proc_get_status($proc))['running'] && microtime(true) < $deadline) {
                 usleep(50000);
             }
             if ($status['running']) {
                 proc_terminate($proc);
                 proc_close($proc);
-                error_log('split_pdf.py timed out on ' . basename($filePath));
-                return $empty;
+                error_log($scriptName . ' timed out on ' . basename((string)($args[0] ?? '')));
+                return null;
             }
             proc_close($proc);
             $rawOut = trim((string)file_get_contents($out));
             $jsonPos = strpos($rawOut, '{');
             $decoded = $status['exitcode'] === 0 && $jsonPos !== false ? json_decode(substr($rawOut, $jsonPos), true) : null;
-            if (is_array($decoded) && !empty($decoded['ok'])) {
-                return [
-                    'ok'                 => true,
-                    'page_count'         => (int)($decoded['page_count'] ?? 0),
-                    'sections'           => is_array($decoded['sections'] ?? null) ? $decoded['sections'] : [],
-                    'page_range_summary' => (string)($decoded['page_range_summary'] ?? ''),
-                ];
-            }
+            return is_array($decoded) ? $decoded : null;
         } finally {
             @unlink($out);
         }
-        return $empty;
+    }
+
+    /** The bundle sorter's time limit (seconds): it renders each page once at 60 dpi and cuts the sections. */
+    private const PAGE_KINDS_TIMEOUT_SECONDS = 180.0;
+
+    /**
+     * Batch 30 (coordinator 2026-12-11): splits a bundle PDF of the order into typed sections, from the text ALREADY read
+     * for it (its «--- PAGE n» blocks — never a second OCR). scripts/page_kinds.py (the owner's page sorter, ADR-047)
+     * gives each page a kind; contiguous pages of one kind are a section; a page below DocumentRepository::KIND_ACCEPT is
+     * «غير محدد» (doc_type other, the sorter's kind kept as a suggestion — never sent to a reader by a guess).
+     *  - one section: no child; the page range label only;
+     *  - two or more: one child document per section (its own cut PDF, stored like an upload; parent_doc_id / page_from /
+     *    page_to / kind_confidence / kind_why) with one reading holding only its pages' text (OcrService::saveSectionText,
+     *    so detectEntities runs on that slice); the bundle becomes parse_status 'split', doc_type 'other' and keeps its
+     *    file and its reading as the text store (OcrService::listByOrder reads the sections, never the bundle).
+     * One transaction for the rows (a failure leaves the bundle as it was); audit document.split.
+     *
+     * @param array<string, mixed> $doc the bundle (wo_documents row)
+     * @param array<string, mixed>|null $reading its reading (engine, extracted_text, confidence); null = the stored one
+     * @return array{ok:bool, sections:int, children:list<int>, summary:string, message:string}
+     */
+    public function splitBundle(int $orderId, array $doc, int $userId, string $actorRole, ?array $reading = null): array
+    {
+        $fail = static fn(string $m): array => ['ok' => false, 'sections' => 0, 'children' => [], 'summary' => '', 'message' => $m];
+        if (!DocumentRepository::splitReady($this->pdo)) {
+            return $fail('تقسيم الحزم محتاج migration 087.');
+        }
+        $docId = (int)$doc['id'];
+        $path = $this->docRepo->getFilePath($doc);
+        if (strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION)) !== 'pdf' || !is_file($path)) {
+            return $fail('المستند مش ملف PDF موجود.');
+        }
+        $reading ??= $this->ocrService->latestForDocument($orderId, $docId);
+        $blocks = OcrService::pageBlocks((string)($reading['extracted_text'] ?? ''));
+        if (count($blocks) < 2) {
+            return $fail('المستند مالوش قراءة بأكتر من صفحة.');
+        }
+        $byPage = [];
+        foreach ($blocks as $b) {
+            $byPage[$b['page']] = $b;
+        }
+        $tmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_split_' . bin2hex(random_bytes(6));
+        $textsFile = $tmpDir . DIRECTORY_SEPARATOR . 'pages.json';
+        $cutDir = $tmpDir . DIRECTORY_SEPARATOR . 'cut';
+        if (!@mkdir($tmpDir, 0700, true)) {
+            return $fail('تعذر إنشاء مجلد مؤقت للتقسيم.');
+        }
+        $made = [];
+        try {
+            file_put_contents($textsFile, json_encode(array_map(static fn(array $b): string => $b['text'], $byPage), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_FORCE_OBJECT));
+            $res = $this->runPythonJson('page_kinds.py', [$path, '--texts', $textsFile, '--cut', $cutDir,
+                '--accept', (string)DocumentRepository::KIND_ACCEPT, '--label-re', OcrService::SKETCH_LABEL_RE], self::PAGE_KINDS_TIMEOUT_SECONDS);
+            if (!is_array($res) || empty($res['ok']) || !is_array($res['sections'] ?? null) || $res['sections'] === []) {
+                return $fail('ترتيب الصفحات ما اشتغلش' . (is_array($res) && !empty($res['error']) ? ': ' . Helpers::strSub((string)$res['error'], 0, 200) : '.'));
+            }
+            $sections = $res['sections'];
+            $summary = Helpers::strSub((string)($res['page_range_summary'] ?? ''), 0, 60);
+            if (count($sections) < 2) {
+                $this->pdo->prepare('UPDATE wo_documents SET page_range = :pr WHERE id = :id')->execute([':pr' => $summary !== '' ? $summary : null, ':id' => $docId]);
+                return ['ok' => true, 'sections' => 1, 'children' => [], 'summary' => $summary, 'message' => 'المستند كله قسم واحد — ما اتقسمش.'];
+            }
+            $engine = (string)($reading['engine'] ?? 'ocr');
+            $confidence = (int)($reading['confidence'] ?? 0);
+            $baseName = pathinfo((string)$doc['original_name'], PATHINFO_FILENAME);
+            $own = !$this->pdo->inTransaction(); // inside a caller's transaction its commit / rollback decides
+            if ($own) {
+                $this->pdo->beginTransaction();
+            }
+            try {
+                foreach ($sections as $sec) {
+                    $from = (int)$sec['from_page'];
+                    $to = (int)$sec['to_page'];
+                    $type = array_key_exists((string)($sec['doc_type'] ?? ''), DocumentRepository::DOC_TYPES) ? (string)$sec['doc_type'] : 'other';
+                    $conf = round(max(0.0, min(1.0, (float)($sec['confidence'] ?? 0))), 2);
+                    $why = (string)($sec['why'] ?? '');
+                    $sugg = (string)($sec['suggested_doc_type'] ?? '');
+                    if ($conf < DocumentRepository::KIND_ACCEPT && $sugg !== '' && $sugg !== 'other') {
+                        $why .= ' · اقتراح: ' . $sugg;
+                    }
+                    $range = 'ص' . $from . ($to > $from ? '-' . $to : '');
+                    // the section's reading = its pages' blocks, numbered as the pages of its own file (1..n)
+                    $slice = [];
+                    for ($p = $from, $k = 1; $p <= $to; $p++, $k++) {
+                        if (isset($byPage[$p])) {
+                            $slice[] = '--- PAGE ' . $k . $byPage[$p]['header'] . "---\n" . rtrim($byPage[$p]['text']);
+                        }
+                    }
+                    $unset = $conf < DocumentRepository::KIND_ACCEPT;
+                    $child = $this->docRepo->storeDerivedFile($orderId, $type, (string)($sec['file'] ?? ''), $baseName . ' ' . $range . '.pdf', $userId, [
+                        // its reading is the bundle's (never OCR'd again): a page the bundle's OCR found no text on stays empty
+                        'parse_status'    => 'ocr_done',
+                        'parse_summary'   => 'قسم من الحزمة #' . $docId . ' (' . $range . ')' . ($slice === [] ? ' — بلا نص مقروء' : ''),
+                        'page_range'      => Helpers::strSub($range . ' ' . ($unset ? 'غير محدد' : DocumentRepository::sectionKindLabel(['doc_type' => $type, 'parent_doc_id' => $docId, 'kind_confidence' => $conf])), 0, 60),
+                        'action_required' => $unset ? 'حدّد نوع القسم ده من تبويب المستندات'
+                            : (in_array($type, DocumentRepository::READER_KINDS, true) ? 'راجع القراءة من تبويب المستندات' : 'مستند مرجعي مرفق — للتحقق ضمن قائمة 155'),
+                        'parent_doc_id'   => $docId,
+                        'page_from'       => $from,
+                        'page_to'         => $to,
+                        'kind_confidence' => $conf,
+                        'kind_why'        => Helpers::strSub($why, 0, 255),
+                    ]);
+                    $made[] = $this->docRepo->getFilePath($child);
+                    $this->ocrService->saveSectionText($orderId, (int)$child['id'], $engine, implode("\n\n", $slice), $slice !== [] ? $confidence : 0);
+                }
+                $n = count($sections);
+                $this->pdo->prepare("UPDATE wo_documents SET doc_type = 'other', parse_status = 'split', parse_summary = :ps, page_range = :pr, action_required = :ar WHERE id = :id")
+                    ->execute([':ps' => 'حزمة اتقسمت لـ ' . $n . ' أقسام', ':pr' => $summary !== '' ? $summary : null,
+                        ':ar' => 'لا شيء — راجع أقسام الحزمة (النوع لكل قسم)', ':id' => $docId]);
+                $children = array_map('intval', $this->pdo->query('SELECT id FROM wo_documents WHERE parent_doc_id = ' . $docId . ' AND deleted_at IS NULL ORDER BY page_from, id')->fetchAll(PDO::FETCH_COLUMN));
+                (new AuditLogger($this->pdo))->log($orderId, 'document.split', $userId, $actorRole,
+                    ['document_id' => $docId, 'doc_type' => (string)$doc['doc_type'], 'parse_status' => (string)$doc['parse_status']],
+                    ['document_id' => $docId, 'doc_type' => 'other', 'parse_status' => 'split', 'sections' => array_map(static fn(array $sec): array => [
+                        'pages' => (string)($sec['pages'] ?? ''), 'kind' => (string)($sec['kind'] ?? ''), 'doc_type' => (string)($sec['doc_type'] ?? ''),
+                        'confidence' => (float)($sec['confidence'] ?? 0)], $sections), 'children' => $children],
+                    'تقسيم الحزمة «' . (string)$doc['original_name'] . '» لـ ' . $n . ' أقسام من قراءتها (scripts/page_kinds.py)');
+                if ($own) {
+                    $this->pdo->commit();
+                }
+            } catch (Throwable $e) {
+                if ($own && $this->pdo->inTransaction()) {
+                    $this->pdo->rollBack();
+                }
+                foreach ($made as $f) { // the copies of a rolled-back split: never left as orphan files
+                    @unlink($f);
+                }
+                throw $e;
+            }
+            return ['ok' => true, 'sections' => $n, 'children' => $children, 'summary' => $summary, 'message' => 'اتقسمت الحزمة لـ ' . $n . ' أقسام.'];
+        } finally {
+            foreach (glob($cutDir . DIRECTORY_SEPARATOR . '*.pdf') ?: [] as $f) {
+                @unlink($f);
+            }
+            @rmdir($cutDir);
+            @unlink($textsFile);
+            @rmdir($tmpDir);
+        }
+    }
+
+    /**
+     * Batch 30: «أعد التقسيم» is offered for a document that is not a section itself, is a PDF, has no active section and
+     * has a stored reading of two or more «--- PAGE» blocks. The ids of the order's such documents.
+     *
+     * @return list<int>
+     */
+    public function resplitCandidates(int $orderId): array
+    {
+        if (!DocumentRepository::splitReady($this->pdo)) {
+            return [];
+        }
+        $st = $this->pdo->prepare("
+            SELECT d.id, (SELECT o.extracted_text FROM wo_ocr_results o WHERE o.document_id = d.id AND o.work_order_id = d.work_order_id ORDER BY o.id DESC LIMIT 1) AS txt
+            FROM wo_documents d
+            WHERE d.work_order_id = :wo AND d.deleted_at IS NULL AND d.parent_doc_id IS NULL AND LOWER(d.original_name) LIKE '%.pdf'
+              AND NOT EXISTS (SELECT 1 FROM wo_documents c WHERE c.parent_doc_id = d.id AND c.deleted_at IS NULL)
+        ");
+        $st->execute([':wo' => $orderId]);
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if (preg_match_all('/^--- PAGE \d+/m', (string)($r['txt'] ?? '')) >= 2) {
+                $out[] = (int)$r['id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Batch 30: «أعد التقسيم» by hand (POST /orders/{id}/documents/{docId}/resplit) — splitBundle on the EXISTING reading
+     * (no new OCR), only for a resplitCandidates() document; audit document.resplit. The route refuses an approved order.
+     *
+     * @return array{ok:bool, sections:int, children:list<int>, summary:string, message:string}
+     */
+    public function resplit(int $orderId, int $docId, int $userId, string $actorRole): array
+    {
+        $doc = $this->docRepo->findById($orderId, $docId);
+        if ($doc === null || !in_array($docId, $this->resplitCandidates($orderId), true)) {
+            return ['ok' => false, 'sections' => 0, 'children' => [], 'summary' => '',
+                'message' => 'إعادة التقسيم بس لملف PDF مش مقسوم، مقروء بأكتر من صفحة، ومالوش أقسام.'];
+        }
+        $res = $this->splitBundle($orderId, $doc, $userId, $actorRole);
+        if ($res['ok']) {
+            (new AuditLogger($this->pdo))->log($orderId, 'document.resplit', $userId, $actorRole, ['document_id' => $docId],
+                ['document_id' => $docId, 'sections' => $res['sections'], 'children' => $res['children']], 'أعد التقسيم بإيد الموظف من القراءة الموجودة');
+        }
+        return $res;
+    }
+
+    /**
+     * Batch 30: the employee picks the kind of one section (POST /orders/{id}/documents/{docId}/kind): doc_type, confidence
+     * 1.00, «اختيار الموظف»; audit document.kind_changed (who, when, from → to). OcrService::listByOrder then reads the
+     * section or not by its new kind. Only a section (parent_doc_id set); the route refuses an approved order.
+     *
+     * @return array{ok:bool, message:string}
+     */
+    public function changeSectionKind(int $orderId, int $docId, string $newType, int $userId, string $actorRole): array
+    {
+        $doc = $this->docRepo->findById($orderId, $docId);
+        if ($doc === null || !DocumentRepository::splitReady($this->pdo) || ($doc['parent_doc_id'] ?? null) === null) {
+            return ['ok' => false, 'message' => 'تغيير النوع بس لقسم من حزمة اتقسمت.'];
+        }
+        if (!in_array($newType, DocumentRepository::SECTION_KINDS, true)) {
+            return ['ok' => false, 'message' => 'نوع مش معروف.'];
+        }
+        $from = (string)$doc['doc_type'];
+        $this->pdo->prepare('UPDATE wo_documents SET doc_type = :t, kind_confidence = 1.00, kind_why = :w, action_required = :ar WHERE id = :id AND work_order_id = :wo')
+            ->execute([':t' => $newType, ':w' => DocumentRepository::KIND_BY_EMPLOYEE,
+                ':ar' => in_array($newType, DocumentRepository::READER_KINDS, true) ? 'راجع القراءة من تبويب المستندات' : 'مستند مرجعي مرفق — للتحقق ضمن قائمة 155',
+                ':id' => $docId, ':wo' => $orderId]);
+        (new AuditLogger($this->pdo))->log($orderId, 'document.kind_changed', $userId, $actorRole,
+            ['document_id' => $docId, 'doc_type' => $from, 'kind_confidence' => $doc['kind_confidence'], 'kind_why' => $doc['kind_why']],
+            ['document_id' => $docId, 'doc_type' => $newType, 'kind_confidence' => 1.0, 'kind_why' => DocumentRepository::KIND_BY_EMPLOYEE],
+            'نوع القسم «' . (string)$doc['original_name'] . '»: ' . DocumentRepository::sectionKindLabel($doc) . ' ← ' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType));
+        return ['ok' => true, 'message' => 'اتغير نوع القسم لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».'];
     }
 
     /**
@@ -360,6 +584,9 @@ final class IntakeService
         }
         if ($status === 'failed') {
             return 'أعد رفع نسخة أوضح أو أدخل البيانات يدوياً';
+        }
+        if ($status === 'split') { // batch 30: the bundle's sections are read, not the bundle
+            return 'لا شيء — راجع أقسام الحزمة (النوع لكل قسم)';
         }
         return 'شغّل التحضير التلقائي أو قراءة المستند';
     }
@@ -427,6 +654,22 @@ final class IntakeService
                     : 'يحتاج مراجعة يدوية';
                 $this->docRepo->updateParseStatus($docId, $status, $parseSummary);
                 $actionRequired = self::computeActionRequired(['parse_status' => $status], $ocr);
+                // batch 30: a NEW multi-page PDF the system classified (not a type the person chose) is sorted page by
+                // page from the reading just made; two or more sections become child documents of their own kind
+                if ($forcedType === null && $ext === 'pdf' && $hasText && count(OcrService::pageBlocks((string)$ocr['extracted_text'])) >= 2) {
+                    try {
+                        $split = $this->splitBundle($orderId, $doc, $userId, 'system', $ocr);
+                        if ($split['ok'] && $split['summary'] !== '') {
+                            $pageRange = $split['summary'];
+                        }
+                        if ($split['ok'] && $split['children'] !== []) {
+                            $parseSummary = 'حزمة اتقسمت لـ ' . $split['sections'] . ' أقسام';
+                            $actionRequired = self::computeActionRequired(['parse_status' => 'split']);
+                        }
+                    } catch (Throwable $e) { // the bundle stays one readable document (as before the split existed)
+                        error_log('[MI PRO] splitBundle doc #' . $docId . ': ' . get_class($e) . ': ' . $e->getMessage());
+                    }
+                }
             } else {
                 $actionRequired = 'مستند مرجعي مرفق — للتحقق ضمن قائمة 155';
             }

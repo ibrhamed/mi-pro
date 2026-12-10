@@ -650,8 +650,9 @@ final class BoqRepository
                 $out[(int)$r['document_id']][(string)$r['item_code']] = (float)$r['qty'];
             }
         }
-        $st = $this->pdo->prepare('SELECT o.document_id, o.extracted_items_json FROM wo_ocr_results o
-            JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL WHERE o.work_order_id = :wo ORDER BY o.id');
+        // batch 30: a split bundle's stored reading is its sections' text — the sections are read, never the bundle again
+        $st = $this->pdo->prepare("SELECT o.document_id, o.extracted_items_json FROM wo_ocr_results o
+            JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL AND d.parse_status <> 'split' WHERE o.work_order_id = :wo ORDER BY o.id");
         $st->execute([':wo' => $workOrderId]);
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $items = json_decode((string)$r['extracted_items_json'], true);

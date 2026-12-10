@@ -372,7 +372,7 @@ $boqGuard = new BoqChangeGuard($pdo, $auditLogger);
 if ($method === 'POST' && isset($_POST[BoqChangeGuard::TOKEN_FIELD])) {
     $_POST = $boqGuard->confirmInput($routePath, (int)$currentUser['id'], $_POST);
 }
-$guardedBoqAction = static function (string $actionKey, int $orderId, string $back, callable $run, array $opts = []) use ($boqGuard, $currentUser, $routePath, $renderPage, $woRepo): mixed {
+$guardedBoqAction = static function (string $actionKey, int $orderId, string $back, callable $run, array $opts = []) use ($boqGuard, $currentUser, $routePath, $renderPage, $woRepo, $prepService): mixed {
     $json = !empty($opts['json']);
     $route = (string)($opts['route'] ?? $routePath);
     $lockMessage = (string)($opts['lock_message'] ?? TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
@@ -387,7 +387,11 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
         Security::flash('error', $msg);
         Helpers::redirect($back);
     };
-    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back): void {
+    // batch 30 «ليه مفيش بنود»: a build action (auto-prepare / trench calculate, uploads included) that changes nothing on
+    // an order whose BOQ has no line says why, with the tab that fixes it (BoqPreparationService::whyEmpty; [] otherwise)
+    $whyEmptyOf = static fn(bool $noop): array => $noop && in_array($actionKey, BoqPreparationService::WHY_EMPTY_ACTIONS, true)
+        ? $prepService->whyEmpty($orderId) : [];
+    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
         $renderPage('orders/change_preview', [
             'pageTitle'   => 'معاينة قبل التنفيذ',
             'order'       => $woRepo->findById($orderId),
@@ -400,6 +404,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
             'route'       => $route,
             'back'        => $back,
             'error'       => $error,
+            'whyEmpty'    => $whyEmpty ?? $whyEmptyOf($tok === null),
         ], 'orders');
         exit;
     };
@@ -417,7 +422,8 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
         if ($pv['status'] === 'refused') {
             $refuse((string)$pv['message']);
         }
-        if ($pv['status'] === 'noop' && isset($opts['on_noop'])) {
+        $whyEmpty = !$json ? $whyEmptyOf($pv['status'] === 'noop') : [];
+        if ($pv['status'] === 'noop' && isset($opts['on_noop']) && $whyEmpty === []) {
             ($opts['on_noop'])($pv['result'] ?? null); // the route flashes its own «nothing changed» message and redirects
         }
         if ($json) {
@@ -428,7 +434,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
                     'by_code' => array_slice($pv['diff']['by_code'], 0, 20), 'totals' => $pv['diff']['totals']]], JSON_UNESCAPED_UNICODE);
             exit;
         }
-        $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null);
+        $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null, $whyEmpty);
     }
     try {
         $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
@@ -3650,6 +3656,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/pars
         Helpers::redirect('/orders/' . $orderId . '?tab=documents');
     }
 
+    if ((string)$doc['parse_status'] === 'split') {
+        // batch 30: a split bundle is read through its sections — reading it again would read its pages twice
+        Security::flash('error', 'الحزمة دي اتقسمت لأقسام: كل قسم بيتقري لوحده. عشان تعيد التقسيم احذف الأقسام الأول.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
     $path = $docRepo->getFilePath($doc);
     $ext = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
 
@@ -3692,6 +3703,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
 
     $text = (string)($_POST['ocr_text'] ?? '');
+    $ocrDoc = $docRepo->findById($orderId, $docId);
+    if ($ocrDoc === null || (string)$ocrDoc['parse_status'] === 'split') { // batch 30: a split bundle keeps its stored text
+        Security::flash('error', $ocrDoc === null ? 'المستند غير موجود.' : 'الحزمة دي اتقسمت لأقسام: عدّل نص القسم نفسه.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
     $ocr = $ocrService->saveManualText($orderId, $docId, $text);
     $summary = 'نص OCR مراجع يدوياً' . ($ocr['detected_wo_number'] ? ' — أمر العمل: ' . $ocr['detected_wo_number'] : '');
     $docRepo->updateParseStatus($docId, 'ocr_done', $summary);
@@ -3719,7 +3735,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     }
 
     // decision D5: an active attachment only; its name gives the drawing voltage (L.T / H.T, decision D2)
-    $ocrStmt = $pdo->prepare('SELECT o.*, d.original_name FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL WHERE o.work_order_id = :wo AND o.document_id = :doc ORDER BY o.id DESC LIMIT 1');
+    // batch 30: never the stored text of a split bundle (its sections carry the pages)
+    $ocrStmt = $pdo->prepare("SELECT o.*, d.original_name FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL AND d.parse_status <> 'split' WHERE o.work_order_id = :wo AND o.document_id = :doc ORDER BY o.id DESC LIMIT 1");
     $ocrStmt->execute([':wo' => $orderId, ':doc' => $docId]);
     $ocrRow = $ocrStmt->fetch();
     $addedRows = 0;
@@ -3813,6 +3830,38 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         . ($rejectedLen !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rejectedLen) : '');
     Security::flash($addedRows > 0 ? 'success' : ($rejectedLen !== [] ? 'error' : 'info'), ($addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : ($skippedDup > 0 || $rejectedLen !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')) . $extraMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
+}
+
+// Batch 30: the kind of one section of a split bundle, picked by the employee («حدّد النوع»), and «أعد التقسيم» of a bundle
+// from its existing reading (IntakeService::changeSectionKind / resplit; both write audit_events)
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/(kind|resplit)$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $docId = (int)$m[2];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=documents');
+    $kindOrder = $woRepo->findById($orderId);
+    if ($kindOrder === null) {
+        Helpers::redirect('/orders');
+    }
+    if ((string)$kindOrder['status'] === 'approved') {
+        Security::flash('error', 'النسخة معتمدة ومقفلة. افتح إصداراً جديداً أولاً.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
+    try {
+        $kindRes = $m[3] === 'kind'
+            ? $intakeSvc->changeSectionKind($orderId, $docId, trim((string)($_POST['doc_type'] ?? '')), (int)$currentUser['id'], Auth::role())
+            : $intakeSvc->resplit($orderId, $docId, (int)$currentUser['id'], Auth::role());
+        if ($kindRes['ok']) {
+            $rulesEngine->evaluate($orderId);
+        }
+        Security::flash($kindRes['ok'] ? 'success' : 'error', (string)$kindRes['message']);
+    } catch (PDOException $e) {
+        $flashDbError($e, 'orders/documents/' . $m[3]);
+    } catch (Throwable $e) {
+        error_log('[MI PRO] /orders/' . $orderId . '/documents/' . $docId . '/' . $m[3] . ': ' . get_class($e) . ': ' . $e->getMessage());
+        Security::flash('error', 'ما اتنفذش: ' . $e->getMessage());
+    }
+    Helpers::redirect('/orders/' . $orderId . '?tab=documents');
 }
 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/delete$#', $routePath, $m)) {
@@ -4212,6 +4261,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'boqItems'              => $boqItems,
         'documents'             => $documents,
         'hiddenDocCopies'       => $hiddenDocCopies,
+        'resplitDocIds'         => $activeTab === 'documents' ? $intakeSvc->resplitCandidates($orderId) : [], // batch 30: «أعد التقسيم»
         // owner 2026-12-09: «الكمية المنفذة» of each material = its surveyed BOQ quantity through the material keys (one source)
         'materials'             => SmartSuggestionEngine::withMaterialExec($materials, $boqItems, (string)($order['wo_type'] ?? ''), new \MiPro\MaterialLinkRepository($pdo), (int)($order['price_year'] ?? 2026)),
         'sapMatched'            => SmartSuggestionEngine::withMaterialExec($sapMatched, $boqItems, (string)($order['wo_type'] ?? ''), new \MiPro\MaterialLinkRepository($pdo), (int)($order['price_year'] ?? 2026)),

@@ -20,6 +20,8 @@ use MiPro\Security;
  * @var string $route
  * @var string $back
  * @var string|null $error
+ * @var list<array{text:string, link:string, link_label:string, tech:string}> $whyEmpty batch 30 «ليه مفيش بنود»
+ *      (BoqPreparationService::whyEmpty, computed by the route — [] = no card)
  */
 $fmt = static fn(float $v): string => number_format($v, 2);
 $fmtQ = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ','), '0'), '.');
@@ -211,6 +213,22 @@ $hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !==
         <?php if ($projection['by_code'] !== []): ?>
             <?php $renderCodes($projection['by_code']); ?>
         <?php endif; ?>
+    </div>
+</section>
+<?php endif; ?>
+
+<?php if ($noop && ($whyEmpty ?? []) !== []): ?>
+<section class="card" id="change-preview-why-empty" data-why-empty>
+    <div class="card-header"><h2 class="card-title">ليه مفيش بنود</h2></div>
+    <div class="card-body">
+        <p class="form-hint">بيان الأعمال لسه فاضي، والتجهيز ما طلّعش ولا بند. ده اللي ناقص:</p>
+        <ul>
+            <?php foreach ($whyEmpty as $we): ?>
+                <li><?= Security::e((string)$we['text']) ?>
+                    — <a class="action-link" href="<?= Security::e(Helpers::url((string)$we['link'])) ?>"><?= Security::e((string)$we['link_label']) ?></a></li>
+            <?php endforeach; ?>
+        </ul>
+        <?= Helpers::techDetails(['السبب' => array_map(static fn(array $we): string => (string)($we['tech'] ?? ''), $whyEmpty)]) ?>
     </div>
 </section>
 <?php endif; ?>

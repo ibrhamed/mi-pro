@@ -28,7 +28,8 @@ final class ApproveFlowService
         'materials' => ['title' => 'موازنة المواد', 'doc_type' => 'materials_list', 'accept' => '.pdf,.png,.jpg,.jpeg,.webp',
                         'hint' => 'PDF أو صور. مفيش Excel.'],
         'warehouse' => ['title' => 'بيان المستودع', 'doc_type' => 'other', 'accept' => '.pdf,.png,.jpg,.jpeg,.webp',
-                        'hint' => 'PDF متعدد الصفحات أو صور. بيتسجّل نوعه «مستند آخر» (نوع المستندات الموجود).'],
+                        'hint' => 'PDF متعدد الصفحات أو صور. بيتسجّل نوعه «مستند آخر» (نوع المستندات الموجود).',
+                        'also' => ['warehouse']], // batch 30: a «بيان المستودع» section of a split bundle fills this slot too
         'asbuilt'   => ['title' => 'As-Built (الرسم والكروكي)', 'doc_type' => 'sketch', 'accept' => '.pdf,.dxf,.png,.jpg,.jpeg,.webp',
                         'hint' => 'PDF أو DXF أو صور.'],
     ];
@@ -149,7 +150,9 @@ final class ApproveFlowService
         $slots = [];
         $filled = 0;
         foreach (self::SLOTS as $key => $slot) {
-            $docs = array_values(array_filter($documents, static fn(array $d): bool => (string)$d['doc_type'] === $slot['doc_type']));
+            // batch 30: a split bundle ('split', doc_type other) is not a slot's file — its sections are (by their kind)
+            $docs = array_values(array_filter($documents, static fn(array $d): bool => (string)($d['parse_status'] ?? '') !== 'split'
+                && ((string)$d['doc_type'] === $slot['doc_type'] || in_array((string)$d['doc_type'], $slot['also'] ?? [], true))));
             if ($docs !== []) {
                 $filled++;
             }
