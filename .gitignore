@@ -23,5 +23,5 @@ storage/logs/*.json
 docs/reviewer/wa_sahly_teams_chat.txt
 docs/reviewer/wa_sahly_teams_chat_copy.txt
 
-# G-2 (scripts/g2_compare.ps1): the pending steps re-run on the throw-away mipro_test_g2 write their reports here - never commit
+# G-2 (scripts/g2_compare.ps1): the pending steps re-run on the throw-away mipro_test_g2_<pid> write their reports here - never commit
 docs/reports/*mipro_test_g2*

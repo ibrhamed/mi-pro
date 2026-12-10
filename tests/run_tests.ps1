@@ -12,7 +12,7 @@
 #    change no data (idempotent on the applied state).
 # 3) Serves the app on 127.0.0.1:8086 against `mipro_test` (the live :8085 server is never touched).
 # 4) Runs EngineeringTestSuite then AcceptanceTestSuite with the test environment.
-#    Before them (on the fresh clone, after the steps of 2), G-2: scripts\exam_golden.php --compare - fails only when
+#    Before them, G-2 on its own private clone (scripts\g2_compare.ps1 -> scripts\exam_golden.php --compare) - fails only when
 #    a baseline-matched certificate line (the 16 development orders / 61 lines of the baseline; not the held-out
 #    orders) no longer matches; SKIP (with the reason) when the golden folder / held-out list is missing (a worktree:
 #    docs\reviewer\team\held_out_proposed.csv is not tracked -> SKIP).
@@ -513,17 +513,20 @@ if (@(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyC
     Write-Host "ABORT: port $Port is already in use (a test server from another run / checkout?). Stop it, then run again."
     exit 2
 }
-# --- 3a. G-2 BEFORE the suites, on the fresh clone of mipro_golden (+ the steps above), so no suite leftover can make a
-#         false regression: the engine on the 23 approved HORUS packages vs the baseline (scripts\exam_golden.php
-#         --compare, default baseline in scripts\lib\golden_compare.php). Fails ONLY when a certificate line that matched
-#         in the baseline no longer matches (exit 5); totals / new matches are report only. Exit 9 = SKIP (golden folder or
-#         held-out list missing: printed with the reason, counted neither as a pass nor as a failure). Each order runs in a
-#         rolled-back transaction on $testDb (checksum of every table before / after). The suites still run after a failure.
-#         Protected: the development orders of the baseline (16 orders / 61 matched lines on 2026-12-10), not the 7
-#         held-out ones. In a worktree the held-out list (docs\reviewer\team, not tracked) is missing -> SKIP.
+# --- 3a. G-2 BEFORE the suites, on its OWN private clone (scripts\g2_compare.ps1 -Db mipro_test_g2_<pid> -InRunTests:
+#         a fresh mipro_golden + the $firstApplyOnClone steps, its own TMP under this run's TMP, dropped afterwards; never
+#         $testDb, so no suite leftover and no parallel worktree run can touch it): the engine on the 23 approved HORUS
+#         packages vs the baseline (scripts\exam_golden.php --compare, default baseline in scripts\lib\golden_compare.php).
+#         Fails ONLY when a certificate line that matched in the baseline no longer matches (exit 5); totals / new matches
+#         are report only. Exit 9 = SKIP (golden folder or held-out list missing: printed with the reason, counted neither
+#         as a pass nor as a failure). Each order runs in a rolled-back transaction (checksum of every table before /
+#         after). The suites still run after a failure. Protected: the development orders of the baseline (16 orders / 61
+#         matched lines on 2026-12-10), not the 7 held-out ones. In a worktree the held-out list (docs\reviewer\team, not
+#         tracked) is missing -> SKIP. About 65 s (measured 2026-12-10: clone + 13 steps, 079 OCR ~31 s, + exam).
 #         Runs after the busy-port check (a leftover server must stop the run first) and before the test server starts.
-Write-Log '=== G-2 golden compare (scripts\exam_golden.php --compare) ==='
-$g2 = Invoke-Logged $php @((Join-Path $root 'scripts\exam_golden.php'), '--compare')
+#         -InRunTests: this run already holds the Global\mipro_run_tests mutex.
+Write-Log "=== G-2 golden compare (scripts\g2_compare.ps1 on mipro_test_g2_$PID) ==="
+$g2 = Invoke-Logged 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts\g2_compare.ps1'), '-Db', "mipro_test_g2_$PID", '-InRunTests', '-UploadsDir', (Join-Path $root 'storage\test_uploads'))
 $g2Failed = $false
 if ($g2 -eq 9) { Write-Log '=== G-2 SKIP (inputs missing - see the reason above; not a pass) ===' }
 elseif ($g2 -eq 0) { Write-Log '=== G-2 EXIT 0 ===' }

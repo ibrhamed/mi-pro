@@ -281,7 +281,7 @@
 #            Do not run it while the test suite runs (both use the mi_pro_restore_verify / check / mipro_preapply schemas).
 #
 # G-2 (pre-apply, engine batches = every batch whose steps include recalc_all): before the steps of the dry run,
-#   scripts\g2_compare.ps1 makes a fresh mipro_test_g2 (mipro_golden + the pending steps, as tests\run_tests.ps1 does),
+#   scripts\g2_compare.ps1 makes a fresh mipro_test_g2_<pid> (its own name + TMP per run; mipro_golden + the pending steps, as tests\run_tests.ps1 does),
 #   runs scripts\exam_golden.php --compare on it (the approved HORUS packages, each order rolled back, against the
 #   baseline scripts\lib\golden_compare.php GOLDEN_BASELINE_DEFAULT) and drops it. It stops the batch (exit 1, nothing
 #   applied) ONLY when a certificate line that matched in the baseline no longer matches - protected: the development
@@ -939,12 +939,12 @@ try {
         $state.notes += "- gate money #$($mn.id) ($($mn.wo)): before the steps $got = expected $($mn.totals)"
     }
     # --- G-2 (engine batch = a batch with a recalc_all step): scripts\g2_compare.ps1 before the steps = a fresh
-    #     mipro_test_g2 (mipro_golden + the pending steps, as tests\run_tests.ps1 step 2d) -> exam_golden.php --compare ->
-    #     mipro_test_g2 dropped. Stops the batch ONLY when a baseline-matched certificate line no longer matches (exit 5);
+    #     mipro_test_g2_<pid> (mipro_golden + the pending steps, as tests\run_tests.ps1 step 2d) -> exam_golden.php --compare ->
+    #     the clone dropped. Stops the batch ONLY when a baseline-matched certificate line no longer matches (exit 5);
     #     totals / new matches are report only. Exit 9 = SKIP (inputs missing), logged + noted.
     #     Dry run only: -Mode apply runs it through its pre-flight dry run (M1), before anything is written on live.
     if ($Mode -eq 'dryrun' -and @($steps | Where-Object { $_.name -eq 'recalc_all' }).Count -gt 0) {
-        Write-Log '=== G-2 golden compare (scripts\g2_compare.ps1: fresh mipro_test_g2, rolled back, dropped) ==='
+        Write-Log '=== G-2 golden compare (scripts\g2_compare.ps1: fresh mipro_test_g2_<pid>, rolled back, dropped) ==='
         $g2 = Invoke-Logged 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'g2_compare.ps1'))
         $g2Line = "$($g2.Lines | Where-Object { $_ -match '^(G-2 (OK|FAILED|REFUSED)|SKIP G-2)' } | Select-Object -Last 1)"
         if ($g2.Code -eq 9) {
