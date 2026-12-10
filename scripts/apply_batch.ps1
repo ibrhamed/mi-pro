@@ -143,6 +143,19 @@
 #   unchanged; GATE scope: no other order moves (changed_orders = 0). Measured on mipro_wt_b20 (copy of mi_pro = live after
 #   batch 19): 075 changed=1065, re-run changed=0 (CHECKSUM equal), recalc_all changed_orders=0
 #   (docs\reports\migration075_mipro_wt_b20_apply.md).
+# Batch 22 (owner / coordinator decisions 2026-12-10, docs\CONFLICTS_LEDGER.md L-10 / L-37; docs\reports\batch22_permits_lab_decided.md;
+#   after batch 20 - 075 adds rules.decided_by, without it 077 skips that part and says so), same frame: migration 077
+#   (rules V-33 / V-13 / V-08B take the registry text - the Balady-permit parts silenced, V-08B warning -> info - and S-07
+#   its source_ref «P1 by type / surface», a new version each; the 17 lab rows 307010001-307050003 (already
+#   cancelled_in_2026 = 1 by 061) get the Contracts.xlsx confirmation on cancelled_2026_ref, read from the file (SHA-256
+#   checked; refuses when the file is missing or disagrees); decided_by: V-12D / V-38 / T-04 / V-47 / S-07 -> ai «محتاج
+#   تأكيد المالك», K-02 / S-13 ledger citations -> the current line; no price, no total changes), recalc_all (the code:
+#   RulesEngine::PERMIT_CHECKS_SILENCED now also silences V-33's «تصاريح الحفر (بلدي)», D-13's duplicate permits and
+#   D-08B). GATE money: #4 4,573,114.02 / 548,773.69, #16 700,208.40 / 84,025.00, #74 2,505,189.26 / 298,943.31, #172
+#   1,151,528.74 / 77,084.86 EXACTLY, #173 3,347,334.05 / 401,680.08 unchanged; GATE scope: no other order moves
+#   (changed_orders = 0). Measured on mipro_wt_b22 (copy of mi_pro after batch 21 + 075): 077 changed=27, re-run
+#   changed=0; recalc_all changed_orders=0, rules_changed=19 (V-33 «بلدي» 19 -> 0)
+#   (docs\reports\migration077_mipro_wt_b22_apply.md, docs\reports\recalc_batch22_mipro_wt_b22_dryrun.md).
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -202,7 +215,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -230,7 +243,7 @@ $confirmText = 'APPLY-MI_PRO'
 $horusWo  = '262089911'
 $horusSha = '7c68cf1e3825bdc19c25312b22ddf2841bc33e9e3cef7d7895f2f63118318f2d'
 
-if (-not $Batch) { throw 'Choose -Batch 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20 or 21.' }
+if (-not $Batch) { throw 'Choose -Batch 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21 or 22.' }
 $usesHorusFile = ($Batch -eq '1')   # batches 2 / 3 read no review file (the -HorusFile parameter is ignored)
 if (-not $Mode) { throw 'Choose -Mode dryrun or -Mode apply.' }
 if ($Mode -eq 'apply' -and $Confirm -cne $confirmText) {
@@ -283,6 +296,8 @@ $state = [ordered]@{
     started_at = (Get-Now); finished_at = $null; result = 'RUNNING'
     log = $logFile; backup = $null; dump = $null; steps = @(); notes = @()
 }
+# batch 22 (self-contained): its steps line
+if ($Batch -eq '22') { $state.steps_source = 'Batch 22 steps (scripts\apply_batch.ps1): migration 077 (owner 2026-12-10 L-10 / coordinator L-37: rules V-33 / V-13 / V-08B = the registry text with the Balady-permit parts silenced (V-08B warning -> info) and S-07 source_ref = P1 by type / surface, a new version each; the 17 lab rows 307010001-307050003 (cancelled_in_2026 = 1 since 061) + the Contracts.xlsx confirmation on cancelled_2026_ref (file hash checked); decided_by V-12D / V-38 / T-04 / V-47 / S-07 -> ai «محتاج تأكيد المالك», K-02 / S-13 citations -> the current ledger line; no price, no total changes), recalc_all (changed_orders = 0 expected: the code silences V-33 «تصاريح الحفر (بلدي)», D-13 duplicate permits and D-08B; rules re-evaluated, no money).' }
 # batch 21 (self-contained): its steps line
 if ($Batch -eq '21') { $state.steps_source = 'Batch 21 steps (scripts\apply_batch.ps1): migration 076 (schema only: table wo_trench_boxes_archive - the joint boxes «مربع اللحام» are archived from the excavation frame, never deleted; no order, no BOQ line, no money), recalc_all (changed_orders = 0 expected: the code keeps the 073 / 074 citations on a resync and moves no quantity).' }
 Write-Log "MI PRO batch $Batch - mode=$Mode target=$targetDb $($state.started_at)"
@@ -436,6 +451,14 @@ try {
             @{ name = 'migration 015'; file = 'database\migrations\015_trench_row_source.php'; args = @() },
             @{ name = 'migration 016'; file = 'database\migrations\016_rn037_link_external_rows.php'; args = @() },
             @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+    } elseif ($Batch -eq '22') {
+        # batch 22: 077 (idempotent; refuses without 061's columns or the Contracts.xlsx file of the right SHA-256; its own
+        # gates: every order's totals unchanged, #172 = 1,151,528.74 / 77,084.86, no contract_items price changes, the
+        # cancelled_in_2026 mark of every other catalog row unchanged) -> recalc_all (no order moves)
+        $steps = @(
+            @{ name = 'migration 077'; file = 'database\migrations\077_batch22_permits_lab_decided.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
     } elseif ($Batch -eq '21') {
@@ -609,6 +632,11 @@ try {
                 stages = @{ 'migration 037' = '1159951.74 / 77224.86'; 'migration 038' = '1159951.74 / 77084.86' } },
             @{ id = 74; wo = '252065378'; totals = '2576651.26 / 307523.85'; changedBy = 'recalc_all'; then = '2576651.26 / 307518.75' },
             @{ id = 173; wo = '252107706'; totals = '2146587.40 / 256502.05'; changedBy = 'recalc_all'; then = '2146587.40 / 256498.37' }) }
+        elseif ($Batch -eq '22') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = ''; then = '' },
+            @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
+            @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
+            @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '21') { @(@{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = ''; then = '' },
@@ -685,7 +713,7 @@ try {
         $gateMaxId = [long]$mx[0]
     }
     $readOthers = {
-        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
+        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
         $newHeaderRows = $(if ($Batch -eq '15') { " AND NOT (id > $gateMaxId AND operational_stage = 'olap_header' AND contractor_total = 0 AND consultant_total = 0 AND wo_number IN ('262069331', '262076513', '262088399', '262091405'))" } else { '' })
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE id <> 172$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }

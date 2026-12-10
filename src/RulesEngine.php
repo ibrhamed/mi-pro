@@ -441,8 +441,12 @@ final class RulesEngine
         }
 
         // Contract mismatch check against attached Balady permits / documents
+        // batch 22 (owner 2026-12-10, L-10): D-08B compares the order with the contract number the Balady permit parser
+        // (OcrService::parseBaladyPermits) reads from the attachments — silenced (PERMIT_CHECKS_SILENCED), code kept for
+        // Phase 3. It never decides the contract or the price year: those come from work_orders.contract_no (the OLAP / order
+        // header) through CatalogRepository::CONTRACT_PRICE_YEARS.
         $boundContract = trim((string)($order['contract_no'] ?? ''));
-        if ($boundContract !== '' && $detectedContracts !== [] && !isset($detectedContracts[$boundContract])) {
+        if (!self::PERMIT_CHECKS_SILENCED && $boundContract !== '' && $detectedContracts !== [] && !isset($detectedContracts[$boundContract])) {
             $foundList = implode('، ', array_keys($detectedContracts));
             if ((string)($order['header_source'] ?? '') === 'olap') {
                 // RN-045 (D-08B): the order header comes from أولاب (migration 010) — the contract that governs pricing is
@@ -595,6 +599,11 @@ final class RulesEngine
         // RN-044 / RN-045: identical copies (same SHA-256) are already hidden ($docCopies) — no warning for them. Two files
         // with the same name but different content stay a warning; the size signature is only a fallback for a file
         // whose content could not be read (no hash to compare)
+        // batch 22 (owner 2026-12-10, L-10): the duplicate Balady permits (D-13's permit part) are silenced
+        // (PERMIT_CHECKS_SILENCED) — the parser's result is kept, never compared nor flagged; duplicate files stay a warning
+        if (self::PERMIT_CHECKS_SILENCED) {
+            $permitDups = [];
+        }
         $dupFiles = [];
         $seenNames = [];
         $seenSig = [];
@@ -627,7 +636,7 @@ final class RulesEngine
             $addFinding(
                 'D-13',
                 'warning',
-                'تم رصد مرفقات أو تصاريح مكررة داخل الحزمة',
+                self::PERMIT_CHECKS_SILENCED ? 'تم رصد مرفقات مكررة داخل الحزمة' : 'تم رصد مرفقات أو تصاريح مكررة داخل الحزمة',
                 implode(' · ', $parts) . '. يُنصح بحذف النسخ المكررة قبل رفع المعاملة للشركة.',
                 5
             );
@@ -1723,7 +1732,9 @@ final class RulesEngine
         if (!$hasSap && $materials === []) {
             $v33Missing[] = 'صرفية SAP';
         }
-        if ($asphaltTrenchM > 0 && $permitUnique === 0) {
+        // batch 22 (owner 2026-12-10, L-10): the Balady excavation permits are not a missing document any more
+        // (PERMIT_CHECKS_SILENCED) — code kept for Phase 3; the as-built and the SAP issue stay
+        if (!self::PERMIT_CHECKS_SILENCED && $asphaltTrenchM > 0 && $permitUnique === 0) {
             $hasPermitDoc = false;
             foreach ($docs as $d) {
                 $dn = mb_strtolower((string)($d['original_name'] ?? ''), 'UTF-8');
@@ -1810,6 +1821,9 @@ final class RulesEngine
      * calculation, comparison or flag» (memory «permits-out-of-scope»; docs/CONFLICTS_LEDGER.md L-10). The code stays, to be
      * revisited in Phase 3; the D-11 branch that does not read a permit (milling with no utility-request attachment, checklist
      * items 22 / 23) is unchanged.
+     * Batch 22 (same decision, L-10): the rest of the permit checks — V-33's «تصاريح الحفر (بلدي)» missing document (the
+     * as-built / SAP issue parts stay), D-13's duplicate permits (duplicate files stay) and D-08B (the contract number the
+     * permit parser reads from the attachments vs the order's contract; never a source of the contract / price year).
      */
     public const PERMIT_CHECKS_SILENCED = true;
 

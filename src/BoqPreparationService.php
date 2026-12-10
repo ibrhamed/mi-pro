@@ -115,8 +115,10 @@ final class BoqPreparationService
      * Never a tier-C card either (golden exam 2026-12-09, 23 approved 2021 certificates: the tier-C S-04 «historical
      * learning» cards — 307030001, 309010102, 501010005, 305010101, 506000007 … — were staged on 21 orders, +14,116 SAR,
      * none of them on the certificates). The one exception is a rule that keeps its staging on purpose
-     * (SmartSuggestionEngine::supplementaryRule(…, stageable: true) — P2, the permits read from the documents on
-     * 402 / 430 / 441 / 460): its card carries rule_id and is not suggest_only.
+     * (SmartSuggestionEngine::supplementaryRule(…, stageable: true)): its card carries rule_id and is not suggest_only.
+     * No rule uses it today — P2 (the Balady permits read from the documents) was its only user and is out of every
+     * calculation since batch 20 (owner 2026-12-10, docs/CONFLICTS_LEDGER.md L-09 / L-10); P1 (S-07 by type / surface) is
+     * a guidance suggestion (suggest_only), never staged.
      *
      * @param list<array<string, mixed>> $suggestions
      * @return list<array<string, mixed>>
