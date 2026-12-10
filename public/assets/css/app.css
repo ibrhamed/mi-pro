@@ -1570,3 +1570,46 @@ input[type="file"].input::file-selector-button {
 .rn061-excav-out-row td { color: var(--text-muted); }
 .excav-out-mark { font-weight: 700; color: var(--review-text); }
 .tf-seg.is-target td { outline: 2px solid var(--brand); outline-offset: -2px; }
+/* «الكتالوج الهندسي الشامل» (owner's page, 2026-12-10): header tiles, the 10-tab bar, panels — local tokens only */
+.hub-head { margin-bottom: 1rem; }
+.hub-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.65rem; margin-bottom: 0.8rem; }
+.hub-tile { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.7rem 0.85rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); box-shadow: var(--shadow-sm); }
+.hub-tile:hover { border-color: var(--brand-line); text-decoration: none; }
+.hub-tile-label { font-size: 0.78rem; color: var(--text-soft); }
+.hub-tile-value { font-size: 1.3rem; font-weight: 800; color: var(--brand-ink); }
+.hub-bar { display: flex; align-items: center; gap: 0.6rem; }
+.hub-bar .hub-tabs { flex: 1; margin-bottom: 0; display: flex; flex-wrap: wrap; overflow: visible; }
+.hub-tabs .tab-link { padding-inline: 0.6rem; font-size: 0.86rem; }
+.hub-tab-n { display: inline-block; min-width: 1.3rem; margin-inline-end: 0.3rem; padding: 0 0.3rem; border-radius: 999px; background: var(--surface-muted); color: var(--text-muted); font-size: 0.72rem; text-align: center; }
+.hub-tabs .tab-link.is-active .hub-tab-n { background: var(--brand-soft); color: var(--brand-ink); }
+.hub-export { white-space: nowrap; }
+.hub-panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.hub-search { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.hub-search .input { min-width: 260px; max-width: 420px; }
+.hub-clear { font-size: 0.82rem; }
+.hub-note { margin: 0.6rem 0.9rem; padding: 0.55rem 0.8rem; border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--text-muted); font-size: 0.85rem; }
+.hub-note-warn { background: var(--review-bg); color: var(--review-text); border: 1px solid var(--review-border); }
+.hub-ltr { text-align: left; font-family: var(--font-mono); font-size: 0.8rem; }
+.hub-ref { font-size: 0.76rem; color: var(--text-muted); max-width: 32rem; }
+.hub-pager { display: flex; gap: 0.5rem; justify-content: center; align-items: center; flex-wrap: wrap; padding: 0.8rem; border-top: 1px solid var(--border); }
+.hub-bom { margin: 0.6rem 0.9rem 1rem; padding: 0.7rem; border: 1px solid var(--brand-line); border-radius: var(--radius-sm); background: var(--surface); }
+.hub-bom-title { margin: 0 0 0.5rem; font-size: 0.95rem; color: var(--text); }
+.hub-panel tr.is-target td { background: var(--brand-soft); }
+.hub-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.7rem; padding: 0.9rem; }
+.hub-list { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.7rem 0.85rem; background: var(--surface); }
+.hub-list ul { margin: 0.3rem 0 0; padding-inline-start: 1.1rem; font-size: 0.85rem; color: var(--text); }
+.hub-list-title { margin: 0; font-size: 0.92rem; color: var(--text); }
+.hub-count { font-size: 0.75rem; color: var(--text-soft); font-weight: 600; }
+.hub-card { margin: 0; }
+.hub-calc-grid { display: grid; gap: 0.9rem; }
+.hub-calc-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.55rem; }
+.hub-calc-form label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--text-muted); }
+.hub-calc-form .input { min-width: 6rem; }
+.hub-dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.5rem 1rem; margin: 0.7rem 0 0.3rem; }
+.hub-dl dt { font-size: 0.76rem; color: var(--text-soft); }
+.hub-dl dd { margin: 0; color: var(--text); }
+.hub-dist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0.9rem; }
+.hub-dist-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto; align-items: center; gap: 0.45rem; font-size: 0.8rem; padding: 0.15rem 0; color: var(--text); }
+.hub-dist-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-dist-bar { display: block; height: 0.5rem; border-radius: 999px; background: var(--brand); min-width: 2px; }
+.hub-qty th { text-align: center; }

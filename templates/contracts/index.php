@@ -1,0 +1,304 @@
+<?php
+declare(strict_types=1);
+
+use MiPro\ContractsHubRepository;
+use MiPro\Helpers;
+use MiPro\Security;
+use MiPro\TrenchCalcEngine;
+
+/**
+ * «الكتالوج الهندسي الشامل» (owner's page mi_pro_2021_2026_2.html, 2026-12-10) — the read-only tabs of section
+ * «العقود والأسعار والتحويل». Data from our tables / engine (ContractsHubRepository); nothing here writes.
+ *
+ * @var string $hubTab
+ * @var string $q
+ */
+$q = (string)($q ?? '');
+$hubUrl = static function (array $params): string {
+    $params = array_filter($params, static fn($v): bool => $v !== '' && $v !== null && $v !== 1);
+    return Helpers::url('/contracts') . '?' . http_build_query($params);
+};
+$fmtQty = static fn($v): string => rtrim(rtrim(number_format((float)$v, 3, '.', ','), '0'), '.');
+$money = static fn($v): string => $v === null ? '—' : Helpers::formatMoney($v);
+$searchForm = static function (string $tab, string $q, string $placeholder): void { ?>
+    <form method="get" action="<?= Security::e(Helpers::url('/contracts')) ?>" class="hub-search" role="search">
+        <input type="hidden" name="tab" value="<?= Security::e($tab) ?>">
+        <input class="input" type="search" name="q" value="<?= Security::e($q) ?>" placeholder="<?= Security::e($placeholder) ?>" aria-label="بحث">
+        <button type="submit" class="btn btn-primary btn-sm">بحث</button>
+        <?php if ($q !== ''): ?><a class="hub-clear" href="<?= Security::e(Helpers::url('/contracts') . '?tab=' . rawurlencode($tab)) ?>">مسح البحث</a><?php endif; ?>
+    </form>
+<?php };
+$pager = static function (array $paged, callable $url): void {
+    if ($paged['pages'] <= 1) {
+        return;
+    } ?>
+    <div class="hub-pager">
+        <?php if ($paged['page'] > 1): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e($url($paged['page'] - 1)) ?>">السابق</a><?php endif; ?>
+        <span class="form-hint">صفحة <?= (int)$paged['page'] ?> من <?= (int)$paged['pages'] ?> · <?= number_format((int)$paged['total']) ?> سطر</span>
+        <?php if ($paged['page'] < $paged['pages']): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e($url($paged['page'] + 1)) ?>">التالي</a><?php endif; ?>
+    </div>
+<?php };
+$classifyCard = static function (string $tab, string $code, ?array $t) { ?>
+    <section class="card hub-card" id="hub-classify" data-hub-classify="<?= $t === null ? '' : Security::e($t['code']) ?>">
+        <div class="card-header"><h2 class="card-title">حاسبة التصنيف: نوع الأمر ← رمز الاستشاري والقسم والنطاق</h2></div>
+        <div class="card-body">
+            <form method="get" action="<?= Security::e(Helpers::url('/contracts')) ?>#hub-classify" class="hub-search">
+                <input type="hidden" name="tab" value="<?= Security::e($tab) ?>">
+                <input class="input num" type="text" name="code" value="<?= Security::e($code) ?>" placeholder="نوع الأمر (مثلاً 801) أو رمز الاستشاري (912)" aria-label="الرمز" dir="ltr" inputmode="numeric">
+                <button type="submit" class="btn btn-primary btn-sm">صنّف</button>
+            </form>
+            <?php if ($code !== '' && $t === null): ?>
+                <p class="hub-note hub-note-warn">الرمز <strong dir="ltr"><?= Security::e($code) ?></strong> مش موجود في olap_wo_types ولا في رموز الاستشاري.</p>
+            <?php elseif ($t !== null): ?>
+                <dl class="hub-dl">
+                    <div><dt>نوع الأمر</dt><dd><strong class="num" dir="ltr"><?= Security::e($t['code']) ?></strong> — <?= Security::e($t['name']) ?></dd></div>
+                    <div><dt>رمز الاستشاري</dt><dd><strong class="num" dir="ltr"><?= Security::e($t['cons'] ?: '—') ?></strong> <?= Security::e($t['cons_desc']) ?></dd></div>
+                    <div><dt>مجموعة الاستشاري</dt><dd><?= Security::e($t['cons_group'] ?: '—') ?></dd></div>
+                    <div><dt>القسم / النطاق</dt><dd><?= Security::e(($t['division'] ?: '—') . ' / ' . ($t['scope'] ?: '—')) ?></dd></div>
+                    <div><dt>فيه حفرية؟</dt><dd><?= Security::e($t['excavation'] ?: '—') ?></dd></div>
+                    <div><dt>أوامر في OLAP</dt><dd class="num"><?= number_format($t['olap_count']) ?></dd></div>
+                    <div><dt>سيناريو المقايسة</dt><dd><?= Security::e($t['scenario'] !== '' ? $t['scenario'] . ' (' . $t['mapping'] . ')' : '— (' . $t['mapping'] . ')') ?></dd></div>
+                </dl>
+                <p class="form-hint">نوع الأمر وعدد أوامره من olap_wo_types؛ رمز الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (مفيش جدول رسمي عندنا بيحفظهم).</p>
+            <?php endif; ?>
+        </div>
+    </section>
+<?php };
+?>
+
+<div class="page-header">
+    <div>
+        <h1 class="page-title">الكتالوج الهندسي الشامل للعقد الموحد</h1>
+        <p class="page-desc">العقود والأسعار والتحويل: رمز المقاول ↔ الاستشاري، والتقسيمات، والقوائم الرسمية، وقاعدة الكميات، والحاسبات — كله من جداولنا ومحرّكنا، عرض بس</p>
+    </div>
+</div>
+<?php require __DIR__ . '/../partials/contracts_tabs.php'; ?>
+
+<section class="card hub-panel" data-hub-panel="<?= Security::e($hubTab) ?>">
+<?php switch ($hubTab):
+case 'assemblies':
+    $paged = $paged ?? ['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1]; ?>
+    <div class="card-header hub-panel-head">
+        <h2 class="card-title">البنود التجميعية (Assemblies) + مكوّناتها (BOM)</h2>
+        <?php $searchForm('assemblies', $q, 'رقم التجميعة أو وصفها أو كود مادة في الـ BOM'); ?>
+    </div>
+    <p class="hub-note hub-note-warn" data-hub-reference-only>مرجع عرض بس، من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>: <strong>مش داخل في أي حساب ولا اقتراح</strong> لحد ما يتطابق مع جداول التجميعات الرسمية لـ SEC.</p>
+    <?php if (($asmCode ?? '') !== ''): ?>
+        <div class="hub-bom" id="asm-bom" data-hub-bom="<?= Security::e($asmCode) ?>">
+            <h3 class="hub-bom-title">BOM التجميعة <span class="num" dir="ltr"><?= Security::e($asmCode) ?></span> — <?= Security::e($asmTitle ?? '') ?></h3>
+            <?php if ($asmBom === null): ?>
+                <p class="hub-note">التجميعة دي مش موجودة في الملف.</p>
+            <?php elseif ($asmBom === []): ?>
+                <p class="hub-note">مفيش سطور BOM للتجميعة دي في الملف (عنوان مجموعة).</p>
+            <?php else: ?>
+                <div class="table-wrap"><table class="table table-compact">
+                    <thead><tr><th>الكود</th><th>الوصف</th><th>النوع</th><th>الكمية</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($asmBom as $b): ?>
+                        <tr><td class="num" dir="ltr"><?= Security::e($b['item']) ?></td><td dir="ltr" class="hub-ltr"><?= Security::e($b['desc']) ?></td><td><?= Security::e($b['kind']) ?></td><td class="num"><?= Security::e($b['qty']) ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table></div>
+            <?php endif; ?>
+            <p><a href="<?= Security::e($hubUrl(['tab' => 'assemblies', 'q' => $q, 'page' => $paged['page']])) ?>">إقفال الـ BOM</a></p>
+        </div>
+    <?php endif; ?>
+    <div class="table-wrap"><table class="table">
+        <thead><tr><th>رقم التجميعة</th><th>الوصف</th><th>ملاحظة</th><th>سطور BOM</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($paged['rows'] as $a): ?>
+            <tr<?= ($asmCode ?? '') === $a['code'] ? ' class="is-target"' : '' ?>>
+                <td class="num" dir="ltr"><strong><?= Security::e($a['code']) ?></strong></td>
+                <td><?= Security::e($a['desc']) ?></td>
+                <td><?= Security::e($a['note']) ?></td>
+                <td class="num"><?= (int)$a['bom_count'] ?></td>
+                <td><?php if ($a['bom_count'] > 0): ?><a href="<?= Security::e($hubUrl(['tab' => 'assemblies', 'q' => $q, 'page' => $paged['page'], 'asm' => $a['code']])) ?>#asm-bom">BOM ←</a><?php endif; ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
+    <?php $pager($paged, static fn(int $p): string => $hubUrl(['tab' => 'assemblies', 'q' => $q, 'page' => $p]));
+    break;
+
+case 'materials':
+    $paged = $paged ?? ['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1]; ?>
+    <div class="card-header hub-panel-head">
+        <h2 class="card-title">كتالوج المواد والمجموعات</h2>
+        <?php $searchForm('materials', $q, 'كود المادة أو المجموعة أو الوصف'); ?>
+    </div>
+    <p class="hub-note">المصدر: <code>references/materials_catalog.csv</code> (ورقة «المواد المجمعة» بتاعة المالك) — نفس الملف اللي MI PRO بيقرا منه وصف المادة ووحدتها في كل الشاشات.</p>
+    <div class="table-wrap"><table class="table">
+        <thead><tr><th>كود المادة</th><th>كود المجموعة</th><th>وصف المادة</th><th>وصف المجموعة</th><th>الوحدة</th></tr></thead>
+        <tbody>
+        <?php foreach ($paged['rows'] as $m): ?>
+            <tr>
+                <td class="num" dir="ltr"><strong><?= Security::e($m['material_code'] ?? '') ?></strong></td>
+                <td class="num" dir="ltr"><?= Security::e($m['group_code'] ?? '') ?></td>
+                <td dir="ltr" class="hub-ltr"><?= Security::e($m['material_desc'] ?? '') ?></td>
+                <td dir="ltr" class="hub-ltr"><?= Security::e($m['group_desc'] ?? '') ?></td>
+                <td><?= Security::e($m['unit'] ?? '') ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
+    <?php $pager($paged, static fn(int $p): string => $hubUrl(['tab' => 'materials', 'q' => $q, 'page' => $p]));
+    break;
+
+case 'codes':
+    $rows = $rows ?? []; ?>
+    <div class="card-header hub-panel-head">
+        <h2 class="card-title">رموز المقاول (نوع الأمر) ↔ رموز الاستشاري</h2>
+        <?php $searchForm('codes', $q, 'نوع الأمر أو الاسم أو رمز الاستشاري أو القسم'); ?>
+    </div>
+    <div class="card-body"><?php $classifyCard('codes', (string)($classifyCode ?? ''), $classified ?? null); ?></div>
+    <p class="hub-note">نوع الأمر واسمه وعدد أوامره من <code>olap_wo_types</code>؛ «شائع» = في <code>Helpers::commonWoTypes</code>. أعمدة الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>.</p>
+    <div class="table-wrap"><table class="table table-compact">
+        <thead><tr><th>نوع الأمر</th><th>الاسم</th><th>أوامر OLAP</th><th>شائع</th><th>سيناريو المقايسة</th><th>رمز الاستشاري</th><th>وصف الاستشاري</th><th>القسم</th><th>النطاق</th><th>حفرية</th></tr></thead>
+        <tbody>
+        <?php foreach ($rows as $t): ?>
+            <tr data-type-code="<?= Security::e($t['code']) ?>">
+                <td class="num" dir="ltr"><strong><?= Security::e($t['code']) ?></strong></td>
+                <td><?= Security::e($t['name']) ?></td>
+                <td class="num"><?= number_format($t['olap_count']) ?></td>
+                <td><?= $t['common'] ? '✓' : '' ?></td>
+                <td><?= Security::e($t['scenario'] !== '' ? $t['scenario'] : '—') ?> <span class="form-hint">(<?= Security::e($t['mapping']) ?>)</span></td>
+                <td class="num" dir="ltr"><?= Security::e($t['cons'] ?: '—') ?></td>
+                <td><?= Security::e($t['cons_desc']) ?></td>
+                <td><?= Security::e($t['division']) ?></td>
+                <td><?= Security::e($t['scope']) ?></td>
+                <td><?= Security::e($t['excavation']) ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
+    <?php break;
+
+case 'lists': ?>
+    <div class="card-header"><h2 class="card-title">القوائم الرسمية اللي البرنامج شغال بيها</h2></div>
+    <p class="hub-note">كل قائمة معاها مكانها في البرنامج — نفس القيم اللي الشاشات والمحرّك بيستخدموها.</p>
+    <div class="hub-lists">
+        <?php foreach (($lists ?? []) as $l): ?>
+            <div class="hub-list" data-hub-list="<?= Security::e($l['source']) ?>">
+                <h3 class="hub-list-title"><?= Security::e($l['title']) ?> <span class="hub-count num"><?= count($l['items']) ?></span></h3>
+                <p class="form-hint"><code><?= Security::e($l['source']) ?></code></p>
+                <ul>
+                    <?php foreach ($l['items'] as $it): ?><li><?= Security::e($it) ?></li><?php endforeach; ?>
+                </ul>
+            </div>
+        <?php endforeach; ?>
+    </div>
+    <?php break;
+
+case 'qty': ?>
+    <div class="card-header"><h2 class="card-title">قاعدة الكميات من 1 لـ 50 كابل (لكل متر طولي)</h2></div>
+    <p class="hub-note">محسوبة بدوال المحرّك نفسها: <code>TrenchCalcEngine::lvWidth</code> و<code>mvWidth</code> (دليل SEC §9-1) و<code>accumulate</code> على متر واحد في شارع «<?= Security::e(TrenchCalcEngine::STREET_LAYERS[1]) ?>»، تربة «عاديه»؛ والحفر اليدوي = نفس المتر بتربة «يدوية» (البند 301030001). سطور السفلتة والكشط مش هنا لأنها بتتبع الشارع مش عدد الكابلات.</p>
+    <div class="table-wrap"><table class="table table-compact hub-qty">
+        <thead>
+            <tr><th rowspan="2">عدد الكابلات</th><th colspan="3">جهد منخفض</th><th colspan="3">جهد متوسط</th></tr>
+            <tr><th>العرض (م)</th><th>البنود للمتر</th><th>حفر يدوي م3/م</th><th>العرض (م)</th><th>البنود للمتر</th><th>حفر يدوي م3/م</th></tr>
+        </thead>
+        <tbody>
+        <?php foreach (($rows ?? []) as $r): ?>
+            <tr data-cables="<?= (int)$r['cables'] ?>">
+                <td class="num"><strong><?= (int)$r['cables'] ?></strong></td>
+                <td class="num" data-lv-width><?= Security::e($fmtQty($r['lv_width'])) ?></td>
+                <td class="num" dir="ltr"><?= Security::e($r['lv_items']) ?></td>
+                <td class="num"><?= Security::e($fmtQty($r['lv_manual'])) ?></td>
+                <td class="num" data-mv-width><?= Security::e($fmtQty($r['mv_width'])) ?></td>
+                <td class="num" dir="ltr"><?= Security::e($r['mv_items']) ?></td>
+                <td class="num"><?= Security::e($fmtQty($r['mv_manual'])) ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
+    <?php break;
+
+case 'calc':
+    $calcIn = $calcIn ?? ['lv' => 2, 'mv' => 0, 'len' => 100, 'layer' => TrenchCalcEngine::STREET_LAYERS[1], 'soil' => TrenchCalcEngine::SOIL_TYPES[0], 'year' => 2026];
+    $register = $register ?? []; ?>
+    <div class="card-header"><h2 class="card-title">الحاسبات والإحصائيات</h2></div>
+    <div class="card-body hub-calc-grid">
+        <section class="card hub-card" id="hub-excavation" data-hub-calc-total="<?= Security::e(number_format((float)($calc['contractor_total'] ?? 0), 2, '.', '')) ?>">
+            <div class="card-header"><h2 class="card-title">حاسبة الحفريات (1–50 كابل) بأسعار <?= (int)$calcIn['year'] === 2021 ? 'عقد 2021' : 'جدة 2026' ?></h2></div>
+            <div class="card-body">
+                <form method="get" action="<?= Security::e(Helpers::url('/contracts')) ?>#hub-excavation" class="hub-calc-form">
+                    <input type="hidden" name="tab" value="calc">
+                    <label>كابلات منخفض<input class="input num" type="number" name="lv" min="0" max="50" value="<?= (int)$calcIn['lv'] ?>"></label>
+                    <label>كابلات متوسط<input class="input num" type="number" name="mv" min="0" max="50" value="<?= (int)$calcIn['mv'] ?>"></label>
+                    <label>الطول (م)<input class="input num" type="number" name="len" min="0" step="0.01" value="<?= Security::e($fmtQty($calcIn['len'])) ?>"></label>
+                    <label>طبقة الشارع<select class="input" name="layer"><?php foreach (TrenchCalcEngine::STREET_LAYERS as $sl): ?><option<?= $sl === $calcIn['layer'] ? ' selected' : '' ?>><?= Security::e($sl) ?></option><?php endforeach; ?></select></label>
+                    <label>التربة<select class="input" name="soil"><?php foreach (TrenchCalcEngine::SOIL_TYPES as $st): ?><option<?= $st === $calcIn['soil'] ? ' selected' : '' ?>><?= Security::e($st) ?></option><?php endforeach; ?></select></label>
+                    <label>سنة الأسعار<select class="input" name="year"><option value="2026"<?= (int)$calcIn['year'] === 2026 ? ' selected' : '' ?>>2026 (جدة)</option><option value="2021"<?= (int)$calcIn['year'] === 2021 ? ' selected' : '' ?>>2021</option></select></label>
+                    <button type="submit" class="btn btn-primary btn-sm">احسب</button>
+                </form>
+                <p class="hub-note">نفس دوال تسعير الأوامر: <code>TrenchCalcEngine::accumulate</code> + <code>PricingService::resolveItemForOrder</code> على عقد <span class="num" dir="ltr"><?= Security::e($calc['contract'] ?? '') ?></span> — فمستحيل تختلف عن تسعير أمر بنفس المقطع. الحاسبة مش بتكتب أي حاجة.</p>
+                <?php if (($calc['lines'] ?? []) === []): ?>
+                    <p class="hub-note">مفيش بنود (حط عدد كابلات وطول أكبر من صفر).</p>
+                <?php else: ?>
+                <div class="table-wrap"><table class="table table-compact">
+                    <thead><tr><th>البند</th><th>الوصف</th><th>الوحدة</th><th>الكمية</th><th>سعر المقاول</th><th>إجمالي المقاول</th><th>سعر الاستشاري</th><th>إجمالي الاستشاري</th><th>القاعدة</th></tr></thead>
+                    <tbody>
+                    <?php foreach ($calc['lines'] as $cl): ?>
+                        <tr data-calc-code="<?= Security::e($cl['code']) ?>">
+                            <td class="num" dir="ltr"><strong><?= Security::e($cl['code']) ?></strong></td>
+                            <td><?= Security::e($cl['desc']) ?></td>
+                            <td><?= Security::e($cl['unit']) ?></td>
+                            <td class="num"><?= Security::e($fmtQty($cl['qty'])) ?></td>
+                            <td class="num"><?= Security::e($money($cl['contractor_price'])) ?></td>
+                            <td class="num"><?= Security::e($money($cl['contractor_total'])) ?></td>
+                            <td class="num"><?= Security::e($money($cl['consultant_price'])) ?></td>
+                            <td class="num"><?= Security::e($money($cl['consultant_total'])) ?></td>
+                            <td title="<?= Security::e($cl['formula']) ?>"><?= Security::e($cl['rules']) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                    <tfoot><tr><th colspan="5">الإجمالي</th><th class="num"><?= Security::e($money($calc['contractor_total'])) ?></th><th></th><th class="num"><?= Security::e($money($calc['consultant_total'])) ?></th><th></th></tr></tfoot>
+                </table></div>
+                <?php endif; ?>
+            </div>
+        </section>
+        <?php $classifyCard('calc', (string)($classifyCode ?? ''), $classified ?? null); ?>
+        <section class="card hub-card" id="hub-register">
+            <div class="card-header"><h2 class="card-title">توزيع سجل الأوامر (OLAP): <span class="num"><?= number_format((int)($register['total'][0]['n'] ?? 0)) ?></span> أمر</h2></div>
+            <div class="card-body hub-dist-grid">
+                <?php foreach (['status' => 'حسب الحالة', 'contract' => 'حسب العقد (أكبر 12)', 'type' => 'حسب نوع الأمر (أكبر 12)'] as $rk => $rt):
+                    $rmax = max(1, ...array_map(static fn(array $x): int => $x['n'], $register[$rk] ?? [['n' => 1]])); ?>
+                    <div class="hub-dist">
+                        <h3 class="hub-list-title"><?= Security::e($rt) ?></h3>
+                        <?php foreach (($register[$rk] ?? []) as $rr): ?>
+                            <div class="hub-dist-row"><span class="hub-dist-label"><?= Security::e($rr['label'] !== '' ? $rr['label'] : '(فاضي)') ?></span><span class="hub-dist-bar" style="width:<?= round(100 * $rr['n'] / $rmax, 1) ?>%"></span><span class="num"><?= number_format($rr['n']) ?></span></div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endforeach; ?>
+                <p class="form-hint">المصدر: <code>olap_work_orders</code> (كل تقارير OLAP المستوردة)، و<code>olap_wo_types</code> للأسماء.</p>
+            </div>
+        </section>
+    </div>
+    <?php break;
+
+case 'cancelled':
+    $rows = $rows ?? []; ?>
+    <div class="card-header hub-panel-head">
+        <h2 class="card-title">بنود ملغية في عقد 2026: <span class="num"><?= count($rows) ?></span></h2>
+        <?php $searchForm('cancelled', $q, 'رقم البند أو كود 2021 أو الوصف'); ?>
+    </div>
+    <p class="hub-note">من <code>contract_items.cancelled_in_2026</code>، وكل سطر معاه مرجعه الرسمي. البند ده ما بيتسعّرش على أمر 2026.</p>
+    <div class="table-wrap"><table class="table table-compact">
+        <thead><tr><th>البند</th><th>كود 2021</th><th>الوصف</th><th>الوحدة</th><th>سعر 2021</th><th>استشاري 2021</th><th>المرجع</th></tr></thead>
+        <tbody>
+        <?php foreach ($rows as $c): ?>
+            <tr>
+                <td class="num" dir="ltr"><strong><?= Security::e((string)$c['item_code']) ?></strong></td>
+                <td class="num" dir="ltr"><?= Security::e((string)($c['code_2021'] ?? '—')) ?></td>
+                <td><?= Security::e((string)$c['description']) ?></td>
+                <td><?= Security::e((string)$c['unit']) ?></td>
+                <td class="num"><?= Security::e($money($c['price_2021'])) ?></td>
+                <td class="num"><?= Security::e($money($c['consultant_price_2021'])) ?></td>
+                <td class="hub-ref"><?= Security::e((string)($c['cancelled_2026_ref'] ?? '')) ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div>
+    <?php break;
+endswitch; ?>
+</section>

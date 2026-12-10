@@ -81,6 +81,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                     <a class="side-link <?= $activeNav === 'catalog' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/catalog')) ?>">
                         <span class="side-link-label"><?= Helpers::icon('compare') ?><span>العقود والأسعار والتحويل</span></span>
                     </a>
+                    <?= $navSub('contracts', '/contracts', 'الكتالوج الهندسي الشامل', $activeNav) ?>
                     <?= $navSub('material_links', '/material-links', 'ربط المواد بالبنود', $activeNav) ?>
                     <?= $navSub('sap', '/sap', 'صرفيات SAP', $activeNav) ?>
 

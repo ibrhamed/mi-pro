@@ -725,6 +725,7 @@ if ($routePath === '/sap' && $method === 'GET') {
         'stats'     => $sapRepo->getStats(),
         'movements' => $sapRepo->listRecent($q, 100),
         'search'    => $q,
+        'hubStats'  => (new \MiPro\ContractsHubRepository($pdo))->stats(),
     ], 'sap');
     exit;
 }
@@ -1104,7 +1105,88 @@ if ($routePath === '/material-links' && $method === 'GET') {
         'statusFilter' => $statusFilter,
         'yearFilter'   => $yearFilter,
         'onlyUsed'     => $onlyUsed,
+        'hubStats'     => (new \MiPro\ContractsHubRepository($pdo))->stats(),
     ], 'material_links');
+    exit;
+}
+
+// «الكتالوج الهندسي الشامل» = section «العقود والأسعار والتحويل» (owner's page, 2026-12-10): read-only GET tabs. Schedule C,
+// material links and SAP keep their own (old) URLs and pages with every form / import / edit action; /contracts?tab= of
+// those three just redirects there. Nothing here writes; the excavation calculator runs the engine's own functions.
+if ($routePath === '/contracts' && $method === 'GET') {
+    $hubTab = (string)($_GET['tab'] ?? 'assemblies');
+    $hubTabs = \MiPro\ContractsHubRepository::TABS;
+    if (!isset($hubTabs[$hubTab])) {
+        $hubTab = 'assemblies';
+    }
+    $hubQ = trim((string)($_GET['q'] ?? ''));
+    if (in_array($hubTab, ['schedule', 'links', 'sap'], true)) {
+        Helpers::redirect($hubTabs[$hubTab][1] . ($hubQ !== '' ? '?q=' . rawurlencode($hubQ) : ''));
+    }
+    $hub = new \MiPro\ContractsHubRepository($pdo);
+    $hubPage = max(1, (int)($_GET['page'] ?? 1));
+    $hubData = ['hubTab' => $hubTab, 'q' => $hubQ, 'hubStats' => $hub->stats()];
+    switch ($hubTab) {
+        case 'assemblies':
+            $hubData['paged'] = \MiPro\ContractsHubRepository::paginate($hub->assemblyRows($hubQ), $hubPage);
+            $hubAsm = trim((string)($_GET['asm'] ?? ''));
+            $hubData['asmCode'] = $hubAsm;
+            $hubData['asmTitle'] = $hubAsm !== '' ? $hub->assemblyTitle($hubAsm) : '';
+            $hubData['asmBom'] = $hubAsm !== '' ? $hub->assemblyBom($hubAsm) : null;
+            break;
+        case 'materials':
+            $hubData['paged'] = \MiPro\ContractsHubRepository::paginate($hub->materials($hubQ), $hubPage);
+            break;
+        case 'codes':
+            $hubData['rows'] = $hub->typeCodes($hubQ);
+            $hubCode = trim((string)($_GET['code'] ?? ''));
+            $hubData['classifyCode'] = $hubCode;
+            $hubData['classified'] = $hub->classify($hubCode);
+            break;
+        case 'lists':
+            $hubData['lists'] = $hub->officialLists();
+            break;
+        case 'qty':
+            $hubData['rows'] = $hub->qtyRule();
+            break;
+        case 'calc':
+            $hubCode = trim((string)($_GET['code'] ?? ''));
+            $hubData['classifyCode'] = $hubCode;
+            $hubData['classified'] = $hub->classify($hubCode);
+            $hubData['register'] = $hub->registerStats();
+            $hubCalcIn = [
+                'lv' => max(0, min(50, (int)($_GET['lv'] ?? 2))), 'mv' => max(0, min(50, (int)($_GET['mv'] ?? 0))),
+                'len' => max(0.0, min(100000.0, (float)($_GET['len'] ?? 100))),
+                'layer' => in_array((string)($_GET['layer'] ?? ''), \MiPro\TrenchCalcEngine::STREET_LAYERS, true) ? (string)$_GET['layer'] : \MiPro\TrenchCalcEngine::STREET_LAYERS[1],
+                'soil' => in_array((string)($_GET['soil'] ?? ''), \MiPro\TrenchCalcEngine::SOIL_TYPES, true) ? (string)$_GET['soil'] : \MiPro\TrenchCalcEngine::SOIL_TYPES[0],
+                'year' => (int)($_GET['year'] ?? 2026) === 2021 ? 2021 : 2026,
+            ];
+            $hubData['calcIn'] = $hubCalcIn;
+            $hubData['calc'] = $hub->excavationCalc($hubCalcIn['lv'], $hubCalcIn['mv'], $hubCalcIn['len'], $hubCalcIn['layer'], $hubCalcIn['soil'], $hubCalcIn['year']);
+            break;
+        case 'cancelled':
+            $hubData['rows'] = $hub->cancelledRows($hubQ);
+            break;
+    }
+    $renderPage('contracts/index', ['pageTitle' => 'الكتالوج الهندسي الشامل — ' . $hubTabs[$hubTab][0]] + $hubData, 'contracts');
+    exit;
+}
+
+if ($routePath === '/contracts/export' && $method === 'GET') {
+    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')));
+    if ($hubExport === null) {
+        http_response_code(404);
+        echo 'لا يوجد تصدير لهذا التبويب';
+        exit;
+    }
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="MI-PRO-' . $hubExport['name'] . '.csv"');
+    $hubOut = fopen('php://output', 'w');
+    fwrite($hubOut, "\xEF\xBB\xBF");
+    foreach ($hubExport['rows'] as $hubRow) {
+        fputcsv($hubOut, array_map(static fn($v): string => $v === null ? '' : (string)$v, $hubRow));
+    }
+    fclose($hubOut);
     exit;
 }
 
@@ -1124,6 +1206,7 @@ if ($routePath === '/catalog' && $method === 'GET') {
         'categories' => $categories,
         'search'     => $q,
         'category'   => $cat,
+        'hubStats'   => (new \MiPro\ContractsHubRepository($pdo))->stats(),
     ], 'catalog');
     exit;
 }

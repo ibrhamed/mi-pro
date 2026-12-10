@@ -1,22 +1,44 @@
 <?php
 declare(strict_types=1);
 
+use MiPro\ContractsHubRepository;
 use MiPro\Helpers;
 use MiPro\Security;
 
 /**
- * «العقود والأسعار والتحويل» (owner §6.2, 2026-12-10): /catalog, /material-links and /sap are one section shown as tabs.
- * Each page keeps its own URL (old links still work); this strip only links them. Reads $contractsTab (catalog|links|sap).
+ * «الكتالوج الهندسي الشامل» = section «العقود والأسعار والتحويل» (owner's page mi_pro_2021_2026_2.html, 2026-12-10).
+ * Header stat tiles + the 10-tab bar (the owner's 9 tabs in his order + صرفيات SAP). /catalog, /material-links and /sap keep
+ * their own URLs and pages (every form / import / edit action stays there); the other tabs are /contracts?tab=…
+ * Reads $contractsTab (catalog|links|sap, the old pages) or $hubTab (a ContractsHubRepository::TABS key) and $hubStats.
  */
-$contractsTab = $contractsTab ?? 'catalog';
-$contractsTabs = [
-    'catalog' => ['/catalog', 'كتالوج البنود والأسعار'],
-    'links'   => ['/material-links', 'ربط المواد بالبنود'],
-    'sap'     => ['/sap', 'صرفيات SAP'],
-];
+$hubCurrent = $hubTab ?? match ($contractsTab ?? 'catalog') {
+    'links' => 'links',
+    'sap'   => 'sap',
+    default => 'schedule',
+};
+$hubStats = $hubStats ?? [];
+$hubExportable = ['schedule', 'assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'];
+$hubSearch = trim((string)($q ?? $search ?? ''));
 ?>
-<nav class="tabs-nav section-tabs" aria-label="العقود والأسعار والتحويل">
-    <?php foreach ($contractsTabs as $ctKey => [$ctHref, $ctLabel]): ?>
-        <a class="tab-link<?= $contractsTab === $ctKey ? ' is-active' : '' ?>" href="<?= Security::e(Helpers::url($ctHref)) ?>"<?= $contractsTab === $ctKey ? ' aria-current="page"' : '' ?>><?= Security::e($ctLabel) ?></a>
-    <?php endforeach; ?>
-</nav>
+<div class="hub-head">
+    <?php if ($hubStats !== []): ?>
+    <div class="hub-tiles" role="list" aria-label="أرقام الكتالوج">
+        <?php foreach ($hubStats as $hs): ?>
+            <a class="hub-tile" role="listitem" href="<?= Security::e(Helpers::url(ContractsHubRepository::TABS[$hs['key']][1])) ?>" title="المصدر: <?= Security::e($hs['source']) ?>">
+                <span class="hub-tile-label"><?= Security::e($hs['label']) ?></span>
+                <strong class="hub-tile-value num" dir="ltr" data-hub-stat="<?= Security::e($hs['key']) ?>"><?= Security::e(number_format((int)$hs['value'])) ?></strong>
+            </a>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
+    <div class="hub-bar">
+        <nav class="tabs-nav section-tabs hub-tabs" aria-label="العقود والأسعار والتحويل">
+            <?php $hubN = 0; foreach (ContractsHubRepository::TABS as $htKey => [$htLabel, $htHref]): $hubN++; ?>
+                <a class="tab-link<?= $hubCurrent === $htKey ? ' is-active' : '' ?>" data-hub-tab="<?= Security::e($htKey) ?>" href="<?= Security::e(Helpers::url($htHref)) ?>"<?= $hubCurrent === $htKey ? ' aria-current="page"' : '' ?>><span class="hub-tab-n num"><?= $hubN ?></span><?= Security::e($htLabel) ?></a>
+            <?php endforeach; ?>
+        </nav>
+        <?php if (in_array($hubCurrent, $hubExportable, true)): ?>
+            <a class="btn btn-secondary btn-sm hub-export" href="<?= Security::e(Helpers::url('/contracts/export') . '?' . http_build_query(['tab' => $hubCurrent] + ($hubSearch !== '' ? ['q' => $hubSearch] : []))) ?>">تصدير CSV</a>
+        <?php endif; ?>
+    </div>
+</div>
