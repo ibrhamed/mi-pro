@@ -29,7 +29,7 @@ final class ApproveFlowService
                         'hint' => 'PDF أو صور. مفيش Excel.'],
         'warehouse' => ['title' => 'بيان المستودع', 'doc_type' => 'other', 'accept' => '.pdf,.png,.jpg,.jpeg,.webp',
                         'hint' => 'PDF متعدد الصفحات أو صور. بيتسجّل نوعه «مستند آخر» (نوع المستندات الموجود).',
-                        'also' => ['warehouse']], // batch 30: a «بيان المستودع» section of a split bundle fills this slot too
+                        'section_type' => 'warehouse'], // batch 30: only a «بيان المستودع» section of a split bundle fills it
         'asbuilt'   => ['title' => 'As-Built (الرسم والكروكي)', 'doc_type' => 'sketch', 'accept' => '.pdf,.dxf,.png,.jpg,.jpeg,.webp',
                         'hint' => 'PDF أو DXF أو صور.'],
     ];
@@ -144,15 +144,29 @@ final class ApproveFlowService
 
     // ------------------------------------------------------------------------------------------------------------ steps
 
+    /**
+     * Batch 30 (review M4): the documents that fill one upload slot. An uploaded document (parent_doc_id NULL) by the slot's
+     * doc_type, as before (or by its section kind when it was uploaded with that type); a section of a split bundle ONLY by its own kind (section_type, default the slot's doc_type) —
+     * an «other» section never fills «بيان المستودع»; the split bundle itself fills nothing.
+     *
+     * @param array<string, mixed> $slot one of self::SLOTS
+     * @param list<array<string, mixed>> $documents
+     * @return list<array<string, mixed>>
+     */
+    public static function slotDocs(array $slot, array $documents): array
+    {
+        $sectionType = (string)($slot['section_type'] ?? $slot['doc_type']);
+        return array_values(array_filter($documents, static fn(array $d): bool => (string)($d['parse_status'] ?? '') !== 'split'
+            && (($d['parent_doc_id'] ?? null) === null ? in_array((string)$d['doc_type'], [$slot['doc_type'], $sectionType], true) : (string)$d['doc_type'] === $sectionType)));
+    }
+
     /** @param list<array<string, mixed>> $documents */
     private function stepUpload(int $orderId, array $documents, bool $isApproved): array
     {
         $slots = [];
         $filled = 0;
         foreach (self::SLOTS as $key => $slot) {
-            // batch 30: a split bundle ('split', doc_type other) is not a slot's file — its sections are (by their kind)
-            $docs = array_values(array_filter($documents, static fn(array $d): bool => (string)($d['parse_status'] ?? '') !== 'split'
-                && ((string)$d['doc_type'] === $slot['doc_type'] || in_array((string)$d['doc_type'], $slot['also'] ?? [], true))));
+            $docs = self::slotDocs($slot, $documents);
             if ($docs !== []) {
                 $filled++;
             }

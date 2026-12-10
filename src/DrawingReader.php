@@ -414,7 +414,9 @@ final class DrawingReader
         $files = glob($this->docs->orderDir((int)$order['id']) . DIRECTORY_SEPARATOR . self::RESULT_DIR . DIRECTORY_SEPARATOR . '*.json') ?: [];
         rsort($files);
         // a result read from a drawing that was since deleted is not shown
-        $present = $files === [] ? [] : array_map('intval', array_column($this->docs->listByOrder((int)$order['id']), 'id'));
+        // batch 30 (review L4): a result read from a bundle that was later split is not the drawing's (its sections are)
+        $present = $files === [] ? [] : array_map('intval', array_column(array_filter($this->docs->listByOrder((int)$order['id']),
+            static fn(array $d): bool => (string)($d['parse_status'] ?? '') !== 'split'), 'id'));
         foreach ($files as $file) {
             // the reader's other files beside a result: <time>.horus.json, the viewer's <time>.page<N>.json (P4)
             if (str_ends_with($file, self::HORUS_SUFFIX) || preg_match('/\.page\d+\.json$/', $file) === 1) {

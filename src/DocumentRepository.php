@@ -320,15 +320,20 @@ final class DocumentRepository
             throw new RuntimeException('تعذر حفظ الملف المشتق على القرص.');
         }
         $allowed = ['parse_status', 'parse_summary', 'page_range', 'action_required', 'parent_doc_id', 'page_from', 'page_to', 'kind_confidence', 'kind_why'];
-        $docId = $this->insertDocument($workOrderId, array_merge([
-            'doc_type'      => $docType,
-            'original_name' => Helpers::strSub(basename($originalName), 0, 255),
-            'stored_name'   => $storedName,
-            'mime_type'     => (string)(self::PREVIEW_MIME[$ext] ?? 'application/octet-stream'),
-            'file_size'     => $size,
-            'parse_status'  => 'pending',
-            'uploaded_by'   => $userId,
-        ], array_intersect_key($cols, array_flip($allowed)))); // $cols win (parse_status …)
+        try {
+            $docId = $this->insertDocument($workOrderId, array_merge([
+                'doc_type'      => $docType,
+                'original_name' => Helpers::strSub(basename($originalName), 0, 255),
+                'stored_name'   => $storedName,
+                'mime_type'     => (string)(self::PREVIEW_MIME[$ext] ?? 'application/octet-stream'),
+                'file_size'     => $size,
+                'parse_status'  => 'pending',
+                'uploaded_by'   => $userId,
+            ], array_intersect_key($cols, array_flip($allowed)))); // $cols win (parse_status …)
+        } catch (\Throwable $e) {
+            @unlink($targetPath); // review L1: no row = no copy left behind
+            throw $e;
+        }
         return $this->findById($workOrderId, $docId) ?? [];
     }
 
@@ -410,13 +415,33 @@ final class DocumentRepository
     /**
      * Soft-deletes a document (Spec §8 & V-34): keeps file & row archived while excluding it from active counts.
      */
-    public function delete(int $workOrderId, int $docId, ?int $actorId = null, string $reason = ''): void
+    public function delete(int $workOrderId, int $docId, ?int $actorId = null, string $reason = '', string $actorRole = 'system'): void
     {
         $doc = $this->findById($workOrderId, $docId);
         if ($doc === null) {
             return;
         }
+        // review L5: the document and the sections of a split bundle go together (one transaction, or the caller's)
+        $own = !$this->pdo->inTransaction();
+        if ($own) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->softDelete($workOrderId, $docId, $doc, $actorId, $reason, $actorRole);
+            if ($own) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($own && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
 
+    /** @param array<string, mixed> $doc */
+    private function softDelete(int $workOrderId, int $docId, array $doc, ?int $actorId, string $reason, string $actorRole): void
+    {
         $stmt = $this->pdo->prepare("
             UPDATE wo_documents
             SET deleted_at = NOW(),
@@ -430,17 +455,18 @@ final class DocumentRepository
             ':id'            => $docId,
             ':work_order_id' => $workOrderId,
         ]);
-        // batch 30: the sections of a split bundle go with it (soft delete too, same actor, the bundle named in the reason)
+        // batch 30: the sections of a split bundle go with it (soft delete too, same actor, the bundle named in the reason),
+        // one audit row per section (the route writes the bundle's own document.soft_deleted)
         if (self::splitReady($this->pdo)) {
-            $this->pdo->prepare("
-                UPDATE wo_documents SET deleted_at = NOW(), deleted_by = :uid, delete_reason = :reason
-                WHERE parent_doc_id = :id AND work_order_id = :work_order_id AND deleted_at IS NULL
-            ")->execute([
-                ':uid'           => $actorId,
-                ':reason'        => Helpers::strSub('قسم من الحزمة #' . $docId . ' اللي اتحذفت: ' . ($reason !== '' ? $reason : 'حذف ناعم من تبويب المستندات'), 0, 500),
-                ':id'            => $docId,
-                ':work_order_id' => $workOrderId,
-            ]);
+            $kids = $this->pdo->prepare('SELECT * FROM wo_documents WHERE parent_doc_id = :id AND work_order_id = :wo AND deleted_at IS NULL ORDER BY id');
+            $kids->execute([':id' => $docId, ':wo' => $workOrderId]);
+            $kidReason = Helpers::strSub('قسم من الملف «' . (string)$doc['original_name'] . '» اللي اتحذف: ' . ($reason !== '' ? $reason : 'حذف ناعم من تبويب المستندات'), 0, 500);
+            $del = $this->pdo->prepare('UPDATE wo_documents SET deleted_at = NOW(), deleted_by = :uid, delete_reason = :reason WHERE id = :id AND deleted_at IS NULL');
+            $audit = new AuditLogger($this->pdo);
+            foreach ($kids->fetchAll(PDO::FETCH_ASSOC) as $kid) {
+                $del->execute([':uid' => $actorId, ':reason' => $kidReason, ':id' => (int)$kid['id']]);
+                $audit->log($workOrderId, 'document.soft_deleted', $actorId, $actorRole, $kid, ['deleted_at' => date('Y-m-d H:i:s'), 'with_parent' => $docId], $kidReason);
+            }
         }
     }
 

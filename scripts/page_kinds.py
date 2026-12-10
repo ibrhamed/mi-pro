@@ -74,7 +74,8 @@ KEYWORDS = [
     ("warehouse", re.compile(r"تقرير\s*موازت?ن?ة\s*مواد|مواد\s*موازت?ن?ة\s*تقرير"), "تقرير موازنة مواد أمر عمل (المستودع)"),
     ("uds_list", re.compile(r"YSMS[O0]H9|MAT\s*GROUP|موازت?ن?ة\s*المواد|المواد\s*موازت?ن?ة|Material\s*List|Planned\s*Quantity|Actual\s*Quantity", _A),
      "قائمة المواد / موازنة المواد (YSMS0H9)"),
-    ("warehouse", re.compile(r"سلفة|مرتجع"), "كشف المستودع (سلفة / مرتجع)"),
+    # package.py: «المستلم» (and its OCR misreading «المسقلم») is the warehouse statement's receiver column
+    ("warehouse", re.compile(r"سلفة|مرتجع|المستلم|المسقلم"), "كشف المستودع (صرف / سلفة / مرتجع)"),
     # the same report when OCR loses its blue title band: one «TOTAL» row per material code
     ("warehouse", re.compile(r"(?:\bTOTAL\b.*?){3}", re.S), "تقرير موازنة مواد أمر عمل (صفوف TOTAL لكل مادة)"),
     ("form155", re.compile(r"إجراء\s*\(?\s*155|155\s*\)?\s*\(?\s*إجراء|نموذج\s*\(?\s*155|155\s*\)?\s*نموذج"), "نموذج / إجراء 155"),
@@ -90,6 +91,46 @@ KEYWORDS = [
 # A sketch segment label: a decimal length glued to an as-built surface code (OcrService::SKETCH_LABEL_RE, the rule of
 # OcrService::sketchPages — the PHP caller passes it with --label-re; this default is the same text).
 SKETCH_LABEL_RE = r"(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I|A5|N6|NQ)(?![A-Za-z])"
+
+
+# The reading's own signals (scripts/extract_pdf.py writes them into the stored text): its grid rows of the warehouse
+# report («WHGRID|…») and of the SEC material list («MLGRID|…») say what the page is, before any keyword.
+WHGRID_RE = re.compile(r"^WHGRID\|", re.M)
+MLGRID_RE = re.compile(r"^MLGRID\|", re.M)
+# extract_pdf.py's own WH_LOOKS_LIKE (imported, one copy): a warehouse-report page by its words or a «TOTAL <material code>»
+# row; never the SEC «YSMS0H9» material screen. Its strong part (TOTAL + code) is the warehouse; its words alone a hint.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I drops the script folder from sys.path
+from extract_pdf import WH_LOOKS_LIKE  # noqa: E402  (module import has no side effects: its main() is behind __main__)
+WH_TOTAL_CODE = re.compile(r"TOTAL\s*\)?\s*[89S]\S{5,7}", re.I)
+YSMS_RE = re.compile(r"YSMS[0O]H9", re.I)
+# a material row: an SEC material code (8 digits with its leading 0, or the 18-digit form padded with zeros)
+MAT_CODE_ROW = re.compile(r"(?<![\d.])(?:0{10})?0\d{7}(?![\d.])")
+
+
+def reader_signals(text: str, label_rx) -> dict:
+    """What on the page a reader would read: sketch labels, grid rows, warehouse words, material-code rows."""
+    wh = not YSMS_RE.search(text)
+    return {
+        "labels": len(label_rx.findall(text)),
+        "whgrid": bool(WHGRID_RE.search(text)),
+        "mlgrid": bool(MLGRID_RE.search(text)),
+        "wh_total": wh and bool(WH_TOTAL_CODE.search(text)),
+        "wh_words": wh and bool(WH_LOOKS_LIKE.search(text)),
+        "mat_rows": sum(1 for ln in text.splitlines() if MAT_CODE_ROW.search(ln)),
+    }
+
+
+def _reader_hint(sig: dict):
+    """The reader kind a page's signals point to (or None): the generic «form» is never accepted over one of them."""
+    if sig["mlgrid"]:
+        return "uds_list"
+    if sig["whgrid"] or sig["wh_total"] or sig["wh_words"]:
+        return "warehouse"
+    if sig["labels"] > 0:
+        return "sketch"
+    if sig["mat_rows"] >= 2:
+        return "uds_list"
+    return None
 
 
 def _keyword(text: str):
@@ -122,15 +163,27 @@ def classify_page(page, text: str, label_rx) -> dict:
         sat, white = stats
         if white < 0.65 and sat > 10:
             return {"kind": "photos", "confidence": 0.85, "why": f"صورة ملونة ({white:.0%} أبيض)"}
+    sig = reader_signals(text, label_rx)
+    # the reading's own grid rows win over every keyword (review M2)
+    if sig["mlgrid"]:
+        return {"kind": "uds_list", "confidence": 0.9, "why": "صفوف جدول قائمة المواد في القراءة (MLGRID)"}
+    if sig["whgrid"] or sig["wh_total"]:
+        return {"kind": "warehouse", "confidence": 0.9, "why": "صفوف تقرير موازنة المستودع في القراءة (WHGRID / TOTAL + كود)"}
+    labels = sig["labels"]
     hit = _keyword(_head(text))
-    if hit:
-        return {"kind": hit[0], "confidence": 0.9, "why": hit[1] + " (عنوان الصفحة)"}
-    labels = len(label_rx.findall(text))
-    if labels >= 3:
+    where = " (عنوان الصفحة)"
+    if not hit and labels >= 3:
         return {"kind": "sketch", "confidence": 0.9, "why": f"{labels} علامة مقطع كروكي (طول + سطح)"}
-    hit = _keyword(text)
+    if not hit:
+        hit, where = _keyword(text), ""
+    if hit and hit[0] == "form":
+        # the generic «form» is accepted (0.9, no reader) ONLY on a page with nothing a reader reads; else the employee
+        # decides (0.6 = «غير محدد»), the reader kind kept as the suggestion (review M2)
+        hint = _reader_hint(sig)
+        if hint is not None:
+            return {"kind": hint, "confidence": 0.6, "why": hit[1] + where + f" فيها ما يُقرأ ({KIND_LABELS[hint]}) — حدّد النوع"}
     if hit:
-        return {"kind": hit[0], "confidence": 0.9, "why": hit[1]}
+        return {"kind": hit[0], "confidence": 0.9, "why": hit[1] + where}
     if stats is not None and stats[1] > 0.85 and stats[0] < 6:
         return {"kind": "sketch", "confidence": 0.6, "why": "صفحة ممسوحة بلا عناوين مطبوعة — كروكي أو رسم يدوي"}
     return {"kind": "other", "confidence": 0.3, "why": "لا علامة واضحة؛ حدد نوع الصفحة"}
@@ -168,7 +221,9 @@ def accept(pages: list, threshold: float) -> list:
 def sections_of(pages: list) -> list:
     secs = []
     for p in pages:
-        if secs and secs[-1]["kind"] == p["kind"] and secs[-1]["to_page"] == p["page"] - 1:
+        # undecided pages join only when they suggest the same kind (review L7): each section keeps one suggestion
+        if (secs and secs[-1]["kind"] == p["kind"] and secs[-1]["to_page"] == p["page"] - 1
+                and (p["kind"] != "other" or secs[-1]["_pages"][-1].get("suggested_doc_type") == p.get("suggested_doc_type"))):
             s = secs[-1]
             s["to_page"] = p["page"]
             s["confidence"] = min(s["confidence"], p["confidence"])

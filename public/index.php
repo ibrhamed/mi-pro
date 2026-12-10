@@ -3854,12 +3854,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/(kin
         if ($kindRes['ok']) {
             $rulesEngine->evaluate($orderId);
         }
-        Security::flash($kindRes['ok'] ? 'success' : 'error', (string)$kindRes['message']);
+        Security::flash($kindRes['ok'] ? 'success' : 'error', (string)$kindRes['message']
+            . (!$kindRes['ok'] && ($kindRes['tech'] ?? '') !== '' && Helpers::canSeeTech() ? ' (' . $kindRes['tech'] . ')' : ''));
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/documents/' . $m[3]);
     } catch (Throwable $e) {
         error_log('[MI PRO] /orders/' . $orderId . '/documents/' . $docId . '/' . $m[3] . ': ' . get_class($e) . ': ' . $e->getMessage());
-        Security::flash('error', 'ما اتنفذش: ' . $e->getMessage());
+        // review L3: the employee reads a plain sentence; the raw text only for whoever sees the technical details
+        Security::flash('error', 'ما اتنفذش: ' . Helpers::userText($e->getMessage(), 'حصل خطأ، والتفاصيل في سجل النظام.'));
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=documents');
 }
@@ -3872,7 +3874,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/dele
 
     $docBefore = $docRepo->findById($orderId, $docId);
     $delReason = trim((string)($_POST['delete_reason'] ?? 'حذف ناعم من تبويب المستندات'));
-    $docRepo->delete($orderId, $docId, (int)$currentUser['id'], $delReason);
+    $docRepo->delete($orderId, $docId, (int)$currentUser['id'], $delReason, Auth::role());
     $auditLogger->log($orderId, 'document.soft_deleted', (int)$currentUser['id'], Auth::role(), $docBefore, ['deleted_at' => date('Y-m-d H:i:s')], $delReason);
     $rulesEngine->evaluate($orderId);
     Security::flash('success', 'تم أرشفة المستند (حذف ناعم — محفوظ في الأرشيف والعداد يحتسب النشط فقط).');

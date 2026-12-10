@@ -1395,16 +1395,15 @@ final class RulesEngine
     ): array {
         $woType = trim((string)($order['wo_type'] ?? ''));
         $docTypes = array_column($docs, 'doc_type');
-        // batch 30: a section of a split bundle is named by its kind too («صور الموقع», «شهادة مختبر» …): only the section
-        // kinds of migration 087 — the existing types add nothing (their labels never counted here)
-        $sectionKindNames = [];
+        $allDocNames = mb_strtolower(implode(' | ', array_column($docs, 'original_name')), 'UTF-8');
+        // batch 30 (review M3): a document of a section kind ticks ITS checklist item only (self::PRE155_KIND_ITEMS), never
+        // a file-name keyword of another item; the existing types change nothing
+        $kindItems = [];
         foreach ($docs as $d) {
-            $t = (string)($d['doc_type'] ?? '');
-            if (in_array($t, ['warehouse', 'lab_cert', 'permit', 'photos', 'form155', 'checklist'], true)) {
-                $sectionKindNames[] = DocumentRepository::docTypeLabel($t);
+            foreach (self::PRE155_KIND_ITEMS[(string)($d['doc_type'] ?? '')] ?? [] as $item) {
+                $kindItems[$item] = true;
             }
         }
-        $allDocNames = mb_strtolower(implode(' | ', array_merge(array_column($docs, 'original_name'), $sectionKindNames)), 'UTF-8');
 
         $codes = [];
         $hasMvCable = false;
@@ -1475,9 +1474,9 @@ final class RulesEngine
             [16, 'نموذج التفتيش والسلامة (SEC-FORM-21)', true, $hasDocKw(['سلام', 'safety', 'تفتيش', 'inspection']), 'تأكد من عدم وجود بنود «لا» مفتوحة وإكمال التواريخ والأختام'],
             [17, 'برنامج العمل اليومي للاستشاري', true, $hasDocKw(['يومي', 'daily', 'استشاري']), 'مطلوب طوال مدة المشروع وليس يوماً واحداً فقط'],
             [18, 'برنامج العمل اليومي للمقاول', true, $hasDocKw(['يومي', 'daily', 'مقاول']), 'تأكد من تطابق التواريخ والأطوال مع الإنجاز الفعلي'],
-            [19, 'صور كل المراحل والبنود، واللحامات مع التاج', true, $hasDocKw(['صور', 'photo', 'img']), 'أرفق صور الحفر، الدك، اللحامات بالتاج، وإعادة السفلتة'],
+            [19, 'صور كل المراحل والبنود، واللحامات مع التاج', true, $hasDocKw(['صور', 'photo', 'img']) || isset($kindItems[19]), 'أرفق صور الحفر، الدك، اللحامات بالتاج، وإعادة السفلتة'],
             [20, 'تقارير اختبارات كوابل H.T (VLF + PD)', $hasMvCable || $hasMvTests, !($hasMvCable || $hasMvTests) || $hasDocKw(['اختبار', 'vlf', 'pd', 'ht', 'test']), ($hasMvCable || $hasMvTests) ? 'يجب تطابق عدد الشهادات وتقارير PD المطبوعة مع العدد المفوتر' : 'لا ينطبق'],
-            [21, 'شهادة الإنجاز للجودة والمختبر', $hasTrench || $hasLabTests, !($hasTrench || $hasLabTests) || ($hasLabTests && $hasDocKw(['مختبر', 'جود', 'lab', 'quality'])), 'طابق الطول والعمق (0.80م للمتوسط) مع الأزبلت وتوقيع مراقب الجودة'],
+            [21, 'شهادة الإنجاز للجودة والمختبر', $hasTrench || $hasLabTests, !($hasTrench || $hasLabTests) || ($hasLabTests && ($hasDocKw(['مختبر', 'جود', 'lab', 'quality']) || isset($kindItems[21]))), 'طابق الطول والعمق (0.80م للمتوسط) مع الأزبلت وتوقيع مراقب الجودة'],
             [22, 'نموذج الكشط والزفلتة حسب طلب الجهة الخدمية', $hasProtectedMill, !$hasProtectedMill || $hasDocKw(['كشط', 'milling']), $hasProtectedMill ? 'إلزامي لتبرير كشط الشوارع المصانة (2م/4م)!' : 'لا ينطبق'],
             [23, 'إثبات طلب الجهة الخدمية للكشط والزفلتة', $hasProtectedMill, !$hasProtectedMill || $hasDocKw(['أمانة', 'بلدية', 'كشط', 'milling']), $hasProtectedMill ? 'إلزامي لإثبات كشط الشوارع المصانة (2م/4م) بطلب الجهة الخدمية!' : 'لا ينطبق'], // batch 20: no Balady permit wording (L-10)
         ];
@@ -1496,6 +1495,14 @@ final class RulesEngine
         }
         return $out;
     }
+
+    /**
+     * Batch 30 (review M3): the pre-155 checklist item a section kind satisfies — photos → 19 (صور كل المراحل), lab_cert → 21
+     * (شهادة الإنجاز للجودة والمختبر). The other section kinds have no matching item: permit (no permit item; Balady
+     * wording is out of scope), form155 (item 1 follows the approval, not a file), checklist (a pre-commissioning check
+     * list is not SEC-FORM-21 of item 16), warehouse (item 4 counts registered materials, not an attachment).
+     */
+    public const PRE155_KIND_ITEMS = ['photos' => [19], 'lab_cert' => [21]];
 
     /** V-60 (batch 27, owner's guide v2 p1 §1): CP (pulled in an existing duct) at or above this length = a review warning. */
     public const CP_REVIEW_M = 100.0;

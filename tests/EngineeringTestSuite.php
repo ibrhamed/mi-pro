@@ -13719,6 +13719,23 @@ $b30K55 = $b30Kinds($b30Bundle, ['--accept', '0.55', '--texts', $b30Tmp . DIRECT
 assertTrue(is_array($b30K55) && array_column($b30K55['sections'], 'pages') === ['1', '2', '3', '4-5', '6', '7', '8', '9']
     && $b30K55['sections'][3]['doc_type'] === 'lab_cert' && $b30K55['sections'][7]['doc_type'] === 'warehouse',
     'B30-1: --accept 0.55 keeps the 0.6 continuation (lab 4-5); the page text given in --texts is the one classified (p9 «تقرير موازنة مواد» → warehouse) (' . json_encode($b30K55['sections'] ?? null, JSON_UNESCAPED_UNICODE) . ')');
+// B30-1b (review M2 / L7): the reading's grid rows win over keywords; «المستلم» = warehouse; the generic «form» is accepted
+// (0.9) only on a page with nothing a reader reads, else undecided 0.6 with the reader kind suggested; adjacent undecided
+// pages with different suggestions stay separate sections
+file_put_contents($b30Tmp . DIRECTORY_SEPARATOR . 'texts2.json', json_encode([
+    '2' => "شهادة إنجاز\nبدون أرقام", '4' => "استمارة متابعة\nالمستخدم بالموقع", '5' => "استمارة\n25.5AS",
+    '6' => "تصريح أعمال الحفر\nMLGRID|1|08114004|G|M|10|10|0", '7' => "توقيع المستلم",
+    '9' => "نموذج طلب\nWHGRID|08114004|TOTAL|10|8|2|0|CABLE"], JSON_UNESCAPED_UNICODE));
+$b30K2 = $b30Kinds($b30Bundle, ['--texts', $b30Tmp . DIRECTORY_SEPARATOR . 'texts2.json']);
+$b30P2 = array_column($b30K2['pages'] ?? [], null, 'page');
+assertTrue(is_array($b30K2) && $b30P2[2]['kind'] === 'form' && (float)$b30P2[2]['confidence'] === 0.9 && $b30P2[2]['doc_type'] === 'other'
+    && $b30P2[4]['kind'] === 'other' && $b30P2[4]['suggested_kind'] === 'warehouse' && (float)$b30P2[4]['confidence'] === 0.6
+    && $b30P2[5]['kind'] === 'other' && $b30P2[5]['suggested_kind'] === 'sketch' && (float)$b30P2[5]['confidence'] === 0.6
+    && $b30P2[6]['kind'] === 'uds_list' && $b30P2[7]['kind'] === 'warehouse' && $b30P2[9]['kind'] === 'warehouse' && $b30P2[8]['kind'] === 'photos'
+    && array_column($b30K2['sections'], 'pages') === ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+    && array_column($b30K2['sections'], 'suggested_doc_type') === [null, null, null, 'warehouse', 'sketch', null, null, null, null],
+    'B30-1b (M2 / L7): MLGRID beats «تصريح» (materials_list), WHGRID beats «نموذج» (warehouse), «المستلم» = warehouse; «شهادة» with nothing to read = form 0.9; «استمارة» + warehouse words / + a sketch label = undecided 0.6 (suggested warehouse / sketch), and the two stay separate sections ('
+    . json_encode(array_map(static fn(array $p): array => [$p['kind'], $p['suggested_kind'], $p['confidence']], $b30P2), JSON_UNESCAPED_UNICODE) . ')');
 // regression: a vector multi-page drawing = one sketch section (drawing 0.95), split_pdf.py (the page-range label) the same rules
 $b30V = $b30Kinds($b30Vector);
 [$b30SpC, $b30SpO] = $b30Sh([$root . '/scripts/split_pdf.py', $b30Vector]);
@@ -13776,7 +13793,11 @@ assertTrue(is_array($b30P) && $b30P['parse_status'] === 'split' && $b30P['doc_ty
     && preg_match_all('/^--- PAGE \d+/m', $b30Txt3) === 1 && str_contains($b30Txt3, '--- PAGE 1') && preg_match_all('/' . OcrService::SKETCH_LABEL_RE . '/', $b30Txt3) === 5
     && is_array($b30Vd) && $b30Vd['doc_type'] === 'sketch' && $b30Vd['parse_status'] === 'ocr_done'
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30VDoc}")->fetchColumn() === 0
-    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.split'")->fetchColumn() === 1,
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.split'")->fetchColumn() === 1
+    && $b30P['action_required'] === IntakeService::SPLIT_ACTION_REVIEW
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b30A} AND (reason LIKE '%page_kinds%' OR reason LIKE '%migration%')")->fetchColumn() === 0
+    && array_filter(array_merge([$b30P['parse_summary']], array_column($b30Kids, 'parse_summary'), array_column($b30Kids, 'action_required')),
+        static fn($t): bool => preg_match('/page_kinds|migration|\.py\b|Traceback/i', (string)$t) === 1) === [],
     'B30-2: the uploaded bundle → 9 child documents (form155 / materials_list / sketch / lab_cert / other / permit / checklist / photos / other, pages 1..9, «<name> ص<n>.pdf», each its own 1-page PDF and its own reading of its page only), the bundle «split» / other «حزمة اتقسمت لـ 9 أقسام», one audit document.split; the vector drawing stays one sketch document, no child ('
     . json_encode([$b30P['parse_status'] ?? null, array_column($b30Kids, 'doc_type'), $b30KidOcr, $b30Vd['doc_type'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
 // readers: never the bundle, only the reader kinds
@@ -13798,6 +13819,12 @@ $b30K4 = $b30Docs->findById($b30A, $b30KidId[4]);
 $b30Ev = $pdo->query("SELECT before_json, after_json, actor_id FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.kind_changed' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
 $b30EvB = json_decode((string)($b30Ev[0]['before_json'] ?? ''), true);
 $b30EvA = json_decode((string)($b30Ev[0]['after_json'] ?? ''), true);
+$b30ArMid = (string)$b30Docs->findById($b30A, $b30Parent)['action_required'];
+$b30Ch3 = $b30Intake->changeSectionKind($b30A, $b30KidId[8], 'other', $b30Admin, 'admin');
+$b30ArEnd = (string)$b30Docs->findById($b30A, $b30Parent)['action_required'];
+assertTrue($b30ArMid === IntakeService::SPLIT_ACTION_REVIEW && $b30Ch3['ok'] && $b30ArEnd === IntakeService::SPLIT_ACTION_DONE
+    && DocumentRepository::sectionKindLabel($b30Docs->findById($b30A, $b30KidId[8])) === DocumentRepository::DOC_TYPES['other'],
+    'B30-3 (M2): the bundle says «' . IntakeService::SPLIT_ACTION_REVIEW . '» while a section is undecided, and «' . IntakeService::SPLIT_ACTION_DONE . '» once the employee decided the last one (' . json_encode([$b30ArMid, $b30ArEnd], JSON_UNESCAPED_UNICODE) . ')');
 $b30NoParent = $b30Intake->changeSectionKind($b30A, $b30Parent, 'sketch', $b30Admin, 'admin');
 $b30NoKind = $b30Intake->changeSectionKind($b30A, $b30KidId[0], 'sap_excel', $b30Admin, 'admin');
 assertTrue($b30Ch['ok'] && $b30Ch2['ok'] && is_array($b30K4) && $b30K4['doc_type'] === 'lab_cert' && (float)$b30K4['kind_confidence'] === 1.0
@@ -13836,8 +13863,9 @@ assertTrue(!in_array($b30Parent, $b30Cand0, true) && !$b30Re0['ok'] && in_array(
 // the bundle deleted → its sections go with it (soft)
 $b30Docs->delete($b30A, $b30Parent, $b30Admin, 'اختبار B30');
 assertTrue((int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30Parent} AND deleted_at IS NULL")->fetchColumn() === 0
-    && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30Parent} AND deleted_at IS NOT NULL")->fetchColumn() === 18,
-    'B30-4: deleting the bundle soft-deletes its sections (kept, deleted_at set)');
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30Parent} AND deleted_at IS NOT NULL")->fetchColumn() === 18
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b30A} AND event_type = 'document.soft_deleted' AND JSON_EXTRACT(after_json, '$.with_parent') = {$b30Parent}")->fetchColumn() === 9,
+    'B30-4 (L5): deleting the bundle soft-deletes its 9 active sections (kept, deleted_at set) with one audit row each, in one transaction');
 
 // B30-5: the documents tab nests the sections (Arabic kinds; confidence / reason only in «تفاصيل فنية»); readiness slots
 $b30Tab = (string)file_get_contents($root . '/templates/orders/tabs/documents.php');
@@ -13846,6 +13874,26 @@ assertTrue(str_contains($b30Tab, 'DocumentRepository::sectionKindLabel($doc)') &
     && DocumentRepository::DOC_TYPES['warehouse'] === 'بيان المستودع' && DocumentRepository::DOC_TYPES['checklist'] === 'قائمة فحص / تدقيق'
     && DocumentRepository::READER_KINDS === ['sketch', 'materials_list', 'warehouse', 'lab_cert'] && DocumentRepository::KIND_ACCEPT === 0.70,
     'B30-5: the documents tab lists the sections under the bundle by Arabic kind name, «حدّد النوع» / «أعد التقسيم» forms, confidence and reason inside «تفاصيل فنية» only');
+
+// B30-5b (review M3): a section kind ticks only its own pre-155 item (photos → 19, lab_cert → 21), never item 2 «نموذج
+// استلام موقع العمل» through the words of its Arabic label; an uploaded document is checked by its name as before
+$b30Chk = static fn(array $docs, array $boq = [], array $tr = []): array => array_column(RulesEngine::buildPre155Checklist(['wo_type' => '430', 'status' => 'review'], $docs, $boq, $tr, []), 'ready', 'num');
+$b30Photo = $b30Chk([['doc_type' => 'photos', 'original_name' => 'x ص8.pdf', 'parent_doc_id' => 1]]);
+$b30Lab = $b30Chk([['doc_type' => 'lab_cert', 'original_name' => 'x ص4.pdf', 'parent_doc_id' => 1]], [['item_code' => '307010001']], [['street_layer' => 'ترابي']]);
+$b30None = $b30Chk([['doc_type' => 'other', 'original_name' => 'x ص4.pdf', 'parent_doc_id' => 1]], [['item_code' => '307010001']], [['street_layer' => 'ترابي']]);
+$b30Named = $b30Chk([['doc_type' => 'other', 'original_name' => 'صور استلام الموقع.pdf']]);
+assertTrue($b30Photo[2] === false && $b30Photo[19] === true && $b30Lab[21] === true && $b30None[21] === false && $b30None[19] === false
+    && $b30Named[2] === true && $b30Named[19] === true && RulesEngine::PRE155_KIND_ITEMS === ['photos' => [19], 'lab_cert' => [21]],
+    'B30-5b (M3): a photos section ticks item 19 and NOT item 2; a lab_cert section ticks item 21; an «other» section ticks neither; a file named «صور استلام الموقع» ticks 2 and 19 as before');
+// B30-5c (review M4): the «بيان المستودع» upload slot takes a section only of kind warehouse; an uploaded «other» file as before
+$b30Wh = \MiPro\ApproveFlowService::SLOTS['warehouse'];
+$b30Slot = static fn(array $d): int => count(\MiPro\ApproveFlowService::slotDocs($b30Wh, [$d]));
+assertTrue($b30Slot(['doc_type' => 'other', 'parent_doc_id' => 7, 'parse_status' => 'ocr_done']) === 0
+    && $b30Slot(['doc_type' => 'warehouse', 'parent_doc_id' => 7, 'parse_status' => 'ocr_done']) === 1
+    && $b30Slot(['doc_type' => 'other', 'parent_doc_id' => null, 'parse_status' => 'pending']) === 1
+    && $b30Slot(['doc_type' => 'other', 'parent_doc_id' => null, 'parse_status' => 'split']) === 0
+    && count(\MiPro\ApproveFlowService::slotDocs(\MiPro\ApproveFlowService::SLOTS['asbuilt'], [['doc_type' => 'sketch', 'parent_doc_id' => 7, 'parse_status' => 'ocr_done']])) === 1,
+    'B30-5c (M4): an «other» section never fills «بيان المستودع»; a warehouse section does; an uploaded «other» file fills it as before; the split bundle fills nothing; a sketch section fills As-Built');
 
 // B30-6 (B «ليه مفيش بنود»): no-cable trench rows → the cables line + the excavation table link; no rows → the sketch line;
 // an order with lines → nothing; plain Arabic, no rule code in any text

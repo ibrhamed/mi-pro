@@ -25,3 +25,5 @@ docs/reviewer/wa_sahly_teams_chat_copy.txt
 
 # G-2 (scripts/g2_compare.ps1): the pending steps re-run on the throw-away mipro_test_g2_<pid> write their reports here - never commit
 docs/reports/*mipro_test_g2*
+# batch 30 (review L8): Python bytecode of the scripts/ helpers run by hand (the app runs them with -B)
+scripts/__pycache__/

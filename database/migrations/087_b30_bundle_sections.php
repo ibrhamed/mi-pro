@@ -94,15 +94,22 @@ $missingStatus = array_values(array_diff(M087_STATUSES, $statusValues));
 $typeCol = $colDef('doc_type');
 $statusCol = $colDef('parse_status');
 $enumSql = static fn(array $vals): string => 'ENUM(' . implode(',', array_map(static fn(string $v): string => $pdo->quote($v), $vals)) . ')';
+// review L6: a MODIFY restates the column whole — its collation and comment are carried over (never reset to the defaults)
+$keep = static function (?array $col) use ($pdo): string {
+    $coll = (string)($col['Collation'] ?? '');
+    $out = $coll !== '' ? ' CHARACTER SET ' . explode('_', $coll)[0] . ' COLLATE ' . $coll : '';
+    return $out;
+};
+$comment = static fn(?array $col): string => (string)($col['Comment'] ?? '') !== '' ? ' COMMENT ' . $pdo->quote((string)$col['Comment']) : '';
 if ($missingTypes !== []) {
     $plan[] = ['what' => 'doc_type + ' . implode(', ', $missingTypes),
-        'sql' => 'ALTER TABLE wo_documents MODIFY COLUMN doc_type ' . $enumSql(array_merge($typeValues, $missingTypes))
-            . ' NOT NULL DEFAULT ' . $pdo->quote((string)($typeCol['Default'] ?? 'other'))];
+        'sql' => 'ALTER TABLE wo_documents MODIFY COLUMN doc_type ' . $enumSql(array_merge($typeValues, $missingTypes)) . $keep($typeCol)
+            . ' NOT NULL DEFAULT ' . $pdo->quote((string)($typeCol['Default'] ?? 'other')) . $comment($typeCol)];
 }
 if ($missingStatus !== []) {
     $plan[] = ['what' => 'parse_status + ' . implode(', ', $missingStatus),
-        'sql' => 'ALTER TABLE wo_documents MODIFY COLUMN parse_status ' . $enumSql(array_merge($statusValues, $missingStatus))
-            . ' NOT NULL DEFAULT ' . $pdo->quote((string)($statusCol['Default'] ?? 'pending'))];
+        'sql' => 'ALTER TABLE wo_documents MODIFY COLUMN parse_status ' . $enumSql(array_merge($statusValues, $missingStatus)) . $keep($statusCol)
+            . ' NOT NULL DEFAULT ' . $pdo->quote((string)($statusCol['Default'] ?? 'pending')) . $comment($statusCol)];
 }
 $after = 'action_required';
 foreach (M087_COLUMNS as $col => $def) {
@@ -121,7 +128,17 @@ $changed = 0;
 if (!$dryRun && $plan !== []) {
     try {
         foreach ($plan as $p) {
-            $pdo->exec($p['sql']); // DDL: implicit commit, one statement each
+            // DDL: implicit commit, one statement each. Review L6: ALGORITHM=INSTANT where MySQL 8.4 allows it (an ENUM
+            // append, an added NULL column), else the server's own choice
+            if (str_starts_with($p['sql'], 'ALTER TABLE')) {
+                try {
+                    $pdo->exec($p['sql'] . ', ALGORITHM=INSTANT');
+                } catch (PDOException $e) {
+                    $pdo->exec($p['sql']);
+                }
+            } else {
+                $pdo->exec($p['sql']);
+            }
             $changed++;
         }
         $afterSig = [$docsSig(), $ordersSig()];
