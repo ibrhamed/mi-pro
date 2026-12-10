@@ -39,8 +39,14 @@ final class RowArchive
         'wo_site_answers' => 'wo_site_answers_archive',
     ];
 
+    /** b21 (migration 076): a joint box «مربع اللحام» (wo_trench_boxes, migration 074) removed from the frame is archived. */
+    public const BOX_TABLES = [
+        'wo_trench_boxes' => 'wo_trench_boxes_archive',
+    ];
+
     /** Key columns copied out of the row into each archive table (queryable): archive table => column => DDL type. */
     private const KEY_COLUMNS = [
+        'wo_trench_boxes_archive'  => ['box_type' => 'VARCHAR(4) NULL', 'source_ref' => 'VARCHAR(500) NULL'],
         'wo_boq_items_archive'     => ['item_code' => 'VARCHAR(40) NULL', 'quantity' => 'DECIMAL(14,3) NULL'],
         'wo_trench_rows_archive'   => ['length_m' => 'DECIMAL(12,2) NULL'],
         'wo_materials_archive'     => ['material_code' => 'VARCHAR(60) NULL', 'net_qty' => 'DECIMAL(14,3) NULL'],
@@ -55,7 +61,7 @@ final class RowArchive
     /** Archive table of `$sourceTable` (TABLES or MANUAL_INPUT_TABLES), or null when it has none (whitelist). */
     public static function archiveTableOf(string $sourceTable): ?string
     {
-        return self::TABLES[$sourceTable] ?? self::MANUAL_INPUT_TABLES[$sourceTable] ?? self::ANSWER_TABLES[$sourceTable] ?? null;
+        return self::TABLES[$sourceTable] ?? self::MANUAL_INPUT_TABLES[$sourceTable] ?? self::ANSWER_TABLES[$sourceTable] ?? self::BOX_TABLES[$sourceTable] ?? null;
     }
 
     /**
@@ -113,7 +119,7 @@ final class RowArchive
     {
         if (!$this->isReady($sourceTable)) {
             $archive = self::archiveTableOf($sourceTable) ?? $sourceTable . '_archive';
-            $migration = isset(self::MANUAL_INPUT_TABLES[$sourceTable]) ? '017' : '011';
+            $migration = isset(self::MANUAL_INPUT_TABLES[$sourceTable]) ? '017' : (isset(self::BOX_TABLES[$sourceTable]) ? '076' : '011');
             throw new RuntimeException("جدول الأرشيف {$archive} مش موجود (طبّق migration {$migration} الأول): الصف ما اتمسحش، لأن المسح من غير أرشفة ممنوع.");
         }
     }

@@ -2557,6 +2557,89 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routeP
     Helpers::redirect($back);
 }
 
+// b21: the joint boxes «مربع اللحام» (wo_trench_boxes, migration 074; the official 2021 model rows 33–37) are entered in
+// the excavation frame: op = add / edit / archive (archive = RowArchive → wo_trench_boxes_archive, migration 076, never a
+// delete). Same checks as /trench/save: orders.edit, CSRF, the preview guard, the approved lock inside the transaction
+// (order row FOR UPDATE); a box needs its source (source_ref), no default box. The BOQ is recalculated the same way as
+// after a trench-row edit: when the engine's trench lines were already generated (TrenchCalcEngine::accumulateBoxes).
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/box$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $back = '/orders/' . $orderId . '?tab=quantities';
+    $requirePostCsrf($back);
+    $op = (string)($_POST['op'] ?? '');
+    $boxId = (int)($_POST['box_id'] ?? 0);
+    if (!in_array($op, ['add', 'edit', 'archive'], true) || ($op !== 'add' && $boxId <= 0)) {
+        Security::flash('error', 'طلب مربع اللحام مش مفهوم — ما اتغيرش حاجة.');
+        Helpers::redirect($back);
+    }
+    $boxInput = array_intersect_key($_POST, TrenchCalcEngine::BOX_FIELDS);
+    try {
+        [$boxRes, $generated] = $guardedBoqAction('trench.box', $orderId, $back, static function () use ($pdo, $trenchCalc, $rulesEngine, $auditLogger, $orderId, $op, $boxId, $boxInput, $uiDeleteReason, $currentUser): array {
+            $st = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
+            $st->execute([':id' => $orderId]);
+            $status = $st->fetchColumn();
+            if ($status === false) {
+                throw new RuntimeException('أمر العمل مش موجود.');
+            }
+            if ((string)$status === 'approved') {
+                throw new RuntimeException(TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+            }
+            $before = null;
+            $after = null;
+            $reason = 'فريم الحفريات: مربع اللحام';
+            if ($op === 'add') {
+                $newId = $trenchCalc->addTrenchBox($orderId, $boxInput);
+                $after = ['id' => $newId] + TrenchCalcEngine::normalizeBox($boxInput);
+                $reason .= ' اتضاف';
+            } elseif ($op === 'edit') {
+                $res = $trenchCalc->updateTrenchBox($orderId, $boxId, $boxInput);
+                if ($res['after'] === []) {
+                    return [null, null];
+                }
+                $before = ['id' => $boxId] + $res['before'];
+                $after = ['id' => $boxId] + $res['after'];
+                $reason .= ' اتعدّل';
+            } else {
+                $reason = $uiDeleteReason();
+                $row = $trenchCalc->archiveTrenchBox($orderId, $boxId, $reason, (int)$currentUser['id']);
+                if ($row === null) {
+                    throw new RuntimeException('مربع اللحام مش موجود على الأمر ده (ممكن يكون اتأرشف قبل كده).');
+                }
+                $before = $row;
+                $after = ['archived_to' => 'wo_trench_boxes_archive', 'original_id' => $boxId];
+            }
+            $generated = null;
+            $has = $pdo->prepare('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id AND source_ref LIKE :ref');
+            $has->execute([':id' => $orderId, ':ref' => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%']);
+            if ((int)$has->fetchColumn() > 0) {
+                $generated = (int)$trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id'])['generated'];
+                $rulesEngine->evaluate($orderId);
+            }
+            $auditLogger->log($orderId, $op === 'archive' ? 'data.row_archived' : TrenchCalcEngine::BOX_AUDIT_EVENT, $currentUser['id'], Auth::role(),
+                $before, ['op' => $op, 'table' => 'wo_trench_boxes'] + ($after ?? []), $reason);
+            return [$op, $generated];
+        }, ['on_noop' => static function () use ($back): void {
+            Security::flash('success', 'مفيش خانة اتغيرت في مربع اللحام.');
+            Helpers::redirect($back);
+        }]);
+        $what = ['add' => 'اتضاف مربع اللحام', 'edit' => 'اتحفظ تعديل مربع اللحام', 'archive' => 'اتأرشف مربع اللحام (مش اتمسح نهائياً)'];
+        Security::flash('success', $boxRes === null ? 'مفيش خانة اتغيرت في مربع اللحام.'
+            : $what[$boxRes] . ($generated === null ? '. اضغط «احسب المقايسة بقواعد العقد» لتحديث بيان الأعمال.' : " واتعاد حساب المقايسة ({$generated} بند من صفوف الحفر)."));
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $flashDbError($e, 'orders/trench/box', 'ما اتحفظش مربع اللحام (ولا حاجة اتغيرت): ');
+    } catch (InvalidArgumentException | RuntimeException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        Security::flash('error', $e->getMessage() . ' — ما اتحفظش حاجة.');
+    }
+    Helpers::redirect($back);
+}
+
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/calculate$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
@@ -3779,6 +3862,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'trenchRows'            => $trenchRows,
         'trenchEdited'          => $trenchCalc->userEditedFields($orderId),
         'trenchCurbs'           => $trenchCalc->hasCurbsColumn(), // migration 045: the frame's «بردورات» cell
+        'trenchBoxes'           => $trenchCalc->listTrenchBoxes($orderId), // b21: the joint boxes «مربع اللحام» (migration 074)
         'siteAnswers'           => $siteAnswers,
         'siteQuestionsCatalog'  => $siteQuestionsCatalog,
         'pendingProposals'      => $pendingProposals,

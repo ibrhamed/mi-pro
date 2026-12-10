@@ -17,6 +17,9 @@ use MiPro\TrenchCalcEngine;
  * @var array<int, array<string, mixed>> $trenchRows
  * @var array<int, array<string, mixed>> $boqItems the order's BOQ — read only, for the micro-trench lengths (301020001/2)
  * @var bool $rn061PrintMode
+ * @var list<array<string, mixed>> $trenchBoxes b21: the order's joint boxes (wo_trench_boxes), printed under the trench rows
+ * @var array{boxes: list<array<string, mixed>>, items: array<string, array{rows:float, boxes:float, total:float}>}|null $boxBreakdown
+ *      b21: TrenchCalcEngine::boxBreakdown — the box cells (depth, K × M) and «rows + boxes = total» per item
  */
 $trenchRows     = $trenchRows ?? [];
 $rn061PrintMode = (bool)($rn061PrintMode ?? false);
@@ -49,6 +52,9 @@ $excavRawCount = count($excavRawList);
 $excavSumLen = TrenchCalcEngine::formTotals($excavGroups)['length_m']; // review of batch 2: the engine sums
 $excavRowShown = count($excavMergedList);
 $excavMicro = TrenchCalcEngine::microTrenchLengths($boqItems ?? []);
+$excavBoxes = $boxBreakdown['boxes'] ?? array_values($trenchBoxes ?? []);
+$excavBoxItems = $boxBreakdown['items'] ?? [];
+$excavN = static fn(mixed $v): string => rtrim(rtrim(number_format((float)$v, 2, '.', ''), '0'), '.');
 ?>
 <?php if (!$rn061PrintMode && $excavRawCount > $excavRowShown): ?>
     <div class="no-print" style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem; padding:0.45rem 0.7rem; background:#F8FAFC; border:1px solid #CBD5E1; border-bottom:0; font-size:0.8rem;">
@@ -179,9 +185,48 @@ $excavMicro = TrenchCalcEngine::microTrenchLengths($boqItems ?? []);
                 <td colspan="2">أبعاد الشارع المصان</td>
                 <td colspan="2">الإجمالي للشارع المصان</td>
             </tr>
-            <tr>
-                <td colspan="12" class="form-hint" style="padding:0.55rem;">— لا توجد بيانات مربع لحام مسجّلة —</td>
-            </tr>
+            <?php foreach ($excavBoxes as $bx): ?>
+                <?php
+                $bxK = (float)($bx['paved_width'] ?? 0);
+                $bxM = (float)($bx['paved_length'] ?? 0);
+                ?>
+                <tr class="rn061-excav-box-row">
+                    <td><?= Security::e((string)$bx['street_layer']) ?></td>
+                    <td><?= Security::e((string)$bx['soil_type']) ?></td>
+                    <td class="num"><?= Security::e((string)$bx['box_type']) ?></td>
+                    <td class="num"><?= Security::e(number_format((float)($bx['depth'] ?? TrenchCalcEngine::boxDepth((string)$bx['box_type'])), 2)) ?></td>
+                    <td class="num"><?= Security::e($excavN($bx['width_m'])) ?></td>
+                    <td class="num"><?= Security::e($excavN($bx['length_m'])) ?></td>
+                    <td colspan="2" class="num" dir="ltr"><?= Security::e($excavN($bx['width_m']) . ' × ' . $excavN($bx['length_m'])) ?></td>
+                    <td colspan="2" class="num" dir="ltr"><?= $bxK > 0 || $bxM > 0 ? Security::e($excavN($bxK) . ' × ' . $excavN($bxM)) : '' ?></td>
+                    <td colspan="2" class="num"><?= isset($bx['paved_total']) && (float)$bx['paved_total'] > 0 ? Security::e(number_format((float)$bx['paved_total'], 2)) : '' ?></td>
+                </tr>
+                <?php if (trim((string)($bx['source_ref'] ?? '')) !== ''): ?>
+                    <tr class="rn061-excav-box-src"><td colspan="12" class="form-hint">المصدر: <?= Security::e((string)$bx['source_ref']) ?></td></tr>
+                <?php endif; ?>
+            <?php endforeach; ?>
+            <?php if ($excavBoxes === []): ?>
+                <tr>
+                    <td colspan="12" class="form-hint" style="padding:0.55rem;">— لا توجد بيانات مربع لحام مسجّلة —</td>
+                </tr>
+            <?php endif; ?>
+            <?php if ($excavBoxItems !== []): ?>
+                <!-- b21: the items the boxes add to — the quantity of the order = the trench rows + the boxes (engine figures) -->
+                <tr class="rn061-excav-subhead">
+                    <td colspan="3">البند (من صفوف الحفر + مربع اللحام)</td>
+                    <td colspan="3">من صفوف الحفر</td>
+                    <td colspan="3">من مربع اللحام</td>
+                    <td colspan="3">الإجمالي</td>
+                </tr>
+                <?php foreach ($excavBoxItems as $exCode => $exQ): ?>
+                    <tr class="rn061-excav-box-item">
+                        <td colspan="3" class="num"><?= Security::e((string)$exCode) ?></td>
+                        <td colspan="3" class="num"><?= Security::e(number_format((float)$exQ['rows'], 2)) ?></td>
+                        <td colspan="3" class="num"><?= Security::e(number_format((float)$exQ['boxes'], 2)) ?></td>
+                        <td colspan="3" class="num"><strong><?= Security::e(number_format((float)$exQ['total'], 2)) ?></strong></td>
+                    </tr>
+                <?php endforeach; ?>
+            <?php endif; ?>
         </tbody>
     </table>
 </div>

@@ -115,6 +115,10 @@ final class OrderExportController
                 'boqItems'   => $printBoq,
                 'materials'  => SmartSuggestionEngine::withMaterialExec($excelParser->listMaterials($orderId), $printBoq, (string)($order['wo_type'] ?? ''), $matLinks, (int)($order['price_year'] ?? 2026)),
                 'trenchRows' => $trenchCalc->listTrenchRows($orderId),
+                // b21: the joint boxes under the trench rows, and the items they add to split «rows + boxes = total» (the
+                // engine's own accumulate / accumulateBoxes — 306010004 of #173 = 21,752.10 + 21.25 = 21,773.35)
+                'trenchBoxes'  => $trenchCalc->listTrenchBoxes($orderId),
+                'boxBreakdown' => TrenchCalcEngine::boxBreakdown($trenchCalc->listTrenchRows($orderId), $trenchCalc->listTrenchBoxes($orderId), \MiPro\CatalogRepository::detectPriceYear($order)),
                 'sapMatched' => SmartSuggestionEngine::withMaterialExec($sapRepo?->listByWoNumber((string)$order['wo_number']) ?? [], $printBoq, (string)($order['wo_type'] ?? ''), $matLinks, (int)($order['price_year'] ?? 2026)),
                 // owner 2026-12-09: the final print has PLANNED (UDS) + EXEC; «كمية المستودع» only when the tab's toggle is on
                 'showIssued' => ($_GET['issued'] ?? '') === '1',
