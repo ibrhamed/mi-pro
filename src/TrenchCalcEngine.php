@@ -819,10 +819,51 @@ final class TrenchCalcEngine
     /** The milling width the owner decided for a «مصان» segment with no width mark (HORUS DEFAULT_WIDTH, OR-32) — report only. */
     public const OWNER_DEFAULT_PROTECTED_WIDTH = 2.0;
 
+    /**
+     * Review M-C: an owner's document that names the class per segment (a «طبقة الشارع» column with «إسفلتي مصان» + its
+     * paved width, or «إسفلتي رئيسي / فرعي») is a known class, the same as the user's choice. A row loaded from such a
+     * document carries this prefix in its source_ref («owner_doc:<document>:<page>:<row>»), so a later step can load the
+     * class per segment and the engine reads it back; nothing is loaded by this change (74 is its own step after 17b).
+     */
+    public const STREET_CLASS_SOURCE_OWNER_DOC = 'owner_doc:';
+
     /** True when the row is an asphalt segment whose street class has no source yet (M-C). */
     public static function streetClassPending(array $row): bool
     {
-        return (string)($row['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && str_contains((string)($row['notes'] ?? ''), self::STREET_CLASS_PENDING);
+        return (string)($row['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && str_contains((string)($row['notes'] ?? ''), self::STREET_CLASS_PENDING)
+            && self::streetClassSource($row) === 'pending';
+    }
+
+    /**
+     * Where an asphalt segment's class comes from (M-C): owner_doc (source_ref «owner_doc:…»), user (chosen in the
+     * frame), drawing_note (an explicit class note on the drawing), drawing_width (a «N M» paved-width mark = مصان),
+     * pending (none of these — no milling, D-18), or '' for a row that is not asphalt main / sub / مصان.
+     */
+    public static function streetClassSource(array $row): string
+    {
+        $layer = (string)($row['street_layer'] ?? '');
+        if (!in_array($layer, ['إسفلتي مصان', 'إسفلتي رئيسي / فرعي'], true)) {
+            return '';
+        }
+        $notes = (string)($row['notes'] ?? '');
+        return match (true) {
+            str_starts_with((string)($row['source_ref'] ?? ''), self::STREET_CLASS_SOURCE_OWNER_DOC) => 'owner_doc',
+            str_contains($notes, '[نوع الشارع: اختيار المستخدم]') => 'user',
+            str_contains($notes, self::STREET_CLASS_PENDING) => 'pending',
+            str_contains($notes, 'رئيسي/فرعي من ملاحظة على الرسم') => 'drawing_note',
+            $layer === 'إسفلتي مصان' && (float)($row['protected_width'] ?? 0) > 0 => 'drawing_width',
+            default => 'row',
+        };
+    }
+
+    /**
+     * R-07 milling of a «مصان» segment = max(0, paved width − trench width) × length (coordinator 2026-12-10, from order 74's
+     * final submitted file, p1 table): a trench wider than the paved width (e.g. 7 MV cables = 2.1 m or 8 = 2.4 m against
+     * 2 m) mills 0 — never a negative quantity.
+     */
+    public static function protectedMilling(float $pavedWidth, float $trenchWidth, float $length): float
+    {
+        return round(max(0.0, $pavedWidth - $trenchWidth) * $length, 2);
     }
 
     public static function isAutoExtracted(array $row): bool
@@ -1933,8 +1974,8 @@ final class TrenchCalcEngine
                 if ($isMain && $trenchWidth < 1.0) {
                     $mainMill = round((1.0 - $trenchWidth) * $len, 2);
                     $push($tid, '306010004', $mainMill, 'R-07', "R-07 · صف {$rowNum}: كشط رئيسي/فرعي (1 − {$trenchWidth}) × {$len} = {$mainMill} م2");
-                } elseif ($isProtected && $pWidth > 1.0 && $pWidth > $trenchWidth) {
-                    $protMill = round(($pWidth - $trenchWidth) * $len, 2);
+                } elseif ($isProtected && $pWidth > 1.0 && self::protectedMilling($pWidth, $trenchWidth, $len) > 0) {
+                    $protMill = self::protectedMilling($pWidth, $trenchWidth, $len);
                     $millCode = $priceYear === 2021 ? '306010004' : '306010005';
                     $push($tid, $millCode, $protMill, 'R-07', "R-07 · صف {$rowNum}: كشط مصان ({$pWidth} − {$trenchWidth}) × {$len} = {$protMill} م2");
                 }
