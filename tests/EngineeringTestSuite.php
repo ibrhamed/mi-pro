@@ -2515,7 +2515,10 @@ $al74Total = isset($alCarve['252065378']) ? round((float)$pdo->query('SELECT con
 // data.recalc_all): it no longer needs a reason - the gate must now find it IN SYNC (no plan difference) at the
 // total batch 1 left, 2,146,587.40 (RN-059 §1 carve-out / RN-050).
 $al173Total = isset($alCarve['252107706']) ? round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252107706'])->fetchColumn(), 2) : null;
-$al173Synced = isset($alCarve['252107706']) && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $al173Total === 2146587.40;
+// Phase 1 (migration 072, decisions D1–D4): #173 derived again by the fixed engine — 44,572.00 (no cable source: the trench
+// lines archived, S-01 from the material cards, lab / VLF lines out of the totals); before 072 the batch-1 figure
+$al173Want = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_072'")->fetchColumn() > 0 ? 44572.00 : 2146587.40;
+$al173Synced = isset($alCarve['252107706']) && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $al173Total === $al173Want;
 // --- HIGH 1 (pure): 2021 code 306010004 resolves to two catalog rows with different prices; 2026 codes are unique.
 // Migration 037 corrected row 423's price_2021 (112 → 86 = PriceList212 record 412), so the real catalog no longer has
 // this conflict: the suite re-creates it on the clone (row 423 back to its pre-037 112) to keep testing the gate, and
@@ -2592,7 +2595,7 @@ assertTrue($alRun1['code'] === 4 && $alPlanSum > 50000
     && !str_contains($alRep1, '2026555565') && !str_contains($alRep1, '2026555566')
     && str_contains($alCatSec, '`306010004` (2021)') && str_contains($alCatSec, '422: 306010004') && str_contains($alCatSec, '423: 306010005')
     && str_contains($alRun1['out'], 'gate_50k=FAIL(') && str_contains($alRun1['out'], 'gate_catalog=FAIL(') && $alSig0 === $alSig1,
-    'HIGH 1 / RN-059 §1 / M2: dry-run exit 4 — 2026555561 needs a reason (±30%), 2026555562 (+' . round($alPlanSum) . ' SAR, < 30 %) the 50,000 SAR gate, 2026555563 the catalog-conflict gate (306010004 → 422 / 423); the order with trench rows older than git is listed «مستثناة (RN-059 §1)» and only re-evaluated; the wo_versions / certified orders are out of scope; 252107706 needs no reason after batch 1 (in sync at ' . json_encode($al173Total) . ' = 2,146,587.40); nothing persists (' . json_encode([$alRun1['code'], $alNeed], JSON_UNESCAPED_UNICODE) . ')');
+    'HIGH 1 / RN-059 §1 / M2: dry-run exit 4 — 2026555561 needs a reason (±30%), 2026555562 (+' . round($alPlanSum) . ' SAR, < 30 %) the 50,000 SAR gate, 2026555563 the catalog-conflict gate (306010004 → 422 / 423); the order with trench rows older than git is listed «مستثناة (RN-059 §1)» and only re-evaluated; the wo_versions / certified orders are out of scope; 252107706 needs no reason after batch 1 (in sync at ' . json_encode($al173Total) . ' = ' . json_encode($al173Want) . '); nothing persists (' . json_encode([$alRun1['code'], $alNeed], JSON_UNESCAPED_UNICODE) . ')');
 
 // --apply on the test DB without reasons: the money gate fails (rolled back), the rules re-evaluation is committed (M4)
 $alRun2 = $akCli('scripts/recalc_all.php', ['--apply', '--db=' . MIPRO_TEST_DB, '--label=al_apply1', '--report-dir=' . $alTmp]);
@@ -5309,7 +5312,9 @@ $suggL = OcrService::suggestTrenchRows($parsedL['items']);
 assertTrue($suggL['sp_count'] === 3, 'Deep parser counted SP-1 + 2-sp = 3 splice joints (got ' . $suggL['sp_count'] . ')');
 assertTrue(count($suggL['rows']) === 3, 'Deep parser suggested 3 trench rows (AS, NG, T)');
 $asRow = $suggL['rows'][0];
-assertTrue($asRow['street_layer'] === 'إسفلتي مصان' && (int)$asRow['mv_cables'] === 6 && (int)$asRow['lv_cables'] === 2 && abs((float)$asRow['protected_width'] - 4.0) < 0.01 && (int)$asRow['use_paver'] === 1, 'Deep AutoCAD parser mapped 9X6P/6X2P/4M to protected asphalt with paver');
+// decision D2 (2026-12-10): «9X6P / 6X2P» are crossing PIPES, never cables — no voltage / count from them (a site question)
+assertTrue($asRow['street_layer'] === 'إسفلتي مصان' && (int)$asRow['mv_cables'] === 0 && (int)$asRow['lv_cables'] === 0 && abs((float)$asRow['protected_width'] - 4.0) < 0.01 && (int)$asRow['use_paver'] === 1
+    && str_contains((string)$asRow['notes'], 'سؤال للموقع'), 'Deep AutoCAD parser mapped 4M to protected asphalt with paver; 9X6P/6X2P are pipes, not cables (D2: 0 / 0 + site question)');
 
 // Render a real synthetic PNG image via GD and verify offline Tesseract/WinRT OCR extracts WO & AS length
 $tmpPng = tempnam(sys_get_temp_dir(), 'mipro_ocr_') . '.png';
@@ -6820,7 +6825,8 @@ $beCalc = static fn(int $wo): callable => static fn() => $beTrench->calculateAnd
 //     human; 172 and every table are exactly as before, no transaction left open, the token is stored
 $be1Sums = $beSums();
 $be1Snap = $beGuard->snapshot(172);
-$be1Rows = OcrService::suggestTrenchRows([['code' => 'NG', 'qty' => '7971', 'context' => 'NG: 7971m'], ['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'], ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m']])['rows'];
+// the incident rows had one MV cable (the old reader's default, D2 2026-12-10: no default any more) — replayed as they were
+$be1Rows = OcrService::suggestTrenchRows([['code' => 'NG', 'qty' => '7971', 'context' => 'NG: 7971m'], ['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'], ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m']], 'MV', 1)['rows'];
 $be1T = microtime(true);
 $be1 = $beGuard->preview(172, 'trench.calculate', '/orders/172/trench/calculate', [], static function () use ($beTrench, $be1Rows, $abAdminId): array {
     foreach ($be1Rows as $r) {
@@ -10037,13 +10043,120 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 17
 }
 echo "PASS [Suite BR - type-A decisions from the references]: ق-هـ unknown contract unpriced + OLAP job by scope (065); ق-ط tile / curbs by soil (066) + one line per quick-add / lab item; ق-س drawing counts from the reader, compare mode (067).\n";
 
+// =====================================================================================================================
+// SUITE P1E: Phase 1 engine (owner decisions D1–D5 2026-12-10, audit §3a) — the sketch reader (crossing pipes, road
+// widths, the drawing table, the voltage from the drawing name, never a default cable), the suggestion-only inference
+// paths, the lines out of the totals (panel 13a) and migration 072 (the affected orders derived again).
+// =====================================================================================================================
+// P1E-1 (D2) crossing labels are pipes; a label glued to Arabic text is read (#173: 12X4P + 18X4P + 9X1P = 129 m)
+$p1Cross = OcrService::crossingPipeLabels("12X4P\nﺗﻤﺎﻡ18X4P\n9X1P\n");
+assertTrue(array_map(static fn(array $c): string => $c['length'] . 'x' . $c['pipes'], $p1Cross) === ['12x4', '18x4', '9x1']
+    && OcrService::crossingPipeTotal("12X4P\nﺗﻤﺎﻡ18X4P\n9X1P\n")['total'] === 129.0,
+    'P1E-1 (D2): «NXmP» crossing pipes read, also glued to Arabic text («ﺗﻤﺎﻡ18X4P»); 12X4P + 18X4P + 9X1P = 129 m (' . json_encode($p1Cross, JSON_UNESCAPED_UNICODE) . ')');
+$p1Items = OcrService::sketchItems("9X6P\n6X2P\n");
+assertTrue(array_filter($p1Items, static fn(array $i): bool => str_starts_with((string)$i['context'], 'CABLES:')) === []
+    && in_array('CROSSING: total_pipe_m=66, count=2', array_column($p1Items, 'context'), true),
+    'P1E-1 (D2): the sketch reader gives no cable item from crossing labels any more, only the crossing pipe metres (' . json_encode(array_column($p1Items, 'context')) . ')');
+// P1E-2 (D1) a road width «15.5M» is not a protected width; «4 M» still is
+$p1W1 = array_column(OcrService::sketchItems("120AS\n15.5M\n15.5M\n"), 'context');
+$p1W2 = array_column(OcrService::sketchItems("120AS\n4 M\n"), 'context');
+assertTrue(array_filter($p1W1, static fn(string $c): bool => str_starts_with($c, 'WIDTHS:')) === [] && in_array('WIDTHS: dominant=4', $p1W2, true),
+    'P1E-2 (D1): «15.5M» (road width) gives no protected width; «4 M» gives 4 (' . json_encode([$p1W1, $p1W2]) . ')');
+// P1E-3 (D2) no default «1 MV cable»: no voltage = 0 / 0 + a site question; LV = the 1–3 family; MV with a sourced count
+$p1Surf = [['code' => 'AS', 'qty' => '100', 'context' => 'AS: 100m'], ['code' => 'NG', 'qty' => '5', 'context' => 'NG: 5m']];
+$p1None = OcrService::suggestTrenchRows($p1Surf)['rows'];
+$p1Lv = OcrService::suggestTrenchRows($p1Surf, 'LV')['rows'];
+$p1Mv = OcrService::suggestTrenchRows($p1Surf, 'MV', 2, null, 'مقايسة المالك')['rows'];
+$p1MvNo = OcrService::suggestTrenchRows($p1Surf, 'MV')['rows'];
+assertTrue((int)$p1None[0]['lv_cables'] === 0 && (int)$p1None[0]['mv_cables'] === 0 && str_contains((string)$p1None[0]['notes'], 'سؤال للموقع')
+    && (int)$p1Lv[0]['lv_cables'] === 1 && (int)$p1Lv[0]['mv_cables'] === 0 && str_contains((string)$p1Lv[0]['notes'], 'منخفض 1–3')
+    && (int)$p1Mv[0]['mv_cables'] === 2 && (int)$p1Mv[0]['lv_cables'] === 0 && (int)$p1MvNo[0]['mv_cables'] === 0
+    && str_starts_with((string)$p1None[0]['notes'], TrenchCalcEngine::AUTO_NOTE_PREFIX),
+    'P1E-3 (D2): no voltage → 0 / 0 + site question; LV → 1 (the 1–3 family); MV only with a sourced count (2), MV without a count → 0');
+// P1E-4 (D1) the drawing table governs the asphalt length (#173: labels 3,639 incl. «999.0AS», table 2,638.5)
+$p1Tab = OcrService::suggestTrenchRows([['code' => 'AS', 'qty' => '3639', 'context' => 'AS: 3639m']], null, 0, 2638.5)['rows'];
+assertTrue(abs((float)$p1Tab[0]['length_m'] - 2638.5) < 0.005 && str_contains((string)$p1Tab[0]['notes'], 'حفرية 2638.5'),
+    'P1E-4 (D1): the table «حفرية 2638.5م» governs the AS length over the labels 3,639 (' . json_encode($p1Tab[0], JSON_UNESCAPED_UNICODE) . ')');
+// P1E-5 (D2) the voltage from the drawing name, checked against the order type
+$p1V = [
+    OcrService::drawingVoltage('L.T-262033595.pdf', '', '402')['voltage'],
+    OcrService::drawingVoltage('H.T-252113059.pdf', '', '341')['voltage'],
+    OcrService::drawingVoltage('L.T-252107706.pdf', '', '450')['voltage'],
+    OcrService::drawingVoltage('scan.pdf', "PDF_TITLE: NEW-H.T+L.T/L.T-262088399 Layout1 (1)\n", '802')['voltage'],
+    OcrService::drawingVoltage('252107706 450 تجريبي.pdf', '', '450')['voltage'],
+];
+assertTrue($p1V === ['LV', 'MV', null, 'LV', null],
+    'P1E-5 (D2): L.T → LV, H.T → MV, L.T on an MV-only type → none, the PDF title base name counts (not the folder «NEW-H.T+L.T»), no L.T / H.T → none (' . json_encode($p1V) . ')');
+// P1E-6 a sketch row with no stated cables is still judged against the cable pulled (P0-1 kept without the default)
+assertTrue(!TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'lv_cables' => 0, 'mv_cables' => 0], ['lv' => 0.0, 'mv' => 240.0])
+    && TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 200, 'lv_cables' => 0, 'mv_cables' => 0], ['lv' => 0.0, 'mv' => 240.0])
+    && TrenchCalcEngine::isPlausibleExtractedLength(['length_m' => 7971, 'lv_cables' => 0, 'mv_cables' => 0], ['lv' => 0.0, 'mv' => 0.0]),
+    'P1E-6: a 0 / 0 row of 7,971 m is rejected against 240 m pulled, 200 m accepted, unknown pull not judged');
+// P1E-7 (D4) a line out of the totals is in no sum; the unreviewed value is counted
+$p1Sum = CalculationEngine::summarizeBoq([
+    ['quantity' => 2, 'contractor_unit_price' => 100, 'consultant_unit_price' => 10, 'verification_state' => 'user_reviewed'],
+    ['quantity' => 1, 'contractor_unit_price' => 50, 'consultant_unit_price' => 5, 'verification_state' => 'auto_extracted'],
+    ['quantity' => 3, 'contractor_unit_price' => 1000, 'consultant_unit_price' => 100, 'verification_state' => 'auto_extracted', CalculationEngine::EXCLUDED_COLUMN => CalculationEngine::EXCLUDED_NO_CERTIFICATE],
+]);
+assertTrue($p1Sum['contractor_subtotal'] === 250.0 && $p1Sum['consultant_subtotal'] === 25.0 && $p1Sum['items_count'] === 2 && $p1Sum['unverified_count'] === 1
+    && $p1Sum['unverified_contractor'] === 50.0 && $p1Sum['excluded_count'] === 1 && $p1Sum['excluded_contractor'] === 3000.0
+    && count(CalculationEngine::countedItems([['x' => 1], [CalculationEngine::EXCLUDED_COLUMN => 'x'], [CalculationEngine::EXCLUDED_COLUMN => '']])) === 2,
+    'P1E-7 (D4): the excluded line is in no total / count (250 / 25, 2 lines), unreviewed 1 line = 50.00, excluded 1 line = 3,000.00 (' . json_encode($p1Sum) . ')');
+// P1E-8 (§3a) the size-185 rule no longer maps the 50 mm² single-core 8113005
+$p1SseSrc = (string)file_get_contents((string)(new \ReflectionClass(SmartSuggestionEngine::class))->getFileName());
+assertTrue($p1SseSrc !== '' && !str_contains($p1SseSrc, "'185') || \$normCode === '8113005'"),
+    'P1E-8 (§3a #15): 8113005 (CABLE 15KV 1C 50/16) is no longer taken as size 185');
+// P1E-9 (§3a / D2) on #173: the crossing card is 129 m from the text and a suggestion only; the SP count never replaces the
+// joints of the material card (comparison only)
+$p1Wo = $pdo->query("SELECT * FROM work_orders WHERE wo_number = '252107706' AND deleted_at IS NULL")->fetch(PDO::FETCH_ASSOC);
+if ($p1Wo === false) {
+    echo "NOTE [Suite P1E]: order 252107706 not in this DB — P1E-9 skipped.\n";
+} else {
+    $p1Id = (int)$p1Wo['id'];
+    $p1Cat = new CatalogRepository($pdo);
+    $p1Boq = new BoqRepository($pdo);
+    $p1Eng = new SmartSuggestionEngine($pdo, $p1Cat, $p1Boq, new AuditLogger($pdo));
+    $p1Trench = new TrenchCalcEngine($pdo, $p1Cat, $p1Boq);
+    $p1Ocr = (new OcrService($pdo))->listByOrder($p1Id);
+    $p1Cards = $p1Eng->buildSuggestions($p1Wo, array_values(array_filter($p1Boq->listByOrder($p1Id), static fn(array $b): bool => !in_array((string)$b['item_code'], ['302010002', '305020102'], true))),
+        (new ExcelParserService($pdo, $p1Cat, $p1Boq))->listMaterials($p1Id), (new \MiPro\SapRepository($pdo))->listByWoNumber('252107706'), TrenchCalcEngine::calcRows($p1Trench->listTrenchRows($p1Id)), $p1Ocr);
+    $p1By = array_column($p1Cards, null, 'item_code');
+    $p1Stg = array_column(BoqPreparationService::stageable($p1Cards), null, 'item_code');
+    $p1Has68 = in_array(68, array_map('intval', array_column($p1Ocr, 'document_id')), true);
+    assertTrue(!$p1Has68 || (isset($p1By['302010002']) && abs((float)$p1By['302010002']['quantity'] - 129.0) < 0.005 && !empty($p1By['302010002']['suggest_only']) && !isset($p1Stg['302010002'])
+        && (!isset($p1By['305020102']) || empty($p1By['305020102']['suggest_only']) || !str_contains((string)$p1By['305020102']['reason'], 'مادة 08121150'))),
+        'P1E-9 (§3a / D2): #173 crossing card = 129 m (glued label read from the text), a suggestion only, never staged; the SP count stays a comparison beside the material joints (' . json_encode([$p1By['302010002']['quantity'] ?? null, $p1By['302010002']['suggest_only'] ?? null, $p1By['305020102']['quantity'] ?? null, $p1By['305020102']['confidence_tier'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+}
+// P1E-10 migration 072 data (only once it ran): #173 / #16 figures, 16 lines out of the totals, gates; «+» counts a line again
+if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_072'")->fetchColumn() === 0) {
+    echo "NOTE [Suite P1E]: migration 072 not applied in this DB — the data checks skipped.\n";
+} else {
+    $p1T = static fn(string $wn): array => array_map('floatval', (array)$pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL")->fetch(PDO::FETCH_NUM));
+    $p1Excl = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number IN ('252113059', '252107706') AND b.excluded_from_total = '" . CalculationEngine::EXCLUDED_NO_CERTIFICATE . "'")->fetchColumn();
+    assertTrue($p1T('252107706') === [44572.0, 5348.64] && $p1T('252113059') === [323786.4, 38854.36] && $p1T('262089911') === [1151528.74, 77084.86] && $p1T('252042997')[0] === 4573114.02 && $p1Excl === 16,
+        'P1E-10 (072): #173 = 44,572.00 / 5,348.64, #16 = 323,786.40 / 38,854.36, 16 lab / VLF lines «مضافة سابقاً بدون شهادة», #172 and #4 unchanged (' . json_encode([$p1T('252107706'), $p1T('252113059'), $p1T('262089911'), $p1T('252042997'), $p1Excl]) . ')');
+    $p1Line = $pdo->query("SELECT b.id, b.work_order_id, b.contractor_line_total FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number = '252107706' AND b.item_code = '311000016' AND b.excluded_from_total IS NOT NULL LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    if (is_array($p1Line)) {
+        $p1Repo = new BoqRepository($pdo);
+        $p1Admin = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+        $pdo->beginTransaction();
+        $p1Plus = $p1Repo->setExcludedFromTotal((int)$p1Line['work_order_id'], (int)$p1Line['id'], null, $p1Admin);
+        $p1After = $p1T('252107706')[0];
+        $p1Again = $p1Repo->setExcludedFromTotal((int)$p1Line['work_order_id'], (int)$p1Line['id'], null, $p1Admin);
+        $pdo->rollBack();
+        assertTrue($p1Plus && !$p1Again && abs($p1After - (44572.0 + (float)$p1Line['contractor_line_total'])) < 0.005 && $p1T('252107706')[0] === 44572.0,
+            'P1E-10 (D4): «+» counts the 311000016 line of #173 in the totals again (44,572.00 + ' . $p1Line['contractor_line_total'] . ' = ' . $p1After . '), a second «+» changes nothing; rolled back');
+    }
+}
+echo "PASS [Suite P1E - Phase 1 engine]: crossing pipes / road widths / drawing table / voltage from the drawing name (D1, D2), no default cable, suggestion-only paths (§3a), lines out of the totals (D4), migration 072 data.\n";
+
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
 }
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 40 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 41 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 41 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 42 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
