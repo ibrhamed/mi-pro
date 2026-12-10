@@ -301,6 +301,28 @@ CREATE TABLE IF NOT EXISTS wo_trench_rows (
         ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 14b. Joint boxes «مربع اللحام» (migration 074): the official 2021 quantity model Sheet1 rows 33–37 (street, soil, type
+--      HT/LT → depth 0.8/0.65, box width × length, paved width × length); TrenchCalcEngine::accumulateBoxes
+CREATE TABLE IF NOT EXISTS wo_trench_boxes (
+    id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    work_order_id   INT UNSIGNED  NOT NULL,
+    street_layer    VARCHAR(80)   NOT NULL,
+    soil_type       VARCHAR(80)   NOT NULL DEFAULT 'عاديه',
+    box_type        VARCHAR(4)    NOT NULL DEFAULT 'HT' COMMENT 'HT = depth 0.80, LT = depth 0.65',
+    width_m         DECIMAL(8,2)  NOT NULL DEFAULT 0.00,
+    length_m        DECIMAL(8,2)  NOT NULL DEFAULT 0.00,
+    paved_width     DECIMAL(8,2)  NOT NULL DEFAULT 0.00,
+    paved_length    DECIMAL(8,2)  NOT NULL DEFAULT 0.00,
+    source_ref      VARCHAR(500)  NULL DEFAULT NULL,
+    notes           VARCHAR(300)  NULL DEFAULT NULL,
+    created_at      TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_wo_trench_boxes_order (work_order_id),
+    CONSTRAINT fk_wo_trench_boxes_order
+        FOREIGN KEY (work_order_id) REFERENCES work_orders(id)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 15. Site Questions Answers (أسئلة الموقع)
 CREATE TABLE IF NOT EXISTS wo_site_answers (
     id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

@@ -10220,8 +10220,11 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
 } else {
     $p1T = static fn(string $wn): array => array_map('floatval', (array)$pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL")->fetch(PDO::FETCH_NUM));
     $p1Excl = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number IN ('252113059', '252107706') AND b.excluded_from_total = '" . CalculationEngine::EXCLUDED_NO_CERTIFICATE . "'")->fetchColumn();
-    assertTrue($p1T('252107706') === [2146587.4, 256498.37] && $p1T('252113059') === [700208.4, 84025.0] && $p1T('262089911') === [1151528.74, 77084.86] && $p1T('252042997')[0] === 4573114.02 && $p1Excl === 7,
-        'P1E-10 (072): #173 unchanged 2,146,587.40 / 256,498.37 (out of 072 → batch 17b), #16 = 700,208.40 / 84,025.00 (D-16), its 7 lab / VLF lines «مضافة سابقاً بدون شهادة», #172 and #4 unchanged (' . json_encode([$p1T('252107706'), $p1T('252113059'), $p1T('262089911'), $p1T('252042997'), $p1Excl]) . ')');
+    // batch 19 (migration 074) moves #173 to the signed statement in one step (Suite O173); before it, #173 is as 072 left it
+    $p1Did074 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_074'")->fetchColumn() > 0;
+    $p1T173 = $p1Did074 ? [3347334.05, 401680.08] : [2146587.4, 256498.37];
+    assertTrue($p1T('252107706') === $p1T173 && $p1T('252113059') === [700208.4, 84025.0] && $p1T('262089911') === [1151528.74, 77084.86] && $p1T('252042997')[0] === 4573114.02 && $p1Excl === 7,
+        'P1E-10 (072): #173 unchanged by 072 (2,146,587.40 / 256,498.37; after 074 = the signed statement 3,347,334.05 / 401,680.08), #16 = 700,208.40 / 84,025.00 (D-16), its 7 lab / VLF lines «مضافة سابقاً بدون شهادة», #172 and #4 unchanged (' . json_encode([$p1T('252107706'), $p1T('252113059'), $p1T('262089911'), $p1T('252042997'), $p1Excl]) . ')');
     $p1Line = $pdo->query("SELECT b.id, b.work_order_id, b.contractor_line_total FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.wo_number = '252113059' AND b.item_code = '311000016' AND b.excluded_from_total IS NOT NULL LIMIT 1")->fetch(PDO::FETCH_ASSOC);
     if (is_array($p1Line)) {
         $p1Repo = new BoqRepository($pdo);
@@ -10249,8 +10252,8 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
     $p1New = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows_archive WHERE migration = '072'")->fetchColumn();
     assertTrue(count($p1Cp) === 2 && array_sum(array_column($p1Cp, 'calc_excluded')) === 2
         && max(array_column($p1Cp, 'created_at')) < TrenchCalcEngine::PRE_GIT_TRENCH_ROWS_BEFORE && $p1No09 === 0 && abs($p1Ex44 - 2.3) < 0.0005
-        && $p1Curbs === 11 && $p1New === 0,
-        'P1E-11 (H1 / M3): the CP rows of #44 / #49 are out of the calculation with their created_at (V-46), no 306020009, #44 301010101 = 2.3 (the T row only), the 11 curbs rows keep curbs = 1, no trench row archived + re-added by 072 (' . json_encode([$p1Cp, $p1No09, $p1Ex44, $p1Curbs, $p1New]) . ')');
+        && $p1Curbs === ($p1Did074 ? 9 : 11) && $p1New === 0,
+        'P1E-11 (H1 / M3): the CP rows of #44 / #49 are out of the calculation with their created_at (V-46), no 306020009, #44 301010101 = 2.3 (the T row only), the 11 curbs rows keep curbs = 1 (9 after 074: the two sketch tile rows of #173 archived), no trench row archived + re-added by 072 (' . json_encode([$p1Cp, $p1No09, $p1Ex44, $p1Curbs, $p1New]) . ')');
     // P1E-12 (review H2): approval locks / snapshots the counted lines only; the version total = its lines' sum
     $p1W16 = $p1Id('252113059');
     $p1Ord = (new WorkOrderRepository($pdo))->findById($p1W16);
@@ -10327,10 +10330,10 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
         + (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$p1W173} AND (after_json LIKE '%\"migration\":\"072\"%' OR reason LIKE '%Phase 1%')")->fetchColumn();
     $p1L16 = $pdo->query("SELECT quantity, source_ref FROM wo_boq_items WHERE work_order_id = {$p1W16} AND item_code = '306010004'")->fetchAll(PDO::FETCH_ASSOC);
     $p1R06 = (float)$pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM wo_boq_items WHERE work_order_id = {$p1W16} AND item_code = '306010001'")->fetchColumn();
-    assertTrue($p1T('252107706') === [2146587.4, 256498.37] && array_map('floatval', $p1Has07) === [16739.4] && $p1Touch173 === 0
+    assertTrue($p1T('252107706') === $p1T173 && array_map('floatval', $p1Has07) === ($p1Did074 ? [21773.35] : [16739.4]) && $p1Touch173 === 0
         && $p1TE->ownerRemovedItems($p1W173, array_column($p1Rows173, null, 'id')) === [] && $p1TE->boqSyncPlan($p1W173)['differs'] === false
-        && array_map(static fn(array $t): float => (float)$t['length_m'], $p1Rows173) === [3639.0, 141.5, 42.0, 8.0],
-        'P1E-16 (D-173 → 17b): #173 untouched by 072 — 2,146,587.40 / 256,498.37, R-07 306010004 ×16,739.4 still there, nothing archived / flagged / marked (' . $p1Touch173 . '), rows 3,639 / 141.5 / 42 / 8, the engine plan for its rows in sync (recalc_all moves nothing)');
+        && array_map(static fn(array $t): float => (float)$t['length_m'], $p1Rows173) === ($p1Did074 ? [1055.0, 417.0, 13.0, 240.0, 233.0, 672.0, 132.0, 9.5, 23.0, 19.0] : [3639.0, 141.5, 42.0, 8.0]),
+        'P1E-16 (D-173 → 17b): #173 untouched by 072 — 2,146,587.40 / 256,498.37, R-07 306010004 ×16,739.4 still there (after 074: the signed statement, 21,773.35, the 10 p5 rows), nothing archived / flagged / marked (' . $p1Touch173 . '), rows 3,639 / 141.5 / 42 / 8, the engine plan for its rows in sync (recalc_all moves nothing)');
     assertTrue(count($p1L16) === 1 && abs((float)$p1L16[0]['quantity'] - 4984.2) < 0.0005 && TrenchCalcEngine::isHumanDecidedBoqRow($p1L16[0])
         && $p1TE->boqSyncPlan($p1W16)['differs'] === false && abs($p1R06 - 910.8) < 0.0005,
         'P1E-16 (D-16): #16 306010004 = 4,984.2 owner-decided and kept by the sync; 306010001 = 910.8 from the engine (owner 0.6 × 1,518) (' . json_encode([$p1L16, $p1R06], JSON_UNESCAPED_UNICODE) . ')');
@@ -10563,6 +10566,99 @@ if ($o74Id === 0 || (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE ev
 }
 // @@SUITE-O74-END
 echo "PASS [Suite O74 - order #74 = the final submitted file (migration 073)]: R-07 from the owner_doc classes, every line = p3 (302010002 = 801), re-run changed=0.\n";
+
+// -------------------------------------------------------------------------
+// SUITE O173 (batch 19, migration 074): order #173 (252107706) = the signed «بيان الأعمال المنفذة» (p3, 18 lines,
+// 3,347,334.05 / 401,680.08) and its quantity calculation pp 5–6 (10 segments + one joint box «مربع اللحام»), values in
+// database/migrations/data/074_order173_signed_statement.json. Every excavation / reinstatement / milling line comes from
+// the ENGINE (trench rows + the joint box, TrenchCalcEngine::accumulateBoxes = the official 2021 model rows 33–37), never
+// hand-set; the lab lines with no certificate archived (M-1); a re-run of 074 writes nothing.
+// -------------------------------------------------------------------------
+$o173Data = json_decode((string)file_get_contents($root . '/database/migrations/data/074_order173_signed_statement.json'), true);
+$o173P3 = array_map('floatval', array_column($o173Data['p3_lines'], 'quantity', 'item_code'));
+$o173Rows = array_map(static fn(array $r): array => array_merge($r, ['id' => 990000 + (int)$r['row'], 'work_order_id' => 0, 'notes' => '', 'calc_excluded' => 0,
+    'source_ref' => 'owner_doc:' . $o173Data['document'] . ' p5 row ' . $r['row']]), $o173Data['p5_rows']);
+$o173Box = array_map(static fn(array $b): array => $b + ['id' => (int)$b['row']], $o173Data['p5_boxes']);
+$o173Q = static fn(array $acc): array => array_map(static fn(array $i): float => round((float)$i['qty'], 3), $acc);
+$o173E = $o173Q(TrenchCalcEngine::accumulateBoxes($o173Box, 2021, TrenchCalcEngine::accumulate($o173Rows, 2021)));
+$o173NoBox = $o173Q(TrenchCalcEngine::accumulate($o173Rows, 2021));
+$o173Eng = array_column(array_filter($o173Data['p3_lines'], static fn(array $l): bool => (bool)$l['engine']), 'quantity', 'item_code');
+$o173Off = [];
+foreach ($o173Eng as $c => $q) {
+    if (abs(($o173E[(string)$c] ?? -1.0) - (float)$q) > 0.0005) {
+        $o173Off[$c] = [$o173E[(string)$c] ?? null, (float)$q];
+    }
+}
+$o173Extra = array_values(array_diff(array_keys($o173E), array_map('strval', array_keys($o173Eng))));
+$o173Cls = array_count_values(array_filter(array_map(static fn(array $r): string => TrenchCalcEngine::streetClassSource($r), $o173Rows)));
+// the old sketch row (one cable over 3,639 m, the 5 m width read from «15.5M») gave line 3400's 16,739.4: the engine moves with the rows
+$o173Old = $o173Q(TrenchCalcEngine::accumulate([['id' => 1, 'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 1, 'length_m' => 3639,
+    'protected_width' => 5, 'use_paver' => 1, 'tile_width' => 0, 'tile_type' => '', 'curbs' => 0, 'notes' => '', 'calc_excluded' => 0]], 2021));
+assertTrue($o173Off === [] && $o173Extra === [] && ($o173E['306010004'] ?? null) === 21773.35 && ($o173E['306010001'] ?? null) === 2439.15 && ($o173E['301010304'] ?? null) === 10.2
+    && ($o173NoBox['306010004'] ?? null) === 21752.1 && ($o173NoBox['306010001'] ?? null) === 2426.4 && !isset($o173NoBox['301010304'])
+    && $o173Cls === ['owner_doc' => 6] && ($o173Old['306010004'] ?? null) === 16739.4,
+    'O173-1: the engine on p5 (10 segments, 6 asphalt owner_doc) + the joint box gives all 11 engine lines = p3 (306010004 = 21,773.35 = 21,752.1 + box (4 × 8.5 − 1.5 × 8.5) 21.25; 306010001 = 2,426.4 + 12.75; 301010304 = 0.8 × 1.5 × 8.5 = 10.2; 301010301 63.36; 301010308 3,013), nothing else; the old sketch row gives the old 16,739.4 (' . json_encode([$o173Off, $o173Extra, $o173Cls, $o173E], JSON_UNESCAPED_UNICODE) . ')');
+// the joint box rules of the official model (rows 33–37) on their own: LT depth, 2026 milling code, main / earth / alley boxes
+$o173B = static fn(array $b, int $y): array => $o173Q(TrenchCalcEngine::accumulateBoxes([$b + ['id' => 1, 'soil_type' => 'عاديه', 'box_type' => 'HT', 'width_m' => 1.5, 'length_m' => 8.5, 'paved_width' => 0, 'paved_length' => 0]], $y));
+$o173Bp26 = $o173B(['street_layer' => 'إسفلتي مصان', 'paved_width' => 4, 'paved_length' => 8.5], 2026);
+$o173BpNo = $o173B(['street_layer' => 'إسفلتي مصان'], 2021);
+$o173Bmain = $o173B(['street_layer' => 'إسفلتي رئيسي / فرعي', 'box_type' => 'LT'], 2021);
+$o173Bearth = $o173B(['street_layer' => 'ترابي', 'soil_type' => 'باستخدام نواتج الحفريه'], 2021);
+$o173Balley = $o173B(['street_layer' => 'إسفلتي ممرات', 'soil_type' => 'باستخدام نواتج الحفريه'], 2021);
+assertTrue($o173Bp26 === ['301010304' => 10.2, '306010001' => 12.75, '306010005' => 21.25] && $o173BpNo === []
+    && $o173Bmain === ['301010304' => 8.288, '306010001' => 12.75] && $o173Bearth === ['301010301' => 10.2]
+    && $o173Balley === ['301010302' => 10.2, '306020008' => 12.75] && TrenchCalcEngine::boxDepth('LT') === 0.65 && TrenchCalcEngine::boxDepth('x') === 0.0,
+    'O173-1b: joint box (model rows 33–37): مصان 2026 mills on 306010005; مصان with no paved width = nothing (AT35 / BG35 need K, M > 0); main / sub LT = 0.65 × 1.5 × 8.5 + re-asphalt, no milling; earth = 301010301; alley = 301010302 + 306020008 (' . json_encode([$o173Bp26, $o173BpNo, $o173Bmain, $o173Bearth, $o173Balley]) . ')');
+$o173Id = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '252107706' AND deleted_at IS NULL AND operational_stage <> 'olap_header' ORDER BY id LIMIT 1")->fetchColumn();
+if ($o173Id === 0 || (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_074'")->fetchColumn() === 0) {
+    echo "NOTE [Suite O173]: migration 074 not applied in this DB — the #173 data checks skipped.\n";
+} else {
+    // O173-2 totals and every line = p3 (qty and both rates), nothing outside p3, a source on every line; milling from the engine
+    $o173Tot = array_map('floatval', (array)$pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE id = {$o173Id}")->fetch(PDO::FETCH_NUM));
+    $o173Lines = $pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$o173Id} ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+    $o173Rate = array_column($o173Data['p3_lines'], null, 'item_code');
+    $o173Bad = [];
+    foreach ($o173Lines as $b) {
+        $c = (string)$b['item_code'];
+        $l = $o173Rate[$c] ?? null;
+        $engineLine = str_starts_with((string)$b['source_ref'], TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF);
+        $cited = $engineLine ? str_contains((string)$b['notes'], '[المرجع: ') : str_starts_with((string)$b['source_ref'], 'owner_doc:');
+        if ($l === null || abs((float)$b['quantity'] - (float)$l['quantity']) > 0.0005 || abs((float)$b['contractor_unit_price'] - (float)$l['contractor_rate']) > 0.005
+            || abs((float)$b['consultant_unit_price'] - (float)$l['consultant_rate']) > 0.00005 || !$cited || $b['excluded_from_total'] !== null || $engineLine !== (bool)$l['engine']) {
+            $o173Bad[] = [$c, $b['quantity'], $l['quantity'] ?? null, $cited, $engineLine];
+        }
+    }
+    $o173Mill = $pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$o173Id} AND item_code = '306010004'")->fetch(PDO::FETCH_ASSOC) ?: [];
+    $o173MillFrom = json_decode((string)($o173Mill['derived_from'] ?? ''), true);
+    $o173MillKeys = array_map('intval', array_keys((array)($o173MillFrom['rows'] ?? [])));
+    $o173Tr = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$o173Id}")->fetchColumn();
+    $o173TrOwn = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$o173Id} AND source_ref LIKE 'owner_doc:%p5 row %'")->fetchColumn();
+    $o173Bx = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_boxes WHERE work_order_id = {$o173Id} AND source_ref LIKE 'owner_doc:%p5 box 1'")->fetchColumn();
+    $o173Arch = $pdo->query("SELECT item_code FROM wo_boq_items_archive WHERE work_order_id = {$o173Id} AND migration = '074' AND original_id IN (" . implode(',', array_map('intval', array_keys($o173Data['archive_lines']))) . ') ORDER BY item_code')->fetchAll(PDO::FETCH_COLUMN);
+    $o173Lab = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$o173Id} AND item_code LIKE '307%'")->fetchColumn();
+    assertTrue($o173Tot === [3347334.05, 401680.08] && $o173Bad === [] && count($o173Lines) === 18 && $o173Tr === 10 && $o173TrOwn === 10 && $o173Bx === 1
+        && count($o173Arch) === 10 && $o173Lab === 0 && (float)($o173Mill['quantity'] ?? 0) === 21773.35 && str_starts_with((string)($o173Mill['source_ref'] ?? ''), TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF)
+        && count(array_filter($o173MillKeys, static fn(int $k): bool => $k < 0)) === 1 && count(array_filter($o173MillKeys, static fn(int $k): bool => $k > 0)) === 6,
+        'O173-2 (074): #173 = 3,347,334.05 / 401,680.08; its 18 lines = p3 (qty, contractor and consultant rate), engine lines exactly the 11 p5 codes, each cited; 306010004 = 21,773.35 from the engine (derived_from: the 6 asphalt rows + the joint box); 10 owner_doc trench rows + 1 box; 3400 / 3404 / 3405 and the 7 lab lines archived by 074, no 307… line left (' . json_encode([$o173Tot, $o173Bad, count($o173Lines), $o173Tr, $o173Bx, $o173Arch, $o173MillKeys], JSON_UNESCAPED_UNICODE) . ')');
+    // O173-3 idempotency: --dry-run and --apply again write nothing (changed=0, the tables' CHECKSUM unchanged)
+    $o173Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+    $o173Ck = static fn(): array => $pdo->query('CHECKSUM TABLE work_orders, wo_boq_items, wo_boq_items_archive, wo_trench_rows, wo_trench_rows_archive, wo_trench_boxes, audit_events, wo_warnings')->fetchAll(PDO::FETCH_NUM);
+    $o173Run = static function (string $mode) use ($phpBin, $root): array {
+        $out = [];
+        exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/074_order173_signed_statement.php') . ' ' . $mode . ' 2>&1', $out, $code);
+        return [$code, implode(' ', $out)];
+    };
+    $o173Ck0 = $o173Ck();
+    $o173Dry = $o173Run('--dry-run');
+    $o173App = $o173Run('--apply');
+    $o173Ck1 = $o173Ck();
+    $o173NoMode = $o173Run('');
+    assertTrue($o173Dry[0] === 0 && str_contains($o173Dry[1], "DB={$o173Db}: state=already changed=0 changed_orders=0") && $o173App[0] === 0
+        && str_contains($o173App[1], "DB={$o173Db}: state=already changed=0 changed_orders=0") && $o173Ck0 === $o173Ck1 && $o173NoMode[0] === 1,
+        'O173-3 (074): a re-run (--dry-run, then --apply) finds #173 as p3 / p5 give it: changed=0, CHECKSUM of the main tables unchanged; no mode = usage, exit 1 (' . json_encode([$o173Dry, $o173App], JSON_UNESCAPED_UNICODE) . ')');
+}
+// @@SUITE-O173-END
+echo "PASS [Suite O173 - order #173 = the signed statement (migration 074)]: engine lines from p5 + the joint box (306010004 = 21,773.35), every line = p3, re-run changed=0.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
