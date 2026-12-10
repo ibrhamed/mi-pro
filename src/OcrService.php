@@ -233,12 +233,16 @@ final class OcrService
         try {
             $old = $this->pdo->prepare('SELECT id FROM wo_ocr_results WHERE work_order_id = :wo_id AND document_id = :doc_id ORDER BY id');
             $old->execute([':wo_id' => $workOrderId, ':doc_id' => $docId]);
+            $oldIds = $old->fetchAll(PDO::FETCH_COLUMN);
             $archiver = new RowArchive($this->pdo);
+            if ($oldIds !== []) {
+                $archiver->requireReady('wo_ocr_results'); // no archive table (before 079) = nothing removed, clear message
+            }
             $reason = $engine === 'manual-verified'
                 ? 'نص OCR مراجع يدوياً للمستند #' . $docId . ' بدل القراءة دي'
                 : 'إعادة قراءة المستند #' . $docId . ' (' . $engine . ') بدل القراءة دي';
             $del = $this->pdo->prepare('DELETE FROM wo_ocr_results WHERE id = :id AND work_order_id = :wo_id');
-            foreach ($old->fetchAll(PDO::FETCH_COLUMN) as $oldId) {
+            foreach ($oldIds as $oldId) {
                 if ($archiver->archive('wo_ocr_results', (int)$oldId, $workOrderId, $reason) !== null) {
                     $del->execute([':id' => (int)$oldId, ':wo_id' => $workOrderId]);
                 }
