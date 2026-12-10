@@ -28,7 +28,11 @@ declare(strict_types=1);
  *
  * --dry-run (default; it wins over --apply when both are given) applies, measures and rolls back; --apply commits. Idempotent: a re-run changes nothing (changed=0,
  * no event). One audit event data.migration_077 when something is written.
- * Usage: php database/migrations/077_batch22_permits_lab_decided.php [--dry-run|--apply]
+ * Batch 22 review M1: refuses (exit 1, nothing written) unless batch 20 is on the DB — rules.decided_by AND an audit event
+ * data.migration_075* (RuleRegistry::batch20Refusal): before 075 it would write S-07's full definition first and swallow
+ * batch 20's own rule_versions line. --check-prereq runs only that check (read-only; scripts/apply_batch.ps1 -Batch 22
+ * calls it before the backup): exit 0 «PREREQ OK», exit 1 the refusal.
+ * Usage: php database/migrations/077_batch22_permits_lab_decided.php [--dry-run|--apply|--check-prereq]
  */
 
 $rootDir = dirname(__DIR__, 2);
@@ -55,7 +59,7 @@ const M077_172 = [1151528.74, 77084.86];
 const M077_RULES = [
     'V-33' => 'الدفعة 22: جزء «تصاريح الحفر (بلدي)» في المستندات الناقصة صامت (RulesEngine::PERMIT_CHECKS_SILENCED) — قرار المالك 2026-12-10، CONFLICTS_LEDGER L-10؛ الأزبلت وصرفية SAP زي ما هم، والكود محفوظ للمرحلة 3',
     'V-13' => 'الدفعة 22: جزء تصاريح بلدي المكررة في D-13 صامت (RulesEngine::PERMIT_CHECKS_SILENCED) — قرار المالك 2026-12-10، L-10؛ الملفات المكررة زي ما هي، والكود محفوظ للمرحلة 3',
-    'V-08B' => 'الدفعة 22: D-08B (رقم العقد من التصاريح مقابل عقد الأمر) صامت (RulesEngine::PERMIT_CHECKS_SILENCED) — قرار المالك 2026-12-10، L-10؛ العقد وسنة التسعير من رأس الأمر (أولاب) بس، والكود محفوظ للمرحلة 3',
+    'V-08B' => 'الدفعة 22: D-08B (رقم العقد من التصاريح مقابل عقد الأمر) صامت (RulesEngine::PERMIT_CHECKS_SILENCED) — قرار المالك 2026-12-10، L-10؛ D-08B نفسه ما بيحددش العقد ولا سنة التسعير، والكود محفوظ للمرحلة 3',
     'S-07' => 'الدفعة 22: source_ref = P1 حسب نوع الأمر وسطح الحفر بس، من غير قارئ تصاريح بلدي (P2 اتشال في الدفعة 20، L-09 / L-10)',
 ];
 /** Contracts.xlsx (owner's file, docs/contracts_xlsx_check_2026-12-10.md): the copies with the same SHA-256; the first found is read. */
@@ -69,6 +73,16 @@ foreach (['work_orders', 'contract_items', 'rules', 'rule_versions', 'audit_even
         fwrite(STDERR, "Table {$t} missing — apply the earlier migrations first.\n");
         exit(1);
     }
+}
+// M1 (batch 22 review): batch 20 (075) must be on the DB first
+$b20Refusal = (new RuleRegistry($pdo))->batch20Refusal();
+if ($b20Refusal !== null) {
+    fwrite(STDERR, "REFUSED MIGRATION 077 on DB={$dbName}: {$b20Refusal}. Nothing written.\n");
+    exit(1);
+}
+if (in_array('--check-prereq', $argvList, true)) {
+    echo "PREREQ OK MIGRATION 077 on DB={$dbName}: batch 20 (075) applied (rules.decided_by + data.migration_075*). Nothing written.\n";
+    exit(0);
 }
 if (!(bool)$pdo->query("SHOW COLUMNS FROM contract_items LIKE 'cancelled_2026_ref'")->fetchColumn()) {
     fwrite(STDERR, "REFUSED MIGRATION 077: contract_items.cancelled_in_2026 / cancelled_2026_ref missing — apply migration 061 first. Nothing written.\n");

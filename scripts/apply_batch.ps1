@@ -415,6 +415,17 @@ try {
     }
     $env:MIPRO_DB_NAME = $targetDb
 
+    # --- batch 22 review M1: 077 needs batch 20 (075) on the target - refuse BEFORE the backup (077 --check-prereq is
+    #     read-only: rules.decided_by + an audit event data.migration_075*, RuleRegistry::batch20Refusal)
+    if ($Batch -eq '22') {
+        Write-Log "=== batch 22 pre-check: batch 20 (075) applied on $targetDb ==="
+        $r = Invoke-Logged $php @((Join-Path $root 'database\migrations\077_batch22_permits_lab_decided.php'), '--check-prereq')
+        if ($r.Code -ne 0) {
+            $state.result = "ABORTED: batch 20 (075) is not applied on $targetDb - nothing was applied"
+            throw "Batch 20 (075) must be applied first: batch 22 refused on $targetDb before the backup (077 --check-prereq exit $($r.Code)). Nothing was applied."
+        }
+    }
+
     # --- (1) backup + restore test of the target
     Write-Log "=== (1) backup of $targetDb (BackupService createBackup + verifyRestore) ==="
     $bk = Invoke-PhaseBackup "batch $Batch ($Mode)"

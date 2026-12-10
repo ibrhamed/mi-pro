@@ -520,6 +520,38 @@ final class RuleRegistry
         return $n;
     }
 
+    /** Refusal of a step that needs batch 20 (migration 075) on the DB first (batch 22 review M1). */
+    public const BATCH20_REFUSAL = 'الدفعة 20 (075) لازم تتطبق الأول';
+
+    /**
+     * Batch 22 review M1: migration 077 (and apply_batch -Batch 22) write the registry text of S-07 and the decided_by
+     * map. Before 075 they would write S-07's full definition first and swallow batch 20's own rule_versions line, so
+     * they refuse unless BOTH 075's column rules.decided_by AND an audit event «data.migration_075*» are there.
+     * Pure decision (unit-tested in Suite B22): null = batch 20 is applied, else the refusal text.
+     */
+    public static function batch20RefusalFor(bool $hasDecidedByColumn, bool $has075Event): ?string
+    {
+        if ($hasDecidedByColumn && $has075Event) {
+            return null;
+        }
+        $missing = [];
+        if (!$hasDecidedByColumn) {
+            $missing[] = 'rules.decided_by missing';
+        }
+        if (!$has075Event) {
+            $missing[] = 'no audit event data.migration_075*';
+        }
+        return self::BATCH20_REFUSAL . ' (' . implode(', ', $missing) . ')';
+    }
+
+    /** batch20RefusalFor() on this DB (read-only). */
+    public function batch20Refusal(): ?string
+    {
+        $col = (bool)$this->pdo->query("SHOW COLUMNS FROM rules LIKE 'decided_by'")->fetchColumn();
+        $ev = (int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type LIKE 'data.migration\\_075%'")->fetchColumn() > 0;
+        return self::batch20RefusalFor($col, $ev);
+    }
+
     public static function canonicalDefinition(string $ruleId): ?array
     {
         foreach (self::canonicalDefinitions() as $d) {
@@ -557,7 +589,7 @@ final class RuleRegistry
             ['rule_id' => 'T-06', 'aliases' => 'R-11', 'kind' => 'derivation', 'title' => 'إعادة البلاط والبردورات', 'formula' => 'مساحة البلاط = عرض_البلاط × الطول · البردورات 306020012 = عرض الخندق', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-6 البلاط والبردورات'],
 
             // --- V: التحقق والتعارضات القائمة + الجديدة (V-01..V-16, V-20..V-34) ---
-            ['rule_id' => 'V-08B', 'aliases' => 'D-08B', 'kind' => 'validation', 'title' => 'تطابق رقم العقد المسجل مع التصاريح والمرفقات — المقارنة بالتصاريح متوقفة (الدفعة 22، المالك 2026-12-10)', 'formula' => 'عقد_الأمر == عقد_التصاريح المرفقة — صامت: RulesEngine::PERMIT_CHECKS_SILENCED (L-10)، والكود محفوظ للمرحلة 3؛ العقد وسنة التسعير من رأس الأمر (أولاب) بس، مش من التصريح', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'ضوابط العقود الموحدة 2021/2026'],
+            ['rule_id' => 'V-08B', 'aliases' => 'D-08B', 'kind' => 'validation', 'title' => 'تطابق رقم العقد المسجل مع التصاريح والمرفقات — المقارنة بالتصاريح متوقفة (الدفعة 22، المالك 2026-12-10)', 'formula' => 'عقد_الأمر == عقد_التصاريح المرفقة — صامت: RulesEngine::PERMIT_CHECKS_SILENCED (L-10)، والكود محفوظ للمرحلة 3؛ D-08B نفسه ما بيحددش العقد ولا سنة التسعير (CatalogRepository بيقرا work_orders.contract_no). متابعة M3 (مش في الدفعة 22): SmartSuggestionEngine::autoFillOrderMetadata بيملا العقد الفاضي من نص المرفقات أو بيخمّن 4400023690', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'ضوابط العقود الموحدة 2021/2026'],
             ['rule_id' => 'V-10',  'aliases' => 'D-10,D-10B', 'kind' => 'validation', 'title' => 'تدقيق عدد اختبارات VLF/PD مقابل المسارات', 'formula' => 'عدد_الاختبارات ≤ مسارات_الكروكي (K-07) لو مدخلة؛ من غير عدد مسارات = معلومة «ما اتفحصش» (floor(النهايات/2) مرفوضة 0/4)، وتكافؤ VLF مع PD', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — اختبارات H.T (قرار المرحلة 0 رقم 1) + M2 (docs/supplementary_rules_derivation_2026-12-09.md §5)'],
             ['rule_id' => 'V-11',  'aliases' => 'D-11,D-11B', 'kind' => 'validation', 'title' => 'مطابقة كشط الشوارع المصانة وأطوال الحفر مع تصاريح بلدي — المقارنة بالتصاريح متوقفة (الدفعة 20، المالك 2026-12-10)', 'formula' => 'عرض_الكشط ≤ عرض_التصريح أو إرفاق طلب الجهة الخدمية (بندا 22 و23) + طول_الإسفلتي ≤ طول_التصاريح — جزء التصاريح (D-11 بالتصريح، D-11B) صامت: RulesEngine::PERMIT_CHECKS_SILENCED، والكود محفوظ للمرحلة 3', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'قائمة تدقيق ما قبل 155 — البندان 22 و23'],
             ['rule_id' => 'V-12',  'aliases' => 'D-12,D-12A,D-12B', 'kind' => 'validation', 'title' => 'موازنة المواد المصروفة مقابل المنفذ (نطاق 0.5–1.5)', 'formula' => 'منفذ ≤ مصروف + 1%، ونسبة منفذ/مصروف ضمن [0.5، 1.5]', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §6 موازنة المواد وسماحية الكابلات'],

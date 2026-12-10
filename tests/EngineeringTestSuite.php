@@ -11180,6 +11180,52 @@ if (!$b22Applied) {
         && str_contains($b22App[1], "DB={$b22Db}: state=already changed=0 changed_orders=0") && $b22Ck0 === $b22Ck1,
         'B22-6 (077): a re-run (--dry-run, then --apply) changes nothing: changed=0, CHECKSUM unchanged (' . json_encode([$b22Dry, $b22App], JSON_UNESCAPED_UNICODE) . ')');
 }
+// B22-7 (batch 22 review M1, coordinator 2026-12-10): 077 and apply_batch -Batch 22 refuse unless batch 20 (075) is on
+// the DB — rules.decided_by AND an audit event data.migration_075* (src/RuleRegistry.php batch20RefusalFor /
+// batch20Refusal); before 075, 077 would write S-07's full definition first and swallow batch 20's rule_versions line.
+// The guard is unit-checked on all four states; on this DB it must agree with the column / event actually there.
+$b22G = static fn(bool $c, bool $e): ?string => \MiPro\RuleRegistry::batch20RefusalFor($c, $e);
+$b22GuardUnit = \MiPro\RuleRegistry::BATCH20_REFUSAL === 'الدفعة 20 (075) لازم تتطبق الأول' && $b22G(true, true) === null
+    && str_starts_with((string)$b22G(false, true), 'الدفعة 20 (075) لازم تتطبق الأول') && str_contains((string)$b22G(false, true), 'rules.decided_by')
+    && str_starts_with((string)$b22G(true, false), 'الدفعة 20 (075) لازم تتطبق الأول') && str_contains((string)$b22G(true, false), 'data.migration_075')
+    && str_starts_with((string)$b22G(false, false), 'الدفعة 20 (075) لازم تتطبق الأول');
+$b22HasCol = (bool)$pdo->query("SHOW COLUMNS FROM rules LIKE 'decided_by'")->fetchColumn();
+$b22HasEv = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type LIKE 'data.migration\\_075%'")->fetchColumn() > 0;
+$b22Live = (new \MiPro\RuleRegistry($pdo))->batch20Refusal();
+$b22PreOut = [];
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/077_batch22_permits_lab_decided.php') . ' --check-prereq 2>&1', $b22PreOut, $b22PreCode);
+$b22PreTxt = implode(' ', $b22PreOut);
+$b22Mig = (string)file_get_contents($root . '/database/migrations/077_batch22_permits_lab_decided.php');
+$b22Ab = (string)file_get_contents($root . '/scripts/apply_batch.ps1');
+$b22AbPre = strpos($b22Ab, "077_batch22_permits_lab_decided.php'), '--check-prereq'");
+$b22AbBk = strpos($b22Ab, '=== (1) backup of $targetDb');
+assertTrue($b22GuardUnit && ($b22Live === null) === ($b22HasCol && $b22HasEv)
+    && ($b22Live === null ? ($b22PreCode === 0 && str_contains($b22PreTxt, 'PREREQ OK MIGRATION 077'))
+                          : ($b22PreCode === 1 && str_contains($b22PreTxt, 'REFUSED MIGRATION 077') && str_contains($b22PreTxt, 'الدفعة 20 (075) لازم تتطبق الأول')))
+    && strpos($b22Mig, '->batch20Refusal()') !== false && strpos($b22Mig, '->batch20Refusal()') < strpos($b22Mig, '$pdo->beginTransaction()')
+    && $b22AbPre !== false && $b22AbBk !== false && $b22AbPre < $b22AbBk,
+    'B22-7 (M1): 077 refuses without batch 20 (rules.decided_by + data.migration_075*) — guard unit-checked, agrees with this DB, --check-prereq exit ' . $b22PreCode . ', checked before any write in 077 and before the backup in apply_batch -Batch 22 (' . $b22PreTxt . ')');
+// B22-8 (coordinator 2026-12-10, applying L-10 — docs/CONFLICTS_LEDGER.md:73 L-39): the pack heading «4. الكروكي المنفذ
+// (As-Built) وتصاريح الحفر (بلدي)» (src/SubmissionPackDataBuilder.php:244) stays as a document attachment only — nothing
+// under it takes a number (length / count / width) from the permits: the heading line has no number, the pack builder /
+// exports never read the permit reader or the OCR, build() takes no OCR input, and the permit warnings move no pack item.
+$b22Pack = \MiPro\SubmissionPackDataBuilder::packageOrderForType('301');
+$b22Pk4 = array_values(array_filter($b22Pack, static fn(string $l): bool => str_starts_with($l, '4. ')));
+$b22PkSrc = '';
+foreach (['src/SubmissionPackDataBuilder.php', 'src/ExportService.php', 'src/Http/OrderExportController.php', 'templates/orders/export_form155.php'] as $b22F) {
+    $b22PkSrc .= (string)file_get_contents($root . '/' . $b22F);
+}
+$b22BuildParams = array_map(static fn(ReflectionParameter $p): string => $p->getName(), (new ReflectionMethod(\MiPro\SubmissionPackDataBuilder::class, 'build'))->getParameters());
+$b22PkAsph = [['street_layer' => 'إسفلتي', 'length_m' => 20.0]];
+$b22PkOrder = ['price_year' => 2026, 'wo_number' => '252065378', 'contract_no' => '4400014765'];
+$b22PkNone = \MiPro\SubmissionPackDataBuilder::prePrintChecklist($b22PkOrder, [], [], $b22PkAsph, []);
+$b22PkPerm = \MiPro\SubmissionPackDataBuilder::prePrintChecklist($b22PkOrder, [], [], $b22PkAsph, [['rule_code' => 'V-11', 'severity' => 'warning'], ['rule_code' => 'D-11B', 'severity' => 'warning']]);
+$b22PkWords = implode(' ', array_map(static fn(array $r): string => (string)($r['title'] ?? '') . ' ' . (string)($r['detail'] ?? ''), $b22PkPerm));
+assertTrue(count($b22Pk4) === 1 && $b22Pk4[0] === '4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)' && preg_match('/\d/u', substr($b22Pk4[0], 3)) === 0
+    && !str_contains($b22PkSrc, 'parseBaladyPermits') && !str_contains($b22PkSrc, 'PERMITS') && !str_contains($b22PkSrc, 'OcrService')
+    && $b22BuildParams === ['order', 'boqItems', 'materials', 'documents', 'trenchRows', 'warnings']
+    && $b22PkPerm === $b22PkNone && !preg_match('/تصريح|تصاريح|بلدي/u', $b22PkWords),
+    'B22-8: pack heading 4 = a document attachment only, no permit-derived number (no number in the line, no permit reader / OCR in the pack code, build() without OCR, permit warnings move no item) (' . json_encode([$b22Pk4, $b22BuildParams], JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B22-END
 echo "PASS [Suite B22 - batch 22 (migration 077)]: V-33 / D-13 / D-08B silent on the Balady permits, the 17 lab items not in 2026, decided_by of five rules = ai «محتاج تأكيد المالك», ledger citations, S-07 source.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
