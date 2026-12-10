@@ -87,11 +87,14 @@
 # Batch 17 (Phase 1 engine, owner decisions D1-D5 2026-12-10 + audit 3a), same frame: migration 072 (the orders built from
 #   the fixed readers / inferences derived again by the fixed engine: the sketch rows read again - no default MV cable, L.T
 #   = LV, #16 = 2 MV by the owner BOQ, the drawing table governs the asphalt, «15.5M» is no protected width; the trench
-#   lines follow; S-01 of #16 / #173 from the material cards; the lab / VLF lines with no certificate out of the totals
-#   (new column wo_boq_items.excluded_from_total); the auto-prepare lines of a suggestion-only path archived), recalc_all.
-#   Never #74 / #172. GATE money: #172 and #4 unchanged; every order of the set to its measured figure after 072
-#   (docs\reports\migration072_mipro_wt_p1_apply.md: #16 302,521.90 -> 323,786.40, #173 2,146,587.40 -> 44,572.00, the
-#   19 LV orders #44-#63 by the current R-04 / R-07 / R-09 / R-11); GATE scope: no other order moves.
+#   lines follow, CP rows out of the calculation; D-16: 306010004 on #16 = owner BOQ 4,984.2; S-01 of #16 from the material
+#   cards; the 7 lab / VLF lines of #16 with no certificate out of the totals (new column wo_boq_items.excluded_from_total);
+#   the auto-prepare lines of a suggestion-only path archived), recalc_all. Never #74 / #172 / #173 (#173 -> batch 17b,
+#   one step to the signed statement pp 5-6). GATE money: #172, #4 and #173 unchanged; every order of the set to its
+#   measured figure after 072 (docs\reports\migration072_mipro_wt_p1_apply.md: #16 302,521.90 -> 700,208.40, the 19 LV
+#   orders #44-#63 by the current R-04 / R-06 / R-09 / R-11 - no R-07 milling where the street class has no source (M-C,
+#   blocker D-18) - e.g. #58 18,627.00 -> 19,086.00); GATE scope: no other order
+#   moves.
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -529,25 +532,25 @@ try {
         elseif ($Batch -eq '17') { @(@{ id = 172; wo = '262089911'; totals = 'before'; changedBy = ''; then = '' },
             @{ id = 4; wo = '252042997'; totals = 'before'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '302521.90 / 35828.98'; changedBy = 'migration 072'; then = '700208.40 / 84025.00' },
-            @{ id = 44; wo = '252114862'; totals = '18199.94 / 1159.59'; changedBy = 'migration 072'; then = '23438.82 / 1507.92' },
-            @{ id = 45; wo = '262018571'; totals = '1775.40 / 113.08'; changedBy = 'migration 072'; then = '2598.20 / 167.20' },
-            @{ id = 46; wo = '262027502'; totals = '5715.00 / 364.00'; changedBy = 'migration 072'; then = '7558.40 / 486.40' },
-            @{ id = 47; wo = '262033595'; totals = '1232.40 / 78.48'; changedBy = 'migration 072'; then = '1677.20 / 107.20' },
-            @{ id = 49; wo = '262069331'; totals = '45822.00 / 2918.40'; changedBy = 'migration 072'; then = '65714.40 / 4226.40' },
+            @{ id = 44; wo = '252114862'; totals = '18199.94 / 1159.59'; changedBy = 'migration 072'; then = '16457.94 / 1052.39' },
+            @{ id = 45; wo = '262018571'; totals = '1775.40 / 113.08'; changedBy = 'migration 072'; then = '1819.40 / 116.38' },
+            @{ id = 46; wo = '262027502'; totals = '5715.00 / 364.00'; changedBy = 'migration 072'; then = '5292.80 / 338.56' },
+            @{ id = 47; wo = '262033595'; totals = '1232.40 / 78.48'; changedBy = 'migration 072'; then = '1252.40 / 79.48' },
+            @{ id = 49; wo = '262069331'; totals = '45822.00 / 2918.40'; changedBy = 'migration 072'; then = '46279.80 / 2958.21' },
             @{ id = 50; wo = '262075485'; totals = '462.00 / 29.40'; changedBy = 'migration 072'; then = '455.00 / 28.00' },
-            @{ id = 51; wo = '262076513'; totals = '52511.60 / 3358.57'; changedBy = 'migration 072'; then = '74919.80 / 4820.80' },
+            @{ id = 51; wo = '262076513'; totals = '52511.60 / 3358.57'; changedBy = 'migration 072'; then = '52511.60 / 3358.57' },
             @{ id = 52; wo = '262084799'; totals = '11880.00 / 756.00'; changedBy = 'migration 072'; then = '11700.00 / 720.00' },
-            @{ id = 53; wo = '262084977'; totals = '2398.30 / 153.41'; changedBy = 'migration 072'; then = '3424.90 / 220.40' },
-            @{ id = 54; wo = '262085378'; totals = '7959.90 / 506.98'; changedBy = 'migration 072'; then = '11585.70 / 745.20' },
+            @{ id = 53; wo = '262084977'; totals = '2398.30 / 153.41'; changedBy = 'migration 072'; then = '2398.30 / 153.41' },
+            @{ id = 54; wo = '262085378'; totals = '7959.90 / 506.98'; changedBy = 'migration 072'; then = '8151.90 / 521.13' },
             @{ id = 55; wo = '262085382'; totals = '1980.00 / 126.00'; changedBy = 'migration 072'; then = '1950.00 / 120.00' },
-            @{ id = 56; wo = '262085524'; totals = '15967.50 / 1017.00'; changedBy = 'migration 072'; then = '23257.00 / 1496.00' },
-            @{ id = 57; wo = '262086449'; totals = '3273.30 / 208.46'; changedBy = 'migration 072'; then = '4575.50 / 293.20' },
-            @{ id = 58; wo = '262088399'; totals = '18627.00 / 1186.40'; changedBy = 'migration 072'; then = '27228.00 / 1752.00' },
-            @{ id = 59; wo = '262088924'; totals = '2661.20 / 169.99'; changedBy = 'migration 072'; then = '3758.60 / 241.60' },
-            @{ id = 60; wo = '262091222'; totals = '31905.60 / 2032.12'; changedBy = 'migration 072'; then = '46407.80 / 2984.80' },
-            @{ id = 61; wo = '262091405'; totals = '7375.92 / 469.78'; changedBy = 'migration 072'; then = '10724.76 / 689.76' },
-            @{ id = 62; wo = '262097943'; totals = '19932.90 / 1269.58'; changedBy = 'migration 072'; then = '29336.04 / 1887.84' },
-            @{ id = 63; wo = '262098372'; totals = '1090.08 / 69.42'; changedBy = 'migration 072'; then = '1475.24 / 94.24' },
+            @{ id = 56; wo = '262085524'; totals = '15967.50 / 1017.00'; changedBy = 'migration 072'; then = '16354.00 / 1045.55' },
+            @{ id = 57; wo = '262086449'; totals = '3273.30 / 208.46'; changedBy = 'migration 072'; then = '3336.50 / 212.35' },
+            @{ id = 58; wo = '262088399'; totals = '18627.00 / 1186.40'; changedBy = 'migration 072'; then = '19086.00 / 1220.70' },
+            @{ id = 59; wo = '262088924'; totals = '2661.20 / 169.99'; changedBy = 'migration 072'; then = '2661.20 / 169.99' },
+            @{ id = 60; wo = '262091222'; totals = '31905.60 / 2032.12'; changedBy = 'migration 072'; then = '32672.60 / 2088.52' },
+            @{ id = 61; wo = '262091405'; totals = '7375.92 / 469.78'; changedBy = 'migration 072'; then = '7552.92 / 482.78' },
+            @{ id = 62; wo = '262097943'; totals = '19932.90 / 1269.58'; changedBy = 'migration 072'; then = '20542.68 / 1314.04' },
+            @{ id = 63; wo = '262098372'; totals = '1090.08 / 69.42'; changedBy = 'migration 072'; then = '1107.08 / 70.22' },
             @{ id = 173; wo = '252107706'; totals = 'before'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '15') { @(@{ id = 172; wo = '262089911'; totals = 'before'; changedBy = ''; then = '' },
             @{ id = 44; wo = '252114862'; totals = '18433.62 / 1176.56'; changedBy = 'migration 066'; then = '18199.94 / 1159.59' },
