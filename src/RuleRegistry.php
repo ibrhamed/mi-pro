@@ -398,7 +398,9 @@ final class RuleRegistry
      * Batch 20 (owner 2026-12-10, docs/xpro_sec_adoption_2026-12-10.md P2): who decided each rule — 'owner' (a dated owner
      * quote / decision in the docs), 'official' (a contract / catalog / SEC form document, no owner decision on it) or 'ai'
      * (derived; no owner / official citation). [decided_by, date (YYYY-MM-DD, '' = not dated in the source), citation].
-     * The citations name the file:line read on 2026-12-10; «source_ref «…»» = the rule's own official reference.
+     * The citations name the file:line read on 2026-12-10; «source_ref «…»» = the rule's own official reference. 'owner' only
+     * for a specific dated owner decision on THAT rule: S-01 / S-02 / S-03 / S-11 / K-08 / V-42 / V-54 / V-56 rest on a general
+     * owner approval, not a per-rule decision — 'ai', «محتاج تأكيد المالك» (coordinator, batch 20; CONFLICTS_LEDGER).
      *
      * @var array<string, array{0:string, 1:string, 2:string}>
      */
@@ -414,18 +416,18 @@ final class RuleRegistry
         'K-05' => ['ai', '', 'no owner/official citation found (reserved; docs/PHASE0_DECISIONS.md:3 «قرارات هندسية»)'],
         'K-06' => ['ai', '', 'no owner/official citation found (PHASE0_DECISIONS.md:13 #6: 3% from MI-PRO-Rules-Spec §2.6 + Maayar-Inventory §6)'],
         'K-07' => ['ai', '', 'no owner/official citation found (PHASE0_DECISIONS.md:8 #1: count from معيار, order 262089911 = 15 paths)'],
-        'K-08' => ['owner', '2026-12-06', 'docs/SMART_LINKS_REQUEST.md:53-54 «قواعد المالك العامة… سماحية كابل الجهد المنخفض 2.5 م لكل طرف… 3 م… تغذية 500»'],
-        'S-01' => ['owner', '2026-12-04', 'docs/xpro_sec_adoption_2026-12-10.md:92 «اقتراحات ملحق اللوحات… (المالك 2026-12-04)… S-01»'],
-        'S-02' => ['owner', '2026-12-06', 'docs/SMART_LINKS_REQUEST.md:44-49 owner request «الاقتراح العكسي بثلاث درجات… (توسيع S-02)»'],
-        'S-03' => ['owner', '2026-12-05', 'docs/xpro_sec_adoption_2026-12-10.md:92 «النهايات والوصلات والاختبارات تتقترح… (المالك 2026-12-05)»'],
+        'K-08' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-06) — docs/SMART_LINKS_REQUEST.md:53-54 «قواعد المالك العامة… سماحية كابل الجهد المنخفض 2.5 م لكل طرف… 3 م… تغذية 500»
+        'S-01' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-04) — docs/xpro_sec_adoption_2026-12-10.md:92 «اقتراحات ملحق اللوحات… (المالك 2026-12-04)… S-01»
+        'S-02' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-06) — docs/SMART_LINKS_REQUEST.md:44-49 owner request «الاقتراح العكسي بثلاث درجات… (توسيع S-02)»
+        'S-03' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-05) — docs/xpro_sec_adoption_2026-12-10.md:92 «النهايات والوصلات والاختبارات تتقترح… (المالك 2026-12-05)»
         'S-04' => ['ai', '', 'no owner/official citation found (source_ref «أرشيف الشهادات المنفذة type_stats»)'],
         'S-05' => ['ai', '', 'no owner/official citation found (source_ref «بلا مرجع موثق — اقتراح فئة C»)'],
         'S-06' => ['official', '', 'source_ref «متطلبات إجراء 222 GIS قبل 155 (S-06)»'],
-        'S-07' => ['owner', '', 'docs/REVIEW_NOTES.md:736 «تصريح العمل 308010515 = كمية 1 لكل معاملة… (قرار المالك 09-29)»'],
+        'S-07' => ['owner', '2026-12-10', 'docs/REVIEW_NOTES.md:627 RN-030 تصحيح 02:08 (المالك 2026-12-07): الكمية = عمليات العزل وإطلاق التيار؛ docs/CONFLICTS_LEDGER.md L-09: تصاريح بلدي برّه الحساب'],
         'S-08' => ['official', '', 'source_ref «مقايسة UDS التقديرية (D-16 / S-08)»'],
         'S-09' => ['official', '', 'source_ref «الدليل الإرشادي — §9-3 و§9-6 (S-09)»'],
         'S-10' => ['official', '', 'source_ref «دليل رموز الأزبلت SEC (S-10)»'],
-        'S-11' => ['owner', '2026-12-05', 'docs/xpro_sec_adoption_2026-12-10.md:92 «والوصلات… تتقترح والمستخدم يأكد (المالك 2026-12-05)… S-11»'],
+        'S-11' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-05) — docs/xpro_sec_adoption_2026-12-10.md:92 «والوصلات… تتقترح والمستخدم يأكد (المالك 2026-12-05)… S-11»
         'S-12' => ['ai', '', 'no owner/official citation found (source_ref «موازنة المواد وإجراءات المستودع SEC», no concrete doc)'],
         'S-13' => ['owner', '2026-12-07', 'docs/CONFLICTS_LEDGER.md:67 L-33 «اتحسم 2026-12-06 23:34 و2026-12-07 00:20، المالك (MI PRO)»'],
         'T-01' => ['official', '', 'source_ref «الدليل الإرشادي للعقد الموحد — §9-1 و§9-2 ص8»'],
@@ -462,7 +464,7 @@ final class RuleRegistry
         'V-37' => ['ai', '', 'no owner/official citation found (OLAP data; thresholds 0.5×/3.0× RulesEngine.php:1702-1703 from MASTER_PROMPT.md:43)'],
         'V-38' => ['owner', '2026-12-06', 'docs/REVIEW_NOTES.md:108 RN-015 «مبدأ دائم من المالك… النظام بيمسك أخطاء المستخدم»'],
         'V-39' => ['ai', '', 'no owner/official citation found (reviewer RN-020 under delegation, REVIEW_NOTES.md:303; review note on migration 013)'],
-        'V-42' => ['owner', '2026-12-08', 'docs/conversation_log_addendum_2026-12-08.md:9 «وافق المالك… «أيوه طبّق الاتنين»… تطبيق B-007»'],
+        'V-42' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-08) — docs/conversation_log_addendum_2026-12-08.md:9 «وافق المالك… «أيوه طبّق الاتنين»… تطبيق B-007»
         'V-43' => ['owner', '2026-12-07', 'docs/reviewer/RN-038_LV_ENDS_RULE.md:1-2 «قرار المالك: نهايات الجهد المنخفض… 2026-12-07 03:06 قرار مالك نصي»'],
         'V-44' => ['ai', '', 'no owner/official citation found (source_ref «مراجعة commit 6530b48 MEDIUM 2»)'],
         'V-45' => ['official', '', 'source_ref «PriceList212.csv = قائمة 2021 الوحيدة» (reviewer RN-041 §3, no owner quote)'],
@@ -471,9 +473,9 @@ final class RuleRegistry
         'V-48' => ['owner', '2026-11-26', 'D:/Deskt/mq-whsource/docs/DECISION_LOG.md:1150 ADR-154 «· 2026-11-26 · [CONFIRMED — المالك: «لو حللت الملفات…»]»'],
         'V-49' => ['owner', '2026-11-25', 'D:/Deskt/mq-whsource/docs/DECISION_LOG.md:98,103 ADR-020 «[CONFIRMED — قرار المستخدم]… تعديل (قرار المستخدم 2026-11-25)»'],
         'V-53' => ['ai', '', 'no owner/official citation found (DECISION_LOG.md:1293 B-004 bug fix, no owner quote on the rule)'],
-        'V-54' => ['owner', '2026-11-25', 'D:/Deskt/mq-whsource/docs/DECISION_LOG.md:306 ADR-052 «SP قصاد الوصلات… [CONFIRMED — طلب المالك «ابدأ نقل الأربعة»]»'],
+        'V-54' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-11-25) — D:/Deskt/mq-whsource/docs/DECISION_LOG.md:306 ADR-052 «SP قصاد الوصلات… [CONFIRMED — طلب المالك «ابدأ نقل الأربعة»]»
         'V-55' => ['owner', '2026-11-25', 'D:/Deskt/mq-whsource/docs/DECISION_LOG.md:84,143 ADR-017/025 «جدول مخطط الأز بلت هو المعتمد… قرار المستخدم»'],
-        'V-56' => ['owner', '2026-11-25', 'D:/Deskt/mq-whsource/docs/DECISION_LOG.md:254-256 ADR-042 «Yes, build it»… «(متطابق بين 0.9 و1.15)»'],
+        'V-56' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-11-25) — D:/Deskt/mq-whsource/docs/DECISION_LOG.md:254-256 ADR-042 «Yes, build it»… «(متطابق بين 0.9 و1.15)»
         'V-57' => ['ai', '', 'no owner/official citation found (OCR token normalisation, source_ref)'],
         'V-58' => ['official', '', 'source_ref «UDSMtrlMnl2026D.xlsx «بنود عمل ملغية من العقد» (82 صف)» + «المقارنة» 2026'],
         'V-59' => ['official', '', 'source_ref «2021_الملحق التفصيلي لشرح بنود العقد الموحد.xlsx «الملف الشامل» العمود H»'],
@@ -607,7 +609,7 @@ final class RuleRegistry
             ['rule_id' => 'S-04', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'قالب نوع الأمر من الأرشيف التاريخي (تكرار ≥70%)', 'formula' => 'البنود المتكررة بنسبة ≥70% في type_stats لنفس نوع الأمر (عينة <5 تحمل شارة «عينة صغيرة»)', 'severity' => 'info', 'tier' => 'C', 'source_ref' => 'أرشيف الشهادات المنفذة type_stats (S-04)'],
             ['rule_id' => 'S-05', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'اختبارات المختبر من سطح الحفر (L1 / L2 / L3)', 'formula' => 'TrenchCalcEngine::labTestsExpected · L1 (مقترحة، 18/19): ترابي/بلاط من غير إسفلت ← 307020003 = 1؛ إسفلت ≤ 100.4 م ← 307010005 = 2، و307020001 = 1، و307040001 = 1، و307020002 = 1 مع بلاط سيراميك 306020005 · L3 (استرشادية): إسفلت أكبر ← 307010005 = 2 × ceil(إسفلت/200) · L2 (استرشادية): 307040002 = 307040003 = 307040001 · شهادة المختبر PDF (LAB_CERT) فئة B بتغلب', 'severity' => 'info', 'tier' => 'B', 'source_ref' => '19 شهادة معتمدة — docs/supplementary_rules_derivation_2026-12-09.md §3'],
             ['rule_id' => 'S-06', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'الرفع المساحي GIS حسب طول المسار والمعدات', 'formula' => 'تقدير بند الرفع المساحي GIS (310000010 / مقابل 2021) عند وجود حفريات أو محطات', 'severity' => 'info', 'tier' => 'B', 'source_ref' => 'متطلبات إجراء 222 GIS قبل 155 (S-06)'],
-            ['rule_id' => 'S-07', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'تصاريح العمل 309010515 (2026: 308010515): 1 لكل معاملة', 'formula' => 'P1: 1 لكل معاملة (قرار المالك 09-29، RN-033 §3)؛ أنواع جهد متوسط بس 0؛ 430 والباقي سؤال Q-01؛ الزيادة بضغطة بدليل عزل / إطلاق تيار · مفيش مضاعف حسب السطح · P2 (عدد تصاريح بلدي) اتشال من الحساب (المالك 2026-12-10) · السطر اليدوي ما بيتلمسش', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'قارئ تصاريح بلدي المرفقة (S-07) + 19 شهادة معتمدة — docs/supplementary_rules_derivation_2026-12-09.md §4'],
+            ['rule_id' => 'S-07', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'تصاريح العمل 309010515 (2026: 308010515): حسب النوع وسطح الحفر (اقتراح استرشادي)', 'formula' => 'P1 (اقتراح استرشادي، المستخدم بيعدّله؛ الكمية = عمليات العزل وإطلاق التيار، RN-030 تصحيح 02:08): أنواع جهد متوسط بس 0؛ ج.منخفض من غير حفر 1؛ ترابي/بلاط 2؛ إسفلت 4 (402 + إسفلت = 5، استرشادية) · 430 والباقي سؤال Q-01 · P2 (عدد تصاريح بلدي المقروءة) اتشال من الحساب (المالك 2026-12-10، L-09) · السطر اليدوي ما بيتلمسش', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'قارئ تصاريح بلدي المرفقة (S-07) + 19 شهادة معتمدة — docs/supplementary_rules_derivation_2026-12-09.md §4'],
             ['rule_id' => 'S-08', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'تحويل بنود UDS غير المنفذة (D-16) إلى سؤال موقع Q-15', 'formula' => 'لكل بند في مقايسة UDS غير موجود بالمنفذ → سؤال «هل نُفِّذ بند UDS؟» (فئة D)', 'severity' => 'info', 'tier' => 'D', 'source_ref' => 'مقايسة UDS التقديرية (D-16 / S-08)'],
             ['rule_id' => 'S-09', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'بنود إعادة الأوضاع من طبقة الشارع بصفوف الحفرية', 'formula' => 'اشتقاق 306010001 / 306010004 / 306010005 / 306020003 تلقائياً من طبقة الشارع', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §9-3 و§9-6 (S-09)'],
             ['rule_id' => 'S-10', 'aliases' => '', 'kind' => 'suggestion', 'title' => 'مواسير العبور والاحتياط من رموز 9X5P / 9X6P بالكروكي', 'formula' => 'استخراج كميات مواسير 9X5P/9X6P من نص الكروكي المتجه', 'severity' => 'info', 'tier' => 'A', 'source_ref' => 'دليل رموز الأزبلت SEC (S-10)'],

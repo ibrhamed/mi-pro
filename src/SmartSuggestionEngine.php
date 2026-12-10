@@ -263,7 +263,7 @@ final class SmartSuggestionEngine
         'L2'   => '19 شهادة معتمدة (البندين ظاهرين في 4/8 أوامر إسفلت صغيرة، ومساويين لـ 307040001 لما يظهروا) — §3',
         'L3'   => '19 شهادة معتمدة + 252065378 (n=10، ملاءمة 9/10) — §3',
         'S-05' => 'نسبة S-05 القديمة (بلا مرجع: L4 مفيش قاعدة، 3 نقاط متعارضة) — §3',
-        'P1'   => 'قرار المالك 09-29 «1 لكل معاملة» (RN-033 §3، docs/REVIEW_NOTES.md:736) — الزيادة بضغطة بدليل عزل / إطلاق تيار (RN-030 تصحيح 02:08) — الدفعة 20',
+        'P1'   => '19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4',
         // P2 (the count of Balady permits read from the documents) is out of every calculation since batch 20 (owner
         // 2026-12-10, memory «permits-out-of-scope»; docs/CONFLICTS_LEDGER.md L-09) — kept as a source label only
         'P2'   => 'تصاريح المرفقات المقروءة (PERMITS: unique=) — مطابقة 14/16 أمر تدريب — §4 — اتشالت من الحساب (الدفعة 20)',
@@ -335,38 +335,18 @@ final class SmartSuggestionEngine
     }
 
     /**
-     * Rule P1: the LV work permit 309010515 (2026: 308010515) = 1 per transaction (batch 20; owner 09-29 «تصريح العمل
-     * 308010515 = كمية 1 لكل معاملة، مستقل عن عدد الصناديق والصور», RN-033 §3, docs/REVIEW_NOTES.md:736). No automatic
-     * multiplier: the surface branches of spec §4 (earth / tiles 2, asphalt 4, 402 + asphalt 5) are gone — more than 1
-     * only by a person, with the evidence of more isolation / energising operations (RN-030 correction 02:08), e.g. a
-     * manual line or the site answer Q-01, which the engine never overwrites. The Balady excavation permits are not this
-     * item and count in no calculation (owner 2026-12-10, memory «permits-out-of-scope»; P2 removed, L-09).
-     * MV-only types 0 (no LV work); LV types 1. NULL = P1 does not apply (430 / other types stay on Q-01).
+     * Rule P1 (spec §4): the LV work permits 309010515 (2026: 308010515) from the order type and its trench surface.
+     * MV-only types 0; LV types: no trench 1, earth / tiles 2, asphalt 4 (type 402 with asphalt 5, «استرشادية»).
+     * NULL = P1 does not apply (430 / other types stay on Q-01; trench lines in the BOQ but no trench rows = surface
+     * unknown). A guidance suggestion the user overrides: the quantity = the isolation / energising operations (owner
+     * RN-030 correction 02:08, 2026-12-07 — the certificates' 1–5). Batch 20: P2 (the count of Balady permits read from
+     * the documents) is removed — the Balady permits count in no calculation (owner 2026-12-10, L-09).
      *
      * @param array<int, array<string, mixed>> $calcRows
      * @param array<string, float|int> $boqCodes
      * @return array{qty:float, status:string, formula:string, branch:string}|null
      */
     public static function permitsExpected(string $woType, array $calcRows, array $boqCodes): ?array
-    {
-        if (in_array($woType, self::P1_MV_ONLY_TYPES, true)) {
-            return ['qty' => 0.0, 'status' => 'مقترحة', 'formula' => "نوع {$woType} جهد متوسط بس ← مفيش تصريح عمل جهد منخفض (0)", 'branch' => 'mv_only'];
-        }
-        if (!in_array($woType, self::P1_LV_TYPES, true)) {
-            return null;
-        }
-        return ['qty' => 1.0, 'status' => 'مقترحة', 'formula' => "نوع {$woType} ← 1 تصريح عمل لكل معاملة (قرار المالك 09-29؛ الزيادة بضغطة بدليل عزل / إطلاق تيار)", 'branch' => 'per_transaction'];
-    }
-
-    /**
-     * The surface-based P1 of spec §4 (no trench 1, earth / tiles 2, asphalt 4, 402 + asphalt 5) — no longer used by the
-     * engine since batch 20 (owner 09-29 «1 لكل معاملة», no automatic multiplier). Kept for reference / comparison only.
-     *
-     * @param array<int, array<string, mixed>> $calcRows
-     * @param array<string, float|int> $boqCodes
-     * @return array{qty:float, status:string, formula:string, branch:string}|null
-     */
-    public static function permitsBySurfaceLegacy(string $woType, array $calcRows, array $boqCodes): ?array
     {
         if (in_array($woType, self::P1_MV_ONLY_TYPES, true)) {
             return ['qty' => 0.0, 'status' => 'مقترحة', 'formula' => "نوع {$woType} جهد متوسط بس ← مفيش تصريح عمل جهد منخفض (0)", 'branch' => 'mv_only'];
@@ -1937,14 +1917,15 @@ final class SmartSuggestionEngine
             $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (NXmP) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'C', '?tab=documents',
                 [], false, self::SO_CROSSING);
         }
-        // S-07: البند التعاقدي «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515) = 1 لكل معاملة (P1، قرار
-        // المالك 09-29، RN-033 §3). الدفعة 20: عدد تصاريح بلدي المقروءة (P2) اتشال من الحساب (المالك 2026-12-10)، ومفيش
-        // مضاعف تلقائي حسب سطح الحفر. والزيادة بضغطة بدليل؛ والسطر اليدوي / إجابة Q-01 ما بيتلمسش.
+        // S-07: البند التعاقدي «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515). P1 from the type and the
+        // trench surface (spec §4) = a guidance suggestion the user overrides (quantity = isolation / energising operations,
+        // RN-030 02:08). Batch 20: the Balady permits read from the documents (P2) count in no calculation (owner 2026-12-10,
+        // L-09); a manual line / a Q-01 answer is never touched.
         $permitCode = $priceYear === 2021 ? '309010515' : '308010515';
         if ($woType !== '' && $this->catalogRepo->findByCodeForYear($permitCode, $priceYear) !== null) {
             $p1 = self::permitsExpected($woType, $trenchRows, $boqQtyByCode);
             if ($p1 !== null && $p1['qty'] > 0) {
-                $addCandidate($permitCode, $p1['qty'], 'تصريح العمل: 1 لكل معاملة (S-07 · P1)', 'تصريح عمل جهد منخفض واحد لكل معاملة (قرار المالك 09-29) — الزيادة بضغطة بدليل عمليات عزل / إطلاق تيار موثقة (Q-01)', 'rules', 'S-07',
+                $addCandidate($permitCode, $p1['qty'], 'تصاريح العمل حسب النوع وسطح الحفر (S-07 · P1)', 'تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01)', 'rules', 'S-07',
                     $p1['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule('P1', $p1['status'], $p1['formula']));
             }
         }

@@ -1,20 +1,21 @@
 # Migration 075 — الدفعة 20: الستة تصليحات (الجزء الخاص بالبيانات)
 
-- القاعدة: `mipro_wt_b20` — الوضع: **تطبيق** — 2026-12-10 10:44 — 0.8 ث — state=before changed=1065.
-- المصدر الرسمي: `D:/Deskt/HORUS_LARAVEL_DATA/contract-sources/2026_حساب كميات عقد 2026 النهائي.xlsx` (SHA-256 ea083baae6dd279860fed8b9a952d65647f1b7b6a0d884aa9789eaf05db02d73 = SHA256SUMS.txt)، و`C:/Users/ibrha/OneDrive/horus-maqawelona-fresh/csv_export/Cnslt26.csv` (SHA-256 3aeaf9b71c2144c94368ccb3ebbbf5102bf92c716442da84e5564658f055e0c1).
+- القاعدة: `mipro_wt_b20` — الوضع: **تطبيق** — 2026-12-10 11:01 — 0.6 ث — state=before changed=1067.
+- المصدر الرسمي: `D:/Deskt/HORUS_LARAVEL_DATA/contract-sources/2026_حساب كميات عقد 2026 النهائي.xlsx` (SHA-256 ea083baae6dd279860fed8b9a952d65647f1b7b6a0d884aa9789eaf05db02d73 = SHA256SUMS.txt) بس؛ Cnslt26.csv مش مصدر (مراجعة M-3).
 - الأعمدة: اتضافت contract_items.source_2026، contract_items.consultant_source_2026، contract_items.source_2021، contract_items.consultant_source_2021، rules.decided_by، rules.decided_ref.
 
 | البند | القيمة |
 |---|---|
 | 1. أمر 92030727 (#22678، عقد 0020841012) | price_year [null,""] ← [2021,"العقد الموحد 2021"]؛ سطور المقايسة 0؛ الإجمالي 0.00 / 0.00 ← 0.00 / 0.00 |
 | 2. القواعد V-11 / S-07 | V-11 v1 → 2 (block_155 → info)؛ S-07 v1 → 2 (info → info) |
-| 2. سطر 308010515 في #172 | ما اتلمسش (يدوي، Q-01، 11 × 50) |
+| 2. نص سؤال Q-01 | «تُعرف من تصاريح العمل المغلقة ومرفقات بلدي» ← «تُعرف من تصاريح العمل المغلقة وعدد عمليات العزل وإطلاق التيار (RN-030)»؛ ولا إجابة اتغيرت |
+| 2. سطر 308010515 في #172 | يدوي، Q-01، 11 × 50 — الكمية والسعر ما اتغيروش؛ الملاحظة: اتضاف «قرار المالك 2026-12-10: 11 تصريح (CONFLICTS_LEDGER L-09)» (قرار المالك 2026-12-10، L-09) |
 | 4. صفوف contract_items اتكتب مصدرها | 990 من 1005 |
 | 4. source_2026 (مطابق للملف) | 920 من 1005؛ الباقي NULL |
-| 4. consultant_source_2026 (مطابق للملف) | 916 من 1005؛ الباقي NULL |
+| 4. consultant_source_2026 (مطابق للملف) | 894 من 1005؛ الباقي NULL |
 | 4. source_2021 (مطابق للملف) | 874 من 1005؛ الباقي NULL |
 | 4. consultant_source_2021 (مطابق للملف) | 793 من 1005؛ الباقي NULL |
-| 5. decided_by | 72 صف اتكتب؛ الخريطة: owner 23، official 28، ai 23 |
+| 5. decided_by | 72 صف اتكتب؛ الخريطة: owner 15، official 28، ai 31 |
 | #4 (252042997) | 4,573,114.02 / 548,773.69 (ما اتغيرش) |
 | #16 (252113059) | 700,208.40 / 84,025.00 (ما اتغيرش) |
 | #74 (252065378) | 2,505,189.26 / 298,943.31 (ما اتغيرش) |

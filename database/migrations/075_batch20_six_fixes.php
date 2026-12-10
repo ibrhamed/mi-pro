@@ -11,16 +11,23 @@ declare(strict_types=1);
  *     and after; consultant 0 (CatalogRepository::hasConsultant, L-23).
  *  2. Item 2a (L-10, owner 2026-12-10 «permits out of scope»): the rules row V-11 (D-11 / D-11B) stops being block_155 —
  *     severity info, title / formula saying the permit comparison is silenced (RulesEngine::PERMIT_CHECKS_SILENCED; code
- *     kept for Phase 3). Item 2b (L-09, owner 09-29 RN-033 §3): the rules row S-07 says «1 per transaction», P2 removed.
+ *     kept for Phase 3). Item 2b (L-09): the rules row S-07 says P2 (the Balady permit count) is removed and P1 (by type /
+ *     surface) is a guidance suggestion the user overrides (quantity = isolation / energising operations, RN-030 02:08).
+ *     Site question Q-01: its source_hint «… ومرفقات بلدي» → «… وعدد عمليات العزل وإطلاق التيار (RN-030)» (the text only,
+ *     no stored answer touched; one audit event data.migration_075_q01).
  *     Each one = a new rule version (rule_versions) — no recalculation proposals: no quantity / price derivation changes
  *     for any stored line (recalc_all is the money gate). The manual 308010515 line of #172 (11 × 50, Q-01) is untouched.
  *  3. Item 4 (owner 2026-12-06, ledger row 9 / K 1.11): contract_items gets the source of each price — nullable
  *     columns source_2026 / consultant_source_2026 / source_2021 / consultant_source_2021 = «file › sheet › row N». Filled
  *     ONLY where the stored price equals the value on that row of the official file (2026_حساب كميات عقد 2026 النهائي.xlsx,
  *     SHA-256 = SHA256SUMS.txt: «العقد الموحد» col D, «عقد الأستشاري» col C, PriceList212 col F by code_2021, Cnslt21 col F
- *     by code_2021; else Cnslt26.csv record N for the 2026 consultant). No match = NULL (never guessed). No price changes.
+ *     by code_2021). No match = NULL (never guessed). No price changes. Review M-3: Cnslt26.csv (an export, no hash, its
+ *     fgetcsv record counter is not the file line) is never a source — those consultant-2026 rows stay NULL.
  *  4. Item 5 (xpro-sec adoption P2): rules gets decided_by ENUM('owner','official','ai') + decided_ref (date — citation),
  *     filled from RuleRegistry::DECIDED_BY (RuleRegistry::syncDecidedBy).
+ *  5. #172's manual 308010515 line (Q-01, 11 × 50): the owner decided 2026-12-10 «خليها 11» (docs/CONFLICTS_LEDGER.md
+ *     L-09, settled). The note M075_172_NOTE is appended to its notes (the existing notes kept, never twice); quantity,
+ *     rates and totals unchanged; one audit event data.migration_075_172_permit on the order.
  * Gates (else everything rolled back, exit 4): every order's totals unchanged (92030727 = 0.00 / 0.00; #4 4,573,114.02,
  * #16 700,208.40, #74 2,505,189.26 / 298,943.31, #172 1,151,528.74 / 77,084.86, #173 3,347,334.05 / 401,680.08 named);
  * no contract_items price changes; #172's 308010515 line unchanged.
@@ -54,16 +61,20 @@ const M075_CONTRACT = '0020841012';
 const M075_SRC_DIR = 'D:/Deskt/HORUS_LARAVEL_DATA/contract-sources/';
 const M075_SRC_FILE = '2026_حساب كميات عقد 2026 النهائي.xlsx';
 const M075_SRC_SHA = 'ea083baae6dd279860fed8b9a952d65647f1b7b6a0d884aa9789eaf05db02d73'; // SHA256SUMS.txt
-const M075_CNSLT26 = 'C:/Users/ibrha/OneDrive/horus-maqawelona-fresh/csv_export/Cnslt26.csv';
 /** Orders whose totals are named in the report (every order is checked: unchanged). */
 const M075_WATCH = [4 => '252042997', 16 => '252113059', 74 => '252065378', 172 => '262089911', 173 => '252107706'];
 const M075_SOURCE_COLS = ['source_2026', 'consultant_source_2026', 'source_2021', 'consultant_source_2021'];
+const M075_172_NOTE = 'قرار المالك 2026-12-10: 11 تصريح (CONFLICTS_LEDGER L-09)';
+const M075_172_EVENT = 'data.migration_075_172_permit';
+const M075_Q01_OLD = 'تُعرف من تصاريح العمل المغلقة ومرفقات بلدي';
+const M075_Q01_NEW = 'تُعرف من تصاريح العمل المغلقة وعدد عمليات العزل وإطلاق التيار (RN-030)';
+const M075_Q01_EVENT = 'data.migration_075_q01';
 const M075_RULE_TEXT = [
     'V-11' => ['severity' => 'info', 'note' => 'الدفعة 20: المقارنة بتصاريح بلدي (D-11 بالتصريح، D-11B) صامتة — قرار المالك 2026-12-10 (تصاريح بلدي برّه أي حساب أو مقارنة أو تنبيه؛ CONFLICTS_LEDGER L-10). القاعدة ما اتمسحتش، والكود محفوظ للمرحلة 3'],
-    'S-07' => ['severity' => null, 'note' => 'الدفعة 20: تصريح العمل 308010515 = 1 لكل معاملة (قرار المالك 09-29، RN-033 §3)، ومفيش مضاعف حسب السطح، وعدد تصاريح بلدي (P2) اتشال من الحساب (المالك 2026-12-10، L-09)'],
+    'S-07' => ['severity' => null, 'note' => 'الدفعة 20: عدد تصاريح بلدي المقروءة (P2) اتشال من الحساب (المالك 2026-12-10، L-09)؛ P1 حسب النوع وسطح الحفر = اقتراح استرشادي المستخدم بيعدّله (الكمية = عمليات العزل وإطلاق التيار، RN-030 تصحيح 02:08)'],
 ];
 
-foreach (['work_orders', 'wo_boq_items', 'contract_items', 'rules', 'rule_versions', 'audit_events', 'users'] as $t) {
+foreach (['work_orders', 'wo_boq_items', 'contract_items', 'rules', 'rule_versions', 'audit_events', 'users', 'site_questions', 'wo_site_answers'] as $t) {
     if (!(bool)$pdo->query('SHOW TABLES LIKE ' . $pdo->quote($t))->fetchColumn()) {
         fwrite(STDERR, "Table {$t} missing — apply the earlier migrations first.\n");
         exit(1);
@@ -156,20 +167,6 @@ foreach ($sheets as $k => $s) {
         exit(1);
     }
 }
-$cnslt26 = [];
-$cnslt26Sha = is_file(M075_CNSLT26) ? hash_file('sha256', M075_CNSLT26) : '';
-if ($cnslt26Sha !== '' && ($fh = fopen(M075_CNSLT26, 'rb')) !== false) {
-    $rec = 0;
-    while (($r = fgetcsv($fh, 0, ',', '"', '')) !== false) {
-        $rec++;
-        $code = trim((string)preg_replace('/^\xEF\xBB\xBF/', '', (string)($r[0] ?? '')));
-        $v = str_replace(',', '', trim((string)end($r)));
-        if (preg_match('/^\d{9}$/', $code) === 1 && is_numeric($v)) {
-            $cnslt26[$code][] = [$rec, (float)$v];
-        }
-    }
-    fclose($fh);
-}
 /** «file › sheet › row N» of the first row of $code whose value equals $value (eps), or null. */
 $sourceOf = static function (string $k, ?string $code, mixed $value, float $eps) use ($ix, $sheets): ?string {
     if ($code === null || $code === '' || $value === null || !isset($ix[$k][$code])) {
@@ -190,15 +187,8 @@ $catalogRows = $pdo->query('SELECT * FROM contract_items ORDER BY id')->fetchAll
 foreach ($catalogRows as $ci) {
     $code = (string)$ci['item_code'];
     $c21 = $ci['code_2021'] !== null && trim((string)$ci['code_2021']) !== '' ? trim((string)$ci['code_2021']) : null;
+    // the official «عقد الأستشاري» sheet only (review M-3: no source from the Cnslt26.csv export)
     $cons26 = $sourceOf('c26', $code, $ci['consultant_price'], 0.0001);
-    if ($cons26 === null && isset($cnslt26[$code])) {
-        foreach ($cnslt26[$code] as [$rec, $v]) {
-            if (abs($v - (float)$ci['consultant_price']) < 0.0001) {
-                $cons26 = 'Cnslt26.csv (horus-maqawelona csv_export) › سجل ' . $rec;
-                break;
-            }
-        }
-    }
     $w = [
         'source_2026' => $sourceOf('u26', $code, (float)$ci['contractor_price'] > 0 ? $ci['contractor_price'] : null, 0.005),
         'consultant_source_2026' => $cons26,
@@ -255,7 +245,7 @@ $totalsAll = static function () use ($pdo): array {
 };
 $priceSig = static fn(): string => (string)$pdo->query("SELECT MD5(GROUP_CONCAT(CONCAT_WS(':', id, contractor_price, consultant_price,
     IFNULL(price_2021, 'n'), IFNULL(consultant_price_2021, 'n')) ORDER BY id SEPARATOR '|')) FROM contract_items")->fetchColumn();
-$permit172 = static fn(): string => json_encode($pdo->query("SELECT id, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total,
+$permit172 = static fn(): string => json_encode($pdo->query("SELECT id, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total, /* notes: step 5 */
     consultant_line_total, source, source_ref, verification_state FROM wo_boq_items WHERE work_order_id = 172 AND item_code IN ('308010515', '309010515')
     ORDER BY id")->fetchAll(PDO::FETCH_ASSOC), JSON_UNESCAPED_UNICODE);
 
@@ -269,10 +259,12 @@ if (count($woRows) !== 1) {
 $wo = $woRows[0];
 $woId = (int)$wo['id'];
 $woLines = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$woId}")->fetchColumn();
-$res = ['order' => null, 'rules' => [], 'sources' => 0, 'decided' => 0];
+$res = ['order' => null, 'rules' => [], 'sources' => 0, 'decided' => 0, 'note172' => null, 'q01' => null];
 $changed = 0;
 $before = $totalsAll();
 $priceBefore = $priceSig();
+$answersSig = static fn(): string => (string)$pdo->query("SELECT MD5(GROUP_CONCAT(CONCAT_WS(':', id, work_order_id, question_key, item_code, answer, quantity, answered_by) ORDER BY id SEPARATOR '|')) FROM wo_site_answers")->fetchColumn();
+$answersBefore = $answersSig();
 $permitBefore = $permit172();
 $pdo->beginTransaction();
 try {
@@ -344,6 +336,41 @@ try {
     }
     $changed += $res['decided'];
 
+    // ---- site question Q-01: the text only (no answer touched) — no Balady attachments, the isolation / energising count
+    $q01 = $pdo->query("SELECT id, source_hint FROM site_questions WHERE q_id = 'Q-01'")->fetch(PDO::FETCH_ASSOC);
+    if ($q01 === false) {
+        throw new DomainException('site question Q-01 missing');
+    }
+    if ((string)$q01['source_hint'] !== M075_Q01_NEW) {
+        if ((string)$q01['source_hint'] !== M075_Q01_OLD) {
+            throw new DomainException('Q-01 source_hint is neither the old nor the new text: ' . $q01['source_hint']);
+        }
+        $pdo->prepare("UPDATE site_questions SET source_hint = :t WHERE q_id = 'Q-01'")->execute([':t' => M075_Q01_NEW]);
+        $res['q01'] = ['from' => M075_Q01_OLD, 'to' => M075_Q01_NEW];
+        $audit->log(null, M075_Q01_EVENT, $adminId ?: null, 'admin', ['q_id' => 'Q-01', 'source_hint' => M075_Q01_OLD], ['q_id' => 'Q-01', 'source_hint' => M075_Q01_NEW],
+            'migration 075: نص سؤال Q-01 — «مرفقات بلدي» اتشالت، والكمية = عدد عمليات العزل وإطلاق التيار (RN-030 تصحيح 02:08؛ L-09)؛ مفيش إجابة اتغيرت');
+        $changed++;
+    }
+
+    // ---- #172's manual 308010515 line: the owner's decision «خليها 11» noted (notes only; never twice)
+    $p172 = $pdo->query("SELECT id, quantity, source, notes FROM wo_boq_items WHERE work_order_id = 172 AND item_code = '308010515' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    if (count($p172) !== 1 || (string)$p172[0]['source'] !== 'manual' || abs((float)$p172[0]['quantity'] - 11.0) > 0.0005) {
+        throw new DomainException("#172 308010515 is not exactly one manual line of 11: " . json_encode($p172, JSON_UNESCAPED_UNICODE));
+    }
+    $oldNotes = (string)($p172[0]['notes'] ?? '');
+    if (!str_contains($oldNotes, M075_172_NOTE)) {
+        $newNotes = trim($oldNotes) === '' ? M075_172_NOTE : rtrim($oldNotes) . ' — ' . M075_172_NOTE;
+        if (mb_strlen($newNotes) > 500) {
+            throw new DomainException('#172 308010515 notes would exceed 500 characters');
+        }
+        $pdo->prepare('UPDATE wo_boq_items SET notes = :n WHERE id = :id AND work_order_id = 172')->execute([':n' => $newNotes, ':id' => (int)$p172[0]['id']]);
+        $res['note172'] = ['id' => (int)$p172[0]['id'], 'from' => $oldNotes, 'to' => $newNotes];
+        $audit->log(172, M075_172_EVENT, $adminId ?: null, 'admin', ['line' => (int)$p172[0]['id'], 'notes' => $oldNotes],
+            ['line' => (int)$p172[0]['id'], 'notes' => $newNotes, 'quantity' => 11],
+            'migration 075: قرار المالك 2026-12-10 «خليها 11» على سطر 308010515 اليدوي في #172 (CONFLICTS_LEDGER L-09) — الملاحظة بس، الكمية والسعر ما اتغيروش');
+        $changed++;
+    }
+
     // ---- gates
     $after = $totalsAll();
     $moved = [];
@@ -365,8 +392,11 @@ try {
     if ($priceSig() !== $priceBefore) {
         $gateFail[] = 'a contract_items price changed';
     }
+    if ($answersSig() !== $answersBefore) {
+        $gateFail[] = 'a stored site answer changed';
+    }
     if ($permit172() !== $permitBefore) {
-        $gateFail[] = "#172's 308010515 line changed";
+        $gateFail[] = "#172's 308010515 line changed (quantity / rates / totals / source)";
     }
     if ($gateFail !== []) {
         throw new DomainException(implode(' ; ', $gateFail));
@@ -409,14 +439,15 @@ if ($state === 'before' || !is_file($reportFile)) {
     $L[] = '# Migration 075 — الدفعة 20: الستة تصليحات (الجزء الخاص بالبيانات)';
     $L[] = '';
     $L[] = '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتقاس واترجع، من غير ALTER)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " — {$seconds} ث — state={$state} changed={$changed}.";
-    $L[] = '- المصدر الرسمي: `' . $srcPath . '` (SHA-256 ' . M075_SRC_SHA . ' = SHA256SUMS.txt)، و`' . M075_CNSLT26 . '` (SHA-256 ' . ($cnslt26Sha !== '' ? $cnslt26Sha : 'مش موجود') . ').';
+    $L[] = '- المصدر الرسمي: `' . $srcPath . '` (SHA-256 ' . M075_SRC_SHA . ' = SHA256SUMS.txt) بس؛ Cnslt26.csv مش مصدر (مراجعة M-3).';
     $L[] = '- الأعمدة: ' . ($schemaAdded !== [] ? 'اتضافت ' . implode('، ', $schemaAdded) : ($missingCols === [] ? 'موجودة' : 'ناقصة (dry-run ما بيعملش ALTER): ' . json_encode($missingCols, JSON_UNESCAPED_UNICODE))) . '.';
     $L[] = '';
     $L[] = '| البند | القيمة |';
     $L[] = '|---|---|';
     $L[] = '| 1. أمر ' . M075_WO . ' (#' . $woId . '، عقد ' . M075_CONTRACT . ') | ' . ($res['order'] !== null ? 'price_year ' . json_encode($res['order']['from'], JSON_UNESCAPED_UNICODE) . ' ← ' . json_encode($res['order']['to'], JSON_UNESCAPED_UNICODE) : 'زي ما هو') . '؛ سطور المقايسة ' . $woLines . '؛ الإجمالي ' . $n2($before[$woId][0]) . ' / ' . $n2($before[$woId][1]) . ' ← ' . $n2($after[$woId][0]) . ' / ' . $n2($after[$woId][1]) . ' |';
     $L[] = '| 2. القواعد V-11 / S-07 | ' . ($res['rules'] === [] ? 'زي ما هي' : implode('؛ ', array_map(static fn(array $r): string => $r['rule_id'] . ' v' . $r['version'] . ' (' . $r['severity'] . ')', $res['rules']))) . ' |';
-    $L[] = '| 2. سطر 308010515 في #172 | ما اتلمسش (يدوي، Q-01، 11 × 50) |';
+    $L[] = '| 2. نص سؤال Q-01 | ' . ($res['q01'] !== null ? '«' . M075_Q01_OLD . '» ← «' . M075_Q01_NEW . '»' : 'زي ما هو') . '؛ ولا إجابة اتغيرت |';
+    $L[] = '| 2. سطر 308010515 في #172 | يدوي، Q-01، 11 × 50 — الكمية والسعر ما اتغيروش؛ الملاحظة: ' . ($res['note172'] !== null ? 'اتضاف «' . M075_172_NOTE . '» (قرار المالك 2026-12-10، L-09)' : 'موجودة') . ' |';
     $L[] = '| 4. صفوف contract_items اتكتب مصدرها | ' . $res['sources'] . ' من ' . count($catalogRows) . ' |';
     foreach (M075_SOURCE_COLS as $col) {
         $L[] = "| 4. {$col} (مطابق للملف) | {$coverage[$col]} من " . count($catalogRows) . '؛ الباقي NULL |';
@@ -431,7 +462,7 @@ if ($state === 'before' || !is_file($reportFile)) {
 }
 
 echo ($dryRun ? 'DRY-RUN (rolled back)' : 'APPLIED') . " MIGRATION 075 on DB={$dbName}: state={$state} changed={$changed} changed_orders=0"
-    . ' order=' . ($res['order'] !== null ? 'set' : 'same') . ' rules=' . count($res['rules']) . ' sources=' . $res['sources'] . ' decided=' . $res['decided']
+    . ' order=' . ($res['order'] !== null ? 'set' : 'same') . ' q01=' . ($res['q01'] !== null ? 'set' : 'same') . ' note172=' . ($res['note172'] !== null ? 'added' : 'present') . ' rules=' . count($res['rules']) . ' sources=' . $res['sources'] . ' decided=' . $res['decided']
     . ' schema=' . ($schemaAdded !== [] ? implode(',', $schemaAdded) : ($missingCols === [] ? 'present' : 'missing(dry-run)'))
     . ' coverage=' . json_encode($coverage) . " wo92030727={$n2($after[$woId][0])}/{$n2($after[$woId][1])} ({$seconds}s)\n";
 echo 'report: ' . $reportFile . "\n";

@@ -36,7 +36,7 @@ final class SiteQuestionService
      * is recorded without a BOQ row). Seeded on an empty table; later changes reach existing DBs through migrations (012).
      */
     public const DEFAULT_QUESTIONS = [
-        ['Q-01', 'كم تصريح عمل جهد منخفض صدر وأُغلق؟', '309010515', '308010515', 'EA', '401,402,430,441,442,460,467', 'تُعرف من تصاريح العمل المغلقة ومرفقات بلدي', 'permits', 1, 10],
+        ['Q-01', 'كم تصريح عمل جهد منخفض صدر وأُغلق؟', '309010515', '308010515', 'EA', '401,402,430,441,442,460,467', 'تُعرف من تصاريح العمل المغلقة وعدد عمليات العزل وإطلاق التيار (RN-030)', 'permits', 1, 10],
         ['Q-02', 'كم اختبار «موجات» (VLF) لكابل الجهد المتوسط؟', '311000016', '310000020', 'EA', '430,441,442,450,460,467', 'تُعرف من محاضر الاختبار لا من الكروكي وحده (حسب تعريف المسارات المعتمد)', 'mv_paths', 1, 20],
         ['Q-03', 'كم اختبار العازلية لكابل الجهد المتوسط (Insulation / Megger)؟', '311000017', '310000021', 'EA', '430,441,450,460', 'قد لا يُسجَّل في معاملات المؤسسة إلا بوجود محضر اختبار عازلية معتمد — اختبار كابل الجهد المنخفض له السؤال Q-03B', 'mv_paths', 1, 30],
         // RN-015: LV insulation test — new item in the 2026 contract (sheet «المقارنة» r714 = new; «العقد الموحد» r587 = 120);
@@ -239,7 +239,7 @@ final class SiteQuestionService
 
         // Q-01 (308010515 / 309010515): the Balady excavation permits read from the documents («PERMITS: unique=») are
         // counted in no suggestion since batch 20 (owner 2026-12-10, memory «permits-out-of-scope»; docs/CONFLICTS_LEDGER.md
-        // L-09) — the default is 1 per transaction (owner 09-29, RN-033 §3: the engine's S-07 / P1 card)
+        // L-09) — the quantity = the isolation / energising operations (RN-030 02:08)
 
         $pillarsMat = 0.0;
         $pillarsFiberMat = 0.0;
@@ -343,10 +343,9 @@ final class SiteQuestionService
 
             switch ((string)$q['default_source']) {
                 case 'permits':
-                    // batch 20: never the count of Balady permits (owner 2026-12-10). No suggested number here: the default
-                    // «1 per transaction» is the engine's S-07 / P1 card (owner 09-29, RN-033 §3); more only by a person
-                    // with the evidence of more isolation / energising operations (RN-030 02:08)
-                    $suggestedBasis = 'تصريح عمل واحد لكل معاملة (قرار المالك 09-29) — الزيادة بدليل عمليات عزل / إطلاق تيار موثقة، مش من عدد تصاريح بلدي';
+                    // batch 20: never the count of Balady permits (owner 2026-12-10, L-09). No suggested number here: the
+                    // quantity = the isolation / energising operations (RN-030 02:08); the engine's S-07 / P1 card is a guidance
+                    $suggestedBasis = 'الكمية = عدد عمليات العزل وإطلاق التيار (RN-030) — مش من عدد تصاريح بلدي';
                     break;
                 case 'mv_paths':
                     if ($mvPaths > 0) {

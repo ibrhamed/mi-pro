@@ -1153,7 +1153,7 @@ final class RulesEngine
             [20, 'تقارير اختبارات كوابل H.T (VLF + PD)', $hasMvCable || $hasMvTests, !($hasMvCable || $hasMvTests) || $hasDocKw(['اختبار', 'vlf', 'pd', 'ht', 'test']), ($hasMvCable || $hasMvTests) ? 'يجب تطابق عدد الشهادات وتقارير PD المطبوعة مع العدد المفوتر' : 'لا ينطبق'],
             [21, 'شهادة الإنجاز للجودة والمختبر', $hasTrench || $hasLabTests, !($hasTrench || $hasLabTests) || ($hasLabTests && $hasDocKw(['مختبر', 'جود', 'lab', 'quality'])), 'طابق الطول والعمق (0.80م للمتوسط) مع الأزبلت وتوقيع مراقب الجودة'],
             [22, 'نموذج الكشط والزفلتة حسب طلب الجهة الخدمية', $hasProtectedMill, !$hasProtectedMill || $hasDocKw(['كشط', 'milling']), $hasProtectedMill ? 'إلزامي لتبرير كشط الشوارع المصانة (2م/4م)!' : 'لا ينطبق'],
-            [23, 'إثبات طلب الجهة الخدمية للكشط والزفلتة', $hasProtectedMill, !$hasProtectedMill || $hasDocKw(['أمانة', 'بلدية', 'كشط', 'milling']), $hasProtectedMill ? 'إلزامي عند تعارض عرض الكشط مع تصريح بلدي (1م)!' : 'لا ينطبق'],
+            [23, 'إثبات طلب الجهة الخدمية للكشط والزفلتة', $hasProtectedMill, !$hasProtectedMill || $hasDocKw(['أمانة', 'بلدية', 'كشط', 'milling']), $hasProtectedMill ? 'إلزامي لإثبات كشط الشوارع المصانة (2م/4م) بطلب الجهة الخدمية!' : 'لا ينطبق'], // batch 20: no Balady permit wording (L-10)
         ];
 
         $out = [];
