@@ -14,8 +14,9 @@ declare(strict_types=1);
  *  B. RN061-4 (closeout §5): an order stored «ready» (جاهزة للاعتماد) with 0 counted BOQ lines goes back to «review»
  *     (WorkOrderRepository::countedBoqLines = 0; the status write refuses «ready» on an empty statement from batch 29 on,
  *     WorkOrderRepository::changeStatus). One wo_status_log row + one audit event per order, before / after in the report.
- *     Expected on mi_pro: #6, #8, #9, #17 (any other order found is listed and moved the same way only if it is in the
- *     same state — approved orders are never touched: «ready» is not «approved»).
+ *     Scope = the four orders the batch 29 decision names, #6, #8, #9, #17 (M085_READY_IDS) — a one-shot data fix, never
+ *     any later order (from batch 29 on, WorkOrderRepository::changeStatus refuses «ready» on an empty statement); each is
+ *     moved only while it is still «ready» with 0 counted lines. Approved orders are never touched («ready» ≠ «approved»).
  * The A checks run inside the transaction under a row lock (FOR UPDATE); the actor is the first admin user (none = refused,
  * exit 1); the archive audit keeps the real deleted_at read back after the archive.
  * Gates (else everything rolled back, exit 4): every order's totals unchanged (#4 / #16 / #46 / #74 / #172 / #173 named),
@@ -56,6 +57,8 @@ const M085_EVENT = 'data.migration_085';
 const M085_ARCHIVE_ID = 22696;
 const M085_ARCHIVE_WO = '5540260';
 const M085_ARCHIVE_REASON = 'الدفعة 29 (migration 085): رقم الأمر 5540260 اتاخد غلط من أرقام جوه اسم ملف شكله UUID «e6cc6396-c676-4225-878f-eb5540260ced.jpg»؛ الكروكي بيقول 252068378 ومش موجود في work_orders ولا olap_work_orders — أرشفة مش مسح (foundation_closeout §2)';
+/** The orders the batch 29 decision names for B (foundation_closeout §5, RN061-4) — the only ones 085 moves. */
+const M085_READY_IDS = [6, 8, 9, 17];
 const M085_READY_NOTE = 'الدفعة 29 (migration 085، RN061-4): الأمر كان «جاهز للاعتماد» وبيان الأعمال فاضي (0 سطر محسوب) — رجع «تحتاج مراجعة» (foundation_closeout §5)';
 /** Orders whose totals are named in the report (every order is checked: unchanged). */
 const M085_WATCH = [4 => '252042997', 16 => '252113059', 46 => '262027502', 74 => '252065378', 172 => '262089911', 173 => '252107706'];
@@ -128,7 +131,7 @@ try {
     }
 
     // ---- B: «ready» with 0 counted BOQ lines → «review» (status log + audit each)
-    $ready = $pdo->query("SELECT id, wo_number FROM work_orders WHERE status = 'ready' AND deleted_at IS NULL ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $ready = $pdo->query("SELECT id, wo_number FROM work_orders WHERE status = 'ready' AND deleted_at IS NULL AND id IN (" . implode(',', M085_READY_IDS) . ') ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
     $upd = $pdo->prepare("UPDATE work_orders SET status = 'review', updated_at = CURRENT_TIMESTAMP WHERE id = :id AND status = 'ready'");
     $log = $pdo->prepare("INSERT INTO wo_status_log (work_order_id, from_status, to_status, user_id, note) VALUES (:id, 'ready', 'review', :u, :n)");
     foreach ($ready as $r) {
