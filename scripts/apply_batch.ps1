@@ -213,6 +213,21 @@
 #   GATE scope: no other order moves. Measured on mipro_wt_redesign (copy of mi_pro 2026-12-10 17:52, after batch 26):
 #   083 dry-run (no table, nothing written) / apply changed=34160 / re-run changed=0.
 # @@BATCH-28-END
+# @@BATCH-29-BEGIN (header)
+# Batch 29 (foundation closeout, docs\foundation_closeout_2026-12-10.md; branch wip-b29-closeout; coordinator 2026-12-10 on
+#   the owner's delegation for b-1..b-10): migration 085 (archive #22696 = wo 5540260, the digits of a UUID-like file name,
+#   soft delete + audit, refused if approved / locked or another number; orders stored «ready» with 0 counted BOQ lines
+#   -> «review» with a status log + audit row each: #6 / #8 / #9 / #17), migration 086 (b-5: K-06 official = guide v2 p3
+#   control 1, G-03 decided_by engineering (stays a block; rules.decided_by ENUM + 'engineering'), V-22 block ->
+#   warning, V-42 decided_by owner B-007 2026-12-08 (stays a block), a new rule version each; V-23 untouched), recalc_all (changed_orders = 0 expected: the engine fixes of the batch
+#   move no money - V-25 decision, D-09 counted once, verify-all with a source only, the intake guard, «ready» refused on an
+#   empty statement, «مستني المستندات», D-18 per-segment request, auto-source confirm, 2021 earthing suggestion, 155 order).
+#   GATE money: #4 / #16 / #46 / #74 / #172 / #173 unchanged; GATE scope: no other order's totals move, and the status of
+#   #6 / #8 / #9 / #17 is followed by 085's own gate (ready -> review). Measured on mipro_wt_b29 (copy of mi_pro 2026-12-10).
+#   Review of 87a615f7: 085 checks #22696 inside its transaction (FOR UPDATE) and refuses with no admin user; recalc_all
+#   reports the lines the engine confirmed from their source (auto_confirmed=0 on mipro_wt_b29; rules_changed=57 = the
+#   plain D-03 / D-18 texts).
+# @@BATCH-29-END
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -272,7 +287,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26', '27', '27b', '28')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26', '27', '27b', '28', '29')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -363,6 +378,9 @@ if ($Batch -eq '26') { $state.steps_source = 'Batch 26 steps (scripts\apply_batc
 if ($Batch -eq '27b') { $state.steps_source = 'Batch 27b steps (scripts\apply_batch.ps1, after batch 27): migration 084 (review M-3 of 22795da4: rule V-23 version 2 - the drawing table «تمديد» source (docs\drawing_symbols_guide_v2:55), blocks only from the order''s one active drawing, a V-23 decision older than v2 does not silence it; rules / rule_versions / decided_by only, no money), recalc_all (changed_orders = 0 expected; #46 stays 5,603.45 / 371.29, #16 700,208.40 / 84,025.00).' }
 # batch 27 (self-contained): its steps line
 if ($Batch -eq '27') { $state.steps_source = 'Batch 27 steps (scripts\apply_batch.ps1): migration 082 (the owner''s guide v2 p3 check 1, surface split: order #46 262027502 ONLY - the drawing table of doc #6 أسفلت 32 + صبة 3 = 35 = the marks, so the asphalt row stays 32 m and a CONC row 3 m is added (earth excavation + 301010308 + 306020009, no milling, no asphalt reinstatement); the engine re-syncs #46 (changed lines archived); rules V-60 / V-61 / S-14 registered; #46 5,292.80 / 338.56 -> 5,603.45 / 371.29; refuses a locked #46, another PDF or a table that is not 32 / 3 / 1), recalc_all (changed_orders = 0 expected; rules re-evaluated: V-60 on #173).' }
+# @@BATCH-29-BEGIN (steps source)
+if ($Batch -eq '29') { $state.steps_source = 'Batch 29 steps (scripts\apply_batch.ps1): migration 085 (foundation closeout: #22696 wo 5540260 - the digits of a UUID-like file name - archived, soft delete + audit, refused if approved / locked or another number; «ready» orders with 0 counted BOQ lines -> «review», a status log + audit row each (#6 / #8 / #9 / #17); no money), migration 086 (b-5: K-06 official = guide v2 p3 control 1, G-03 decided_by engineering (stays a block), V-22 block -> warning, V-42 decided_by owner B-007 (stays a block), a new rule version each; no money), recalc_all (changed_orders = 0 expected).' }
+# @@BATCH-29-END
 # @@BATCH-28-BEGIN (steps source)
 if ($Batch -eq '28') { $state.steps_source = 'Batch 28 steps (scripts\apply_batch.ps1): migration 083 (the owner''s catalog v3 20-region prices as the read-only reference table ref_region_prices, source «ملف المالك v3», data file hash checked; region 1 جدة = the catalog price; no order, no BOQ line, no catalog price, no money), recalc_all (changed_orders = 0 expected).' }
 # @@BATCH-28-END
@@ -556,6 +574,16 @@ try {
             @{ name = 'migration 081'; file = 'database\migrations\081_order4_submitted_statement.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
+    } elseif ($Batch -eq '29') {
+        # @@BATCH-29-BEGIN (steps): 085 (archive #22696 + «ready» with an empty statement -> review; its own gates: every
+        # order's totals, BOQ lines, trench rows, catalog prices unchanged; no status outside its set) -> 086 (four rule
+        # decisions, no order data) -> recalc_all (no order moves). The two migrations take the confirm (ApplyGuard).
+        $steps = @(
+            @{ name = 'migration 085'; file = 'database\migrations\085_batch29_closeout.php'; args = @('--apply', "--confirm=$confirmText") },
+            @{ name = 'migration 086'; file = 'database\migrations\086_batch29_rule_decisions.php'; args = @('--apply', "--confirm=$confirmText") },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+        # @@BATCH-29-END
     } elseif ($Batch -eq '28') {
         # @@BATCH-28-BEGIN (steps): 083 (new read-only reference table + rows, idempotent, refuses a changed data file) ->
         # recalc_all (no order moves: nothing prices from the table)
@@ -777,6 +805,12 @@ try {
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
             @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }
+        elseif ($Batch -eq '29') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-29 (money gates; after batches 26 / 27)
+            @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
+            @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
+            @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
+            @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '28') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-28 (money gates; #4 after batch 26)
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
@@ -871,7 +905,9 @@ try {
     $readOthers = {
         $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '26') { '4' } elseif ($Batch -eq '27') { '46' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
         $newHeaderRows = $(if ($Batch -eq '15') { " AND NOT (id > $gateMaxId AND operational_stage = 'olap_header' AND contractor_total = 0 AND consultant_total = 0 AND wo_number IN ('262069331', '262076513', '262088399', '262091405'))" } else { '' })
-        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE id <> 172$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        # batch 29: 085 moves #6 / #8 / #9 / #17 «ready» -> «review» (its own gate follows them); their totals stay gated here
+        $statusGated = $(if ($Batch -eq '29') { '6, 8, 9, 17' } else { '0' })
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, IF(id IN ($statusGated), 'status-085', status), IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE id <> 172$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
         return , $v
     }

@@ -201,7 +201,7 @@ $audit = new AuditLogger($pdo);
 $adminId = (int)($pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1")->fetchColumn() ?: 0);
 $lockedCount = (int)$pdo->query("SELECT COUNT(*) FROM work_orders wo WHERE wo.deleted_at IS NULL AND {$scopeSql} AND {$lockedSql}")->fetchColumn();
 
-$res = ['scope' => count($scope), 'excluded' => [], 'synced' => [], 'rules_changed' => [], 'orders' => [], 'manual_kept' => [], 'catalog' => []];
+$res = ['scope' => count($scope), 'excluded' => [], 'synced' => [], 'rules_changed' => [], 'orders' => [], 'manual_kept' => [], 'catalog' => [], 'auto_confirmed' => []];
 $orderRow = $pdo->prepare('SELECT * FROM work_orders WHERE id = :id');
 $itemCodes = $pdo->prepare('SELECT DISTINCT item_code, contract_item_id FROM wo_boq_items WHERE work_order_id = :id ORDER BY item_code');
 $approvedBefore = $approvedChecksum();
@@ -327,7 +327,12 @@ try {
         $w0 = $warnSig($id);
         $pdo->exec('SAVEPOINT recalc_rules');
         $rules->evaluate($id);
-        if ($warnSig($id) !== $w0) {
+        // batch 29 review M4: the lines the engine confirmed from their source (b-4) are reported, and kept with the findings
+        $autoIds = $rules->lastAutoConfirmedIds();
+        if ($autoIds !== []) {
+            $res['auto_confirmed'][$id] = ['wo_number' => (string)$o['wo_number'], 'ids' => $autoIds];
+        }
+        if ($warnSig($id) !== $w0 || $autoIds !== []) {
             $pdo->exec('RELEASE SAVEPOINT recalc_rules');
             $res['rules_changed'][] = $id;
             if (!isset($res['orders'][$id])) {
@@ -381,6 +386,7 @@ $allApprovedChanged = array_values(array_unique(array_merge($approvedChanged, $a
 $mode = $apply ? ($exit === 0 ? 'APPLIED' : 'REFUSED (gate failed, recalculation rolled back' . ($rulesCommitted ? '; rules committed' : '') . ')') : 'DRY-RUN (rolled back)';
 $summary = "RECALC {$mode} on DB={$db} label={$label}: scope={$res['scope']} excluded=" . count($res['excluded']) . ' synced=' . count($res['synced'])
     . ' changed_orders=' . count($changedOrders) . ' rules_changed=' . count($res['rules_changed'])
+    . ' auto_confirmed=' . array_sum(array_map(static fn(array $a): int => count($a['ids']), $res['auto_confirmed']))
     . " total_before={$sumBefore} total_after={$sumAfter} gate_approved=" . ($allApprovedChanged === [] ? 'OK' : 'FAIL(' . implode(',', $allApprovedChanged) . ')')
     . ' gate_30pct=' . $gateTxt($g30) . ' gate_50k=' . $gateTxt($g50) . ' gate_catalog=' . $gateTxt($gCat) . ' gate_item50k=' . $gateTxt($gItem)
     . ' money=' . ($moneyCommitted ? 'committed' : 'rolled_back') . ' rules=' . ($rulesCommitted ? 'committed' : 'rolled_back');
@@ -432,6 +438,21 @@ foreach ($res['orders'] as $id => $r) {
 }
 if ($res['orders'] === []) {
     $L[] = '| — | — | — | — | ولا أمر اتغير |';
+}
+$L[] = '';
+$L[] = '## سطور اتأكدت آلي من مصدرها (الدفعة 29 b-4، G-01)';
+$L[] = '';
+$L[] = 'المخطط (الكروكي) المرفق وقراءته سجّلت نفس الكمية؛ حدث التدقيق `' . \MiPro\BoqRepository::AUTO_SOURCE_EVENT . '`، وبيترجع بـ «رجّع غير مؤكد». العدد: **'
+    . array_sum(array_map(static fn(array $a): int => count($a['ids']), $res['auto_confirmed'])) . '** سطر.';
+$L[] = '';
+if ($res['auto_confirmed'] === []) {
+    $L[] = 'مفيش.';
+} else {
+    $L[] = '| الأمر | عدد السطور | أرقام السطور (wo_boq_items.id) |';
+    $L[] = '|---|---:|---|';
+    foreach ($res['auto_confirmed'] as $aid => $a) {
+        $L[] = '| ' . $a['wo_number'] . ' (#' . $aid . ') | ' . count($a['ids']) . ' | ' . implode('، ', $a['ids']) . ' |';
+    }
 }
 $L[] = '';
 $L[] = '## مستثناة (RN-059 §1)';

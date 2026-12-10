@@ -256,11 +256,15 @@ final class ApproveFlowService
         $ambiguous = [];
 
         // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review
-        $unverified = count(array_filter($boqItems, static fn(array $b): bool => (string)($b['verification_state'] ?? '') === 'auto_extracted'
-            && !CalculationEngine::isExcludedFromTotal($b)));
+        // batch 29 (+ M5): «أكّد الكل» confirms the lines with a real source only; rule lines «محسوبة من القواعد، راجعها» and lines
+        // with no source «محتاج مصدر قبل التأكيد» are listed
+        $bySource = BoqRepository::unverifiedBySource($boqItems);
+        $unverified = count($bySource['with']);
         if ($unverified > 0) {
-            $clear[] = ['kind' => 'verify_all', 'title' => 'بنود مستخرجة آلياً مستنية تأكيدك (D-09)', 'detail' => RadarService::fmtInt($unverified) . ' بند',
-                'action' => Helpers::url($base . '/boq/verify-all'), 'button' => 'أكّد البنود', 'fields' => [], 'perm' => 'orders.verify'];
+            $clear[] = ['kind' => 'verify_all', 'title' => 'بنود مستخرجة آلياً مستنية تأكيدك', 'detail' => RadarService::fmtInt($unverified) . ' سطر بمصدر'
+                . ($bySource['rules'] !== [] ? ' — و' . RadarService::fmtInt(count($bySource['rules'])) . ' سطر ' . BoqRepository::RULES_REVIEW_NOTE : '')
+                . ($bySource['without'] !== [] ? ' — و' . RadarService::fmtInt(count($bySource['without'])) . ' سطر ' . BoqRepository::NEEDS_SOURCE_NOTE : ''),
+                'action' => Helpers::url($base . '/boq/verify-all'), 'button' => 'أكّد ' . RadarService::fmtInt($unverified) . ' سطر بمصدر', 'fields' => [], 'perm' => 'orders.verify'];
         }
         $open = array_values(array_filter($siteQs, static fn(array $q): bool => empty($q['answered']) && ($q['blocking'] ?? true) !== false));
         $suggested = array_values(array_filter($open, static fn(array $q): bool => in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) && (float)($q['suggested_qty'] ?? 0) > 0));

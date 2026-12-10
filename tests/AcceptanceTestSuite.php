@@ -621,8 +621,10 @@ $ac15Aud = static function (int $id, string $table) use ($pdo, $ac15Id): array {
         return ($a['table'] ?? '') === $table && (int)($a['original_id'] ?? 0) === $id;
     }));
 };
-// (a) trench row, with a typed reason
-[$ac15Tok, $ac15QBody] = $ac15Csrf('quantities');
+// (a) trench row, with a typed reason. Since the HORUS ACOS order-page redesign (owner design, merge 23944ff8) the
+// quantities tab shows the read-only excavation table; the editable grid (delete form included) is «✎ تعديل الجدول»
+// = ?tab=quantities&edit=1 (public/index.php trenchEditMode).
+[$ac15Tok, $ac15QBody] = $ac15Csrf('quantities&edit=1');
 $ac15Reason = 'AC-15: صف مكرر من الكروكي';
 $ac15P1 = httpCall($baseUrl . '/orders/' . $ac15Id . '/trench/' . $ac15Tr . '/delete', $ac15Ck, ['_csrf_token' => $ac15Tok, 'reason' => $ac15Reason]);
 $ac15Flash = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=quantities', $ac15Ck)['body'];
@@ -653,7 +655,7 @@ $ac15FinCk = tempnam(sys_get_temp_dir(), 'ac15f_');
 $ac15FinLg = httpCall($baseUrl . '/login', $ac15FinCk);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ac15FinLg['body'], $ac15FinLm);
 httpCall($baseUrl . '/login', $ac15FinCk, ['_csrf_token' => $ac15FinLm[1] ?? '', 'username' => 'ac15_fin', 'password' => 'Ac15Pass#1']);
-$ac15FinQ = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=quantities', $ac15FinCk);
+$ac15FinQ = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=quantities&edit=1', $ac15FinCk);
 $ac15FinB = httpCall($baseUrl . '/orders/' . $ac15Id . '?tab=boq', $ac15FinCk);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ac15FinQ['body'], $ac15FinCm);
 $ac15FinP1 = httpCall($baseUrl . '/orders/' . $ac15Id . '/trench/' . $ac15Tr2 . '/delete', $ac15FinCk, ['_csrf_token' => $ac15FinCm[1] ?? '', 'reason' => 'AC-15 مالية']);

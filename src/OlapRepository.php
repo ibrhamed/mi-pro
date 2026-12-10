@@ -191,6 +191,28 @@ final class OlapRepository
         return ['certificate' => round($cert, 2), 'engine' => round($eng, 2), 'diff' => $diff, 'pct' => round($diff / $cert * 100, 2)];
     }
 
+    /**
+     * With NO certificate: the MI PRO contractor total against OLAP's labour ESTIMATE (labor_cost — an estimate, not a
+     * certificate): diff = contractor_total − labor_cost, pct = diff ÷ labor_cost × 100. NULL when a certificate exists (the
+     * difference is then compareWithEngine) or either amount is missing / ≤ 0. Display only (batch 28b, owner 2026-12-10:
+     * «أجور أولاب … · الفرق …%» on one line); RN-040 v2 — the template computes nothing.
+     *
+     * @return array{estimate:float, engine:float, diff:float, pct:float}|null
+     */
+    public static function compareWithEstimate(mixed $certificateAmount, mixed $laborCost, mixed $contractorTotal): ?array
+    {
+        if ($certificateAmount !== null && (float)$certificateAmount > 0) {
+            return null;
+        }
+        $est = $laborCost !== null ? (float)$laborCost : 0.0;
+        $eng = $contractorTotal !== null ? (float)$contractorTotal : 0.0;
+        if ($est <= 0 || $eng <= 0) {
+            return null;
+        }
+        $diff = round($eng - $est, 2);
+        return ['estimate' => round($est, 2), 'engine' => round($eng, 2), 'diff' => $diff, 'pct' => round($diff / $est * 100, 2)];
+    }
+
     // ------------------------------------------------------------------------------------------------ reads
 
     /**
@@ -287,6 +309,7 @@ final class OlapRepository
         // 0 = no BOQ priced yet (header-only order): shown as missing, never as a 0 next to the certificate
         $s['engine_total'] = isset($order['contractor_total']) && (float)$order['contractor_total'] > 0 ? (float)$order['contractor_total'] : null;
         $s['engine_compare'] = $s['found'] ? self::compareWithEngine($s['certificate_amount'], $s['engine_total']) : null;
+        $s['estimate_compare'] = $s['found'] ? self::compareWithEstimate($s['certificate_amount'], $s['labor_cost'], $s['engine_total']) : null;
         return $s;
     }
 

@@ -41,11 +41,27 @@ if ($RefreshGolden -and $GoldenReason.Trim() -eq '') { throw '-RefreshGolden nee
 # started while the first is in its acceptance suite wipes the first one's data (2026-12-09: two failures that were only
 # that). The mutex is released when this process ends, even if it is killed.
 $runMutex = New-Object System.Threading.Mutex($false, 'Global\mipro_run_tests')
+# One queue (2026-12-10, after three runs lost to the environment): a second full run WAITS for the first instead of
+# aborting; MIPRO_RUN_WAIT_MIN (default 240) bounds the wait. Targeted suites may run in parallel, each on its own DB.
 $runOwned = try { $runMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $true }   # an earlier run was killed: ours now
 if (-not $runOwned) {
-    Write-Host 'ABORT: another run_tests is still running on this machine (it shares mipro_test / mipro_preapply / the test port). Wait for it to end, then run again.'
-    exit 2
+    $waitMin = if ($env:MIPRO_RUN_WAIT_MIN) { [int]$env:MIPRO_RUN_WAIT_MIN } else { 240 }
+    Write-Host "QUEUED: another run_tests is running on this machine; waiting up to $waitMin min for it to end ($(Get-Date -Format s))."
+    $runOwned = try { $runMutex.WaitOne([TimeSpan]::FromMinutes($waitMin)) } catch [System.Threading.AbandonedMutexException] { $true }
+    if (-not $runOwned) {
+        Write-Host "ABORT: the other run_tests did not end within $waitMin min."
+        exit 2
+    }
+    Write-Host "DEQUEUED: starting at $(Get-Date -Format s)."
 }
+
+# Own temp folder per run (2026-12-10: m45 lost 1.11 #1 to a locked shared %TEMP%\mipro_no_number.csv). TMP/TEMP are
+# inherited by PHP (sys_get_temp_dir / tempnam), the test server and every child process. It sits in the machine's
+# local temp, outside D:\mi-pro, so the Drive sync cannot lock it. Not removed afterwards (no deletions); one folder per run.
+$runId  = (Get-Date -Format 'yyyyMMdd_HHmmss') + "_$PID"
+$runTmp = Join-Path ([System.IO.Path]::GetTempPath()) "mipro_run_$runId"
+New-Item -ItemType Directory -Force $runTmp | Out-Null
+$env:TMP = $runTmp; $env:TEMP = $runTmp; $env:MIPRO_RUN_TMP = $runTmp
 
 # Full output also goes to storage\logs\tests_latest.log (UTF-8), so a run can be read back after the console is gone.
 $logFile = Join-Path $root 'storage\logs\tests_latest.log'
@@ -57,6 +73,7 @@ $logWriter = New-Object System.IO.StreamWriter($logStream, (New-Object System.Te
 $logWriter.AutoFlush = $true
 function Write-Log([string]$line) { Write-Host $line; $logWriter.WriteLine($line) }
 Write-Log "MI PRO tests $(Get-Date -Format s) suite=$Suite"
+Write-Log "RUN TMP: $runTmp"
 # Runs a native command, echoing stdout+stderr to the console and the log; returns its exit code.
 function Invoke-Logged([string]$exe, [string[]]$argList) {
     $ErrorActionPreference = 'Continue'   # PS 5.1 wraps native stderr lines as errors; here they are log lines
@@ -260,6 +277,11 @@ $pendingSteps = @(
     # the catalog price 920/920 and 788/788 by code_2021) - display / comparison only, no order / line / price / money.
     # --dry-run wins over --apply in 083. NOT on live yet: $firstApplyOnClone - remove after batch 28 is live + -RefreshGolden
     'database\migrations\083_region_prices_reference.php --apply',
+    # batch 29 (foundation closeout 2026-12-10): 085 archives #22696 (wo 5540260 from a UUID file name) and moves «ready»
+    # orders with 0 counted BOQ lines to «review» (audit each); 086 = four rule decisions (K-06 official, G-03 engineering,
+    # V-22 warning, V-42 owner B-007). No money. --dry-run wins over --apply. NOT on live yet: $firstApplyOnClone
+    'database\migrations\085_batch29_closeout.php --apply',
+    'database\migrations\086_batch29_rule_decisions.php --apply',
     # batch 27b (review M-3 of 22795da4): V-23 v2 (the drawing table «تمديد» source, docs\drawing_symbols_guide_v2:55) in
     # rules / rule_versions, decided_by official; no money (Suite B27 B27-10 / B27-12). --dry-run wins over --apply in 084.
     # NOT on live yet: $firstApplyOnClone - remove after batch 27b is live + -RefreshGolden
@@ -328,7 +350,7 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   is refreshed after it: 061..064 / 070 only re-run for idempotency.
 #   Batch 22: the batch-20 relaxation of 010 (first apply on the clone, scoped to WO 92030727) is removed - 010 is back to
 #   the strict re-run check (the golden is refreshed from live after batch 20 is deployed, -RefreshGolden).
-$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php', 'database\migrations\077_batch22_permits_lab_decided.php --apply', 'database\migrations\079_batch24_ocr_reread_179.php --apply', 'database\migrations\081_order4_submitted_statement.php --apply', 'database\migrations\082_batch27_guide_v2.php --apply', 'database\migrations\083_region_prices_reference.php --apply', 'database\migrations\084_v23_v2_drawing_table.php --apply')   # 082: remove after batch 27 is live + -RefreshGolden; 083: remove after batch 28 is live + -RefreshGolden; 084: after batch 27b; 077: remove after batch 22 is live + -RefreshGolden; 079: remove after batch 24 is live + -RefreshGolden; 081: remove after batch 26 is live + -RefreshGolden; RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
+$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php', 'database\migrations\077_batch22_permits_lab_decided.php --apply', 'database\migrations\079_batch24_ocr_reread_179.php --apply', 'database\migrations\081_order4_submitted_statement.php --apply', 'database\migrations\082_batch27_guide_v2.php --apply', 'database\migrations\083_region_prices_reference.php --apply', 'database\migrations\085_batch29_closeout.php --apply', 'database\migrations\086_batch29_rule_decisions.php --apply', 'database\migrations\084_v23_v2_drawing_table.php --apply')
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -

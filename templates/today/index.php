@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use MiPro\Auth;
 use MiPro\Helpers;
+use MiPro\RulesEngine;
 use MiPro\Security;
 
 /** @var list<array<string, mixed>> $toneGroups DashboardRepository::getDecisionGroupsByTone — counted orders without a blocking error */
@@ -97,7 +98,7 @@ $fmtM = static fn(float $v): string => $v >= 1000000 ? number_format($v / 100000
 </nav>
 
 <div class="today-search-bar">
-    <input type="search" id="today-filter-input" class="input" placeholder="ابحث برقم أمر العمل أو الموقع أو القاعدة... (Ctrl+K)" autocomplete="off">
+    <input type="search" id="today-filter-input" class="input" placeholder="ابحث برقم أمر العمل أو الموقع أو نوع المانع... (Ctrl+K)" autocomplete="off">
     <?php if (Auth::can('orders.edit')): ?>
         <button type="button" class="btn btn-primary" style="min-height:42px;" onclick="document.getElementById('today-drop-modal').showModal()">
             <?= Helpers::icon('intake') ?> <span>+ ارفع ملفات أمر عمل</span>
@@ -109,16 +110,18 @@ $fmtM = static fn(float $v): string => $v >= 1000000 ? number_format($v / 100000
 $renderGroups = static function (array $groups, string $tone, int $blkRowCap) use ($fmtM): void {
     foreach ($groups as $g):
         $top = $g['orders'][0];
-        $head = strtolower($g['code'] . ' ' . $g['title']);
+        // batch 28b: the employee reads the plain title (Helpers::RULE_PLAIN / plain()); the code for the owner only
+        $gTitle = Helpers::ruleTitle((string)$g['code'], (string)$g['title']);
+        $head = mb_strtolower((Helpers::canSeeTech() ? $g['code'] . ' ' : '') . $gTitle);
         ?>
         <details class="blk-group tone-<?= Security::e($tone) ?>" data-head="<?= Security::e($head) ?>">
             <summary>
-                <span class="blk-code"><?= Security::e($g['code'] !== '' ? $g['code'] : 'بدون كود') ?></span>
-                <span class="blk-title"><?= Security::e($g['title']) ?></span>
+                <span class="blk-title"><?= Security::e($gTitle) ?></span>
                 <span class="blk-meta">· <strong class="num"><?= Security::e(count($g['orders'])) ?></strong> أمر
                     <?php if ($top['contractor_total'] > 0): ?>· أكبر أثر مالي: <span class="num"><?= Security::e($top['wo_number']) ?></span> (<span class="num"><?= Security::e($fmtM($top['contractor_total'])) ?></span>)<?php endif; ?></span>
             </summary>
             <div class="blk-body">
+                <?= Helpers::techDetails(['القاعدة' => $g['code'] !== '' ? (string)$g['code'] : 'بدون كود', 'العنوان الأصلي' => (string)$g['title']]) ?>
                 <table class="blk-table">
                     <thead><tr><th>الأمر</th><th>القيمة (ر.س)</th><th>الجاهزية</th><th>التفصيل في الأمر ده</th><th></th></tr></thead>
                     <tbody>
@@ -127,7 +130,7 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
                             <td><span class="num"><?= Security::e($o['wo_number']) ?></span> <span class="form-hint">نوع <span class="num"><?= Security::e($o['wo_type']) ?></span><?= $o['location'] !== '' ? ' · ' . Security::e($o['location']) : '' ?></span></td>
                             <td class="num"><?= Security::e(number_format($o['contractor_total'], 2)) ?></td>
                             <td class="num"><?= Security::e($o['readiness_score']) ?>%</td>
-                            <td class="form-hint"><?= Security::e($o['message']) ?></td>
+                            <td class="form-hint"><?= Security::e(Helpers::ruleMessage((string)$g['code'], (string)$o['message'], (string)$g['title']) ?: '—') ?></td>
                             <td><a href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=' . ($o['target_tab'] ?? 'review'))) ?>"><?= Security::e(($o['cta'] ?? '') !== '' ? $o['cta'] . ' ←' : 'افتح ←') ?></a></td>
                         </tr>
                     <?php endforeach; ?>
@@ -155,8 +158,12 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
     </div>
 <?php else: ?>
     <div id="today-cards-grid">
-        <h2 class="card-title" style="margin:0 0 0.55rem;">الموانع — حسب الكود <span class="form-hint">(الأمر بيظهر تحت كل كود عليه؛ أكبر قيمة الأول)</span></h2>
+        <h2 class="card-title" style="margin:0 0 0.55rem;">الموانع — حسب النوع <span class="form-hint">(الأمر بيظهر تحت كل مانع عليه؛ أكبر قيمة الأول)</span></h2>
         <?php $renderGroups($decisionGroups['error'], 'red', $blkRowCap); ?>
+        <?php if (($decisionGroups['awaiting'] ?? []) !== []): // batch 29 b-1 / M6: no document on the order = its own queue ?>
+            <h2 class="card-title" id="today-awaiting-docs" style="margin:1rem 0 0.55rem;"><?= Security::e(RulesEngine::AWAITING_DOCS_LABEL) ?> <span class="form-hint">(مفيش مستندات على الأمر — ارفعها؛ برّه عدّ الموانع)</span></h2>
+            <?php $renderGroups($decisionGroups['awaiting'], 'blue', $blkRowCap); ?>
+        <?php endif; ?>
         <?php if ($toneGroups !== []): ?>
             <!-- review M4: the orders of the title without a blocking error — each under the reason that waits on you -->
             <h2 class="card-title" id="today-no-blocker" style="margin:1rem 0 0.55rem;">مش مانع حرج، بس مستني خطوة منك <span class="form-hint">(كل أمر بيفتح على المكان اللي بيتحل فيه)</span></h2>
@@ -187,7 +194,7 @@ $renderGroups = static function (array $groups, string $tone, int $blkRowCap) us
                         <?php if (!empty($ev['wo_number'])): ?>
                             <a href="<?= Security::e(Helpers::url('/orders/' . (int)$ev['work_order_id'])) ?>" class="code num"><?= Security::e((string)$ev['wo_number']) ?></a>
                         <?php endif; ?>
-                        <span style="margin-right:0.35rem;"><?= Security::e((string)($ev['note'] ?: $ev['event_type'])) ?></span>
+                        <span style="margin-right:0.35rem;"><?= Security::e(Helpers::plain((string)($ev['note'] ?: $ev['event_type']))) ?></span>
                     </div>
                     <span class="form-hint num"><?= Security::e(Helpers::formatDateTime((string)$ev['created_at'])) ?></span>
                 </div>

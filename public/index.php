@@ -381,7 +381,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     $refuse = static function (string $msg) use ($json, $back): void {
         if ($json) {
             http_response_code(409);
-            echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($msg)], JSON_UNESCAPED_UNICODE); // batch 28b: codes for the owner only
             exit;
         }
         Security::flash('error', $msg);
@@ -770,6 +770,7 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     }
 
     $normalized = [];
+    $rawNames = [];
     $detectedWo = null;
     $detectedType = null;
     $failedFiles = []; // every file not taken, with its reason (shown + error_log; never dropped silently)
@@ -785,10 +786,7 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         }
         $rawName = (string)$files['name'][$i];
         $fname = basename($rawName);
-        // Use digit boundaries (?<!\d)...(?!\d) so underscores like recovered_252065378 or WO252065378 match reliably
-        if ($detectedWo === null && preg_match('/(?<!\d)([0-9]{7,12})(?!\d)/', $rawName, $wm)) {
-            $detectedWo = $wm[1];
-        }
+        $rawNames[] = $rawName;
         $normalized[] = [
             'name'     => $fname,
             'type'     => (string)($files['type'][$i] ?? ''),
@@ -797,6 +795,11 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
             'size'     => (int)($files['size'][$i] ?? 0),
         ];
     }
+
+    // batch 29 intake guard (#22696 = 5540260 from «…-eb5540260ced.jpg»; review M7): ALL the names at once —
+    // IntakeService::woNumberFromNames prefers a known order / OLAP job; never digits inside a hex / UUID token, a phone or
+    // a timestamp; else manual entry
+    $detectedWo = $intakeSvc->woNumberFromNames($rawNames);
 
     if ($normalized === []) {
         Security::flash('error', 'لم يتم رفع أي ملف صالح.' . ($failedFiles !== [] ? ' ' . IntakeService::failedFilesMessage($failedFiles) : ''));
@@ -1434,13 +1437,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/star$#', $routePath, $m
     // header button's fetch, the same answer as Auth::requirePermission
     if (!Auth::can('orders.edit')) {
         http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'صلاحية غير كافية (orders.edit)'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => false, 'error' => Helpers::canSeeTech() ? 'صلاحية غير كافية (orders.edit)' : 'مالكش صلاحية تعديل الأمر'], JSON_UNESCAPED_UNICODE); // batch 28b
         exit;
     }
     $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($csrf)) {
         http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'CSRF invalid'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => false, 'error' => Helpers::canSeeTech() ? 'CSRF invalid' : 'انتهت الجلسة، حدّث الصفحة وحاول تاني'], JSON_UNESCAPED_UNICODE); // batch 28b
         exit;
     }
     $newStar = $woRepo->toggleStar((int)$m[1]);
@@ -1932,7 +1935,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
             $newQty = Helpers::parseUserNumber($qtyRaw, 'الكمية');
         } catch (\InvalidArgumentException $e) {
             http_response_code(400);
-            echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($e->getMessage(), 'الكمية مش مقروءة — اكتبها رقم')], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         foreach ($boqRepo->listByOrder($orderId) as $bi) {
@@ -2181,7 +2184,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
         if ($netJson) {
             http_response_code($code);
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode(['ok' => false, 'message' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'message' => Helpers::userText($msg, 'المسار ما اتحفظش — راجع تبويب المقارنة')], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         Security::flash('error', $msg);
@@ -2520,10 +2523,45 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
     Auth::requirePermission('orders.verify');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
-    $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id']);
+    // batch 29 (+ review M5): only the lines with a REAL source are confirmed; engine-derived lines («محسوبة من القواعد،
+    // راجعها» — confirmed one by one) and lines with no source stay pending and are named in the message (no row ids)
+    $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id'], true);
+    $left = BoqRepository::unverifiedBySource($boqRepo->listByOrder($orderId));
     $rulesEngine->evaluate($orderId);
-    $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null, ['verified_count' => $cnt], 'تأكيد جماعي للبنود المستخرجة آلياً بعد المراجعة');
-    Security::flash('success', "تم تأكيد {$cnt} بند مستخرج آلياً بنجاح.");
+    $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null,
+        ['verified_count' => $cnt, 'left_rules' => array_map(static fn(array $b): int => (int)$b['id'], $left['rules']),
+            'left_without_source' => array_map(static fn(array $b): int => (int)$b['id'], $left['without'])], 'تأكيد جماعي للبنود المستخرجة آلياً اللي ليها مصدر حقيقي بعد المراجعة');
+    $leftMsg = '';
+    foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $lk => $lNote) {
+        if ($left[$lk] !== []) {
+            $leftMsg .= ' — ' . count($left[$lk]) . ' سطر ' . $lNote . ': '
+                . implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], array_slice($left[$lk], 0, 8))) . (count($left[$lk]) > 8 ? '…' : '');
+        }
+    }
+    Security::flash($cnt > 0 ? 'success' : 'info', "تم تأكيد {$cnt} سطر بمصدر." . $leftMsg);
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Batch 29 review M3 «رجّع غير مؤكد» (POST /orders/{id}/boq/auto-source-revert): the lines the engine confirmed from their
+// source (b-4) go back to «auto_extracted», audited (BoqRepository::revertAutoSource) — and stay there: the engine never
+// confirms a reverted line again (BoqRepository::autoSourceRevertedIds), a person does. orders.verify + CSRF; refused on
+// an approved order.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/auto-source-revert$#', $routePath, $m)) {
+    Auth::requirePermission('orders.verify');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    try {
+        $reverted = $boqRepo->revertAutoSource($orderId, (int)$currentUser['id'], Auth::role());
+    } catch (\DomainException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    } catch (\PDOException $e) {
+        error_log('auto-source-revert #' . $orderId . ': ' . $e->getMessage());
+        Security::flash('error', 'ما قدرناش نرجّع السطور دلوقتي — ما اتغيرش حاجة، جرّب تاني.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+    $rulesEngine->evaluate($orderId);
+    Security::flash($reverted !== [] ? 'success' : 'info', $reverted !== [] ? 'رجعت ' . count($reverted) . ' سطر غير مؤكدة — مستنية مراجعتك.' : 'مفيش سطور النظام أكّدها لوحده على الأمر ده.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -3235,8 +3273,19 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/decisions/add$#', $rout
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
+    // batch 29 review M8: a V-25 decision lets a >20% length gap be approved — it needs «اعتماد» rights and its audit
+    // keeps the lengths as they are at the decision (RulesEngine::v25Snapshot)
+    $isV25 = strtoupper($ruleCode) === RulesEngine::V25_DECISION_CODE;
+    if ($isV25 && !Auth::can(RulesEngine::V25_DECISION_PERMISSION)) {
+        Security::flash('error', 'القرار ده محتاج صلاحية الاعتماد — اطلبه من المسؤول.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if ($ruleCode !== '' && $note !== '') {
-        $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
+        $decisionId = $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
+        if ($isV25) {
+            $auditLogger->log($orderId, RulesEngine::V25_DECISION_EVENT, $currentUser['id'], Auth::role(), null,
+                ['decision_id' => $decisionId, 'note' => $note] + $rulesEngine->v25Snapshot($orderId), $note);
+        }
         Security::flash('success', "تم توثيق قرارك على التنبيه ({$ruleCode}) في سجل التدقيق.");
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -4203,6 +4252,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'olapOfficial'          => $olapOfficial,
         'typeScenario'          => $typeScenario,
         'buildScenarioMode'     => $documents === [] && !$woRepo->hasEnteredBuildInputs($orderId),
+        'autoSourceIds'         => $boqRepo->autoSourceConfirmedIds($orderId), // batch 29 review M3: «رجّع غير مؤكد»
         'activeTab'             => $activeTab,
         // read-only GET flag: the excavation frame opens as the editable grid (trench_frame_edit) only on «✎ تعديل»
         'trenchEditMode'        => $activeTab === 'quantities' && (string)($_GET['edit'] ?? '') === '1',

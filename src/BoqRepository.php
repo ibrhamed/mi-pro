@@ -513,14 +513,320 @@ final class BoqRepository
         $stmt->execute([':uid' => $userId, ':id' => $itemId, ':wo_id' => $workOrderId]);
     }
 
-    public function verifyAllAutoItems(int $workOrderId, int $userId): int
+    /** Batch 29 (foundation closeout §4 item 1): the note on an auto line «أكّد الكل» leaves pending (no source_ref). */
+    public const NEEDS_SOURCE_NOTE = 'محتاج مصدر قبل التأكيد';
+
+    /** Batch 29 review M5: the note on an auto line computed by the engine's rules — confirmed one by one after a review. */
+    public const RULES_REVIEW_NOTE = 'محسوبة من القواعد، راجعها';
+
+    /** Batch 29 review M5: the source_ref mark of a line the engine generated («توليد آلي بقواعد …») — never a source. */
+    public const RULE_DERIVED_MARK = 'توليد آلي';
+
+    /** Batch 29: a line carries a source text when its source_ref is not blank (the same test as sourceRefSql). */
+    public static function hasSourceRef(array $item): bool
+    {
+        return trim((string)($item['source_ref'] ?? '')) !== '';
+    }
+
+    /** Batch 29 review M5: a line the engine computed (source «rules» or «توليد آلي …» in its ref) — its ref is no source. */
+    public static function isRuleDerived(array $item): bool
+    {
+        return (string)($item['source'] ?? '') === 'rules' || str_contains((string)($item['source_ref'] ?? ''), self::RULE_DERIVED_MARK);
+    }
+
+    /** Batch 29: the SQL condition of a line with a source text (hasSourceRef); `$alias` = the table alias with its dot. */
+    public static function sourceRefSql(string $alias = ''): string
+    {
+        return "({$alias}source_ref IS NOT NULL AND TRIM({$alias}source_ref) <> '')";
+    }
+
+    /** Batch 29 review M5: a REAL source — a source text that is not the engine's own rules (isRuleDerived). */
+    public static function realSourceSql(string $alias = ''): string
+    {
+        return '(' . self::sourceRefSql($alias) . " AND COALESCE({$alias}source, '') <> 'rules' AND {$alias}source_ref NOT LIKE '%" . self::RULE_DERIVED_MARK . "%')";
+    }
+
+    /**
+     * Batch 29 (+ review M5): the counted «auto_extracted» lines split — `with` = a real source (what «أكّد N سطر بمصدر»
+     * confirms), `rules` = computed by the engine's rules (RULES_REVIEW_NOTE, confirmed one by one), `without` = no source
+     * at all (NEEDS_SOURCE_NOTE). A line out of the totals is in none (decision D4).
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array{with: list<array<string, mixed>>, rules: list<array<string, mixed>>, without: list<array<string, mixed>>}
+     */
+    public static function unverifiedBySource(array $boqItems): array
+    {
+        $out = ['with' => [], 'rules' => [], 'without' => []];
+        foreach ($boqItems as $bi) {
+            if ((string)($bi['verification_state'] ?? '') !== 'auto_extracted' || CalculationEngine::isExcludedFromTotal($bi)) {
+                continue;
+            }
+            $out[!self::hasSourceRef($bi) ? 'without' : (self::isRuleDerived($bi) ? 'rules' : 'with')][] = $bi;
+        }
+        return $out;
+    }
+
+    /** Batch 29 b-4: the audit event of a line the engine confirmed from its official source (autoConfirmFromSource). */
+    public const AUTO_SOURCE_EVENT = 'boq.auto_source_verified';
+
+    /** Batch 29 review M3: the audit event of «رجّع غير مؤكد» (revertAutoSource). */
+    public const AUTO_SOURCE_REVERT_EVENT = 'boq.auto_source_reverted';
+
+    /** Batch 29 b-4: the mark of such a confirmation (audit reason / role) — the line has no person in verified_by. */
+    public const AUTO_SOURCE_MARK = 'auto-source';
+
+    /**
+     * Batch 29 b-4 (G-01) + review M3 / re-review LOW 4: the document kind comes from the attached document's own
+     * wo_documents.doc_type — never from words of the source_ref — and only an official READ document counts. Today that
+     * is the drawing (sketch) only: «materials_list» (قائمة المواد) is the planned list, not the issued warehouse statement
+     * (DocumentRepository::DOC_TYPES has no «بيان المستودع» type), and a lab certificate / an approved UDS are stored as
+     * «other». Add a kind here only when DOC_TYPES gets its real type.
+     */
+    public const AUTO_SOURCE_DOC_TYPES = ['sketch' => 'drawing'];
+
+    /**
+     * Batch 29 review M3: marks of a line taken from the contractor's submitted statement (its serial «S/N», «البيان»,
+     * the HORUS review import) — never confirmed by the engine, whatever document it names.
+     */
+    public const SUBMITTED_STATEMENT_MARKS = ['S/N', 'البيان', 'بيان الأعمال', 'horus:'];
+
+    /**
+     * Batch 29 b-4 + review M3: whether an «auto_extracted» line may be confirmed by the engine from its source (pure). ALL of:
+     *  - a counted line that is neither engine-derived (isRuleDerived) nor from the contractor's submitted statement
+     *    (SUBMITTED_STATEMENT_MARKS);
+     *  - its source_ref names an ACTIVE document of the order (owner_doc:<original_name>) whose doc_type is an official
+     *    kind (AUTO_SOURCE_DOC_TYPES);
+     *  - THAT document's own reading recorded a quantity for the line's item code (`$readings[doc id][item_code]`: the
+     *    quantity-sheet rows / the OCR items of the document) and it equals the line quantity (±0.0005) — a «= n» written
+     *    in the ref is never read.
+     * Returns ['kind', 'source_qty', 'document', 'document_id'] or null.
+     *
+     * @param array<string, array{id:int, doc_type:string}> $activeDocs original_name => the document
+     * @param array<int, array<string, float>>               $readings  document id => item_code => recorded quantity
+     * @return array{kind:string, source_qty:float, document:string, document_id:int}|null
+     */
+    public static function autoSourceMatch(array $item, array $activeDocs, array $readings): ?array
+    {
+        $ref = trim((string)($item['source_ref'] ?? ''));
+        if ((string)($item['verification_state'] ?? '') !== 'auto_extracted' || CalculationEngine::isExcludedFromTotal($item)
+            || $ref === '' || self::isRuleDerived($item)) {
+            return null;
+        }
+        foreach (self::SUBMITTED_STATEMENT_MARKS as $mk) {
+            if (mb_stripos($ref, $mk) !== false) {
+                return null;
+            }
+        }
+        if (preg_match('/^owner_doc:\s*(.+?\.(?:pdf|xlsx|xls|csv|png|jpe?g))/iu', $ref, $dm) !== 1) {
+            return null;
+        }
+        $doc = $activeDocs[trim($dm[1])] ?? null;
+        if ($doc === null || !isset(self::AUTO_SOURCE_DOC_TYPES[(string)$doc['doc_type']])) {
+            return null;
+        }
+        $code = (string)($item['item_code'] ?? '');
+        $srcQty = $readings[(int)$doc['id']][$code] ?? null;
+        if ($srcQty === null || abs((float)$srcQty - (float)($item['quantity'] ?? 0)) > 0.0005) {
+            return null;
+        }
+        return ['kind' => self::AUTO_SOURCE_DOC_TYPES[(string)$doc['doc_type']], 'source_qty' => (float)$srcQty, 'document' => trim($dm[1]), 'document_id' => (int)$doc['id']];
+    }
+
+    /**
+     * Batch 29 review M3: the quantities the order's active documents' own readings recorded, by document and item code:
+     * the quantity-sheet rows (wo_qty_calc_rows: the sheet's own sketch_qty, else its calc_qty; a 0 is no reading) and the OCR items whose code is the item code
+     * (wo_ocr_results.extracted_items_json, a plain number only). The first reading of a code in a document wins.
+     *
+     * @return array<int, array<string, float>>
+     */
+    public function documentReadings(int $workOrderId): array
+    {
+        $out = [];
+        $st = $this->pdo->prepare('SELECT q.document_id, q.item_code, CASE WHEN q.sketch_qty > 0 THEN q.sketch_qty WHEN q.calc_qty > 0 THEN q.calc_qty END AS qty FROM wo_qty_calc_rows q
+            JOIN wo_documents d ON d.id = q.document_id AND d.deleted_at IS NULL WHERE q.work_order_id = :wo ORDER BY q.id');
+        $st->execute([':wo' => $workOrderId]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ($r['qty'] !== null && !isset($out[(int)$r['document_id']][(string)$r['item_code']])) {
+                $out[(int)$r['document_id']][(string)$r['item_code']] = (float)$r['qty'];
+            }
+        }
+        $st = $this->pdo->prepare('SELECT o.document_id, o.extracted_items_json FROM wo_ocr_results o
+            JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL WHERE o.work_order_id = :wo ORDER BY o.id');
+        $st->execute([':wo' => $workOrderId]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $items = json_decode((string)$r['extracted_items_json'], true);
+            foreach (is_array($items) ? $items : [] as $it) {
+                $code = trim((string)($it['code'] ?? ''));
+                $qty = trim((string)($it['qty'] ?? ''));
+                if (preg_match('/^\d{9}$/', $code) === 1 && preg_match('/^\d+(?:\.\d+)?$/', $qty) === 1 && !isset($out[(int)$r['document_id']][$code])) {
+                    $out[(int)$r['document_id']][$code] = (float)$qty;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Batch 29 b-4: the engine rule — confirms every line of an open order that autoSourceMatch() accepts
+     * (verification_state → user_reviewed, verified_by NULL = no person, verified_at now) and writes ONE audit event
+     * AUTO_SOURCE_EVENT naming each line, its document, kind and recorded quantity (reason «auto-source»). An approved order
+     * is never touched. Returns the ids of the lines confirmed (review M4: recalc_all reports them). Called by
+     * RulesEngine::evaluate before the rules read the lines.
+     *
+     * @return list<int>
+     */
+    public function autoConfirmFromSource(int $workOrderId): array
+    {
+        $st = $this->pdo->prepare('SELECT status FROM work_orders WHERE id = :id');
+        $st->execute([':id' => $workOrderId]);
+        if ((string)$st->fetchColumn() === 'approved') {
+            return [];
+        }
+        $items = $this->pdo->prepare("SELECT * FROM wo_boq_items WHERE work_order_id = :id AND verification_state = 'auto_extracted'");
+        $items->execute([':id' => $workOrderId]);
+        $rows = $items->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return [];
+        }
+        $d = $this->pdo->prepare('SELECT id, original_name, doc_type FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL ORDER BY id');
+        $d->execute([':id' => $workOrderId]);
+        $docs = [];
+        foreach ($d->fetchAll(PDO::FETCH_ASSOC) as $doc) {
+            $docs[trim((string)$doc['original_name'])] ??= ['id' => (int)$doc['id'], 'doc_type' => (string)$doc['doc_type']];
+        }
+        $readings = $docs === [] ? [] : $this->documentReadings($workOrderId);
+        // re-review HIGH 1: a line a person took back («رجّع غير مؤكد») is never confirmed by the engine again — it waits
+        // for a person (its latest revert is newer than its latest auto-confirm)
+        $reverted = array_flip($this->autoSourceRevertedIds($workOrderId));
+        $done = [];
+        $upd = $this->pdo->prepare("UPDATE wo_boq_items SET verification_state = 'user_reviewed', verified_by = NULL, verified_at = CURRENT_TIMESTAMP
+            WHERE id = :id AND work_order_id = :wo AND verification_state = 'auto_extracted'");
+        foreach ($rows as $r) {
+            if (isset($reverted[(int)$r['id']])) {
+                continue;
+            }
+            $m = self::autoSourceMatch($r, $docs, $readings);
+            if ($m === null) {
+                continue;
+            }
+            $upd->execute([':id' => (int)$r['id'], ':wo' => $workOrderId]);
+            if ($upd->rowCount() === 1) {
+                $done[] = ['item_id' => (int)$r['id'], 'item_code' => (string)$r['item_code'], 'quantity' => (float)$r['quantity']] + $m;
+            }
+        }
+        if ($done !== []) {
+            (new AuditLogger($this->pdo))->log($workOrderId, self::AUTO_SOURCE_EVENT, null, self::AUTO_SOURCE_MARK, null, ['lines' => $done],
+                self::AUTO_SOURCE_MARK . ': سطور اتأكدت من المخطط (الكروكي) المرفق والكمية = الكمية اللي قراءة المخطط سجّلتها (G-01، الدفعة 29 b-4)');
+        }
+        return array_column($done, 'item_id');
+    }
+
+    /**
+     * Batch 29 re-review HIGH 1: the lines whose LATEST auto-source event is a revert («رجّع غير مؤكد»,
+     * AUTO_SOURCE_REVERT_EVENT after AUTO_SOURCE_EVENT, by audit id) — autoConfirmFromSource leaves them to a person.
+     *
+     * @return list<int>
+     */
+    public function autoSourceRevertedIds(int $workOrderId): array
+    {
+        $ev = $this->pdo->prepare('SELECT event_type, before_json, after_json FROM audit_events WHERE work_order_id = :wo AND event_type IN (:c, :r) ORDER BY id');
+        $ev->execute([':wo' => $workOrderId, ':c' => self::AUTO_SOURCE_EVENT, ':r' => self::AUTO_SOURCE_REVERT_EVENT]);
+        $last = [];
+        foreach ($ev->fetchAll(PDO::FETCH_ASSOC) as $e) {
+            if ((string)$e['event_type'] === self::AUTO_SOURCE_EVENT) {
+                foreach ((array)(json_decode((string)$e['after_json'], true)['lines'] ?? []) as $l) {
+                    $last[(int)($l['item_id'] ?? 0)] = 'confirmed';
+                }
+            } else {
+                foreach ((array)(json_decode((string)$e['before_json'], true)['item_ids'] ?? []) as $id) {
+                    $last[(int)$id] = 'reverted';
+                }
+            }
+        }
+        unset($last[0]);
+        return array_keys(array_filter($last, static fn(string $s): bool => $s === 'reverted'));
+    }
+
+    /**
+     * Batch 29 review M3: the lines of the order the engine confirmed from their source (AUTO_SOURCE_EVENT) and that are
+     * still «user_reviewed» with no person in verified_by — the ones «رجّع غير مؤكد» can take back.
+     *
+     * @return list<int>
+     */
+    public function autoSourceConfirmedIds(int $workOrderId): array
+    {
+        $ev = $this->pdo->prepare('SELECT after_json FROM audit_events WHERE work_order_id = :wo AND event_type = :e');
+        $ev->execute([':wo' => $workOrderId, ':e' => self::AUTO_SOURCE_EVENT]);
+        $ids = [];
+        foreach ($ev->fetchAll(PDO::FETCH_COLUMN) as $j) {
+            foreach ((array)(json_decode((string)$j, true)['lines'] ?? []) as $l) {
+                $ids[(int)($l['item_id'] ?? 0)] = true;
+            }
+        }
+        unset($ids[0]);
+        if ($ids === []) {
+            return [];
+        }
+        $st = $this->pdo->query("SELECT id FROM wo_boq_items WHERE work_order_id = " . $workOrderId . " AND verification_state = 'user_reviewed' AND verified_by IS NULL
+            AND id IN (" . implode(',', array_keys($ids)) . ') ORDER BY id');
+        return array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Batch 29 review M3 «رجّع غير مؤكد»: puts the engine-confirmed lines of an open order (autoSourceConfirmedIds) back to
+     * «auto_extracted», with ONE audit event AUTO_SOURCE_REVERT_EVENT naming them and the person. Refused on an approved
+     * order (nothing written). Returns the ids reverted.
+     *
+     * @return list<int>
+     */
+    public function revertAutoSource(int $workOrderId, int $userId, string $role): array
+    {
+        $st = $this->pdo->prepare('SELECT status FROM work_orders WHERE id = :id');
+        $st->execute([':id' => $workOrderId]);
+        if ((string)$st->fetchColumn() === 'approved') {
+            throw new \DomainException('الأمر معتمد — ما ينفعش ترجّع سطوره غير مؤكدة.');
+        }
+        $ids = $this->autoSourceConfirmedIds($workOrderId);
+        if ($ids === []) {
+            return [];
+        }
+        // re-review LOW 7: the state change and its audit row are one transaction (the event is also what keeps the
+        // engine from confirming the lines again, autoSourceRevertedIds)
+        $own = !$this->pdo->inTransaction();
+        if ($own) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $this->pdo->exec("UPDATE wo_boq_items SET verification_state = 'auto_extracted', verified_by = NULL, verified_at = NULL
+                WHERE work_order_id = " . $workOrderId . " AND verification_state = 'user_reviewed' AND verified_by IS NULL AND id IN (" . implode(',', $ids) . ')');
+            (new AuditLogger($this->pdo))->log($workOrderId, self::AUTO_SOURCE_REVERT_EVENT, $userId, $role, ['item_ids' => $ids, 'verification_state' => 'user_reviewed'],
+                ['verification_state' => 'auto_extracted'], 'رجّع غير مؤكد: السطور اللي النظام أكّدها من مصدرها رجعت تستنى مراجعة شخص، والنظام مش هيأكدها تاني (الدفعة 29 M3)');
+            if ($own) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($own && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+        return $ids;
+    }
+
+    /**
+     * «أكّد الكل» (POST /orders/{id}/boq/verify-all): confirms the counted «auto_extracted» lines that HAVE a source_ref
+     * (batch 29) — a line with no source stays pending (unverifiedBySource()['without'], «محتاج مصدر قبل التأكيد»).
+     * `$realSourceOnly` (review M5, the route «أكّد N سطر بمصدر»): engine-derived lines (realSourceSql) stay pending too
+     * («محسوبة من القواعد، راجعها», confirmed one by one).
+     */
+    public function verifyAllAutoItems(int $workOrderId, int $userId, bool $realSourceOnly = false): int
     {
         $stmt = $this->pdo->prepare("
             UPDATE wo_boq_items
             SET verification_state = 'user_reviewed',
                 verified_by = :uid,
                 verified_at = CURRENT_TIMESTAMP
-            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted'" . ($this->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . "
+            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted' AND " . ($realSourceOnly ? self::realSourceSql() : self::sourceRefSql()) . ($this->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . "
         ");
         // decision D4 (review M4): a line out of the totals (panel 13a) is never marked reviewed by «تأكيد الكل»
         $stmt->execute([':uid' => $userId, ':wo_id' => $workOrderId]);

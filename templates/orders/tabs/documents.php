@@ -120,7 +120,7 @@ use MiPro\TrenchCalcEngine;
                                             <span class="wo-sub"><?= Security::e((string)$doc['parse_summary']) ?></span>
                                         <?php endif; ?>
                                     </td>
-                                    <td class="form-hint"><?= Security::e((string)($doc['action_required'] ?: \MiPro\IntakeService::computeActionRequired($doc))) ?></td>
+                                    <td class="form-hint"><?= Security::e(\MiPro\Helpers::plain((string)($doc['action_required'] ?: \MiPro\IntakeService::computeActionRequired($doc)))) ?></td>
                                     <td>
                                         <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
                                             <?php
@@ -208,16 +208,16 @@ use MiPro\TrenchCalcEngine;
                             <div class="log-top">
                                 <strong><?= Security::e((string)$ocr['original_name']) ?></strong>
                                 <div class="log-meta">
-                                    المحرك: <span class="code"><?= Security::e((string)$ocr['engine']) ?></span>
-                                    · الثقة: <strong><?= Security::e((int)$ocr['confidence']) ?>%</strong>
+                                    <?php // batch 28b: the reader name and its confidence % for the owner only (in «تفاصيل فنية» below) ?>
                                     <?php if (!empty($ocr['detected_wo_number'])): ?>
-                                        · رقم الأمر: <span class="code"><?= Security::e((string)$ocr['detected_wo_number']) ?></span>
+                                        رقم الأمر: <span class="code"><?= Security::e((string)$ocr['detected_wo_number']) ?></span>
                                     <?php endif; ?>
                                     <?php if (!empty($ocr['detected_wo_type'])): ?>
                                         · النوع: <span class="code"><?= Security::e((string)$ocr['detected_wo_type']) ?></span>
                                     <?php endif; ?>
                                 </div>
                             </div>
+                            <?= \MiPro\Helpers::techDetails(['القارئ' => (string)$ocr['engine'], 'الثقة' => (int)$ocr['confidence'] . '%']) ?>
 
                             <?php if ($detectedItems !== []): ?>
                                 <div style="margin:0.5rem 0 0.75rem; display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">

@@ -268,7 +268,8 @@ final class DashboardRepository
     public static function toneWhereSql(string $tone, string $alias = 'wo', bool $excludedColumn = false): string
     {
         $p = $alias !== '' ? $alias . '.' : '';
-        $err = "EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = {$p}id AND w.severity = 'error')";
+        // batch 29 review M6: a D-03 «مستني المستندات» (no document on the order) is not a blocking error (awaitingDocsSql)
+        $err = "EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = {$p}id AND w.severity = 'error' AND NOT " . self::awaitingDocsSql('w', $alias !== '' ? $alias : 'work_orders') . ')';
         // decision D4 (review M4): `$excludedColumn` (BoqRepository::hasExcludedColumn) — a line out of the totals is not «amber»
         $counted = $excludedColumn ? ' AND ' . CalculationEngine::countedSql('b.') : '';
         $unv = "EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = {$p}id AND b.verification_state = 'auto_extracted'{$counted})";
@@ -304,7 +305,7 @@ final class DashboardRepository
                    COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt = 0 AND t.boq_cnt = 0), 0) AS blue,
                    COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt = 0 AND t.boq_cnt > 0), 0) AS teal
             FROM (
-                SELECT (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_cnt,
+                SELECT (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error' AND NOT " . self::awaitingDocsSql('w', 'wo') . ") AS err_cnt,
                        (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted'{$this->countedOnly('b.')}) AS unverified_cnt,
                        (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt
                 FROM work_orders wo
@@ -328,13 +329,16 @@ final class DashboardRepository
      * number of distinct orders, the title of its largest-money order, and every order (largest money first) for the
      * expand table. An order appears under each of its codes. Nothing is written; no money / calc code is involved.
      *
-     * @return array{error: list<array<string, mixed>>, warning: list<array<string, mixed>>}
+     * Batch 29 b-1 + review M6: a D-03 on an order with NO active document (awaitingDocsSql) goes to `awaiting`
+     * («مستني المستندات»), not to `error`.
+     *
+     * @return array{error: list<array<string, mixed>>, warning: list<array<string, mixed>>, awaiting: list<array<string, mixed>>}
      */
     public function getDecisionGroupsByCode(): array
     {
         $rows = $this->pdo->query("
             SELECT w.severity, COALESCE(NULLIF(w.rule_code, ''), '') AS rule_code, wo.id, wo.wo_number, wo.wo_type, wo.location,
-                   wo.contractor_total, wo.readiness_score, MIN(w.id) AS first_warning_id
+                   wo.contractor_total, wo.readiness_score, MIN(w.id) AS first_warning_id, MAX(" . self::awaitingDocsSql('w', 'wo') . ") AS awaiting
             FROM wo_warnings w
             JOIN work_orders wo ON wo.id = w.work_order_id
             WHERE w.severity IN ('error', 'warning') AND " . self::needDecisionWhereSql('wo') . "
@@ -349,9 +353,11 @@ final class DashboardRepository
                 $texts[(int)$t['id']] = $t;
             }
         }
-        $groups = ['error' => [], 'warning' => []];
+        $groups = ['error' => [], 'warning' => [], 'awaiting' => []];
         foreach ($rows as $r) {
-            $sev = (string)$r['severity'];
+            // batch 29 b-1 + review M6/L12: a D-03 on an order with no document = «مستني المستندات», its own queue, out
+            // of «فيها مانع حرج» (getTodayDecisionSummary()['red'] uses the same awaitingDocsSql)
+            $sev = (int)$r['awaiting'] === 1 ? 'awaiting' : (string)$r['severity'];
             $code = (string)$r['rule_code'];
             $t = $texts[(int)$r['first_warning_id']] ?? ['title' => '', 'message' => ''];
             if (!isset($groups[$sev][$code])) {
@@ -372,6 +378,17 @@ final class DashboardRepository
         return $groups;
     }
 
+    /**
+     * Batch 29 b-1 + review M6 / L12: the SQL test of a finding that is «مستني المستندات» — an error D-03 (empty statement,
+     * RulesEngine::AWAITING_DOCS_RULE) on an order with NO active document. /today («فيها مانع حرج», the groups) and the
+     * radar blocker counts leave it out of the blockers; an order WITH documents keeps its D-03 («ارفع/جهّز المقايسة»).
+     */
+    public static function awaitingDocsSql(string $warningAlias, string $orderAlias): string
+    {
+        return "({$warningAlias}.severity = 'error' AND {$warningAlias}.rule_code = '" . RulesEngine::AWAITING_DOCS_RULE . "'"
+            . " AND NOT EXISTS (SELECT 1 FROM wo_documents dd WHERE dd.work_order_id = {$orderAlias}.id AND dd.deleted_at IS NULL))";
+    }
+
     /** The SELECT of the decision orders (needDecisionWhereSql) with their counts, priority order — getTodayDecisionCards and getDecisionGroupsByTone. */
     private function decisionOrdersSql(string $extraWhere = ''): string
     {
@@ -379,7 +396,7 @@ final class DashboardRepository
             SELECT wo.id, wo.wo_number, wo.wo_type, wo.contract_no, wo.location,
                    wo.status, wo.operational_stage, wo.readiness_score,
                    wo.contractor_total, wo.updated_at,
-                   (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_cnt,
+                   (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error' AND NOT " . self::awaitingDocsSql('w', 'wo') . ") AS err_cnt,
                    (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'warning') AS warn_cnt,
                    (SELECT w.rule_code FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_rule,
                    (SELECT w.title FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_title,
@@ -408,7 +425,9 @@ final class DashboardRepository
             'teal'  => ['✓', 'بلا موانع — جاهزة للمراجعة النهائية والاعتماد'],
         ];
         $groups = [];
-        foreach ($this->pdo->query($this->decisionOrdersSql(" AND NOT EXISTS (SELECT 1 FROM wo_warnings w0 WHERE w0.work_order_id = wo.id AND w0.severity = 'error')"))->fetchAll() as $r) {
+        // batch 29 review M6: a D-03 «مستني المستندات» (no document) is not a blocking error here either (awaitingDocsSql)
+        foreach ($this->pdo->query($this->decisionOrdersSql(" AND NOT EXISTS (SELECT 1 FROM wo_warnings w0 WHERE w0.work_order_id = wo.id AND w0.severity = 'error' AND NOT "
+            . self::awaitingDocsSql('w0', 'wo') . ")"))->fetchAll() as $r) {
             $c = self::cardTone($r);
             $t = (string)$c['tone'];
             if (!isset($meta[$t])) {
@@ -575,7 +594,11 @@ final class DashboardRepository
         }
         foreach (array_chunk($ids, 500) as $chunk) {
             $in = implode(',', $chunk);
-            foreach ($this->pdo->query("SELECT work_order_id, COUNT(*) AS c FROM wo_warnings WHERE severity = 'error' AND work_order_id IN ({$in}) GROUP BY work_order_id") as $r) {
+            // batch 29: D-09 is counted once, as its lines (RulesEngine::COUNTED_AS_LINES_RULES, the same as approvalBlockers)
+            $asLines = implode(',', array_map(fn(string $c): string => (string)$this->pdo->quote($c), RulesEngine::COUNTED_AS_LINES_RULES));
+            // review M6: a D-03 «مستني المستندات» (no document on the order) is not a blocker either (awaitingDocsSql)
+            foreach ($this->pdo->query("SELECT w.work_order_id, COUNT(*) AS c FROM wo_warnings w JOIN work_orders wo ON wo.id = w.work_order_id
+                WHERE w.severity = 'error' AND w.rule_code NOT IN ({$asLines}) AND NOT " . self::awaitingDocsSql('w', 'wo') . " AND w.work_order_id IN ({$in}) GROUP BY w.work_order_id") as $r) {
                 $out[(int)$r['work_order_id']]['rule_errors'] = (int)$r['c'];
             }
             // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review

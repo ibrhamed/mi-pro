@@ -26,7 +26,7 @@ $locationTxt     = trim((string)($order['location'] ?? '')) ?: '—';
 $contractTxt     = trim((string)($order['contract_no'] ?? '')) ?: '—';
 $deliveryDateTxt = trim((string)($order['delivery_date'] ?? '')) ?: '—';
 // AG-5: the status label reads the same blocker count as «اعتمد» ($statusBlockers: show.php / the export controller)
-$statusTxt       = Helpers::statusMeta((string)($order['status'] ?? ''), isset($statusBlockers) ? (int)$statusBlockers : null)['label'] ?? '—';
+$statusTxt       = Helpers::statusMeta((string)($order['status'] ?? ''), isset($statusBlockers) ? (int)$statusBlockers : null, !empty($statusAwaitingDocs))['label'] ?? '—';
 $readinessTxt    = isset($order['readiness_score']) ? ((int)$order['readiness_score'] . '%') : '—';
 ?>
 <div class="rn061-sheet">

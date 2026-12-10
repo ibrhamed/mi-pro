@@ -144,10 +144,20 @@ final class Helpers
      * «ready» status with blockers still open is shown as needing review, with the count — the label never says «جاهزة
      * للاعتماد» while «اعتمد» is locked. Null = not known here (lists): the stored status as it is.
      *
+     * Batch 29 b-1: `$awaitingDocs` (RulesEngine::isAwaitingDocs: a D-03 empty statement on an order with no document) = the
+     * computed status «مستني المستندات» on an open order — the stored status is not changed.
+     *
      * @return array{label:string,short:string,class:string}
      */
-    public static function statusMeta(?string $status, ?int $openBlockers = null): array
+    public static function statusMeta(?string $status, ?int $openBlockers = null, bool $awaitingDocs = false): array
     {
+        if ($awaitingDocs && $status !== 'approved') {
+            return [
+                'label' => RulesEngine::AWAITING_DOCS_LABEL,
+                'short' => RulesEngine::AWAITING_DOCS_LABEL,
+                'class' => 'badge-neutral',
+            ];
+        }
         if ($status === 'ready' && $openBlockers !== null && $openBlockers > 0) {
             return [
                 'label' => 'تحتاج مراجعة — بقي ' . $openBlockers . ' مانع',
@@ -455,6 +465,239 @@ final class Helpers
         return date('Y-m-d H:i', $ts);
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // Batch 28b (owner 2026-12-10 «في حاجات المفروض تبقى وتفضل في الباك اند، المستخدم لما بيشوفها بيتلخبط»): what the
+    // employee sees is the item, quantity, price, total and plain warnings; rule codes, hashes, tiers, reader stamps and
+    // source refs stay in the data and show ONLY to the owner / developer roles, inside a closed «تفاصيل فنية».
+    // Display only: nothing here reads or changes a number.
+    // -----------------------------------------------------------------------------------------------------------------
+
+    /**
+     * A finding whose stored title / message is technical: the plain text the employee sees instead (null = keep the
+     * stored text through plain()). '' as message = no message line. One place for every screen (order, /today, radar).
+     *
+     * @var array<string, array{0:?string, 1:?string}>
+     */
+    public const RULE_PLAIN = [
+        // rules that could not run for lack of inputs: ONE «ناقص» line, never «ما اتفحصتش» / «القاعدة محتاجة مدخلات»
+        'S1-DRAWING' => ['ناقص: ارفع المخطط', ''],
+        'D-10'       => ['ناقص: أدخل عدد مسارات الجهد المتوسط المختبرة من الكروكي', null], // its message stays (codes stripped)
+        'V-24'       => ['نهايات الجهد المنخفض مش متكافئة مع الأطراف الموصّلة', null],
+        'V-29'       => ['بنود متلازمة ناقصة', null],
+        'V-44'       => [null, 'فيه صفوف حفر من ملف مراجعة مش معتمد للمراجعة الهندسية، أو مقاطع مش داخلة في الحساب — راجعها في تبويب الحفريات قبل الاعتماد.'],
+        'V-46'       => [null, 'فيه صفوف حفر اتقرت بنسخة قديمة من قارئ المخطط وأرقامها متسابة زي ما هي — أعد استخراجها من المخطط (النسخة الأحدث).'],
+        'V-47'       => ['بند معدّل يدوياً والحساب الآلي بيطلع قيمة تانية (اليدوي يحكم)', null],
+        'V-49'       => ['كابل غير مخطط: بند تمديده ما بيتحسبش', null],
+    ];
+
+    /**
+     * Source file / source key → the human name the employee sees («من …»). A key matches a WHOLE token of the raw value
+     * (letters / digits on both sides break it: «translab», «Sapphire», «packaged_cable» match nothing); first match wins,
+     * so the drawing comes before the sketch. «ocr» is not here: it names the attached document by its doc_type
+     * (sourceName's $docType), else the neutral «من المستندات المرفقة» — never «الكروكي» by guess (review 28b M4).
+     *
+     * @var array<string, string>
+     */
+    public const SOURCE_NAMES = [
+        'موقف_أوامر_عمل_مقاول.xlsx'   => 'من تقرير أولاب الرسمي',
+        'موقف_أوامر_عمل_مقاول'        => 'من تقرير أولاب الرسمي',
+        'موقف أوامر عمل مقاول'        => 'من تقرير أولاب الرسمي',
+        'olap'                        => 'من تقرير أولاب الرسمي',
+        'أولاب'                       => 'من تقرير أولاب الرسمي',
+        'مراجعة_مقايسات_التوزيع.xlsx' => 'من ملف مراجعة المقايسات',
+        'مراجعة_مقايسات_التوزيع'      => 'من ملف مراجعة المقايسات',
+        'المخطط'                      => 'من المخطط',
+        'drawing'                     => 'من المخطط',
+        'drawing_reader'              => 'من المخطط',
+        'reader'                      => 'من المخطط',
+        'الكروكي'                     => 'من الكروكي',
+        'sketch'                      => 'من الكروكي',
+        'بيان المستودع'               => 'من بيان المستودع',
+        'warehouse'                   => 'من بيان المستودع',
+        'شهادة المختبر'               => 'من شهادة المختبر',
+        'lab'                         => 'من شهادة المختبر',
+        'قائمة المواد'                => 'من قائمة المواد',
+        'materials_list'              => 'من قائمة المواد',
+        'package'                     => 'من قائمة المواد',
+        'صرفية'                       => 'من صرفية SAP',
+        'sap'                         => 'من صرفية SAP',
+        'sap_excel'                   => 'من صرفية SAP',
+        'uds'                         => 'من UDS الفعلية',
+        'calc_excel'                  => 'من ملف حساب الكميات',
+        'qty_calc_excel'              => 'من ملف حساب الكميات',
+        'حصر'                         => 'من ملف حساب الكميات',
+        'rules'                       => 'محسوب من صفوف الحفر',
+        'قاعدة'                       => 'محسوب من صفوف الحفر',
+        'site_question'               => 'من أسئلة الموقع',
+        'manual'                      => 'إدخال يدوي',
+        'يدوي'                        => 'إدخال يدوي',
+    ];
+
+    /** Signed-in user may see the technical details («تفاصيل فنية»): the rules-management permission (admin, rule_owner). */
+    public static function canSeeTech(): bool
+    {
+        return Auth::can('rules.manage');
+    }
+
+    /**
+     * The message as the signed-in user should read it: raw for canSeeTech(), plain() for everyone else (flash, JSON
+     * errors). A message that was only codes becomes a plain sentence ($fallback), never «—» or an empty line.
+     */
+    public static function userText(?string $message, string $fallback = 'فيه مانع، راجع تبويب المراجعة'): string
+    {
+        return self::canSeeTech() ? (string)$message : self::plain($message, $fallback);
+    }
+
+    /**
+     * The human name of a source («من المخطط», «من تقرير أولاب الرسمي», …); unknown → «من مستندات الأمر». «ocr» = read
+     * from an attached document: «من <نوع المستند>» when the row's document type is known, else «من المستندات المرفقة».
+     */
+    public static function sourceName(?string $raw, ?string $docType = null): string
+    {
+        $raw = trim((string)$raw);
+        if ($raw === '') {
+            return '';
+        }
+        $has = static fn(string $needle): bool => preg_match('/(?<![\p{L}\p{N}])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}])/iu', $raw) === 1;
+        foreach (self::SOURCE_NAMES as $needle => $name) {
+            if ($has($needle)) {
+                return $name;
+            }
+        }
+        if ($has('ocr')) {
+            $type = trim((string)$docType);
+            return $type !== '' && isset(DocumentRepository::DOC_TYPES[$type]) && $type !== 'other'
+                ? 'من ' . trim((string)preg_replace('/\s*\(.*\)\s*$/u', '', DocumentRepository::DOC_TYPES[$type]))
+                : 'من المستندات المرفقة';
+        }
+        return 'من مستندات الأمر';
+    }
+
+    /**
+     * The rule / finding / question codes plain() takes out of a text: the exact list (RuleRegistry ids + their aliases,
+     * the site-question ids, the finding codes RulesEngine emits, RULE_PLAIN) — never a look-alike such as N-1, C-01.
+     *
+     * @return list<string>
+     */
+    public static function knownCodes(): array
+    {
+        static $codes = null;
+        if ($codes === null) {
+            $codes = array_merge(RuleRegistry::knownCodes(), array_keys(self::RULE_PLAIN), self::FINDING_CODES,
+                array_map(static fn(array $q): string => (string)$q[0], SiteQuestionService::DEFAULT_QUESTIONS));
+            $codes = array_values(array_unique(array_filter($codes, static fn(string $c): bool => preg_match('/^[A-Z][A-Z0-9]*-\d/', $c) === 1)));
+            usort($codes, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
+        }
+        return $codes;
+    }
+
+    /** Finding codes RulesEngine emits that are not RuleRegistry ids / aliases (the quoted codes in src/ outside RuleRegistry::knownCodes(), 2026-12-10). */
+    public const FINDING_CODES = ['D-02A', 'D-02B', 'D-02D', 'D-03A', 'D-03B', 'D-03C', 'D-08', 'D-17', 'D-17M', 'D-18', 'V-40', 'V-41', 'V-50', 'V-51', 'V-52'];
+    /**
+     * Plain-language text for the employee: the KNOWN rule / finding / question codes (knownCodes(), exact tokens — N-1,
+     * C-01 or an item code stay), RN-0xx, § marks, hashes, the internal file names and import notes are taken out; OLAP →
+     * «أولاب», «المحرك» → «الحساب الآلي». Numbers, item codes and words stay; «—» (no value) stays «—». When nothing is
+     * left of a non-empty text, $fallback is returned.
+     */
+    public static function plain(?string $text, string $fallback = ''): string
+    {
+        $t = trim((string)$text);
+        if ($t === '' || $t === '—') {
+            return $t;
+        }
+        $t = preg_replace('/\s*sha256:[0-9a-f]+/iu', '', $t) ?? $t;
+        $t = str_replace(['موقف_أوامر_عمل_مقاول.xlsx', 'مراجعة_مقايسات_التوزيع.xlsx'], ['تقرير أولاب الرسمي', 'ملف مراجعة المقايسات'], $t);
+        // internal annotations: [migration 011: …], [P0-2: …], (CONFLICTS_LEDGER L-09), ready_for_…=false
+        $t = preg_replace('/\s*\[[^\]]*(?:migration|P\d-\d|LEDGER|ADR-)[^\]]*\]/iu', '', $t) ?? $t;
+        $t = preg_replace('/\s*\([^)]*LEDGER[^)]*\)/iu', '', $t) ?? $t;
+        $t = preg_replace('/\s*\(\s*[a-z_]+=[a-z0-9_]+\s*\)/iu', '', $t) ?? $t;
+        // «migration 011» → «تحديث بيانات» (the space / text after it stays)
+        $t = preg_replace('/\b(?:data\.)?migrations?(?:[_\s-]*\d+)?\b/iu', 'تحديث بيانات', $t) ?? $t;
+        $t = preg_replace('/أولاب\s*\(\s*OLAP\s*\)/u', 'أولاب', $t) ?? $t;
+        $t = preg_replace('/\(\s*OLAP\s*\)/u', '(أولاب)', $t) ?? $t;
+        $t = str_replace(['OLAP', 'المحرك'], ['أولاب', 'الحساب الآلي'], $t);
+        $t = self::stripCodes($t);
+        return $t !== '' ? $t : $fallback;
+    }
+
+    /**
+     * Only the known rule codes (knownCodes(), RN-0xx, a range, a «§ n») and the brackets / separators they leave are
+     * taken out; nothing else is rewritten. For data the employee reads as it is (the drawing evidence, review 28b LOW-4)
+     * that carries a rule citation, e.g. «(طرف المشترك على أمر العدادات، RN-038)».
+     */
+    public static function stripCodes(?string $text): string
+    {
+        $t = trim((string)$text);
+        if ($t === '' || $t === '—') {
+            return $t;
+        }
+        // the known codes (and RN-0xx), a range «D-01..D-07», an «§ 3» after one; one separator next to a code goes with it
+        $one = '(?:' . implode('|', array_map(static fn(string $c): string => preg_quote($c, '/'), self::knownCodes())) . '|RN-\d{1,3}[A-Z]?)(?:\s*§\s*[\d.]+)?';
+        $code = '(?<![\w\-\/.])' . $one . '(?:\s*(?:\.\.|…)\s*' . $one . ')?(?![\w\-])';
+        $t = preg_replace(['/' . $code . '\s*[—–·:]\s*/u', '/\s*[—–·:]\s*' . $code . '/u', '/' . $code . '/u'], '', $t) ?? $t;
+        $t = preg_replace('/§\s*[\d.]+/u', '', $t) ?? $t;
+        // tidy what the removals left: empty / separator-only brackets, dangling separators and words («—» kept)
+        for ($i = 0; $i < 3; $i++) {
+            $t = preg_replace('/[\(\[]\s*[\/،,·—–\-:|\s]*[\)\]]/u', '', $t) ?? $t;
+            $t = preg_replace('/([\(\[])\s*[\/،,·—–:|]+\s*/u', '$1', $t) ?? $t;
+            $t = preg_replace('/\s*[\/،,·—–:|]+\s*([\)\]])/u', '$1', $t) ?? $t;
+            $t = preg_replace('/(?<![\p{L}])(?:تحت بوابة|بوابة|المرجع|القاعدة|قاعدة)\s*:?\s*(?=$|[.)\]·—])/u', '', $t) ?? $t;
+            $t = preg_replace('/^\s*[\/،,·:|.]+\s*/u', '', $t) ?? $t;
+            $t = preg_replace('/\s*[\/،,·:|]+\s*$/u', '', $t) ?? $t;
+            $t = preg_replace('/\s*·\s*(?:·\s*)+/u', ' · ', $t) ?? $t;
+            $t = preg_replace('/\s*\/\s*(?:\/\s*)+/u', ' / ', $t) ?? $t;
+            $t = preg_replace(['/([\(\[])\s+/u', '/\s+([\)\]])/u', '/\|\s*·\s*/u'], ['$1', '$1', '| '], $t) ?? $t;
+        }
+        return trim(preg_replace('/\s{2,}/u', ' ', $t) ?? $t);
+    }
+
+    /** The title the employee sees for a finding (RULE_PLAIN first, else the stored title made plain; never empty). */
+    public static function ruleTitle(string $code, ?string $title): string
+    {
+        $mapped = self::RULE_PLAIN[$code][0] ?? null;
+        return $mapped ?? self::plain($title, 'تنبيه محتاج مراجعة');
+    }
+
+    /**
+     * The message the employee sees for a finding ('' = the finding has no message). A message that was only codes falls
+     * back to ruleTitle(), never to an empty line.
+     */
+    public static function ruleMessage(string $code, ?string $message, ?string $title = null): string
+    {
+        $mapped = self::RULE_PLAIN[$code][1] ?? null;
+        if ($mapped !== null) {
+            return $mapped;
+        }
+        return trim((string)$message) === '' ? '' : self::plain($message, self::ruleTitle($code, $title));
+    }
+    /**
+     * The closed «تفاصيل فنية» box: rendered ONLY for canSeeTech() (owner / developer); '' for every other role.
+     * $rows = label => value (string or list of strings); empty values are skipped, a list without labels is allowed.
+     *
+     * @param array<int|string, string|int|float|null|list<string>> $rows
+     */
+    public static function techDetails(array $rows, string $class = ''): string
+    {
+        if (!self::canSeeTech()) {
+            return '';
+        }
+        $items = '';
+        foreach ($rows as $label => $value) {
+            $vals = is_array($value) ? $value : [$value];
+            $vals = array_values(array_filter(array_map(static fn($v): string => trim((string)$v), $vals), static fn(string $v): bool => $v !== ''));
+            if ($vals === []) {
+                continue;
+            }
+            $items .= '<li>' . (is_string($label) ? '<span class="tech-k">' . Security::e($label) . ':</span> ' : '')
+                . implode(' · ', array_map(static fn(string $v): string => '<span class="tech-v" dir="auto">' . Security::e($v) . '</span>', $vals)) . '</li>';
+        }
+        if ($items === '') {
+            return '';
+        }
+        return '<details class="tech-details no-print' . ($class !== '' ? ' ' . Security::e($class) : '') . '" data-tech-details>'
+            . '<summary>تفاصيل فنية</summary><ul>' . $items . '</ul></details>';
+    }
+
     /**
      * @param array<string, mixed> $data
      */
@@ -470,7 +713,13 @@ final class Helpers
         extract($data, EXTR_SKIP);
 
         if (!$useLayout) {
+            if (self::canSeeTech()) {
+                require $templatePath;
+                return;
+            }
+            ob_start();
             require $templatePath;
+            echo self::stripHtmlComments((string)ob_get_clean());
             return;
         }
 
@@ -480,6 +729,19 @@ final class Helpers
 
         $flashes = Security::pullFlashes();
         $currentUser = Auth::user();
+        if (self::canSeeTech()) {
+            require dirname(__DIR__) . '/templates/layout.php';
+            return;
+        }
+        // batch 28b: the template notes (HTML comments: rule codes, spec sections) are not sent to the employee's browser
+        ob_start();
         require dirname(__DIR__) . '/templates/layout.php';
+        echo self::stripHtmlComments((string)ob_get_clean());
+    }
+
+    /** Drops HTML comments (never conditional «<!--[if» ones) — template notes stay in the source, not in the page. */
+    public static function stripHtmlComments(string $html): string
+    {
+        return preg_replace('/<!--(?!\[).*?-->/su', '', $html) ?? $html;
     }
 }

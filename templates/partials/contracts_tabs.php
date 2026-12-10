@@ -24,7 +24,7 @@ $hubSearch = trim((string)($q ?? $search ?? ''));
     <?php if ($hubStats !== []): ?>
     <div class="hub-tiles" role="list" aria-label="أرقام الكتالوج">
         <?php foreach ($hubStats as $hs): ?>
-            <a class="hub-tile" role="listitem" href="<?= Security::e(Helpers::url(ContractsHubRepository::TABS[$hs['key']][1]) . (isset($hs['status']) ? '?status=' . rawurlencode($hs['status']) : '')) ?>" title="المصدر: <?= Security::e($hs['source']) ?>">
+            <a class="hub-tile" role="listitem" href="<?= Security::e(Helpers::url(ContractsHubRepository::TABS[$hs['key']][1]) . (isset($hs['status']) ? '?status=' . rawurlencode($hs['status']) : '')) ?>"<?php if (Helpers::canSeeTech()): ?> title="المصدر: <?= Security::e($hs['source']) ?>"<?php endif; // batch 28b: table names for the owner only ?>>
                 <span class="hub-tile-label"><?= Security::e($hs['label']) ?></span>
                 <strong class="hub-tile-value num" dir="ltr" data-hub-stat="<?= Security::e($hs['key']) ?>"><?= Security::e(number_format((int)$hs['value'])) ?></strong>
             </a>

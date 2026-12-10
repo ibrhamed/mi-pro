@@ -42,7 +42,9 @@ require __DIR__ . '/quantities_context.php';
                 <?= Security::csrfField() ?>
                 <?php
                 $olapHeader = ($order['header_source'] ?? 'manual') === 'olap'; // header from أولاب (OLAP): not entered by hand
-                $olapSrc = ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"';
+                $olapSrc = Helpers::canSeeTech() // batch 28b: file names / sha256 for the owner only; the employee reads «من تقرير أولاب الرسمي»
+                    ? ' title="المصدر: أولاب (OLAP) — موقف أوامر عمل مقاول' . ($olapJob !== null && !empty($olapJob['source_files']) ? ' · ' . Security::e((string)$olapJob['source_files']) : '') . ' — لا يُعدل يدوياً"'
+                    : ' title="من تقرير أولاب الرسمي — لا يُعدل يدوياً"';
                 // 1.11: the delivery date is OLAP's «تاريخ التسليم للمقاول» when OLAP has it; otherwise typed (marked)
                 $olapDelivery = $olapHeader && $olapJob !== null && !empty($olapJob['delivered_to_contractor_at']) && (string)($order['delivery_date'] ?? '') !== '';
                 ?>
