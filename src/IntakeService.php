@@ -191,7 +191,7 @@ final class IntakeService
         }
 
         // batch 25 (coordinator, follow-up of batch 24): the ONE resolver DrawingReader::pythonPath() (a Python with
-        // fitz + PIL + numpy, probed with a time limit) — no own list ('python', 'py -3', hard-coded install paths)
+        // fitz + PIL + numpy, probed with a time limit) — no list of its own (no bare python, no py launcher, no install paths)
         $python = DrawingReader::pythonPath();
         if ($python === null) {
             return $empty;
