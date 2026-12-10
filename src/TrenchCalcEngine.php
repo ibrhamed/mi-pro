@@ -1450,12 +1450,16 @@ final class TrenchCalcEngine
     /**
      * The message of a refused sketch push (addExtractedRows): informational, it names the reason. Rows from the owner's
      * table (coordinator 2026-12-10, after batch 18: «جدول المالك هو المرجع», shown as info, not as an error) get their own
-     * wording; the drawing's detailed segments (172) keep theirs.
+     * wording; the drawing's detailed segments (172) keep theirs. Batch 25 (LOW b of a800971d): a mixed order — owner_doc rows
+     * AND drawing segments — gets the owner wording whenever owner_doc rows are present (the owner's table is the reference),
+     * naming both counts.
      */
     public static function detailedSegmentsRefusal(int $detailed, int $ownerDoc = 0): string
     {
-        if ($ownerDoc > 0 && $ownerDoc >= $detailed) {
-            return "الأمر عليه {$detailed} صف حفر من جدول المالك، وجدول المالك هو المرجع لأطوال الحفر، فأطوال الكروكي المجمّعة ما بتتنقلش عليه عشان ما تتكررش. ما اتضافش أي صف. "
+        if ($ownerDoc > 0) {
+            $drawing = max(0, $detailed - $ownerDoc);
+            return "الأمر عليه {$ownerDoc} صف حفر من جدول المالك" . ($drawing > 0 ? " (و{$drawing} مقطع تاني من المخطط)" : '')
+                . '، وجدول المالك هو المرجع لأطوال الحفر، فأطوال الكروكي المجمّعة ما بتتنقلش عليه عشان ما تتكررش. ما اتضافش أي صف. '
                 . 'لو فيه طول ناقص أو غلط، عدّله أو ضيفه يدوي في جدول الحفريات.';
         }
         return "الأمر عليه {$detailed} مقطع حفر مفصّل من المخطط، فنقل أطوال الكروكي المجمّعة هيكرر نفس الأطوال. ما اتضافش أي صف. "
