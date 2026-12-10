@@ -317,9 +317,12 @@ final class SiteQuestionService
         $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
         $result = [];
         // a line removed from this order does not come back (owner 2026-12-08, the rule of suggestions/apply): an unanswered
-        // question whose item a person / migration removed from the order is not asked again — the catalog add stays open.
+        // question whose item a person removed from the order is not asked again — the catalog add stays open.
         // Before decision D5 this held on 74 only because the deleted sketch's permit count answered Q-01 (309010515).
-        $removedCodes = $orderId > 0 ? $this->boqRepo->rejectedSuggestionCodes($orderId) : [];
+        // Third review of p1 (MEDIUM 1): only a person's removal counts (the owner's 021 / 028 removals on 74 included);
+        // a system archive (072 Phase 1 re-derive, 018 / 024 reverts of test adds) does not hide a question — e.g. #4 Q-02.
+        // A returned question is a question only: nothing is added to the BOQ until a person answers it.
+        $removedCodes = $orderId > 0 ? $this->boqRepo->rejectedSuggestionCodes($orderId, true) : [];
 
         foreach ($allQs as $q) {
             $wtSpec = trim((string)$q['wo_types']);

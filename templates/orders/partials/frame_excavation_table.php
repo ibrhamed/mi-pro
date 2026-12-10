@@ -23,7 +23,8 @@ $rn061PrintMode = (bool)($rn061PrintMode ?? false);
 
 // one grouping and one rule for the screen and the print: TrenchCalcEngine::formRows() (owner 2026-12-07)
 $asRow = static fn(array $g): array => [
-    'street_layer'    => $g['street_layer'],
+    // M-C: a segment whose street class has no source prints «معلّق», never main / sub as if chosen
+    'street_layer'    => !empty($g['class_pending']) ? TrenchCalcEngine::STREET_CLASS_PENDING_LABEL : $g['street_layer'],
     'soil_type'       => $g['soil_type'],
     'lv_cables'       => $g['lv'],
     'mv_cables'       => $g['mv'],

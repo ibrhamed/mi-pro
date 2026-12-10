@@ -10398,11 +10398,96 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
         $pdo->rollBack();
         assertTrue(str_contains($p1D18, 'صف ' . $p1Row51[0]['id']) && !TrenchCalcEngine::streetClassPending(array_column($p1After51, null, 'id')[(int)$p1Row51[0]['id']])
             && $p1Plan51['differs'] === true && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W51} AND item_code = '306010004'")->fetchColumn() === 0,
-            'P1E-19 (M-C): #51 — blocker D-18 names row ' . $p1Row51[0]['id'] . ', no 306010004 line; the user choosing «رئيسي / فرعي» in the frame removes the pending mark and the engine plans the milling (rolled back)');
+            'P1E-19 (M-C): #51 — blocker D-18 names row ' . $p1Row51[0]['id'] . ', no 306010004 line; editTrenchRows (the engine call behind the frame save) with «رئيسي / فرعي» removes the pending mark and the engine plans the milling (rolled back; the HTTP route itself: Suite P1E-H)');
     }
+    // P1E-21 (third review of p1, MEDIUM 1; owner rule 2026-12-08 «a line removed from this order does not come back»):
+    // a site question is hidden only when a PERSON removed its item — a system archive (024 revert of the owner's live
+    // trial, 072 «Phase 1 (D3)» re-derive) is not a rejection. Money guards (coordinator 2026-12-10, binding): the
+    // returned question is a question only — #4 stays 4,573,114.02 and #16 stays 700,208.40, nothing is added or applied.
+    $p1W4 = $p1Id('252042997');
+    $p1W16 = $p1Id('252113059');
+    $p1Q = new SiteQuestionService($pdo, $p1C, $p1B, new AuditLogger($pdo));
+    $p1QIds = static fn(int $wo): array => array_column($p1Q->listForOrderId($wo), 'q_id');
+    $p1Tot0 = [$p1T('252042997')[0], $p1T('252113059')[0]];
+    $p1Q4 = $p1QIds($p1W4);
+    $p1Q16 = $p1QIds($p1W16);
+    $p1Rej16 = $p1B->rejectedSuggestionCodes($p1W16);
+    $p1Rej16U = $p1B->rejectedSuggestionCodes($p1W16, true);
+    $p1Tot1 = [$p1T('252042997')[0], $p1T('252113059')[0]];
+    assertTrue(in_array('Q-02', $p1Q4, true) && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W4} AND item_code = '311000016'")->fetchColumn() === 0
+        && isset($p1Rej16['304010202'], $p1Rej16['305020102']) && !isset($p1Rej16U['304010202']) && !isset($p1Rej16U['305020102'])
+        && $p1Tot0 === [4573114.02, 700208.4] && $p1Tot1 === [4573114.02, 700208.4],
+        'P1E-21 (M1): #4 Q-02 (VLF 311000016) is asked again — 024\'s revert of the owner\'s live trial is not a rejection — and no line is added; #16\'s 072 «Phase 1 (D3)» archives of 304010202 / 305020102 are not user rejections for the questions, while the staging / suggestions rule keeps them (no automatic add); totals #4 4,573,114.02 and #16 700,208.40 unchanged (' . json_encode([$p1Tot0, $p1Tot1, count($p1Q16)]) . ')');
+    // the owner's rule stays: a question whose item a PERSON removed (the UI archive: no migration, the user, a suggestion
+    // source_ref — public/index.php boq archive route) is not asked again; probed inside a rolled-back transaction
+    $p1Admin = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+    $pdo->beginTransaction();
+    $pdo->prepare("INSERT INTO wo_boq_items_archive (original_id, work_order_id, item_code, quantity, row_json, reason, migration, archived_by)
+        VALUES (0, :wo, '311000016', 1, :js, 'المستخدم شال البند من المقايسة', NULL, :u)")
+        ->execute([':wo' => $p1W4, ':js' => json_encode(['item_code' => '311000016', 'source_ref' => 'مقترح ذكي مؤكد بشرياً (اختبار P1E-21)'], JSON_UNESCAPED_UNICODE), ':u' => $p1Admin]);
+    $p1Q4Rej = $p1QIds($p1W4);
+    $pdo->rollBack();
+    assertTrue(!in_array('Q-02', $p1Q4Rej, true) && in_array('Q-02', $p1QIds($p1W4), true) && [$p1T('252042997')[0], $p1T('252113059')[0]] === [4573114.02, 700208.4],
+        'P1E-21 (M1): once a person removes 311000016 from #4 (archive by the user, no migration), Q-02 is not asked again (owner rule 2026-12-08); rolled back → asked again; totals unchanged');
 }
+// @@SUITE-P1E-END
 echo "PASS [Suite P1E - Phase 1 engine]: crossing pipes / road widths / drawing table / voltage from the drawing name (D1, D2), no default cable, suggestion-only paths (§3a), lines out of the totals (D4), migration 072 data.\n";
 
+// -------------------------------------------------------------------------
+// SUITE P1E-H (third review of p1, HIGH): the street class is chosen in the excavation frame through the REAL route
+// POST /orders/{id}/trench/save. A segment whose class has no source (M-C) shows «— اختار نوع الشارع —» with an empty
+// value / «was_» and the badge «معلّق: نوع الشارع بدون مصدر»; choosing «رئيسي / فرعي» clears the mark, writes R-07
+// 306010004 = (1 − w) × L and clears D-18 for that segment; choosing «مصان» with no paved width asks for it and writes
+// nothing (no default). A synthetic 2021 order, dropped at the end.
+// -------------------------------------------------------------------------
+$phNo = '2026771551';
+$pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => $phNo]);
+$phWo = $abWoRepo->create(['wo_number' => $phNo, 'wo_type' => '802', 'contract_no' => '4400014765', 'location' => 'اختبار اختيار نوع الشارع'], $abAdminId);
+$phTE = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$phTE->addExtractedRows($phWo, OcrService::suggestTrenchRows([['code' => 'AS', 'qty' => '100', 'context' => 'AS: 100m']], 'LV')['rows'], 9201);
+$phTE->addExtractedRows($phWo, OcrService::suggestTrenchRows([['code' => 'AS', 'qty' => '50', 'context' => 'AS: 50m']], 'LV')['rows'], 9202);
+$phTE->calculateAndSyncBoq($phWo, $abAdminId);
+(new RulesEngine($pdo))->evaluate($phWo);
+$phIds = array_map(static fn(array $t): int => (int)$t['id'], array_values(array_filter($phTE->listTrenchRows($phWo), static fn(array $t): bool => TrenchCalcEngine::streetClassPending($t))));
+sort($phIds);
+$phD18 = static fn(): string => (string)$pdo->query("SELECT GROUP_CONCAT(message) FROM wo_warnings WHERE work_order_id = {$phWo} AND rule_code = 'D-18'")->fetchColumn();
+$phMill = static fn(): array => array_map('floatval', array_column($pdo->query("SELECT item_code, SUM(quantity) q FROM wo_boq_items WHERE work_order_id = {$phWo} AND item_code IN ('306010004', '306010005') GROUP BY item_code")->fetchAll(PDO::FETCH_ASSOC), 'q', 'item_code'));
+$phD18Before = $phD18();
+$phCk = tempnam(sys_get_temp_dir(), 'phCk_');
+$phLg = hReq($baseUrl . '/login', $phCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phLg['body'], $phLm);
+hReq($baseUrl . '/login', $phCk, ['_csrf_token' => $phLm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
+$phPage = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phPage['body'], $phMc);
+$phA = $phIds[0] ?? 0;
+$phB = $phIds[1] ?? 0;
+assertTrue(count($phIds) === 2 && $phMill() === [] && str_contains($phD18Before, 'صف ' . $phA) && str_contains($phD18Before, 'صف ' . $phB)
+    && str_contains($phPage['body'], TrenchCalcEngine::STREET_CLASS_PENDING_LABEL) && str_contains($phPage['body'], '— اختار نوع الشارع —')
+    && str_contains($phPage['body'], 'name="rows[s' . $phA . '][was_street_layer]" value=""')
+    // the printed form (frame_excavation_table.php via formRows) and the export (ExportService) show «معلّق», not main / sub
+    && array_column(TrenchCalcEngine::formRows($phTE->listTrenchRows($phWo)), 'class_pending') === [true]
+    && TrenchCalcEngine::streetLayerLabel($phTE->listTrenchRows($phWo)[0]) === TrenchCalcEngine::STREET_CLASS_PENDING_LABEL,
+    'P1E-H: two unmarked asphalt segments are pending (no milling, D-18 names both); the frame shows «— اختار نوع الشارع —» with an empty «was_» and the «معلّق» badge (' . json_encode([$phIds, $phMill()]) . ')');
+$phSave = hReqConfirm($baseUrl . '/orders/' . $phWo . '/trench/save', $phCk, ['_csrf_token' => $phMc[1] ?? '', 'complete' => '1',
+    'rows' => ['s' . $phA => ['ids' => (string)$phA, 'street_layer' => 'إسفلتي رئيسي / فرعي', 'was_street_layer' => '']]]);
+$phRowA = array_column($phTE->listTrenchRows($phWo), null, 'id')[$phA] ?? [];
+$phD18After = $phD18();
+assertTrue($phSave['code'] === 302 && !TrenchCalcEngine::streetClassPending($phRowA) && TrenchCalcEngine::streetClassSource($phRowA) === 'user'
+    && $phMill() === ['306010004' => 60.0] && !str_contains($phD18After, 'صف ' . $phA) && str_contains($phD18After, 'صف ' . $phB),
+    'P1E-H: choosing «رئيسي / فرعي» on the pending segment through POST /trench/save clears the mark (class source = user), writes R-07 306010004 = (1 − 0.4) × 100 = 60 and clears D-18 for that segment only (' . json_encode([$phSave['code'], $phMill(), mb_substr($phD18After, 0, 120)], JSON_UNESCAPED_UNICODE) . ')');
+$phPage2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phPage2['body'], $phMc2);
+$phSave2 = hReqConfirm($baseUrl . '/orders/' . $phWo . '/trench/save', $phCk, ['_csrf_token' => $phMc2[1] ?? '', 'complete' => '1',
+    'rows' => ['s' . $phB => ['ids' => (string)$phB, 'street_layer' => 'إسفلتي مصان', 'was_street_layer' => '']]]);
+$phPage3 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phRowB = array_column($phTE->listTrenchRows($phWo), null, 'id')[$phB] ?? [];
+assertTrue(TrenchCalcEngine::streetClassPending($phRowB) && (float)$phRowB['protected_width'] === 0.0 && $phMill() === ['306010004' => 60.0]
+    && str_contains($phPage3['body'], 'محتاج عرض الشارع المصان') && str_contains($phD18(), 'صف ' . $phB),
+    'P1E-H: choosing «مصان» with no paved width is refused with «… محتاج عرض الشارع المصان …» — the segment stays pending, no width default and no milling written (' . json_encode([$phSave2['code'], $phRowB['protected_width'] ?? null, $phMill()]) . ')');
+$pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $phWo]);
+@unlink($phCk);
+// @@SUITE-P1E-H-END
+echo "PASS [Suite P1E-H - street class chosen in the excavation frame]: the pending segment is chosen through POST /trench/save; «مصان» asks for its width.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);

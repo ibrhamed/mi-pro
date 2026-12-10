@@ -59,8 +59,20 @@ $tfIds = static fn(string $key, array $ids): string => $tfEdit
     : '';
 
 // the cells of one row of the official form (a grouped row or one segment)
-$tfCells = static function (string $key, array $ids, array $v, string $lengthCell) use ($tfCell, $tfIds, $tfListLayer, $tfListSoil, $tfListPaver, $tfListCurbs, $tfCurbs): string {
-    return '<td>' . $tfIds($key, $ids) . $tfCell($key, 'street_layer', $v['street_layer'], $tfListLayer) . '</td>'
+// M-C: a segment whose street class has no source (TrenchCalcEngine::streetClassPending) is shown «— اختار نوع الشارع —»
+// with an empty value and an empty «was_», so choosing ANY class (main / sub included) is posted and saved as the choice
+$tfLayerCell = static function (string $key, array $v) use ($tfCell, $tfEdit, $tfListLayer): string {
+    if (empty($v['class_pending'])) {
+        return $tfCell($key, 'street_layer', $v['street_layer'], $tfListLayer);
+    }
+    $badge = '<span class="badge badge-review tf-class-pending">' . Security::e(TrenchCalcEngine::STREET_CLASS_PENDING_LABEL) . '</span>';
+    if (!$tfEdit) {
+        return $badge;
+    }
+    return $tfCell($key, 'street_layer', '', ['' => '— اختار نوع الشارع —'] + $tfListLayer) . ' ' . $badge;
+};
+$tfCells = static function (string $key, array $ids, array $v, string $lengthCell) use ($tfLayerCell, $tfCell, $tfIds, $tfListSoil, $tfListPaver, $tfListCurbs, $tfCurbs): string {
+    return '<td>' . $tfIds($key, $ids) . $tfLayerCell($key, $v) . '</td>'
         . '<td>' . $tfCell($key, 'soil_type', $v['soil_type'], $tfListSoil) . '</td>'
         . '<td class="num">0.65</td><td class="num">' . $tfCell($key, 'lv_cables', $v['lv_cables']) . '</td>'
         . '<td class="num">0.80</td><td class="num">' . $tfCell($key, 'mv_cables', $v['mv_cables']) . '</td>'
@@ -127,6 +139,7 @@ $tfRaw = static fn(array $r): array => [
     'curbs'           => (int)($r['curbs'] ?? 0) === 1 ? '1' : '0',
     'use_paver'       => !empty($r['use_paver']) ? '1' : '0',
     'protected_width' => $tfNum($r['protected_width'] ?? 0),
+    'class_pending'   => TrenchCalcEngine::streetClassPending($r),
 ];
 $tfSegmentRows = static function (array $ids, string $parent) use ($tfById, $tfCells, $tfCell, $tfRaw, $tfNum, $tfMeta): string {
     $html = '';
@@ -193,6 +206,7 @@ $tfSumLen = $tfTotals['length_m'];
                     'curbs'           => !empty($g['curbs']) ? '1' : '0',
                     'use_paver'       => $g['use_paver'] ? '1' : '0',
                     'protected_width' => $tfNum($g['protected_width']),
+                    'class_pending'   => !empty($g['class_pending']),
                 ];
                 $one = $g['segments'] === 1;
                 $lenCell = ($one ? $tfCell($gKey, 'length_m', $tfNum($g['length_m'])) : '<strong>' . Security::e(number_format($g['length_m'], 1)) . '</strong>')
