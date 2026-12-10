@@ -1554,6 +1554,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     if (!empty($res['missing_sources'])) { // decision D5: stated, never a refusal
         $metaSuffix .= ' · مصادر ناقصة: ' . implode('، ', $res['missing_sources']);
     }
+    // batch 25 M3: no contract on the header nor in OLAP — «عقد غير معروف», the order stays unpriced (never a guessed contract)
+    foreach (array_unique(array_merge((array)($res['meta_alerts'] ?? []), (array)($autoMeta['alerts'] ?? []))) as $metaAlert) {
+        $metaSuffix .= ' · ⚠ ' . $metaAlert;
+    }
     Security::flash(
         'success',
         sprintf(
@@ -1680,8 +1684,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/meta/autofill$#', $rout
             $auditLogger->log($orderId, 'order.meta_autofilled', $currentUser['id'], Auth::role(), null, $res['updated_fields'], 'إكمال تلقائي لبيانات أمر العمل الناقصة من المستندات');
             $rulesEngine->evaluate($orderId);
             Security::flash('success', 'تم الإكمال التلقائي لـ ' . count($res['updated_fields']) . ' حقل ناقص من المستندات والبيانات المتاحة.');
-        } else {
+        } elseif ($res['alerts'] === []) {
             Security::flash('info', 'جميع الحقول القابلة للاستنتاج مكتملة بالفعل.');
+        }
+        foreach ($res['alerts'] as $metaAlert) { // batch 25 M3: «عقد غير معروف» — the order stays unpriced
+            Security::flash('warning', $metaAlert);
         }
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities');
@@ -3125,6 +3132,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         Helpers::redirect('/orders/' . $orderId . '?tab=boq');
     }
 
+    // batch 25 (L-01): the evidence of a manual 306010006 line (other agency's milling) — the document + the segments it
+    // covers; BoqRepository::addItem refuses that item without them (other items ignore it)
+    $millingEvidence = ['doc_id' => (int)($_POST['milling_doc_id'] ?? 0), 'row_ids' => (string)($_POST['milling_row_ids'] ?? '')];
     if ($catalogId > 0) {
         $resolved = $pricingSvc->resolveCatalogIdForOrder($catalogId, $order);
         if (!$resolved['found']) {
@@ -3137,17 +3147,23 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
         $resolvedCPrice = $cOverride ?? $resolved['contractor_price'];
         $resolvedSPrice = $sOverride ?? $resolved['consultant_price'];
 
-        $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $boqRepo->addItem($orderId, [
-            'contract_item_id'      => $resolved['catalog_id'],
-            'item_code'             => $resolved['target_code'],
-            'description'           => $resolved['description'] ?? '',
-            'unit'                  => $resolved['unit'] ?? 'EA',
-            'quantity'              => $qty,
-            'contractor_unit_price' => $resolvedCPrice,
-            'consultant_unit_price' => $resolvedSPrice,
-            'source'                => 'manual',
-            'notes'                 => $notes,
-        ], $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
+        try {
+            $guardedBoqAction('boq.add', $orderId, '/orders/' . $orderId . '?tab=boq', static fn() => $boqRepo->addItem($orderId, [
+                'contract_item_id'      => $resolved['catalog_id'],
+                'item_code'             => $resolved['target_code'],
+                'description'           => $resolved['description'] ?? '',
+                'unit'                  => $resolved['unit'] ?? 'EA',
+                'quantity'              => $qty,
+                'contractor_unit_price' => $resolvedCPrice,
+                'consultant_unit_price' => $resolvedSPrice,
+                'source'                => 'manual',
+                'notes'                 => $notes,
+                'milling_evidence'      => $millingEvidence,
+            ], $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
+        } catch (\InvalidArgumentException $e) {
+            Security::flash('error', $e->getMessage());
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }
     } else {
         $code = trim((string)($_POST['custom_code'] ?? ''));
         $desc = trim((string)($_POST['custom_description'] ?? ''));
@@ -3172,6 +3188,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/add$#', $routePath,
                 'source'                => 'manual',
                 'price_source'          => 'external_supplier',
                 'notes'                 => $notes,
+                'milling_evidence'      => $millingEvidence,
             ], $currentUser['id']), ['lock_message' => 'النسخة معتمدة ومقفلة ضد التعديل المباشر. افتح إصداراً جديداً أولاً.']); // spec B1: previewed
         } catch (\InvalidArgumentException $e) {
             Security::flash('error', $e->getMessage());

@@ -170,6 +170,9 @@ final class IntakeService
         return ['type' => null, 'conflict' => []];
     }
 
+    /** The page classifier's time limit (seconds): a hung Python never freezes the intake. */
+    private const SPLIT_PDF_TIMEOUT_SECONDS = 60.0;
+
     /**
      * Runs PyMuPDF page-level classifier on a multi-page PDF to produce logical section ranges
      * (e.g., «ص1-2 كروكي / أزبلت · ص3-5 تصريح حفر (بلدي) · ص6 شهادة مختبر»).
@@ -187,25 +190,48 @@ final class IntakeService
             return $empty;
         }
 
-        $pyBins = ['python', 'py -3', 'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python313\\python.exe', 'C:\\Users\\ibrha\\AppData\\Local\\Programs\\Python\\Python312\\python.exe'];
-        foreach ($pyBins as $bin) {
-            $cmd = $bin . ' ' . escapeshellarg($script) . ' ' . escapeshellarg($filePath) . ' 2>&1';
-            $out = [];
-            $code = 1;
-            @exec($cmd, $out, $code);
-            if ($code === 0 && $out !== []) {
-                $rawOut = trim(implode("\n", $out));
-                $jsonPos = strpos($rawOut, '{');
-                $decoded = $jsonPos !== false ? json_decode(substr($rawOut, $jsonPos), true) : null;
-                if (is_array($decoded) && !empty($decoded['ok'])) {
-                    return [
-                        'ok'                 => true,
-                        'page_count'         => (int)($decoded['page_count'] ?? 0),
-                        'sections'           => is_array($decoded['sections'] ?? null) ? $decoded['sections'] : [],
-                        'page_range_summary' => (string)($decoded['page_range_summary'] ?? ''),
-                    ];
-                }
+        // batch 25 (coordinator, follow-up of batch 24): the ONE resolver DrawingReader::pythonPath() (a Python with
+        // fitz + PIL + numpy, probed with a time limit) — no list of its own (no bare python, no py launcher, no install paths)
+        $python = DrawingReader::pythonPath();
+        if ($python === null) {
+            return $empty;
+        }
+        $out = tempnam(sys_get_temp_dir(), 'mipro_sp');
+        if ($out === false) {
+            return $empty;
+        }
+        try {
+            // -I: no user site / environment hooks; -B: no __pycache__ in the code folder; no shell (argument array)
+            $proc = @proc_open([$python, '-I', '-B', '-X', 'utf8', $script, $filePath], // -X utf8: the JSON is UTF-8 (ensure_ascii=False)
+                [0 => ['pipe', 'r'], 1 => ['file', $out, 'w'], 2 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w']], $pipes);
+            if (!is_resource($proc)) {
+                return $empty;
             }
+            fclose($pipes[0]);
+            $deadline = microtime(true) + self::SPLIT_PDF_TIMEOUT_SECONDS;
+            while (($status = proc_get_status($proc))['running'] && microtime(true) < $deadline) {
+                usleep(50000);
+            }
+            if ($status['running']) {
+                proc_terminate($proc);
+                proc_close($proc);
+                error_log('split_pdf.py timed out on ' . basename($filePath));
+                return $empty;
+            }
+            proc_close($proc);
+            $rawOut = trim((string)file_get_contents($out));
+            $jsonPos = strpos($rawOut, '{');
+            $decoded = $status['exitcode'] === 0 && $jsonPos !== false ? json_decode(substr($rawOut, $jsonPos), true) : null;
+            if (is_array($decoded) && !empty($decoded['ok'])) {
+                return [
+                    'ok'                 => true,
+                    'page_count'         => (int)($decoded['page_count'] ?? 0),
+                    'sections'           => is_array($decoded['sections'] ?? null) ? $decoded['sections'] : [],
+                    'page_range_summary' => (string)($decoded['page_range_summary'] ?? ''),
+                ];
+            }
+        } finally {
+            @unlink($out);
         }
         return $empty;
     }

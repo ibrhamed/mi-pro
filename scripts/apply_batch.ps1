@@ -164,8 +164,9 @@
 #   59-67 never read; its own gates: engine 'pymupdf', every order's totals unchanged, #172 exactly, V-48 on #172 the same
 #   after a rules re-evaluation; needs storage\uploads\wo_172 and a Python with PyMuPDF, else refused before any write),
 #   recalc_all. GATE money: #172 1,151,528.74 / 77,084.86 EXACTLY; GATE scope: no other order moves (changed_orders = 0).
-#   Measured on mipro_wt_b24 (copy of mi_pro after batch 22): 079 dry-run / apply changed=1, re-run changed=0 (CHECKSUM
-#   equal); recalc_all changed_orders=0, rules_changed=0 (docs\reports\migration079_mipro_wt_b24_apply.md).
+#   Measured on mipro_wt_b24b (copy of mi_pro after batch 22): 079 dry-run / apply changed=1, re-run changed=0 (CHECKSUM
+#   equal); recalc_all changed_orders=0, rules_changed=0 (docs\reports\migration079_mipro_wt_b24b_apply.md,
+#   docs\reports\recalc_batch24_mipro_wt_b24b_dryrun.md; batch 25 L8: the reference named a report that never existed).
 # Batch 26 (owner 2026-12-10 «أيوه، يمشي عليه», relayed by the coordinator; docs\order4_exam_vs_submitted_p3_2026-12-10.md,
 #   docs\reports\order4_submitted_statement.md): order #4 (252042997) = the submitted statement «252042997 اخر تعديل لمخطط
 #   الرياض.pdf» p3 WITHOUT the 7 D lines (no document: 53,720.00 / 6,446.40), the joints 23 straight on 305020102 + 1
@@ -178,9 +179,10 @@
 #   305020402 14, 308020101 / 309020101 / 310020001 2 added with source_ref; its own gates: #4 = 6,173,404.77 / 739,076.25
 #   EXACTLY, the line sum = the header, every line = p3 minus D, every other order unchanged), recalc_all. GATE money: #4
 #   4,573,114.02 / 548,773.69 -> 6,173,404.77 / 739,076.25 by migration 081 (reason «قرار المالك 2026-12-10: البيان المقدَّم
-#   ص3 من غير D»); #74 / #172 / #173 / #16 unchanged; GATE scope: no other order moves. Measured on mipro_wt_o4 (copy of
-#   mi_pro after batch 24): 081 dry-run / apply changed=50, re-run changed=0 (CHECKSUM equal); recalc_all changed_orders=0
-#   (docs\reports\migration081_mipro_wt_o4_apply.md, docs\reports\recalc_batch26_mipro_wt_o4_apply.md).
+#   ص3 من غير D»); #74 / #172 / #173 / #16 unchanged; GATE scope: no other order moves. Measured on mipro_wt_o4c (copy of
+#   mi_pro after batch 24, the code with batch 25 f1b4a1d2 merged): 081 dry-run (45 tables unchanged) / apply changed=50,
+#   re-run changed=0 (CHECKSUM equal); recalc_all changed_orders=0 before and after 081 (docs\reports\migration081_mipro_wt_o4c_apply.md,
+#   docs\reports\recalc_batch26_mipro_wt_o4c_apply.md; before the merge: the same on mipro_wt_o4b).
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -240,7 +242,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '26')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -327,6 +329,9 @@ if ($Batch -eq '22') { $state.steps_source = 'Batch 22 steps (scripts\apply_batc
 if ($Batch -eq '24') { $state.steps_source = 'Batch 24 steps (scripts\apply_batch.ps1): migration 079 (coordinator decision 2026-12-10: OCR row #179 of #172 - document #173 read by pdftotext only because the first python on PATH had no PyMuPDF - archived in full into wo_ocr_results_archive, then document #173 read again by the page reader (OcrService::readDocument, Python from DrawingReader::pythonPath) into row #179 in place; only that row; the deleted documents 59-67 never read; gates: engine pymupdf, no order total moves, #172 exactly, V-48 on #172 the same; no money), recalc_all (changed_orders = 0 expected; rules re-evaluated with the new reading).' }
 # batch 26 (self-contained): its steps line
 if ($Batch -eq '26') { $state.steps_source = 'Batch 26 steps (scripts\apply_batch.ps1): migration 081 (owner decision 2026-12-10: order #4 252042997 ONLY = the submitted statement «252042997 اخر تعديل لمخطط الرياض.pdf» p3 without the 7 D lines (53,720.00 / 6,446.40, no document), joints 23 on 305020102 + 1 transition on 305020201: the 10 p1 segments + the 2 p1 joint boxes with owner_doc source_ref, the engine derives the excavation / reinstatement / milling lines (306010004 = 57,336); calc_excel lines, the Q-05 row and 301010101 / 301010204 archived; Q-05 answer 44,155.8 -> 57,336 (archived first); 304010202 8,919, 305020102 23, lab from the certificate (package p28), 302010002 90, 302020002 77, 305020201 1, 305020402 14, 308020101 / 309020101 / 310020001 2 with source_ref; #4 4,573,114.02 / 548,773.69 -> 6,173,404.77 / 739,076.25; refuses a locked #4 or any line / trench row / box it does not expect), recalc_all (changed_orders = 0 expected).' }
+# @@BATCH-25-BEGIN (steps source)
+if ($Batch -eq '25') { $state.steps_source = 'Batch 25 steps (scripts\apply_batch.ps1): no migration (coordinator decision 2026-12-10, docs/reports/batch25_lab_engine.md): the engine only - lab tests from the certificate (the L1 / L2 / L3 / S-05 rule is a guidance, never over a certificate), 307020002 a blank card on any tile / curb work (306020003 / 306020005 / 306020012), autoFillOrderMetadata contract from OLAP / the header only («عقد غير معروف»), one Python resolver, OCR reprocess archived, 306010006 manual with an evidence document only (no 004 / 005 on its segments); recalc_all (changed_orders = 0 expected: suggestions only, no money; #4 / #74 / #172 / #173 exactly).' }
+# @@BATCH-25-END
 # batch 21 (self-contained): its steps line
 if ($Batch -eq '21') { $state.steps_source = 'Batch 21 steps (scripts\apply_batch.ps1): migration 076 (schema only: table wo_trench_boxes_archive - the joint boxes «مربع اللحام» are archived from the excavation frame, never deleted; no order, no BOQ line, no money), recalc_all (changed_orders = 0 expected: the code keeps the 073 / 074 citations on a resync and moves no quantity).' }
 Write-Log "MI PRO batch $Batch - mode=$Mode target=$targetDb $($state.started_at)"
@@ -501,6 +506,13 @@ try {
             @{ name = 'migration 081'; file = 'database\migrations\081_order4_submitted_statement.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
+    } elseif ($Batch -eq '25') {
+        # @@BATCH-25-BEGIN (steps): batch 25 = no migration; recalc_all only (no order moves: the lab / 307020002 changes
+        # are suggestions, M3 / L-01 move no line; money gates #4 / #74 / #172 / #173, scope gate on every other order)
+        $steps = @(
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+        # @@BATCH-25-END
     } elseif ($Batch -eq '24') {
         # batch 24: 079 (idempotent; refuses without the #173 file / a Python with PyMuPDF / when #179 is not the pdftotext
         # reading of #173; its own gates: engine pymupdf, every order's totals unchanged, #172 = 1,151,528.74 / 77,084.86,
@@ -694,6 +706,10 @@ try {
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
             @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }
+        elseif ($Batch -eq '25') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = ''; then = '' },  # @@BATCH-25 (money gates)
+            @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
+            @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '24') { @(@{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '22') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
