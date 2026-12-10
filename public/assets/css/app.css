@@ -1615,3 +1615,4 @@ input[type="file"].input::file-selector-button {
 .hub-qty th { text-align: center; }
 .hub-mini { font-size: 0.74rem; font-weight: 600; }
 .hub-region-col { background: var(--surface-muted); }
+.hub-search select.input { min-width: 0; max-width: 220px; }
