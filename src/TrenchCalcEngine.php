@@ -256,10 +256,14 @@ final class TrenchCalcEngine
                 return 0.0;
             }
             $v = Helpers::parseUserNumber($raw, $label);
+            $v = $v === null ? null : round($v, 2); // b21 L-4: checked as it is stored (DECIMAL(8,2)): 0.004 is 0
             if ($v === null || ($positive && $v <= 0)) {
                 throw new \InvalidArgumentException("{$label} لازم يكون رقم أكبر من صفر");
             }
-            return round($v, 2);
+            if ($v > 999999.99) { // b21 L-5: the column's limit, said clearly instead of a database error
+                throw new \InvalidArgumentException("{$label} لازم يكون 999,999.99 أو أقل");
+            }
+            return $v;
         };
         $source = trim((string)($data['source_ref'] ?? ''));
         if ($source === '') {
@@ -719,10 +723,37 @@ final class TrenchCalcEngine
         return mb_substr($notes, 0, max(0, 500 - mb_strlen($marker))) . $marker;
     }
 
-    /** b21 (review LOW of b173): two Arabic labels are the same after arabicKey (ة = ه, spaces) — «عادية» = «عاديه». */
+    /**
+     * b21 review M-1: what a regenerated row says about the citation of the row it replaces — the citation itself when the
+     * quantity (3 dp) and both unit prices (2 dp) are the cited ones (the carryReview condition), else « (الكمية اتغيرت بعد
+     * المرجع: كانت X)» (or the rate) and no citation: a line never claims a source that contradicts its quantity.
+     *
+     * @param array{marker:string, quantity:float, contractor:mixed, consultant:mixed}|null $ref
+     */
+    public static function referenceNote(?array $ref, float $qty, ?float $contractor, ?float $consultant): ?string
+    {
+        if ($ref === null) {
+            return null;
+        }
+        $p = static fn($v): ?float => $v === null ? null : round((float)$v, 2);
+        $n = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+        if (abs($ref['quantity'] - round($qty, 3)) >= 0.0005) {
+            return ' (الكمية اتغيرت بعد المرجع: كانت ' . $n($ref['quantity']) . ')';
+        }
+        if ($p($ref['contractor']) !== $p($contractor) || $p($ref['consultant']) !== $p($consultant)) {
+            return ' (السعر اتغير بعد المرجع: كان ' . $n((float)$ref['contractor']) . ' / ' . $n((float)$ref['consultant']) . ')';
+        }
+        return $ref['marker'];
+    }
+
+    /**
+     * b21 (review LOW of b173 + L-1): two Arabic labels are the same after arabicKey (ة = ه, spaces) with the tashkeel
+     * removed — «عادية» = «عاديّه» = «عاديه». Only here (arabicKey's own callers keep their behaviour).
+     */
     public static function sameArabic(string $a, string $b): bool
     {
-        return self::arabicKey($a) === self::arabicKey($b);
+        $strip = static fn(string $v): string => (string)preg_replace('/[\x{064B}-\x{0652}\x{0670}\x{0640}]/u', '', $v);
+        return self::arabicKey($strip($a)) === self::arabicKey($strip($b));
     }
 
     /** ق-ط: the row's layer is tile (A9 = "بلاط"). */
@@ -1569,12 +1600,15 @@ final class TrenchCalcEngine
             }
             // b21: the reference citation «[المرجع: …]» a migration wrote at the end of a generated row's notes (074 on #173:
             // the signed statement's S/N + the p5 rows / joint box) is not the engine's to drop — the regenerated row of the
-            // same item carries it again (referenceMarker / withReferenceMarker). A row without one: nothing changes.
+            // same item carries it again ONLY when its quantity and both rates are the cited ones (the carryReview condition,
+            // referenceNote); otherwise the citation is dropped and the note says what the cited quantity was. A row
+            // without one: nothing changes.
             $refMarkers = [];
             foreach ($oldRows as $old) {
                 $mk = self::referenceMarker((string)($old['notes'] ?? ''));
                 if ($mk !== null && !isset($refMarkers[(string)$old['item_code']])) {
-                    $refMarkers[(string)$old['item_code']] = $mk;
+                    $refMarkers[(string)$old['item_code']] = ['marker' => $mk, 'quantity' => (float)$old['quantity'],
+                        'contractor' => $old['contractor_unit_price'], 'consultant' => $old['consultant_unit_price']];
                 }
             }
             $carried = [];
@@ -1626,7 +1660,7 @@ final class TrenchCalcEngine
                     'source'                => 'rules',
                     'source_ref'            => self::TRENCH_ROWS_SOURCE_REF . ' ' . $ruleTag,
                     'notes'                 => self::withReferenceMarker("[{$ruleTag}] " . Helpers::strSub($formulaSummary, 0, 460),
-                        $refMarkers[(string)$resolved['target_code']] ?? null),
+                        self::referenceNote($refMarkers[(string)$resolved['target_code']] ?? null, (float)$info['qty'], $price($resolved['contractor_price']), $price($resolved['consultant_price']))),
                 ], $userId);
                 $this->boqRepo->setDerivedFrom($workOrderId, $newId, self::derivedFromJson($info, $rowsById, $priceYear));
                 $generated++;

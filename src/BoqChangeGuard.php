@@ -65,6 +65,7 @@ final class BoqChangeGuard
         'trench.calculate'         => 'احسب المقايسة بقواعد العقد',
         'trench.save'              => 'حفظ تعديلات فريم الحفريات',
         'trench.include'           => 'إدخال / إخراج مقطع من الحساب',
+        'trench.box'               => 'إضافة / تعديل / أرشفة مربع لحام',
         'drawing-counts.save'      => 'حفظ أعداد الكروكي وتطبيق قواعد D-02..D-07',
         'auto-prepare'             => 'التجهيز التلقائي للمقايسة',
         'suggestions.apply'        => 'تطبيق المقترحات الذكية',

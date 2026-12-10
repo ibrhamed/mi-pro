@@ -10723,8 +10723,9 @@ $b21Box = ['id' => 1, 'street_layer' => 'إسفلتي مصان', 'box_type' => '
 $b21Norm = TrenchCalcEngine::normalizeBox(['street_layer' => ' إسفلتي  مصان', 'soil_type' => 'عادية', 'box_type' => 'ht', 'width_m' => '1.5', 'length_m' => '8.5', 'paved_width' => '4', 'paved_length' => '8.5', 'source_ref' => 'owner_doc:x p5 box 1']);
 assertTrue($b21Q(TrenchCalcEngine::accumulateBoxes([$b21Box + ['soil_type' => 'عادية']], 2021)) === $b21Q(TrenchCalcEngine::accumulateBoxes([$b21Box + ['soil_type' => 'عاديه']], 2021))
     && $b21Q(TrenchCalcEngine::accumulateBoxes([$b21Box + ['soil_type' => 'عاديه']], 2021)) === ['301010304' => 10.2, '306010001' => 12.75, '306010004' => 21.25]
-    && $b21Norm['soil_type'] === 'عاديه' && $b21Norm['street_layer'] === 'إسفلتي مصان' && $b21Norm['box_type'] === 'HT',
-    'B21-3: a box on «عادية» gives the same quantities as «عاديه» (10.2 / 12.75 / 21.25 for #173\'s box); the input stores the official list text (' . json_encode($b21Norm, JSON_UNESCAPED_UNICODE) . ')');
+    && $b21Norm['soil_type'] === 'عاديه' && $b21Norm['street_layer'] === 'إسفلتي مصان' && $b21Norm['box_type'] === 'HT'
+    && TrenchCalcEngine::sameArabic('عاديّه', 'عاديه') && TrenchCalcEngine::sameArabic('عـاديـة', 'عاديه') && !TrenchCalcEngine::sameArabic('صخرية', 'عاديه'),
+    'B21-3: a box on «عادية» (or «عاديّه», tashkeel / tatweel removed) gives the same quantities as «عاديه» (10.2 / 12.75 / 21.25 for #173\'s box); the input stores the official list text (' . json_encode($b21Norm, JSON_UNESCAPED_UNICODE) . ')');
 // B21-4 no box without a source (normalizeBox), and a «مصان» box needs its paved width / length — never a default
 $b21Refused = [];
 foreach ([['source_ref' => '  '], ['box_type' => 'MV'], ['width_m' => '0'], ['paved_width' => '']] as $b21Bad) {
@@ -10744,11 +10745,9 @@ if ($b21Boxes) {
     $b21TE = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
     $b21TE->addTrenchRow($b21Wo, ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => '1', 'mv_cables' => '0', 'length_m' => '100'], ['source_ref' => 'owner_doc:b21 p1 row 1']);
     $b21TE->calculateAndSyncBoq($b21Wo, $abAdminId);
-    // a citation a migration wrote on the re-asphalt line (as 073 / 074 do) must survive the recalculation the route triggers
-    $b21Cite = ' [المرجع: اختبار b21 ص1 S/N 1]';
-    $pdo->prepare("UPDATE wo_boq_items SET notes = CONCAT(notes, :m) WHERE work_order_id = :wo AND item_code = '306010001'")->execute([':m' => $b21Cite, ':wo' => $b21Wo]);
     $b21Qty = static fn(): array => array_map('floatval', array_column($pdo->query("SELECT item_code, SUM(quantity) q FROM wo_boq_items WHERE work_order_id = {$b21Wo} AND item_code IN ('301010304', '306010001') GROUP BY item_code ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC), 'q', 'item_code'));
     $b21Cnt = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_boxes WHERE work_order_id = {$b21Wo}")->fetchColumn();
+    $b21Note = static fn(string $code): string => (string)$pdo->query("SELECT notes FROM wo_boq_items WHERE work_order_id = {$b21Wo} AND item_code = '{$code}'")->fetchColumn();
     $b21Q0 = $b21Qty();
     $b21Ck = tempnam(sys_get_temp_dir(), 'b21Ck_');
     $b21Lg = hReq($baseUrl . '/login', $b21Ck);
@@ -10758,30 +10757,72 @@ if ($b21Boxes) {
         $pg = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21Ck);
         return preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $pg['body'], $mm) === 1 ? $mm[1] : '';
     };
+    $b21Post = static fn(array $p): array => hReqConfirm($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21Ck, ['_csrf_token' => $b21Tok()] + $p);
     $b21Fields = ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عادية', 'box_type' => 'LT', 'width_m' => '1.5', 'length_m' => '8.5', 'paved_width' => '', 'paved_length' => ''];
     $b21NoCsrf = hReq($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21Ck, ['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 1'] + $b21Fields);
-    $b21NoSrc = hReqConfirm($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21Ck, ['_csrf_token' => $b21Tok(), 'op' => 'add', 'source_ref' => ''] + $b21Fields);
+    $b21NoSrc = $b21Post(['op' => 'add', 'source_ref' => ''] + $b21Fields);
     $b21NoSrcPage = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21Ck);
-    assertTrue($b21NoCsrf['code'] === 302 && $b21NoSrc['code'] === 302 && $b21Cnt() === 0 && $b21Qty() === $b21Q0 && str_contains($b21NoSrcPage['body'], 'مربع اللحام محتاج مصدر'),
-        'B21-5: POST /trench/box without the CSRF token, and with an empty source_ref, writes no box and no BOQ change; the frame says «مربع اللحام محتاج مصدر …» (' . json_encode([$b21NoCsrf['code'], $b21NoSrc['code'], $b21Cnt(), $b21Qty()]) . ')');
-    $b21Add = hReqConfirm($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21Ck, ['_csrf_token' => $b21Tok(), 'op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 1'] + $b21Fields);
+    $b21Zero = $b21Post(['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 1', 'width_m' => '0.004'] + $b21Fields);
+    $b21Huge = $b21Post(['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 1', 'length_m' => '1000000'] + $b21Fields);
+    $b21HugePage = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21Ck);
+    assertTrue($b21NoCsrf['code'] === 302 && $b21NoSrc['code'] === 302 && $b21Zero['code'] === 302 && $b21Huge['code'] === 302 && $b21Cnt() === 0 && $b21Qty() === $b21Q0
+        && str_contains($b21NoSrcPage['body'], 'مربع اللحام محتاج مصدر') && str_contains($b21HugePage['body'], '999,999.99 أو أقل'),
+        'B21-5: POST /trench/box without the CSRF token, with an empty source_ref, a width that rounds to 0 (0.004) or a length above 999,999.99 writes no box and no BOQ change; the frame says why (' . json_encode([$b21NoCsrf['code'], $b21NoSrc['code'], $b21Zero['code'], $b21Huge['code'], $b21Cnt(), $b21Qty()]) . ')');
+    $b21Add = $b21Post(['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 1'] + $b21Fields);
     $b21Bx = $pdo->query("SELECT * FROM wo_trench_boxes WHERE work_order_id = {$b21Wo}")->fetch(PDO::FETCH_ASSOC) ?: [];
     $b21Q1 = $b21Qty();
-    $b21Note = (string)$pdo->query("SELECT notes FROM wo_boq_items WHERE work_order_id = {$b21Wo} AND item_code = '306010001'")->fetchColumn();
     $b21Page = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21Ck);
     assertTrue($b21Add['code'] === 302 && $b21Cnt() === 1 && ($b21Bx['soil_type'] ?? '') === 'عاديه' && ($b21Bx['source_ref'] ?? '') === 'owner_doc:b21 p1 box 1'
-        && ($b21Q1['301010304'] ?? null) === 8.288 && abs(($b21Q1['306010001'] ?? 0) - ($b21Q0['306010001'] ?? 0) - 12.75) < 0.0005 && str_ends_with($b21Note, $b21Cite)
+        && ($b21Q1['301010304'] ?? null) === 8.288 && abs(($b21Q1['306010001'] ?? 0) - ($b21Q0['306010001'] ?? 0) - 12.75) < 0.0005
         && str_contains($b21Page['body'], 'class="tf-box-row"') && str_contains($b21Page['body'], 'owner_doc:b21 p1 box 1') && str_contains($b21Page['body'], 'name="op" value="archive"'),
-        'B21-5: adding a box (LT 1.5 × 8.5, «عادية» stored «عاديه») through the route (preview → confirm) recalculates: 301010304 = 0.65 × 1.5 × 8.5 = 8.288, 306010001 + 12.75; the citation on 306010001 survives; the frame lists the box with its source, edit and archive (' . json_encode([$b21Add['code'], $b21Q0, $b21Q1], JSON_UNESCAPED_UNICODE) . ')');
-    $b21Edit = hReqConfirm($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21Ck, ['_csrf_token' => $b21Tok(), 'op' => 'edit', 'box_id' => (string)($b21Bx['id'] ?? 0), 'source_ref' => 'owner_doc:b21 p1 box 1'] + ['box_type' => 'HT'] + $b21Fields);
+        'B21-5: adding a box (LT 1.5 × 8.5, «عادية» stored «عاديه») through the route (preview → confirm) recalculates: 301010304 = 0.65 × 1.5 × 8.5 = 8.288, 306010001 + 12.75; the frame lists the box with its source, edit and archive (' . json_encode([$b21Add['code'], $b21Q0, $b21Q1], JSON_UNESCAPED_UNICODE) . ')');
+    // review M-1: a citation (as 073 / 074 write it) survives a recalculation that keeps the line's quantity and rates,
+    // and is DROPPED with «(الكمية اتغيرت بعد المرجع: كانت X)» when the quantity moves (a second box)
+    $b21Cite = ' [المرجع: اختبار b21 ص1 S/N 1]';
+    $pdo->prepare("UPDATE wo_boq_items SET notes = CONCAT(notes, :m) WHERE work_order_id = :wo AND item_code = '301010304'")->execute([':m' => $b21Cite, ':wo' => $b21Wo]);
+    $b21Same = $b21Post(['op' => 'edit', 'box_id' => (string)($b21Bx['id'] ?? 0), 'source_ref' => 'owner_doc:b21 p1 box 1 (rev)'] + $b21Fields);
+    $b21NoteSame = $b21Note('301010304');
+    $b21Add2 = $b21Post(['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 2'] + $b21Fields);
+    $b21NoteMoved = $b21Note('301010304');
+    assertTrue($b21Same['code'] === 302 && (string)$pdo->query("SELECT source_ref FROM wo_trench_boxes WHERE id = " . (int)($b21Bx['id'] ?? 0))->fetchColumn() === 'owner_doc:b21 p1 box 1 (rev)'
+        && str_ends_with($b21NoteSame, $b21Cite) && $b21Add2['code'] === 302 && ($b21Qty()['301010304'] ?? null) === 16.576
+        && !str_contains($b21NoteMoved, '[المرجع:') && str_ends_with($b21NoteMoved, ' (الكمية اتغيرت بعد المرجع: كانت 8.288)'),
+        'B21-5 (review M-1): a recalculation that keeps 301010304 = 8.288 keeps its citation; a second box (301010304 → 16.576) drops it and the note says «(الكمية اتغيرت بعد المرجع: كانت 8.288)» (' . json_encode([mb_substr($b21NoteSame, -60), mb_substr($b21NoteMoved, -60)], JSON_UNESCAPED_UNICODE) . ')');
+    // review L-12: another order's box id (IDOR), an approved order, a user without orders.edit — all refused, nothing written
+    $b21Other = (int)$pdo->query("SELECT id FROM wo_trench_boxes WHERE work_order_id <> {$b21Wo} ORDER BY id LIMIT 1")->fetchColumn();
+    $b21OtherRow = $b21Other > 0 ? $pdo->query("SELECT * FROM wo_trench_boxes WHERE id = {$b21Other}")->fetch(PDO::FETCH_ASSOC) : null;
+    $b21Idor1 = $b21Post(['op' => 'edit', 'box_id' => (string)$b21Other, 'source_ref' => 'owner_doc:b21 idor'] + ['box_type' => 'HT'] + $b21Fields);
+    $b21Idor2 = $b21Post(['op' => 'archive', 'box_id' => (string)$b21Other, 'reason' => 'b21 idor']);
+    $b21OtherAfter = $b21Other > 0 ? $pdo->query("SELECT * FROM wo_trench_boxes WHERE id = {$b21Other}")->fetch(PDO::FETCH_ASSOC) : null;
+    $b21Status = (string)$pdo->query("SELECT status FROM work_orders WHERE id = {$b21Wo}")->fetchColumn();
+    $pdo->prepare("UPDATE work_orders SET status = 'approved' WHERE id = :id")->execute([':id' => $b21Wo]);
+    $b21Appr = $b21Post(['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 3'] + $b21Fields);
+    $b21ApprCnt = $b21Cnt();
+    $pdo->prepare('UPDATE work_orders SET status = :s WHERE id = :id')->execute([':s' => $b21Status, ':id' => $b21Wo]);
+    $pdo->prepare("DELETE FROM users WHERE username = 'qa_b21_viewer_tmp'")->execute();
+    \MiPro\Auth::createUser($pdo, 'عرض اختبار b21', 'qa_b21_viewer_tmp', 'ViewPass123!', 'viewer');
+    $b21VCk = tempnam(sys_get_temp_dir(), 'b21V_');
+    $b21VLg = hReq($baseUrl . '/login', $b21VCk);
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $b21VLg['body'], $b21VLm);
+    hReq($baseUrl . '/login', $b21VCk, ['_csrf_token' => $b21VLm[1] ?? '', 'username' => 'qa_b21_viewer_tmp', 'password' => 'ViewPass123!']);
+    $b21VPg = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21VCk);
+    preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $b21VPg['body'], $b21VMc);
+    $b21View = hReq($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21VCk, ['_csrf_token' => $b21VMc[1] ?? '', 'op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 4'] + $b21Fields);
+    $pdo->prepare("DELETE FROM users WHERE username = 'qa_b21_viewer_tmp'")->execute();
+    @unlink($b21VCk);
+    assertTrue($b21Other > 0 && $b21Idor1['code'] === 302 && $b21Idor2['code'] === 302 && $b21OtherAfter == $b21OtherRow && $b21Appr['code'] === 302 && $b21ApprCnt === 2
+        && $b21View['code'] === 403 && !str_contains($b21VPg['body'], 'name="op" value="archive"') && $b21Cnt() === 2,
+        'B21-5 (review L-12): editing / archiving another order\'s box id through this order is refused (that box unchanged); an approved order refuses a new box; a viewer (no orders.edit) gets 403 and no box forms (' . json_encode([$b21Other, $b21Idor1['code'], $b21Idor2['code'], $b21Appr['code'], $b21ApprCnt, $b21View['code']]) . ')');
+    $b21Arch2 = $b21Post(['op' => 'archive', 'box_id' => (string)$pdo->query("SELECT id FROM wo_trench_boxes WHERE work_order_id = {$b21Wo} AND source_ref = 'owner_doc:b21 p1 box 2'")->fetchColumn(), 'reason' => 'اختبار b21 مربع 2']);
+    $b21Edit = $b21Post(['op' => 'edit', 'box_id' => (string)($b21Bx['id'] ?? 0), 'source_ref' => 'owner_doc:b21 p1 box 1'] + ['box_type' => 'HT'] + $b21Fields);
     $b21Q2 = $b21Qty();
     $b21Print = hReq($baseUrl . '/orders/' . $b21Wo . '/export/print', $b21Ck);
-    assertTrue($b21Edit['code'] === 302 && ($b21Q2['301010304'] ?? null) === 10.2 && (string)$pdo->query("SELECT box_type FROM wo_trench_boxes WHERE work_order_id = {$b21Wo}")->fetchColumn() === 'HT'
-        && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b21Wo} AND event_type = '" . TrenchCalcEngine::BOX_AUDIT_EVENT . "'")->fetchColumn() === 2
+    assertTrue($b21Arch2['code'] === 302 && $b21Edit['code'] === 302 && ($b21Q2['301010304'] ?? null) === 10.2 && (string)$pdo->query("SELECT box_type FROM wo_trench_boxes WHERE work_order_id = {$b21Wo}")->fetchColumn() === 'HT'
+        && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$b21Wo} AND event_type = '" . TrenchCalcEngine::BOX_AUDIT_EVENT . "'")->fetchColumn() === 4
         && $b21Print['code'] === 200 && str_contains($b21Print['body'], 'rn061-excav-box-row') && str_contains($b21Print['body'], 'المصدر: owner_doc:b21 p1 box 1')
         && str_contains($b21Print['body'], 'rn061-excav-box-item') && str_contains($b21Print['body'], '10.20') && str_contains($b21Print['body'], '12.75'),
-        'B21-5: editing the box to HT recalculates 301010304 = 0.8 × 1.5 × 8.5 = 10.2 (audit ' . TrenchCalcEngine::BOX_AUDIT_EVENT . ' × 2); the print shows the box under the trench rows with its source and «rows + box = total» per item (' . json_encode([$b21Edit['code'], $b21Q2, $b21Print['code']]) . ')');
-    $b21Arch = hReqConfirm($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21Ck, ['_csrf_token' => $b21Tok(), 'op' => 'archive', 'box_id' => (string)($b21Bx['id'] ?? 0), 'reason' => 'اختبار b21']);
+        'B21-5: the second box archived, the first edited to HT recalculates 301010304 = 0.8 × 1.5 × 8.5 = 10.2 (audit ' . TrenchCalcEngine::BOX_AUDIT_EVENT . ' × 4); the print shows the box under the trench rows with its source and «rows + box = total» per item (' . json_encode([$b21Edit['code'], $b21Q2, $b21Print['code']]) . ')');
+    $b21Arch = $b21Post(['op' => 'archive', 'box_id' => (string)($b21Bx['id'] ?? 0), 'reason' => 'اختبار b21']);
     $b21Q3 = $b21Qty();
     $b21InArch = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_boxes_archive WHERE work_order_id = {$b21Wo} AND original_id = " . (int)($b21Bx['id'] ?? 0) . " AND reason = 'اختبار b21'")->fetchColumn();
     assertTrue($b21Arch['code'] === 302 && $b21Cnt() === 0 && $b21InArch === 1 && !isset($b21Q3['301010304']) && abs(($b21Q3['306010001'] ?? 0) - ($b21Q0['306010001'] ?? 0)) < 0.0005,
