@@ -359,10 +359,13 @@ final class BoqPreparationService
         $ocrTrenchesAdded = 0;
         $ocrTrenchesImplausible = [];
         if ($trenchRows === [] && $ocrResults !== []) {
+            // batch 27 (guide v2 p3 check 1): the drawing reader's saved table of the same document splits the surfaces
+            $readerResult = $orderRow !== [] ? (new DrawingReader($this->docRepo, dirname(__DIR__)))->latest($orderRow) : null;
             foreach ($ocrResults as $ocrRow) {
                 // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs
                 // the asphalt length, the voltage from the drawing name (L.T / H.T), never a default «1 MV cable»
-                $suggT = OcrService::trenchRowsFromOcr($ocrRow, (string)($orderRow['wo_type'] ?? ''));
+                $suggT = OcrService::trenchRowsFromOcr($ocrRow, (string)($orderRow['wo_type'] ?? ''), 0,
+                    OcrService::readerLengthTable($readerResult, (int)($ocrRow['document_id'] ?? 0)));
                 if ($suggT['rows'] !== []) {
                     // P0-1: idempotent + plausibility-checked insert (no duplicate sketch rows, no lengths longer than the cable pulled)
                     $ext = $this->trenchCalc->addExtractedRows($workOrderId, $suggT['rows'], isset($ocrRow['document_id']) ? (int)$ocrRow['document_id'] : null);

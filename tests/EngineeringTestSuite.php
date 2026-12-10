@@ -12059,6 +12059,161 @@ if ($o4Id === 0 || (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE eve
 }
 // @@SUITE-O4-END
 echo "PASS [Suite O4 - order #4 = the submitted statement p3 without D (migration 081)]: engine lines from p1 + the 2 joint boxes (306010004 = 57,336), every line = p3 minus D, 6,173,404.77 / 739,076.25, Q-05 = 57,336, re-run changed=0.\n";
+// -------------------------------------------------------------------------
+// SUITE B27 (batch 27, migration 082): the owner's guide v2 (docs/drawing_symbols_guide_v2_2026-12-10.md). (1) p3 check 1
+// surface split: the drawing table's per-surface cells govern when their total equals the marks (±0.5 m) — #46 =
+// asphalt 32 + CONC 3 (earth excavation + 301010308 + 306020009), never 35 asphalt; (2) V-60 CP ≥ 100 m review warning;
+// (3) V-23 second source = the drawing table «تمديد» vs the billed cable line (≤3% the table, >3% blocks); (4) S-14 the
+// S.L.D box item, a suggestion only (applied by a click); (5) V-61 more than 3 joint boxes, a warning.
+// -------------------------------------------------------------------------
+// @@SUITE-B27-BEGIN
+$b27Tbl = static fn(array $cells, ?float $dug = null): array => ['excavation' => array_map(static fn(string $s, $v): array => ['surface' => $s, 'label' => $s,
+    'value' => $v === null || $v === 'u' ? null : (float)$v, 'status' => $v === null ? 'blank' : ($v === 'u' ? 'unclear' : 'ok')], array_keys($cells), array_values($cells)),
+    'excavation_dug_m' => $dug ?? array_sum(array_filter(array_intersect_key($cells, array_flip(OcrService::TABLE_DUG_SURFACES)), 'is_numeric'))];
+$b27Cells46 = OcrService::tableSurfaceCells($b27Tbl(['CP' => 1, 'CONC' => 3, 'CER' => null, 'T' => null, 'NG' => null, 'AS' => 32]));
+$b27Split = OcrService::suggestTrenchRows([['context' => 'AS: 35m'], ['context' => 'CP: 1m']], 'LV', 0, 32.0, 'اسم الرسم', $b27Cells46);
+$b27Plain = OcrService::suggestTrenchRows([['context' => 'AS: 35m'], ['context' => 'CP: 1m']], 'LV', 0, 32.0, 'اسم الرسم');
+$b27Rows = array_map(static fn(array $r, int $i): array => $r + ['id' => 9927000 + $i, 'work_order_id' => 0, 'calc_excluded' => 0, 'curbs' => 0], $b27Split['rows'], array_keys($b27Split['rows']));
+$b27Acc = array_map(static fn(array $i): float => round((float)$i['qty'], 3), TrenchCalcEngine::accumulate($b27Rows, 2026));
+// totals that differ (> 0.5 m: #45-like 17.6 vs 11), an unclear dug cell, T over both T and I marks, a ceramic cell
+$b27Far = OcrService::suggestTrenchRows([['context' => 'NG: 11m']], 'LV', 0, null, '', OcrService::tableSurfaceCells($b27Tbl(['NG' => 11, 'CONC' => 6.6])));
+$b27Near = OcrService::suggestTrenchRows([['context' => 'AS: 35.4m']], 'LV', 0, null, '', $b27Cells46);
+$b27TI = OcrService::suggestTrenchRows([['context' => 'T: 4m'], ['context' => 'I: 2m']], 'LV', 0, null, '', OcrService::tableSurfaceCells($b27Tbl(['T' => 5, 'NG' => 1])));
+$b27Cer = OcrService::suggestTrenchRows([['context' => 'T: 6m']], 'LV', 0, null, '', OcrService::tableSurfaceCells($b27Tbl(['T' => 1, 'CER' => 5])));
+assertTrue($b27Cells46 === ['cells' => ['CONC' => 3.0, 'AS' => 32.0], 'dug' => 35.0, 'cp' => 1.0] && $b27Split['table_split'] === true && count($b27Split['rows']) === 2
+    && $b27Split['rows'][0]['street_layer'] === 'إسفلتي رئيسي / فرعي' && (float)$b27Split['rows'][0]['length_m'] === 32.0
+    && $b27Split['rows'][1]['street_layer'] === 'صبات' && $b27Split['rows'][1]['soil_type'] === 'صبة خرسانية' && (float)$b27Split['rows'][1]['length_m'] === 3.0
+    && str_contains($b27Split['rows'][0]['notes'], OcrService::TABLE_SPLIT_MARK) && str_contains($b27Split['rows'][1]['notes'], OcrService::TABLE_SPLIT_MARK)
+    && str_contains($b27Split['rows'][0]['notes'], TrenchCalcEngine::STREET_CLASS_PENDING)
+    && $b27Acc === ['301010107' => 32.0, '306010001' => 12.8, '301010101' => 3.0, '306020009' => 1.2, '301010308' => 195.0]
+    && $b27Plain['table_split'] === false && count($b27Plain['rows']) === 1 && (float)$b27Plain['rows'][0]['length_m'] === 32.0
+    && $b27Far['table_split'] === false && count($b27Far['rows']) === 1 && $b27Near['table_split'] === true
+    && OcrService::tableSurfaceCells($b27Tbl(['AS' => 'u', 'CONC' => 3], 3.0)) === null && OcrService::tableSurfaceCells(null) === null
+    && $b27TI['table_split'] === false && count($b27TI['rows']) === 2
+    && $b27Cer['table_split'] === true && array_column($b27Cer['rows'], 'tile_type') === ['306020003', '306020005'] && array_column($b27Cer['rows'], 'length_m') === [1.0, 5.0]
+    && OcrService::readerLengthTable(['mipro' => ['document_id' => 6], 'network_summary' => ['length_table' => ['x' => 1]]], 7) === null
+    && OcrService::readerLengthTable(['mipro' => ['document_id' => 6], 'network_summary' => ['length_table' => ['x' => 1]]], 6) === ['x' => 1],
+    'B27-1: guide v2 p3 check 1 — table أسفلت 32 + صبة 3 = 35 = marks AS 35 → rows AS 32 (class pending) + CONC 3, each marked; the engine bills CONC as 301010101 3 + 306020009 1.2 + 301010308 195 (no milling / asphalt); without the table = as before (AS 32 by D1); totals > 0.5 m apart, an unclear cell, T over T + I = no split; ±0.4 m = split; a ceramic cell = tile 306020005; another document\'s table never governs ('
+    . json_encode([$b27Cells46, $b27Acc, array_column($b27Split['rows'], 'length_m')], JSON_UNESCAPED_UNICODE) . ')');
+
+// B27-2 (#46 through migration 082): totals / lines / rows / archive / rules, and a re-run writes nothing
+$b27Id = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '262027502' AND deleted_at IS NULL AND operational_stage <> 'olap_header' ORDER BY id LIMIT 1")->fetchColumn();
+if ($b27Id === 0 || (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_082'")->fetchColumn() === 0) {
+    echo "NOTE [Suite B27]: migration 082 not applied in this DB — the #46 data checks skipped.\n";
+} else {
+    $b27Tot = array_map('floatval', (array)$pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE id = {$b27Id}")->fetch(PDO::FETCH_NUM));
+    $b27Lines = $pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$b27Id} ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+    $b27Q = [];
+    foreach ($b27Lines as $b) {
+        $b27Q[(string)$b['item_code']] = ($b27Q[(string)$b['item_code']] ?? 0.0) + round((float)$b['quantity'], 3);
+    }
+    ksort($b27Q);
+    $b27LineSum = [round(array_sum(array_column($b27Lines, 'contractor_line_total')), 2), round(array_sum(array_column($b27Lines, 'consultant_line_total')), 2)];
+    $b27Tr = $pdo->query("SELECT street_layer, length_m, notes FROM wo_trench_rows WHERE work_order_id = {$b27Id} ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $b27Arch = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items_archive WHERE work_order_id = {$b27Id} AND migration = '082'")->fetchColumn();
+    $b27Rules = $pdo->query("SELECT rule_id, severity, decided_by FROM rules WHERE rule_id IN ('V-60', 'V-61', 'S-14') ORDER BY rule_id")->fetchAll(PDO::FETCH_ASSOC);
+    assertTrue($b27Tot === [5603.45, 371.29] && $b27LineSum === $b27Tot
+        && $b27Q === ['301010101' => 3.0, '301010107' => 32.0, '301010308' => 195.0, '306010001' => 12.8, '306020009' => 1.2]
+        && count($b27Tr) === 2 && array_column($b27Tr, 'street_layer') === ['إسفلتي رئيسي / فرعي', 'صبات'] && array_map('floatval', array_column($b27Tr, 'length_m')) === [32.0, 3.0]
+        && count(array_filter($b27Tr, static fn(array $t): bool => str_contains((string)$t['notes'], OcrService::TABLE_SPLIT_MARK))) === 2 && $b27Arch >= 2
+        && array_column($b27Rules, 'decided_by', 'rule_id') === ['S-14' => 'official', 'V-60' => 'official', 'V-61' => 'official']
+        && array_column($b27Rules, 'severity', 'rule_id') === ['S-14' => 'info', 'V-60' => 'warning', 'V-61' => 'warning'],
+        'B27-2 (082): #46 5,292.80 / 338.56 → 5,603.45 / 371.29 = its line sum; lines 301010107 32 + 306010001 12.8 (asphalt) + 301010101 3 + 301010308 195 + 306020009 1.2 (CONC), no milling (class pending); 2 rows AS 32 / CONC 3 with the split mark; old lines archived (082); V-60 / V-61 / S-14 registered, official ('
+        . json_encode([$b27Tot, $b27Q, $b27Arch, $b27Rules], JSON_UNESCAPED_UNICODE) . ')');
+    $b27Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+    $b27Ck = static fn(): array => $pdo->query('CHECKSUM TABLE work_orders, wo_boq_items, wo_boq_items_archive, wo_trench_rows, rules, rule_versions, audit_events')->fetchAll(PDO::FETCH_ASSOC);
+    $b27Run = static function (string $mode) use ($phpBin, $root): array {
+        $out = [];
+        exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/082_batch27_guide_v2.php') . ' ' . $mode . ' 2>&1', $out, $code);
+        return [$code, implode(' ', $out)];
+    };
+    $b27Ck0 = $b27Ck();
+    $b27Dry = $b27Run('--dry-run');
+    $b27App = $b27Run('--apply');
+    $b27Ck1 = $b27Ck();
+    assertTrue($b27Dry[0] === 0 && str_contains($b27Dry[1], "DRY-RUN (rolled back) MIGRATION 082 on DB={$b27Db}: state=already changed=0 changed_orders=0") && $b27App[0] === 0
+        && str_contains($b27App[1], "APPLIED MIGRATION 082 on DB={$b27Db}: state=already changed=0 changed_orders=0") && $b27Ck0 === $b27Ck1,
+        'B27-3 (082): a re-run (--dry-run, then --apply) finds #46 and the rules as they should be: changed=0, CHECKSUM unchanged (' . json_encode([$b27Dry, $b27App], JSON_UNESCAPED_UNICODE) . ')');
+}
+// B27-4: 072 never re-reads a row the drawing table split (its cells are not in the stored text)
+$b27M72 = (string)file_get_contents($root . '/database/migrations/072_phase1_engine_rederive.php');
+assertTrue(str_contains($b27M72, 'str_contains((string)$t[\'notes\'], OcrService::TABLE_SPLIT_MARK)') && str_contains(OcrService::TABLE_SPLIT_MARK, 'ضابط 1'),
+    'B27-4: migration 072 leaves a sketch row carrying OcrService::TABLE_SPLIT_MARK as it is (rows_left), so its re-run stays idempotent after 082');
+
+// B27-5 (G-1, V-60): CP ≥ 100 m on the drawing = a review warning; one document's newest reading; two documents not added
+$b27Cp = RulesEngine::cpPulledTotal([['id' => 3, 'document_id' => 5, 'extracted_text' => "--- PAGE 1 ---\n60.0CP\n45.5CP\n3.0AS\n"],
+    ['id' => 2, 'document_id' => 5, 'extracted_text' => "--- PAGE 1 ---\n500CP\n"], ['id' => 1, 'document_id' => 7, 'extracted_text' => "--- PAGE 1 ---\n80.0CP\n"]]);
+$b27CpLow = RulesEngine::cpPulledTotal([['id' => 1, 'document_id' => 6, 'extracted_text' => '', 'extracted_items_json' => json_encode([['context' => 'CP: 99.5m']])]]);
+$b27V60 = [];
+foreach ([173, $b27Id] as $b27W) {
+    if ($b27W > 0) {
+        (new RulesEngine($pdo))->evaluate($b27W);
+        $b27V60[$b27W] = $pdo->query("SELECT severity FROM wo_warnings WHERE work_order_id = {$b27W} AND rule_code = 'V-60'")->fetchAll(PDO::FETCH_COLUMN);
+    }
+}
+assertTrue($b27Cp['total'] === 105.5 && str_contains($b27Cp['source'], 'المستند 5') && $b27CpLow['total'] === 99.5 && RulesEngine::CP_REVIEW_M === 100.0
+    && ($b27V60[173] ?? null) === ['warning'] && ($b27Id === 0 || ($b27V60[$b27Id] ?? null) === [])
+    && (\MiPro\RuleRegistry::canonicalDefinition('V-60')['severity'] ?? '') === 'warning',
+    'B27-5 (G-1): V-60 — CP labels 60 + 45.5 = 105.5 m on one document (its older reading and another document not added) ≥ 100 → a warning (never an error); 99.5 → none; #173 (CP 822 m) gets V-60, #46 (CP 1 m) not (' . json_encode([$b27Cp, $b27V60], JSON_UNESCAPED_UNICODE) . ')');
+
+// B27-6 (G-2, V-23 second source): the drawing table «تمديد» vs the billed cable line — ≤ 0.5 m match, ≤ 3 % «المعتمد:
+// الجدول» (warning), > 3 % blocks (error); an unclear cell is not compared; 185 + 70 add up (rule R1)
+$b27Cab = static fn(array $c): array => ['cables' => array_map(static fn($v): array => $v === null ? ['value' => null, 'status' => 'blank'] : ($v === 'u' ? ['value' => null, 'status' => 'unclear'] : ['value' => (float)$v, 'status' => 'ok']), $c)];
+$b27G2a = RulesEngine::drawingTableCableTolerance($b27Cab(['300' => 8192, '185' => 760, '70' => 276, '500' => 3070]), ['304010102' => 8192.0, '304010101' => 1036.0, '304010202' => 3011.0]);
+$b27G2b = RulesEngine::drawingTableCableTolerance($b27Cab(['300' => 'u', '185' => null, '70' => null, '500' => 3070]), ['304010102' => 10.0, '304010202' => 2900.0]);
+$b27Rd172 = (new \MiPro\DrawingReader(new DocumentRepository($pdo, $root), $root))->latest(['id' => 172, 'wo_number' => '262089911']);
+$b27Boq172 = [];
+foreach (CalculationEngine::countedItems($pdo->query('SELECT * FROM wo_boq_items WHERE work_order_id = 172')->fetchAll(PDO::FETCH_ASSOC)) as $b) {
+    $b27Boq172[(string)$b['item_code']] = ($b27Boq172[(string)$b['item_code']] ?? 0.0) + (float)$b['quantity'];
+}
+$b27G2c = RulesEngine::drawingTableCableTolerance($b27Rd172['network_summary']['length_table'] ?? null, $b27Boq172);
+assertTrue(array_column($b27G2a['rows'], 'severity') === ['ok', 'ok', 'warning'] && $b27G2a['outside'] === [] && count($b27G2a['within']) === 1 && str_contains($b27G2a['within'][0], 'المعتمد: الجدول')
+    && array_column($b27G2b['rows'], 'code') === ['304010202'] && $b27G2b['rows'][0]['severity'] === 'error' && count($b27G2b['outside']) === 1
+    && ($b27Rd172 === null || ($b27G2c['outside'] === [] && $b27G2c['within'] === [])),
+    'B27-6 (G-2): V-23 from the drawing table — 300 8192 = 8192 and 185 + 70 = 1036 match, 500 3070 vs 3011 (1.92 %) «ضمن السماح، المعتمد: الجدول» (warning), 3070 vs 2900 (5.5 %) error (blocks until a V-23 decision), an unclear 300 cell not compared; #172 (its saved reading) all within 0.5 m ('
+    . json_encode([$b27G2a['rows'], $b27G2b['rows'], $b27G2c['rows']], JSON_UNESCAPED_UNICODE) . ')');
+
+// B27-7 (G-3, S-14): the S.L.D box codes — a suggestion only (tier C, suggest_only, never staged), source = the drawing cell
+$b27Box = static fn(string $ctx): ?array => ($b = SmartSuggestionEngine::sldBoxFromContext($ctx)) === null ? null : SmartSuggestionEngine::sldBoxItem($b);
+$b27Sld = array_map($b27Box, ['SLD_BOX: cells=4 mark=new ref=ص1 الصندوق 1', 'SLD_BOX: cells=4 meters=3 mark=new', 'SLD_BOX: cells=1 ct=1 mark=new', 'SLD_BOX: cells=4 mark=existing',
+    'SLD_BOX: cells=2 mark=new', 'SLD_BOX: cells=4', 'SP: count=2']);
+$b27SldItems = json_encode([['context' => 'SLD_BOX: cells=4 meters=3 ct=0 mark=new ref=ص1 الصندوق 1'], ['context' => 'SLD_BOX: cells=4 mark=new ref=ص1 الصندوق 2'],
+    ['context' => 'SLD_BOX: cells=4 mark=new ref=ص1 الصندوق 3'], ['context' => 'SLD_BOX: cells=4 mark=existing ref=ص1 الصندوق 4']], JSON_UNESCAPED_UNICODE);
+$b27Smart = new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo), new AuditLogger($pdo));
+$b27Sugg = $b27Smart->buildSuggestions(['id' => 0, 'wo_number' => '2026555271', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار S-14'], [], [], [], [],
+    [['id' => 2, 'document_id' => 991, 'original_name' => 'S.L.D-2026555271.pdf', 'extracted_text' => '', 'extracted_items_json' => $b27SldItems],
+     ['id' => 1, 'document_id' => 991, 'original_name' => 'S.L.D-2026555271.pdf', 'extracted_text' => '', 'extracted_items_json' => $b27SldItems]]);
+$b27SldC = array_values(array_filter($b27Sugg, static fn(array $s): bool => (string)$s['source_id'] === 'S-14'));
+$b27SldBy = array_column($b27SldC, null, 'item_code');
+assertTrue($b27Sld === [['code' => '501010005', 'why' => 'أربع خانات'], ['code' => '501010004', 'why' => 'أربع خانات فيها 3 عدادات'], ['code' => '501010002', 'why' => 'عداد CT'], null, null, null, null]
+    && count($b27SldC) === 2 && (float)($b27SldBy['501010004']['quantity'] ?? 0) === 1.0 && (float)($b27SldBy['501010005']['quantity'] ?? 0) === 2.0
+    && array_unique(array_column($b27SldC, 'confidence_tier')) === ['C'] && count(array_filter($b27SldC, static fn(array $s): bool => !empty($s['suggest_only']))) === 2
+    && str_contains((string)($b27SldBy['501010004']['reason'] ?? ''), 'المستند 991 ص1 الصندوق 1') && BoqPreparationService::stageable($b27SldC) === []
+    && (\MiPro\RuleRegistry::canonicalDefinition('S-14')['kind'] ?? '') === 'suggestion',
+    'B27-7 (G-3): S-14 — × + 4 cells → 501010005, 4 cells with 3 meters → 501010004, CT → 501010002, arrow (existing) / 2 cells / no mark → nothing; a synthetic S.L.D with boxes 1–4 gives 501010004 ×1 + 501010005 ×2 (the box with the arrow left out, the older reading of the document not added), tier C, suggest_only, never staged, the reason names the drawing cell ('
+    . json_encode([$b27Sld, array_map(static fn(array $s): array => [$s['item_code'], $s['quantity'], $s['confidence_tier'], $s['suggest_only'] ?? null], $b27SldC)], JSON_UNESCAPED_UNICODE) . ')');
+
+// B27-8 (G-4, V-61): more than 3 joint boxes = a warning (never an error); 3 = none. A test order of this suite, cleaned up
+$pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555271'")->execute();
+$b27Wo = (new \MiPro\WorkOrderRepository($pdo))->create(['wo_number' => '2026555271', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار V-61'],
+    (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn());
+$b27BoxIns = $pdo->prepare("INSERT INTO wo_trench_boxes (work_order_id, street_layer, soil_type, box_type, width_m, length_m) VALUES (:wo, 'ترابي', 'عاديه', 'LT', 1.5, 2)");
+for ($b27i = 0; $b27i < 4; $b27i++) {
+    $b27BoxIns->execute([':wo' => $b27Wo]);
+}
+(new RulesEngine($pdo))->evaluate($b27Wo);
+$b27V61a = $pdo->query("SELECT severity FROM wo_warnings WHERE work_order_id = {$b27Wo} AND rule_code = 'V-61'")->fetchAll(PDO::FETCH_COLUMN);
+$pdo->exec("DELETE FROM wo_trench_boxes WHERE work_order_id = {$b27Wo} ORDER BY id DESC LIMIT 1");
+(new RulesEngine($pdo))->evaluate($b27Wo);
+$b27V61b = $pdo->query("SELECT severity FROM wo_warnings WHERE work_order_id = {$b27Wo} AND rule_code = 'V-61'")->fetchAll(PDO::FETCH_COLUMN);
+foreach (['wo_trench_boxes', 'wo_warnings', 'wo_boq_items', 'wo_trench_rows'] as $b27T) {
+    $pdo->exec("DELETE FROM {$b27T} WHERE work_order_id = {$b27Wo}");
+}
+$pdo->exec("DELETE FROM work_orders WHERE id = {$b27Wo}");
+assertTrue($b27V61a === ['warning'] && $b27V61b === [] && RulesEngine::JOINT_BOXES_MAX === 3 && (\MiPro\RuleRegistry::decidedBy('V-61')['decided_by'] ?? '') === 'official',
+    'B27-8 (G-4): V-61 — 4 joint boxes on an order = a warning (not an error), 3 = none (' . json_encode([$b27V61a, $b27V61b], JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B27-END
+echo "PASS [Suite B27 - the owner's guide v2 (migration 082)]: surface split by the drawing table (#46 = asphalt 32 + CONC 3, 5,603.45 / 371.29), V-60 CP ≥ 100 m warning, V-23 drawing table «تمديد» vs the billed cable (3 %), S-14 S.L.D box codes (suggestion only), V-61 joint boxes > 3 warning\n";
 // @@REDESIGN-2026-12-10 (order page redesign, /today grouped by finding code over ALL orders of the title — coordinator)
 // RD-1: DashboardRepository::getDecisionGroupsByCode() is read-only and reconciles with the title: the distinct orders across
 // the error groups = getTodayDecisionSummary()['red'] («فيها مانع حرج»), the group counts add up to at least that, and every
@@ -12407,7 +12562,7 @@ if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
 }
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 48 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 49 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 49 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 50 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

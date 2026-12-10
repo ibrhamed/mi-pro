@@ -1402,7 +1402,7 @@ final class TrenchCalcEngine
         $dups = 0;
         $implausible = [];
         foreach (array_values($rows) as $i => $row) {
-            $surface = preg_match('/\((AS|NG|T|I|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
+            $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
             $tag = self::sourceTag($docId, $i + 1, $surface);
             if (isset($existingKeys[$tag]) || isset($existingKeys['fp:' . self::rowFingerprint($row)])) {
                 $dups++;

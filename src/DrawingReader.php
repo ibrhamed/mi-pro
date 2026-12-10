@@ -440,6 +440,22 @@ final class DrawingReader
         return ['ok' => true, 'message' => '', 'png' => $png, 'meta' => $meta];
     }
 
+    /**
+     * Batch 27 (migration 082): the reader's result of ONE drawing PDF, read now and saved nowhere (read only). null = no
+     * Python with PyMuPDF, the reader failed / timed out, or it found nothing.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function readDocument(string $pdfPath, float $seconds = self::FILE_TIMEOUT_SECONDS): ?array
+    {
+        $python = self::pythonPath();
+        if ($python === null || !is_file($pdfPath)) {
+            return null;
+        }
+        $data = $this->runReader($python, $pdfPath, $seconds);
+        return is_array($data) ? $data : null;
+    }
+
     /** @return array<string, mixed>|false|null the reader's JSON; null when it found nothing; false when it failed */
     private function runReader(string $python, string $pdfPath, float $seconds): array|false|null
     {
