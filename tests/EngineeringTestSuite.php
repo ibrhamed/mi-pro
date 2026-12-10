@@ -13789,7 +13789,7 @@ assertTrue(is_array($b30P) && $b30P['parse_status'] === 'split' && $b30P['doc_ty
     && $b30Kids[2]['original_name'] === 'b30 bundle ص3.pdf' && (float)$b30Kids[4]['kind_confidence'] === 0.6 && str_contains((string)$b30Kids[4]['kind_why'], 'اقتراح: lab_cert')
     && DocumentRepository::kindUnset($b30Kids[4]) && DocumentRepository::sectionKindLabel($b30Kids[4]) === DocumentRepository::KIND_UNSET_LABEL
     && DocumentRepository::suggestedKind($b30Kids[4]) === 'lab_cert' && count($b30Files) === 9 && $b30KidOcr === 9
-    && array_unique(array_column($b30Kids, 'parse_status')) === ['ocr_done'] && $b30Kids[2]['parse_summary'] === 'قسم من الحزمة #' . $b30Parent . ' (ص3)'
+    && array_unique(array_column($b30Kids, 'parse_status')) === ['ocr_done'] && $b30Kids[2]['parse_summary'] === 'قسم من الحزمة (ص3)'
     && preg_match_all('/^--- PAGE \d+/m', $b30Txt3) === 1 && str_contains($b30Txt3, '--- PAGE 1') && preg_match_all('/' . OcrService::SKETCH_LABEL_RE . '/', $b30Txt3) === 5
     && is_array($b30Vd) && $b30Vd['doc_type'] === 'sketch' && $b30Vd['parse_status'] === 'ocr_done'
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = {$b30VDoc}")->fetchColumn() === 0

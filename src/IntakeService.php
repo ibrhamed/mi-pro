@@ -396,7 +396,9 @@ final class IntakeService
         foreach ($blocks as $b) {
             $byPage[$b['page']] = $b;
         }
-        @set_time_limit((int)self::PAGE_KINDS_TIMEOUT_SECONDS + 120); // review L1: the sorter's own limit + the copies / rows
+        if ((int)ini_get('max_execution_time') !== 0) { // re-review: only raise a web request's limit, never put one on the CLI (0 = none)
+            @set_time_limit((int)self::PAGE_KINDS_TIMEOUT_SECONDS + 120); // review L1: the sorter's own limit + the copies / rows
+        }
         $tmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_split_' . bin2hex(random_bytes(6));
         $textsFile = $tmpDir . DIRECTORY_SEPARATOR . 'pages.json';
         $cutDir = $tmpDir . DIRECTORY_SEPARATOR . 'cut';
@@ -450,7 +452,7 @@ final class IntakeService
                     $child = $this->docRepo->storeDerivedFile($orderId, $type, (string)($sec['file'] ?? ''), $baseName . ' ' . $range . '.pdf', $userId, [
                         // its reading is the bundle's (never OCR'd again): a page the bundle's OCR found no text on stays empty
                         'parse_status'    => 'ocr_done',
-                        'parse_summary'   => 'قسم من الحزمة #' . $docId . ' (' . $range . ')' . ($slice === [] ? ' — بلا نص مقروء' : ''),
+                        'parse_summary'   => 'قسم من الحزمة (' . $range . ')' . ($slice === [] ? ' — بلا نص مقروء' : ''),
                         'page_range'      => Helpers::strSub($range . ' ' . ($unset ? 'غير محدد' : DocumentRepository::sectionKindLabel(['doc_type' => $type, 'parent_doc_id' => $docId, 'kind_confidence' => $conf])), 0, 60),
                         'action_required' => $unset ? 'حدّد نوع القسم ده من تبويب المستندات'
                             : (in_array($type, DocumentRepository::READER_KINDS, true) ? 'راجع القراءة من تبويب المستندات' : 'مستند مرجعي مرفق — للتحقق ضمن قائمة 155'),
