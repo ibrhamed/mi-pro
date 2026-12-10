@@ -44,9 +44,9 @@ $osPreviewName = (string)($previewDocName ?? '');
         </div>
 
         <div style="display:grid; gap:8px;">
-            <a class="mipro-os-btn mipro-os-btn--accent" href="<?= Security::e(Helpers::url('/orders/' . $osOrderId . '/export/form155')) ?>">تصدير Form 155</a>
-            <a class="mipro-os-btn" href="<?= Security::e(Helpers::url('/orders/' . $osOrderId . '/export/certificate')) ?>">تصدير شهادة المقايسة</a>
-            <a class="mipro-os-btn mipro-os-btn--amber" data-issued-aware href="<?= Security::e(Helpers::url('/orders/' . $osOrderId . '/export/print')) ?>" target="_blank" rel="noopener">معاينة الطباعة الشاملة</a>
+            <?php /* owner 2026-12-08 (قاعدة البساطة): every export has ONE place — «ملفات التسليم» in tab «التسليم والسجل»
+                     (tabs/log.php #delivery-files); the studio only points there, it never repeats the export links. */ ?>
+            <a class="mipro-os-btn mipro-os-btn--accent" href="<?= Security::e(Helpers::url('/orders/' . $osOrderId) . '?tab=log#delivery-files') ?>">ملفات التسليم ↗</a>
         </div>
     </div>
 </div>

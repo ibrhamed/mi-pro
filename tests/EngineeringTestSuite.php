@@ -11296,13 +11296,53 @@ assertTrue(count($b22Pk4) === 1 && $b22Pk4[0] === '4. الكروكي المنف�
     'B22-8: pack heading 4 = a document attachment only, no permit-derived number (no number in the line, no permit reader / OCR in the pack code, build() without OCR, permit warnings move no item) (' . json_encode([$b22Pk4, $b22BuildParams], JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B22-END
 echo "PASS [Suite B22 - batch 22 (migration 077)]: V-33 / D-13 / D-08B silent on the Balady permits, the 17 lab items not in 2026, decided_by of five rules = ai «محتاج تأكيد المالك», ledger citations, S-07 source.\n";
+// -------------------------------------------------------------------------
+// SUITE B24U (batch 24, the OS look from wip-ui-os-pack 4c2208bb): the studio has no export links — one link to «ملفات
+// التسليم» (?tab=log#delivery-files, قاعدة البساطة 2026-12-08); the classic page gets nothing from the OS partials; the
+// hook with ?ui=os never writes the cookie mipro_ui=os (only the top bar's toggle button does, mi-pro-os.js).
+// -------------------------------------------------------------------------
+// @@SUITE-B24U-BEGIN
+$b24uRender =static function (string $file, array $get, array $cookie, array $vars = []): string {
+    [$saveGet, $saveCookie] = [$_GET, $_COOKIE];
+    [$_GET, $_COOKIE] = [$get, $cookie];
+    try {
+        ob_start();
+        (static function (string $__f, array $__v): void {
+            extract($__v);
+            require $__f;
+        })($file, $vars);
+        return (string)ob_get_clean();
+    } finally {
+        [$_GET, $_COOKIE] = [$saveGet, $saveCookie];
+    }
+};
+$b24uHook = $root . '/templates/partials/os_hook.php';
+$b24uBar = $root . '/templates/orders/partials/os_order_bar.php';
+$b24uPanel = $root . '/templates/orders/partials/os_studio_panel.php';
+$b24uVars = ['orderId' => 172, 'order' => ['id' => 172], 'boqItems' => [], 'trenchRows' => [], 'materials' => [],
+    'contractorTotal' => 1151528.74, 'consultantTotal' => 77084.86, 'readinessScore' => 0, 'approveBlockers' => 0, 'isLocked' => true];
+// B24U-1: the studio panel (ui=os): no /export/ link, exactly one «ملفات التسليم» link ?tab=log#delivery-files
+$b24uPanelOs = $b24uRender($b24uPanel, ['ui' => 'os'], [], $b24uVars);
+assertTrue($b24uPanelOs !== '' && !str_contains($b24uPanelOs, '/export/') && substr_count($b24uPanelOs, '?tab=log#delivery-files') === 1
+    && preg_match_all('/<a\b[^>]*href="[^"]*\?tab=log#delivery-files"/u', $b24uPanelOs) === 1,
+    'B24U-1: os_studio_panel.php with ?ui=os has no /export/ link and exactly one ?tab=log#delivery-files link (قاعدة البساطة)');
+// B24U-2: the classic look (no ?ui, no cookie): os_hook / os_order_bar / os_studio_panel emit nothing at all
+$b24uClassic = [$b24uRender($b24uHook, [], []), $b24uRender($b24uBar, [], [], $b24uVars), $b24uRender($b24uPanel, [], [], $b24uVars)];
+assertTrue($b24uClassic === ['', '', ''],
+    'B24U-2: without ?ui=os and without the cookie, os_hook / os_order_bar / os_studio_panel output an empty string (' . json_encode(array_map('strlen', $b24uClassic)) . ')');
+// B24U-3: os_hook with ?ui=os loads the look but never writes the cookie (no «mipro_ui=os» in its output)
+$b24uHookOs = $b24uRender($b24uHook, ['ui' => 'os'], []);
+assertTrue(str_contains($b24uHookOs, "setAttribute('data-ui', 'os')") && !str_contains($b24uHookOs, 'mipro_ui=os'),
+    'B24U-3: os_hook.php with ?ui=os sets data-ui=os and does not contain «mipro_ui=os» (the cookie is set only by the toggle button)');
+// @@SUITE-B24U-END
+echo "PASS [Suite B24U - batch 24 OS look (4c2208bb)]: the studio has one «ملفات التسليم» link and no export link; the classic page gets nothing from the OS partials; ?ui=os writes no cookie.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
 }
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 44 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 45 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 45 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 46 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
