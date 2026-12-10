@@ -1737,6 +1737,13 @@ $aiUq = $pdo->query("SHOW INDEX FROM wo_trench_rows WHERE Key_name = 'uq_wo_tren
 // So: every row the importer did NOT write still has all the new columns empty, and the importer rows are exactly
 // batch 1's (one order, one revision, 198).
 $aiNotImported = "NOT (source_ref LIKE 'horus:rev%' AND ext_key IS NOT NULL)";
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5, migration 073 database/migrations/073_order74_final_submitted.php:207-215)
+// and batch 19 (docs/reports/batch19_mi_pro_apply.md:5, migration 074 database/migrations/074_order173_signed_statement.php:108)
+// are the other two writers of source_ref: #74's 21 trench rows = the owner's final file p1 «owner_doc:<file> p1 row N»
+// (updated in place) and #173's 10 rows = the signed statement p5 «owner_doc:<file> p5 row N» (the 4 sketch rows archived).
+// They set source_ref ONLY (no ext_key / from_ref / to_ref / from_kind / to_kind / calc_excluded), checked exactly below.
+$aiOwnerDoc = "(source_ref LIKE 'owner_doc:%' AND ((work_order_id = 74 AND source_ref LIKE '% p1 row %') OR (work_order_id = 173 AND source_ref LIKE '% p5 row %')))";
+$aiOwnerRows = $pdo->query("SELECT work_order_id, COUNT(*) n, SUM(ext_key IS NULL AND from_ref IS NULL AND to_ref IS NULL AND from_kind IS NULL AND to_kind IS NULL AND calc_excluded = 0) bare FROM wo_trench_rows WHERE {$aiOwnerDoc} GROUP BY work_order_id ORDER BY work_order_id")->fetchAll(PDO::FETCH_ASSOC);
 $aiImported = $pdo->query("SELECT work_order_id, COUNT(*) n, SUM(source_ref LIKE 'horus:rev2455:%') r FROM wo_trench_rows WHERE NOT ({$aiNotImported}) GROUP BY work_order_id")->fetchAll(PDO::FETCH_ASSOC);
 assertTrue(array_diff(TrenchCalcEngine::SOURCE_COLUMNS, array_keys($aiCols)) === [] && $aiCols['calc_excluded']['Null'] === 'NO' && (string)$aiCols['calc_excluded']['Default'] === '0'
     && $aiCols['source_ref']['Null'] === 'YES' && $aiCols['ext_key']['Null'] === 'YES' && $aiCols['from_ref']['Null'] === 'YES' && $aiCols['to_ref']['Type'] === 'varchar(64)' && $aiCols['from_kind']['Type'] === 'varchar(20)' && $aiCols['to_kind']['Null'] === 'YES' && count($aiUq) === 2 && (int)$aiUq[0]['Non_unique'] === 0
@@ -1746,9 +1753,10 @@ assertTrue(array_diff(TrenchCalcEngine::SOURCE_COLUMNS, array_keys($aiCols)) ===
     // (docs/auto_lines_audit_2026-12-10.md:51, §1 finding 4; legend src/OcrService.php:1670; the write:
     // database/migrations/072_phase1_engine_rederive.php:466-476, note «Phase 1 (H1): CP …»). Only those rows may carry
     // calc_excluded = 1 outside the importer; every other column stays empty as before.
-    && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE {$aiNotImported} AND (calc_excluded <> 0 AND NOT (calc_excluded = 1 AND notes LIKE '%Phase 1 (H1): CP %') OR source_ref IS NOT NULL OR ext_key IS NOT NULL OR from_ref IS NOT NULL OR to_ref IS NOT NULL OR from_kind IS NOT NULL OR to_kind IS NOT NULL)")->fetchColumn() === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE {$aiNotImported} AND NOT {$aiOwnerDoc} AND (calc_excluded <> 0 AND NOT (calc_excluded = 1 AND notes LIKE '%Phase 1 (H1): CP %') OR source_ref IS NOT NULL OR ext_key IS NOT NULL OR from_ref IS NOT NULL OR to_ref IS NOT NULL OR from_kind IS NOT NULL OR to_kind IS NOT NULL)")->fetchColumn() === 0
+    && array_map(static fn(array $r): array => [(int)$r['work_order_id'], (int)$r['n'], (int)$r['bare']], $aiOwnerRows) === [[74, 21, 21], [173, 10, 10]]
     && count($aiImported) === 1 && (int)$aiImported[0]['work_order_id'] === 172 && (int)$aiImported[0]['n'] === 198 && (int)$aiImported[0]['r'] === 198,
-    'RN-031 / 015: wo_trench_rows has source_ref / confidence_tier / ext_key (UNIQUE per order) / mv_size / lv_size / calc_excluded (NOT NULL DEFAULT 0) / from_ref / to_ref (varchar(64), RN-038) / from_kind / to_kind (varchar(20), RN-041); rows the segment importer did not write untouched, the importer rows = batch 1 only (172 rev 2455 × 198) (' . json_encode($aiImported) . ')');
+    'RN-031 / 015: wo_trench_rows has source_ref / confidence_tier / ext_key (UNIQUE per order) / mv_size / lv_size / calc_excluded (NOT NULL DEFAULT 0) / from_ref / to_ref (varchar(64), RN-038) / from_kind / to_kind (varchar(20), RN-041); rows the segment importer did not write untouched except the owner_doc source_ref of 073 (#74 p1 × 21) / 074 (#173 p5 × 10), the importer rows = batch 1 only (172 rev 2455 × 198) (' . json_encode([$aiImported, $aiOwnerRows]) . ')');
 
 // the fixture is a real copy of the exported review file (no photos / embedded images)
 $aiRaw = (string)file_get_contents($aiFixture);
@@ -2311,21 +2319,35 @@ assertTrue(str_contains($akReuse, 'backup_runs') && $akImpLive['code'] === 1 && 
     'MEDIUM 5: a backup file without a verified backup_runs row is never reused; import --apply on MI_PRO refused; the before → after report is written (' . $akReuse . ')');
 
 // --- B: migration 016 (applied on this clone by tests/run_tests.ps1 $notYetLive; its re-run = 0 is checked there)
-$ak016 = $pdo->query('SELECT b.id, b.contract_item_id, b.price_source, b.description, b.unit, b.quantity, b.contractor_unit_price, b.consultant_unit_price, c.description AS cdesc, c.unit AS cunit
-    FROM wo_boq_items b JOIN contract_items c ON c.id = b.contract_item_id WHERE b.id IN (862, 863) ORDER BY b.id')->fetchAll(PDO::FETCH_ASSOC);
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5; migration 073 database/migrations/073_order74_final_submitted.php:252-263;
+// docs/order74_final_submitted_check_2026-12-10.md:32-33): the owner's final submitted file p3 has 311000016 / 311000018 = 17,
+// so 073 ARCHIVED rows 862 / 863 (32, as 016 linked them) and added a new line at 17 with the same catalog row. 016's link
+// is read from the archived row (row_json, migration 073) and must have been carried to the new line.
+$ak016 = [];
+foreach ($pdo->query("SELECT original_id, migration, row_json FROM wo_boq_items_archive WHERE work_order_id = 74 AND original_id IN (862, 863) ORDER BY original_id")->fetchAll(PDO::FETCH_ASSOC) as $akA) {
+    $akR = json_decode((string)$akA['row_json'], true) ?: [];
+    $akC = $pdo->query('SELECT description, unit FROM contract_items WHERE id = ' . (int)($akR['contract_item_id'] ?? 0))->fetch(PDO::FETCH_ASSOC) ?: [];
+    $ak016[] = ['id' => (int)$akA['original_id'], 'migration' => $akA['migration'], 'contract_item_id' => $akR['contract_item_id'] ?? null, 'price_source' => $akR['price_source'] ?? null,
+        'description' => $akR['description'] ?? null, 'unit' => $akR['unit'] ?? null, 'quantity' => $akR['quantity'] ?? null, 'cdesc' => $akC['description'] ?? '', 'cunit' => $akC['unit'] ?? ''];
+}
 $ak016Ok = count($ak016) === 2 && (int)$ak016[0]['contract_item_id'] === 598 && (int)$ak016[1]['contract_item_id'] === 601;
 foreach ($ak016 as $r) {
-    $ak016Ok = $ak016Ok && $r['price_source'] === 'contract' && $r['description'] === $r['cdesc'] && $r['unit'] === $r['cunit'] && abs((float)$r['quantity'] - 32) < 0.001;
+    $ak016Ok = $ak016Ok && $r['migration'] === '073' && $r['price_source'] === 'contract' && $r['description'] === $r['cdesc'] && $r['unit'] === $r['cunit'] && abs((float)$r['quantity'] - 32) < 0.001;
 }
+$ak016New = $pdo->query("SELECT b.item_code, b.contract_item_id, b.price_source, b.quantity, b.description = c.description AS sd, b.unit = c.unit AS su
+    FROM wo_boq_items b JOIN contract_items c ON c.id = b.contract_item_id WHERE b.work_order_id = 74 AND b.item_code IN ('311000016', '311000018') ORDER BY b.item_code")->fetchAll(PDO::FETCH_ASSOC);
+$ak016Ok = $ak016Ok && array_map(static fn(array $r): array => [$r['item_code'], (int)$r['contract_item_id'], $r['price_source'], round((float)$r['quantity'], 3), (int)$r['sd'], (int)$r['su']], $ak016New)
+    === [['311000016', 598, 'contract', 17.0, 1, 1], ['311000018', 601, 'contract', 17.0, 1, 1]];
 $ak74 = (float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
 // 064 (decision ق4) put the 2021 EA price of 311000030 on its own row «21/311000030» (650): the M row 610 stays empty
 $akCat = $pdo->query("SELECT code_2021, price_2021 FROM contract_items WHERE code_2021 IN ('901210000', '311000030', '311000031') AND item_code <> '21/311000030' ORDER BY code_2021")->fetchAll(PDO::FETCH_KEY_PAIR);
 $akAud = $pdo->query("SELECT event_type, COUNT(*) FROM audit_events WHERE event_type IN ('data.boq_linked_to_catalog', 'data.catalog_price_2021_set') GROUP BY event_type")->fetchAll(PDO::FETCH_KEY_PAIR);
-assertTrue($ak016Ok && abs($ak74 - 2576651.26) < 0.005 && abs((float)$akCat['901210000'] - 21.25) < 0.001 && $akCat['311000030'] === null
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5, :127): #74 2,576,651.26 → 2,505,189.26 (owner's final submitted file; 302010002 stays 801)
+assertTrue($ak016Ok && abs($ak74 - 2505189.26) < 0.005 && abs((float)$akCat['901210000'] - 21.25) < 0.001 && $akCat['311000030'] === null
     // 311000031 (row 611, EA) = 450 since migration 037 (PriceList212.csv record 595 = 2021 contract Sheet1!K594); 311000030 (row 610, M vs EA) stays empty
     && abs((float)$akCat['311000031'] - 450) < 0.001
     && (int)($akAud['data.boq_linked_to_catalog'] ?? 0) === 2 && (int)($akAud['data.catalog_price_2021_set'] ?? 0) === 1 && is_file($root . '/docs/reports/migration016_mipro_test_apply.md'),
-    'RN-037 / 016: rows 862 → 598 and 863 → 601 linked (price_source contract, description + unit from the catalog, quantity 32 untouched, audited), order 74 = 2,576,651.26, 901210000 = 21.25 (PriceList212.csv record 871, audited), 310000032 untouched, 310000033 = 450 from 037 (' . json_encode([$ak016, $ak74, $akCat, $akAud], JSON_UNESCAPED_UNICODE) . ')');
+    'RN-037 / 016: rows 862 → 598 and 863 → 601 linked (price_source contract, description + unit from the catalog, quantity 32 untouched, audited; archived by 073 in batch 18 and carried to the new 311000016 / 311000018 lines at 17), order 74 = 2,505,189.26 (batch 18), 901210000 = 21.25 (PriceList212.csv record 871, audited), 310000032 untouched, 310000033 = 450 from 037 (' . json_encode([$ak016, $ak016New, $ak74, $akCat, $akAud], JSON_UNESCAPED_UNICODE) . ')');
 // V-45 (RN-041 §3): an item without a 2021 price on a 2021 order blocks with the instruction to pick its 2021 counterpart
 $pdo->prepare("DELETE FROM work_orders WHERE wo_number = '2026555546'")->execute();
 $akWo21 = $abWoRepo->create(['wo_number' => '2026555546', 'wo_type' => '430', 'contract_no' => '4400014765', 'location' => 'اختبار V-45'], $abAdminId);
@@ -2524,7 +2546,9 @@ $al74Total = isset($alCarve['252065378']) ? round((float)$pdo->query('SELECT con
 $al173Total = isset($alCarve['252107706']) ? round((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = ' . (int)$alCarve['252107706'])->fetchColumn(), 2) : null;
 // Phase 1 (migration 072, decisions D1–D4): #173 derived again by the fixed engine — 44,572.00 (no cable source: the trench
 // lines archived, S-01 from the material cards, lab / VLF lines out of the totals); before 072 the batch-1 figure
-$al173Want = 2146587.40; // migration 072 leaves #173 as it is (coordinator 2026-12-10: #173 → batch 17b, the signed statement)
+// batch 19 (docs/reports/batch19_mi_pro_apply.md:5, :120, :127; migration 074): #173 = the signed statement 252107706 p3,
+// 2,146,587.40 → 3,347,334.05 / 401,680.08 — the gate must find it in sync at that figure (072 still leaves #173 as it is).
+$al173Want = 3347334.05;
 $al173Synced = isset($alCarve['252107706']) && $alTrench->boqSyncPlan((int)$alCarve['252107706'])['differs'] === false && $al173Total === $al173Want;
 // --- HIGH 1 (pure): 2021 code 306010004 resolves to two catalog rows with different prices; 2026 codes are unique.
 // Migration 037 corrected row 423's price_2021 (112 → 86 = PriceList212 record 412), so the real catalog no longer has
@@ -2591,7 +2615,10 @@ assertTrue($alRun1['code'] === 4 && $alPlanSum > 50000
     && str_contains($alNeed['2026555562'] ?? '', '> 50,000 ر.س') && !str_contains($alNeed['2026555562'] ?? '±30%', '±30%')
     && str_contains($alNeed['2026555563'] ?? '', 'تعارض الكتالوج')
     && !isset($alNeed['2026555564']) && str_contains($alExclSec, '| 2026555564 (#' . $alOld . ') | 1 | 2026-12-06 03:23:44 |')
-    && count($alCarve) === 2 && min($alCarvePre) > 0
+    // batch 19 (docs/reports/batch19_mi_pro_apply.md:5, :120 «trench_archived=4 trench_added=10»): 074 archived #173's 4
+    // pre-git sketch rows and added the 10 p5 segments (2026-12-10), so #173 has 0 pre-git rows now; #74 keeps its 21
+    // (batch 18 / 073 updated them in place, docs/reports/batch18_mi_pro_apply.md:5). Both stay carved out (not excluded).
+    && count($alCarve) === 2 && ($alCarvePre['252065378'] ?? null) === 21 && ($alCarvePre['252107706'] ?? null) === 0
     && !str_contains($alExclSec, '| 252065378 (#') && !str_contains($alExclSec, '| 252107706 (#')
     && !isset($alNeed['252107706']) && $al173Synced && !isset($alNeed['252065378'])
     && isset($alNeed['2026555569']) && preg_split('/، | \(/u', $alNeed['2026555569'])[0] === 'بند > 50,000 ر.س' && !str_contains($alNeed['2026555569'], '±30%')
@@ -2602,7 +2629,7 @@ assertTrue($alRun1['code'] === 4 && $alPlanSum > 50000
     && !str_contains($alRep1, '2026555565') && !str_contains($alRep1, '2026555566')
     && str_contains($alCatSec, '`306010004` (2021)') && str_contains($alCatSec, '422: 306010004') && str_contains($alCatSec, '423: 306010005')
     && str_contains($alRun1['out'], 'gate_50k=FAIL(') && str_contains($alRun1['out'], 'gate_catalog=FAIL(') && $alSig0 === $alSig1,
-    'HIGH 1 / RN-059 §1 / M2: dry-run exit 4 — 2026555561 needs a reason (±30%), 2026555562 (+' . round($alPlanSum) . ' SAR, < 30 %) the 50,000 SAR gate, 2026555563 the catalog-conflict gate (306010004 → 422 / 423); the order with trench rows older than git is listed «مستثناة (RN-059 §1)» and only re-evaluated; the wo_versions / certified orders are out of scope; 252107706 needs no reason after batch 1 (in sync at ' . json_encode($al173Total) . ' = ' . json_encode($al173Want) . '); nothing persists (' . json_encode([$alRun1['code'], $alNeed], JSON_UNESCAPED_UNICODE) . ')');
+    'HIGH 1 / RN-059 §1 / M2: dry-run exit 4 — 2026555561 needs a reason (±30%), 2026555562 (+' . round($alPlanSum) . ' SAR, < 30 %) the 50,000 SAR gate, 2026555563 the catalog-conflict gate (306010004 → 422 / 423); the order with trench rows older than git is listed «مستثناة (RN-059 §1)» and only re-evaluated; the wo_versions / certified orders are out of scope; 252107706 needs no reason after batch 19 (pre-git rows 74 / 173 = ' . json_encode($alCarvePre) . '; in sync at ' . json_encode($al173Total) . ' = ' . json_encode($al173Want) . '); nothing persists (' . json_encode([$alRun1['code'], $alNeed], JSON_UNESCAPED_UNICODE) . ')');
 
 // --apply on the test DB without reasons: the money gate fails (rolled back), the rules re-evaluation is committed (M4)
 $alRun2 = $akCli('scripts/recalc_all.php', ['--apply', '--db=' . MIPRO_TEST_DB, '--label=al_apply1', '--report-dir=' . $alTmp]);
@@ -3518,9 +3545,11 @@ $asArch = $pdo->query('SELECT original_id, item_code, quantity FROM wo_boq_items
 $asTot = $pdo->query('SELECT contractor_total, consultant_total FROM work_orders WHERE id = 74')->fetch(PDO::FETCH_ASSOC);
 $asAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 74 AND event_type = 'data.migration_021'")->fetchColumn();
 assertTrue($asLive === 0 && count($asArch) === 2 && $asArch[0]['item_code'] === '309010515' && abs((float)$asArch[0]['quantity'] - 13) < 0.001
-    && $asArch[1]['item_code'] === '307020002' && abs((float)$asTot['contractor_total'] - 2576651.26) < 0.005
-    && abs((float)$asTot['consultant_total'] - 307518.75) < 0.005 && $asAudit === 1,
-    'Owner 2026-12-07 / 021: rows 3293 / 3294 of order 74 are in the archive, not in the BOQ; totals 2,576,651.26 / 307,518.75 (batch 10: the % line 301010308 at the 4-decimal consultant price), one data.migration_021 ' . json_encode([$asLive, $asArch, $asTot, $asAudit]));
+    // batch 18 (docs/reports/batch18_mi_pro_apply.md:5, :127; migration 073 = the owner's final submitted file,
+    // docs/order74_final_submitted_check_2026-12-10.md:32-35, :41): #74 2,576,651.26 / 307,518.75 → 2,505,189.26 / 298,943.31
+    && $asArch[1]['item_code'] === '307020002' && abs((float)$asTot['contractor_total'] - 2505189.26) < 0.005
+    && abs((float)$asTot['consultant_total'] - 298943.31) < 0.005 && $asAudit === 1,
+    'Owner 2026-12-07 / 021: rows 3293 / 3294 of order 74 are in the archive, not in the BOQ; totals 2,505,189.26 / 298,943.31 (batch 18 / 073: the final submitted file; batch 10 before it: the % line 301010308 at the 4-decimal consultant price), one data.migration_021 ' . json_encode([$asLive, $asArch, $asTot, $asAudit]));
 echo "PASS [Suite AS - Migration 021]: the two unwanted lines of order 74 are archived and its totals are back.\n";
 
 // -------------------------------------------------------------------------
@@ -4630,12 +4659,13 @@ $ay74One = hReq($baseUrl . '/orders/74/suggestions/apply', $ayCk, ['_csrf_token'
 $ay74After = hReq($baseUrl . '/orders/74?tab=review', $ayCk);
 $ay74Back = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('307020002', '309010515')")->fetchColumn();
 $ay74Tot2 = $pdo->query('SELECT contractor_total FROM work_orders WHERE id = 74')->fetchColumn();
-assertTrue(abs((float)$ay74Tot['contractor_total'] - 2576651.26) < 0.005 && abs((float)$ay74Tot['consultant_total'] - 307518.75) < 0.005
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5, :127): #74 2,576,651.26 / 307,518.75 → 2,505,189.26 / 298,943.31 (migration 073)
+assertTrue(abs((float)$ay74Tot['contractor_total'] - 2505189.26) < 0.005 && abs((float)$ay74Tot['consultant_total'] - 298943.31) < 0.005
     && is_array($ay74Arch) && $ay74Arch['item_code'] === '307020002' && $ay74Arch['migration'] === '030'
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = 74 AND event_type = 'data.migration_030'")->fetchColumn() === 1
     && $ay74Page['code'] === 200 && !str_contains($ay74Page['body'], 'name="item_code" value="307020002"') && !str_contains($ay74Page['body'], 'name="item_code" value="309010515"')
-    && $ay74One['code'] === 302 && $ay74Back === 0 && abs((float)$ay74Tot2 - 2576651.26) < 0.005 && str_contains($ay74After['body'], 'اتشال من الأمر قبل كده'),
-    'DB audit step 3 + 030: 307020002 archived again on 74 (2,576,651.26 / 307,518.75 after batch 10); the review page does not offer 307020002 / 309010515; applying 307020002 by name is refused with a message and adds nothing (' . json_encode([$ay74Tot, $ay74Arch, $ay74One['code'], $ay74Back]) . ')');
+    && $ay74One['code'] === 302 && $ay74Back === 0 && abs((float)$ay74Tot2 - 2505189.26) < 0.005 && str_contains($ay74After['body'], 'اتشال من الأمر قبل كده'),
+    'DB audit step 3 + 030: 307020002 archived again on 74 (2,505,189.26 / 298,943.31 after batch 18); the review page does not offer 307020002 / 309010515; applying 307020002 by name is refused with a message and adds nothing (' . json_encode([$ay74Tot, $ay74Arch, $ay74One['code'], $ay74Back]) . ')');
 
 // --- step 4 (م-4 / م-5): a re-import archives the replaced rows; a UDS estimate is planned_qty, never disbursed
 $ay4 = $abWoRepo->create(['wo_number' => '2026555595', 'wo_type' => '460', 'contract_no' => '4400023690', 'location' => 'اختبار إعادة الاستيراد'], $abAdminId);
@@ -4716,10 +4746,13 @@ $ayPushNew = $amTrench->addExtractedRows($ay5, OcrService::suggestTrenchRows([['
 assertTrue($ayPush172['refused'] !== null && $ayPush172['added'] === 0 && str_contains($ayPush172['refused'], '198 مقطع حفر مفصّل')
     && $ayDoc172 > 0 && $ayRouteAct['code'] === 302 && str_contains($ayFlashAct['body'], 'مقطع حفر مفصّل من المخطط') && $ay172After === 198,
     'Rule: the sketch push on 172 is REFUSED with the Arabic message «… مقطع حفر مفصّل من المخطط …» — engine and route (active sketch ' . $ayDoc172 . ') — and 172 keeps its 198 rows (' . json_encode([$ayPush172['refused'], $ayRouteAct['code'], $ay172After], JSON_UNESCAPED_UNICODE) . ')');
-assertTrue($amTrench->detailedSegmentCount(172) === 198 && $amTrench->detailedSegmentCount(74) === 0 && $amTrench->detailedSegmentCount($ay5) === 0
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5; database/migrations/073_order74_final_submitted.php:207-215): #74's 21
+// trench rows now carry «owner_doc:<file> p1 row N» = the segment table of the owner's final submitted file, so they count
+// as detailed segments (TrenchCalcEngine::detailedSegmentCount reads source_ref) and a sketch push on 74 is refused too.
+assertTrue($amTrench->detailedSegmentCount(172) === 198 && $amTrench->detailedSegmentCount(74) === 21 && $amTrench->detailedSegmentCount($ay5) === 0
     && $ayRoute172['code'] === 302 && str_contains($ayFlash172['body'], 'لم تُوجد أطوال حفريات كروكي') && $ay172After === 198
     && $ayPushNew['refused'] === null && $ayPushNew['added'] === 2 && count($amTrench->listTrenchRows($ay5)) === 2,
-    'Rule: the sketch push is refused with an Arabic message and writes nothing on 172 (198 detailed drawing segments — engine and route); 74 has none; an order without detailed segments still takes the sketch rows (' . json_encode([$ayPush172, $ayRoute172['code'], $ay172After, $ayPushNew], JSON_UNESCAPED_UNICODE) . ')');
+    'Rule: the sketch push is refused with an Arabic message and writes nothing on 172 (198 detailed drawing segments — engine and route); 74 has 21 (owner_doc p1 rows, batch 18); an order without detailed segments still takes the sketch rows (' . json_encode([$ayPush172, $ayRoute172['code'], $ay172After, $ayPushNew], JSON_UNESCAPED_UNICODE) . ')');
 
 // --- migration 032: the three owner lines on 172, priced from the order's contract catalog
 $ayOrder172 = $abWoRepo->findById(172);
@@ -5265,7 +5298,9 @@ $expectedGrand = number_format($wo4Fin['contractor_grand_total'], 2);
 assertTrue($cert4['code'] === 200 && str_contains($cert4['body'], 'شهادة المقايسة والمستخلص') && str_contains($cert4['body'], $expectedGrand), "Official Certificate HTTP 200 & exact grand total parity ({$expectedGrand})");
 
 $wo74Qty = hReq($baseUrl . '/orders/74?tab=quantities', $admCk3);
-assertTrue($wo74Qty['code'] === 200 && str_contains($wo74Qty['body'], 'lab-tests/save') && str_contains($wo74Qty['body'], '2,576,651.26'), 'WO 252065378 (id=74) shows true 2021 submitted total 2,576,651.26 SAR & Lab Tests form');
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5, :127; docs/order74_final_submitted_check_2026-12-10.md:41): the submitted
+// total is the owner's final file with 302010002 = 801 → 2,576,651.26 → 2,505,189.26
+assertTrue($wo74Qty['code'] === 200 && str_contains($wo74Qty['body'], 'lab-tests/save') && str_contains($wo74Qty['body'], '2,505,189.26'), 'WO 252065378 (id=74) shows true 2021 submitted total 2,505,189.26 SAR & Lab Tests form');
 $wo74Log = hReq($baseUrl . '/orders/74?tab=log', $admCk3);
 $wo74Boq = hReq($baseUrl . '/orders/74?tab=boq', $admCk3);
 $wo74One = true;
@@ -5466,7 +5501,9 @@ assertTrue($qrResp['code'] === 200 && is_array($qrJson) && !empty($qrJson['ok'])
 
 // 5. Verify WO 74 (real 252065378) shows live Pre-155 Checklist & inline multi-file dropzone
 $wo74Rev = hReq($baseUrl . '/orders/74?tab=review', $admCkM);
-assertTrue($wo74Rev['code'] === 200 && str_contains($wo74Rev['body'], 'قائمة تدقيق حزمة ما قبل إجراء 155') && str_contains($wo74Rev['body'], 'D-10'), 'Real WO 252065378 renders Pre-155 23-item checklist & live D-10..D-14 audit alerts!');
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5, findings of #74 after the run :81-92, no D-10; docs/order74_final_submitted_check_2026-12-10.md:32-33):
+// VLF / PD 32 → 17 ≤ floor(52 terminations / 2), so D-10 is no longer one of 74's live alerts (Suite O below); D-11 and D-14 are
+assertTrue($wo74Rev['code'] === 200 && str_contains($wo74Rev['body'], 'قائمة تدقيق حزمة ما قبل إجراء 155') && str_contains($wo74Rev['body'], 'D-11') && str_contains($wo74Rev['body'], 'D-14') && !str_contains($wo74Rev['body'], 'D-10'), 'Real WO 252065378 renders Pre-155 23-item checklist & live D-11 / D-14 audit alerts (no D-10 after batch 18)!');
 $wo74Doc = hReq($baseUrl . '/orders/74?tab=documents', $admCkM);
 assertTrue($wo74Doc['code'] === 200 && str_contains($wo74Doc['body'], '/documents/upload-batch'), 'Inline multi-file dropzone rendered on Documents tab');
 @unlink($admCkM);
@@ -5575,18 +5612,25 @@ $expectedPage6 = [
     '301010203' => 18.0,
     '301010204' => 50.5,
     '306010001' => 4627.50,
-    '306010004' => 10629.75,
+    // batch 18 (docs/reports/batch18_mi_pro_apply.md:5): R-07 on the final file's p1 segment table = 10,857.75, the
+    // printed figure of the submitted file (docs/order74_final_submitted_check_2026-12-10.md:19, :34); was 10,629.75
+    '306010004' => 10857.75,
     '306010003' => 896.25,
     '301010304' => 505.20,
     '301010301' => 35.76,
     '301010308' => 3184.50,
     '306020003' => 29.30,
-    '306020012' => 1.00,
 ];
 foreach ($expectedPage6 as $cCode => $cQty) {
-    $got = $qMap74[$cCode] ?? -1.0;
+    $got = $qMap74[$cCode] ?? -1.0;   // -1 = the line is not on the order
     assertTrue(abs($got - $cQty) < 0.01, "WO 252065378 Page 6 golden qty for {$cCode} MUST equal {$cQty} (got {$got})");
 }
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5; database/migrations/073_order74_final_submitted.php:234-240;
+// docs/order74_final_submitted_check_2026-12-10.md:35): 306020012 = 0 in the final submitted file (old pack: 1), so 073
+// archived the ×1 line (wo_boq_items_archive, migration 073) — it must be absent from the BOQ and in the archive at 1.
+$c74Arch12 = $pdo->query("SELECT quantity FROM wo_boq_items_archive WHERE work_order_id = 74 AND item_code = '306020012' AND migration = '073'")->fetchAll(PDO::FETCH_COLUMN);
+assertTrue(!isset($qMap74['306020012']) && count($c74Arch12) === 1 && abs((float)$c74Arch12[0] - 1) < 0.001,
+    'WO 252065378 306020012 is NOT on the BOQ (final submitted file = 0) and its ×1 line is archived by 073 (got ' . json_encode([$qMap74['306020012'] ?? null, $c74Arch12]) . ')');
 
 // Verify Balady Permit Parser detects 2021 contract 4400014765, duplicate permits, length & 1.0m milling
 $samplePermits = "رقم العقد: 4400014765\nرقم التصريح: 480224865882 إجمالي الطول: 461.41 كشط الأسفلت: 1.0\nرقم التصريح: 480224865882 إجمالي الطول: 461.41 كشط الأسفلت: 1.0\nرقم التصريح: 470922832728 إجمالي الطول: 169.76 كشط الأسفلت: 1.0\n";
@@ -5595,14 +5639,22 @@ assertTrue($bParsed['contract_no'] === '4400014765', 'Balady parser extracted 20
 assertTrue($bParsed['unique_count'] === 2 && count($bParsed['duplicates']) === 1, 'Balady parser deduplicated 2 unique permits & flagged 1 duplicate');
 assertTrue(abs($bParsed['total_length_m'] - 631.17) < 0.01 && abs((float)$bParsed['max_milling_m'] - 1.0) < 0.01, 'Balady parser summed unique lengths (631.17m) & milling (1.0m)');
 
-// Verify RulesEngine D-10..D-14 all trigger live on WO 252065378 (id=74)
+// Verify RulesEngine D-11 / D-14 trigger live on WO 252065378 (id=74); D-10 not after batch 18 (below)
 $rulesO = new RulesEngine($pdo);
 $eval74 = $rulesO->evaluate(74);
 $codes74 = array_column($eval74['items'], 'rule_code');
 // D-12A / D-12B removed (owner 2026-12-09: a difference between material columns is a signed VAR only, never a note)
-foreach (['D-10', 'D-11', 'D-14'] as $reqRule) {
+foreach (['D-11', 'D-14'] as $reqRule) {
     assertTrue(in_array($reqRule, $codes74, true), "WO 252065378 MUST trigger real-world audit rule {$reqRule}");
 }
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5; docs/order74_final_submitted_check_2026-12-10.md:32-33): 311000016 /
+// 311000018 32 → 17 (the owner's final submitted file). D-10 (src/RulesEngine.php, «D-10 / V-10») fires on 74 only while the
+// billed VLF / PD tests exceed floor(MV terminations / 2) = floor(52 / 2) = 26 with no drawing count: 32 did (info), 17 does
+// not — so D-10 is NOT raised on 74 any more. The rule itself still fires on the 32 / 52 case: Suite BI-7 (BI-7 V-10).
+$c74Mv = $pdo->query("SELECT item_code, quantity FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('305020401', '305020402', '305020405', '311000016', '311000018', '310000020', '310000023') ORDER BY item_code")->fetchAll(PDO::FETCH_KEY_PAIR);
+assertTrue(!in_array('D-10', $codes74, true) && !in_array('D-10B', $codes74, true)
+    && array_map('floatval', $c74Mv) === ['305020402' => 52.0, '311000016' => 17.0, '311000018' => 17.0],
+    'WO 252065378 does NOT raise D-10 after batch 18 (VLF / PD 17 ≤ floor(52 MV terminations / 2) = 26, no drawing count) (' . json_encode([$c74Mv, array_values(array_filter($codes74, static fn($c): bool => str_starts_with((string)$c, 'D-1')))]) . ')');
 // Decision D5 (Phase 1): the rules read the OCR of the ACTIVE documents only — «"جهّز المقايسة" يشتغل على المرفقات الموجودة
 // بس» (owner 2026-12-10, docs/order_page_fix_and_redesign_2026-12-10.md:65). D-11B (permit length vs asphalt
 // trench) and D-13 (duplicate permits) read the Balady permit pages of 74's sketch document 33, deleted on live
@@ -5649,7 +5701,7 @@ $f155O = hReq($baseUrl . '/orders/74/export/form155', $admCkO);
 assertTrue($f155O['code'] === 200 && str_contains($f155O['body'], '☑') && str_contains($f155O['body'], 'إلزامي لتبرير كشط الشوارع المصانة'), 'Form 155 for WO 252065378 auto-ticks applicable items & warns on protected milling forms 22 & 23');
 @unlink($admCkO);
 
-echo "PASS [Suite O - Real-World 81-Page Package Audit (WO 252065378)]: 16/16 Page 6 trench items exact (0.000 diff), Balady permit parser, D-10..D-14 audit rules & live 23-item Form 155 verified!\n";
+echo "PASS [Suite O - Real-World 81-Page Package Audit (WO 252065378)]: 15/15 Page 6 trench items exact (0.000 diff; 306010004 = 10,857.75 and 306020012 archived after batch 18), Balady permit parser, D-11 / D-14 audit rules (D-10 not raised after batch 18) & live 23-item Form 155 verified!\n";
 
 // -------------------------------------------------------------------------
 // SUITE P: Official HORUS/Alsahly 12-Sheet Excel, 7-Form Full Printable Pack,
@@ -6979,10 +7031,11 @@ $be3a = hReq($baseUrl . '/orders/74/suggestions/apply', $beCk, ['_csrf_token' =>
 $be3aF = hReq($baseUrl . '/orders/74?tab=review', $beCk);
 $be3b = hReq($baseUrl . '/orders/74/suggestions/apply', $beCk, ['_csrf_token' => $beCsrf($be3aF['body'])]);
 $be3Lines = $be3b['code'] === 200 && preg_match('#<table class="rn061-frame-table" id="change-preview-lines">(.*?)</table>#su', $be3b['body'], $be3m) === 1 ? $be3m[1] : '';
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5, :127): #74 2,576,651.26 → 2,505,189.26 (migration 073, the final submitted file)
 assertTrue($be3a['code'] === 302 && str_contains($be3aF['body'], 'البند 307020002 اتشال من الأمر قبل كده')
-    && in_array($be3b['code'], [200, 302], true) && !str_contains($be3Lines, '307020002') && ($be3b['code'] === 302 || str_contains($be3b['body'], '2,576,651.26'))
-    && $beChanged($be3S, $beSums()) === [] && abs($beTotal(74) - 2576651.26) < 0.005,
-    'BE-3 incident 19:07 (#74): suggestion 307020002 alone is refused as before (removed from the order); «تطبيق الكل» is only a preview without 307020002; no table changed, #74 stays 2,576,651.26 (' . json_encode([$be3a['code'], $be3b['code']]) . ')');
+    && in_array($be3b['code'], [200, 302], true) && !str_contains($be3Lines, '307020002') && ($be3b['code'] === 302 || str_contains($be3b['body'], '2,505,189.26'))
+    && $beChanged($be3S, $beSums()) === [] && abs($beTotal(74) - 2505189.26) < 0.005,
+    'BE-3 incident 19:07 (#74): suggestion 307020002 alone is refused as before (removed from the order); «تطبيق الكل» is only a preview without 307020002; no table changed, #74 stays 2,505,189.26 (' . json_encode([$be3a['code'], $be3b['code']]) . ')');
 
 // --- BE-4 incident 22:04 on 172: a confirmed zero save of the drawing counts changes nothing (1157 is not a rule line):
 //     no token, no write; without the confirmation the batch-9 refusal is unchanged
@@ -8121,7 +8174,7 @@ assertTrue(array_intersect($biStageCodes, ['307010005', '307020001', '307020002'
     'BI-10 auto-prepare stages no derived-rule or blank card (P2 on 402 a suggestion only too, §3a #13); the scenario bundle reads the same L1 / L2 formula on a 2021 order and adds no lab line on a 2026 order (' . json_encode([$biStageCodes, $biScBoq, $biScBoq2, $biScLab26]) . ')');
 
 // --- BI-11 the six reference orders: suggestions + rules run on them and nothing changes (totals and every BOQ line);
-//     every derived-rule card on them is a suggestion only (P2 on 74 = stageable as before); D-10 on 74 is info now
+//     every derived-rule card on them is a suggestion only (P2 on 74 = stageable as before); no D-10 on 74 after batch 18 (17 tests)
 $biRefCards = [];
 foreach ($biRefIds as $biId) {
     $biO = $abWoRepo->findById($biId);
@@ -8134,8 +8187,11 @@ foreach ($biRefIds as $biId) {
 }
 $biD10on74 = $biD10(74);
 $biRefOk = array_filter($biRefCards, static fn(array $c): bool => !$c[3] && !($c[0] === 74 && $c[2] === 'P2')) === [];
-assertTrue($biRefSig() === $biRefBefore && $biRefOk && $biD10on74 === ['D-10:info'],
-    'BI-11 orders 4 / 16 / 46 / 74 / 172 / 173: totals and BOQ lines unchanged; their derived-rule cards are suggestions only; D-10 on 74 (32 approved) = info (' . json_encode([$biRefCards, $biD10on74]) . ')');
+// batch 18 (docs/reports/batch18_mi_pro_apply.md:5; docs/order74_final_submitted_check_2026-12-10.md:32-33): 74's VLF / PD
+// 32 → 17 (the owner's final submitted file); 17 ≤ floor(52 terminations / 2) = 26, so neither D-10 nor V-29 is raised on 74
+// (was ['D-10:info'] at 32). The 32 / 52 info case itself stays covered by BI-7 above.
+assertTrue($biRefSig() === $biRefBefore && $biRefOk && $biD10on74 === [],
+    'BI-11 orders 4 / 16 / 46 / 74 / 172 / 173: totals and BOQ lines unchanged; their derived-rule cards are suggestions only; no D-10 on 74 (17 approved after batch 18, ≤ 26) (' . json_encode([$biRefCards, $biD10on74]) . ')');
 
 foreach ([$biWo802, $biWo802L, $bivWo21, $biWo402, $biWo801, $biWo460, $biWo450, $biWoEl, $biWoSc, $biWoSc2, $biWoSc3] as $biWo) {
     $biDrop($biWo);
