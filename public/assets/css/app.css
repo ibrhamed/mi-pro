@@ -1536,3 +1536,26 @@ input[type="file"].input::file-selector-button {
 .cmd-palette ul { list-style: none; margin: 0.5rem 0 0; padding: 0; max-height: 50vh; overflow-y: auto; }
 .cmd-palette a { display: block; padding: 0.45rem 0.6rem; border-radius: var(--radius-sm); color: var(--text); }
 .cmd-palette a:hover, .cmd-palette a.is-first { background: var(--brand-soft); color: var(--brand-ink); text-decoration: none; }
+
+/* shared list pieces (/today, /orders — owner §6.2): one stage row of filter links, grouped tables, the one upload drawer */
+.stage-row { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.8rem; }
+.stage-row a { display: inline-flex; align-items: baseline; gap: 0.4rem; padding: 0.35rem 0.7rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-muted); font-size: 0.85rem; font-weight: 700; text-decoration: none; }
+.stage-row a:hover { border-color: var(--brand); color: var(--brand-ink); text-decoration: none; }
+.stage-row a.is-active { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-ink); }
+.stage-row a .num { color: var(--text); font-weight: 800; }
+.stage-row a.is-zero, .stage-row a.is-zero .num { color: var(--text-soft); font-weight: 600; }
+.blk-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+.blk-table th, .blk-table td { padding: 0.4rem 0.5rem; border-top: 1px solid var(--border); text-align: right; vertical-align: top; }
+.blk-table th { color: var(--text-soft); font-weight: 700; font-size: 0.78rem; }
+.exec-pipeline { margin-bottom: 1rem; }
+.ep-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1rem; font-size: 0.86rem; color: var(--text-soft); }
+.ep-meta strong { color: var(--text); }
+.ep-brief > summary { cursor: pointer; font-weight: 700; color: var(--brand-ink); }
+.ep-brief[open] { flex-basis: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; }
+.intake-drawer { padding: 0; margin-bottom: 1rem; }
+.intake-drawer > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1rem; font-weight: 800; color: var(--brand-ink); }
+.intake-drawer > summary::-webkit-details-marker { display: none; }
+.intake-drawer[open] > summary { border-bottom: 1px solid var(--border); }
+.intake-drawer .dropzone { margin: 0.75rem; }
+.oh-star { border: 0; background: none; cursor: pointer; font-size: 1.1rem; color: var(--faint); padding: 0 0.3rem; line-height: 1; }
+.oh-star.is-starred { color: #d97706; }

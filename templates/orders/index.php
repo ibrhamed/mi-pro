@@ -69,16 +69,15 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
 };
 ?>
 
-<div class="page-header">
-    <div>
-        <h1 class="page-title">أوامر العمل</h1>
-        <p class="page-desc">ارفع مرفقات أمر العمل ← النظام يحسب المقايسة بقواعد العقد الموحد ← راجِع التنبيهات واعتمد</p>
-    </div>
-    <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/dashboard/export.xlsx')) ?>">تصدير Excel</a>
-        <button type="button" id="open-quick-create" class="btn btn-primary">+ أمر عمل يدوي</button>
-    </div>
-</div>
+<?php
+// /orders = «سجل الأوامر» (owner §6.2, 2026-12-10): ?intake=1 is the same page with the upload drawer open; each count once.
+$intakeOpen = (string)($_GET['intake'] ?? '') === '1' || !empty($intakeNeedsNumber);
+?>
+<details class="card intake-drawer" id="intake"<?= $intakeOpen ? ' open' : '' ?>>
+    <summary class="intake-summary"><?= Helpers::icon('intake') ?> <span>+ ارفع ملفات أمر عمل</span> <span class="form-hint">(فولدر الأمر أو ملفاته)</span>
+        <button type="button" id="open-quick-create" class="btn btn-secondary btn-sm" style="margin-inline-start:auto;" onclick="event.preventDefault();">+ أمر عمل يدوي</button></summary>
+    <?php require __DIR__ . '/../partials/intake_dropzone.php'; ?>
+</details>
 
 <?php if (is_array($pipeline)): ?>
     <?php
@@ -91,131 +90,49 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
     $pStages   = (array)$pipeline['stages'];
     $pBriefs   = (array)$pipeline['brief_priorities'];
     ?>
-    <style>
-        .exec-pipeline { background: linear-gradient(135deg, #0b261f 0%, #0e352b 55%, #0a1f1a 100%); color: #eef7f3; border-radius: 14px; padding: 1.15rem 1.35rem; margin-bottom: 1rem; border: 1px solid rgba(52, 211, 153, 0.22); box-shadow: 0 8px 24px rgba(8, 30, 24, 0.16); }
-        .exec-pipeline.is-compact .ep-top-meta { display: none; }
-        .exec-pipeline.is-compact { padding: 0.75rem 1.15rem; }
-        .ep-top-meta { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.09); }
-        .ep-headline { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
-        .ep-alert-num { font-size: 1.55rem; font-weight: 800; color: #fb7185; }
-        .ep-sub { font-size: 0.82rem; color: #a7c4ba; }
-        .ep-val-box { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
-        .ep-val-main { font-size: 1.35rem; font-weight: 800; color: #ffffff; }
-        .ep-pill { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.76rem; padding: 0.22rem 0.65rem; border-radius: 999px; background: rgba(52,211,153,0.16); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.3); font-weight: 700; }
-        .ep-track { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; overflow-x: auto; padding: 0.35rem 0.15rem; position: relative; }
-        .ep-node { flex: 1 0 88px; text-align: center; text-decoration: none; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 0.35rem; padding: 0.35rem 0.2rem; border-radius: 10px; transition: background 0.15s ease, transform 0.15s ease; }
-        .ep-node:hover { background: rgba(255,255,255,0.07); transform: translateY(-2px); }
-        .ep-node.is-active { background: rgba(52,211,153,0.16); outline: 1px solid rgba(52,211,153,0.45); }
-        .ep-ring { width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 0.95rem; background: rgba(6, 22, 18, 0.85); border: 3px solid var(--ring-c, #34d399); box-shadow: 0 0 12px rgba(0,0,0,0.28); color: #fff; }
-        .ep-label { font-size: 0.76rem; font-weight: 700; color: #e2f1eb; line-height: 1.25; }
-        .ep-metric { font-size: 0.7rem; color: #9ab9ae; }
-        .ep-footer { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 0.65rem; }
-        .ep-toggle { background: rgba(255,255,255,0.08); color: #e2f1eb; border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 0.25rem 0.8rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; }
-        .ep-toggle:hover { background: rgba(255,255,255,0.15); }
-        .ep-brief-btn { background: #14533e; color: #fff; border: 1px solid #34d399; border-radius: 999px; padding: 0.28rem 0.9rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; }
-        .ep-brief-drawer { margin-top: 0.8rem; background: rgba(6, 22, 18, 0.78); border: 1px solid rgba(52,211,153,0.28); border-radius: 10px; padding: 0.8rem 1rem; display: none; }
-        .ep-brief-drawer.is-open { display: block; }
-        .ep-brief-row { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.45rem 0; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; font-size: 0.83rem; }
-        .ep-brief-row:last-child { border-bottom: 0; }
-    </style>
-
-    <section id="exec-pipeline" class="exec-pipeline" aria-label="لوحة المسار التنفيذية">
-        <div class="ep-top-meta">
-            <div>
-                <div class="ep-headline">
-                    <span class="ep-alert-num num"><?= Security::e($pAlerts) ?></span>
-                    <strong>أمر يحتاج متابعة / حرج من <span class="num"><?= Security::e($pTotalOrd) ?></span></strong>
-                    <span class="ep-pill">● بيانات حية — MI PRO</span>
-                </div>
-                <div class="ep-sub">
-                    المراجعة والتأكيد (D-09..D-16B) هي البوابة الحاسمة قبل الاعتماد — افتح <strong>«✨ موجز MI PRO»</strong> لأعلى 5 أولويات مالية فورية.
-                </div>
-            </div>
-            <div class="ep-val-box">
-                <div style="text-align:left;">
-                    <div class="ep-sub">إجمالي قيمة الأعمال المسجلة</div>
-                    <div class="ep-val-main num"><?= Security::e(number_format($pTotalVal / 1_000_000.0, 2)) ?> مليون ر.س</div>
-                    <div class="ep-sub">منها معتمد: <strong class="num" style="color:#6ee7b7;"><?= Security::e(number_format($pCertVal / 1_000_000.0, 2)) ?> م (<?= Security::e($pCertPct) ?>%)</strong></div>
-                </div>
-                <div class="ep-ring" style="--ring-c:#22c55e; width:54px; height:54px; font-size:0.86rem; flex-direction:column; line-height:1.1;">
-                    <span class="num"><?= Security::e($pOnTrack) ?>%</span>
-                    <span style="font-size:0.56rem; color:#86efac;">منتظم</span>
-                </div>
-            </div>
-        </div>
-
-        <div class="ep-track">
+    <section id="exec-pipeline" class="exec-pipeline" aria-label="مراحل الأوامر (فلاتر)">
+        <nav class="stage-row" aria-label="المراحل">
             <?php foreach ($pStages as $sKey => $sData): ?>
                 <?php
                 $isActiveStage = ($stage === $sKey) || ($sKey === 'ready' && $status === 'ready') || ($sKey === 'approved' && $status === 'approved') || ($sKey === 'all' && $stage === '' && $status === '');
+                $cnt = (int)$sData['count'];
+                $sLabel = ['ready' => 'حالتها: جاهزة للاعتماد', 'alerts' => 'مانع أو متأخر +60 يوم'][$sKey] ?? (string)$sData['label'];
                 ?>
-                <a class="ep-node <?= $isActiveStage ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url((string)$sData['url'])) ?>">
-                    <span class="ep-ring num" style="--ring-c:<?= Security::e((string)$sData['color']) ?>;"><?= Security::e((int)$sData['count']) ?></span>
-                    <span class="ep-label"><?= Security::e((string)$sData['label']) ?></span>
-                    <span class="ep-metric num"><?= Security::e($fmtCompactSar((float)$sData['value'])) ?></span>
+                <a class="<?= $isActiveStage ? 'is-active' : '' ?><?= $cnt === 0 ? ' is-zero' : '' ?>" href="<?= Security::e(Helpers::url((string)$sData['url'])) ?>"
+                   title="القيمة: <?= Security::e($fmtCompactSar((float)$sData['value'])) ?>">
+                    <span><?= Security::e($sLabel) ?></span> <span class="num"><?= Security::e($cnt) ?></span>
                 </a>
             <?php endforeach; ?>
-        </div>
-
-        <div class="ep-footer">
-            <div style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
-                <button type="button" id="toggle-brief-drawer" class="ep-brief-btn">
-                    ✨ موجز MI PRO الذكي
-                    <span class="num" style="background:#ef4444; color:#fff; border-radius:999px; padding:0.05rem 0.45rem; font-size:0.72rem;"><?= Security::e(count($pBriefs)) ?></span>
-                </button>
-                <a class="ep-toggle" style="text-decoration:none;" href="<?= Security::e(Helpers::url('/orders?stage=alerts')) ?>">المتأخر والحرج (<?= Security::e($pAlerts) ?>)</a>
-                <a class="ep-toggle" style="text-decoration:none;" href="<?= Security::e(Helpers::url('/orders?stage=review_boq')) ?>">المطلوب مراجعته (<?= Security::e((int)($pStages['review_boq']['count'] ?? 0)) ?>)</a>
-            </div>
-            <button type="button" id="toggle-pipeline-mode" class="ep-toggle">▲ اطوِ اللوحة</button>
-        </div>
-
-        <div id="ep-brief-drawer" class="ep-brief-drawer">
-            <div style="font-weight:700; color:#6ee7b7; margin-bottom:0.45rem; font-size:0.86rem;">أعلى 5 أولويات فورية مرتّبة حسب الأثر المالي والتنبيهات الحرجة:</div>
-            <?php if ($pBriefs === []): ?>
-                <div class="ep-sub">ممتاز! لا توجد أوامر مسعّرة متعثرة بأخطاء حرجة حالياً.</div>
-            <?php else: ?>
-                <?php foreach ($pBriefs as $bf): ?>
-                    <div class="ep-brief-row">
-                        <div>
-                            <strong class="num" style="color:#fff;"><?= Security::e($bf['wo_number']) ?></strong>
-                            <span style="color:#9ab9ae;">(نوع <?= Security::e($bf['wo_type']) ?> · <?= Security::e($bf['location']) ?>)</span>
-                            — <span style="color:#fda4af;"><?= Security::e($bf['reason']) ?></span>
-                        </div>
-                        <div style="display:flex; align-items:center; gap:0.6rem;">
-                            <strong class="num" style="color:#fde68a;"><?= Security::e(number_format((float)$bf['total'], 2)) ?> ر.س</strong>
-                            <a class="ep-brief-btn" style="padding:0.18rem 0.65rem; font-size:0.74rem; text-decoration:none;" href="<?= Security::e(Helpers::url('/orders/' . (int)$bf['id'] . '?tab=review')) ?>">معالجة فورية ←</a>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
-            <?php endif; ?>
+        </nav>
+        <div class="ep-meta">
+            <span>قيمة الأعمال المسجلة <strong class="num"><?= Security::e(number_format($pTotalVal / 1_000_000.0, 2)) ?> م ر.س</strong><?php if ($pCertVal > 0): ?> · منها معتمد <strong class="num"><?= Security::e(number_format($pCertVal / 1_000_000.0, 2)) ?> م (<?= Security::e($pCertPct) ?>%)</strong><?php endif; ?></span>
+            <details class="ep-brief" id="ep-brief-drawer">
+                <summary>✨ موجز MI PRO الذكي — أعلى <span class="num"><?= Security::e(count($pBriefs)) ?></span> أولويات بالأثر المالي</summary>
+                <?php if ($pBriefs === []): ?>
+                    <p class="form-hint">ممتاز! لا توجد أوامر مسعّرة متعثرة بأخطاء حرجة حالياً.</p>
+                <?php else: ?>
+                    <table class="blk-table">
+                        <tbody>
+                        <?php foreach ($pBriefs as $bf): ?>
+                            <tr>
+                                <td><strong class="num"><?= Security::e($bf['wo_number']) ?></strong> <span class="form-hint">نوع <?= Security::e($bf['wo_type']) ?> · <?= Security::e($bf['location']) ?></span></td>
+                                <td><?= Security::e($bf['reason']) ?></td>
+                                <td class="num"><?= Security::e(number_format((float)$bf['total'], 2)) ?> ر.س</td>
+                                <td><a href="<?= Security::e(Helpers::url('/orders/' . (int)$bf['id'] . '?tab=review')) ?>">افتح ←</a></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php endif; ?>
+            </details>
         </div>
     </section>
 
     <script>
     (function () {
-        var panel = document.getElementById('exec-pipeline');
-        var btnMode = document.getElementById('toggle-pipeline-mode');
-        var btnBrief = document.getElementById('toggle-brief-drawer');
-        var drawer = document.getElementById('ep-brief-drawer');
-        if (panel && btnMode) {
-            if (localStorage.getItem('mipro_pipeline_compact') === '1') {
-                panel.classList.add('is-compact');
-                btnMode.textContent = '▼ اللوحة الكاملة';
-            }
-            btnMode.addEventListener('click', function () {
-                var c = panel.classList.toggle('is-compact');
-                localStorage.setItem('mipro_pipeline_compact', c ? '1' : '0');
-                btnMode.textContent = c ? '▼ اللوحة الكاملة' : '▲ اطوِ اللوحة';
-            });
-        }
-        if (btnBrief && drawer) {
-            btnBrief.addEventListener('click', function () {
-                drawer.classList.toggle('is-open');
-            });
-        }
         document.addEventListener('keydown', function (e) {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-                var q = document.querySelector('input[name="q"]');
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
+                var q = document.querySelector('.filter-bar input[name="q"]');
                 if (q) { e.preventDefault(); q.focus(); q.select(); }
             }
         });
@@ -223,64 +140,6 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
     </script>
 <?php endif; ?>
 
-<!-- Unified Folder / Multi-File Intake Dropzone -->
-<form id="intake-form" class="dropzone" method="post" action="<?= Security::e(Helpers::url('/orders/intake')) ?>" enctype="multipart/form-data">
-    <?= Security::csrfField() ?>
-    <h2>ارفع ملفات أمر العمل هنا</h2>
-    <p>اسحب فولدر أمر العمل أو اختر الملفات؛ يتعرّف MI PRO تلقائياً على رقم الأمر ونوعه ويقرأ الكروكي وصرفية SAP ونموذج حساب الكميات ويجهّز المقايسة.</p>
-
-    <div style="display:flex; justify-content:center; gap:0.6rem; flex-wrap:wrap;">
-        <label class="btn btn-primary" style="cursor:pointer;">
-            اختر ملفات
-            <input id="intake-files" type="file" name="intake_files[]" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv" style="display:none;">
-        </label>
-        <label class="btn btn-secondary" style="cursor:pointer;">
-            اختر فولدر
-            <input id="intake-folder" type="file" name="intake_files[]" webkitdirectory directory multiple style="display:none;">
-        </label>
-        <button id="intake-submit" type="submit" class="btn btn-secondary" style="display:none;">بدء المعالجة</button>
-    </div>
-
-    <?php if (!empty($intakeNeedsNumber)): // 1.11: only when the last intake could not read the number from the files ?>
-        <div class="form-group" style="max-width:280px; margin:0.65rem auto 0;">
-            <label class="form-label" for="intake-wo-no">رقم أمر العمل (لم يُلتقط من الملفات السابقة)</label>
-            <input id="intake-wo-no" type="text" inputmode="numeric" name="manual_wo_number" class="input num" placeholder="مثال: 252065378" dir="ltr">
-        </div>
-    <?php endif; ?>
-    <div id="intake-status" class="form-hint" style="margin-top:0.65rem;"></div>
-
-    <div class="format-pills">
-        <span class="format-pill">PDF كروكي / أزبلت</span>
-        <span class="format-pill">صور ممسوحة</span>
-        <span class="format-pill">Excel صرفية SAP</span>
-        <span class="format-pill">Excel حساب كميات</span>
-    </div>
-</form>
-
-<section class="stats-grid" aria-label="إحصائيات أوامر العمل">
-    <a href="<?= Security::e($buildFilterUrl('')) ?>" class="stat-card <?= $status === '' ? 'is-active' : '' ?>">
-        <span class="stat-label">كل الأوامر</span>
-        <span class="stat-value num"><?= Security::e($counts['all']) ?></span>
-        <?php if ((int)($counts['olap_header'] ?? 0) > 0): ?>
-            <span class="form-hint">منها <?= Security::e(number_format((int)$counts['olap_header'])) ?> رأس من أولاب (OLAP) بلا مقايسة بعد</span>
-        <?php endif; ?>
-    </a>
-
-    <a href="<?= Security::e($buildFilterUrl('review')) ?>" class="stat-card <?= $status === 'review' ? 'is-active' : '' ?>">
-        <span class="stat-label">تحتاج مراجعة</span>
-        <span class="stat-value num"><?= Security::e($counts['review']) ?></span>
-    </a>
-
-    <a href="<?= Security::e($buildFilterUrl('ready')) ?>" class="stat-card <?= $status === 'ready' ? 'is-active' : '' ?>">
-        <span class="stat-label">جاهزة للاعتماد</span>
-        <span class="stat-value num"><?= Security::e($counts['ready']) ?></span>
-    </a>
-
-    <a href="<?= Security::e($buildFilterUrl('approved')) ?>" class="stat-card <?= $status === 'approved' ? 'is-active' : '' ?>">
-        <span class="stat-label">معتمدة</span>
-        <span class="stat-value num"><?= Security::e($counts['approved']) ?></span>
-    </a>
-</section>
 
 <section class="card">
     <div class="card-body">
@@ -299,9 +158,9 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
             <div class="filter-status">
                 <select class="select" name="status" aria-label="تصفية حسب الحالة">
                     <option value="">كل الحالات</option>
-                    <option value="review" <?= $status === 'review' ? 'selected' : '' ?>>تحتاج مراجعة</option>
-                    <option value="ready" <?= $status === 'ready' ? 'selected' : '' ?>>جاهزة للاعتماد</option>
-                    <option value="approved" <?= $status === 'approved' ? 'selected' : '' ?>>معتمدة</option>
+                    <option value="review" <?= $status === 'review' ? 'selected' : '' ?>>تحتاج مراجعة (<?= Security::e((int)($counts['review'] ?? 0)) ?>)</option>
+                    <option value="ready" <?= $status === 'ready' ? 'selected' : '' ?>>جاهزة للاعتماد (<?= Security::e((int)($counts['ready'] ?? 0)) ?>)</option>
+                    <option value="approved" <?= $status === 'approved' ? 'selected' : '' ?>>معتمدة (<?= Security::e((int)($counts['approved'] ?? 0)) ?>)</option>
                 </select>
             </div>
 
@@ -326,6 +185,9 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
     <div class="card-header" style="flex-wrap:wrap; gap:0.5rem;">
         <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
             <h2 class="card-title">سجل أوامر العمل (<?= Security::e($total) ?> — صفحة <?= Security::e($page) ?> من <?= Security::e($pages) ?>)</h2>
+            <?php if ((int)($counts['olap_header'] ?? 0) > 0 && $stage === '' && $status === ''): ?>
+                <span class="form-hint">منها <?= Security::e(number_format((int)$counts['olap_header'])) ?> رأس من أولاب (OLAP) بلا مقايسة بعد</span>
+            <?php endif; ?>
             <?php if (isset(\MiPro\WorkOrderRepository::DECISION_STAGES[$stage])): ?>
                 <span class="badge badge-review">من «عملي اليوم»: <?= Security::e(\MiPro\WorkOrderRepository::DECISION_STAGES[$stage]['label']) ?></span>
                 <a class="action-link" href="<?= Security::e(Helpers::url('/orders')) ?>">إلغاء الفلتر</a>
@@ -339,6 +201,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
             <button type="button" id="view-cards-btn" class="btn btn-secondary btn-sm">⊞ بطاقات</button>
             <button type="button" id="density-toggle-btn" class="btn btn-secondary btn-sm">↕ عرض: مضغوط</button>
             <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/orders/export.csv') . (!empty($_SERVER['QUERY_STRING']) ? ('?' . $_SERVER['QUERY_STRING']) : '')) ?>">تصدير CSV</a>
+            <a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/dashboard/export.xlsx')) ?>">تصدير Excel</a>
         </div>
     </div>
 
@@ -351,6 +214,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
         .wo-card:hover { border-color: var(--brand); }
         .star-btn { background: none; border: 0; cursor: pointer; font-size: 1.05rem; padding: 0 0.25rem; color: #cbd5e1; line-height: 1; }
         .star-btn.is-starred { color: #eab308; }
+        .star-mark { color: #b45309; font-size: 0.95rem; line-height: 1; }
     </style>
 
     <?php if ($orders === []): ?>
@@ -389,7 +253,7 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
                         <tr>
                             <td>
                                 <div style="display:flex; align-items:flex-start; gap:0.25rem;">
-                                    <button type="button" class="star-btn <?= !empty($order['is_starred']) ? 'is-starred' : '' ?>" data-star-wo="<?= Security::e((int)$order['id']) ?>" title="تثبيت في المفضلة">★</button>
+                                    <?php if (!empty($order['is_starred'])): ?><span class="star-mark" title="في المفضلة (التثبيت من صفحة الأمر)">★</span><?php endif; ?>
                                     <div>
                                         <a class="wo-link num" href="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'])) ?>">
                                             <?= Security::e((string)$order['wo_number']) ?>
@@ -431,13 +295,13 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
                 </tbody>
             </table>
         </div>
-        <div class="orders-cards-grid" id="orders-cards-grid">
+        <div class="orders-cards-grid" id="orders-cards-grid" hidden>
             <?php foreach ($orders as $order): ?>
                 <?php $meta = Helpers::statusMeta((string)$order['status']); ?>
                 <article class="wo-card">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
                         <div style="display:flex; align-items:center; gap:0.3rem;">
-                            <button type="button" class="star-btn <?= !empty($order['is_starred']) ? 'is-starred' : '' ?>" data-star-wo="<?= Security::e((int)$order['id']) ?>" title="تثبيت في المفضلة">★</button>
+                            <?php if (!empty($order['is_starred'])): ?><span class="star-mark" title="في المفضلة (التثبيت من صفحة الأمر)">★</span><?php endif; ?>
                             <a class="wo-link num" href="<?= Security::e(Helpers::url('/orders/' . (int)$order['id'])) ?>"><?= Security::e((string)$order['wo_number']) ?></a>
                         </div>
                         <span class="badge <?= Security::e($meta['class']) ?>"><?= Security::e($meta['label']) ?></span>
@@ -460,10 +324,12 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
             var csrfToken = <?= json_encode(Security::csrfToken()) ?>;
             var starUrlBase = <?= json_encode(Helpers::url('/orders/')) ?>;
             if (cardSec) {
-                if (localStorage.getItem('mipro_orders_view') === 'cards') cardSec.classList.add('orders-view-cards');
+                var grid = document.getElementById('orders-cards-grid');
+                var setView = function (cards) { cardSec.classList.toggle('orders-view-cards', cards); if (grid) grid.hidden = !cards; };
+                if (localStorage.getItem('mipro_orders_view') === 'cards') setView(true);
                 if (localStorage.getItem('mipro_orders_compact') === '1') cardSec.classList.add('orders-compact');
-                if (btnTable) btnTable.addEventListener('click', function () { cardSec.classList.remove('orders-view-cards'); localStorage.setItem('mipro_orders_view', 'table'); });
-                if (btnCards) btnCards.addEventListener('click', function () { cardSec.classList.add('orders-view-cards'); localStorage.setItem('mipro_orders_view', 'cards'); });
+                if (btnTable) btnTable.addEventListener('click', function () { setView(false); localStorage.setItem('mipro_orders_view', 'table'); });
+                if (btnCards) btnCards.addEventListener('click', function () { setView(true); localStorage.setItem('mipro_orders_view', 'cards'); });
                 if (btnDens) btnDens.addEventListener('click', function () {
                     var on = cardSec.classList.toggle('orders-compact');
                     localStorage.setItem('mipro_orders_compact', on ? '1' : '0');
@@ -553,32 +419,5 @@ $buildFilterUrl = static function (string $targetStatus) use ($search, $priceYea
         modal.addEventListener('click', function (e) { if (e.target === modal) modal.close(); });
     }
 
-    var dz = document.getElementById('intake-form');
-    var fFiles = document.getElementById('intake-files');
-    var fFolder = document.getElementById('intake-folder');
-    var statusEl = document.getElementById('intake-status');
-    if (!dz || !fFiles || !fFolder) return;
-
-    function autoSubmit(input) {
-        if (input.files && input.files.length > 0) {
-            statusEl.textContent = 'جاري رفع وتحليل ' + input.files.length + ' ملف...';
-            dz.submit();
-        }
-    }
-    fFiles.addEventListener('change', function () { autoSubmit(fFiles); });
-    fFolder.addEventListener('change', function () { autoSubmit(fFolder); });
-
-    ['dragenter', 'dragover'].forEach(function (ev) {
-        dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add('is-over'); });
-    });
-    ['dragleave', 'drop'].forEach(function (ev) {
-        dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove('is-over'); });
-    });
-    dz.addEventListener('drop', function (e) {
-        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            fFiles.files = e.dataTransfer.files;
-            autoSubmit(fFiles);
-        }
-    });
 })();
 </script>

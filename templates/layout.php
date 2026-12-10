@@ -50,7 +50,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                 // the app shell (owner design 2026-12-10): 8 items, every page that existed keeps a link — the older pages sit
                 // under the nearest item as a sub-link (spec §5); nothing is hidden. The «معالج إعداد المقايسة» item opens the
                 // order on screen, else the orders list.
-                $navOrderId = isset($order) && is_array($order) && isset($order['id']) ? (int)$order['id'] : 0;
+                $navOrderId = isset($shellOrderId) ? (int)$shellOrderId : 0; // set by orders/show.php only (the /orders list loops over $order)
                 $navSub = static fn(string $key, string $href, string $label, string $active): string =>
                     '<a class="side-sub' . ($active === $key ? ' is-active' : '') . '" href="' . Security::e(Helpers::url($href)) . '">' . Security::e($label) . '</a>';
                 $navOnOrder = $navOrderId > 0 && $activeNav === 'orders';
@@ -77,7 +77,6 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                         <span class="side-link-label"><?= Helpers::icon('gauge') ?><span>ما بعد «مرفق» والتحصيل</span></span>
                     </a>
                     <?= $navSub('daily_brief', '/reports/daily-brief', 'الموجز اليومي', $activeNav) ?>
-                    <?php if ($navOrderId > 0): ?><?= $navSub('', '/orders/' . $navOrderId . '?tab=log', 'التسليم والسجل لهذا الأمر', $activeNav) ?><?php endif; ?>
 
                     <a class="side-link <?= $activeNav === 'catalog' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/catalog')) ?>">
                         <span class="side-link-label"><?= Helpers::icon('compare') ?><span>العقود والأسعار والتحويل</span></span>

@@ -21,274 +21,152 @@ $totalOrders  = (int)($pipeline['total_orders'] ?? 0);
 $onTrackPct   = (int)($pipeline['on_track_pct'] ?? 0);
 ?>
 <style>
-.today-hero {
-    background: linear-gradient(135deg, #0B1F3A 0%, #122C50 65%, #0D3B46 100%);
-    color: #F8FAFC;
-    border-radius: 18px;
-    padding: 1.35rem 1.5rem;
-    margin-bottom: 1.25rem;
-    box-shadow: 0 12px 30px rgba(11, 31, 58, 0.18);
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 1rem;
-}
-.today-hero h1 { margin: 0; font-size: 1.45rem; font-weight: 800; color: #fff; }
-.today-hero p { margin: 0.25rem 0 0; font-size: 0.9rem; color: #CBD5E1; }
-.today-kpis { display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center; }
-.today-kpi {
-    background: rgba(255,255,255,0.08);
-    border: 1px solid rgba(255,255,255,0.14);
-    border-radius: 12px;
-    padding: 0.55rem 0.9rem;
-    min-width: 108px;
-}
-.today-kpi span { display: block; font-size: 0.74rem; color: #94A3B8; }
-.today-kpi strong { font-size: 1.2rem; font-weight: 800; color: #fff; }
-.today-search-bar {
-    display: flex;
-    gap: 0.6rem;
-    flex-wrap: wrap;
-    align-items: center;
-    margin-bottom: 1.15rem;
-}
-.today-search-bar .input { flex: 1; min-width: 220px; min-height: 44px; font-size: 0.95rem; }
-.today-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-    gap: 0.95rem;
-    margin-bottom: 1.4rem;
-}
-.decision-card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-right: 5px solid var(--border-strong);
-    border-radius: 14px;
-    padding: 1rem 1.05rem;
-    box-shadow: var(--shadow-sm);
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-.decision-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
-.decision-card.tone-red   { border-right-color: var(--sem-red); }
-.decision-card.tone-amber { border-right-color: var(--sem-amber); }
-.decision-card.tone-blue  { border-right-color: var(--sem-blue); }
-.decision-card.tone-teal  { border-right-color: var(--sem-teal); }
-
-.dc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
-.dc-pill {
-    display: inline-flex; align-items: center; gap: 0.3rem;
-    font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.58rem; border-radius: 999px;
-}
-.tone-red   .dc-pill { background: var(--danger-bg); color: var(--danger-text); border: 1px solid var(--danger-border); }
-.tone-amber .dc-pill { background: var(--review-bg); color: var(--review-text); border: 1px solid var(--review-border); }
-.tone-blue  .dc-pill { background: var(--ready-bg);  color: var(--ready-text);  border: 1px solid var(--ready-border); }
-.tone-teal  .dc-pill { background: var(--approved-bg); color: var(--approved-text); border: 1px solid var(--approved-border); }
-
-.dc-why {
-    background: var(--surface-muted);
-    border: 1px dashed var(--border-strong);
-    border-radius: 10px;
-    padding: 0.6rem 0.75rem;
-    font-size: 0.84rem;
-    color: var(--text-muted);
-    display: none;
-}
-.dc-why.is-open { display: block; }
-.dc-actions { display: flex; gap: 0.5rem; align-items: center; margin-top: auto; padding-top: 0.2rem; }
-.dc-actions .btn { min-height: 40px; }
-
-.fab-drop {
-    position: fixed;
-    bottom: 1.4rem;
-    left: 1.4rem;
-    z-index: 60;
-    background: var(--navy);
-    color: #fff;
-    border: 2px solid var(--sem-teal);
-    border-radius: 999px;
-    padding: 0.75rem 1.25rem;
-    font-weight: 800;
-    font-size: 0.94rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    cursor: pointer;
-    box-shadow: 0 10px 26px rgba(11, 31, 58, 0.32);
-    font-family: inherit;
-}
-.fab-drop:hover { background: var(--navy-soft); }
-.drop-modal-backdrop {
-    position: fixed; inset: 0; background: rgba(11, 31, 58, 0.62); z-index: 90;
-    display: none; align-items: center; justify-content: center; padding: 1rem;
-}
-.drop-modal-backdrop.is-open { display: flex; }
-.drop-modal {
-    background: var(--surface); color: var(--text); border-radius: 18px;
-    max-width: 520px; width: 100%; padding: 1.35rem; box-shadow: 0 20px 50px rgba(0,0,0,0.3);
-}
-.drop-zone-box {
-    border: 2px dashed var(--sem-teal);
-    background: var(--brand-soft);
-    border-radius: 14px;
-    padding: 1.5rem 1rem;
-    text-align: center;
-    margin: 0.85rem 0;
-}
+/* /today (owner §6.2, 2026-12-10): one title line, one stage row (filter links), blockers grouped by type */
+.today-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.9rem; margin: 0 0 0.9rem; }
+.today-title h1 { margin: 0; font-size: 1.35rem; font-weight: 800; color: var(--text); }
+.today-title h1 a { color: var(--brand); text-decoration: none; }
+.today-title .tt-part { font-size: 0.95rem; font-weight: 700; color: var(--text-muted); }
+.today-title .tt-part a { color: inherit; }
+.today-title .tt-part strong { color: var(--text); }
+.today-title .tt-red strong { color: var(--danger-text); }
+.today-title .tt-ok strong { color: var(--approved-text); }
+.today-title .tt-sub { flex-basis: 100%; font-size: 0.84rem; color: var(--text-soft); }
+.today-search-bar { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.9rem; }
+.today-search-bar .input { flex: 1; min-width: 220px; min-height: 42px; font-size: 0.95rem; }
+.blk-group { background: var(--surface); border: 1px solid var(--border); border-right: 5px solid var(--border-strong); border-radius: 12px; margin-bottom: 0.55rem; }
+.blk-group.tone-red { border-right-color: var(--danger-text); }
+.blk-group.tone-amber { border-right-color: var(--review-text); }
+.blk-group.tone-blue { border-right-color: var(--ready-text); }
+.blk-group.tone-teal { border-right-color: var(--approved-text); }
+.blk-group > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.8rem; padding: 0.7rem 0.95rem; }
+.blk-group > summary::-webkit-details-marker { display: none; }
+.blk-group > summary::before { content: '◂'; color: var(--text-soft); }
+.blk-group[open] > summary::before { content: '▾'; }
+.blk-code { font-family: var(--font-mono); font-weight: 800; font-size: 0.82rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--surface-muted); border: 1px solid var(--border); color: var(--text-muted); }
+.tone-red .blk-code { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
+.tone-amber .blk-code { background: var(--review-bg); color: var(--review-text); border-color: var(--review-border); }
+.tone-blue .blk-code { background: var(--ready-bg); color: var(--ready-text); border-color: var(--ready-border); }
+.tone-teal .blk-code { background: var(--approved-bg); color: var(--approved-text); border-color: var(--approved-border); }
+.blk-title { font-weight: 800; color: var(--text); }
+.blk-meta { font-size: 0.85rem; color: var(--text-soft); }
+.blk-meta strong { color: var(--text); }
+.blk-body { padding: 0 0.95rem 0.8rem; }
+.blk-why { font-size: 0.84rem; color: var(--text-muted); margin: 0 0 0.5rem; }
+dialog.drop-modal { border: 1px solid var(--border); border-radius: 16px; padding: 1.25rem; width: min(520px, 94vw); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+dialog.drop-modal::backdrop { background: rgba(15, 23, 42, 0.45); }
 </style>
-
-<section class="today-hero" aria-label="ملخص اليوم">
-    <div style="display:flex; align-items:center; gap:0.9rem;">
-        <img src="<?= Security::e(Helpers::asset('svg/logo-mark.svg')) ?>" alt="MI PRO" width="46" height="46" style="flex-shrink:0;">
-        <div>
-            <h1><a href="<?= Security::e(Helpers::url('/orders?stage=decide')) ?>" class="num" style="color:#14B8A6; text-decoration:none;"><?= Security::e($needDecisionCount) ?></a> أوامر تحتاج قرارك اليوم</h1>
-            <p><?= Security::e(Helpers::contractorName()) ?> · النظام يجهّز ويقترح ويشرح كل رقم — وأنت تؤكد وتعتمد.</p>
-        </div>
-    </div>
-    <div class="today-kpis">
-        <a class="today-kpi" href="<?= Security::e(Helpers::url('/orders?stage=decide_red')) ?>" style="text-decoration:none; color:inherit;">
-            <span>موانع حرجة</span>
-            <strong class="num" style="color:#F87171;"><?= Security::e($blockerCount) ?></strong>
-        </a>
-        <a class="today-kpi" href="<?= Security::e(Helpers::url('/orders?stage=decide_ready')) ?>" style="text-decoration:none; color:inherit;">
-            <span>جاهز للاعتماد</span>
-            <strong class="num" style="color:#2DD4BF;"><?= Security::e($readyCount) ?></strong>
-        </a>
-        <div class="today-kpi">
-            <span>إجمالي الأوامر</span>
-            <strong class="num"><?= Security::e($totalOrders) ?></strong>
-        </div>
-        <div class="today-kpi">
-            <span>الانتظام</span>
-            <strong class="num" style="color:#F5A623;"><?= Security::e($onTrackPct) ?>%</strong>
-        </div>
-    </div>
-</section>
-
 <?php
-// RN-057 (05:20 addition): Lifecycle pipeline strip above «عملي» (displays engine stages if provided, or real pipeline totals — ZERO invented numbers)
+// §6 «one name, one number per count» (coordinator 2026-12-10):
+//  - $needDecisionCount (DashboardRepository::needDecisionWhereSql = every non-approved BOQ order) appears ONCE, in the title.
+//  - «فيها مانع حرج» = $decision['red'] (orders with at least one rule warning of severity error) — tooltip says so.
+//  - «بلا موانع» = $decision['teal'] (no error, no unconfirmed D-09 line, BOQ present: computed live) — a different thing from the
+//    stage «حالتها: جاهزة للاعتماد» (work_orders.status = 'ready', set by the workflow), hence two names.
+//  - the hero's «إجمالي الأوامر» / «الانتظام» tiles are gone: the first repeated the title, the second is 100% minus the stage
+//    «مانع أو متأخر +60 يوم» (WorkOrderRepository pipeline: on_track = total − alerts) — the stage row already shows it.
 $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : [];
+$stageNames = ['ready' => 'حالتها: جاهزة للاعتماد', 'alerts' => 'مانع أو متأخر +60 يوم'];
+// blockers grouped by type over the cards loaded (top orders by priority — DashboardController passes 24): one row per rule / tone
+$blkGroups = [];
+foreach ($cards as $c) {
+    $tone = (string)$c['tone'];
+    $code = $tone === 'red' && !empty($c['top_rule']) ? (string)$c['top_rule'] : '';
+    $key = $tone . '|' . ($code !== '' ? $code : (string)$c['headline']);
+    if ($tone === 'amber') { $key = 'amber|D-09'; $code = 'D-09'; }
+    if (!isset($blkGroups[$key])) {
+        $blkGroups[$key] = ['tone' => $tone, 'code' => $code, 'title' => $tone === 'red' ? (string)$c['headline'] : (string)$c['tone_label'],
+            'why' => (string)$c['why_text'], 'cta' => (string)$c['cta_label'], 'orders' => [], 'value' => 0.0, 'top' => null];
+        if ($tone === 'amber') { $blkGroups[$key]['title'] = 'بنود مستخرجة آلياً بانتظار تأكيدك'; }
+        if ($tone === 'blue') { $blkGroups[$key]['title'] = (string)$c['headline']; }
+    }
+    $blkGroups[$key]['orders'][] = $c;
+    $blkGroups[$key]['value'] += (float)$c['contractor_total'];
+    if ($blkGroups[$key]['top'] === null || (float)$c['contractor_total'] > (float)$blkGroups[$key]['top']['contractor_total']) {
+        $blkGroups[$key]['top'] = $c;
+    }
+}
+$toneOrder = ['red' => 0, 'amber' => 1, 'blue' => 2, 'teal' => 3];
+uasort($blkGroups, static fn(array $x, array $y): int => [$toneOrder[$x['tone']] ?? 9, -count($x['orders'])] <=> [$toneOrder[$y['tone']] ?? 9, -count($y['orders'])]);
+$fmtM = static fn(float $v): string => $v >= 1000000 ? number_format($v / 1000000, 2) . ' م' : number_format($v, 0);
 ?>
-<section class="card" style="padding:0.7rem 0.9rem; margin-bottom:1rem; overflow-x:auto;" aria-label="شريط دورة حياة الأوامر">
-    <div style="display:flex; gap:0.5rem; align-items:stretch; min-width:max-content;">
-        <?php if ($pipelineStages !== []): ?>
-            <?php foreach ($pipelineStages as $st): ?>
-                <a href="<?= Security::e(Helpers::url('/orders?status=' . urlencode((string)($st['key'] ?? '')))) ?>"
-                   style="text-decoration:none; color:inherit; background:var(--surface-muted); border:1px solid var(--border); border-radius:11px; padding:0.45rem 0.75rem; min-width:118px;">
-                    <div style="font-size:0.74rem; color:var(--text-soft); font-weight:700;"><?= Security::e((string)($st['label'] ?? '—')) ?></div>
-                    <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--navy);"><?= Security::e((string)($st['count'] ?? '—')) ?></div>
-                    <?php if (isset($st['overdue']) || isset($st['value_m'])): ?>
-                        <div class="num" style="font-size:0.7rem; color:var(--text-muted);">
-                            <?php if (isset($st['overdue'])): ?><span style="color:var(--sem-red);">متأخر <?= Security::e((string)$st['overdue']) ?></span><?php endif; ?>
-                            <?php if (isset($st['value_m'])): ?> · <?= Security::e((string)$st['value_m']) ?>م<?php endif; ?>
-                        </div>
-                    <?php endif; ?>
-                </a>
-            <?php endforeach; ?>
-        <?php else: ?>
-            <a href="<?= Security::e(Helpers::url('/orders')) ?>" style="text-decoration:none; color:inherit; background:var(--surface-muted); border:1px solid var(--border); border-radius:11px; padding:0.45rem 0.8rem;">
-                <div style="font-size:0.74rem; color:var(--text-soft); font-weight:700;">إجمالي الأوامر</div>
-                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--navy);"><?= Security::e($totalOrders) ?></div>
-            </a>
-            <a href="<?= Security::e(Helpers::url('/orders?stage=decide_red')) ?>" style="text-decoration:none; color:inherit; background:var(--danger-bg); border:1px solid var(--danger-border); border-radius:11px; padding:0.45rem 0.8rem;">
-                <div style="font-size:0.74rem; color:var(--danger-text); font-weight:700;">موانع حرجة</div>
-                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--danger-text);"><?= Security::e($blockerCount) ?></div>
-            </a>
-            <a href="<?= Security::e(Helpers::url('/orders?stage=decide')) ?>" style="text-decoration:none; color:inherit; background:var(--review-bg); border:1px solid var(--review-border); border-radius:11px; padding:0.45rem 0.8rem;">
-                <div style="font-size:0.74rem; color:var(--review-text); font-weight:700;">محتاج قرارك</div>
-                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--review-text);"><?= Security::e($needDecisionCount) ?></div>
-            </a>
-            <a href="<?= Security::e(Helpers::url('/orders?stage=decide_ready')) ?>" style="text-decoration:none; color:inherit; background:var(--approved-bg); border:1px solid var(--approved-border); border-radius:11px; padding:0.45rem 0.8rem;">
-                <div style="font-size:0.74rem; color:var(--approved-text); font-weight:700;">جاهز للاعتماد</div>
-                <div class="num" style="font-size:1.05rem; font-weight:800; color:var(--approved-text);"><?= Security::e($readyCount) ?></div>
-            </a>
-            <div style="background:var(--surface-muted); border:1px dashed var(--border-strong); border-radius:11px; padding:0.45rem 0.8rem; display:flex; align-items:center;">
-                <span class="form-hint" style="margin:0;">تفصيل المراحل الـ 12 (العدد · المتأخر · القيمة بالملايين) يظهر تلقائياً فور توفر بيانات مراحل أولاب.</span>
-            </div>
-        <?php endif; ?>
-    </div>
-</section>
+
+<div class="today-title">
+    <h1><a href="<?= Security::e(Helpers::url('/orders?stage=decide')) ?>" class="num"><?= Security::e($needDecisionCount) ?></a> أمر محتاج قرارك</h1>
+    <span class="tt-part tt-red" title="أوامر عليها خطأ قاعدة واحد على الأقل بدرجة «خطأ» (مانع اعتماد) — من تنبيهات القواعد">· <a href="<?= Security::e(Helpers::url('/orders?stage=decide_red')) ?>"><strong class="num"><?= Security::e($blockerCount) ?></strong> فيها مانع حرج</a></span>
+    <span class="tt-part tt-ok" title="أوامر من غير أي خطأ قاعدة ولا بند مستخرج آلياً غير مؤكد، وعليها مقايسة — محسوبة لحظياً (غير «حالتها: جاهزة للاعتماد» اللي بتحطها خطوات الاعتماد)">· <a href="<?= Security::e(Helpers::url('/orders?stage=decide_ready')) ?>"><strong class="num"><?= Security::e($readyCount) ?></strong> بلا موانع</a></span>
+    <span class="tt-sub"><?= Security::e(Helpers::contractorName()) ?> · النظام يجهّز ويقترح ويشرح كل رقم — وأنت تؤكد وتعتمد.</span>
+</div>
+
+<nav class="stage-row" aria-label="مراحل الأوامر (فلاتر)">
+    <?php foreach ($pipelineStages as $sk => $st): ?>
+        <?php if ($sk === 'all') { continue; } // its count = the title; the «كل الأوامر» link is below ?>
+        <?php $cnt = (int)($st['count'] ?? 0); ?>
+        <a class="<?= $cnt === 0 ? 'is-zero' : '' ?>" href="<?= Security::e(Helpers::url((string)($st['url'] ?? '/orders?status=' . urlencode((string)$sk)))) ?>"
+           <?php if (!empty($st['value'])): ?>title="القيمة: <?= Security::e(number_format((float)$st['value'], 2)) ?> ر.س"<?php endif; ?>>
+            <span><?= Security::e($stageNames[$sk] ?? (string)($st['label'] ?? $sk)) ?></span>
+            <span class="num"><?= Security::e($cnt) ?></span>
+        </a>
+    <?php endforeach; ?>
+    <a href="<?= Security::e(Helpers::url('/orders')) ?>">كل الأوامر ←</a>
+</nav>
 
 <div class="today-search-bar">
-    <input type="search" id="today-filter-input" class="input" placeholder="ابحث فوراً برقم أمر العمل أو الموقع أو القاعدة... (Ctrl+K)" autocomplete="off">
-    <button type="button" class="btn btn-primary" style="min-height:44px;" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">
-        <?= Helpers::icon('intake') ?> <span>+ ارفع ملفات أمر عمل</span>
-    </button>
-    <a class="btn btn-secondary" style="min-height:44px;" href="<?= Security::e(Helpers::url('/orders')) ?>">كل الأوامر (<?= Security::e($totalOrders) ?>)</a>
+    <input type="search" id="today-filter-input" class="input" placeholder="ابحث برقم أمر العمل أو الموقع أو القاعدة... (Ctrl+K)" autocomplete="off">
+    <?php if (Auth::can('orders.edit')): ?>
+        <button type="button" class="btn btn-primary" style="min-height:42px;" onclick="document.getElementById('today-drop-modal').showModal()">
+            <?= Helpers::icon('intake') ?> <span>+ ارفع ملفات أمر عمل</span>
+        </button>
+    <?php endif; ?>
 </div>
 
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem; flex-wrap:wrap; gap:0.5rem;">
-    <h2 class="card-title" style="margin:0;">محتاج قرارك — مرتّب بالأولوية والأثر المالي<?php if (count($cards) < $needDecisionCount): ?> <span class="form-hint">(أعلى <span class="num"><?= Security::e(count($cards)) ?></span> من <span class="num"><?= Security::e($needDecisionCount) ?></span>)</span><?php endif; ?></h2>
-    <div style="display:flex; gap:0.4rem; flex-wrap:wrap; font-size:0.78rem;">
-        <span class="badge badge-error">أحمر: مانع</span>
-        <span class="badge badge-review">عنبر: تأكيد / اقتراح</span>
-        <span class="badge badge-ready">أزرق: مراجعة / ملفات</span>
-        <span class="badge badge-approved">أخضر: جاهز للاعتماد</span>
-    </div>
-</div>
+<h2 class="card-title" style="margin:0 0 0.55rem;">محتاج قرارك — مجمّع حسب نوع المانع<?php if (count($cards) < $needDecisionCount): ?> <span class="form-hint">(أعلى <span class="num"><?= Security::e(count($cards)) ?></span> أمر بالأولوية والأثر المالي — الباقي في الفلاتر فوق)</span><?php endif; ?></h2>
 
 <?php if ($cards === []): ?>
     <div class="card" style="text-align:center; padding:2.5rem 1.25rem;">
         <h3 style="margin:0 0 0.4rem; color:var(--brand);">✓ كل الأوامر النشطة مكتملة ومعتمدة!</h3>
-        <p class="form-hint" style="margin:0 0 1rem;">ارفع ملفات أمر عمل جديد (كروكي، صرفية SAP، ميزانية مواد) والنظام يبدأ على طول.</p>
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">+ ارفع ملفات أمر عمل</button>
+        <p class="form-hint" style="margin:0;">ارفع ملفات أمر عمل جديد (كروكي، صرفية SAP، ميزانية مواد) من الزرار فوق والنظام يبدأ على طول.</p>
     </div>
 <?php else: ?>
-    <div class="today-grid" id="today-cards-grid">
-        <?php foreach ($cards as $idx => $c): ?>
+    <div id="today-cards-grid">
+        <?php foreach ($blkGroups as $g): ?>
             <?php
-            $cid = (int)$c['id'];
-            $tone = (string)$c['tone'];
-            $searchBlob = strtolower((string)$c['wo_number'] . ' ' . (string)$c['wo_type'] . ' ' . (string)($c['location'] ?? '') . ' ' . (string)($c['top_rule'] ?? '') . ' ' . (string)$c['headline']);
+            $top = $g['top'];
+            $gBlob = strtolower($g['code'] . ' ' . $g['title']);
+            foreach ($g['orders'] as $c) {
+                $gBlob .= ' ' . strtolower((string)$c['wo_number'] . ' ' . (string)$c['wo_type'] . ' ' . (string)($c['location'] ?? ''));
+            }
             ?>
-            <article class="decision-card tone-<?= Security::e($tone) ?>" data-search="<?= Security::e($searchBlob) ?>">
-                <div class="dc-head">
-                    <div>
-                        <a href="<?= Security::e(Helpers::url('/orders/' . $cid . '?tab=' . $c['target_tab'])) ?>" style="font-size:1.08rem; font-weight:800; color:var(--text);">
-                            أمر <span class="num"><?= Security::e((string)$c['wo_number']) ?></span>
-                        </a>
-                        <div class="form-hint">
-                            نوع <span class="num"><?= Security::e((string)$c['wo_type']) ?></span>
-                            · <?= Security::e((string)($c['location'] ?: 'الموقع غير محدد')) ?>
-                        </div>
-                    </div>
-                    <span class="dc-pill"><?= Security::e((string)$c['tone_label']) ?></span>
+            <details class="blk-group tone-<?= Security::e($g['tone']) ?>" data-search="<?= Security::e($gBlob) ?>" data-head="<?= Security::e(strtolower($g['code'] . ' ' . $g['title'])) ?>">
+                <summary>
+                    <?php if ($g['code'] !== ''): ?><span class="blk-code"><?= Security::e($g['code']) ?></span><?php endif; ?>
+                    <span class="blk-title"><?= Security::e($g['title']) ?></span>
+                    <span class="blk-meta">· <strong class="num"><?= Security::e(count($g['orders'])) ?></strong> أمر
+                        <?php if ((float)$top['contractor_total'] > 0): ?>· أكبر أثر مالي: <span class="num"><?= Security::e((string)$top['wo_number']) ?></span> (<span class="num"><?= Security::e($fmtM((float)$top['contractor_total'])) ?></span>)<?php endif; ?></span>
+                </summary>
+                <div class="blk-body">
+                    <p class="blk-why"><?= Security::e($g['why']) ?></p>
+                    <table class="blk-table">
+                        <thead><tr><th>الأمر</th><th>القيمة (ر.س)</th><th>الجاهزية</th><th>السبب في الأمر ده</th><th></th></tr></thead>
+                        <tbody>
+                        <?php foreach ($g['orders'] as $c): ?>
+                            <?php $cid = (int)$c['id']; ?>
+                            <tr data-search="<?= Security::e(strtolower((string)$c['wo_number'] . ' ' . (string)$c['wo_type'] . ' ' . (string)($c['location'] ?? '') . ' ' . (string)($c['top_rule'] ?? ''))) ?>">
+                                <td><span class="num"><?= Security::e((string)$c['wo_number']) ?></span> <span class="form-hint">نوع <span class="num"><?= Security::e((string)$c['wo_type']) ?></span><?= !empty($c['location']) ? ' · ' . Security::e((string)$c['location']) : '' ?></span></td>
+                                <td class="num"><?= Security::e(number_format((float)$c['contractor_total'], 2)) ?></td>
+                                <td class="num"><?= Security::e((int)$c['readiness_score']) ?>%</td>
+                                <td class="form-hint"><?= Security::e((string)$c['why_text']) ?></td>
+                                <td><a href="<?= Security::e(Helpers::url('/orders/' . $cid . '?tab=' . $c['target_tab'])) ?>" title="<?= Security::e((string)$c['cta_label']) ?>">افتح ←</a></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
                 </div>
-
-                <div style="font-weight:700; font-size:0.94rem; color:var(--text);">
-                    <?= Security::e((string)$c['headline']) ?>
-                </div>
-
-                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.84rem; color:var(--text-soft);">
-                    <span>القيمة: <strong class="num" style="color:var(--text);"><?= Security::e(number_format((float)$c['contractor_total'], 2)) ?> ر.س</strong></span>
-                    <span>الجاهزية: <strong class="num"><?= Security::e((int)$c['readiness_score']) ?>%</strong></span>
-                </div>
-
-                <div id="why-box-<?= $idx ?>" class="dc-why">
-                    <strong style="display:block; margin-bottom:0.2rem; color:var(--text);">
-                        الدليل والقاعدة<?= !empty($c['top_rule']) ? ' (' . Security::e((string)$c['top_rule']) . ')' : '' ?>:
-                    </strong>
-                    <?= Security::e((string)$c['why_text']) ?>
-                </div>
-
-                <div class="dc-actions">
-                    <a class="btn btn-primary btn-sm" style="flex:1; justify-content:center;" href="<?= Security::e(Helpers::url('/orders/' . $cid . '?tab=' . $c['target_tab'])) ?>">
-                        <?= Security::e((string)$c['cta_label']) ?> ←
-                    </a>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('why-box-<?= $idx ?>').classList.toggle('is-open')">
-                        ليه؟
-                    </button>
-                </div>
-            </article>
+            </details>
         <?php endforeach; ?>
     </div>
 <?php endif; ?>
 
 <!-- اتعمل تلقائي (Collapsible Recent Automated Activity) -->
-<details class="card" style="margin-bottom:3.5rem;">
+<details class="card" style="margin-bottom:1.5rem;">
     <summary style="cursor:pointer; font-weight:700; display:flex; justify-content:space-between; align-items:center;">
         <span><?= Helpers::icon('audit') ?> اتعمل تلقائي وسجل آخر التحديثات (<span class="num"><?= Security::e(count($recentAuto)) ?></span>)</span>
         <span class="form-hint">اضغط للعرض / الإخفاء</span>
@@ -312,37 +190,13 @@ $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : 
     </div>
 </details>
 
-<!-- Floating Quick Intake CTA -->
 <?php if (Auth::can('orders.edit')): ?>
-    <button type="button" class="fab-drop" onclick="document.getElementById('today-drop-modal').classList.add('is-open')">
-        <?= Helpers::icon('intake') ?> <span>+ ارفع ملفات أمر عمل</span>
-    </button>
-
-    <div id="today-drop-modal" class="drop-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="drop-modal-title">
-        <div class="drop-modal">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
-                <h2 id="drop-modal-title" style="margin:0; font-size:1.15rem;">ارفع ملفات أمر العمل هنا</h2>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('today-drop-modal').classList.remove('is-open')">إغلاق</button>
+    <dialog id="today-drop-modal" class="drop-modal" aria-label="ارفع ملفات أمر العمل">
+            <div style="display:flex; justify-content:flex-end; margin-bottom:0.25rem;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('today-drop-modal').close()">إغلاق</button>
             </div>
-            <p class="form-hint" style="margin:0;">
-                ارفع ملفات أمر العمل دفعة واحدة (الأزبلت PDF · صرفية SAP · ميزانية المواد · تصاريح بلدي · شهادة المختبر) — يلتقط النظام رقم الأمر ويجهّز المسودة تلقائياً.
-            </p>
-            <form method="post" action="<?= Security::e(Helpers::url('/orders/intake')) ?>" enctype="multipart/form-data">
-                <?= Security::csrfField() ?>
-                <div class="drop-zone-box">
-                    <input type="file" name="intake_files[]" multiple required accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp" style="max-width:100%;">
-                    <div class="form-hint" style="margin-top:0.5rem;">يدعم PDF / Excel / CSV / صور المستودع</div>
-                </div>
-                <?php if (!empty($intakeNeedsNumber)): // 1.11: only when the last intake could not read the number ?>
-                <div class="form-group" style="margin-bottom:0.85rem;">
-                    <label class="form-label" for="modal-wo-no">رقم أمر العمل (لم يُلتقط من الملفات السابقة)</label>
-                    <input id="modal-wo-no" type="text" inputmode="numeric" name="manual_wo_number" class="input num" placeholder="مثال: 252065378" dir="ltr">
-                </div>
-                <?php endif; ?>
-                <button type="submit" class="btn btn-primary btn-block" style="min-height:44px;">ابدأ الاستخراج وتجهيز المسودة ⚡</button>
-            </form>
-        </div>
-    </div>
+            <?php require __DIR__ . '/../partials/intake_dropzone.php'; ?>
+    </dialog>
 <?php endif; ?>
 
 <script>
@@ -351,21 +205,21 @@ $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : 
     if (inp) {
         inp.addEventListener('input', function () {
             var q = inp.value.trim().toLowerCase();
-            var items = document.querySelectorAll('#today-cards-grid .decision-card');
-            items.forEach(function (el) {
-                var hay = el.getAttribute('data-search') || '';
-                el.style.display = (q === '' || hay.indexOf(q) !== -1) ? '' : 'none';
+            document.querySelectorAll('#today-cards-grid .blk-group').forEach(function (g) {
+                var hit = q === '' || (g.getAttribute('data-search') || '').indexOf(q) !== -1;
+                g.style.display = hit ? '' : 'none';
+                var headHit = q === '' || (g.getAttribute('data-head') || '').indexOf(q) !== -1;
+                g.querySelectorAll('tbody tr').forEach(function (tr) {
+                    tr.style.display = (headHit || (tr.getAttribute('data-search') || '').indexOf(q) !== -1) ? '' : 'none';
+                });
+                if (q !== '' && hit) g.open = true;
             });
         });
         document.addEventListener('keydown', function (e) {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
                 e.preventDefault();
                 inp.focus();
                 inp.select();
-            }
-            if (e.key === 'Escape') {
-                var m = document.getElementById('today-drop-modal');
-                if (m) m.classList.remove('is-open');
             }
         });
     }

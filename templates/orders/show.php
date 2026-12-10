@@ -45,10 +45,24 @@ require __DIR__ . '/partials/order_context.php'; // the shared view data (also u
 $hdrConsultant = \MiPro\WorkOrderRepository::consultantName($order);
 $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
 ?>
-<?php $shellCrumbs = [['سجل الأوامر', '/orders'], ['معالج إعداد المقايسة', '']]; // top bar: the number is only in the title below ?>
+<?php $shellCrumbs = [['سجل الأوامر', '/orders'], ['معالج إعداد المقايسة', '']]; $shellOrderId = (int)$order['id']; // top bar: the number is only in the title below ?>
 <header class="order-head" data-order-head>
     <div class="oh-row">
-        <h1 class="oh-title"><span class="oh-pill num" title="رقم أمر العمل"><?= Security::e((string)$order['wo_number']) ?></span><span class="oh-kind">أمر العمل</span></h1>
+        <h1 class="oh-title"><span class="oh-pill num" title="رقم أمر العمل"><?= Security::e((string)$order['wo_number']) ?></span><span class="oh-kind">أمر العمل</span><button type="button" class="oh-star<?= !empty($order['is_starred']) ? ' is-starred' : '' ?>" data-star-wo="<?= Security::e((int)$order['id']) ?>" title="تثبيت في المفضلة (★ في سجل الأوامر)" aria-label="تثبيت في المفضلة">★</button></h1>
+        <script>
+        (function () {
+            var b = document.currentScript.previousElementSibling.querySelector('[data-star-wo]');
+            if (!b) return;
+            b.addEventListener('click', function () {
+                var fd = new FormData();
+                fd.append('_csrf_token', <?= json_encode(Security::csrfToken()) ?>);
+                fetch(<?= json_encode(Helpers::url('/orders/' . (int)$order['id'] . '/star')) ?>, { method: 'POST', body: fd, credentials: 'same-origin' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (j) { if (j && j.ok) b.classList.toggle('is-starred', j.is_starred === 1); })
+                    .catch(function () {});
+            });
+        })();
+        </script>
         <span class="oh-meta">
             النوع <span class="code"><?= Security::e((string)$order['wo_type']) ?></span>
             <?php if (!empty($order['location'])): ?> — <?= Security::e((string)$order['location']) ?><?php endif; ?>
