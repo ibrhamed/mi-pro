@@ -12865,6 +12865,43 @@ assertTrue(str_contains($b29RvTpl, 'approvalBlockers($warnings, $boqItems, $site
     && !str_contains($b29RvTpl, 'TODO batch 29'),
     'B29-11 (M3): review tab — «أكّد N سطر بمصدر» + rule / no-source lines listed, no site questions and «مستني المستندات» on an order with no document, D-03 → documents, V-25 decision only with approval rights, blockers with the document count');
 
+// B1c (board 1c, coordinator 2026-12-10): «الباقي: لا» shows from 2 questions it would close (was > 3 — the 802 orders carry
+// exactly 2, Q-06 + Q-14); the button and bulkAnswerNo share SiteQuestionService::bulkNoTargets; a source-suggested question
+// (tier A/B with qty) stays out of «لا»
+$b1cQs = [
+    ['q_id' => 'Q-06', 'answered' => false, 'allows_no' => true, 'suggested_tier' => null, 'suggested_qty' => null],
+    ['q_id' => 'Q-14', 'answered' => false, 'allows_no' => true, 'suggested_tier' => 'C', 'suggested_qty' => 2],
+    ['q_id' => 'Q-A', 'answered' => false, 'allows_no' => true, 'suggested_tier' => 'A', 'suggested_qty' => 5],
+    ['q_id' => 'Q-X', 'answered' => false, 'allows_no' => false, 'suggested_tier' => null, 'suggested_qty' => null],
+    ['q_id' => 'Q-D', 'answered' => true, 'allows_no' => true, 'suggested_tier' => null, 'suggested_qty' => null],
+];
+assertTrue(SiteQuestionService::BULK_NO_MIN === 2 && array_column(SiteQuestionService::bulkNoTargets($b1cQs), 'q_id') === ['Q-06', 'Q-14']
+    && array_column(SiteQuestionService::bulkNoTargets($b1cQs, false), 'q_id') === ['Q-06', 'Q-14', 'Q-A']
+    && str_contains($b29RvTpl, 'count(\MiPro\SiteQuestionService::bulkNoTargets($blockingUnansweredQs)) >= \MiPro\SiteQuestionService::BULK_NO_MIN')
+    && !str_contains($b29RvTpl, 'count($openManualQs) > 3'),
+    'B1c: «الباقي: لا» = bulkNoTargets (unanswered, allows «لا», no A/B suggestion) and shows from BULK_NO_MIN = 2');
+$b1cSvc = new SiteQuestionService($pdo, $b29Cat, $b29Boq, new AuditLogger($pdo));
+$b1cWo = 0;
+foreach ($pdo->query("SELECT id FROM work_orders WHERE deleted_at IS NULL AND status <> 'approved' AND wo_type LIKE '%802%' ORDER BY id LIMIT 20")->fetchAll(PDO::FETCH_COLUMN) as $b1cId) {
+    if (count(SiteQuestionService::bulkNoTargets(SiteQuestionService::gateOpenQuestions($b1cSvc->listForOrderId((int)$b1cId)))) === 2) {
+        $b1cWo = (int)$b1cId;
+        break;
+    }
+}
+if ($b1cWo === 0) {
+    echo "NOTE [Suite B1c]: no open 802 order with exactly 2 «لا» questions in this DB — B1c data check skipped.\n";
+} else {
+    $b1cUser = (int)$pdo->query('SELECT MIN(id) FROM users')->fetchColumn();
+    $pdo->beginTransaction();
+    $b1cClosed = $b1cSvc->bulkAnswerNo($b1cWo, $b1cUser, 'admin', true, true);
+    $b1cLeft = count(SiteQuestionService::bulkNoTargets(SiteQuestionService::gateOpenQuestions($b1cSvc->listForOrderId($b1cWo))));
+    $b1cHidden = count(SiteQuestionService::bulkNoTargets($b1cSvc->listForOrderId($b1cWo)));
+    $pdo->rollBack();
+    $b1cIdx = (string)file_get_contents($root . '/public/index.php');
+    assertTrue($b1cClosed === 2 && $b1cLeft === 0 && str_contains($b1cIdx, 'bulkAnswerNo($orderId, (int)$currentUser[\'id\'], Auth::role(), $onlyNoSugg, true)'),
+        'B1c: «الباقي: لا» on 802 order #' . $b1cWo . ' (2 manual questions — the button shows) closes both and only them (closed=' . $b1cClosed . ', left=' . $b1cLeft . ', hidden non-blocking kept open=' . $b1cHidden . ', rolled back)');
+}
+
 // B29-8: the auto-source confirm (G-01) + review M3 — the document's doc_type decides its kind, the quantity is the one its
 // own reading recorded (never the «= n» of the ref), the contractor's submitted statement is never a source
 $b29Doc = 'كروكي_252000000.pdf';

@@ -710,21 +710,37 @@ final class SiteQuestionService
     /**
      * Bulk action 2 (§5): «كل ما ليس له كمية مقترحة: لا» (or all remaining unanswered questions).
      */
-    public function bulkAnswerNo(int $workOrderId, int $userId, string $actorRole, bool $onlyWithoutSuggestion = true): int
+    public function bulkAnswerNo(int $workOrderId, int $userId, string $actorRole, bool $onlyWithoutSuggestion = true, bool $gateOnly = false): int
     {
+        // board 1c: the review-tab button passes $gateOnly = true — it closes exactly the questions it shows and counts
+        // (gateOpenQuestions), never a hidden non-blocking one (#50: 2 shown, 12 closed before)
         $questions = $this->listForOrderId($workOrderId);
         $count = 0;
-        foreach ($questions as $q) {
-            if ($q['answered'] || !$q['allows_no']) {
-                continue;
-            }
-            $hasStrongSuggestion = in_array($q['suggested_tier'], ['A', 'B'], true) && $q['suggested_qty'] !== null && (float)$q['suggested_qty'] > 0;
-            if ($onlyWithoutSuggestion && $hasStrongSuggestion) {
-                continue;
-            }
+        foreach (self::bulkNoTargets($gateOnly ? self::gateOpenQuestions($questions) : $questions, $onlyWithoutSuggestion) as $q) {
             $this->saveAnswer($workOrderId, (string)$q['q_id'], (string)$q['item_code'], 'no', 0.0, $userId, $actorRole);
             $count++;
         }
         return $count;
+    }
+
+    /** Board 1c: «الباقي: لا» shows from this many questions it would close (the 802 orders carry 2: Q-06 + Q-14). */
+    public const BULK_NO_MIN = 2;
+
+    /**
+     * The questions «الباقي: لا» closes — ONE definition for the button (review tab) and bulkAnswerNo: unanswered, allowing
+     * «لا», and (by default) without a source-suggested quantity (tier A/B with qty > 0 stays for «اقبل»).
+     *
+     * @param array<int,array<string,mixed>> $questions
+     * @return array<int,array<string,mixed>>
+     */
+    public static function bulkNoTargets(array $questions, bool $onlyWithoutSuggestion = true): array
+    {
+        return array_values(array_filter($questions, static function (array $q) use ($onlyWithoutSuggestion): bool {
+            if (!empty($q['answered']) || !(bool)($q['allows_no'] ?? true)) {
+                return false;
+            }
+            $hasStrongSuggestion = in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) && (float)($q['suggested_qty'] ?? 0) > 0;
+            return !($onlyWithoutSuggestion && $hasStrongSuggestion);
+        }));
     }
 }

@@ -277,7 +277,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <button type="submit" class="btn btn-primary btn-sm">اقبل <?= Security::e(count($autoSuggestedQs)) ?> إجابة من المخطط/SAP</button>
                                 </form>
                             <?php endif; ?>
-                            <?php if (count($openManualQs) > 3 && Auth::can('orders.edit')): ?>
+                            <?php if (count(\MiPro\SiteQuestionService::bulkNoTargets($blockingUnansweredQs)) >= \MiPro\SiteQuestionService::BULK_NO_MIN && Auth::can('orders.edit')): // board 1c ?>
                                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/bulk-no')) ?>" style="margin:0;">
                                     <?= Security::csrfField() ?>
                                     <button type="submit" class="btn btn-secondary btn-sm">الباقي: لا</button>

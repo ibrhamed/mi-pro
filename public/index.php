@@ -2998,7 +2998,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/site-questions/bulk-no$
     $onlyNoSugg = ((string)($_POST['all_remaining'] ?? '0') !== '1');
     try {
         $cnt = $guardedBoqAction('site-questions.bulk-no', $orderId, '/orders/' . $orderId . '?tab=review',
-            static fn() => $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg),
+            static fn() => $siteQService->bulkAnswerNo($orderId, (int)$currentUser['id'], Auth::role(), $onlyNoSugg, true),
             ['on_noop' => static function () use ($orderId): void {
                 Security::flash('success', 'تم تسجيل «لا» لعدد 0 سؤال موقع بلا كمية مقترحة.');
                 Helpers::redirect('/orders/' . $orderId . '?tab=review');
