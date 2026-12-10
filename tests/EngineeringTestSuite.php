@@ -12472,11 +12472,19 @@ foreach (['wo_versions' => "INSERT INTO wo_versions (work_order_id, version_no, 
     $b27bLock[$b27bT] = [$b27bLr['code'], str_contains((string)hReq($baseUrl . '/orders/' . $b27bW10 . '?tab=documents', $b27bCkH)['body'], 'الأمر معتمد أو اتسلّم'), $b27bLen($b27bW10)];
 }
 $b27bH['locked'] = $b27bLock;
+// m50 (#74): an order with detailed segments / the owner's table whose drawing reads NO lengths still gets the reasoned
+// refusal as info (checked before «لم تُوجد أطوال»)
+$b27bD6 = $b27bDoc($b27bW6, 'L.T-2026555277 empty.pdf');
+$b27bOcr->execute([':wo' => $b27bW6, ':d' => $b27bD6, ':t' => "مخطط من غير أطوال"]);
+$b27bDr = hReq($b27bRt($b27bW6, $b27bD6), $b27bCkH, ['_csrf_token' => $b27bCsrf($b27bW6)]);
+$b27bDf = (string)hReq($baseUrl . '/orders/' . $b27bW6 . '?tab=quantities', $b27bCkH)['body'];
+$b27bH['detailedNoLengths'] = [$b27bDr['code'], preg_match('/class="alert alert-info"[^>]*>\s*الأمر عليه 1 صف حفر من جدول المالك/u', $b27bDf) === 1, str_contains($b27bDf, 'لم تُوجد أطوال حفريات كروكي')];
 assertTrue($b27bH['screen'] === [200, true, true, true, true] && $b27bH['lenScreen'] === 34.0
     && $b27bH['note'] === [302, 34.0] && $b27bH['noteFlash']
     && $b27bH['noLengths'][0] === 302 && $b27bH['noLengths'][1] && $b27bH['noLengths'][2] === 34.0
-    && $b27bLock['wo_versions'] === [302, true, 0.0] && $b27bLock['wo_financial_lifecycle'] === [302, true, 0.0],
-    'B27-14b (HTTP route): the choice screen «الموجود 34 م · المخطط الجديد 33 م» + «منها 1 صف مدخل يدوي أو مستبعد من الحساب», nothing written; «إضافة مسار جديد» with an empty name refused by the route; a drawing with no lengths = «لم تُوجد أطوال»; an order with a version / a certified lifecycle refused («الأمر معتمد أو اتسلّم») ('
+    && $b27bLock['wo_versions'] === [302, true, 0.0] && $b27bLock['wo_financial_lifecycle'] === [302, true, 0.0]
+    && $b27bH['detailedNoLengths'] === [302, true, false],
+    'B27-14b (HTTP route): the choice screen «الموجود 34 م · المخطط الجديد 33 م» + «منها 1 صف مدخل يدوي أو مستبعد من الحساب», nothing written; «إضافة مسار جديد» with an empty name refused by the route; a drawing with no lengths = «لم تُوجد أطوال»; an order with a version / a certified lifecycle refused («الأمر معتمد أو اتسلّم»); a detailed order whose drawing reads no lengths = the owner-table refusal as info, not «لم تُوجد أطوال» (m50 #74) ('
     . json_encode($b27bH, JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-10 (M-2 + M-3): the drawing table blocks (V-23 error) only when it is the saved reading of the order's ONE active

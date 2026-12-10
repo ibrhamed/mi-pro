@@ -3735,6 +3735,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
             OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId));
         // batch 27b (coordinator 2026-12-10, «the user decides»): an order that already has trench rows never takes the
         // drawing's rows on its own — the choice screen first («استبدال» / «إضافة مسار جديد» with the route's name)
+        // an order with detailed drawing segments / the owner's table refuses ANY push first — the reasoned refusal as info,
+        // whatever this drawing reads (m50: on 74 the «no lengths» message of L1 below had taken its place)
+        $moveDetailed = $trenchCalc->detailedSegmentCount($orderId);
+        if ($moveDetailed > 0) {
+            Security::flash('info', TrenchCalcEngine::detailedSegmentsRefusal($moveDetailed, $trenchCalc->ownerDocSegmentCount($orderId)));
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
+        }
         if ($suggested['rows'] === []) {   // review L1 of 0f3f2b89: a drawing with no lengths = that message, never the choice
             Security::flash('info', 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.');
             Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
@@ -3743,8 +3750,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         $moveNote = TrenchCalcEngine::cleanRouteNote((string)($_POST['route_note'] ?? ''));   // one line, ≤ 120 (L3)
         $moveDocName = (string)($ocrRow['original_name'] ?? '');
         $moveSummary = $trenchCalc->moveSummary($orderId, $suggested['rows'], $docId);
-        // (an order with detailed drawing segments / the owner's table refuses any push: no choice screen, the reasoned refusal)
-        if ($moveSummary['existing_rows'] > 0 && $trenchCalc->detailedSegmentCount($orderId) === 0) {
+        if ($moveSummary['existing_rows'] > 0) {
             if ($moveChoice === '') {
                 $renderPage('orders/trench_move_choice', [
                     'pageTitle' => 'نقل أطوال المخطط', 'order' => $order, 'orderId' => $orderId, 'route' => $routePath,
