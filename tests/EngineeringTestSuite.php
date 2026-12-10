@@ -10789,7 +10789,11 @@ if ($b21Boxes) {
         && !str_contains($b21NoteMoved, '[المرجع:') && str_ends_with($b21NoteMoved, ' (الكمية اتغيرت بعد المرجع: كانت 8.288)'),
         'B21-5 (review M-1): a recalculation that keeps 301010304 = 8.288 keeps its citation; a second box (301010304 → 16.576) drops it and the note says «(الكمية اتغيرت بعد المرجع: كانت 8.288)» (' . json_encode([mb_substr($b21NoteSame, -60), mb_substr($b21NoteMoved, -60)], JSON_UNESCAPED_UNICODE) . ')');
     // review L-12: another order's box id (IDOR), an approved order, a user without orders.edit — all refused, nothing written
-    $b21Other = (int)$pdo->query("SELECT id FROM wo_trench_boxes WHERE work_order_id <> {$b21Wo} ORDER BY id LIMIT 1")->fetchColumn();
+    // the other order and its box are this test's own fixture (a DB without 074 has no box on any other order), dropped below
+    $b21FxNo = '2026772102';
+    $pdo->prepare('DELETE FROM work_orders WHERE wo_number = :n')->execute([':n' => $b21FxNo]);
+    $b21FxWo = $abWoRepo->create(['wo_number' => $b21FxNo, 'wo_type' => '802', 'contract_no' => '4400014765', 'location' => 'اختبار مربع اللحام — أمر تاني'], $abAdminId);
+    $b21Other = $b21TE->addTrenchBox($b21FxWo, ['source_ref' => 'owner_doc:b21 fixture other order box'] + $b21Fields);
     $b21OtherRow = $b21Other > 0 ? $pdo->query("SELECT * FROM wo_trench_boxes WHERE id = {$b21Other}")->fetch(PDO::FETCH_ASSOC) : null;
     $b21Idor1 = $b21Post(['op' => 'edit', 'box_id' => (string)$b21Other, 'source_ref' => 'owner_doc:b21 idor'] + ['box_type' => 'HT'] + $b21Fields);
     $b21Idor2 = $b21Post(['op' => 'archive', 'box_id' => (string)$b21Other, 'reason' => 'b21 idor']);
@@ -10810,7 +10814,9 @@ if ($b21Boxes) {
     $b21View = hReq($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21VCk, ['_csrf_token' => $b21VMc[1] ?? '', 'op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 4'] + $b21Fields);
     $pdo->prepare("DELETE FROM users WHERE username = 'qa_b21_viewer_tmp'")->execute();
     @unlink($b21VCk);
-    assertTrue($b21Other > 0 && $b21Idor1['code'] === 302 && $b21Idor2['code'] === 302 && $b21OtherAfter == $b21OtherRow && $b21Appr['code'] === 302 && $b21ApprCnt === 2
+    $b21FxLeft = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_boxes WHERE work_order_id = {$b21FxWo}")->fetchColumn();
+    $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $b21FxWo]); // the fixture order (its box goes with it, FK cascade)
+    assertTrue($b21Other > 0 && $b21FxLeft === 1 && $b21Idor1['code'] === 302 && $b21Idor2['code'] === 302 && $b21OtherAfter == $b21OtherRow && $b21Appr['code'] === 302 && $b21ApprCnt === 2
         && $b21View['code'] === 403 && !str_contains($b21VPg['body'], 'name="op" value="archive"') && $b21Cnt() === 2,
         'B21-5 (review L-12): editing / archiving another order\'s box id through this order is refused (that box unchanged); an approved order refuses a new box; a viewer (no orders.edit) gets 403 and no box forms (' . json_encode([$b21Other, $b21Idor1['code'], $b21Idor2['code'], $b21Appr['code'], $b21ApprCnt, $b21View['code']]) . ')');
     $b21Arch2 = $b21Post(['op' => 'archive', 'box_id' => (string)$pdo->query("SELECT id FROM wo_trench_boxes WHERE work_order_id = {$b21Wo} AND source_ref = 'owner_doc:b21 p1 box 2'")->fetchColumn(), 'reason' => 'اختبار b21 مربع 2']);
