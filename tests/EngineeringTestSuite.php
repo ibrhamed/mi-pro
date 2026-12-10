@@ -1906,7 +1906,7 @@ $aiBRow = $pdo->query("SELECT * FROM wo_trench_rows WHERE work_order_id = 172 AN
 $aiARow = reset($aiTierA);
 $aiBAdd = TrenchCalcEngine::accumulate([array_merge($aiBRow, ['calc_excluded' => 0])], 2026);
 $aiCk = $ahLogin('admin', 'admin123');
-$aiPage = hReq($baseUrl . '/orders/172?tab=quantities', $aiCk);
+$aiPage = hReq($baseUrl . '/orders/172?tab=quantities&edit=1', $aiCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 assertTrue($aiPage['code'] === 200 && str_contains($aiPage['body'], 'A «جاهز»') && str_contains($aiPage['body'], 'B «بضغطة»') && str_contains($aiPage['body'], 'مراجعة مقاطع الكروكي rev 2455')
     && str_contains($aiPage['body'], '/orders/172/trench/' . (int)$aiBRow['id'] . '/include') && !str_contains($aiPage['body'], '/orders/172/trench/' . (int)$aiARow['id'] . '/include')
     && str_contains($aiPage['body'], 'مش داخل في الحساب') && preg_match('/HORUS|حورس/iu', $aiPage['body']) === 0
@@ -2245,7 +2245,7 @@ assertTrue(\MiPro\HorusReviewImporter::excludedReason(['notes' => 'x — مكر�
     && \MiPro\HorusReviewImporter::excludedReason(['notes' => '']) === 'اتشال من الحساب',
     'LOW 6: excludedReason names duplicate group + status, with a neutral fallback');
 $akCk = $ahLogin('admin', 'admin123');
-$akQ172 = hReq($baseUrl . '/orders/172?tab=quantities', $akCk);
+$akQ172 = hReq($baseUrl . '/orders/172?tab=quantities&edit=1', $akCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 assertTrue($akQ172['code'] === 200 && str_contains($akQ172['body'], 'مش داخل في الحساب</strong> (مقطع مكرر (مجموعة'),
     'LOW 6: the quantities tab of 172 shows the real reason of each excluded B row (duplicate group)');
 
@@ -4006,7 +4006,7 @@ $a2Py = 'import sys; sys.path.insert(0, sys.argv[1]); import read_drawing as r; 
 $a2Out = [];
 exec(escapeshellarg((string)\MiPro\DrawingReader::pythonPath()) . ' -I -B -c ' . escapeshellarg($a2Py) . ' ' . escapeshellarg($root . '/tools/drawing_reader'), $a2Out);
 assertTrue(trim(implode('', $a2Out)) === 'unclear 203.0 blank', 'table cells: [500, 500] unclear, [203, 196, 7] = 203, empty = blank (' . implode(' ', $a2Out) . ')');
-$a2Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck);
+$a2Page = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 assertTrue($a2Page['code'] === 200 && str_contains($a2Page['body'], 'id="drawing-compare-table"') && str_contains($a2Page['body'], 'data-compare-key="cable_300"')
     && str_contains($a2Page['body'], '/orders/172/drawing/read'),
     'quantities tab of 172 shows the comparison with the table rows and the read button');
@@ -4159,7 +4159,7 @@ assertTrue($p6Ok['code'] === 200 && ($p6OkJ['ok'] ?? false) === true && ($p6OkJ[
     && $p6Stale['code'] === 409 && $p6Over['code'] === 422 && $p6Bad['code'] === 422 && $p6UnreadR['code'] === 422
     && $p6Other['code'] === 422 && str_contains($p6Other['body'], 'مش موجود على الأمر ده') && $p6BadCsrf['code'] === 403,
     'P6a links: 2 segments linked (version 2); a stale version 409; 2 cables of a 1-cable route 422; a segment not in the reading / with no cable count read 422; the route under order 16 422; bad CSRF 403 (' . json_encode([$p6Ok['code'], $p6Stale['code'], $p6Over['code'], $p6Bad['code'], $p6UnreadR['code'], $p6Other['code'], $p6BadCsrf['code'], count($p6Unread), $p6OkJ]) . ')');
-$p6Page = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+$p6Page = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck, null, [], 60); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 assertTrue($p6Page['code'] === 200 && str_contains($p6Page['body'], 'id="network-feeders-table"') && str_contains($p6Page['body'], 'data-feeder="' . (int)($p6Row['id'] ?? 0) . '"')
     && str_contains($p6Page['body'], 'data-link-route="' . (int)($p6Row['id'] ?? 0) . '"') && str_contains($p6Page['body'], 'مربوط (2 مقطع)'),
     'P6a: the quantities tab lists the saved route as linked (2 segments) with its «اربط مقاطع» button');
@@ -4185,7 +4185,7 @@ assertTrue($p6SlotWhy !== '' && str_contains($p6SlotWhy, 'قراءة أقدم') 
 $p6Gone = $p6Moved;
 $p6Gone['id'] = 'r9999';
 $p6GoneRow = (new \MiPro\NetworkRepository($pdo))->saveRoute(172, $p6Sha, $p6Gone, 1, null);
-$p6GonePage = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+$p6GonePage = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck, null, [], 60); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 (new \MiPro\NetworkRepository($pdo))->archiveRoute(172, (int)($p6GoneRow['id'] ?? 0), 1, null, 'اختبار');
 assertTrue(($p6GoneRow['route_key'] ?? '') === \MiPro\FeederLinks::routeKey($p6Gone) && str_contains($p6GonePage['body'], 'data-feeder="' . (int)($p6GoneRow['id'] ?? 0) . '"')
     && str_contains($p6GonePage['body'], 'اتحفظ من قراءة أقدم للمخطط'),
@@ -4296,7 +4296,7 @@ $p6bYes = hReq($baseUrl . '/orders/172/network/devices', $a2Ck, ['_csrf_token' =
 $p6bSt = $pdo->prepare('SELECT * FROM wo_network_nodes WHERE work_order_id = 172 AND document_sha = ? AND name = ? AND archived_at IS NULL');
 $p6bSt->execute([$p6Sha, 'S-TEST']);
 $p6bRow = $p6bSt->fetch(PDO::FETCH_ASSOC) ?: [];
-$p6bPage = hReq($baseUrl . '/orders/172?tab=quantities', $a2Ck, null, [], 60);
+$p6bPage = hReq($baseUrl . '/orders/172?tab=compare', $a2Ck, null, [], 60); // @@REDESIGN-2026-12-10: drawing ↔ BOQ panels = sub-tab «المطابقة الثلاثية» (?tab=compare) @@REDESIGN-END
 $p6bGone = hReq($baseUrl . '/orders/172/network/devices/' . (int)($p6bRow['id'] ?? 0) . '/archive', $a2Ck, ['_csrf_token' => $p6Tok(), 'version' => '1'], [], 60);
 $p6bSt->execute([$p6Sha, 'S-TEST']);
 assertTrue($p6bNo['code'] === 302 && $p6bAfterNo === $p6bBefore && $p6bYes['code'] === 302 && ($p6bRow['basis'] ?? '') === 'user_entered'
@@ -9994,7 +9994,7 @@ $b2nGroupsEff = \MiPro\TrenchCalcEngine::formRows($b2nTr, true);
 $b2nGroupsPrint = \MiPro\TrenchCalcEngine::formRows($b2nTr);
 $b2nTotEff = \MiPro\TrenchCalcEngine::formTotals($b2nGroupsEff);
 $b2nTotPrint = \MiPro\TrenchCalcEngine::formTotals($b2nGroupsPrint);
-$b2nQty = hReq($baseUrl . '/orders/172?tab=quantities', $b2nCk['b2n_eng'], null, [], 60)['body'];
+$b2nQty = hReq($baseUrl . '/orders/172?tab=quantities&edit=1', $b2nCk['b2n_eng'], null, [], 60)['body']; // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 assertTrue(count($b2nGroupsEff) > 0
     && $b2nTotEff === ['length_m' => (float)array_sum(array_column($b2nGroupsEff, 'length_m')), 'segments' => (int)array_sum(array_column($b2nGroupsEff, 'segments')), 'rows' => count($b2nGroupsEff)]
     && $b2nTotPrint['length_m'] === (float)array_sum(array_column($b2nGroupsPrint, 'length_m'))
@@ -10567,7 +10567,7 @@ $phCk = tempnam(sys_get_temp_dir(), 'phCk_');
 $phLg = hReq($baseUrl . '/login', $phCk);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phLg['body'], $phLm);
 hReq($baseUrl . '/login', $phCk, ['_csrf_token' => $phLm[1] ?? '', 'username' => 'admin', 'password' => 'admin123']);
-$phPage = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phPage = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phPage['body'], $phMc);
 $phA = $phIds[0] ?? 0;
 $phB = $phIds[1] ?? 0;
@@ -10585,11 +10585,11 @@ $phD18After = $phD18();
 assertTrue($phSave['code'] === 302 && !TrenchCalcEngine::streetClassPending($phRowA) && TrenchCalcEngine::streetClassSource($phRowA) === 'user'
     && $phMill() === ['306010004' => 60.0] && !str_contains($phD18After, 'صف ' . $phA) && str_contains($phD18After, 'صف ' . $phB),
     'P1E-H: choosing «رئيسي / فرعي» on the pending segment through POST /trench/save clears the mark (class source = user), writes R-07 306010004 = (1 − 0.4) × 100 = 60 and clears D-18 for that segment only (' . json_encode([$phSave['code'], $phMill(), mb_substr($phD18After, 0, 120)], JSON_UNESCAPED_UNICODE) . ')');
-$phPage2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phPage2 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $phPage2['body'], $phMc2);
 $phSave2 = hReqConfirm($baseUrl . '/orders/' . $phWo . '/trench/save', $phCk, ['_csrf_token' => $phMc2[1] ?? '', 'complete' => '1',
     'rows' => ['s' . $phB => ['ids' => (string)$phB, 'street_layer' => 'إسفلتي مصان', 'was_street_layer' => '']]]);
-$phPage3 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities', $phCk);
+$phPage3 = hReq($baseUrl . '/orders/' . $phWo . '?tab=quantities&edit=1', $phCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
 $phRowB = array_column($phTE->listTrenchRows($phWo), null, 'id')[$phB] ?? [];
 assertTrue(TrenchCalcEngine::streetClassPending($phRowB) && (float)$phRowB['protected_width'] === 0.0 && $phMill() === ['306010004' => 60.0]
     && str_contains($phPage3['body'], 'محتاج عرض الشارع المصان') && str_contains($phD18(), 'صف ' . $phB),
@@ -10878,7 +10878,7 @@ if ($b21Boxes) {
     $b21Add = $b21Post(['op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 1'] + $b21Fields);
     $b21Bx = $pdo->query("SELECT * FROM wo_trench_boxes WHERE work_order_id = {$b21Wo}")->fetch(PDO::FETCH_ASSOC) ?: [];
     $b21Q1 = $b21Qty();
-    $b21Page = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21Ck);
+    $b21Page = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities&edit=1', $b21Ck); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
     assertTrue($b21Add['code'] === 302 && $b21Cnt() === 1 && ($b21Bx['soil_type'] ?? '') === 'عاديه' && ($b21Bx['source_ref'] ?? '') === 'owner_doc:b21 p1 box 1'
         && ($b21Q1['301010304'] ?? null) === 8.288 && abs(($b21Q1['306010001'] ?? 0) - ($b21Q0['306010001'] ?? 0) - 12.75) < 0.0005
         && str_contains($b21Page['body'], 'class="tf-box-row"') && str_contains($b21Page['body'], 'owner_doc:b21 p1 box 1') && str_contains($b21Page['body'], 'name="op" value="archive"'),
@@ -10916,7 +10916,7 @@ if ($b21Boxes) {
     $b21VLg = hReq($baseUrl . '/login', $b21VCk);
     preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $b21VLg['body'], $b21VLm);
     hReq($baseUrl . '/login', $b21VCk, ['_csrf_token' => $b21VLm[1] ?? '', 'username' => 'qa_b21_viewer_tmp', 'password' => 'ViewPass123!']);
-    $b21VPg = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities', $b21VCk);
+    $b21VPg = hReq($baseUrl . '/orders/' . $b21Wo . '?tab=quantities&edit=1', $b21VCk); // @@REDESIGN-2026-12-10: the editable grid opens on «✎ تعديل الجدول» (&edit=1) @@REDESIGN-END
     preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $b21VPg['body'], $b21VMc);
     $b21View = hReq($baseUrl . '/orders/' . $b21Wo . '/trench/box', $b21VCk, ['_csrf_token' => $b21VMc[1] ?? '', 'op' => 'add', 'source_ref' => 'owner_doc:b21 p1 box 4'] + $b21Fields);
     $pdo->prepare("DELETE FROM users WHERE username = 'qa_b21_viewer_tmp'")->execute();

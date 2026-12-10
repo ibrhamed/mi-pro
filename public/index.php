@@ -1945,7 +1945,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $route
     $readResult = (new DrawingReader($docRepo, $rootDir))->read($order);
     $auditLogger->log($orderId, 'drawing.read', $currentUser['id'], Auth::role(), null, ['ok' => $readResult['ok']], $readResult['message']);
     Security::flash($readResult['ok'] ? 'success' : 'error', $readResult['message']);
-    Helpers::redirect('/orders/' . $orderId . '?tab=quantities#drawing-compare');
+    Helpers::redirect('/orders/' . $orderId . '?tab=compare#drawing-compare');
 }
 
 // HORUS port P6a (docs/horus_asbuilt_port_spec_2026-12-09.md §2.4): a person's feeder routes and the segments they pass
@@ -1956,7 +1956,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/drawing/read$#', $route
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9]+)/(archive|links))?$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $netBack = '/orders/' . $orderId . '?tab=quantities#network-feeders';
+    $netBack = '/orders/' . $orderId . '?tab=compare#network-feeders';
     $netJson = ($m[3] ?? '') === 'links';
     $netFail = static function (string $msg, int $code = 422) use ($netJson, $netBack): never {
         if ($netJson) {
@@ -2052,7 +2052,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/carry-over$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $coBack = '/orders/' . $orderId . '?tab=quantities#network-carry';
+    $coBack = '/orders/' . $orderId . '?tab=compare#network-carry';
     $coToken = is_string($_POST['_csrf_token'] ?? null) ? $_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($coToken)) {
         Security::flash('error', 'انتهت صلاحية رمز الحماية (CSRF). حدّث الصفحة وجرّب تاني.');
@@ -2090,7 +2090,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/carry-over$#', 
 if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/(devices|connections)(?:/([0-9]+)/archive)?$#', $routePath, $m)) {
     Auth::requirePermission('orders.edit');
     $orderId = (int)$m[1];
-    $eqBack = '/orders/' . $orderId . '?tab=quantities#network-devices';
+    $eqBack = '/orders/' . $orderId . '?tab=compare#network-devices';
     $eqPost = static fn(string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
     $eqFail = static function (string $msg) use ($eqBack): never {
         Security::flash('error', $msg);
