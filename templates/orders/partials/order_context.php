@@ -68,10 +68,11 @@ require __DIR__ . '/frame_checks.php';
 // tabs follow the work order (owner 2026-12-08): sources → quantities → statements → exceptions → the output forms
 $missing155 = count(array_filter($pre155Audit ?? [], static fn(array $c): bool => !empty($c['applicable']) && empty($c['ready'])));
 // AG-5: ONE blocker count for every screen of the order (tab badge, alerts card, readiness box, frame footer, status label)
-$blockerCount    = RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, is_array($frameChecks ?? null) ? $frameChecks : null);
+$blockerCount    = RulesEngine::approvalBlockers($warnings, $boqItems, $siteQuestionsCatalog, is_array($frameChecks ?? null) ? $frameChecks : null, count($documents ?? []));
 $approveBlockers = $blockerCount['total'];
 $statusBlockers  = $isLocked ? null : $approveBlockers; // read by the frame header too
-$statusMeta      = Helpers::statusMeta($currentStatus, $statusBlockers);
+$statusAwaitingDocs = !$isLocked && RulesEngine::isAwaitingDocs($warnings, count($documents ?? [])); // batch 29 b-1: computed «مستني المستندات» (frame header too)
+$statusMeta      = Helpers::statusMeta($currentStatus, $statusBlockers, $statusAwaitingDocs);
 $tabs = [
     'documents'   => ['title' => 'المستندات', 'count' => count($documents)],
     'quantities'  => ['title' => 'الحفريات', 'count' => count($trenchRows) + count($qtyRows)],

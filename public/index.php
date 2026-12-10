@@ -381,7 +381,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     $refuse = static function (string $msg) use ($json, $back): void {
         if ($json) {
             http_response_code(409);
-            echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($msg)], JSON_UNESCAPED_UNICODE); // batch 28b: codes for the owner only
             exit;
         }
         Security::flash('error', $msg);
@@ -770,6 +770,7 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     }
 
     $normalized = [];
+    $rawNames = [];
     $detectedWo = null;
     $detectedType = null;
     $failedFiles = []; // every file not taken, with its reason (shown + error_log; never dropped silently)
@@ -785,10 +786,7 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         }
         $rawName = (string)$files['name'][$i];
         $fname = basename($rawName);
-        // Use digit boundaries (?<!\d)...(?!\d) so underscores like recovered_252065378 or WO252065378 match reliably
-        if ($detectedWo === null && preg_match('/(?<!\d)([0-9]{7,12})(?!\d)/', $rawName, $wm)) {
-            $detectedWo = $wm[1];
-        }
+        $rawNames[] = $rawName;
         $normalized[] = [
             'name'     => $fname,
             'type'     => (string)($files['type'][$i] ?? ''),
@@ -797,6 +795,11 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
             'size'     => (int)($files['size'][$i] ?? 0),
         ];
     }
+
+    // batch 29 intake guard (#22696 = 5540260 from «…-eb5540260ced.jpg»; review M7): ALL the names at once —
+    // IntakeService::woNumberFromNames prefers a known order / OLAP job; never digits inside a hex / UUID token, a phone or
+    // a timestamp; else manual entry
+    $detectedWo = $intakeSvc->woNumberFromNames($rawNames);
 
     if ($normalized === []) {
         Security::flash('error', 'لم يتم رفع أي ملف صالح.' . ($failedFiles !== [] ? ' ' . IntakeService::failedFilesMessage($failedFiles) : ''));
@@ -1434,13 +1437,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/star$#', $routePath, $m
     // header button's fetch, the same answer as Auth::requirePermission
     if (!Auth::can('orders.edit')) {
         http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'صلاحية غير كافية (orders.edit)'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => false, 'error' => Helpers::canSeeTech() ? 'صلاحية غير كافية (orders.edit)' : 'مالكش صلاحية تعديل الأمر'], JSON_UNESCAPED_UNICODE); // batch 28b
         exit;
     }
     $csrf = isset($_POST['_csrf_token']) ? (string)$_POST['_csrf_token'] : null;
     if (!Security::verifyCsrf($csrf)) {
         http_response_code(403);
-        echo json_encode(['ok' => false, 'error' => 'CSRF invalid'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => false, 'error' => Helpers::canSeeTech() ? 'CSRF invalid' : 'انتهت الجلسة، حدّث الصفحة وحاول تاني'], JSON_UNESCAPED_UNICODE); // batch 28b
         exit;
     }
     $newStar = $woRepo->toggleStar((int)$m[1]);
@@ -1932,7 +1935,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/quick-revi
             $newQty = Helpers::parseUserNumber($qtyRaw, 'الكمية');
         } catch (\InvalidArgumentException $e) {
             http_response_code(400);
-            echo json_encode(['ok' => false, 'error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'error' => Helpers::userText($e->getMessage(), 'الكمية مش مقروءة — اكتبها رقم')], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         foreach ($boqRepo->listByOrder($orderId) as $bi) {
@@ -2181,7 +2184,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/network/routes(?:/([0-9
         if ($netJson) {
             http_response_code($code);
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode(['ok' => false, 'message' => $msg], JSON_UNESCAPED_UNICODE);
+            echo json_encode(['ok' => false, 'message' => Helpers::userText($msg, 'المسار ما اتحفظش — راجع تبويب المقارنة')], JSON_UNESCAPED_UNICODE); // batch 28b
             exit;
         }
         Security::flash('error', $msg);
@@ -2520,10 +2523,45 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
     Auth::requirePermission('orders.verify');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
-    $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id']);
+    // batch 29 (+ review M5): only the lines with a REAL source are confirmed; engine-derived lines («محسوبة من القواعد،
+    // راجعها» — confirmed one by one) and lines with no source stay pending and are named in the message (no row ids)
+    $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id'], true);
+    $left = BoqRepository::unverifiedBySource($boqRepo->listByOrder($orderId));
     $rulesEngine->evaluate($orderId);
-    $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null, ['verified_count' => $cnt], 'تأكيد جماعي للبنود المستخرجة آلياً بعد المراجعة');
-    Security::flash('success', "تم تأكيد {$cnt} بند مستخرج آلياً بنجاح.");
+    $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null,
+        ['verified_count' => $cnt, 'left_rules' => array_map(static fn(array $b): int => (int)$b['id'], $left['rules']),
+            'left_without_source' => array_map(static fn(array $b): int => (int)$b['id'], $left['without'])], 'تأكيد جماعي للبنود المستخرجة آلياً اللي ليها مصدر حقيقي بعد المراجعة');
+    $leftMsg = '';
+    foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $lk => $lNote) {
+        if ($left[$lk] !== []) {
+            $leftMsg .= ' — ' . count($left[$lk]) . ' سطر ' . $lNote . ': '
+                . implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], array_slice($left[$lk], 0, 8))) . (count($left[$lk]) > 8 ? '…' : '');
+        }
+    }
+    Security::flash($cnt > 0 ? 'success' : 'info', "تم تأكيد {$cnt} سطر بمصدر." . $leftMsg);
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Batch 29 review M3 «رجّع غير مؤكد» (POST /orders/{id}/boq/auto-source-revert): the lines the engine confirmed from their
+// source (b-4) go back to «auto_extracted», audited (BoqRepository::revertAutoSource) — and stay there: the engine never
+// confirms a reverted line again (BoqRepository::autoSourceRevertedIds), a person does. orders.verify + CSRF; refused on
+// an approved order.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/auto-source-revert$#', $routePath, $m)) {
+    Auth::requirePermission('orders.verify');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    try {
+        $reverted = $boqRepo->revertAutoSource($orderId, (int)$currentUser['id'], Auth::role());
+    } catch (\DomainException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    } catch (\PDOException $e) {
+        error_log('auto-source-revert #' . $orderId . ': ' . $e->getMessage());
+        Security::flash('error', 'ما قدرناش نرجّع السطور دلوقتي — ما اتغيرش حاجة، جرّب تاني.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+    $rulesEngine->evaluate($orderId);
+    Security::flash($reverted !== [] ? 'success' : 'info', $reverted !== [] ? 'رجعت ' . count($reverted) . ' سطر غير مؤكدة — مستنية مراجعتك.' : 'مفيش سطور النظام أكّدها لوحده على الأمر ده.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -3235,8 +3273,19 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/decisions/add$#', $rout
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
+    // batch 29 review M8: a V-25 decision lets a >20% length gap be approved — it needs «اعتماد» rights and its audit
+    // keeps the lengths as they are at the decision (RulesEngine::v25Snapshot)
+    $isV25 = strtoupper($ruleCode) === RulesEngine::V25_DECISION_CODE;
+    if ($isV25 && !Auth::can(RulesEngine::V25_DECISION_PERMISSION)) {
+        Security::flash('error', 'القرار ده محتاج صلاحية الاعتماد — اطلبه من المسؤول.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if ($ruleCode !== '' && $note !== '') {
-        $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
+        $decisionId = $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
+        if ($isV25) {
+            $auditLogger->log($orderId, RulesEngine::V25_DECISION_EVENT, $currentUser['id'], Auth::role(), null,
+                ['decision_id' => $decisionId, 'note' => $note] + $rulesEngine->v25Snapshot($orderId), $note);
+        }
         Security::flash('success', "تم توثيق قرارك على التنبيه ({$ruleCode}) في سجل التدقيق.");
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -3663,6 +3712,11 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         Security::flash('error', 'النسخة معتمدة ومقفلة.');
         Helpers::redirect('/orders/' . $orderId . '?tab=documents');
     }
+    // batch 27b (coordinator 2026-12-10): an approved / delivered order never takes a move
+    if ($trenchCalc->isApprovedOrDelivered($orderId)) {
+        Security::flash('error', TrenchCalcEngine::MOVE_LOCKED_MESSAGE);
+        Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+    }
 
     // decision D5: an active attachment only; its name gives the drawing voltage (L.T / H.T, decision D2)
     $ocrStmt = $pdo->prepare('SELECT o.*, d.original_name FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL WHERE o.work_order_id = :wo AND o.document_id = :doc ORDER BY o.id DESC LIMIT 1');
@@ -3671,6 +3725,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     $addedRows = 0;
     $skippedDup = 0;
     $rejectedLen = [];
+    $archivedRows = 0;
 
     if (is_array($ocrRow)) {
         // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs the
@@ -3678,15 +3733,56 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         // batch 27 (guide v2 p3 check 1): the drawing reader's saved table of this document splits the surfaces
         $suggested = OcrService::trenchRowsFromOcr($ocrRow, (string)($order['wo_type'] ?? ''), 0,
             OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId));
+        // batch 27b (coordinator 2026-12-10, «the user decides»): an order that already has trench rows never takes the
+        // drawing's rows on its own — the choice screen first («استبدال» / «إضافة مسار جديد» with the route's name)
+        // an order with detailed drawing segments / the owner's table refuses ANY push first — the reasoned refusal as info,
+        // whatever this drawing reads (m50: on 74 the «no lengths» message of L1 below had taken its place)
+        $moveDetailed = $trenchCalc->detailedSegmentCount($orderId);
+        if ($moveDetailed > 0) {
+            Security::flash('info', TrenchCalcEngine::detailedSegmentsRefusal($moveDetailed, $trenchCalc->ownerDocSegmentCount($orderId)));
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
+        }
+        if ($suggested['rows'] === []) {   // review L1 of 0f3f2b89: a drawing with no lengths = that message, never the choice
+            Security::flash('info', 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
+        }
+        $moveChoice = trim((string)($_POST['trench_choice'] ?? ''));
+        $moveNote = TrenchCalcEngine::cleanRouteNote((string)($_POST['route_note'] ?? ''));   // one line, ≤ 120 (L3)
+        $moveDocName = (string)($ocrRow['original_name'] ?? '');
+        $moveSummary = $trenchCalc->moveSummary($orderId, $suggested['rows'], $docId);
+        if ($moveSummary['existing_rows'] > 0) {
+            if ($moveChoice === '') {
+                $renderPage('orders/trench_move_choice', [
+                    'pageTitle' => 'نقل أطوال المخطط', 'order' => $order, 'orderId' => $orderId, 'route' => $routePath,
+                    'back' => '/orders/' . $orderId . '?tab=documents', 'summary' => $moveSummary,
+                    // review L5 of 0f3f2b89: the employee sees «المخطط المرفوع», the file name is for the owner / tech roles
+                    'docName' => $moveDocName, 'showFileName' => Helpers::canSeeTech(),
+                ], 'orders');
+                exit;
+            }
+            if ($moveChoice === TrenchCalcEngine::MOVE_ADD_ROUTE && $moveNote === '') {
+                Security::flash('error', TrenchCalcEngine::MOVE_NOTE_REQUIRED);
+                Helpers::redirect('/orders/' . $orderId . '?tab=documents');
+            }
+        }
         // spec A15 (incident 19:22): previewed — the change itself is trench rows only (that is what is confirmed);
         // the preview ALSO shows, for display only, what «احسب المقايسة» would do right after the push (projection)
-        $pushRun = static function () use ($trenchCalc, $auditLogger, $orderId, $docId, $suggested, $currentUser): array {
-            // P0-1: idempotent (pushing the same sketch twice adds nothing) + plausibility check against the cable pulled
-            $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId);
-            if ($ext['refused'] !== null) { // the order has detailed drawing segments: nothing written (migration 031 rule)
+        $pushRun = static function () use ($trenchCalc, $auditLogger, $orderId, $docId, $suggested, $currentUser, $moveChoice, $moveNote, $moveDocName): array {
+            // P0-1: plausibility check against the cable pulled; an order with trench rows takes the move only by the
+            // user's choice (replace = archive all then insert / a new route with its name), one transaction
+            $ext = $trenchCalc->addExtractedRows($orderId, $suggested['rows'], $docId, $moveChoice !== '' ? $moveChoice : null, $moveNote,
+                (int)$currentUser['id'], $moveDocName, (string)($currentUser['name'] ?? ''));
+            if ($ext['refused'] !== null) { // detailed drawing segments / approved order / no route name: nothing written
                 throw new \DomainException($ext['refused'], 409); // 409 = a reasoned refusal, shown as info (not an error)
             }
-            $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), null, ['doc_id' => $docId, 'rows' => $ext['added'], 'duplicates_skipped' => $ext['duplicates'], 'rejected_lengths' => $ext['implausible'], 'sp_count' => $suggested['sp_count']], 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات');
+            if ($ext['needs_choice'] !== null) { // the order got trench rows meanwhile: nothing written, choose again
+                throw new \DomainException('جدول الحفر اتغيّر. انقل تاني واختار «استبدال» أو «إضافة مسار جديد».', 409);
+            }
+            $auditLogger->log($orderId, 'ocr.pushed_to_trench', $currentUser['id'], Auth::role(), ['existing_m' => $ext['existing_m']],
+                ['doc_id' => $docId, 'existing_m' => $ext['existing_m'], 'new_m' => $ext['new_m'], 'choice' => $ext['choice'], 'route_note' => $moveNote !== '' ? $moveNote : null,
+                    'archived_rows' => $ext['archived'], 'rows' => $ext['added'], 'duplicates_skipped' => $ext['duplicates'], 'rejected_lengths' => $ext['implausible'], 'sp_count' => $suggested['sp_count']],
+                $ext['choice'] === TrenchCalcEngine::MOVE_REPLACE ? 'نقل أطوال الكروكي لجدول الحفر — استبدال الأطوال الموجودة'
+                    : ($ext['choice'] === TrenchCalcEngine::MOVE_ADD_ROUTE ? 'نقل أطوال الكروكي لجدول الحفر — مسار جديد: ' . $moveNote : 'نقل أطوال ورموز الكروكي (9X/6X وعرض المصان) إلى جدول الحفريات'));
             return $ext;
         };
         $noopMsg = static function ($ext) use ($orderId): void {
@@ -3710,9 +3806,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         $addedRows = $ext['added'];
         $skippedDup = $ext['duplicates'];
         $rejectedLen = $ext['implausible'];
+        $archivedRows = (int)($ext['archived'] ?? 0);
     }
 
-    $extraMsg = ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
+    $extraMsg = ($archivedRows > 0 ? " · اتأرشف {$archivedRows} صف قديم (استبدال)" : '') . ($skippedDup > 0 ? " · تم تجاهل {$skippedDup} صف موجود مسبقاً (منع التكرار)" : '')
         . ($rejectedLen !== [] ? ' · ⚠ أطوال مرفوضة لأنها أطول من الكابل المسحوب — راجعها من المستند وأدخلها يدوياً: ' . implode('، ', $rejectedLen) : '');
     Security::flash($addedRows > 0 ? 'success' : ($rejectedLen !== [] ? 'error' : 'info'), ($addedRows > 0 ? "تم نقل {$addedRows} صف حفرية من الكروكي إلى جدول «حساب الكميات». راجع عدد الكابلات واضغط «احسب المقايسة بقواعد العقد»." : ($skippedDup > 0 || $rejectedLen !== [] ? 'لم يُضف أي صف جديد.' : 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.')) . $extraMsg);
     Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
@@ -4167,6 +4264,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'olapOfficial'          => $olapOfficial,
         'typeScenario'          => $typeScenario,
         'buildScenarioMode'     => $documents === [] && !$woRepo->hasEnteredBuildInputs($orderId),
+        'autoSourceIds'         => $boqRepo->autoSourceConfirmedIds($orderId), // batch 29 review M3: «رجّع غير مؤكد»
         'activeTab'             => $activeTab,
         // read-only GET flag: the excavation frame opens as the editable grid (trench_frame_edit) only on «✎ تعديل»
         'trenchEditMode'        => $activeTab === 'quantities' && (string)($_GET['edit'] ?? '') === '1',

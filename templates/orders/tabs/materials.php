@@ -218,7 +218,7 @@ use MiPro\TrenchCalcEngine;
 
             <?php if ($returnMatSuggestions !== []): ?>
                 <div class="sub-card" style="border-right:4px solid #d97706; margin-bottom:1rem;">
-                    <h3 class="card-title" style="margin-bottom:0.35rem; color:#92400e;">مرتجعات مستودع مقترحة (S-12 / V-31 — <?= Security::e(count($returnMatSuggestions)) ?>)</h3>
+                    <h3 class="card-title" style="margin-bottom:0.35rem; color:#92400e;">مرتجعات مستودع مقترحة (<?= Security::e(count($returnMatSuggestions)) ?>)</h3>
                     <p class="form-hint" style="margin:0 0 0.65rem;">الكمية المصروفة تفوق المنفذ في بيان الأعمال دون تسجيل مرتجع — راجع سند الإرجاع للمستودع قبل تسليم نموذج 155.</p>
                     <div class="table-wrap">
                         <table class="table">

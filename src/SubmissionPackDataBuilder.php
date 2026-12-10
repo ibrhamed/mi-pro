@@ -235,16 +235,17 @@ final class SubmissionPackDataBuilder
             ];
         }
         return [
-            // owner 2026-12-05 «الكميات أولاً» (docs/CONFLICTS_LEDGER.md L-19, the decided part only — batch 20): the
-            // quantity calculation sheet comes before the statement of executed works; the place of 155 / the checklist
-            // stays open (L-19)
+            // owner 2026-12-05 «الكميات أولاً» (docs/CONFLICTS_LEDGER.md L-19 — batch 20): the quantity calculation sheet
+            // comes before the statement of executed works. Batch 29 b-9 (L-19 closed, coordinator on the owner's delegation
+            // 2026-12-10; RN-034 §1 «قبل الشهادتين», owner CONVERSATION_MASTER 09-29): 155 + its checklist come BEFORE the
+            // certificates (the printed full pack already has 155 on page 3, before SEC-08)
             '1. جدول حساب الكميات والحفريات (As-Built Take-Off)',
             '2. بيان الأعمال المنفذة (عقد المقاول والاستشاري)',
             '3. قائمة المواد وموازنة المستودع + كشف النهايات والسماحات',
             '4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)',
-            '5. شهادات الاختبارات (VLF / PD / المختبر / SEC-08)',
-            '6. بطاقة تسليم الموقع + برنامج العمل + SEC-26',
-            '7. نموذج انتهاء المقاول (إجراء 155) وقائمة الـ 23 مستنداً',
+            '5. نموذج انتهاء المقاول (إجراء 155) وقائمة الـ 23 مستنداً',
+            '6. شهادات الاختبارات (VLF / PD / المختبر / SEC-08)',
+            '7. بطاقة تسليم الموقع + برنامج العمل + SEC-26',
         ];
     }
 

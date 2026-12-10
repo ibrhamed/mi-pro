@@ -18,6 +18,15 @@ namespace MiPro;
 final class DrawingCompare
 {
     public const SCHEMA = 'horus-asbuilt-review/1';
+    /**
+     * Rule R1 (the as-built table «تمديد»): [key, label, the table's cable sizes, the BOQ code] — 300 → 304010102,
+     * 185 + 70 → 304010101, 3×500 → 304010202. One map for the order frame (tableRows) and V-23 (batch 27b, review L-1).
+     */
+    public const CABLE_TABLE_MAP = [
+        ['cable_300', 'تمديد 300', ['300'], '304010102'],
+        ['cable_185_70', 'تمديد 185 + 70', ['185', '70'], '304010101'],
+        ['cable_500', 'تمديد 500', ['500'], '304010202'],
+    ];
 
     public const NOT_READ_NOTE = 'ما اتقراش';
 
@@ -433,9 +442,7 @@ final class DrawingCompare
     {
         $noTable = 'مفيش جدول «تمديد» مقروء في المخطط';
         $rows = [];
-        foreach ([['cable_300', 'تمديد 300', ['300'], '304010102'],
-            ['cable_185_70', 'تمديد 185 + 70', ['185', '70'], '304010101'],
-            ['cable_500', 'تمديد 500', ['500'], '304010202']] as [$key, $label, $sizes, $code]) {
+        foreach (self::CABLE_TABLE_MAP as [$key, $label, $sizes, $code]) {
             $sum = null;
             $unclear = false;
             $parts = [];
@@ -518,6 +525,6 @@ final class DrawingCompare
 
     private static function fmt(float $v): string
     {
-        return rtrim(rtrim(number_format($v, 3, '.', ','), '0'), '.');
+        return Helpers::formatMeters($v, 3, ',');
     }
 }

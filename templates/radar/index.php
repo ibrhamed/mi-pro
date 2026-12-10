@@ -99,7 +99,7 @@ $val = static fn(?string $text, string $missing = RadarService::MISSING_TEXT): s
                 <summary>كيف يُحسب؟</summary>
                 <div class="mp-how-body">
                     <?php foreach ($formula as $line): ?>
-                        <p><?= Security::e($line) ?></p>
+                        <p><?= Security::e(Helpers::canSeeTech() ? $line : Helpers::plain($line)) ?></p><?php // batch 28b: field names / codes for the owner only ?>
                     <?php endforeach; ?>
                 </div>
             </details>
@@ -121,7 +121,7 @@ $val = static fn(?string $text, string $missing = RadarService::MISSING_TEXT): s
                             <dt>حالة أولاب</dt><dd><?= RadarService::valueHtml($pick['olap_status'], false) ?></dd>
                             <dt>آخر إجراء</dt><dd><?= RadarService::valueHtml($pick['last_action'], false) ?></dd>
                             <dt>الموقف الرسمي (SEC / أولاب)</dt><dd><?= RadarService::valueHtml($pick['text']['official'] ?? null, false) ?></dd>
-                            <dt>أيام التأخير</dt><dd><?= $val($pick['text']['days']) ?> <span class="mp-src"><?= Security::e((string)($pick['text']['days_source'] ?? '')) ?></span></dd>
+                            <dt>أيام التأخير</dt><dd><?= $val($pick['text']['days']) ?> <span class="mp-src"><?= Security::e(Helpers::canSeeTech() ? (string)($pick['text']['days_source'] ?? '') : Helpers::sourceName((string)($pick['text']['days_source'] ?? ''))) ?></span></dd>
                             <dt>تاريخ التسليم</dt><dd><?= $val($pick['text']['delivery']) ?></dd>
                             <dt>الاستشاري</dt><dd><?= RadarService::valueHtml($pick['text']['consultant'], false) ?></dd>
                             <dt>الجاهزية</dt><dd><?= $val($pick['text']['readiness']) ?></dd>

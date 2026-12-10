@@ -410,14 +410,14 @@ final class RuleRegistry
     public const DECIDED_BY = [
         'G-01' => ['ai', '', 'no owner/official citation found (source_ref «مبدأ الحوكمة الأساسي — بوابة D-09», internal governance)'],
         'G-02' => ['official', '', 'source_ref «إجراء صلاحيات الاعتماد SEC (3-2-2)»; docs/FEATURE_INVENTORY.md:93 «الدليل الإرشادي §13 ص9»'],
-        'G-03' => ['ai', '', 'no owner/official citation found (source_ref «حوكمة الإصدارات والحذف الناعم (§8)», internal spec)'],
+        'G-03' => ['engineering', '2026-12-10', 'MI PRO engineering — حماية النظام: قفل الإصدار المعتمد والحذف الناعم (§8)؛ بيفضل مانع — الدفعة 29 b-5'],
         'G-154' => ['ai', '', 'no owner/official citation found (RuleRegistry.php:499 «ضوابط النزاهة والشفافية G-154»; docs/handover/02_SRS.md:499)'],
         'K-01' => ['official', '', 'source_ref «الدليل الإرشادي للعقد الموحد — §5 الكروكي المنفذ (As-Built)»'],
         'K-02' => ['owner', '2026-12-08', 'docs/CONFLICTS_LEDGER.md:69 L-34 «اتحسم 2026-12-08، المالك: 32*2=64 لان المغذي متصل من الطرفين»'],
         'K-03' => ['official', '', 'source_ref «الدليل الإرشادي — §5-3 وصلات الجهد المتوسط 13.8 ك.ف»'],
         'K-04' => ['official', '', 'source_ref «الدليل الإرشادي — §5-4 نهايات الجهد المتوسط»'],
         'K-05' => ['ai', '', 'no owner/official citation found (reserved; docs/PHASE0_DECISIONS.md:3 «قرارات هندسية»)'],
-        'K-06' => ['ai', '', 'no owner/official citation found (PHASE0_DECISIONS.md:13 #6: 3% from MI-PRO-Rules-Spec §2.6 + Maayar-Inventory §6)'],
+        'K-06' => ['official', '2026-12-10', 'docs/drawing_symbols_guide_v2_2026-12-10.md:55 (ص3 ضابط 1) «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع» — الدفعة 29 b-5'],
         'K-07' => ['ai', '', 'no owner/official citation found (PHASE0_DECISIONS.md:8 #1: count from معيار, order 262089911 = 15 paths)'],
         'K-08' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-06) — docs/SMART_LINKS_REQUEST.md:53-54 «قواعد المالك العامة… سماحية كابل الجهد المنخفض 2.5 م لكل طرف… 3 م… تغذية 500»
         'S-01' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-04) — docs/xpro_sec_adoption_2026-12-10.md:92 «اقتراحات ملحق اللوحات… (المالك 2026-12-04)… S-01»
@@ -450,8 +450,8 @@ final class RuleRegistry
         'V-16' => ['official', '', 'source_ref «إجراء تعديل المقايسات (3-2-2) — الدليل الإرشادي»'],
         'V-20' => ['official', '', 'source_ref «ملحق شرح بنود العقد الموحد — بنود تمديد الكابلات 3040xxxxx»'],
         'V-21' => ['official', '', 'source_ref «الدليل الإرشادي — ربط صرفية المواد ببنود التمديد §6»'],
-        'V-22' => ['ai', '', 'no owner/official citation found (source_ref «مواصفات MI PRO §3.1 — V-22»)'],
-        'V-23' => ['ai', '', 'no owner/official citation found (source_ref «مواصفات MI PRO §3.1 — V-23 وقرار المرحلة 0 رقم 6»)'],
+        'V-22' => ['ai', '', 'no owner/official citation found (source_ref «مواصفات MI PRO §3.1 — V-22») — الدفعة 29 b-5: تنبيه، يرجع منع لو ظهر مصدر أو طلب المالك'],
+        'V-23' => ['official', '', 'مصدر الجدول (v2، الدفعة 27b): docs/drawing_symbols_guide_v2_2026-12-10.md:55 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع»؛ سطور الحساب (v1): مواصفات MI PRO §3.1 وقرار المرحلة 0 رقم 6 (docs/PHASE0_DECISIONS.md:13)'],
         'V-24' => ['owner', '2026-12-08', 'src/RulesEngine.php:1424 «V-24: نهايات LV = الأطراف الموصّلة بس (K-02 / قاعدة R2، قرار المالك 2026-12-08)»'],
         'V-25' => ['official', '', 'source_ref «الدليل الإرشادي — §6 و§9 اتساق الحفر والتمديد»'],
         'V-26' => ['official', '', 'source_ref «قوائم أسعار العقد الموحد 2021 و2026 (V-26)»'],
@@ -467,7 +467,8 @@ final class RuleRegistry
         'V-37' => ['ai', '', 'no owner/official citation found (OLAP data; thresholds 0.5×/3.0× RulesEngine.php:1702-1703 from MASTER_PROMPT.md:43)'],
         'V-38' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 22: كان owner (2026-12-06) — docs/REVIEW_NOTES.md:108 RN-015 «مبدأ دائم من المالك… النظام بيمسك أخطاء المستخدم»
         'V-39' => ['ai', '', 'no owner/official citation found (reviewer RN-020 under delegation, REVIEW_NOTES.md:303; review note on migration 013)'],
-        'V-42' => ['ai', '', 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك'], // الدفعة 20: كان owner (2026-12-08) — docs/conversation_log_addendum_2026-12-08.md:9 «وافق المالك… «أيوه طبّق الاتنين»… تطبيق B-007»
+        // batch 29 (coordinator 2026-12-10): the owner's B-007 approval wins — V-42 back to owner (batch 20 had made it ai, L-37)
+        'V-42' => ['owner', '2026-12-08', 'B-007 2026-12-08 — docs/CONFLICTS_LEDGER.md L-37 (موافقة المالك على B-007 «أيوه طبّق الاتنين») + rule_versions V-42 v1 «RN-039 F-10 + قرار المالك B-007 (2026-12-08)»'],
         'V-43' => ['owner', '2026-12-07', 'docs/reviewer/RN-038_LV_ENDS_RULE.md:1-2 «قرار المالك: نهايات الجهد المنخفض… 2026-12-07 03:06 قرار مالك نصي»'],
         'V-44' => ['ai', '', 'no owner/official citation found (source_ref «مراجعة commit 6530b48 MEDIUM 2»)'],
         'V-45' => ['official', '', 'source_ref «PriceList212.csv = قائمة 2021 الوحيدة» (reviewer RN-041 §3, no owner quote)'],
@@ -488,8 +489,11 @@ final class RuleRegistry
         'S-14' => ['official', '', 'docs/drawing_symbols_guide_v2_2026-12-10.md:50 «أكواد صناديق S.L.D … أربع خانات ← 501010005»'],
     ];
 
-    /** The three decided_by values (rules.decided_by ENUM, migration 075). */
-    public const DECIDED_BY_VALUES = ['owner', 'official', 'ai'];
+    /**
+     * The decided_by values (rules.decided_by ENUM, migration 075; 'engineering' = batch 29 b-5, migration 086: a system
+     * protection decided by MI PRO engineering, G-03).
+     */
+    public const DECIDED_BY_VALUES = ['owner', 'official', 'ai', 'engineering'];
 
     /**
      * decided_by of a rule (DECIDED_BY); a rule not in the map = 'ai' with no citation (never guessed as owner / official).
@@ -512,10 +516,17 @@ final class RuleRegistry
         if (!(bool)$this->pdo->query("SHOW COLUMNS FROM rules LIKE 'decided_by'")->fetchColumn()) {
             return 0;
         }
+        // batch 29: a value the column's ENUM does not hold yet ('engineering' before migration 086) is skipped — that rule
+        // keeps its row until 086 widens the column (a re-run of 075 / 077 before 086 must not fail)
+        $colType = (string)($this->pdo->query("SHOW COLUMNS FROM rules LIKE 'decided_by'")->fetch(PDO::FETCH_ASSOC)['Type'] ?? '');
+        $allowed = preg_match_all("/'([^']*)'/", $colType, $em) > 0 ? $em[1] : self::DECIDED_BY_VALUES;
         $upd = $this->pdo->prepare('UPDATE rules SET decided_by = :by, decided_ref = :ref WHERE rule_id = :rid AND NOT (decided_by <=> :by2 AND decided_ref <=> :ref2)');
         $n = 0;
         foreach ($this->pdo->query('SELECT rule_id FROM rules')->fetchAll(PDO::FETCH_COLUMN) as $rid) {
             $d = self::decidedBy((string)$rid);
+            if (!in_array($d['decided_by'], $allowed, true)) {
+                continue;
+            }
             $ref = trim(($d['date'] !== '' ? $d['date'] . ' — ' : '') . $d['citation']);
             $ref = $ref === '' ? null : Helpers::strSub($ref, 0, 255);
             $upd->execute([':by' => $d['decided_by'], ':by2' => $d['decided_by'], ':ref' => $ref, ':ref2' => $ref, ':rid' => $rid]);
@@ -554,6 +565,24 @@ final class RuleRegistry
         $col = (bool)$this->pdo->query("SHOW COLUMNS FROM rules LIKE 'decided_by'")->fetchColumn();
         $ev = (int)$this->pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type LIKE 'data.migration\\_075%'")->fetchColumn() > 0;
         return self::batch20RefusalFor($col, $ev);
+    }
+
+    /**
+     * Every rule id and alias of the canonical set (K-01 … V-61, D-01 … D-16B, R-04 …, RN-038): read only, the exact list
+     * Helpers::plain() takes out of employee-facing text (batch 28b L3).
+     *
+     * @return list<string>
+     */
+    public static function knownCodes(): array
+    {
+        $codes = array_keys(self::DECIDED_BY);
+        foreach (self::canonicalDefinitions() as $d) {
+            $codes[] = (string)$d['rule_id'];
+            foreach (explode(',', (string)($d['aliases'] ?? '')) as $alias) {
+                $codes[] = trim($alias);
+            }
+        }
+        return array_values(array_unique(array_filter($codes, static fn(string $c): bool => $c !== '')));
     }
 
     public static function canonicalDefinition(string $ruleId): ?array
@@ -605,8 +634,8 @@ final class RuleRegistry
             // --- V-20..V-34: قواعد التحقق الجديدة المعتمدة (§3.1) ---
             ['rule_id' => 'V-20', 'aliases' => '', 'kind' => 'validation', 'title' => 'تصنيف مقاس الكابل 185 مم² (≤185 لا >185)', 'formula' => 'كابل 185 مم² يُصنَّف دائماً في بند «حتى ويشمل 185 مم²» (304010101 / 304010201) لا «أكبر من 185»', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'ملحق شرح بنود العقد الموحد — بنود تمديد الكابلات 3040xxxxx'],
             ['rule_id' => 'V-21', 'aliases' => '', 'kind' => 'validation', 'title' => 'تطابق مقاس وجهد بند التمديد مع مادة الكابل في SAP', 'formula' => 'كل بند تمديد 3040xxxxx يجب أن تقابله مادة كابل في صرفية SAP بنفس الجهد (LV/MV) والمقاس', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — ربط صرفية المواد ببنود التمديد §6'],
-            ['rule_id' => 'V-22', 'aliases' => '', 'kind' => 'validation', 'title' => 'تطابق عدد نقاط اللحام (SP) بالرسم مع أطقم اللحام في SAP', 'formula' => 'إذا اختلف عدد SP في الكروكي عن عدد أطقم اللحام المصروفة، يُمنع الاعتماد حتى تسجيل قرار مهندس موثق', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'مواصفات MI PRO §3.1 — V-22'],
-            ['rule_id' => 'V-23', 'aliases' => '', 'kind' => 'validation', 'title' => 'فارق أطوال الكابلات عن جدول الرسم خارج السماح (K-06)', 'formula' => '≤0.5م: «متطابق» · ≤tolerance(3%): «ضمن السماح، المعتمد: الجدول» (تنبيه) · >3%: «خارج السماح، يحتاج قرارًا» (يمنع الاعتماد)', 'severity' => 'block_approve', 'tier' => 'A', 'tolerance' => 0.0300, 'source_ref' => 'مواصفات MI PRO §3.1 — V-23 وقرار المرحلة 0 رقم 6'],
+            ['rule_id' => 'V-22', 'aliases' => '', 'kind' => 'validation', 'title' => 'تطابق عدد نقاط اللحام (SP) بالرسم مع أطقم اللحام في SAP', 'formula' => 'إذا اختلف عدد SP في الكروكي عن عدد أطقم اللحام المصروفة ⇒ تنبيه للموظف يراجع (نقطة فيها أكتر من كابل؟ أطقم رجعت؟)؛ يرجع منع لو ظهر مصدر أو طلب المالك (الدفعة 29 b-5)', 'severity' => 'warning', 'tier' => 'A', 'source_ref' => 'مواصفات MI PRO §3.1 — V-22'],
+            ['rule_id' => 'V-23', 'aliases' => '', 'kind' => 'validation', 'title' => 'فارق أطوال الكابلات عن جدول الرسم خارج السماح (K-06)', 'formula' => '≤0.5م: «متطابق» · ≤tolerance(3%): «ضمن السماح، المعتمد: الجدول» (تنبيه) · >3%: «خارج السماح، يحتاج قرارًا» (يمنع الاعتماد). v2: مصدر تاني = جدول «تمديد» تحت الرسم (300 ← 304010102، 185 + 70 ← 304010101، 500 ← 304010202) قدام سطر الكابل المفوتر؛ بيمنع بس لو القراءة من المخطط الوحيد النشط للأمر، وإلا تنبيه؛ قرار V-23 قبل v2 ما بيسكّتش مصدر الجدول', 'severity' => 'block_approve', 'tier' => 'A', 'tolerance' => 0.0300, 'source_ref' => 'drawing_symbols_guide_v2:55 + مواصفات MI PRO §3.1 — V-23 وقرار المرحلة 0 رقم 6'],
             ['rule_id' => 'V-24', 'aliases' => '', 'kind' => 'validation', 'title' => 'تكافؤ نهايات الجهد المنخفض والمتوسط مع المغذيات والمسارات', 'formula' => 'نهايات LV = الأطراف الموصّلة بس (K-02) · نهايات MV متسقة مع المسارات والاختبارات (قرار المرحلة 0 رقم 1)', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'الدليل الإرشادي — §5-2 و§5-4 (V-24)'],
             ['rule_id' => 'V-25', 'aliases' => '', 'kind' => 'validation', 'title' => 'اتساق أطوال الخنادق × عدد الكابلات مع إجمالي التمديد', 'formula' => 'Σ(طول_المقطع × عدد_الكابلات) في صفوف الحفرية ≈ مجموع التمديد ناقص السماحات', 'severity' => 'warning', 'tier' => 'B', 'tolerance' => 0.1500, 'source_ref' => 'الدليل الإرشادي — §6 و§9 اتساق الحفر والتمديد'],
             ['rule_id' => 'V-26', 'aliases' => '', 'kind' => 'validation', 'title' => 'مصدر السعر التعاقدي وعدم خلط سنوات العقود', 'formula' => 'كل بند يجب أن يُسعَّر من قائمة سنة عقد الأمر (2021 أو 2026)؛ أي سعر يدوي مخالف أو كود من سنة أخرى يُعلَّم ويمنع الاعتماد', 'severity' => 'block_approve', 'tier' => 'A', 'source_ref' => 'قوائم أسعار العقد الموحد 2021 و2026 (V-26)'],

@@ -18,6 +18,56 @@ final class RulesEngine
     public const MILLING_STALE_SEGMENTS_NOTE = 'سطر 306010006 بيشاور على مقاطع حفر اتأرشفت؛ حدّد المقاطع تاني';
 
     /**
+     * Batch 29 (foundation closeout §4 item 4): rule findings whose lines are already counted one by one in the blocker
+     * count (D-09 = «unverified» lines) — counted ONCE, as the lines (approvalBlockers, DashboardRepository::
+     * blockerSourceCounts, scripts/phase_snapshot.php). The finding stays stored and shown; only the count skips it.
+     */
+    public const COUNTED_AS_LINES_RULES = ['D-09'];
+
+    /**
+     * Batch 29 b-1 (coordinator on the owner's delegation, 2026-12-10; docs/foundation_closeout_2026-12-10.md §3 b-1): an
+     * order whose statement is empty (D-03 error) has the COMPUTED status «مستني المستندات» — nothing stored changes. Its
+     * site questions are not counted while D-03 is active (approvalBlockers), and the overall blocker count
+     * (scripts/phase_snapshot.php) lists these orders apart; D-03 itself stays a finding and keeps «اعتمد» locked.
+     */
+    public const AWAITING_DOCS_RULE = 'D-03';
+
+    /** Batch 29 b-5: the note on a rule turned from a block into a warning for lack of an official source (V-22). */
+    public const BLOCK_RETURNS_NOTE = '(تنبيه مش منع — يرجع منع لو ظهر مصدر أو طلب المالك)';
+
+    /** Batch 29 b-2: the layer of the frame that needs its protected width with it (wo_trench_rows.protected_width). */
+    public const D18_WIDTH_LAYER = 'إسفلتي مصان';
+
+    /**
+     * Batch 29 b-2 (L-04, no default): the choices of a D-18 segment request = ONLY the frame's layers
+     * (TrenchCalcEngine::STREET_LAYERS), the protected width named next to «إسفلتي مصان»; an unpaved segment = «ترابي».
+     */
+    public static function d18Choices(): string
+    {
+        return implode('، ', array_map(static fn(string $l): string => $l === self::D18_WIDTH_LAYER ? $l . ' (+ عرض الشارع المصان)' : $l,
+            TrenchCalcEngine::STREET_LAYERS));
+    }
+    public const AWAITING_DOCS_LABEL = 'مستني المستندات';
+
+    /**
+     * Batch 29 b-1 + review M6: «مستني المستندات» = a D-03 error (empty statement) on an order with NO active document
+     * (no drawing, sketch, statement or certificate). An order that has documents and an empty statement stays in the
+     * normal count («ارفع/جهّز المقايسة»). `$activeDocuments` < 0 = unknown → never awaiting.
+     */
+    public static function isAwaitingDocs(array $warnings, int $activeDocuments): bool
+    {
+        if ($activeDocuments !== 0) {
+            return false;
+        }
+        foreach ($warnings as $w) {
+            if ((string)($w['severity'] ?? '') === 'error' && strtoupper((string)($w['rule_code'] ?? '')) === self::AWAITING_DOCS_RULE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * «Now» for the date-based findings (D-14). A test run fixes it once for every process (MIPRO_FIXED_NOW, set by
      * tests/run_tests.ps1), so a run that crosses midnight reads the same day count in its pre-steps and its suites.
      */
@@ -27,8 +77,53 @@ final class RulesEngine
         return ($fixed !== false && ctype_digit((string)$fixed)) ? (int)$fixed : time();
     }
 
+    /** Batch 29 review M4: the BOQ line ids the last evaluate() confirmed from their source (b-4), for recalc_all's report. */
+    private array $lastAutoConfirmed = [];
+
     public function __construct(private readonly PDO $pdo)
     {
+    }
+
+    /**
+     * Batch 29 review L11 + re-review M2: how D-18 names a segment to the employee — «مقطع رقم N في جدول الحفريات» with
+     * the frame's own numbering (TrenchCalcEngine::segmentPositions over ALL the order's rows), never the row id.
+     *
+     * @param list<array<string, mixed>> $allRows every excavation row of the order (excluded ones too)
+     */
+    public static function d18SegmentText(array $allRows, int $rowId): string
+    {
+        $pos = TrenchCalcEngine::segmentPositions($allRows)[$rowId] ?? null;
+        return 'مقطع رقم ' . ($pos === null ? '؟' : (string)$pos) . ' في جدول الحفريات';
+    }
+
+    /** Batch 29 review M8: the decision code that turns a V-25 block into a warning, its permission and its audit event. */
+    public const V25_DECISION_CODE = 'V-25';
+    public const V25_DECISION_PERMISSION = 'orders.approve';
+    public const V25_DECISION_EVENT = 'decision.v25_recorded';
+
+    /**
+     * Batch 29 review M8: the lengths V-25 compares, as they are now (read-only) — the stored V-25 finding (its text names
+     * Σ trench × cables against the pulled cable per voltage) and the trench rows' totals. Kept in the decision's audit.
+     *
+     * @return array{v25_finding: ?array{severity:string, title:string, message:string}, trench_rows:int, trench_m:float, trench_mv_cable_m:float, trench_lv_cable_m:float}
+     */
+    public function v25Snapshot(int $workOrderId): array
+    {
+        $f = $this->pdo->prepare("SELECT severity, title, message FROM wo_warnings WHERE work_order_id = :id AND rule_code = 'V-25' ORDER BY id LIMIT 1");
+        $f->execute([':id' => $workOrderId]);
+        $finding = $f->fetch(PDO::FETCH_ASSOC);
+        $t = $this->pdo->prepare('SELECT COUNT(*) AS n, COALESCE(SUM(length_m), 0) AS m, COALESCE(SUM(length_m * mv_cables), 0) AS mv, COALESCE(SUM(length_m * lv_cables), 0) AS lv
+            FROM wo_trench_rows WHERE work_order_id = :id');
+        $t->execute([':id' => $workOrderId]);
+        $tr = $t->fetch(PDO::FETCH_ASSOC) ?: [];
+        return ['v25_finding' => is_array($finding) ? $finding : null, 'trench_rows' => (int)($tr['n'] ?? 0), 'trench_m' => round((float)($tr['m'] ?? 0), 2),
+            'trench_mv_cable_m' => round((float)($tr['mv'] ?? 0), 2), 'trench_lv_cable_m' => round((float)($tr['lv'] ?? 0), 2)];
+    }
+
+    /** Batch 29 review M4: the line ids the last evaluate() confirmed from their source (BoqRepository::autoConfirmFromSource). */
+    public function lastAutoConfirmedIds(): array
+    {
+        return $this->lastAutoConfirmed;
     }
 
     /**
@@ -54,6 +149,10 @@ final class RulesEngine
         if (!is_array($order)) {
             return ['score' => 0, 'errors' => 0, 'warnings' => 0, 'infos' => 0, 'items' => []];
         }
+
+        // batch 29 b-4 (G-01): a line whose attached official source states the same quantity is confirmed by the engine
+        // first (BoqRepository::autoConfirmFromSource, audited «auto-source»); every other auto line still waits for a person
+        $this->lastAutoConfirmed = (new BoqRepository($this->pdo))->autoConfirmFromSource($workOrderId);
 
         $boqStmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $boqStmt->execute([':id' => $workOrderId]);
@@ -166,11 +265,14 @@ final class RulesEngine
         // D-03: وجود بنود في بيان الأعمال (BOQ) وصلاحية الكميات
         // -----------------------------------------------------------------
         if ($boqItems === []) {
+            // batch 29 review M6: with no active document = «مستني المستندات»; with documents = prepare the statement
             $addFinding(
                 'D-03',
                 'error',
-                'بيان الأعمال (BOQ) فارغ',
-                'لا توجد أي بنود مسعّرة في بيان الأعمال. أضف البنود من تبويب «بيان الأعمال» أو رحّلها من «حساب الكميات».',
+                $docs === [] ? self::AWAITING_DOCS_LABEL . ': مفيش مستندات على الأمر' : 'ارفع/جهّز المقايسة: بيان الأعمال فاضي',
+                $docs === []
+                    ? 'الأمر ما عليهوش ولا مستند (كروكي، رسم، بيان، شهادة). ارفع مستندات الأمر الأول، وبعدها جهّز المقايسة.'
+                    : 'الأمر عليه مستندات بس بيان الأعمال فاضي. جهّز المقايسة من المستندات المرفوعة (أو ارفع الناقص)، أو أضف البنود من تبويب «بيان الأعمال».',
                 35
             );
         } else {
@@ -763,7 +865,8 @@ final class RulesEngine
             $hasSap,
             $asphaltTrenchM,
             $permitUnique,
-            $addFinding
+            $addFinding,
+            $allTrenchRows
         );
 
         // V-60 (batch 27, owner's guide v2 p1 §1 CP «أمتار تمديد من غير حفر جديد؛ يطلع تنبيه مراجعة لما يوصل ≥ 100 m»): the
@@ -775,8 +878,8 @@ final class RulesEngine
                 'V-60',
                 'warning',
                 'سحب CP ≥ 100 م: راجع (سحب بماسورة قائمة ولا ثقب أفقي؟)',
-                'مجموع علامات CP (سحب كابل في ماسورة قائمة، من غير حفر) على المخطط = ' . self::fmtM($v60['total']) . ' م (' . $v60['source']
-                    . ') ≥ ' . self::fmtM(self::CP_REVIEW_M) . ' م — دليل المالك v2 ص1 §1: تنبيه مراجعة. CP مش حفر وما بيتحسبش حفر.',
+                'مجموع علامات CP (سحب كابل في ماسورة قائمة، من غير حفر) على المخطط = ' . Helpers::formatMeters($v60['total']) . ' م (' . $v60['source']
+                    . ') ≥ ' . Helpers::formatMeters(self::CP_REVIEW_M) . ' م — دليل المالك v2 ص1 §1: تنبيه مراجعة. CP مش حفر وما بيتحسبش حفر.',
                 2
             );
         }
@@ -910,7 +1013,10 @@ final class RulesEngine
         foreach (self::missingExecutionItems($this->v42Materials(SmartSuggestionEngine::withAsbuilt($materials, $asbList)), $boqItems, $this->v42Catalog(), $priceYear, $woType, $asb['notBilled']) as $v42) {
             $v42Code = 'V-42:' . $v42['key'] . ':' . min(99999, (int)ceil($v42['qty'] - 0.0005));
             if (!isset($decidedRules[$v42Code])) {
-                $addFinding($v42Code, 'error', 'مادة مصروفة من غير بند تنفيذها', $v42['message'], 5);
+                // B-007 (owner 2026-12-08): a block until the item is added or a decision is recorded per item; batch 29: the
+                // employee message says in plain Arabic what to check
+                $addFinding($v42Code, 'error', 'مادة مصروفة من غير بند تنفيذها', $v42['message']
+                    . ' راجع: البند اتنفذ ونسيته في البيان؟ ولا المادة رجعت المستودع أو اتركّبت على أمر تاني؟', 5);
             }
         }
 
@@ -997,11 +1103,13 @@ final class RulesEngine
      * AG-5: the ONE count of what still stops «اعتمد» — every screen reads it from here (the review tab badge, the
      * alerts card, the readiness box, the frame footer lock message, the order status label and the printouts showed
      * 10 / 2 / 30 / 34 for the same order). It follows the server approval gate (POST /orders/{id}/status):
-     *   rule_errors = stored rule findings with severity error (RulesEngine::evaluate errors);
+     *   rule_errors = stored rule findings with severity error (RulesEngine::evaluate errors), D-09 left out (COUNTED_AS_LINES_RULES);
      *   questions   = site questions the gate counts (SiteQuestionService::gateOpenQuestions);
      *   unverified  = BOQ lines still «auto_extracted» (D-09, one per line);
      *   frame       = RN-061 frame markers that block (OrderFrameChecks::evaluate blockers: red + amber without a decision);
      *   total       = the four together; advisories (warnings) never block and are reported apart.
+     * Batch 29 b-1 + review M6: with a D-03 error on an order with no active document (isAwaitingDocs, «مستني المستندات»;
+     * `$activeDocuments`, -1 = unknown) the questions count 0.
      *
      * @param array<int, array<string, mixed>> $warnings      stored findings (listWarnings)
      * @param array<int, array<string, mixed>> $boqItems
@@ -1009,13 +1117,16 @@ final class RulesEngine
      * @param array<string, mixed>|null        $frameChecks   OrderFrameChecks::evaluate() of the order, null = not run
      * @return array{rule_errors:int, advisories:int, questions:int, unverified:int, frame:int, total:int}
      */
-    public static function approvalBlockers(array $warnings, array $boqItems, array $siteQuestions, ?array $frameChecks): array
+    public static function approvalBlockers(array $warnings, array $boqItems, array $siteQuestions, ?array $frameChecks, int $activeDocuments = -1): array
     {
         $errors = 0;
         $advisories = 0;
         foreach ($warnings as $w) {
             $sev = (string)($w['severity'] ?? '');
             if ($sev === 'error') {
+                if (in_array(strtoupper((string)($w['rule_code'] ?? '')), self::COUNTED_AS_LINES_RULES, true)) {
+                    continue; // batch 29: D-09 = its lines, counted in «unverified» below
+                }
                 $errors++;
             } elseif ($sev === 'warning') {
                 $advisories++;
@@ -1024,7 +1135,9 @@ final class RulesEngine
         // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review
         $unverified = count(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'
             && !CalculationEngine::isExcludedFromTotal($bi)));
-        $questions = count(SiteQuestionService::gateOpenQuestions($siteQuestions));
+        // batch 29 b-1: no site question counts while D-03 (empty statement) is active — the order is «مستني المستندات»
+        $awaitingDocs = self::isAwaitingDocs($warnings, $activeDocuments);
+        $questions = $awaitingDocs ? 0 : count(SiteQuestionService::gateOpenQuestions($siteQuestions));
         $frame = (int)($frameChecks['blockers'] ?? 0);
         return ['rule_errors' => $errors, 'advisories' => $advisories, 'questions' => $questions, 'unverified' => $unverified,
             'frame' => $frame, 'total' => $errors + $questions + $unverified + $frame];
@@ -1039,8 +1152,10 @@ final class RulesEngine
     {
         $boq = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $boq->execute([':id' => $workOrderId]);
+        $docs = $this->pdo->prepare('SELECT COUNT(*) FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL');
+        $docs->execute([':id' => $workOrderId]);
         return self::approvalBlockers($this->listWarnings($workOrderId), CalculationEngine::countedItems($boq->fetchAll()), $siteQuestions->listForOrderId($workOrderId),
-            $frameChecks?->evaluate($workOrderId));
+            $frameChecks?->evaluate($workOrderId), (int)$docs->fetchColumn());
     }
 
     /**
@@ -1419,13 +1534,13 @@ final class RulesEngine
      * @param array<string, float>      $boqQtyByCode the billed quantity per item code
      * @return array{within:list<string>, outside:list<string>, rows:list<array{code:string, table:float, boq:float, status:string, severity:string, diff_pct:float}>}
      */
-    public static function drawingTableCableTolerance(?array $lengthTable, array $boqQtyByCode, float $tolerance = 0.03): array
+    public static function drawingTableCableTolerance(?array $lengthTable, array $boqQtyByCode, float $tolerance = 0.03, bool $blocking = true): array
     {
-        $out = ['within' => [], 'outside' => [], 'rows' => []];
+        $out = ['within' => [], 'outside' => [], 'downgraded' => [], 'rows' => []];
         if (!is_array($lengthTable) || !is_array($lengthTable['cables'] ?? null)) {
             return $out;
         }
-        foreach ([['304010102', ['300']], ['304010101', ['185', '70']], ['304010202', ['500']]] as [$code, $sizes]) {
+        foreach (DrawingCompare::CABLE_TABLE_MAP as [, , $sizes, $code]) {
             $sum = null;
             foreach ($sizes as $size) {
                 $cell = $lengthTable['cables'][$size] ?? null;
@@ -1443,21 +1558,47 @@ final class RulesEngine
                 continue;
             }
             $ev = self::evaluateCableLengthTolerance($boq, $sum, $tolerance);
-            $out['rows'][] = ['code' => $code, 'table' => $sum, 'boq' => $boq, 'status' => $ev['status'], 'severity' => $ev['severity'], 'diff_pct' => $ev['diff_pct']];
-            $line = "{$code} (" . self::fmtM($boq) . 'م في المقايسة مقابل جدول المخطط «تمديد ' . implode(' + ', $sizes) . '» ' . self::fmtM($sum)
+            // batch 27b (review M-2): a table that is not the order's one drawing never blocks — its «outside» is a warning
+            $severity = $ev['severity'] === 'error' && !$blocking ? 'warning' : $ev['severity'];
+            $out['rows'][] = ['code' => $code, 'table' => $sum, 'boq' => $boq, 'status' => $ev['status'], 'severity' => $severity, 'diff_pct' => $ev['diff_pct'],
+                'downgraded' => $severity !== $ev['severity']];
+            $line = "{$code} (" . Helpers::formatMeters($boq) . 'م في المقايسة مقابل جدول المخطط «تمديد ' . implode(' + ', $sizes) . '» ' . Helpers::formatMeters($sum)
                 . 'م — فرق ' . number_format($ev['diff_pct'] * 100, 2) . "% — {$ev['status']})";
-            if ($ev['severity'] === 'warning') {
+            // review M-B of 01c16c1c: over the tolerance but not from the order's one drawing = its own warning (outside, to be
+            // reviewed), never under «ضمن السماح، المعتمد: الجدول» (guide :55: above 3 % the table is not adopted)
+            if ($severity !== $ev['severity']) {
+                $out['downgraded'][] = $line;
+            } elseif ($severity === 'warning') {
                 $out['within'][] = $line;
-            } elseif ($ev['severity'] === 'error') {
+            } elseif ($severity === 'error') {
                 $out['outside'][] = $line;
             }
         }
         return $out;
     }
 
-    private static function fmtM(float $v): string
+    /** V-23 (review M-B of 01c16c1c): the title of a table difference over the tolerance that may not block (not the sole drawing). */
+    public const V23_DOWNGRADED_TITLE = 'خارج السماح — الجدول مش من المخطط الوحيد، راجع';
+
+    /** V-23 v2 (batch 27b, review M-3): the source_ref prefix of the rule version that added the drawing table source. */
+    public const V23_TABLE_SOURCE = 'drawing_symbols_guide_v2:55';
+
+    /**
+     * Batch 27b (review M-3): is there a V-23 decision on the order recorded on / after V-23 v2 (rule_versions, source_ref
+     * starting V23_TABLE_SOURCE)? Before v2 is registered (migration 084 not applied) any V-23 decision counts, as before.
+     */
+    private function v23TableDecided(int $workOrderId): bool
     {
-        return rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.');
+        $st = $this->pdo->prepare("SELECT MAX(created_at) FROM wo_decisions WHERE work_order_id = :wo AND UPPER(rule_code) = 'V-23'");
+        $st->execute([':wo' => $workOrderId]);
+        $decided = $st->fetchColumn();
+        if ($decided === null || $decided === false) {
+            return false;
+        }
+        $vs = $this->pdo->prepare("SELECT MIN(created_at) FROM rule_versions WHERE rule_id = 'V-23' AND source_ref LIKE :src");
+        $vs->execute([':src' => self::V23_TABLE_SOURCE . '%']);
+        $v2 = $vs->fetchColumn();
+        return $v2 === null || $v2 === false || (string)$decided >= (string)$v2;
     }
 
     /**
@@ -1536,7 +1677,8 @@ final class RulesEngine
         bool $hasSap,
         float $asphaltTrenchM,
         int $permitUnique,
-        callable $addFinding
+        callable $addFinding,
+        array $allTrenchRows = [] // re-review M2: every row (excluded ones too) for the frame's segment numbering
     ): void {
         // Pre-classify SAP cables by voltage & size bracket (<=185 vs >185) + SAP MV joint kits
         $sapCables = ['lv_le185' => false, 'lv_gt185' => false, 'mv_le185' => false, 'mv_gt185' => false];
@@ -1658,15 +1800,17 @@ final class RulesEngine
             }
         }
 
-        // V-22: لحامات الجهد المتوسط SP بالرسم مقابل أطقم اللحام في SAP (يمنع الاعتماد حتى قرار مسجل)
+        // V-22: لحامات الجهد المتوسط SP بالرسم مقابل أطقم اللحام في SAP. Batch 29 b-5 (coordinator on the owner's delegation
+        // 2026-12-10): no official source for a block ⇒ a warning that says what to check; a recorded decision still closes it
         $drawingSp = (int)($drawingCounts['mv_500_joints'] ?? 0);
         if ($drawingSp > 0 && $sapMvJointKits > 0 && abs($drawingSp - $sapMvJointKits) > 0.01 && !isset($decidedRules['V-22'])) {
             $addFinding(
                 'V-22',
-                'error',
-                'تعارض عدد نقاط اللحام SP بالرسم مقابل أطقم اللحام في SAP',
-                "عدد نقاط SP بالكروكي = {$drawingSp} بينما أطقم لحام الجهد المتوسط المصروفة = {$sapMvJointKits}. لا يُعتمد الأقل صمتاً؛ سجّل قراراً هندسياً موثقاً للقاعدة V-22 (مثلاً: تعدد الكابلات عند نقطة واحدة أو مرتجع أطقم).",
-                12
+                'warning',
+                'عدد نقاط اللحام SP في الكروكي مختلف عن أطقم اللحام المصروفة في SAP',
+                "الكروكي فيه {$drawingSp} نقطة لحام SP، وSAP صرف {$sapMvJointKits} طقم لحام متوسط. راجع: هل فيه نقطة لحام عليها أكتر من كابل؟ ولا أطقم رجعت المستودع؟ واعتمد الرقم اللي عليه دليل، وسجّل قرارك على التنبيه ده. "
+                    . self::BLOCK_RETURNS_NOTE,
+                4
             );
         }
 
@@ -1696,11 +1840,22 @@ final class RulesEngine
         // batch 27 (owner's guide v2 p2 §3 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع»): the same K-06 tolerance
         // between the drawing's own table «تمديد» (drawing reader length_table, rule R1 300 → 304010102, 185 + 70 →
         // 304010101, 500 → 304010202) and the billed cable line — a second source of V-23 next to wo_qty_calc_rows
-        $v23Reader = (new DrawingReader(new DocumentRepository($this->pdo, dirname(__DIR__)), dirname(__DIR__)))->latest($order);
-        $v23Drawing = self::drawingTableCableTolerance(is_array($v23Reader['network_summary']['length_table'] ?? null) ? $v23Reader['network_summary']['length_table'] : null,
-            $boqQtyByCode, $k06Tolerance);
+        // batch 27b (review M-2): the table blocks only when it is the order's one drawing — the saved reader result of the
+        // order's ONLY active drawing document (DrawingReader::tableAuthority); another document's result, a result beside a
+        // second drawing, or the reader cache = a warning only
+        $v23Auth = (new DrawingReader(new DocumentRepository($this->pdo, dirname(__DIR__)), dirname(__DIR__)))->tableAuthority($order);
+        $v23Drawing = self::drawingTableCableTolerance($v23Auth['length_table'], $boqQtyByCode, $k06Tolerance, $v23Auth['sole']);
         array_push($v23Within, ...$v23Drawing['within']);
-        array_push($v23Outside, ...$v23Drawing['outside']);
+        if ($v23Drawing['downgraded'] !== []) {
+            $addFinding(
+                'V-23',
+                'warning',
+                self::V23_DOWNGRADED_TITLE,
+                'فرق أكتر من هامش السماح (' . ($k06Tolerance * 100) . '%) بين الكابل المفوتر وجدول «تمديد»، والجدول ده مش قراءة المخطط الوحيد النشط للأمر (أكتر من مخطط، أو القراءة مش من المستند نفسه، أو من الذاكرة المؤقتة للقارئ)، فما بيمنعش الاعتماد: '
+                    . implode(' · ', $v23Drawing['downgraded']) . '. راجع المخطط الصح وقارن يدوياً.',
+                3
+            );
+        }
         if ($v23Within !== []) {
             $addFinding(
                 'V-23',
@@ -1710,12 +1865,19 @@ final class RulesEngine
                 3
             );
         }
-        if ($v23Outside !== [] && !isset($decidedRules['V-23'])) {
+        // batch 27b (review M-3): a V-23 decision silences the table source only when it was recorded on / after V-23 v2
+        // (rule_versions, source V23_TABLE_SOURCE — the rule that added the table); an older decision still silences the
+        // calculation rows it was taken on
+        $v23Err = isset($decidedRules['V-23']) ? [] : $v23Outside;
+        if ($v23Drawing['outside'] !== [] && !$this->v23TableDecided((int)$order['id'])) {
+            array_push($v23Err, ...$v23Drawing['outside']);
+        }
+        if ($v23Err !== []) {
             $addFinding(
                 'V-23',
                 'error',
                 'فارق أطوال كابلات خارج السماح، يحتاج قرارًا (K-06)',
-                'تجاوز الفارق هامش السماح (' . ($k06Tolerance * 100) . '%): ' . implode(' · ', $v23Outside) . '. سجّل قراراً هندسياً للقاعدة V-23.',
+                'تجاوز الفارق هامش السماح (' . ($k06Tolerance * 100) . '%): ' . implode(' · ', $v23Err) . '. سجّل قراراً هندسياً للقاعدة V-23.',
                 12
             );
         }
@@ -1793,7 +1955,11 @@ final class RulesEngine
                     $v25Warn[] = $v25Note;
                 }
             }
-            if ($v25Block !== []) {
+            // batch 29 (foundation closeout §2, #173): a recorded decision on V-25 (wo_decisions, «سجّل قرارًا» in the review
+            // tab — the same mechanism as V-22 / V-23) turns the >20% block into a warning that stays visible (never hidden)
+            if ($v25Block !== [] && isset($decidedRules['V-25'])) {
+                $addFinding('V-25', 'warning', 'فرق الخنادق × الكابلات عن التمديد أكبر من 20% — عليه قرار مسجّل', implode(' · ', $v25Block) . '. القرار المسجّل في سجل الأمر هو اللي سمح بالاعتماد؛ راجعه لو اتغيرت الأطوال.', 4);
+            } elseif ($v25Block !== []) {
                 $addFinding('V-25', 'error', 'أطوال الخنادق لا تتسق مع إجمالي التمديد (فرق أكبر من 20%) — يمنع الاعتماد', implode(' · ', $v25Block) . '. راجع أطوال الحفر من الكروكي/المستند الأصلي واعتمد الرقم الصحيح.', 10);
             } elseif ($v25Warn !== []) {
                 $addFinding('V-25', 'warning', 'فارق بين Σ(طول الخندق × عدد الكابلات) وإجمالي التمديد', implode(' · ', $v25Warn) . '. تحقق من مسارات التمديد والسماحات.', 4);
@@ -1919,17 +2085,21 @@ final class RulesEngine
         // D-18 (review M-C, HORUS asbuilt_calc.py / segments_table.py): an asphalt segment whose street class has no source
         // (no «N M» width mark, no class note on the drawing, no user choice) — its milling (R-07) is not computed; a blocker
         $d18 = [];
+        // review L11: the employee text names the segment by its place in the excavation table and its length — no row id,
+        // document number or rule code (those stay in the trench row itself)
         foreach ($trenchRows as $tr) {
             if (TrenchCalcEngine::streetClassPending($tr)) {
-                $tag = preg_match('/\[sketch:doc(\d+)#(\d+):([A-Z]+)\]/', (string)($tr['notes'] ?? ''), $tm) === 1 ? " (المستند {$tm[1]}، {$tm[3]})" : '';
-                $tbl = preg_match('/حفرية ([\d.]+)م/u', (string)($tr['notes'] ?? ''), $tb) === 1 ? " — خلية الجدول «حفرية {$tb[1]}م»" : '';
-                $d18[] = 'صف ' . (int)($tr['id'] ?? 0) . ': ' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tag}{$tbl}";
+                $tbl = preg_match('/حفرية ([\d.]+)م/u', (string)($tr['notes'] ?? ''), $tb) === 1 ? " — في جدول الكروكي «حفرية {$tb[1]}م»" : '';
+                $d18[] = 'حدد نوع الشارع لل' . self::d18SegmentText($allTrenchRows, (int)($tr['id'] ?? 0)) . ' (' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tbl}) — "
+                    . self::d18Choices();
             }
         }
         if ($d18 !== []) {
-            $addFinding('D-18', 'error', 'مانع: نوع الشارع (مصان/رئيسي) بدون مصدر — اختار لكل مقطع',
-                'مقاطع أسفلت من غير علامة عرض «N M» ولا ملاحظة تصنيف على الرسم: ' . implode(' · ', $d18)
-                . '. الكشط (R-07 306010004) مش محسوب لحد ما تختار نوع الشارع لكل مقطع من إطار الحفريات (رئيسي/فرعي، أو مصان بعرضه). الحفر وإعادة السفلتة محسوبين.', 10);
+            // batch 29 b-2 (coordinator on the owner's delegation 2026-12-10, CONFLICTS_LEDGER L-04): NO default class — one
+            // request per segment, kind (c): a human input whose source is the order's own sketch / drawing
+            $addFinding('D-18', 'error', 'مطلوب منك: نوع الشارع لكل مقطع أسفلت (المصدر: كروكي/رسم الأمر)',
+                implode(' · ', $d18) . '. المصدر: كروكي/رسم الأمر نفسه — مفيش «N M» ولا ملاحظة تصنيف عليه، فالنظام ما بيخمّنش نوع. '
+                . 'الكشط مش محسوب لحد ما تختار من إطار الحفريات؛ الحفر وإعادة السفلتة محسوبين.', 10);
         }
 
         // T-06 (R-11) ملاحظة ظاهرة — ق-ط (docs/owner_questions_from_refs_2026-12-09.md): نموذج حساب الكميات الرسمي للعقدين

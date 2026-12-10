@@ -9,6 +9,8 @@ use MiPro\Security;
 /** @var float $consultantTotal */
 
 $pre155Audit = $pre155Audit ?? [];
+// batch 28b: the employee tab reads plain text; the official print (export_print.php) and the owner keep the original
+$f155Raw = !empty($frameOfficialPrint) || \MiPro\Helpers::canSeeTech();
 $frameTitle = 'نموذج 155 — إقرار المقاول وموازنة الاستشاري (① ② ③)';
 $frameTypeLabel = 'نموذج 155';
 require dirname(__DIR__) . '/partials/frame_header.php';
@@ -66,13 +68,13 @@ require dirname(__DIR__) . '/partials/frame_header.php';
                 <th>③ بند قائمة تدقيق نموذج 155</th>
                 <th style="width:120px;">الانطباق</th>
                 <th style="width:130px;">الجاهزية</th>
-                <th>الملاحظة من المحرك</th>
+                <th><?= $f155Raw ? 'الملاحظة من المحرك' : 'الملاحظة' ?></th>
             </tr>
         </thead>
         <tbody>
             <?php if ($pre155Audit === []): ?>
                 <tr>
-                    <td colspan="5" style="text-align:center; padding:1rem; color:#64748B;">— لا توجد بيانات تدقيق 155 من المحرك —</td>
+                    <td colspan="5" style="text-align:center; padding:1rem; color:#64748B;"><?= $f155Raw ? '— لا توجد بيانات تدقيق 155 من المحرك —' : '— لا توجد بيانات تدقيق 155 —' ?></td>
                 </tr>
             <?php else: ?>
                 <?php foreach ($pre155Audit as $idx => $chk): ?>
@@ -84,7 +86,7 @@ require dirname(__DIR__) . '/partials/frame_header.php';
                     ?>
                     <tr>
                         <td class="num" style="text-align:center;"><?= Security::e($idx + 1) ?></td>
-                        <td><?= Security::e($cLabel) ?></td>
+                        <td><?= Security::e($f155Raw ? $cLabel : \MiPro\Helpers::plain($cLabel, $cLabel)) ?></td>
                         <td style="text-align:center;">
                             <?php if ($isApp === null): ?>
                                 <span class="badge badge-neutral">—</span>
@@ -105,7 +107,7 @@ require dirname(__DIR__) . '/partials/frame_header.php';
                                 <span class="badge badge-neutral">—</span>
                             <?php endif; ?>
                         </td>
-                        <td class="form-hint"><?= Security::e($cNote) ?></td>
+                        <td class="form-hint"><?= Security::e($f155Raw ? $cNote : \MiPro\Helpers::plain($cNote, $cNote)) ?></td>
                     </tr>
                 <?php endforeach; ?>
             <?php endif; ?>

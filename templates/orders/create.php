@@ -59,7 +59,7 @@ $manualHeader = $manualHeader ?? false;
                     <?php if (!empty($errors['wo_number'])): ?>
                         <span class="field-error"><?= Security::e($errors['wo_number']) ?></span>
                     <?php else: ?>
-                        <span class="form-hint">النوع والعقد وقائمة الأسعار من أولاب (OLAP) — لا تُدخل يدوياً.</span>
+                        <span class="form-hint">النوع والعقد وقائمة الأسعار من أولاب — لا تُدخل يدوياً.</span>
                     <?php endif; ?>
                 </div>
 

@@ -67,7 +67,8 @@ final class IntakeService
         $woNumber = null;
         $woType = null;
         foreach ($names as $raw) {
-            if ($woNumber === null && preg_match('/(?<!\d)(2[0-9]{8}|[0-9]{8,10})(?!\d)/', $raw, $wm)) {
+            // batch 29: never digits from inside a hex / UUID-looking token («…-eb5540260ced.jpg» gave #22696 = 5540260)
+            if ($woNumber === null && preg_match('/(?<!\d)(2[0-9]{8}|[0-9]{8,10})(?!\d)/', self::withoutHexTokens($raw), $wm)) {
                 $woNumber = $wm[1];
             }
             if ($woType === null) {
@@ -75,6 +76,108 @@ final class IntakeService
             }
         }
         return ['wo_number' => $woNumber, 'wo_type' => $woType];
+    }
+
+    /**
+     * Batch 29: a token of a file name that looks like hex / a UUID part — hex digits only (0-9 a-f), with at least one
+     * letter AND one digit («eb5540260ced», «e6cc6396»). Its digits are never a work-order number.
+     */
+    public static function isHexLikeToken(string $token): bool
+    {
+        return preg_match('/^[0-9a-f]+$/i', $token) === 1 && preg_match('/[a-f]/i', $token) === 1 && preg_match('/\d/', $token) === 1;
+    }
+
+    /** Batch 29: the name with every hex / UUID-looking token (isHexLikeToken) replaced by a space. */
+    public static function withoutHexTokens(string $name): string
+    {
+        return (string)preg_replace_callback('/[0-9A-Za-z]+/', static fn(array $m): string => self::isHexLikeToken($m[0]) ? ' ' : $m[0], $name);
+    }
+
+    /**
+     * Batch 29 (#22696): the work-order numbers a file name can give, in order — a run of 7–12 digits standing alone
+     * (digit boundaries) outside any hex / UUID-looking token. `pure` = the whole token is the digits (a «252068378.pdf»
+     * / «BF_2026555603_402.csv» name), not a part of letters + digits.
+     *
+     * @return list<array{number:string, pure:bool}>
+     */
+    public static function woNumberCandidatesFromName(string $name): array
+    {
+        $out = [];
+        if (preg_match_all('/[0-9A-Za-z]+/', $name, $tm) === false) {
+            return [];
+        }
+        foreach ($tm[0] as $tok) {
+            if (self::isHexLikeToken($tok)) {
+                continue;
+            }
+            if (preg_match_all('/(?<!\d)([0-9]{7,12})(?!\d)/', $tok, $dm) > 0) {
+                foreach ($dm[1] as $d) {
+                    $out[] = ['number' => $d, 'pure' => $d === $tok];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Batch 29 intake guard (POST /orders/intake; review M7 + re-review LOW 5 / LOW 6): the work-order number taken from ALL
+     * the uploaded file names at once (candidates: woNumberCandidatesFromName, never inside a hex / UUID token).
+     *  1. the candidates that are a live order (work_orders) or an OLAP job (olap_work_orders): exactly ONE distinct known
+     *     number → it; two or more DIFFERENT known numbers → NULL (ambiguous: the person types it);
+     *  2. else an unknown number only as a whole name token shaped like a work order (isWoShapedNumber: 9 digits starting
+     *     with 1 or 2, not a date run) and only when the names give ONE such number;
+     *  3. else NULL → the «رقم أمر العمل» field (manual entry).
+     *
+     * @param list<string> $names
+     */
+    public function woNumberFromNames(array $names): ?string
+    {
+        $cands = [];
+        foreach ($names as $name) {
+            foreach (self::woNumberCandidatesFromName((string)$name) as $c) {
+                $cands[] = $c;
+            }
+        }
+        if ($cands === []) {
+            return null;
+        }
+        $wo = $this->pdo->prepare('SELECT 1 FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL LIMIT 1');
+        $hasOlap = (bool)$this->pdo->query("SHOW TABLES LIKE 'olap_work_orders'")->fetchColumn();
+        $olap = $hasOlap ? $this->pdo->prepare('SELECT 1 FROM olap_work_orders WHERE wo_number = :n LIMIT 1') : null;
+        $known = [];
+        $shaped = [];
+        foreach ($cands as $c) {
+            $n = (string)$c['number'];
+            $wo->execute([':n' => $n]);
+            $isKnown = $wo->fetchColumn() !== false;
+            if (!$isKnown && $olap !== null) {
+                $olap->execute([':n' => $n]);
+                $isKnown = $olap->fetchColumn() !== false;
+            }
+            if ($isKnown) {
+                $known[$n] = true;
+            } elseif ($c['pure'] && self::isWoShapedNumber($n)) {
+                $shaped[$n] = true;
+            }
+        }
+        if ($known !== []) {
+            return count($known) === 1 ? (string)array_key_first($known) : null;
+        }
+        return count($shaped) === 1 ? (string)array_key_first($shaped) : null;
+    }
+
+    /**
+     * Batch 29 review M7 + re-review LOW 5: an UNKNOWN number is taken as a work order only when shaped like one — 9 digits
+     * starting with 1 or 2 (olap_work_orders: 18,295 distinct 9-digit numbers and 34 with 8 digits, none longer; work_orders
+     * holds 22,301 rows) and not a date run (YYYYMMDD… with 19xx / 20xx, a valid month and day). A phone (05…), a unix
+     * timestamp (10 digits), 10+ digit runs and any other length are refused. A KNOWN number (an order / OLAP job) is
+     * accepted whatever its shape (woNumberFromNames) — the 163 real OLAP numbers that look like dates come in that way; a
+     * new date-shaped one goes to manual entry.
+     */
+    public static function isWoShapedNumber(string $n): bool
+    {
+        return preg_match('/^[12][0-9]{8}$/', $n) === 1
+            && preg_match('/^(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])/', $n) !== 1;
     }
 
     /** Why a browser upload slot failed (PHP UPLOAD_ERR_*), for the per-file failure list of the upload routes. */

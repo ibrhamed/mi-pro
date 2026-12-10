@@ -87,11 +87,11 @@ $tfCells = static function (string $key, array $ids, array $v, string $lengthCel
 };
 
 $tfById = [];
-$tfPos = [];
-foreach (array_values($trenchRows) as $i => $r) {
+foreach ($trenchRows as $r) {
     $tfById[(int)$r['id']] = $r;
-    $tfPos[(int)$r['id']] = $i + 1;
 }
+// batch 29 re-review M2: the same «مقطع N» as D-18's message (TrenchCalcEngine::segmentPositions, all rows in id order)
+$tfPos = TrenchCalcEngine::segmentPositions(array_values($trenchRows));
 
 // one segment: its source line, include / exclude (tier B) and the archive button
 $tfEdited = $trenchEdited ?? [];

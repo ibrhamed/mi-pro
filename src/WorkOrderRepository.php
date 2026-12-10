@@ -42,6 +42,28 @@ final class WorkOrderRepository
         return $has[$key] ? ' AND ' . CalculationEngine::countedSql('b.') : '';
     }
 
+    /**
+     * The one approved / delivered test (batch 27b re-review L4a of f452d0a6 — OlapReportImporter, TrenchCalcEngine and
+     * CatalogRepository call it; scripts/recalc_all.php keeps the same rule in SQL, $lockedSql): status approved, a
+     * version (wo_versions), or a certificate / invoice / collection on its financial lifecycle. $status = the order's
+     * status when the caller has it (null = read it).
+     */
+    public static function lockedOrder(PDO $pdo, int $workOrderId, ?string $status = null): bool
+    {
+        if ($status === null) {
+            $s = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id');
+            $s->execute([':id' => $workOrderId]);
+            $status = (string)$s->fetchColumn();
+        }
+        if ($status === 'approved') {
+            return true;
+        }
+        $st = $pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
+            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
+        $st->execute([':a' => $workOrderId, ':b' => $workOrderId]);
+        return (int)$st->fetchColumn() > 0;
+    }
+
     /** SQL predicate «this order is BOQ work» (not a header-only OLAP row). $alias = table alias, '' for none. */
     public static function boqScopeSql(string $alias = ''): string
     {
@@ -733,6 +755,21 @@ final class WorkOrderRepository
         }
     }
 
+    /** Batch 29: the refusal of «ready» on an order with no counted BOQ line (changeStatus). */
+    public const READY_EMPTY_MESSAGE = 'الأمر ما ينفعش يبقى «جاهز للاعتماد» وبيان الأعمال فاضي (0 سطر محسوب) — جهّز المقايسة الأول.';
+
+    /**
+     * Batch 29: the counted BOQ lines of an order (a line out of the totals — decision D4 — does not count), the test of
+     * «ready» in changeStatus and of migration 085 (orders stored «ready» with an empty statement).
+     */
+    public function countedBoqLines(int $workOrderId): int
+    {
+        $st = $this->pdo->prepare('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id'
+            . ((new BoqRepository($this->pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : ''));
+        $st->execute([':id' => $workOrderId]);
+        return (int)$st->fetchColumn();
+    }
+
     /**
      * The ONE status write. Review of track-ui H2 (RN-061 §6): a move to «approved» is refused here too — on every path
      * (route, script) — while a red frame marker or an amber one without a recorded decision remains
@@ -742,8 +779,11 @@ final class WorkOrderRepository
      * wo_versions + wo_version_items). Any failure rolls all of it back. An approved snapshot is never overwritten: when
      * this version_no already has one (status moved back without «إصدار جديد»), the order takes the next number.
      *
-     * @throws \DomainException when the approval is blocked by the frame markers, or the order is already approved
-     *         (nothing written)
+     * Batch 29 (RN061-4, foundation closeout §5): a move to «ready» is refused while the order has no counted BOQ line
+     * (countedBoqLines() = 0) — «جاهزة للاعتماد» never stands on an empty statement.
+     *
+     * @throws \DomainException when the approval is blocked by the frame markers, the order is already approved, or a
+     *         move to «ready» finds no counted BOQ line (nothing written)
      */
     public function changeStatus(
         int $workOrderId,
@@ -756,6 +796,9 @@ final class WorkOrderRepository
         $blockedGate = null;
 
         try {
+            if ($toStatus === 'ready' && $this->countedBoqLines($workOrderId) === 0) {
+                throw new \DomainException(self::READY_EMPTY_MESSAGE);
+            }
             if ($toStatus === 'approved') {
                 $lockStmt = $this->pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE');
                 $lockStmt->execute([':id' => $workOrderId]);
