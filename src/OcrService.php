@@ -2174,7 +2174,7 @@ final class OcrService
 
     private static function fmtLen(float $v): string
     {
-        return rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.');
+        return Helpers::formatMeters($v);
     }
 
     /**

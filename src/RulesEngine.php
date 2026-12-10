@@ -775,8 +775,8 @@ final class RulesEngine
                 'V-60',
                 'warning',
                 'سحب CP ≥ 100 م: راجع (سحب بماسورة قائمة ولا ثقب أفقي؟)',
-                'مجموع علامات CP (سحب كابل في ماسورة قائمة، من غير حفر) على المخطط = ' . self::fmtM($v60['total']) . ' م (' . $v60['source']
-                    . ') ≥ ' . self::fmtM(self::CP_REVIEW_M) . ' م — دليل المالك v2 ص1 §1: تنبيه مراجعة. CP مش حفر وما بيتحسبش حفر.',
+                'مجموع علامات CP (سحب كابل في ماسورة قائمة، من غير حفر) على المخطط = ' . Helpers::formatMeters($v60['total']) . ' م (' . $v60['source']
+                    . ') ≥ ' . Helpers::formatMeters(self::CP_REVIEW_M) . ' م — دليل المالك v2 ص1 §1: تنبيه مراجعة. CP مش حفر وما بيتحسبش حفر.',
                 2
             );
         }
@@ -1285,13 +1285,13 @@ final class RulesEngine
      * @param array<string, float>      $boqQtyByCode the billed quantity per item code
      * @return array{within:list<string>, outside:list<string>, rows:list<array{code:string, table:float, boq:float, status:string, severity:string, diff_pct:float}>}
      */
-    public static function drawingTableCableTolerance(?array $lengthTable, array $boqQtyByCode, float $tolerance = 0.03): array
+    public static function drawingTableCableTolerance(?array $lengthTable, array $boqQtyByCode, float $tolerance = 0.03, bool $blocking = true): array
     {
         $out = ['within' => [], 'outside' => [], 'rows' => []];
         if (!is_array($lengthTable) || !is_array($lengthTable['cables'] ?? null)) {
             return $out;
         }
-        foreach ([['304010102', ['300']], ['304010101', ['185', '70']], ['304010202', ['500']]] as [$code, $sizes]) {
+        foreach (DrawingCompare::CABLE_TABLE_MAP as [, , $sizes, $code]) {
             $sum = null;
             foreach ($sizes as $size) {
                 $cell = $lengthTable['cables'][$size] ?? null;
@@ -1309,21 +1309,40 @@ final class RulesEngine
                 continue;
             }
             $ev = self::evaluateCableLengthTolerance($boq, $sum, $tolerance);
-            $out['rows'][] = ['code' => $code, 'table' => $sum, 'boq' => $boq, 'status' => $ev['status'], 'severity' => $ev['severity'], 'diff_pct' => $ev['diff_pct']];
-            $line = "{$code} (" . self::fmtM($boq) . 'م في المقايسة مقابل جدول المخطط «تمديد ' . implode(' + ', $sizes) . '» ' . self::fmtM($sum)
-                . 'م — فرق ' . number_format($ev['diff_pct'] * 100, 2) . "% — {$ev['status']})";
-            if ($ev['severity'] === 'warning') {
+            // batch 27b (review M-2): a table that is not the order's one drawing never blocks — its «outside» is a warning
+            $severity = $ev['severity'] === 'error' && !$blocking ? 'warning' : $ev['severity'];
+            $out['rows'][] = ['code' => $code, 'table' => $sum, 'boq' => $boq, 'status' => $ev['status'], 'severity' => $severity, 'diff_pct' => $ev['diff_pct']];
+            $line = "{$code} (" . Helpers::formatMeters($boq) . 'م في المقايسة مقابل جدول المخطط «تمديد ' . implode(' + ', $sizes) . '» ' . Helpers::formatMeters($sum)
+                . 'م — فرق ' . number_format($ev['diff_pct'] * 100, 2) . "% — {$ev['status']}"
+                . ($severity !== $ev['severity'] ? ' — تنبيه بس: الجدول مش من المخطط الوحيد للأمر' : '') . ')';
+            if ($severity === 'warning') {
                 $out['within'][] = $line;
-            } elseif ($ev['severity'] === 'error') {
+            } elseif ($severity === 'error') {
                 $out['outside'][] = $line;
             }
         }
         return $out;
     }
 
-    private static function fmtM(float $v): string
+    /** V-23 v2 (batch 27b, review M-3): the source_ref prefix of the rule version that added the drawing table source. */
+    public const V23_TABLE_SOURCE = 'drawing_symbols_guide_v2:55';
+
+    /**
+     * Batch 27b (review M-3): is there a V-23 decision on the order recorded on / after V-23 v2 (rule_versions, source_ref
+     * starting V23_TABLE_SOURCE)? Before v2 is registered (migration 084 not applied) any V-23 decision counts, as before.
+     */
+    private function v23TableDecided(int $workOrderId): bool
     {
-        return rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.');
+        $st = $this->pdo->prepare("SELECT MAX(created_at) FROM wo_decisions WHERE work_order_id = :wo AND UPPER(rule_code) = 'V-23'");
+        $st->execute([':wo' => $workOrderId]);
+        $decided = $st->fetchColumn();
+        if ($decided === null || $decided === false) {
+            return false;
+        }
+        $vs = $this->pdo->prepare("SELECT MIN(created_at) FROM rule_versions WHERE rule_id = 'V-23' AND source_ref LIKE :src");
+        $vs->execute([':src' => self::V23_TABLE_SOURCE . '%']);
+        $v2 = $vs->fetchColumn();
+        return $v2 === null || $v2 === false || (string)$decided >= (string)$v2;
     }
 
     /**
@@ -1562,11 +1581,12 @@ final class RulesEngine
         // batch 27 (owner's guide v2 p2 §3 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع»): the same K-06 tolerance
         // between the drawing's own table «تمديد» (drawing reader length_table, rule R1 300 → 304010102, 185 + 70 →
         // 304010101, 500 → 304010202) and the billed cable line — a second source of V-23 next to wo_qty_calc_rows
-        $v23Reader = (new DrawingReader(new DocumentRepository($this->pdo, dirname(__DIR__)), dirname(__DIR__)))->latest($order);
-        $v23Drawing = self::drawingTableCableTolerance(is_array($v23Reader['network_summary']['length_table'] ?? null) ? $v23Reader['network_summary']['length_table'] : null,
-            $boqQtyByCode, $k06Tolerance);
+        // batch 27b (review M-2): the table blocks only when it is the order's one drawing — the saved reader result of the
+        // order's ONLY active drawing document (DrawingReader::tableAuthority); another document's result, a result beside a
+        // second drawing, or the reader cache = a warning only
+        $v23Auth = (new DrawingReader(new DocumentRepository($this->pdo, dirname(__DIR__)), dirname(__DIR__)))->tableAuthority($order);
+        $v23Drawing = self::drawingTableCableTolerance($v23Auth['length_table'], $boqQtyByCode, $k06Tolerance, $v23Auth['sole']);
         array_push($v23Within, ...$v23Drawing['within']);
-        array_push($v23Outside, ...$v23Drawing['outside']);
         if ($v23Within !== []) {
             $addFinding(
                 'V-23',
@@ -1576,12 +1596,19 @@ final class RulesEngine
                 3
             );
         }
-        if ($v23Outside !== [] && !isset($decidedRules['V-23'])) {
+        // batch 27b (review M-3): a V-23 decision silences the table source only when it was recorded on / after V-23 v2
+        // (rule_versions, source V23_TABLE_SOURCE — the rule that added the table); an older decision still silences the
+        // calculation rows it was taken on
+        $v23Err = isset($decidedRules['V-23']) ? [] : $v23Outside;
+        if ($v23Drawing['outside'] !== [] && !$this->v23TableDecided((int)$order['id'])) {
+            array_push($v23Err, ...$v23Drawing['outside']);
+        }
+        if ($v23Err !== []) {
             $addFinding(
                 'V-23',
                 'error',
                 'فارق أطوال كابلات خارج السماح، يحتاج قرارًا (K-06)',
-                'تجاوز الفارق هامش السماح (' . ($k06Tolerance * 100) . '%): ' . implode(' · ', $v23Outside) . '. سجّل قراراً هندسياً للقاعدة V-23.',
+                'تجاوز الفارق هامش السماح (' . ($k06Tolerance * 100) . '%): ' . implode(' · ', $v23Err) . '. سجّل قراراً هندسياً للقاعدة V-23.',
                 12
             );
         }

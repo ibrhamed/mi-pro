@@ -1392,10 +1392,19 @@ final class TrenchCalcEngine
         // Tags of already-inserted segments, plus (only) the fingerprints of untagged legacy auto rows,
         // so a sketch pushed before P0-1 is not pushed a second time. Rows of this batch are matched by tag only.
         $existingKeys = [];
-        foreach ($this->listTrenchRows($workOrderId) as $ex) {
+        $existingRows = $this->listTrenchRows($workOrderId);
+        foreach ($existingRows as $ex) {
             if (self::isAutoExtracted($ex)) {
                 $existingKeys[self::autoRowKey($ex)] = true;
             }
+        }
+        // batch 27b (review M-1): a drawing-table split (OcrService::TABLE_SPLIT_MARK) numbers its segments in the table's
+        // order, not the marks' — a second transfer of the same document with another split (AS / NG swapped, a new CONC
+        // cell, a split after a plain transfer or the reverse) would get new tags beside the old rows and bill the length
+        // twice. Refused (nothing written, the reason named) unless the document's rows are exactly what this transfer reads.
+        $splitClash = self::splitTransferClash($existingRows, array_values($rows), $docId);
+        if ($splitClash !== null) {
+            return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => $splitClash];
         }
         $pull = $this->cablePullTotals($workOrderId);
         $added = 0;
@@ -1418,6 +1427,74 @@ final class TrenchCalcEngine
             $added++;
         }
         return ['added' => $added, 'duplicates' => $dups, 'implausible' => $implausible, 'refused' => null];
+    }
+
+    /**
+     * Batch 27b (review M-1): the refusal of a sketch transfer that would add a document's length a second time — null
+     * when the transfer is safe. Only a transfer where a drawing-table split is involved (the new rows or the document's
+     * rows on the order carry OcrService::TABLE_SPLIT_MARK) is judged: the document's auto rows already on the order
+     * (tag «[sketch:doc<id>#…]», not excluded) must be exactly the new rows (same tag, same length) or a part of them; an
+     * untagged auto row beside a split transfer must be one of the new rows by its geometry. Anything else = refused, the
+     * rows are edited in the frame or archived first (never doubled, never rewritten silently).
+     *
+     * @param array<int, array<string, mixed>> $existingRows the order's trench rows (listTrenchRows)
+     * @param list<array<string, mixed>>       $newRows      the rows of this transfer (OcrService::suggestTrenchRows), in order
+     */
+    public static function splitTransferClash(array $existingRows, array $newRows, ?int $docId): ?string
+    {
+        $tagRe = '/\[sketch:doc' . (int)($docId ?? 0) . '#\d+:[A-Z]+\]/';
+        $newSplit = false;
+        $new = [];
+        $newFp = [];
+        foreach (array_values($newRows) as $i => $row) {
+            $newSplit = $newSplit || str_contains((string)($row['notes'] ?? ''), OcrService::TABLE_SPLIT_MARK);
+            $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
+            $new[self::sourceTag($docId, $i + 1, $surface)] = (float)($row['length_m'] ?? 0);
+            $newFp['fp:' . self::rowFingerprint($row)] = true;
+        }
+        $docRows = [];
+        $oldSplit = false;
+        $untagged = [];
+        foreach ($existingRows as $ex) {
+            if (!self::isAutoExtracted($ex) || self::isCalcExcluded($ex)) {
+                continue;
+            }
+            $notes = (string)($ex['notes'] ?? '');
+            if (preg_match($tagRe, $notes, $tm) === 1) {
+                $docRows[$tm[0]] = (float)($ex['length_m'] ?? 0);
+                $oldSplit = $oldSplit || str_contains($notes, OcrService::TABLE_SPLIT_MARK);
+            } elseif (preg_match('/\[sketch:[^\]]+\]/u', $notes) !== 1) {
+                $untagged[] = $ex;
+            }
+        }
+        if (!$newSplit && !$oldSplit) {
+            return null;
+        }
+        $clash = [];
+        foreach ($docRows as $tag => $len) {
+            if (!isset($new[$tag])) {
+                $clash[] = $tag . ' ' . self::fmtLength($len) . 'م (مش في النقل الجديد)';
+            } elseif (abs($new[$tag] - $len) > 0.005) {
+                $clash[] = $tag . ' ' . self::fmtLength($len) . 'م ← ' . self::fmtLength($new[$tag]) . 'م';
+            }
+        }
+        if ($newSplit) {
+            foreach ($untagged as $ex) {
+                if (!isset($newFp['fp:' . self::rowFingerprint($ex)])) {
+                    $clash[] = 'صف #' . (int)($ex['id'] ?? 0) . ' ' . self::fmtLength((float)($ex['length_m'] ?? 0)) . 'م (كروكي من غير مصدر)';
+                }
+            }
+        }
+        if ($clash === []) {
+            return null;
+        }
+        return 'المستند #' . (int)($docId ?? 0) . ' اتنقل قبل كده بتقسيم أسطح تاني (جدول المخطط، دليل v2 ص3 ضابط 1): ' . implode('، ', $clash)
+            . '. النقل تاني كان هيكرر الطول، فما اتكتبش أي صف. عدّل صفوف الحفر من الفريم أو أرشفها، وبعدين انقل تاني.';
+    }
+
+    private static function fmtLength(float $v): string
+    {
+        return Helpers::formatMeters($v);
     }
 
     /**

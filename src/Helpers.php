@@ -284,6 +284,15 @@ final class Helpers
         return ['label' => 'تطابق كامل', 'class' => 'badge-approved'];
     }
 
+    /**
+     * A length / quantity in meters for messages and notes (batch 27b, review L-1: the one helper behind OcrService,
+     * RulesEngine, TrenchCalcEngine and DrawingCompare): $decimals places, trailing zeros and a trailing point dropped.
+     */
+    public static function formatMeters(float $v, int $decimals = 2, string $thousands = ''): string
+    {
+        return rtrim(rtrim(number_format($v, $decimals, '.', $thousands), '0'), '.');
+    }
+
     public static function formatMoney(float|string|null $amount): string
     {
         return number_format((float)($amount ?? 0), 2, '.', ',') . ' ر.س';

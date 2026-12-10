@@ -363,6 +363,36 @@ final class DrawingReader
     }
 
     /**
+     * Batch 27b (review M-2): the drawing table «تمديد» V-23 compares, and whether it may BLOCK approval: `sole` only when the
+     * table comes from the saved reader result of the order's ONE active drawing document (doc_type sketch, identical copies
+     * counted once) and that result read exactly that document. The reader cache (not tied to a document) or a result next
+     * to a second drawing gives the table with `sole` = false (a warning only).
+     *
+     * @param array<string, mixed> $order
+     * @return array{length_table: array<string, mixed>|null, document_id: int, drawings: int, sole: bool, source: string}
+     */
+    public function tableAuthority(array $order): array
+    {
+        [$file, $data] = $this->latestFile($order);
+        $source = $file !== null ? 'result' : '';
+        if ($data === null) {
+            $data = DrawingCompare::loadReaderCache((string)($order['wo_number'] ?? ''));
+            $source = $data !== null ? 'cache' : '';
+        }
+        $drawings = array_values(array_filter($this->docs->withoutIdenticalCopies($this->docs->listByOrder((int)$order['id']))['documents'],
+            static fn(array $d): bool => ($d['doc_type'] ?? '') === 'sketch'));
+        $docId = $source === 'result' ? (int)($data['mipro']['document_id'] ?? 0) : 0;
+        $table = $data['network_summary']['length_table'] ?? null;
+        return [
+            'length_table' => is_array($table) ? $table : null,
+            'document_id'  => $docId,
+            'drawings'     => count($drawings),
+            'sole'         => $source === 'result' && count($drawings) === 1 && $docId > 0 && (int)$drawings[0]['id'] === $docId,
+            'source'       => $source,
+        ];
+    }
+
+    /**
      * The newest saved result file of the order and its data, or [null, null].
      *
      * @param array<string, mixed> $order
