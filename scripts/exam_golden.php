@@ -41,7 +41,7 @@ declare(strict_types=1);
  *   already wrong and moved, order totals (owner 2026-12-10: «المهم الإصلاح يغير النتايج إلى الصح»). Exit 9 = SKIP: the
  *   golden folder or the held-out list is missing (the reason is printed; the caller shows SKIP — never a silent pass).
  *   Writes no report file unless --out is given (and --out never overwrites the baseline). Called by tests/run_tests.ps1
- *   after the suites and by scripts/apply_batch.ps1 before the steps of an engine batch (a batch with recalc_all).
+ *   before the suites (on the fresh clone) and by scripts/apply_batch.ps1 before the steps of an engine batch (a batch with recalc_all).
  * Exit: 0 OK, 2 abort, 3 checksum changed, 4 implicit commit, 5 G-2 regression, 9 G-2 skipped (inputs missing).
  */
 
