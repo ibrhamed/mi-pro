@@ -12276,19 +12276,19 @@ assertTrue(count($chCalc['lines']) === count($chAcc) && $chCalc['lines'] !== [] 
     'CH-3: the excavation calculator = accumulate + resolveItemForOrder (' . count($chCalc['lines']) . ' lines, ' . $chCalc['contractor_total'] . ' = '
     . round($chEngineTotal, 2) . '), the page shows it, assemblies are marked reference-only with their BOM, 801 → 912, nothing written');
 
-// CH-4: migration 082 = the owner's v3 20-region prices as a READ-ONLY reference (ref_region_prices, source «ملف المالك v3»):
+// CH-4: migration 083 = the owner's v3 20-region prices as a READ-ONLY reference (ref_region_prices, source «ملف المالك v3»):
 // apply then re-apply = changed 0 (idempotent); region 1 (جدة) = the catalog price (2026 contractor by item_code, 2021
 // consultant by code_2021); no catalog price / BOQ line / order total moves; /catalog shows a region column and the 20-region
 // table of an item (301010101: الرياض 65, مكة المكرمة 62, الطائف 59 / 4.92) as a comparison, and the pricing never reads it.
 $chMoney = static fn(): string => (string)json_encode($pdo->query('SELECT (SELECT COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, item_code, contractor_price, consultant_price, IFNULL(price_2021, \'\'), IFNULL(consultant_price_2021, \'\')))), 0) FROM contract_items),
     (SELECT COUNT(*) FROM wo_boq_items), (SELECT COALESCE(SUM(contractor_total), 0) FROM work_orders), (SELECT COALESCE(SUM(consultant_total), 0) FROM work_orders)')->fetch(PDO::FETCH_NUM));
 $chMoney0 = $chMoney();
-$ch082 = static function (string $mode) use ($root): string {
-    return (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/082_region_prices_reference.php') . ' ' . $mode . ' 2>&1');
+$ch083 = static function (string $mode) use ($root): string {
+    return (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/database/migrations/083_region_prices_reference.php') . ' ' . $mode . ' 2>&1');
 };
-$ch082Dry = $ch082('--dry-run');
-$ch082A = $ch082('--apply');
-$ch082B = $ch082('--apply');
+$ch083Dry = $ch083('--dry-run');
+$ch083A = $ch083('--apply');
+$ch083B = $ch083('--apply');
 $chRp = static fn(string $kind, string $code, int $no) => $pdo->query("SELECT price FROM ref_region_prices WHERE price_kind = " . $pdo->quote($kind) . " AND code = " . $pdo->quote($code) . " AND region_no = {$no}")->fetchColumn();
 $chJedBad = (int)$pdo->query("SELECT COUNT(*) FROM ref_region_prices r JOIN contract_items c ON c.item_code = r.code AND c.is_active = 1
     WHERE r.price_kind = 'contractor_2026' AND r.region_no = 1 AND ABS(c.contractor_price - r.price) >= 0.005")->fetchColumn();
@@ -12306,12 +12306,12 @@ foreach (glob($root . '/src/*.php') ?: [] as $chF) {
         $chReaders[] = basename($chF);
     }
 }
-assertTrue(str_contains($ch082Dry, 'DRY-RUN migration 082') && str_contains($ch082A, 'APPLIED migration 082') && str_contains($ch082B, 'state=already insert=0 update=0 changed=0')
-    && str_contains($ch082A, 'jeddah_2026=920') && str_contains($ch082A, 'jeddah_c2021=788') && $chRows === 34160 && $chSrc === 0 && $chJedBad === 0
+assertTrue(str_contains($ch083Dry, 'DRY-RUN migration 083') && str_contains($ch083A, 'APPLIED migration 083') && str_contains($ch083B, 'state=already insert=0 update=0 changed=0')
+    && str_contains($ch083A, 'jeddah_2026=920') && str_contains($ch083A, 'jeddah_c2021=788') && $chRows === 34160 && $chSrc === 0 && $chJedBad === 0
     && abs((float)$chRp('contractor_2026', '301010101', 3) - 62.0) < 0.001 && abs((float)$chRp('consultant_2021', '301010101', 5) - 4.92) < 0.001
     && str_contains($chRiy, '65.00') && ($chTai[0] ?? '') !== '' && str_contains($chTai[0], '59.00') && str_contains($chTai[1] ?? '', '4.92') && $chRegionCol
     && $chReaders === [] && $chMoney() === $chMoney0,
-    'CH-4: migration 082 (dry-run / apply / re-apply = changed 0: «' . trim(strtok($ch082B, "\n")) . '»), ' . $chRows . ' region prices with the v3 source, جدة = catalog ('
+    'CH-4: migration 083 (dry-run / apply / re-apply = changed 0: «' . trim(strtok($ch083B, "\n")) . '»), ' . $chRows . ' region prices with the v3 source, جدة = catalog ('
     . $chJedBad . ' off), /catalog region column + the 20-region table (الرياض ' . trim(strip_tags($chRiy)) . ', الطائف ' . json_encode($chTai, JSON_UNESCAPED_UNICODE)
     . '), read by no other src file (' . json_encode($chReaders) . '), no price / line / total moved');
 

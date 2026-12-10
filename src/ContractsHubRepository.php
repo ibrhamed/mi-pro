@@ -24,7 +24,7 @@ final class ContractsHubRepository
     public const OWNER_REFERENCE_FILE = 'docs/data/owner_catalog_reference_2026-12-10.json';
     /** v3 registers (regions, ops, stations, engineStages) — read-only references, never fed to blockers / OLAP / /today */
     public const OWNER_REGISTERS_FILE = 'docs/data/owner_catalog_v3_registers_2026-12-10.json';
-    /** migration 082: the 20-region prices (display / comparison only — pricing stays جدة = region 1) */
+    /** migration 083: the 20-region prices (display / comparison only — pricing stays جدة = region 1) */
     public const REGION_TABLE = 'ref_region_prices';
     public const PER_PAGE = 50;
 
@@ -84,7 +84,7 @@ final class ContractsHubRepository
         return self::$ownerRegisters;
     }
 
-    // ---- 20-region prices (migration 082, ref_region_prices): display / comparison only ----
+    // ---- 20-region prices (migration 083, ref_region_prices): display / comparison only ----
 
     public function regionTableExists(): bool
     {

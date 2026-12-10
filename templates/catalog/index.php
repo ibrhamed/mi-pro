@@ -178,11 +178,11 @@ $pageUrl = static function (int $p) use ($search, $category, $catStatus, $region
         <h2 class="card-title">أسعار البند <span class="num" dir="ltr"><?= Security::e($pricesCode) ?></span> في الـ 20 منطقة<?= $pricesTable !== null ? ' — ' . Security::e((string)$pricesTable['item']['description']) : '' ?></h2>
         <?php if ($pricesTable !== null): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/contracts/export') . '?' . http_build_query(['tab' => 'regions', 'q' => $pricesCode])) ?>">تصدير CSV</a><?php endif; ?>
     </div>
-    <p class="hub-note hub-note-warn">عرض ومقارنة بس، من <?= Security::e(\MiPro\ContractsHubRepository::OWNER_SOURCE) ?> (migration 082). <strong>التسعير في MI PRO فاضل على جدة</strong>، ومفيش أمر بيتسعّر بسعر منطقة تانية. سعر الاستشاري 2021 متربط بكود 2021 (<?= Security::e((string)($pricesTable['item']['code_2021'] ?? '—') ?: '—') ?>).</p>
+    <p class="hub-note hub-note-warn">عرض ومقارنة بس، من <?= Security::e(\MiPro\ContractsHubRepository::OWNER_SOURCE) ?> (migration 083). <strong>التسعير في MI PRO فاضل على جدة</strong>، ومفيش أمر بيتسعّر بسعر منطقة تانية. سعر الاستشاري 2021 متربط بكود 2021 (<?= Security::e((string)($pricesTable['item']['code_2021'] ?? '—') ?: '—') ?>).</p>
     <?php if ($pricesTable === null): ?>
         <p class="hub-note">البند ده مش موجود في الكتالوج النشط.</p>
     <?php elseif (!$regionReady): ?>
-        <p class="hub-note">جدول أسعار المناطق لسه ما اتعملش على القاعدة دي (migration 082).</p>
+        <p class="hub-note">جدول أسعار المناطق لسه ما اتعملش على القاعدة دي (migration 083).</p>
     <?php else: $rgJed = $pricesTable['rows'][0] ?? null; ?>
         <div class="table-wrap"><table class="table table-compact">
             <thead><tr><th>#</th><th>المنطقة</th><th>مقاول 2026</th><th>الفرق عن جدة</th><th>استشاري 2021</th><th>الفرق عن جدة</th></tr></thead>

@@ -1211,7 +1211,7 @@ if ($routePath === '/catalog' && $method === 'GET') {
     $page = max(1, (int)($_GET['page'] ?? 1));
     $paged = $catalogRepo->listPaginated($q, $cat, $page, 50, $catStatus);
     $categories = $catalogRepo->getCategories();
-    // «الأسعار والمناطق» (owner's catalog v3, migration 082): a region column + the 20-region table of one item, display only
+    // «الأسعار والمناطق» (owner's catalog v3, migration 083): a region column + the 20-region table of one item, display only
     $catHub = new \MiPro\ContractsHubRepository($pdo);
     $catRegions = $catHub->regions();
     $catRegionNo = (int)($_GET['region'] ?? 0);
