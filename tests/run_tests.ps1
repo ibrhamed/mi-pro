@@ -230,6 +230,13 @@ $pendingSteps = @(
     # again by the fixed engine (#16, #44-#63, #173, #22696; never #74 / #172; #172 and #4 money-gated); adds the column
     # wo_boq_items.excluded_from_total (lab / VLF lines with no certificate out of the totals). NOT on live yet: $firstApplyOnClone
     'database\migrations\072_phase1_engine_rederive.php',
+    # batch 22 (owner 2026-12-10 L-10 / coordinator L-37, docs\reports\batch22_permits_lab_decided.md): rules V-33 / V-13 /
+    # V-08B / S-07 a new version each, the Contracts.xlsx confirmation on the 17 lab rows, decided_by of five rules; no money.
+    # Written for the golden AFTER batch 20 (075 applied, so the decided_by columns exist). It runs before the suites, so
+    # Suite B20-7's re-run of 075 finds decided_by already = RuleRegistry::DECIDED_BY (changed=0). --dry-run wins over
+    # --apply in 077 (the first-apply dry run appends it). NOT on live yet: $firstApplyOnClone - remove after batch 22 is
+    # live + -RefreshGolden
+    'database\migrations\077_batch22_permits_lab_decided.php --apply',
     # refs type A (ق-س): database\migrations\067_drawing_counts_from_reader.php (wo_drawing_counts of 172 from the drawing
     # reader, compare mode) is held out of the run: its counts raise V-22 on 172 (19 SP vs 26 SAP kits) and the V-22
     # decision is the owner's. Add it here (and to $firstApplyOnClone) once that decision is recorded.
@@ -292,13 +299,9 @@ $notYetLive = @()   # 033 applied on live mi_pro in batch 9 (2026-12-09 01:57) -
 #   Batch 13 (scripts\apply_batch.ps1 -Batch 13): 040 - first applied on the clone (its --dry-run only lists the DDL).
 #   Batch 14 (061, 062, 063, 070, 064 + recalc_all) is live since 2026-12-10 02:18 (docs\reports\batch14_mi_pro_apply.md); the golden
 #   is refreshed after it: 061..064 / 070 only re-run for idempotency.
-#   Batch 20 (CatalogRepository::CONTRACT_PRICE_YEARS: 0020841012 = 2021, owner L-24 docs\CONFLICTS_LEDGER.md): on the snapshot
-#   (live before batch 20) 010 refreshes the one header-only OLAP row of that contract, WO 92030727, NULL -> 2021 /
-#   «العقد الموحد 2021» - the same change migration 075 makes on live. So 010 gets the first-apply check on the clone
-#   (its --dry-run changes nothing, the first run changes that row, the re-run changes nothing). Remove 010 from this list
-#   once batch 20 is live and the golden is refreshed (-RefreshGolden). The first run is SCOPED (Assert-Scoped010FirstApply):
-#   only WO 92030727's price year may change.
-$firstApplyOnClone = @('database\migrations\010_olap_work_order_headers.php', 'database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php')   # RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
+#   Batch 22: the batch-20 relaxation of 010 (first apply on the clone, scoped to WO 92030727) is removed - 010 is back to
+#   the strict re-run check (the golden is refreshed from live after batch 20 is deployed, -RefreshGolden).
+$firstApplyOnClone = @('database\migrations\042_v43_network_ends_rule.php', 'database\migrations\043_owner_formula_links.php', 'database\migrations\065_olap_header_by_scope.php', 'database\migrations\066_r11_tile_curbs_soil.php', 'database\migrations\072_phase1_engine_rederive.php', 'database\migrations\077_batch22_permits_lab_decided.php --apply')   # 077: remove after batch 22 is live + -RefreshGolden; RN-038 V-43 + 3.0B formula links (not live yet); batches 11, 12 and 13 are live (2026-12-09 18:48 / 20:46 / 21:58) and the golden is refreshed after batch 13: 040..060 only re-run for idempotency
 #   039: plan B2 port - Q-10B / Q-10C, V-12D (D-12D), V-47 v2 (R-04 / ق-و); no money - Suite BO checks it on the clone.
 #   037: the shifted 2021 prices + the consultant % per year (docs\audit_102000003_prices_2026-12-09.md) - Suite BM checks it on the clone.
 #   UDS materials (035): PLANNED / ISSUED of every order from its screens, UDS values in ISSUED archived then moved out -
@@ -366,40 +369,6 @@ $changeCounters = @('changed', 'inserted', 'refreshed', 'corrected', 'no-contrac
     'totals_fixed', 'rules_changed', 'review_carried', 'questions_updated', 'questions_added', 'rule_registered',
     'v38_flagged', 'orders_reevaluated', 'skipped', 'inherited', 'backfilled', 'recalculated')
 $firstReports = @{}
-# Batch 20 scoped first-apply check of 010 (coordinator 2026-12-10: «only order 92030727 and only its price-year field»):
-# the first real run of 010 on the snapshot may change ONLY work_orders id 22678 (WO 92030727, contract 0020841012) in
-# price_year (-> 2021) and the two fields 010 writes with it (price_list_ref = the label of that year, olap_synced_at = the
-# sync time), plus its own audit row data.wo_headers_refreshed_from_olap. Every other work_orders row and every other
-# column of 22678 must be byte-equal, and no other table may change. Removed in batch 22 with 010's $firstApplyOnClone entry.
-$scoped010Id = 22678
-function Get-WoScopedSignature([string]$db) {
-    $ErrorActionPreference = 'Continue'
-    $colSql = "SELECT GROUP_CONCAT(CONCAT('IFNULL(``',column_name,'``,''~'')') ORDER BY ordinal_position SEPARATOR ',') FROM information_schema.columns WHERE table_schema='$db' AND table_name='work_orders'"
-    $allCols = (& "$mysqlBin\mysql.exe" @auth -N -B -e $colSql 2>&1 | Select-Object -Last 1).ToString().Trim()
-    $keepSql = "SELECT GROUP_CONCAT(CONCAT('IFNULL(``',column_name,'``,''~'')') ORDER BY ordinal_position SEPARATOR ',') FROM information_schema.columns WHERE table_schema='$db' AND table_name='work_orders' AND column_name NOT IN ('price_year','price_list_ref','olap_synced_at','updated_at')"
-    $keepCols = (& "$mysqlBin\mysql.exe" @auth -N -B -e $keepSql 2>&1 | Select-Object -Last 1).ToString().Trim()
-    $q = "SET SESSION group_concat_max_len = 67108864; " +
-         "SELECT (SELECT MD5(GROUP_CONCAT(MD5(CONCAT_WS('|',$allCols)) ORDER BY id SEPARATOR '')) FROM work_orders WHERE id <> $scoped010Id), " +
-         "(SELECT MD5(CONCAT_WS('|',$keepCols)) FROM work_orders WHERE id = $scoped010Id), " +
-         "(SELECT IFNULL(price_year,'NULL') FROM work_orders WHERE id = $scoped010Id), " +
-         "(SELECT IFNULL(MAX(id),0) FROM audit_events)"
-    $row = (& "$mysqlBin\mysql.exe" @auth -N -B -e $q $db 2>&1 | Select-Object -Last 1).ToString().Trim() -split "`t"
-    if ($row.Count -lt 4) { throw "Scoped 010 signature of $db failed: $($row -join ' ')" }
-    return @{ others = $row[0]; wo_rest = $row[1]; year = $row[2]; audit_max = [long]$row[3] }
-}
-function Assert-Scoped010FirstApply([string]$db, $sig0, $sig1, $tables0, $tables1) {
-    $errs = New-Object System.Collections.Generic.List[string]
-    if ($sig0.others -ne $sig1.others) { $errs.Add('a work_orders row other than id 22678 changed') }
-    if ($sig0.wo_rest -ne $sig1.wo_rest) { $errs.Add('id 22678 changed in a column other than price_year / price_list_ref / olap_synced_at / updated_at') }
-    if ($sig1.year -ne '2021') { $errs.Add("id 22678 price_year = $($sig1.year), expected 2021") }
-    foreach ($t in (@($tables0.Keys) + @($tables1.Keys) | Sort-Object -Unique)) {
-        if ($tables0[$t] -ne $tables1[$t] -and $t -ne 'work_orders' -and $t -ne 'audit_events') { $errs.Add("table $t changed") }
-    }
-    $other = (& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT COUNT(*) FROM audit_events WHERE id > $($sig0.audit_max) AND event_type <> 'data.wo_headers_refreshed_from_olap'" $db 2>&1 | Select-Object -Last 1).ToString().Trim()
-    if ($other -ne '0') { $errs.Add("$other audit row(s) other than data.wo_headers_refreshed_from_olap") }
-    if ($errs.Count -gt 0) { Write-Log "SCOPED 010 FIRST APPLY on ${db}: FAILED ($($errs -join '; '))"; throw '010 first apply changed more than WO 92030727 price year.' }
-    Write-Log "SCOPED 010 FIRST APPLY on ${db}: only WO 92030727 (id 22678) price_year $($sig0.year) -> $($sig1.year) (+ its label / sync time / audit row); every other row, column and table unchanged"
-}
 # One step on one DB: (when $firstApply) --dry-run must change no data, then the first real run; then the re-run must
 # change no data (per-table checksum before / after, change counters 0).
 function Test-StepIdempotent([string]$step, [string]$db, [bool]$firstApply) {
@@ -409,10 +378,7 @@ function Test-StepIdempotent([string]$step, [string]$db, [bool]$firstApply) {
         $dry1 = Get-DataSignature $db
         $dryDiff = @(@($dry0.Keys) + @($dry1.Keys) | Sort-Object -Unique | Where-Object { $dry0[$_] -ne $dry1[$_] })
         if ($dryDiff.Count -gt 0) { Write-Log "DRY-RUN CHANGED DATA on ${db}: $step ($($dryDiff -join ', '))"; throw "Phase 1 step $step --dry-run changed data." }
-        $is010 = ($step -like '*010_olap_work_order_headers.php')
-        if ($is010) { $scopedSig0 = Get-WoScopedSignature $db }
         $firstLines = Invoke-Step $step $db
-        if ($is010) { Assert-Scoped010FirstApply $db $scopedSig0 (Get-WoScopedSignature $db) $dry1 (Get-DataSignature $db) }
         Write-Log "FIRST APPLY on ${db}: $step (not on live yet; its --dry-run changed no data)"
         # the idempotency re-run below writes the same report file: keep the first-apply report (the real counters)
         foreach ($rl in @($firstLines | Where-Object { $_ -match '^report:\s*(.+)$' })) {

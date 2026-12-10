@@ -2405,9 +2405,11 @@ $pdo->prepare("UPDATE work_orders SET status = 'review', header_source = 'olap' 
 $akE2a = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
 $pdo->prepare("UPDATE work_orders SET header_source = 'manual' WHERE id = :id")->execute([':id' => $akRc]);
 $akE2b = $akCodes((new RulesEngine($pdo))->evaluate($akRc));
-assertTrue(($akE2a['D-08B']['severity'] ?? '') === 'info' && ($akE2a['D-08B']['message'] ?? '') === 'التصريح صادر على عقد سابق (4400014765)، والعقد الحاكم للتسعير من أولاب (4400023690)'
-    && ($akE2b['D-08B']['severity'] ?? '') === 'warning',
-    'E2 / RN-045: D-08B is information when the header comes from أولاب, a warning without it');
+// batch 22 (owner 2026-12-10 «ممنوع تصاريح بلدي في أي حساب أو مقارنة أو تنبيه», docs/CONFLICTS_LEDGER.md:39 L-10;
+// src/RulesEngine.php D-08B guard «!self::PERMIT_CHECKS_SILENCED»): D-08B (the contract read from the permits vs the
+// order's contract) is silenced — no finding with or without an OLAP header (was: info under OLAP / warning without it)
+assertTrue(RulesEngine::PERMIT_CHECKS_SILENCED && !isset($akE2a['D-08B']) && !isset($akE2b['D-08B']),
+    'E2 / RN-045 + batch 22 (L-10): D-08B on a permit contract is silenced — neither information under an OLAP header nor a warning without it');
 
 // --- E3 (RN-044 / RN-045): identical copies (same SHA-256) hidden at display time with one line, no D-13 for them;
 //     the same name with other content stays a warning; a page read by two OCR engines counts a permit once
@@ -4473,6 +4475,15 @@ assertTrue(array_intersect($axRaw, ['309010515', '307020002']) === [] && $axLeft
     && array_intersect($axRawAll, ['309010515', '307020002']) === [] && array_intersect(array_column($axKeptAll, 'item_code'), ['309010515', '307020002']) === []
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('309010515', '307020002')")->fetchColumn() === 0,
     'Order 74: on the active documents (D5) buildSuggestions offers neither archived 309010515 / 307020002; with the deleted sketch\'s OCR too it no longer comes back (P2 removed, batch 20, L-10) and autoPrepare\'s filter would drop it; the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft), $axRawAll]) . ')');
+// Batch 22 (coordinator 2026-12-10, after main 3a4145a6): with P2 removed (batch 20, docs/CONFLICTS_LEDGER.md:39 L-10)
+// $axRawAll above is [], so the withoutRejected check on it is vacuous. The safety property «a person's rejection on 74
+// is never re-staged» is kept by a non-vacuous check: a synthetic list fed through withoutRejected with order 74's REAL
+// rejected set ($axRej74 = rejectedSuggestionCodes(74), from the archive): 309010515 and 0307020002 (leading zero) drop
+// out, 304010102 (never rejected on 74) stays.
+[$axKeptSyn74, $axSkippedSyn74] = \MiPro\BoqPreparationService::withoutRejected(
+    [['item_code' => '309010515'], ['item_code' => '0307020002'], ['item_code' => '304010102']], $axRej74);
+assertTrue(!isset($axRej74['304010102']) && array_column($axKeptSyn74, 'item_code') === ['304010102'] && $axSkippedSyn74 === ['309010515', '0307020002'],
+    'Order 74: a person\'s rejection on 74 is never re-staged — withoutRejected with the real rejectedSuggestionCodes(74) drops 309010515 / 0307020002 and keeps 304010102 (' . json_encode([array_column($axKeptSyn74, 'item_code'), $axSkippedSyn74, array_keys($axRej74)]) . ')');
 // H1 (batch 7 review): the engine's own re-sync archives are not rejections, a person's removal is
 $axSrc = (new ReflectionClass(\MiPro\BoqRepository::class))->getConstant('RESYNC_ARCHIVE_PREFIXES');
 $axPick = $pdo->query("SELECT id, work_order_id, item_code, reason, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr FROM wo_boq_items_archive
@@ -5615,9 +5626,12 @@ $d33After = $pdo->query('SELECT deleted_at FROM wo_documents WHERE id = 33 AND w
 $rulesO->evaluate(74);
 assertTrue($d33Db === MIPRO_TEST_DB && $d33InTx && !$pdo->inTransaction() && $d33Was !== null && $d33After === $d33Was,
     "WO 252065378: the document-33 probe ran on the test DB ({$d33Db}) inside a transaction that was rolled back — document 33 is deleted again ({$d33After})");
+// batch 22 (owner 2026-12-10 «ممنوع تصاريح بلدي في أي حساب أو مقارنة أو تنبيه», docs/CONFLICTS_LEDGER.md:39 L-10): D-13's
+// duplicate Balady permits are silenced (RulesEngine::PERMIT_CHECKS_SILENCED) — document 33's permits no longer raise D-13
+// (was: off with document 33 deleted, on with it active); duplicate files still do (Suite AK E3)
 foreach (['D-13'] as $reqRule) {
-    assertTrue(!in_array($reqRule, $codes74, true) && in_array($reqRule, $codes74Doc33, true),
-        "WO 252065378: {$reqRule} reads the permits of the active documents only (D5) — off with the sketch document 33 deleted, on with it active (rolled back)");
+    assertTrue(RulesEngine::PERMIT_CHECKS_SILENCED && !in_array($reqRule, $codes74, true) && !in_array($reqRule, $codes74Doc33, true),
+        "WO 252065378: {$reqRule} on the Balady permits is silenced (batch 22, L-10) — off with the sketch document 33 deleted and with it active (rolled back)");
 }
 // batch 20 (owner 2026-12-10 «permits-out-of-scope», docs/CONFLICTS_LEDGER.md:39 L-10 «ممنوع تصاريح بلدي في أي حساب أو
 // مقارنة أو تنبيه»): D-11B (asphalt length vs the Balady permits) is silenced
@@ -10888,7 +10902,9 @@ assertTrue(\MiPro\CatalogRepository::contractPriceYear($b20O) === 2021 && \MiPro
 // B20-2a: V-11 / D-11 / D-11B silenced — no longer block_155; the code is kept (two guarded branches), the rule is not deleted
 $b20Re = (string)file_get_contents($root . '/src/RulesEngine.php');
 $b20V11 = $pdo->query("SELECT severity, is_active FROM rules WHERE rule_id = 'V-11'")->fetch(PDO::FETCH_ASSOC) ?: [];
-assertTrue(RulesEngine::PERMIT_CHECKS_SILENCED && substr_count($b20Re, '!self::PERMIT_CHECKS_SILENCED && ') === 2 && str_contains($b20Re, "'D-11B',")
+// batch 22 (owner 2026-12-10, docs/CONFLICTS_LEDGER.md:39 L-10): two more guarded branches (D-08B and V-33's permit part;
+// D-13's permit part clears $permitDups) — 2 → 4
+assertTrue(RulesEngine::PERMIT_CHECKS_SILENCED && substr_count($b20Re, '!self::PERMIT_CHECKS_SILENCED && ') === 4 && str_contains($b20Re, "'D-11B',")
     && \MiPro\RuleRegistry::canonicalDefinition('V-11')['severity'] === 'info' && (!$b20Applied || (($b20V11['severity'] ?? '') === 'info' && (int)($b20V11['is_active'] ?? 0) === 1)),
     'B20-2a: V-11 / D-11 / D-11B on the Balady permits silenced (owner 2026-12-10, L-10): not block_155 (info), the rule kept and active, the permit branches kept in the code (' . json_encode($b20V11) . ')');
 // B20-2b: 308010515: no count from the Balady permits (P2 removed, owner 2026-12-10, L-09); P1 by type / surface stays a
@@ -10966,10 +10982,12 @@ if (!$b20Applied) {
     $b20Gen = array_values(array_filter(['S-01', 'S-02', 'S-03', 'S-11', 'K-08', 'V-42', 'V-54', 'V-56'], static fn(string $id): bool => ($b20Map[$id] ?? '') !== 'ai'
         || !str_contains((string)(array_column($b20Rules, 'decided_ref', 'rule_id')[$id] ?? ''), 'محتاج تأكيد المالك')));
     $b20Owners = count(array_filter(\MiPro\RuleRegistry::DECIDED_BY, static fn(array $d): bool => $d[0] === 'owner'));
-    assertTrue($b20Rules !== [] && $b20NoBy === [] && $b20NoCite === [] && ($b20Map['V-11'] ?? '') === 'owner' && ($b20Map['S-07'] ?? '') === 'owner'
-        && $b20Gen === [] && $b20Owners === 15
+    // batch 22 (coordinator 2026-12-10, docs/CONFLICTS_LEDGER.md:52 L-37 «… وV-12D، وV-38، وT-04، وV-47، وS-07 (الدفعة 22)»):
+    // S-07 owner → ai (split citation) and V-12D / V-38 / T-04 / V-47 owner → ai, so owner 15 → 10 (migration 077)
+    assertTrue($b20Rules !== [] && $b20NoBy === [] && $b20NoCite === [] && ($b20Map['V-11'] ?? '') === 'owner' && ($b20Map['S-07'] ?? '') === 'ai'
+        && $b20Gen === [] && $b20Owners === 10
         && ($b20Map['K-01'] ?? '') === 'official' && ($b20Map['K-05'] ?? '') === 'ai' && count(array_diff(array_column($b20Rules, 'rule_id'), array_keys(\MiPro\RuleRegistry::DECIDED_BY))) === 0,
-        'B20-5: every rule has decided_by (owner / official / ai) from RuleRegistry::DECIDED_BY, each owner / official with a citation; owner = 15 (a dated decision on that rule); S-01 / S-02 / S-03 / S-11 / K-08 / V-42 / V-54 / V-56 = ai «محتاج تأكيد المالك» (' . json_encode([count($b20Rules), $b20NoBy, $b20NoCite, $b20Gen, $b20Owners], JSON_UNESCAPED_UNICODE) . ')');
+        'B20-5: every rule has decided_by (owner / official / ai) from RuleRegistry::DECIDED_BY, each owner / official with a citation; owner = 10 (a dated decision on that rule; batch 22 L-37); S-01 / S-02 / S-03 / S-11 / K-08 / V-42 / V-54 / V-56 (+ V-12D / V-38 / T-04 / V-47 / S-07, batch 22) = ai «محتاج تأكيد المالك» (' . json_encode([count($b20Rules), $b20NoBy, $b20NoCite, $b20Gen, $b20Owners], JSON_UNESCAPED_UNICODE) . ')');
     // B20-2d: site question Q-01 — the text says the isolation / energising operations (RN-030), no Balady attachments; the
     // code's default the same; no stored answer touched (075's gate), one audit event
     $b20Q01 = (string)$pdo->query("SELECT source_hint FROM site_questions WHERE q_id = 'Q-01'")->fetchColumn();
@@ -11021,13 +11039,202 @@ assertTrue(isset($b20Doc[8]) && str_contains($b20Doc[8], '4400008652 = `PriceLis
     'B20-6: docs/owner_decision_4400014765_pricelist_2026-12-10.md:9 says 4400008652 = PriceList212, no consultant (L-23) — as CatalogRepository::hasConsultant');
 // @@SUITE-B20-END
 echo "PASS [Suite B20 - batch 20, six confirmed fixes (migration 075)]: 0020841012 = 2021, Balady permits out of the calculation (P1 a guidance), #172 «خليها 11», Q-01 text, quantities first, price sources, decided_by, the consultant document line.\n";
+// -------------------------------------------------------------------------
+// SUITE B22 (batch 22, migration 077; docs/reports/batch22_permits_lab_decided.md): (A) the rest of the Balady-permit
+// checks silenced — V-33's «تصاريح الحفر (بلدي)», D-13's duplicate permits, D-08B (owner 2026-12-10 «ممنوع تصاريح بلدي في أي
+// حساب أو مقارنة أو تنبيه», docs/CONFLICTS_LEDGER.md:39 L-10); (B) the 17 lab items 307010001–307050003 not in the 2026 list
+// (Contracts.xlsx, docs/contracts_xlsx_check_2026-12-10.md); (C) decided_by of V-12D / V-38 / T-04 / V-47 / S-07 = ai
+// «محتاج تأكيد المالك» (coordinator 2026-12-10, L-37) and the ledger citations of K-02 / S-13; (D) the stale docblock / S-07 source.
+// -------------------------------------------------------------------------
+$b22Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+$b22Applied = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_077'")->fetchColumn() > 0;
+$b22Re = (string)file_get_contents($root . '/src/RulesEngine.php');
+$b22Bad = static fn(array $items): array => array_values(array_map(static fn(array $f): string => $f['rule_code'] . ': ' . $f['title'],
+    array_filter($items, static fn(array $f): bool => preg_match('/بلدي|تصريح|تصاريح/u', $f['title'] . ' ' . $f['message']) === 1)));
+// B22-1: on a rolled-back copy, order #74 (asphalt trenches, no permit read — V-33 named «تصاريح الحفر (بلدي)» before batch 22)
+// and the same order with an attachment whose text gives another contract (4400023690) and a duplicate permit: no D-08B, no
+// D-13 on the permit, no V-33 permit part — no finding names a permit; the order's contract / price year unchanged (from the
+// header, never from the permit — CatalogRepository::CONTRACT_PRICE_YEARS)
+$b22Probe = ['done' => false];
+if ((str_starts_with($b22Db, 'mipro_test') || str_starts_with($b22Db, 'mipro_wt_')) && !$pdo->inTransaction()) {
+    $b22Admin = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+    $b22Id74 = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '252065378' AND deleted_at IS NULL AND operational_stage <> 'olap_header' ORDER BY id LIMIT 1")->fetchColumn();
+    if ($b22Id74 > 0) {
+        $pdo->beginTransaction();
+        $b22E1 = (new RulesEngine($pdo))->evaluate($b22Id74)['items'];
+        $pdo->prepare("UPDATE work_orders SET header_source = 'manual' WHERE id = :id")->execute([':id' => $b22Id74]);
+        $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by)
+            VALUES (:wo, 'other', 'b22_attachment.pdf', 'b22_attachment.pdf', 'application/pdf', 10, 'parsed', :u)")->execute([':wo' => $b22Id74, ':u' => $b22Admin]);
+        $b22Doc = (int)$pdo->lastInsertId();
+        $pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'native-pdf', '', :j, 80)")
+            ->execute([':wo' => $b22Id74, ':d' => $b22Doc, ':j' => json_encode([['code' => 'رقم العقد', 'qty' => '4400023690', 'context' => 'CONTRACT: 4400023690'],
+                ['code' => 'تصاريح', 'qty' => '2', 'context' => 'PERMITS: unique=2, total_m=10.00, max_mill=none, dups=480225439283 (×2)']])]);
+        $b22E2 = (new RulesEngine($pdo))->evaluate($b22Id74)['items'];
+        $b22Wo = $pdo->query("SELECT contract_no, price_year FROM work_orders WHERE id = {$b22Id74}")->fetch(PDO::FETCH_ASSOC) ?: [];
+        $b22Probe = ['done' => true, 'bad1' => $b22Bad($b22E1), 'bad2' => $b22Bad($b22E2), 'codes2' => array_values(array_unique(array_column($b22E2, 'rule_code'))),
+            'contract' => $b22Wo['contract_no'] ?? null, 'year' => \MiPro\CatalogRepository::detectPriceYear($b22Wo)];
+        $pdo->rollBack();
+    }
+}
+assertTrue(RulesEngine::PERMIT_CHECKS_SILENCED && substr_count($b22Re, '!self::PERMIT_CHECKS_SILENCED && ') === 4
+    && preg_match('/if \(self::PERMIT_CHECKS_SILENCED\) \{\r?\n\s+\$permitDups = \[\];/', $b22Re) === 1,
+    'B22-1a: the permit branches of D-08B / V-33 are guarded by RulesEngine::PERMIT_CHECKS_SILENCED and D-13 clears the permit duplicates (L-10); the code is kept for Phase 3');
+assertTrue($b22Probe['done'] && $b22Probe['bad1'] === [] && $b22Probe['bad2'] === [] && !in_array('D-08B', $b22Probe['codes2'], true) && !in_array('D-13', $b22Probe['codes2'], true)
+    && $b22Probe['contract'] === '4400014765' && $b22Probe['year'] === 2021,
+    'B22-1b: #74 on a rolled-back copy — no finding names a Balady permit (V-33 permit part off), an attachment with contract 4400023690 and a duplicate permit raises no D-08B / D-13; the contract / price year stay the header\'s (4400014765 / 2021) (' . json_encode($b22Probe, JSON_UNESCAPED_UNICODE) . ')');
+// B22-2: the registry text of V-33 / V-13 / V-08B / S-07 (and, 077 applied, the rules rows = the registry, a new version each, kept active)
+$b22Def = static fn(string $id): array => \MiPro\RuleRegistry::canonicalDefinition($id) ?? [];
+$b22RulesOk = true;
+$b22RuleRows = [];
+if ($b22Applied) {
+    foreach (['V-33', 'V-13', 'V-08B', 'S-07'] as $b22Rid) {
+        $b22R = $pdo->query('SELECT title, formula, severity, source_ref, is_active, current_version FROM rules WHERE rule_id = ' . $pdo->quote($b22Rid))->fetch(PDO::FETCH_ASSOC) ?: [];
+        $b22V = (int)$pdo->query('SELECT COUNT(*) FROM rule_versions WHERE rule_id = ' . $pdo->quote($b22Rid) . " AND change_note LIKE '%(migration 077)'")->fetchColumn();
+        $b22RuleRows[$b22Rid] = [$b22R['severity'] ?? null, $b22R['current_version'] ?? null, $b22V];
+        $b22RulesOk = $b22RulesOk && $b22R !== [] && (string)$b22R['title'] === (string)$b22Def($b22Rid)['title'] && (string)$b22R['formula'] === (string)$b22Def($b22Rid)['formula']
+            && (string)$b22R['severity'] === (string)$b22Def($b22Rid)['severity'] && (string)$b22R['source_ref'] === (string)$b22Def($b22Rid)['source_ref']
+            && (int)$b22R['is_active'] === 1 && $b22V === 1;
+    }
+}
+assertTrue($b22Def('V-08B')['severity'] === 'info' && $b22Def('V-33')['severity'] === 'block_155' && $b22Def('V-13')['severity'] === 'warning'
+    && str_contains((string)$b22Def('V-33')['formula'], 'PERMIT_CHECKS_SILENCED') && str_contains((string)$b22Def('V-13')['formula'], 'PERMIT_CHECKS_SILENCED')
+    && str_contains((string)$b22Def('V-08B')['formula'], 'PERMIT_CHECKS_SILENCED') && $b22RulesOk,
+    'B22-2: V-33 (block_155, the permit part silent) / V-13 (warning, the permit part silent) / V-08B (info, silent) in the registry' . ($b22Applied ? ' and the rules rows, a new version each (migration 077), active' : ' (077 not applied: rows not checked)') . ' (' . json_encode($b22RuleRows) . ')');
+// B22-3: the 17 lab items are not in the 2026 list — never proposed nor priced on a 2026 order, priced as before on a 2021 order
+$b22Lab = array_values(array_filter(\MiPro\CatalogRepository::CANCELLED_2021_CODES, static fn(string $c): bool => preg_match('/^3070[1-5]000[1-5]$/', $c) === 1));
+$b22Cat = new \MiPro\CatalogRepository($pdo);
+$b22PriceBad = [];
+foreach ($b22Lab as $b22C) {
+    $b22Row = $pdo->query('SELECT * FROM contract_items WHERE item_code = ' . $pdo->quote($b22C))->fetch(PDO::FETCH_ASSOC) ?: [];
+    if (!\MiPro\CatalogRepository::isCancelledCodeForYear($b22C, 2026) || \MiPro\CatalogRepository::isCancelledCodeForYear($b22C, 2021) || $b22Row === []
+        || \MiPro\CatalogRepository::resolvePriceForOrder($b22Row, ['contract_no' => '4400023690']) !== null
+        || \MiPro\CatalogRepository::resolvePriceForOrder($b22Row, ['contract_no' => '4400014765']) !== round((float)$b22Row['price_2021'], 2)
+        || (int)$b22Row['cancelled_in_2026'] !== 1 || ($b22Applied && !preg_match('/ · تأكيد: Contracts\.xlsx صف \d+ = «العقد الموحد لعام 2021» بس، مش في «العقد الموحد لعام 2026»$/u', (string)$b22Row['cancelled_2026_ref']))) {
+        $b22PriceBad[] = $b22C;
+    }
+}
+$b22Sug = new SmartSuggestionEngine($pdo, $b22Cat, new \MiPro\BoqRepository($pdo), new \MiPro\AuditLogger($pdo));
+$b22Asph = [['id' => 1, 'street_layer' => 'إسفلتي', 'soil_type' => 'عاديه', 'lv_cables' => 1, 'mv_cables' => 0, 'length_m' => 64.3, 'protected_width' => 0, 'use_paver' => 0, 'tile_width' => 0, 'tile_type' => '', 'curbs' => 0, 'notes' => '', 'calc_excluded' => 0]];
+$b22LabOcr = [['extracted_items_json' => json_encode([['context' => 'LAB_CERT: 307010005=3'], ['context' => 'LAB_CERT: 307040002=1']])]];
+$b22LabCards = static function (string $contract, int $year) use ($b22Sug, $b22Asph, $b22LabOcr, $b22Lab): array {
+    $o = [];
+    foreach ($b22Sug->buildSuggestions(['id' => 0, 'wo_type' => '802', 'contract_no' => $contract, 'price_year' => $year, 'wo_number' => 'B22'], [], [], [], $b22Asph, $b22LabOcr) as $s) {
+        if (in_array((string)$s['item_code'], $b22Lab, true)) {
+            $o[] = (string)$s['item_code'];
+        }
+    }
+    sort($o);
+    return $o;
+};
+$b22L26 = $b22LabCards('4400023690', 2026);
+$b22L21 = $b22LabCards('4400014765', 2021);
+$b22Open26 = (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id WHERE w.deleted_at IS NULL AND w.price_year = 2026 AND b.item_code IN ('" . implode("','", $b22Lab) . "')")->fetchColumn();
+assertTrue(count($b22Lab) === 17 && $b22PriceBad === [] && $b22L26 === [] && in_array('307010005', $b22L21, true) && in_array('307040002', $b22L21, true) && $b22Open26 === 0,
+    'B22-3: the 17 lab items 307010001–307050003 (Contracts.xlsx: 2021 only): cancelled_in_2026 = 1' . ($b22Applied ? ' + the Contracts.xlsx row on the ref' : '') . ', no price on a 2026 order, the 2021 price on a 2021 order; no lab card on a 2026 order (S-05 / lab certificate), the cards on a 2021 order; no 2026 order line carries one (' . json_encode([$b22PriceBad, $b22L26, $b22L21, $b22Open26]) . ')');
+// B22-4: decided_by — V-12D / V-38 / T-04 / V-47 / S-07 = ai «محتاج تأكيد المالك» (L-37), owner 10; the ledger citations by
+// the L-xx id on the line that holds it (K-02 :69 L-34, S-13 :68 L-33, V-11 :39 L-10); the L-37 row lists the five
+$b22Gen = 'موافقة عامة، مش قرار لكل قاعدة — محتاج تأكيد المالك';
+$b22S07 = 'المالك 2026-12-10 (L-10): شيل عدّ تصاريح بلدي (P2)؛ الباقي (P1 بالسطح): ai / موافقة عامة — محتاج تأكيد المالك';
+$b22By = \MiPro\RuleRegistry::DECIDED_BY;
+$b22Ledger = explode("\n", str_replace("\r\n", "\n", (string)file_get_contents($root . '/docs/CONFLICTS_LEDGER.md')));
+$b22CiteBad = [];
+foreach ($b22By as $b22Rid => $b22D) {
+    if (preg_match_all('/CONFLICTS_LEDGER\.md:(\d+) (L-\d+)/u', (string)$b22D[2], $b22M, PREG_SET_ORDER)) {
+        foreach ($b22M as $b22X) {
+            if (!str_starts_with((string)($b22Ledger[(int)$b22X[1] - 1] ?? ''), '| ' . $b22X[2] . ' |')) {
+                $b22CiteBad[] = $b22Rid . ' ' . $b22X[0];
+            }
+        }
+    }
+}
+$b22L37 = array_values(array_filter($b22Ledger, static fn(string $l): bool => str_starts_with($l, '| L-37 |')))[0] ?? '';
+$b22DbBy = $b22Applied ? array_column($pdo->query("SELECT rule_id, decided_by, decided_ref FROM rules WHERE rule_id IN ('V-12D', 'V-38', 'T-04', 'V-47', 'S-07')")->fetchAll(PDO::FETCH_ASSOC), null, 'rule_id') : [];
+$b22DbOk = !$b22Applied || (count($b22DbBy) === 5 && array_filter($b22DbBy, static fn(array $r): bool => $r['decided_by'] !== 'ai' || !str_contains((string)$r['decided_ref'], 'محتاج تأكيد المالك')) === []);
+assertTrue($b22By['V-12D'][0] === 'ai' && $b22By['V-12D'][2] === $b22Gen && $b22By['V-38'][0] === 'ai' && $b22By['V-38'][2] === $b22Gen
+    && $b22By['T-04'][0] === 'ai' && $b22By['T-04'][2] === $b22Gen && $b22By['V-47'][0] === 'ai' && $b22By['V-47'][2] === $b22Gen
+    && $b22By['S-07'][0] === 'ai' && $b22By['S-07'][2] === $b22S07 && str_contains($b22By['K-02'][2], 'CONFLICTS_LEDGER.md:69 L-34') && str_contains($b22By['S-13'][2], 'CONFLICTS_LEDGER.md:68 L-33')
+    && $b22CiteBad === [] && count(array_filter($b22By, static fn(array $d): bool => $d[0] === 'owner')) === 10
+    && $b22L37 !== '' && str_contains($b22L37, 'V-12D') && str_contains($b22L37, 'V-38') && str_contains($b22L37, 'T-04') && str_contains($b22L37, 'V-47') && str_contains($b22L37, 'S-07') && str_contains($b22L37, 'محتاج تأكيد المالك')
+    && $b22DbOk,
+    'B22-4: V-12D / V-38 / T-04 / V-47 = ai «' . $b22Gen . '», S-07 = ai with the split citation (L-10 P2 / P1 general), owner 10; every CONFLICTS_LEDGER.md:N L-xx citation points at that row; L-37 lists the five' . ($b22Applied ? '; the rules rows the same' : '') . ' (' . json_encode([$b22CiteBad, $b22DbBy], JSON_UNESCAPED_UNICODE) . ')');
+// B22-5: the stale docblock (P2 staged on 402 / 430 / 441 / 460) is gone; S-07's source is P1 by surface, no Balady permit reader
+$b22Bps = (string)file_get_contents($root . '/src/BoqPreparationService.php');
+assertTrue(!str_contains($b22Bps, 'P2, the permits read from the documents on') && str_contains($b22Bps, 'No rule uses it today')
+    && !str_contains((string)$b22Def('S-07')['source_ref'], 'قارئ تصاريح بلدي') && str_starts_with((string)$b22Def('S-07')['source_ref'], 'P1 حسب نوع الأمر وسطح الحفر (S-07)'),
+    'B22-5: BoqPreparationService::stageable docblock without the P2 staging; S-07 source_ref = P1 by type / surface («' . $b22Def('S-07')['source_ref'] . '»)');
+// B22-6 (077 applied): a re-run (--dry-run, then --apply) writes nothing: changed=0, CHECKSUM unchanged
+if (!$b22Applied) {
+    echo "NOTE [Suite B22]: migration 077 not applied in this DB — the rules rows / lab refs / decided_by data checks and the re-run skipped.\n";
+} else {
+    $b22Ck = static fn(): array => $pdo->query('CHECKSUM TABLE contract_items, rules, rule_versions, work_orders, wo_boq_items, audit_events')->fetchAll(PDO::FETCH_NUM);
+    $b22Run = static function (string $mode) use ($phpBin, $root): array {
+        $out = [];
+        exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/077_batch22_permits_lab_decided.php') . ' ' . $mode . ' 2>&1', $out, $code);
+        return [$code, implode(' ', $out)];
+    };
+    $b22Ck0 = $b22Ck();
+    $b22Dry = $b22Run('--dry-run');
+    $b22App = $b22Run('--apply');
+    $b22Ck1 = $b22Ck();
+    assertTrue($b22Dry[0] === 0 && str_contains($b22Dry[1], "DB={$b22Db}: state=already changed=0 changed_orders=0") && $b22App[0] === 0
+        && str_contains($b22App[1], "DB={$b22Db}: state=already changed=0 changed_orders=0") && $b22Ck0 === $b22Ck1,
+        'B22-6 (077): a re-run (--dry-run, then --apply) changes nothing: changed=0, CHECKSUM unchanged (' . json_encode([$b22Dry, $b22App], JSON_UNESCAPED_UNICODE) . ')');
+}
+// B22-7 (batch 22 review M1, coordinator 2026-12-10): 077 and apply_batch -Batch 22 refuse unless batch 20 (075) is on
+// the DB — rules.decided_by AND an audit event data.migration_075* (src/RuleRegistry.php batch20RefusalFor /
+// batch20Refusal); before 075, 077 would write S-07's full definition first and swallow batch 20's rule_versions line.
+// The guard is unit-checked on all four states; on this DB it must agree with the column / event actually there.
+$b22G = static fn(bool $c, bool $e): ?string => \MiPro\RuleRegistry::batch20RefusalFor($c, $e);
+$b22GuardUnit = \MiPro\RuleRegistry::BATCH20_REFUSAL === 'الدفعة 20 (075) لازم تتطبق الأول' && $b22G(true, true) === null
+    && str_starts_with((string)$b22G(false, true), 'الدفعة 20 (075) لازم تتطبق الأول') && str_contains((string)$b22G(false, true), 'rules.decided_by')
+    && str_starts_with((string)$b22G(true, false), 'الدفعة 20 (075) لازم تتطبق الأول') && str_contains((string)$b22G(true, false), 'data.migration_075')
+    && str_starts_with((string)$b22G(false, false), 'الدفعة 20 (075) لازم تتطبق الأول');
+$b22HasCol = (bool)$pdo->query("SHOW COLUMNS FROM rules LIKE 'decided_by'")->fetchColumn();
+$b22HasEv = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type LIKE 'data.migration\\_075%'")->fetchColumn() > 0;
+$b22Live = (new \MiPro\RuleRegistry($pdo))->batch20Refusal();
+$b22PreOut = [];
+exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/077_batch22_permits_lab_decided.php') . ' --check-prereq 2>&1', $b22PreOut, $b22PreCode);
+$b22PreTxt = implode(' ', $b22PreOut);
+$b22Mig = (string)file_get_contents($root . '/database/migrations/077_batch22_permits_lab_decided.php');
+$b22Ab = (string)file_get_contents($root . '/scripts/apply_batch.ps1');
+$b22AbPre = strpos($b22Ab, "077_batch22_permits_lab_decided.php'), '--check-prereq'");
+$b22AbBk = strpos($b22Ab, '=== (1) backup of $targetDb');
+assertTrue($b22GuardUnit && ($b22Live === null) === ($b22HasCol && $b22HasEv)
+    && ($b22Live === null ? ($b22PreCode === 0 && str_contains($b22PreTxt, 'PREREQ OK MIGRATION 077'))
+                          : ($b22PreCode === 1 && str_contains($b22PreTxt, 'REFUSED MIGRATION 077') && str_contains($b22PreTxt, 'الدفعة 20 (075) لازم تتطبق الأول')))
+    && strpos($b22Mig, '->batch20Refusal()') !== false && strpos($b22Mig, '->batch20Refusal()') < strpos($b22Mig, '$pdo->beginTransaction()')
+    && $b22AbPre !== false && $b22AbBk !== false && $b22AbPre < $b22AbBk,
+    'B22-7 (M1): 077 refuses without batch 20 (rules.decided_by + data.migration_075*) — guard unit-checked, agrees with this DB, --check-prereq exit ' . $b22PreCode . ', checked before any write in 077 and before the backup in apply_batch -Batch 22 (' . $b22PreTxt . ')');
+// B22-8 (coordinator 2026-12-10, applying L-10 — docs/CONFLICTS_LEDGER.md:73 L-39): the pack heading «4. الكروكي المنفذ
+// (As-Built) وتصاريح الحفر (بلدي)» (src/SubmissionPackDataBuilder.php:244) stays as a document attachment only — nothing
+// under it takes a number (length / count / width) from the permits: the heading line has no number, the pack builder /
+// exports never read the permit reader or the OCR, build() takes no OCR input, and the permit warnings move no pack item.
+$b22Pack = \MiPro\SubmissionPackDataBuilder::packageOrderForType('301');
+$b22Pk4 = array_values(array_filter($b22Pack, static fn(string $l): bool => str_starts_with($l, '4. ')));
+$b22PkSrc = '';
+foreach (['src/SubmissionPackDataBuilder.php', 'src/ExportService.php', 'src/Http/OrderExportController.php', 'templates/orders/export_form155.php'] as $b22F) {
+    $b22PkSrc .= (string)file_get_contents($root . '/' . $b22F);
+}
+$b22BuildParams = array_map(static fn(ReflectionParameter $p): string => $p->getName(), (new ReflectionMethod(\MiPro\SubmissionPackDataBuilder::class, 'build'))->getParameters());
+$b22PkAsph = [['street_layer' => 'إسفلتي', 'length_m' => 20.0]];
+$b22PkOrder = ['price_year' => 2026, 'wo_number' => '252065378', 'contract_no' => '4400014765'];
+$b22PkNone = \MiPro\SubmissionPackDataBuilder::prePrintChecklist($b22PkOrder, [], [], $b22PkAsph, []);
+$b22PkPerm = \MiPro\SubmissionPackDataBuilder::prePrintChecklist($b22PkOrder, [], [], $b22PkAsph, [['rule_code' => 'V-11', 'severity' => 'warning'], ['rule_code' => 'D-11B', 'severity' => 'warning']]);
+$b22PkWords = implode(' ', array_map(static fn(array $r): string => (string)($r['title'] ?? '') . ' ' . (string)($r['detail'] ?? ''), $b22PkPerm));
+assertTrue(count($b22Pk4) === 1 && $b22Pk4[0] === '4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)' && preg_match('/\d/u', substr($b22Pk4[0], 3)) === 0
+    && !str_contains($b22PkSrc, 'parseBaladyPermits') && !str_contains($b22PkSrc, 'PERMITS') && !str_contains($b22PkSrc, 'OcrService')
+    && $b22BuildParams === ['order', 'boqItems', 'materials', 'documents', 'trenchRows', 'warnings']
+    && $b22PkPerm === $b22PkNone && !preg_match('/تصريح|تصاريح|بلدي/u', $b22PkWords),
+    'B22-8: pack heading 4 = a document attachment only, no permit-derived number (no number in the line, no permit reader / OCR in the pack code, build() without OCR, permit warnings move no item) (' . json_encode([$b22Pk4, $b22BuildParams], JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B22-END
+echo "PASS [Suite B22 - batch 22 (migration 077)]: V-33 / D-13 / D-08B silent on the Balady permits, the 17 lab items not in 2026, decided_by of five rules = ai «محتاج تأكيد المالك», ledger citations, S-07 source.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
 }
 $knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
 if ($knownFails > 0) {
-    echo "=== ALL 43 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    echo "=== ALL 44 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
     exit(3);
 }
-echo "=== ALL 44 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+echo "=== ALL 45 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

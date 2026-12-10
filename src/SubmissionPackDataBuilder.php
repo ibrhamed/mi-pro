@@ -205,7 +205,7 @@ final class SubmissionPackDataBuilder
                 'title'  => 'رقم أمر العمل والعقد موحّد عبر كل الأوراق والمستندات (V-08B)',
                 'ok'     => trim((string)($order['wo_number'] ?? '')) !== '' && trim((string)($order['contract_no'] ?? '')) !== '' && (!isset($warnByCode['D-08B']) || $warnByCode['D-08B'] === 'info'),
                 // RN-045: D-08B as info = permit on an earlier contract while the OLAP header governs pricing (not a mismatch)
-                'detail' => 'أمر العمل ' . (string)($order['wo_number'] ?? '—') . ' · العقد ' . (string)($order['contract_no'] ?: 'غير محدد'),
+                'detail' => 'أمر العمل ' . (string)($order['wo_number'] ?? '—') . ' · العقد ' . (string)(($order['contract_no'] ?? '') ?: 'غير محدد'),
             ],
             [
                 'num'    => 6,
