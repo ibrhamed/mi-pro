@@ -31,11 +31,14 @@ $pageUrl = static function (int $p) use ($search, $category): string {
         <p class="page-desc">إدارة بنود وأسعار المقاول والاستشاري واستيرادها من ملفات Excel / CSV</p>
     </div>
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/catalog/template')) ?>">تحميل قالب Excel</a>
-        <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/orders')) ?>">← أوامر العمل</a>
+        <?php // «← أوامر العمل» moved to the sidebar («سجل الأوامر»); «تحميل قالب Excel» moved into the tools drawer below ?>
     </div>
 </div>
+<?php $contractsTab = 'catalog'; require __DIR__ . '/../partials/contracts_tabs.php'; ?>
 
+<details class="wz-drawer" id="catalog-tools">
+    <summary class="wz-drawer-sum">أدوات الكتالوج: قالب Excel<?= Auth::can('catalog.edit') ? ' · استيراد · إضافة / تعديل بند' : '' ?></summary>
+    <p style="margin:0.6rem 0.9rem;"><a class="btn btn-secondary btn-sm" href="<?= Security::e(Helpers::url('/catalog/template')) ?>">تحميل قالب Excel</a></p>
 <?php if (Auth::can('catalog.edit')): // catalog writes need catalog.edit (same check as the routes) ?>
 <div class="two-col-grid">
     <section class="card">
@@ -102,6 +105,7 @@ $pageUrl = static function (int $p) use ($search, $category): string {
     </section>
 </div>
 <?php endif; ?>
+</details>
 
 <section class="card">
     <div class="card-body">
@@ -166,10 +170,12 @@ $pageUrl = static function (int $p) use ($search, $category): string {
                             <td class="num" dir="ltr"><?= Security::e((string)$item['wo_types']) ?></td>
                             <td>
                                 <?php if (Auth::can('catalog.edit')): ?>
+                                <details class="row-more"><summary title="إجراءات البند" aria-label="إجراءات البند">⋯</summary><div class="row-more-menu">
                                 <form method="post" action="<?= Security::e(Helpers::url('/catalog/' . (int)$item['id'] . '/delete')) ?>" style="margin:0;" onsubmit="return confirm('حذف هذا البند من الكتالوج؟');">
                                     <?= Security::csrfField() ?>
                                     <button type="submit" class="btn btn-danger-outline btn-sm">حذف</button>
                                 </form>
+                                </div></details>
                                 <?php endif; ?>
                             </td>
                         </tr>

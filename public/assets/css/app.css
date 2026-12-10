@@ -1559,3 +1559,5 @@ input[type="file"].input::file-selector-button {
 .intake-drawer .dropzone { margin: 0.75rem; }
 .oh-star { border: 0; background: none; cursor: pointer; font-size: 1.1rem; color: var(--faint); padding: 0 0.3rem; line-height: 1; }
 .oh-star.is-starred { color: #d97706; }
+.section-tabs { margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 0.5rem; }
+#catalog-tools .two-col-grid { padding: 0.9rem; }

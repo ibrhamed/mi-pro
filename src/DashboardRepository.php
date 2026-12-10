@@ -321,6 +321,58 @@ final class DashboardRepository
     }
 
     /**
+     * /today «محتاج قرارك» grouped by finding code (order page redesign 2026-12-10, coordinator): READ-ONLY aggregate over the
+     * same order set as needDecisionWhereSql() (the title's count). One group per (severity, rule_code) of wo_warnings with
+     * severity error (the title's «فيها مانع حرج» = getTodayDecisionSummary()['red'] uses the same filter, so the distinct
+     * orders across the error groups reconcile with it) or warning (shown apart as «تنبيهات (مش مانعة)»). Each group: the
+     * number of distinct orders, the title of its largest-money order, and every order (largest money first) for the
+     * expand table. An order appears under each of its codes. Nothing is written; no money / calc code is involved.
+     *
+     * @return array{error: list<array<string, mixed>>, warning: list<array<string, mixed>>}
+     */
+    public function getDecisionGroupsByCode(): array
+    {
+        $rows = $this->pdo->query("
+            SELECT w.severity, COALESCE(NULLIF(w.rule_code, ''), '') AS rule_code, wo.id, wo.wo_number, wo.wo_type, wo.location,
+                   wo.contractor_total, wo.readiness_score, MIN(w.id) AS first_warning_id
+            FROM wo_warnings w
+            JOIN work_orders wo ON wo.id = w.work_order_id
+            WHERE w.severity IN ('error', 'warning') AND " . self::needDecisionWhereSql('wo') . "
+            GROUP BY w.severity, COALESCE(NULLIF(w.rule_code, ''), ''), wo.id, wo.wo_number, wo.wo_type, wo.location, wo.contractor_total, wo.readiness_score
+            ORDER BY wo.contractor_total DESC, wo.id ASC
+        ")->fetchAll();
+        $ids = array_values(array_unique(array_map(static fn(array $r): int => (int)$r['first_warning_id'], $rows)));
+        $texts = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $in = implode(',', array_map('intval', $chunk));
+            foreach ($this->pdo->query("SELECT id, title, message FROM wo_warnings WHERE id IN ({$in})")->fetchAll() as $t) {
+                $texts[(int)$t['id']] = $t;
+            }
+        }
+        $groups = ['error' => [], 'warning' => []];
+        foreach ($rows as $r) {
+            $sev = (string)$r['severity'];
+            $code = (string)$r['rule_code'];
+            $t = $texts[(int)$r['first_warning_id']] ?? ['title' => '', 'message' => ''];
+            if (!isset($groups[$sev][$code])) {
+                // rows come largest money first, so the first order of a group is its largest-money order
+                $groups[$sev][$code] = ['severity' => $sev, 'code' => $code, 'title' => (string)$t['title'], 'orders' => []];
+            }
+            $groups[$sev][$code]['orders'][] = [
+                'id' => (int)$r['id'], 'wo_number' => (string)$r['wo_number'], 'wo_type' => (string)$r['wo_type'],
+                'location' => (string)($r['location'] ?? ''), 'contractor_total' => (float)$r['contractor_total'],
+                'readiness_score' => (int)$r['readiness_score'], 'message' => (string)$t['message'],
+            ];
+        }
+        foreach ($groups as $sev => $list) {
+            $list = array_values($list);
+            usort($list, static fn(array $a, array $b): int => [count($b['orders']), $a['code']] <=> [count($a['orders']), $b['code']]);
+            $groups[$sev] = $list;
+        }
+        return $groups;
+    }
+
+    /**
      * Builds prioritized semantic decision cards for the /today ("عملي اليوم") mobile-first hub:
      * the top $limit orders of needDecisionWhereSql() by priority.
      *

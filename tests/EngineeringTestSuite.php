@@ -12009,6 +12009,33 @@ if ($o4Id === 0 || (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE eve
 }
 // @@SUITE-O4-END
 echo "PASS [Suite O4 - order #4 = the submitted statement p3 without D (migration 081)]: engine lines from p1 + the 2 joint boxes (306010004 = 57,336), every line = p3 minus D, 6,173,404.77 / 739,076.25, Q-05 = 57,336, re-run changed=0.\n";
+// @@REDESIGN-2026-12-10 (order page redesign, /today grouped by finding code over ALL orders of the title — coordinator)
+// RD-1: DashboardRepository::getDecisionGroupsByCode() is read-only and reconciles with the title: the distinct orders across
+// the error groups = getTodayDecisionSummary()['red'] («فيها مانع حرج»), the group counts add up to at least that, and every
+// (order, error code) pair of the needDecision set appears under its code (an order sits under each of its codes).
+$rdDash = new \MiPro\DashboardRepository($pdo);
+$rdSig = static fn(): string => (string)json_encode($pdo->query('SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, work_order_id, severity, rule_code))), 0) FROM wo_warnings')->fetch(PDO::FETCH_NUM));
+$rdBefore = $rdSig();
+$rdGroups = $rdDash->getDecisionGroupsByCode();
+$rdRed = $rdDash->getTodayDecisionSummary()['red'];
+$rdIds = [];
+$rdSum = 0;
+$rdPairs = [];
+foreach ($rdGroups['error'] as $rdG) {
+    $rdSum += count($rdG['orders']);
+    foreach ($rdG['orders'] as $rdO) {
+        $rdIds[$rdO['id']] = true;
+        $rdPairs[$rdO['id'] . '|' . $rdG['code']] = true;
+    }
+}
+$rdExpected = $pdo->query("SELECT DISTINCT wo.id, COALESCE(NULLIF(w.rule_code, ''), '') AS code FROM wo_warnings w JOIN work_orders wo ON wo.id = w.work_order_id
+    WHERE w.severity = 'error' AND " . \MiPro\DashboardRepository::needDecisionWhereSql('wo'))->fetchAll();
+$rdMissing = array_values(array_filter($rdExpected, static fn(array $r): bool => !isset($rdPairs[(int)$r['id'] . '|' . (string)$r['code']])));
+assertTrue(count($rdIds) === $rdRed && $rdSum >= $rdRed && $rdMissing === [] && count($rdPairs) === count($rdExpected) && $rdSig() === $rdBefore
+    && array_filter($rdGroups['warning'], static fn(array $g): bool => $g['severity'] !== 'warning') === [],
+    'RD-1: /today groups by code — distinct orders in the error groups (' . count($rdIds) . ') = «فيها مانع حرج» (' . $rdRed . '), sum of group counts ' . $rdSum
+    . ' >= it, every (order, error code) pair listed (missing ' . count($rdMissing) . '), warnings apart, nothing written');
+// @@REDESIGN-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);

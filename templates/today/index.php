@@ -51,7 +51,10 @@ $onTrackPct   = (int)($pipeline['on_track_pct'] ?? 0);
 .blk-meta { font-size: 0.85rem; color: var(--text-soft); }
 .blk-meta strong { color: var(--text); }
 .blk-body { padding: 0 0.95rem 0.8rem; }
-.blk-why { font-size: 0.84rem; color: var(--text-muted); margin: 0 0 0.5rem; }
+.blk-more > summary { cursor: pointer; font-weight: 700; color: var(--brand-ink); margin-top: 0.4rem; }
+.blk-more-list { display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; margin: 0.4rem 0 0; font-size: 0.86rem; }
+.blk-section { margin-top: 1rem; }
+.blk-section > summary { cursor: pointer; margin-bottom: 0.55rem; }
 dialog.drop-modal { border: 1px solid var(--border); border-radius: 16px; padding: 1.25rem; width: min(520px, 94vw); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 dialog.drop-modal::backdrop { background: rgba(15, 23, 42, 0.45); }
 </style>
@@ -65,27 +68,10 @@ dialog.drop-modal::backdrop { background: rgba(15, 23, 42, 0.45); }
 //    «مانع أو متأخر +60 يوم» (WorkOrderRepository pipeline: on_track = total − alerts) — the stage row already shows it.
 $pipelineStages = is_array($pipeline['stages'] ?? null) ? $pipeline['stages'] : [];
 $stageNames = ['ready' => 'حالتها: جاهزة للاعتماد', 'alerts' => 'مانع أو متأخر +60 يوم'];
-// blockers grouped by type over the cards loaded (top orders by priority — DashboardController passes 24): one row per rule / tone
-$blkGroups = [];
-foreach ($cards as $c) {
-    $tone = (string)$c['tone'];
-    $code = $tone === 'red' && !empty($c['top_rule']) ? (string)$c['top_rule'] : '';
-    $key = $tone . '|' . ($code !== '' ? $code : (string)$c['headline']);
-    if ($tone === 'amber') { $key = 'amber|D-09'; $code = 'D-09'; }
-    if (!isset($blkGroups[$key])) {
-        $blkGroups[$key] = ['tone' => $tone, 'code' => $code, 'title' => $tone === 'red' ? (string)$c['headline'] : (string)$c['tone_label'],
-            'why' => (string)$c['why_text'], 'cta' => (string)$c['cta_label'], 'orders' => [], 'value' => 0.0, 'top' => null];
-        if ($tone === 'amber') { $blkGroups[$key]['title'] = 'بنود مستخرجة آلياً بانتظار تأكيدك'; }
-        if ($tone === 'blue') { $blkGroups[$key]['title'] = (string)$c['headline']; }
-    }
-    $blkGroups[$key]['orders'][] = $c;
-    $blkGroups[$key]['value'] += (float)$c['contractor_total'];
-    if ($blkGroups[$key]['top'] === null || (float)$c['contractor_total'] > (float)$blkGroups[$key]['top']['contractor_total']) {
-        $blkGroups[$key]['top'] = $c;
-    }
-}
-$toneOrder = ['red' => 0, 'amber' => 1, 'blue' => 2, 'teal' => 3];
-uasort($blkGroups, static fn(array $x, array $y): int => [$toneOrder[$x['tone']] ?? 9, -count($x['orders'])] <=> [$toneOrder[$y['tone']] ?? 9, -count($y['orders'])]);
+// grouped by finding code over ALL orders of the title (DashboardRepository::getDecisionGroupsByCode, read-only): error groups =
+// the «فيها مانع حرج» orders (same severity filter, so the distinct orders reconcile); warning groups shown apart.
+$decisionGroups = $decisionGroups ?? ['error' => [], 'warning' => []];
+$blkRowCap = 10; // the expand table shows the 10 largest-money orders (5 for advisories); the rest are compact links under «+N كمان»
 $fmtM = static fn(float $v): string => $v >= 1000000 ? number_format($v / 1000000, 2) . ' م' : number_format($v, 0);
 ?>
 
@@ -118,50 +104,64 @@ $fmtM = static fn(float $v): string => $v >= 1000000 ? number_format($v / 100000
     <?php endif; ?>
 </div>
 
-<h2 class="card-title" style="margin:0 0 0.55rem;">محتاج قرارك — مجمّع حسب نوع المانع<?php if (count($cards) < $needDecisionCount): ?> <span class="form-hint">(أعلى <span class="num"><?= Security::e(count($cards)) ?></span> أمر بالأولوية والأثر المالي — الباقي في الفلاتر فوق)</span><?php endif; ?></h2>
-
-<?php if ($cards === []): ?>
+<?php
+$renderGroups = static function (array $groups, string $tone, int $blkRowCap) use ($fmtM): void {
+    foreach ($groups as $g):
+        $top = $g['orders'][0];
+        $head = strtolower($g['code'] . ' ' . $g['title']);
+        ?>
+        <details class="blk-group tone-<?= Security::e($tone) ?>" data-head="<?= Security::e($head) ?>">
+            <summary>
+                <span class="blk-code"><?= Security::e($g['code'] !== '' ? $g['code'] : 'بدون كود') ?></span>
+                <span class="blk-title"><?= Security::e($g['title']) ?></span>
+                <span class="blk-meta">· <strong class="num"><?= Security::e(count($g['orders'])) ?></strong> أمر
+                    <?php if ($top['contractor_total'] > 0): ?>· أكبر أثر مالي: <span class="num"><?= Security::e($top['wo_number']) ?></span> (<span class="num"><?= Security::e($fmtM($top['contractor_total'])) ?></span>)<?php endif; ?></span>
+            </summary>
+            <div class="blk-body">
+                <table class="blk-table">
+                    <thead><tr><th>الأمر</th><th>القيمة (ر.س)</th><th>الجاهزية</th><th>التفصيل في الأمر ده</th><th></th></tr></thead>
+                    <tbody>
+                    <?php foreach (array_slice($g['orders'], 0, $blkRowCap) as $o): ?>
+                        <tr data-search="<?= Security::e(strtolower($o['wo_number'] . ' ' . $o['wo_type'] . ' ' . $o['location'])) ?>">
+                            <td><span class="num"><?= Security::e($o['wo_number']) ?></span> <span class="form-hint">نوع <span class="num"><?= Security::e($o['wo_type']) ?></span><?= $o['location'] !== '' ? ' · ' . Security::e($o['location']) : '' ?></span></td>
+                            <td class="num"><?= Security::e(number_format($o['contractor_total'], 2)) ?></td>
+                            <td class="num"><?= Security::e($o['readiness_score']) ?>%</td>
+                            <td class="form-hint"><?= Security::e($o['message']) ?></td>
+                            <td><a href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=review')) ?>">افتح ←</a></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+                <?php if (count($g['orders']) > $blkRowCap): ?>
+                    <details class="blk-more">
+                        <summary>+<span class="num"><?= Security::e(count($g['orders']) - $blkRowCap) ?></span> كمان</summary>
+                        <p class="blk-more-list">
+                            <?php foreach (array_slice($g['orders'], $blkRowCap) as $o): ?>
+                                <a class="num" data-search="<?= Security::e(strtolower($o['wo_number'] . ' ' . $o['location'])) ?>" href="<?= Security::e(Helpers::url('/orders/' . $o['id'] . '?tab=review')) ?>" title="<?= Security::e(number_format($o['contractor_total'], 2)) ?> ر.س · <?= Security::e($o['readiness_score']) ?>%"><?= Security::e($o['wo_number']) ?></a>
+                            <?php endforeach; ?>
+                        </p>
+                    </details>
+                <?php endif; ?>
+            </div>
+        </details>
+    <?php endforeach;
+};
+?>
+<?php if ($needDecisionCount === 0): ?>
     <div class="card" style="text-align:center; padding:2.5rem 1.25rem;">
         <h3 style="margin:0 0 0.4rem; color:var(--brand);">✓ كل الأوامر النشطة مكتملة ومعتمدة!</h3>
         <p class="form-hint" style="margin:0;">ارفع ملفات أمر عمل جديد (كروكي، صرفية SAP، ميزانية مواد) من الزرار فوق والنظام يبدأ على طول.</p>
     </div>
 <?php else: ?>
     <div id="today-cards-grid">
-        <?php foreach ($blkGroups as $g): ?>
-            <?php
-            $top = $g['top'];
-            $gBlob = strtolower($g['code'] . ' ' . $g['title']);
-            foreach ($g['orders'] as $c) {
-                $gBlob .= ' ' . strtolower((string)$c['wo_number'] . ' ' . (string)$c['wo_type'] . ' ' . (string)($c['location'] ?? ''));
-            }
-            ?>
-            <details class="blk-group tone-<?= Security::e($g['tone']) ?>" data-search="<?= Security::e($gBlob) ?>" data-head="<?= Security::e(strtolower($g['code'] . ' ' . $g['title'])) ?>">
-                <summary>
-                    <?php if ($g['code'] !== ''): ?><span class="blk-code"><?= Security::e($g['code']) ?></span><?php endif; ?>
-                    <span class="blk-title"><?= Security::e($g['title']) ?></span>
-                    <span class="blk-meta">· <strong class="num"><?= Security::e(count($g['orders'])) ?></strong> أمر
-                        <?php if ((float)$top['contractor_total'] > 0): ?>· أكبر أثر مالي: <span class="num"><?= Security::e((string)$top['wo_number']) ?></span> (<span class="num"><?= Security::e($fmtM((float)$top['contractor_total'])) ?></span>)<?php endif; ?></span>
-                </summary>
-                <div class="blk-body">
-                    <p class="blk-why"><?= Security::e($g['why']) ?></p>
-                    <table class="blk-table">
-                        <thead><tr><th>الأمر</th><th>القيمة (ر.س)</th><th>الجاهزية</th><th>السبب في الأمر ده</th><th></th></tr></thead>
-                        <tbody>
-                        <?php foreach ($g['orders'] as $c): ?>
-                            <?php $cid = (int)$c['id']; ?>
-                            <tr data-search="<?= Security::e(strtolower((string)$c['wo_number'] . ' ' . (string)$c['wo_type'] . ' ' . (string)($c['location'] ?? '') . ' ' . (string)($c['top_rule'] ?? ''))) ?>">
-                                <td><span class="num"><?= Security::e((string)$c['wo_number']) ?></span> <span class="form-hint">نوع <span class="num"><?= Security::e((string)$c['wo_type']) ?></span><?= !empty($c['location']) ? ' · ' . Security::e((string)$c['location']) : '' ?></span></td>
-                                <td class="num"><?= Security::e(number_format((float)$c['contractor_total'], 2)) ?></td>
-                                <td class="num"><?= Security::e((int)$c['readiness_score']) ?>%</td>
-                                <td class="form-hint"><?= Security::e((string)$c['why_text']) ?></td>
-                                <td><a href="<?= Security::e(Helpers::url('/orders/' . $cid . '?tab=' . $c['target_tab'])) ?>" title="<?= Security::e((string)$c['cta_label']) ?>">افتح ←</a></td>
-                            </tr>
-                        <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
+        <h2 class="card-title" style="margin:0 0 0.55rem;">الموانع — حسب الكود <span class="form-hint">(الأمر بيظهر تحت كل كود عليه؛ أكبر قيمة الأول)</span></h2>
+        <?php $renderGroups($decisionGroups['error'], 'red', $blkRowCap); ?>
+        <?php if ($decisionGroups['warning'] !== []): ?>
+            <details class="blk-section" id="today-advisories">
+                <summary class="card-title">تنبيهات (مش مانعة) — <span class="num"><?= Security::e(count($decisionGroups['warning'])) ?></span> كود</summary>
+                <?php $renderGroups($decisionGroups['warning'], 'amber', 5); ?>
             </details>
-        <?php endforeach; ?>
+        <?php endif; ?>
     </div>
 <?php endif; ?>
 
@@ -206,13 +206,19 @@ $fmtM = static fn(float $v): string => $v >= 1000000 ? number_format($v / 100000
         inp.addEventListener('input', function () {
             var q = inp.value.trim().toLowerCase();
             document.querySelectorAll('#today-cards-grid .blk-group').forEach(function (g) {
-                var hit = q === '' || (g.getAttribute('data-search') || '').indexOf(q) !== -1;
-                g.style.display = hit ? '' : 'none';
                 var headHit = q === '' || (g.getAttribute('data-head') || '').indexOf(q) !== -1;
-                g.querySelectorAll('tbody tr').forEach(function (tr) {
-                    tr.style.display = (headHit || (tr.getAttribute('data-search') || '').indexOf(q) !== -1) ? '' : 'none';
+                var any = false, inMore = false;
+                g.querySelectorAll('tbody tr, .blk-more-list a').forEach(function (el) {
+                    var ok = headHit || (el.getAttribute('data-search') || '').indexOf(q) !== -1;
+                    el.style.display = ok ? '' : 'none';
+                    if (ok) { any = true; if (el.tagName === 'A') inMore = true; }
                 });
-                if (q !== '' && hit) g.open = true;
+                g.style.display = (headHit || any) ? '' : 'none';
+                if (q !== '' && (headHit || any)) {
+                    g.open = true;
+                    var sec = g.closest('details.blk-section'); if (sec) sec.open = true;
+                    var more = g.querySelector('.blk-more'); if (more && inMore && !headHit) more.open = true;
+                }
             });
         });
         document.addEventListener('keydown', function (e) {
