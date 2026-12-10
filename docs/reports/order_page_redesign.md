@@ -265,7 +265,7 @@
   - خانات الهيدر بتاخد أرقامها من `catalogStatusCounts` بتاعة main، ولينكاتها بتفتح `/catalog?status=…`.
   - تصدير Schedule C فضل `/catalog/export` بس، فمفيش تصدير مكرر.
 
-### أسعار الـ 20 منطقة (migration 082)
+### أسعار الـ 20 منطقة (migration 083)
 
 - **جدول مرجعي** `ref_region_prices`، فيه 34,160 سعر:
   - 920 بند مقاول 2026 × 20، والكود هنا `item_code`؛
@@ -276,6 +276,13 @@
   - **rc21 بتاع المالك متربط برقم 2021**، مش برقم 2026. بالربط بـ item_code كان هيطابق 517 بس من 788.
 - **على `/catalog`:** اختيار منطقة بيضيف عمود مقارنة عليه علامة «≠ جدة»، ولينك «20 منطقة» بيفتح جدول البند في كل المناطق.
 - **التسعير فاضل على جدة.** مفيش ملف في `src/` غير `ContractsHubRepository` بيقرا الجدول، والاختبار CH-4 بيتأكد من ده.
+- **رقم العقد:** عقد جدة 2026 هو **4400023690**، وده اللي الحاسبة بتسعّر عليه. 4400014765 هو عقد 2021، وكان مكتوب غلط في رسالة المنسّق، والمنسّق صححه.
+- **الرقم:** 083، لأن 082 بتاع الدفعة 27. والملف اتسمى `083_region_prices_v3.csv`.
+- **التطبيق:** `scripts/apply_batch.ps1 -Batch 28` = migration 083 + recalc_all. المتوقع changed_orders = 0، وبوابات الفلوس على #4 (بعد الدفعة 26: 6,173,404.77 / 739,076.25) و#74 و#172 و#173 من غير تغيير، وبوابة النطاق على باقي الأوامر.
+- **الاختبارات:** 083 اتضاف لـ `tests/run_tests.ps1` (`$pendingSteps` و`$firstApplyOnClone`)، بنفس شكل 081.
+  - `--dry-run` هو الافتراضي، ولو اتبعت مع `--apply` هو اللي بيكسب، زي 081.
+  - الـ dry-run ما بيعملش الجدول ولا بيكتب حاجة.
+  - أول apply: changed=34160. وإعادة الـ apply: changed=0.
 
 ### حاسبة الحفريات
 
@@ -327,7 +334,7 @@
 - `templates/layout.php` (لينك فرعي «الكتالوج الهندسي الشامل»)
 - `public/index.php`: GET `/contracts` وGET `/contracts/export`، و`hubStats` و«المناطق» على `/catalog` و`/material-links` و`/sap`
 - `public/assets/css/app.css`
-- `database/migrations/082_region_prices_reference.php` وبياناتها `database/migrations/data/082_region_prices_v3.csv`
+- `database/migrations/083_region_prices_reference.php` وبياناتها `database/migrations/data/083_region_prices_v3.csv`
 - `docs/data/owner_catalog_reference_2026-12-10.json` (التجميعات وأنواع الأوامر، v3)
 - `docs/data/owner_catalog_v3_registers_2026-12-10.json` (المناطق، والعمليات، والمحطات، والمراحل)
 
@@ -335,7 +342,7 @@
 - **CH-1:** الـ 12 تبويب.
 - **CH-2:** 201040003 = 556.
 - **CH-3:** الحاسبة = المحرك.
-- **CH-4:** migration 082 والمناطق.
+- **CH-4:** migration 083 والمناطق.
 - **CH-5:** 35 م = 35 / 14 / 21.
 - **CH-6:** العمليات والمحطات والمراحل للقراءة بس.
 - **`tests/team/catalog_status.php` بتاع main:** 9/9 PASS.
