@@ -34,15 +34,6 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
     <?= Helpers::envBanner() ?>
     <div class="shell">
         <?php if ($currentUser !== null): ?>
-            <header class="mobile-topbar">
-                <a class="side-brand" href="<?= Security::e(Helpers::url('/')) ?>" style="padding:0; border:none; margin:0;">
-                    <span class="brand-mark brand-mark--svg">
-                        <img src="<?= Security::e(Helpers::asset('svg/logo-mark.svg')) ?>" alt="MI PRO" width="28" height="28">
-                    </span>
-                    <span class="brand-title"><?= Security::e(Helpers::appName()) ?></span>
-                </a>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('mipro-sidebar').classList.toggle('is-open')">القائمة</button>
-            </header>
 
             <aside id="mipro-sidebar" class="sidebar" aria-label="القائمة الجانبية">
                 <a class="side-brand" href="<?= Security::e(Helpers::url('/')) ?>">
@@ -55,6 +46,15 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                     </span>
                 </a>
 
+                <?php
+                // the app shell (owner design 2026-12-10): 8 items, every page that existed keeps a link — the older pages sit
+                // under the nearest item as a sub-link (spec §5); nothing is hidden. The «معالج إعداد المقايسة» item opens the
+                // order on screen, else the orders list.
+                $navOrderId = isset($order) && is_array($order) && isset($order['id']) ? (int)$order['id'] : 0;
+                $navSub = static fn(string $key, string $href, string $label, string $active): string =>
+                    '<a class="side-sub' . ($active === $key ? ' is-active' : '') . '" href="' . Security::e(Helpers::url($href)) . '">' . Security::e($label) . '</a>';
+                $navOnOrder = $navOrderId > 0 && $activeNav === 'orders';
+                ?>
                 <nav class="side-nav" aria-label="التنقل الرئيسي">
                     <a class="side-link <?= $activeNav === 'today' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/today')) ?>">
                         <span class="side-link-label"><?= Helpers::icon('dash') ?><span>عملي اليوم</span></span>
@@ -62,63 +62,50 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                             <span class="side-badge num" title="تحتاج قرارك"><?= Security::e($reviewBadgeCount) ?></span>
                         <?php endif; ?>
                     </a>
+                    <?= $navSub('radar', '/radar', 'الرادار', $activeNav) ?>
 
-                    <a class="side-link <?= $activeNav === 'radar' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/radar')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('scan') ?><span>الرادار</span></span>
+                    <a class="side-link <?= $activeNav === 'orders' && !$navOnOrder ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/orders')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('boq') ?><span>سجل الأوامر</span></span>
                     </a>
+                    <?= $navSub('intake', '/orders?intake=1', 'استقبال الملفات', $activeNav) ?>
 
-                    <a class="side-link <?= $activeNav === 'orders' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/orders')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('boq') ?><span>أوامر العمل</span></span>
-                    </a>
-
-                    <a class="side-link <?= $activeNav === 'intake' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/orders?intake=1')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('intake') ?><span>استقبال الملفات</span></span>
+                    <a class="side-link <?= $navOnOrder ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url($navOrderId > 0 ? '/orders/' . $navOrderId : '/orders')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('approve') ?><span>معالج إعداد المقايسة</span></span>
                     </a>
 
                     <a class="side-link <?= $activeNav === 'dashboard' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/dashboard')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('gauge') ?><span>التحصيل والمدفوعات</span></span>
+                        <span class="side-link-label"><?= Helpers::icon('gauge') ?><span>ما بعد «مرفق» والتحصيل</span></span>
                     </a>
+                    <?= $navSub('daily_brief', '/reports/daily-brief', 'الموجز اليومي', $activeNav) ?>
+                    <?php if ($navOrderId > 0): ?><?= $navSub('', '/orders/' . $navOrderId . '?tab=log', 'التسليم والسجل لهذا الأمر', $activeNav) ?><?php endif; ?>
 
-                    <div class="side-section-label">المكتبة والقواعد</div>
                     <a class="side-link <?= $activeNav === 'catalog' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/catalog')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('compare') ?><span>كتالوج العقد</span></span>
+                        <span class="side-link-label"><?= Helpers::icon('compare') ?><span>العقود والأسعار والتحويل</span></span>
                     </a>
-
-                    <a class="side-link <?= $activeNav === 'material_links' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/material-links')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('rules') ?><span>ربط المواد بالبنود</span></span>
-                    </a>
-
-                    <a class="side-link <?= $activeNav === 'sap' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/sap')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('reel') ?><span>صرفيات SAP</span></span>
-                    </a>
+                    <?= $navSub('material_links', '/material-links', 'ربط المواد بالبنود', $activeNav) ?>
+                    <?= $navSub('sap', '/sap', 'صرفيات SAP', $activeNav) ?>
 
                     <?php if (\MiPro\Auth::can('rules.manage')): ?>
                         <a class="side-link <?= $activeNav === 'rules' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/rules')) ?>">
-                            <span class="side-link-label"><?= Helpers::icon('rules') ?><span>سجل القواعد الموحد</span></span>
+                            <span class="side-link-label"><?= Helpers::icon('rules') ?><span>الذكاء الاصطناعي والتدقيق</span></span>
                         </a>
+                        <?= $navSub('rules', '/admin/rules', 'سجل القواعد الموحد', $activeNav) ?>
                     <?php endif; ?>
 
                     <a class="side-link <?= $activeNav === 'help' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/help')) ?>">
-                        <span class="side-link-label"><?= Helpers::icon('audit') ?><span>طريقة العمل</span></span>
+                        <span class="side-link-label"><?= Helpers::icon('audit') ?><span>مكتبة الأدلة</span></span>
                     </a>
 
+                    <a class="side-link <?= in_array($activeNav, ['account', 'users', 'backup'], true) ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/account/password')) ?>">
+                        <span class="side-link-label"><?= Helpers::icon('scan') ?><span>الإعدادات</span></span>
+                    </a>
                     <?php if (\MiPro\Auth::can('admin.users')): ?>
-                        <div class="side-section-label">الإدارة</div>
-                        <a class="side-link <?= $activeNav === 'users' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/users')) ?>">
-                            <span class="side-link-label"><?= Helpers::icon('approve') ?><span>المستخدمون والصلاحيات</span></span>
-                        </a>
-                        <a class="side-link <?= $activeNav === 'backup' ? 'is-active' : '' ?>" href="<?= Security::e(Helpers::url('/admin/backup')) ?>">
-                            <span class="side-link-label"><?= Helpers::icon('export') ?><span>النسخ والاستعادة</span></span>
-                        </a>
+                        <?= $navSub('users', '/admin/users', 'المستخدمون والصلاحيات', $activeNav) ?>
+                        <?= $navSub('backup', '/admin/backup', 'النسخ والاستعادة', $activeNav) ?>
                     <?php endif; ?>
                 </nav>
 
                 <div class="side-footer">
-                    <button type="button" class="theme-btn" id="theme-toggle-btn">
-                        <span>الوضع الليلي</span>
-                        <span id="theme-toggle-label">فاتح</span>
-                    </button>
-
                     <div class="user-chip">
                         <span class="user-avatar">MI</span>
                         <div class="user-meta">
@@ -136,6 +123,29 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
         <?php endif; ?>
 
         <div class="main-area">
+            <?php if ($currentUser !== null): ?>
+                <?php
+                // sticky top bar: where am I + the quick order switcher (the existing /orders?q= search) + light / dark
+                $shellCrumbs = isset($shellCrumbs) && is_array($shellCrumbs) ? $shellCrumbs : [];
+                ?>
+                <header class="topbar no-print">
+                    <button type="button" class="topbar-menu" aria-controls="mipro-sidebar" aria-label="القائمة" onclick="document.getElementById('mipro-sidebar').classList.toggle('is-open')">☰</button>
+                    <nav class="topbar-crumbs" aria-label="مسار التنقل">
+                        <?php foreach ($shellCrumbs as $ci => $crumb): ?>
+                            <?php if ($ci > 0): ?><span class="crumb-sep" aria-hidden="true">/</span><?php endif; ?>
+                            <?php if (!empty($crumb[1])): ?><a href="<?= Security::e(Helpers::url((string)$crumb[1])) ?>"><?= Security::e((string)$crumb[0]) ?></a><?php else: ?><span><?= Security::e((string)$crumb[0]) ?></span><?php endif; ?>
+                        <?php endforeach; ?>
+                        <?php if ($shellCrumbs === []): ?><span class="topbar-title"><?= Security::e($pageTitle) ?></span><?php endif; ?>
+                    </nav>
+                    <form class="topbar-search" method="get" action="<?= Security::e(Helpers::url('/orders')) ?>" role="search">
+                        <input class="input" type="search" name="q" placeholder="انتقل لأمر… (رقم الأمر أو الحي)" aria-label="انتقل لأمر عمل" dir="auto">
+                    </form>
+                    <button type="button" class="theme-btn" id="theme-toggle-btn" title="الوضع الفاتح / الداكن">
+                        <span aria-hidden="true">◐</span>
+                        <span id="theme-toggle-label">فاتح</span>
+                    </button>
+                </header>
+            <?php endif; ?>
             <main class="container">
                 <?php foreach ($flashes as $flash): ?>
                     <?php

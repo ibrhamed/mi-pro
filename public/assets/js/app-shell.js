@@ -96,3 +96,50 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hide); else hide();
 })();
+
+/* 3) command palette Ctrl+Shift+K (moved from the OS look, mi-pro-os.js): jump to any sidebar page or wizard step by name */
+(function () {
+    'use strict';
+    var dlg = null, input = null, list = null, items = [];
+    function collect() {
+        var seen = {};
+        items = [];
+        document.querySelectorAll('.side-nav a, .wz-stepper a, .wz-subtabs a').forEach(function (a) {
+            var label = (a.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!label || seen[a.href + label]) return;
+            seen[a.href + label] = 1;
+            items.push({ label: label, href: a.href });
+        });
+    }
+    function render(q) {
+        q = (q || '').trim();
+        list.innerHTML = '';
+        items.filter(function (it) { return q === '' || it.label.indexOf(q) >= 0; }).slice(0, 12).forEach(function (it, i) {
+            var li = document.createElement('li');
+            var a = document.createElement('a');
+            a.href = it.href; a.textContent = it.label;
+            if (i === 0) a.className = 'is-first';
+            li.appendChild(a); list.appendChild(li);
+        });
+    }
+    function open() {
+        if (!dlg) {
+            dlg = document.createElement('dialog');
+            dlg.className = 'cmd-palette';
+            dlg.setAttribute('aria-label', 'انتقال سريع');
+            dlg.innerHTML = '<input type="search" class="input" placeholder="اكتب اسم الصفحة أو الخطوة… (Esc للخروج)" aria-label="بحث"><ul></ul>';
+            document.body.appendChild(dlg);
+            input = dlg.querySelector('input'); list = dlg.querySelector('ul');
+            input.addEventListener('input', function () { render(input.value); });
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') { var f = list.querySelector('a'); if (f) { e.preventDefault(); location.href = f.href; } }
+            });
+            dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+        }
+        collect(); render(''); input.value = '';
+        dlg.showModal(); input.focus();
+    }
+    document.addEventListener('keydown', function (e) {
+        if (e.ctrlKey && e.shiftKey && (e.key === 'K' || e.key === 'k')) { e.preventDefault(); open(); }
+    });
+})();

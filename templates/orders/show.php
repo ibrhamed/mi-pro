@@ -45,6 +45,7 @@ require __DIR__ . '/partials/order_context.php'; // the shared view data (also u
 $hdrConsultant = \MiPro\WorkOrderRepository::consultantName($order);
 $hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
 ?>
+<?php $shellCrumbs = [['سجل الأوامر', '/orders'], ['معالج إعداد المقايسة', '']]; // top bar: the number is only in the title below ?>
 <header class="order-head" data-order-head>
     <div class="oh-row">
         <h1 class="oh-title"><span class="oh-pill num" title="رقم أمر العمل"><?= Security::e((string)$order['wo_number']) ?></span><span class="oh-kind">أمر العمل</span></h1>
