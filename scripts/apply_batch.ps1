@@ -217,6 +217,9 @@
 #   empty statement, «مستني المستندات», D-18 per-segment request, auto-source confirm, 2021 earthing suggestion, 155 order).
 #   GATE money: #4 / #16 / #46 / #74 / #172 / #173 unchanged; GATE scope: no other order's totals move, and the status of
 #   #6 / #8 / #9 / #17 is followed by 085's own gate (ready -> review). Measured on mipro_wt_b29 (copy of mi_pro 2026-12-10).
+#   Review of 87a615f7: 085 checks #22696 inside its transaction (FOR UPDATE) and refuses with no admin user; recalc_all
+#   reports the lines the engine confirmed from their source (auto_confirmed=0 on mipro_wt_b29; rules_changed=57 = the
+#   plain D-03 / D-18 texts).
 # @@BATCH-29-END
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74

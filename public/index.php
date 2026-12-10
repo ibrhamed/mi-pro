@@ -770,6 +770,7 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     }
 
     $normalized = [];
+    $rawNames = [];
     $detectedWo = null;
     $detectedType = null;
     $failedFiles = []; // every file not taken, with its reason (shown + error_log; never dropped silently)
@@ -785,11 +786,7 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
         }
         $rawName = (string)$files['name'][$i];
         $fname = basename($rawName);
-        // batch 29 intake guard (#22696 = 5540260 from «…-eb5540260ced.jpg»): IntakeService::woNumberFromNames — never
-        // digits inside a hex / UUID-looking token; a known order / OLAP job, or a whole 9–10 digit token; else manual entry
-        if ($detectedWo === null) {
-            $detectedWo = $intakeSvc->woNumberFromNames([$rawName]);
-        }
+        $rawNames[] = $rawName;
         $normalized[] = [
             'name'     => $fname,
             'type'     => (string)($files['type'][$i] ?? ''),
@@ -798,6 +795,11 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
             'size'     => (int)($files['size'][$i] ?? 0),
         ];
     }
+
+    // batch 29 intake guard (#22696 = 5540260 from «…-eb5540260ced.jpg»; review M7): ALL the names at once —
+    // IntakeService::woNumberFromNames prefers a known order / OLAP job; never digits inside a hex / UUID token, a phone or
+    // a timestamp; else manual entry
+    $detectedWo = $intakeSvc->woNumberFromNames($rawNames);
 
     if ($normalized === []) {
         Security::flash('error', 'لم يتم رفع أي ملف صالح.' . ($failedFiles !== [] ? ' ' . IntakeService::failedFilesMessage($failedFiles) : ''));
@@ -2521,15 +2523,40 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
     Auth::requirePermission('orders.verify');
     $orderId = (int)$m[1];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
-    // batch 29: only the lines with a source_ref are confirmed; the others stay pending and are named in the message
-    $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id']);
-    $noSource = BoqRepository::unverifiedBySource($boqRepo->listByOrder($orderId))['without'];
+    // batch 29 (+ review M5): only the lines with a REAL source are confirmed; engine-derived lines («محسوبة من القواعد،
+    // راجعها» — confirmed one by one) and lines with no source stay pending and are named in the message (no row ids)
+    $cnt = $boqRepo->verifyAllAutoItems($orderId, $currentUser['id'], true);
+    $left = BoqRepository::unverifiedBySource($boqRepo->listByOrder($orderId));
     $rulesEngine->evaluate($orderId);
     $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null,
-        ['verified_count' => $cnt, 'left_without_source' => array_map(static fn(array $b): int => (int)$b['id'], $noSource)], 'تأكيد جماعي للبنود المستخرجة آلياً اللي ليها مصدر بعد المراجعة');
-    $noSourceMsg = $noSource === [] ? '' : ' — ' . count($noSource) . ' سطر ' . BoqRepository::NEEDS_SOURCE_NOTE . ': '
-        . implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], array_slice($noSource, 0, 8))) . (count($noSource) > 8 ? '…' : '');
-    Security::flash($cnt > 0 ? 'success' : 'info', "تم تأكيد {$cnt} سطر بمصدر." . $noSourceMsg);
+        ['verified_count' => $cnt, 'left_rules' => array_map(static fn(array $b): int => (int)$b['id'], $left['rules']),
+            'left_without_source' => array_map(static fn(array $b): int => (int)$b['id'], $left['without'])], 'تأكيد جماعي للبنود المستخرجة آلياً اللي ليها مصدر حقيقي بعد المراجعة');
+    $leftMsg = '';
+    foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $lk => $lNote) {
+        if ($left[$lk] !== []) {
+            $leftMsg .= ' — ' . count($left[$lk]) . ' سطر ' . $lNote . ': '
+                . implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], array_slice($left[$lk], 0, 8))) . (count($left[$lk]) > 8 ? '…' : '');
+        }
+    }
+    Security::flash($cnt > 0 ? 'success' : 'info', "تم تأكيد {$cnt} سطر بمصدر." . $leftMsg);
+    Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+}
+
+// Batch 29 review M3 «رجّع غير مؤكد» (POST /orders/{id}/boq/auto-source-revert): the lines the engine confirmed from their
+// source (b-4) go back to «auto_extracted», audited (BoqRepository::revertAutoSource). orders.verify + CSRF; refused on an
+// approved order.
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/auto-source-revert$#', $routePath, $m)) {
+    Auth::requirePermission('orders.verify');
+    $orderId = (int)$m[1];
+    $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
+    try {
+        $reverted = $boqRepo->revertAutoSource($orderId, (int)$currentUser['id'], Auth::role());
+    } catch (\DomainException $e) {
+        Security::flash('error', $e->getMessage());
+        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+    }
+    $rulesEngine->evaluate($orderId);
+    Security::flash($reverted !== [] ? 'success' : 'info', $reverted !== [] ? 'رجعت ' . count($reverted) . ' سطر غير مؤكدة — مستنية مراجعتك.' : 'مفيش سطور النظام أكّدها لوحده على الأمر ده.');
     Helpers::redirect('/orders/' . $orderId . '?tab=boq');
 }
 
@@ -3241,8 +3268,19 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/decisions/add$#', $rout
         Security::flash('error', TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
     }
+    // batch 29 review M8: a V-25 decision lets a >20% length gap be approved — it needs «اعتماد» rights and its audit
+    // keeps the lengths as they are at the decision (RulesEngine::v25Snapshot)
+    $isV25 = strtoupper($ruleCode) === RulesEngine::V25_DECISION_CODE;
+    if ($isV25 && !Auth::can(RulesEngine::V25_DECISION_PERMISSION)) {
+        Security::flash('error', 'القرار ده محتاج صلاحية الاعتماد — اطلبه من المسؤول.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if ($ruleCode !== '' && $note !== '') {
-        $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
+        $decisionId = $trenchCalc->recordDecision($orderId, $ruleCode, $note, $currentUser['id']);
+        if ($isV25) {
+            $auditLogger->log($orderId, RulesEngine::V25_DECISION_EVENT, $currentUser['id'], Auth::role(), null,
+                ['decision_id' => $decisionId, 'note' => $note] + $rulesEngine->v25Snapshot($orderId), $note);
+        }
         Security::flash('success', "تم توثيق قرارك على التنبيه ({$ruleCode}) في سجل التدقيق.");
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -4173,6 +4211,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'olapOfficial'          => $olapOfficial,
         'typeScenario'          => $typeScenario,
         'buildScenarioMode'     => $documents === [] && !$woRepo->hasEnteredBuildInputs($orderId),
+        'autoSourceIds'         => $boqRepo->autoSourceConfirmedIds($orderId), // batch 29 review M3: «رجّع غير مؤكد»
         'activeTab'             => $activeTab,
         // read-only GET flag: the excavation frame opens as the editable grid (trench_frame_edit) only on «✎ تعديل»
         'trenchEditMode'        => $activeTab === 'quantities' && (string)($_GET['edit'] ?? '') === '1',

@@ -16,6 +16,8 @@ declare(strict_types=1);
  *     WorkOrderRepository::changeStatus). One wo_status_log row + one audit event per order, before / after in the report.
  *     Expected on mi_pro: #6, #8, #9, #17 (any other order found is listed and moved the same way only if it is in the
  *     same state — approved orders are never touched: «ready» is not «approved»).
+ * The A checks run inside the transaction under a row lock (FOR UPDATE); the actor is the first admin user (none = refused,
+ * exit 1); the archive audit keeps the real deleted_at read back after the archive.
  * Gates (else everything rolled back, exit 4): every order's totals unchanged (#4 / #16 / #46 / #74 / #172 / #173 named),
  * no BOQ line, trench row or catalog price changes, no order status other than the B set changes.
  *
@@ -65,30 +67,16 @@ foreach (['work_orders', 'wo_boq_items', 'wo_status_log', 'wo_versions', 'audit_
     }
 }
 
-// ---- A: the order to archive must be the bogus one, still open
-$a = $pdo->prepare('SELECT id, wo_number, status, deleted_at, delete_reason, contractor_total, consultant_total FROM work_orders WHERE id = :id');
-$a->execute([':id' => M085_ARCHIVE_ID]);
-$arc = $a->fetch(PDO::FETCH_ASSOC);
-$archiveState = 'absent';
-if (is_array($arc)) {
-    if ((string)$arc['wo_number'] !== M085_ARCHIVE_WO) {
-        fwrite(STDERR, 'REFUSED MIGRATION 085: order #' . M085_ARCHIVE_ID . ' has number ' . $arc['wo_number'] . ', not ' . M085_ARCHIVE_WO . " — nothing written.\n");
-        exit(1);
-    }
-    $ver = (int)$pdo->query('SELECT COUNT(*) FROM wo_versions WHERE work_order_id = ' . M085_ARCHIVE_ID)->fetchColumn();
-    $life = (bool)$pdo->query("SHOW TABLES LIKE 'wo_financial_lifecycle'")->fetchColumn()
-        ? (int)$pdo->query("SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = " . M085_ARCHIVE_ID . " AND collection_status <> 'pending'")->fetchColumn() : 0;
-    if ((string)$arc['status'] === 'approved' || $ver > 0 || $life > 0) {
-        fwrite(STDERR, 'REFUSED MIGRATION 085: order #' . M085_ARCHIVE_ID . " is approved / locked (status {$arc['status']}, versions {$ver}, certified {$life}) — nothing written.\n");
-        exit(1);
-    }
-    $archiveState = $arc['deleted_at'] !== null ? 'already' : 'to_archive';
+// review LOW: the actor is a real admin — no admin user = refused (never user 0)
+$adminId = (int)($pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn() ?: 0);
+if ($adminId <= 0) {
+    fwrite(STDERR, "REFUSED MIGRATION 085: no admin user to record as the actor — nothing written.\n");
+    exit(1);
 }
 
 $t0 = microtime(true);
 $audit = new AuditLogger($pdo);
 $woRepo = new WorkOrderRepository($pdo);
-$adminId = (int)($pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn() ?: 0);
 $totalsAll = static function () use ($pdo): array {
     $out = [];
     foreach ($pdo->query('SELECT id, contractor_total, consultant_total FROM work_orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $o) {
@@ -108,13 +96,33 @@ $before = $totalsAll();
 $statusBefore = $statusAll();
 $res = ['archived' => [], 'ready_to_review' => []];
 $changed = 0;
+$archiveState = 'absent';
+$arc = null;
 $pdo->beginTransaction();
 try {
-    // ---- A
+    // ---- A: the order to archive must be the bogus one, still open — checked under a row lock (review LOW: inside the
+    // transaction, SELECT … FOR UPDATE), so nothing can approve it between the check and the archive
+    $a = $pdo->prepare('SELECT id, wo_number, status, deleted_at, delete_reason, contractor_total, consultant_total FROM work_orders WHERE id = :id FOR UPDATE');
+    $a->execute([':id' => M085_ARCHIVE_ID]);
+    $arc = $a->fetch(PDO::FETCH_ASSOC);
+    if (is_array($arc)) {
+        if ((string)$arc['wo_number'] !== M085_ARCHIVE_WO) {
+            throw new UnexpectedValueException('order #' . M085_ARCHIVE_ID . ' has number ' . $arc['wo_number'] . ', not ' . M085_ARCHIVE_WO);
+        }
+        $ver = (int)$pdo->query('SELECT COUNT(*) FROM wo_versions WHERE work_order_id = ' . M085_ARCHIVE_ID . ' FOR UPDATE')->fetchColumn();
+        $life = (bool)$pdo->query("SHOW TABLES LIKE 'wo_financial_lifecycle'")->fetchColumn()
+            ? (int)$pdo->query("SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = " . M085_ARCHIVE_ID . " AND collection_status <> 'pending' FOR UPDATE")->fetchColumn() : 0;
+        if ((string)$arc['status'] === 'approved' || $ver > 0 || $life > 0) {
+            throw new UnexpectedValueException('order #' . M085_ARCHIVE_ID . " is approved / locked (status {$arc['status']}, versions {$ver}, certified {$life})");
+        }
+        $archiveState = $arc['deleted_at'] !== null ? 'already' : 'to_archive';
+    }
     if ($archiveState === 'to_archive') {
-        $woRepo->deleteOrder(M085_ARCHIVE_ID, $rootDir, $adminId ?: null, M085_ARCHIVE_REASON);
-        $audit->log(M085_ARCHIVE_ID, 'order.archived', $adminId ?: null, 'admin', ['wo_number' => M085_ARCHIVE_WO, 'deleted_at' => null],
-            ['deleted_at' => 'NOW()', 'delete_reason' => M085_ARCHIVE_REASON], M085_ARCHIVE_REASON);
+        $woRepo->deleteOrder(M085_ARCHIVE_ID, $rootDir, $adminId, M085_ARCHIVE_REASON);
+        // review LOW: the audit keeps the real archive time (read back), not the text 'NOW()'
+        $archivedAt = (string)$pdo->query('SELECT deleted_at FROM work_orders WHERE id = ' . M085_ARCHIVE_ID)->fetchColumn();
+        $audit->log(M085_ARCHIVE_ID, 'order.archived', $adminId, 'admin', ['wo_number' => M085_ARCHIVE_WO, 'deleted_at' => null],
+            ['deleted_at' => $archivedAt, 'deleted_by' => $adminId, 'delete_reason' => M085_ARCHIVE_REASON], M085_ARCHIVE_REASON);
         $res['archived'][] = ['id' => M085_ARCHIVE_ID, 'wo' => M085_ARCHIVE_WO, 'totals' => [(float)$arc['contractor_total'], (float)$arc['consultant_total']]];
         $changed++;
     }
@@ -133,7 +141,7 @@ try {
             continue;
         }
         $log->execute([':id' => $id, ':u' => $adminId, ':n' => M085_READY_NOTE]);
-        $audit->log($id, 'status.changed', $adminId ?: null, 'admin', ['status' => 'ready', 'counted_boq_lines' => 0], ['status' => 'review'], M085_READY_NOTE);
+        $audit->log($id, 'status.changed', $adminId, 'admin', ['status' => 'ready', 'counted_boq_lines' => 0], ['status' => 'review'], M085_READY_NOTE);
         $res['ready_to_review'][] = ['id' => $id, 'wo' => (string)$r['wo_number']];
         $changed++;
     }
@@ -166,10 +174,16 @@ try {
         throw new DomainException(implode(' ; ', $gateFail));
     }
     if ($changed > 0) {
-        $audit->log(null, M085_EVENT, $adminId ?: null, 'admin', null, $res,
+        $audit->log(null, M085_EVENT, $adminId, 'admin', null, $res,
             'migration 085 (الدفعة 29): أرشفة #22696 (5540260 من اسم ملف UUID) + أوامر «جاهز» وبيانها فاضي رجعت «مراجعة» (RN061-4)؛ مفيش فلوس اتحركت');
     }
     $dryRun ? $pdo->rollBack() : $pdo->commit();
+} catch (UnexpectedValueException $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    fwrite(STDERR, 'REFUSED MIGRATION 085: ' . $e->getMessage() . " — nothing written.\n");
+    exit(1);
 } catch (DomainException $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

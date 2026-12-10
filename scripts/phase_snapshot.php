@@ -36,6 +36,7 @@ $err = $pdo->prepare("SELECT rule_code FROM wo_warnings WHERE work_order_id = :i
 $unv = $pdo->prepare("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id AND verification_state = 'auto_extracted'"
     . ((new BoqRepository($pdo))->hasExcludedColumn() ? ' AND ' . \MiPro\CalculationEngine::countedSql() : ''));
 $rc = $pdo->prepare("SELECT rule_code, severity FROM wo_warnings WHERE work_order_id = :id AND rule_code IN ('D-12B','V-31')");
+$docCnt = $pdo->prepare('SELECT COUNT(*) FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL'); // batch 29 review M6
 
 $L = ['# لقطة الموقع الحي — ' . $label, '', '- الوقت: ' . date('Y-m-d H:i') . ' — قاعدة `' . $config['db']['name'] . '` — قراءة فقط.', '- الموانع = أخطاء القواعد + بنود غير مراجعة + أسئلة مانعة بلا إجابة (نفس معادلة صفحة الأمر).', ''];
 $L[] = '| # | رقم الأمر | النظام: نوع / عقد / سنة | أولاب | إجمالي المقاول | أخطاء قواعد | غير مراجع | أسئلة مانعة | **الموانع** | D-12B / V-31 |';
@@ -48,27 +49,26 @@ foreach ($pdo->query('SELECT id, wo_number, wo_type, contract_no, price_year, de
     $errors = $err->fetchAll(PDO::FETCH_COLUMN);
     $unv->execute([':id' => $id]);
     $u = (int)$unv->fetchColumn();
-    // batch 29 b-1: an empty statement (D-03) = «مستني المستندات» — its questions are not counted and the order is
-    // listed apart, out of the blocker total (RulesEngine::AWAITING_DOCS_RULE; D-03 stays a finding on the order)
-    $awaiting = in_array(\MiPro\RulesEngine::AWAITING_DOCS_RULE, $errors, true);
+    // batch 29 b-1 + review M6: an empty statement (D-03) on an order with NO active document = «مستني المستندات» — that
+    // D-03 and its questions are not counted (listed apart); every other blocker of the order still counts. An order
+    // with documents keeps its D-03 in the count («ارفع/جهّز المقايسة»)
+    $docCnt->execute([':id' => $id]);
+    $awaiting = in_array(\MiPro\RulesEngine::AWAITING_DOCS_RULE, $errors, true) && (int)$docCnt->fetchColumn() === 0;
     $q = $awaiting ? 0 : (int)$svc->checkApprovalGate($id)['unanswered_count'];
     $rc->execute([':id' => $id]);
     $rules = array_map(static fn($r) => $r['rule_code'] . ':' . $r['severity'], $rc->fetchAll(PDO::FETCH_ASSOC));
     $d = Olap::diffOrder($o, $byWo[(string)$o['wo_number']] ?? []);
     $h = $d['olap_header'];
     $olapTxt = $d['status'] === 'ambiguous' ? 'غامض: ' . implode('، ', array_map(static fn($c) => strtok($c, ' '), $d['candidates'])) : ($h === null ? 'غير موجود' : ($h['wo_type'] . ' / ' . $h['contract_no'] . ' / ' . ($h['price_year'] ?? '؟') . ($d['status'] === 'match' ? ' ✓' : ' ✗')));
-    $blk = count($errors) + $u + $q;
+    $blk = count($errors) - ($awaiting ? 1 : 0) + $u + $q;
     $sum['orders']++;
-    if ($awaiting) {
-        $sum['awaiting_docs']++;
-    } else {
-        $sum['blockers'] += $blk;
-    }
+    $sum['awaiting_docs'] += (int)$awaiting;
+    $sum['blockers'] += $blk;
     $sum['d12b'] += (int)in_array('D-12B', array_map(static fn($r) => strtok($r, ':'), $rules), true);
     $sum['v31'] += (int)in_array('V-31', array_map(static fn($r) => strtok($r, ':'), $rules), true);
     $sum['olap_mismatch'] += (int)($d['status'] !== 'match');
-    $L[] = sprintf('| %d | %s | %s / %s / %s | %s | %s | %d | %d | %d | **%s** | %s |', $id, $o['wo_number'], $o['wo_type'], $o['contract_no'], $o['price_year'] ?? '—', $olapTxt, number_format((float)$o['contractor_total'], 2), count($errors), $u, $q, $awaiting ? \MiPro\RulesEngine::AWAITING_DOCS_LABEL : $blk, $rules === [] ? '—' : implode(' ', $rules));
+    $L[] = sprintf('| %d | %s | %s / %s / %s | %s | %s | %d | %d | %d | **%s** | %s |', $id, $o['wo_number'], $o['wo_type'], $o['contract_no'], $o['price_year'] ?? '—', $olapTxt, number_format((float)$o['contractor_total'], 2), count($errors), $u, $q, $awaiting ? $blk . ' + «' . \MiPro\RulesEngine::AWAITING_DOCS_LABEL . '»' : (string)$blk, $rules === [] ? '—' : implode(' ', $rules));
 }
-array_splice($L, 4, 0, ['**الملخص:** ' . $sum['orders'] . ' أمر — إجمالي الموانع ' . $sum['blockers'] . ' — «' . \MiPro\RulesEngine::AWAITING_DOCS_LABEL . '» ' . $sum['awaiting_docs'] . ' أمر (برّه العدّ) — أوامر مختلفة عن أولاب ' . $sum['olap_mismatch'] . ' — D-12B على ' . $sum['d12b'] . ' أمر — V-31 على ' . $sum['v31'] . ' أمر.', '']);
+array_splice($L, 4, 0, ['**الملخص:** ' . $sum['orders'] . ' أمر — إجمالي الموانع ' . $sum['blockers'] . ' — «' . \MiPro\RulesEngine::AWAITING_DOCS_LABEL . '» ' . $sum['awaiting_docs'] . ' أمر (D-03 بتاعهم برّه العدّ) — أوامر مختلفة عن أولاب ' . $sum['olap_mismatch'] . ' — D-12B على ' . $sum['d12b'] . ' أمر — V-31 على ' . $sum['v31'] . ' أمر.', '']);
 file_put_contents($out, implode("\n", $L) . "\n");
 echo 'written ' . $out . ' ' . json_encode($sum) . "\n";

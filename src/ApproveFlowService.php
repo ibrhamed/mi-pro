@@ -256,11 +256,13 @@ final class ApproveFlowService
         $ambiguous = [];
 
         // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review
-        // batch 29: «أكّد الكل» confirms the lines with a source_ref only; the others are listed «محتاج مصدر قبل التأكيد»
+        // batch 29 (+ M5): «أكّد الكل» confirms the lines with a real source only; rule lines «محسوبة من القواعد، راجعها» and lines
+        // with no source «محتاج مصدر قبل التأكيد» are listed
         $bySource = BoqRepository::unverifiedBySource($boqItems);
         $unverified = count($bySource['with']);
         if ($unverified > 0) {
-            $clear[] = ['kind' => 'verify_all', 'title' => 'بنود مستخرجة آلياً مستنية تأكيدك (D-09)', 'detail' => RadarService::fmtInt($unverified) . ' سطر بمصدر'
+            $clear[] = ['kind' => 'verify_all', 'title' => 'بنود مستخرجة آلياً مستنية تأكيدك', 'detail' => RadarService::fmtInt($unverified) . ' سطر بمصدر'
+                . ($bySource['rules'] !== [] ? ' — و' . RadarService::fmtInt(count($bySource['rules'])) . ' سطر ' . BoqRepository::RULES_REVIEW_NOTE : '')
                 . ($bySource['without'] !== [] ? ' — و' . RadarService::fmtInt(count($bySource['without'])) . ' سطر ' . BoqRepository::NEEDS_SOURCE_NOTE : ''),
                 'action' => Helpers::url($base . '/boq/verify-all'), 'button' => 'أكّد ' . RadarService::fmtInt($unverified) . ' سطر بمصدر', 'fields' => [], 'perm' => 'orders.verify'];
         }

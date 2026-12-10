@@ -37,15 +37,23 @@ $boqYearLabel = match (true) {
                 <button type="submit" class="btn btn-secondary btn-sm">إعادة تسعير (<?= Security::e(CatalogRepository::detectPriceYear($order)) ?>)</button>
             </form>
         <?php endif; ?>
-        <?php $bySource = BoqRepository::unverifiedBySource($boqItems); // batch 29: only lines with a source are confirmed ?>
+        <?php $bySource = BoqRepository::unverifiedBySource($boqItems); // batch 29 / M5: only lines with a real source are confirmed ?>
         <?php if (!$isLocked && $bySource['with'] !== [] && Auth::can('orders.verify')): ?>
             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
                 <?= Security::csrfField() ?>
                 <button type="submit" class="btn btn-primary btn-sm">أكّد <?= Security::e(count($bySource['with'])) ?> سطر بمصدر</button>
             </form>
         <?php endif; ?>
-        <?php if (!$isLocked && $bySource['without'] !== []): ?>
-            <span class="badge badge-review" title="<?= Security::e(implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], $bySource['without']))) ?>"><?= Security::e(count($bySource['without'])) ?> سطر <?= Security::e(BoqRepository::NEEDS_SOURCE_NOTE) ?></span>
+        <?php foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $bsKey => $bsNote): // review M5 ?>
+            <?php if (!$isLocked && $bySource[$bsKey] !== []): ?>
+                <span class="badge badge-review" title="<?= Security::e(implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], $bySource[$bsKey]))) ?>"><?= Security::e(count($bySource[$bsKey])) ?> سطر <?= Security::e($bsNote) ?></span>
+            <?php endif; ?>
+        <?php endforeach; ?>
+        <?php if (!$isLocked && ($autoSourceIds ?? []) !== [] && Auth::can('orders.verify')): // review M3: undo the engine's own confirmations ?>
+            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/auto-source-revert')) ?>" style="margin:0;">
+                <?= Security::csrfField() ?>
+                <button type="submit" class="btn btn-secondary btn-sm" title="السطور اللي النظام أكّدها لوحده من مستندها ترجع تستنى مراجعتك">رجّع غير مؤكد (<?= Security::e(count($autoSourceIds)) ?>)</button>
+            </form>
         <?php endif; ?>
     </div>
 </div>

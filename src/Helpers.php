@@ -144,7 +144,7 @@ final class Helpers
      * «ready» status with blockers still open is shown as needing review, with the count — the label never says «جاهزة
      * للاعتماد» while «اعتمد» is locked. Null = not known here (lists): the stored status as it is.
      *
-     * Batch 29 b-1: `$awaitingDocs` (RulesEngine::approvalBlockers()['awaiting_docs'], a D-03 empty statement) = the
+     * Batch 29 b-1: `$awaitingDocs` (RulesEngine::isAwaitingDocs: a D-03 empty statement on an order with no document) = the
      * computed status «مستني المستندات» on an open order — the stored status is not changed.
      *
      * @return array{label:string,short:string,class:string}

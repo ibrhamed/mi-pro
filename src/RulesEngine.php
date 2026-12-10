@@ -49,9 +49,16 @@ final class RulesEngine
     }
     public const AWAITING_DOCS_LABEL = 'مستني المستندات';
 
-    /** Batch 29 b-1: whether the order's stored findings say «مستني المستندات» (a D-03 error). */
-    public static function isAwaitingDocs(array $warnings): bool
+    /**
+     * Batch 29 b-1 + review M6: «مستني المستندات» = a D-03 error (empty statement) on an order with NO active document
+     * (no drawing, sketch, statement or certificate). An order that has documents and an empty statement stays in the
+     * normal count («ارفع/جهّز المقايسة»). `$activeDocuments` < 0 = unknown → never awaiting.
+     */
+    public static function isAwaitingDocs(array $warnings, int $activeDocuments): bool
     {
+        if ($activeDocuments !== 0) {
+            return false;
+        }
         foreach ($warnings as $w) {
             if ((string)($w['severity'] ?? '') === 'error' && strtoupper((string)($w['rule_code'] ?? '')) === self::AWAITING_DOCS_RULE) {
                 return true;
@@ -70,8 +77,53 @@ final class RulesEngine
         return ($fixed !== false && ctype_digit((string)$fixed)) ? (int)$fixed : time();
     }
 
+    /** Batch 29 review M4: the BOQ line ids the last evaluate() confirmed from their source (b-4), for recalc_all's report. */
+    private array $lastAutoConfirmed = [];
+
     public function __construct(private readonly PDO $pdo)
     {
+    }
+
+    /**
+     * Batch 29 review L11: how D-18 names a segment to the employee — its place among the counted excavation rows
+     * (TrenchCalcEngine::calcRows, id order) «المقطع رقم N في جدول الحفريات», never the row id.
+     *
+     * @param list<array<string, mixed>> $calcRows
+     */
+    public static function d18SegmentText(array $calcRows, int $rowId): string
+    {
+        $pos = array_search($rowId, array_map(static fn(array $r): int => (int)($r['id'] ?? 0), array_values($calcRows)), true);
+        return 'مقطع رقم ' . ($pos === false ? '؟' : (string)($pos + 1)) . ' في جدول الحفريات';
+    }
+
+    /** Batch 29 review M8: the decision code that turns a V-25 block into a warning, its permission and its audit event. */
+    public const V25_DECISION_CODE = 'V-25';
+    public const V25_DECISION_PERMISSION = 'orders.approve';
+    public const V25_DECISION_EVENT = 'decision.v25_recorded';
+
+    /**
+     * Batch 29 review M8: the lengths V-25 compares, as they are now (read-only) — the stored V-25 finding (its text names
+     * Σ trench × cables against the pulled cable per voltage) and the trench rows' totals. Kept in the decision's audit.
+     *
+     * @return array{v25_finding: ?array{severity:string, title:string, message:string}, trench_rows:int, trench_m:float, trench_mv_cable_m:float, trench_lv_cable_m:float}
+     */
+    public function v25Snapshot(int $workOrderId): array
+    {
+        $f = $this->pdo->prepare("SELECT severity, title, message FROM wo_warnings WHERE work_order_id = :id AND rule_code = 'V-25' ORDER BY id LIMIT 1");
+        $f->execute([':id' => $workOrderId]);
+        $finding = $f->fetch(PDO::FETCH_ASSOC);
+        $t = $this->pdo->prepare('SELECT COUNT(*) AS n, COALESCE(SUM(length_m), 0) AS m, COALESCE(SUM(length_m * mv_cables), 0) AS mv, COALESCE(SUM(length_m * lv_cables), 0) AS lv
+            FROM wo_trench_rows WHERE work_order_id = :id');
+        $t->execute([':id' => $workOrderId]);
+        $tr = $t->fetch(PDO::FETCH_ASSOC) ?: [];
+        return ['v25_finding' => is_array($finding) ? $finding : null, 'trench_rows' => (int)($tr['n'] ?? 0), 'trench_m' => round((float)($tr['m'] ?? 0), 2),
+            'trench_mv_cable_m' => round((float)($tr['mv'] ?? 0), 2), 'trench_lv_cable_m' => round((float)($tr['lv'] ?? 0), 2)];
+    }
+
+    /** Batch 29 review M4: the line ids the last evaluate() confirmed from their source (BoqRepository::autoConfirmFromSource). */
+    public function lastAutoConfirmedIds(): array
+    {
+        return $this->lastAutoConfirmed;
     }
 
     /**
@@ -100,7 +152,7 @@ final class RulesEngine
 
         // batch 29 b-4 (G-01): a line whose attached official source states the same quantity is confirmed by the engine
         // first (BoqRepository::autoConfirmFromSource, audited «auto-source»); every other auto line still waits for a person
-        (new BoqRepository($this->pdo))->autoConfirmFromSource($workOrderId);
+        $this->lastAutoConfirmed = (new BoqRepository($this->pdo))->autoConfirmFromSource($workOrderId);
 
         $boqStmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $boqStmt->execute([':id' => $workOrderId]);
@@ -213,11 +265,14 @@ final class RulesEngine
         // D-03: وجود بنود في بيان الأعمال (BOQ) وصلاحية الكميات
         // -----------------------------------------------------------------
         if ($boqItems === []) {
+            // batch 29 review M6: with no active document = «مستني المستندات»; with documents = prepare the statement
             $addFinding(
                 'D-03',
                 'error',
-                'بيان الأعمال (BOQ) فارغ',
-                'لا توجد أي بنود مسعّرة في بيان الأعمال. أضف البنود من تبويب «بيان الأعمال» أو رحّلها من «حساب الكميات».',
+                $docs === [] ? self::AWAITING_DOCS_LABEL . ': مفيش مستندات على الأمر' : 'ارفع/جهّز المقايسة: بيان الأعمال فاضي',
+                $docs === []
+                    ? 'الأمر ما عليهوش ولا مستند (كروكي، رسم، بيان، شهادة). ارفع مستندات الأمر الأول، وبعدها جهّز المقايسة.'
+                    : 'الأمر عليه مستندات بس بيان الأعمال فاضي. جهّز المقايسة من المستندات المرفوعة (أو ارفع الناقص)، أو أضف البنود من تبويب «بيان الأعمال».',
                 35
             );
         } else {
@@ -1052,7 +1107,8 @@ final class RulesEngine
      *   unverified  = BOQ lines still «auto_extracted» (D-09, one per line);
      *   frame       = RN-061 frame markers that block (OrderFrameChecks::evaluate blockers: red + amber without a decision);
      *   total       = the four together; advisories (warnings) never block and are reported apart.
-     * Batch 29 b-1: with a D-03 error (isAwaitingDocs, «مستني المستندات») the questions count 0.
+     * Batch 29 b-1 + review M6: with a D-03 error on an order with no active document (isAwaitingDocs, «مستني المستندات»;
+     * `$activeDocuments`, -1 = unknown) the questions count 0.
      *
      * @param array<int, array<string, mixed>> $warnings      stored findings (listWarnings)
      * @param array<int, array<string, mixed>> $boqItems
@@ -1060,7 +1116,7 @@ final class RulesEngine
      * @param array<string, mixed>|null        $frameChecks   OrderFrameChecks::evaluate() of the order, null = not run
      * @return array{rule_errors:int, advisories:int, questions:int, unverified:int, frame:int, total:int}
      */
-    public static function approvalBlockers(array $warnings, array $boqItems, array $siteQuestions, ?array $frameChecks): array
+    public static function approvalBlockers(array $warnings, array $boqItems, array $siteQuestions, ?array $frameChecks, int $activeDocuments = -1): array
     {
         $errors = 0;
         $advisories = 0;
@@ -1079,7 +1135,7 @@ final class RulesEngine
         $unverified = count(array_filter($boqItems, static fn(array $bi): bool => (string)($bi['verification_state'] ?? '') === 'auto_extracted'
             && !CalculationEngine::isExcludedFromTotal($bi)));
         // batch 29 b-1: no site question counts while D-03 (empty statement) is active — the order is «مستني المستندات»
-        $awaitingDocs = self::isAwaitingDocs($warnings);
+        $awaitingDocs = self::isAwaitingDocs($warnings, $activeDocuments);
         $questions = $awaitingDocs ? 0 : count(SiteQuestionService::gateOpenQuestions($siteQuestions));
         $frame = (int)($frameChecks['blockers'] ?? 0);
         return ['rule_errors' => $errors, 'advisories' => $advisories, 'questions' => $questions, 'unverified' => $unverified,
@@ -1095,8 +1151,10 @@ final class RulesEngine
     {
         $boq = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $boq->execute([':id' => $workOrderId]);
+        $docs = $this->pdo->prepare('SELECT COUNT(*) FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL');
+        $docs->execute([':id' => $workOrderId]);
         return self::approvalBlockers($this->listWarnings($workOrderId), CalculationEngine::countedItems($boq->fetchAll()), $siteQuestions->listForOrderId($workOrderId),
-            $frameChecks?->evaluate($workOrderId));
+            $frameChecks?->evaluate($workOrderId), (int)$docs->fetchColumn());
     }
 
     /**
@@ -1722,7 +1780,7 @@ final class RulesEngine
                 'V-22',
                 'warning',
                 'عدد نقاط اللحام SP في الكروكي مختلف عن أطقم اللحام المصروفة في SAP',
-                "الكروكي فيه {$drawingSp} نقطة لحام SP، وSAP صرف {$sapMvJointKits} طقم لحام متوسط. راجع: هل فيه نقطة لحام عليها أكتر من كابل؟ ولا أطقم رجعت المستودع؟ واعتمد الرقم اللي عليه دليل، وسجّل قرارك على V-22. "
+                "الكروكي فيه {$drawingSp} نقطة لحام SP، وSAP صرف {$sapMvJointKits} طقم لحام متوسط. راجع: هل فيه نقطة لحام عليها أكتر من كابل؟ ولا أطقم رجعت المستودع؟ واعتمد الرقم اللي عليه دليل، وسجّل قرارك على التنبيه ده. "
                     . self::BLOCK_RETURNS_NOTE,
                 4
             );
@@ -1854,7 +1912,7 @@ final class RulesEngine
             // batch 29 (foundation closeout §2, #173): a recorded decision on V-25 (wo_decisions, «سجّل قرارًا» in the review
             // tab — the same mechanism as V-22 / V-23) turns the >20% block into a warning that stays visible (never hidden)
             if ($v25Block !== [] && isset($decidedRules['V-25'])) {
-                $addFinding('V-25', 'warning', 'فرق الخنادق × الكابلات عن التمديد أكبر من 20% — عليه قرار مسجّل', implode(' · ', $v25Block) . '. القرار المسجّل على V-25 في سجل الأمر هو اللي سمح بالاعتماد؛ راجعه لو اتغيرت الأطوال.', 4);
+                $addFinding('V-25', 'warning', 'فرق الخنادق × الكابلات عن التمديد أكبر من 20% — عليه قرار مسجّل', implode(' · ', $v25Block) . '. القرار المسجّل في سجل الأمر هو اللي سمح بالاعتماد؛ راجعه لو اتغيرت الأطوال.', 4);
             } elseif ($v25Block !== []) {
                 $addFinding('V-25', 'error', 'أطوال الخنادق لا تتسق مع إجمالي التمديد (فرق أكبر من 20%) — يمنع الاعتماد', implode(' · ', $v25Block) . '. راجع أطوال الحفر من الكروكي/المستند الأصلي واعتمد الرقم الصحيح.', 10);
             } elseif ($v25Warn !== []) {
@@ -1981,11 +2039,12 @@ final class RulesEngine
         // D-18 (review M-C, HORUS asbuilt_calc.py / segments_table.py): an asphalt segment whose street class has no source
         // (no «N M» width mark, no class note on the drawing, no user choice) — its milling (R-07) is not computed; a blocker
         $d18 = [];
+        // review L11: the employee text names the segment by its place in the excavation table and its length — no row id,
+        // document number or rule code (those stay in the trench row itself)
         foreach ($trenchRows as $tr) {
             if (TrenchCalcEngine::streetClassPending($tr)) {
-                $tag = preg_match('/\[sketch:doc(\d+)#(\d+):([A-Z]+)\]/', (string)($tr['notes'] ?? ''), $tm) === 1 ? " (المستند {$tm[1]}، {$tm[3]})" : '';
-                $tbl = preg_match('/حفرية ([\d.]+)م/u', (string)($tr['notes'] ?? ''), $tb) === 1 ? " — خلية الجدول «حفرية {$tb[1]}م»" : '';
-                $d18[] = 'حدد نوع الشارع للمقطع صف ' . (int)($tr['id'] ?? 0) . ' (' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tag}{$tbl}) — "
+                $tbl = preg_match('/حفرية ([\d.]+)م/u', (string)($tr['notes'] ?? ''), $tb) === 1 ? " — في جدول الكروكي «حفرية {$tb[1]}م»" : '';
+                $d18[] = 'حدد نوع الشارع لل' . self::d18SegmentText($trenchRows, (int)($tr['id'] ?? 0)) . ' (' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tbl}) — "
                     . self::d18Choices();
             }
         }
@@ -1994,7 +2053,7 @@ final class RulesEngine
             // request per segment, kind (c): a human input whose source is the order's own sketch / drawing
             $addFinding('D-18', 'error', 'مطلوب منك: نوع الشارع لكل مقطع أسفلت (المصدر: كروكي/رسم الأمر)',
                 implode(' · ', $d18) . '. المصدر: كروكي/رسم الأمر نفسه — مفيش «N M» ولا ملاحظة تصنيف عليه، فالنظام ما بيخمّنش نوع. '
-                . 'الكشط (R-07) مش محسوب لحد ما تختار من إطار الحفريات؛ الحفر وإعادة السفلتة محسوبين.', 10);
+                . 'الكشط مش محسوب لحد ما تختار من إطار الحفريات؛ الحفر وإعادة السفلتة محسوبين.', 10);
         }
 
         // T-06 (R-11) ملاحظة ظاهرة — ق-ط (docs/owner_questions_from_refs_2026-12-09.md): نموذج حساب الكميات الرسمي للعقدين

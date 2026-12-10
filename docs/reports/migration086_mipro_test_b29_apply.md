@@ -1,6 +1,6 @@
 # Migration 086 — الدفعة 29 b-5: قرارات 4 قواعد (K-06، G-03، V-22، V-42)
 
-- القاعدة: `mipro_test_b29` — الوضع: **تطبيق** — 2026-12-10 19:31 — 0.1 ث — state=before changed=4.
+- القاعدة: `mipro_test_b29` — الوضع: **تطبيق** — 2026-12-10 19:43 — 0.1 ث — state=before changed=4.
 - عمود decided_by: اتضافت القيمة 'engineering'.
 
 | القاعدة | النسخة | الشدة | decided_by | الحقول |

@@ -120,32 +120,55 @@ final class IntakeService
     }
 
     /**
-     * Batch 29 intake guard (POST /orders/intake): the work-order number taken from the uploaded file names. A candidate
-     * (woNumberCandidatesFromName) counts when the number is a live order (work_orders) or an OLAP job (olap_work_orders);
-     * a number known to neither counts only as a whole 9–10 digit name token (a new order from a file named by its
-     * number, Suite BF G1). Anything else = NULL → the «رقم أمر العمل» field (manual entry), never a guessed number.
+     * Batch 29 intake guard (POST /orders/intake; review M7): the work-order number taken from ALL the uploaded file names
+     * at once. First a candidate (woNumberCandidatesFromName, never inside a hex / UUID token) that is a live order
+     * (work_orders) or an OLAP job (olap_work_orders), whatever file it is in; else an unknown number only as a whole name
+     * token shaped like a work order (isWoShapedNumber: 9 digits starting with 1 or 2, or 10 digits starting with 2 — never
+     * a phone «05…», a timestamp or a date run). Anything else = NULL → the «رقم أمر العمل» field (manual entry).
      *
      * @param list<string> $names
      */
     public function woNumberFromNames(array $names): ?string
     {
+        $cands = [];
+        foreach ($names as $name) {
+            foreach (self::woNumberCandidatesFromName((string)$name) as $c) {
+                $cands[] = $c;
+            }
+        }
+        if ($cands === []) {
+            return null;
+        }
         $wo = $this->pdo->prepare('SELECT 1 FROM work_orders WHERE wo_number = :n AND deleted_at IS NULL LIMIT 1');
         $hasOlap = (bool)$this->pdo->query("SHOW TABLES LIKE 'olap_work_orders'")->fetchColumn();
         $olap = $hasOlap ? $this->pdo->prepare('SELECT 1 FROM olap_work_orders WHERE wo_number = :n LIMIT 1') : null;
-        foreach ($names as $name) {
-            foreach (self::woNumberCandidatesFromName((string)$name) as $c) {
-                $wo->execute([':n' => $c['number']]);
-                $known = $wo->fetchColumn() !== false;
-                if (!$known && $olap !== null) {
-                    $olap->execute([':n' => $c['number']]);
-                    $known = $olap->fetchColumn() !== false;
-                }
-                if ($known || ($c['pure'] && preg_match('/^[0-9]{9,10}$/', $c['number']) === 1)) {
-                    return $c['number'];
-                }
+        foreach ($cands as $c) {
+            $wo->execute([':n' => $c['number']]);
+            $known = $wo->fetchColumn() !== false;
+            if (!$known && $olap !== null) {
+                $olap->execute([':n' => $c['number']]);
+                $known = $olap->fetchColumn() !== false;
+            }
+            if ($known) {
+                return $c['number'];
+            }
+        }
+        foreach ($cands as $c) {
+            if ($c['pure'] && self::isWoShapedNumber($c['number'])) {
+                return $c['number'];
             }
         }
         return null;
+    }
+
+    /**
+     * Batch 29 review M7: an UNKNOWN number is taken as a work order only when shaped like one — 9 digits starting with 1
+     * or 2 (252068378), or 10 digits starting with 2 (2026555603). A phone (05…), a unix timestamp (1…, 10 digits) and
+     * any other length are refused.
+     */
+    public static function isWoShapedNumber(string $n): bool
+    {
+        return preg_match('/^(?:[12][0-9]{8}|2[0-9]{9})$/', $n) === 1;
     }
 
     /** Why a browser upload slot failed (PHP UPLOAD_ERR_*), for the per-file failure list of the upload routes. */
