@@ -2965,11 +2965,53 @@ final class TrenchCalcEngine
     public const LAB_SOIL_PROVEN_MAX_M = 116.0;
 
     /**
+     * Batch 25 B2 (docs/order4_exam_vs_submitted_p3_2026-12-10.md:83, قرار المنسّق 2026-12-10): the work 307020002
+     * («تقييم بلاط الأرصفة والبردورات») evaluates — a tile supply (concrete 306020003 / ceramic 306020005) or curbs
+     * 306020012 on the order's BOQ, or a calc trench row on the «بلاط» surface (any tile but the remove-and-reinstall
+     * 306020001: 262008615, 6.4 m خلع, approved without 307020002 — spec §3).
+     */
+    public const LAB_TILE_EVAL_CODES = ['306020003', '306020005', '306020012'];
+    public const LAB_TILE_EVAL_NOT_TILE = '306020001';
+
+    /**
+     * Batch 25 B1 (قرار المنسّق 2026-12-10): source_ref of a lab line entered from the lab certificate (addLabTestItems).
+     * Such a line — or a lab line of the owner's own document («owner_doc:…», e.g. #74 = the certificate «نتائج المختبر
+     * 252065378» 62 / 14 / 14 / 9 / 9 / 4) — means the order HAS its certificate: every lab number comes from it.
+     */
+    public const LAB_CERT_SOURCE_REF = 'شهادة اختبارات التربة والإسفلت والدك';
+
+    /**
+     * Batch 25 B1: the order's lab lines that come from its certificate (LAB_CERT_SOURCE_REF or an «owner_doc:» line of a
+     * 307… lab code), code => summed quantity. Non-empty = the certificate is on the order, so the guidance rules
+     * (labTestsExpected) give no quantity at all: what the certificate leaves blank is 0.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array<string, float>
+     */
+    public static function labCertificateLines(array $boqItems): array
+    {
+        $out = [];
+        foreach ($boqItems as $b) {
+            $code = strtoupper(trim((string)($b['item_code'] ?? '')));
+            $sr = (string)($b['source_ref'] ?? '');
+            if (!in_array($code, CatalogRepository::CANCELLED_2021_CODES, true) || !str_starts_with($code, '3070')) {
+                continue;
+            }
+            if ($sr === self::LAB_CERT_SOURCE_REF || str_starts_with($sr, 'owner_doc:')) {
+                $out[$code] = ($out[$code] ?? 0.0) + (float)($b['quantity'] ?? 0);
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Rules L1 / L2 / L3 (docs/supplementary_rules_derivation_2026-12-09.md §3, 19 approved certificates): the lab tests
      * (307xxxxx) an order needs, from its calc trench rows (the asphalt / other surface lengths) and its BOQ codes (the
      * ceramic tile supply 306020005). The ONE formula used by the suggestion S-05 and the scenario bundle
-     * (SmartSuggestionEngine) — no caller keeps its own ratios. A lab certificate read from the documents (LAB_CERT:,
-     * S-05 class B) still wins over this estimate in the suggestion engine.
+     * (SmartSuggestionEngine) — no caller keeps its own ratios. GUIDANCE ONLY (batch 25 B1, قرار المنسّق 2026-12-10): with
+     * a lab certificate on the order (LAB_CERT: read from the documents, or labCertificateLines) the lab numbers come
+     * from the certificate and these rules give no quantity at all (the suggestion engine shows them next to the
+     * certificate card only); a certificate's blank = 0.
      *   - no trench: nothing;
      *   - trench without asphalt (ترابي / بلاط / صبات): 307020003 = 1 (L1, «مقترحة» up to 116 m — the proven range);
      *   - asphalt ≤ 100.4 m (L1, «مقترحة», 18/19): 307010005 = 2 (one site × two sub-base layers), 307020001 = 1,
@@ -2977,18 +3019,28 @@ final class TrenchCalcEngine
      *   - asphalt > 100.4 m (outside the proven range, «استرشادية»): 307010005 = 2 × ceil(asphalt / 200) (L3, 9/10);
      *     307020001 / 307040001 keep the former ratio 1 / 400 m (L4: no rule fits the approved large orders — the lab
      *     certificate decides);
-     *   - L2 («استرشادية», 4/8 small asphalt orders): 307040002 = 307040003 = 307040001 — a one-click line the lab confirms.
+     *   - L2 («استرشادية», 4/8 small asphalt orders): 307040002 = 307040003 = 307040001 — a one-click line the lab confirms;
+     *   - L5 (batch 25 B2, «استرشادية»): tile / curb work (LAB_TILE_EVAL_CODES, a «بلاط» trench row) and no L1 307020002
+     *     → 307020002 in `blank`: a card WITHOUT a quantity — the count is the certificate's (#4 = 3 with concrete tile +
+     *     curbs, 252112714 = 1 with concrete tile; 252087748 / 262003121 concrete tile and 262005318 ceramic on earth = 0).
+     *     Large asphalt (L3 / S-05) never invents one either (#4's certificate: 8,360 m → 70 / 10 / 10 / 10 / 10 against
+     *     the rule's 80 / 20 / 20 / 20 / 20 — the rule stays a suggestion, the certificate decides).
      *
      * @param array<int, array<string, mixed>> $calcRows calc trench rows (self::calcRows): street_layer, length_m, tile_type
      * @param array<string, float|int> $boqCodes the order's BOQ quantities by item code
-     * @return array{asphalt_m:float, other_m:float, ceramic:bool, branch:string,
-     *   items:array<string, array{qty:float, rule:string, status:string, formula:string}>}
+     * @return array{asphalt_m:float, other_m:float, ceramic:bool, tiles:bool, branch:string,
+     *   items:array<string, array{qty:float, rule:string, status:string, formula:string}>,
+     *   blank:array<string, array{rule:string, status:string, formula:string}>}
      */
     public static function labTestsExpected(array $calcRows, array $boqCodes): array
     {
         $asphaltM = 0.0;
         $otherM = 0.0;
         $ceramic = (float)($boqCodes['306020005'] ?? 0) > 0;
+        $tiles = false;
+        foreach (self::LAB_TILE_EVAL_CODES as $tc) {
+            $tiles = $tiles || (float)($boqCodes[$tc] ?? 0) > 0;
+        }
         foreach ($calcRows as $r) {
             $len = max(0.0, (float)($r['length_m'] ?? 0));
             if (str_contains((string)($r['street_layer'] ?? ''), 'إسفلت')) {
@@ -2999,7 +3051,11 @@ final class TrenchCalcEngine
             if (trim((string)($r['tile_type'] ?? '')) === '306020005') {
                 $ceramic = true;
             }
+            if ((string)($r['street_layer'] ?? '') === 'بلاط' && $len > 0 && trim((string)($r['tile_type'] ?? '')) !== self::LAB_TILE_EVAL_NOT_TILE) {
+                $tiles = true;
+            }
         }
+        $tiles = $tiles || $ceramic;
         $asphaltM = round($asphaltM, 2);
         $otherM = round($otherM, 2);
         $items = [];
@@ -3008,14 +3064,22 @@ final class TrenchCalcEngine
         };
         $sug = 'مقترحة';
         $ind = 'استرشادية';
+        // L5 (batch 25 B2): tile / curb work with no proven L1 count → 307020002 without a quantity (the certificate's)
+        $blank = static function () use (&$items, $tiles, $ind): array {
+            if (!$tiles || isset($items['307020002'])) {
+                return [];
+            }
+            return ['307020002' => ['rule' => 'L5', 'status' => $ind,
+                'formula' => 'أمر فيه بلاط أرصفة / بردورات (306020003 / 306020005 / 306020012 أو صف حفر «بلاط») ← تقييم البلاط والبردورات 307020002: العدد من شهادة المختبر بس (من غير كمية مقترحة)']];
+        };
         if ($asphaltM <= 0.0) {
             if ($otherM <= 0.0) {
-                return ['asphalt_m' => 0.0, 'other_m' => 0.0, 'ceramic' => $ceramic, 'branch' => 'none', 'items' => []];
+                return ['asphalt_m' => 0.0, 'other_m' => 0.0, 'ceramic' => $ceramic, 'tiles' => $tiles, 'branch' => 'none', 'items' => [], 'blank' => $blank()];
             }
             $inRange = $otherM <= self::LAB_SOIL_PROVEN_MAX_M;
             $add('307020003', 1.0, 'L1', $inRange ? $sug : $ind, 'حفر من غير إسفلت (' . $otherM . ' م) ← 307020003 = 1 (الاختبار النظري للمواقع الترابية)'
                 . ($inRange ? '' : ' — أطول من المدى المثبت ' . self::LAB_SOIL_PROVEN_MAX_M . ' م'));
-            return ['asphalt_m' => 0.0, 'other_m' => $otherM, 'ceramic' => $ceramic, 'branch' => 'soil', 'items' => $items];
+            return ['asphalt_m' => 0.0, 'other_m' => $otherM, 'ceramic' => $ceramic, 'tiles' => $tiles, 'branch' => 'soil', 'items' => $items, 'blank' => $blank()];
         }
         if ($asphaltM <= self::LAB_SMALL_ASPHALT_MAX_M) {
             $branch = 'small_asphalt';
@@ -3028,7 +3092,8 @@ final class TrenchCalcEngine
         } else {
             $branch = 'large_asphalt';
             $compaction = 2.0 * (float)ceil($asphaltM / 200.0);
-            $add('307010005', $compaction, 'L3', $ind, 'حفر إسفلت ' . $asphaltM . ' م (أكبر من المدى المثبت ' . self::LAB_SMALL_ASPHALT_MAX_M . ' م) ← 2 × ceil(' . $asphaltM . ' / 200) = ' . $compaction);
+            $add('307010005', $compaction, 'L3', $ind, 'حفر إسفلت ' . $asphaltM . ' م (أكبر من المدى المثبت ' . self::LAB_SMALL_ASPHALT_MAX_M . ' م) ← 2 × ceil(' . $asphaltM . ' / 200) = ' . $compaction
+                . ' — استرشادي: شهادة المختبر بتحسم (252042997: 8,360 م = 70)');
             $old = (float)max(1, (int)ceil($asphaltM / 400.0));
             foreach (['307020001' => 'تقييم الرش', '307040001' => 'دك الإسفلت'] as $c => $lbl) {
                 $add((string)$c, $old, 'S-05', $ind, $lbl . ' بالنسبة القديمة 1 / 400 م × ' . $asphaltM . ' م = ' . $old . ' — L4: مفيش قاعدة مثبتة للأوامر الكبيرة، وشهادة المختبر بتحسم');
@@ -3038,7 +3103,7 @@ final class TrenchCalcEngine
         foreach (['307040002' => 'نسبة الإسفلت', '307040003' => 'مارشال'] as $c => $lbl) {
             $add((string)$c, $asphTests, 'L2', $ind, $lbl . ' = 307040001 (' . $asphTests . ') — بضغطة، والمختبر يأكد');
         }
-        return ['asphalt_m' => $asphaltM, 'other_m' => $otherM, 'ceramic' => $ceramic, 'branch' => $branch, 'items' => $items];
+        return ['asphalt_m' => $asphaltM, 'other_m' => $otherM, 'ceramic' => $ceramic, 'tiles' => $tiles, 'branch' => $branch, 'items' => $items, 'blank' => $blank()];
     }
 
     /** The explicit confirmation of the drawing-counts form (incident 2026-12-08 22:04:53, order 172, migration 033). */
@@ -3486,7 +3551,7 @@ final class TrenchCalcEngine
                 'contractor_unit_price' => $resolved['contractor_price'],
                 'consultant_unit_price' => $resolved['consultant_price'],
                 'source'                => 'manual',
-                'source_ref'            => 'شهادة اختبارات التربة والإسفلت والدك',
+                'source_ref'            => self::LAB_CERT_SOURCE_REF,
                 'notes'                 => "بند شهادة مختبر ({$label})",
             ], $userId);
             $added++;
