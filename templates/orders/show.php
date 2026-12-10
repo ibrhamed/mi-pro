@@ -109,50 +109,35 @@ $packageOrder = $packageOrder ?? [];
 $prePrintChecks = $prePrintChecks ?? [];
 ?>
 
-<div class="page-header rn040-header">
-    <div>
-        <div class="rn040-crumb">
-            <a href="<?= Security::e(Helpers::url('/today')) ?>">عملي اليوم</a>
-            <span>/</span>
-            <a href="<?= Security::e(Helpers::url('/orders')) ?>">أوامر العمل</a>
-            <span>/</span>
-            <span class="num"><?= Security::e((string)$order['wo_number']) ?></span>
-        </div>
-        <h1 class="page-title" style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-            <span>أمر العمل <span class="num"><?= Security::e((string)$order['wo_number']) ?></span></span>
-            <span class="badge <?= Security::e($statusMeta['class']) ?>"><?= Security::e($statusMeta['label']) ?></span>
-            <span class="code">النوع <?= Security::e((string)$order['wo_type']) ?></span>
-            <?php if (!empty($order['contract_no'])): ?>
-                <span class="badge badge-neutral num">عقد <?= Security::e((string)$order['contract_no']) ?></span>
+<?php
+// order header (owner 2026-12-10, spec §6.1): two lines, every fact once — the number only in the title, the contractor /
+// consultant totals once (the BOQ line count stays on its step), MI PRO + SEC status side by side, empty OLAP fields hidden
+$hdrConsultant = \MiPro\WorkOrderRepository::consultantName($order);
+$hdrPriced = $contractorTotal > 0 || $consultantTotal > 0;
+?>
+<header class="order-head" data-order-head>
+    <div class="oh-row">
+        <h1 class="oh-title"><span class="oh-pill num" title="رقم أمر العمل"><?= Security::e((string)$order['wo_number']) ?></span><span class="oh-kind">أمر العمل</span></h1>
+        <span class="oh-meta">
+            النوع <span class="code"><?= Security::e((string)$order['wo_type']) ?></span>
+            <?php if (!empty($order['location'])): ?> — <?= Security::e((string)$order['location']) ?><?php endif; ?>
+            <?php if (!empty($order['contract_no'])): ?> · عقد <span class="num"><?= Security::e((string)$order['contract_no']) ?></span><?php endif; ?>
+            <?php if ($versionNo > 1): ?> · <span class="num" title="نسخة المقايسة">v<?= Security::e($versionNo) ?></span><?php endif; ?>
+        </span>
+        <div class="oh-totals">
+            <?php if ($hdrPriced): ?>
+                <span class="oh-total">المقاول <strong class="num" data-hdr-num="contractor"><?= Security::e(number_format($contractorTotal, 2)) ?></strong></span>
             <?php endif; ?>
-            <span class="badge badge-neutral num">v<?= Security::e($versionNo) ?></span>
-        </h1>
-        <p class="page-desc" style="margin-top:0.2rem;">
-            <?php if (!empty($order['location'])): ?><?= Security::e((string)$order['location']) ?> · <?php endif; ?>
-            الاستشاري: <strong data-consultant><?= Security::e(\MiPro\WorkOrderRepository::consultantName($order) ?: '—') ?></strong>
-        </p>
+            <span class="oh-total">الاستشاري: <strong data-consultant><?= Security::e($hdrConsultant ?: '—') ?></strong><?php if ($hdrPriced): ?> <strong class="num" data-hdr-num="consultant"><?= Security::e(number_format($consultantTotal, 2)) ?></strong><?php endif; ?></span>
+            <?php if ($hdrPriced): ?><span class="oh-unit">ر.س</span><?php else: ?><span class="oh-unit">المقايسة لسه ما اتسعّرتش</span><?php endif; ?>
+        </div>
     </div>
-</div>
+    <div class="oh-row oh-row-2">
+        <span class="oh-chip <?= Security::e($statusMeta['class']) ?>" data-hdr-status>MI PRO: <?= Security::e($statusMeta['label']) ?></span>
+        <?php require __DIR__ . '/partials/olap_official_card.php'; // SEC / أولاب (OlapRepository), display only ?>
+    </div>
+</header>
 
-<!-- 3 KPI Cards (المقاول، الاستشاري، عدد البنود) -->
-<section class="kpi-3">
-    <div class="stat-card">
-        <span class="stat-label">إجمالي سعر المقاول (ر.س)</span>
-        <span class="stat-value num"><?= Security::e(number_format($contractorTotal, 2)) ?></span>
-    </div>
-    <div class="stat-card">
-        <span class="stat-label">إجمالي سعر الاستشاري (ر.س)</span>
-        <span class="stat-value num"><?= Security::e(number_format($consultantTotal, 2)) ?></span>
-    </div>
-    <div class="stat-card">
-        <span class="stat-label">بند في بيان الأعمال</span>
-        <span class="stat-value num"><?= Security::e(count($boqItems)) ?></span>
-    </div>
-</section>
-
-<?php require __DIR__ . '/partials/olap_official_card.php'; // «الموقف الرسمي (SEC / أولاب)» (OlapRepository) ?>
-
-<?php require __DIR__ . '/partials/os_order_bar.php'; ?>
 <section class="card">
     <nav class="tabs-nav" aria-label="أقسام أمر العمل">
         <?php foreach ($tabs as $key => $tab): ?>
@@ -184,7 +169,6 @@ $prePrintChecks = $prePrintChecks ?? [];
         <?php endif; ?>
     </div>
 </section>
-<?php require __DIR__ . '/partials/os_studio_panel.php'; ?>
 
 <?php if (!$isLocked && $unverifiedBoqItems !== [] && Auth::can('orders.verify')): ?>
 <dialog id="guided-review-modal" style="border:1px solid var(--border); border-radius:14px; padding:0; width:94vw; max-width:1180px; max-height:90vh; background:var(--surface); color:var(--text); box-shadow:0 24px 64px rgba(0,0,0,0.28); overflow:hidden;">

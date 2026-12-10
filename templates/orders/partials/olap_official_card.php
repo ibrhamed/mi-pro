@@ -4,9 +4,11 @@ declare(strict_types=1);
 use MiPro\Security;
 
 /**
- * «الموقف الرسمي (SEC / أولاب)» card of the order page (owner 2026-12-09). Display only: every value comes from
- * OlapRepository::forOrder (public/index.php → $olapOfficial); nothing here is computed or stored. A missing value
- * shows «—», never a guess.
+ * «الموقف الرسمي (SEC / أولاب)» of the order (owner 2026-12-09), shown as the SEC part of the order header (owner
+ * 2026-12-10, spec §6.1: one place per fact, empty «—» / 0 fields hidden, ~2 lines). Display only: every value comes
+ * from OlapRepository::forOrder (public/index.php → $olapOfficial); nothing here is stored. The only arithmetic is the
+ * display percentage MI PRO ↔ OLAP from the two numbers already on the screen (no engine, no rule).
+ * The MI PRO contractor total itself is NOT repeated here: it is the header total (data-hdr-num="contractor").
  *
  * @var array<string, mixed>|null $olapOfficial
  */
@@ -14,59 +16,67 @@ $oo = is_array($olapOfficial ?? null) ? $olapOfficial : null;
 if ($oo === null) {
     return;
 }
-$ooMoney = static fn(?float $v): string => $v === null ? '—' : number_format($v, 2) . ' ر.س';
-$ooText = static fn(?string $v): string => $v === null || trim($v) === '' ? '—' : $v;
+$ooText = static fn(?string $v): string => $v === null || trim($v) === '' ? '' : trim($v);
 $ooHasCert = $oo['found'] && $oo['certificate_amount'] !== null && $oo['certificate_amount'] > 0;
 $ooOthers = array_map(static fn(array $j): string => $j['wo_type'] . ($j['status'] !== null ? ' (' . $j['status'] . ')' : ''), $oo['other_jobs'] ?? []);
+// OLAP amount next to the MI PRO total: the certificate (labour cost, profile §2) when issued, else OLAP's ESTIMATE
+$ooAmount = $oo['found'] ? ($ooHasCert ? (float)$oo['certificate_amount'] : ($oo['labor_cost'] !== null && $oo['labor_cost'] > 0 ? (float)$oo['labor_cost'] : null)) : null;
+$ooEngine = isset($oo['engine_total']) && $oo['engine_total'] !== null ? (float)$oo['engine_total'] : null;
+$ooPct = $ooAmount !== null && $ooEngine !== null ? round(($ooEngine - $ooAmount) / $ooAmount * 100, 1) : null;
+$ooStage = is_array($oo['stage'] ?? null) ? $oo['stage'] : ['label' => null, 'date' => null];
+$ooSrcTip = trim($ooText($oo['amount_source'] ?? null) . ($ooText($oo['imported_at'] ?? null) !== '' ? ' · مستورد ' . $oo['imported_at'] : '')
+    . ($ooOthers !== [] ? ' · أنواع تانية بنفس الرقم: ' . implode('، ', $ooOthers) : ''));
 ?>
-<section class="card olap-official no-print" data-olap-official aria-label="الموقف الرسمي (SEC / أولاب)">
-    <div class="olap-official-head">
-        <strong>الموقف الرسمي (SEC / أولاب)</strong>
-        <?php if ($oo['found']): ?>
-            <span class="badge <?= $oo['certified'] ? 'badge-approved' : 'badge-neutral' ?>" data-olap-status><?= Security::e($ooText($oo['status'])) ?></span>
-            <?php if ($oo['certified']): ?><span class="badge badge-approved">معتمد بشهادة — خارج طابور المقايسات</span><?php endif; ?>
-        <?php endif; ?>
-    </div>
-
+<div class="oh-sec no-print" data-olap-official role="group" aria-label="الموقف الرسمي (SEC / أولاب)">
     <?php if (!$oo['found']): ?>
-        <p class="form-hint" data-olap-missing>لا يوجد في أولاب أمر بنفس الرقم <span class="num"><?= Security::e($oo['wo_number']) ?></span> والنوع <span class="num"><?= Security::e($oo['wo_type']) ?></span>.<?php if ($ooOthers !== []): ?> أنواع الرقم ده في أولاب: <span class="num"><?= Security::e(implode('، ', $ooOthers)) ?></span>.<?php endif; ?></p>
+        <span class="oh-chip oh-chip-muted" data-olap-missing title="الموقف الرسمي (SEC / أولاب)">SEC: لا يوجد في أولاب أمر بنفس الرقم <span class="num"><?= Security::e($oo['wo_number']) ?></span> والنوع <span class="num"><?= Security::e($oo['wo_type']) ?></span><?php if ($ooOthers !== []): ?> · أنواع الرقم ده في أولاب: <span class="num"><?= Security::e(implode('، ', $ooOthers)) ?></span><?php endif; ?></span>
     <?php else: ?>
-        <div class="olap-official-facts">
-            <?php if ($ooHasCert): // the certificate amount IS the labour cost (أجور) of the job (profile §2) ?>
-                <div><span class="form-hint">أجور الشهادة (أولاب) — مبلغ شهادة الإنجاز</span><strong class="num" data-olap-cert><?= Security::e($ooMoney($oo['certificate_amount'])) ?></strong></div>
-            <?php else: // no certificate yet: OLAP's labour cost is an ESTIMATE, never shown as a certificate ?>
-                <div><span class="form-hint">تكلفة الأجور التقديرية (أولاب) — مش شهادة</span><strong class="num" data-olap-estimate><?= Security::e($ooMoney($oo['labor_cost'])) ?></strong></div>
-            <?php endif; ?>
-            <div><span class="form-hint">إجمالي المقاول في MI PRO</span><strong class="num" data-olap-engine><?= Security::e($ooMoney($oo['engine_total'])) ?></strong></div>
-            <div><span class="form-hint">أجور الشهادة (أولاب) ↔ إجمالي المقاول في MI PRO (الفرق والنسبة)</span>
-                <?php if ($oo['engine_compare'] !== null): ?>
-                    <strong class="num" dir="ltr" data-olap-diff><?= Security::e(number_format($oo['engine_compare']['diff'], 2)) ?> (<?= Security::e(number_format($oo['engine_compare']['pct'], 2)) ?>%)</strong>
-                <?php else: ?>
-                    <strong data-olap-diff>—</strong>
+        <details class="oh-pop-wrap">
+            <summary class="oh-chip <?= $oo['certified'] ? 'oh-chip-ok' : 'oh-chip-info' ?>" title="الموقف الرسمي (SEC / أولاب) — اضغط للتفاصيل">
+                SEC: <span data-olap-status><?= Security::e($ooText($oo['status']) !== '' ? $oo['status'] : 'بدون موقف') ?></span><?php if ($ooStage['date'] !== null): ?> · <span class="num" title="<?= Security::e((string)$ooStage['label']) ?>"><?= Security::e($ooStage['date']) ?></span><?php endif; ?>
+                <?php if ($oo['certified']): ?> · <span>معتمد بشهادة — خارج طابور المقايسات</span><?php endif; ?>
+            </summary>
+            <div class="oh-pop" role="dialog" aria-label="تفاصيل الموقف الرسمي">
+                <?php if ($ooText($oo['last_action']) !== ''): ?>
+                    <p class="oh-pop-line">آخر إجراء: <strong data-olap-last><?= Security::e($oo['last_action']) ?></strong><?php if ($oo['last_action_at'] !== null): ?> <span class="num">(<?= Security::e($oo['last_action_at']) ?>)</span><?php endif; ?><?php if ($ooText($oo['current_party'] ?? null) !== ''): ?> · عند: <?= Security::e($oo['current_party']) ?><?php endif; ?></p>
                 <?php endif; ?>
+                <?php if (($oo['steps'] ?? []) !== []): ?>
+                    <ol class="olap-timeline" aria-label="تواريخ الإجراءات">
+                        <?php foreach ($oo['steps'] as $st): ?>
+                            <?php if ($st['days_from_prev'] !== null): ?>
+                                <li class="olap-gap<?= $st['in_order'] ? '' : ' is-out-of-order' ?>" aria-hidden="true"><span class="num" dir="ltr"><?= Security::e(($st['days_from_prev'] > 0 ? '+' : '') . $st['days_from_prev']) ?></span> يوم</li>
+                            <?php endif; ?>
+                            <li class="olap-step" data-olap-step="<?= Security::e($st['key']) ?>" title="<?= Security::e('«' . $st['header'] . '» — المصدر: ' . $st['source']) ?>">
+                                <span class="olap-step-label"><?= Security::e($st['label']) ?></span>
+                                <span class="olap-step-date num"><?= Security::e($st['date']) ?></span>
+                            </li>
+                        <?php endforeach; ?>
+                    </ol>
+                <?php endif; ?>
+                <p class="oh-pop-line form-hint"><span class="oh-src" tabindex="0" title="<?= Security::e($ooSrcTip) ?>">المصدر</span>: أولاب (OLAP)</p>
             </div>
-            <div><span class="form-hint">المستخلص</span><strong class="num" data-olap-extract><?= Security::e($ooText($oo['extract_no'])) ?> · <?= Security::e($ooText($oo['extract_date'])) ?></strong></div>
-            <div><span class="form-hint">الغرامة</span><strong class="num" data-olap-penalty><?= Security::e($ooMoney($oo['penalty_amount'])) ?><?php if ($oo['penalty_pct'] !== null): ?> · <?= Security::e(rtrim(rtrim(number_format($oo['penalty_pct'], 3), '0'), '.')) ?>%<?php endif; ?></strong></div>
-            <div><span class="form-hint">أيام التأخير</span><strong class="num" data-olap-delay><?= Security::e($oo['delay_days'] !== null ? (string)$oo['delay_days'] : '—') ?></strong></div>
-            <div><span class="form-hint">آخر إجراء</span><strong data-olap-last><?= Security::e($ooText($oo['last_action'])) ?><?php if ($oo['last_action_at'] !== null): ?> <span class="num">(<?= Security::e($oo['last_action_at']) ?>)</span><?php endif; ?></strong></div>
-        </div>
+        </details>
 
-        <?php if ($oo['steps'] === []): ?>
-            <p class="form-hint">مفيش تواريخ إجراءات في أولاب.</p>
-        <?php else: ?>
-            <ol class="olap-timeline" aria-label="تواريخ الإجراءات">
-                <?php foreach ($oo['steps'] as $st): ?>
-                    <?php if ($st['days_from_prev'] !== null): ?>
-                        <li class="olap-gap<?= $st['in_order'] ? '' : ' is-out-of-order' ?>" aria-hidden="true"><span class="num" dir="ltr"><?= Security::e(($st['days_from_prev'] > 0 ? '+' : '') . $st['days_from_prev']) ?></span> يوم</li>
-                    <?php endif; ?>
-                    <li class="olap-step" data-olap-step="<?= Security::e($st['key']) ?>" title="<?= Security::e('«' . $st['header'] . '» — المصدر: ' . $st['source']) ?>">
-                        <span class="olap-step-label"><?= Security::e($st['label']) ?></span>
-                        <span class="olap-step-date num"><?= Security::e($st['date']) ?></span>
-                    </li>
-                <?php endforeach; ?>
-            </ol>
+        <?php if ($ooAmount !== null): ?>
+            <span class="oh-fact">
+                <?php if ($ooHasCert): ?>
+                    أجور الشهادة (أولاب) <strong class="num" data-olap-cert><?= Security::e(number_format($ooAmount, 2)) ?></strong>
+                <?php else: ?>
+                    <span title="تكلفة الأجور التقديرية في أولاب — مش شهادة">تقدير أولاب</span> <strong class="num" data-olap-estimate><?= Security::e(number_format($ooAmount, 2)) ?></strong>
+                <?php endif; ?>
+                <?php if ($ooPct !== null): ?>
+                    · <span class="oh-diff<?= abs($ooPct) > 30 ? ' is-amber' : '' ?>" data-olap-diff title="إجمالي المقاول في MI PRO مقارنة بمبلغ أولاب"><?= $ooPct == 0.0 ? 'مطابق لـ MI PRO' : 'MI PRO ' . ($ooPct > 0 ? 'أعلى' : 'أقل') . ' بـ <span class="num">' . Security::e(number_format(abs($ooPct), 1)) . '%</span>' ?></span>
+                <?php endif; ?>
+            </span>
         <?php endif; ?>
-
-        <p class="form-hint olap-official-src">المصدر: <?= Security::e($oo['amount_source']) ?> · مستورد <span class="num"><?= Security::e($ooText($oo['imported_at'])) ?></span><?php if ($ooOthers !== []): ?> · أنواع تانية بنفس الرقم: <span class="num"><?= Security::e(implode('، ', $ooOthers)) ?></span><?php endif; ?></p>
+        <?php if ($ooText($oo['extract_no']) !== '' || $oo['extract_date'] !== null): ?>
+            <span class="oh-fact">المستخلص <strong data-olap-extract><?= Security::e(trim(($ooText($oo['extract_no']) !== '' ? 'رقم ' . $oo['extract_no'] : '') . ($oo['extract_date'] !== null ? ' بتاريخ ' . $oo['extract_date'] : ''))) ?></strong></span>
+        <?php endif; ?>
+        <?php if ($oo['penalty_amount'] !== null && $oo['penalty_amount'] > 0): ?>
+            <span class="oh-fact oh-warn">الغرامة <strong class="num" data-olap-penalty><?= Security::e(number_format((float)$oo['penalty_amount'], 2)) ?><?php if ($oo['penalty_pct'] !== null): ?> · <?= Security::e(rtrim(rtrim(number_format($oo['penalty_pct'], 3), '0'), '.')) ?>%<?php endif; ?></strong></span>
+        <?php endif; ?>
+        <?php if ($oo['delay_days'] !== null && $oo['delay_days'] > 0): ?>
+            <span class="oh-fact oh-warn">تأخير <strong class="num" data-olap-delay><?= Security::e((string)$oo['delay_days']) ?></strong> يوم</span>
+        <?php endif; ?>
     <?php endif; ?>
-</section>
+</div>
