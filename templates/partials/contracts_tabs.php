@@ -17,14 +17,14 @@ $hubCurrent = $hubTab ?? match ($contractsTab ?? 'catalog') {
     default => 'schedule',
 };
 $hubStats = $hubStats ?? [];
-$hubExportable = ['schedule', 'assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'];
+$hubExportable = ['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'];
 $hubSearch = trim((string)($q ?? $search ?? ''));
 ?>
 <div class="hub-head">
     <?php if ($hubStats !== []): ?>
     <div class="hub-tiles" role="list" aria-label="أرقام الكتالوج">
         <?php foreach ($hubStats as $hs): ?>
-            <a class="hub-tile" role="listitem" href="<?= Security::e(Helpers::url(ContractsHubRepository::TABS[$hs['key']][1])) ?>" title="المصدر: <?= Security::e($hs['source']) ?>">
+            <a class="hub-tile" role="listitem" href="<?= Security::e(Helpers::url(ContractsHubRepository::TABS[$hs['key']][1]) . (isset($hs['status']) ? '?status=' . rawurlencode($hs['status']) : '')) ?>" title="المصدر: <?= Security::e($hs['source']) ?>">
                 <span class="hub-tile-label"><?= Security::e($hs['label']) ?></span>
                 <strong class="hub-tile-value num" dir="ltr" data-hub-stat="<?= Security::e($hs['key']) ?>"><?= Security::e(number_format((int)$hs['value'])) ?></strong>
             </a>

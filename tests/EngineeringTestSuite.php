@@ -12218,7 +12218,7 @@ foreach (\MiPro\ContractsHubRepository::TABS as $chKey => [$chLabel, $chHref]) {
         $chBad[] = $chKey . ': external CDN';
     }
 }
-foreach (['schedule', 'assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'] as $chKey) {
+foreach (['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'] as $chKey) { // Schedule C: /catalog/export (main)
     $chCsv = hReq($baseUrl . '/contracts/export?tab=' . $chKey, $chCk, null, [], 60);
     if ($chCsv['code'] !== 200 || stripos($chCsv['headers'], 'text/csv') === false || !str_starts_with($chCsv['body'], "\xEF\xBB\xBF")) {
         $chBad[] = $chKey . ': export ' . $chCsv['code'];
@@ -12228,11 +12228,11 @@ $chNoExport = hReq($baseUrl . '/contracts/export?tab=nope', $chCk);
 // the old pages keep their forms: catalog import / save (catalog.edit), links confirm, SAP import — each with its CSRF field
 $chCat = hReq($baseUrl . '/catalog', $chCk, null, [], 60)['body'];
 $chSap = hReq($baseUrl . '/sap', $chCk, null, [], 60)['body'];
-$chOldForms = str_contains($chCat, 'action="/catalog/import"') && str_contains($chCat, 'action="/catalog/save"') && str_contains($chCat, '/catalog/template')
+$chOldForms = str_contains($chCat, 'action="/catalog/import"') && str_contains($chCat, 'action="/catalog/save"') && str_contains($chCat, '/catalog/template') && str_contains($chCat, '/catalog/export')
     && str_contains($chSap, 'action="/sap/import"') && substr_count($chCat, 'name="_csrf_token"') >= 2;
 assertTrue($chBad === [] && $chNoExport['code'] === 404 && $chOldForms && $chSig() === $chBefore,
     'CH-1: the 10 catalog-hub tabs answer in the owner\'s order, /catalog /material-links /sap keep their URLs + forms (' . ($chOldForms ? 'yes' : 'NO')
-    . '), /contracts?tab= of those redirects there, every tab < 250 KB and ≤ 20 visible buttons, no CDN, CSV export for 8 tabs, an unknown export = 404 ('
+    . '), /contracts?tab= of those redirects there, every tab < 250 KB and ≤ 20 visible buttons, no CDN, CSV export for the 7 hub tabs (Schedule C keeps /catalog/export), an unknown export = 404 ('
     . $chNoExport['code'] . '), nothing written (' . json_encode($chBad, JSON_UNESCAPED_UNICODE) . ')');
 
 // CH-2: a 2021 price is the price of the row's code_2021 (docs/prices2021_shift_audit_2026-12-10.md): 2026 item 201040003
@@ -12240,14 +12240,14 @@ assertTrue($chBad === [] && $chNoExport['code'] === 404 && $chOldForms && $chSig
 // same number 201040003 = another line, kept on its own 2021-only row 21/201040003).
 $chHubRepo = new \MiPro\ContractsHubRepository($pdo);
 $chRow = null;
-foreach ($chHubRepo->scheduleRows('201040003') as $chR) {
+foreach ((new \MiPro\CatalogRepository($pdo))->listFiltered('201040003', '', '') as $chR) {
     if ((string)$chR['item_code'] === '201040003') {
         $chRow = $chR;
     }
 }
 $chCatQ = hReq($baseUrl . '/catalog?q=201040003', $chCk, null, [], 60)['body'];
 $chTr = preg_match('#<tr data-item-code="201040003">(.*?)</tr>#su', $chCatQ, $chM) === 1 ? $chM[1] : '';
-$chCsvQ = hReq($baseUrl . '/contracts/export?tab=schedule&q=201040003', $chCk, null, [], 60)['body'];
+$chCsvQ = hReq($baseUrl . '/catalog/export?q=201040003', $chCk, null, [], 60)['body'];
 $chCsvLine = preg_match('#^201040003,201040004,[^\n]*#mu', $chCsvQ, $chM2) === 1 ? $chM2[0] : '';
 assertTrue($chRow !== null && (string)$chRow['code_2021'] === '201040004' && abs((float)$chRow['price_2021'] - 556.0) < 0.001
     && preg_match('#data-code-2021>201040004<#u', $chTr) === 1 && preg_match('#data-price-2021>556\.00#u', $chTr) === 1 && !str_contains($chTr, '358')

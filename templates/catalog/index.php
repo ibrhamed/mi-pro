@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use MiPro\Auth;
+use MiPro\CatalogRepository;
 use MiPro\Helpers;
 use MiPro\Security;
 
@@ -12,14 +13,24 @@ use MiPro\Security;
 /** @var array<int, string> $categories */
 /** @var string $search */
 /** @var string $category */
+/** @var string $catStatus */
+/** @var array<string, int> $statusCounts */
 
-$pageUrl = static function (int $p) use ($search, $category): string {
+$catStatus = $catStatus ?? '';
+$statusCounts = $statusCounts ?? [];
+$statusBadge = ['both' => 'badge-neutral', 'new2026' => 'badge-approved', 'only2021' => 'badge-review', 'cancelled' => 'badge-error']; // existing app.css classes only
+$filterQuery = array_filter(['q' => $search, 'category' => $category, 'status' => $catStatus], static fn($v) => $v !== '');
+
+$pageUrl = static function (int $p) use ($search, $category, $catStatus): string {
     $params = ['page' => $p];
     if ($search !== '') {
         $params['q'] = $search;
     }
     if ($category !== '') {
         $params['category'] = $category;
+    }
+    if ($catStatus !== '') {
+        $params['status'] = $catStatus;
     }
     return Helpers::url('/catalog') . '?' . http_build_query($params);
 };
@@ -123,8 +134,19 @@ $pageUrl = static function (int $p) use ($search, $category): string {
                     <?php endforeach; ?>
                 </select>
             </div>
+            <div class="filter-status">
+                <select class="select" name="status" aria-label="الحالة بين عقد 2021 وعقد 2026">
+                    <option value="">كل الحالات</option>
+                    <?php foreach (CatalogRepository::CATALOG_STATUSES as $stKey => $stLabel): ?>
+                        <option value="<?= Security::e($stKey) ?>" <?= $catStatus === $stKey ? 'selected' : '' ?>>
+                            <?= Security::e($stLabel) ?><?= isset($statusCounts[$stKey]) ? ' (' . Security::e((string)$statusCounts[$stKey]) . ')' : '' ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
             <button type="submit" class="btn btn-primary">تصفية</button>
-            <?php if ($search !== '' || $category !== ''): ?>
+            <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/catalog/export') . ($filterQuery !== [] ? '?' . http_build_query($filterQuery) : '')) ?>">تصدير CSV</a>
+            <?php if ($search !== '' || $category !== '' || $catStatus !== ''): ?>
                 <a class="btn btn-secondary" href="<?= Security::e(Helpers::url('/catalog')) ?>">إعادة ضبط</a>
             <?php endif; ?>
         </form>
@@ -147,13 +169,14 @@ $pageUrl = static function (int $p) use ($search, $category): string {
                 <thead>
                     <tr>
                         <th>الكود</th>
+                        <th>كود 2021</th>
+                        <th>الحالة</th>
                         <th>الوصف</th>
                         <th>التصنيف</th>
                         <th>الوحدة</th>
                         <th>سعر المقاول 2026</th>
                         <th>سعر الاستشاري 2026</th>
-                        <th title="سعر 2021 بتاع كود 2021 المربوط بالبند (code_2021)، مش سعر نفس الرقم في 2021">كود 2021</th>
-                        <th>سعر 2021</th>
+                        <th title="سعر 2021 بتاع كود 2021 المربوط بالبند (code_2021)، مش سعر نفس الرقم في 2021">سعر 2021</th>
                         <th>استشاري 2021</th>
                         <th>الأنواع</th>
                         <th>إجراء</th>
@@ -162,14 +185,17 @@ $pageUrl = static function (int $p) use ($search, $category): string {
                 <tbody>
                     <?php foreach ($items as $item): ?>
                         <tr data-item-code="<?= Security::e((string)$item['item_code']) ?>">
-                            <td class="num"><strong dir="ltr"><?= Security::e((string)$item['item_code']) ?></strong><?php if ((int)($item['cancelled_in_2026'] ?? 0) === 1): ?> <span class="badge badge-review" title="<?= Security::e((string)($item['cancelled_2026_ref'] ?? '')) ?>">ملغي 2026</span><?php endif; ?></td>
+                            <td class="num"><strong dir="ltr"><?= Security::e((string)$item['item_code']) ?></strong></td>
+                            <?php $c21 = trim((string)($item['code_2021'] ?? '')); $st = CatalogRepository::catalogStatus($item); ?>
+                            <td class="num" dir="ltr" data-code-2021><?= $c21 !== '' ? Security::e($c21) : '—' ?></td>
+                            <td><span class="badge <?= Security::e($statusBadge[$st] ?? 'badge-neutral') ?>"<?= $st === 'cancelled' && (string)($item['cancelled_2026_ref'] ?? '') !== '' ? ' title="' . Security::e((string)$item['cancelled_2026_ref']) . '"' : '' ?>><?= Security::e(CatalogRepository::CATALOG_STATUSES[$st]) ?></span></td>
                             <td><?= Security::e((string)$item['description']) ?></td>
                             <td><span class="badge badge-neutral"><?= Security::e((string)$item['category']) ?></span></td>
                             <td><?= Security::e((string)$item['unit']) ?></td>
-                            <td class="num"><?= Security::e(Helpers::formatMoney($item['contractor_price'])) ?></td>
-                            <td class="num"><?= Security::e(Helpers::formatMoney($item['consultant_price'])) ?></td>
+                            <?php $no2026 = $st === 'cancelled' || $st === 'only2021'; // a 2021 code has no 2026 price: «—», not 0.00 ?>
+                            <td class="num"><?= $no2026 ? '—' : Security::e(Helpers::formatMoney($item['contractor_price'])) ?></td>
+                            <td class="num"><?= $no2026 ? '—' : Security::e(Helpers::formatMoney($item['consultant_price'])) ?></td>
                             <?php // a 2021 price is the price of the row's code_2021 (renumbered codes: docs/prices2021_shift_audit_2026-12-10.md) ?>
-                            <td class="num" dir="ltr" data-code-2021><?= Security::e((string)($item['code_2021'] ?? '') !== '' ? (string)$item['code_2021'] : '—') ?></td>
                             <td class="num" data-price-2021><?= isset($item['price_2021']) && $item['price_2021'] !== null ? Security::e(Helpers::formatMoney($item['price_2021'])) : '—' ?></td>
                             <td class="num"><?= isset($item['consultant_price_2021']) && $item['consultant_price_2021'] !== null ? Security::e(Helpers::formatMoney($item['consultant_price_2021'])) : '—' ?></td>
                             <td class="num" dir="ltr"><?= Security::e((string)$item['wo_types']) ?></td>

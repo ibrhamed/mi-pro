@@ -64,15 +64,19 @@ final class ContractsHubRepository
         return self::$ownerRef;
     }
 
-    /** header tiles @return list<array{key:string, label:string, value:int, source:string}> */
+    /** header tiles @return list<array{key:string, status?:string, label:string, value:int, source:string}> */
     public function stats(): array
     {
         $one = fn(string $sql): int => (int)$this->pdo->query($sql)->fetchColumn();
         $ref = self::ownerReference();
+        $counts = (new CatalogRepository($this->pdo))->catalogStatusCounts();
         return [
-            ['key' => 'schedule', 'label' => 'بنود عقد 2026 السارية', 'value' => $one("SELECT COUNT(*) FROM contract_items WHERE is_active = 1 AND cancelled_in_2026 = 0 AND item_code NOT LIKE '21/%'"), 'source' => 'contract_items'],
-            ['key' => 'schedule', 'label' => 'بنود عقد 2021 فقط', 'value' => $one("SELECT COUNT(*) FROM contract_items WHERE is_active = 1 AND item_code LIKE '21/%'"), 'source' => 'contract_items (21/…)'],
-            ['key' => 'cancelled', 'label' => 'بنود ملغية في 2026', 'value' => $one('SELECT COUNT(*) FROM contract_items WHERE is_active = 1 AND cancelled_in_2026 = 1'), 'source' => 'contract_items.cancelled_in_2026'],
+            // the catalog statuses of main (CatalogRepository::CATALOG_STATUSES / catalogStatusCounts — one source for the
+            // /catalog filter and these tiles); each tile opens /catalog on that status
+            ['key' => 'schedule', 'status' => 'both', 'label' => CatalogRepository::CATALOG_STATUSES['both'], 'value' => $counts['both'] ?? 0, 'source' => 'contract_items'],
+            ['key' => 'schedule', 'status' => 'new2026', 'label' => CatalogRepository::CATALOG_STATUSES['new2026'], 'value' => $counts['new2026'] ?? 0, 'source' => 'contract_items'],
+            ['key' => 'schedule', 'status' => 'only2021', 'label' => CatalogRepository::CATALOG_STATUSES['only2021'], 'value' => $counts['only2021'] ?? 0, 'source' => 'contract_items'],
+            ['key' => 'cancelled', 'label' => CatalogRepository::CATALOG_STATUSES['cancelled'], 'value' => $counts['cancelled'] ?? 0, 'source' => 'contract_items.cancelled_in_2026'],
             ['key' => 'assemblies', 'label' => 'البنود التجميعية', 'value' => count($ref['assemblies'] ?? []), 'source' => self::OWNER_SOURCE],
             ['key' => 'materials', 'label' => 'كتالوج المواد', 'value' => count($this->materialRows()), 'source' => 'references/materials_catalog.csv'],
             ['key' => 'links', 'label' => 'روابط المواد بالبنود', 'value' => $one('SELECT COUNT(*) FROM material_item_links'), 'source' => 'material_item_links'],
@@ -103,14 +107,6 @@ final class ContractsHubRepository
             }
         }
         return false;
-    }
-
-    /** contract_items for the Schedule C export (all active rows; 2021 price = the row's price_2021 = its code_2021's) */
-    public function scheduleRows(string $q = ''): array
-    {
-        $rows = $this->pdo->query('SELECT item_code, code_2021, description, unit, category, contractor_price, consultant_price,
-                price_2021, consultant_price_2021, wo_types, cancelled_in_2026 FROM contract_items WHERE is_active = 1 ORDER BY item_code')->fetchAll();
-        return array_values(array_filter($rows, static fn(array $r): bool => self::matches($q, (string)$r['item_code'], (string)($r['code_2021'] ?? ''), (string)$r['description'], (string)$r['category'])));
     }
 
     /** owner's assemblies (+ BOM line count), filtered by code / description / a BOM material code */
@@ -369,19 +365,14 @@ final class ContractsHubRepository
     }
 
     /**
-     * CSV of a tab (header row first). null = the tab has no export.
+     * CSV of a tab (header row first). null = the tab has no export here (Schedule C exports on /catalog/export with its
+     * own filters, SAP on its page).
      *
      * @return array{name:string, rows:list<list<scalar|null>>}|null
      */
     public function export(string $tab, string $q = ''): ?array
     {
         switch ($tab) {
-            case 'schedule':
-                $rows = [['رقم البند 2026', 'كود 2021', 'الوصف', 'الوحدة', 'التصنيف', 'سعر المقاول 2026', 'سعر الاستشاري 2026', 'سعر المقاول 2021 (بكود 2021)', 'سعر الاستشاري 2021', 'الأنواع', 'ملغي في 2026']];
-                foreach ($this->scheduleRows($q) as $r) {
-                    $rows[] = [$r['item_code'], $r['code_2021'], $r['description'], $r['unit'], $r['category'], $r['contractor_price'], $r['consultant_price'], $r['price_2021'], $r['consultant_price_2021'], $r['wo_types'], (int)$r['cancelled_in_2026'] === 1 ? 'نعم' : ''];
-                }
-                return ['name' => 'schedule_c', 'rows' => $rows];
             case 'assemblies':
                 $rows = [['رقم التجميعة', 'الوصف', 'ملاحظة', 'عدد سطور BOM', 'المصدر']];
                 foreach ($this->assemblyRows($q) as $r) {
