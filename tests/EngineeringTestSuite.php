@@ -12258,73 +12258,83 @@ assertTrue($b27bT1['added'] === 2 && $b27bL1 === 30.0 && $b27bT2['added'] === 0 
     && is_string($b27bS3['refused']) && is_string($b27bS4['refused']) && $b27bOther['refused'] === null && $b27bOther['added'] === 1 && $b27bL2 === 35.0,
     'B27-9 (M-1): re-transfer of one document never doubles its length — plain NG 10 + AS 20 (30 m), then a table split AS 18 / NG 12 and one with a new CONC cell are refused (nothing written, «كان هيكرر الطول»), still 30 m; a split AS 20 + NG 10 again = 2 duplicates, a changed split / a plain transfer after it refused; another document adds its own 5 m (35) ('
     . json_encode([$b27bT1, $b27bT2['refused'], $b27bT3['added'], $b27bS1, $b27bS2, $b27bL1, $b27bL3, $b27bL2], JSON_UNESCAPED_UNICODE) . ')');
-// B27-9b (re-review H-1 of 1cc9ebe1, coordinator's rule; #16's shape): legacy sketch rows (no source tag) belong to the
-// drawing their note names; unclear = the drawing being transferred. 2 drawings «H.T-2026555275.pdf» (A) and
-// «H.T-2026555275N (1).pdf» (B), legacy rows 30 + 3 named «H.T-2026555275 Layout1 (1)» (= A): a transfer of A (table split
-// or plain) is refused «في سطور حفر قديمة لنفس المسار، راجعها قبل النقل», nothing written; B for another path (40 m) is
-// allowed, 33 + 40 = 73; a legacy row naming no drawing blocks B too. The same after migration 087 (rows marked doc A).
+// B27-9b (re-review H-1 of 1cc9ebe1 + the coordinator's #71 decision): legacy sketch rows (no source tag) belong to the
+// drawing their note names; unclear = the drawing being transferred. #16's shape: drawings «H.T-2026555275.pdf» (A) and
+// «H.T-2026555275N (1).pdf» (B) share the base number, + «L.T-2026555299.pdf» (C, another base); legacy rows 30 + 3 named
+// «H.T-2026555275 Layout1 (1)» = unclear (A or B): a move of A (split or plain) and of B is refused «في سطور حفر قديمة
+// لنفس المسار، راجعها قبل النقل», total 33 unchanged; C (another path, 40 m) passes = 73; a legacy row naming no drawing
+// blocks C too. Migration 087 leaves those rows unmarked. A clear name (one drawing «H.T-2026555276.pdf» + C) → 087 marks
+// doc A (re-run changed=0); A refused, C passes.
 $b27bLegacy = $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes)
     VALUES (:wo, 'إسفلتي رئيسي / فرعي', 'عادية', 1, 0, :len, 0, 0, 0, '306020003', :n)");
 $b27bSk = $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', :n, :s, 'application/pdf', 1, 'parsed', :u)");
-$b27bLegNote = static fn(string $surf): string => TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$surf}) — متوسط 2 كابل (اسم الرسم «H.T-2026555275 Layout1 (1)» + نوع الأمر 341) — يرجى المراجعة البشرية";
+$b27bLegNote = static fn(string $surf, string $base): string => TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$surf}) — متوسط 2 كابل (اسم الرسم «H.T-{$base} Layout1 (1)» + نوع الأمر 341) — يرجى المراجعة البشرية";
 $b27bFiles = [];
-$b27bShape = static function (string $woNo) use ($pdo, $root, $b27bWoRepo, $b27bAdmin, $b27bLegacy, $b27bSk, $b27bLegNote, &$b27bFiles): array {
+$b27bShape = static function (string $woNo, array $names) use ($pdo, $root, $b27bWoRepo, $b27bAdmin, $b27bLegacy, $b27bSk, $b27bLegNote, &$b27bFiles): array {
     $wo = $b27bWoRepo->create(['wo_number' => $woNo, 'wo_type' => '341', 'contract_no' => '4400023690', 'location' => 'اختبار H-1'], $b27bAdmin);
-    $b27bLegacy->execute([':wo' => $wo, ':len' => 30, ':n' => $b27bLegNote('AS')]);
-    $b27bLegacy->execute([':wo' => $wo, ':len' => 3, ':n' => $b27bLegNote('NG')]);
+    $b27bLegacy->execute([':wo' => $wo, ':len' => 30, ':n' => $b27bLegNote('AS', $woNo)]);
+    $b27bLegacy->execute([':wo' => $wo, ':len' => 3, ':n' => $b27bLegNote('NG', $woNo)]);
     $dir = (new DocumentRepository($pdo, $root))->orderDir($wo);
     @mkdir($dir, 0775, true);
-    $ids = [];
-    foreach (['a' => 'H.T-2026555275.pdf', 'b' => 'H.T-2026555275N (1).pdf'] as $k => $name) {
+    $ids = ['wo' => $wo];
+    foreach ($names as $k => $name) {
         $stored = "b27b_h1_{$woNo}_{$k}.pdf";
-        file_put_contents($dir . DIRECTORY_SEPARATOR . $stored, "%PDF-1.4 b27b h1 {$k}");
+        file_put_contents($dir . DIRECTORY_SEPARATOR . $stored, "%PDF-1.4 b27b h1 {$woNo} {$k}");
         $b27bFiles[] = $dir . DIRECTORY_SEPARATOR . $stored;
         $b27bSk->execute([':wo' => $wo, ':n' => $name, ':s' => $stored, ':u' => $b27bAdmin]);
         $ids[$k] = (int)$pdo->lastInsertId();
     }
     $b27bFiles[] = $dir;
-    return [$wo, $ids['a'], $ids['b']];
+    return $ids;
 };
-$b27bH1 = static function (int $wo, int $docA, int $docB) use ($b27bTE, $b27bRows, $b27bLen): array {
-    $len0 = $b27bLen($wo);
-    $splitA = $b27bTE->addExtractedRows($wo, $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $docA);
-    $plainA = $b27bTE->addExtractedRows($wo, $b27bRows(['AS: 25m'], null), $docA);
-    $lenA = $b27bLen($wo);
-    $splitB = $b27bTE->addExtractedRows($wo, $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $docB);
-    return ['len0' => $len0, 'splitA' => $splitA['refused'], 'plainA' => $plainA['refused'], 'lenA' => $lenA, 'splitB' => [$splitB['refused'], $splitB['added']], 'lenB' => $b27bLen($wo)];
-};
-$b27bOk = static fn(array $r): bool => $r['len0'] === 33.0 && is_string($r['splitA']) && str_contains($r['splitA'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL)
-    && is_string($r['plainA']) && str_contains($r['plainA'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL) && !str_contains($r['splitA'] . $r['plainA'], 'أرشف')
-    && $r['lenA'] === 33.0 && $r['splitB'] === [null, 2] && $r['lenB'] === 73.0;
-[$b27bW4, $b27bW4A, $b27bW4B] = $b27bShape('2026555275');
-$b27bNames = $b27bTE->drawingNames($b27bW4, null);
-$b27bOwner = TrenchCalcEngine::legacyDrawingOwner($b27bLegNote('AS'), $b27bNames);
-$b27bBefore = $b27bH1($b27bW4, $b27bW4A, $b27bW4B);
-// a legacy row whose note names no drawing = unclear = taken as the transferred drawing's: B is refused too
-$b27bLegacy->execute([':wo' => $b27bW4, ':len' => 7, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير اسم رسم']);
-$b27bUnclear = $b27bTE->addExtractedRows($b27bW4, $b27bRows(['AS: 12m'], ['AS' => 8, 'NG' => 4]), $b27bW4B);
-$b27bUnclearLen = $b27bLen($b27bW4);
-// after migration 087 (the legacy rows marked with the drawing their note names) on a fresh order of the same shape
-[$b27bW5, $b27bW5A, $b27bW5B] = $b27bShape('2026555276');
+$b27bRef = static fn(array $r): bool => is_string($r['refused']) && str_contains($r['refused'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL) && !str_contains($r['refused'], 'أرشف');
 $b27b87 = static function (string $mode) use ($phpBin, $root): array {
     $out = [];
     exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/087_legacy_sketch_rows_drawing.php') . ' ' . $mode . ' 2>&1', $out, $code);
     return [$code, implode(' ', $out)];
 };
+// #16's shape (A and B share the base number)
+$b27bS = $b27bShape('2026555275', ['a' => 'H.T-2026555275.pdf', 'b' => 'H.T-2026555275N (1).pdf', 'c' => 'L.T-2026555299.pdf']);
+$b27bNames = $b27bTE->drawingNames($b27bS['wo'], null);
+$b27bOwner = TrenchCalcEngine::legacyDrawingOwner($b27bLegNote('AS', '2026555275'), $b27bNames);
+$b27bR = ['len0' => $b27bLen($b27bS['wo'])];
+$b27bR['splitA'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bS['a']);
+$b27bR['plainA'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 25m'], null), $b27bS['a']);
+$b27bR['splitB'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bS['b']);
+$b27bR['plainB'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], null), $b27bS['b']);
+$b27bR['lenAB'] = $b27bLen($b27bS['wo']);
+$b27bR['splitC'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bS['c']);
+$b27bR['lenC'] = $b27bLen($b27bS['wo']);
+// a legacy row naming no drawing = unclear = taken as the transferred drawing's: C is refused too
+$b27bLegacy->execute([':wo' => $b27bS['wo'], ':len' => 7, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير اسم رسم']);
+$b27bR['unclearC'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bS['c']);   // C again, its own rows reproduced
+$b27bR['lenU'] = $b27bLen($b27bS['wo']);
+// a clear name (one drawing of that base) → 087 marks it; that drawing refused, the other passes
+$b27bTs = $b27bShape('2026555276', ['a' => 'H.T-2026555276.pdf', 'c' => 'L.T-2026555298.pdf']);
+$b27bOwnerT = TrenchCalcEngine::legacyDrawingOwner($b27bLegNote('AS', '2026555276'), $b27bTE->drawingNames($b27bTs['wo'], null));
 $b27b87A = $b27b87('--apply');
-$b27b87Marks = $pdo->query("SELECT notes FROM wo_trench_rows WHERE work_order_id = {$b27bW5} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$b27bMarksS = $pdo->query("SELECT notes FROM wo_trench_rows WHERE work_order_id = {$b27bS['wo']} AND notes LIKE '%legacy-drawing%'")->fetchAll(PDO::FETCH_COLUMN);
+$b27bMarksT = $pdo->query("SELECT notes FROM wo_trench_rows WHERE work_order_id = {$b27bTs['wo']} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
 $b27b87Again = $b27b87('--dry-run');
-$b27bAfter = $b27bH1($b27bW5, $b27bW5A, $b27bW5B);
+$b27bR['afterSplitB'] = $b27bTE->addExtractedRows($b27bS['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bS['b']);
+$b27bR['lenAfterB'] = $b27bLen($b27bS['wo']);
+$b27bTa = $b27bTE->addExtractedRows($b27bTs['wo'], $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $b27bTs['a']);
+$b27bTc = $b27bTE->addExtractedRows($b27bTs['wo'], $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $b27bTs['c']);
+$b27bTLen = $b27bLen($b27bTs['wo']);
 foreach (array_reverse($b27bFiles) as $f) {
     is_dir($f) ? @rmdir($f) : @unlink($f);
 }
-assertTrue($b27bOwner === $b27bW4A && count($b27bNames) === 2 && $b27bOk($b27bBefore)
-    && is_string($b27bUnclear['refused']) && str_contains($b27bUnclear['refused'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL) && $b27bUnclearLen === 80.0
-    && $b27b87A[0] === 0 && str_contains($b27b87A[1], 'APPLIED MIGRATION 087') && preg_match('/changed=(\d+)/', $b27b87A[1], $b27b87N) === 1 && (int)$b27b87N[1] >= 2
-    && count(array_filter($b27b87Marks, static fn(string $n): bool => str_ends_with($n, TrenchCalcEngine::LEGACY_DRAWING_MARK . $b27bW5A . ']'))) === 2
-    && $b27b87Again[0] === 0 && str_contains($b27b87Again[1], 'state=already changed=0') && $b27bOk($b27bAfter),
-    'B27-9b (H-1): #16\'s shape — 2 drawings, legacy rows 30 + 3 naming drawing A: a transfer of A (split or plain) refused «' . TrenchCalcEngine::LEGACY_ROWS_REFUSAL . '», total 33 unchanged; B (another path 40) allowed = 73; a legacy row naming no drawing blocks B; after 087 (rows marked doc A, re-run changed=0) the same ('
-    . json_encode([$b27bOwner, $b27bW4A, $b27bBefore, $b27bUnclear['refused'], $b27bUnclearLen, $b27b87A, $b27b87Again, $b27bAfter], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue($b27bOwner === null && count($b27bNames) === 3 && $b27bR['len0'] === 33.0
+    && $b27bRef($b27bR['splitA']) && $b27bRef($b27bR['plainA']) && $b27bRef($b27bR['splitB']) && $b27bRef($b27bR['plainB']) && $b27bR['lenAB'] === 33.0
+    && $b27bR['splitC']['refused'] === null && $b27bR['splitC']['added'] === 2 && $b27bR['lenC'] === 73.0
+    && $b27bRef($b27bR['unclearC']) && $b27bR['lenU'] === 80.0
+    && $b27bOwnerT === $b27bTs['a'] && $b27b87A[0] === 0 && str_contains($b27b87A[1], 'APPLIED MIGRATION 087') && $b27bMarksS === []
+    && count(array_filter($b27bMarksT, static fn(string $n): bool => str_ends_with($n, TrenchCalcEngine::LEGACY_DRAWING_MARK . $b27bTs['a'] . ']'))) === 2
+    && $b27b87Again[0] === 0 && str_contains($b27b87Again[1], 'state=already changed=0')
+    && $b27bRef($b27bR['afterSplitB']) && $b27bR['lenAfterB'] === 80.0
+    && $b27bRef($b27bTa) && $b27bTc['refused'] === null && $b27bTc['added'] === 2 && $b27bTLen === 73.0,
+    'B27-9b (H-1 / #71): #16\'s shape — A «H.T-2026555275.pdf» and B «…N (1).pdf» share the base number, legacy rows 30 + 3 naming it: moves of A (split / plain) and of B refused «' . TrenchCalcEngine::LEGACY_ROWS_REFUSAL . '», 33 unchanged; C (another base, 40) = 73; a row naming no drawing blocks C; 087 leaves those rows unmarked (still refused after it); a clear name → 087 marks doc A (re-run changed=0), A refused, C = 73 ('
+    . json_encode([$b27bOwner, $b27bR, $b27bOwnerT, $b27b87A, $b27bMarksS, $b27b87Again, $b27bTa['refused'], $b27bTc, $b27bTLen], JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-10 (M-2 + M-3): the drawing table blocks (V-23 error) only when it is the saved reading of the order's ONE active
 // drawing; two drawings and only one read = a warning. A V-23 decision recorded before V-23 v2 (migration 084) does not

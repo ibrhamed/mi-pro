@@ -200,9 +200,9 @@
 #   reading of the order's ONE active drawing, a V-23 decision older than v2 does not silence it), rules / rule_versions /
 #   decided_by only. Then migration 087 (re-review H-1 of 1cc9ebe1): the legacy sketch rows (no source tag) get the
 #   drawing their note names (« [legacy-drawing:doc<id>]» appended to the note; ambiguous / unnamed rows left as they are;
-#   notes only - row count, lengths and totals gated). Measured on mipro_wt_b27f (copy of mi_pro after 082 + 084): 35 rows
-#   on 19 orders (#16 rows #13 / #14 -> doc #3 «H.T-252113059.pdf»), 2 left (#44 row 17, #49 row 26: no drawing name),
-#   re-run changed=0. Then recalc_all. No money: every order unchanged (#46 stays 5,603.45 / 371.29, #16 700,208.40 /
+#   notes only - row count, lengths and totals gated). Measured on mipro_wt_b27n (copy of mi_pro after 082 + 083 + 084):
+#   33 rows on 18 orders, 4 left (#16 rows #13 / #14: base number 252113059 on drawings #3 and #71 = unclear, both moves
+#   refused; #44 row 17, #49 row 26: no drawing name), re-run changed=0. Then recalc_all. No money: every order unchanged (#46 stays 5,603.45 / 371.29, #16 700,208.40 /
 #   84,025.00; GATE scope = all).
 # @@BATCH-28-BEGIN (header)
 # Batch 28 (coordinator 2026-12-10, docs\catalog_v3_and_trench_calc_check_2026-12-10.md; branch wip-order-redesign): the

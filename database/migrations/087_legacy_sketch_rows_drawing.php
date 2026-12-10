@@ -9,7 +9,8 @@ declare(strict_types=1);
  * note names the drawing they were read from («اسم الرسم «H.T-252113059 Layout1 (1)»»). The transfer check
  * (TrenchCalcEngine::splitTransferClash) takes such a row as the transferred drawing's when its drawing is unclear, and
  * refuses the transfer («في سطور حفر قديمة لنفس المسار، راجعها قبل النقل») — never a doubled length. This migration writes,
- * once, the drawing each legacy row names when the name points to ONE drawing of the order (TrenchCalcEngine::
+ * once, the drawing each legacy row names when the name points to ONE drawing of the order — a base number (6+ digits)
+ * shared by two drawings (#16: «H.T-252113059.pdf» / «H.T-252113059N (1).pdf») is unclear and left (TrenchCalcEngine::
  * legacyDrawingOwner over the drawings the reader can read, DrawingReader::readableDrawings): the marker
  * « [legacy-drawing:doc<id>]» is appended to the row's note (the note keeps its text = the cited source). A row whose
  * drawing is ambiguous (two candidates) or unnamed stays as it is.
@@ -89,7 +90,7 @@ try {
             'drawings' => implode(' / ', array_map(static fn(int $id, string $n): string => "#{$id} {$n}", array_keys($drawingsOf[$wo]), $drawingsOf[$wo]))];
         $newNotes = $notes . ' ' . TrenchCalcEngine::LEGACY_DRAWING_MARK . $owner . ']';
         if ($owner === null || mb_strlen($newNotes) > M087_NOTE_MAX) {
-            $left[] = $item + ['why' => $owner === null ? ($name === '' ? 'الملاحظة ما فيهاش اسم رسم' : 'الاسم مش بيشاور على مخطط واحد') : 'الملاحظة طويلة'];
+            $left[] = $item + ['why' => $owner === null ? ($name === '' ? 'الملاحظة ما فيهاش اسم رسم' : 'الاسم مش بيشاور على مخطط واحد (أو رقمه الأساسي على أكتر من مخطط)') : 'الملاحظة طويلة'];
             continue;
         }
         $upd->execute([':n' => $newNotes, ':id' => (int)$r['id'], ':wo' => $wo]);

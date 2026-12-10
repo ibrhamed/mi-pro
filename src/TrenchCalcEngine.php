@@ -1437,8 +1437,9 @@ final class TrenchCalcEngine
      * row of this drawing must be one of the new rows by its geometry. Untagged («legacy») rows predate
      * the tags, so they may be this very document's (re-review H-1 of 1cc9ebe1: #16 has 2 drawings and 1,531 m of legacy
      * rows named «H.T-252113059 Layout1 (1)»). The coordinator's rule: a legacy row belongs to the drawing its note names
-     * (legacyDrawingOwner: the marker of migration 087, else «اسم الرسم» naming one drawing of the order unambiguously);
-     * when that is unclear it is taken as THIS drawing's (conservative). An unmatched legacy row of this drawing blocks
+     * (legacyRowMayBe: the marker of migration 087, else «اسم الرسم» by name / base number); when that is unclear — no
+     * name, a name of no drawing of the order, or a base number shared by two drawings — it is taken as THIS drawing's
+     * (conservative). An unmatched legacy row of this drawing blocks
      * («في سطور حفر قديمة لنفس المسار، راجعها قبل النقل»); one that names another drawing does not. Anything else = refused,
      * nothing written; a transfer is never allowed when it could double a length, and the message never asks to archive
      * another document's rows.
@@ -1480,8 +1481,7 @@ final class TrenchCalcEngine
         // a legacy row of this drawing (or of an unclear one) that this transfer does not reproduce row for row = the
         // length twice — refused for a plain transfer too (coordinator: never allowed when it could double a length)
         foreach ($untagged as $ex) {
-            $owner = self::legacyDrawingOwner((string)($ex['notes'] ?? ''), $drawings);
-            if (!isset($newFp['fp:' . self::rowFingerprint($ex)]) && ($owner === null || $owner === (int)($docId ?? 0))) {
+            if (!isset($newFp['fp:' . self::rowFingerprint($ex)]) && self::legacyRowMayBe((string)($ex['notes'] ?? ''), $docId, $drawings)) {
                 $legacy[] = 'صف #' . (int)($ex['id'] ?? 0) . ' ' . self::fmtLength((float)($ex['length_m'] ?? 0)) . 'م';
             }
         }
@@ -1537,10 +1537,41 @@ final class TrenchCalcEngine
     public const LEGACY_DRAWING_MARK = '[legacy-drawing:doc';
 
     /**
-     * The drawing a legacy (untagged) sketch row belongs to, or null when unclear (the caller then takes it as the drawing
-     * being transferred). 1) the marker «[legacy-drawing:doc<id>]» (migration 087); 2) the note's «اسم الرسم «…»» without
-     * « Layout…» and a trailing «(n)»: exactly one drawing of the order with that same name, else exactly one sharing a
-     * number of 6+ digits with it. Two candidates = unclear (null). Never reads the file, only the names.
+     * The drawings of the order a legacy (untagged) sketch row's note may name: the note's «اسم الرسم «…»» without
+     * « Layout…» and a trailing «(n)», matched to each drawing's name (without the extension and «(n)») — the same name, or
+     * a shared base number of 6+ digits (suffixes such as «N», « (1)», «rev» ignored). null = the note names no drawing.
+     *
+     * @param array<int, string> $drawings document id => original name
+     * @return list<int>|null
+     */
+    private static function legacyCandidates(string $notes, array $drawings): ?array
+    {
+        if (preg_match('/اسم الرسم «([^»]+)»/u', $notes, $m) !== 1) {
+            return null;
+        }
+        $stem = self::drawingStem((string)preg_replace('/\s+Layout.*$/iu', '', $m[1]));
+        if ($stem === '') {
+            return null;
+        }
+        preg_match_all('/\d{6,}/', $stem, $num);
+        $out = [];
+        foreach ($drawings as $id => $name) {
+            $other = self::drawingStem((string)preg_replace('/\.[A-Za-z0-9]{2,4}$/', '', (string)$name));
+            if ($other === '') {
+                continue;
+            }
+            preg_match_all('/\d{6,}/', $other, $on);
+            if ($other === $stem || array_intersect($num[0], $on[0]) !== []) {
+                $out[] = (int)$id;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The ONE drawing a legacy (untagged) sketch row belongs to, or null when unclear (migration 087 marks only this): the
+     * marker «[legacy-drawing:doc<id>]» of 087, else exactly one candidate drawing (legacyCandidates). A base number shared
+     * by two drawings of the order (#16: «H.T-252113059.pdf» and «H.T-252113059N (1).pdf») = unclear (coordinator).
      *
      * @param array<int, string> $drawings document id => original name
      */
@@ -1549,33 +1580,26 @@ final class TrenchCalcEngine
         if (preg_match('/\[legacy-drawing:doc(\d+)\]/', $notes, $mk) === 1) {
             return (int)$mk[1];
         }
-        if (preg_match('/اسم الرسم «([^»]+)»/u', $notes, $m) !== 1) {
-            return null;
+        $cand = self::legacyCandidates($notes, $drawings);
+        return $cand !== null && count($cand) === 1 ? $cand[0] : null;
+    }
+
+    /**
+     * True when a legacy (untagged) sketch row may be the transferred drawing's (it then blocks the transfer unless the
+     * transfer reproduces it): its 087 marker names this drawing; or its note names this drawing (same name / base number,
+     * alone or with others — #16: a move of #3 or of #71 is refused); or its note names no drawing of the order at all
+     * (unclear = the same drawing). False only when it clearly names other drawing(s) of the order — a drawing with another
+     * base number passes.
+     *
+     * @param array<int, string> $drawings document id => original name (drawingNames: the readable drawings + this one)
+     */
+    public static function legacyRowMayBe(string $notes, ?int $docId, array $drawings): bool
+    {
+        if (preg_match('/\[legacy-drawing:doc(\d+)\]/', $notes, $mk) === 1) {
+            return (int)$mk[1] === (int)($docId ?? 0);
         }
-        $stem = self::drawingStem((string)preg_replace('/\s+Layout.*$/iu', '', $m[1]));
-        if ($stem === '') {
-            return null;
-        }
-        $stems = [];
-        foreach ($drawings as $id => $name) {
-            $stems[(int)$id] = self::drawingStem((string)preg_replace('/\.[A-Za-z0-9]{2,4}$/', '', (string)$name));
-        }
-        $exact = array_keys(array_filter($stems, static fn(string $x): bool => $x !== '' && $x === $stem));
-        if (count($exact) === 1) {
-            return (int)$exact[0];
-        }
-        if ($exact !== []) {
-            return null;
-        }
-        preg_match_all('/\d{6,}/', $stem, $num);
-        if ($num[0] === []) {
-            return null;
-        }
-        $byNumber = array_keys(array_filter($stems, static function (string $x) use ($num): bool {
-            preg_match_all('/\d{6,}/', $x, $other);
-            return array_intersect($num[0], $other[0]) !== [];
-        }));
-        return count($byNumber) === 1 ? (int)$byNumber[0] : null;
+        $cand = self::legacyCandidates($notes, $drawings);
+        return $cand === null || $cand === [] || in_array((int)($docId ?? 0), $cand, true);
     }
 
     private static function drawingStem(string $name): string
