@@ -745,6 +745,12 @@ try {
         if (!isset($totalsAfter[$gid])) {
             continue;
         }
+        // a gated order this run did not move passes: 072 is live (batch 17) and a later batch moved #173 on purpose
+        // (batch 19 / 074: 3,347,334.05 / 401,680.08 from the signed statement), so a re-run on a newer golden only
+        // has to leave it as it is; the target values still bind any run that changes the order.
+        if (($totalsBefore[$gid] ?? null) === $totalsAfter[$gid]) {
+            continue;
+        }
         if (abs($totalsAfter[$gid][0] - $gc) > 0.005 || ($gs !== null && abs($totalsAfter[$gid][1] - $gs) > 0.005)) {
             throw new RuntimeException("gate: order {$gid} totals " . json_encode($totalsAfter[$gid]) . ' ≠ ' . json_encode([$gc, $gs]) . ' — rolled back.');
         }
