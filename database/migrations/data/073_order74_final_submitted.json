@@ -1,0 +1,549 @@
+{
+ "order_id": 74,
+ "wo_number": "252065378",
+ "document": "تم تعديل الملاحظات مشروع النزله 252065378 (1) نموذج حساب كميات والمقايسة فقط.pdf",
+ "document_path": "OneDrive\\Alsahly\\مساحة العمل HORUS\\لتجهيز المعاملات\\252065378\\تم تعديل الملاحظات مشروع النزله 252065378 (1) نموذج حساب كميات والمقايسة فقط.pdf",
+ "owner": "المالك 2026-12-10: «دي اخر تعديل وهي اللي اتقدمت»",
+ "p3_totals": {
+  "contractor": 2515365.26,
+  "consultant": 300164.43
+ },
+ "p1_rows": [
+  {
+   "row": 1,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 8,
+   "length_m": 169,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 2,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 7,
+   "length_m": 234,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 3,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 6,
+   "length_m": 188.5,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 4,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 5,
+   "length_m": 342.5,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 5,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 4,
+   "length_m": 401,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 6,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 3,
+   "length_m": 224.5,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 7,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 2,
+   "length_m": 1113,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 8,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 1,
+   "length_m": 1875.5,
+   "protected_width": 2,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 9,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 2,
+   "length_m": 652,
+   "protected_width": 4,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 10,
+   "street_layer": "إسفلتي مصان",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 1,
+   "length_m": 915,
+   "protected_width": 4,
+   "use_paver": 1,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 11,
+   "street_layer": "إسفلتي رئيسي / فرعي",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 7,
+   "length_m": 2.5,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 12,
+   "street_layer": "ترابي",
+   "soil_type": "باستخدام نواتج الحفريه",
+   "lv_cables": 0,
+   "mv_cables": 7,
+   "length_m": 48,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 13,
+   "street_layer": "إسفلتي رئيسي / فرعي",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 3,
+   "length_m": 2.5,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 14,
+   "street_layer": "ترابي",
+   "soil_type": "باستخدام نواتج الحفريه",
+   "lv_cables": 0,
+   "mv_cables": 3,
+   "length_m": 18,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 15,
+   "street_layer": "ترابي",
+   "soil_type": "باستخدام نواتج الحفريه",
+   "lv_cables": 0,
+   "mv_cables": 6,
+   "length_m": 2.5,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 16,
+   "street_layer": "إسفلتي رئيسي / فرعي",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 2,
+   "length_m": 12.5,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 17,
+   "street_layer": "ترابي",
+   "soil_type": "باستخدام نواتج الحفريه",
+   "lv_cables": 0,
+   "mv_cables": 2,
+   "length_m": 10.5,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 18,
+   "street_layer": "بلاط",
+   "soil_type": "باستخدام نواتج الحفريه",
+   "lv_cables": 0,
+   "mv_cables": 2,
+   "length_m": 18.5,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0.6,
+   "tile_type": "306020003",
+   "curbs": 0
+  },
+  {
+   "row": 19,
+   "street_layer": "إسفلتي رئيسي / فرعي",
+   "soil_type": "عاديه",
+   "lv_cables": 0,
+   "mv_cables": 1,
+   "length_m": 10,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 20,
+   "street_layer": "ترابي",
+   "soil_type": "باستخدام نواتج الحفريه",
+   "lv_cables": 0,
+   "mv_cables": 1,
+   "length_m": 7,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0,
+   "tile_type": "",
+   "curbs": 0
+  },
+  {
+   "row": 21,
+   "street_layer": "بلاط",
+   "soil_type": "باستخدام نواتج الحفريه",
+   "lv_cables": 0,
+   "mv_cables": 1,
+   "length_m": 45.5,
+   "protected_width": 0,
+   "use_paver": 0,
+   "tile_width": 0.4,
+   "tile_type": "306020003",
+   "curbs": 0
+  }
+ ],
+ "p3_lines": [
+  {
+   "sn": 1,
+   "item_code": "301010213",
+   "quantity": 2800.5,
+   "contractor_rate": 69,
+   "contractor_amount": 193234.5,
+   "consultant_rate": 8.28,
+   "consultant_amount": 23188.14
+  },
+  {
+   "sn": 2,
+   "item_code": "301010201",
+   "quantity": 52.5,
+   "contractor_rate": 46,
+   "contractor_amount": 2415.0,
+   "consultant_rate": 5.52,
+   "consultant_amount": 289.8
+  },
+  {
+   "sn": 3,
+   "item_code": "301010214",
+   "quantity": 1777.5,
+   "contractor_rate": 86,
+   "contractor_amount": 152865.0,
+   "consultant_rate": 10.32,
+   "consultant_amount": 18343.8
+  },
+  {
+   "sn": 4,
+   "item_code": "301010202",
+   "quantity": 29,
+   "contractor_rate": 59,
+   "contractor_amount": 1711.0,
+   "consultant_rate": 7.08,
+   "consultant_amount": 205.32
+  },
+  {
+   "sn": 5,
+   "item_code": "301010215",
+   "quantity": 227,
+   "contractor_rate": 110,
+   "contractor_amount": 24970.0,
+   "consultant_rate": 13.2,
+   "consultant_amount": 2996.4
+  },
+  {
+   "sn": 6,
+   "item_code": "301010203",
+   "quantity": 18,
+   "contractor_rate": 75,
+   "contractor_amount": 1350.0,
+   "consultant_rate": 9.0,
+   "consultant_amount": 162.0
+  },
+  {
+   "sn": 7,
+   "item_code": "301010216",
+   "quantity": 1337.5,
+   "contractor_rate": 133,
+   "contractor_amount": 177887.5,
+   "consultant_rate": 15.96,
+   "consultant_amount": 21346.5
+  },
+  {
+   "sn": 8,
+   "item_code": "301010204",
+   "quantity": 50.5,
+   "contractor_rate": 93,
+   "contractor_amount": 4696.5,
+   "consultant_rate": 11.16,
+   "consultant_amount": 563.58
+  },
+  {
+   "sn": 9,
+   "item_code": "306010001",
+   "quantity": 4627.5,
+   "contractor_rate": 114,
+   "contractor_amount": 527535.0,
+   "consultant_rate": 13.68,
+   "consultant_amount": 63304.2
+  },
+  {
+   "sn": 10,
+   "item_code": "301010304",
+   "quantity": 505.2,
+   "contractor_rate": 158,
+   "contractor_amount": 79821.6,
+   "consultant_rate": 18.96,
+   "consultant_amount": 9578.59
+  },
+  {
+   "sn": 11,
+   "item_code": "306010004",
+   "quantity": 10857.75,
+   "contractor_rate": 86,
+   "contractor_amount": 933766.5,
+   "consultant_rate": 10.32,
+   "consultant_amount": 112051.98
+  },
+  {
+   "sn": 12,
+   "item_code": "301010301",
+   "quantity": 35.76,
+   "contractor_rate": 114,
+   "contractor_amount": 4076.64,
+   "consultant_rate": 13.68,
+   "consultant_amount": 489.2
+  },
+  {
+   "sn": 13,
+   "item_code": "306010003",
+   "quantity": 896.25,
+   "contractor_rate": 24,
+   "contractor_amount": 21510.0,
+   "consultant_rate": 2.88,
+   "consultant_amount": 2581.2
+  },
+  {
+   "sn": 14,
+   "item_code": "301010308",
+   "quantity": 3184.5,
+   "contractor_rate": 0.07,
+   "contractor_amount": 222.92,
+   "consultant_rate": 0.01,
+   "consultant_amount": 26.75
+  },
+  {
+   "sn": 15,
+   "item_code": "306020003",
+   "quantity": 29.3,
+   "contractor_rate": 77,
+   "contractor_amount": 2256.1,
+   "consultant_rate": 9.24,
+   "consultant_amount": 270.73
+  },
+  {
+   "sn": 16,
+   "item_code": "302010002",
+   "quantity": 993,
+   "contractor_rate": 53,
+   "contractor_amount": 52629.0,
+   "consultant_rate": 6.36,
+   "consultant_amount": 6315.48
+  },
+  {
+   "sn": 17,
+   "item_code": "304010202",
+   "quantity": 15222,
+   "contractor_rate": 11,
+   "contractor_amount": 167442.0,
+   "consultant_rate": 1.32,
+   "consultant_amount": 20093.04
+  },
+  {
+   "sn": 18,
+   "item_code": "305020102",
+   "quantity": 16,
+   "contractor_rate": 825,
+   "contractor_amount": 13200.0,
+   "consultant_rate": 99.0,
+   "consultant_amount": 1584.0
+  },
+  {
+   "sn": 19,
+   "item_code": "305020402",
+   "quantity": 52,
+   "contractor_rate": 704,
+   "contractor_amount": 36608.0,
+   "consultant_rate": 84.48,
+   "consultant_amount": 4392.96
+  },
+  {
+   "sn": 20,
+   "item_code": "307010005",
+   "quantity": 62,
+   "contractor_rate": 102,
+   "contractor_amount": 6324.0,
+   "consultant_rate": 0,
+   "consultant_amount": 0
+  },
+  {
+   "sn": 21,
+   "item_code": "307020001",
+   "quantity": 14,
+   "contractor_rate": 54,
+   "contractor_amount": 756.0,
+   "consultant_rate": 0,
+   "consultant_amount": 0
+  },
+  {
+   "sn": 22,
+   "item_code": "307040001",
+   "quantity": 14,
+   "contractor_rate": 119,
+   "contractor_amount": 1666.0,
+   "consultant_rate": 0,
+   "consultant_amount": 0
+  },
+  {
+   "sn": 23,
+   "item_code": "307040003",
+   "quantity": 9,
+   "contractor_rate": 314,
+   "contractor_amount": 2826.0,
+   "consultant_rate": 0,
+   "consultant_amount": 0
+  },
+  {
+   "sn": 24,
+   "item_code": "307040002",
+   "quantity": 9,
+   "contractor_rate": 227,
+   "contractor_amount": 2043.0,
+   "consultant_rate": 0,
+   "consultant_amount": 0
+  },
+  {
+   "sn": 25,
+   "item_code": "307020002",
+   "quantity": 0,
+   "contractor_rate": 52,
+   "contractor_amount": 0.0,
+   "consultant_rate": 0,
+   "consultant_amount": 0
+  },
+  {
+   "sn": 28,
+   "item_code": "307030001",
+   "quantity": 4,
+   "contractor_rate": 95,
+   "contractor_amount": 380.0,
+   "consultant_rate": 0,
+   "consultant_amount": 0
+  },
+  {
+   "sn": 29,
+   "item_code": "311000018",
+   "quantity": 17,
+   "contractor_rate": 3130,
+   "contractor_amount": 53210.0,
+   "consultant_rate": 375.6,
+   "consultant_amount": 6385.2
+  },
+  {
+   "sn": 30,
+   "item_code": "311000016",
+   "quantity": 17,
+   "contractor_rate": 2939,
+   "contractor_amount": 49963.0,
+   "consultant_rate": 352.68,
+   "consultant_amount": 5995.56
+  }
+ ],
+ "owner_overrides": {
+  "302010002": {
+   "quantity": 801,
+   "p3_quantity": 993,
+   "source_ref": "owner_decision 2026-12-10 «شوف الصح وطبعا المخطط»: المخطط 252065378    460 (2).pdf ص8–11 علامات LxNP = 474+90+135+102 = 801 («مواسير 801م 6بوصة»)",
+   "reason": "ص3 = 993 مالوش مصدر (+192)؛ المخطط ص8–11 = 801"
+  }
+ },
+ "drawing": "252065378    460 (2).pdf"
+}
