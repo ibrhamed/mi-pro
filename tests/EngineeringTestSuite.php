@@ -1401,7 +1401,7 @@ assertTrue(str_contains($oiBoqTab['body'], '/boq/reprice'), '1.11 #12 / RN-017 i
 // consultant price is never propagated, columns are read by header only, a bad price cell rejects its row.
 $oiImport = static function (string $csv) use ($baseUrl, $oiCk, $oiCsrf): array {
     $page = hReq($baseUrl . '/catalog', $oiCk);
-    $file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_cat_import_test.csv';
+    $file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_cat_import_test_' . getmypid() . '.csv';
     file_put_contents($file, $csv);
     $ch = curl_init($baseUrl . '/catalog/import');
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $oiCk, CURLOPT_COOKIEFILE => $oiCk, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true,
@@ -1568,7 +1568,8 @@ assertTrue($oiCr3['code'] === 200 && str_contains($oiCr3['body'], 'الرقم غ
     '1.11 #2: a number not in OLAP → type / contract typed by hand (the exception), nothing created yet');
 // #1 intake: the «رقم أمر العمل» field appears only after an intake whose files did not reveal the number
 $oiT1 = hReq($baseUrl . '/today', $oiCk);
-$oiTmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_no_number.csv';
+// unique temp name: a fixed name collided with parallel worktree runs (m45: Permission denied on a locked mipro_no_number.csv)
+$oiTmp = tempnam(sys_get_temp_dir(), 'mipro_nn_');
 file_put_contents($oiTmp, "a,b\nx,y\n");
 $oiCh = curl_init($baseUrl . '/orders/intake');
 curl_setopt_array($oiCh, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $oiCk, CURLOPT_COOKIEFILE => $oiCk, CURLOPT_TIMEOUT => 30, CURLOPT_POST => true,
@@ -7316,7 +7317,7 @@ assertTrue($be15eDry[0] === 0 && str_contains($be15eDry[1], 'changed=2') && $be1
 // --- BE-16 ق-1 upload: an upload on an open order reads the files and shows the auto-prepare preview — the BOQ is
 //     not built until the token is posted to /auto-prepare
 $be16Wo = $beNewOrder('2026555575', 60.0);
-$be16Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_be16.csv';
+$be16Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_be16_' . getmypid() . '.csv';
 file_put_contents($be16Tmp, "a,b\nx,y\n");
 $be16Ch = curl_init($baseUrl . '/orders/' . $be16Wo . '/documents/upload-batch');
 curl_setopt_array($be16Ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $beCk, CURLOPT_COOKIEFILE => $beCk, CURLOPT_TIMEOUT => 60, CURLOPT_POST => true,
@@ -8652,8 +8653,8 @@ hReq($baseUrl . '/login', $blCk, ['_csrf_token' => $blCsrf($blLg['body']), 'user
 $bl3Wo801 = $blNew('2026555595', '801', '4400023690');
 $bl3Wo802 = $blWoRepo->create(['wo_number' => '2026555595', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'جدة — Suite BL'], $blAdmin);
 $blT = $blCsrf(hReq($baseUrl . '/orders/' . $bl3Wo802 . '?tab=documents', $blCk)['body']);
-$blTmpOk = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3.csv';
-$blTmpBad = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3.txt';
+$blTmpOk = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3_' . getmypid() . '.csv';
+$blTmpBad = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl3_' . getmypid() . '.txt';
 file_put_contents($blTmpOk, "a,b\nx,y\n");
 file_put_contents($blTmpBad, "not an allowed type\n");
 $blPost = static function (string $url, array $fields) use ($blCk): array {
@@ -8712,7 +8713,7 @@ assertTrue($bl5Cut && in_array('301010101', array_column($bl5Ent['items'], 'code
     && $bl5Json !== false && count(array_filter($bl5Ent['items'], static fn(array $i): bool => str_starts_with((string)$i['context'], 'PKG_BOQ: '))) === 3,
     'BL-5a the package BOQ table: 3 lines read (code / unit / qty / price / total / page), the line whose total does not match dropped, the material list ignored; the items encode (cut Arabic letter scrubbed) (' . json_encode($bl5Rows) . ')');
 $bl5Wo = $blNew('2026555596', '804', '4400023690');
-$bl5Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl5.csv';
+$bl5Tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_bl5_' . getmypid() . '.csv';
 file_put_contents($bl5Tmp, "a,b\nx,y\n");
 $bl5Doc = $blDocs->storeUpload($bl5Wo, 'sketch', ['name' => 'bl5 package.csv', 'tmp_name' => $bl5Tmp, 'size' => filesize($bl5Tmp), 'error' => UPLOAD_ERR_OK], $blAdmin);
 @unlink($bl5Tmp);

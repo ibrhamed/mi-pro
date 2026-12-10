@@ -41,11 +41,27 @@ if ($RefreshGolden -and $GoldenReason.Trim() -eq '') { throw '-RefreshGolden nee
 # started while the first is in its acceptance suite wipes the first one's data (2026-12-09: two failures that were only
 # that). The mutex is released when this process ends, even if it is killed.
 $runMutex = New-Object System.Threading.Mutex($false, 'Global\mipro_run_tests')
+# One queue (2026-12-10, after three runs lost to the environment): a second full run WAITS for the first instead of
+# aborting; MIPRO_RUN_WAIT_MIN (default 240) bounds the wait. Targeted suites may run in parallel, each on its own DB.
 $runOwned = try { $runMutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $true }   # an earlier run was killed: ours now
 if (-not $runOwned) {
-    Write-Host 'ABORT: another run_tests is still running on this machine (it shares mipro_test / mipro_preapply / the test port). Wait for it to end, then run again.'
-    exit 2
+    $waitMin = if ($env:MIPRO_RUN_WAIT_MIN) { [int]$env:MIPRO_RUN_WAIT_MIN } else { 240 }
+    Write-Host "QUEUED: another run_tests is running on this machine; waiting up to $waitMin min for it to end ($(Get-Date -Format s))."
+    $runOwned = try { $runMutex.WaitOne([TimeSpan]::FromMinutes($waitMin)) } catch [System.Threading.AbandonedMutexException] { $true }
+    if (-not $runOwned) {
+        Write-Host "ABORT: the other run_tests did not end within $waitMin min."
+        exit 2
+    }
+    Write-Host "DEQUEUED: starting at $(Get-Date -Format s)."
 }
+
+# Own temp folder per run (2026-12-10: m45 lost 1.11 #1 to a locked shared %TEMP%\mipro_no_number.csv). TMP/TEMP are
+# inherited by PHP (sys_get_temp_dir / tempnam), the test server and every child process. It sits in the machine's
+# local temp, outside D:\mi-pro, so the Drive sync cannot lock it. Not removed afterwards (no deletions); one folder per run.
+$runId  = (Get-Date -Format 'yyyyMMdd_HHmmss') + "_$PID"
+$runTmp = Join-Path ([System.IO.Path]::GetTempPath()) "mipro_run_$runId"
+New-Item -ItemType Directory -Force $runTmp | Out-Null
+$env:TMP = $runTmp; $env:TEMP = $runTmp; $env:MIPRO_RUN_TMP = $runTmp
 
 # Full output also goes to storage\logs\tests_latest.log (UTF-8), so a run can be read back after the console is gone.
 $logFile = Join-Path $root 'storage\logs\tests_latest.log'
@@ -57,6 +73,7 @@ $logWriter = New-Object System.IO.StreamWriter($logStream, (New-Object System.Te
 $logWriter.AutoFlush = $true
 function Write-Log([string]$line) { Write-Host $line; $logWriter.WriteLine($line) }
 Write-Log "MI PRO tests $(Get-Date -Format s) suite=$Suite"
+Write-Log "RUN TMP: $runTmp"
 # Runs a native command, echoing stdout+stderr to the console and the log; returns its exit code.
 function Invoke-Logged([string]$exe, [string[]]$argList) {
     $ErrorActionPreference = 'Continue'   # PS 5.1 wraps native stderr lines as errors; here they are log lines
