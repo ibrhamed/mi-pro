@@ -198,7 +198,12 @@
 # Batch 27b (after batch 27; review of 22795da4, report docs\reports\batch27_guide_v2.md section 27b): migration 084 =
 #   rule V-23 version 2 (the drawing table «تمديد» source, docs\drawing_symbols_guide_v2:55; blocks only from the saved
 #   reading of the order's ONE active drawing, a V-23 decision older than v2 does not silence it), rules / rule_versions /
-#   decided_by only. Then recalc_all. No money: every order unchanged (#46 stays 5,603.45 / 371.29; GATE scope = all).
+#   decided_by only. Then migration 087 (re-review H-1 of 1cc9ebe1): the legacy sketch rows (no source tag) get the
+#   drawing their note names (« [legacy-drawing:doc<id>]» appended to the note; ambiguous / unnamed rows left as they are;
+#   notes only - row count, lengths and totals gated). Measured on mipro_wt_b27f (copy of mi_pro after 082 + 084): 35 rows
+#   on 19 orders (#16 rows #13 / #14 -> doc #3 «H.T-252113059.pdf»), 2 left (#44 row 17, #49 row 26: no drawing name),
+#   re-run changed=0. Then recalc_all. No money: every order unchanged (#46 stays 5,603.45 / 371.29, #16 700,208.40 /
+#   84,025.00; GATE scope = all).
 # @@BATCH-28-BEGIN (header)
 # Batch 28 (coordinator 2026-12-10, docs\catalog_v3_and_trench_calc_check_2026-12-10.md; branch wip-order-redesign): the
 #   owner's catalog v3 «mi_pro_2021_2026_3.html» 20-region prices as a READ-ONLY reference. Migration 083 (new table
@@ -356,8 +361,9 @@ if ($Batch -eq '22') { $state.steps_source = 'Batch 22 steps (scripts\apply_batc
 if ($Batch -eq '24') { $state.steps_source = 'Batch 24 steps (scripts\apply_batch.ps1): migration 079 (coordinator decision 2026-12-10: OCR row #179 of #172 - document #173 read by pdftotext only because the first python on PATH had no PyMuPDF - archived in full into wo_ocr_results_archive, then document #173 read again by the page reader (OcrService::readDocument, Python from DrawingReader::pythonPath) into row #179 in place; only that row; the deleted documents 59-67 never read; gates: engine pymupdf, no order total moves, #172 exactly, V-48 on #172 the same; no money), recalc_all (changed_orders = 0 expected; rules re-evaluated with the new reading).' }
 # batch 26 (self-contained): its steps line
 if ($Batch -eq '26') { $state.steps_source = 'Batch 26 steps (scripts\apply_batch.ps1): migration 081 (owner decision 2026-12-10: order #4 252042997 ONLY = the submitted statement «252042997 اخر تعديل لمخطط الرياض.pdf» p3 without the 7 D lines (53,720.00 / 6,446.40, no document), joints 23 on 305020102 + 1 transition on 305020201: the 10 p1 segments + the 2 p1 joint boxes with owner_doc source_ref, the engine derives the excavation / reinstatement / milling lines (306010004 = 57,336); calc_excel lines, the Q-05 row and 301010101 / 301010204 archived; Q-05 answer 44,155.8 -> 57,336 (archived first); 304010202 8,919, 305020102 23, lab from the certificate (package p28), 302010002 90, 302020002 77, 305020201 1, 305020402 14, 308020101 / 309020101 / 310020001 2 with source_ref; #4 4,573,114.02 / 548,773.69 -> 6,173,404.77 / 739,076.25; refuses a locked #4 or any line / trench row / box it does not expect), recalc_all (changed_orders = 0 expected).' }
+# batch 27b (after batch 27, self-contained): its steps line
+if ($Batch -eq '27b') { $state.steps_source = 'Batch 27b steps (scripts\apply_batch.ps1, after batch 27): migration 084 (review M-3 of 22795da4: rule V-23 version 2 - the drawing table «تمديد» source (docs\drawing_symbols_guide_v2:55), blocks only from the order''s one active drawing, a V-23 decision older than v2 does not silence it; rules / rule_versions / decided_by only, no money), migration 087 (re-review H-1 of 1cc9ebe1: legacy sketch rows -> the drawing their note names, marker « [legacy-drawing:doc<id>]» in the note; notes only, no money), recalc_all (changed_orders = 0 expected; #46 stays 5,603.45 / 371.29, #16 700,208.40 / 84,025.00).' }
 # batch 27 (self-contained): its steps line
-if ($Batch -eq '27b') { $state.steps_source = 'Batch 27b steps (scripts\apply_batch.ps1, after batch 27): migration 084 (review M-3 of 22795da4: rule V-23 version 2 - the drawing table «تمديد» source (docs\drawing_symbols_guide_v2:55), blocks only from the order''s one active drawing, a V-23 decision older than v2 does not silence it; rules / rule_versions / decided_by only, no money), recalc_all (changed_orders = 0 expected; #46 stays 5,603.45 / 371.29).' }
 if ($Batch -eq '27') { $state.steps_source = 'Batch 27 steps (scripts\apply_batch.ps1): migration 082 (the owner''s guide v2 p3 check 1, surface split: order #46 262027502 ONLY - the drawing table of doc #6 أسفلت 32 + صبة 3 = 35 = the marks, so the asphalt row stays 32 m and a CONC row 3 m is added (earth excavation + 301010308 + 306020009, no milling, no asphalt reinstatement); the engine re-syncs #46 (changed lines archived); rules V-60 / V-61 / S-14 registered; #46 5,292.80 / 338.56 -> 5,603.45 / 371.29; refuses a locked #46, another PDF or a table that is not 32 / 3 / 1), recalc_all (changed_orders = 0 expected; rules re-evaluated: V-60 on #173).' }
 # @@BATCH-28-BEGIN (steps source)
 if ($Batch -eq '28') { $state.steps_source = 'Batch 28 steps (scripts\apply_batch.ps1): migration 083 (the owner''s catalog v3 20-region prices as the read-only reference table ref_region_prices, source «ملف المالك v3», data file hash checked; region 1 جدة = the catalog price; no order, no BOQ line, no catalog price, no money), recalc_all (changed_orders = 0 expected).' }
@@ -532,9 +538,11 @@ try {
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
     } elseif ($Batch -eq '27b') {
-        # batch 27b (after 27): 084 (V-23 v2, no money; idempotent) -> recalc_all (no order moves)
+        # batch 27b (after 27): 084 (V-23 v2, no money; idempotent) -> 087 (legacy sketch rows -> their drawing, notes
+        # only; idempotent) -> recalc_all (no order moves)
         $steps = @(
             @{ name = 'migration 084'; file = 'database\migrations\084_v23_v2_drawing_table.php'; args = @('--apply') },
+            @{ name = 'migration 087'; file = 'database\migrations\087_legacy_sketch_rows_drawing.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
     } elseif ($Batch -eq '27') {

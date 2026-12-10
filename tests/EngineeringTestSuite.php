@@ -12258,30 +12258,73 @@ assertTrue($b27bT1['added'] === 2 && $b27bL1 === 30.0 && $b27bT2['added'] === 0 
     && is_string($b27bS3['refused']) && is_string($b27bS4['refused']) && $b27bOther['refused'] === null && $b27bOther['added'] === 1 && $b27bL2 === 35.0,
     'B27-9 (M-1): re-transfer of one document never doubles its length — plain NG 10 + AS 20 (30 m), then a table split AS 18 / NG 12 and one with a new CONC cell are refused (nothing written, «كان هيكرر الطول»), still 30 m; a split AS 20 + NG 10 again = 2 duplicates, a changed split / a plain transfer after it refused; another document adds its own 5 m (35) ('
     . json_encode([$b27bT1, $b27bT2['refused'], $b27bT3['added'], $b27bS1, $b27bS2, $b27bL1, $b27bL3, $b27bL2], JSON_UNESCAPED_UNICODE) . ')');
-// B27-9b (review M-A of 01c16c1c): an old untagged sketch row is tied to no document — beside a FIRST table transfer of a
-// drawing on an order with 2 drawings it is another document's: the transfer goes on (old 30 + new 30 = 60), nothing of
-// it archived; with ONE active drawing it may be that drawing's: refused, the message names that case and never asks to
-// archive another document's rows
+// B27-9b (re-review H-1 of 1cc9ebe1, coordinator's rule; #16's shape): legacy sketch rows (no source tag) belong to the
+// drawing their note names; unclear = the drawing being transferred. 2 drawings «H.T-2026555275.pdf» (A) and
+// «H.T-2026555275N (1).pdf» (B), legacy rows 30 + 3 named «H.T-2026555275 Layout1 (1)» (= A): a transfer of A (table split
+// or plain) is refused «في سطور حفر قديمة لنفس المسار، راجعها قبل النقل», nothing written; B for another path (40 m) is
+// allowed, 33 + 40 = 73; a legacy row naming no drawing blocks B too. The same after migration 087 (rows marked doc A).
 $b27bLegacy = $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes)
-    VALUES (:wo, 'إسفلتي رئيسي / فرعي', 'عادية', 1, 0, 30, 0, 0, 0, '306020003', :n)");
+    VALUES (:wo, 'إسفلتي رئيسي / فرعي', 'عادية', 1, 0, :len, 0, 0, 0, '306020003', :n)");
 $b27bSk = $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', :n, :s, 'application/pdf', 1, 'parsed', :u)");
-$b27bW4 = $b27bWoRepo->create(['wo_number' => '2026555275', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار M-A'], $b27bAdmin);
-$b27bLegacy->execute([':wo' => $b27bW4, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير مصدر']);
-$b27bSk->execute([':wo' => $b27bW4, ':n' => 'b27b_a.pdf', ':s' => 'b27b_a.pdf', ':u' => $b27bAdmin]);
-$b27bSk->execute([':wo' => $b27bW4, ':n' => 'b27b_b.pdf', ':s' => 'b27b_b.pdf', ':u' => $b27bAdmin]);
-$b27bW4DocB = (int)$pdo->lastInsertId();
-$b27bA1 = $b27bTE->addExtractedRows($b27bW4, $b27bRows(['AS: 30m'], ['AS' => 20, 'NG' => 10]), $b27bW4DocB);
-$b27bA1Len = $b27bLen($b27bW4);
-$b27bW5 = $b27bWoRepo->create(['wo_number' => '2026555276', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار M-A ب'], $b27bAdmin);
-$b27bLegacy->execute([':wo' => $b27bW5, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير مصدر']);
-$b27bSk->execute([':wo' => $b27bW5, ':n' => 'b27b_c.pdf', ':s' => 'b27b_c.pdf', ':u' => $b27bAdmin]);
-$b27bW5Doc = (int)$pdo->lastInsertId();
-$b27bA2 = $b27bTE->addExtractedRows($b27bW5, $b27bRows(['AS: 30m'], ['AS' => 20, 'NG' => 10]), $b27bW5Doc);
-assertTrue($b27bA1['refused'] === null && $b27bA1['added'] === 2 && $b27bA1Len === 60.0
-    && is_string($b27bA2['refused']) && str_contains($b27bA2['refused'], 'هو المخطط الوحيد النشط') && str_contains($b27bA2['refused'], 'ولو من مستند تاني سيبها')
-    && !str_contains($b27bA2['refused'], 'اتنقل قبل كده بتقسيم') && $b27bLen($b27bW5) === 30.0,
-    'B27-9b (M-A): an old untagged sketch row + a first table transfer of another drawing (2 drawings) = allowed, 30 + 30 = 60; with one active drawing = refused, «هو المخطط الوحيد النشط … ولو من مستند تاني سيبها» (no «archive» of another document\'s rows) ('
-    . json_encode([$b27bA1, $b27bA1Len, $b27bA2], JSON_UNESCAPED_UNICODE) . ')');
+$b27bLegNote = static fn(string $surf): string => TrenchCalcEngine::AUTO_NOTE_PREFIX . " ({$surf}) — متوسط 2 كابل (اسم الرسم «H.T-2026555275 Layout1 (1)» + نوع الأمر 341) — يرجى المراجعة البشرية";
+$b27bFiles = [];
+$b27bShape = static function (string $woNo) use ($pdo, $root, $b27bWoRepo, $b27bAdmin, $b27bLegacy, $b27bSk, $b27bLegNote, &$b27bFiles): array {
+    $wo = $b27bWoRepo->create(['wo_number' => $woNo, 'wo_type' => '341', 'contract_no' => '4400023690', 'location' => 'اختبار H-1'], $b27bAdmin);
+    $b27bLegacy->execute([':wo' => $wo, ':len' => 30, ':n' => $b27bLegNote('AS')]);
+    $b27bLegacy->execute([':wo' => $wo, ':len' => 3, ':n' => $b27bLegNote('NG')]);
+    $dir = (new DocumentRepository($pdo, $root))->orderDir($wo);
+    @mkdir($dir, 0775, true);
+    $ids = [];
+    foreach (['a' => 'H.T-2026555275.pdf', 'b' => 'H.T-2026555275N (1).pdf'] as $k => $name) {
+        $stored = "b27b_h1_{$woNo}_{$k}.pdf";
+        file_put_contents($dir . DIRECTORY_SEPARATOR . $stored, "%PDF-1.4 b27b h1 {$k}");
+        $b27bFiles[] = $dir . DIRECTORY_SEPARATOR . $stored;
+        $b27bSk->execute([':wo' => $wo, ':n' => $name, ':s' => $stored, ':u' => $b27bAdmin]);
+        $ids[$k] = (int)$pdo->lastInsertId();
+    }
+    $b27bFiles[] = $dir;
+    return [$wo, $ids['a'], $ids['b']];
+};
+$b27bH1 = static function (int $wo, int $docA, int $docB) use ($b27bTE, $b27bRows, $b27bLen): array {
+    $len0 = $b27bLen($wo);
+    $splitA = $b27bTE->addExtractedRows($wo, $b27bRows(['AS: 33m'], ['AS' => 20, 'NG' => 13]), $docA);
+    $plainA = $b27bTE->addExtractedRows($wo, $b27bRows(['AS: 25m'], null), $docA);
+    $lenA = $b27bLen($wo);
+    $splitB = $b27bTE->addExtractedRows($wo, $b27bRows(['AS: 40m'], ['AS' => 25, 'NG' => 15]), $docB);
+    return ['len0' => $len0, 'splitA' => $splitA['refused'], 'plainA' => $plainA['refused'], 'lenA' => $lenA, 'splitB' => [$splitB['refused'], $splitB['added']], 'lenB' => $b27bLen($wo)];
+};
+$b27bOk = static fn(array $r): bool => $r['len0'] === 33.0 && is_string($r['splitA']) && str_contains($r['splitA'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL)
+    && is_string($r['plainA']) && str_contains($r['plainA'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL) && !str_contains($r['splitA'] . $r['plainA'], 'أرشف')
+    && $r['lenA'] === 33.0 && $r['splitB'] === [null, 2] && $r['lenB'] === 73.0;
+[$b27bW4, $b27bW4A, $b27bW4B] = $b27bShape('2026555275');
+$b27bNames = $b27bTE->drawingNames($b27bW4, null);
+$b27bOwner = TrenchCalcEngine::legacyDrawingOwner($b27bLegNote('AS'), $b27bNames);
+$b27bBefore = $b27bH1($b27bW4, $b27bW4A, $b27bW4B);
+// a legacy row whose note names no drawing = unclear = taken as the transferred drawing's: B is refused too
+$b27bLegacy->execute([':wo' => $b27bW4, ':len' => 7, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم من غير اسم رسم']);
+$b27bUnclear = $b27bTE->addExtractedRows($b27bW4, $b27bRows(['AS: 12m'], ['AS' => 8, 'NG' => 4]), $b27bW4B);
+$b27bUnclearLen = $b27bLen($b27bW4);
+// after migration 087 (the legacy rows marked with the drawing their note names) on a fresh order of the same shape
+[$b27bW5, $b27bW5A, $b27bW5B] = $b27bShape('2026555276');
+$b27b87 = static function (string $mode) use ($phpBin, $root): array {
+    $out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/087_legacy_sketch_rows_drawing.php') . ' ' . $mode . ' 2>&1', $out, $code);
+    return [$code, implode(' ', $out)];
+};
+$b27b87A = $b27b87('--apply');
+$b27b87Marks = $pdo->query("SELECT notes FROM wo_trench_rows WHERE work_order_id = {$b27bW5} ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$b27b87Again = $b27b87('--dry-run');
+$b27bAfter = $b27bH1($b27bW5, $b27bW5A, $b27bW5B);
+foreach (array_reverse($b27bFiles) as $f) {
+    is_dir($f) ? @rmdir($f) : @unlink($f);
+}
+assertTrue($b27bOwner === $b27bW4A && count($b27bNames) === 2 && $b27bOk($b27bBefore)
+    && is_string($b27bUnclear['refused']) && str_contains($b27bUnclear['refused'], TrenchCalcEngine::LEGACY_ROWS_REFUSAL) && $b27bUnclearLen === 80.0
+    && $b27b87A[0] === 0 && str_contains($b27b87A[1], 'APPLIED MIGRATION 087') && preg_match('/changed=(\d+)/', $b27b87A[1], $b27b87N) === 1 && (int)$b27b87N[1] >= 2
+    && count(array_filter($b27b87Marks, static fn(string $n): bool => str_ends_with($n, TrenchCalcEngine::LEGACY_DRAWING_MARK . $b27bW5A . ']'))) === 2
+    && $b27b87Again[0] === 0 && str_contains($b27b87Again[1], 'state=already changed=0') && $b27bOk($b27bAfter),
+    'B27-9b (H-1): #16\'s shape — 2 drawings, legacy rows 30 + 3 naming drawing A: a transfer of A (split or plain) refused «' . TrenchCalcEngine::LEGACY_ROWS_REFUSAL . '», total 33 unchanged; B (another path 40) allowed = 73; a legacy row naming no drawing blocks B; after 087 (rows marked doc A, re-run changed=0) the same ('
+    . json_encode([$b27bOwner, $b27bW4A, $b27bBefore, $b27bUnclear['refused'], $b27bUnclearLen, $b27b87A, $b27b87Again, $b27bAfter], JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-10 (M-2 + M-3): the drawing table blocks (V-23 error) only when it is the saved reading of the order's ONE active
 // drawing; two drawings and only one read = a warning. A V-23 decision recorded before V-23 v2 (migration 084) does not
@@ -12315,6 +12358,8 @@ $b27bV23All = static function () use ($pdo, $b27bW3): array {
     return $pdo->query("SELECT severity, title, message FROM wo_warnings WHERE work_order_id = {$b27bW3} AND rule_code = 'V-23' ORDER BY severity, title")->fetchAll(PDO::FETCH_ASSOC);
 };
 $b27bV23 = static fn(): array => array_column($b27bV23All(), 'severity');
+// control (re-review L-3 of 1cc9ebe1): with no decision the calculation row 304010201 (1100 vs 1000) is a V-23 error
+$b27bCtrl = $b27bV23All();
 // the calculation row's error is decided first (a decision on v1 — before v2), so the table part is seen alone
 $pdo->prepare("INSERT INTO wo_decisions (work_order_id, rule_code, decision_note, user_id, created_at) VALUES (:wo, 'V-23', 'قرار قديم على v1 (سطور الحساب)', :u, '2026-01-01 00:00:00')")
     ->execute([':wo' => $b27bW3, ':u' => $b27bAdmin]);
@@ -12339,9 +12384,10 @@ $b27bCacheTol = RulesEngine::drawingTableCableTolerance(['cables' => ['500' => [
 assertTrue(count($b27bTwoAll) === 1 && $b27bTwoAll[0]['title'] === RulesEngine::V23_DOWNGRADED_TITLE && $b27bTwoAll[0]['severity'] === 'warning'
     && !str_contains((string)$b27bTwoAll[0]['message'], 'ضمن السماح، المعتمد: الجدول') && !str_contains((string)$b27bTwoAll[0]['message'], '304010201')
     && $b27bCache['source'] === 'cache' && $b27bCache['sole'] === false && $b27bCacheTol['outside'] === [] && $b27bCacheTol['within'] === [] && count($b27bCacheTol['downgraded']) === 1
-    && str_contains($b27bOneMsg, '304010202') && !str_contains($b27bOneMsg, '304010201'),
-    'B27-10b (M-B / L-3): 2 drawings (+ a JPG sketch not counted), 3070 vs 2900 = its own warning «' . RulesEngine::V23_DOWNGRADED_TITLE . '», nothing under «ضمن السماح»; a reader-cache table never blocks (downgraded); a V-23 decision dated before v2 still silences the calculation row (304010201), not the table ('
-    . json_encode([$b27bTwoAll, $b27bCache, $b27bCacheTol, $b27bOneAll], JSON_UNESCAPED_UNICODE) . ')');
+    && str_contains($b27bOneMsg, '304010202') && !str_contains($b27bOneMsg, '304010201')
+    && array_filter($b27bCtrl, static fn(array $f): bool => $f['severity'] === 'error' && str_contains((string)$f['message'], '304010201')) !== [],
+    'B27-10b (M-B / L-3): 2 drawings (+ a JPG sketch not counted), 3070 vs 2900 = its own warning «' . RulesEngine::V23_DOWNGRADED_TITLE . '», nothing under «ضمن السماح»; a reader-cache table never blocks (downgraded); a V-23 decision dated before v2 still silences the calculation row (304010201; without it that row is an error), not the table ('
+    . json_encode([$b27bTwoAll, $b27bCache, $b27bCacheTol, $b27bOneAll, $b27bCtrl], JSON_UNESCAPED_UNICODE) . ')');
 assertTrue($b27bV2At !== '' && (int)($b27bV23Row['current_version'] ?? 0) >= 2 && str_starts_with((string)($b27bV23Row['source_ref'] ?? ''), RulesEngine::V23_TABLE_SOURCE)
     && ($b27bV23Row['decided_by'] ?? '') === 'official'
     && $b27bAuthTwo['drawings'] === 2 && $b27bAuthTwo['sole'] === false && $b27bAuthTwo['document_id'] === $b27bDocA
@@ -12387,6 +12433,37 @@ $b27bDry = $b27bRun('--dry-run');
 $b27bApp = $b27bRun('--apply');
 assertTrue($b27bDry[0] === 0 && str_contains($b27bDry[1], 'state=already changed=0') && $b27bApp[0] === 0 && str_contains($b27bApp[1], 'state=already changed=0') && $b27bCk0 === $b27bCk(),
     'B27-12 (084): V-23 v2 present — a re-run changes nothing (' . json_encode([$b27bDry, $b27bApp], JSON_UNESCAPED_UNICODE) . ')');
+
+// B27-13 (re-review M-2 / L-1 / L-2 of 1cc9ebe1): 084's citation path — V-23 carrying the citation 084 wrote before
+// (a194b802) → state=citation changed=1, current_version and the rule_versions count unchanged, 1 audit event, the report
+// records it, a second run changed=0; another human citation is kept (state=kept, nothing written). V-23 restored after.
+$b27bRule = static fn(): array => $pdo->query("SELECT current_version, decided_by, decided_ref, (SELECT COUNT(*) FROM rule_versions WHERE rule_id = 'V-23') AS versions FROM rules WHERE rule_id = 'V-23'")->fetch(PDO::FETCH_ASSOC) ?: [];
+$b27bAud = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_084'")->fetchColumn();
+$b27bR0 = $b27bRule();
+$b27bCit = $b27bKeep = null;
+try {
+    $pdo->prepare("UPDATE rules SET decided_by = 'official', decided_ref = :r WHERE rule_id = 'V-23'")
+        ->execute([':r' => 'docs/drawing_symbols_guide_v2_2026-12-10.md:55 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع» (V-23 v2، الدفعة 27b)']);
+    $b27bA0 = $b27bAud();
+    $b27bC1 = $b27bRun('--apply');
+    $b27bR1 = $b27bRule();
+    $b27bA1n = $b27bAud();
+    $b27bRep = (string)@file_get_contents($root . '/docs/reports/migration084_' . preg_replace('/[^A-Za-z0-9_]/', '_', (string)$pdo->query('SELECT DATABASE()')->fetchColumn()) . '_apply.md');
+    $b27bC2 = $b27bRun('--apply');
+    $b27bCit = [$b27bC1, $b27bC2, $b27bR1, $b27bA1n - $b27bA0, str_contains($b27bRep, 'decided_ref اتحدّث')];
+    $pdo->exec("UPDATE rules SET decided_by = 'owner', decided_ref = 'قرار تاني للمالك على V-23 (اختبار)' WHERE rule_id = 'V-23'");
+    $b27bK1 = $b27bRun('--apply');
+    $b27bKeep = [$b27bK1, $b27bRule()];
+} finally {
+    $pdo->prepare("UPDATE rules SET decided_by = :b, decided_ref = :r WHERE rule_id = 'V-23'")->execute([':b' => $b27bR0['decided_by'] ?? null, ':r' => $b27bR0['decided_ref'] ?? null]);
+}
+assertTrue($b27bCit !== null && $b27bCit[0][0] === 0 && str_contains($b27bCit[0][1], 'state=citation changed=1')
+    && (int)$b27bCit[2]['current_version'] === (int)$b27bR0['current_version'] && (int)$b27bCit[2]['versions'] === (int)$b27bR0['versions']
+    && str_contains((string)$b27bCit[2]['decided_ref'], 'docs/PHASE0_DECISIONS.md:13') && $b27bCit[3] === 1 && $b27bCit[4]
+    && $b27bCit[1][0] === 0 && str_contains($b27bCit[1][1], 'changed=0')
+    && $b27bKeep !== null && $b27bKeep[0][0] === 0 && str_contains($b27bKeep[0][1], 'state=kept changed=0') && $b27bKeep[1]['decided_by'] === 'owner',
+    'B27-13 (084 citation): the old 084 citation → state=citation changed=1, version / rule_versions unchanged, 1 audit event, recorded in the report, re-run changed=0; another human citation kept ('
+    . json_encode([$b27bR0, $b27bCit, $b27bKeep], JSON_UNESCAPED_UNICODE) . ')');
 
 $b27bClean();
 // @@SUITE-B27-END

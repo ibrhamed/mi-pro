@@ -37,6 +37,12 @@ $dbName = (string)$config['db']['name'];
 
 const M084_EVENT = 'data.migration_084';
 const M084_RULE = 'V-23';
+// the citations 084 itself wrote before (a194b802 .. 01c16c1c, then 3e0e7635 .. 1cc9ebe1) — the only human texts it may
+// replace (re-review L-1 of 1cc9ebe1)
+const M084_OLD_CITATIONS = [
+    'docs/drawing_symbols_guide_v2_2026-12-10.md:55 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع» (V-23 v2، الدفعة 27b)',
+    'مصدر الجدول (v2، الدفعة 27b): docs/drawing_symbols_guide_v2_2026-12-10.md:55 «الكابل: لحد 3% الجدول يتعتمد، وفوقها الاعتماد يتمنع»؛ سطور الحساب (v1): مواصفات MI PRO §3.1 وقرار المرحلة 0 رقم 6',
+];
 const M084_NOTE = 'الدفعة 27b (مراجعة M-3): V-23 v2 — مصدر تاني = جدول «تمديد» تحت الرسم قدام سطر الكابل المفوتر (دليل المالك v2 :55)، بيمنع بس من المخطط الوحيد النشط للأمر، وقرار V-23 قبل v2 ما بيسكّتش مصدر الجدول (migration 084)';
 
 foreach (['work_orders', 'rules', 'rule_versions', 'audit_events', 'users'] as $t) {
@@ -97,10 +103,17 @@ try {
         $changed = 1;
     } elseif ($hasDecided) {
         // review L-5 of 01c16c1c: the citation names both parts (v1 calculation rows / v2 table); a DB that got 084 before
-        // that wording takes it now (decided_ref only — no new version, no behaviour change)
+        // that wording takes it now (decided_ref only — no new version, no behaviour change). Re-review L-1 of 1cc9ebe1:
+        // only over an «ai» citation or the exact text 084 wrote before — never over another human decision (kept, listed)
         $by = RuleRegistry::decidedBy(M084_RULE);
         $ref = Helpers::strSub(trim(($by['date'] !== '' ? $by['date'] . ' — ' : '') . $by['citation']), 0, 255) ?: null;
-        if ((string)$row['decided_by'] !== $by['decided_by'] || (string)($row['decided_ref'] ?? '') !== (string)$ref) {
+        $oldRefs = array_map(static fn(string $c): string => Helpers::strSub(trim(($by['date'] !== '' ? $by['date'] . ' — ' : '') . $c), 0, 255), M084_OLD_CITATIONS);
+        $curRef = (string)($row['decided_ref'] ?? '');
+        $replaceable = (string)$row['decided_by'] === 'ai' || ((string)$row['decided_by'] === $by['decided_by'] && in_array($curRef, $oldRefs, true));
+        if (((string)$row['decided_by'] !== $by['decided_by'] || $curRef !== (string)$ref) && !$replaceable) {
+            $state = 'kept';
+            $citationOnly = [$curRef, (string)$row['decided_by']];
+        } elseif ((string)$row['decided_by'] !== $by['decided_by'] || $curRef !== (string)$ref) {
             $pdo->prepare('UPDATE rules SET decided_by = :by, decided_ref = :ref WHERE rule_id = :rid')->execute([':by' => $by['decided_by'], ':ref' => $ref, ':rid' => M084_RULE]);
             $from = $to = (int)$row['current_version'];
             $citationOnly = [(string)($row['decided_ref'] ?? ''), (string)$ref];
@@ -111,7 +124,9 @@ try {
     if ($after !== $before) {
         throw new DomainException('order totals moved — 084 changes no money');
     }
-    if ($changed > 0 && $citationOnly !== null) {
+    if ($state === 'kept') {
+        // another human decision on V-23: left as it is (nothing written)
+    } elseif ($changed > 0 && $citationOnly !== null) {
         $state = 'citation';
         $audit->log(null, M084_EVENT, $adminId, 'admin', ['rule_id' => M084_RULE, 'decided_ref' => $citationOnly[0]],
             ['rule_id' => M084_RULE, 'decided_ref' => $citationOnly[1]], 'migration 084: V-23 citation (calculation rows v1 / drawing table v2) — no new version, no money');
@@ -141,7 +156,19 @@ if (!is_dir($reportDir)) {
     mkdir($reportDir, 0775, true);
 }
 $reportFile = \MiPro\ApplyGuard::migrationReportFile($reportDir, 'migration084', $dbName, $dryRun);
-if ($state === 'before' || !is_file($reportFile)) {
+if ($state === 'citation' || $state === 'kept') {
+    // re-review L-2 of 1cc9ebe1: a citation update (or a human citation kept) is recorded too
+    file_put_contents($reportFile, implode("\n", [
+        '# Migration 084 — الدفعة 27b: استشهاد V-23', '',
+        '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واترجع)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " ({$seconds}s)",
+        $state === 'citation'
+            ? '- الحالة: decided_ref اتحدّث بس (من غير نسخة جديدة ومن غير فلوس، وفيه حدث audit ' . M084_EVENT . ').'
+            : '- الحالة: decided_by «' . $citationOnly[1] . '» قرار بشري تاني — اتساب زي ما هو، وما اتكتبش أي حاجة.',
+        '- قبل: ' . ($citationOnly[0] !== '' ? $citationOnly[0] : '(فاضي)'),
+        '- بعد: ' . ($state === 'citation' ? $citationOnly[1] : $citationOnly[0]),
+        '- الفلوس: إجماليات كل الأوامر زي ما هي (بوابة).', '',
+    ]) . "\n");
+} elseif ($state === 'before' || !is_file($reportFile)) {
     file_put_contents($reportFile, implode("\n", [
         '# Migration 084 — الدفعة 27b: V-23 v2 (جدول «تمديد» تحت الرسم)', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واترجع)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " ({$seconds}s)",

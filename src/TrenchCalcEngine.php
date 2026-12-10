@@ -1402,7 +1402,7 @@ final class TrenchCalcEngine
         // order, not the marks' — a second transfer of the same document with another split (AS / NG swapped, a new CONC
         // cell, a split after a plain transfer or the reverse) would get new tags beside the old rows and bill the length
         // twice. Refused (nothing written, the reason named) unless the document's rows are exactly what this transfer reads.
-        $splitClash = self::splitTransferClash($existingRows, array_values($rows), $docId, $this->activeDrawingCount($workOrderId));
+        $splitClash = self::splitTransferClash($existingRows, array_values($rows), $docId, $this->drawingNames($workOrderId, $docId));
         if ($splitClash !== null) {
             return ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => $splitClash];
         }
@@ -1431,21 +1431,24 @@ final class TrenchCalcEngine
 
     /**
      * Batch 27b (review M-1): the refusal of a sketch transfer that would add a document's length a second time — null
-     * when the transfer is safe. Only a transfer where a drawing-table split is involved (the new rows or the document's
-     * rows on the order carry OcrService::TABLE_SPLIT_MARK) is judged: the document's auto rows already on the order
-     * (tag «[sketch:doc<id>#…]», not excluded) must be exactly the new rows (same tag, same length) or a part of them; an
-     * untagged auto row beside a split transfer must be one of the new rows by its geometry — but only when that row can be
-     * this document's (review M-A of 01c16c1c): the order has exactly ONE active drawing document, or this document was
-     * transferred before; an untagged legacy row next to a FIRST transfer of another drawing is another document's and is
-     * left alone (the transfer goes on, nothing of it is archived). Anything else = refused, the rows are edited in the
-     * frame or archived first (never doubled, never rewritten silently); the message names which case it is and never asks
-     * to archive another document's rows.
+     * when the transfer is safe. Where a drawing-table split is involved (the new rows or the document's rows on the order
+     * carry OcrService::TABLE_SPLIT_MARK) the document's auto rows already on the order (tag «[sketch:doc<id>#…]», not
+     * excluded) must be exactly the new rows (same tag, same length) or a part of them; for ANY transfer an untagged auto
+     * row of this drawing must be one of the new rows by its geometry. Untagged («legacy») rows predate
+     * the tags, so they may be this very document's (re-review H-1 of 1cc9ebe1: #16 has 2 drawings and 1,531 m of legacy
+     * rows named «H.T-252113059 Layout1 (1)»). The coordinator's rule: a legacy row belongs to the drawing its note names
+     * (legacyDrawingOwner: the marker of migration 087, else «اسم الرسم» naming one drawing of the order unambiguously);
+     * when that is unclear it is taken as THIS drawing's (conservative). An unmatched legacy row of this drawing blocks
+     * («في سطور حفر قديمة لنفس المسار، راجعها قبل النقل»); one that names another drawing does not. Anything else = refused,
+     * nothing written; a transfer is never allowed when it could double a length, and the message never asks to archive
+     * another document's rows.
      *
-     * @param array<int, array<string, mixed>> $existingRows   the order's trench rows (listTrenchRows)
-     * @param list<array<string, mixed>>       $newRows        the rows of this transfer (OcrService::suggestTrenchRows), in order
-     * @param int                              $activeDrawings the order's active drawing documents (activeDrawingCount)
+     * @param array<int, array<string, mixed>> $existingRows the order's trench rows (listTrenchRows)
+     * @param list<array<string, mixed>>       $newRows      the rows of this transfer (OcrService::suggestTrenchRows), in order
+     * @param array<int, string>               $drawings     document id => original name: the order's readable drawings
+     *                                                       (DrawingReader::readableDrawings) + this document (drawingNames)
      */
-    public static function splitTransferClash(array $existingRows, array $newRows, ?int $docId, int $activeDrawings = 0): ?string
+    public static function splitTransferClash(array $existingRows, array $newRows, ?int $docId, array $drawings = []): ?string
     {
         $tagRe = '/\[sketch:doc' . (int)($docId ?? 0) . '#\d+:[A-Z]+\]/';
         $newSplit = false;
@@ -1472,23 +1475,21 @@ final class TrenchCalcEngine
                 $untagged[] = $ex;
             }
         }
-        if (!$newSplit && !$oldSplit) {
-            return null;
-        }
         $clash = [];
         $legacy = [];
-        foreach ($docRows as $tag => $len) {
+        // a legacy row of this drawing (or of an unclear one) that this transfer does not reproduce row for row = the
+        // length twice — refused for a plain transfer too (coordinator: never allowed when it could double a length)
+        foreach ($untagged as $ex) {
+            $owner = self::legacyDrawingOwner((string)($ex['notes'] ?? ''), $drawings);
+            if (!isset($newFp['fp:' . self::rowFingerprint($ex)]) && ($owner === null || $owner === (int)($docId ?? 0))) {
+                $legacy[] = 'صف #' . (int)($ex['id'] ?? 0) . ' ' . self::fmtLength((float)($ex['length_m'] ?? 0)) . 'م';
+            }
+        }
+        foreach (($newSplit || $oldSplit) ? $docRows : [] as $tag => $len) {
             if (!isset($new[$tag])) {
                 $clash[] = $tag . ' ' . self::fmtLength($len) . 'م (مش في النقل الجديد)';
             } elseif (abs($new[$tag] - $len) > 0.005) {
                 $clash[] = $tag . ' ' . self::fmtLength($len) . 'م ← ' . self::fmtLength($new[$tag]) . 'م';
-            }
-        }
-        if ($newSplit && ($docRows !== [] || $activeDrawings === 1)) {
-            foreach ($untagged as $ex) {
-                if (!isset($newFp['fp:' . self::rowFingerprint($ex)])) {
-                    $legacy[] = 'صف #' . (int)($ex['id'] ?? 0) . ' ' . self::fmtLength((float)($ex['length_m'] ?? 0)) . 'م';
-                }
             }
         }
         if ($clash === [] && $legacy === []) {
@@ -1501,19 +1502,85 @@ final class TrenchCalcEngine
                 . '. عدّل صفوف المستند ده من الفريم أو أرشفها، وبعدين انقل تاني.';
         }
         if ($legacy !== []) {
-            $msg[] = 'على الأمر صفوف كروكي قديمة من غير مصدر (' . implode('، ', $legacy) . ')، و'
-                . ($docRows !== [] ? $doc . ' اتنقل قبل كده' : $doc . ' هو المخطط الوحيد النشط على الأمر')
-                . '، فالصفوف دي ممكن تكون من نفس المستند. راجعها في الفريم: لو هي من ' . $doc . ' عدّلها هناك أو أرشفها، ولو من مستند تاني سيبها زي ما هي وبلّغ المراجع.';
+            $msg[] = self::LEGACY_ROWS_REFUSAL . ' (' . implode('، ', $legacy) . ': صفوف كروكي قديمة من غير مصدر، اسم الرسم فيها '
+                . $doc . ' أو مش واضح — النقل فوقها هيكرر الطول).';
         }
         return 'النقل كان هيكرر الطول، فما اتكتبش أي صف. ' . implode(' ', $msg);
     }
 
-    /** Active (not deleted) drawing documents (doc_type «sketch») of the order — splitTransferClash (review M-A). */
-    public function activeDrawingCount(int $workOrderId): int
+    /**
+     * The drawings splitTransferClash weighs (re-review M-1 of 1cc9ebe1): the order's readable drawings, counted exactly as
+     * the reader counts them (DrawingReader::readableDrawings: active sketch, an existing PDF, identical copies once), plus
+     * this document by its name even when it is not one of them.
+     *
+     * @return array<int, string> document id => original name
+     */
+    public function drawingNames(int $workOrderId, ?int $docId): array
     {
-        $st = $this->pdo->prepare("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = :wo AND doc_type = 'sketch' AND deleted_at IS NULL");
-        $st->execute([':wo' => $workOrderId]);
-        return (int)$st->fetchColumn();
+        $root = dirname(__DIR__);
+        $names = [];
+        foreach ((new DrawingReader(new DocumentRepository($this->pdo, $root), $root))->readableDrawings($workOrderId) as $d) {
+            $names[(int)$d['id']] = (string)($d['original_name'] ?? '');
+        }
+        if ($docId !== null && $docId > 0 && !isset($names[$docId])) {
+            $st = $this->pdo->prepare('SELECT original_name FROM wo_documents WHERE id = :id AND work_order_id = :wo');
+            $st->execute([':id' => $docId, ':wo' => $workOrderId]);
+            $names[$docId] = (string)($st->fetchColumn() ?: '');
+        }
+        return $names;
+    }
+
+    /** The refusal when a legacy sketch row may be the transferred drawing's (re-review H-1 of 1cc9ebe1, coordinator's text). */
+    public const LEGACY_ROWS_REFUSAL = 'في سطور حفر قديمة لنفس المسار، راجعها قبل النقل';
+
+    /** The drawing marker migration 087 appends to a legacy sketch row whose note names one drawing of the order. */
+    public const LEGACY_DRAWING_MARK = '[legacy-drawing:doc';
+
+    /**
+     * The drawing a legacy (untagged) sketch row belongs to, or null when unclear (the caller then takes it as the drawing
+     * being transferred). 1) the marker «[legacy-drawing:doc<id>]» (migration 087); 2) the note's «اسم الرسم «…»» without
+     * « Layout…» and a trailing «(n)»: exactly one drawing of the order with that same name, else exactly one sharing a
+     * number of 6+ digits with it. Two candidates = unclear (null). Never reads the file, only the names.
+     *
+     * @param array<int, string> $drawings document id => original name
+     */
+    public static function legacyDrawingOwner(string $notes, array $drawings): ?int
+    {
+        if (preg_match('/\[legacy-drawing:doc(\d+)\]/', $notes, $mk) === 1) {
+            return (int)$mk[1];
+        }
+        if (preg_match('/اسم الرسم «([^»]+)»/u', $notes, $m) !== 1) {
+            return null;
+        }
+        $stem = self::drawingStem((string)preg_replace('/\s+Layout.*$/iu', '', $m[1]));
+        if ($stem === '') {
+            return null;
+        }
+        $stems = [];
+        foreach ($drawings as $id => $name) {
+            $stems[(int)$id] = self::drawingStem((string)preg_replace('/\.[A-Za-z0-9]{2,4}$/', '', (string)$name));
+        }
+        $exact = array_keys(array_filter($stems, static fn(string $x): bool => $x !== '' && $x === $stem));
+        if (count($exact) === 1) {
+            return (int)$exact[0];
+        }
+        if ($exact !== []) {
+            return null;
+        }
+        preg_match_all('/\d{6,}/', $stem, $num);
+        if ($num[0] === []) {
+            return null;
+        }
+        $byNumber = array_keys(array_filter($stems, static function (string $x) use ($num): bool {
+            preg_match_all('/\d{6,}/', $x, $other);
+            return array_intersect($num[0], $other[0]) !== [];
+        }));
+        return count($byNumber) === 1 ? (int)$byNumber[0] : null;
+    }
+
+    private static function drawingStem(string $name): string
+    {
+        return mb_strtolower(trim((string)preg_replace(['/\s*\(\d+\)\s*$/u', '/\s+/u'], ['', ' '], trim($name))));
     }
 
     private static function fmtLength(float $v): string
