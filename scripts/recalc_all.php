@@ -170,7 +170,10 @@ $snapshot = static function (int $id) use ($pdo): array {
     $o = $pdo->prepare('SELECT contractor_total, consultant_total FROM work_orders WHERE id = :id');
     $o->execute([':id' => $id]);
     $t = $o->fetch(PDO::FETCH_ASSOC) ?: [];
-    $q = $pdo->prepare('SELECT item_code, SUM(quantity) AS qty, SUM(contractor_line_total) AS amt FROM wo_boq_items WHERE work_order_id = :id GROUP BY item_code');
+    // decision D4 (panel 13a): the per-item figures are the counted lines' (a line out of the totals is not billed)
+    static $counted = null;
+    $counted ??= (new \MiPro\BoqRepository($pdo))->hasExcludedColumn() ? ' AND ' . \MiPro\CalculationEngine::countedSql() : '';
+    $q = $pdo->prepare("SELECT item_code, SUM(quantity) AS qty, SUM(contractor_line_total) AS amt FROM wo_boq_items WHERE work_order_id = :id{$counted} GROUP BY item_code");
     $q->execute([':id' => $id]);
     $codes = [];
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -489,6 +492,31 @@ if ($res['manual_kept'] !== []) {
             . ' | ' . (($mk['kept_by'] ?? 'manual') === 'reviewed' ? 'متراجع ' : 'يدوي ') . $mk['quantity'] . ' / ' . ($mk['contractor'] ?? '—')
             . ' | ' . $mk['engine_quantity'] . ' / ' . ($mk['engine_contractor'] ?? '—') . ' | ' . ($mk['differs'] ? 'أيوه (V-47)' : 'لأ') . ' |';
     }
+}
+// R-07 clamp (coordinator 2026-12-10): «مصان» milling = max(0, pw − w) × L. Every in-scope segment with pw < w, with what
+// the line was without the clamp ((pw − w) × L, a negative quantity) and with it (0 = no line). The engine never wrote a
+// line for pw ≤ w (its condition was pw > w), so the clamp moves no money and no line — this section proves it per order.
+$L[] = '';
+$L[] = '## أوامر بيغيّرها الـ clamp (كشط مصان = max(0, العرض المصان − عرض الخندق) × الطول)';
+$L[] = '';
+$L[] = '| الأمر | الحالة | السطر | قبل الـ clamp ← بعده | المقطع (العرض المصان < عرض الخندق) |';
+$L[] = '|---|---|---|---|---|';
+$clampN = 0;
+foreach ($pdo->query("SELECT id, wo_number, status FROM work_orders WHERE deleted_at IS NULL ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $co) {
+    foreach (TrenchCalcEngine::calcRows($engine->listTrenchRows((int)$co['id'])) as $ct) {
+        $cw = round(TrenchCalcEngine::lvWidth((int)$ct['lv_cables']) + TrenchCalcEngine::mvWidth((int)$ct['mv_cables']), 2);
+        $cpw = (float)$ct['protected_width'];
+        if ((string)$ct['street_layer'] !== 'إسفلتي مصان' || $cpw <= 1.0 || $cw <= 0 || $cpw >= $cw || (float)$ct['length_m'] <= 0) {
+            continue;
+        }
+        $clampN++;
+        $L[] = '| ' . $co['wo_number'] . ' (#' . $co['id'] . ') | ' . $co['status'] . (isset($preGit[(int)$co['id']]) || !in_array((int)$co['id'], array_map('intval', array_column($scope, 'id')), true) ? ' — برّه النطاق' : '')
+            . ' | R-07 كشط مصان | ' . round(($cpw - $cw) * (float)$ct['length_m'], 2) . ' (من غير clamp؛ المحرك ما كانش بيكتبه) ← 0 (مفيش سطر) — مفيش تغيير فلوس'
+            . ' | صف ' . $ct['id'] . ': ' . $cpw . ' م < ' . $cw . ' م × ' . (float)$ct['length_m'] . ' م |';
+    }
+}
+if ($clampN === 0) {
+    $L[] = '| — | — | — | مفيش مقطع العرض المصان فيه أقل من عرض الخندق — الـ clamp ما بيغيّرش أي أمر | — |';
 }
 if (!is_dir($reportDir)) {
     mkdir($reportDir, 0775, true);

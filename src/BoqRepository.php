@@ -390,6 +390,21 @@ final class BoqRepository
     private ?bool $excludedReady = null;
 
     /**
+     * The order's lines with what CalculationEngine::summarizeBoq needs to total them — the quantity, the two prices, the
+     * verification state and (decision D4, panel 13a) the excluded-from-total reason, so a line out of the totals is in
+     * none of them. The one load for every stored-total check (recalculateTotals and the migrations' total checks).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function rowsForTotals(int $workOrderId): array
+    {
+        $st = $this->pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state'
+            . ($this->hasExcludedColumn() ? ', ' . CalculationEngine::EXCLUDED_COLUMN : '') . ' FROM wo_boq_items WHERE work_order_id = :wo_id');
+        $st->execute([':wo_id' => $workOrderId]);
+        return $st->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    /**
      * Decision D4 (panel 13a): counts a line in the totals again («+») or takes it out with a reason. The line is never
      * archived or changed otherwise (updated_at kept); the order totals follow. Refused on an approved / locked line.
      */
@@ -405,7 +420,8 @@ final class BoqRepository
         }
         try {
             $st = $this->pdo->prepare("UPDATE wo_boq_items SET excluded_from_total = :r, updated_at = updated_at
-                WHERE id = :id AND work_order_id = :wo AND verification_state <> 'approved_locked' AND NOT (excluded_from_total <=> :r2)");
+                WHERE id = :id AND work_order_id = :wo AND verification_state <> 'approved_locked'
+                  AND NOT (NULLIF(TRIM(excluded_from_total), '') <=> :r2)"); // review L3: '' / blanks = NULL = counted (countedSql)
             $st->execute([':r' => $reason, ':r2' => $reason, ':id' => $itemId, ':wo' => $workOrderId]);
             $changed = $st->rowCount() > 0;
             if ($changed) {
@@ -1130,11 +1146,7 @@ final class BoqRepository
                 WHERE work_order_id = :wo AND (verification_state IS NULL OR verification_state <> 'approved_locked') AND (consultant_unit_price <> 0 OR consultant_line_total <> 0)")
                 ->execute([':wo' => $workOrderId]);
         }
-        // decision D4: a line excluded from the totals (panel 13a) is in none of them
-        $rowsStmt = $this->pdo->prepare('SELECT quantity, contractor_unit_price, consultant_unit_price, verification_state'
-            . ($this->hasExcludedColumn() ? ', ' . CalculationEngine::EXCLUDED_COLUMN : '') . ' FROM wo_boq_items WHERE work_order_id = :wo_id');
-        $rowsStmt->execute([':wo_id' => $workOrderId]);
-        $rows = $rowsStmt->fetchAll();
+        $rows = $this->rowsForTotals($workOrderId);
         if ($noConsultant) {
             foreach ($rows as &$r) {
                 if (($r['verification_state'] ?? '') !== 'approved_locked') {

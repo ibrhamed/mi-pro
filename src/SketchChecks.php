@@ -107,8 +107,7 @@ final class SketchChecks
         };
         $docs = $q('SELECT * FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL');
         // decision D5 (review M6): the OCR of the order's active documents only
-        $ocr = $q('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
-            WHERE o.work_order_id = :id ORDER BY o.id DESC');
+        $ocr = (new OcrService($pdo))->listByOrder($woId); // review L4: the one shared query
         $boq = $q('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $trench = TrenchCalcEngine::calcRows($q('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC'));
         if ($reader === null) {
@@ -129,6 +128,7 @@ final class SketchChecks
      */
     public static function evaluate(array $order, array $docs, array $ocrResults, array $boqItems, array $trenchRows, ?array $reader): array
     {
+        $boqItems = CalculationEngine::countedItems($boqItems); // review M-B: the billed lines only
         $titles = array_column(self::ruleDefinitions(), 'title', 'rule_id');
         $out = [];
         foreach ($titles as $id => $t) {

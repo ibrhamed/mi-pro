@@ -186,12 +186,19 @@ $docs = new DocumentRepository($pdo, $root);
 $m063 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_063'")->fetchColumn() > 0;
 $money = ['172' => [$m063 ? 1151528.74 : 1159951.74, 77084.86], '74' => [2576651.26, 307518.75], '173' => [2146587.40, 256498.37], // live after batch 10 (golden 2026-12-09 14:21)
         '4' => [4573114.02, 548773.69], '16' => [302521.90, 35828.98]];
+// review L9: after migration 072 (batch 17) #16 = 700,208.40 / 84,025.00 (D-16, its 7 lab / VLF lines out of the totals);
+// the line sum below reads the counted lines only (CalculationEngine::countedSql), the same set as the order totals
+$m072 = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_072'")->fetchColumn() > 0;
+if ($m072) {
+    $money['16'] = [700208.40, 84025.00];
+}
+$counted = (bool)$pdo->query("SHOW COLUMNS FROM wo_boq_items LIKE '" . \MiPro\CalculationEngine::EXCLUDED_COLUMN . "'")->fetch() ? ' AND ' . \MiPro\CalculationEngine::countedSql() : '';
 foreach ($money as $id => [$cTot, $kTot]) {
     $id = (int)$id;
     $ocr = $pdo->query("SELECT document_id, extracted_text, extracted_items_json FROM wo_ocr_results WHERE work_order_id = {$id}")->fetchAll(PDO::FETCH_ASSOC);
     $mats = $pdo->query("SELECT * FROM wo_materials WHERE work_order_id = {$id}")->fetchAll(PDO::FETCH_ASSOC);
     $plan = MaterialScreenFill::plan($mats, MaterialScreenFill::valuesByCode(MaterialScreenFill::screensFromOcr($ocr)), MaterialScreenFill::udsActualDocs($pdo, $docs, $id));
-    $tot = $pdo->query("SELECT ROUND(SUM(contractor_line_total), 2) c, ROUND(SUM(consultant_line_total), 2) k FROM wo_boq_items WHERE work_order_id = {$id}")->fetch(PDO::FETCH_ASSOC);
+    $tot = $pdo->query("SELECT ROUND(SUM(contractor_line_total), 2) c, ROUND(SUM(consultant_line_total), 2) k FROM wo_boq_items WHERE work_order_id = {$id}{$counted}")->fetch(PDO::FETCH_ASSOC);
     check($plan['updates'] === [] && abs((float)$tot['c'] - $cTot) < 0.005 && abs((float)$tot['k'] - $kTot) < 0.005,
         "M4 order #{$id}: the new readers change no stored material row (plan = 0 updates) and the money is unchanged ({$tot['c']} / {$tot['k']})");
 }

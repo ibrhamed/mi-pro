@@ -319,7 +319,7 @@ final class CalculationEngine
         }
 
         $unverified = 0;
-        foreach ($boqItems as $bi) {
+        foreach (self::countedItems($boqItems) as $bi) { // review M-A: a line out of the totals is not «unreviewed»
             if (($bi['verification_state'] ?? '') === 'auto_extracted') {
                 $unverified++;
             }

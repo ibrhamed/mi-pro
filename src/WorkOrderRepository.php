@@ -30,12 +30,16 @@ final class WorkOrderRepository
     }
 
     /**
-     * Decision D4 (review M5): « AND b.excluded_from_total IS NULL» once the column exists (migration 072) — the order's
-     * items_count is its counted lines (a line out of the totals, panel 13a, is not one of them).
+     * Decision D4 (review M5): « AND CalculationEngine::countedSql('b.')» (NULL or blank = counted) once the column exists
+     * (migration 072) — the order's items_count is its counted lines (a line out of the totals, panel 13a, is not one of them).
+     * Review L4: the SHOW COLUMNS answer is cached for the process (one per connection).
      */
     private function countedBoqSql(): string
     {
-        return (new BoqRepository($this->pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql('b.') : '';
+        static $has = [];
+        $key = spl_object_id($this->pdo);
+        $has[$key] ??= (new BoqRepository($this->pdo))->hasExcludedColumn();
+        return $has[$key] ? ' AND ' . CalculationEngine::countedSql('b.') : '';
     }
 
     /** SQL predicate «this order is BOQ work» (not a header-only OLAP row). $alias = table alias, '' for none. */

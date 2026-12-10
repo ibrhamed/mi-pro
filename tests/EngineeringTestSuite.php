@@ -1741,7 +1741,12 @@ $aiImported = $pdo->query("SELECT work_order_id, COUNT(*) n, SUM(source_ref LIKE
 assertTrue(array_diff(TrenchCalcEngine::SOURCE_COLUMNS, array_keys($aiCols)) === [] && $aiCols['calc_excluded']['Null'] === 'NO' && (string)$aiCols['calc_excluded']['Default'] === '0'
     && $aiCols['source_ref']['Null'] === 'YES' && $aiCols['ext_key']['Null'] === 'YES' && $aiCols['from_ref']['Null'] === 'YES' && $aiCols['to_ref']['Type'] === 'varchar(64)' && $aiCols['from_kind']['Type'] === 'varchar(20)' && $aiCols['to_kind']['Null'] === 'YES' && count($aiUq) === 2 && (int)$aiUq[0]['Non_unique'] === 0
     && array_column($aiUq, 'Column_name') === ['work_order_id', 'ext_key'] && is_file($root . '/docs/reports/migration015_mipro_test_dryrun.md')
-    && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE {$aiNotImported} AND (calc_excluded <> 0 OR source_ref IS NOT NULL OR ext_key IS NOT NULL OR from_ref IS NOT NULL OR to_ref IS NOT NULL OR from_kind IS NOT NULL OR to_kind IS NOT NULL)")->fetchColumn() === 0
+    // Decision (Phase 1 review H1, migration 072): a sketch row read as CP is put out of the calculation (calc_excluded = 1),
+    // never re-dug — «CP rows from the old reader were dug as صبات … CP = pulled in an existing conduit, no excavation»
+    // (auto_lines_audit_2026-12-10.md §1 finding 4, line 51; legend src/OcrService.php:1670; the write:
+    // database/migrations/072_phase1_engine_rederive.php:466-476, note «Phase 1 (H1): CP …»). Only those rows may carry
+    // calc_excluded = 1 outside the importer; every other column stays empty as before.
+    && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE {$aiNotImported} AND (calc_excluded <> 0 AND NOT (calc_excluded = 1 AND notes LIKE '%Phase 1 (H1): CP %') OR source_ref IS NOT NULL OR ext_key IS NOT NULL OR from_ref IS NOT NULL OR to_ref IS NOT NULL OR from_kind IS NOT NULL OR to_kind IS NOT NULL)")->fetchColumn() === 0
     && count($aiImported) === 1 && (int)$aiImported[0]['work_order_id'] === 172 && (int)$aiImported[0]['n'] === 198 && (int)$aiImported[0]['r'] === 198,
     'RN-031 / 015: wo_trench_rows has source_ref / confidence_tier / ext_key (UNIQUE per order) / mv_size / lv_size / calc_excluded (NOT NULL DEFAULT 0) / from_ref / to_ref (varchar(64), RN-038) / from_kind / to_kind (varchar(20), RN-041); rows the segment importer did not write untouched, the importer rows = batch 1 only (172 rev 2455 × 198) (' . json_encode($aiImported) . ')');
 
@@ -4451,9 +4456,19 @@ $axSugg74 = (new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), $amBoq
 $axRaw = array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''), $axSugg74);
 [$axKept74] = \MiPro\BoqPreparationService::withoutRejected($axSugg74, $axRej74);
 $axLeft = array_intersect(array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''), $axKept74), ['309010515', '307020002']);
-assertTrue(array_intersect($axRaw, ['309010515', '307020002']) !== [] && $axLeft === []
+// Decision D5 (Phase 1): the engine reads the OCR of the order's ACTIVE documents only — «"جهّز المقايسة" يشتغل على
+// المرفقات الموجودة بس، ويقول بوضوح إيه الناقص» (owner 2026-12-10, D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:65,
+// item 4 at :30). The source of the old gap on 74 is the sketch document 33, deleted on live 2026-12-09 16:57, so
+// buildSuggestions on the active OCR no longer offers 309010515 / 307020002 at all. The safety property is kept: fed the
+// deleted document's OCR as well (the old input), the permit card comes back and the rejected filter still drops it.
+$axOcrAll = $pdo->query('SELECT * FROM wo_ocr_results WHERE work_order_id = 74 ORDER BY created_at DESC, id DESC')->fetchAll(PDO::FETCH_ASSOC);
+$axRawAll = array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''), (new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), $amBoq, new AuditLogger($pdo)))->buildSuggestions(
+    $axOrder74, $amBoq->listByOrder(74), $amExcel->listMaterials(74), [], $amTrench->listCalcTrenchRows(74), $axOcrAll));
+[$axKeptAll] = \MiPro\BoqPreparationService::withoutRejected(array_map(static fn(string $c): array => ['item_code' => $c], $axRawAll), $axRej74);
+assertTrue(array_intersect($axRaw, ['309010515', '307020002']) === [] && $axLeft === []
+    && array_intersect($axRawAll, ['309010515', '307020002']) !== [] && array_intersect(array_column($axKeptAll, 'item_code'), ['309010515', '307020002']) === []
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('309010515', '307020002')")->fetchColumn() === 0,
-    'Order 74: buildSuggestions offers the archived 309010515 / 307020002 again, autoPrepare\'s filter drops them, and the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft)]) . ')');
+    'Order 74: on the active documents (D5) buildSuggestions offers neither archived 309010515 / 307020002; with the deleted sketch\'s OCR the old gap comes back and autoPrepare\'s filter drops it; the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft), $axRawAll]) . ')');
 // H1 (batch 7 review): the engine's own re-sync archives are not rejections, a person's removal is
 $axSrc = (new ReflectionClass(\MiPro\BoqRepository::class))->getConstant('RESYNC_ARCHIVE_PREFIXES');
 $axPick = $pdo->query("SELECT id, work_order_id, item_code, reason, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr FROM wo_boq_items_archive
@@ -4672,12 +4687,20 @@ $ayPage172 = hReq($baseUrl . '/orders/172?tab=documents', $ayCk);
 preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ayPage172['body'], $ayMc172);
 $ayRoute172 = hReq($baseUrl . '/orders/172/documents/66/ocr-to-trench', $ayCk, ['_csrf_token' => $ayMc172[1] ?? '']);
 $ayFlash172 = hReq($baseUrl . '/orders/172?tab=quantities', $ayCk);
+// Decision D5 + owner F1: the route reads an ACTIVE attachment only, and 172's document 66 is deleted on purpose («لا،
+// الحذف مقصود» — D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:65; route public/index.php «decision D5: an
+// active attachment only»), so the push of 66 finds no sketch and writes nothing. The route's detailed-segment refusal is
+// checked on 172's active sketch, document 173 (OCR 179), with the same Arabic message.
+$ayDoc172 = (int)$pdo->query("SELECT o.document_id FROM wo_ocr_results o JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL AND d.doc_type = 'sketch' WHERE o.work_order_id = 172 ORDER BY o.id DESC LIMIT 1")->fetchColumn();
+$ayRouteAct = hReq($baseUrl . '/orders/172/documents/' . $ayDoc172 . '/ocr-to-trench', $ayCk, ['_csrf_token' => $ayMc172[1] ?? '']);
+$ayFlashAct = hReq($baseUrl . '/orders/172?tab=quantities', $ayCk);
 $ay172After = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172')->fetchColumn();
 $ay5 = $abWoRepo->create(['wo_number' => '2026555596', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار نقل الكروكي'], $abAdminId);
 $ayPushNew = $amTrench->addExtractedRows($ay5, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'], ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m']])['rows'], 9101);
 assertTrue($ayPush172['refused'] !== null && $ayPush172['added'] === 0 && str_contains($ayPush172['refused'], '198 مقطع حفر مفصّل')
     && $amTrench->detailedSegmentCount(172) === 198 && $amTrench->detailedSegmentCount(74) === 0 && $amTrench->detailedSegmentCount($ay5) === 0
-    && $ayRoute172['code'] === 302 && str_contains($ayFlash172['body'], 'مقطع حفر مفصّل من المخطط') && $ay172After === 198
+    && $ayRoute172['code'] === 302 && str_contains($ayFlash172['body'], 'لم تُوجد أطوال حفريات كروكي') && $ayDoc172 > 0
+    && $ayRouteAct['code'] === 302 && str_contains($ayFlashAct['body'], 'مقطع حفر مفصّل من المخطط') && $ay172After === 198
     && $ayPushNew['refused'] === null && $ayPushNew['added'] === 2 && count($amTrench->listTrenchRows($ay5)) === 2,
     'Rule: the sketch push is refused with an Arabic message and writes nothing on 172 (198 detailed drawing segments — engine and route); 74 has none; an order without detailed segments still takes the sketch rows (' . json_encode([$ayPush172, $ayRoute172['code'], $ay172After, $ayPushNew], JSON_UNESCAPED_UNICODE) . ')');
 
@@ -5560,8 +5583,23 @@ $rulesO = new RulesEngine($pdo);
 $eval74 = $rulesO->evaluate(74);
 $codes74 = array_column($eval74['items'], 'rule_code');
 // D-12A / D-12B removed (owner 2026-12-09: a difference between material columns is a signed VAR only, never a note)
-foreach (['D-10', 'D-11', 'D-11B', 'D-13', 'D-14'] as $reqRule) {
+foreach (['D-10', 'D-11', 'D-14'] as $reqRule) {
     assertTrue(in_array($reqRule, $codes74, true), "WO 252065378 MUST trigger real-world audit rule {$reqRule}");
+}
+// Decision D5 (Phase 1): the rules read the OCR of the ACTIVE documents only — «"جهّز المقايسة" يشتغل على المرفقات الموجودة
+// بس» (owner 2026-12-10, D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:65). D-11B (permit length vs asphalt
+// trench) and D-13 (duplicate permits) read the Balady permit pages of 74's sketch document 33, deleted on live
+// 2026-12-09 16:57, so on 74 as it is they no longer fire. The rules themselves still fire on that reading: with
+// document 33 active again (rolled back) both come back. (Permits in a flag at all: memory «permits-out-of-scope» =
+// C:\Users\ibrha\.claude\projects\D--mi-pro\memory\permits-out-of-scope.md — a follow-up for the owner, not changed here.)
+$pdo->beginTransaction();
+$pdo->exec('UPDATE wo_documents SET deleted_at = NULL WHERE id = 33 AND work_order_id = 74');
+$codes74Doc33 = array_column($rulesO->evaluate(74)['items'], 'rule_code');
+$pdo->rollBack();
+$rulesO->evaluate(74);
+foreach (['D-11B', 'D-13'] as $reqRule) {
+    assertTrue(!in_array($reqRule, $codes74, true) && in_array($reqRule, $codes74Doc33, true),
+        "WO 252065378: {$reqRule} reads the permits of the active documents only (D5) — off with the sketch document 33 deleted, on with it active (rolled back)");
 }
 assertTrue(array_intersect(RulesEngine::MATERIAL_INFO_CODES, $codes74) === [], 'WO 252065378: no D-12A / D-12B / V-31 note (material-column differences are the VAR column only)');
 
@@ -5694,7 +5732,13 @@ $qBoq  = $boqRepo->listByOrder($qWoId);
 $qCodes = array_column($qBoq, 'item_code');
 
 assertTrue((string)$qOrd['contract_no'] === '4400014765' && (int)$qOrd['price_year'] === 2021, 'Lightning Auto-Prepare auto-bound 2021 contract 4400014765 from attachment');
-assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] >= 5, "Lightning Auto-Prepare created {$qAuto['ocr_trenches']} OCR trench rows & {$qAuto['trench_items']} excavation/reinstatement items");
+// Decision D2 (Phase 1, 2026-12-10): the cable voltage / count of a sketch trench is read, never inferred — no «1 MV cable»
+// default, and «NXmP» is crossing PIPES, not cables («Cable voltage / count of every sketch trench is inferred, not read»,
+// auto_lines_audit_2026-12-10.md §1 findings 2–3, lines 49–50; src/OcrService.php:1756 «decision D2»). This sketch
+// («asbuilt_and_permits.pdf», no L.T / H.T, «9X5P») gives the 2 rows, out of the calculation until the site answers the
+// voltage / count — so 0 excavation lines, and auto-prepare names that missing source.
+assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] === 0 && in_array('جهد / عدد الكابلات في الحفر (سؤال للموقع)', (array)$qAuto['missing_sources'], true),
+    "Lightning Auto-Prepare created {$qAuto['ocr_trenches']} OCR trench rows & {$qAuto['trench_items']} excavation/reinstatement items (D2: voltage / count not on the sketch → a site question, no line)");
 // Derived supplementary rules (docs/supplementary_rules_derivation_2026-12-09.md §10): the lab estimates (L1 / L2 / L3) and
 // VLF / PD (M2: count = tested MV paths, none on this order → a blank card + site question) are suggestions only now,
 // never staged by auto-prepare — 10 → 8 staged, and 311000016 / 311000018 / 307040003 stay out of the BOQ (Suite BI).
@@ -5703,7 +5747,14 @@ assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] >= 5
 // 305020402 in material_item_links (item 7 rule A) — a tier-C card applied by a click only, never staged: 8 → 5 staged.
 $qSugg = $smartM->buildSuggestions($qOrd, $boqRepo->listByOrder($qWoId), $excelP->listMaterials($qWoId), [], [], []);
 $q402 = array_values(array_filter($qSugg, static fn(array $s): bool => (string)$s['item_code'] === '305020402'))[0] ?? [];
-assertTrue((int)$qAuto['smart_staged'] >= 4 && !in_array('305020402', $qCodes, true) && !in_array('310020001', $qCodes, true)
+// Decision §3a (Phase 1, 2026-12-10): «أي قاعدة S-xx من غير إثبات = سؤال للموقع / suggest_only، والمحرك ما يكتبهاش سطر»
+// (D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:29; auto_lines_audit_2026-12-10.md §3a #5 pillar base line 191,
+// #6 GIS line 192, #12 crossing pipes «NXmP» line 198; src/SmartSuggestionEngine.php:938 SO_BASE / SO_CROSSING). Of the old
+// 4+ staged lines only the SAP cable 304010202 has its own proof; 302010002 / 308010101 / 102000002 stay cards.
+$qSo = array_column(array_filter($smartM->buildSuggestions($qOrd, $qBoq, $excelP->listMaterials($qWoId), [], $trench->listCalcTrenchRows($qWoId), $ocrL->listByOrder($qWoId)),
+    static fn(array $s): bool => !empty($s['suggest_only'])), 'item_code');
+assertTrue((int)$qAuto['smart_staged'] === 1 && in_array('304010202', $qCodes, true) && array_diff(['302010002', '308010101'], $qSo) === []
+    && !in_array('305020402', $qCodes, true) && !in_array('310020001', $qCodes, true)
     && ($q402['confidence_tier'] ?? '') === 'C' && !empty($q402['link_unconfirmed']) && (float)($q402['quantity'] ?? 0) === 4.0,
     "Lightning Auto-Prepare auto-staged {$qAuto['smart_staged']} additional technical works from attachments; the proposed 08121144 → 305020402 ×4 stays a tier-C card (click only) and no station / earthing item for PACKAGE SUB");
 assertTrue(
@@ -5727,7 +5778,11 @@ $qQs = array_column($acSvc->listForOrder($qOrd, $qBoq, $excelP->listMaterials($q
 assertTrue(isset($qQs['Q-10C']) && (float)$qQs['Q-10C']['suggested_qty'] === 1.0 && $qQs['Q-10C']['blocking'] === true && $qQs['Q-10C']['item_code'] === '',
     'B2 item 5 (decision 7): the PACKAGE SUB issue becomes question Q-10C (1, blocking, no item) instead of a 309020203 line ('
     . json_encode($qQs['Q-10C'] ?? null, JSON_UNESCAPED_UNICODE) . ')');
-assertTrue((float)$qOrd['contractor_total'] > 100000.0 && (int)$qAuto['errors'] >= 1, 'D-09 strictly flags auto-staged items until human confirmation');
+// The same decisions (D2, §3a above): the only staged line is the SAP cable, so the total is that line's, not > 100,000;
+// D-09 still flags it (auto_extracted) until a person confirms it.
+$qD09 = (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = " . (int)$qWoId . " AND rule_code = 'D-09'")->fetchColumn();
+assertTrue((float)$qOrd['contractor_total'] > 0.0 && abs((float)$qOrd['contractor_total'] - round(array_sum(array_map(static fn(array $b): float => (float)$b['contractor_line_total'], $qBoq)), 2)) < 0.005
+    && (int)$qAuto['errors'] >= 1 && $qD09 >= 1, 'D-09 strictly flags auto-staged items until human confirmation (' . $qOrd['contractor_total'] . ", D-09 ×{$qD09})");
 
 // Clean up Q test order
 $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $qWoId]);
@@ -7229,11 +7284,15 @@ foreach ($bhStats as $bhS) {
 $bhIds = array_values(array_filter(array_map(static fn(array $d): int => (int)$d['wo_id'], $bhDots)));
 assertTrue(count($bhIds) === count(array_unique($bhIds)) && count($bhDots) > 0, 'BH-a: one dot per work order (' . count($bhDots) . ' dots)');
 $bhWoRows = [];
+// Decision D4 (owner 2026-12-10, panel 13a): a line moved to «بنود إضافية / فنية» as «مضافة سابقاً بدون شهادة» is out of the
+// totals and waits behind its «+» — it is not an «unreviewed» line of the order (D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:47-50;
+// Phase 1 review M-A: CalculationEngine::countedSql in DashboardRepository::countedOnly, src/DashboardRepository.php:21-29). 252113059 (#16) has 7 such lines.
+$bhCounted = (new BoqRepository($pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql('b.') : '';
 foreach (array_chunk($bhIds, 500) as $bhChunk) {
     $in = implode(',', $bhChunk);
     foreach ($pdo->query("SELECT w.id, w.readiness_score, DATEDIFF(CURDATE(), w.delivery_date) AS dd,
             (SELECT COUNT(*) FROM wo_warnings x WHERE x.work_order_id = w.id AND x.severity = 'error') AS err,
-            (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = w.id AND b.verification_state = 'auto_extracted') AS unv
+            (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = w.id AND b.verification_state = 'auto_extracted'{$bhCounted}) AS unv
             FROM work_orders w WHERE w.id IN ({$in})") as $bhR) {
         $bhWoRows[(int)$bhR['id']] = $bhR;
     }
@@ -7866,9 +7925,13 @@ $biO460 = $abWoRepo->findById($biWo460);
 $biS460 = $biEngine->buildSuggestions($biO460, [], [], [], $biRows(200, 0, 0), []);
 assertTrue(($biP2On802['quantity'] ?? null) === 3.0 && ($biP2On802['rule_id'] ?? '') === 'P2' && ($biP2On802['suggest_only'] ?? false) === true
     && ($biP402c['quantity'] ?? null) === 5.0 && ($biP402c['rule_status'] ?? '') === 'استرشادية' && ($biP402c['confidence_tier'] ?? '') === 'C'
-    && ($biP2On402['quantity'] ?? null) === 3.0 && ($biP2On402['suggest_only'] ?? true) === false
+    // Decision §3a #13 (Phase 1, 2026-12-10): «Count of Balady excavation permits → SEC LV work-permit item … they are not
+    // the same permits; owner: permits out of scope» (auto_lines_audit_2026-12-10.md §3a #13, line 199; memory
+    // «permits-out-of-scope» = C:\Users\ibrha\.claude\projects\D--mi-pro\memory\permits-out-of-scope.md;
+    // src/SmartSuggestionEngine.php:949 SO_PERMITS, :1925) — P2 is a suggestion only on every type, 402 included
+    && ($biP2On402['quantity'] ?? null) === 3.0 && ($biP2On402['suggest_only'] ?? false) === true
     && ($biP801['quantity'] ?? null) === 1.0 && $biCard($biS460, '309010515') === null,
-    'BI-5 permits: P2 (documents) wins, stageable only on 402 / 430 / 441 / 460 as before; 402 + asphalt 5 «استرشادية»; 801 no trench 1; 460 no card (' . json_encode([$biP2On802['quantity'] ?? null, $biP402c['quantity'] ?? null, $biP801['quantity'] ?? null]) . ')');
+    'BI-5 permits: P2 (documents) wins, a suggestion only on every type (§3a #13, 402 included); 402 + asphalt 5 «استرشادية»; 801 no trench 1; 460 no card (' . json_encode([$biP2On802['quantity'] ?? null, $biP402c['quantity'] ?? null, $biP801['quantity'] ?? null]) . ')');
 
 // --- BI-6 M2 (2021 order 450): no 3-core MV cable = no VLF / PD (1-core 304010203 + 6 elbows, as 242139214); 3-core
 //     without a path count = blank cards + the site question; drawing count 3 = 3 / 3; VLF 6 in the BOQ = PD 6
@@ -8000,11 +8063,14 @@ $biWoSc3 = $biNew('2026771997', '402', '4400023690');
 $biEngine->applyScenarioPreset($abWoRepo->findById($biWoSc3), 'lv_service_402', ['length_m' => '60', 'cables' => '1', 'street_layer' => 'إسفلتي رئيسي / فرعي'], $biTrench, $abAdminId, 'admin');
 $biScLab26 = array_values(array_filter(array_keys(array_column($biBoq->listByOrder($biWoSc3), 'quantity', 'item_code')), static fn($c): bool => CatalogRepository::isCancelledCodeForYear((string)$c, 2026)));
 assertTrue(array_intersect($biStageCodes, ['307010005', '307020001', '307020002', '307040001', '307040002', '307040003', '311000016', '311000018']) === []
-    && in_array('308010515', $biStageCodes, true)
+    // Decision §3a #13 (auto_lines_audit_2026-12-10.md line 199; memory «permits-out-of-scope» =
+    // C:\Users\ibrha\.claude\projects\D--mi-pro\memory\permits-out-of-scope.md; src/SmartSuggestionEngine.php:949, :1925):
+    // the P2 permit card is a suggestion only on 402 too, so auto-prepare no longer stages 308010515
+    && !in_array('308010515', $biStageCodes, true)
     && (float)($biScBoq['307020003'] ?? 0) === 1.0 && !isset($biScBoq['307010005'])
     && (float)($biScBoq2['307010005'] ?? 0) === 2.0 && (float)($biScBoq2['307040001'] ?? 0) === 1.0 && (float)($biScBoq2['307040003'] ?? 0) === 1.0
     && $biScLab26 === [],
-    'BI-10 auto-prepare stages no derived-rule or blank card (P2 on 402 stays stageable as before); the scenario bundle reads the same L1 / L2 formula on a 2021 order and adds no lab line on a 2026 order (' . json_encode([$biStageCodes, $biScBoq, $biScBoq2, $biScLab26]) . ')');
+    'BI-10 auto-prepare stages no derived-rule or blank card (P2 on 402 a suggestion only too, §3a #13); the scenario bundle reads the same L1 / L2 formula on a 2021 order and adds no lab line on a 2026 order (' . json_encode([$biStageCodes, $biScBoq, $biScBoq2, $biScLab26]) . ')');
 
 // --- BI-11 the six reference orders: suggestions + rules run on them and nothing changes (totals and every BOQ line);
 //     every derived-rule card on them is a suggestion only (P2 on 74 = stageable as before); D-10 on 74 is info now
@@ -10149,7 +10215,8 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
         assertTrue($p1Plus && !$p1Again && abs($p1After - (700208.4 + (float)$p1Line['contractor_line_total'])) < 0.005 && $p1T('252113059')[0] === 700208.4,
             'P1E-10 (D4): «+» counts the 311000016 line of #16 in the totals again (700,208.40 + ' . $p1Line['contractor_line_total'] . ' = ' . $p1After . '), a second «+» changes nothing; rolled back');
     }
-    $p1Id = static fn(string $wn): int => (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL")->fetchColumn();
+    // the order itself, not its OLAP header row of another type (262076513 has both: #51 and an olap_header row)
+    $p1Id = static fn(string $wn): int => (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '{$wn}' AND deleted_at IS NULL AND operational_stage <> 'olap_header' ORDER BY id LIMIT 1")->fetchColumn();
     $p1C = new CatalogRepository($pdo);
     $p1B = new BoqRepository($pdo);
     $p1TE = new TrenchCalcEngine($pdo, $p1C, $p1B);
@@ -10248,6 +10315,72 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data
     assertTrue(count($p1L16) === 1 && abs((float)$p1L16[0]['quantity'] - 4984.2) < 0.0005 && TrenchCalcEngine::isHumanDecidedBoqRow($p1L16[0])
         && $p1TE->boqSyncPlan($p1W16)['differs'] === false && abs($p1R06 - 910.8) < 0.0005,
         'P1E-16 (D-16): #16 306010004 = 4,984.2 owner-decided and kept by the sync; 306010001 = 910.8 from the engine (owner 0.6 × 1,518) (' . json_encode([$p1L16, $p1R06], JSON_UNESCAPED_UNICODE) . ')');
+    // P1E-17 (review M-A): a line out of the totals is not «unreviewed» in the next-step card, the workflow stepper and the
+    // quick-review «remaining» (16: its 7 excluded lab / VLF lines are auto_extracted)
+    $p1All16 = $p1B->listByOrder($p1W16);
+    $p1Ord16 = (new WorkOrderRepository($pdo))->findById($p1W16);
+    $p1OnlyExcl = array_values(array_filter($p1All16, static fn(array $b): bool => CalculationEngine::isExcludedFromTotal($b)));
+    $p1Next = CalculationEngine::recommendNextStep($p1Ord16, [['id' => 1, 'parse_status' => 'parsed']], $p1OnlyExcl, [], null, 0, 0);
+    $p1Step = BoqPreparationService::buildWorkflowStepper($p1Ord16, [['id' => 1, 'parse_status' => 'parsed']], [], [], $p1OnlyExcl, [], null);
+    $p1Idx = (string)file_get_contents($root . '/public/index.php');
+    assertTrue(count($p1OnlyExcl) === 7 && !str_contains(json_encode($p1Next, JSON_UNESCAPED_UNICODE), 'بانتظار تأكيدك')
+        && !str_contains(json_encode($p1Next, JSON_UNESCAPED_UNICODE), 'يوجد 7 بند')
+        && str_contains($p1Idx, 'foreach (CalculationEngine::countedItems($boqRepo->listByOrder($orderId)) as $bi) { // review M-A'),
+        'P1E-17 (M-A): #16 with only its 7 excluded auto lines — the next step does not ask to confirm them (' . mb_substr((string)($p1Next['title'] ?? ''), 0, 80) . '), quick-review «remaining» reads the counted lines');
+    // P1E-18 (review M-B): rules read the billed lines — on #16 a counted MV termination with its VLF / PD lines out of the
+    // totals: V-29 names the tests «موجود بس برّه الإجمالي», D-10 says nothing is billed (rolled back)
+    $pdo->beginTransaction();
+    $p1Res = (new PricingService($p1C))->resolveItemForOrder('305020402', $p1Ord16, 'نهاية', 'EA');
+    $p1B->addItem($p1W16, ['contract_item_id' => $p1Res['catalog_id'], 'item_code' => '305020402', 'description' => 'P1E-18', 'unit' => 'EA', 'quantity' => 2,
+        'contractor_unit_price' => $p1Res['contractor_price'], 'consultant_unit_price' => $p1Res['consultant_price'], 'source' => 'manual', 'source_ref' => 'P1E-18'], (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn());
+    (new RulesEngine($pdo))->evaluate($p1W16);
+    $p1V29 = (string)$pdo->query("SELECT message FROM wo_warnings WHERE work_order_id = {$p1W16} AND rule_code = 'V-29' LIMIT 1")->fetchColumn();
+    $p1D10 = (string)$pdo->query("SELECT GROUP_CONCAT(message) FROM wo_warnings WHERE work_order_id = {$p1W16} AND rule_code = 'D-10'")->fetchColumn();
+    $pdo->rollBack();
+    assertTrue(str_contains($p1V29, 'اختبار موجود بس برّه الإجمالي') && str_contains($p1V29, '311000016') && !str_contains($p1D10, 'فوترة'),
+        'P1E-18 (M-B): V-29 «' . mb_substr($p1V29, 0, 120) . '», D-10 «' . mb_substr($p1D10, 0, 60) . '»; rolled back');
+    // P1E-19 (review M-C, HORUS runtime/boq/alameen/reader/asbuilt_calc.py:1-7 + segments_table.py): the street class of an
+    // asphalt segment only from the drawing («N M» = مصان, a class note = رئيسي/فرعي) or the user's choice
+    $p1Seg = [['code' => 'AS', 'qty' => '100', 'context' => 'AS: 100m']];
+    $p1Un = OcrService::suggestTrenchRows($p1Seg, 'LV')['rows'][0];
+    $p1Pr = OcrService::suggestTrenchRows(array_merge($p1Seg, [['context' => 'WIDTHS: dominant=2.5']]), 'LV')['rows'][0];
+    $p1Mn = OcrService::suggestTrenchRows(array_merge($p1Seg, OcrService::sketchItems("100AS\nشارع رئيسي\n")), 'LV')['rows'][0];
+    $p1Acc = static fn(array $row): array => TrenchCalcEngine::accumulate([$row + ['id' => 1, 'calc_excluded' => 0]], 2021);
+    $p1AUn = $p1Acc($p1Un);
+    $p1APr = $p1Acc($p1Pr);
+    $p1AMn = $p1Acc($p1Mn);
+    assertTrue(TrenchCalcEngine::streetClassPending($p1Un) && !isset($p1AUn['306010004']) && abs((float)($p1AUn['306010001']['qty'] ?? 0) - 40.0) < 0.005
+        && $p1Pr['street_layer'] === 'إسفلتي مصان' && abs((float)($p1APr['306010004']['qty'] ?? 0) - 210.0) < 0.005
+        && !TrenchCalcEngine::streetClassPending($p1Mn) && $p1Mn['street_layer'] === 'إسفلتي رئيسي / فرعي' && abs((float)($p1AMn['306010004']['qty'] ?? 0) - 60.0) < 0.005,
+        'P1E-19 (M-C): no mark → class pending, no 306010004, re-asphalt 40 m2 kept; «2.5M» → مصان (2.5 − 0.4) × 100 = 210; «شارع رئيسي» → main (1 − 0.4) × 100 = 60');
+    // P1E-20 (coordinator 2026-12-10, order 74's final submitted file, p1 table): «مصان» milling = max(0, pw − w) × L — a
+    // trench wider than the paved width mills 0, never negative; an owner's document naming the class per segment
+    // (source_ref «owner_doc:…») is a known class like the user's choice
+    $p1Wide = ['id' => 1, 'calc_excluded' => 0, 'street_layer' => 'إسفلتي مصان', 'soil_type' => 'عاديه', 'length_m' => 100, 'lv_cables' => 0, 'mv_cables' => 7, 'protected_width' => 2.0, 'notes' => '', 'use_paver' => 0, 'tile_width' => 0, 'tile_type' => '', 'curbs' => 0];
+    $p1AW = TrenchCalcEngine::accumulate([$p1Wide], 2021);
+    $p1AW8 = TrenchCalcEngine::accumulate([['mv_cables' => 8] + $p1Wide], 2026);
+    $p1Own = ['source_ref' => TrenchCalcEngine::STREET_CLASS_SOURCE_OWNER_DOC . '71:4:12'] + $p1Un;
+    $p1AOwn = $p1Acc($p1Own);
+    assertTrue(!isset($p1AW['306010004']) && !isset($p1AW['306010005']) && abs((float)($p1AW['306010001']['qty'] ?? 0) - 210.0) < 0.005
+        && !isset($p1AW8['306010005']) && !isset($p1AW8['306010004']) && TrenchCalcEngine::protectedMilling(2.0, 2.1, 100) === 0.0 && TrenchCalcEngine::protectedMilling(2.0, 2.4, 50) === 0.0
+        && TrenchCalcEngine::protectedMilling(2.5, 0.4, 100) === 210.0
+        && !TrenchCalcEngine::streetClassPending($p1Own) && TrenchCalcEngine::streetClassSource($p1Own) === 'owner_doc' && abs((float)($p1AOwn['306010004']['qty'] ?? 0) - 60.0) < 0.005
+        && TrenchCalcEngine::streetClassSource($p1Un) === 'pending' && TrenchCalcEngine::streetClassSource($p1Pr) === 'drawing_width' && TrenchCalcEngine::streetClassSource($p1Mn) === 'drawing_note',
+        'P1E-20 (clamp + class source): مصان 2 م on 7 MV (2.1 م) / 8 MV (2.4 م) → no milling line (max(0, pw − w) × L = 0), re-asphalt 2.1 × 100 = 210 kept; an owner-document class (source_ref owner_doc:) is known — main milling 60; sources pending / drawing_width / drawing_note');
+    $p1W51 = $p1Id('262076513');
+    $p1D18 = (string)$pdo->query("SELECT message FROM wo_warnings WHERE work_order_id = {$p1W51} AND rule_code = 'D-18' AND severity = 'error'")->fetchColumn();
+    $p1Row51 = array_values(array_filter($p1TE->listTrenchRows($p1W51), static fn(array $t): bool => TrenchCalcEngine::streetClassPending($t)));
+    assertTrue($p1Row51 !== [], 'P1E-19 (M-C): #51 (262076513) has its unmarked asphalt segment pending after 072 (order #' . $p1W51 . ')');
+    if ($p1Row51 !== []) {
+        $pdo->beginTransaction();
+        $p1TE->editTrenchRows($p1W51, [(int)$p1Row51[0]['id']], ['street_layer' => 'إسفلتي رئيسي / فرعي']);
+        $p1After51 = $p1TE->listTrenchRows($p1W51);
+        $p1Plan51 = $p1TE->boqSyncPlan($p1W51);
+        $pdo->rollBack();
+        assertTrue(str_contains($p1D18, 'صف ' . $p1Row51[0]['id']) && !TrenchCalcEngine::streetClassPending(array_column($p1After51, null, 'id')[(int)$p1Row51[0]['id']])
+            && $p1Plan51['differs'] === true && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = {$p1W51} AND item_code = '306010004'")->fetchColumn() === 0,
+            'P1E-19 (M-C): #51 — blocker D-18 names row ' . $p1Row51[0]['id'] . ', no 306010004 line; the user choosing «رئيسي / فرعي» in the frame removes the pending mark and the engine plans the milling (rolled back)');
+    }
 }
 echo "PASS [Suite P1E - Phase 1 engine]: crossing pipes / road widths / drawing table / voltage from the drawing name (D1, D2), no default cable, suggestion-only paths (§3a), lines out of the totals (D4), migration 072 data.\n";
 

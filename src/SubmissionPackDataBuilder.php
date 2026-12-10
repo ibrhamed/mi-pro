@@ -110,6 +110,8 @@ final class SubmissionPackDataBuilder
         foreach ($warnings as $w) {
             $warnByCode[(string)($w['rule_code'] ?? '')] = (string)($w['severity'] ?? '');
         }
+        // review M-B: the checklist reads the billed lines only — a line out of the totals (decision D4) is not billed
+        $boqItems = CalculationEngine::countedItems($boqItems);
         $fin = CalculationEngine::summarizeBoq($boqItems);
         $priceYear = CatalogRepository::detectPriceYear($order);
         $hasAsphalt = false;

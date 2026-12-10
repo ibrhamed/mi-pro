@@ -110,6 +110,8 @@ const M072_D16_OLAP_NOTE = 'مقايسة المالك 2021 F49 = 4,984.2 = (4−
 // checked against what the engine gives — reported, never hand-set
 const M072_D16_R06 = ['252113059' => ['item' => '306010001', 'qty' => 910.8]];
 const M072_BLOCK_NOSRC = 'مانع: عرض/طول الأسفلت بدون مصدر';
+// review M-C: #16's street class is the owner's decision D-16 («إشتراط فئة أ»): its AS segment is not «pending»
+const M072_CLASS_OWNER = ['252113059' => ' [نوع الشارع: قرار المالك D-16]'];
 
 foreach (['work_orders', 'wo_boq_items', 'wo_boq_items_archive', 'wo_trench_rows', 'wo_trench_rows_archive', 'wo_ocr_results', 'wo_documents', 'audit_events', 'wo_versions', 'wo_financial_lifecycle', 'users', 'olap_work_orders'] as $t) {
     if (!(bool)$pdo->query('SHOW TABLES LIKE ' . $pdo->quote($t))->fetchColumn()) {
@@ -224,8 +226,10 @@ $traceRead = static function (array $oRow, array $read, string $cableSrc) use ($
                 $pwSrc = '';
                 $block[] = "عرض مصان {$pw} م من غير علامة عرض على الرسم";
             }
+        } elseif (TrenchCalcEngine::streetClassPending($rr)) {
+            $pwSrc = 'مفيش علامة عرض «N M» ولا ملاحظة تصنيف على الرسم ← نوع الشارع **معلّق** (M-C): مفيش كشط R-07 لحد اختيار المستخدم، ومانع D-18';
         } else {
-            $pwSrc = $asphalt ? 'مفيش علامة عرض «N M» على الرسم ← شارع رئيسي/فرعي: كشط (1 − عرض الخندق) — الدليل §9-3' : '—';
+            $pwSrc = $asphalt ? 'ملاحظة تصنيف رئيسي/فرعي على الرسم ← كشط (1 − عرض الخندق) — الدليل §9-3' : '—';
         }
         $lv = (int)$read['lv'];
         $mv = (int)$read['mv'];
@@ -240,7 +244,7 @@ $traceRead = static function (array $oRow, array $read, string $cableSrc) use ($
                 . ($mv > 0 ? ($lv > 0 ? ' + ' : '') . "متوسط {$mv} = " . TrenchCalcEngine::mvWidth($mv) : '') . " — الجهد/العدد: {$cableSrc}";
         }
         $rows[] = ['surf' => $s, 'len' => $len, 'len_src' => $lenSrc, 'pw' => $pw, 'pw_src' => $pwSrc, 'tw' => $tw, 'tw_src' => $twSrc,
-            'mill' => $asphalt && $pw <= 0 ? '1.0 (الدليل §9-3، رئيسي/فرعي)' : ($pw > 0 ? (string)$pw : '—')];
+            'mill' => TrenchCalcEngine::streetClassPending($rr) ? 'معلّق' : ($asphalt && $pw <= 0 ? '1.0 (الدليل §9-3، رئيسي/فرعي)' : ($pw > 0 ? (string)$pw : '—'))];
     }
     return ['doc' => $doc, 'ocr' => (int)$oRow['id'], 'table' => $table['dug_text'], 'rows' => $rows, 'block' => $block];
 };
@@ -264,6 +268,33 @@ $excel = new ExcelParserService($pdo, $catalog, $boqRepo);
 $sap = new SapRepository($pdo);
 $engine = new SmartSuggestionEngine($pdo, $catalog, $boqRepo, $audit);
 $pricing = new PricingService($catalog);
+// review M-C: what the owner's class choice would add on the «pending» asphalt segments — main / sub (1 − w) × L on
+// 306010004, or مصان with the owner's 2 m milling width (HORUS DEFAULT_WIDTH, OR-32) (2 − w) × L on 306010004 (2021) /
+// 306010005 (2026). Report only — nothing is written.
+$pendingR07 = static function (array $order, array $rows) use ($pricing): array {
+    $year = CatalogRepository::detectPriceYear($order);
+    $out = ['n' => 0, 'm' => 0.0, 'main_q' => 0.0, 'main_c' => 0.0, 'prot_q' => 0.0, 'prot_c' => 0.0];
+    $price = [];
+    foreach (TrenchCalcEngine::calcRows($rows) as $t) {
+        if (!TrenchCalcEngine::streetClassPending($t) || (float)$t['length_m'] <= 0) {
+            continue;
+        }
+        $w = round(TrenchCalcEngine::lvWidth((int)$t['lv_cables']) + TrenchCalcEngine::mvWidth((int)$t['mv_cables']), 2);
+        $len = (float)$t['length_m'];
+        $out['n']++;
+        $out['m'] = round($out['m'] + $len, 2);
+        foreach (['main' => ['306010004', 1.0], 'prot' => [$year === 2021 ? '306010004' : '306010005', TrenchCalcEngine::OWNER_DEFAULT_PROTECTED_WIDTH]] as $k => [$code, $width]) {
+            if ($w <= 0 || $width <= $w) {
+                continue;
+            }
+            $q = round(($width - $w) * $len, 2);
+            $price[$code] ??= (float)($pricing->resolveItemForOrder($code, $order, "بند عقد موحد {$code}", 'M2')['contractor_price'] ?? 0);
+            $out[$k . '_q'] = round($out[$k . '_q'] + $q, 2);
+            $out[$k . '_c'] = round($out[$k . '_c'] + $q * $price[$code], 2);
+        }
+    }
+    return $out;
+};
 $changedOrders = [];
 $flagSums = []; // dry-run without the column: the D4 sums measured, not written
 $olap = [];
@@ -457,7 +488,10 @@ try {
                         'use_paver'       => (int)$src['use_paver'],
                         'tile_width'      => (float)$src['tile_width'],
                         'tile_type'       => (string)$src['tile_type'],
-                        'notes'           => trim((string)$src['notes'] . ' ' . $tagOf($t)),
+                        // review M-C: the owner's class decision (D-16) replaces the «pending» mark on that order only
+                        'notes'           => trim((isset(M072_CLASS_OWNER[$woNumber]) && TrenchCalcEngine::streetClassPending($src)
+                            ? trim(str_replace(TrenchCalcEngine::STREET_CLASS_PENDING, '', (string)$src['notes'])) . M072_CLASS_OWNER[$woNumber]
+                            : (string)$src['notes']) . ' ' . $tagOf($t)),
                     ];
                     $same = (string)$t['street_layer'] === $new['street_layer'] && (int)$t['lv_cables'] === $new['lv_cables'] && (int)$t['mv_cables'] === $new['mv_cables']
                         && abs((float)$t['length_m'] - $new['length_m']) < 0.005 && abs((float)$t['protected_width'] - $new['protected_width']) < 0.005
@@ -543,6 +577,11 @@ try {
             $labCert = [];
             foreach ($ocrRows as $oRow) {
                 foreach ((json_decode((string)($oRow['extracted_items_json'] ?? '[]'), true) ?: []) as $it) {
+                    // review L5 — known limit: the engine reads lab certificates only (OcrService LAB_CERT:, the 3070xxxxx
+                    // codes; SmartSuggestionEngine reads the same context). There is no VLF / PD test-certificate reader
+                    // in the engine, so a VLF / PD line (311000016 / 311000018 / 310000020 / 310000023) is never «with a
+                    // certificate» here: it goes out of the totals with «مضافة سابقاً بدون شهادة» and a person counts it
+                    // back with «+» once the certificate is attached (the report names this limit)
                     if (preg_match('/^LAB_CERT:\s*(3070\d{5})=(\d+)/', (string)($it['context'] ?? ''), $lm) === 1) {
                         $labCert[$lm[1]] = (float)$lm[2];
                     }
@@ -685,7 +724,8 @@ try {
             }
         }
         $r['orders'][] = ['id' => $woId, 'wo_number' => (string)$order['wo_number'], 'type' => $woType, 'before' => $totalsBefore[$woId], 'after' => $tNow, 'diff' => $diff, 'touched' => $touched,
-            'olap' => $olap[$woId] ?? null, 'voltage' => $r['trench'][$woId]['voltage'] ?? null, 'frozen' => $frozen];
+            'olap' => $olap[$woId] ?? null, 'voltage' => $r['trench'][$woId]['voltage'] ?? null, 'frozen' => $frozen,
+            'pending' => $pendingR07($order, $trench->listTrenchRows($woId))];
     }
 
     // --- #74: what the engine would give (nothing written)
@@ -757,8 +797,9 @@ if ($changed > 0 || !is_file($reportFile)) {
         '- DDL: ' . ($ddl === [] ? 'العمود `' . $col . '` موجود' : '`' . $ddl[0] . '`' . ($dryRun ? ' (dry-run: اتسجّل بس؛ الاستبعاد اتقاس من غير ما يتكتب)' : ' (اتطبق)')),
         '- برّه المجموعة: ' . ($r['skip'] === [] ? 'مفيش' : implode(' · ', $r['skip'])), '',
         '## الأوامر (قبل ← بعد) ومقارنتها بتقدير العمالة في أولاب (`olap_work_orders.labor_cost`)', '',
-        '| الأمر | الرقم | النوع | المقاول قبل | المقاول بعد | الاستشاري قبل | الاستشاري بعد | التغيير | أولاب العمالة | الفرق عن أولاب قبل | الفرق عن أولاب بعد | ملاحظة |',
-        '|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|'];
+        '«المقاول بعد» من غير كشط R-07 على المقاطع اللي نوع شارعها معلّق (M-C). «R-07 معلّق» = اللي هيضيفه اختيار المالك: رئيسي/فرعي (1 − عرض الخندق) × الطول، أو مصان بعرض الكشط 2م (افتراض المالك لو اختار مصان، HORUS DEFAULT_WIDTH / OR-32).', '',
+        '| الأمر | الرقم | النوع | المقاول قبل | المقاول بعد | الاستشاري قبل | الاستشاري بعد | التغيير | R-07 معلّق | أولاب العمالة | الفرق عن أولاب قبل | الفرق عن أولاب بعد | ملاحظة |',
+        '|---:|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|'];
     $overOlap = [];
     $gapTxt = static function (float $v, ?float $olapV) use ($n): string {
         if ($olapV === null || $olapV <= 0) {
@@ -774,16 +815,20 @@ if ($changed > 0 || !is_file($reportFile)) {
             $note[] = '**فوق أولاب بأكتر من ' . (int)M072_OLAP_FLAG_PCT . '%**';
             $overOlap[] = "#{$o['id']} ({$o['wo_number']}): " . $n($o['after'][0]) . ' مقابل ' . $n($ol) . ' (+' . round(($o['after'][0] - $ol) / $ol * 100, 1) . '%)';
         }
-        if (($o['voltage'] ?? null) === 'LV' && $o['after'][0] > $o['before'][0] + 0.005) {
+        $pd = $o['pending'];
+        if ($pd['n'] > 0) {
+            $note[] = 'مانع D-18: نوع الشارع (مصان/رئيسي) بدون مصدر — اختار لكل مقطع';
+        } elseif (($o['voltage'] ?? null) === 'LV' && $o['after'][0] > $o['before'][0] + 0.005) {
             $note[] = 'الزيادة: ' . M072_LV_REASON . ' (مقبولة)';
         }
+        $pdTxt = $pd['n'] === 0 ? '—' : "{$pd['n']} مقطع {$pd['m']} م: رئيسي/فرعي {$pd['main_q']} م2 = +" . $n($pd['main_c']) . " · مصان (افتراض المالك لو اختار مصان، 2م) {$pd['prot_q']} م2 = +" . $n($pd['prot_c']);
         if ($o['frozen']) {
             $note[] = 'D-173: ' . M072_D173_MARK;
         }
         if (array_filter($r['d16'], static fn(array $x): bool => $x['order'] === $o['id']) !== [] || isset(M072_D16[$o['wo_number']])) {
             $note[] = 'D-16: ' . M072_D16_OLAP_NOTE;
         }
-        $L[] = "| {$o['id']} | {$o['wo_number']} | {$o['type']} | {$n($o['before'][0])} | {$n($o['after'][0])} | {$n($o['before'][1])} | {$n($o['after'][1])} | {$pct} | "
+        $L[] = "| {$o['id']} | {$o['wo_number']} | {$o['type']} | {$n($o['before'][0])} | {$n($o['after'][0])} | {$n($o['before'][1])} | {$n($o['after'][1])} | {$pct} | {$pdTxt} | "
             . ($ol === null ? '—' : $n($ol)) . ' | ' . $gapTxt($o['before'][0], $ol) . ' | ' . $gapTxt($o['after'][0], $ol) . ' | ' . implode(' · ', $note) . ' |';
     }
     $L[] = '';
@@ -807,6 +852,37 @@ if ($changed > 0 || !is_file($reportFile)) {
         $L[] = "- #{$x['order']} {$x['code']}: كان {$x['was']} — المحرك بيدي دلوقتي **{$x['got']}** — المالك 0.6 × 1,518 = {$x['owner']} (docs/reports/order_252113059_diagnosis.md:52,85): "
             . ($x['ok'] ? 'مطابق.' : '**مش مطابق — محتاج مراجعة (ما اتحطش بالإيد)**');
     }
+    $L[] = '';
+    // review M-C: live orders OUTSIDE this batch that already carry an engine 306010004 line (rules, auto_extracted) from
+    // asphalt segments with no «N M» width mark — report only, nothing written
+    $L[] = '## أوامر برّه الدفعة عليها كشط R-07 (306010004) من مقاطع من غير علامة عرض (تقرير بس — مفيش تغيير)';
+    $L[] = '';
+    $L[] = '| الأمر | الرقم | سطر 306010004 | المقاطع الرئيسي/الفرعي من غير علامة عرض | مصدر الصفوف |';
+    $L[] = '|---:|---|---:|---|---|';
+    $outside = $pdo->query("SELECT b.work_order_id, w.wo_number, ROUND(SUM(b.quantity), 3) q FROM wo_boq_items b JOIN work_orders w ON w.id = b.work_order_id AND w.deleted_at IS NULL
+        WHERE b.item_code = '306010004' AND b.source = 'rules' AND b.verification_state = 'auto_extracted' AND b.source_ref LIKE " . $pdo->quote(TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%') . "
+        GROUP BY b.work_order_id, w.wo_number ORDER BY b.work_order_id")->fetchAll(PDO::FETCH_ASSOC);
+    $nOut = 0;
+    foreach ($outside as $ob) {
+        $oid = (int)$ob['work_order_id'];
+        if (isset($set[$oid])) {
+            continue;
+        }
+        $segs = array_values(array_filter(TrenchCalcEngine::calcRows($trench->listTrenchRows($oid)), static fn(array $t): bool => (string)$t['street_layer'] === 'إسفلتي رئيسي / فرعي'
+            && (float)$t['protected_width'] <= 0));
+        if ($segs === []) {
+            continue;
+        }
+        $nOut++;
+        $auto = count(array_filter($segs, static fn(array $t): bool => TrenchCalcEngine::isAutoExtracted($t)));
+        $L[] = "| {$oid} | {$ob['wo_number']} | {$ob['q']} | " . count($segs) . ' مقطع = ' . array_sum(array_map(static fn(array $t): float => (float)$t['length_m'], $segs)) . ' م | '
+            . ($auto === count($segs) ? 'قارئ الكروكي' : ($auto === 0 ? 'إدخال / استيراد (مش القارئ)' : "{$auto} من القارئ والباقي إدخال")) . ' |';
+    }
+    if ($nOut === 0) {
+        $L[] = '| — | — | — | مفيش | — |';
+    }
+    $L[] = '';
+    $L[] = '**حد معروف (L5):** المحرك بيقرا شهادات المختبر بس (`LAB_CERT:` لأكواد 3070xxxxx). مفيش قارئ لشهادات اختبارات VLF / PD، فسطر VLF / PD عمره ما بيتعرف إن ليه شهادة هنا: بيطلع برّه الإجمالي «مضافة سابقاً بدون شهادة»، وبيرجع بـ «+» لما الشهادة تترفق.';
     $L[] = '';
     $L[] = '## تتبّع المصدر: الطول والعرض لكل صف كروكي اتقرا (من غير عرض افتراضي)';
     $L[] = '';

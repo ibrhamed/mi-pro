@@ -212,6 +212,7 @@ final class SiteQuestionService
         array $drawingCounts
     ): array {
         $this->ensureSeeded();
+        $boqItems = CalculationEngine::countedItems($boqItems); // review M-B: a line out of the totals answers no question
         $orderId = (int)$order['id'];
         $woType = trim((string)($order['wo_type'] ?? ''));
         $priceYear = CatalogRepository::contractPriceYear($order); // NULL = unknown contract → no guessed codes
@@ -315,6 +316,10 @@ final class SiteQuestionService
 
         $allQs = $this->pdo->query('SELECT * FROM site_questions WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
         $result = [];
+        // a line removed from this order does not come back (owner 2026-12-08, the rule of suggestions/apply): an unanswered
+        // question whose item a person / migration removed from the order is not asked again — the catalog add stays open.
+        // Before decision D5 this held on 74 only because the deleted sketch's permit count answered Q-01 (309010515).
+        $removedCodes = $orderId > 0 ? $this->boqRepo->rejectedSuggestionCodes($orderId) : [];
 
         foreach ($allQs as $q) {
             $wtSpec = trim((string)$q['wo_types']);
@@ -327,6 +332,9 @@ final class SiteQuestionService
 
             $qid = (string)$q['q_id'];
             $itemCode = $priceYear !== null ? self::codeForYear($q, $priceYear) : '';
+            if ($itemCode !== '' && !isset($savedAnswers[$qid]) && isset($removedCodes[BoqRepository::normCode($itemCode)])) {
+                continue;
+            }
             // has an item: in the contract's year; year unknown → in either year (stays blocking, never guessed)
             $hasItem = $priceYear !== null ? $itemCode !== ''
                 : (trim((string)$q['item_code_2021']) !== '' || trim((string)$q['item_code_2026']) !== '');
@@ -563,9 +571,7 @@ final class SiteQuestionService
         $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id');
         $trenchStmt->execute([':id' => $workOrderId]);
         // decision D5 (review M6): the OCR of the order's active documents only
-        $ocrStmt = $this->pdo->prepare('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
-            WHERE o.work_order_id = :id');
-        $ocrStmt->execute([':id' => $workOrderId]);
+        $ocrRows = (new OcrService($this->pdo))->listByOrder($workOrderId); // review L4: the one shared query
         $qtyStmt = $this->pdo->prepare('SELECT * FROM wo_qty_calc_rows WHERE work_order_id = :id');
         $qtyStmt->execute([':id' => $workOrderId]);
         $trenchCalc = new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo);
@@ -575,7 +581,7 @@ final class SiteQuestionService
             $boqItems,
             $matStmt->fetchAll(),
             TrenchCalcEngine::calcRows($trenchStmt->fetchAll()), // migration 015: excluded rows count in nothing
-            $ocrStmt->fetchAll(),
+            $ocrRows,
             $qtyStmt->fetchAll(),
             $trenchCalc->getDrawingCounts($workOrderId)
         );

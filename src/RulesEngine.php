@@ -37,6 +37,9 @@ final class RulesEngine
      *   items:array<int, array{rule_code:string,severity:string,title:string,message:string}>
      * }
      */
+    /** Review M-B: the codes of the order's lines out of the totals (set by evaluate) — named, never counted as billed. */
+    private array $excludedCodes = [];
+
     public function evaluate(int $workOrderId): array
     {
         $woStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
@@ -48,7 +51,16 @@ final class RulesEngine
 
         $boqStmt = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $boqStmt->execute([':id' => $workOrderId]);
-        $boqItems = $boqStmt->fetchAll();
+        $allBoqItems = $boqStmt->fetchAll();
+        // review M-B: every rule reads the billed lines only — a line out of the totals (decision D4, panel 13a) is not
+        // billed; a rule that has to see one names it explicitly («موجود بس برّه الإجمالي»)
+        $boqItems = CalculationEngine::countedItems($allBoqItems);
+        $this->excludedCodes = [];
+        foreach ($allBoqItems as $xb) {
+            if (CalculationEngine::isExcludedFromTotal($xb)) {
+                $this->excludedCodes[strtoupper(trim((string)$xb['item_code']))] = true;
+            }
+        }
 
         $docStmt = $this->pdo->prepare('SELECT * FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL');
         $docStmt->execute([':id' => $workOrderId]);
@@ -64,10 +76,7 @@ final class RulesEngine
         $qtyRows = $qtyStmt->fetchAll();
 
         // decision D5 (review M6): the OCR of the order's active documents only (a deleted document's reading counts in no rule)
-        $ocrStmt = $this->pdo->prepare('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
-            WHERE o.work_order_id = :id ORDER BY o.id DESC');
-        $ocrStmt->execute([':id' => $workOrderId]);
-        $ocrResults = $ocrStmt->fetchAll();
+        $ocrResults = (new OcrService($this->pdo))->listByOrder($workOrderId); // review L4: the one shared query
 
         $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC');
         $trenchStmt->execute([':id' => $workOrderId]);
@@ -960,7 +969,7 @@ final class RulesEngine
     {
         $boq = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $boq->execute([':id' => $workOrderId]);
-        return self::approvalBlockers($this->listWarnings($workOrderId), $boq->fetchAll(), $siteQuestions->listForOrderId($workOrderId),
+        return self::approvalBlockers($this->listWarnings($workOrderId), CalculationEngine::countedItems($boq->fetchAll()), $siteQuestions->listForOrderId($workOrderId),
             $frameChecks?->evaluate($workOrderId));
     }
 
@@ -1597,13 +1606,31 @@ final class RulesEngine
         $mvTermsPresent = (($boqQtyByCode['305020401'] ?? 0) + ($boqQtyByCode['305020402'] ?? 0)) > 0;
         $mvTestsPresent = (($boqQtyByCode['311000016'] ?? 0) + ($boqQtyByCode['310000020'] ?? 0) + ($boqQtyByCode['311000018'] ?? 0) + ($boqQtyByCode['310000023'] ?? 0)) > 0;
         if ($mvTermsPresent && !$mvTestsPresent) {
-            $v29Missing[] = 'نهايات جهد متوسط بدون اختبارات VLF/PD';
+            $xTests = array_values(array_intersect(['311000016', '310000020', '311000018', '310000023'], array_keys($this->excludedCodes)));
+            $v29Missing[] = 'نهايات جهد متوسط بدون اختبارات VLF/PD محسوبة'
+                . ($xTests !== [] ? ' (اختبار موجود بس برّه الإجمالي: ' . implode(' / ', $xTests) . ' — مضاف من غير شهادة)' : '');
         }
         if ($asphaltTrenchM > 0 && ($boqQtyByCode['306010001'] ?? 0.0) <= 0) {
             $v29Missing[] = 'حفر إسفلتي بدون بند إعادة سفلتة (306010001)';
         }
         if ($v29Missing !== []) {
             $addFinding('V-29', 'warning', 'بنود متلازمة ناقصة (حزم S-03)', implode(' · ', $v29Missing), 5);
+        }
+
+        // D-18 (review M-C, HORUS asbuilt_calc.py / segments_table.py): an asphalt segment whose street class has no source
+        // (no «N M» width mark, no class note on the drawing, no user choice) — its milling (R-07) is not computed; a blocker
+        $d18 = [];
+        foreach ($trenchRows as $tr) {
+            if (TrenchCalcEngine::streetClassPending($tr)) {
+                $tag = preg_match('/\[sketch:doc(\d+)#(\d+):([A-Z]+)\]/', (string)($tr['notes'] ?? ''), $tm) === 1 ? " (المستند {$tm[1]}، {$tm[3]})" : '';
+                $tbl = preg_match('/حفرية ([\d.]+)م/u', (string)($tr['notes'] ?? ''), $tb) === 1 ? " — خلية الجدول «حفرية {$tb[1]}م»" : '';
+                $d18[] = 'صف ' . (int)($tr['id'] ?? 0) . ': ' . rtrim(rtrim(number_format((float)$tr['length_m'], 2, '.', ''), '0'), '.') . " م أسفلت{$tag}{$tbl}";
+            }
+        }
+        if ($d18 !== []) {
+            $addFinding('D-18', 'error', 'مانع: نوع الشارع (مصان/رئيسي) بدون مصدر — اختار لكل مقطع',
+                'مقاطع أسفلت من غير علامة عرض «N M» ولا ملاحظة تصنيف على الرسم: ' . implode(' · ', $d18)
+                . '. الكشط (R-07 306010004) مش محسوب لحد ما تختار نوع الشارع لكل مقطع من إطار الحفريات (رئيسي/فرعي، أو مصان بعرضه). الحفر وإعادة السفلتة محسوبين.', 10);
         }
 
         // T-06 (R-11) ملاحظة ظاهرة — ق-ط (docs/owner_questions_from_refs_2026-12-09.md): نموذج حساب الكميات الرسمي للعقدين
