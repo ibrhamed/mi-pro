@@ -43,6 +43,28 @@ final class WorkOrderRepository
     }
 
     /** SQL predicate «this order is BOQ work» (not a header-only OLAP row). $alias = table alias, '' for none. */
+    /**
+     * The one approved / delivered test (batch 27b re-review L4a of f452d0a6 — OlapReportImporter, TrenchCalcEngine and
+     * CatalogRepository call it; scripts/recalc_all.php keeps the same rule in SQL, $lockedSql): status approved, a
+     * version (wo_versions), or a certificate / invoice / collection on its financial lifecycle. $status = the order's
+     * status when the caller has it (null = read it).
+     */
+    public static function lockedOrder(PDO $pdo, int $workOrderId, ?string $status = null): bool
+    {
+        if ($status === null) {
+            $s = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id');
+            $s->execute([':id' => $workOrderId]);
+            $status = (string)$s->fetchColumn();
+        }
+        if ($status === 'approved') {
+            return true;
+        }
+        $st = $pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
+            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
+        $st->execute([':a' => $workOrderId, ':b' => $workOrderId]);
+        return (int)$st->fetchColumn() > 0;
+    }
+
     public static function boqScopeSql(string $alias = ''): string
     {
         return ($alias !== '' ? $alias . '.' : '') . "operational_stage <> '" . self::STAGE_OLAP_HEADER . "'";

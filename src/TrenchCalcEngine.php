@@ -1413,30 +1413,44 @@ final class TrenchCalcEngine
      * The existing trench rows and the length a move would bring (the choice screen «الموجود: X م · المخطط الجديد: Y م»).
      * Every row of the order counts, the ones excluded from the calculation too (re-including them later would add
      * them); `manual_rows` = typed by hand (not from a drawing), `excluded_rows` = left out of the calculation — both get
-     * archived by «استبدال» (review M3 of 0f3f2b89); `same_doc_rows` = rows from this very document ($docId).
+     * archived by «استبدال» (review M3 of 0f3f2b89); `manual_or_excluded_rows` = the rows that are either (counted once,
+     * the screen's number — re-review LOW 4 of f452d0a6); `same_doc_rows` = rows from this very document ($docId).
      *
      * @param array<int, array<string, mixed>> $newRows rows from OcrService::suggestTrenchRows()
-     * @return array{existing_rows: int, existing_m: float, new_m: float, manual_rows: int, excluded_rows: int, same_doc_rows: int}
+     * @return array{existing_rows: int, existing_m: float, new_m: float, manual_rows: int, excluded_rows: int, same_doc_rows: int, manual_or_excluded_rows: int}
      */
     public function moveSummary(int $workOrderId, array $newRows, ?int $docId = null): array
     {
         $st = $this->pdo->prepare('SELECT COUNT(*), COALESCE(SUM(length_m), 0),
                 COALESCE(SUM(CASE WHEN COALESCE(notes, \'\') NOT LIKE :auto THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN calc_excluded = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN notes LIKE :doc THEN 1 ELSE 0 END), 0)
+                COALESCE(SUM(CASE WHEN notes LIKE :doc THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(notes, \'\') NOT LIKE :auto2 OR calc_excluded = 1 THEN 1 ELSE 0 END), 0)
             FROM wo_trench_rows WHERE work_order_id = :wo');
-        $st->execute([':wo' => $workOrderId, ':auto' => self::AUTO_NOTE_PREFIX . '%',
+        $st->execute([':wo' => $workOrderId, ':auto' => self::AUTO_NOTE_PREFIX . '%', ':auto2' => self::AUTO_NOTE_PREFIX . '%',
             ':doc' => $docId !== null ? '%[sketch:doc' . $docId . '#%' : '%[sketch:doc-none#%']);
-        [$n, $len, $manual, $excluded, $same] = $st->fetch(PDO::FETCH_NUM) ?: [0, 0, 0, 0, 0];
+        [$n, $len, $manual, $excluded, $same, $either] = $st->fetch(PDO::FETCH_NUM) ?: [0, 0, 0, 0, 0, 0];
         return ['existing_rows' => (int)$n, 'existing_m' => round((float)$len, 2),
             'new_m' => round(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $newRows)), 2),
-            'manual_rows' => (int)$manual, 'excluded_rows' => (int)$excluded, 'same_doc_rows' => (int)$same];
+            'manual_rows' => (int)$manual, 'excluded_rows' => (int)$excluded, 'same_doc_rows' => (int)$same, 'manual_or_excluded_rows' => (int)$either];
     }
 
-    /** Approved / delivered order: the shared test (OlapReportImporter::lockedOrder, review L4a of 0f3f2b89). */
+    /** Approved / delivered order: the shared test (WorkOrderRepository::lockedOrder, review L4a of 0f3f2b89 / f452d0a6). */
     public function isApprovedOrDelivered(int $workOrderId): bool
     {
-        return OlapReportImporter::lockedOrder($this->pdo, $workOrderId);
+        return WorkOrderRepository::lockedOrder($this->pdo, $workOrderId);
+    }
+
+    /**
+     * The note of a row moved as «إضافة مسار جديد»: AUTO_NOTE_PREFIX stays FIRST (isAutoExtracted, HorusReviewImporter,
+     * dedupeAutoRows and moveSummary's manual count read it), then the route's name, then the rest —
+     * «مستخرج آلياً من الكروكي — مسار: <X> — (AS) …» (re-review M-A of f452d0a6; L3 of 0f3f2b89: the name near the start).
+     */
+    public static function routeNoted(string $note, string $routeNote): string
+    {
+        $note = trim($note);
+        $rest = str_starts_with($note, self::AUTO_NOTE_PREFIX) ? trim(substr($note, strlen(self::AUTO_NOTE_PREFIX))) : $note;
+        return self::AUTO_NOTE_PREFIX . ' — مسار: ' . self::cleanRouteNote($routeNote) . ($rest !== '' ? ' — ' . $rest : '');
     }
 
     /** The route's name as kept: one line, at most ROUTE_NOTE_MAX characters (review L3 of 0f3f2b89). */
@@ -1557,7 +1571,7 @@ final class TrenchCalcEngine
             foreach ($plan as [$row, $tag]) {
                 $note = trim((string)($row['notes'] ?? ''));
                 if ($choice === self::MOVE_ADD_ROUTE) {
-                    $note = 'مسار: ' . $routeNote . ' — ' . $note;   // the route's name leads (L3)
+                    $note = self::routeNoted($note, $routeNote);
                 }
                 $row['notes'] = Helpers::strSub($note, 0, 299 - mb_strlen($tag)) . ' ' . $tag;   // notes = varchar(300), the tag kept whole
                 $this->addTrenchRow($workOrderId, $row);

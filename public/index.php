@@ -3750,7 +3750,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
                     'pageTitle' => 'نقل أطوال المخطط', 'order' => $order, 'orderId' => $orderId, 'route' => $routePath,
                     'back' => '/orders/' . $orderId . '?tab=documents', 'summary' => $moveSummary,
                     // review L5 of 0f3f2b89: the employee sees «المخطط المرفوع», the file name is for the owner / tech roles
-                    'docName' => Helpers::canSeeTech() && $moveDocName !== '' ? $moveDocName : 'المخطط المرفوع',
+                    'docName' => $moveDocName, 'showFileName' => Helpers::canSeeTech(),
                 ], 'orders');
                 exit;
             }

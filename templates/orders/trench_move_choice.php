@@ -15,7 +15,8 @@ use MiPro\TrenchCalcEngine;
  * @var int $orderId
  * @var string $route the move route (POST)
  * @var string $back
- * @var string $docName «المخطط المرفوع» for the employee, the file name for the owner / tech roles (review L5)
+ * @var string $docName the drawing's file name
+ * @var bool $showFileName true = the owner / tech roles see the file name, false = the employee sees «المخطط المرفوع» (L5)
  * @var array{existing_rows: int, existing_m: float, new_m: float, manual_rows: int, excluded_rows: int, same_doc_rows: int} $summary
  */
 $fmtM = static fn(float $v): string => Helpers::formatMeters($v, 2, ',');
@@ -24,7 +25,7 @@ $woNumber = is_array($order) ? (string)($order['wo_number'] ?? $orderId) : (stri
 <div class="page-header">
     <div>
         <h1 class="page-title">نقل أطوال المخطط لجدول الحفر</h1>
-        <p class="page-desc">أمر العمل <span class="num"><?= Security::e($woNumber) ?></span> — الجدول فيه أطوال قبل كده. اختار تعمل إيه بـ<?= $docName === 'المخطط المرفوع' ? Security::e($docName) : 'المخطط «' . Security::e($docName) . '»' ?>. <strong>لسه ما اتحفظش أي حاجة.</strong></p>
+        <p class="page-desc">أمر العمل <span class="num"><?= Security::e($woNumber) ?></span> — الجدول فيه أطوال قبل كده. اختار تعمل إيه بـ<?= !empty($showFileName) && $docName !== '' ? 'المخطط «' . Security::e($docName) . '»' : 'المخطط المرفوع' ?>. <strong>لسه ما اتحفظش أي حاجة.</strong></p>
     </div>
     <a class="btn btn-secondary" href="<?= Security::e(Helpers::url($back)) ?>">إلغاء والرجوع</a>
 </div>
@@ -32,9 +33,9 @@ $woNumber = is_array($order) ? (string)($order['wo_number'] ?? $orderId) : (stri
 <section class="card" id="trench-move-choice">
     <div class="card-body">
         <p class="num" style="font-size:1.1rem;" id="trench-move-lengths">الموجود: <strong><?= Security::e($fmtM((float)$summary['existing_m'])) ?> م</strong> · المخطط الجديد: <strong><?= Security::e($fmtM((float)$summary['new_m'])) ?> م</strong></p>
-        <?php $manualN = (int)($summary['manual_rows'] ?? 0); $exclN = (int)($summary['excluded_rows'] ?? 0); ?>
-        <?php if ($manualN > 0 || $exclN > 0): /* review M3 of 0f3f2b89 */ ?>
-            <p class="alert alert-info" id="trench-move-also">منها <?= Security::e((string)$manualN) ?> صف مدخل يدوي، و<?= Security::e((string)$exclN) ?> مستبعد من الحساب — هيتأرشفوا مع الاستبدال.</p>
+        <?php $alsoN = (int)($summary['manual_or_excluded_rows'] ?? 0); ?>
+        <?php if ($alsoN > 0): /* review M3 of 0f3f2b89; one count, no overlap (re-review LOW 4 of f452d0a6) */ ?>
+            <p class="alert alert-info" id="trench-move-also">منها <?= Security::e((string)$alsoN) ?> صف مدخل يدوي أو مستبعد من الحساب — هيتأرشفوا مع الاستبدال.</p>
         <?php endif; ?>
 
         <form method="post" action="<?= Security::e(Helpers::url($route)) ?>" style="margin-bottom:1rem;">

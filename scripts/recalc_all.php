@@ -135,6 +135,7 @@ try {
 $scopeSql = WorkOrderRepository::boqScopeSql('wo');
 // M2: approved / delivered = status approved, or an approved version (wo_versions), or a certificate / invoice /
 // collection on its financial lifecycle — never recalculated, never re-evaluated here
+// (the same rule in PHP: MiPro\WorkOrderRepository::lockedOrder — batch 27b L4a; kept in SQL here for the scope query)
 $lockedSql = "(wo.status = 'approved' OR EXISTS (SELECT 1 FROM wo_versions v WHERE v.work_order_id = wo.id)"
     . " OR EXISTS (SELECT 1 FROM wo_financial_lifecycle f WHERE f.work_order_id = wo.id AND f.collection_status <> 'pending'))";
 /** Checksum of the approved / delivered orders: their BOQ items and stored totals (gate 1). */

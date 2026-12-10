@@ -336,8 +336,6 @@ final class CatalogRepository
             LEFT JOIN contract_items ci ON ci.id = b.contract_item_id
             WHERE wo.deleted_at IS NULL AND (b.item_code IN (' . implode(',', array_fill(0, count($codes), '?')) . ') OR ci.cancelled_in_2026 = 1) ORDER BY wo.id' . $lock);
         $q->execute($codes);
-        $lk = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
-            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
         $bq = $this->pdo->prepare('SELECT * FROM wo_boq_items WHERE work_order_id = :wo ORDER BY id' . $lock);
         $out = ['orders' => [], 'held' => [], 'unknown' => [], 'refused' => []];
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) {
@@ -355,8 +353,7 @@ final class CatalogRepository
                 $out['unknown'][] = $woId . ' (' . $o['wo_number'] . '): ' . implode('، ', array_map(static fn(array $b): string => '#' . $b['id'] . ' ' . $b['item_code'], $lines));
                 continue;
             }
-            $lk->execute([':a' => $woId, ':b' => $woId]);
-            if ((string)$o['status'] === 'approved' || (int)$lk->fetchColumn() > 0) {
+            if (WorkOrderRepository::lockedOrder($this->pdo, $woId, (string)$o['status'])) {   // the one shared test (27b L4a)
                 $out['refused'][] = "الأمر {$woId} ({$o['wo_number']}) معتمد / بنسخة / بشهادة (مقفول)";
             }
             $archive = [];

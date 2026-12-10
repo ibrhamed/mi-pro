@@ -12320,7 +12320,10 @@ $b27bR['routeNoNote'] = $b27bMove($b27bW4, $b27bRows(['AS: 12m'], null), $b27bW4
 $b27bR['lenNoNote'] = $b27bLen($b27bW4);
 $b27bR['route'] = $b27bMove($b27bW4, $b27bRows(['AS: 12m'], null), $b27bW4C, TrenchCalcEngine::MOVE_ADD_ROUTE, 'من المحطة لغرفة التفتيش 2');
 $b27bR['lenRoute'] = $b27bLen($b27bW4);
-$b27bR['routeNotes'] = $pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$b27bW4} AND notes LIKE 'مسار: من المحطة لغرفة التفتيش 2 — %'")->fetchColumn();
+$b27bR['routeNotes'] = $pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$b27bW4} AND notes LIKE 'مستخرج آلياً من الكروكي — مسار: من المحطة لغرفة التفتيش 2 — %'")->fetchColumn();
+// re-review M-A of f452d0a6: the route row stays auto-extracted (the prefix first) — never counted as typed by hand
+$b27bR['routeAuto'] = array_map(static fn(array $t): bool => TrenchCalcEngine::isAutoExtracted($t), array_values(array_filter($b27bTE->listTrenchRows($b27bW4), static fn(array $t): bool => str_contains((string)$t['notes'], 'مسار: '))));
+$b27bR['manualAfterRoute'] = $b27bTE->moveSummary($b27bW4, [])['manual_rows'];
 // review L4b of 0f3f2b89 (exact, no guessing): the same document again as «إضافة مسار جديد» = refused («استبدال» instead)
 $b27bR['routeSameDoc'] = $b27bMove($b27bW4, $b27bRows(['AS: 12m'], null), $b27bW4C, TrenchCalcEngine::MOVE_ADD_ROUTE, 'مسار تالت');
 $b27bR['lenSameDoc'] = $b27bLen($b27bW4);
@@ -12342,17 +12345,18 @@ assertTrue($b27bR['len0'] === 33.0
     && is_array($b27bR['reNo']['needs_choice']) && $b27bR['reNo']['added'] === 0 && $b27bR['re']['archived'] === 2 && $b27bR['re']['added'] === 2 && $b27bR['lenRe'] === 40.0
     && $b27bR['routeNoNote']['refused'] === TrenchCalcEngine::MOVE_NOTE_REQUIRED && $b27bR['lenNoNote'] === 40.0
     && $b27bR['route']['choice'] === TrenchCalcEngine::MOVE_ADD_ROUTE && $b27bR['route']['added'] === 1 && $b27bR['lenRoute'] === 52.0 && (int)$b27bR['routeNotes'] === 1
+    && $b27bR['routeAuto'] === [true] && $b27bR['manualAfterRoute'] === 0
     && $b27bR['routeSameDoc']['refused'] === TrenchCalcEngine::MOVE_SAME_DOC_ROUTE && $b27bR['lenSameDoc'] === 52.0 && (int)$b27bR['arcMig'] === 0 && $b27bR['capNote'] === 120
     && $b27bR['approved']['refused'] === TrenchCalcEngine::MOVE_LOCKED_MESSAGE && $b27bR['lenApproved'] === 30.0
     && str_contains($b27bIdx, "'orders/trench_move_choice'") && is_file($root . '/templates/orders/trench_move_choice.php')
     && !str_contains((string)file_get_contents($root . '/src/TrenchCalcEngine.php'), 'function legacyRowMayBe'),
-    'B27-9b (user decides): #16\'s shape (2 drawings + old rows 30 + 3) — each move = the choice, 33 unchanged; a revision → «استبدال» = 40 (2 rows archived «استُبدل بمخطط … بقرار …»); a re-upload after soft-delete → choice → «استبدال» = 40, no doubling; another route without a name refused, with one = 40 + 12 = 52 (the name leads the note), the same document again as a route refused (L4b); archive = the user path (L2), name ≤ 120 (L3); an approved order refused; the choice screen is rendered by the route ('
+    'B27-9b (user decides): #16\'s shape (2 drawings + old rows 30 + 3) — each move = the choice, 33 unchanged; a revision → «استبدال» = 40 (2 rows archived «استُبدل بمخطط … بقرار …»); a re-upload after soft-delete → choice → «استبدال» = 40, no doubling; another route without a name refused, with one = 40 + 12 = 52 (the name right after the auto prefix: still auto, 0 manual), the same document again as a route refused (L4b); archive = the user path (L2), name ≤ 120 (L3); an approved order refused; the choice screen is rendered by the route ('
     . json_encode($b27bR, JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-14 (review M1 / M2 / M3 / M4 / L1 / L4a of 0f3f2b89): a detailed order + «استبدال» = refused, 0 archived; an order whose
 // rows are all excluded from the calculation still gets the choice (manual / excluded counted for the screen); a replace
 // whose lengths are all rejected by the cable check = refused, nothing archived; the order row is locked (FOR UPDATE)
-// before the rows are read; one approved / delivered test (OlapReportImporter::lockedOrder)
+// before the rows are read; one approved / delivered test (WorkOrderRepository::lockedOrder)
 $b27bQ = [];
 $b27bW6 = $b27bWoRepo->create(['wo_number' => '2026555277', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار مفصّل + استبدال'], $b27bAdmin);
 $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes, source_ref)
@@ -12381,9 +12385,40 @@ assertTrue(is_string($b27bQ['detailed']['refused']) && str_contains($b27bQ['deta
     && is_array($b27bQ['excluded']['needs_choice']) && $b27bQ['excluded']['added'] === 0 && $b27bQ['excluded']['needs_choice']['excluded_rows'] === 1 && $b27bQ['excluded']['needs_choice']['manual_rows'] === 1 && $b27bQ['excludedLen'] === 18.0
     && $b27bQ['rejected']['refused'] === TrenchCalcEngine::MOVE_REPLACE_REJECTED && $b27bQ['rejected']['archived'] === 0 && $b27bQ['rejected']['added'] === 0 && $b27bQ['rejectedLen'] === 9.0 && $b27bQ['rejectedArc'] === 0
     && $b27bQ['emptyReplace']['refused'] === TrenchCalcEngine::MOVE_REPLACE_REJECTED && $b27bLen($b27bW8) === 9.0
-    && str_contains($b27bTeSrc, "SELECT status FROM work_orders WHERE id = :id FOR UPDATE") && str_contains($b27bTeSrc, 'OlapReportImporter::lockedOrder($this->pdo'),
+    && str_contains($b27bTeSrc, "SELECT status FROM work_orders WHERE id = :id FOR UPDATE") && str_contains($b27bTeSrc, 'WorkOrderRepository::lockedOrder($this->pdo'),
     'B27-14 (M1 / M2 / M4 / L4a): a detailed order + «استبدال» refused (0 archived, 1 row kept); all rows excluded → the choice (1 manual, 1 excluded); a replace with every length rejected (400 m vs 10 m cable) or with no lengths refused, nothing archived (9 m kept); the order row locked before the rows are read; one locked-order test ('
     . json_encode($b27bQ, JSON_UNESCAPED_UNICODE) . ')');
+
+// B27-14c (re-review LOW 3 of f452d0a6, M1 behaviour): addExtractedRows inside a caller's transaction (no «already in a
+// transaction», the caller keeps its transaction) and outside one (its own, closed after); while a caller's transaction holds
+// the move, a second connection cannot lock the order row (innodb_lock_wait_timeout = 1 → lock wait timeout)
+$b27bM1 = ['nested' => null, 'nestedTx' => null, 'lockWait' => null, 'unnested' => null, 'unnestedTx' => null];
+$b27bPdo2 = \MiPro\Database::connect($config['db']);
+$b27bPdo2->exec('SET SESSION innodb_lock_wait_timeout = 1');
+$pdo->beginTransaction();
+try {
+    $b27bM1['nested'] = $b27bMove($b27bW7, $b27bRows(['AS: 20m'], null), $b27bDoc($b27bW7, 'L.T-2026555278 b.pdf'));
+    $b27bM1['nestedTx'] = $pdo->inTransaction();
+    try {
+        $b27bPdo2->beginTransaction();
+        $b27bPdo2->query("SELECT status FROM work_orders WHERE id = {$b27bW7} FOR UPDATE")->fetchAll();
+        $b27bM1['lockWait'] = 'got the lock';
+    } catch (\PDOException $b27bEx) {
+        $b27bM1['lockWait'] = str_contains($b27bEx->getMessage(), 'Lock wait timeout') ? 'timeout' : $b27bEx->getMessage();
+    } finally {
+        if ($b27bPdo2->inTransaction()) {
+            $b27bPdo2->rollBack();
+        }
+    }
+} finally {
+    $pdo->rollBack();
+}
+$b27bPdo2 = null;
+$b27bM1['unnested'] = $b27bMove($b27bW7, $b27bRows(['AS: 20m'], null), $b27bDoc($b27bW7, 'L.T-2026555278 c.pdf'));
+$b27bM1['unnestedTx'] = $pdo->inTransaction();
+assertTrue(is_array($b27bM1['nested']) && is_array($b27bM1['nested']['needs_choice']) && $b27bM1['nestedTx'] === true && $b27bM1['lockWait'] === 'timeout'
+    && is_array($b27bM1['unnested']['needs_choice']) && $b27bM1['unnestedTx'] === false && $b27bLen($b27bW7) === 18.0,
+    'B27-14c (M1 behaviour): a move inside a caller\'s transaction keeps it open and holds the order row (a second connection times out on FOR UPDATE); outside one it opens and closes its own; nothing written (' . json_encode($b27bM1, JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-14b (review M4 / M3 / L1 of 0f3f2b89, the HTTP route): the choice screen renders («الموجود: … · المخطط الجديد: …»
 // + «منها N صف مدخل يدوي، وN مستبعد من الحساب»), nothing written; «إضافة مسار جديد» with an empty name refused BY THE ROUTE;
@@ -12410,7 +12445,7 @@ $b27bOcr->execute([':wo' => $b27bW9, ':d' => $b27bD9e, ':t' => "مخطط من غ
 $b27bRt = static fn(int $wo, int $doc): string => $baseUrl . '/orders/' . $wo . '/documents/' . $doc . '/ocr-to-trench';
 $b27bS = hReq($b27bRt($b27bW9, $b27bD9), $b27bCkH, ['_csrf_token' => $b27bCsrf($b27bW9)]);
 $b27bH['screen'] = [$b27bS['code'], str_contains($b27bS['body'], 'id="trench-move-choice"'), str_contains($b27bS['body'], 'الموجود: <strong>34 م</strong> · المخطط الجديد: <strong>33 م</strong>'),
-    str_contains($b27bS['body'], 'منها 1 صف مدخل يدوي، و1 مستبعد من الحساب'), str_contains($b27bS['body'], 'name="route_note"')];
+    str_contains($b27bS['body'], 'منها 1 صف مدخل يدوي أو مستبعد من الحساب'), str_contains($b27bS['body'], 'name="route_note"')];
 $b27bH['lenScreen'] = $b27bLen($b27bW9);
 $b27bN = hReq($b27bRt($b27bW9, $b27bD9), $b27bCkH, ['_csrf_token' => $b27bCsrf($b27bW9), 'trench_choice' => TrenchCalcEngine::MOVE_ADD_ROUTE, 'route_note' => '   ']);
 $b27bH['noteFlash'] = str_contains((string)hReq($baseUrl . '/orders/' . $b27bW9 . '?tab=documents', $b27bCkH)['body'], 'اكتب اسم المسار الجديد');
@@ -12434,7 +12469,7 @@ assertTrue($b27bH['screen'] === [200, true, true, true, true] && $b27bH['lenScre
     && $b27bH['note'] === [302, 34.0] && $b27bH['noteFlash']
     && $b27bH['noLengths'][0] === 302 && $b27bH['noLengths'][1] && $b27bH['noLengths'][2] === 34.0
     && $b27bLock['wo_versions'] === [302, true, 0.0] && $b27bLock['wo_financial_lifecycle'] === [302, true, 0.0],
-    'B27-14b (HTTP route): the choice screen «الموجود 34 م · المخطط الجديد 33 م» + «منها 1 صف مدخل يدوي، و1 مستبعد من الحساب», nothing written; «إضافة مسار جديد» with an empty name refused by the route; a drawing with no lengths = «لم تُوجد أطوال»; an order with a version / a certified lifecycle refused («الأمر معتمد أو اتسلّم») ('
+    'B27-14b (HTTP route): the choice screen «الموجود 34 م · المخطط الجديد 33 م» + «منها 1 صف مدخل يدوي أو مستبعد من الحساب», nothing written; «إضافة مسار جديد» with an empty name refused by the route; a drawing with no lengths = «لم تُوجد أطوال»; an order with a version / a certified lifecycle refused («الأمر معتمد أو اتسلّم») ('
     . json_encode($b27bH, JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-10 (M-2 + M-3): the drawing table blocks (V-23 error) only when it is the saved reading of the order's ONE active
