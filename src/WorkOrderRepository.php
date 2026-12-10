@@ -42,7 +42,6 @@ final class WorkOrderRepository
         return $has[$key] ? ' AND ' . CalculationEngine::countedSql('b.') : '';
     }
 
-    /** SQL predicate «this order is BOQ work» (not a header-only OLAP row). $alias = table alias, '' for none. */
     /**
      * The one approved / delivered test (batch 27b re-review L4a of f452d0a6 — OlapReportImporter, TrenchCalcEngine and
      * CatalogRepository call it; scripts/recalc_all.php keeps the same rule in SQL, $lockedSql): status approved, a
@@ -65,6 +64,7 @@ final class WorkOrderRepository
         return (int)$st->fetchColumn() > 0;
     }
 
+    /** SQL predicate «this order is BOQ work» (not a header-only OLAP row). $alias = table alias, '' for none. */
     public static function boqScopeSql(string $alias = ''): string
     {
         return ($alias !== '' ? $alias . '.' : '') . "operational_stage <> '" . self::STAGE_OLAP_HEADER . "'";

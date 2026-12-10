@@ -12330,6 +12330,8 @@ $b27bR['lenSameDoc'] = $b27bLen($b27bW4);
 // review L2 / L3: the archive is the user path (no migration stamp, archived_by = the user); the route name capped at 120
 $b27bR['arcMig'] = $pdo->query("SELECT COUNT(*) FROM wo_trench_rows_archive WHERE work_order_id = {$b27bW4} AND (migration IS NOT NULL OR archived_by <> {$b27bAdmin})")->fetchColumn();
 $b27bR['capNote'] = mb_strlen(TrenchCalcEngine::cleanRouteNote(str_repeat('ط', 200)));
+// re-review LOW 4 of ea02f058: a typed tag in the route name is stripped (it cannot pass for a source tag / same_doc_rows)
+$b27bR['tagNote'] = TrenchCalcEngine::cleanRouteNote('مسار [sketch:doc' . $b27bW4C . '#1:AS] ٢');
 // an approved order: refused, nothing written
 $b27bW5 = $b27bWoRepo->create(['wo_number' => '2026555276', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار معتمد'], $b27bAdmin);
 $b27bLegacy->execute([':wo' => $b27bW5, ':len' => 30, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — صف قديم']);
@@ -12347,6 +12349,7 @@ assertTrue($b27bR['len0'] === 33.0
     && $b27bR['route']['choice'] === TrenchCalcEngine::MOVE_ADD_ROUTE && $b27bR['route']['added'] === 1 && $b27bR['lenRoute'] === 52.0 && (int)$b27bR['routeNotes'] === 1
     && $b27bR['routeAuto'] === [true] && $b27bR['manualAfterRoute'] === 0
     && $b27bR['routeSameDoc']['refused'] === TrenchCalcEngine::MOVE_SAME_DOC_ROUTE && $b27bR['lenSameDoc'] === 52.0 && (int)$b27bR['arcMig'] === 0 && $b27bR['capNote'] === 120
+    && $b27bR['tagNote'] === 'مسار sketch:doc' . $b27bW4C . '#1:AS ٢' && !str_contains($b27bR['tagNote'], '[')
     && $b27bR['approved']['refused'] === TrenchCalcEngine::MOVE_LOCKED_MESSAGE && $b27bR['lenApproved'] === 30.0
     && str_contains($b27bIdx, "'orders/trench_move_choice'") && is_file($root . '/templates/orders/trench_move_choice.php')
     && !str_contains((string)file_get_contents($root . '/src/TrenchCalcEngine.php'), 'function legacyRowMayBe'),
@@ -12422,7 +12425,7 @@ assertTrue(is_array($b27bM1['nested']) && is_array($b27bM1['nested']['needs_choi
     'B27-14c (M1 behaviour): a move inside a caller\'s transaction keeps it open and holds the order row (a second connection times out on FOR UPDATE); outside one it opens and closes its own; nothing written (' . json_encode($b27bM1, JSON_UNESCAPED_UNICODE) . ')');
 
 // B27-14b (review M4 / M3 / L1 of 0f3f2b89, the HTTP route): the choice screen renders («الموجود: … · المخطط الجديد: …»
-// + «منها N صف مدخل يدوي، وN مستبعد من الحساب»), nothing written; «إضافة مسار جديد» with an empty name refused BY THE ROUTE;
+// + «منها N صف مدخل يدوي أو مستبعد من الحساب», one count with no overlap), nothing written; «إضافة مسار جديد» with an empty name refused BY THE ROUTE;
 // an order delivered through wo_versions / wo_financial_lifecycle refused by the route; a drawing with no lengths = «لم
 // تُوجد أطوال», never the choice
 $b27bH = [];

@@ -17,7 +17,7 @@ use MiPro\TrenchCalcEngine;
  * @var string $back
  * @var string $docName the drawing's file name
  * @var bool $showFileName true = the owner / tech roles see the file name, false = the employee sees «المخطط المرفوع» (L5)
- * @var array{existing_rows: int, existing_m: float, new_m: float, manual_rows: int, excluded_rows: int, same_doc_rows: int} $summary
+ * @var array{existing_rows: int, existing_m: float, new_m: float, manual_rows: int, excluded_rows: int, same_doc_rows: int, manual_or_excluded_rows: int} $summary
  */
 $fmtM = static fn(float $v): string => Helpers::formatMeters($v, 2, ',');
 $woNumber = is_array($order) ? (string)($order['wo_number'] ?? $orderId) : (string)$orderId;

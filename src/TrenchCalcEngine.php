@@ -1453,9 +1453,14 @@ final class TrenchCalcEngine
         return self::AUTO_NOTE_PREFIX . ' — مسار: ' . self::cleanRouteNote($routeNote) . ($rest !== '' ? ' — ' . $rest : '');
     }
 
-    /** The route's name as kept: one line, at most ROUTE_NOTE_MAX characters (review L3 of 0f3f2b89). */
+    /**
+     * The route's name as kept: one line, at most ROUTE_NOTE_MAX characters (review L3 of 0f3f2b89), with no square
+     * brackets — a typed «[sketch:doc…]» can never pass for a source tag (autoRowKey / same_doc_rows; re-review LOW 4 of
+     * ea02f058).
+     */
     public static function cleanRouteNote(string $note): string
     {
+        $note = str_replace(['[', ']'], '', $note);
         return trim(Helpers::strSub(trim((string)preg_replace('/\s+/u', ' ', $note)), 0, self::ROUTE_NOTE_MAX));
     }
 
