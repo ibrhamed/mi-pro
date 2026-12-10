@@ -3748,8 +3748,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs the
         // asphalt length, the voltage from the drawing name, never a default «1 MV cable»
         // batch 27 (guide v2 p3 check 1): the drawing reader's saved table of this document splits the surfaces
+        // batch 31 (C): the employee's re-read — each row's cable count only from its segments' marks («3-300LT»), no default
         $suggested = OcrService::trenchRowsFromOcr($ocrRow, (string)($order['wo_type'] ?? ''), 0,
-            OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId));
+            OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId), true);
         // batch 27b (coordinator 2026-12-10, «the user decides»): an order that already has trench rows never takes the
         // drawing's rows on its own — the choice screen first («استبدال» / «إضافة مسار جديد» with the route's name)
         // an order with detailed drawing segments / the owner's table refuses ANY push first — the reasoned refusal as info,

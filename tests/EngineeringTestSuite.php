@@ -14174,4 +14174,98 @@ foreach (glob($b31dTmp . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
 @rmdir($b31dTmp);
 // @@SUITE-B31-D-END
 echo "PASS [Suite B31 D - the table under a scanned sketch is the base]: synthetic table read (two readers, extra + trench = total), unsure cell empty + warning, ±0.5 m / 2 % / «راجع», two OCR readings = one, milling never asphalt, vector path unchanged\n";
-echo "=== ALL 51 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+// -------------------------------------------------------------------------
+// SUITE B31 C: a segment's cable count only from its own mark on the drawing («3-300LT»), never a default, never the
+// extension ÷ the excavation (coordinator's design note §C; the owner's mq-whsource reader contract §2). No mark = 0 and
+// «ليه مفيش بنود» names the segment. A new reading only: rows already written (migrations 072 / 082) keep the old rule.
+// -------------------------------------------------------------------------
+// @@SUITE-B31-C-BEGIN
+$b31cText = "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM 300 SQMM\n25.5AS 3-300LT\n2.5AS 3-300LT 4.0NG\n1-500 12.0CONC\n3.0T 2-300LT 1-500\nSP 19-500\n";
+$b31cSeg = OcrService::segmentCables($b31cText);
+$b31cBy = [];
+foreach ($b31cSeg as $g) {
+    $b31cBy[$g['label']] = [$g['lv'], $g['mv'], $g['mark']];
+}
+$b31cR = OcrService::trenchRowsFromOcr(['extracted_text' => $b31cText, 'original_name' => 'L.T-262000002.pdf'], '802', 0, null, true);
+$b31cRow = [];
+foreach ($b31cR['rows'] as $row) {
+    preg_match('/\((AS|NG|T|I|CONC)\)/u', (string)$row['notes'], $m);
+    $b31cRow[$m[1] ?? '?'] = [(int)$row['lv_cables'], (int)$row['mv_cables'], (string)$row['notes']];
+}
+// C-1: a mark with a count fills its segment: «3-300LT» = 3 LV, «1-500» = 1 MV (before the label), LV + MV on one label = a common trench
+assertTrue($b31cBy['25.5AS'] === [3, 0, '3-300LT'] && $b31cBy['2.5AS'] === [3, 0, '3-300LT'] && $b31cBy['4.0NG'] === [null, null, '']
+    && $b31cBy['12.0CONC'] === [0, 1, '1-500'] && $b31cBy['3.0T'] === [2, 1, '2-300LT 1-500'] && count($b31cSeg) === 5
+    && $b31cRow['AS'][0] === 3 && $b31cRow['AS'][1] === 0 && str_contains($b31cRow['AS'][2], 'منخفض 3 كابل من علامة المقطع «3-300LT»')
+    && $b31cRow['CONC'][0] === 0 && $b31cRow['CONC'][1] === 1 && $b31cRow['T'][0] === 2 && $b31cRow['T'][1] === 1,
+    'B31-C1: the mark on the segment is its count — AS 3 LV (both AS segments «3-300LT»), CONC 1 MV («1-500» before its label), T 2 LV + 1 MV; the table cell «SP 19-500» is no segment\'s mark (' . json_encode([$b31cBy, $b31cRow], JSON_UNESCAPED_UNICODE) . ')');
+// C-2: no mark → 0 cables (never the LV 1–3 band of the old rule, never a figure) and the row names the segment
+$b31cX = OcrService::segmentCables("--- PAGE 1 ---\n8.0AS 3-500LT\n6.0NG 1-300 2-185\n5.0AS\n");
+$b31cMix = OcrService::segmentRowCables([['label' => '9.0AS', 'surface' => 'AS', 'length' => 9.0, 'lv' => 3, 'mv' => 0, 'mark' => '3-300LT', 'conflict' => false],
+    ['label' => '4.0AS', 'surface' => 'AS', 'length' => 4.0, 'lv' => 2, 'mv' => 0, 'mark' => '2-300LT', 'conflict' => false]], 'AS', 13.0);
+assertTrue($b31cRow['NG'][0] === 0 && $b31cRow['NG'][1] === 0 && str_contains($b31cRow['NG'][2], OcrService::SEGMENT_CABLES_MISSING . ' 4.0NG:')
+    && $b31cX[0]['lv'] === null && $b31cX[1]['conflict'] === true && $b31cX[1]['lv'] === null && $b31cX[2]['lv'] === null
+    && $b31cMix[0] === 0 && $b31cMix[1] === 0 && str_contains($b31cMix[2], '9.0AS، 4.0AS') && $b31cR['lv'] === 0 && $b31cR['mv'] === 0,
+    'B31-C2: no mark (4.0NG) = 0 / 0 + «عدد الكابلات للمقطع 4.0NG»; «3-500LT» (LT on an MV size) and two LV marks on one label are not a count; segments of one surface with different marks = 0 and both named (' . json_encode([$b31cRow['NG'], $b31cX, $b31cMix], JSON_UNESCAPED_UNICODE) . ')');
+// C-2b (DB): the rows of a new reading with no mark → the «ليه مفيش بنود» card has a line per segment, plain Arabic
+$b31cDocs = new DocumentRepository($pdo, $root);
+$b31cCat = new CatalogRepository($pdo);
+$b31cBoq = new BoqRepository($pdo);
+$b31cAudit = new AuditLogger($pdo);
+$b31cTrench = new TrenchCalcEngine($pdo, $b31cCat, $b31cBoq);
+$b31cPrep = new BoqPreparationService($pdo, $b31cDocs, new ExcelParserService($pdo, $b31cCat, $b31cBoq), new OcrService($pdo), $b31cTrench, $b31cBoq,
+    new RulesEngine($pdo), $b31cAudit, new SmartSuggestionEngine($pdo, $b31cCat, $b31cBoq, $b31cAudit));
+$b31cWoc = new WorkOrderRepository($pdo);
+$b31cAdmin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$b31cClean = static function () use ($pdo): void {
+    $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number = '2026555640'")->fetchAll(PDO::FETCH_COLUMN));
+    if ($ids !== []) {
+        $in = implode(',', $ids);
+        foreach (['wo_boq_items', 'wo_boq_items_archive', 'wo_trench_rows', 'wo_trench_rows_archive', 'wo_ocr_results', 'wo_documents', 'wo_warnings', 'wo_decisions', 'wo_qty_calc_rows', 'wo_versions', 'wo_financial_lifecycle'] as $t) {
+            $pdo->exec("DELETE FROM {$t} WHERE work_order_id IN ({$in})");
+        }
+        $pdo->exec("DELETE FROM work_orders WHERE id IN ({$in})");
+    }
+};
+$b31cClean();
+$b31cWo = $b31cWoc->create(['wo_number' => '2026555640', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار B31 علامات الكابلات'], $b31cAdmin);
+$b31cNone = OcrService::trenchRowsFromOcr(['extracted_text' => "--- PAGE 1 ---\n500 SQMM 300 SQMM\n25.5AS\n2.5AS\n4.0NG\n", 'original_name' => 'L.T-2026555640.pdf'], '802', 0, null, true);
+$b31cAdd = $b31cTrench->addExtractedRows($b31cWo, $b31cNone['rows'], null);
+$b31cStored = $pdo->query('SELECT lv_cables, mv_cables FROM wo_trench_rows WHERE work_order_id = ' . (int)$b31cWo)->fetchAll(PDO::FETCH_ASSOC);
+$b31cWhy = $b31cPrep->whyEmpty($b31cWo);
+$b31cTexts = array_column($b31cWhy, 'text');
+$b31cReasons = BoqPreparationService::missingSourceReasons([], [], $b31cTrench->listTrenchRows($b31cWo));
+assertTrue($b31cAdd['added'] === 2 && count($b31cStored) === 2 && array_sum(array_map(static fn(array $x): int => (int)$x['lv_cables'] + (int)$x['mv_cables'], $b31cStored)) === 0
+    && ($b31cTexts[0] ?? '') === 'صفوف الحفر من غير عدد كابلات: أدخل العدد في جدول الحفر أو ارفع بيان التمديد'
+    && in_array('عدد الكابلات للمقطع 25.5AS: أدخله في جدول الحفر', $b31cTexts, true) && in_array('عدد الكابلات للمقطع 2.5AS: أدخله في جدول الحفر', $b31cTexts, true)
+    && in_array('عدد الكابلات للمقطع 4.0NG: أدخله في جدول الحفر', $b31cTexts, true)
+    && count(array_filter($b31cWhy, static fn(array $l): bool => $l['link'] === '/orders/' . $b31cWo . '?tab=quantities&edit=1#rn061-excavation-table')) === 4
+    && preg_match('/\b[A-Z]{1,2}-\d{2}\b|segment|missingSources/u', implode(' ', $b31cTexts)) !== 1
+    && array_column($b31cReasons, 'segments', 'key')['cables'] === ['25.5AS', '2.5AS', '4.0NG'],
+    'B31-C2b: a new reading without marks writes 0-cable rows; the card keeps the batch-30 line and adds «عدد الكابلات للمقطع 25.5AS / 2.5AS / 4.0NG» with the excavation table link, no code in the text (' . json_encode([$b31cAdd['added'], $b31cStored, $b31cWhy], JSON_UNESCAPED_UNICODE) . ')');
+$b31cClean();
+// C-3 (grep): no default anywhere on the new reading, no extension ÷ excavation; the old rule only where rows already written are re-derived
+$b31cOcr = (string)file_get_contents($root . '/src/OcrService.php');
+$b31cBody = static function (string $src, string $fn): string {
+    $at = strpos($src, 'public static function ' . $fn . '(');
+    $end = $at === false ? false : strpos($src, "\n    }\n", $at);
+    return $at === false || $end === false ? '' : substr($src, $at, $end - $at);
+};
+$b31cMarkSrc = $b31cBody($b31cOcr, 'segmentCables') . $b31cBody($b31cOcr, 'segmentRowCables');
+$b31cDiv = [];
+foreach (array_merge(glob($root . '/src/*.php') ?: [], [$root . '/public/index.php']) as $f) {
+    if (preg_match_all('/\$\w*(?:ext|tamdeed|extension|cable_m|pull)\w*\s*\/\s*\(?\s*\$\w*(?:exc|dug|trench|length)\w*/i', (string)file_get_contents($f), $dm) > 0) {
+        $b31cDiv[] = basename($f) . ': ' . implode(' | ', $dm[0]);
+    }
+}
+$b31cPrepSrc = (string)file_get_contents($root . '/src/BoqPreparationService.php');
+$b31cIdx = (string)file_get_contents($root . '/public/index.php');
+assertTrue($b31cMarkSrc !== '' && preg_match('/\?\?\s*[1-9]|\?\s*\$\w+\s*:\s*[1-9]|=>\s*[1-9]\b|max\(\s*1\b/', $b31cMarkSrc) !== 1 && $b31cDiv === []
+    && preg_match('/trenchRowsFromOcr\(\$ocrRow,[^;]*readerLengthTable\([^;]*\), true\);/s', $b31cPrepSrc) === 1
+    && preg_match('/trenchRowsFromOcr\(\$ocrRow,[^;]*readerLengthTable\([^;]*\), true\);/s', $b31cIdx) === 1
+    && preg_match('/trenchRowsFromOcr\([^;]*,\s*true\)/', (string)file_get_contents($root . '/database/migrations/072_phase1_engine_rederive.php')
+        . (string)file_get_contents($root . '/database/migrations/082_batch27_guide_v2.php')) !== 1
+    && OcrService::trenchRowsFromOcr(['extracted_text' => "--- PAGE 1 ---\n25.5AS\n", 'original_name' => 'L.T-1.pdf'], '802')['rows'][0]['lv_cables'] === 1,
+    'B31-C3: segmentCables / segmentRowCables hold no default count; no extension ÷ excavation in src or the routes; buildBoq and «نقل أطوال المخطط» read the marks; 072 re-derives written rows by the old rule (unchanged: L.T = the LV 1–3 band) (' . json_encode($b31cDiv, JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B31-C-END
+echo "PASS [Suite B31 C - cable count per segment from its mark only]: «3-300LT» fills its segment, no mark = 0 + «عدد الكابلات للمقطع X», no default, no extension ÷ excavation, written rows untouched\n";
+echo "=== ALL 53 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

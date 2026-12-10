@@ -242,9 +242,11 @@ final class BoqPreparationService
     /**
      * missingSources with the key of each reason (batch 30, «ليه مفيش بنود»): sketch (no sketch lengths and no trench
      * row), materials (neither UDS «الكمية الفعلية» nor a warehouse «المستخدم بالموقع»), uds / store (one of them missing),
-     * cables (a counted trench row with no LV / MV cable — TrenchCalcEngine::accumulate makes no line of it).
+     * cables (a counted trench row with no LV / MV cable — TrenchCalcEngine::accumulate makes no line of it; batch 31 C:
+     * `segments` = the segments those rows name — «عدد الكابلات للمقطع X» written by OcrService::segmentRowCables, else
+     * the row's own from → to — for the «ليه مفيش بنود» card).
      *
-     * @return list<array{key:string, text:string}>
+     * @return list<array{key:string, text:string, segments?:list<string>}>
      */
     public static function missingSourceReasons(array $ocrResults, array $materials, array $trenchRows, int $sapMovements = 0): array
     {
@@ -277,11 +279,22 @@ final class BoqPreparationService
         } elseif (!$hasStore) {
             $out[] = ['key' => 'store', 'text' => 'بيان المستودع (المستخدم بالموقع)'];
         }
+        $noCable = false;
+        $segments = [];
         foreach ($trenchRows as $tr) {
             if ((int)($tr['lv_cables'] ?? 0) === 0 && (int)($tr['mv_cables'] ?? 0) === 0 && empty($tr['calc_excluded'])) {
-                $out[] = ['key' => 'cables', 'text' => 'جهد / عدد الكابلات في الحفر (سؤال للموقع)'];
-                break;
+                $noCable = true;
+                if (preg_match('/' . OcrService::SEGMENT_CABLES_MISSING . ' ([^:—]+):/u', (string)($tr['notes'] ?? ''), $sm) === 1) {
+                    foreach (preg_split('/،\s*/u', trim($sm[1], " \t…")) ?: [] as $seg) {
+                        $segments[] = trim($seg);
+                    }
+                } elseif (trim((string)($tr['from_ref'] ?? '')) !== '' && trim((string)($tr['to_ref'] ?? '')) !== '') {
+                    $segments[] = trim((string)$tr['from_ref']) . ' – ' . trim((string)$tr['to_ref']);
+                }
             }
+        }
+        if ($noCable) {
+            $out[] = ['key' => 'cables', 'text' => 'جهد / عدد الكابلات في الحفر (سؤال للموقع)', 'segments' => array_values(array_unique(array_filter($segments, static fn(string $x): bool => $x !== '')))];
         }
         return $out;
     }
@@ -303,13 +316,21 @@ final class BoqPreparationService
         }
         $sapCount = $this->pdo->prepare('SELECT COUNT(*) FROM sap_movements WHERE wo_number = (SELECT wo_number FROM work_orders WHERE id = :id)');
         $sapCount->execute([':id' => $orderId]);
-        $keys = array_column(self::missingSourceReasons($this->ocrService->listByOrder($orderId), $this->excelParser->listMaterials($orderId),
-            $this->trenchCalc->listTrenchRows($orderId), (int)$sapCount->fetchColumn()), 'text', 'key');
+        $reasons = self::missingSourceReasons($this->ocrService->listByOrder($orderId), $this->excelParser->listMaterials($orderId),
+            $this->trenchCalc->listTrenchRows($orderId), (int)$sapCount->fetchColumn());
+        $keys = array_column($reasons, 'text', 'key');
         $base = '/orders/' . $orderId;
         $lines = [];
         if (isset($keys['cables'])) {
             $lines[] = ['text' => 'صفوف الحفر من غير عدد كابلات: أدخل العدد في جدول الحفر أو ارفع بيان التمديد',
                 'link' => $base . '?tab=quantities&edit=1#rn061-excavation-table', 'link_label' => 'افتح جدول الحفر', 'tech' => 'missingSources: cables'];
+            // batch 31 (C): a line per segment with no cable mark on the drawing — never a default count; entered there
+            foreach ($reasons as $rs) {
+                foreach ($rs['key'] === 'cables' ? array_slice($rs['segments'] ?? [], 0, 12) : [] as $seg) {
+                    $lines[] = ['text' => OcrService::SEGMENT_CABLES_MISSING . ' ' . $seg . ': أدخله في جدول الحفر',
+                        'link' => $base . '?tab=quantities&edit=1#rn061-excavation-table', 'link_label' => 'افتح جدول الحفر', 'tech' => 'missingSources: cables segment'];
+                }
+            }
         }
         if (isset($keys['sketch'])) {
             $lines[] = ['text' => 'مفيش كروكي فيه أطوال الحفر: ارفع الكروكي', 'link' => $base . '?tab=documents', 'link_label' => 'افتح المستندات',
@@ -416,8 +437,9 @@ final class BoqPreparationService
             foreach ($ocrResults as $ocrRow) {
                 // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs
                 // the asphalt length, the voltage from the drawing name (L.T / H.T), never a default «1 MV cable»
+                // batch 31 (C): a new reading — each row's cable count only from its segments' marks («3-300LT»), no default
                 $suggT = OcrService::trenchRowsFromOcr($ocrRow, (string)($orderRow['wo_type'] ?? ''), 0,
-                    OcrService::readerLengthTable($readerResult, (int)($ocrRow['document_id'] ?? 0)));
+                    OcrService::readerLengthTable($readerResult, (int)($ocrRow['document_id'] ?? 0)), true);
                 if ($suggT['rows'] !== []) {
                     // P0-1: idempotent + plausibility-checked insert (no duplicate sketch rows, no lengths longer than the cable pulled)
                     $ext = $this->trenchCalc->addExtractedRows($workOrderId, $suggT['rows'], isset($ocrRow['document_id']) ? (int)$ocrRow['document_id'] : null);

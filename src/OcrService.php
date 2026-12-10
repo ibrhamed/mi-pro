@@ -2318,11 +2318,18 @@ final class OcrService
      * Batch 27: `$lengthTable` = the drawing reader's table of this same document (readerLengthTable) — its per-surface
      * cells split the surfaces when its total equals the marks (suggestTrenchRows, guide v2 p3 check 1); null = as before.
      *
+     * Batch 31 (C, coordinator's design note docs/design_A2_C_D_exit_test_2026-12-11.md §C): `$segmentMarks` = true on a
+     * NEW reading of the sketch (an upload / a re-split building the BOQ — BoqPreparationService::buildBoq — and the
+     * employee's «نقل أطوال المخطط» — route ocr-to-trench): a row's cable count comes ONLY from the cable marks of its
+     * segments (segmentCables, «3-300LT»), never a default, never the extension divided by the excavation; no mark = 0
+     * cables and the row names its segments («عدد الكابلات للمقطع X»). false (the default) = the rule as it was (the
+     * re-derive of rows already written, migrations 072 / 082: existing trench rows are never rewritten by batch 31).
+     *
      * @param array<string, mixed> $ocrRow a wo_ocr_results row (+ original_name from listByOrder)
      * @param array<string, mixed>|null $lengthTable network_summary.length_table of the drawing reader, same document
      * @return array{rows:array<int,array<string,mixed>>, sp_count:int, lv:int, mv:int, cable_note:string, voltage:?string, voltage_evidence:string, table_asphalt:?float, table_split:bool}
      */
-    public static function trenchRowsFromOcr(array $ocrRow, string $woType, int $cables = 0, ?array $lengthTable = null): array
+    public static function trenchRowsFromOcr(array $ocrRow, string $woType, int $cables = 0, ?array $lengthTable = null, bool $segmentMarks = false): array
     {
         $text = (string)($ocrRow['extracted_text'] ?? '');
         $norm = strtr($text, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
@@ -2332,7 +2339,8 @@ final class OcrService
         // batch 31 (D): no drawing-reader table (a vector drawing's) → the table printed under a SCANNED sketch, when the page
         // reading carries it (scripts/asbuilt_table.py), is the base of the rows (guide v2 p1); the vector path is unchanged
         $scan = $lengthTable === null && trim($text) !== '' ? self::scannedLengthTable($text) : null;
-        $res = self::suggestTrenchRows($items, $volt['voltage'], $cables, $table, $volt['evidence'], self::tableSurfaceCells($lengthTable), $scan);
+        $segments = $segmentMarks ? (trim($text) !== '' ? self::segmentCables($norm) : []) : null;
+        $res = self::suggestTrenchRows($items, $volt['voltage'], $cables, $table, $volt['evidence'], self::tableSurfaceCells($lengthTable), $scan, $segments);
         return $res + ['voltage' => $volt['voltage'], 'voltage_evidence' => $volt['evidence'], 'table_asphalt' => $table, 'scanned_table' => $scan];
     }
 
@@ -2370,12 +2378,16 @@ final class OcrService
      * conflict: HORUS (DrawingSummaryCheck) reads the table for comparison only; the guide v2 (the owner's newer document)
      * says base — the guide wins. A vector drawing's table (`$tableCells`) keeps the batch-27 split rule as it was.
      *
+     * Batch 31 (C): `$segments` (segmentCables) given = the cable count of each row from its segments' marks only
+     * (segmentRowCables); `$voltage` / `$cables` and the LV 1–3 band of review L2 are then not used. null = as before.
+     *
      * @param array<int, array<string, mixed>> $items
      * @param array{cells: array<string, float>, dug: float, cp: float}|null $tableCells
      * @param array<string, mixed>|null $baseTable scannedLengthTable
+     * @param list<array<string, mixed>>|null $segments segmentCables
      * @return array{rows:array<int,array<string,mixed>>,sp_count:int,lv:int,mv:int,cable_note:string,table_split:bool,table_base:?array}
      */
-    public static function suggestTrenchRows(array $items, ?string $voltage = null, int $cables = 0, ?float $tableAsphalt = null, string $voltageEvidence = '', ?array $tableCells = null, ?array $baseTable = null): array
+    public static function suggestTrenchRows(array $items, ?string $voltage = null, int $cables = 0, ?float $tableAsphalt = null, string $voltageEvidence = '', ?array $tableCells = null, ?array $baseTable = null, ?array $segments = null): array
     {
         $domWidth = 0.0;
         $spCount = 0;
@@ -2394,7 +2406,9 @@ final class OcrService
         $lv = 0;
         $mv = 0;
         $ev = $voltageEvidence !== '' ? ' (' . $voltageEvidence . ')' : '';
-        if ($voltage === 'LV') {
+        if ($segments !== null) {
+            $cableNote = ''; // batch 31 (C): per row, from its segments' marks (segmentRowCables)
+        } elseif ($voltage === 'LV') {
             // review L2 (documented, not changed): an LV row with no count keeps lv_cables = 1 standing for the 1–3 band —
             // 1, 2 or 3 cables give the same excavation item and the same 0.40 m width (TrenchCalcEngine::lvWidth); with 0
             // the engine counts the row in nothing (TrenchCalcEngine::accumulate), so the LV excavation the drawing shows
@@ -2431,6 +2445,7 @@ final class OcrService
             }
             $protWidth = $fields['protected_width'];
             $widthNote = $protWidth > 0 ? " · عرض مصان {$protWidth}م" : '';
+            [$rowLv, $rowMv, $rowCableNote] = $segments !== null ? self::segmentRowCables($segments, $surf, $len) : [$lv, $mv, $cableNote];
             // review M-C: an AS segment with no width mark and no class note = class pending (no milling, blocker D-18)
             $classMark = '';
             if ($surf === 'AS' && $protWidth <= 0) {
@@ -2441,22 +2456,159 @@ final class OcrService
             $rows[] = [
                 'street_layer'    => $fields['street_layer'],
                 'soil_type'       => $fields['soil_type'],
-                'lv_cables'       => $lv,
-                'mv_cables'       => $mv,
+                'lv_cables'       => $rowLv,
+                'mv_cables'       => $rowMv,
                 'length_m'        => $len,
                 'protected_width' => $protWidth,
                 'use_paver'       => $fields['use_paver'],
                 'tile_width'      => $fields['tile_width'],
                 'tile_type'       => $fields['tile_type'],
                 // batch 27: a table split note goes first (it must survive the 260-character cut: 072 reads its mark)
-                'notes'           => Helpers::strSub($governed !== null
+                // batch 31 (C): with segment marks the cable note goes right after the surface (the segment names must survive
+                // the cut: BoqPreparationService::missingSourceReasons reads «عدد الكابلات للمقطع X» from it)
+                'notes'           => Helpers::strSub($segments !== null
+                    ? "مستخرج آلياً من الكروكي ({$surf}){$classMark} — {$rowCableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية"
+                    : ($governed !== null
                     ? "مستخرج آلياً من الكروكي ({$surf}){$classMark}{$tableNote} — {$cableNote}{$widthNote} — يرجى المراجعة البشرية"
-                    : "مستخرج آلياً من الكروكي ({$surf}){$classMark} — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية", 0, 260),
+                    : "مستخرج آلياً من الكروكي ({$surf}){$classMark} — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية"), 0, 260),
             ];
         }
 
+        if ($segments !== null) { // one count for the whole drawing only when every row has the same one
+            $pairs = array_unique(array_map(static fn(array $r): string => $r['lv_cables'] . '/' . $r['mv_cables'], $rows));
+            [$lv, $mv] = count($pairs) === 1 ? array_map('intval', explode('/', (string)reset($pairs))) : [0, 0];
+            $cableNote = implode(' · ', array_unique(array_map(static fn(array $r): string => (string)preg_replace('/^مستخرج آلياً من الكروكي \([A-Z]+\)[^—]*— ([^—]+).*$/u', '$1', (string)$r['notes']), $rows)));
+            $cableNote = trim((string)preg_replace('/\s+·/u', ' ·', $cableNote));
+        }
         return ['rows' => $rows, 'sp_count' => $spCount, 'lv' => $lv, 'mv' => $mv, 'cable_note' => $cableNote, 'table_split' => $split !== null,
             'table_base' => $baseCmp];
+    }
+
+    /** Batch 31 (C): mq-whsource engine/network.py SIZE_OF — the catalogue cable sizes and their voltage (500 = MV). */
+    public const SEGMENT_CABLE_SIZES = ['500' => 'MV', '300' => 'LV', '185' => 'LV', '70' => 'LV'];
+
+    /** Batch 31 (C): the words that name a segment without a cable count (BoqPreparationService::missingSourceReasons reads them). */
+    public const SEGMENT_CABLES_MISSING = 'عدد الكابلات للمقطع';
+
+    /**
+     * Batch 31 (C, design note §C; the owner's mq-whsource reader contract §2: the reader never sends a cable count it
+     * inferred — that is the engineer's decision): the segments of a sketch text (its length labels, sketchLabels, on the
+     * sketch pages, labels the OCR bent read the one way — normalizeSketchLabels) with the cable mark written ON the
+     * segment: a count and a size «3-300LT» / «2-500» / «1×185» (+ LT / HT / SQMM) right after the label on the same line,
+     * or right before it when it does not follow another label. lv / mv = the counts of the marks by the size's voltage
+     * (SEGMENT_CABLE_SIZES); null / null = the segment carries no mark. Never a default, never the extension ÷ the
+     * excavation. Not a segment mark: the SP cell of the drawing's table «SP 19-500» (sketchJoints), a mark whose LT / HT
+     * contradicts its size, two marks of one voltage on one label (conflict — the count is not known).
+     *
+     * @return list<array{label:string, surface:string, length:float, lv:?int, mv:?int, mark:string, conflict:bool}>
+     */
+    public static function segmentCables(string $norm): array
+    {
+        $sketch = self::normalizeSketchLabels(self::sketchPagesText($norm))['text'];
+        // between a label and its mark: separators, or the other marks of the same segment («3.0T 2-300LT 1-500»)
+        $sep = '/^(?:[\s|,;:\/()\-–]|\d{1,2}\s*[-–xX×*]\s*(?:500|300|185|70)(?:\s*(?:LT|HT|L\.T|H\.T|SQMM))?)*$/iu';
+        $out = [];
+        foreach (preg_split('/\R/u', $sketch) ?: [] as $line) {
+            if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $line, $lm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
+                continue;
+            }
+            $labels = [];
+            foreach ($lm as $l) {
+                $len = (float)$l[1][0];
+                if ($len > 0 && $len < 5000) {
+                    $labels[] = ['start' => $l[0][1], 'end' => $l[0][1] + strlen($l[0][0]), 'label' => trim($l[0][0]), 'surface' => strtoupper($l[2][0]),
+                        'length' => $len, 'marks' => []];
+                }
+            }
+            if ($labels === []) {
+                continue;
+            }
+            preg_match_all('/(?<![A-Za-z0-9.\/])(\d{1,2})\s*[-–xX×*]\s*(500|300|185|70)(?:\s*(LT|HT|L\.T|H\.T|SQMM))?(?![A-Za-z0-9.\/])/iu', $line, $mm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+            foreach ($mm as $mk) {
+                [$tok, $at] = $mk[0];
+                $count = (int)$mk[1][0];
+                $volt = self::SEGMENT_CABLE_SIZES[$mk[2][0]];
+                $suffix = strtoupper(str_replace('.', '', (string)($mk[3][0] ?? '')));
+                if ($count < 1 || preg_match('/\bSP(?:\s*\d{1,3}\s*[-–]\s*\d{2,3})*\s*$/i', substr($line, 0, $at)) === 1
+                    || ($suffix === 'LT' && $volt !== 'LV') || ($suffix === 'HT' && $volt !== 'MV')) {
+                    continue; // the table's SP cell, or a voltage the mark contradicts: not a segment's count
+                }
+                $prev = null;
+                $next = null;
+                foreach ($labels as $i => $lb) {
+                    if ($lb['end'] <= $at) {
+                        $prev = $i;
+                    } elseif ($next === null && $lb['start'] >= $at + strlen($tok)) {
+                        $next = $i;
+                    }
+                }
+                $own = null;
+                if ($prev !== null && preg_match($sep, substr($line, $labels[$prev]['end'], $at - $labels[$prev]['end'])) === 1) {
+                    $own = $prev;
+                } elseif ($next !== null && preg_match($sep, substr($line, $at + strlen($tok), $labels[$next]['start'] - $at - strlen($tok))) === 1) {
+                    $own = $next;
+                }
+                if ($own !== null) {
+                    $labels[$own]['marks'][] = [$volt, $count, trim($tok)];
+                }
+            }
+            foreach ($labels as $lb) {
+                $lv = null;
+                $mv = null;
+                $conflict = false;
+                foreach ($lb['marks'] as [$volt, $count]) {
+                    if ($volt === 'LV') {
+                        $conflict = $conflict || $lv !== null;
+                        $lv = $count;
+                    } else {
+                        $conflict = $conflict || $mv !== null;
+                        $mv = $count;
+                    }
+                }
+                if ($lb['marks'] !== [] && !$conflict) {
+                    $lv ??= 0;
+                    $mv ??= 0;
+                }
+                $out[] = ['label' => $lb['label'], 'surface' => $lb['surface'], 'length' => $lb['length'], 'lv' => $conflict ? null : $lv,
+                    'mv' => $conflict ? null : $mv, 'mark' => implode(' ', array_column($lb['marks'], 2)), 'conflict' => $conflict];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Batch 31 (C): the cable count of one trench row from the marks of its surface's segments (segmentCables): every
+     * segment marked with the same count = that count; otherwise 0 / 0 and the note names the segments without a count
+     * («عدد الكابلات للمقطع X»; a surface with no label = its surface and length) — entered from the excavation table.
+     *
+     * @param list<array<string, mixed>> $segments segmentCables
+     * @return array{0:int, 1:int, 2:string} [lv_cables, mv_cables, note]
+     */
+    public static function segmentRowCables(array $segments, string $surface, float $length): array
+    {
+        $own = array_values(array_filter($segments, static fn(array $g): bool => $g['surface'] === $surface));
+        $pairs = [];
+        $unmarked = [];
+        foreach ($own as $g) {
+            if ($g['lv'] === null || $g['mv'] === null || (int)$g['lv'] + (int)$g['mv'] === 0) {
+                $unmarked[] = $g['label'];
+            } else {
+                $pairs[$g['lv'] . '/' . $g['mv']][] = $g['mark'];
+            }
+        }
+        if ($own !== [] && $unmarked === [] && count($pairs) === 1) {
+            [$lv, $mv] = array_map('intval', explode('/', (string)array_key_first($pairs)));
+            $marks = array_values(array_unique(reset($pairs)));
+            $what = trim(($lv > 0 ? "منخفض {$lv} كابل " : '') . ($mv > 0 ? "متوسط {$mv} كابل" : ''));
+            return [$lv, $mv, $what . ' من علامة المقطع «' . implode('»، «', array_slice($marks, 0, 3)) . '»'];
+        }
+        // part of the segments marked (one count) = the unmarked ones named; marks that differ = every segment named
+        $surfName = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'I' => 'انترلوك', 'CER' => 'سيراميك', 'CONC' => 'صبة'][$surface] ?? $surface;
+        $names = $own === [] ? [$surfName . ' ' . self::fmtLen($length) . 'م'] : (count($pairs) <= 1 ? $unmarked : array_column($own, 'label'));
+        $names = array_values(array_unique($names));
+        $list = implode('، ', array_slice($names, 0, 6)) . (count($names) > 6 ? '…' : '');
+        $why = count($pairs) > 1 ? 'العلامات مش واحدة على كل مقاطع السطح' : 'مش مكتوب على الرسم';
+        return [0, 0, self::SEGMENT_CABLES_MISSING . ' ' . $list . ': ' . $why . '، أدخله في جدول الحفر'];
     }
 
     /**
