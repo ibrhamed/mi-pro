@@ -954,6 +954,54 @@ final class SmartSuggestionEngine
     public const SO_SP = 'نقط SP على الكروكي مش عدد وصلات مؤكد — كام وصلة اتعملت؟ (سؤال للموقع)';
     public const SO_CROSSING = 'مواسير العبور من ملصقات NXmP على الكروكي — أكّد عدد المواسير وطولها من الموقع';
     public const SO_PERMITS = 'تصاريح بلدي المقروءة مش بالضرورة تصاريح عمل SEC اتقفلت — أكّد (Q-01)';
+    public const SO_SLD = 'بند الصندوق من خانات صندوق الـ S.L.D على الرسم — أكّد نوع الصندوق وعدد العدادات من الموقع';
+
+    /**
+     * Batch 27 (owner's guide v2 p2 §2 «أكواد صناديق S.L.D»): the meter-box item of ONE box drawn on the S.L.D — four
+     * cells → 501010005; four cells holding three meters → 501010004; a CT meter → 501010002; the mark × = a new box (the
+     * item), the arrow = an existing box (no supply item). Any other box (1 / 2 cells — the guide gives no code) → null,
+     * never guessed. Pure; the input is one «SLD_BOX:» item (sldBoxFromContext).
+     *
+     * @param array{cells:int, meters:?int, ct:bool, mark:string} $box mark = 'new' (×) / 'existing' (arrow) / '' (not read)
+     * @return array{code:string, why:string}|null
+     */
+    public static function sldBoxItem(array $box): ?array
+    {
+        if (($box['mark'] ?? '') !== 'new') {
+            return null; // an existing box (arrow) or a mark not read: no supply item
+        }
+        if (!empty($box['ct'])) {
+            return ['code' => '501010002', 'why' => 'عداد CT'];
+        }
+        if ((int)($box['cells'] ?? 0) === 4) {
+            return ($box['meters'] ?? null) === 3 ? ['code' => '501010004', 'why' => 'أربع خانات فيها 3 عدادات'] : ['code' => '501010005', 'why' => 'أربع خانات'];
+        }
+        return null;
+    }
+
+    /**
+     * Batch 27: one S.L.D box as an OCR / reader item gives it — context «SLD_BOX: cells=4 meters=3 ct=0 mark=new
+     * ref=<the drawing cell>» (meters / ct / ref optional). null = not such an item.
+     *
+     * @return array{cells:int, meters:?int, ct:bool, mark:string, ref:string}|null
+     */
+    public static function sldBoxFromContext(string $ctx): ?array
+    {
+        if (preg_match('/^SLD_BOX:\s*(.*)$/u', $ctx, $m) !== 1) {
+            return null;
+        }
+        $kv = [];
+        foreach (preg_split('/\s+(?=[a-z]+=)/u', trim($m[1])) ?: [] as $pair) {
+            if (preg_match('/^([a-z]+)=(.*)$/u', $pair, $pm) === 1) {
+                $kv[$pm[1]] = trim($pm[2]);
+            }
+        }
+        if (!isset($kv['cells']) || !ctype_digit($kv['cells'])) {
+            return null;
+        }
+        return ['cells' => (int)$kv['cells'], 'meters' => isset($kv['meters']) && ctype_digit($kv['meters']) ? (int)$kv['meters'] : null,
+            'ct' => ($kv['ct'] ?? '0') === '1', 'mark' => in_array($kv['mark'] ?? '', ['new', 'existing'], true) ? $kv['mark'] : '', 'ref' => (string)($kv['ref'] ?? '')];
+    }
 
     /** The suggestion category of a line billed from the package material list (kept short: source_ref is VARCHAR(180)). */
     public const ASBUILT_CATEGORY = 'المنفذ من قائمة مواد الحزمة (ADR-154)';
@@ -1886,6 +1934,9 @@ final class SmartSuggestionEngine
         // -----------------------------------------------------------------
         $spFromOcr = 0;
         $crossingPipeM = 0.0;
+        $sldBoxes = [];
+        $sldPerDoc = [];
+        $sldDocRow = [];
         $labCertItems = [];
         $labCertVisual = [];
         foreach ($ocrResults as $o) {
@@ -1912,7 +1963,30 @@ final class SmartSuggestionEngine
                 }
                 // «PERMITS: unique=» (the Balady excavation permits read from the documents): read, never counted — batch 20,
                 // owner 2026-12-10 «permits-out-of-scope» (P2 removed from the calculation, docs/CONFLICTS_LEDGER.md L-09)
+                // batch 27 (guide v2 p2 §2): an S.L.D box item — its code by sldBoxItem, its source = the drawing cell
+                // (the newest reading of each document only; ocrResults come newest first)
+                $sldBox = self::sldBoxFromContext($ctx);
+                $sldItem = $sldBox !== null ? self::sldBoxItem($sldBox) : null;
+                $sldDoc = (int)($o['document_id'] ?? 0);
+                if ($sldItem !== null && ($sldDocRow[$sldDoc] ??= (int)($o['id'] ?? 0)) === (int)($o['id'] ?? 0)) {
+                    $sldPerDoc[$sldDoc][$sldItem['code']]['n'] = ($sldPerDoc[$sldDoc][$sldItem['code']]['n'] ?? 0) + 1;
+                    $sldPerDoc[$sldDoc][$sldItem['code']]['src'][] = 'المستند ' . $sldDoc . ($sldBox['ref'] !== '' ? ' ' . $sldBox['ref'] : '') . ': ' . $sldItem['why'] . ' + علامة × (جديد)';
+                }
             }
+        }
+        // two documents of the order (two versions of one S.L.D) are never added up: per code, the document with the most boxes
+        foreach ($sldPerDoc as $perCode) {
+            foreach ($perCode as $sldCode => $sb) {
+                if ($sb['n'] > ($sldBoxes[$sldCode]['n'] ?? 0)) {
+                    $sldBoxes[$sldCode] = $sb;
+                }
+            }
+        }
+        // batch 27 (S-14, guide v2 p2 §2): the S.L.D meter boxes — a suggestion only (tier C, a person applies it by a
+        // click, auto-prepare never stages it), quantity = the boxes drawn, source = each box's cell on the drawing
+        foreach ($sldBoxes as $sldCode => $sb) {
+            $addCandidate((string)$sldCode, (float)$sb['n'], 'صناديق العدادات من S.L.D (S-14 · دليل v2 ص2 §2)', 'صندوق جديد على الـ S.L.D — ' . implode(' · ', $sb['src']), 'ocr', 'S-14', 'C', '?tab=documents',
+                [], false, self::SO_SLD);
         }
         if ($spFromOcr > 0) {
             if (!$asbuiltList['found']) {

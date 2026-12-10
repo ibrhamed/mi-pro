@@ -707,6 +707,66 @@ final class OcrService
         return ['dug' => null, 'dug_text' => null];
     }
 
+    /** Batch 27: the note of a trench row whose surface / length the drawing's own table split (owner's guide v2 p3, check 1). */
+    public const TABLE_SPLIT_MARK = 'تقسيم سطح من جدول المخطط (دليل v2 ص3 ضابط 1)';
+    /** Batch 27: the guide v2 p2 §3 tolerance between the drawing's marks and its table (m). */
+    public const TABLE_MARKS_TOLERANCE_M = 0.5;
+    /** The dug surfaces of the drawing table (drawing reader DUG_SURFACES); CP (pulled in a duct) and curbs are not dug. */
+    public const TABLE_DUG_SURFACES = ['AS', 'NG', 'T', 'CER', 'CONC'];
+
+    /**
+     * Batch 27 (owner's guide v2 p1 «القاعدة الذهبية» + p3 «ضوابط تدقيق ميدانية» 1): the per-surface cells of the drawing's
+     * own table «حفرية» as the drawing reader read them (tools/drawing_reader/read_drawing.py parse_length_table →
+     * network_summary.length_table.excavation: AS أسفلت / NG ترابي / T بلاط / CER سيراميك / CONC صبة, CP سحب = not dug).
+     * A blank cell = 0 of that surface. null = no table, or a dug cell the reader could not read («unclear» / an unknown
+     * column): never guessed — the caller keeps its current reading.
+     *
+     * @param array<string, mixed>|null $lengthTable network_summary.length_table of one drawing
+     * @return array{cells: array<string, float>, dug: float, cp: float}|null
+     */
+    public static function tableSurfaceCells(?array $lengthTable): ?array
+    {
+        if (!is_array($lengthTable) || !is_array($lengthTable['excavation'] ?? null)) {
+            return null;
+        }
+        $cells = [];
+        $cp = 0.0;
+        foreach ($lengthTable['excavation'] as $c) {
+            $surf = (string)($c['surface'] ?? '');
+            $status = (string)($c['status'] ?? '');
+            if ($surf === 'UNKNOWN' || (in_array($surf, self::TABLE_DUG_SURFACES, true) && $status !== 'ok' && $status !== 'blank')) {
+                return null;
+            }
+            $v = $status === 'ok' && is_numeric($c['value'] ?? null) ? (float)$c['value'] : 0.0;
+            if ($surf === 'CP') {
+                $cp += $v;
+            } elseif (in_array($surf, self::TABLE_DUG_SURFACES, true) && $v > 0) {
+                $cells[$surf] = ($cells[$surf] ?? 0.0) + $v;
+            }
+        }
+        $dug = array_sum($cells);
+        if ($dug <= 0 || !is_numeric($lengthTable['excavation_dug_m'] ?? null) || abs((float)$lengthTable['excavation_dug_m'] - $dug) > 0.005) {
+            return null;
+        }
+        return ['cells' => $cells, 'dug' => round($dug, 3), 'cp' => round($cp, 3)];
+    }
+
+    /**
+     * Batch 27: the length table of a saved drawing-reader result (DrawingReader::latest) — only when that result was read
+     * from this very document (mipro.document_id), else null (another drawing's table never governs this one).
+     *
+     * @param array<string, mixed>|null $readerResult
+     * @return array<string, mixed>|null
+     */
+    public static function readerLengthTable(?array $readerResult, int $documentId): ?array
+    {
+        if (!is_array($readerResult) || $documentId <= 0 || (int)($readerResult['mipro']['document_id'] ?? 0) !== $documentId) {
+            return null;
+        }
+        $t = $readerResult['network_summary']['length_table'] ?? null;
+        return is_array($t) ? $t : null;
+    }
+
     /**
      * Arabic as plain letters: presentation forms («ﺣﻔﺮﻳﺔ») → letters (NFKC when intl is there), tatweel and the stretch
      * glyph «ѧ» of the SEC template font and control characters removed («ةѧѧѧحفري» → «ةحفري»; the PDF text of
@@ -1932,18 +1992,21 @@ final class OcrService
      * stored items JSON is used only when there is no text), the drawing's own table «حفرية X م» governs the asphalt
      * length (sketchTable), and the voltage comes from the drawing name (drawingVoltage). `$cables` = a cable count
      * given by a source (a person / the owner's BOQ), 0 = none.
+     * Batch 27: `$lengthTable` = the drawing reader's table of this same document (readerLengthTable) — its per-surface
+     * cells split the surfaces when its total equals the marks (suggestTrenchRows, guide v2 p3 check 1); null = as before.
      *
      * @param array<string, mixed> $ocrRow a wo_ocr_results row (+ original_name from listByOrder)
-     * @return array{rows:array<int,array<string,mixed>>, sp_count:int, lv:int, mv:int, cable_note:string, voltage:?string, voltage_evidence:string, table_asphalt:?float}
+     * @param array<string, mixed>|null $lengthTable network_summary.length_table of the drawing reader, same document
+     * @return array{rows:array<int,array<string,mixed>>, sp_count:int, lv:int, mv:int, cable_note:string, voltage:?string, voltage_evidence:string, table_asphalt:?float, table_split:bool}
      */
-    public static function trenchRowsFromOcr(array $ocrRow, string $woType, int $cables = 0): array
+    public static function trenchRowsFromOcr(array $ocrRow, string $woType, int $cables = 0, ?array $lengthTable = null): array
     {
         $text = (string)($ocrRow['extracted_text'] ?? '');
         $norm = strtr($text, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
         $items = trim($text) !== '' ? self::sketchItems($norm) : (json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: []);
         $table = trim($text) !== '' ? self::sketchTable($text)['dug'] : null;
         $volt = self::drawingVoltage((string)($ocrRow['original_name'] ?? ''), $text, $woType);
-        $res = self::suggestTrenchRows($items, $volt['voltage'], $cables, $table, $volt['evidence']);
+        $res = self::suggestTrenchRows($items, $volt['voltage'], $cables, $table, $volt['evidence'], self::tableSurfaceCells($lengthTable));
         return $res + ['voltage' => $volt['voltage'], 'voltage_evidence' => $volt['evidence'], 'table_asphalt' => $table];
     }
 
@@ -1964,11 +2027,19 @@ final class OcrService
      * 1055+417+13+240+233+672 = 2,630 + the 8.5 m joint pit, earth 132+9.5 = 141.5, tiles 23+19 = 42; total excavation
      * 2,813.5 ≠ 2,638.5); on 9 LV drawings (#44 #47 #53 #54 #57 #61 #63 …) the cell equals Σ AS labels exactly and the
      * next cells equal Σ T / Σ NG. So it governs the AS row only; the NG / T / I / CONC rows keep their own labels.
+     * Batch 27 (owner's guide v2 p3 «ضوابط تدقيق ميدانية» 1, 262027502): with the table's per-surface cells (`$tableCells`,
+     * tableSurfaceCells) whose dug total equals the dug marks' total within ±0.5 m (guide p2 §3), the difference between
+     * a surface's marks and its cell is a SURFACE SPLIT, not a length error: the table governs every dug surface — one row
+     * per non-blank cell with the cell's length, each surface by its own items (AS asphalt, NG earth, T / CER tiles, CONC
+     * earth excavation + 301010308 + 306020009 — TrenchCalcEngine::accumulate); a surface with marks and a blank cell has
+     * no row (#46: marks 3.5AS + 31.0AS + 0.5AS = 35 vs table أسفلت 32 + صبة 3 = 35 → AS 32 + CONC 3, never 35 asphalt).
+     * Totals that differ, an unread cell, or a T cell over both T and I marks (which tile is unknown) = as before.
      *
      * @param array<int, array<string, mixed>> $items
-     * @return array{rows:array<int,array<string,mixed>>,sp_count:int,lv:int,mv:int,cable_note:string}
+     * @param array{cells: array<string, float>, dug: float, cp: float}|null $tableCells
+     * @return array{rows:array<int,array<string,mixed>>,sp_count:int,lv:int,mv:int,cable_note:string,table_split:bool}
      */
-    public static function suggestTrenchRows(array $items, ?string $voltage = null, int $cables = 0, ?float $tableAsphalt = null, string $voltageEvidence = ''): array
+    public static function suggestTrenchRows(array $items, ?string $voltage = null, int $cables = 0, ?float $tableAsphalt = null, string $voltageEvidence = '', ?array $tableCells = null): array
     {
         $domWidth = 0.0;
         $spCount = 0;
@@ -2001,20 +2072,22 @@ final class OcrService
             $cableNote = ($voltage === 'MV' ? "جهد متوسط{$ev} — عدد الكابلات" : 'جهد الكابل وعدده') . ' مش مقروء من الكروكي: سؤال للموقع (0 كابل = مفيش بند حفر من الصف ده لحد ما الموقع يحدد الجهد والعدد)';
         }
 
-        $rows = [];
+        $marks = [];
         foreach ($items as $it) {
-            $ctx = (string)($it['context'] ?? '');
-            if (!preg_match('/^(AS|NG|T|I|CONC):\s*(\d+(?:\.\d+)?)m$/', $ctx, $sm)) {
-                continue;
+            if (preg_match('/^(AS|NG|T|I|CONC):\s*(\d+(?:\.\d+)?)m$/', (string)($it['context'] ?? ''), $sm) === 1 && (float)$sm[2] > 0) {
+                $marks[] = [$sm[1], (float)$sm[2], ''];
             }
-            $surf = $sm[1];
-            $len  = (float)$sm[2];
+        }
+        $split = self::tableSplit($marks, $tableCells);
+
+        $rows = [];
+        foreach ($split ?? $marks as [$surf, $len, $splitNote]) {
             $fields = self::surfaceTrenchFields($surf, $domWidth);
             if ($len <= 0 || $fields === null) {
                 continue;
             }
-            $tableNote = '';
-            if ($surf === 'AS' && $tableAsphalt !== null && $tableAsphalt > 0 && abs($tableAsphalt - $len) >= 0.005) {
+            $tableNote = $split !== null ? (string)$splitNote : '';
+            if ($split === null && $surf === 'AS' && $tableAsphalt !== null && $tableAsphalt > 0 && abs($tableAsphalt - $len) >= 0.005) {
                 $tableNote = ' · جدول المخطط «حفرية ' . self::fmtLen($tableAsphalt) . 'م» بيحكم (ملصقات AS = ' . self::fmtLen($len) . 'م)';
                 $len = round($tableAsphalt, 2);
             }
@@ -2037,11 +2110,66 @@ final class OcrService
                 'use_paver'       => $fields['use_paver'],
                 'tile_width'      => $fields['tile_width'],
                 'tile_type'       => $fields['tile_type'],
-                'notes'           => Helpers::strSub("مستخرج آلياً من الكروكي ({$surf}){$classMark} — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية", 0, 260),
+                // batch 27: a table split note goes first (it must survive the 260-character cut: 072 reads its mark)
+                'notes'           => Helpers::strSub($split !== null
+                    ? "مستخرج آلياً من الكروكي ({$surf}){$classMark}{$tableNote} — {$cableNote}{$widthNote} — يرجى المراجعة البشرية"
+                    : "مستخرج آلياً من الكروكي ({$surf}){$classMark} — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية", 0, 260),
             ];
         }
 
-        return ['rows' => $rows, 'sp_count' => $spCount, 'lv' => $lv, 'mv' => $mv, 'cable_note' => $cableNote];
+        return ['rows' => $rows, 'sp_count' => $spCount, 'lv' => $lv, 'mv' => $mv, 'cable_note' => $cableNote, 'table_split' => $split !== null];
+    }
+
+    /**
+     * Batch 27 (guide v2 p3 check 1): the surfaces and lengths the drawing table gives when its dug total equals the dug
+     * marks' total within TABLE_MARKS_TOLERANCE_M and at least one surface differs from its marks — [surface, length,
+     * note] per non-blank cell (table order AS, NG, T, CER, CONC); null = the table does not split (no cells, totals
+     * differ, every surface already equals its marks, or a T cell over both T and I marks).
+     *
+     * @param list<array{0:string, 1:float, 2:string}> $marks [surface, Σ marks, ''] from sketchItems
+     * @param array{cells: array<string, float>, dug: float, cp: float}|null $tableCells
+     * @return list<array{0:string, 1:float, 2:string}>|null
+     */
+    private static function tableSplit(array $marks, ?array $tableCells): ?array
+    {
+        if ($tableCells === null || $marks === []) {
+            return null;
+        }
+        $bySurf = [];
+        foreach ($marks as [$s, $l]) {
+            $bySurf[$s] = ($bySurf[$s] ?? 0.0) + $l;
+        }
+        $marksDug = array_sum($bySurf);
+        if (abs($marksDug - (float)$tableCells['dug']) > self::TABLE_MARKS_TOLERANCE_M + 0.0005) {
+            return null;
+        }
+        // the table's «بلاط» cell stands for the T or the I marks — both on one drawing: which tile is not known
+        if (isset($bySurf['T'], $bySurf['I']) && isset($tableCells['cells']['T'])) {
+            return null;
+        }
+        $tileMark = isset($bySurf['I']) ? 'I' : 'T';
+        $labels = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة'];
+        $out = [];
+        $differs = false;
+        foreach (self::TABLE_DUG_SURFACES as $ts) {
+            $cell = (float)($tableCells['cells'][$ts] ?? 0.0);
+            $surf = $ts === 'T' ? $tileMark : $ts;
+            $m = (float)($bySurf[$surf] ?? 0.0);
+            if (abs($cell - $m) >= 0.005) {
+                $differs = true;
+            }
+            if ($cell > 0) {
+                $out[] = [$surf, round($cell, 2), ' · جدول المخطط: ' . $labels[$ts] . ' ' . self::fmtLen($cell) . 'م (علامات ' . $surf . ' ' . self::fmtLen($m)
+                    . 'م) — ' . self::TABLE_SPLIT_MARK];
+            }
+        }
+        // marks on a surface the table has no column for (none today) would be dropped: not a split then
+        foreach (array_keys($bySurf) as $s) {
+            if (!in_array($s === 'I' ? 'T' : $s, self::TABLE_DUG_SURFACES, true)) {
+                return null;
+            }
+        }
+        return $differs && $out !== [] ? $out : null;
     }
 
     private static function fmtLen(float $v): string
@@ -2068,6 +2196,8 @@ final class OcrService
             'NG'   => ['ترابي', 'باستخدام نواتج الحفريه'],
             'T'    => ['بلاط', 'باستخدام نواتج الحفريه'],
             'I'    => ['بلاط', 'باستخدام نواتج الحفريه'],
+            // batch 27: the table's «سيراميك» cell (guide v2 §1 T = بلاط / إنترلوك / سيراميك) — ceramic tiles 306020005
+            'CER'  => ['بلاط', 'باستخدام نواتج الحفريه'],
             'CONC' => ['صبات', 'صبة خرسانية'],
         ];
         if (!isset($layerMap[$surface])) {
@@ -2079,8 +2209,8 @@ final class OcrService
             'soil_type'       => $layerMap[$surface][1],
             'protected_width' => ($isAsphalt && $width > 0) ? $width : 0.0,
             'use_paver'       => ($isAsphalt && $width >= 2.0) ? 1 : 0,
-            'tile_width'      => ($surface === 'T' || $surface === 'I') ? 0.6 : 0.0,
-            'tile_type'       => $surface === 'I' ? '306020002' : '306020003',
+            'tile_width'      => in_array($surface, ['T', 'I', 'CER'], true) ? 0.6 : 0.0,
+            'tile_type'       => match ($surface) { 'I' => '306020002', 'CER' => '306020005', default => '306020003' },
         ];
     }
 

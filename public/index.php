@@ -3481,7 +3481,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
     if (is_array($ocrRow)) {
         // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs the
         // asphalt length, the voltage from the drawing name, never a default «1 MV cable»
-        $suggested = OcrService::trenchRowsFromOcr($ocrRow, (string)($order['wo_type'] ?? ''));
+        // batch 27 (guide v2 p3 check 1): the drawing reader's saved table of this document splits the surfaces
+        $suggested = OcrService::trenchRowsFromOcr($ocrRow, (string)($order['wo_type'] ?? ''), 0,
+            OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId));
         // spec A15 (incident 19:22): previewed — the change itself is trench rows only (that is what is confirmed);
         // the preview ALSO shows, for display only, what «احسب المقايسة» would do right after the push (projection)
         $pushRun = static function () use ($trenchCalc, $auditLogger, $orderId, $docId, $suggested, $currentUser): array {

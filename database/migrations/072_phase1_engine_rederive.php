@@ -457,6 +457,12 @@ try {
                         $r['rows_left'][] = "#{$woId} صف {$tid}: اتعدّل بشرياً (" . implode('، ', array_keys($edited[$tid])) . ') — زي ما هو';
                         continue;
                     }
+                    // batch 27 (migration 082): a row the drawing's own table split by surface (guide v2 p3 check 1) is read
+                    // from the table cells, which the stored text does not carry — never re-read here
+                    if (str_contains((string)$t['notes'], OcrService::TABLE_SPLIT_MARK)) {
+                        $r['rows_left'][] = "#{$woId} صف {$tid}: اتقسم بجدول المخطط (082، دليل v2 ص3 ضابط 1) — زي ما هو";
+                        continue;
+                    }
                     $surf = $surfaceOf($t);
                     $src = ($surf !== '' && $surf !== 'CP' && !isset($usedSurf[$surf])) ? ($readBySurf[$surf] ?? null) : null;
                     if ($surf !== '') {
