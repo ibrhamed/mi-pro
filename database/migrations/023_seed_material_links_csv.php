@@ -113,8 +113,10 @@ ON DUPLICATE KEY UPDATE
     exclude_wo_types = IF(VALUES(exclude_wo_types) <> '', VALUES(exclude_wo_types), exclude_wo_types),
     status        = IF(confirmed_at IS NOT NULL, status, VALUES(status)),
     orders_using  = VALUES(orders_using),
-    source        = VALUES(source)
+    source        = IF(LEFT(source, CHAR_LENGTH(VALUES(source))) = VALUES(source), source, VALUES(source))
 SQL);
+    // source: a row whose source already starts with the file's text keeps it - a later step (043, batch 15, live
+    // 2026-12-10 02:53) appends the owner-formula provenance «صيغة المالك (043)» there, and re-running 023 must not cut it off.
 
     $seededMaterials = [];
     $changed = 0; // rows inserted or really altered (a row already as the file says counts 0)
