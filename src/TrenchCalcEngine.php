@@ -297,6 +297,8 @@ final class TrenchCalcEngine
                     ? null : (int)$r['curbs'] === 1,
                 'use_paver'       => !empty($r['use_paver']),
                 'protected_width' => (float)($r['protected_width'] ?? 0),
+                // M-C: a segment whose street class has no source is its own row, shown «معلّق» (never as main / sub)
+                'class_pending'   => self::streetClassPending($r),
             ];
             $key = (string)json_encode(array_values($cells), JSON_UNESCAPED_UNICODE);
             $groups[$key] ??= $cells + ['length_m' => 0.0, 'segments' => 0, 'ids' => []];
@@ -707,7 +709,13 @@ final class TrenchCalcEngine
             }
             // M-C: a street layer the user sets on a segment of unknown class IS the class choice — the pending mark goes
             if (array_key_exists('street_layer', $changes) && self::streetClassPending($row)) {
+                $diff['street_layer'] = (string)$changes['street_layer']; // chosen, even when it equals the stored value
                 $diff['notes'] = trim(str_replace(self::STREET_CLASS_PENDING, '', (string)$row['notes'])) . ' [نوع الشارع: اختيار المستخدم]';
+            }
+            // M-C: «مصان» is a class with its paved width — none from the drawing / the user = asked for, never a default
+            $final = array_merge($row, $diff);
+            if (isset($diff['street_layer']) && (string)$final['street_layer'] === 'إسفلتي مصان' && (float)($final['protected_width'] ?? 0) <= 0) {
+                throw new \InvalidArgumentException('اختيار «إسفلتي مصان» محتاج عرض الشارع المصان (م) من الرسم أو الموقع — اكتبه في خانة «عرض الشارع المصان» واحفظ تاني. ما اتحفظش عرض افتراضي.');
             }
             // a stored type that computes nothing was shown as «بدون بلاط»: another cell must not switch it on
             if ($diff !== [] && !array_key_exists('tile_type', $changes) && trim((string)($row['tile_type'] ?? '')) !== ''
@@ -826,6 +834,15 @@ final class TrenchCalcEngine
      * class per segment and the engine reads it back; nothing is loaded by this change (74 is its own step after 17b).
      */
     public const STREET_CLASS_SOURCE_OWNER_DOC = 'owner_doc:';
+
+    /** What a screen / print / export shows for a pending street class (M-C): never the stored main / sub as if chosen. */
+    public const STREET_CLASS_PENDING_LABEL = 'معلّق: نوع الشارع بدون مصدر';
+
+    /** The street layer as shown on the frame, the printed form and the export: «معلّق …» on a pending segment (M-C). */
+    public static function streetLayerLabel(array $row): string
+    {
+        return self::streetClassPending($row) ? self::STREET_CLASS_PENDING_LABEL : (string)($row['street_layer'] ?? '');
+    }
 
     /** True when the row is an asphalt segment whose street class has no source yet (M-C). */
     public static function streetClassPending(array $row): bool

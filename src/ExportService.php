@@ -117,7 +117,7 @@ final class ExportService
         ];
         foreach ($trenchRows as $tr) {
             $s3[] = [
-                (string)($tr['street_layer'] ?? ''),
+                \MiPro\TrenchCalcEngine::streetLayerLabel($tr), // M-C: «معلّق» on a pending segment
                 (string)($tr['soil_type'] ?? ''),
                 'LV:' . (int)($tr['lv_cables'] ?? 0),
                 'MV:' . (int)($tr['mv_cables'] ?? 0),
