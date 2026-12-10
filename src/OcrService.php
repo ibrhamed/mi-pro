@@ -19,6 +19,9 @@ final class OcrService
     }
 
     /**
+     * The OCR results of the order's ACTIVE documents (decision D5, owner 2026-12-10: a soft-deleted attachment was deleted on
+     * purpose — prepare / auto-prepare / the suggestions read only what is attached now), newest first.
+     *
      * @return array<int, array<string, mixed>>
      */
     public function listByOrder(int $workOrderId): array
@@ -26,7 +29,7 @@ final class OcrService
         $stmt = $this->pdo->prepare("
             SELECT o.*, d.original_name, d.doc_type
             FROM wo_ocr_results o
-            INNER JOIN wo_documents d ON d.id = o.document_id
+            INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
             WHERE o.work_order_id = :wo_id
             ORDER BY o.created_at DESC, o.id DESC
         ");
@@ -219,137 +222,9 @@ final class OcrService
 
         $items = [];
 
-        // The AutoCAD sketch readers below (surface segments, SP, crossings / cable codes, street widths) read ONLY the
-        // sketch / legend page(s) of a document of several pages (sketchPagesText): an approved package of 50+ pages summed
-        // «742t», «6i», «23232 T» … of every page into kilometres of tiles (242139214: T 3,801.82 m + I 8,418.7 m)
-        $sketch = self::sketchPagesText($norm);
-
-        // Owner projects (L asbuilt_reading.py / asbuilt_owner_rules.py): a label the OCR bent is read the one way it can
-        // be read — «45.0A5» = AS, «7.0N6» / «7.0NQ» = NG, «2,5NG» = 2.5 NG, «127.5.0AS» = 127.5 AS — and every such
-        // correction is listed (item «تصحيح قراءة الكروكي», context SKETCH_FIX; SketchChecks V-57 warns), never silent
-        $sketchFix = self::normalizeSketchLabels($sketch);
-        $sketch = $sketchFix['text'];
-
-        // AutoCAD SEC Sketch surface segment aggregation (Official As-Built Legend):
-        // Handles 3+1AS (= 3m trench + 1m splice allowance), 45.0AS, 18.0NG, 5.0T, 1.5I, 12CP (existing duct, NO trench!), CONC
-        $surfaceTotals = ['AS' => 0.0, 'NG' => 0.0, 'T' => 0.0, 'I' => 0.0, 'CP' => 0.0, 'CONC' => 0.0];
-        $surfaceCounts = ['AS' => 0, 'NG' => 0, 'T' => 0, 'I' => 0, 'CP' => 0, 'CONC' => 0];
-        foreach (self::sketchLabels($sketch) as $seg) {
-            $surfaceTotals[$seg['surface']] = round($surfaceTotals[$seg['surface']] + $seg['length'], 2);
-            $surfaceCounts[$seg['surface']]++;
-        }
-        $surfLabels = [
-            'AS'   => 'إسفلت كروكي (AS)',
-            'NG'   => 'ترابي كروكي (NG)',
-            'T'    => 'بلاط كروكي (T)',
-            'I'    => 'انترلوك كروكي (I)',
-            'CP'   => 'سحب بماسورة قائمة بدون حفر (CP)',
-            'CONC' => 'صبة خرسانية كروكي (CONC)',
-        ];
-        foreach ($surfaceTotals as $k => $tot) {
-            if ($tot > 0) {
-                $extraNote = ($k === 'CP' && $tot >= 100.0) ? ' — راجع: سحب بماسورة قائمة أم ثقب أفقي HDD؟' : '';
-                $items[] = [
-                    'code'    => $surfLabels[$k],
-                    'qty'     => $tot . ' م (' . $surfaceCounts[$k] . ' مقطع)' . $extraNote,
-                    'context' => "{$k}: {$tot}m",
-                ];
-            }
-        }
-
-        // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp, SP2, 6SP — sketchJoints). The «SP» of the
-        // drawing's summary table / legend («SP 19-500», «لحامات … 27 SP») is NOT a joint (owner FIX_262089911_OPTION1):
-        // it is the table's own count. The item counts the SP marks on the drawing (as before, without the table's «SP»)
-        // and names the table cell when it was read; SketchChecks V-54 warns when they differ
-        $joints = self::sketchJoints($sketch);
-        $spCount = $joints['drawn'];
-        if ($spCount > 0) {
-            $items[] = [
-                'code'    => 'نقاط لحام SP بالكروكي' . ($joints['table'] !== null ? ' (خلية SP في جدول المخطط = ' . $joints['table'] . ')' : ''),
-                'qty'     => (string)$spCount,
-                'context' => "SP: count={$spCount}" . ($joints['table'] !== null ? " table={$joints['table']}" : ''),
-            ];
-        }
-        if ($sketchFix['fixes'] !== []) {
-            $items[] = [
-                'code'    => 'تصحيح قراءة الكروكي',
-                'qty'     => count($sketchFix['fixes']) . ' ملصق — راجعها على الرسم',
-                'context' => 'SKETCH_FIX: ' . implode('|', array_map(static fn(array $f): string => $f['raw'] . '→' . $f['fixed'], array_slice($sketchFix['fixes'], 0, 20))),
-            ];
-        }
-
-        // Official As-Built Crossing Pipes & Cable/Duct annotations:
-        // e.g. "9X5P" = 9m crossing with 5 pipes (total 45m pipe); "12X2P" = 12m crossing with 2 pipes (24m)
-        $crossingTotalPipeM = 0.0;
-        $crossingCount = 0;
-        $mvFreq = [];
-        $lvFreq = [];
-        if (preg_match_all('/\b(\d+(?:\.\d+)?)\s*[xX×]\s*(\d{1,2})\s*P\b/u', $sketch, $cm, PREG_SET_ORDER)) {
-            foreach ($cm as $cRow) {
-                $crossLen = (float)$cRow[1];
-                $pipes = (int)$cRow[2];
-                if ($crossLen <= 0 || $crossLen > 200 || $pipes <= 0 || $pipes > 16) {
-                    continue;
-                }
-                $crossingTotalPipeM = round($crossingTotalPipeM + ($crossLen * $pipes), 2);
-                $crossingCount++;
-                // Also track cable-count distribution for smart review suggestions (9=MV typical crossing, 6=LV typical crossing)
-                if ((int)round($crossLen) === 9) {
-                    $mvFreq[$pipes] = ($mvFreq[$pipes] ?? 0) + 1;
-                } elseif ((int)round($crossLen) === 6) {
-                    $lvFreq[$pipes] = ($lvFreq[$pipes] ?? 0) + 1;
-                }
-            }
-        }
-        if ($crossingTotalPipeM > 0) {
-            $items[] = [
-                'code'    => 'عبور مواسير بالكروكي (LxPP)',
-                'qty'     => "{$crossingTotalPipeM} م ({$crossingCount} عبور)",
-                'context' => "CROSSING: total_pipe_m={$crossingTotalPipeM}, count={$crossingCount}",
-            ];
-        }
-        if ($mvFreq !== [] || $lvFreq !== []) {
-            arsort($mvFreq);
-            arsort($lvFreq);
-            $domMv = $mvFreq !== [] ? (int)array_key_first($mvFreq) : 0;
-            $maxMv = $mvFreq !== [] ? max(array_keys($mvFreq)) : 0;
-            $domLv = $lvFreq !== [] ? (int)array_key_first($lvFreq) : 0;
-            $maxLv = $lvFreq !== [] ? max(array_keys($lvFreq)) : 0;
-            $parts = [];
-            if ($domMv > 0) {
-                $parts[] = "متوسط مقترح={$domMv} (حتى {$maxMv})";
-            }
-            if ($domLv > 0) {
-                $parts[] = "منخفض مقترح={$domLv} (حتى {$maxLv})";
-            }
-            $items[] = [
-                'code'    => 'رموز الكابلات/المواسير (9X/6X)',
-                'qty'     => implode(' · ', $parts),
-                'context' => "CABLES: mv={$domMv}, lv={$domLv}, max_mv={$maxMv}, max_lv={$maxLv}",
-            ];
-        }
-
-        // Deep AutoCAD protected street widths: e.g. "2 M", "4 M", "1.3M", "3 M", "6 M"
-        $widthFreq = [];
-        if (preg_match_all('/(?<!\d)(1\.3|1\.5|2|2\.5|3|4|5|6)\s*M\b/i', $sketch, $wm, PREG_SET_ORDER)) {
-            foreach ($wm as $wRow) {
-                $wKey = (string)((float)$wRow[1]);
-                $widthFreq[$wKey] = ($widthFreq[$wKey] ?? 0) + 1;
-            }
-        }
-        if ($widthFreq !== []) {
-            arsort($widthFreq);
-            $domW = (float)array_key_first($widthFreq);
-            $topPairs = [];
-            foreach (array_slice($widthFreq, 0, 3, true) as $wk => $wc) {
-                $topPairs[] = "{$wk}م ({$wc}×)";
-            }
-            $items[] = [
-                'code'    => 'عروض الشوارع المصانة بالكروكي',
-                'qty'     => implode(' · ', $topPairs),
-                'context' => "WIDTHS: dominant={$domW}",
-            ];
-        }
+        // the sketch readers (surface segments, SP, crossing pipes, street widths): one static reader, also used to read a
+        // stored sketch text again with the current rules (trenchRowsFromOcr, migration 072)
+        $items = array_merge($items, self::sketchItems($norm));
 
         // Balady Excavation Permit Auto-Parser (تصريح أعمال حفر بلدي):
         // Extracts unique permit numbers, detects duplicates, sums permitted lengths, detects milling width & bound contract no.
@@ -1758,35 +1633,260 @@ final class OcrService
     }
 
     /**
-     * Converts extracted AutoCAD sketch symbols (AS/NG/T/I/CP + 9X/6X cables + 2M/4M widths)
-     * into structured trench row suggestions clearly marked for human review.
+     * The AutoCAD sketch items of one document text (digits already normalized): surface lengths AS / NG / T / I / CP /
+     * CONC, SP marks, crossing pipes «NXmP» and protected street widths — the part of detectEntities that reads the sketch.
+     * Static and pure, so a stored text can be read again with the current rules (trenchRowsFromOcr).
+     *
+     * @return list<array{code:string,qty:string,context:string}>
+     */
+    public static function sketchItems(string $norm): array
+    {
+        $items = [];
+
+        // The AutoCAD sketch readers below (surface segments, SP, crossings / cable codes, street widths) read ONLY the
+        // sketch / legend page(s) of a document of several pages (sketchPagesText): an approved package of 50+ pages summed
+        // «742t», «6i», «23232 T» … of every page into kilometres of tiles (242139214: T 3,801.82 m + I 8,418.7 m)
+        $sketch = self::sketchPagesText($norm);
+
+        // Owner projects (L asbuilt_reading.py / asbuilt_owner_rules.py): a label the OCR bent is read the one way it can
+        // be read — «45.0A5» = AS, «7.0N6» / «7.0NQ» = NG, «2,5NG» = 2.5 NG, «127.5.0AS» = 127.5 AS — and every such
+        // correction is listed (item «تصحيح قراءة الكروكي», context SKETCH_FIX; SketchChecks V-57 warns), never silent
+        $sketchFix = self::normalizeSketchLabels($sketch);
+        $sketch = $sketchFix['text'];
+
+        // AutoCAD SEC Sketch surface segment aggregation (Official As-Built Legend):
+        // Handles 3+1AS (= 3m trench + 1m splice allowance), 45.0AS, 18.0NG, 5.0T, 1.5I, 12CP (existing duct, NO trench!), CONC
+        $surfaceTotals = ['AS' => 0.0, 'NG' => 0.0, 'T' => 0.0, 'I' => 0.0, 'CP' => 0.0, 'CONC' => 0.0];
+        $surfaceCounts = ['AS' => 0, 'NG' => 0, 'T' => 0, 'I' => 0, 'CP' => 0, 'CONC' => 0];
+        foreach (self::sketchLabels($sketch) as $seg) {
+            $surfaceTotals[$seg['surface']] = round($surfaceTotals[$seg['surface']] + $seg['length'], 2);
+            $surfaceCounts[$seg['surface']]++;
+        }
+        $surfLabels = [
+            'AS'   => 'إسفلت كروكي (AS)',
+            'NG'   => 'ترابي كروكي (NG)',
+            'T'    => 'بلاط كروكي (T)',
+            'I'    => 'انترلوك كروكي (I)',
+            'CP'   => 'سحب بماسورة قائمة بدون حفر (CP)',
+            'CONC' => 'صبة خرسانية كروكي (CONC)',
+        ];
+        foreach ($surfaceTotals as $k => $tot) {
+            if ($tot > 0) {
+                $extraNote = ($k === 'CP' && $tot >= 100.0) ? ' — راجع: سحب بماسورة قائمة أم ثقب أفقي HDD؟' : '';
+                $items[] = [
+                    'code'    => $surfLabels[$k],
+                    'qty'     => $tot . ' م (' . $surfaceCounts[$k] . ' مقطع)' . $extraNote,
+                    'context' => "{$k}: {$tot}m",
+                ];
+            }
+        }
+
+        // Count SP splice markers on AutoCAD sketches (SP, SP-1, SP-2, SP-3, 2-sp, SP2, 6SP — sketchJoints). The «SP» of the
+        // drawing's summary table / legend («SP 19-500», «لحامات … 27 SP») is NOT a joint (owner FIX_262089911_OPTION1):
+        // it is the table's own count. The item counts the SP marks on the drawing (as before, without the table's «SP»)
+        // and names the table cell when it was read; SketchChecks V-54 warns when they differ
+        $joints = self::sketchJoints($sketch);
+        $spCount = $joints['drawn'];
+        if ($spCount > 0) {
+            $items[] = [
+                'code'    => 'نقاط لحام SP بالكروكي' . ($joints['table'] !== null ? ' (خلية SP في جدول المخطط = ' . $joints['table'] . ')' : ''),
+                'qty'     => (string)$spCount,
+                'context' => "SP: count={$spCount}" . ($joints['table'] !== null ? " table={$joints['table']}" : ''),
+            ];
+        }
+        if ($sketchFix['fixes'] !== []) {
+            $items[] = [
+                'code'    => 'تصحيح قراءة الكروكي',
+                'qty'     => count($sketchFix['fixes']) . ' ملصق — راجعها على الرسم',
+                'context' => 'SKETCH_FIX: ' . implode('|', array_map(static fn(array $f): string => $f['raw'] . '→' . $f['fixed'], array_slice($sketchFix['fixes'], 0, 20))),
+            ];
+        }
+
+        // Official As-Built Crossing Pipes annotations: «NXmP» = an N m crossing with m PIPES (decision D2, 2026-12-10: the
+        // drawing tables confirm they are pipes — #44 «6X2P»×2 = table «24م», #173 12X4P + 18X4P + 9X1P = table «129م»).
+        // They are never cables: no cable voltage or count is taken from them any more (the old «CABLES: mv=…» item that
+        // turned 9X → MV / 6X → LV / pipe count → cable count is gone). A label glued to Arabic text («ﺗﻤﺎﻡ18X4P») is read too.
+        $crossingTotalPipeM = 0.0;
+        $crossingCount = 0;
+        foreach (self::crossingPipeLabels($sketch) as $cRow) {
+            $crossingTotalPipeM = round($crossingTotalPipeM + ($cRow['length'] * $cRow['pipes']), 2);
+            $crossingCount++;
+        }
+        if ($crossingTotalPipeM > 0) {
+            $items[] = [
+                'code'    => 'عبور مواسير بالكروكي (LxPP)',
+                'qty'     => "{$crossingTotalPipeM} م ({$crossingCount} عبور)",
+                'context' => "CROSSING: total_pipe_m={$crossingTotalPipeM}, count={$crossingCount}",
+            ];
+        }
+
+        // Deep AutoCAD protected street widths: e.g. "2 M", "4 M", "1.3M", "3 M", "6 M". A road width «15.5M» is not one of
+        // them (decision D1, #173: «15.5M» was read as a 5 m protected width → R-07 16,739.4 m² with no source): a width
+        // preceded by a digit or a decimal point is never matched
+        $widthFreq = [];
+        if (preg_match_all('/(?<![\d.])(1\.3|1\.5|2|2\.5|3|4|5|6)\s*M\b/i', $sketch, $wm, PREG_SET_ORDER)) {
+            foreach ($wm as $wRow) {
+                $wKey = (string)((float)$wRow[1]);
+                $widthFreq[$wKey] = ($widthFreq[$wKey] ?? 0) + 1;
+            }
+        }
+        if ($widthFreq !== []) {
+            arsort($widthFreq);
+            $domW = (float)array_key_first($widthFreq);
+            $topPairs = [];
+            foreach (array_slice($widthFreq, 0, 3, true) as $wk => $wc) {
+                $topPairs[] = "{$wk}م ({$wc}×)";
+            }
+            $items[] = [
+                'code'    => 'عروض الشوارع المصانة بالكروكي',
+                'qty'     => implode(' · ', $topPairs),
+                'context' => "WIDTHS: dominant={$domW}",
+            ];
+        }
+
+        return $items;
+    }
+
+    /**
+     * Crossing pipe labels «NXmP» of a sketch text: an N m crossing with m pipes (decision D2, 2026-12-10: pipes, never
+     * cables). The label may be glued to the text before it («ﺗﻤﺎﻡ18X4P», #173) — only a digit or a decimal point right
+     * before it breaks it (no «\b», which an Arabic letter defeats under /u). 0 < N ≤ 200, 1 ≤ m ≤ 16.
+     *
+     * @return list<array{length:float, pipes:int, label:string}>
+     */
+    public static function crossingPipeLabels(string $sketch): array
+    {
+        $out = [];
+        if (preg_match_all('/(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×]\s*(\d{1,2})\s*P(?![A-Za-z0-9])/u', $sketch, $cm, PREG_SET_ORDER)) {
+            foreach ($cm as $cRow) {
+                $crossLen = (float)$cRow[1];
+                $pipes = (int)$cRow[2];
+                if ($crossLen <= 0 || $crossLen > 200 || $pipes <= 0 || $pipes > 16) {
+                    continue;
+                }
+                $out[] = ['length' => $crossLen, 'pipes' => $pipes, 'label' => trim($cRow[0])];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The crossing pipe metres «NXmP» of a stored document text read with the current rule (crossingPipeLabels on the
+     * sketch pages, after the label corrections) — the stored CROSSING item of an older read may have missed a label
+     * glued to Arabic text (#173: 129 m by the table, the old read 9 m).
+     *
+     * @return array{total:float, count:int}
+     */
+    public static function crossingPipeTotal(string $text): array
+    {
+        $norm = strtr($text, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
+        $sketch = self::normalizeSketchLabels(self::sketchPagesText($norm))['text'];
+        $total = 0.0;
+        $count = 0;
+        foreach (self::crossingPipeLabels($sketch) as $c) {
+            $total = round($total + $c['length'] * $c['pipes'], 2);
+            $count++;
+        }
+        return ['total' => $total, 'count' => $count];
+    }
+
+    /** Order types whose cable work is medium voltage only: an «L.T-» drawing on them is not taken as LV (decision D2). */
+    public const MV_ONLY_WO_TYPES = ['21', '23', '29', '350', '450'];
+
+    /** Order types whose cable work is low voltage only: an «H.T-» drawing on them is not taken as MV. */
+    public const LV_ONLY_WO_TYPES = ['2', '20', '22', '403', '802', '803', '806'];
+
+    /**
+     * The cable voltage a sketch states by its own file name (decision D2, 2026-12-10): the SEC drawings are named
+     * «L.T-<wo>…» (low tension) / «H.T-<wo>…» (high tension = MV); the document name or the «PDF_TITLE:» file name
+     * (its base name only — the folder «NEW-H.T+L.T» names both) gives it. The order type must not contradict it
+     * (MV_ONLY_WO_TYPES / LV_ONLY_WO_TYPES). null = not stated or contradicted: a site question, never a default.
+     *
+     * @return array{voltage:?string, evidence:string}
+     */
+    public static function drawingVoltage(string $documentName, string $text, string $woType): array
+    {
+        $names = [basename(str_replace('\\', '/', $documentName))];
+        if (preg_match('/PDF_TITLE:\s*([^\r\n]+)/u', $text, $tm) === 1) {
+            $names[] = basename(str_replace('\\', '/', trim($tm[1])));
+        }
+        $found = [];
+        foreach ($names as $n) {
+            if (preg_match('/^\s*(L|H)\.T\s*[-_ ]/i', $n, $vm) === 1) {
+                $found[strtoupper($vm[1]) === 'L' ? 'LV' : 'MV'] = $n;
+            }
+        }
+        if (count($found) !== 1) {
+            return ['voltage' => null, 'evidence' => $found === [] ? 'اسم الرسم مفيهوش L.T / H.T' : 'اسم الرسم فيه L.T و H.T مع بعض'];
+        }
+        $v = (string)array_key_first($found);
+        $woType = trim($woType);
+        if (($v === 'LV' && in_array($woType, self::MV_ONLY_WO_TYPES, true)) || ($v === 'MV' && in_array($woType, self::LV_ONLY_WO_TYPES, true))) {
+            return ['voltage' => null, 'evidence' => "اسم الرسم «{$found[$v]}» عكس نوع الأمر {$woType}"];
+        }
+        return ['voltage' => $v, 'evidence' => "اسم الرسم «{$found[$v]}»" . ($woType !== '' ? " + نوع الأمر {$woType}" : '')];
+    }
+
+    /**
+     * The trench rows of one stored OCR result read again with the current sketch rules (decisions D1 / D2, 2026-12-10):
+     * the stored text is re-read by sketchItems (street widths, crossings and surfaces as the reader reads them today; the
+     * stored items JSON is used only when there is no text), the drawing's own table «حفرية X م» governs the asphalt
+     * length (sketchTable), and the voltage comes from the drawing name (drawingVoltage). `$cables` = a cable count
+     * given by a source (a person / the owner's BOQ), 0 = none.
+     *
+     * @param array<string, mixed> $ocrRow a wo_ocr_results row (+ original_name from listByOrder)
+     * @return array{rows:array<int,array<string,mixed>>, sp_count:int, lv:int, mv:int, cable_note:string, voltage:?string, voltage_evidence:string, table_asphalt:?float}
+     */
+    public static function trenchRowsFromOcr(array $ocrRow, string $woType, int $cables = 0): array
+    {
+        $text = (string)($ocrRow['extracted_text'] ?? '');
+        $norm = strtr($text, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
+        $items = trim($text) !== '' ? self::sketchItems($norm) : (json_decode((string)($ocrRow['extracted_items_json'] ?? '[]'), true) ?: []);
+        $table = trim($text) !== '' ? self::sketchTable($text)['dug'] : null;
+        $volt = self::drawingVoltage((string)($ocrRow['original_name'] ?? ''), $text, $woType);
+        $res = self::suggestTrenchRows($items, $volt['voltage'], $cables, $table, $volt['evidence']);
+        return $res + ['voltage' => $volt['voltage'], 'voltage_evidence' => $volt['evidence'], 'table_asphalt' => $table];
+    }
+
+    /**
+     * Converts extracted AutoCAD sketch symbols (AS/NG/T/I/CONC + 2M/4M widths) into structured trench row suggestions
+     * clearly marked for human review.
+     *
+     * Decision D2 (2026-12-10): the cable voltage / count of a row is never inferred — never a default «1 MV cable», never
+     * a crossing label (those are pipes). `$voltage` = what the drawing states (drawingVoltage): LV = the LV 1–3 cable
+     * family (one excavation item and one trench width 0.40 m for 1, 2 or 3 cables — TrenchCalcEngine::lvWidth), MV =
+     * `$cables` MV cables when a source gives the count, else 0. No voltage / no MV count = 0 cables: the row stays in the
+     * trench table, counts in nothing (TrenchCalcEngine::accumulate) and its note asks the site for the cables.
+     * Decision D1: the drawing's own table «حفرية X م» (`$tableAsphalt`, OcrService::sketchTable) governs the asphalt
+     * length when the labels sum to something else (#173: labels 3,639 incl. the «999.0AS» artifact, table 2,638.5).
      *
      * @param array<int, array<string, mixed>> $items
-     * @return array{rows:array<int,array<string,mixed>>,sp_count:int}
+     * @return array{rows:array<int,array<string,mixed>>,sp_count:int,lv:int,mv:int,cable_note:string}
      */
-    public static function suggestTrenchRows(array $items): array
+    public static function suggestTrenchRows(array $items, ?string $voltage = null, int $cables = 0, ?float $tableAsphalt = null, string $voltageEvidence = ''): array
     {
-        $domMv = 1;
-        $domLv = 0;
         $domWidth = 0.0;
         $spCount = 0;
-        $hasCableTag = false;
-
         foreach ($items as $it) {
             $ctx = (string)($it['context'] ?? '');
-            if (preg_match('/^CABLES:\s*mv=(\d+),\s*lv=(\d+)/', $ctx, $cm)) {
-                $mv = (int)$cm[1];
-                $lv = (int)$cm[2];
-                if ($mv > 0 || $lv > 0) {
-                    $domMv = $mv;
-                    $domLv = $lv;
-                    $hasCableTag = true;
-                }
-            } elseif (preg_match('/^WIDTHS:\s*dominant=(\d+(?:\.\d+)?)/', $ctx, $wm)) {
+            if (preg_match('/^WIDTHS:\s*dominant=(\d+(?:\.\d+)?)/', $ctx, $wm)) {
                 $domWidth = (float)$wm[1];
             } elseif (preg_match('/^SP:\s*count=(\d+)/', $ctx, $spm)) {
                 $spCount = (int)$spm[1];
             }
+        }
+        $cables = max(0, $cables);
+        $lv = 0;
+        $mv = 0;
+        $ev = $voltageEvidence !== '' ? ' (' . $voltageEvidence . ')' : '';
+        if ($voltage === 'LV') {
+            $lv = $cables > 0 ? $cables : 1;
+            $cableNote = $cables > 0 ? "منخفض {$cables} كابل{$ev}" : "منخفض 1–3 كابل{$ev} — بند الحفر وعرض الخندق واحد لـ 1–3؛ أكتر من 3 = سؤال للموقع";
+        } elseif ($voltage === 'MV' && $cables > 0) {
+            $mv = $cables;
+            $cableNote = "متوسط {$cables} كابل{$ev}";
+        } else {
+            $cableNote = ($voltage === 'MV' ? "جهد متوسط{$ev} — عدد الكابلات" : 'جهد الكابل وعدده') . ' مش مقروء من الكروكي: سؤال للموقع (الصف مش داخل في الحساب)';
         }
 
         $rows = [];
@@ -1801,27 +1901,34 @@ final class OcrService
             if ($len <= 0 || $fields === null) {
                 continue;
             }
+            $tableNote = '';
+            if ($surf === 'AS' && $tableAsphalt !== null && $tableAsphalt > 0 && abs($tableAsphalt - $len) >= 0.005) {
+                $tableNote = ' · جدول المخطط «حفرية ' . self::fmtLen($tableAsphalt) . 'م» بيحكم (ملصقات AS = ' . self::fmtLen($len) . 'م)';
+                $len = round($tableAsphalt, 2);
+            }
             $protWidth = $fields['protected_width'];
-            $cableNote = $hasCableTag
-                ? "رموز 9X/6X: MV={$domMv}, LV={$domLv}"
-                : 'افتراضي MV=1 (لم تُرصد رموز 9X/6X)';
             $widthNote = $protWidth > 0 ? " · عرض مصان {$protWidth}م" : '';
 
             $rows[] = [
                 'street_layer'    => $fields['street_layer'],
                 'soil_type'       => $fields['soil_type'],
-                'lv_cables'       => $domLv,
-                'mv_cables'       => $domMv,
+                'lv_cables'       => $lv,
+                'mv_cables'       => $mv,
                 'length_m'        => $len,
                 'protected_width' => $protWidth,
                 'use_paver'       => $fields['use_paver'],
                 'tile_width'      => $fields['tile_width'],
                 'tile_type'       => $fields['tile_type'],
-                'notes'           => "مستخرج آلياً من الكروكي ({$surf}) — {$cableNote}{$widthNote} — يرجى المراجعة البشرية",
+                'notes'           => Helpers::strSub("مستخرج آلياً من الكروكي ({$surf}) — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية", 0, 260),
             ];
         }
 
-        return ['rows' => $rows, 'sp_count' => $spCount];
+        return ['rows' => $rows, 'sp_count' => $spCount, 'lv' => $lv, 'mv' => $mv, 'cable_note' => $cableNote];
+    }
+
+    private static function fmtLen(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.');
     }
 
     /**

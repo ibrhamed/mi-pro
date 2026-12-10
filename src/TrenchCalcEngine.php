@@ -880,12 +880,18 @@ final class TrenchCalcEngine
     /**
      * P0-1 sanity check: a trench length read from a sketch cannot exceed the cable actually pulled
      * (per cable) plus a tolerance. Unknown pull (0) → cannot judge → accepted, V-25 checks later.
+     * A row whose cables the sketch does not state (0 / 0 — decision D2, 2026-12-10: never a default «1 MV cable») is
+     * judged as one cable against the larger pull: a trench longer than all the cable of either voltage is not real.
      *
      * @param array{lv: float, mv: float} $pull
      */
     public static function isPlausibleExtractedLength(array $row, array $pull, float $tolerance = self::EXTRACTED_LENGTH_TOLERANCE): bool
     {
         $len = (float)($row['length_m'] ?? 0);
+        if ((int)($row['lv_cables'] ?? 0) === 0 && (int)($row['mv_cables'] ?? 0) === 0) {
+            $maxPull = max((float)($pull['lv'] ?? 0.0), (float)($pull['mv'] ?? 0.0));
+            return !($maxPull > 0 && $len > $maxPull * (1 + $tolerance));
+        }
         foreach (['lv' => 'lv_cables', 'mv' => 'mv_cables'] as $k => $col) {
             $cables = (int)($row[$col] ?? 0);
             if ($cables > 0 && ($pull[$k] ?? 0.0) > 0 && $len * $cables > $pull[$k] * (1 + $tolerance)) {

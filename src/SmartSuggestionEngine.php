@@ -934,6 +934,20 @@ final class SmartSuggestionEngine
      */
     public const GIS_SURVEY_2021_SUGGEST_ONLY = ['102000002', '102000003'];
 
+    /**
+     * Phase 1 (audit §3a, 2026-12-10): the inference paths with no direct proof of the quantity — a suggestion only (tier C,
+     * applied by a click, never staged by auto-prepare), with the site question that would prove it (the S-11 pattern).
+     */
+    public const SO_MAT_GROUP = 'الكمية من كود مجموعة المادة مش من رقم المادة نفسه — أكّد البند والكمية من الموقع';
+    public const SO_DESCRIPTION = 'الكمية مستنتجة من وصف المادة مش من ربط مؤكد — أكّد البند والكمية من الموقع';
+    public const SO_BASE = 'القاعدة مستنتجة من صرف المعدة — اتعملت قاعدة جديدة ولا اتركبت على قاعدة موجودة؟ (سؤال للموقع)';
+    public const SO_GIS = 'الرفع المساحي مستنتج من المعدة — اتعمل رفع GIS فعلاً؟ (سؤال للموقع)';
+    public const SO_GIS_TYPE = 'الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)';
+    public const SO_EARTHING = 'التأريض مستنتج من عدد المعدات — اتعمل تأريض جديد ولا موجود؟ (سؤال للموقع)';
+    public const SO_SP = 'نقط SP على الكروكي مش عدد وصلات مؤكد — كام وصلة اتعملت؟ (سؤال للموقع)';
+    public const SO_CROSSING = 'مواسير العبور من ملصقات NXmP على الكروكي — أكّد عدد المواسير وطولها من الموقع';
+    public const SO_PERMITS = 'تصاريح بلدي المقروءة مش بالضرورة تصاريح عمل SEC اتقفلت — أكّد (Q-01)';
+
     /** The suggestion category of a line billed from the package material list (kept short: source_ref is VARCHAR(180)). */
     public const ASBUILT_CATEGORY = 'المنفذ من قائمة مواد الحزمة (ADR-154)';
 
@@ -1456,12 +1470,19 @@ final class SmartSuggestionEngine
                 $reason .= ' · [تم خفض الفئة B←C تلقائياً بعد 3 رفضات متتالية]';
             }
 
+            // Phase 1 (audit §3a, 2026-12-10): a card that was a suggestion only gives way to a source with its own proof —
+            // the suggestion-only reading stays named beside it for comparison
+            $replacedSoReason = '';
+            if (isset($candidates[$code]) && $suggestOnlyWhy === '' && !empty($candidates[$code]['suggest_only_why'])) {
+                $replacedSoReason = ' · [للمقارنة بس: ' . $candidates[$code]['reason'] . ']';
+                unset($candidates[$code]);
+            }
             if (!isset($candidates[$code])) {
                 $candidates[$code] = [
                     'code'            => $code,
                     'qty'             => round($qty, 3),
                     'category'        => $category,
-                    'reason'          => $reason,
+                    'reason'          => $reason . $replacedSoReason,
                     'source_tag'      => $sourceTag,
                     'source_id'       => $sourceId,
                     'merged_sources'  => [$sourceId],
@@ -1469,21 +1490,23 @@ final class SmartSuggestionEngine
                     'source_ref_link' => $sourceRefLink !== '' ? $sourceRefLink : ('?tab=' . ($sourceTag === 'sap' ? 'materials' : ($sourceTag === 'ocr' ? 'documents' : 'quantities'))),
                     'rule'            => $rule,
                 ];
+            } elseif ($suggestOnlyWhy !== '' && empty($candidates[$code]['suggest_only_why'])) {
+                // Phase 1 (audit §3a, 2026-12-10): a suggestion-only source never changes a card that has its own proof —
+                // not its quantity, not its tier, not its staging; it is named beside it for comparison only
+                $candidates[$code]['reason'] .= ' · [للمقارنة بس: ' . $reason . ' — ' . $suggestOnlyWhy . ']';
+                return;
             } else {
                 if ($candidates[$code]['rule'] === [] && $rule !== []) {
                     $candidates[$code]['rule'] = $rule;
                 }
                 if (!in_array($sourceId, $candidates[$code]['merged_sources'], true)) {
-                    // Merge from two distinct sources into 1 card & upgrade confidence tier by 1 (§4.4)
-                    // Never upgrade to A unless one of the sources is already A (vector+formula)
+                    // Merge from two distinct sources into 1 card (§4.4). Phase 1 (audit §3a #14, 2026-12-10): the card keeps
+                    // the STRONGER of the two tiers and is never upgraded — two weak (tier C) inferences stay tier C (they
+                    // used to become a stageable B card with no direct proof)
                     $candidates[$code]['merged_sources'][] = $sourceId;
                     $candidates[$code]['reason'] .= ' + ' . $reason;
                     $curT = $candidates[$code]['confidence_tier'];
-                    if ($curT === 'C' || $effectiveTier === 'C') {
-                        $candidates[$code]['confidence_tier'] = 'B';
-                    } elseif ($curT === 'A' || $effectiveTier === 'A') {
-                        $candidates[$code]['confidence_tier'] = 'A';
-                    }
+                    $candidates[$code]['confidence_tier'] = min($curT, $effectiveTier); // 'A' < 'B' < 'C'
                     if ($qty > $candidates[$code]['qty']) {
                         $candidates[$code]['qty'] = round($qty, 3);
                     }
@@ -1578,7 +1601,7 @@ final class SmartSuggestionEngine
                 if (str_contains($desc, '300')) {
                     $detectedMvSizes['300'] = true;
                 }
-                if (str_contains($desc, '185') || $normCode === '8113005') {
+                if (str_contains($desc, '185')) { // 8113005 = CABLE 15KV CU 1C 50/16MM2: a single-core 50 mm² cable, never size 185 (audit §3a #15)
                     $detectedMvSizes['185'] = true;
                 }
             }
@@ -1681,7 +1704,8 @@ final class SmartSuggestionEngine
                 $b = $bill($mgEntry['boq_code'], $net);
                 if (!(in_array($woType, ['401', '801'], true) && $mgEntry['boq_code'] === '304010101') && $b['qty'] !== null
                     && self::fallbackEndFamilyOnOrder($mgEntry['boq_code'], $desc, $existingCodes) === []) { // ROADMAP ب2
-                    $addCandidate($mgEntry['boq_code'], $b['qty'], $billCat($b, 'ربط تلقائي عبر كود المجموعة (MAT GROUP)'), "مادة {$mcStr} · مجموعة {$mgm[0]} ← {$mgEntry['label']} (" . ($b['status'] === 'asbuilt' ? 'المنفذ' : 'صافي') . " {$b['qty']})" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
+                    $addCandidate($mgEntry['boq_code'], $b['qty'], $billCat($b, 'ربط تلقائي عبر كود المجموعة (MAT GROUP)'), "مادة {$mcStr} · مجموعة {$mgm[0]} ← {$mgEntry['label']} (" . ($b['status'] === 'asbuilt' ? 'المنفذ' : 'صافي') . " {$b['qty']})" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'C', '?tab=materials',
+                        [], false, self::SO_MAT_GROUP);
                 }
                 continue;
             }
@@ -1695,21 +1719,24 @@ final class SmartSuggestionEngine
                 }
                 $b = $bill($cCode, $net);
                 if ($b['qty'] !== null) {
-                    $addCandidate($cCode, $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): كابل ج.متوسط بصافي {$b['qty']}م" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
+                    $addCandidate($cCode, $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): كابل ج.متوسط بصافي {$b['qty']}م" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'C', '?tab=materials',
+                        [], false, self::SO_DESCRIPTION);
                 }
             } elseif (str_contains($desc, 'CABLE') && (str_contains($desc, '1KV') || str_contains($desc, '600V') || str_contains($desc, '4X') || str_contains($desc, '4C'))) {
                 if (!in_array($woType, ['401', '801'], true)) {
                     $cCode = str_contains($desc, '300') ? '304010102' : '304010101';
                     $b = $bill($cCode, $net);
                     if ($b['qty'] !== null) {
-                        $addCandidate($cCode, $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): كابل ج.منخفض بصافي {$b['qty']}م" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
+                        $addCandidate($cCode, $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): كابل ج.منخفض بصافي {$b['qty']}م" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'C', '?tab=materials',
+                            [], false, self::SO_DESCRIPTION);
                     }
                 }
             } elseif ((str_contains($desc, 'JOINT') || str_contains($desc, 'SPLICE')) && (str_contains($desc, '15KV') || str_contains($desc, '500') || str_contains($desc, '300'))) {
                 $isTrans = str_contains($desc, 'TRANS') || str_contains($desc, 'انتقال');
                 $b = $bill($isTrans ? '305020201' : '305020102', $net);
                 if ($b['qty'] !== null) {
-                    $addCandidate($isTrans ? '305020201' : '305020102', $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): وصلة ج.متوسط بصافي {$b['qty']}" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', $isTrans ? 'S-11' : 'S-01', 'B', '?tab=materials');
+                    $addCandidate($isTrans ? '305020201' : '305020102', $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): وصلة ج.متوسط بصافي {$b['qty']}" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', $isTrans ? 'S-11' : 'S-01', 'C', '?tab=materials',
+                        [], false, self::SO_DESCRIPTION);
                 }
             } elseif (str_contains($desc, 'TERM KIT') || (str_contains($desc, 'TERMINATION') && str_contains($desc, '15KV'))) {
                 $b = $bill('305020402', $net);
@@ -1717,10 +1744,12 @@ final class SmartSuggestionEngine
                     $mvTermCountFromSap += $b['qty'];
                 }
                 if ($b['qty'] !== null && self::fallbackEndFamilyOnOrder('305020402', $desc, $existingCodes) === []) { // ROADMAP ب2
-                    $addCandidate('305020402', $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): نهاية ج.متوسط بصافي {$b['qty']}" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'B', '?tab=materials');
+                    $addCandidate('305020402', $b['qty'], $billCat($b, 'مقترح بالوصف من المواد (SAP)'), "مادة SAP ({$mcStr}): نهاية ج.متوسط بصافي {$b['qty']}" . $billNote($b), $b['status'] === 'asbuilt' ? 'ocr' : 'sap', 'S-01', 'C', '?tab=materials',
+                        [], false, self::SO_DESCRIPTION);
                 }
             } elseif ((str_contains($desc, 'DUCT') || str_contains($desc, 'PVC') || str_contains($desc, 'CONDUIT')) && str_contains($desc, '6')) {
-                $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'B', '?tab=materials');
+                $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'C', '?tab=materials',
+                    [], false, self::SO_DESCRIPTION);
             } elseif (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
                 // قاعدة خرسانية للوحة توزيع فرعية: حديدية 307010101 (2021: 308010101) / ألياف زجاجية 307010102 (2021: 308010102)
                 $isFiber = self::isFiberPillar($desc, $normCode);
@@ -1731,8 +1760,9 @@ final class SmartSuggestionEngine
                 // lower part and the fixing concrete — appendix R505 / R525, RulesEngine::V42_EQUIPMENT pillar_fiber base
                 // null; approved 252087748: no base): a suggestion by a click, never staged
                 $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): قاعدة خرسانية لـ {$net} لوحة/كبينة توزيع فرعية", 'sap', 'S-01', 'B', '?tab=materials',
-                    [], false, $isFiber ? 'قاعدة الكبينة الألياف بتتحسب بس لو اتعملت (تركيبها شامل الجزء السفلي — الملحق R505 / R525)' : '');
-                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'B', '?tab=materials');
+                    [], false, $isFiber ? 'قاعدة الكبينة الألياف بتتحسب بس لو اتعملت (تركيبها شامل الجزء السفلي — الملحق R505 / R525)' : self::SO_BASE);
+                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'C', '?tab=materials',
+                    [], false, self::SO_GIS);
             } elseif (self::isStationMaterial($desc)) {
                 // تركيب محطة وحدة: ≤1000 ك.ف.أ = 308020203 (2021: 309020203) · >1000≤1500 = 308020204 (2021: 309020204)
                 $isLargeTx = self::isLargeStation($desc);
@@ -1747,20 +1777,26 @@ final class SmartSuggestionEngine
                 $txBase = $priceYear === 2021
                     ? ($isLargeTx ? '308020106' : '308020105')
                     : ($isLargeTx ? '307020106' : '307020105');
-                $addCandidate($txBase, $net, "حزمة بنود متلازمة (S-03 — {$priceYear})", "قاعدة خرسانية لـ {$net} محطة وحدة (قائمة {$priceYear})", 'rules', 'S-03', 'B', '?tab=materials');
-                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} محطة/محول أرضي", 'rules', 'S-06', 'B', '?tab=materials');
+                $addCandidate($txBase, $net, "حزمة بنود متلازمة (S-03 — {$priceYear})", "قاعدة خرسانية لـ {$net} محطة وحدة (قائمة {$priceYear})", 'rules', 'S-03', 'C', '?tab=materials',
+                    [], false, self::SO_BASE);
+                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} محطة/محول أرضي", 'rules', 'S-06', 'C', '?tab=materials',
+                    [], false, self::SO_GIS);
             } elseif (self::isRmuMaterial($desc)) {
                 $rmuCode = $priceYear === 2021 ? '309020101' : '308020101';
                 $baseCode = $priceYear === 2021 ? '308020101' : '307020101';
                 $rmuNet += $net;
                 $addCandidate($rmuCode, $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): تركيب RMU ({$net}) — قائمة {$priceYear}", 'sap', 'S-01', 'B', '?tab=materials');
-                $addCandidate($baseCode, $net, 'حزمة بنود متلازمة (S-03)', "قاعدة خرسانية لـ {$net} وحدة RMU (قائمة {$priceYear})", 'rules', 'S-03', 'B', '?tab=materials');
-                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} وحدة RMU", 'rules', 'S-06', 'B', '?tab=materials');
+                $addCandidate($baseCode, $net, 'حزمة بنود متلازمة (S-03)', "قاعدة خرسانية لـ {$net} وحدة RMU (قائمة {$priceYear})", 'rules', 'S-03', 'C', '?tab=materials',
+                    [], false, self::SO_BASE);
+                $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} وحدة RMU", 'rules', 'S-06', 'C', '?tab=materials',
+                    [], false, self::SO_GIS);
             } elseif (str_contains($desc, 'METER BOX') || str_contains($desc, 'صندوق عداد')) {
                 if ($priceYear === 2026) {
-                    $addCandidate('507000001', $net, 'قاعدة العدادات (4400023690)', "تأريض صناديق العدادات = عدد الصناديق ({$net})", 'rules', 'S-03', 'B', '?tab=materials');
+                    $addCandidate('507000001', $net, 'قاعدة العدادات (4400023690)', "تأريض صناديق العدادات = عدد الصناديق ({$net})", 'rules', 'S-03', 'C', '?tab=materials',
+                        [], false, self::SO_EARTHING);
                 }
-                $addCandidate('102000003', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} عداد", 'rules', 'S-06', 'B', '?tab=materials');
+                $addCandidate('102000003', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} عداد", 'rules', 'S-06', 'C', '?tab=materials',
+                    [], false, self::SO_GIS);
             }
         }
 
@@ -1792,7 +1828,8 @@ final class SmartSuggestionEngine
                 } else {
                     $boqStation += (float)$eQty;
                 }
-                $addCandidate('102000002', $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-06)', "البند {$ec} × {$eQty} يستلزم رفع مساحي GIS", 'rules', 'S-06', 'B', '?tab=boq');
+                $addCandidate('102000002', $eQty, 'حزمة متلازمة لمعدة في المقايسة (S-06)', "البند {$ec} × {$eQty} يستلزم رفع مساحي GIS", 'rules', 'S-06', 'C', '?tab=boq',
+                    [], false, self::SO_GIS);
             }
         }
 
@@ -1801,12 +1838,14 @@ final class SmartSuggestionEngine
         $earthQty = max($rmuNet, $txNet, $boqRmu, $boqStation) + $boqOtherEquip;
         if ($earthQty > 0) {
             $grdCode = $priceYear === 2021 ? '310020001' : '309020001';
-            $addCandidate($grdCode, $earthQty, 'حزمة بنود متلازمة (S-03 / تأريض SEC-08)', "تأريض {$earthQty} موقع معدة أرضية (محطة / RMU في نفس الحيز = تأريض واحد)", 'rules', 'S-03', 'B', '?tab=materials');
+            $addCandidate($grdCode, $earthQty, 'حزمة بنود متلازمة (S-03 / تأريض SEC-08)', "تأريض {$earthQty} موقع معدة أرضية (محطة / RMU في نفس الحيز = تأريض واحد)", 'rules', 'S-03', 'C', '?tab=materials',
+                [], false, self::SO_EARTHING);
         }
 
         // Meter WO Type GIS auto-suggestion (S-06)
         if (in_array($woType, ['401', '402', '801', '804'], true) && !isset($candidates['102000003'])) {
-            $addCandidate('102000003', 1.0, 'بند فني إضافي ملازم (S-06)', "رفع مساحي GIS للعداد لأمر النوع {$woType} (أكّد عدد العدادات)", 'rules', 'S-06', 'B', '?tab=boq');
+            $addCandidate('102000003', 1.0, 'بند فني إضافي ملازم (S-06)', "رفع مساحي GIS للعداد لأمر النوع {$woType} (أكّد عدد العدادات)", 'rules', 'S-06', 'C', '?tab=boq',
+                [], false, self::SO_GIS_TYPE);
         }
 
         // S-13 / D1 (RN-019, spec §6): wall PVC duct 505020002 = new meter boxes + relocated boxes + loops — next to the
@@ -1836,12 +1875,20 @@ final class SmartSuggestionEngine
         $uniquePermits = 0;
         foreach ($ocrResults as $o) {
             $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
+            // Phase 1 (decision D2, 2026-12-10): the crossing pipes of a document with its text are read again with the current
+            // rule (a label glued to Arabic text counts — #173 = 129 m); the stored CROSSING item is used only without a text
+            $oText = (string)($o['extracted_text'] ?? '');
+            if (trim($oText) !== '') {
+                $crossingPipeM += OcrService::crossingPipeTotal($oText)['total'];
+            }
             foreach ($items as $it) {
                 $ctx = (string)($it['context'] ?? '');
                 if (preg_match('/^SP:\s*count=(\d+)/', $ctx, $m)) {
                     $spFromOcr = max($spFromOcr, (int)$m[1]);
                 } elseif (preg_match('/^CROSSING:\s*total_pipe_m=(\d+(?:\.\d+)?)/', $ctx, $m)) {
-                    $crossingPipeM += (float)$m[1];
+                    if (trim($oText) === '') {
+                        $crossingPipeM += (float)$m[1];
+                    }
                 } elseif (preg_match('/^LAB_CERT:\s*(3070\d{5})=(\d+)/', $ctx, $m)) {
                     $labCertItems[$m[1]] = (float)$m[2];
                     if (str_ends_with($ctx, ' VISUAL')) {
@@ -1854,7 +1901,8 @@ final class SmartSuggestionEngine
         }
         if ($spFromOcr > 0) {
             if (!$asbuiltList['found']) {
-                $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (K-03)', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي المتجه", 'ocr', 'S-01', 'A', '?tab=documents');
+                $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (K-03)', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي المتجه", 'ocr', 'S-01', 'C', '?tab=documents',
+                    [], false, self::SO_SP);
             } elseif (!isset($candidates['305020102'])) {
                 // ADR-154: with the package material list on the order the joints are its as-built joint kits (none listed =
                 // none billed); the SP count of the drawing stays a comparison card
@@ -1863,7 +1911,8 @@ final class SmartSuggestionEngine
             }
         }
         if ($crossingPipeM > 0) {
-            $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (9X*P) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'A', '?tab=documents');
+            $addCandidate('302010002', round($crossingPipeM, 2), 'مواسير عبور من الكروكي (S-10)', "مجموع أطوال مواسير العبور (NXmP) بالكروكي المتجه = {$crossingPipeM}م", 'ocr', 'S-10', 'C', '?tab=documents',
+                [], false, self::SO_CROSSING);
         }
         // S-07: البند التعاقدي «إصدار وإغلاق تصريح عمل جهد منخفض» = 308010515 (2021: 309010515).
         // P2 first (the permits read from the documents win); else P1 from the type and the trench surface (spec §4).
@@ -1873,7 +1922,7 @@ final class SmartSuggestionEngine
                 // تصاريح بلدي للحفر ليست بالضرورة تصاريح عمل SEC ← فئة C (تأكيد بشري عبر سؤال الموقع Q-01). Staged by
                 // auto-prepare as before on 402 / 430 / 441 / 460 only; on the other types a suggestion only.
                 $addCandidate($permitCode, (float)$uniquePermits, 'تصاريح مقروءة من المرفقات (S-07)', "تم رصد {$uniquePermits} تصريح فريد في مرفقات بلدي — تأكد أنها تصاريح عمل جهد منخفض صدرت وأُغلقت", 'ocr', 'S-07', 'C', '?tab=documents',
-                    self::supplementaryRule('P2', 'مقترحة', "عدد أطقم التصاريح المقروءة من المرفقات = {$uniquePermits} (بيغلب P1)", in_array($woType, ['402', '430', '441', '460'], true)));
+                    self::supplementaryRule('P2', 'مقترحة', "عدد أطقم التصاريح المقروءة من المرفقات = {$uniquePermits} (بيغلب P1)"), false, self::SO_PERMITS);
             } else {
                 $p1 = self::permitsExpected($woType, $trenchRows, $boqQtyByCode);
                 if ($p1 !== null && $p1['qty'] > 0) {
