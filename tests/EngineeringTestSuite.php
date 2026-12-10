@@ -10488,6 +10488,81 @@ $pdo->prepare('DELETE FROM work_orders WHERE id = :id')->execute([':id' => $phWo
 @unlink($phCk);
 // @@SUITE-P1E-H-END
 echo "PASS [Suite P1E-H - street class chosen in the excavation frame]: the pending segment is chosen through POST /trench/save; «مصان» asks for its width.\n";
+
+// -------------------------------------------------------------------------
+// SUITE O74 (batch 18, migration 073): order #74 (252065378) = the owner's final submitted file (owner 2026-12-10 «دي اخر
+// تعديل وهي اللي اتقدمت»): p1 segments (explicit street class per segment) and p3 BOQ, values in
+// database/migrations/data/073_order74_final_submitted.json. The R-07 milling comes from the ENGINE reading p1's classes
+// (source_ref «owner_doc:…», streetClassSource = owner_doc), never hand-set; every line = p3 except 302010002 = 801 (owner
+// decision, the drawing pp 8–11); #74 = 2,505,189.26 / 298,943.31; a re-run of 073 writes nothing.
+// -------------------------------------------------------------------------
+$o74Data = json_decode((string)file_get_contents($root . '/database/migrations/data/073_order74_final_submitted.json'), true);
+$o74P3 = array_map('floatval', array_column($o74Data['p3_lines'], 'quantity', 'item_code'));
+$o74Rows = static function (array $lengths = []) use ($o74Data): array {
+    $out = [];
+    foreach ($o74Data['p1_rows'] as $r) {
+        $out[] = array_merge($r, ['id' => 990000 + (int)$r['row'], 'work_order_id' => 0, 'notes' => '', 'calc_excluded' => 0,
+            'source_ref' => 'owner_doc:' . $o74Data['document'] . ' p1 row ' . $r['row'], 'length_m' => $lengths[(int)$r['row']] ?? $r['length_m']]);
+    }
+    return $out;
+};
+$o74Acc = static fn(array $rows): array => array_map(static fn(array $i): float => round((float)$i['qty'], 3), TrenchCalcEngine::accumulate($rows, 2021));
+$o74E = $o74Acc($o74Rows());
+$o74Off = [];
+foreach ($o74E as $c => $q) {
+    if (!isset($o74P3[$c]) || abs($o74P3[$c] - $q) > 0.0005) {
+        $o74Off[$c] = [$q, $o74P3[$c] ?? null];
+    }
+}
+$o74Cls = array_count_values(array_filter(array_map(static fn(array $r): string => TrenchCalcEngine::streetClassSource($r), $o74Rows())));
+$o74Pend = array_filter($o74Rows(), static fn(array $r): bool => TrenchCalcEngine::streetClassPending($r));
+// the old package lengths (rows 8 / 10 / 19 = 1,985 / 802.5 / 13) give the old 10,629.75: the engine moves with p1, not by hand
+$o74Old = $o74Acc($o74Rows([8 => 1985.0, 10 => 802.5, 19 => 13.0]));
+assertTrue(($o74E['306010004'] ?? null) === 10857.75 && ($o74E['306010001'] ?? null) === 4627.5 && ($o74E['306010003'] ?? null) === 896.25
+    && !isset($o74E['306020012']) && count($o74E) === 15 && $o74Off === [] && $o74Cls === ['owner_doc' => 14] && $o74Pend === []
+    && ($o74Old['306010004'] ?? null) === 10629.75 && ($o74Old['301010213'] ?? null) === 2800.5,
+    'O74-1: the engine on p1 with owner_doc classes (14 asphalt segments, none pending) gives R-07 306010004 = 10,857.75 (مصان max(0, pw − w) × L, main / sub (1 − w) × L), 306010001 4,627.5, 306010003 896.25, no 306020012 (p1 curbs empty) — all 15 engine lines = p3; the old lengths give 10,629.75 (' . json_encode([$o74Off, $o74Cls, $o74Old['306010004'] ?? null]) . ')');
+$o74Id = (int)$pdo->query("SELECT id FROM work_orders WHERE wo_number = '252065378' AND deleted_at IS NULL AND operational_stage <> 'olap_header' ORDER BY id LIMIT 1")->fetchColumn();
+if ($o74Id === 0 || (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE event_type = 'data.migration_073'")->fetchColumn() === 0) {
+    echo "NOTE [Suite O74]: migration 073 not applied in this DB — the #74 data checks skipped.\n";
+} else {
+    // O74-2 totals and every line = p3 (302010002 = 801), nothing outside p3, a source on every line and trench row
+    $o74Tot = array_map('floatval', (array)$pdo->query("SELECT contractor_total, consultant_total FROM work_orders WHERE id = {$o74Id}")->fetch(PDO::FETCH_NUM));
+    $o74Lines = $pdo->query("SELECT * FROM wo_boq_items WHERE work_order_id = {$o74Id} ORDER BY item_code")->fetchAll(PDO::FETCH_ASSOC);
+    $o74Bad = [];
+    foreach ($o74Lines as $b) {
+        $c = (string)$b['item_code'];
+        $wq = $c === '302010002' ? 801.0 : ($o74P3[$c] ?? null);
+        $engineLine = str_starts_with((string)$b['source_ref'], TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF);
+        $cited = $engineLine ? str_contains((string)$b['notes'], '[المرجع: ') : (str_starts_with((string)$b['source_ref'], 'owner_doc:') || str_starts_with((string)$b['source_ref'], 'owner_decision'));
+        if ($wq === null || abs((float)$b['quantity'] - $wq) > 0.0005 || !$cited || $b['excluded_from_total'] !== null) {
+            $o74Bad[] = [$c, $b['quantity'], $wq, $cited];
+        }
+    }
+    $o74Codes = array_column($o74Lines, 'item_code');
+    $o74Missing = array_keys(array_filter($o74P3, static fn(float $q, string $c): bool => $q > 0 && !in_array($c, $o74Codes, true), ARRAY_FILTER_USE_BOTH));
+    $o74Tr = (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = {$o74Id} AND source_ref LIKE 'owner_doc:%p1 row %'")->fetchColumn();
+    assertTrue($o74Tot === [2505189.26, 298943.31] && $o74Bad === [] && $o74Missing === [] && count($o74Lines) === 27 && $o74Tr === 21,
+        'O74-2 (073): #74 = 2,505,189.26 / 298,943.31; its 27 lines = p3 (302010002 = 801, the drawing), none outside p3, each cited (owner_doc / owner_decision source_ref, engine lines «[المرجع: …]» in the notes), the 21 trench rows owner_doc p1 (' . json_encode([$o74Tot, $o74Bad, $o74Missing, count($o74Lines), $o74Tr], JSON_UNESCAPED_UNICODE) . ')');
+    // O74-3 idempotency: --dry-run and --apply again write nothing (changed=0, the tables' CHECKSUM unchanged)
+    $o74Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+    $o74Ck = static fn(): array => $pdo->query('CHECKSUM TABLE work_orders, wo_boq_items, wo_boq_items_archive, wo_trench_rows, audit_events, wo_warnings')->fetchAll(PDO::FETCH_NUM);
+    $o74Run = static function (string $mode) use ($phpBin, $root): array {
+        $out = [];
+        exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/database/migrations/073_order74_final_submitted.php') . ' ' . $mode . ' 2>&1', $out, $code);
+        return [$code, implode(' ', $out)];
+    };
+    $o74Ck0 = $o74Ck();
+    $o74Dry = $o74Run('--dry-run');
+    $o74App = $o74Run('--apply');
+    $o74Ck1 = $o74Ck();
+    $o74NoMode = $o74Run('');
+    assertTrue($o74Dry[0] === 0 && str_contains($o74Dry[1], "DB={$o74Db}: state=already changed=0 changed_orders=0") && $o74App[0] === 0
+        && str_contains($o74App[1], "DB={$o74Db}: state=already changed=0 changed_orders=0") && $o74Ck0 === $o74Ck1 && $o74NoMode[0] === 1,
+        'O74-3 (073): a re-run (--dry-run, then --apply) finds #74 as p1 / p3 give it: changed=0, CHECKSUM of the main tables unchanged; no mode = usage, exit 1 (' . json_encode([$o74Dry, $o74App], JSON_UNESCAPED_UNICODE) . ')');
+}
+// @@SUITE-O74-END
+echo "PASS [Suite O74 - order #74 = the final submitted file (migration 073)]: R-07 from the owner_doc classes, every line = p3 (302010002 = 801), re-run changed=0.\n";
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
