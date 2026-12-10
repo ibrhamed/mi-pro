@@ -152,6 +152,7 @@ $prePrintChecks = $prePrintChecks ?? [];
 
 <?php require __DIR__ . '/partials/olap_official_card.php'; // «الموقف الرسمي (SEC / أولاب)» (OlapRepository) ?>
 
+<?php require __DIR__ . '/partials/os_order_bar.php'; ?>
 <section class="card">
     <nav class="tabs-nav" aria-label="أقسام أمر العمل">
         <?php foreach ($tabs as $key => $tab): ?>
@@ -183,6 +184,7 @@ $prePrintChecks = $prePrintChecks ?? [];
         <?php endif; ?>
     </div>
 </section>
+<?php require __DIR__ . '/partials/os_studio_panel.php'; ?>
 
 <?php if (!$isLocked && $unverifiedBoqItems !== [] && Auth::can('orders.verify')): ?>
 <dialog id="guided-review-modal" style="border:1px solid var(--border); border-radius:14px; padding:0; width:94vw; max-width:1180px; max-height:90vh; background:var(--surface); color:var(--text); box-shadow:0 24px 64px rgba(0,0,0,0.28); overflow:hidden;">

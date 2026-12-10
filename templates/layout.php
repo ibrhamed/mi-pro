@@ -28,6 +28,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
         })();
     </script>
     <link rel="stylesheet" href="<?= Security::e(Helpers::asset('css/app.css')) ?>">
+<?php require __DIR__ . '/partials/os_hook.php'; // optional OS look (?ui=os); emits nothing in the classic look ?>
 </head>
 <body>
     <?= Helpers::envBanner() ?>
