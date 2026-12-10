@@ -1743,7 +1743,7 @@ assertTrue(array_diff(TrenchCalcEngine::SOURCE_COLUMNS, array_keys($aiCols)) ===
     && array_column($aiUq, 'Column_name') === ['work_order_id', 'ext_key'] && is_file($root . '/docs/reports/migration015_mipro_test_dryrun.md')
     // Decision (Phase 1 review H1, migration 072): a sketch row read as CP is put out of the calculation (calc_excluded = 1),
     // never re-dug — «CP rows from the old reader were dug as صبات … CP = pulled in an existing conduit, no excavation»
-    // (auto_lines_audit_2026-12-10.md §1 finding 4, line 51; legend src/OcrService.php:1670; the write:
+    // (docs/auto_lines_audit_2026-12-10.md:51, §1 finding 4; legend src/OcrService.php:1670; the write:
     // database/migrations/072_phase1_engine_rederive.php:466-476, note «Phase 1 (H1): CP …»). Only those rows may carry
     // calc_excluded = 1 outside the importer; every other column stays empty as before.
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows WHERE {$aiNotImported} AND (calc_excluded <> 0 AND NOT (calc_excluded = 1 AND notes LIKE '%Phase 1 (H1): CP %') OR source_ref IS NOT NULL OR ext_key IS NOT NULL OR from_ref IS NOT NULL OR to_ref IS NOT NULL OR from_kind IS NOT NULL OR to_kind IS NOT NULL)")->fetchColumn() === 0
@@ -4457,7 +4457,7 @@ $axRaw = array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''
 [$axKept74] = \MiPro\BoqPreparationService::withoutRejected($axSugg74, $axRej74);
 $axLeft = array_intersect(array_map(static fn(array $x): string => (string)($x['item_code'] ?? ''), $axKept74), ['309010515', '307020002']);
 // Decision D5 (Phase 1): the engine reads the OCR of the order's ACTIVE documents only — «"جهّز المقايسة" يشتغل على
-// المرفقات الموجودة بس، ويقول بوضوح إيه الناقص» (owner 2026-12-10, D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:65,
+// المرفقات الموجودة بس، ويقول بوضوح إيه الناقص» (owner 2026-12-10, docs/order_page_fix_and_redesign_2026-12-10.md:65,
 // item 4 at :30). The source of the old gap on 74 is the sketch document 33, deleted on live 2026-12-09 16:57, so
 // buildSuggestions on the active OCR no longer offers 309010515 / 307020002 at all. The safety property is kept: fed the
 // deleted document's OCR as well (the old input), the permit card comes back and the rejected filter still drops it.
@@ -4688,7 +4688,7 @@ preg_match('/name="_csrf_token"\s+value="([^"]+)"/', $ayPage172['body'], $ayMc17
 $ayRoute172 = hReq($baseUrl . '/orders/172/documents/66/ocr-to-trench', $ayCk, ['_csrf_token' => $ayMc172[1] ?? '']);
 $ayFlash172 = hReq($baseUrl . '/orders/172?tab=quantities', $ayCk);
 // Decision D5 + owner F1: the route reads an ACTIVE attachment only, and 172's document 66 is deleted on purpose («لا،
-// الحذف مقصود» — D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:65; route public/index.php «decision D5: an
+// الحذف مقصود» — docs/order_page_fix_and_redesign_2026-12-10.md:65; route public/index.php «decision D5: an
 // active attachment only»), so the push of 66 finds no sketch and writes nothing. The route's detailed-segment refusal is
 // checked on 172's active sketch, document 173 (OCR 179), with the same Arabic message.
 $ayDoc172 = (int)$pdo->query("SELECT o.document_id FROM wo_ocr_results o JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL AND d.doc_type = 'sketch' WHERE o.work_order_id = 172 ORDER BY o.id DESC LIMIT 1")->fetchColumn();
@@ -4697,10 +4697,12 @@ $ayFlashAct = hReq($baseUrl . '/orders/172?tab=quantities', $ayCk);
 $ay172After = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = 172')->fetchColumn();
 $ay5 = $abWoRepo->create(['wo_number' => '2026555596', 'wo_type' => '430', 'contract_no' => '4400023690', 'location' => 'اختبار نقل الكروكي'], $abAdminId);
 $ayPushNew = $amTrench->addExtractedRows($ay5, OcrService::suggestTrenchRows([['code' => 'T', 'qty' => '4', 'context' => 'T: 4m'], ['code' => 'I', 'qty' => '9', 'context' => 'I: 9m']])['rows'], 9101);
+// the expected behaviour on 172: the sketch push is REFUSED — by the engine, and by the route on 172's active sketch (173)
 assertTrue($ayPush172['refused'] !== null && $ayPush172['added'] === 0 && str_contains($ayPush172['refused'], '198 مقطع حفر مفصّل')
-    && $amTrench->detailedSegmentCount(172) === 198 && $amTrench->detailedSegmentCount(74) === 0 && $amTrench->detailedSegmentCount($ay5) === 0
-    && $ayRoute172['code'] === 302 && str_contains($ayFlash172['body'], 'لم تُوجد أطوال حفريات كروكي') && $ayDoc172 > 0
-    && $ayRouteAct['code'] === 302 && str_contains($ayFlashAct['body'], 'مقطع حفر مفصّل من المخطط') && $ay172After === 198
+    && $ayDoc172 > 0 && $ayRouteAct['code'] === 302 && str_contains($ayFlashAct['body'], 'مقطع حفر مفصّل من المخطط') && $ay172After === 198,
+    'Rule: the sketch push on 172 is REFUSED with the Arabic message «… مقطع حفر مفصّل من المخطط …» — engine and route (active sketch ' . $ayDoc172 . ') — and 172 keeps its 198 rows (' . json_encode([$ayPush172['refused'], $ayRouteAct['code'], $ay172After], JSON_UNESCAPED_UNICODE) . ')');
+assertTrue($amTrench->detailedSegmentCount(172) === 198 && $amTrench->detailedSegmentCount(74) === 0 && $amTrench->detailedSegmentCount($ay5) === 0
+    && $ayRoute172['code'] === 302 && str_contains($ayFlash172['body'], 'لم تُوجد أطوال حفريات كروكي') && $ay172After === 198
     && $ayPushNew['refused'] === null && $ayPushNew['added'] === 2 && count($amTrench->listTrenchRows($ay5)) === 2,
     'Rule: the sketch push is refused with an Arabic message and writes nothing on 172 (198 detailed drawing segments — engine and route); 74 has none; an order without detailed segments still takes the sketch rows (' . json_encode([$ayPush172, $ayRoute172['code'], $ay172After, $ayPushNew], JSON_UNESCAPED_UNICODE) . ')');
 
@@ -5587,16 +5589,28 @@ foreach (['D-10', 'D-11', 'D-14'] as $reqRule) {
     assertTrue(in_array($reqRule, $codes74, true), "WO 252065378 MUST trigger real-world audit rule {$reqRule}");
 }
 // Decision D5 (Phase 1): the rules read the OCR of the ACTIVE documents only — «"جهّز المقايسة" يشتغل على المرفقات الموجودة
-// بس» (owner 2026-12-10, D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:65). D-11B (permit length vs asphalt
+// بس» (owner 2026-12-10, docs/order_page_fix_and_redesign_2026-12-10.md:65). D-11B (permit length vs asphalt
 // trench) and D-13 (duplicate permits) read the Balady permit pages of 74's sketch document 33, deleted on live
 // 2026-12-09 16:57, so on 74 as it is they no longer fire. The rules themselves still fire on that reading: with
 // document 33 active again (rolled back) both come back. (Permits in a flag at all: memory «permits-out-of-scope» =
 // C:\Users\ibrha\.claude\projects\D--mi-pro\memory\permits-out-of-scope.md — a follow-up for the owner, not changed here.)
-$pdo->beginTransaction();
-$pdo->exec('UPDATE wo_documents SET deleted_at = NULL WHERE id = 33 AND work_order_id = 74');
-$codes74Doc33 = array_column($rulesO->evaluate(74)['items'], 'rule_code');
-$pdo->rollBack();
+// The re-activation of document 33 is a probe on the TEST database only, inside a transaction that is rolled back: the
+// guard below refuses any other DB, and after the rollback document 33 is deleted again (checked in the assertion).
+$d33Db = (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+$d33Was = $pdo->query('SELECT deleted_at FROM wo_documents WHERE id = 33 AND work_order_id = 74')->fetchColumn();
+$codes74Doc33 = [];
+$d33InTx = false;
+if ($d33Db === MIPRO_TEST_DB && !$pdo->inTransaction()) {
+    $pdo->beginTransaction();
+    $d33InTx = $pdo->inTransaction();
+    $pdo->exec('UPDATE wo_documents SET deleted_at = NULL WHERE id = 33 AND work_order_id = 74');
+    $codes74Doc33 = array_column($rulesO->evaluate(74)['items'], 'rule_code');
+    $pdo->rollBack();
+}
+$d33After = $pdo->query('SELECT deleted_at FROM wo_documents WHERE id = 33 AND work_order_id = 74')->fetchColumn();
 $rulesO->evaluate(74);
+assertTrue($d33Db === MIPRO_TEST_DB && $d33InTx && !$pdo->inTransaction() && $d33Was !== null && $d33After === $d33Was,
+    "WO 252065378: the document-33 probe ran on the test DB ({$d33Db}) inside a transaction that was rolled back — document 33 is deleted again ({$d33After})");
 foreach (['D-11B', 'D-13'] as $reqRule) {
     assertTrue(!in_array($reqRule, $codes74, true) && in_array($reqRule, $codes74Doc33, true),
         "WO 252065378: {$reqRule} reads the permits of the active documents only (D5) — off with the sketch document 33 deleted, on with it active (rolled back)");
@@ -5734,7 +5748,7 @@ $qCodes = array_column($qBoq, 'item_code');
 assertTrue((string)$qOrd['contract_no'] === '4400014765' && (int)$qOrd['price_year'] === 2021, 'Lightning Auto-Prepare auto-bound 2021 contract 4400014765 from attachment');
 // Decision D2 (Phase 1, 2026-12-10): the cable voltage / count of a sketch trench is read, never inferred — no «1 MV cable»
 // default, and «NXmP» is crossing PIPES, not cables («Cable voltage / count of every sketch trench is inferred, not read»,
-// auto_lines_audit_2026-12-10.md §1 findings 2–3, lines 49–50; src/OcrService.php:1756 «decision D2»). This sketch
+// docs/auto_lines_audit_2026-12-10.md:49-50, §1 findings 2–3; src/OcrService.php:1756 «decision D2»). This sketch
 // («asbuilt_and_permits.pdf», no L.T / H.T, «9X5P») gives the 2 rows, out of the calculation until the site answers the
 // voltage / count — so 0 excavation lines, and auto-prepare names that missing source.
 assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] === 0 && in_array('جهد / عدد الكابلات في الحفر (سؤال للموقع)', (array)$qAuto['missing_sources'], true),
@@ -5748,8 +5762,8 @@ assertTrue((int)$qAuto['ocr_trenches'] === 2 && (int)$qAuto['trench_items'] === 
 $qSugg = $smartM->buildSuggestions($qOrd, $boqRepo->listByOrder($qWoId), $excelP->listMaterials($qWoId), [], [], []);
 $q402 = array_values(array_filter($qSugg, static fn(array $s): bool => (string)$s['item_code'] === '305020402'))[0] ?? [];
 // Decision §3a (Phase 1, 2026-12-10): «أي قاعدة S-xx من غير إثبات = سؤال للموقع / suggest_only، والمحرك ما يكتبهاش سطر»
-// (D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:29; auto_lines_audit_2026-12-10.md §3a #5 pillar base line 191,
-// #6 GIS line 192, #12 crossing pipes «NXmP» line 198; src/SmartSuggestionEngine.php:938 SO_BASE / SO_CROSSING). Of the old
+// (docs/order_page_fix_and_redesign_2026-12-10.md:29; docs/auto_lines_audit_2026-12-10.md:191 §3a #5 pillar base,
+// docs/auto_lines_audit_2026-12-10.md:192 §3a #6 GIS, docs/auto_lines_audit_2026-12-10.md:198 §3a #12 crossing pipes «NXmP»; src/SmartSuggestionEngine.php:938 SO_BASE / SO_CROSSING). Of the old
 // 4+ staged lines only the SAP cable 304010202 has its own proof; 302010002 / 308010101 / 102000002 stay cards.
 $qSo = array_column(array_filter($smartM->buildSuggestions($qOrd, $qBoq, $excelP->listMaterials($qWoId), [], $trench->listCalcTrenchRows($qWoId), $ocrL->listByOrder($qWoId)),
     static fn(array $s): bool => !empty($s['suggest_only'])), 'item_code');
@@ -5757,22 +5771,27 @@ assertTrue((int)$qAuto['smart_staged'] === 1 && in_array('304010202', $qCodes, t
     && !in_array('305020402', $qCodes, true) && !in_array('310020001', $qCodes, true)
     && ($q402['confidence_tier'] ?? '') === 'C' && !empty($q402['link_unconfirmed']) && (float)($q402['quantity'] ?? 0) === 4.0,
     "Lightning Auto-Prepare auto-staged {$qAuto['smart_staged']} additional technical works from attachments; the proposed 08121144 → 305020402 ×4 stays a tier-C card (click only) and no station / earthing item for PACKAGE SUB");
+// Decisions D2 / §3a (Phase 1, 2026-12-10): «NXmP» = crossing PIPES (docs/auto_lines_audit_2026-12-10.md:50), and a card with
+// no direct proof is a suggestion only — «أي قاعدة S-xx من غير إثبات = سؤال للموقع / suggest_only، والمحرك ما يكتبهاش سطر»
+// (docs/order_page_fix_and_redesign_2026-12-10.md:29): the crossing pipes 302010002 (§3a #12, docs/auto_lines_audit_2026-12-10.md:198)
+// and the pillar base 308010101 (§3a #5, docs/auto_lines_audit_2026-12-10.md:191) are still inferred — as suggestion-only
+// cards ($qSo, above), no longer staged lines. The SAP MV cable stays staged (its own proof).
 assertTrue(
-    in_array('302010002', $qCodes, true)
+    !in_array('302010002', $qCodes, true) && in_array('302010002', $qSo, true)
     && in_array('304010202', $qCodes, true)
     && !in_array('311000016', $qCodes, true)
     && !in_array('311000018', $qCodes, true)
     // P0-2 (approved): 2021 pillar concrete base = 308010101 (the old 309010515 = LV work permit and 308020101 = RMU base
     // were wrong mappings). B2 item 5 (owner decision 7, 2026-12-08): «PACKAGE SUB TRANSFORMER» is not a TFMR,U/S unit
     // substation — no station item (309020203 / 309020204); the engineer answers Q-10C instead (below)
-    && in_array('308010101', $qCodes, true)
+    && !in_array('308010101', $qCodes, true) && in_array('308010101', $qSo, true)
     && !in_array('309020203', $qCodes, true)
     && !in_array('309020204', $qCodes, true)
     // batch 11 (golden exam, 23 approved 2021 certificates): the GIS survey 102000002 is a suggestion only on a 2021 order
     // (SmartSuggestionEngine::GIS_SURVEY_2021_SUGGEST_ONLY) - 5 -> 4 staged above
     && !in_array('102000002', $qCodes, true)
     && !in_array('307040003', $qCodes, true),
-    'Lightning pipeline inferred crossing pipes (9X5P), MV cable, 2021 Pillar (no station item for PACKAGE SUB) & GIS; VLF/PD (M2) and the lab tests (L1/L2/L3) stay suggestions, not staged'
+    'Lightning pipeline (D2 / §3a): crossing pipes (9X5P) and the 2021 pillar base are suggestion-only cards, the SAP MV cable staged; no station item for PACKAGE SUB; GIS, VLF/PD (M2) and the lab tests (L1/L2/L3) stay suggestions, not staged'
 );
 $qQs = array_column($acSvc->listForOrder($qOrd, $qBoq, $excelP->listMaterials($qWoId), [], [], [], []), null, 'q_id');
 assertTrue(isset($qQs['Q-10C']) && (float)$qQs['Q-10C']['suggested_qty'] === 1.0 && $qQs['Q-10C']['blocking'] === true && $qQs['Q-10C']['item_code'] === '',
@@ -7285,7 +7304,7 @@ $bhIds = array_values(array_filter(array_map(static fn(array $d): int => (int)$d
 assertTrue(count($bhIds) === count(array_unique($bhIds)) && count($bhDots) > 0, 'BH-a: one dot per work order (' . count($bhDots) . ' dots)');
 $bhWoRows = [];
 // Decision D4 (owner 2026-12-10, panel 13a): a line moved to «بنود إضافية / فنية» as «مضافة سابقاً بدون شهادة» is out of the
-// totals and waits behind its «+» — it is not an «unreviewed» line of the order (D:\mi-pro\docs\order_page_fix_and_redesign_2026-12-10.md:47-50;
+// totals and waits behind its «+» — it is not an «unreviewed» line of the order (docs/order_page_fix_and_redesign_2026-12-10.md:47-50;
 // Phase 1 review M-A: CalculationEngine::countedSql in DashboardRepository::countedOnly, src/DashboardRepository.php:21-29). 252113059 (#16) has 7 such lines.
 $bhCounted = (new BoqRepository($pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql('b.') : '';
 foreach (array_chunk($bhIds, 500) as $bhChunk) {
@@ -7926,7 +7945,7 @@ $biS460 = $biEngine->buildSuggestions($biO460, [], [], [], $biRows(200, 0, 0), [
 assertTrue(($biP2On802['quantity'] ?? null) === 3.0 && ($biP2On802['rule_id'] ?? '') === 'P2' && ($biP2On802['suggest_only'] ?? false) === true
     && ($biP402c['quantity'] ?? null) === 5.0 && ($biP402c['rule_status'] ?? '') === 'استرشادية' && ($biP402c['confidence_tier'] ?? '') === 'C'
     // Decision §3a #13 (Phase 1, 2026-12-10): «Count of Balady excavation permits → SEC LV work-permit item … they are not
-    // the same permits; owner: permits out of scope» (auto_lines_audit_2026-12-10.md §3a #13, line 199; memory
+    // the same permits; owner: permits out of scope» (docs/auto_lines_audit_2026-12-10.md:199, §3a #13; memory
     // «permits-out-of-scope» = C:\Users\ibrha\.claude\projects\D--mi-pro\memory\permits-out-of-scope.md;
     // src/SmartSuggestionEngine.php:949 SO_PERMITS, :1925) — P2 is a suggestion only on every type, 402 included
     && ($biP2On402['quantity'] ?? null) === 3.0 && ($biP2On402['suggest_only'] ?? false) === true
@@ -8063,7 +8082,7 @@ $biWoSc3 = $biNew('2026771997', '402', '4400023690');
 $biEngine->applyScenarioPreset($abWoRepo->findById($biWoSc3), 'lv_service_402', ['length_m' => '60', 'cables' => '1', 'street_layer' => 'إسفلتي رئيسي / فرعي'], $biTrench, $abAdminId, 'admin');
 $biScLab26 = array_values(array_filter(array_keys(array_column($biBoq->listByOrder($biWoSc3), 'quantity', 'item_code')), static fn($c): bool => CatalogRepository::isCancelledCodeForYear((string)$c, 2026)));
 assertTrue(array_intersect($biStageCodes, ['307010005', '307020001', '307020002', '307040001', '307040002', '307040003', '311000016', '311000018']) === []
-    // Decision §3a #13 (auto_lines_audit_2026-12-10.md line 199; memory «permits-out-of-scope» =
+    // Decision §3a #13 (docs/auto_lines_audit_2026-12-10.md:199; memory «permits-out-of-scope» =
     // C:\Users\ibrha\.claude\projects\D--mi-pro\memory\permits-out-of-scope.md; src/SmartSuggestionEngine.php:949, :1925):
     // the P2 permit card is a suggestion only on 402 too, so auto-prepare no longer stages 308010515
     && !in_array('308010515', $biStageCodes, true)
