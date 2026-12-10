@@ -167,6 +167,22 @@
 #   Measured on mipro_wt_b24b (copy of mi_pro after batch 22): 079 dry-run / apply changed=1, re-run changed=0 (CHECKSUM
 #   equal); recalc_all changed_orders=0, rules_changed=0 (docs\reports\migration079_mipro_wt_b24b_apply.md,
 #   docs\reports\recalc_batch24_mipro_wt_b24b_dryrun.md; batch 25 L8: the reference named a report that never existed).
+# Batch 26 (owner 2026-12-10 «أيوه، يمشي عليه», relayed by the coordinator; docs\order4_exam_vs_submitted_p3_2026-12-10.md,
+#   docs\reports\order4_submitted_statement.md): order #4 (252042997) = the submitted statement «252042997 اخر تعديل لمخطط
+#   الرياض.pdf» p3 WITHOUT the 7 D lines (no document: 53,720.00 / 6,446.40), the joints 23 straight on 305020102 + 1
+#   transition on 305020201, the lengths of p1. Migration 081 (#4 only; idempotent; refuses a locked #4 / any line, trench
+#   row or box it does not expect): the 10 p1 segments + the 2 p1 joint boxes with owner_doc source_ref -> the engine
+#   derives every excavation / reinstatement / milling line (306010004 = 57,336, 301010213 = 7,670.5, ...); the calc_excel
+#   lines and the Q-05 row (306010004 x 44,155.8) archived, 301010101 x1 / 301010204 x1 archived (not on p3), the Q-05
+#   answer 44,155.8 -> 57,336 (old value archived); 304010202 8,919 / 305020102 23 (old lines archived, review inherited),
+#   lab from the certificate (package p28: 70 / 10 / 10 / 10 / 10 / 3), 302010002 90, 302020002 77, 305020201 1,
+#   305020402 14, 308020101 / 309020101 / 310020001 2 added with source_ref; its own gates: #4 = 6,173,404.77 / 739,076.25
+#   EXACTLY, the line sum = the header, every line = p3 minus D, every other order unchanged), recalc_all. GATE money: #4
+#   4,573,114.02 / 548,773.69 -> 6,173,404.77 / 739,076.25 by migration 081 (reason «قرار المالك 2026-12-10: البيان المقدَّم
+#   ص3 من غير D»); #74 / #172 / #173 / #16 unchanged; GATE scope: no other order moves. Measured on mipro_wt_o4c (copy of
+#   mi_pro after batch 24, the code with batch 25 f1b4a1d2 merged): 081 dry-run (45 tables unchanged) / apply changed=50,
+#   re-run changed=0 (CHECKSUM equal); recalc_all changed_orders=0 before and after 081 (docs\reports\migration081_mipro_wt_o4c_apply.md,
+#   docs\reports\recalc_batch26_mipro_wt_o4c_apply.md; before the merge: the same on mipro_wt_o4b).
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -226,7 +242,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -311,6 +327,8 @@ $state = [ordered]@{
 if ($Batch -eq '22') { $state.steps_source = 'Batch 22 steps (scripts\apply_batch.ps1): migration 077 (owner 2026-12-10 L-10 / coordinator L-37: rules V-33 / V-13 / V-08B = the registry text with the Balady-permit parts silenced (V-08B warning -> info) and S-07 source_ref = P1 by type / surface, a new version each; the 17 lab rows 307010001-307050003 (cancelled_in_2026 = 1 since 061) + the Contracts.xlsx confirmation on cancelled_2026_ref (file hash checked); decided_by V-12D / V-38 / T-04 / V-47 / S-07 -> ai «محتاج تأكيد المالك», K-02 / S-13 citations -> the current ledger line; no price, no total changes), recalc_all (changed_orders = 0 expected: the code silences V-33 «تصاريح الحفر (بلدي)», D-13 duplicate permits and D-08B; rules re-evaluated, no money).' }
 # batch 24 (self-contained): its steps line
 if ($Batch -eq '24') { $state.steps_source = 'Batch 24 steps (scripts\apply_batch.ps1): migration 079 (coordinator decision 2026-12-10: OCR row #179 of #172 - document #173 read by pdftotext only because the first python on PATH had no PyMuPDF - archived in full into wo_ocr_results_archive, then document #173 read again by the page reader (OcrService::readDocument, Python from DrawingReader::pythonPath) into row #179 in place; only that row; the deleted documents 59-67 never read; gates: engine pymupdf, no order total moves, #172 exactly, V-48 on #172 the same; no money), recalc_all (changed_orders = 0 expected; rules re-evaluated with the new reading).' }
+# batch 26 (self-contained): its steps line
+if ($Batch -eq '26') { $state.steps_source = 'Batch 26 steps (scripts\apply_batch.ps1): migration 081 (owner decision 2026-12-10: order #4 252042997 ONLY = the submitted statement «252042997 اخر تعديل لمخطط الرياض.pdf» p3 without the 7 D lines (53,720.00 / 6,446.40, no document), joints 23 on 305020102 + 1 transition on 305020201: the 10 p1 segments + the 2 p1 joint boxes with owner_doc source_ref, the engine derives the excavation / reinstatement / milling lines (306010004 = 57,336); calc_excel lines, the Q-05 row and 301010101 / 301010204 archived; Q-05 answer 44,155.8 -> 57,336 (archived first); 304010202 8,919, 305020102 23, lab from the certificate (package p28), 302010002 90, 302020002 77, 305020201 1, 305020402 14, 308020101 / 309020101 / 310020001 2 with source_ref; #4 4,573,114.02 / 548,773.69 -> 6,173,404.77 / 739,076.25; refuses a locked #4 or any line / trench row / box it does not expect), recalc_all (changed_orders = 0 expected).' }
 # @@BATCH-25-BEGIN (steps source)
 if ($Batch -eq '25') { $state.steps_source = 'Batch 25 steps (scripts\apply_batch.ps1): no migration (coordinator decision 2026-12-10, docs/reports/batch25_lab_engine.md): the engine only - lab tests from the certificate (the L1 / L2 / L3 / S-05 rule is a guidance, never over a certificate), 307020002 a blank card on any tile / curb work (306020003 / 306020005 / 306020012), autoFillOrderMetadata contract from OLAP / the header only («عقد غير معروف»), one Python resolver, OCR reprocess archived, 306010006 manual with an evidence document only (no 004 / 005 on its segments); recalc_all (changed_orders = 0 expected: suggestions only, no money; #4 / #74 / #172 / #173 exactly).' }
 # @@BATCH-25-END
@@ -478,6 +496,14 @@ try {
             @{ name = 'migration 015'; file = 'database\migrations\015_trench_row_source.php'; args = @() },
             @{ name = 'migration 016'; file = 'database\migrations\016_rn037_link_external_rows.php'; args = @() },
             @{ name = "import_horus_review $horusWo"; file = 'scripts\import_horus_review.php'; args = @("--file=$HorusFile", "--wo=$horusWo", "--db=$targetDb", '--apply', "--confirm=$confirmText", "--backup-verified=$backupFile", "--report-dir=$reportsDir") },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+    } elseif ($Batch -eq '26') {
+        # batch 26: 081 (#4 only; idempotent; refuses a locked #4 or any line / trench row / box it does not expect; its own
+        # gates: #4 = 6,173,404.77 / 739,076.25 and every line = p3 minus D, the line sum = the header, every other order
+        # unchanged) -> recalc_all (no order moves: the engine reproduces #4 from its owner_doc rows)
+        $steps = @(
+            @{ name = 'migration 081'; file = 'database\migrations\081_order4_submitted_statement.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
     } elseif ($Batch -eq '25') {
@@ -674,6 +700,12 @@ try {
                 stages = @{ 'migration 037' = '1159951.74 / 77224.86'; 'migration 038' = '1159951.74 / 77084.86' } },
             @{ id = 74; wo = '252065378'; totals = '2576651.26 / 307523.85'; changedBy = 'recalc_all'; then = '2576651.26 / 307518.75' },
             @{ id = 173; wo = '252107706'; totals = '2146587.40 / 256502.05'; changedBy = 'recalc_all'; then = '2146587.40 / 256498.37' }) }
+        elseif ($Batch -eq '26') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = 'migration 081'; then = '6173404.77 / 739076.25'
+                reason = 'قرار المالك 2026-12-10: البيان المقدَّم ص3 من غير D' },
+            @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
+            @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
+            @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '25') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'; changedBy = ''; then = '' },  # @@BATCH-25 (money gates)
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
@@ -760,7 +792,7 @@ try {
         $gateMaxId = [long]$mx[0]
     }
     $readOthers = {
-        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
+        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '26') { '4' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
         $newHeaderRows = $(if ($Batch -eq '15') { " AND NOT (id > $gateMaxId AND operational_stage = 'olap_header' AND contractor_total = 0 AND consultant_total = 0 AND wo_number IN ('262069331', '262076513', '262088399', '262091405'))" } else { '' })
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, status, IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE id <> 172$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
@@ -813,7 +845,11 @@ try {
         if ($r.Code -ne 0) { $failedStep = $step.name; break }
         $mnFail = $null
         foreach ($mn in $moneyNeutral) {
-            if ($mn.changedBy -eq $step.name) { $mn.totals = $mn.then }
+            if ($mn.changedBy -eq $step.name) {
+                $mn.totals = $mn.then
+                # batch 26: the expected move carries its reason (the owner's decision) into the batch report
+                if ($mn.reason) { $state.notes += "- gate money #$($mn.id) ($($mn.wo)): expected move at $($step.name) to $($mn.then) - $($mn.reason)" }
+            }
             if ($mn.stages -and $mn.stages.ContainsKey($step.name)) { $mn.totals = $mn.stages[$step.name] }
             $got = & $readTotal $mn.id
             Write-Log "GATE money #$($mn.id) $($mn.wo) after $($step.name): totals=$got (expected $($mn.totals))"
