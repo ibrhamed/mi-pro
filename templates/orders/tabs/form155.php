@@ -66,13 +66,13 @@ require dirname(__DIR__) . '/partials/frame_header.php';
                 <th>③ بند قائمة تدقيق نموذج 155</th>
                 <th style="width:120px;">الانطباق</th>
                 <th style="width:130px;">الجاهزية</th>
-                <th>الملاحظة من المحرك</th>
+                <th>الملاحظة</th>
             </tr>
         </thead>
         <tbody>
             <?php if ($pre155Audit === []): ?>
                 <tr>
-                    <td colspan="5" style="text-align:center; padding:1rem; color:#64748B;">— لا توجد بيانات تدقيق 155 من المحرك —</td>
+                    <td colspan="5" style="text-align:center; padding:1rem; color:#64748B;">— لا توجد بيانات تدقيق 155 —</td>
                 </tr>
             <?php else: ?>
                 <?php foreach ($pre155Audit as $idx => $chk): ?>
@@ -84,7 +84,7 @@ require dirname(__DIR__) . '/partials/frame_header.php';
                     ?>
                     <tr>
                         <td class="num" style="text-align:center;"><?= Security::e($idx + 1) ?></td>
-                        <td><?= Security::e($cLabel) ?></td>
+                        <td><?= Security::e(\MiPro\Helpers::plain($cLabel)) ?></td>
                         <td style="text-align:center;">
                             <?php if ($isApp === null): ?>
                                 <span class="badge badge-neutral">—</span>
@@ -105,7 +105,7 @@ require dirname(__DIR__) . '/partials/frame_header.php';
                                 <span class="badge badge-neutral">—</span>
                             <?php endif; ?>
                         </td>
-                        <td class="form-hint"><?= Security::e($cNote) ?></td>
+                        <td class="form-hint"><?= Security::e(\MiPro\Helpers::plain($cNote) ?: '—') ?></td>
                     </tr>
                 <?php endforeach; ?>
             <?php endif; ?>

@@ -446,6 +446,172 @@ final class Helpers
         return date('Y-m-d H:i', $ts);
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // Batch 28b (owner 2026-12-10 «في حاجات المفروض تبقى وتفضل في الباك اند، المستخدم لما بيشوفها بيتلخبط»): what the
+    // employee sees is the item, quantity, price, total and plain warnings; rule codes, hashes, tiers, reader stamps and
+    // source refs stay in the data and show ONLY to the owner / developer roles, inside a closed «تفاصيل فنية».
+    // Display only: nothing here reads or changes a number.
+    // -----------------------------------------------------------------------------------------------------------------
+
+    /** Roles that see the technical details (owner = admin, developer / rules = rule_owner). */
+    public const TECH_ROLES = ['admin', 'rule_owner'];
+
+    /**
+     * A finding whose stored title / message is technical: the plain text the employee sees instead (null = keep the
+     * stored text through plain()). '' as message = no message line. One place for every screen (order, /today, radar).
+     *
+     * @var array<string, array{0:?string, 1:?string}>
+     */
+    public const RULE_PLAIN = [
+        // rules that could not run for lack of inputs: ONE «ناقص» line, never «ما اتفحصتش» / «القاعدة محتاجة مدخلات»
+        'S1-DRAWING' => ['ناقص: ارفع المخطط', ''],
+        'D-10'       => ['ناقص: أدخل عدد مسارات الجهد المتوسط المختبرة من الكروكي', ''],
+        'V-24'       => ['نهايات الجهد المنخفض مش متكافئة مع الأطراف الموصّلة', null],
+        'V-29'       => ['بنود متلازمة ناقصة', null],
+        'V-44'       => [null, 'فيه صفوف حفر من ملف مراجعة مش معتمد للمراجعة الهندسية، أو مقاطع مش داخلة في الحساب — راجعها في تبويب الحفريات قبل الاعتماد.'],
+        'V-46'       => [null, 'فيه صفوف حفر اتقرت بنسخة قديمة من قارئ المخطط وأرقامها متسابة زي ما هي — أعد استخراجها من المخطط (النسخة الأحدث).'],
+        'V-47'       => ['بند معدّل يدوياً والحساب الآلي بيطلع قيمة تانية (اليدوي يحكم)', null],
+        'V-49'       => ['كابل غير مخطط: بند تمديده ما بيتحسبش', null],
+    ];
+
+    /**
+     * Source file / source key → the human name the employee sees («من …»). First match wins (case-insensitive).
+     *
+     * @var array<string, string>
+     */
+    public const SOURCE_NAMES = [
+        'موقف_أوامر_عمل_مقاول'   => 'من تقرير أولاب الرسمي',
+        'موقف أوامر عمل مقاول'   => 'من تقرير أولاب الرسمي',
+        'olap'                   => 'من تقرير أولاب الرسمي',
+        'أولاب'                  => 'من تقرير أولاب الرسمي',
+        'مراجعة_مقايسات_التوزيع' => 'من ملف مراجعة المقايسات',
+        'بيان المستودع'          => 'من بيان المستودع',
+        'warehouse'              => 'من بيان المستودع',
+        'شهادة المختبر'          => 'من شهادة المختبر',
+        'lab'                    => 'من شهادة المختبر',
+        'قائمة المواد'           => 'من قائمة المواد',
+        'package'                => 'من قائمة المواد',
+        'صرفية'                  => 'من صرفية SAP',
+        'sap'                    => 'من صرفية SAP',
+        'uds'                    => 'من مقايسة UDS التقديرية',
+        'calc_excel'             => 'من ملف حساب الكميات',
+        'حصر'                    => 'من ملف حساب الكميات',
+        'الكروكي'                => 'من الكروكي',
+        'sketch'                 => 'من الكروكي',
+        'ocr'                    => 'من الكروكي',
+        'المخطط'                 => 'من المخطط',
+        'drawing'                => 'من المخطط',
+        'reader'                 => 'من المخطط',
+        'rules'                  => 'محسوب من صفوف الحفر',
+        'قاعدة'                  => 'محسوب من صفوف الحفر',
+        'site_question'          => 'من أسئلة الموقع',
+        'manual'                 => 'إدخال يدوي',
+        'يدوي'                   => 'إدخال يدوي',
+    ];
+
+    /** True when the signed-in user is the owner / developer (TECH_ROLES): only they see «تفاصيل فنية». */
+    public static function canSeeTech(): bool
+    {
+        return in_array(Auth::role(), self::TECH_ROLES, true);
+    }
+
+    /** The human name of a source («من المخطط», «من تقرير أولاب الرسمي», …); unknown → «من مستندات الأمر». */
+    public static function sourceName(?string $raw): string
+    {
+        $raw = trim((string)$raw);
+        if ($raw === '') {
+            return '';
+        }
+        foreach (self::SOURCE_NAMES as $needle => $name) {
+            if (mb_stripos($raw, $needle) !== false) {
+                return $name;
+            }
+        }
+        return 'من مستندات الأمر';
+    }
+
+    /**
+     * Plain-language text for the employee: rule / question codes, section marks, hashes, the internal file names and
+     * import notes are taken out; OLAP → «أولاب», «المحرك» → «الحساب الآلي». Numbers, item codes and words stay.
+     */
+    public static function plain(?string $text): string
+    {
+        $t = trim((string)$text);
+        if ($t === '') {
+            return '';
+        }
+        $t = preg_replace('/\s*sha256:[0-9a-f]+/iu', '', $t) ?? $t;
+        $t = str_replace(['موقف_أوامر_عمل_مقاول.xlsx', 'مراجعة_مقايسات_التوزيع.xlsx'], ['تقرير أولاب الرسمي', 'ملف مراجعة المقايسات'], $t);
+        // internal annotations: [migration 011: …], [P0-2: …], (CONFLICTS_LEDGER L-09), ready_for_…=false
+        $t = preg_replace('/\s*\[[^\]]*(?:migration|P\d-\d|LEDGER|ADR-)[^\]]*\]/iu', '', $t) ?? $t;
+        $t = preg_replace('/\s*\([^)]*LEDGER[^)]*\)/iu', '', $t) ?? $t;
+        $t = preg_replace('/\s*\(\s*[a-z_]+=[a-z0-9_]+\s*\)/iu', '', $t) ?? $t;
+        $t = preg_replace('/\b(?:data\.)?migrations?[_\s-]*\d*\b/iu', 'تحديث بيانات', $t) ?? $t;
+        $t = preg_replace('/أولاب\s*\(\s*OLAP\s*\)/u', 'أولاب', $t) ?? $t;
+        $t = preg_replace('/\(\s*OLAP\s*\)/u', '(أولاب)', $t) ?? $t;
+        $t = str_replace(['OLAP', 'المحرك'], ['أولاب', 'الحساب الآلي'], $t);
+        // rule / question / decision codes (K-02, RN-038 §3, D-01..D-07, V-08B, Q-12B, B-007) — never item codes (digits)
+        $code = '(?:RN|ADR|[A-Z])-\d{1,3}[A-Z]?(?:\s*§\s*[\d.]+)?';
+        $t = preg_replace('/(?<![\w\-\/.])' . $code . '(?:\s*(?:\.\.|…)\s*' . $code . ')?(?![\w\-])/u', '', $t) ?? $t;
+        $t = preg_replace('/§\s*[\d.]+/u', '', $t) ?? $t;
+        // tidy what the removals left: empty / separator-only brackets, dangling separators and words
+        for ($i = 0; $i < 3; $i++) {
+            $t = preg_replace('/[\(\[]\s*[\/،,·—–\-:|\s]*[\)\]]/u', '', $t) ?? $t;
+            $t = preg_replace('/([\(\[])\s*[\/،,·—–:|]+\s*/u', '$1', $t) ?? $t;
+            $t = preg_replace('/\s*[\/،,·—–:|]+\s*([\)\]])/u', '$1', $t) ?? $t;
+            $t = preg_replace('/(?:تحت بوابة|بوابة|المرجع|القاعدة|قاعدة)\s*:?\s*(?=$|[.)\]·—])/u', '', $t) ?? $t;
+            $t = preg_replace('/^\s*[\/،,·—–:|.]+\s*/u', '', $t) ?? $t;
+            $t = preg_replace('/\s*[\/،,·—–:|]+\s*$/u', '', $t) ?? $t;
+            $t = preg_replace('/\s*·\s*(?:·\s*)+/u', ' · ', $t) ?? $t;
+            $t = preg_replace('/\s*\/\s*(?:\/\s*)+/u', ' / ', $t) ?? $t;
+            $t = preg_replace(['/([\(\[])\s+/u', '/\s+([\)\]])/u', '/\|\s*·\s*/u'], ['$1', '$1', '| '], $t) ?? $t;
+        }
+        $t = preg_replace('/\s{2,}/u', ' ', $t) ?? $t;
+        return trim($t);
+    }
+
+    /** The title the employee sees for a finding (RULE_PLAIN first, else the stored title made plain). */
+    public static function ruleTitle(string $code, ?string $title): string
+    {
+        $mapped = self::RULE_PLAIN[$code][0] ?? null;
+        return $mapped ?? self::plain($title);
+    }
+
+    /** The message the employee sees for a finding ('' = none). */
+    public static function ruleMessage(string $code, ?string $message): string
+    {
+        $mapped = self::RULE_PLAIN[$code][1] ?? null;
+        return $mapped ?? self::plain($message);
+    }
+
+    /**
+     * The closed «تفاصيل فنية» box: rendered ONLY for canSeeTech() (owner / developer); '' for every other role.
+     * $rows = label => value (string or list of strings); empty values are skipped, a list without labels is allowed.
+     *
+     * @param array<int|string, string|int|float|null|list<string>> $rows
+     */
+    public static function techDetails(array $rows, string $class = ''): string
+    {
+        if (!self::canSeeTech()) {
+            return '';
+        }
+        $items = '';
+        foreach ($rows as $label => $value) {
+            $vals = is_array($value) ? $value : [$value];
+            $vals = array_values(array_filter(array_map(static fn($v): string => trim((string)$v), $vals), static fn(string $v): bool => $v !== ''));
+            if ($vals === []) {
+                continue;
+            }
+            $items .= '<li>' . (is_string($label) ? '<span class="tech-k">' . Security::e($label) . ':</span> ' : '')
+                . implode(' · ', array_map(static fn(string $v): string => '<span class="tech-v" dir="auto">' . Security::e($v) . '</span>', $vals)) . '</li>';
+        }
+        if ($items === '') {
+            return '';
+        }
+        return '<details class="tech-details no-print' . ($class !== '' ? ' ' . Security::e($class) : '') . '" data-tech-details>'
+            . '<summary>تفاصيل فنية</summary><ul>' . $items . '</ul></details>';
+    }
+
     /**
      * @param array<string, mixed> $data
      */
@@ -461,7 +627,13 @@ final class Helpers
         extract($data, EXTR_SKIP);
 
         if (!$useLayout) {
+            if (self::canSeeTech()) {
+                require $templatePath;
+                return;
+            }
+            ob_start();
             require $templatePath;
+            echo self::stripHtmlComments((string)ob_get_clean());
             return;
         }
 
@@ -471,6 +643,19 @@ final class Helpers
 
         $flashes = Security::pullFlashes();
         $currentUser = Auth::user();
+        if (self::canSeeTech()) {
+            require dirname(__DIR__) . '/templates/layout.php';
+            return;
+        }
+        // batch 28b: the template notes (HTML comments: rule codes, spec sections) are not sent to the employee's browser
+        ob_start();
         require dirname(__DIR__) . '/templates/layout.php';
+        echo self::stripHtmlComments((string)ob_get_clean());
+    }
+
+    /** Drops HTML comments (never conditional «<!--[if» ones) — template notes stay in the source, not in the page. */
+    public static function stripHtmlComments(string $html): string
+    {
+        return preg_replace('/<!--(?!\[).*?-->/su', '', $html) ?? $html;
     }
 }

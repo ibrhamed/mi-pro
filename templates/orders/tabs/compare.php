@@ -61,7 +61,7 @@ require __DIR__ . '/quantities_context.php';
                                             <td>
                                                 <strong class="num"><?= Security::e($dcRow['drawing'] === null ? '—' : (string)$dcRow['drawing']) ?></strong>
                                                 <?php if ((string)($dcRow['drawing_evidence'] ?? '') !== ''): ?>
-                                                    <span class="form-hint" style="display:block;"><?= Security::e((string)$dcRow['drawing_evidence']) ?></span>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e(\MiPro\Helpers::plain((string)$dcRow['drawing_evidence'])) ?></span>
                                                 <?php endif; ?>
                                             </td>
                                             <td>
@@ -71,7 +71,7 @@ require __DIR__ . '/quantities_context.php';
                                             <td>
                                                 <span class="badge <?= Security::e(\MiPro\DrawingCompare::statusBadge($dcStatus)) ?>"><?= Security::e(\MiPro\DrawingCompare::statusLabel($dcStatus)) ?></span>
                                                 <?php if ($dcNote !== ''): ?>
-                                                    <span class="form-hint" style="display:block;"><?= Security::e($dcNote) ?></span>
+                                                    <span class="form-hint" style="display:block;"><?= Security::e(\MiPro\Helpers::plain($dcNote)) ?></span>
                                                 <?php endif; ?>
                                             </td>
                                         </tr>
@@ -82,11 +82,12 @@ require __DIR__ . '/quantities_context.php';
                     <?php endif; ?>
                     <?php if (is_array($networkEndsInfo) && ($networkEndsInfo['lines'] ?? []) !== []): ?>
                         <div class="alert alert-info" id="network-ends-v43" style="margin-top:0.75rem;">
-                            <strong><?= Security::e((string)$networkEndsInfo['rule_id']) ?> — نهايات الجهد المنخفض من شبكة المخطط (الأطراف الموصّلة بس)</strong>
+                            <strong>نهايات الجهد المنخفض من شبكة المخطط (الأطراف الموصّلة بس)</strong>
+                            <?= \MiPro\Helpers::techDetails(['القاعدة' => (string)$networkEndsInfo['rule_id'], 'السطور الأصلية' => array_map('strval', (array)$networkEndsInfo['lines'])]) ?>
                             <span class="form-hint" style="display:block;">معلومة للمراجعة بس — ما بتمنعش الاعتماد وما بتغيّرش المقايسة.</span>
                             <ul style="margin:0.35rem 0 0;">
                                 <?php foreach ((array)$networkEndsInfo['lines'] as $neLine): ?>
-                                    <li><?= Security::e((string)$neLine) ?></li>
+                                    <li><?= Security::e(\MiPro\Helpers::plain((string)$neLine)) ?></li>
                                 <?php endforeach; ?>
                             </ul>
                         </div>

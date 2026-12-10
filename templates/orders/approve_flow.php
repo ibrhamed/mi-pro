@@ -97,16 +97,17 @@ $stateTag = ['done' => ['تم', 'green'], 'current' => ['الخطوة الحال
                             <div><span class="mp-lbl">مقاطع فيها شك</span><div class="mp-val"><?= $val($s['reader']['doubt']) ?></div></div>
                             <div><span class="mp-lbl">إجمالي الطول (م)</span><div class="mp-val"><?= $val($s['reader']['length']) ?></div></div>
                         </div>
-                        <div class="mp-src">المصدر: <?= Security::e((string)$s['reader']['source']) ?></div>
+                        <div class="mp-src"><?= Helpers::canSeeTech() ? 'المصدر: ' . Security::e((string)$s['reader']['source']) : Security::e(Helpers::sourceName((string)$s['reader']['source'])) ?></div>
                     <?php endif; ?>
                 </div>
                 <div class="mp-scroll" style="margin-top:10px;">
                     <table class="mp-table">
-                        <thead><tr><th>المستند</th><th>المحرك</th><th>رقم الأمر المقروء</th><th>الثقة</th><th>التاريخ</th></tr></thead>
+                        <?php $afTech = Helpers::canSeeTech(); // batch 28b: the reader name and its confidence % for the owner / developer only ?>
+                        <thead><tr><th>المستند</th><?php if ($afTech): ?><th>القارئ</th><?php endif; ?><th>رقم الأمر المقروء</th><?php if ($afTech): ?><th>الثقة</th><?php endif; ?><th>التاريخ</th></tr></thead>
                         <tbody>
-                            <?php if ($s['ocr'] === []): ?><tr><td colspan="5"><?= $txt(null) ?></td></tr><?php endif; ?>
+                            <?php if ($s['ocr'] === []): ?><tr><td colspan="<?= $afTech ? 5 : 3 ?>"><?= $txt(null) ?></td></tr><?php endif; ?>
                             <?php foreach ($s['ocr'] as $o): ?>
-                                <tr><td><bdi><?= Security::e($o['doc']) ?></bdi></td><td><?= $txt($o['engine']) ?></td><td><?= $val($o['wo']) ?></td><td><?= $val($o['conf']) ?></td><td><?= $val($o['date']) ?></td></tr>
+                                <tr><td><bdi><?= Security::e($o['doc']) ?></bdi></td><?php if ($afTech): ?><td><?= $txt($o['engine']) ?></td><?php endif; ?><td><?= $val($o['wo']) ?></td><?php if ($afTech): ?><td><?= $val($o['conf']) ?></td><?php endif; ?><td><?= $val($o['date']) ?></td></tr>
                             <?php endforeach; ?>
                         </tbody>
                     </table>
@@ -139,8 +140,8 @@ $stateTag = ['done' => ['تم', 'green'], 'current' => ['الخطوة الحال
                 <div class="mp-row" style="margin-top:6px;"><span class="mp-lbl">واضح <?= $val($s['clear_count']) ?> · ملتبس <?= $val($s['ambiguous_count']) ?></span></div>
                 <?php foreach ($s['clear'] as $c): ?>
                     <div class="mp-card mp-dec mp-dec--clear">
-                        <div class="mp-row"><span class="mp-val"><?= Security::e($c['title']) ?></span><span class="mp-tag mp-tag--teal">واضح</span></div>
-                        <div class="mp-src"><?= Security::e($c['detail']) ?></div>
+                        <div class="mp-row"><span class="mp-val"><?= Security::e(Helpers::plain($c['title'])) ?></span><span class="mp-tag mp-tag--teal">واضح</span></div>
+                        <div class="mp-src"><?= Security::e(Helpers::plain($c['detail'])) ?></div>
                         <?php if (!$s['locked'] && Auth::can($c['perm'])): ?>
                             <form method="post" action="<?= Security::e($c['action']) ?>">
                                 <?= Security::csrfField() ?>
@@ -152,8 +153,8 @@ $stateTag = ['done' => ['تم', 'green'], 'current' => ['الخطوة الحال
                 <?php endforeach; ?>
                 <?php foreach ($s['ambiguous'] as $a): ?>
                     <div class="mp-card mp-dec">
-                        <div class="mp-row"><span class="mp-val"><?= Security::e($a['title']) ?></span><span class="mp-tag mp-tag--amber">قرار</span></div>
-                        <div class="mp-src"><?= Security::e($a['detail']) ?></div>
+                        <div class="mp-row"><span class="mp-val"><?= Security::e(Helpers::plain($a['title'])) ?></span><span class="mp-tag mp-tag--amber">قرار</span></div>
+                        <div class="mp-src"><?= Security::e(Helpers::plain($a['detail'])) ?></div>
                         <?php if ($a['kind'] === 'link'): ?>
                             <div class="mp-cycle"><a class="mp-btn mp-btn--ghost" href="<?= Security::e($a['link']) ?>">افتح المراجعة</a></div>
                         <?php elseif (!$s['locked'] && Auth::can($a['perm'])): ?>
@@ -227,14 +228,14 @@ $stateTag = ['done' => ['تم', 'green'], 'current' => ['الخطوة الحال
                 <div class="mp-card" style="padding:4px 16px;">
                     <?php foreach ($s['checks'] as $ck): ?>
                         <div class="mp-chk"><span class="mp-dotk <?= $ck['ok'] ? 'mp-dotk--ok' : 'mp-dotk--lk' ?>"><?= $ck['ok'] ? '✓' : '×' ?></span>
-                            <span><?= $val($ck['num']) ?>. <?= Security::e($ck['title']) ?><span class="mp-src" style="display:block;"><?= Security::e($ck['detail']) ?></span></span></div>
+                            <span><?= $val($ck['num']) ?>. <?= Security::e(Helpers::plain($ck['title'])) ?><span class="mp-src" style="display:block;"><?= Security::e(Helpers::plain($ck['detail'])) ?></span></span></div>
                     <?php endforeach; ?>
                     <?php if ($s['checks'] === []): ?><div class="mp-chk"><?= $txt(null) ?></div><?php endif; ?>
                 </div>
                 <div class="mp-card">
                     <div class="mp-row"><span class="mp-lbl">موانع الاعتماد (نفس بوابات زرار «اعتمد»)</span><span class="mp-val"><?= $val($s['gate_total']) ?></span></div>
                     <?php foreach ($s['gate'] as $g): ?>
-                        <div class="mp-row" style="margin-top:6px;"><span class="mp-lbl"><?= Security::e($g['label']) ?></span><?= $val($g['text']) ?></div>
+                        <div class="mp-row" style="margin-top:6px;"><span class="mp-lbl"><?= Security::e(Helpers::plain($g['label'])) ?></span><?= $val($g['text']) ?></div>
                     <?php endforeach; ?>
                 </div>
                 <?php if (Auth::can('orders.approve') && !$flow['approved']): ?>

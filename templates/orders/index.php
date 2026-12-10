@@ -116,7 +116,7 @@ $intakeOpen = (string)($_GET['intake'] ?? '') === '1' || !empty($intakeNeedsNumb
                         <?php foreach ($pBriefs as $bf): ?>
                             <tr>
                                 <td><strong class="num"><?= Security::e($bf['wo_number']) ?></strong> <span class="form-hint">نوع <?= Security::e($bf['wo_type']) ?> · <?= Security::e($bf['location']) ?></span></td>
-                                <td><?= Security::e($bf['reason']) ?></td>
+                                <td><?= Security::e(Helpers::plain($bf['reason'])) ?></td>
                                 <td class="num"><?= Security::e(number_format((float)$bf['total'], 2)) ?> ر.س</td>
                                 <td><a href="<?= Security::e(Helpers::url('/orders/' . (int)$bf['id'] . '?tab=review')) ?>">افتح ←</a></td>
                             </tr>
@@ -186,7 +186,7 @@ $intakeOpen = (string)($_GET['intake'] ?? '') === '1' || !empty($intakeNeedsNumb
         <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
             <h2 class="card-title">سجل أوامر العمل (<?= Security::e($total) ?> — صفحة <?= Security::e($page) ?> من <?= Security::e($pages) ?>)</h2>
             <?php if ((int)($counts['olap_header'] ?? 0) > 0 && $stage === '' && $status === ''): ?>
-                <span class="form-hint">منها <?= Security::e(number_format((int)$counts['olap_header'])) ?> رأس من أولاب (OLAP) بلا مقايسة بعد</span>
+                <span class="form-hint">منها <?= Security::e(number_format((int)$counts['olap_header'])) ?> رأس من أولاب بلا مقايسة بعد</span>
             <?php endif; ?>
             <?php if (isset(\MiPro\WorkOrderRepository::DECISION_STAGES[$stage])): ?>
                 <span class="badge badge-review">من «عملي اليوم»: <?= Security::e(\MiPro\WorkOrderRepository::DECISION_STAGES[$stage]['label']) ?></span>

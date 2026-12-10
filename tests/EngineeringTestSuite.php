@@ -8456,8 +8456,12 @@ assertTrue($bnClean($bn172) && $bn172S['found'] && str_contains($bn172['body'], 
     // @@REDESIGN-2026-12-10 §6.1 (order header, owner): the MI PRO total ONCE (header, data-hdr-num), the OLAP estimate
     // «تقدير أولاب» (never as a certificate); review LOW 6: the difference is engine_compare only — «—» with no certificate
     && substr_count($bn172['body'], 'data-hdr-num="contractor">' . number_format((float)$bn172S['engine_total'], 2) . '<') === 1 && !str_contains($bn172['body'], 'data-olap-engine')
-    && str_contains($bn172['body'], 'تقدير أولاب</span> <strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . '<')
-    && $bn172S['engine_compare'] === null && str_contains($bn172['body'], 'data-olap-diff>—<')
+    // @@28B-2026-12-10 (owner rule 4 «أجور أولاب 935,272 · الفرق 23%»): ONE line — the estimate is «أجور أولاب» (its tooltip
+    // says «مش شهادة») and, with no certificate, the difference is the MI PRO total against that estimate, as a whole %
+    && str_contains($bn172['body'], 'أجور أولاب</span> <strong class="num" data-olap-estimate>' . number_format((float)$bn172S['labor_cost'], 2) . '<')
+    && $bn172S['engine_compare'] === null && !str_contains($bn172['body'], 'data-olap-diff>')
+    && str_contains($bn172['body'], 'data-olap-diff-estimate>' . number_format(((float)$bn172S['engine_total'] - (float)$bn172S['labor_cost']) / (float)$bn172S['labor_cost'] * 100, 0) . '%<')
+    // @@28B-END
     && !str_contains($bn172['body'], 'data-olap-cert') && !str_contains($bn172['body'], 'معتمد بشهادة'),
     'BN-b: order 172 (not certified): its OLAP status, the MI PRO total once in the header, the OLAP labour cost as «تقدير أولاب» (never as a certificate), «—» for the difference, no «certified» tag');
     // @@REDESIGN-END
@@ -12556,6 +12560,79 @@ assertTrue($chCsvOk && $chNoLinks === ['/catalog' => 200, '/sap' => 200, '/mater
     . count($chRegLines) . ' lines)');
 @unlink($chCk);
 // @@REDESIGN-END
+// @@28B-2026-12-10 (batch 28b, owner «في حاجات المفروض تبقى وتفضل في الباك اند، المستخدم لما بيشوفها بيتلخبط» — UI only)
+// =====================================================================================================================
+// Suite 28B — the employee sees the item, quantity, price, total and plain warnings; rule codes, sha256, tiers, reader
+// stamps, «المحرك» and OLAP stay in the data and show only to the owner / developer (Helpers::canSeeTech = admin /
+// rule_owner) inside a closed «تفاصيل فنية». The employee is the «مهندس إعداد المقايسات» role (engineer).
+// What «sees» means: the page without <script> / <style>, without HTML comments and without the machine attributes
+// (data-*, value, name, id, class, href, action, for, style) — the rule code still travels in data-open-decision / hidden
+// inputs, which the decision form needs; titles, aria-labels and placeholders ARE checked (the user reads them).
+// =====================================================================================================================
+$p28Seen = static function (string $html): string {
+    $h = preg_replace(['#<script\b.*?</script>#su', '#<style\b.*?</style>#su', '#<!--.*?-->#su'], ' ', $html) ?? $html;
+    return preg_replace('/\s(?:data-[a-z0-9-]+|value|name|id|class|href|action|for|style)="[^"]*"/u', '', $h) ?? $h;
+};
+$p28Bad = ['sha256:', 'RN-0', 'K-0', 'V-4', 'D-1', 'المحرك', 'مستوى الثقة', 'OLAP', 'ما اتفحصتش', 'تفاصيل فنية'];
+// (a) the helpers: one role check, plain text, the RULE_PLAIN map, the human source names
+$p28SessWas = $_SESSION ?? null;
+$_SESSION = ['user' => ['id' => 1, 'name' => 'x', 'username' => 'x', 'role' => 'engineer']];
+$p28EngTech = \MiPro\Helpers::canSeeTech() || \MiPro\Helpers::techDetails(['القاعدة' => 'K-02']) !== '';
+$_SESSION['user']['role'] = 'admin';
+$p28OwnTech = \MiPro\Helpers::canSeeTech() && str_contains(\MiPro\Helpers::techDetails(['القاعدة' => 'K-02']), '<summary>تفاصيل فنية</summary>');
+$_SESSION['user']['role'] = 'rule_owner';
+$p28DevTech = \MiPro\Helpers::canSeeTech();
+$_SESSION = $p28SessWas ?? [];
+$p28Plain = [
+    \MiPro\Helpers::plain('الوصلات والنهايات تطابق صرفية المستودع (V-22 / V-24)'),
+    \MiPro\Helpers::plain('مرتجعات مستودع مقترحة (S-12 / V-31 — 1)'),
+    \MiPro\Helpers::plain('منها 22,270 رأس من أولاب (OLAP) بلا مقايسة بعد'),
+    \MiPro\Helpers::plain('306010004: متراجع 4,984.2 ← المحرك 607.2'),
+    \MiPro\Helpers::plain('موقف_أوامر_عمل_مقاول.xlsx sha256:89b8823c8b1d1f74'),
+];
+assertTrue(!$p28EngTech && $p28OwnTech && $p28DevTech
+    && $p28Plain === ['الوصلات والنهايات تطابق صرفية المستودع', 'مرتجعات مستودع مقترحة (1)', 'منها 22,270 رأس من أولاب بلا مقايسة بعد', '306010004: متراجع 4,984.2 ← الحساب الآلي 607.2', 'تقرير أولاب الرسمي']
+    && \MiPro\Helpers::ruleTitle('S1-DRAWING', 'ما اتفحصتش: مفيش أعداد من المخطط') === 'ناقص: ارفع المخطط' && \MiPro\Helpers::ruleMessage('S1-DRAWING', 'x (V-22 / V-24) — القاعدة محتاجة مدخلات') === ''
+    && \MiPro\Helpers::sourceName('موقف_أوامر_عمل_مقاول.xlsx') === 'من تقرير أولاب الرسمي' && \MiPro\Helpers::sourceName('الكروكي') === 'من الكروكي'
+    && \MiPro\Helpers::plain('301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)') === '301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)',
+    '28B-1: canSeeTech = admin / rule_owner only (engineer: no «تفاصيل فنية»); plain() drops codes / sha / file names, OLAP → أولاب, «المحرك» → «الحساب الآلي», keeps item codes and numbers; S1-DRAWING → «ناقص: ارفع المخطط» with no message ('
+    . json_encode($p28Plain, JSON_UNESCAPED_UNICODE) . ')');
+// (b) over HTTP: /orders/172 (default, quantities, review) and /today — employee vs owner
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_28b_eng'")->execute();
+Auth::createUser($pdo, 'موظف 28B', 'qa_28b_eng', 'Eng28b#2026', 'engineer');
+$pdo->exec("UPDATE users SET must_change_password = 0 WHERE username = 'qa_28b_eng'");
+$p28EngCk = $ahLogin('qa_28b_eng', 'Eng28b#2026');
+$p28OwnCk = $ahLogin('admin', 'admin123');
+$p28Hits = [];
+$p28OwnOk = [];
+$p28Total172 = number_format((float)$pdo->query('SELECT contractor_total FROM work_orders WHERE id = 172')->fetchColumn(), 2);
+foreach (['/orders/172', '/orders/172?tab=quantities', '/orders/172?tab=review', '/today'] as $p28Path) {
+    $p28E = hReq($baseUrl . $p28Path, $p28EngCk, null, [], 90);
+    $p28O = hReq($baseUrl . $p28Path, $p28OwnCk, null, [], 90);
+    $p28Clean = static fn(array $r): bool => $r['code'] === 200 && preg_match('/Warning:|Fatal error|Notice:|Deprecated:|Uncaught/', $r['body']) !== 1;
+    $p28Seen1 = $p28Seen($p28E['body']);
+    $p28Hits[$p28Path] = array_values(array_filter($p28Bad, static fn(string $t): bool => str_contains($p28Seen1, $t)));
+    if (!$p28Clean($p28E) || str_contains($p28E['body'], '<!--') || str_contains($p28E['body'], 'data-tech-details')) {
+        $p28Hits[$p28Path][] = 'code ' . $p28E['code'] . ' / comments or tech box in the employee page';
+    }
+    $p28OwnOk[$p28Path] = $p28Clean($p28O) && str_contains($p28O['body'], 'تفاصيل فنية');
+    if ($p28Path === '/orders/172?tab=review') {
+        // rule 4: the contractor total once on the employee's page (the header), the OLAP comparison one line in the header
+        $p28TotalN = substr_count(strip_tags($p28Seen1), $p28Total172);
+        $p28OneLine = str_contains($p28E['body'], 'data-olap-estimate>') && str_contains($p28E['body'], 'data-olap-diff-estimate>') && !str_contains($p28Seen1, 'أجور أولاب المسجّلة');
+        $p28S1 = str_contains($p28Seen1, 'ناقص: ارفع المخطط') || !str_contains($p28O['body'], 'S1-DRAWING');
+    }
+}
+$p28Hits = array_filter($p28Hits);
+assertTrue($p28Hits === [] && !in_array(false, $p28OwnOk, true) && ($p28TotalN ?? 0) === 1 && ($p28OneLine ?? false) && ($p28S1 ?? false),
+    '28B-2: /orders/172 (default / quantities / review) and /today as the employee show none of sha256:, RN-0, K-0, V-4, D-1, «المحرك», «مستوى الثقة», OLAP, «ما اتفحصتش», «تفاصيل فنية» (hits '
+    . json_encode($p28Hits, JSON_UNESCAPED_UNICODE) . '); the owner gets «تفاصيل فنية» on each (' . json_encode($p28OwnOk) . '); the review tab shows the contractor total once ('
+    . ($p28TotalN ?? -1) . '), the OLAP comparison as one header line, and «ناقص: ارفع المخطط» for the drawing rule that could not run');
+@unlink($p28EngCk);
+@unlink($p28OwnCk);
+$pdo->prepare("DELETE FROM users WHERE username = 'qa_28b_eng'")->execute();
+echo "PASS [Suite 28B - plain view for the employee, «تفاصيل فنية» for the owner]: no codes / sha / tiers / reader stamps / OLAP / «المحرك» on /orders/172 and /today for the employee; the owner keeps them in a closed «تفاصيل فنية»; total once; OLAP one line.\n";
+// @@28B-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);

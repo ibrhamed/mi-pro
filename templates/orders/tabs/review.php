@@ -89,12 +89,16 @@ $drawingRowMeta = static function (string $key, string $label, string $rule, str
     $hasVal = $hasDrawingRow($key);
     $src = $hasVal ? $activeSrc : 'لم يُستورد المخطط بعد';
     $tier = $hasVal ? $activeTier : 'C';
+    // batch 28b: the employee sees a plain source («من الكروكي» / «من المخطط: 11 — للمقارنة بس» / «ناقص: ارفع المخطط»)
+    $plainSrc = $hasVal ? Helpers::sourceName($activeSrc) : 'ناقص: ارفع المخطط';
     if (!$hasVal && $readerDrawing !== null) {
         $rv = $readerDrawing['counts'][$key] ?? null;
         $readTxt = 'المخطط اتقرا (' . $readerDrawing['points'] . ' نقطة' . ($readerDrawing['read_at'] !== '' ? ' · ' . $readerDrawing['read_at'] : '') . ')';
+        $rvTxt = $rv !== null ? rtrim(rtrim(number_format((float)$rv, 2, '.', ''), '0'), '.') : null;
         $src = $rv !== null
-            ? $readTxt . ': ' . rtrim(rtrim(number_format((float)$rv, 2, '.', ''), '0'), '.') . ' — للمقارنة (تبويب الحفريات)، ما اتنقلش للمقايسة'
+            ? $readTxt . ': ' . $rvTxt . ' — للمقارنة (تبويب الحفريات)، ما اتنقلش للمقايسة'
             : $readTxt . ' — العدد ده ما اتقراش منه';
+        $plainSrc = $rv !== null ? 'من المخطط: ' . $rvTxt . ' — للمقارنة بس، راجعه في تبويب الحفريات' : 'المخطط ما فيهوش العدد ده — أدخله من الكروكي';
         $tier = $rv !== null ? 'B' : 'C';
     }
     return [
@@ -103,6 +107,7 @@ $drawingRowMeta = static function (string $key, string $label, string $rule, str
         'val'   => $hasVal ? (string)(int)$drawingCounts[$key] : '',
         'has'   => $hasVal,
         'src'   => $src,
+        'plain' => $plainSrc,
         'tier'  => $tier,
         'rule'  => $rule,
     ];
@@ -126,10 +131,10 @@ $warningFixTarget = static function (string $code) use ($orderId): array {
     if (in_array($code, ['D-12A', 'D-12B', 'V-21', 'V-22', 'V-31'], true)) {
         return ['label' => 'افتح المواد', 'url' => Helpers::url('/orders/' . $orderId . '?tab=materials')];
     }
-    if (in_array($code, ['D-02A', 'D-02B', 'D-11', 'D-11B', 'D-13', 'V-33'], true)) {
+    if (in_array($code, ['D-02A', 'D-02B', 'D-11', 'D-11B', 'D-13', 'V-33', 'S1-DRAWING'], true)) {
         return ['label' => 'افتح المستندات', 'url' => Helpers::url('/orders/' . $orderId . '?tab=documents')];
     }
-    if (in_array($code, ['D-01', 'D-06', 'K-06', 'V-23', 'V-25', 'V-46'], true)) {
+    if (in_array($code, ['D-01', 'D-06', 'D-10', 'K-06', 'V-23', 'V-25', 'V-46'], true)) {
         return ['label' => 'افتح حساب الكميات', 'url' => Helpers::url('/orders/' . $orderId . '?tab=quantities')];
     }
     if ($code === 'V-38') {
@@ -181,11 +186,11 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <?php foreach ($auItems as $ai): ?>
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.45rem 0.65rem; background:var(--surface-muted); border-radius:10px; font-size:0.83rem;">
                             <span>
-                                <span class="conf-pill conf-<?= strtolower((string)($ai['tier'] ?? 'b')) ?>"><?= Security::e((string)($ai['tier'] ?? 'B')) ?></span>
-                                <strong><?= Security::e((string)($ai['summary'] ?? '')) ?></strong>
+                                <strong><?= Security::e(Helpers::plain((string)($ai['summary'] ?? ''))) ?></strong>
                                 <?php if (!empty($ai['source'])): ?>
-                                    <span class="form-hint">· المصدر: <?= Security::e((string)$ai['source']) ?></span>
+                                    <span class="form-hint">· <?= Security::e(Helpers::sourceName((string)$ai['source'])) ?></span>
                                 <?php endif; ?>
+                                <?= Helpers::techDetails(['الثقة' => (string)($ai['tier'] ?? 'B'), 'المصدر' => (string)($ai['source'] ?? ''), 'النص' => (string)($ai['summary'] ?? '')]) ?>
                             </span>
                             <?php if (!empty($ai['undo_url'])): ?>
                                 <a class="btn btn-secondary btn-sm" href="<?= Security::e((string)$ai['undo_url']) ?>">تراجع</a>
@@ -234,15 +239,17 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                         <article class="rn040-alert-row <?= $isErr ? 'is-blocker' : 'is-advisory' ?>">
                             <div class="rn040-alert-body">
                                 <div class="rn040-alert-head">
-                                    <span class="badge <?= $isErr ? 'badge-error' : ($isInfo ? 'badge-neutral' : 'badge-review') ?>"><?= Security::e($wCode) ?> · <?= $isErr ? 'مانع' : ($isInfo ? 'معلومة' : 'تنبيه') ?></span>
-                                    <strong><?= Security::e((string)$w['title']) ?></strong>
+                                    <span class="badge <?= $isErr ? 'badge-error' : ($isInfo ? 'badge-neutral' : 'badge-review') ?>"><?= $isErr ? 'مانع' : ($isInfo ? 'معلومة' : 'تنبيه') ?></span>
+                                    <strong><?= Security::e(Helpers::ruleTitle($wCode, (string)$w['title'])) ?></strong>
                                 </div>
-                                <div class="form-hint rn040-alert-msg"><?= Security::e((string)$w['message']) ?></div>
+                                <?php $wMsg = Helpers::ruleMessage($wCode, (string)$w['message']); ?>
+                                <?php if ($wMsg !== ''): ?><div class="form-hint rn040-alert-msg"><?= Security::e($wMsg) ?></div><?php endif; ?>
+                                <?= Helpers::techDetails(['القاعدة' => $wCode, 'العنوان الأصلي' => (string)$w['title'], 'الرسالة الأصلية' => (string)$w['message']]) ?>
                             </div>
                             <div class="rn040-alert-actions">
                                 <a class="action-link" href="<?= Security::e($fix['url']) ?>"><?= Security::e($fix['label']) ?> ↗</a>
                                 <?php if (!$isLocked): ?>
-                                    <a class="action-link action-link-muted" href="#decision-modal" data-open-decision="<?= Security::e($wCode) ?>" data-decision-title="<?= Security::e((string)$w['title']) ?>">سجّل قرارًا</a>
+                                    <a class="action-link action-link-muted" href="#decision-modal" data-open-decision="<?= Security::e($wCode) ?>" data-decision-label="<?= Helpers::canSeeTech() ? Security::e($wCode) : '' ?>" data-decision-title="<?= Security::e(Helpers::ruleTitle($wCode, (string)$w['title'])) ?>">سجّل قرارًا</a>
                                 <?php endif; ?>
                             </div>
                         </article>
@@ -262,7 +269,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <button type="submit" class="btn btn-primary btn-sm">اقبل <?= Security::e(count($autoSuggestedQs)) ?> إجابة من المخطط/SAP</button>
                                 </form>
                             <?php endif; ?>
-                            <?php if (count($openManualQs) > 3 && Auth::can('orders.edit')): ?>
+                            <?php if (count($openManualQs) > 0 && Auth::can('orders.edit')): ?><?php // batch 29 (coordinator 2026-12-10): «الباقي: لا» from the first open question ?>
                                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/bulk-no')) ?>" style="margin:0;">
                                     <?= Security::csrfField() ?>
                                     <button type="submit" class="btn btn-secondary btn-sm">الباقي: لا</button>
@@ -275,13 +282,13 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                         <div class="rn040-alert-row is-question">
                             <div class="rn040-alert-body">
                                 <div class="rn040-alert-head">
-                                    <span class="badge badge-ready num"><?= Security::e((string)$sq['q_id']) ?></span>
                                     <?php if (!empty($sq['item_code'])): ?>
                                         <span class="code"><?= Security::e((string)$sq['item_code']) ?></span>
                                     <?php endif; ?>
-                                    <strong><?= Security::e((string)$sq['question_text']) ?></strong>
+                                    <strong><?= Security::e(Helpers::plain((string)$sq['question_text'])) ?></strong>
                                 </div>
-                                <div class="form-hint"><?= Security::e((string)($sq['source_hint'] ?? '')) ?></div>
+                                <div class="form-hint"><?= Security::e(Helpers::plain((string)($sq['source_hint'] ?? ''))) ?></div>
+                                <?= Helpers::techDetails(['السؤال' => (string)$sq['q_id'], 'المصدر' => (string)($sq['source_hint'] ?? '')]) ?>
                             </div>
                             <?php if (Auth::can('orders.edit')): ?>
                                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" class="rn040-q-form">
@@ -305,8 +312,8 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                 <?php foreach ($extraOpenQs as $sq): ?>
                                     <div class="rn040-alert-row is-question">
                                         <div class="rn040-alert-body">
-                                            <span class="badge badge-ready num"><?= Security::e((string)$sq['q_id']) ?></span>
-                                            <strong><?= Security::e((string)$sq['question_text']) ?></strong>
+                                            <strong><?= Security::e(Helpers::plain((string)$sq['question_text'])) ?></strong>
+                                            <?= Helpers::techDetails(['السؤال' => (string)$sq['q_id']]) ?>
                                         </div>
                                         <?php if (Auth::can('orders.edit')): ?>
                                             <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" class="rn040-q-form">
@@ -337,8 +344,9 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             <div class="rn040-alert-row is-advisory">
                                 <div class="rn040-alert-body">
                                     <div class="rn040-alert-head">
-                                        <span class="badge badge-review num"><?= Security::e((string)$pp['rule_id']) ?> · v<?= (int)$pp['from_version'] ?> ← v<?= (int)$pp['to_version'] ?></span>
-                                        <strong><?= Security::e((string)($df['title'] ?? '')) ?></strong>
+                                        <span class="badge badge-review">تحديث قاعدة</span>
+                                        <strong><?= Security::e(Helpers::plain((string)($df['title'] ?? ''))) ?></strong>
+                                        <?= Helpers::techDetails(['القاعدة' => (string)$pp['rule_id'] . ' · v' . (int)$pp['from_version'] . ' ← v' . (int)$pp['to_version']]) ?>
                                     </div>
                                     <div class="form-hint rn040-alert-msg">
                                         <strong>قديم:</strong> <?= Security::e((string)($df['old_formula'] ?? '—')) ?>
@@ -375,11 +383,10 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             <div class="rn040-alert-row is-question">
                                 <div class="rn040-alert-body">
                                     <div class="rn040-alert-head">
-                                        <span class="badge badge-neutral num"><?= Security::e((string)$aq['q_id']) ?></span>
                                         <?php if (!empty($aq['item_code'])): ?>
                                             <span class="code"><?= Security::e((string)$aq['item_code']) ?></span>
                                         <?php endif; ?>
-                                        <strong><?= Security::e((string)$aq['question_text']) ?></strong>
+                                        <strong><?= Security::e(Helpers::plain((string)$aq['question_text'])) ?></strong>
                                         <span class="badge <?= ($aq['answer'] ?? '') === 'yes' ? 'badge-approved' : 'badge-neutral' ?>">
                                             <?= ($aq['answer'] ?? '') === 'yes' ? ('نعم · ' . Security::e((string)($aq['quantity'] ?? '')) . ' ' . Security::e((string)($aq['unit'] ?? ''))) : 'لا' ?>
                                         </span>
@@ -387,6 +394,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <div class="form-hint">
                                         المجيب: <?= Security::e((string)($aq['answered_by'] ?? '—')) ?><?= !empty($aq['answered_at']) ? (' · ' . Security::e((string)$aq['answered_at'])) : '' ?>
                                     </div>
+                                    <?= Helpers::techDetails(['السؤال' => (string)$aq['q_id']]) ?>
                                 </div>
                                 <?php if (!$isLocked && Auth::can('orders.edit')): ?>
                                     <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/site-questions/answer')) ?>" class="rn040-q-form">
@@ -424,8 +432,8 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <?php $sgSrcLink = (string)($sg['source_ref_link'] ?? '?tab=review'); ?>
                                     <tr>
                                         <?php $sgBlank = !empty($sg['quantity_blank']); ?>
-                                        <td><span class="code"><?= Security::e((string)$sg['item_code']) ?></span> <span class="conf-pill conf-<?= strtolower($sgTier) ?>"><?= Security::e($sgTier) ?></span><?php if (!empty($sg['rule_id'])): ?> <span class="conf-pill" data-rule-status title="<?= Security::e((string)($sg['rule_source'] ?? '')) ?>"><?= Security::e((string)$sg['rule_id'] . ' · ' . (string)($sg['rule_status'] ?? '')) ?></span><?php endif; ?></td>
-                                        <td><strong><?= Security::e((string)$sg['description']) ?></strong><div class="form-hint"><?= Security::e((string)$sg['reason']) ?> · <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . $sgSrcLink)) ?>">عرض المصدر ↗</a></div></td>
+                                        <td><span class="code"><?= Security::e((string)$sg['item_code']) ?></span><?= Helpers::techDetails(['الثقة' => $sgTier, 'القاعدة' => !empty($sg['rule_id']) ? (string)$sg['rule_id'] . ' · ' . (string)($sg['rule_status'] ?? '') : '', 'مصدر القاعدة' => (string)($sg['rule_source'] ?? '')]) ?></td>
+                                        <td><strong><?= Security::e((string)$sg['description']) ?></strong><div class="form-hint"><?= Security::e(Helpers::plain((string)$sg['reason'])) ?> · <a href="<?= Security::e(Helpers::url('/orders/' . $orderId . $sgSrcLink)) ?>">عرض المصدر ↗</a></div></td>
                                         <td class="num"><?= $sgBlank ? '—' : Security::e((string)$sg['quantity']) ?> <?= Security::e((string)$sg['unit']) ?></td>
                                         <td class="num"><?= Security::e(number_format((float)$sg['estimated_total'], 2)) ?></td>
                                         <?php if (Auth::can('orders.edit')): ?>
@@ -507,11 +515,11 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <?php foreach ($preExportChecks as $px): ?>
                         <tr data-pre-export="<?= Security::e($px['key']) ?>" data-status="<?= Security::e($px['status']) ?>">
                             <td style="width:2rem;"><?= $px['status'] === 'ok' ? '✓' : ($px['status'] === 'warning' ? '⚠' : '—') ?></td>
-                            <td><strong><?= Security::e($px['label']) ?></strong>
-                                <div class="form-hint"><?= Security::e($px['note']) ?></div>
+                            <td><strong><?= Security::e(Helpers::plain($px['label'])) ?></strong>
+                                <div class="form-hint"><?= Security::e(Helpers::plain($px['note'])) ?></div>
                                 <?php if ($px['lines'] !== []): ?>
                                     <ul class="form-hint" style="margin:0.3rem 0 0; padding-inline-start:1.2rem;">
-                                        <?php foreach ($px['lines'] as $pxLine): ?><li><?= Security::e($pxLine) ?></li><?php endforeach; ?>
+                                        <?php foreach ($px['lines'] as $pxLine): ?><li><?= Security::e(Helpers::plain($pxLine)) ?></li><?php endforeach; ?>
                                     </ul>
                                 <?php endif; ?>
                             </td>
@@ -534,7 +542,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
         <!-- «أدوات المخطط والكميات» (order wizard 2026-12-10, step 4 frame-first): the drawing-count inputs + «صحّح وأعد الحساب»,
              the engine outputs and the حصر ↔ بيان الأعمال differences — closed; content unchanged -->
         <details class="wz-drawer no-print" id="review-tools" data-fold="review-tools">
-            <summary class="wz-drawer-sum">أدوات المخطط والكميات <span class="form-hint">(أعداد المخطط وتصحيحها، مخرجات المحرك، اختلافات الحصر)</span></summary>
+            <summary class="wz-drawer-sum">أدوات المخطط والكميات <span class="form-hint">(أعداد المخطط وتصحيحها، المقارنات، اختلافات الحصر)</span></summary>
             <div class="wz-drawer-body">
         <!-- =============================================================== -->
         <!-- البطاقة (أ): أعداد من المخطط والكميات الناتجة (RN-040 §2.3-أ)   -->
@@ -543,7 +551,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
             <div class="section-toolbar" style="margin-bottom:0.65rem;">
                 <div>
                     <h2 class="card-title">أعداد من المخطط والكميات الناتجة</h2>
-                    <span class="form-hint">الأعداد المقروءة من المحرك مع مصدرها ومستوى الثقة — عدّل أي رقم واضغط «صحّح وأعد الحساب».</span>
+                    <span class="form-hint">الأعداد ومصدرها — عدّل أي رقم واضغط «صحّح وأعد الحساب».</span>
                 </div>
             </div>
 
@@ -555,8 +563,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             <tr>
                                 <th>العنصر</th>
                                 <th style="width:96px;">العدد</th>
-                                <th>المصدر والثقة</th>
-                                <th style="width:120px;">القاعدة</th>
+                                <th>المصدر</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -575,10 +582,9 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                                <?= $isLocked ? 'readonly' : '' ?>>
                                     </td>
                                     <td>
-                                        <span class="conf-pill conf-<?= strtolower($dr['tier']) ?>"><?= Security::e($dr['tier']) ?></span>
-                                        <span class="form-hint"><?= Security::e($dr['src']) ?></span>
+                                        <span class="form-hint"><?= Security::e($dr['plain']) ?></span>
+                                        <?= Helpers::techDetails(['الثقة' => $dr['tier'], 'المصدر' => $dr['src'], 'القاعدة' => $dr['rule']]) ?>
                                     </td>
-                                    <td><span class="code"><?= Security::e($dr['rule']) ?></span></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -598,9 +604,17 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
             </form>
 
             <!-- قيم المحرك فقط (بلا أي حساب داخل القالب — RN-040 v2) -->
+            <?php
+            // batch 28b: the technical lines below render only inside «تفاصيل فنية» (owner / developer); the employee sees the
+            // settlement links only, and the OLAP comparison once (order header «أجور أولاب … · الفرق …»)
+            $rvSettle = $returnMatSuggestions !== [] || $discrepancies !== [];
+            ?>
+            <?php if (Helpers::canSeeTech() || $rvSettle): ?>
             <div class="rn040-derived">
-                <div class="rn040-derived-title">مخرجات المحرك والمقارنات</div>
+                <div class="rn040-derived-title">المقارنات والتسوية</div>
                 <ul class="rn040-eq-list">
+                    <?php if (Helpers::canSeeTech()): ?>
+                    <li><details class="tech-details" data-tech-details><summary>تفاصيل فنية</summary><ul class="rn040-eq-list">
                     <?php if ($allowTotalM > 0): ?>
                         <li>
                             <span class="conf-pill conf-b">B</span>
@@ -631,9 +645,10 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                             · إجمالي المقايسة الحالي: <span class="num"><?= Security::e(number_format($contractorTot, 2)) ?> ر.س</span>
                         </li>
                     <?php endif; ?>
+                    </ul></details></li>
+                    <?php endif; ?>
                     <?php if ($returnMatSuggestions !== [] || $discrepancies !== []): ?>
                         <li>
-                            <span class="conf-pill conf-b">B</span>
                             <strong>تسوية المواد والكميات بعد UDS:</strong>
                             <?php if ($returnMatSuggestions !== []): ?>
                                 <a class="action-link" href="<?= Security::e(Helpers::url('/orders/' . $orderId . '?tab=materials')) ?>"><?= Security::e(count($returnMatSuggestions)) ?> مرتجع مستودع مقترح ↗</a>
@@ -645,6 +660,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <?php endif; ?>
                 </ul>
             </div>
+            <?php endif; ?>
 
             <!-- اختلافات الحصر مقابل المقايسة + «اعتماد كمية الحصر» (POST discrepancies/apply-calc) — مطوية، 0 أزرار ظاهرة -->
             <?php if ($discrepancies !== []): ?>
@@ -752,14 +768,14 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
              العنبري من غير قرار: فورم قرار (نص القرار + السبب إجباري) جوه الطي بس -->
         <?php if ($frameMarkers !== []): ?>
             <details class="rn040-fold" id="rn040-frame-checks">
-                <summary>علامات المراجعة على الفريمات (RN-061) — <span class="num"><?= Security::e($frameBlockers) ?></span> مانع</summary>
+                <summary>علامات المراجعة على الفريمات — <span class="num"><?= Security::e($frameBlockers) ?></span> مانع</summary>
                 <div style="margin-top:0.45rem; display:flex; flex-direction:column; gap:0.45rem;">
                     <?php foreach ($frameMarkers as $fm): ?>
                         <?php $fmOpen = ($fm['tone'] ?? '') === 'red' || (($fm['tone'] ?? '') === 'amber' && ($fm['decision'] ?? null) === null); ?>
                         <div class="check-row" style="align-items:flex-start; flex-direction:column; gap:0.3rem;" data-frame-marker="<?= Security::e((string)$fm['code']) ?>" data-frame-key="<?= Security::e((string)$fm['key']) ?>" data-frame-open="<?= $fmOpen ? '1' : '0' ?>">
                             <span>
-                                <span class="badge <?= ($fm['tone'] ?? '') === 'red' ? 'badge-error' : ($fmOpen ? 'badge-review' : 'badge-approved') ?>"><?= Security::e((string)$fm['code']) ?></span>
-                                <?= Security::e((string)$fm['text']) ?>
+                                <span class="badge <?= ($fm['tone'] ?? '') === 'red' ? 'badge-error' : ($fmOpen ? 'badge-review' : 'badge-approved') ?>"><?= ($fm['tone'] ?? '') === 'red' ? 'مانع' : ($fmOpen ? 'محتاج قرار' : 'متحسم') ?></span>
+                                <?= Security::e(Helpers::plain((string)$fm['text'])) ?>
                             </span>
                             <?php if (($fm['tone'] ?? '') === 'amber' && ($fm['decision'] ?? null) !== null): ?>
                                 <span class="form-hint">✓ <?= Security::e((string)($fm['decision']['decision_note'] ?? '')) ?> — <?= Security::e((string)($fm['decision']['user_name'] ?? '')) ?></span>
@@ -780,17 +796,19 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <?php endforeach; ?>
                 </div>
             </details>
+            <?php // batch 28b: the marker codes for the owner, after the fold (one box, not one per marker) ?>
+            <?= Helpers::techDetails(array_map(static fn(array $fm): string => (string)$fm['code'] . ': ' . (string)$fm['text'], $frameMarkers)) ?>
         <?php endif; ?>
 
         <!-- مراجعة ما قبل الطباعة (6 بنود إلزامية — §13): عرض بس، مطوية — القيم من SubmissionPackDataBuilder::prePrintChecklist -->
         <?php if ($prePrintChecks !== []): ?>
             <?php $ppPassed = count(array_filter($prePrintChecks, static fn(array $c): bool => !empty($c['ok']))); ?>
             <details class="rn040-fold" id="rn040-preprint">
-                <summary>مراجعة ما قبل الطباعة (§13) — <span class="num"><?= Security::e($ppPassed) ?> / <?= Security::e(count($prePrintChecks)) ?></span></summary>
+                <summary>مراجعة ما قبل الطباعة<?= Helpers::canSeeTech() ? ' (§13)' : '' ?> — <span class="num"><?= Security::e($ppPassed) ?> / <?= Security::e(count($prePrintChecks)) ?></span></summary>
                 <div style="margin-top:0.45rem; display:flex; flex-direction:column; gap:0.35rem;">
                     <?php foreach ($prePrintChecks as $ppc): ?>
                         <div class="check-row" style="align-items:flex-start;">
-                            <span><strong><?= Security::e((string)$ppc['num']) ?>. <?= Security::e((string)$ppc['title']) ?></strong><span class="form-hint" style="display:block;"><?= Security::e((string)$ppc['detail']) ?></span></span>
+                            <span><strong><?= Security::e((string)$ppc['num']) ?>. <?= Security::e(Helpers::plain((string)$ppc['title'])) ?></strong><span class="form-hint" style="display:block;"><?= Security::e(Helpers::plain((string)$ppc['detail'])) ?></span><?= Helpers::techDetails(['البند' => (string)$ppc['title'], 'التفاصيل' => (string)$ppc['detail']]) ?></span>
                             <span class="badge <?= !empty($ppc['ok']) ? 'badge-approved' : 'badge-error' ?>"><?= !empty($ppc['ok']) ? '✓ سليم' : 'يحتاج مراجعة' ?></span>
                         </div>
                     <?php endforeach; ?>
@@ -817,7 +835,8 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
             <div style="margin-bottom:0.65rem; padding-top:0.55rem; border-top:1px solid var(--border);">
                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/boq/verify-all')) ?>" style="margin:0;">
                     <?= Security::csrfField() ?>
-                    <button type="submit" class="btn btn-secondary btn-block">أكّد <?= Security::e(count($unverifiedBoqItems)) ?> بنود (D-09)</button>
+                    <?php // TODO batch 29 (wip-b29-closeout, on merge): «أكّد N سطر بمصدر» from BoqRepository::unverifiedBySource + the lines with no source listed; 28b only dropped «(D-09)» here ?>
+                    <button type="submit" class="btn btn-secondary btn-block">أكّد <?= Security::e(count($unverifiedBoqItems)) ?> بنود</button>
                 </form>
                 <div style="text-align:center; margin-top:0.35rem;">
                     <a href="javascript:void(0)" id="open-guided-review" class="action-link" style="font-size:0.8rem;">أو راجعها بجانب المصدر ↗</a>
@@ -854,7 +873,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
     <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/decisions/add')) ?>" style="margin:0;">
         <?= Security::csrfField() ?>
         <input type="hidden" name="rule_code" id="dm-rule-code" value="">
-        <h3 style="margin:0 0 0.35rem; font-size:1rem;">تسجيل قرار موثّق — <span id="dm-rule-label" class="code"></span></h3>
+        <h3 style="margin:0 0 0.35rem; font-size:1rem;">تسجيل قرار موثّق <span id="dm-rule-label" class="code"></span></h3>
         <p id="dm-rule-title" class="form-hint" style="margin:0 0 0.75rem;"></p>
         <div class="form-group" style="margin-bottom:0.85rem;">
             <label class="form-label" for="dm-note">سبب القرار (يُسجّل باسمك وتاريخه)</label>
@@ -876,7 +895,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
             var code = el.getAttribute('data-open-decision') || '';
             var title = el.getAttribute('data-decision-title') || '';
             document.getElementById('dm-rule-code').value = code;
-            document.getElementById('dm-rule-label').textContent = code;
+            document.getElementById('dm-rule-label').textContent = el.getAttribute('data-decision-label') || ''; // batch 28b: the rule code for the owner only
             document.getElementById('dm-rule-title').textContent = title;
             document.getElementById('dm-note').value = '';
             if (typeof dlg.showModal === 'function') dlg.showModal();

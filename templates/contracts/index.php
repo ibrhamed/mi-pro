@@ -56,7 +56,7 @@ $classifyCard = static function (string $tab, string $code, ?array $t) { ?>
                     <div><dt>مجموعة الاستشاري</dt><dd><?= Security::e($t['cons_group'] ?: '—') ?></dd></div>
                     <div><dt>القسم / النطاق</dt><dd><?= Security::e(($t['division'] ?: '—') . ' / ' . ($t['scope'] ?: '—')) ?></dd></div>
                     <div><dt>فيه حفرية؟</dt><dd><?= Security::e($t['excavation'] ?: '—') ?></dd></div>
-                    <div><dt>أوامر في OLAP</dt><dd class="num"><?= number_format($t['olap_count']) ?></dd></div>
+                    <div><dt>أوامر في أولاب</dt><dd class="num"><?= number_format($t['olap_count']) ?></dd></div>
                     <div><dt>سيناريو المقايسة</dt><dd><?= Security::e($t['scenario'] !== '' ? $t['scenario'] . ' (' . $t['mapping'] . ')' : '— (' . $t['mapping'] . ')') ?></dd></div>
                 </dl>
                 <p class="form-hint">نوع الأمر وعدد أوامره من olap_wo_types؛ رمز الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (مفيش جدول رسمي عندنا بيحفظهم).</p>
@@ -153,7 +153,7 @@ case 'codes':
     <div class="card-body"><?php $classifyCard('codes', (string)($classifyCode ?? ''), $classified ?? null); ?></div>
     <p class="hub-note">نوع الأمر واسمه وعدد أوامره من <code>olap_wo_types</code>؛ «شائع» = في <code>Helpers::commonWoTypes</code>. أعمدة الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>.</p>
     <div class="table-wrap"><table class="table table-compact">
-        <thead><tr><th>نوع الأمر</th><th>الاسم</th><th>أوامر OLAP</th><th>شائع</th><th>سيناريو المقايسة</th><th>رمز الاستشاري</th><th>وصف الاستشاري</th><th>القسم</th><th>النطاق</th><th>حفرية</th></tr></thead>
+        <thead><tr><th>نوع الأمر</th><th>الاسم</th><th>أوامر أولاب</th><th>شائع</th><th>سيناريو المقايسة</th><th>رمز الاستشاري</th><th>وصف الاستشاري</th><th>القسم</th><th>النطاق</th><th>حفرية</th></tr></thead>
         <tbody>
         <?php foreach ($rows as $t): ?>
             <tr data-type-code="<?= Security::e($t['code']) ?>">
@@ -270,7 +270,7 @@ case 'calc':
         </section>
         <?php $classifyCard('calc', (string)($classifyCode ?? ''), $classified ?? null); ?>
         <section class="card hub-card" id="hub-register">
-            <div class="card-header"><h2 class="card-title">توزيع سجل الأوامر (OLAP): <span class="num"><?= number_format((int)($register['total'][0]['n'] ?? 0)) ?></span> أمر</h2></div>
+            <div class="card-header"><h2 class="card-title">توزيع سجل الأوامر (أولاب): <span class="num"><?= number_format((int)($register['total'][0]['n'] ?? 0)) ?></span> أمر</h2></div>
             <div class="card-body hub-dist-grid">
                 <?php foreach (['status' => 'حسب الحالة', 'contract' => 'حسب العقد (أكبر 12)', 'type' => 'حسب نوع الأمر (أكبر 12)'] as $rk => $rt):
                     $rmax = max(1, ...array_map(static fn(array $x): int => $x['n'], $register[$rk] ?? [['n' => 1]])); ?>
@@ -281,12 +281,12 @@ case 'calc':
                         <?php endforeach; ?>
                     </div>
                 <?php endforeach; ?>
-                <p class="form-hint">المصدر: <code>olap_work_orders</code> (كل تقارير OLAP المستوردة)، و<code>olap_wo_types</code> للأسماء.</p>
+                <p class="form-hint">المصدر: كل تقارير أولاب المستوردة.</p><?= Helpers::techDetails(['الجداول' => ['olap_work_orders', 'olap_wo_types']]) ?>
             </div>
         </section>
         <section class="card hub-card" id="hub-engine-stages" data-hub-engine-stages="<?= count($engineStages ?? []) ?>">
             <div class="card-header"><h2 class="card-title">محرك الإغلاق: مراحل المتابعة والإغلاق (القائد × المحرك)</h2></div>
-            <p class="hub-note hub-note-warn">مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (سجل HORUS). <strong>مش متربط</strong> بحالات OLAP ولا بموانع الاعتماد ولا بعدّادات «عملي اليوم» — مفيش جدول ربط رسمي بين المجموعتين لسه.</p>
+            <p class="hub-note hub-note-warn">مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (سجل HORUS). <strong>مش متربط</strong> بحالات أولاب ولا بموانع الاعتماد ولا بعدّادات «عملي اليوم» — مفيش جدول ربط رسمي بين المجموعتين لسه.</p>
             <div class="table-wrap"><table class="table table-compact">
                 <thead><tr><th>#</th><th>مرحلة المحرك</th><th>القائد</th><th>أوامر في ملف المالك</th></tr></thead>
                 <tbody>
@@ -320,7 +320,7 @@ case 'ops':
             <button type="submit" class="btn btn-primary btn-sm">بحث</button>
         </form>
     </div>
-    <p class="hub-note hub-note-warn" data-hub-reference-only>مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>: سجل بلاغات وإشعارات صيانة (EST / PDC)، <strong>مش</strong> من أوامر الإنشاءات اللي في النظام — منه <span class="num" data-ops-in-olap><?= count($opsInOlap) ?></span> رقم أمر بس موجود في <code>olap_work_orders</code> (متعلّم ✓). مش داخل في الموانع ولا في حالات OLAP ولا في عدّادات «عملي اليوم».</p>
+    <p class="hub-note hub-note-warn" data-hub-reference-only>مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>: سجل بلاغات وإشعارات صيانة (EST / PDC)، <strong>مش</strong> من أوامر الإنشاءات اللي في النظام — منه <span class="num" data-ops-in-olap><?= count($opsInOlap) ?></span> رقم أمر بس موجود في تقارير أولاب (متعلّم ✓). مش داخل في الموانع ولا في حالات أولاب ولا في عدّادات «عملي اليوم».</p>
     <div class="table-wrap"><table class="table table-compact">
         <thead><tr><th>م</th><th>المصدر</th><th>التصنيف</th><th>الحالة</th><th>الجهد</th><th>رقم الإشعار</th><th>رقم الأمر</th><th>الأرشفة</th><th>المبلغ</th></tr></thead>
         <tbody>
@@ -332,7 +332,7 @@ case 'ops':
                 <td><?= Security::e((string)($o['st'] ?? '')) ?></td>
                 <td><?= Security::e((string)($o['volt'] ?? '')) ?></td>
                 <td class="num" dir="ltr"><?= Security::e((string)($o['mc'] ?? '')) ?></td>
-                <td class="num" dir="ltr"><?= Security::e($oWo) ?><?= isset($opsInOlap[$oWo]) ? ' <span class="badge badge-neutral" title="الرقم موجود في olap_work_orders">✓ OLAP</span>' : '' ?></td>
+                <td class="num" dir="ltr"><?= Security::e($oWo) ?><?= isset($opsInOlap[$oWo]) ? ' <span class="badge badge-neutral" title="الرقم موجود في تقارير أولاب">✓ أولاب</span>' : '' ?></td>
                 <td><?= Security::e((string)($o['arch'] ?? '')) ?></td>
                 <td class="num"><?= (float)($o['amt'] ?? 0) > 0 ? Security::e(Helpers::formatMoney($o['amt'])) : '—' ?></td>
             </tr>

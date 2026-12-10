@@ -157,7 +157,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                     ?>
                     <?php // owner 2026-12-10 (§6 «no noise»): a success note (welcome, «اتحفظ») fades after 3 s; errors stay ?>
                     <div class="alert <?= $alertClass ?><?= $flash['type'] === 'success' ? ' alert-autohide' : '' ?>" role="alert">
-                        <?= Security::e($flash['message']) ?>
+                        <?= Security::e(Helpers::canSeeTech() ? $flash['message'] : Helpers::plain($flash['message'])) ?><?php // batch 28b: codes for the owner only ?>
                     </div>
                 <?php endforeach; ?>
 
