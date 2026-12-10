@@ -12185,6 +12185,98 @@ $pdo->exec("DELETE FROM audit_events WHERE work_order_id IN ({$rdWoA}, {$rdWoB},
 $pdo->exec("DELETE FROM work_orders WHERE id IN ({$rdWoA}, {$rdWoB}, {$rdWoC}, {$rdWoD})");
 @unlink($rdCk);
 // @@REDESIGN-END
+// @@REDESIGN-2026-12-10 («الكتالوج الهندسي الشامل» = section «العقود والأسعار والتحويل», owner's page — coordinator 2026-12-10)
+// CH-1: the 10 tabs answer (the 9 of the owner + SAP); schedule / links / sap stay on /catalog, /material-links, /sap (the old
+// URLs, with every form) and /contracts?tab= of those redirects there; every tab page is < 250 KB with ≤ 20 visible buttons
+// counted roughly (<button> + .btn links outside a closed <details>); CSV export answers for the 8 exportable tabs; nothing is written.
+$chSig = static fn(): string => (string)json_encode($pdo->query('SELECT (SELECT COUNT(*) FROM contract_items), (SELECT COALESCE(SUM(CRC32(CONCAT_WS(\'|\', id, item_code, contractor_price, consultant_price, IFNULL(price_2021, \'\')))), 0) FROM contract_items), (SELECT COUNT(*) FROM wo_boq_items), (SELECT COUNT(*) FROM material_item_links), (SELECT COUNT(*) FROM audit_events)')->fetch(PDO::FETCH_NUM));
+$chBefore = $chSig();
+$chCk = $ahLogin('admin', 'admin123');
+$chBad = [];
+$chVisibleButtons = static function (string $html): int {
+    $html = preg_replace('#<details(?![^>]*\sopen)[^>]*>.*?</details>#su', '', $html) ?? $html; // closed drawers (no nesting on these pages)
+    return preg_match_all('#<button\b#u', $html) + preg_match_all('#<a\b[^>]*class="[^"]*\bbtn\b#u', $html);
+};
+foreach (\MiPro\ContractsHubRepository::TABS as $chKey => [$chLabel, $chHref]) {
+    $chHub = hReq($baseUrl . '/contracts?tab=' . $chKey, $chCk, null, [], 60);
+    $chPage = hReq($baseUrl . $chHref, $chCk, null, [], 60);
+    if (in_array($chKey, ['schedule', 'links', 'sap'], true)) {
+        if ($chHub['code'] !== 302 || !preg_match('#^Location: ' . preg_quote($chHref, '#') . '\s*$#mi', $chHub['headers'])) {
+            $chBad[] = $chKey . ': /contracts?tab= no redirect to ' . $chHref . ' (' . $chHub['code'] . ')';
+        }
+    } elseif ($chHub['code'] !== 200 || !str_contains($chHub['body'], 'data-hub-panel="' . $chKey . '"')) {
+        $chBad[] = $chKey . ': /contracts?tab= → ' . $chHub['code'];
+    }
+    $chB = $chPage['body'];
+    if ($chPage['code'] !== 200 || !preg_match('#class="tab-link is-active" data-hub-tab="' . $chKey . '"#u', $chB)) {
+        $chBad[] = $chKey . ': ' . $chHref . ' → ' . $chPage['code'] . ' / tab not active';
+    }
+    if (strlen($chB) >= 250 * 1024 || $chVisibleButtons($chB) > 20) {
+        $chBad[] = $chKey . ': ' . round(strlen($chB) / 1024, 1) . ' KB, ' . $chVisibleButtons($chB) . ' buttons';
+    }
+    if (preg_match('#cdn\.tailwindcss|unpkg\.com|fonts\.googleapis#u', $chB)) {
+        $chBad[] = $chKey . ': external CDN';
+    }
+}
+foreach (['schedule', 'assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'cancelled'] as $chKey) {
+    $chCsv = hReq($baseUrl . '/contracts/export?tab=' . $chKey, $chCk, null, [], 60);
+    if ($chCsv['code'] !== 200 || stripos($chCsv['headers'], 'text/csv') === false || !str_starts_with($chCsv['body'], "\xEF\xBB\xBF")) {
+        $chBad[] = $chKey . ': export ' . $chCsv['code'];
+    }
+}
+$chNoExport = hReq($baseUrl . '/contracts/export?tab=nope', $chCk);
+// the old pages keep their forms: catalog import / save (catalog.edit), links confirm, SAP import — each with its CSRF field
+$chCat = hReq($baseUrl . '/catalog', $chCk, null, [], 60)['body'];
+$chSap = hReq($baseUrl . '/sap', $chCk, null, [], 60)['body'];
+$chOldForms = str_contains($chCat, 'action="/catalog/import"') && str_contains($chCat, 'action="/catalog/save"') && str_contains($chCat, '/catalog/template')
+    && str_contains($chSap, 'action="/sap/import"') && substr_count($chCat, 'name="_csrf_token"') >= 2;
+assertTrue($chBad === [] && $chNoExport['code'] === 404 && $chOldForms && $chSig() === $chBefore,
+    'CH-1: the 10 catalog-hub tabs answer in the owner\'s order, /catalog /material-links /sap keep their URLs + forms (' . ($chOldForms ? 'yes' : 'NO')
+    . '), /contracts?tab= of those redirects there, every tab < 250 KB and ≤ 20 visible buttons, no CDN, CSV export for 8 tabs, an unknown export = 404 ('
+    . $chNoExport['code'] . '), nothing written (' . json_encode($chBad, JSON_UNESCAPED_UNICODE) . ')');
+
+// CH-2: a 2021 price is the price of the row's code_2021 (docs/prices2021_shift_audit_2026-12-10.md): 2026 item 201040003
+// «إزالة عمود خرساني<=15م» = code_2021 201040004 → 556 (2021_عقد الكهرباء.xlsx Sheet1!L65), never 358 (the 2021 price of the
+// same number 201040003 = another line, kept on its own 2021-only row 21/201040003).
+$chHubRepo = new \MiPro\ContractsHubRepository($pdo);
+$chRow = null;
+foreach ($chHubRepo->scheduleRows('201040003') as $chR) {
+    if ((string)$chR['item_code'] === '201040003') {
+        $chRow = $chR;
+    }
+}
+$chCatQ = hReq($baseUrl . '/catalog?q=201040003', $chCk, null, [], 60)['body'];
+$chTr = preg_match('#<tr data-item-code="201040003">(.*?)</tr>#su', $chCatQ, $chM) === 1 ? $chM[1] : '';
+$chCsvQ = hReq($baseUrl . '/contracts/export?tab=schedule&q=201040003', $chCk, null, [], 60)['body'];
+$chCsvLine = preg_match('#^201040003,201040004,[^\n]*#mu', $chCsvQ, $chM2) === 1 ? $chM2[0] : '';
+assertTrue($chRow !== null && (string)$chRow['code_2021'] === '201040004' && abs((float)$chRow['price_2021'] - 556.0) < 0.001
+    && preg_match('#data-code-2021>201040004<#u', $chTr) === 1 && preg_match('#data-price-2021>556\.00#u', $chTr) === 1 && !str_contains($chTr, '358')
+    && str_contains($chCsvLine, ',556.00,') && !str_contains($chCsvLine, '358'),
+    'CH-2: 201040003 shows its 2021 price through code_2021 201040004 = 556 (repository ' . json_encode($chRow['price_2021'] ?? null) . ', /catalog row, CSV «'
+    . mb_substr($chCsvLine, 0, 80) . '»), never 358');
+
+// CH-3: the excavation calculator = the engine: its lines are TrenchCalcEngine::accumulate + PricingService::resolveItemForOrder
+// for the contract of the year (the same calls calculateAndSyncBoq makes), and the page shows that total; the assemblies tab says
+// it is a reference only (not used in any calculation); the type 801 classifies to consultant 912 (owner's file).
+$chCalc = $chHubRepo->excavationCalc(3, 2, 25.5, \MiPro\TrenchCalcEngine::STREET_LAYERS[1], 'صخرية', 2026);
+$chAcc = \MiPro\TrenchCalcEngine::accumulate([0 => ['id' => 1, 'street_layer' => \MiPro\TrenchCalcEngine::STREET_LAYERS[1], 'soil_type' => 'صخرية', 'lv_cables' => 3,
+    'mv_cables' => 2, 'length_m' => 25.5, 'tile_width' => 0, 'tile_type' => '', 'use_paver' => 0, 'protected_width' => 0, 'milling_by_other' => 0]], 2026);
+$chPricing = new \MiPro\PricingService(new \MiPro\CatalogRepository($pdo));
+$chEngineTotal = 0.0;
+foreach ($chAcc as $chCode => $chInfo) {
+    $chRes = $chPricing->resolveItemForOrder((string)$chCode, ['contract_no' => '4400023690', 'price_year' => 2026]);
+    $chEngineTotal += round(round((float)$chInfo['qty'], 3) * (float)$chRes['contractor_price'], 2);
+}
+$chCalcPage = hReq($baseUrl . '/contracts?tab=calc&lv=3&mv=2&len=25.5&soil=' . rawurlencode('صخرية'), $chCk, null, [], 60)['body'];
+$chAsm = hReq($baseUrl . '/contracts?tab=assemblies&asm=11101', $chCk, null, [], 60)['body'];
+$chCls = $chHubRepo->classify('801');
+assertTrue(count($chCalc['lines']) === count($chAcc) && $chCalc['lines'] !== [] && abs($chCalc['contractor_total'] - round($chEngineTotal, 2)) < 0.005
+    && str_contains($chCalcPage, 'data-hub-calc-total="' . number_format($chCalc['contractor_total'], 2, '.', '') . '"')
+    && str_contains($chAsm, 'data-hub-reference-only') && str_contains($chAsm, 'data-hub-bom="11101"') && ($chCls['cons'] ?? '') === '912' && $chSig() === $chBefore,
+    'CH-3: the excavation calculator = accumulate + resolveItemForOrder (' . count($chCalc['lines']) . ' lines, ' . $chCalc['contractor_total'] . ' = '
+    . round($chEngineTotal, 2) . '), the page shows it, assemblies are marked reference-only with their BOM, 801 → 912, nothing written');
+@unlink($chCk);
+// @@REDESIGN-END
 if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
     echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
     exit(1);
