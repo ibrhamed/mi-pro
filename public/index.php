@@ -3735,16 +3735,22 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
             OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId));
         // batch 27b (coordinator 2026-12-10, «the user decides»): an order that already has trench rows never takes the
         // drawing's rows on its own — the choice screen first («استبدال» / «إضافة مسار جديد» with the route's name)
+        if ($suggested['rows'] === []) {   // review L1 of 0f3f2b89: a drawing with no lengths = that message, never the choice
+            Security::flash('info', 'لم تُوجد أطوال حفريات كروكي (AS/NG/T/CP) لنقلها.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
+        }
         $moveChoice = trim((string)($_POST['trench_choice'] ?? ''));
-        $moveNote = trim((string)($_POST['route_note'] ?? ''));
+        $moveNote = TrenchCalcEngine::cleanRouteNote((string)($_POST['route_note'] ?? ''));   // one line, ≤ 120 (L3)
         $moveDocName = (string)($ocrRow['original_name'] ?? '');
-        $moveSummary = $trenchCalc->moveSummary($orderId, $suggested['rows']);
+        $moveSummary = $trenchCalc->moveSummary($orderId, $suggested['rows'], $docId);
         // (an order with detailed drawing segments / the owner's table refuses any push: no choice screen, the reasoned refusal)
-        if ($moveSummary['existing_rows'] > 0 && $suggested['rows'] !== [] && $trenchCalc->detailedSegmentCount($orderId) === 0) {
+        if ($moveSummary['existing_rows'] > 0 && $trenchCalc->detailedSegmentCount($orderId) === 0) {
             if ($moveChoice === '') {
                 $renderPage('orders/trench_move_choice', [
                     'pageTitle' => 'نقل أطوال المخطط', 'order' => $order, 'orderId' => $orderId, 'route' => $routePath,
-                    'back' => '/orders/' . $orderId . '?tab=documents', 'docName' => $moveDocName, 'summary' => $moveSummary,
+                    'back' => '/orders/' . $orderId . '?tab=documents', 'summary' => $moveSummary,
+                    // review L5 of 0f3f2b89: the employee sees «المخطط المرفوع», the file name is for the owner / tech roles
+                    'docName' => Helpers::canSeeTech() && $moveDocName !== '' ? $moveDocName : 'المخطط المرفوع',
                 ], 'orders');
                 exit;
             }

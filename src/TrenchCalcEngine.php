@@ -1400,33 +1400,49 @@ final class TrenchCalcEngine
     /** The refusal of «إضافة مسار جديد» without the route's name. */
     public const MOVE_NOTE_REQUIRED = 'اكتب اسم المسار الجديد (مثلاً: من المحطة لغرفة التفتيش) عشان نعرف إنه مسار تاني مش نفس المسار.';
 
-    /**
-     * The existing trench length and the length a move would bring (the choice screen «الموجود: X م · المخطط الجديد: Y م»).
-     * Every row of the order counts, the ones excluded from the calculation too (re-including them later would add them).
-     *
-     * @param array<int, array<string, mixed>> $newRows rows from OcrService::suggestTrenchRows()
-     * @return array{existing_rows: int, existing_m: float, new_m: float}
-     */
-    public function moveSummary(int $workOrderId, array $newRows): array
-    {
-        $st = $this->pdo->prepare('SELECT COUNT(*), COALESCE(SUM(length_m), 0) FROM wo_trench_rows WHERE work_order_id = :wo');
-        $st->execute([':wo' => $workOrderId]);
-        [$n, $len] = $st->fetch(PDO::FETCH_NUM) ?: [0, 0];
-        return ['existing_rows' => (int)$n, 'existing_m' => round((float)$len, 2),
-            'new_m' => round(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $newRows)), 2)];
-    }
+    /** The refusal of «إضافة مسار جديد» when this very drawing is on the order already (review L4b of 0f3f2b89). */
+    public const MOVE_SAME_DOC_ROUTE = 'المخطط ده متنقل على الأمر قبل كده، فما ينفعش يتضاف كمسار جديد. استخدم «استبدال» لو ده تعديل أو نفس الملف اترفع تاني.';
+
+    /** The refusal of «استبدال» when the drawing's lengths do not pass the cable check (review M2 of 0f3f2b89). */
+    public const MOVE_REPLACE_REJECTED = 'الاستبدال اتلغى وما اتأرشفش أي حاجة: أطوال المخطط ده مش مقبولة كلها (أطول من الكابل المسحوب أو مفيش أطوال). راجع المخطط الأول.';
+
+    /** The longest route name kept (review L3 of 0f3f2b89). */
+    public const ROUTE_NOTE_MAX = 120;
 
     /**
-     * Approved / delivered order (same test as OlapReportImporter::isLockedOrder and scripts/recalc_all.php): status
-     * approved, a version, or a certificate / invoice / collection on its financial lifecycle.
+     * The existing trench rows and the length a move would bring (the choice screen «الموجود: X م · المخطط الجديد: Y م»).
+     * Every row of the order counts, the ones excluded from the calculation too (re-including them later would add
+     * them); `manual_rows` = typed by hand (not from a drawing), `excluded_rows` = left out of the calculation — both get
+     * archived by «استبدال» (review M3 of 0f3f2b89); `same_doc_rows` = rows from this very document ($docId).
+     *
+     * @param array<int, array<string, mixed>> $newRows rows from OcrService::suggestTrenchRows()
+     * @return array{existing_rows: int, existing_m: float, new_m: float, manual_rows: int, excluded_rows: int, same_doc_rows: int}
      */
+    public function moveSummary(int $workOrderId, array $newRows, ?int $docId = null): array
+    {
+        $st = $this->pdo->prepare('SELECT COUNT(*), COALESCE(SUM(length_m), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(notes, \'\') NOT LIKE :auto THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN calc_excluded = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN notes LIKE :doc THEN 1 ELSE 0 END), 0)
+            FROM wo_trench_rows WHERE work_order_id = :wo');
+        $st->execute([':wo' => $workOrderId, ':auto' => self::AUTO_NOTE_PREFIX . '%',
+            ':doc' => $docId !== null ? '%[sketch:doc' . $docId . '#%' : '%[sketch:doc-none#%']);
+        [$n, $len, $manual, $excluded, $same] = $st->fetch(PDO::FETCH_NUM) ?: [0, 0, 0, 0, 0];
+        return ['existing_rows' => (int)$n, 'existing_m' => round((float)$len, 2),
+            'new_m' => round(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $newRows)), 2),
+            'manual_rows' => (int)$manual, 'excluded_rows' => (int)$excluded, 'same_doc_rows' => (int)$same];
+    }
+
+    /** Approved / delivered order: the shared test (OlapReportImporter::lockedOrder, review L4a of 0f3f2b89). */
     public function isApprovedOrDelivered(int $workOrderId): bool
     {
-        $st = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM work_orders WHERE id = :o AND status = 'approved')
-            + (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
-            + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
-        $st->execute([':o' => $workOrderId, ':a' => $workOrderId, ':b' => $workOrderId]);
-        return (int)$st->fetchColumn() > 0;
+        return OlapReportImporter::lockedOrder($this->pdo, $workOrderId);
+    }
+
+    /** The route's name as kept: one line, at most ROUTE_NOTE_MAX characters (review L3 of 0f3f2b89). */
+    public static function cleanRouteNote(string $note): string
+    {
+        return trim(Helpers::strSub(trim((string)preg_replace('/\s+/u', ' ', $note)), 0, self::ROUTE_NOTE_MAX));
     }
 
     /**
@@ -1440,11 +1456,15 @@ final class TrenchCalcEngine
      * The user decides (coordinator 2026-12-10, replacing every guess of «same drawing?» from names or document ids —
      * batch 27b review of 5458ceec): an order with NO trench rows takes the move as it is. An order WITH trench rows (the
      * ones excluded from the calculation too) never gets rows on its own: with no $choice nothing is written and
-     * `needs_choice` = moveSummary (the choice screen). MOVE_REPLACE archives ALL its trench rows (RowArchive, reason
-     * «استُبدل بمخطط <المستند> بقرار <المستخدم>», source «sketch_move:<doc id>» (archive column migration)) then inserts the new rows — a revision or a
-     * re-upload of the same drawing; MOVE_ADD_ROUTE needs the route's name ($routeNote, refused when empty) and inserts
-     * the new rows carrying it — a second drawing for another route. Both refused on an approved / delivered order, run
-     * in one transaction. The audit row (X, Y, the choice, the note, the document) is written by the caller.
+     * `needs_choice` = moveSummary (the choice screen). MOVE_REPLACE archives ALL its trench rows (the user-archive path
+     * like the UI delete: archived_by + reason «استُبدل بمخطط <المستند> بقرار <المستخدم>») then inserts the new rows — a
+     * revision or a re-upload of the same drawing; it is refused, with nothing archived, when a length is rejected or no
+     * row would be added (review M2 of 0f3f2b89). MOVE_ADD_ROUTE needs the route's name ($routeNote, refused when empty;
+     * it leads the note, capped at ROUTE_NOTE_MAX) and is refused when rows of this very document are on the order
+     * already (L4b: exact, by the source tag). Both refused on an approved / delivered order. One transaction that first
+     * locks the order row (SELECT … FOR UPDATE, as trench/save) and reads the rows after the lock, so two moves at once
+     * cannot both add (review M1 of 0f3f2b89). The audit row (X, Y, the choice, the note, the document) is written by
+     * the caller.
      *
      * @param array<int, array<string, mixed>> $rows rows from OcrService::suggestTrenchRows()
      * @return array{added: int, duplicates: int, implausible: array<int, string>, refused: ?string, needs_choice: ?array, archived: int, choice: ?string, existing_m: float, new_m: float}
@@ -1452,55 +1472,60 @@ final class TrenchCalcEngine
     public function addExtractedRows(int $workOrderId, array $rows, ?int $docId, ?string $choice = null, string $routeNote = '', ?int $userId = null,
         string $docName = '', string $userName = ''): array
     {
-        $sum = $this->moveSummary($workOrderId, $rows);
         $out = ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => null, 'needs_choice' => null, 'archived' => 0, 'choice' => null,
-            'existing_m' => $sum['existing_m'], 'new_m' => $sum['new_m']];
-        $detailed = $this->detailedSegmentCount($workOrderId);
-        if ($detailed > 0) {
-            return ['refused' => self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId))] + $out;
-        }
-        if ($this->isApprovedOrDelivered($workOrderId)) {
-            return ['refused' => self::MOVE_LOCKED_MESSAGE] + $out;
-        }
-        $routeNote = trim((string)preg_replace('/\s+/u', ' ', $routeNote));
-        if ($sum['existing_rows'] > 0) {
-            if ($choice === null || $choice === '') {
-                return ['needs_choice' => $sum] + $out;
-            }
-            if ($choice !== self::MOVE_REPLACE && $choice !== self::MOVE_ADD_ROUTE) {
-                return ['refused' => 'اختار «استبدال» أو «إضافة مسار جديد».'] + $out;
-            }
-            if ($choice === self::MOVE_ADD_ROUTE && $routeNote === '') {
-                return ['refused' => self::MOVE_NOTE_REQUIRED] + $out;
-            }
-        } else {
-            $choice = null;   // nothing on the order: a normal move
-        }
-        $out['choice'] = $choice;
+            'existing_m' => 0.0, 'new_m' => 0.0];
+        $routeNote = self::cleanRouteNote($routeNote);
         $ownTx = !$this->pdo->inTransaction();
         if ($ownTx) {
             $this->pdo->beginTransaction();
         }
+        $stop = function (array $res) use ($ownTx): array {   // a refusal / the choice: nothing written, the lock let go
+            if ($ownTx && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            return $res;
+        };
         try {
-            if ($choice === self::MOVE_REPLACE) {
-                $reason = Helpers::strSub('استُبدل بمخطط ' . ($docName !== '' ? '«' . $docName . '»' : 'جديد') . ' بقرار ' . ($userName !== '' ? $userName : 'المستخدم'), 0, 500);
-                $ids = $this->pdo->prepare('SELECT id FROM wo_trench_rows WHERE work_order_id = :wo ORDER BY id');
-                $ids->execute([':wo' => $workOrderId]);
-                foreach ($ids->fetchAll(PDO::FETCH_COLUMN) as $rid) {
-                    if ($this->archiveTrenchRow($workOrderId, (int)$rid, $reason, $userId, 'sketch_move:' . (int)($docId ?? 0)) !== null) {
-                        $out['archived']++;
+            $this->pdo->prepare('SELECT status FROM work_orders WHERE id = :id FOR UPDATE')->execute([':id' => $workOrderId]);
+            $sum = $this->moveSummary($workOrderId, $rows, $docId);   // read AFTER the lock
+            $out['existing_m'] = $sum['existing_m'];
+            $out['new_m'] = $sum['new_m'];
+            $detailed = $this->detailedSegmentCount($workOrderId);
+            if ($detailed > 0) {
+                return $stop(['refused' => self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId))] + $out);
+            }
+            if ($this->isApprovedOrDelivered($workOrderId)) {
+                return $stop(['refused' => self::MOVE_LOCKED_MESSAGE] + $out);
+            }
+            if ($sum['existing_rows'] > 0) {
+                if ($choice === null || $choice === '') {
+                    return $stop(['needs_choice' => $sum] + $out);
+                }
+                if ($choice !== self::MOVE_REPLACE && $choice !== self::MOVE_ADD_ROUTE) {
+                    return $stop(['refused' => 'اختار «استبدال» أو «إضافة مسار جديد».'] + $out);
+                }
+                if ($choice === self::MOVE_ADD_ROUTE && $routeNote === '') {
+                    return $stop(['refused' => self::MOVE_NOTE_REQUIRED] + $out);
+                }
+                if ($choice === self::MOVE_ADD_ROUTE && $sum['same_doc_rows'] > 0) {
+                    return $stop(['refused' => self::MOVE_SAME_DOC_ROUTE] + $out);
+                }
+            } else {
+                $choice = null;   // nothing on the order: a normal move
+            }
+            $out['choice'] = $choice;
+
+            // the plan first (tags, the cable check) — nothing is archived before the new lengths pass (M2)
+            $existingKeys = [];
+            if ($choice !== self::MOVE_REPLACE) {   // after a replace nothing is left; a new route never matches another route's row
+                foreach ($this->listTrenchRows($workOrderId) as $ex) {
+                    if (self::isAutoExtracted($ex) && preg_match('/\[sketch:[^\]]+\]/u', (string)($ex['notes'] ?? ''), $tm) === 1) {
+                        $existingKeys[$tm[0]] = true;
                     }
                 }
             }
-            // after a replace nothing is left; a new route keeps the order's rows and only skips a segment of this very
-            // document pushed already (same source tag) — never a row of another route that merely looks the same
-            $existingKeys = [];
-            foreach ($this->listTrenchRows($workOrderId) as $ex) {
-                if (self::isAutoExtracted($ex) && preg_match('/\[sketch:[^\]]+\]/u', (string)($ex['notes'] ?? ''), $tm) === 1) {
-                    $existingKeys[$tm[0]] = true;
-                }
-            }
             $pull = $this->cablePullTotals($workOrderId);
+            $plan = [];
             foreach (array_values($rows) as $i => $row) {
                 $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
                 $tag = self::sourceTag($docId, $i + 1, $surface);
@@ -1512,10 +1537,30 @@ final class TrenchCalcEngine
                     $out['implausible'][] = sprintf('%s %sم (الكابل %s: منخفض %.0fم / متوسط %.0fم)', $surface, self::fmtLength((float)$row['length_m']), $pull['source'] === 'sap' ? 'المصروف في SAP' : 'المسحوب في المقايسة', $pull['lv'], $pull['mv']);
                     continue;
                 }
-                $note = trim(trim((string)($row['notes'] ?? '')) . ($choice === self::MOVE_ADD_ROUTE ? ' — مسار: ' . $routeNote : ''));
+                $existingKeys[$tag] = true;
+                $plan[] = [$row, $tag];
+            }
+            if ($choice === self::MOVE_REPLACE && ($plan === [] || $out['implausible'] !== [])) {
+                return $stop(['refused' => self::MOVE_REPLACE_REJECTED, 'choice' => null] + $out);
+            }
+
+            if ($choice === self::MOVE_REPLACE) {
+                $reason = Helpers::strSub('استُبدل بمخطط ' . ($docName !== '' ? '«' . $docName . '»' : 'جديد') . ' بقرار ' . ($userName !== '' ? $userName : 'المستخدم'), 0, 500);
+                $ids = $this->pdo->prepare('SELECT id FROM wo_trench_rows WHERE work_order_id = :wo ORDER BY id');
+                $ids->execute([':wo' => $workOrderId]);
+                foreach ($ids->fetchAll(PDO::FETCH_COLUMN) as $rid) {
+                    if ($this->archiveTrenchRow($workOrderId, (int)$rid, $reason, $userId) !== null) {   // the user path (L2)
+                        $out['archived']++;
+                    }
+                }
+            }
+            foreach ($plan as [$row, $tag]) {
+                $note = trim((string)($row['notes'] ?? ''));
+                if ($choice === self::MOVE_ADD_ROUTE) {
+                    $note = 'مسار: ' . $routeNote . ' — ' . $note;   // the route's name leads (L3)
+                }
                 $row['notes'] = Helpers::strSub($note, 0, 299 - mb_strlen($tag)) . ' ' . $tag;   // notes = varchar(300), the tag kept whole
                 $this->addTrenchRow($workOrderId, $row);
-                $existingKeys[$tag] = true;
                 $out['added']++;
             }
             if ($ownTx) {

@@ -847,12 +847,27 @@ final class OlapReportImporter
      */
     private function isLockedOrder(array $order): bool
     {
-        if ((string)($order['status'] ?? '') === 'approved') {
+        return self::lockedOrder($this->pdo, (int)$order['id'], (string)($order['status'] ?? ''));
+    }
+
+    /**
+     * The one approved / delivered test, shared (batch 27b review L4a of 0f3f2b89: TrenchCalcEngine uses it too):
+     * status approved, a version, or a certificate / invoice / collection on its financial lifecycle. $status = the
+     * order's status when the caller has it (null = read it).
+     */
+    public static function lockedOrder(PDO $pdo, int $workOrderId, ?string $status = null): bool
+    {
+        if ($status === null) {
+            $s = $pdo->prepare('SELECT status FROM work_orders WHERE id = :id');
+            $s->execute([':id' => $workOrderId]);
+            $status = (string)$s->fetchColumn();
+        }
+        if ($status === 'approved') {
             return true;
         }
-        $st = $this->pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
+        $st = $pdo->prepare("SELECT (SELECT COUNT(*) FROM wo_versions WHERE work_order_id = :a)
             + (SELECT COUNT(*) FROM wo_financial_lifecycle WHERE work_order_id = :b AND collection_status <> 'pending')");
-        $st->execute([':a' => (int)$order['id'], ':b' => (int)$order['id']]);
+        $st->execute([':a' => $workOrderId, ':b' => $workOrderId]);
         return (int)$st->fetchColumn() > 0;
     }
 

@@ -143,7 +143,9 @@ try {
     } elseif ($changed > 0) {
         $state = 'before';
         $audit->log(null, M084_EVENT, $adminId, 'admin', ['rule_id' => M084_RULE, 'version' => $from, 'source_ref' => (string)$row['source_ref']],
-            ['rule_id' => M084_RULE, 'version' => $to, 'source_ref' => (string)$def['source_ref']], 'migration 084: ' . M084_NOTE);
+            ['rule_id' => M084_RULE, 'version' => $to, 'source_ref' => (string)$def['source_ref']]
+                + ($decidedKept !== null ? ['decided' => 'kept', 'decided_by' => $decidedKept, 'decided_ref' => (string)($row['decided_ref'] ?? '')] : []),
+            'migration 084: ' . M084_NOTE . ($decidedKept !== null ? ' — decided=kept(' . $decidedKept . ')' : ''));   // review L6 of 0f3f2b89
     }
     $dryRun ? $pdo->rollBack() : $pdo->commit();
 } catch (DomainException $e) {
@@ -183,6 +185,9 @@ if ($state === 'citation' || $state === 'kept') {
         '# Migration 084 — الدفعة 27b: V-23 v2 (جدول «تمديد» تحت الرسم)', '',
         '- القاعدة: `' . $dbName . '` — الوضع: **' . ($dryRun ? 'dry-run (اتطبق واترجع)' : 'تطبيق') . '** — ' . date('Y-m-d H:i') . " ({$seconds}s)",
         '- الحالة: ' . ($state === 'before' ? "V-23 v{$from} ← v{$to}" : 'متطبقة من قبل (V-23 v2 موجودة)'),
+        '- القرار: ' . ($decidedKept !== null
+            ? 'decided=kept — قرار بشري («' . $decidedKept . '»: ' . (string)($row['decided_ref'] ?? '') . ') اتساب زي ما هو، والنسخة اتنقلت لـ v2 بس'
+            : 'decided_by / decided_ref من RuleRegistry'),
         '- المصدر: ' . (string)$def['source_ref'],
         '- السلوك: ' . (string)$def['formula'],
         '- الفلوس: إجماليات كل الأوامر زي ما هي (بوابة).', '',
