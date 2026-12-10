@@ -76,7 +76,16 @@
   - كود الفحص المحصور اتشال: `$scoped010Id`، و`Get-WoScopedSignature`، و`Assert-Scoped010FirstApply`، وسطور `$is010`، ومعاهم الـ comment.
   - الملف رجع زي `2dbcb2f2`، ومعاه سطرين comment بيقولوا كده.
 - **الشرط:** الـ golden يتعمله refresh من live بعد نشر الدفعة 20 (`-RefreshGolden`) قبل التشغيل الكامل للدفعة 22.
-- 077 **مش** في `$pendingSteps` (زي 073–076). فعلى الـ golden، Suite B22 بيفحص الكود، وبيسيب فحوص بيانات 077 مع NOTE لحد ما 077 تتطبق على live.
+- **077 في `$pendingSteps` و`$firstApplyOnClone`** (قرار المنسّق 2026-12-10)، ومعاها comment «remove after batch 22 is live + -RefreshGolden»:
+  - التشغيل الكامل للدفعة 22 بيحصل بعد ما الدفعة 20 تبقى live والـ golden يتعمله refresh، فالـ golden هيبقى فيه 075 ومن غير 077.
+  - الـ entry هو `077_….php --apply`. وrun_tests بيعمل أول dry-run بإنه يزوّد `--dry-run` على الـ entry، فـ 077 بقت تخلّي `--dry-run` يكسب على `--apply` لو الاتنين موجودين (قبل كده كانت بترفض الاتنين مع بعض بـ exit 1).
+- **ليه B20-7 لسه بينجح:**
+  - B20-7 بيعيد تشغيل 075 `--apply` ومستني changed=0. و075 بتعمل `syncDecidedBy()` بالـ `RuleRegistry::DECIDED_BY` الجديدة.
+  - على golden فيه 075 بس، الإعادة دي كانت هتغيّر decided_by لـ 6 قواعد، والاختبار يفشل.
+  - لكن 077 في `$pendingSteps`، والخطوات (2d) كلها بتتشال قبل السويتات. فأول apply لـ 077 بيعمل sync لـ decided_by قبل B20-7، وإعادة 075 بتلاقي القيم مظبوطة (changed=0).
+  - 075 مش في `$pendingSteps`، فمحدش بيعيد تشغيلها قبل 077.
+  - فحص نص القواعد في 075 (`M075_RULE_TEXT`) بيقارن العنوان والمعادلة والـ severity لـ V-11 وS-07 بس. و077 بتغيّر source_ref بتاع S-07 بس، فإعادة 075 مش بتعمل version جديد.
+  - اتأكدت بالمحاكاة على `mipro_wt_b22_g` تحت.
 
 ## migration 077 على mipro_wt_b22
 
@@ -128,9 +137,33 @@
 
 **ما اشتغلش هنا:**
 - Suite AK وSuite O كاملين: Suite O بيرفض أي قاعدة غير `mipro_test` في probe مستند 33، وAK محتاجة سياق السويتات اللي قبلها. ده شغل التشغيل الكامل.
-- ملاحظة قديمة مش من الدفعة دي: B20-3b بيطبع `Undefined array key "contract_no"` من `SubmissionPackDataBuilder.php:208` (`?:` من غير `??`)، ومش بيوقّع الاختبار.
+- **تحذير قديم اتصلّح (طلب المنسّق):** B20-3b كان بيطبع `Undefined array key "contract_no"` من `src/SubmissionPackDataBuilder.php:208`. السطر بقى `(($order['contract_no'] ?? '') ?: 'غير محدد')`، ومفيش تغيير في السلوك: المفتاح الناقص والفاضي الاتنين بيطلعوا «غير محدد» زي الأول.
+
+## محاكاة الحالة الجاية: `mipro_wt_b22_g` (= الـ golden بعد الدفعة 20)
+
+- **البناء:** من `mi_pro_pre22.sql`، وبعدين 075 `--apply` وrecalc_all `--apply` **بكود الدفعة 20** (`git archive 2dbcb2f2`). يعني decided_by فيه القيم القديمة: 075 = changed=1067، وrecalc = changed_orders=0.
+- **الخطوات بترتيب run_tests (2d).** الـ signature = عدد الصفوف وCHECKSUM لكل جدول، من غير صفوف الباك أب:
+
+  | الخطوة | النتيجة | الـ signature |
+  |---|---|---|
+  | 010 (إعادة صارمة) | existing changed=0 inserted=0 refreshed=0 | زي ما هي |
+  | 077 `--apply --dry-run` | DRY-RUN changed=27 (rules=4 lab_refs=17 decided=6)، واترجع | زي ما هي |
+  | 077 `--apply` (أول مرة) | state=before changed=27 changed_orders=0 #172=1,151,528.74/77,084.86 | audit_events، contract_items، rule_versions، rules |
+  | 077 `--apply` (إعادة) | state=already changed=0 | زي ما هي |
+  | recalc_all `--dry-run` | changed_orders=0 rules_changed=19 | زي ما هي |
+  | recalc_all `--apply` (أول مرة) | changed_orders=0 rules_changed=19 (الـ 19 أمر بتوع V-33 «بلدي») | wo_warnings، work_orders (readiness) |
+  | recalc_all `--apply` (إعادة) | changed_orders=0 rules_changed=0 | زي ما هي |
+
+- **السويتات على `mipro_wt_b22_g`** (harness، وسيرفر 127.0.0.1:8122): A، وP1E، وO74، وO173، وB21، و**B20** (ومعاه B20-7: إعادة 075 بعد 077 = changed=0)، و**B22**، كلهم PASS، ومن غير تحذير `contract_no`.
+
+## Suite AX على 74 (طلب المنسّق، بعد دمج main 3a4145a6)
+
+- بعد شيل P2، `$axRawAll` بقت `[]`، ففحص `withoutRejected` عليها ما بقاش بيختبر حاجة.
+- **اتضاف فحص حقيقي:** قائمة مصطنعة `[309010515, 0307020002, 304010102]` بتعدّي على `withoutRejected` مع `$axRej74 = rejectedSuggestionCodes(74)` الحقيقية. النتيجة: 309010515 و0307020002 بيقعوا، و304010102 بيفضل.
+- ده بيحمي قاعدة الأمان «رفض أي شخص على 74 ما بيرجعش يتجهّز تاني».
+- اتشيّك على `mipro_wt_b22_g` و`mipro_wt_b22`: PASS، و`rej74` = [309010515، 307020002].
 
 ## مفتوح / محتاج قرار
 
-- **عنوان قسم الحزمة رقم 4:** `src/SubmissionPackDataBuilder.php:244`، النص «4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)». ده عنوان قسم مستندات، مش حساب ولا مقارنة ولا تنبيه، فما اتلمسش. ولو المالك عايزه يتشال، يبقى سطر واحد.
+- **عنوان قسم الحزمة رقم 4** (`src/SubmissionPackDataBuilder.php:244`، «4. الكروكي المنفذ (As-Built) وتصاريح الحفر (بلدي)»): اتساب — عنوان مستند، مستني قرار المالك لو عايز يشيله.
 - **الخمس قواعد (L-37):** `ai` لحد ما المالك يأكّد أي واحدة منهم بتاريخ.

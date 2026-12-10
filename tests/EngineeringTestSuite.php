@@ -4475,6 +4475,15 @@ assertTrue(array_intersect($axRaw, ['309010515', '307020002']) === [] && $axLeft
     && array_intersect($axRawAll, ['309010515', '307020002']) === [] && array_intersect(array_column($axKeptAll, 'item_code'), ['309010515', '307020002']) === []
     && (int)$pdo->query("SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = 74 AND item_code IN ('309010515', '307020002')")->fetchColumn() === 0,
     'Order 74: on the active documents (D5) buildSuggestions offers neither archived 309010515 / 307020002; with the deleted sketch\'s OCR too it no longer comes back (P2 removed, batch 20, L-10) and autoPrepare\'s filter would drop it; the BOQ of 74 has neither (' . json_encode([$axRaw, array_values($axLeft), $axRawAll]) . ')');
+// Batch 22 (coordinator 2026-12-10, after main 3a4145a6): with P2 removed (batch 20, docs/CONFLICTS_LEDGER.md:39 L-10)
+// $axRawAll above is [], so the withoutRejected check on it is vacuous. The safety property «a person's rejection on 74
+// is never re-staged» is kept by a non-vacuous check: a synthetic list fed through withoutRejected with order 74's REAL
+// rejected set ($axRej74 = rejectedSuggestionCodes(74), from the archive): 309010515 and 0307020002 (leading zero) drop
+// out, 304010102 (never rejected on 74) stays.
+[$axKeptSyn74, $axSkippedSyn74] = \MiPro\BoqPreparationService::withoutRejected(
+    [['item_code' => '309010515'], ['item_code' => '0307020002'], ['item_code' => '304010102']], $axRej74);
+assertTrue(!isset($axRej74['304010102']) && array_column($axKeptSyn74, 'item_code') === ['304010102'] && $axSkippedSyn74 === ['309010515', '0307020002'],
+    'Order 74: a person\'s rejection on 74 is never re-staged — withoutRejected with the real rejectedSuggestionCodes(74) drops 309010515 / 0307020002 and keeps 304010102 (' . json_encode([array_column($axKeptSyn74, 'item_code'), $axSkippedSyn74, array_keys($axRej74)]) . ')');
 // H1 (batch 7 review): the engine's own re-sync archives are not rejections, a person's removal is
 $axSrc = (new ReflectionClass(\MiPro\BoqRepository::class))->getConstant('RESYNC_ARCHIVE_PREFIXES');
 $axPick = $pdo->query("SELECT id, work_order_id, item_code, reason, JSON_UNQUOTE(JSON_EXTRACT(row_json, '$.source_ref')) AS sr FROM wo_boq_items_archive

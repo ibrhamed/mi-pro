@@ -26,7 +26,7 @@ declare(strict_types=1);
  * #4 / #16 / #74 / #173 named in the report); no contract_items price changes; cancelled_in_2026 of every row unchanged
  * except the 17 lab rows (which must end at 1).
  *
- * --dry-run (default) applies, measures and rolls back; --apply commits. Idempotent: a re-run changes nothing (changed=0,
+ * --dry-run (default; it wins over --apply when both are given) applies, measures and rolls back; --apply commits. Idempotent: a re-run changes nothing (changed=0,
  * no event). One audit event data.migration_077 when something is written.
  * Usage: php database/migrations/077_batch22_permits_lab_decided.php [--dry-run|--apply]
  */
@@ -40,11 +40,9 @@ use MiPro\Database;
 use MiPro\RuleRegistry;
 
 $argvList = $argv ?? [];
-if (in_array('--dry-run', $argvList, true) && in_array('--apply', $argvList, true)) {
-    fwrite(STDERR, "Usage: php database/migrations/077_batch22_permits_lab_decided.php [--dry-run|--apply]\n");
-    exit(1);
-}
-$dryRun = !in_array('--apply', $argvList, true);
+// --dry-run wins over --apply: tests/run_tests.ps1 runs the first-apply dry run as «<step entry> --dry-run», and the
+// step entry is «077_….php --apply»
+$dryRun = in_array('--dry-run', $argvList, true) || !in_array('--apply', $argvList, true);
 $config = require $rootDir . '/config/config.php';
 $pdo = Database::connect($config['db']);
 $dbName = (string)$config['db']['name'];
