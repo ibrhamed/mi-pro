@@ -92,6 +92,50 @@ $check($lc['found'] && isset($lc['conflicts']['8111007']) && !isset($lc['rows'][
     'R-2d fromOcrResults: the same code on two documents with other figures = conflict (not billed), the rest taken');
 $none = PackageMaterialList::fromOcrResults([['id' => 3, 'document_id' => 13, 'extracted_text' => 'scanned page, no text']]);
 $check(!$none['found'] && $none['rows'] === [], 'R-2e fromOcrResults: no readable list = found false');
+// R-2f the cell-grid block of a scanned list (scripts/extract_pdf.py matlist_grid_rows): only its MLGRID lines are read
+//      (the scanner's garbled layer above them is not), every row = Balance = Planned − Actual + S/N run, one bad row =
+//      the page unreadable (nothing taken from it, nothing filled)
+$grid = static function (array $lines, int $page = 1): string {
+    return "--- PAGE {$page} ---\nMaterial List garbled 8111007 999\n" . PackageMaterialList::GRID_HEADER . "\n"
+        . implode("\n", array_map(static fn(array $c): string => 'MLGRID|' . implode('|', $c), $lines)) . "\n";
+};
+$g1 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '5'], ['2', '08113005', '1010301002', 'M', '24', '30', '-6'],
+    ['3', '8121150', '1010301003', 'EA', '', '7', '-7'], ['4', '8020201', '1050401003', 'EA', '1', '', '1']]));
+$g1c = array_column($g1['rows'], null, 'norm');
+$check(count($g1['rows']) === 4 && $g1['pages'] === [1] && $g1['unreadable'] === [] && !isset($g1c['999'])
+    && (float)$g1c['8111007']['actual'] === 90.0 && (float)$g1c['8111007']['planned'] === 95.0 && (float)$g1c['8113005']['actual'] === 30.0
+    && (float)$g1c['8121150']['planned'] === 0.0 && (float)$g1c['8020201']['actual'] === 0.0 && $g1c['8113005']['code'] === '08113005',
+    'R-2f grid: 4 rows from the MLGRID lines only, signed balance checked, a blank cell = 0 (' . json_encode($g1['rows']) . ')');
+$g2 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '5'], ['2', '8113005', '1010301002', 'M', '24', '30', '6']]));
+$check($g2['rows'] === [] && $g2['unreadable'] === [1], 'R-2g grid: a row whose Balance ≠ Planned − Actual (24 − 30 ≠ +6) = the page unreadable');
+$g3 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '?', '5'], ['2', '8113005', '1010301002', 'M', '24', '30', '-6']]));
+$check($g3['rows'] === [] && $g3['unreadable'] === [1], 'R-2h grid: a cell not read («?») = the page unreadable, no row of it taken');
+$g4 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '5'], ['3', '8113005', '1010301002', 'M', '24', '30', '-6']]));
+$check($g4['rows'] === [] && $g4['unreadable'] === [1], 'R-2i grid: S/N 1, 3 = the page unreadable');
+$g5 = PackageMaterialList::fromOcrResults([['id' => 4, 'document_id' => 14, 'extracted_text' => $grid([['1', '8111007', '1010301001', 'M', '95', '90', '5']], 3)]]);
+$check($g5['found'] && (float)$g5['rows']['8111007']['actual'] === 90.0, 'R-2j grid: fromOcrResults takes a scanned list read cell by cell');
+// R-2k … R-2p (review of the grid reader: H2 / H3 / M1 / M3 / M6)
+$g6 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '5'], ['2', '8113005', '1010301002', 'M', '24', '30', '-6']], 1)
+    . $grid([['3', '8121150', '1010301003', 'EA', '', '7', '-7']], 2));
+$check(count($g6['rows']) === 3 && $g6['pages'] === [1, 2] && $g6['unreadable'] === [], 'R-2k grid: a continuation page (S/N 3) right after a page ending at 2 is taken');
+$g7 = PackageMaterialList::parse($grid([['2', '8113005', '1010301002', 'M', '24', '30', '-6'], ['3', '8121150', '1010301003', 'EA', '', '7', '-7']]));
+$check($g7['rows'] === [] && $g7['unreadable'] === [1], 'R-2l grid: a page starting at S/N 2 with no page before it ending at 1 = unreadable (a first row lost)');
+$g8 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '5']], 1) . $grid([['2', '8113005', '1010301002', 'M', '24', '?', '-6']], 2));
+$check($g8['rows'] === [] && $g8['pages'] === [] && $g8['unreadable'] === [1, 2], 'R-2m grid: one unread page of a scanned list = no page of it used (no list, not «missing»)');
+$g9 = PackageMaterialList::parse($listPage([['8111007', '90', '95', 'M']]) . PackageMaterialList::GRID_HEADER . "\nMLGRID|1|8111007|1010101007|M|95|?|5\n");
+$check(count($g9['rows']) === 1 && $g9['unreadable'] === [] && (float)$g9['rows'][0]['actual'] === 90.0, 'R-2n grid: a page whose own vector cells read keeps them, its grid block is not used');
+$g10 = PackageMaterialList::parse("--- PAGE 1 ---\n" . PackageMaterialList::GRID_HEADER . "\n");
+$check($g10['rows'] === [] && $g10['unreadable'] === [1], 'R-2o grid: a grid block with no row = unreadable');
+$g11 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '-']]));
+$g12 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95.5', '90.5', '5']]));
+$check($g11['rows'] === [] && $g11['unreadable'] === [1] && $g12['rows'] === [] && $g12['unreadable'] === [1],
+    'R-2p grid: a Balance «-» alone, or a figure with «.», = unreadable');
+$g13 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '5'], ['2', '6372001', '1019907001', 'EA', '0', '1', '-1']]));
+$check($g13['rows'] === [] && $g13['unreadable'] === [1], 'R-2q grid: a code not in the materials catalog (8372001 read 6372001) = the page unreadable');
+$g14 = PackageMaterialList::parse($grid([['1', '8111007', '1010301001', 'M', '95', '90', '5']], 1) . "--- PAGE 2 ---\nother page\n"
+    . $grid([['2', '8113005', '1010301002', 'M', '24', '30', '-6']], 3));
+$check($g14['rows'] === [] && $g14['pages'] === [] && $g14['unreadable'] === [1, 3],
+    'R-2r grid: a page starting at S/N 2 two pages after the one ending at 1 is not its continuation: unreadable, so no page of that list is used');
 
 // ---------------------------------------------------------------------------------------------------------------------
 // R-3 asbuiltQuantity (ADR-154 / ADR-020): 304 / 305 from the actual × multiplier, no allowance; not on the list = not
