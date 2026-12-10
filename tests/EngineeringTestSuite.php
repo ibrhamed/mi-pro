@@ -11680,8 +11680,8 @@ assertTrue(str_contains($b25Mixed, '21 صف حفر من جدول المالك') 
 
 // B25-9 (wiring + ledger): apply_batch -Batch 25 = recalc_all only with the money gates of #4 / #74 / #172 / #173; L-01 and
 // T-14 closed by the official sources; the #172 warehouse-statement reader item open
-$b25Ab = (string)file_get_contents($root . '/scripts/apply_batch.ps1');
-$b25Ld = (string)file_get_contents($root . '/docs/CONFLICTS_LEDGER.md');
+$b25Ab = str_replace("\r\n", "\n", (string)file_get_contents($root . '/scripts/apply_batch.ps1')); // EOL-agnostic: the main checkout is CRLF (core.autocrlf), the worktree LF
+$b25Ld = str_replace("\r\n", "\n", (string)file_get_contents($root . '/docs/CONFLICTS_LEDGER.md'));
 assertTrue(preg_match("/\\\$Batch -eq '25'\) \{\s*(?:#[^\n]*\n\s*)*\\\$steps = @\(\s*@\{ name = 'recalc_all'; file = 'scripts\\\\recalc_all\.php'; args = \\\$recalcArgs \}\s*\)/u", $b25Ab) === 1
     && str_contains($b25Ab, "elseif (\$Batch -eq '25') { @(@{ id = 4; wo = '252042997'; totals = '4573114.02 / 548773.69'")
     && str_contains($b25Ab, "@{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },\n            @{ id = 172;")
