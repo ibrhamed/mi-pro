@@ -29,6 +29,15 @@ final class WorkOrderRepository
     {
     }
 
+    /**
+     * Decision D4 (review M5): « AND b.excluded_from_total IS NULL» once the column exists (migration 072) — the order's
+     * items_count is its counted lines (a line out of the totals, panel 13a, is not one of them).
+     */
+    private function countedBoqSql(): string
+    {
+        return (new BoqRepository($this->pdo))->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql('b.') : '';
+    }
+
     /** SQL predicate «this order is BOQ work» (not a header-only OLAP row). $alias = table alias, '' for none. */
     public static function boqScopeSql(string $alias = ''): string
     {
@@ -154,7 +163,7 @@ final class WorkOrderRepository
                 // the same orders the «عملي اليوم» cards count (DashboardRepository::getTodayDecisionSummary)
                 $clauses[] = DashboardRepository::needDecisionWhereSql('wo');
                 if (self::DECISION_STAGES[$stage]['tone'] !== null) {
-                    $clauses[] = DashboardRepository::toneWhereSql(self::DECISION_STAGES[$stage]['tone'], 'wo');
+                    $clauses[] = DashboardRepository::toneWhereSql(self::DECISION_STAGES[$stage]['tone'], 'wo', (new BoqRepository($this->pdo))->hasExcludedColumn());
                 }
             }
         }
@@ -179,7 +188,7 @@ final class WorkOrderRepository
 
         $select = "
             SELECT wo.*,
-                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count,
+                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id{$this->countedBoqSql()}) AS items_count,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS docs_count,
                    (SELECT MAX(v.version_no) FROM wo_versions v WHERE v.work_order_id = wo.id) AS last_approved_version
             FROM work_orders wo
@@ -223,7 +232,7 @@ final class WorkOrderRepository
         if ($hasSearch && $hasStatus) {
             $stmt = $this->pdo->prepare("
                 SELECT wo.*,
-                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count
+                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id{$this->countedBoqSql()}) AS items_count
                 FROM work_orders wo
                 WHERE (
                     wo.wo_number LIKE :q1
@@ -244,7 +253,7 @@ final class WorkOrderRepository
         } elseif ($hasSearch) {
             $stmt = $this->pdo->prepare("
                 SELECT wo.*,
-                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count
+                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id{$this->countedBoqSql()}) AS items_count
                 FROM work_orders wo
                 WHERE wo.wo_number LIKE :q1
                    OR wo.wo_type LIKE :q2
@@ -261,7 +270,7 @@ final class WorkOrderRepository
         } elseif ($hasStatus) {
             $stmt = $this->pdo->prepare("
                 SELECT wo.*,
-                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count
+                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id{$this->countedBoqSql()}) AS items_count
                 FROM work_orders wo
                 WHERE wo.status = :status
                 ORDER BY wo.updated_at DESC, wo.id DESC
@@ -270,7 +279,7 @@ final class WorkOrderRepository
         } else {
             $stmt = $this->pdo->query("
                 SELECT wo.*,
-                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count
+                       (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id{$this->countedBoqSql()}) AS items_count
                 FROM work_orders wo
                 ORDER BY wo.updated_at DESC, wo.id DESC
             ");
@@ -403,7 +412,7 @@ final class WorkOrderRepository
         $stmt = $this->pdo->prepare("
             SELECT wo.*,
                    u.name AS creator_name,
-                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS items_count,
+                   (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id{$this->countedBoqSql()}) AS items_count,
                    (SELECT t.type_name FROM olap_wo_types t WHERE t.type_code = wo.wo_type LIMIT 1) AS wo_type_name
             FROM work_orders wo
             LEFT JOIN users u ON u.id = wo.created_by

@@ -106,7 +106,9 @@ final class SketchChecks
             return $s->fetchAll(PDO::FETCH_ASSOC);
         };
         $docs = $q('SELECT * FROM wo_documents WHERE work_order_id = :id AND deleted_at IS NULL');
-        $ocr = $q('SELECT * FROM wo_ocr_results WHERE work_order_id = :id ORDER BY id DESC');
+        // decision D5 (review M6): the OCR of the order's active documents only
+        $ocr = $q('SELECT o.* FROM wo_ocr_results o INNER JOIN wo_documents d ON d.id = o.document_id AND d.deleted_at IS NULL
+            WHERE o.work_order_id = :id ORDER BY o.id DESC');
         $boq = $q('SELECT * FROM wo_boq_items WHERE work_order_id = :id');
         $trench = TrenchCalcEngine::calcRows($q('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC'));
         if ($reader === null) {

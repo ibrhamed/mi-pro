@@ -1812,8 +1812,12 @@ final class OcrService
         }
         $found = [];
         foreach ($names as $n) {
-            if (preg_match('/^\s*(L|H)\.T\s*[-_ ]/i', $n, $vm) === 1) {
-                $found[strtoupper($vm[1]) === 'L' ? 'LV' : 'MV'] = $n;
+            // review L1: «L.T-» / «H.T-» as a word anywhere in the base name («Extracted pages from H.T-252…»), not only at
+            // its start; a name stating both is a conflict (null)
+            if (preg_match_all('/(?<![A-Za-z0-9.])(L|H)\.T\s*[-_ ]/i', $n, $vm) > 0) {
+                foreach ($vm[1] as $lh) {
+                    $found[strtoupper($lh) === 'L' ? 'LV' : 'MV'] = $n;
+                }
             }
         }
         if (count($found) !== 1) {
@@ -1859,6 +1863,12 @@ final class OcrService
      * trench table, counts in nothing (TrenchCalcEngine::accumulate) and its note asks the site for the cables.
      * Decision D1: the drawing's own table «حفرية X م» (`$tableAsphalt`, OcrService::sketchTable) governs the asphalt
      * length when the labels sum to something else (#173: labels 3,639 incl. the «999.0AS» artifact, table 2,638.5).
+     * Review M7 (2026-12-10): the value read after «حفرية» is the ASPHALT cell, not the total excavation — «حفرية» is the
+     * group header over the cells أسفلت / سحب / ترابي / بلاط / صبة, and the text gives the first cell (أسفلت) right after
+     * it. Evidence: #173 table «حفرية 2638.5 · 129 · 141.5 · 42» vs the signed «بيان الأعمال المنفذة» p5 (asphalt rows
+     * 1055+417+13+240+233+672 = 2,630 + the 8.5 m joint pit, earth 132+9.5 = 141.5, tiles 23+19 = 42; total excavation
+     * 2,813.5 ≠ 2,638.5); on 9 LV drawings (#44 #47 #53 #54 #57 #61 #63 …) the cell equals Σ AS labels exactly and the
+     * next cells equal Σ T / Σ NG. So it governs the AS row only; the NG / T / I / CONC rows keep their own labels.
      *
      * @param array<int, array<string, mixed>> $items
      * @return array{rows:array<int,array<string,mixed>>,sp_count:int,lv:int,mv:int,cable_note:string}
@@ -1880,6 +1890,10 @@ final class OcrService
         $mv = 0;
         $ev = $voltageEvidence !== '' ? ' (' . $voltageEvidence . ')' : '';
         if ($voltage === 'LV') {
+            // review L2 (documented, not changed): an LV row with no count keeps lv_cables = 1 standing for the 1–3 band —
+            // 1, 2 or 3 cables give the same excavation item and the same 0.40 m width (TrenchCalcEngine::lvWidth); with 0
+            // the engine counts the row in nothing (TrenchCalcEngine::accumulate), so the LV excavation the drawing shows
+            // would drop. Only «more than 3» changes the item: that is the site question in the note.
             $lv = $cables > 0 ? $cables : 1;
             $cableNote = $cables > 0 ? "منخفض {$cables} كابل{$ev}" : "منخفض 1–3 كابل{$ev} — بند الحفر وعرض الخندق واحد لـ 1–3؛ أكتر من 3 = سؤال للموقع";
         } elseif ($voltage === 'MV' && $cables > 0) {

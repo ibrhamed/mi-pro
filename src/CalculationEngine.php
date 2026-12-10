@@ -121,6 +121,16 @@ final class CalculationEngine
     }
 
     /**
+     * The SQL condition of a counted line, the same test as isExcludedFromTotal (review L6: '' / blanks = NULL = counted):
+     * `$alias` = the table alias with its dot («b.»), '' = none. Only on a database that has the column (migration 072).
+     */
+    public static function countedSql(string $alias = ''): string
+    {
+        $c = $alias . self::EXCLUDED_COLUMN;
+        return "({$c} IS NULL OR TRIM({$c}) = '')";
+    }
+
+    /**
      * The lines that count in the totals (every export / print lists these only, so its lines add up to its totals).
      *
      * @param array<int, array<string, mixed>> $boqItems

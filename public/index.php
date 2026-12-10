@@ -2277,12 +2277,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/([0-9]+)/count-agai
     $orderId = (int)$m[1];
     $itemId = (int)$m[2];
     $requirePostCsrf('/orders/' . $orderId . '?tab=boq');
-    $order = $woRepo->findById($orderId);
-    if ($order !== null && (string)$order['status'] === 'approved') {
-        Security::flash('error', 'النسخة معتمدة ومقفلة.');
-        Helpers::redirect('/orders/' . $orderId . '?tab=boq');
-    }
-    $done = $boqRepo->setExcludedFromTotal($orderId, $itemId, null, $currentUser['id']);
+    // review M9: a money button — previewed and confirmed like the others (BoqChangeGuard: the order row is locked and
+    // an approved order refused inside the transaction, on the preview and on the confirmation)
+    $done = (bool)$guardedBoqAction('boq.count-again', $orderId, '/orders/' . $orderId . '?tab=boq',
+        static fn(): bool => $boqRepo->setExcludedFromTotal($orderId, $itemId, null, (int)$currentUser['id']),
+        ['on_noop' => static function () use ($orderId): void {
+            Security::flash('info', 'السطر محسوب في الإجمالي أصلاً.');
+            Helpers::redirect('/orders/' . $orderId . '?tab=boq');
+        }]);
     if ($done) {
         $rulesEngine->evaluate($orderId);
     }

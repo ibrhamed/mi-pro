@@ -228,9 +228,11 @@ final class BoqPreparationService
      * @param array<int, array<string, mixed>> $ocrResults OcrService::listByOrder (active documents only)
      * @param array<int, array<string, mixed>> $materials
      * @param array<int, array<string, mixed>> $trenchRows
+     * @param int $sapMovements the order's SAP movements (sap_movements rows) — review L4: a missing UDS / warehouse
+     *        statement is named exactly, and never as «no materials» when SAP issues exist
      * @return list<string>
      */
-    public static function missingSources(array $ocrResults, array $materials, array $trenchRows): array
+    public static function missingSources(array $ocrResults, array $materials, array $trenchRows, int $sapMovements = 0): array
     {
         $hasSketch = false;
         foreach ($ocrResults as $o) {
@@ -245,8 +247,21 @@ final class BoqPreparationService
         if (!$hasSketch && $trenchRows === []) {
             $out[] = 'كروكي بأطوال الحفر (AS / NG / T)';
         }
-        if ($materials === []) {
-            $out[] = 'قائمة المواد (UDS / بيان المستودع)';
+        // the material columns (owner 2026-12-09): planned_qty = UDS «الكمية الفعلية», disbursed_qty = بيان المستودع
+        // «المستخدم بالموقع» only; SAP movements are the issue record, not either of them
+        $hasUds = false;
+        $hasStore = false;
+        foreach ($materials as $m) {
+            $hasUds = $hasUds || (float)($m['planned_qty'] ?? 0) > 0;
+            $hasStore = $hasStore || (float)($m['disbursed_qty'] ?? 0) > 0;
+        }
+        if (!$hasUds && !$hasStore) {
+            $out[] = 'قائمة UDS (الكمية الفعلية) وبيان المستودع (المستخدم بالموقع)'
+                . ($sapMovements > 0 ? ' — موجود ' . $sapMovements . ' حركة صرف SAP بس' : ' — ومفيش حركات صرف SAP');
+        } elseif (!$hasUds) {
+            $out[] = 'قائمة UDS (الكمية الفعلية)';
+        } elseif (!$hasStore) {
+            $out[] = 'بيان المستودع (المستخدم بالموقع)';
         }
         foreach ($trenchRows as $tr) {
             if ((int)($tr['lv_cables'] ?? 0) === 0 && (int)($tr['mv_cables'] ?? 0) === 0 && empty($tr['calc_excluded'])) {
@@ -402,7 +417,9 @@ final class BoqPreparationService
 
         // decision D5 (owner 2026-12-10): the preparation reads the active attachments only and never refuses — it states
         // which source it did not find, so the person knows what is missing
-        $missingSources = self::missingSources($ocrResults, $materials, $this->trenchCalc->listTrenchRows($workOrderId));
+        $sapCount = $this->pdo->prepare('SELECT COUNT(*) FROM sap_movements WHERE wo_number = (SELECT wo_number FROM work_orders WHERE id = :id)');
+        $sapCount->execute([':id' => $workOrderId]);
+        $missingSources = self::missingSources($ocrResults, $this->excelParser->listMaterials($workOrderId), $this->trenchCalc->listTrenchRows($workOrderId), (int)$sapCount->fetchColumn());
 
         $summary = [
             'parsed_docs'    => $parsedDocs,

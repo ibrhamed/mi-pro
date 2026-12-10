@@ -427,6 +427,26 @@ final class BoqRepository
         }
     }
 
+    /**
+     * Review M2 (decision D4): the lines of an order a person counted back in the totals («+», audit boq.counted_again) —
+     * a re-run of a migration / engine never takes them out again. Line id => true.
+     *
+     * @return array<int, true>
+     */
+    public function countedAgainItemIds(int $workOrderId): array
+    {
+        $st = $this->pdo->prepare("SELECT after_json FROM audit_events WHERE work_order_id = :wo AND event_type = 'boq.counted_again'");
+        $st->execute([':wo' => $workOrderId]);
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $aj) {
+            $id = (int)((json_decode((string)$aj, true) ?: [])['item_id'] ?? 0);
+            if ($id > 0) {
+                $out[$id] = true;
+            }
+        }
+        return $out;
+    }
+
     public function verifyItem(int $workOrderId, int $itemId, int $userId): void
     {
         $stmt = $this->pdo->prepare("
@@ -446,18 +466,23 @@ final class BoqRepository
             SET verification_state = 'user_reviewed',
                 verified_by = :uid,
                 verified_at = CURRENT_TIMESTAMP
-            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted'
+            WHERE work_order_id = :wo_id AND verification_state = 'auto_extracted'" . ($this->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . "
         ");
+        // decision D4 (review M4): a line out of the totals (panel 13a) is never marked reviewed by «تأكيد الكل»
         $stmt->execute([':uid' => $userId, ':wo_id' => $workOrderId]);
         return $stmt->rowCount();
     }
 
+    /**
+     * Locks the order's lines on approval. Decision D4 (review H2): a line excluded from the totals (panel 13a) is not
+     * part of the approved version, so it is never locked (it stays as it was, and «+» can still count it in a new version).
+     */
     public function lockAllForApproval(int $workOrderId): void
     {
         $stmt = $this->pdo->prepare("
             UPDATE wo_boq_items
             SET verification_state = 'approved_locked'
-            WHERE work_order_id = :wo_id
+            WHERE work_order_id = :wo_id" . ($this->hasExcludedColumn() ? ' AND ' . CalculationEngine::countedSql() : '') . "
         ");
         $stmt->execute([':wo_id' => $workOrderId]);
     }
