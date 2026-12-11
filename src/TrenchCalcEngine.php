@@ -2737,7 +2737,9 @@ final class TrenchCalcEngine
                 // area (w − 1) × L — owner decision 2026-12-11 («Yes, follow the template», ultra's session; CONFLICTS_LEDGER
                 // L-41): the 2026 template row 50, spec CLAUDE_INTEGRATION_PROMPT.md §3, docs/drawing_symbols_guide_v2_2026-12-10.md:71.
                 // It replaces OR-32's «protected only» (owner 2026-11-23, HORUS alameen/engine.py:159-165). A concrete-slab
-                // soil is already excluded above; the milling lines above are unchanged.
+                // soil is already excluded above; the milling lines above are unchanged. Owner's clarification 2026-12-11 (coordinator's
+                // session): «الفرادة بيتم استخدامها لاي نوع as» — every asphalt (AS) type, main / secondary and protected alike; so
+                // OcrService's existing use_paver inference on asphalt stays valid for main / secondary rows.
                 if ($paver && $trenchWidth > 1.0) {
                     $paverArea = round(($trenchWidth - 1.0) * $len, 2);
                     $push($tid, '306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
