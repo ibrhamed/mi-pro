@@ -25,7 +25,9 @@ final class OcrService
     /** The Python that runs scripts/extract_pdf.py; null = none has PyMuPDF (the reading then carries PYMUPDF_MISSING). */
     private function pythonPath(): ?string
     {
-        $py = $this->pythonResolver !== null ? ($this->pythonResolver)() : DrawingReader::pythonPath();
+        // isset(): a reader built without its constructor (tests/team/warehouse_172.php, ReflectionClass::newInstanceWithoutConstructor)
+        // has the promoted readonly property UNINITIALIZED — reading it would be a fatal error; the DI hook stays as it is
+        $py = isset($this->pythonResolver) ? ($this->pythonResolver)() : DrawingReader::pythonPath();
         if ($py === null) {
             $this->pyMuPdfMissing = true;
         }
