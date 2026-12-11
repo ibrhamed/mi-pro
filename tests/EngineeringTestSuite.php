@@ -14372,6 +14372,21 @@ $b31rAfter = $b31rCodes();
 $b31rClean();
 assertTrue($b31rBefore === ['V-62:error', 'V-63:warning'] && $b31rAfter === ['V-62:error'],
     'B31-R-M4b: marks 111.4 vs table 60.2 = V-62 error, the unsure cells = V-63 warning, no V-55 from it; a V-63 decision clears V-63 only — V-62 still blocks (' . json_encode([$b31rBefore, $b31rAfter]) . ')');
+// R-M5: two engines spell one printed label differently — keyed normalized (A5 → AS, N6/NQ → NG, comma → point, the length
+// as a float), so each counts once; a label only the second engine read is kept
+$b31rM5 = OcrService::mergeEngineReadings("25.5A5 2,5NG 7.0NQ 3+1AS\n" . OcrService::OCR_ENGINE_SEPARATOR . "\n25.5AS 2.5NG 7NG 3 + 1AS 4.5AS\n");
+$b31rM5L = array_map(static fn(array $l): string => $l['length'] . $l['surface'], OcrService::sketchLabels(OcrService::normalizeSketchLabels($b31rM5)['text']));
+sort($b31rM5L);
+assertTrue($b31rM5L === ['2.5NG', '25.5AS', '3AS', '4.5AS', '7NG'] && OcrService::labelKey('25.5A5') === OcrService::labelKey('25.50 AS') && OcrService::labelKey('2,5NG') === OcrService::labelKey('2.5NG')
+    && OcrService::labelKey('3+1AS') !== OcrService::labelKey('3AS'),
+    'B31-R-M5: «25.5A5»+«25.5AS», «2,5NG»+«2.5NG», «7.0NQ»+«7NG», «3+1AS»+«3 + 1AS» from two engines = one mark each; 4.5AS (second engine only) kept (' . json_encode($b31rM5L) . ')');
+// R-L6: one label regex (SEGMENT_LABEL_RE) for sketchLabels and segmentCables; a label the OCR split over two lines is one
+// segment and its mark on the same line binds to it; a mark on the next line never binds across the line break
+$b31rL6 = OcrService::segmentCables("--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n12.5\nAS 3-300LT\n8.0NG\n2-500\n");
+$b31rOcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
+assertTrue(count($b31rL6) === 2 && $b31rL6[0]['length'] === 12.5 && $b31rL6[0]['lv'] === 3 && $b31rL6[0]['mv'] === 0 && $b31rL6[1]['lv'] === null && $b31rL6[1]['mv'] === null
+    && substr_count($b31rOcrSrc, '(CONC|AS|NG|CP|T|I)\\b/i') === 1 && substr_count($b31rOcrSrc, 'self::SEGMENT_LABEL_RE') === 2,
+    'B31-R-L6: «12.5» / «AS 3-300LT» over two lines = one 12.5 AS segment with 3 LV; «8.0NG» then «2-500» on the next line = no mark; one shared label regex (' . json_encode($b31rL6, JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B31-R-END
 echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
 echo "=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

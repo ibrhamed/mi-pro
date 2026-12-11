@@ -609,6 +609,13 @@ final class OcrService
     public const SKETCH_LABEL_RE = '(?<![\d.,])\d{1,4}[.,]\d{1,2} ?(?:CONC|AS|NG|CP|T|I|A5|N6|NQ)(?![A-Za-z])';
 
     /**
+     * Batch 31 (review L6): THE segment label of a sketch (sketchLabels, segmentCables): group 1 = the length, group 2 = the
+     * surface; «3+1AS» = 3 m (the «+1» splice allowance is not trench). \s also spans a line break, so a label the OCR split
+     * over two lines («25.5» / «AS») is one label. On normalized text (normalizeSketchLabels: aliases, decimal comma).
+     */
+    public const SEGMENT_LABEL_RE = '/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i';
+
+    /**
      * Batch 31 (D, exit test 262003121 p.6): the line scripts/extract_pdf.py writes between the two OCR readings of ONE scanned
      * page («--- PAGE n (OCR:winrt-ar+tesseract) ---» = the WinRT text, this line, the Tesseract text of the same image).
      * Before it the two readings were glued, and every label read by both engines was summed twice: 21772's labels 25.5AS
@@ -631,13 +638,14 @@ final class OcrService
         }
         $first = substr($page, 0, $at);
         $second = substr($page, $at + strlen(self::OCR_ENGINE_SEPARATOR));
+        $labelRe = '/(?<![\d.,])\d+(?:[.,]\d+)*(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(?:CONC|AS|NG|CP|T|I|A5|N6|NQ)\b/i';
         $patterns = [
-            '/(?<!\d)\d+(?:\.\d+)?(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(?:CONC|AS|NG|CP|T|I|A5|N6|NQ)\b/i', // segment labels (sketchLabels)
+            $labelRe, // segment labels (sketchLabels), in every spelling the OCR gives — keyed normalized (labelKey)
             '/(?<![A-Za-z0-9.])(?:\d{1,2}(?:[ \t]*-[ \t]*|[ \t]?))?SP(?:-\d{1,2}|\d{1,2})?(?![A-Za-z0-9.])/i', // SP marks (sketchJoints)
             '/(?<![\d.])\d+(?:\.\d+)?\s*[xX×]\s*\d{1,2}\s*P(?![A-Za-z0-9])/u', // crossing pipes (crossingPipeLabels)
         ];
-        $key = static fn(string $t): string => strtoupper((string)preg_replace('/\s+/u', '', $t));
         foreach ($patterns as $re) {
+            $key = $re === $labelRe ? [self::class, 'labelKey'] : static fn(string $t): string => strtoupper((string)preg_replace('/\s+/u', '', $t));
             $have = [];
             if (preg_match_all($re, $first, $m)) {
                 foreach ($m[0] as $t) {
@@ -654,6 +662,22 @@ final class OcrService
             }, $second);
         }
         return $first . "\n" . $second;
+    }
+
+    /**
+     * Batch 31 (review M5): the key of a segment label for mergeEngineReadings — the label as normalizeSketchLabels reads it
+     * (A5 → AS, N6 / NQ → NG, a decimal comma → a point, «127.5.0» → 127.5) with its length as a rounded float: «25.5A5» and
+     * «25.5AS», «2,5NG» and «2.5NG», «25.50AS» and «25.5 AS» from two engines are one printed mark.
+     */
+    public static function labelKey(string $token): string
+    {
+        $t = trim((string)preg_replace('/\s+/u', ' ', $token));
+        $n = self::normalizeSketchLabels($t)['text'];
+        if (preg_match('/^(\d+(?:[.,]\d+)?)\s*(\+\s*\d+(?:\.\d+)?)?\s*([A-Z0-9]+)$/i', $n, $m) === 1) {
+            $code = strtoupper($m[3]);
+            return sprintf('%.2f', (float)str_replace(',', '.', $m[1])) . str_replace(' ', '', (string)$m[2]) . (self::SKETCH_SURFACE_ALIASES[$code] ?? $code);
+        }
+        return strtoupper((string)preg_replace('/\s+/u', '', $t));
     }
 
     /** Batch 31 (D): the cell block scripts/asbuilt_table.py writes for the table printed under a scanned sketch. */
@@ -1109,7 +1133,7 @@ final class OcrService
     public static function sketchLabels(string $sketch): array
     {
         $out = [];
-        if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $sketch, $sm, PREG_SET_ORDER)) {
+        if (preg_match_all(self::SEGMENT_LABEL_RE, $sketch, $sm, PREG_SET_ORDER)) {
             foreach ($sm as $seg) {
                 $len = (float)$seg[1];
                 if ($len > 0 && $len < 5000) {
@@ -2674,11 +2698,13 @@ final class OcrService
     public static function segmentCables(string $norm): array
     {
         $sketch = self::normalizeSketchLabels(self::sketchPagesText($norm))['text'];
-        // between a label and its mark: separators, or the other marks of the same segment («3.0T 2-300LT 1-500»)
-        $sep = '/^(?:[\s|,;:\/()\-–]|\d{1,2}\s*[-–xX×*]\s*(?:500|300|185|70)(?:\s*(?:LT|HT|L\.T|H\.T|SQMM))?)*$/iu';
+        // between a label and its mark (same line — review L6: no line break in the gap): separators, or the other marks of
+        // the same segment («3.0T 2-300LT 1-500»)
+        $sep = '/^(?:[\h|,;:\/()\-–]|\d{1,2}\h*[-–xX×*]\h*(?:500|300|185|70)(?:\h*(?:LT|HT|L\.T|H\.T|SQMM))?)*\z/iu'; // \z: «$» would let a gap end in a line break
         $out = [];
-        foreach (preg_split('/\R/u', $sketch) ?: [] as $line) {
-            if (preg_match_all('/(?<!\d)(\d+(?:\.\d+)?)(?:\s*\+\s*\d+(?:\.\d+)?)?\s*(CONC|AS|NG|CP|T|I)\b/i', $line, $lm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
+        // review L6: the whole text at once (SEGMENT_LABEL_RE, shared with sketchLabels), so a label split over two lines is read
+        foreach ([$sketch] as $line) {
+            if (preg_match_all(self::SEGMENT_LABEL_RE, $line, $lm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) < 1) {
                 continue;
             }
             $labels = [];
@@ -2692,13 +2718,15 @@ final class OcrService
             if ($labels === []) {
                 continue;
             }
-            preg_match_all('/(?<![A-Za-z0-9.\/])(\d{1,2})\s*[-–xX×*]\s*(500|300|185|70)(?:\s*(LT|HT|L\.T|H\.T|SQMM))?(?![A-Za-z0-9.\/])/iu', $line, $mm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+            preg_match_all('/(?<![A-Za-z0-9.\/])(\d{1,2})\h*[-–xX×*]\h*(500|300|185|70)(?:\h*(LT|HT|L\.T|H\.T|SQMM))?(?![A-Za-z0-9.\/])/iu', $line, $mm, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
             foreach ($mm as $mk) {
                 [$tok, $at] = $mk[0];
                 $count = (int)$mk[1][0];
                 $volt = self::SEGMENT_CABLE_SIZES[$mk[2][0]];
                 $suffix = strtoupper(str_replace('.', '', (string)($mk[3][0] ?? '')));
-                if ($count < 1 || preg_match('/\bSP(?:\s*\d{1,3}\s*[-–]\s*\d{2,3})*\s*$/i', substr($line, 0, $at)) === 1
+                $lineStart = strrpos(substr($line, 0, $at), "\n");
+                $before = substr($line, $lineStart === false ? 0 : $lineStart + 1, $at - ($lineStart === false ? 0 : $lineStart + 1));
+                if ($count < 1 || preg_match('/\bSP(?:\h*\d{1,3}\h*[-–]\h*\d{2,3})*\h*$/i', $before) === 1
                     || ($suffix === 'LT' && $volt !== 'LV') || ($suffix === 'HT' && $volt !== 'MV')) {
                     continue; // the table's SP cell, or a voltage the mark contradicts: not a segment's count
                 }
