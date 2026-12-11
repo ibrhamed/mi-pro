@@ -60,7 +60,7 @@ $v23 = RulesEngine::drawingTableCableTolerance($tables[0], ['304010102' => 190.0
 $runtime = array_merge($runtime, $v64q['questions'], [(string)$v64w['mismatch'], (string)$v64p['pull_open']], $v23['within'], $v23['outside'], $v23['downgraded'] ?? []);
 $has = static fn(string $w): bool => array_filter($runtime, static fn(string $t): bool => str_contains($t, $w)) !== [];
 $check(count($runtime) >= 12 && $bad($runtime) === [] && $has(OcrService::CABLE_QUESTION) && $has(OcrService::CABLE_RULE_NOTE) && $has(OcrService::COPY_AGREES_NOTE)
-    && $has('أنهي رقم الصح؟') && $has('= ترابي من علامات الرسم') && $has('الفرق') && $has('لسه عدد كابلاته مش متحدد') && $has(OcrService::CABLE_QUESTION_PULL) && $has('محسوبة') && $has('أسفلت: علامات الرسم 70 م'),
+    && $has('أنهي رقم الصح؟') && $has('= ترابي من العلامات (فرق ') && $has('الفرق') && $has('لسه عدد كابلاته مش متحدد') && $has(OcrService::CABLE_QUESTION_PULL) && $has('محسوبة') && $has('أسفلت: علامات الرسم 70 م'),
     'P2 the run-time texts (row notes with the question / the rule / column 2 / the copy note, the copies\' question, the per-surface «راجع» line, V-64 questions and warning, V-23 «محسوبة») carry no code, state or stamp ('
     . count($runtime) . ' texts; ' . json_encode($bad($runtime), JSON_UNESCAPED_UNICODE) . ')');
 

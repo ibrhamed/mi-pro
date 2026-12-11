@@ -63,7 +63,7 @@ $t21772 = $page(9, '25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 3.0NG 1.0NG 2.0T 1.0T', ['pu
     "ABEXT|300|14|172|186|calc-total\nABEXT|185|9.8|42.2|52|calc-extra\n");
 [$r21772, $c21772, $s21772] = $rows($t21772, 'L.T-262003121.pdf');
 $check($r21772['NG'][0] === 4.2 && $c21772['status'] === 'متطابق' && $c21772['surfaces']['NG'] === ['marks' => 4.0, 'table' => 4.2, 'diff' => 0.2, 'status' => 'متطابق']
-    && str_contains($r21772['NG'][1], 'عمود 2 من اليمين = ترابي من علامات الرسم') && $s21772['warnings'] === [] && $r21772['AS'][0] === 60.2 && $r21772['T'][0] === 3.0,
+    && str_contains($r21772['NG'][1], 'عمود 2 من اليمين = ترابي من العلامات (فرق 0.2 م)') && $s21772['warnings'] === [] && $r21772['AS'][0] === 60.2 && $r21772['T'][0] === 3.0,
     'H2 #21772: the 0.2NG mark not read (marks 4.0) — column 2 = ترابي, the table\'s 4.2 is the row (0.2 m ≤ 0.5 = «متطابق»), no «حدّد السطح» warning (' . json_encode([$r21772['NG'], $s21772['warnings']], JSON_UNESCAPED_UNICODE) . ')');
 
 // H3

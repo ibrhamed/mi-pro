@@ -1154,8 +1154,9 @@ final class OcrService
             if ($to !== null) {
                 unset($warnings[$exc[$k]['warn']]);
                 $warnings = array_values($warnings);
+                // review LOW 3: the note says the assignment is within the tolerance, with the real gap
                 $exc[$k] = ['surface' => $to, 'label' => $labels[$to], 'value' => $v, 'status' => 'ok', 'col' => $exc[$k]['col'],
-                    'assigned' => $exc[$k]['label'] . ' = ' . $labels[$to] . ' من علامات الرسم'];
+                    'assigned' => $exc[$k]['label'] . ' = ' . $labels[$to] . ' من العلامات (فرق ' . self::fmtLen(round(abs(self::surfaceMarks($marks, $to) - $v), 2)) . ' م)'];
             }
         }
         foreach ($exc as $k => $e) {
