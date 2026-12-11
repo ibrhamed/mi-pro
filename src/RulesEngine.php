@@ -891,6 +891,17 @@ final class RulesEngine
                 implode(' · ', array_slice($scanTables['warnings'], 0, 6)) . (count($scanTables['warnings']) > 6 ? '…' : '') . '.', 1);
         }
 
+        // V-64 (batch 34 G5, design docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md §2 + coordinator 7-أ-1): a trench row
+        // of a new sketch reading that the extension table could not give a count asks «كام كابل …؟» (one line per row); once
+        // answered (or given by the table's rule), Σ(length × count) + the pull = «داخل الحفر» of the table ±0.5 m, else a
+        // WARNING with the difference in metres — never a blocker, the answers stay, no BOQ item for the pull.
+        $v64 = self::cableCountCheck($scanTables['tables'], $trenchRows);
+        if (($v64['questions'] !== [] || $v64['mismatch'] !== null) && !isset($decidedRules[self::CABLE_COUNT_RULE])) {
+            $addFinding(self::CABLE_COUNT_RULE, 'warning', $v64['questions'] !== [] ? 'سؤال لكل صف حفر: كام كابل في المقطع ده؟' : 'عدد الكابلات × أطوال الحفر مش مطابق لجدول التمديد',
+                $v64['questions'] !== [] ? implode(' · ', array_slice($v64['questions'], 0, 8)) . (count($v64['questions']) > 8 ? '…' : '')
+                    . '. ' . OcrService::CABLE_QUESTION_HINT . '، واكتب العدد في جدول الحفر.' : (string)$v64['mismatch'], 1);
+        }
+
         // V-60 (batch 27, owner's guide v2 p1 §1 CP «أمتار تمديد من غير حفر جديد؛ يطلع تنبيه مراجعة لما يوصل ≥ 100 m»): the
         // CP labels of the order's drawings (newest reading of each active document; the largest one — two versions of a
         // drawing are not added) at or above CP_REVIEW_M ⇒ a review warning, never a blocker, no money
@@ -1542,6 +1553,67 @@ final class RulesEngine
     public const SCANNED_TABLE_RULE = 'V-62';
     /** Batch 31 (review M4): cells of the scanned sketch's table the reader was not sure of — a warning, its own decision. */
     public const SCANNED_TABLE_CELLS_RULE = 'V-63';
+    /** Batch 34 (G5): the cable count of the trench rows against the scanned extension table — questions / a warning. */
+    public const CABLE_COUNT_RULE = 'V-64';
+
+    /**
+     * Batch 34 (G5 §2 + coordinator 7-أ-1): the cable-count check of an order's trench rows against its scanned extension
+     * tables (OcrService::scannedTableReview()['tables']). `questions` = one plain line per row still asking its count
+     * (TrenchCalcEngine::cableQuestionOpen). `mismatch` (only when no row asks, and a row's count came from this batch —
+     * the employee's answer or the table's rule): S = «داخل الحفر» (OcrService::cableCountRule) against Σ(length × LV count)
+     * + the pull; the pull's own count is not stored (no BOQ item), so it is the whole number of cables ≥ 1 that fits the
+     * gap best, and a gap left above 0.5 m is the warning, with the difference in metres. Documents whose S differ = no
+     * mismatch (which drawing is not known). Rows out of the calculation are not counted.
+     *
+     * @param list<array<string, mixed>> $tables
+     * @param list<array<string, mixed>> $trenchRows
+     * @return array{questions: list<string>, mismatch: ?string, s: ?float, sum: float, pull: float, pull_cables: int, diff: ?float}
+     */
+    public static function cableCountCheck(array $tables, array $trenchRows): array
+    {
+        $out = ['questions' => [], 'mismatch' => null, 's' => null, 'sum' => 0.0, 'pull' => 0.0, 'pull_cables' => 0, 'diff' => null];
+        $rows = array_values(array_filter(TrenchCalcEngine::dedupeAutoRows($trenchRows)['rows'], static fn(array $r): bool => !TrenchCalcEngine::isCalcExcluded($r)));
+        $fromBatch = false;
+        foreach ($rows as $r) {
+            if (TrenchCalcEngine::cableQuestionOpen($r)) {
+                $out['questions'][] = (string)$r['street_layer'] . ' ' . Helpers::formatMeters((float)$r['length_m']) . ' م: '
+                    . (str_contains((string)$r['notes'], OcrService::CABLE_QUESTION_MV) ? OcrService::CABLE_QUESTION_MV : OcrService::CABLE_QUESTION);
+            }
+            $fromBatch = $fromBatch || in_array(TrenchCalcEngine::cableCountSource($r), ['user', 'rule'], true);
+        }
+        $rules = [];
+        foreach ($tables as $t) {
+            $rule = OcrService::cableCountRule($t);
+            if ($rule['s'] !== null) {
+                $rules[] = $rule;
+            }
+        }
+        if ($out['questions'] !== [] || !$fromBatch || $rules === []) {
+            return $out;
+        }
+        foreach ($rules as $rule) {
+            if (abs($rule['s'] - $rules[0]['s']) > OcrService::CABLE_RULE_TOLERANCE_M) {
+                return $out;
+            }
+        }
+        $s = (float)$rules[0]['s'];
+        $pull = (float)$rules[0]['pull'];
+        $sum = 0.0;
+        foreach ($rows as $r) {
+            $sum += (float)$r['length_m'] * (int)($r['lv_cables'] ?? 0);
+        }
+        $gap = $s - $sum;
+        $k = $pull > 0 ? max(1, (int)round($gap / $pull)) : 0;
+        $diff = round(abs($gap - $k * $pull), 3);
+        $out = ['s' => $s, 'sum' => round($sum, 3), 'pull' => $pull, 'pull_cables' => $k, 'diff' => $diff] + $out;
+        if ($diff > OcrService::CABLE_RULE_TOLERANCE_M + 0.0005) {
+            $f = static fn(float $v): string => Helpers::formatMeters($v);
+            $out['mismatch'] = 'Σ(الطول × عدد الكابلات) لصفوف الحفر ' . $f($sum) . ' م'
+                . ($pull > 0 ? ' + السحب ' . $f($pull) . ' م × ' . $k . ' (أقرب عدد كابلات للسحب) = ' . $f($sum + $k * $pull) . ' م' : '')
+                . '، وجدول التمديد تحت الكروكي بيقول داخل الحفر ' . $f($s) . ' م: الفرق ' . $f($diff) . ' م. الإجابات زي ما هي؛ راجع عدد الكابلات على الرسم.';
+        }
+        return $out;
+    }
 
     /**
      * Batch 31 (review M2): the «تمديد» table read under a scanned sketch may BLOCK V-23 only when the order has ONE active

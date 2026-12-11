@@ -1,0 +1,171 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MI PRO — batch 34 item 2, R-G5 (design docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md §2, coordinator §7-أ-1):
+ * where the sketch becomes trench rows (OcrService::suggestTrenchRows, a NEW reading = segment marks on), a row with no
+ * cable mark gets its count from the scanned extension table only when S = Σ «داخل الحفر» (LV) equals L = Σ «حفرية»
+ * (+ «سحب») within 0.5 m — then ONE LV cable and the note «من جدول التمديد: داخل الحفر = Σ الحفر ⇒ كابل واحد»; otherwise
+ * one question per row «كام كابل جهد منخفض في المقطع ده؟», answered in the excavation table (source = user). No default.
+ *  G1 cableCountRule: holds on 252109352's table (35 = 34 + 1), silent on #21772 (214.2 vs 76.9), on an unread «داخل الحفر»,
+ *     on an unread dug cell, on the MV table (no «داخل الحفر»)
+ *  G2 the rows: rule → 1 LV + the note (width 0.40 by lvWidth(1)); silent → 0 + the question, «عدد الكابلات للمقطع X:» kept
+ *     first; an MV drawing → the MV question; a row with its own mark keeps the mark; the old path (rows already written,
+ *     segment marks off) unchanged
+ *  G3 no default: unmarkedRowCables gives 1 only through the rule (grep: no other literal count)
+ *  G4 (DB) the answer: a count typed on a row that asks = «[عدد الكابلات: إجابة الموظف]», the question gone, source user
+ *  G5 V-64 (RulesEngine::cableCountCheck): open questions listed one per row; after the answers Σ(length × count) + the pull
+ *     × its best whole count vs S, a gap above 0.5 m = a WARNING with the difference in metres (never a blocker); the rule's
+ *     rows match exactly; V-64 registered warning, decided_by official, known code (out of the employee text)
+ * Usage: MIPRO_DB_NAME=mipro_test_b34 php tests/team/b34_g5.php
+ */
+
+$root = dirname(__DIR__, 2);
+$dbName = (string)getenv('MIPRO_DB_NAME');
+if (!str_starts_with($dbName, 'mipro_test_')) {
+    fwrite(STDERR, "ABORT: MIPRO_DB_NAME must be a mipro_test_* database, not '" . ($dbName !== '' ? $dbName : '?') . "'.\n");
+    exit(2);
+}
+require_once $root . '/src/bootstrap.php';
+
+use MiPro\BoqRepository;
+use MiPro\CatalogRepository;
+use MiPro\Database;
+use MiPro\Helpers;
+use MiPro\OcrService;
+use MiPro\RuleRegistry;
+use MiPro\RulesEngine;
+use MiPro\TrenchCalcEngine;
+use MiPro\WorkOrderRepository;
+
+$config = require (is_file($root . '/config/config.php') ? $root . '/config/config.php' : $root . '/config/config.example.php');
+$pdo = Database::connect($config['db']);
+if ((string)$pdo->query('SELECT DATABASE()')->fetchColumn() !== $dbName) {
+    fwrite(STDERR, "ABORT: connected to another database.\n");
+    exit(2);
+}
+
+$fails = 0;
+$check = static function (bool $ok, string $msg) use (&$fails): void {
+    echo ($ok ? 'PASS' : 'FAIL') . ": {$msg}\n";
+    if (!$ok) {
+        $fails++;
+    }
+};
+$H = OcrService::SCANNED_TABLE_HEADER;
+// the cells as the drawings print them (design §2; checked against the package pages in tests/team/b34_golden.php)
+$t352 = "--- PAGE 8 (OCR:winrt-ar+tesseract) ---\n70 SQMM\n34.0NG 1.0T\n{$H}\nABEXC|pull||blank\nABEXC|slab||blank\nABEXC|ceramic|1|ok\nABEXC|col3||blank\nABEXC|earth|34|ok\nABEXC|asphalt||blank\nABEXT|70|5|35|40|ok\n";
+$t21772 = "--- PAGE 9 (OCR:winrt-ar+tesseract) ---\n300 SQMM\n25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 3.0NG 0.2NG 1.0NG 2.0T 1.0T\n{$H}\nABEXC|pull|9.5|ok\nABEXC|slab||blank\nABEXC|ceramic||blank\nABEXC|tiles|3|ok\nABEXC|col2|4.2|unassigned\nABEXC|asphalt|60.2|ok\nABEXT|300|14|172|186|calc-total\nABEXT|185|9.8|42.2|52|calc-extra\n";
+$rule = static fn(string $t): array => OcrService::cableCountRule(OcrService::scannedLengthTable($t));
+
+// G1
+$r352 = $rule($t352);
+$r21772 = $rule($t21772);
+$rTrench = $rule(str_replace('ABEXT|70|5|35|40|ok', 'ABEXT|70|5|?|40|unsure', $t352));
+$rDug = $rule(str_replace('ABEXC|earth|34|ok', 'ABEXC|earth||unsure', $t352));
+$rMv = $rule("--- PAGE 10 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n{$H}\nABEXC|earth|629.5|ok\nABEXC|asphalt|6236.5|ok\nABEXT|500|?|?|7877|unsure\n");
+$check($r352['holds'] === true && $r352['s'] === 35.0 && $r352['l'] === 35.0
+    && $r21772['holds'] === false && $r21772['s'] === 214.2 && $r21772['l'] === 76.9 && $r21772['pull'] === 9.5 && str_contains($r21772['why'], 'أكتر من كابل')
+    && $rTrench['holds'] === false && $rTrench['s'] === null && $rDug['holds'] === false && $rDug['s'] === null && $rMv['holds'] === false && $rMv['s'] === null,
+    'G1 R-G5: 252109352 S 35 = L 34 + 1 → holds; #21772 S 214.2 ≠ L 76.9 (with the pull 9.5) → silent; an unread «داخل الحفر», an unread dug cell, the MV table → silent (' . json_encode([$r352, $r21772['why'], $rTrench['why'], $rMv['why']], JSON_UNESCAPED_UNICODE) . ')');
+
+// G2
+$rows = static function (string $t, string $type = '802', bool $marks = true, string $name = 'L.T-262000004.pdf'): array {
+    $out = [];
+    foreach (OcrService::trenchRowsFromOcr(['extracted_text' => $t, 'original_name' => $name], $type, 0, null, $marks)['rows'] as $row) {
+        preg_match('/\((AS|NG|T|I|CER|CONC)\)/u', (string)$row['notes'], $m);
+        $out[$m[1] ?? '?'] = [(int)$row['lv_cables'], (int)$row['mv_cables'], (string)$row['notes']];
+    }
+    return $out;
+};
+$g352 = $rows($t352, '806');
+$g21772 = $rows($t21772);
+$gMark = $rows(str_replace('34.0NG 1.0T', '34.0NG 3-70LT 1.0T', $t352), '806');
+$gOld = $rows($t21772, '802', false);
+$gMv = $rows("--- PAGE 10 (OCR:winrt-ar+tesseract) ---\n500 SQMM H.T\n285.0AS 420.0NG\n", '444', true, 'H.T-252017451.pdf');
+$allOne = $g352 !== [] && array_filter($g352, static fn(array $r): bool => $r[0] !== 1 || !str_contains($r[2], OcrService::CABLE_RULE_NOTE)) === [];
+$allAsk = $g21772 !== [] && array_filter($g21772, static fn(array $r): bool => $r[0] !== 0 || !str_contains($r[2], OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION)
+    || !str_contains($r[2], OcrService::SEGMENT_CABLES_MISSING . ' ')) === [];
+$check($allOne && TrenchCalcEngine::lvWidth(1) === 0.40 && $allAsk
+    && str_contains($g21772['AS'][2], OcrService::SEGMENT_CABLES_MISSING . ' 25.5AS') && mb_strpos($g21772['AS'][2], OcrService::SEGMENT_CABLES_MISSING) < mb_strpos($g21772['AS'][2], OcrService::CABLE_QUESTION)
+    && $gMark['NG'][0] === 3 && str_contains($gMark['NG'][2], 'من علامة المقطع')
+    && array_filter($gOld, static fn(array $r): bool => str_contains($r[2], OcrService::CABLE_QUESTION) || str_contains($r[2], OcrService::CABLE_RULE_NOTE)) === []
+    && $gMv !== [] && array_filter($gMv, static fn(array $r): bool => $r[0] + $r[1] !== 0 || !str_contains($r[2], OcrService::CABLE_QUESTION_MV)) === [],
+    'G2 252109352 → every row 1 LV + «من جدول التمديد…» (width 0.40); #21772 → every row 0 + «كام كابل جهد منخفض في المقطع ده؟» after «عدد الكابلات للمقطع 25.5AS…»; a «3-70LT» mark stays 3; rows already written (marks off) unchanged; the MV drawing → «كام كابل جهد متوسط…» (' . json_encode([$g352, $g21772['AS'] ?? null, $gMv], JSON_UNESCAPED_UNICODE) . ')');
+
+// G3
+$src = str_replace("\r\n", "\n", (string)file_get_contents($root . '/src/OcrService.php'));
+$fnAt = strpos($src, 'public static function unmarkedRowCables(');
+$fnBody = $fnAt === false ? '' : substr($src, $fnAt, (int)strpos($src, "\n    }\n", $fnAt) - $fnAt);
+$check($fnBody !== '' && substr_count($fnBody, 'return [1, 0,') === 1 && str_contains($fnBody, "\$rule['holds'] && \$multi === []") && preg_match('/\?\?\s*[1-9]|max\(\s*1\b/', $fnBody) !== 1,
+    'G3 no default count: unmarkedRowCables returns 1 only behind the rule (holds, no segment marked with more), never «?? N» / max(1, …)');
+
+// G4 (DB): the answer
+$woc = new WorkOrderRepository($pdo);
+$trench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
+$admin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$clean = static function () use ($pdo): void {
+    $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number = '2026555740'")->fetchAll(PDO::FETCH_COLUMN));
+    if ($ids !== []) {
+        $in = implode(',', $ids);
+        foreach (['wo_boq_items', 'wo_boq_items_archive', 'wo_trench_rows', 'wo_trench_rows_archive', 'wo_ocr_results', 'wo_documents', 'wo_warnings', 'wo_decisions', 'wo_versions', 'wo_financial_lifecycle'] as $t) {
+            $pdo->exec("DELETE FROM {$t} WHERE work_order_id IN ({$in})");
+        }
+        $pdo->exec("DELETE FROM work_orders WHERE id IN ({$in})");
+    }
+};
+$clean();
+$wo = $woc->create(['wo_number' => '2026555740', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار B34 عدد الكابلات'], $admin);
+$new = OcrService::trenchRowsFromOcr(['extracted_text' => $t21772, 'original_name' => 'L.T-2026555740.pdf'], '802', 0, null, true);
+$trench->addExtractedRows($wo, $new['rows'], null);
+$stored = $trench->listTrenchRows($wo);
+$ng = array_values(array_filter($stored, static fn(array $r): bool => str_contains((string)$r['notes'], '(NG)')))[0] ?? null;
+$before = is_array($ng) ? [TrenchCalcEngine::cableQuestionOpen($ng), TrenchCalcEngine::cableCountSource($ng)] : null;
+$edit = is_array($ng) ? $trench->editTrenchRows($wo, [(int)$ng['id']], ['lv_cables' => '3']) : null;
+$after = array_values(array_filter($trench->listTrenchRows($wo), static fn(array $r): bool => is_array($ng) && (int)$r['id'] === (int)$ng['id']))[0] ?? null;
+$check($before === [true, 'question'] && is_array($after) && (int)$after['lv_cables'] === 3 && TrenchCalcEngine::cableCountSource($after) === 'user'
+    && str_contains((string)$after['notes'], TrenchCalcEngine::CABLE_ANSWER_MARK) && !str_contains((string)$after['notes'], OcrService::CABLE_QUESTION)
+    && str_contains((string)$after['notes'], OcrService::SEGMENT_CABLES_MISSING) && isset($edit['after'][(int)$ng['id']]['notes']),
+    'G4 the NG row asks → the employee types 3 in the excavation table → 3 LV, «[عدد الكابلات: إجابة الموظف]», the question gone, source = user (' . json_encode([$before, $after['notes'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+// V-64 on the order itself: the other rows still ask → a warning that lists them, never an error
+$v64 = static function () use ($pdo, $wo, $admin): array {
+    $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', 'sk.pdf', 'b34_sk.pdf', 'application/pdf', 1, 'ocr_done', :u)")
+        ->execute([':wo' => $wo, ':u' => $admin]);
+    $pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'test', :t, '[]', 80)")
+        ->execute([':wo' => $wo, ':d' => (int)$pdo->lastInsertId(), ':t' => $GLOBALS['t21772']]);
+    $f = (new RulesEngine($pdo))->evaluate($wo);
+    return array_values(array_filter((array)($f['items'] ?? []), static fn($x): bool => is_array($x) && ($x['rule_code'] ?? '') === 'V-64'));
+};
+$GLOBALS['t21772'] = $t21772;
+$v64Found = [];
+try {
+    $v64Found = $v64();
+} catch (Throwable $e) {
+    $v64Found = [['error' => $e->getMessage()]];
+}
+$clean();
+$check(count($v64Found) === 1 && ($v64Found[0]['severity'] ?? '') === 'warning' && str_contains((string)($v64Found[0]['title'] ?? ''), 'كام كابل')
+    && substr_count((string)($v64Found[0]['message'] ?? ''), OcrService::CABLE_QUESTION) === 2,
+    'G4b V-64 on the order: the two rows still asking (AS, T) listed, one line each — a warning, not a blocker (' . json_encode($v64Found, JSON_UNESCAPED_UNICODE) . ')');
+
+// G5 (pure): after the answers
+$tables = [OcrService::scannedLengthTable($t21772)];
+$asked = static fn(string $layer, float $len, int $lv, bool $answered, int $i): array => ['id' => $i, 'street_layer' => $layer, 'length_m' => $len, 'lv_cables' => $lv, 'mv_cables' => 0, 'calc_excluded' => 0,
+    'notes' => 'مستخرج آلياً من الكروكي — ' . OcrService::SEGMENT_CABLES_MISSING . ' X: مش مكتوب على الرسم' . ($answered ? ' ' . TrenchCalcEngine::CABLE_ANSWER_MARK : ' — ' . OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION) . ' [sketch:doc1#' . $i . ']'];
+// #21772's six segments as the approved package keys them (golden 262003121.json), answered 3 / 3 / 3 / 2 / 2 / 1
+$key = [['إسفلتي مصان', 51.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 3], ['ترابي', 4.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 2], ['بلاط', 2.0, 2], ['بلاط', 1.0, 1]];
+$open = RulesEngine::cableCountCheck($tables, array_map(static fn(array $k, int $i): array => $asked($k[0], $k[1], 0, false, $i + 1), $key, array_keys($key)));
+$done = RulesEngine::cableCountCheck($tables, array_map(static fn(array $k, int $i): array => $asked($k[0], $k[1], $k[2], true, $i + 1), $key, array_keys($key)));
+$one = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t352)], [['id' => 1, 'street_layer' => 'ترابي', 'length_m' => 34.0, 'lv_cables' => 1, 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE],
+    ['id' => 2, 'street_layer' => 'بلاط', 'length_m' => 1.0, 'lv_cables' => 1, 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE]]);
+$def = RuleRegistry::canonicalDefinition('V-64') ?? [];
+$check(count($open['questions']) === 6 && $open['mismatch'] === null
+    && $done['questions'] === [] && $done['sum'] === 193.7 && $done['pull_cables'] === 2 && $done['diff'] === 1.5 && is_string($done['mismatch'])
+    && str_contains($done['mismatch'], 'الفرق 1.5 م') && str_contains($done['mismatch'], 'السحب 9.5 م × 2') && !preg_match('/V-\d|R-G5|G5/u', $done['mismatch'])
+    && $one['mismatch'] === null && $one['diff'] === 0.0
+    && ($def['severity'] ?? '') === 'warning' && RuleRegistry::decidedBy('V-64')['decided_by'] === 'official' && in_array('V-64', Helpers::knownCodes(), true)
+    && !str_contains(Helpers::plain('راجع [V-64]'), 'V-64'),
+    'G5 V-64: 6 rows ask → 6 questions; answered as the package (3,3,3,2,2,1): Σ 193.7 + pull 9.5 × 2 = 212.7 vs 214.2 → a warning «الفرق 1.5 م» (design §3); the rule\'s rows (34 + 1 = 35) match; V-64 warning / official / known (' . json_encode([$done, $one['diff']], JSON_UNESCAPED_UNICODE) . ')');
+
+echo $fails === 0 ? "ALL B34 G5 CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
+exit($fails === 0 ? 0 : 1);

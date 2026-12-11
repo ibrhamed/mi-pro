@@ -2727,6 +2727,7 @@ final class OcrService
         $governed = $base ?? $split;
 
         $rows = [];
+        $cableRule = null; // batch 34 (G5): cableCountRule, read once when a row has no count
         foreach ($governed ?? $marks as [$surf, $len, $splitNote]) {
             $fields = self::surfaceTrenchFields($surf, $domWidth);
             if ($len <= 0 || $fields === null) {
@@ -2740,6 +2741,9 @@ final class OcrService
             $protWidth = $fields['protected_width'];
             $widthNote = $protWidth > 0 ? " · عرض مصان {$protWidth}م" : '';
             [$rowLv, $rowMv, $rowCableNote] = $segments !== null ? self::segmentRowCables($segments, $surf, $len) : [$lv, $mv, $cableNote];
+            if ($segments !== null && $rowLv === 0 && $rowMv === 0) { // batch 34 (G5): the extension table's one cable, or the question
+                [$rowLv, $rowMv, $rowCableNote] = self::unmarkedRowCables($cableRule ??= self::cableCountRule($baseTable), $segments, $rowCableNote, $voltage);
+            }
             // review M-C: an AS segment with no width mark and no class note = class pending (no milling, blocker D-18)
             $classMark = '';
             if ($surf === 'AS' && $protWidth <= 0) {
@@ -2783,6 +2787,111 @@ final class OcrService
 
     /** Batch 31 (C): the words that name a segment without a cable count (BoqPreparationService::missingSourceReasons reads them). */
     public const SEGMENT_CABLES_MISSING = 'عدد الكابلات للمقطع';
+
+    /**
+     * Batch 34 (G5, design docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md §2): the note of an LV row given ONE cable by
+     * the extension table (cableCountRule): Σ «inside the trench» of the LV sizes = Σ «حفرية» (excavation + pull) ±0.5 m —
+     * every metre dug carries one cable, so no segment carries two. Checked on the 12 drawings of the golden packages: 9
+     * orders, 28 segments, 28 right; silent on the 3 orders with segments of more than one cable.
+     */
+    public const CABLE_RULE_NOTE = 'من جدول التمديد: داخل الحفر = Σ الحفر ⇒ كابل واحد';
+    /** Batch 34 (G5 §2): the one question to the employee per row when the rule is silent (never a default count). */
+    public const CABLE_QUESTION = 'كام كابل جهد منخفض في المقطع ده؟';
+    /** Batch 34: the same question on an MV drawing (the MV table has no «داخل الحفر» cell — always asked). */
+    public const CABLE_QUESTION_MV = 'كام كابل جهد متوسط في المقطع ده؟';
+    /** Batch 34: how the employee counts them on the drawing (design §2). */
+    public const CABLE_QUESTION_HINT = 'عدّ الخطوط الملونة اللي ماشية جنب بعض على الرسم';
+    /** Batch 34 (G5 §2): the R-G5 tolerance between Σ inside the trench and Σ dug + pulled (m). */
+    public const CABLE_RULE_TOLERANCE_M = 0.5;
+
+    /**
+     * Batch 34 (G5 §2, R-G5): the cable-count rule of a scanned extension table (scannedLengthTable): per table (one per
+     * sketch page; a page that is a second copy of another is left out — `copies`) S = Σ «داخل الحفر» of the LV sizes
+     * (SEGMENT_CABLE_SIZES), L = Σ «حفرية» cells — every dug surface, a column whose header was not read, and «سحب» (pull,
+     * coordinator 7-أ-1). The rule HOLDS when every table that states an LV size has S and L read and |S − L| ≤ 0.5 m:
+     * then every segment carries exactly one LV cable (each carries ≥ 1 and Σ length × count = Σ length). Silent (holds =
+     * false) when a cell is not read, an LV size has no «داخل الحفر» (the MV table), or S ≠ L — never a default count.
+     *
+     * @param array<string, mixed>|null $table scannedLengthTable
+     * @return array{holds: bool, s: ?float, l: ?float, pull: float, why: string}
+     */
+    public static function cableCountRule(?array $table): array
+    {
+        $out = ['holds' => false, 's' => null, 'l' => null, 'pull' => 0.0, 'why' => 'مفيش جدول تمديد تحت الكروكي'];
+        if (!is_array($table)) {
+            return $out;
+        }
+        $copies = array_map('intval', array_keys((array)($table['copies'] ?? [])));
+        $pages = isset($table['tables']) && is_array($table['tables']) ? $table['tables'] : [$table];
+        $s = 0.0;
+        $l = 0.0;
+        $pull = 0.0;
+        $stated = 0;
+        $why = '';
+        foreach ($pages as $t) {
+            if (in_array((int)($t['page'] ?? 0), $copies, true)) {
+                continue;
+            }
+            $ts = null;
+            foreach ((array)($t['cables'] ?? []) as $size => $c) {
+                if ((self::SEGMENT_CABLE_SIZES[(string)$size] ?? '') !== 'LV') {
+                    continue;
+                }
+                if (!is_numeric($c['trench'] ?? null)) {
+                    return ['why' => 'خانة «داخل الحفر» لمقاس ' . $size . ' في جدول التمديد ما اتقراتش'] + $out;
+                }
+                $ts = ($ts ?? 0.0) + (float)$c['trench'];
+            }
+            if ($ts === null) {
+                continue;
+            }
+            $tl = 0.0;
+            $tp = 0.0;
+            foreach ((array)($t['excavation'] ?? []) as $e) {
+                if (($e['status'] ?? '') === 'blank') {
+                    continue;
+                }
+                if (!is_numeric($e['value'] ?? null)) {
+                    return ['why' => 'خانة «' . (string)($e['label'] ?? '') . '» في جدول الحفر ما اتقراتش'] + $out;
+                }
+                $tl += (float)$e['value'];
+                $tp += ($e['surface'] ?? '') === 'CP' ? (float)$e['value'] : 0.0;
+            }
+            $stated++;
+            $s += $ts;
+            $l += $tl;
+            $pull += $tp;
+            if ($why === '' && abs($ts - $tl) > self::CABLE_RULE_TOLERANCE_M + 0.0005) {
+                $why = 'داخل الحفر ' . self::fmtLen($ts) . ' م وΣ الحفر والسحب ' . self::fmtLen($tl) . ' م مش متساويين: في مقاطع فيها أكتر من كابل';
+            }
+        }
+        if ($stated === 0) {
+            return ['why' => 'جدول التمديد مالوش خانة «داخل الحفر» لكابل جهد منخفض'] + $out;
+        }
+        return ['holds' => $why === '', 's' => round($s, 3), 'l' => round($l, 3), 'pull' => round($pull, 3), 'why' => $why];
+    }
+
+    /**
+     * Batch 34 (G5 §2): the cable note of a row whose count no mark gives (segmentRowCables 0 / 0): the rule's one cable
+     * when cableCountRule holds (and no segment of the drawing is marked with more than one LV cable, and the drawing is not
+     * MV), else the question CABLE_QUESTION after CABLE_QUESTION_MARK — [lv, mv, note]; `$note` = segmentRowCables' note,
+     * kept first («عدد الكابلات للمقطع X:», missingSourceReasons reads it).
+     *
+     * @param array{holds: bool} $rule cableCountRule
+     * @param list<array<string, mixed>> $segments segmentCables
+     * @return array{0:int, 1:int, 2:string}
+     */
+    public static function unmarkedRowCables(array $rule, array $segments, string $note, ?string $voltage): array
+    {
+        $multi = array_filter($segments, static fn(array $g): bool => (int)($g['lv'] ?? 0) > 1);
+        if ($rule['holds'] && $multi === [] && $voltage !== 'MV') {
+            return [1, 0, 'منخفض 1 كابل ' . self::CABLE_RULE_NOTE];
+        }
+        return [0, 0, $note . ' — ' . self::CABLE_QUESTION_MARK . ($voltage === 'MV' ? self::CABLE_QUESTION_MV : self::CABLE_QUESTION)];
+    }
+
+    /** Batch 34: the words before the question in a row's note (RulesEngine V-64 / TrenchCalcEngine find the open questions by them). */
+    public const CABLE_QUESTION_MARK = 'سؤال: ';
 
     /**
      * Batch 31 (C, design note §C; the owner's mq-whsource reader contract §2: the reader never sends a cable count it

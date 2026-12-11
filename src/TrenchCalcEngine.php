@@ -1078,6 +1078,13 @@ final class TrenchCalcEngine
                 $diff['street_layer'] = (string)$changes['street_layer']; // chosen, even when it equals the stored value
                 $diff['notes'] = trim(str_replace(self::STREET_CLASS_PENDING, '', (string)$row['notes'])) . ' [نوع الشارع: اختيار المستخدم]';
             }
+            // batch 34 (G5): a cable count typed on a row that asked «كام كابل …؟» IS the employee's answer (source = user)
+            if ((array_key_exists('lv_cables', $changes) || array_key_exists('mv_cables', $changes)) && self::cableQuestionOpen($row)) {
+                $answered = array_merge($row, $diff);
+                if ((int)($answered['lv_cables'] ?? 0) + (int)($answered['mv_cables'] ?? 0) > 0) {
+                    $diff['notes'] = self::cableAnsweredNote((string)($diff['notes'] ?? $row['notes'] ?? ''));
+                }
+            }
             // M-C: «مصان» is a class with its paved width — none from the drawing / the user = asked for, never a default
             $final = array_merge($row, $diff);
             if (isset($diff['street_layer']) && (string)$final['street_layer'] === 'إسفلتي مصان' && (float)($final['protected_width'] ?? 0) <= 0) {
@@ -1098,6 +1105,41 @@ final class TrenchCalcEngine
             $out['after'][$id] = $diff;
         }
         return $out;
+    }
+
+    /** Batch 34 (G5): the mark of a row whose cable count the employee gave as the answer to the row's question (source = user). */
+    public const CABLE_ANSWER_MARK = '[عدد الكابلات: إجابة الموظف]';
+
+    /** Batch 34 (G5): the row still asks its cable count (OcrService::unmarkedRowCables' question, no count yet). */
+    public static function cableQuestionOpen(array $row): bool
+    {
+        $notes = (string)($row['notes'] ?? '');
+        return (int)($row['lv_cables'] ?? 0) + (int)($row['mv_cables'] ?? 0) === 0
+            && (str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION) || str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION_MV));
+    }
+
+    /** Batch 34 (G5): a row's note once its question is answered — the question out, CABLE_ANSWER_MARK in. */
+    public static function cableAnsweredNote(string $notes): string
+    {
+        $q = '/\s*—\s*' . preg_quote(OcrService::CABLE_QUESTION_MARK, '/') . '(?:' . preg_quote(OcrService::CABLE_QUESTION, '/') . '|' . preg_quote(OcrService::CABLE_QUESTION_MV, '/') . ')/u';
+        $notes = trim((string)preg_replace($q, '', $notes));
+        return str_contains($notes, self::CABLE_ANSWER_MARK) ? $notes : trim($notes . ' ' . self::CABLE_ANSWER_MARK);
+    }
+
+    /**
+     * Batch 34 (G5): where a row's cable count comes from — user (the employee answered the row's question), rule (the
+     * extension table: OcrService::CABLE_RULE_NOTE), mark (the segment's own mark «3-300LT»), question (still asked), or ''.
+     */
+    public static function cableCountSource(array $row): string
+    {
+        $notes = (string)($row['notes'] ?? '');
+        return match (true) {
+            str_contains($notes, self::CABLE_ANSWER_MARK) => 'user',
+            self::cableQuestionOpen($row) => 'question',
+            str_contains($notes, OcrService::CABLE_RULE_NOTE) => 'rule',
+            str_contains($notes, 'من علامة المقطع') => 'mark',
+            default => '',
+        };
     }
 
     /**
