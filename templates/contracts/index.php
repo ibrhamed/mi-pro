@@ -56,7 +56,7 @@ $classifyCard = static function (string $tab, string $code, ?array $t, string $c
             <?php elseif ($t !== null): ?>
                 <dl class="hub-dl">
                     <div><dt>نوع الأمر</dt><dd><strong class="num" dir="ltr"><?= Security::e($t['code']) ?></strong> — <?= Security::e($t['name']) ?></dd></div>
-                    <?php if ($wc !== null): // the spec's sets; the owner file's columns stay below for comparison ?>
+                    <?php if ($wc !== null): // classifyWorkOrder (the spec's sets) replaces the owner file's «رمز الاستشاري» / «القسم» columns; the else branch shows those columns only when a caller passes no $wc (both tabs always pass it when a code is given) ?>
                     <div data-hub-work-class="<?= Security::e($wc['consultant_code']) ?>"><dt>رمز الاستشاري (النوع إ)</dt><dd><strong class="num" dir="ltr"><?= Security::e($wc['consultant_code']) ?></strong> <?= Security::e($wc['consultant_label'] !== $wc['consultant_code'] ? $wc['consultant_label'] : '') ?><?= $wc['basis'] === 'sec_name' ? ' <span class="form-hint">(لأن اسم الاستشاري SEC)</span>' : '' ?></dd></div>
                     <div><dt>القسم / النطاق</dt><dd><?= Security::e($wc['division'] . ' / ' . ($wc['scope'] ?: '—')) ?></dd></div>
                     <?php else: ?>
