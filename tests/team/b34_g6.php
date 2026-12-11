@@ -86,15 +86,18 @@ $m879 = "46.2AS 3.0AS 3.0AS\nصبه 1.6\nسيرامل 1.2";
 $x879 = "ABEXT|185|5|55|60|ok\n";
 [$r879, $c879r, $s879] = $rows($page(9, $m879, $c879('1.3'), $x879) . $page(10, $m879, $c879('1.6'), $x879), 'L.T-262008879.pdf');
 [$rNo, , $sNo] = $rows($page(9, $m879, $c879('1.3'), $x879) . $page(10, $m879, $c879('1.0'), $x879), 'L.T-262008879.pdf');
+// marks incomplete: the slab mark on p10 only → no automatic pick (coordinator 2026-12-11)
+[$rHalf, , $sHalf] = $rows($page(9, "46.2AS 3.0AS 3.0AS\nسيرامل 1.2", $c879('1.3'), $x879) . $page(10, $m879, $c879('1.6'), $x879), 'L.T-262008879.pdf');
 [$rPan, $cPan, $sPan] = $rows($page(1, '25.5AS 2.5AS', ['asphalt' => '28'], "ABEXT|300|5|28|33|ok\n") . $page(2, '10.0AS 4.0NG', ['asphalt' => '10', 'earth' => '4'], "ABEXT|300|5|14|19|ok\n"));
 $c833 = ['pull' => '', 'slab' => '', 'ceramic' => '1', 'reinstall' => '1.5', 'earth' => '1.7', 'asphalt' => '27.8'];
 [$r833, , $s833] = $rows($page(9, '27.8AS 1.7NG', $c833, "ABEXT|185|5|32|37|ok\n") . $page(10, '27.8AS 1.7NG', $c833, "ABEXT|185|5|32|37|ok\n"), 'L.T-262012833.pdf');
-$check($s879['copies'] === [10 => 9] && $r879['CONC'][0] === 1.6 && str_contains($r879['CONC'][1], OcrService::COPY_AGREES_NOTE) && str_contains($r879['CONC'][1], 'ص9: 1.3 م، ص10: 1.6 م')
+$check($s879['copies'] === [10 => 9] && $r879['CONC'][0] === 1.6 && str_contains($r879['CONC'][1], 'اتاخد رقم علامات الرسم (1.6) بدل الجدول (1.3)')
     && $r879['AS'][0] === 52.2 && $r879['CER'][0] === 1.2 && $s879['cables']['185']['total'] === 60.0 && $c879r['status'] === 'متطابق' && $r879['CONC'][2] === 1
     && $sNo['copies'] === [10 => 9] && !isset($rNo['CONC']) && count($sNo['warnings']) === 1 && str_contains($sNo['warnings'][0], 'أنهي رقم الصح؟') && str_contains($sNo['warnings'][0], 'ص9: 1.3 م، ص10: 1 م')
+    && !isset($rHalf['CONC']) && count(array_filter($sHalf['warnings'], static fn(string $w): bool => str_contains($w, 'أنهي رقم الصح؟'))) === 1
     && ($sPan['copies'] ?? null) === [] && $rPan['AS'][0] === 38.0 && $rPan['NG'][0] === 4.0 && $cPan['status'] === 'متطابق'
     && $s833['copies'] === [10 => 9] && $r833['AS'][0] === 27.8 && $r833['NG'][0] === 1.7 && $s833['cables']['185']['total'] === 37.0,
-    'H4 copies: 262008879 p10 agrees with «صبه 1.6» → 1.6 + «اتاخد رقم النسخة…» (asphalt 52.2, 185 = 60, one cable by R-G5); 1.3 / 1.0 neither agrees → no number + «أنهي رقم الصح؟»; two panels stay panels (28 + 10); 262012833 identical copies → 27.8, not 55.6 ('
+    'H4 copies: 262008879 p10 agrees with «صبه 1.6» → 1.6 + «اتاخد رقم علامات الرسم (1.6) بدل الجدول (1.3)» (asphalt 52.2, 185 = 60, one cable by R-G5); 1.3 / 1.0 neither agrees → no number + «أنهي رقم الصح؟»; the slab marked on one copy only (marks incomplete) → no automatic pick, the question; two panels stay panels (28 + 10); 262012833 identical copies → 27.8, not 55.6 ('
     . json_encode([$r879['CONC'] ?? null, $sNo['warnings'], $sPan['copies'] ?? null, $r833['AS'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
 
 // H5

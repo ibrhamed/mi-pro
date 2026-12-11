@@ -851,8 +851,9 @@ final class OcrService
             'copies' => $copies];
     }
 
-    /** Batch 34 (G6, coordinator 7-أ-2): the note of a table cell taken from the one copy of the drawing that agrees with its marks. */
-    public const COPY_AGREES_NOTE = 'اتاخد رقم النسخة اللي بتتفق مع علامات الرسم';
+    /** Batch 34 (G6, coordinator 7-أ-2, 2026-12-11): the note of a table cell taken from the one copy of the drawing that
+     *  agrees with its marks — «اتاخد رقم علامات الرسم (1.6) بدل الجدول (1.3)» (copyAgreesNote: the numbers of the cell). */
+    public const COPY_AGREES_NOTE = 'اتاخد رقم علامات الرسم';
     /** Batch 34 (G6): a cell / a copy agrees with the marks within this (m) — the design's ±0.05 (§5-ب, 7-أ-2). */
     public const MARKS_AGREE_M = 0.05;
 
@@ -861,7 +862,9 @@ final class OcrService
      * of an earlier page's drawing found and resolved. B is a copy of A when they state the same cable sizes with the same
      * totals (±0.05, at least one size), the same columns not blank, and more of those cells equal than different (two
      * panels of one sketch state different cells: they stay panels, B31 M1). Per column where the copies differ: exactly
-     * one copy agrees with its own page's marks (±0.05) → that number, with COPY_AGREES_NOTE; both or neither → the cell
+     * one copy agrees with its own page's marks (±0.05) → that number, with COPY_AGREES_NOTE — only when every copy page marks
+     * that surface and their marks agree (no mark / marks incomplete = no automatic pick, coordinator 2026-12-11); both or
+     * neither → the cell
      * is left empty with one question to the employee (a warning: «أنهي رقم الصح؟»), never a guess. The copy pages stay
      * in the list (page-by-page reading); `copies` = copy page => the page kept.
      *
@@ -973,7 +976,8 @@ final class OcrService
             }
             $where = implode('، ', array_map(static fn(int $p, float $v): string => 'ص' . $p . ': ' . self::fmtLen($v) . ' م', array_keys($vals), $vals));
             $agree = [];
-            if ($e['surface'] !== 'UNKNOWN') {
+            $sm = array_map(static fn(int $p): float => self::surfaceMarks((array)($pageMarks[$p] ?? []), (string)$e['surface']), array_keys($vals));
+            if ($e['surface'] !== 'UNKNOWN' && min($sm) > 0 && max($sm) - min($sm) <= self::MARKS_AGREE_M) {
                 foreach ($vals as $p => $v) {
                     if (abs(self::surfaceMarks((array)($pageMarks[$p] ?? []), (string)$e['surface']) - $v) <= self::MARKS_AGREE_M) {
                         $agree[$p] = $v;
@@ -981,7 +985,10 @@ final class OcrService
                 }
             }
             if (count($agree) === 1) {
-                $kept['excavation'][$k] = ['value' => reset($agree), 'status' => 'ok', 'copy_note' => self::COPY_AGREES_NOTE . ' (' . $where . ')'] + $e;
+                $took = (float)reset($agree);
+                $other = array_values(array_unique(array_map(static fn(float $v): string => self::fmtLen($v), array_filter($vals, static fn(float $v): bool => abs($v - $took) > self::MARKS_AGREE_M))));
+                $kept['excavation'][$k] = ['value' => $took, 'status' => 'ok',
+                    'copy_note' => self::COPY_AGREES_NOTE . ' (' . self::fmtLen($took) . ') بدل الجدول (' . implode(' / ', $other) . ')'] + $e;
             } else {
                 $kept['excavation'][$k] = ['value' => null, 'status' => 'unclear'] + $e;
                 $kept['warnings'][] = 'نسختين من الرسم مختلفين في خانة «' . $e['label'] . '» (' . $where . '): أنهي رقم الصح؟ أدخله في جدول الحفر';

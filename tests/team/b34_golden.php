@@ -23,6 +23,8 @@ declare(strict_types=1);
  *  K3 #21772, 262008615 (LV, segments of 2 and 3 cables in the key) and 252017451 (MV) → a question per row, no number
  *  K4 262008879 slab: p9 1.3 / p10 1.6 — the copy that agrees with the marks (p10, 1.6 = the key) is taken with its note
  *     (coordinator 7-أ-2; the design's §6.4 «راجع» was before that decision), never p9's 1.3
+ *  K4b the same drawing with no slab mark («1.6 صبه» left out) → no automatic pick: no slab number, the one question
+ *     (coordinator 2026-12-11: no marks / marks incomplete = no auto pick)
  *  K5 #21772 after the answers: the reader's rows answered (count typed) → 306010001 = 24.08, 306020003 = 1.2,
  *     301010308 = 135; the key's segments (its answers, street widths) → + 306010004 = 189.72 — the key's own figures
  * Usage: php tests/team/b34_golden.php
@@ -177,13 +179,25 @@ $k4 = null;
 if (isset($out['262008879'])) {
     foreach ($out['262008879']['rows'] as $row) {
         if (str_contains((string)$row['notes'], '(CONC)')) {
-            $k4 = [(float)$row['length_m'], str_contains((string)$row['notes'], OcrService::COPY_AGREES_NOTE)];
+            $k4 = [(float)$row['length_m'], str_contains((string)$row['notes'], 'اتاخد رقم علامات الرسم (1.6) بدل الجدول (1.3)')];
         }
     }
 }
 $keySlab = array_values(array_filter((array)($keys['262008879']['order']['segments'] ?? []), static fn(array $s): bool => $s['layer'] === 'صبات'))[0]['length'] ?? null;
 $check($k4 === [1.6, true] && (float)$keySlab === 1.6 && ($out['262008879']['table']['copies'] ?? null) === [10 => 9],
-    'K4 262008879 slab: p9 1.3 / p10 1.6 → 1.6 (the copy that agrees with the marks, = the key), with «' . OcrService::COPY_AGREES_NOTE . '»; never 1.3 (' . json_encode($k4) . ')');
+    'K4 262008879 slab: p9 1.3 / p10 1.6 → 1.6 (the copy that agrees with the marks, = the key), with «اتاخد رقم علامات الرسم (1.6) بدل الجدول (1.3)»; never 1.3 (' . json_encode($k4) . ')');
+
+// K4b — the same reading, the slab mark left out (marks of the other surfaces kept)
+$k4b = null;
+if (isset($out['262008879'])) {
+    $noSlab = implode("\n", array_filter(explode("\n", $marksOf($keys['262008879'])), static fn(string $l): bool => !str_contains($l, 'صبه')));
+    $rb = OcrService::trenchRowsFromOcr(['extracted_text' => $reading('262008879', $G['262008879'][2], $noSlab), 'original_name' => 'L.T-262008879.pdf'], '802', 0, null, true);
+    $slabRows = array_filter($rb['rows'], static fn(array $r): bool => str_contains((string)$r['notes'], '(CONC)'));
+    $q = array_values(array_filter((array)($rb['scanned_table']['warnings'] ?? []), static fn(string $w): bool => str_contains($w, 'أنهي رقم الصح؟')));
+    $k4b = [count($slabRows), count($q), $q[0] ?? null, str_contains(json_encode($rb['rows'], JSON_UNESCAPED_UNICODE), OcrService::COPY_AGREES_NOTE)];
+}
+$check(is_array($k4b) && $k4b[0] === 0 && $k4b[1] === 1 && str_contains((string)$k4b[2], '1.3') && str_contains((string)$k4b[2], '1.6') && $k4b[3] === false,
+    'K4b 262008879 with no slab mark → no automatic pick: no slab number, one question «أنهي رقم الصح؟» (' . json_encode($k4b, JSON_UNESCAPED_UNICODE) . ')');
 
 // K5 #21772 after the answers (tile texts → codes as scripts/exam_golden.php tileCode())
 $tileCode = ['توريد وتركيب بلاط أرصفة خرساني' => '306020003', 'خلع وإعادة تركيب بلاط أرصفة من نوع الانترلوك' => '306020001', 'توريد وتركيب بلاط أرصفة سيراميك أوميزايكو' => '306020005'];
