@@ -736,6 +736,58 @@ if ($routePath === '/sap' && $method === 'GET') {
     exit;
 }
 
+// موازنة المستودع لكل الأوامر (board item 5, 2026-12-11): المطلوب صرفه / إرجاعه في جدول واحد — read-only
+$warehouseFilter = static function (array $rows): array {
+    $q = trim((string)($_GET['q'] ?? ''));
+    $type = trim((string)($_GET['type'] ?? ''));
+    $status = trim((string)($_GET['status'] ?? ''));
+    if (!isset(\MiPro\WarehouseReconciliation::STATUS_LABELS[$status])) {
+        $status = '';
+    }
+    $rows = array_values(array_filter($rows, static function (array $r) use ($q, $type, $status): bool {
+        if ($q !== '' && !str_contains((string)$r['wo_number'], $q) && (ltrim($q, '0') === '' || !str_contains(ltrim((string)$r['code'], '0'), ltrim($q, '0')))
+            && !str_contains((string)$r['group'], $q) && mb_stripos((string)$r['description'], $q) === false) {
+            return false;
+        }
+        return ($type === '' || (string)$r['wo_type'] === $type) && ($status === '' || $r['status'] === $status);
+    }));
+    return [$rows, ['q' => $q, 'type' => $type, 'status' => $status]];
+};
+
+if ($routePath === '/warehouse' && $method === 'GET') {
+    $all = \MiPro\WarehouseReconciliation::portfolio($pdo);
+    [$rows, $filters] = $warehouseFilter($all);
+    $renderPage('warehouse/index', [
+        'pageTitle' => 'موازنة المستودع',
+        'rows'      => $rows,
+        'counts'    => \MiPro\WarehouseReconciliation::counts($rows),
+        'types'     => array_values(array_unique(array_map(static fn(array $r): string => (string)$r['wo_type'], $all))),
+        'orders'    => count(array_unique(array_column($all, 'order_id'))),
+        'filters'   => $filters,
+    ], 'warehouse');
+    exit;
+}
+
+if ($routePath === '/warehouse/export' && $method === 'GET') {
+    [$rows] = $warehouseFilter(\MiPro\WarehouseReconciliation::portfolio($pdo));
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="mi-pro-warehouse-' . date('Ymd-His') . '.csv"');
+    echo "\xEF\xBB\xBF";
+    $whOut = fopen('php://output', 'w');
+    if ($whOut !== false) {
+        $n = static fn(?float $v): string => $v === null ? '' : number_format($v, 2, '.', ''); // a missing value stays blank, never 0
+        fputcsv($whOut, Helpers::csvSafeRow(['أمر العمل', 'النوع', 'العقد', 'كود المادة', 'كود المجموعة', 'الوصف', 'الوحدة', 'المصروف', 'المنفّذ', 'المرتجع', 'الصافي', 'الإجراء', 'الكمية المطلوبة', 'المستخدم بالموقع', 'السبب']));
+        foreach ($rows as $r) {
+            fputcsv($whOut, Helpers::csvSafeRow([(string)$r['wo_number'], (string)$r['wo_type'], (string)$r['contract_no'], (string)$r['code'], (string)$r['group'],
+                (string)$r['description'], (string)$r['unit'], $n($r['issued']), $n($r['exec']), $n($r['returned']), $n($r['net']),
+                \MiPro\WarehouseReconciliation::STATUS_LABELS[$r['status']], $r['status'] === 'balanced' ? '' : $n($r['quantity']),
+                $n($r['used_site']), implode(' · ', array_merge($r['reasons'], $r['notes']))]));
+        }
+        fclose($whOut);
+    }
+    exit;
+}
+
 if ($routePath === '/sap/import' && $method === 'POST') {
     Auth::requirePermission('orders.edit'); // review of batch 2: not login only (Auth::PERMISSIONS)
     $requirePostCsrf('/sap');

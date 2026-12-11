@@ -144,8 +144,10 @@ use MiPro\TrenchCalcEngine;
 
             <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
 
+            <?php require dirname(__DIR__) . '/partials/warehouse_recon.php'; // board item 5: المطلوب صرفه / إرجاعه ?>
+
             <details class="sub-card no-print" style="margin-top:0.85rem;">
-                <summary style="cursor:pointer; font-weight:700; color:var(--brand);">إضافة مادة أو مراجعة المقترحات العكسية (<?= Security::e(count($reverseMatSuggestions) + count($returnMatSuggestions)) ?>)</summary>
+                <summary style="cursor:pointer; font-weight:700; color:var(--brand);">إضافة مادة أو مراجعة المقترحات العكسية (<?= Security::e(count($reverseMatSuggestions)) ?>)</summary>
                 <div style="margin-top:0.75rem;">
 
             <?php
@@ -216,29 +218,7 @@ use MiPro\TrenchCalcEngine;
                 </div>
             <?php endif; ?>
 
-            <?php if ($returnMatSuggestions !== []): ?>
-                <div class="sub-card" style="border-right:4px solid #d97706; margin-bottom:1rem;">
-                    <h3 class="card-title" style="margin-bottom:0.35rem; color:#92400e;">مرتجعات مستودع مقترحة (<?= Security::e(count($returnMatSuggestions)) ?>)</h3>
-                    <p class="form-hint" style="margin:0 0 0.65rem;">الكمية المصروفة تفوق المنفذ في بيان الأعمال دون تسجيل مرتجع — راجع سند الإرجاع للمستودع قبل تسليم نموذج 155.</p>
-                    <div class="table-wrap">
-                        <table class="table">
-                            <thead><tr><th>كود المادة</th><th>الوصف</th><th>المصروف</th><th>المنفذ</th><th>المرتجع المقترح</th><th>السبب</th></tr></thead>
-                            <tbody>
-                                <?php foreach ($returnMatSuggestions as $retS): ?>
-                                    <tr>
-                                        <td><span class="code"><?= Security::e(Helpers::formatMaterialCode((string)$retS['material_code'])) ?></span></td>
-                                        <td><?= Security::e(MaterialCatalog::descriptionOf($retS)) ?></td>
-                                        <td class="num"><?= Security::e((string)$retS['disbursed_qty']) ?></td>
-                                        <td class="num"><?= Security::e((string)$retS['executed_qty']) ?></td>
-                                        <td class="num"><strong><?= Security::e((string)$retS['suggested_return_qty']) ?></strong></td>
-                                        <td class="form-hint"><?= Security::e((string)$retS['reason']) ?></td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            <?php endif; ?>
+            <?php /* S-12 «مرتجعات مستودع مقترحة» moved into «موازنة المستودع» (partials/warehouse_recon.php, coordinator 2026-12-11) */ ?>
 
             <form class="sub-card" method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/materials/add')) ?>">
                 <?= Security::csrfField() ?>

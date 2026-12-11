@@ -83,6 +83,7 @@ $reviewBadgeCount = $reviewBadgeCount ?? 0;
                     </a>
                     <?= $navSub('contracts', '/contracts', 'الكتالوج الهندسي الشامل', $activeNav) ?>
                     <?= $navSub('material_links', '/material-links', 'ربط المواد بالبنود', $activeNav) ?>
+                    <?= $navSub('warehouse', '/warehouse', 'موازنة المستودع', $activeNav) ?>
                     <?= $navSub('sap', '/sap', 'صرفيات SAP', $activeNav) ?>
 
                     <?php if (\MiPro\Auth::can('rules.manage')): ?>

@@ -9528,7 +9528,7 @@ $bkNoMiss = \MiPro\MaterialScreenFill::missingSource([$bkMvAfter['8111007'], $bk
 assertTrue($bkMiss === ['08114004', '08121144'] && $bkNoMiss === []
     && ($bkMvEval['D-02D']['severity'] ?? '') === 'error' && ($bkMvEval['D-02D']['title'] ?? '') === \MiPro\MaterialScreenFill::MISSING_DOC_TITLE
     && str_contains((string)$bkMvEval['D-02D']['message'], '08114004')
-    && ($bkGate['صرفية المواد (SAP)']['status'] ?? '') === \MiPro\MaterialScreenFill::MISSING_DOC_TITLE && ($bkGate['صرفية المواد (SAP)']['class'] ?? '') === 'badge-error'
+    && ($bkGate['المواد (موازنة UDS + بيان المستودع)']['status'] ?? '') === \MiPro\MaterialScreenFill::MISSING_DOC_TITLE && ($bkGate['المواد (موازنة UDS + بيان المستودع)']['class'] ?? '') === 'badge-error'
     && RulesEngine::approvalBlockers(array_values($bkMvEval), [], [], null)['rule_errors'] >= 1,
     'BK-2: a material with neither «الفعلية» (UDS) nor «المستخدم بالموقع» (warehouse) is «' . \MiPro\MaterialScreenFill::MISSING_DOC_TITLE . '» — a D-02D blocker (error) and the readiness gate row, never a number; a row with PLANNED or a warehouse ISSUED is not (' . json_encode([$bkMiss, $bkMvEval['D-02D'] ?? null], JSON_UNESCAPED_UNICODE) . ')');
 $bkRevRow = ExcelParserService::mapSapRows([['code', 'description', 'uds_actual', 'site_used', 'documented_returned'], ['8111007', 'CABLE', '7737', '', ''], ['8114004', 'CABLE MV', '300', '280', '']]);
