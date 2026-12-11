@@ -237,6 +237,17 @@
 #   order's totals / status unchanged. Then recalc_all (changed_orders = 0 expected; the «ليه مفيش بنود» card is display
 #   only). GATE money: #4 / #16 / #46 / #74 / #172 / #173 unchanged; GATE scope: no other order moves.
 # @@BATCH-30-END
+# @@BATCH-31-BEGIN
+# Batch 31 (coordinator 2026-12-11, docs\design_A2_C_D_exit_test_2026-12-11.md; branch wip-b31-a2-d-c; measurement
+#   docs\reports\batch31_measure_mi_pro.md): NO migration - the engine only (A2 the package material list per row, D the
+#   table printed under a scanned sketch is the base with V-62 / V-63, C the cable count of a segment from its mark only;
+#   D / C act on a NEW reading only: a new upload / resplit / the employee's re-read - no stored trench row is rewritten).
+#   recalc_all only. Measured on mipro_b31_measure (a read-only mysqldump of live, 22,335 orders / 14,129,557.99):
+#   base 3a974766 and branch both changed_orders = 0; the branch re-evaluates the rules of ONE order, #21772 262003121
+#   (0.00 / 0.00, notes only: its material list now read per row gives 8111006 = 52 m / 8111007 = 186 m as-built, so
+#   V-42 asks for 304010101 / 304010102 on its empty statement). GATE money: #4 / #16 / #46 / #74 / #172 / #173 unchanged,
+#   and #21772 stays 0.00 / 0.00 (the one measured order, notes only); GATE scope: no other order moves.
+# @@BATCH-31-END
 # Batch 7 (owner 2026-12-08), same frame, two steps. Step 2 = migration 028: archive again the two lines «auto prepare»
 #   re-added to order 252065378 / #74 on live 2026-12-08 16:24:52 (owner: «مش أنا — أرشفهم»); GATE money #74
 #   2,577,353.26 / 307,601.85 -> 2,576,651.26 / 307,523.85 (028); #74 follows its money gate in the scope gate.
@@ -307,7 +318,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26', '27', '27b', '28', '29', '30')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26', '27', '27b', '28', '29', '30', '31')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -398,6 +409,9 @@ if ($Batch -eq '26') { $state.steps_source = 'Batch 26 steps (scripts\apply_batc
 if ($Batch -eq '27b') { $state.steps_source = 'Batch 27b steps (scripts\apply_batch.ps1, after batch 27): migration 084 (review M-3 of 22795da4: rule V-23 version 2 - the drawing table «تمديد» source (docs\drawing_symbols_guide_v2:55), blocks only from the order''s one active drawing, a V-23 decision older than v2 does not silence it; rules / rule_versions / decided_by only, no money), recalc_all (changed_orders = 0 expected; #46 stays 5,603.45 / 371.29, #16 700,208.40 / 84,025.00).' }
 # batch 27 (self-contained): its steps line
 if ($Batch -eq '27') { $state.steps_source = 'Batch 27 steps (scripts\apply_batch.ps1): migration 082 (the owner''s guide v2 p3 check 1, surface split: order #46 262027502 ONLY - the drawing table of doc #6 أسفلت 32 + صبة 3 = 35 = the marks, so the asphalt row stays 32 m and a CONC row 3 m is added (earth excavation + 301010308 + 306020009, no milling, no asphalt reinstatement); the engine re-syncs #46 (changed lines archived); rules V-60 / V-61 / S-14 registered; #46 5,292.80 / 338.56 -> 5,603.45 / 371.29; refuses a locked #46, another PDF or a table that is not 32 / 3 / 1), recalc_all (changed_orders = 0 expected; rules re-evaluated: V-60 on #173).' }
+# @@BATCH-31-BEGIN (steps source)
+if ($Batch -eq '31') { $state.steps_source = 'Batch 31 steps (scripts\apply_batch.ps1): no migration (coordinator 2026-12-11, docs/design_A2_C_D_exit_test_2026-12-11.md): the engine only - A2 the package material list accepted per row, D the excavation / extension table under a scanned sketch is the base (V-62 blocks above the guide v2 tolerance, V-63 unread cells), C the cable count of a segment from its mark only (new readings only); recalc_all (changed_orders = 0 measured on a copy of live, docs/reports/batch31_measure_mi_pro.md; the rules of #21772 262003121 only - V-42 304010101 / 304010102, notes, 0.00 / 0.00).' }
+# @@BATCH-31-END
 # @@BATCH-30-BEGIN (steps source)
 if ($Batch -eq '30') { $state.steps_source = 'Batch 30 steps (scripts\apply_batch.ps1): migration 087 (schema only: the section kinds of a bundle PDF in wo_documents.doc_type, parse_status split, parent_doc_id / page_from / page_to / kind_confidence / kind_why - no document split, no data row changed; its gates: wo_documents rows and every order unchanged), recalc_all (changed_orders = 0 expected).' }
 # @@BATCH-30-END
@@ -597,6 +611,13 @@ try {
             @{ name = 'migration 081'; file = 'database\migrations\081_order4_submitted_statement.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
+    } elseif ($Batch -eq '31') {
+        # @@BATCH-31-BEGIN (steps): batch 31 = no migration; recalc_all only (measured: no order moves; the rules of #21772
+        # change - notes only; money gates #4 / #16 / #46 / #74 / #172 / #173 + #21772 at 0.00 / 0.00, scope gate on every other order)
+        $steps = @(
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+        # @@BATCH-31-END
     } elseif ($Batch -eq '30') {
         # @@BATCH-30-BEGIN (steps): 087 (schema only; idempotent; takes the confirm - ApplyGuard) -> recalc_all (no order moves)
         $steps = @(
@@ -835,6 +856,13 @@ try {
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
             @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }
+        elseif ($Batch -eq '31') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-31 (money gates; measured on mipro_b31_measure)
+            @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
+            @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
+            @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
+            @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
+            @{ id = 21772; wo = '262003121'; totals = '0.00 / 0.00'; changedBy = ''; then = '' }) }  # the one measured order: rules only (V-42), no money
         elseif ($Batch -eq '30') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-30 (money gates; after batch 29)
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
             @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },

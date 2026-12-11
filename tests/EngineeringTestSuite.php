@@ -14401,6 +14401,21 @@ assertTrue(substr_count($b31rOcrSrc, "[\$py, '-I', '-B', \$script") === 2 && str
     && !str_contains(\MiPro\Helpers::plain($b31rV48), 'ADR') && !str_contains(\MiPro\Helpers::plain($b31rV48), 'مستند #')
     && !str_contains((string)file_get_contents($root . '/src/RulesEngine.php'), 'بس (ADR-154)'),
     'B31-R-L1..L4: -I -B + timeout on both extract_pdf calls; tessdata dir per language; NOTE for the scanned sketch; the unread row names the file, not «مستند #id»; V-48 keeps ADR-154 / the ids for «تفاصيل فنية» only (' . json_encode($b31rPml['unread'], JSON_UNESCAPED_UNICODE) . ')');
+// R-M3: apply_batch -Batch 31 = recalc_all only (no migration) with the money gates #4 / #16 / #46 / #74 / #172 / #173 and
+// #21772 at 0.00 / 0.00 (the one order the measurement on a copy of live moved: rules only) — docs/reports/batch31_measure_mi_pro.md
+$b31rAb = str_replace("\r\n", "\n", (string)file_get_contents($root . '/scripts/apply_batch.ps1'));
+$b31rAbSteps = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'31\'\) \{(.*?)\} elseif \(\$Batch -eq \'30\'\).*$/s', '$1', $b31rAb);
+$b31rAbGates = (string)preg_replace('/^.*?elseif \(\$Batch -eq \'31\'\) \{ @\((.*?)\) \}\s*#[^\n]*\n\s*elseif \(\$Batch -eq \'30\'\).*$/s', '$1', $b31rAb);
+preg_match_all('/id = (\d+); wo = \'(\d+)\'; totals = \'([\d.]+ \/ [\d.]+)\'/', $b31rAbGates, $b31rGm, PREG_SET_ORDER);
+$b31rGates = [];
+foreach ($b31rGm as $g) {
+    $b31rGates[(int)$g[1]] = $g[3];
+}
+assertTrue(str_contains($b31rAb, "'29', '30', '31')]") && substr_count($b31rAbSteps, "file = '") === 1 && str_contains($b31rAbSteps, "scripts\\recalc_all.php") && !str_contains($b31rAbSteps, 'migrations')
+    && $b31rGates === [4 => '6173404.77 / 739076.25', 16 => '700208.40 / 84025.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
+        172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '0.00 / 0.00']
+    && is_file($root . '/docs/reports/batch31_measure_mi_pro.md'),
+    'B31-R-M3: apply_batch -Batch 31 = recalc_all only; money gates #4 / #16 / #46 / #74 / #172 / #173 + #21772 0.00 / 0.00 (' . json_encode($b31rGates) . ')');
 // @@SUITE-B31-R-END
 echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
 echo "=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
