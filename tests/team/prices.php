@@ -159,10 +159,11 @@ foreach ($pairs as $i => $p) {
         && $p['with']['2021'] === $e['with_codes']['2021'] && $p['with']['2026'] === $e['with_codes']['2026'],
         "T2: pair {$p['item']} = its evidence (status, annex row, partner codes per edition)");
     check(($p['with']['2026'] !== []) === in_array('2026', $e['editions'], true), "T2: pair {$p['item']} 2026 partners iff the 2026 edition applies");
-    check($e['status'] !== 'owner' || str_contains((string)$e['owner_question'], 'O53'), "T2: owner pair {$p['item']} states the conflicting source");
+    check($e['status'] !== 'review' || (str_contains((string)$e['owner_question'], 'O53') && str_contains((string)($e['decision'] ?? ''), '262012833')), "T2: review pair {$p['item']} states both sources and the L-21 decision");
 }
-$owners = array_values(array_map(static fn(array $p): string => $p['item'], array_filter($pairs, static fn(array $p): bool => $p['status'] === 'owner')));
-check($owners === ['306020001', '306020002'], 'T2: exactly 306020001 / 306020002 (× 301010308) wait for the owner');
+$owners = array_values(array_map(static fn(array $p): string => $p['item'], array_filter($pairs, static fn(array $p): bool => $p['status'] === 'review')));
+check($owners === ['306020001', '306020002'], 'T2: exactly 306020001 / 306020002 (× 301010308) are an info check (L-21)');
+check(!in_array('owner', array_column($pairs, 'status'), true), 'T2: no annex pair waits for the owner (L-21 settled 2026-12-11)');
 $annexFile = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_الملحق التفصيلي لشرح بنود العقد الموحد.xlsx';
 if (is_file($annexFile)) {
     check(hash_file('sha256', $annexFile) === $ev['_meta']['sources']['annex_2021']['sha256'], 'T2: the official annex file is the one the evidence was built from');
@@ -180,7 +181,7 @@ if (is_file($annexFile)) {
 }
 $cf = static fn(array $codes, int $y): array => CatalogRepository::annexExclusionConflicts($codes, $y);
 check($cf(['306020004', '301010308'], 2026) === [['item' => '306020004', 'with' => ['301010308'], 'status' => 'applies', 'annex_row' => 468]], 'T2: 306020004 × 301010308 applies (2026)');
-check(($cf(['0306020002', '301010308'], 2021)[0]['status'] ?? '') === 'owner', 'T2: 306020002 × 301010308 = owner (leading zero dropped)');
+check(($cf(['0306020002', '301010308'], 2021)[0]['status'] ?? '') === 'review', 'T2: 306020002 × 301010308 = review (leading zero dropped)');
 check(count($cf(['401000008', '501010001'], 2021)) === 1 && $cf(['401000008', '501010001'], 2026) === [], 'T2: 401000008 × 501 = 2021 only (2026 401000008 is a generator)');
 check($cf(['305010401', '501010009', '501010013'], 2026) === [] && count($cf(['305010401', '501010009', '501010001'], 2026)) === 1, 'T2: 2026 501 replacement items are not «new installation»');
 check($cf(['401000004', '401000002'], 2021) !== [] && $cf(['401000004', '401000002'], 2026) === [], 'T2: 401000004 × 401000001/2 = 2021 only');

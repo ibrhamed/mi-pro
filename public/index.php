@@ -391,7 +391,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     // an order whose BOQ has no line says why, with the tab that fixes it (BoqPreparationService::whyEmpty; [] otherwise)
     $whyEmptyOf = static fn(bool $noop): array => $noop && in_array($actionKey, BoqPreparationService::WHY_EMPTY_ACTIONS, true)
         ? $prepService->whyEmpty($orderId) : [];
-    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
+    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null, array $notes = [], string $choice = '') use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
         $renderPage('orders/change_preview', [
             'pageTitle'   => 'معاينة قبل التنفيذ',
             'order'       => $woRepo->findById($orderId),
@@ -405,6 +405,8 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
             'back'        => $back,
             'error'       => $error,
             'whyEmpty'    => $whyEmpty ?? $whyEmptyOf($tok === null),
+            'previewNotes' => $notes, // batch 32 (G1): rows the run leaves as they are («اتعدّل يدوي، ما اتغيرش»)
+            'previewChoice' => $choice, // batch 32 re-review LOW-1: «اختار استبدال / مسار جديد» — its own line, not a kept row
         ], 'orders');
         exit;
     };
@@ -434,7 +436,9 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
                     'by_code' => array_slice($pv['diff']['by_code'], 0, 20), 'totals' => $pv['diff']['totals']]], JSON_UNESCAPED_UNICODE);
             exit;
         }
-        $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null, $whyEmpty);
+        $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null, $whyEmpty,
+            is_array($pv['result'] ?? null) ? array_map('strval', (array)($pv['result']['preview_notes'] ?? [])) : [],
+            is_array($pv['result'] ?? null) ? (string)($pv['result']['trench_needs_choice'] ?? '') : '');
     }
     try {
         $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
@@ -733,6 +737,54 @@ if ($routePath === '/sap' && $method === 'GET') {
         'search'    => $q,
         'hubStats'  => (new \MiPro\ContractsHubRepository($pdo))->stats(),
     ], 'sap');
+    exit;
+}
+
+// موازنة المستودع لكل الأوامر (board item 5, 2026-12-11): المطلوب صرفه / إرجاعه في جدول واحد — read-only
+$warehouseFilter = static function (array $rows): array {
+    $q = trim((string)($_GET['q'] ?? ''));
+    $type = trim((string)($_GET['type'] ?? ''));
+    $status = trim((string)($_GET['status'] ?? ''));
+    if (!isset(\MiPro\WarehouseReconciliation::STATUS_LABELS[$status])) {
+        $status = '';
+    }
+    $rows = array_values(array_filter($rows, static function (array $r) use ($q, $type, $status): bool {
+        if ($q !== '' && !str_contains((string)$r['wo_number'], $q) && (ltrim($q, '0') === '' || !str_contains(ltrim((string)$r['code'], '0'), ltrim($q, '0')))
+            && !str_contains((string)$r['group'], $q) && mb_stripos((string)$r['description'], $q) === false) {
+            return false;
+        }
+        return ($type === '' || (string)$r['wo_type'] === $type) && ($status === '' || $r['status'] === $status);
+    }));
+    return [$rows, ['q' => $q, 'type' => $type, 'status' => $status]];
+};
+
+if ($routePath === '/warehouse' && $method === 'GET') {
+    $all = \MiPro\WarehouseReconciliation::portfolio($pdo);
+    [$rows, $filters] = $warehouseFilter($all);
+    $renderPage('warehouse/index', [
+        'pageTitle' => 'موازنة المستودع',
+        'rows'      => $rows,
+        'counts'    => \MiPro\WarehouseReconciliation::counts($rows),
+        'types'     => array_values(array_unique(array_map(static fn(array $r): string => (string)$r['wo_type'], $all))),
+        'orders'    => count(array_unique(array_column($all, 'order_id'))),
+        'filters'   => $filters,
+    ], 'warehouse');
+    exit;
+}
+
+if ($routePath === '/warehouse/export' && $method === 'GET') {
+    [$rows] = $warehouseFilter(\MiPro\WarehouseReconciliation::portfolio($pdo));
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="mi-pro-warehouse-' . date('Ymd-His') . '.csv"');
+    echo "\xEF\xBB\xBF";
+    $whOut = fopen('php://output', 'w');
+    if ($whOut !== false) {
+        // review LOW-7: the rows (each through Helpers::csvSafeRow) built and tested in one place
+        foreach (\MiPro\WarehouseReconciliation::exportCsvRows($rows) as $csvRow) {
+            fputcsv($whOut, $csvRow);
+        }
+        fclose($whOut);
+    }
     exit;
 }
 
@@ -1725,6 +1777,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     }
     if (!empty($res['trench_duplicates_skipped'])) {
         $metaSuffix .= ' · تم تجاهل ' . (int)$res['trench_duplicates_skipped'] . ' صف حفرية مكرر من نفس الكروكي';
+    }
+    if (!empty($res['trench_replaced'])) { // batch 32 (G1): the old auto rows archived for the sketch section's new reading
+        $metaSuffix .= ' · اتأرشف ' . (int)$res['trench_replaced'] . ' صف حفر آلي من قراءة قديمة للكروكي واتبدل بقراءته الجديدة'
+            . (!empty($res['trench_kept_edited']) ? ' (ما اتغيرش: ' . implode('، ', (array)$res['trench_kept_edited']) . ')' : '');
+    }
+    if (!empty($res['trench_needs_choice'])) { // batch 32 review HIGH-1: the employee chooses, nothing replaced
+        $metaSuffix .= ' · ' . (string)$res['trench_needs_choice'];
     }
     if (!empty($res['smart_skipped_rejected'])) {
         $metaSuffix .= ' · ما رجعتش بنود شلتها قبل كده: ' . implode('، ', $res['smart_skipped_rejected']);

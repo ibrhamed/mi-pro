@@ -654,6 +654,11 @@ final class Helpers
     /** The title the employee sees for a finding (RULE_PLAIN first, else the stored title made plain; never empty). */
     public static function ruleTitle(string $code, ?string $title): string
     {
+        // batch 32 (G3): a stored title that is already a plain «ناقص:» line (S1-DRAWING with a sketch on the order) is shown
+        // as it is — RULE_PLAIN's generic line would say «ارفع المخطط» while the sketch is there
+        if (isset(self::RULE_PLAIN[$code]) && str_starts_with(trim((string)$title), 'ناقص:')) {
+            return trim((string)$title);
+        }
         $mapped = self::RULE_PLAIN[$code][0] ?? null;
         return $mapped ?? self::plain($title, 'تنبيه محتاج مراجعة');
     }

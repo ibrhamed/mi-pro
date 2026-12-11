@@ -371,8 +371,9 @@ final class CalculationEngine
             return [
                 'stage'        => '١. الاستلام والمرفقات',
                 // RN-027 بند 1: نموذج حساب الكميات مخرج النظام — ما بيتطلبش من المستخدم
-                'title'        => 'ارفع مستندات أمر العمل (الكروكي / صرفية SAP)',
-                'description'  => 'لم تُرفق مستندات بعد؛ رفع الكروكي وصرفية SAP يتيح الاستخراج الآلي ورفع نسبة الجاهزية.',
+                // batch 32 (G2): SAP is optional (board item 5) — the sources asked for are the sketch, the UDS balance and the warehouse statement
+                'title'        => 'ارفع مستندات أمر العمل (الكروكي / موازنة المواد / بيان المستودع)',
+                'description'  => 'لم تُرفق مستندات بعد؛ رفع الكروكي وموازنة مواد UDS وبيان المستودع يتيح الاستخراج الآلي ورفع نسبة الجاهزية. صرفية SAP اختيارية لما تيجي.',
                 'action_label' => 'رفع المستندات',
                 'action_url'   => Helpers::url('/orders/' . $id . '?tab=documents'),
                 'tone'         => 'warning',

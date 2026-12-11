@@ -209,9 +209,12 @@ final class CatalogRepository
      * The 20 «do not use with» pairs of the official 2021 annex («2021_الملحق التفصيلي لشرح بنود العقد الموحد.xlsx», sheet
      * «الملف الشامل», column H; the row is annex_row), resolved per edition by the source hierarchy (team prices task 2,
      * evidence and hierarchy: database/data/annex_exclusion_pairs_2026-12-09.json): 2021 always; 2026 only when the item and
-     * every code the sentence names keep their number and description in «المقارنة» (ADR-223). status «owner» = another
-     * official source (the quantity model, O53) combines the pair, so the hierarchy does not settle it: not applied —
-     * listed for the owner. A finding is a review warning («خطر خصم»), never a block and never a changed figure.
+     * every code the sentence names keep their number and description in «المقارنة» (ADR-223). status «review» (L-21,
+     * settled 2026-12-11 from the sources): the quantity model (O53) combines the pair, 4 approved statements carry both
+     * (252062016, 262005827, 262008615, 262012833) and the owner's engines read the annex sentence as «the tile area must
+     * not also sit in the 301010308 basis» (HORUS Laravel CompanionItemNotes, HORUS ADR-223 advisory) ⇒ the pair is allowed;
+     * the engine names it as a check (info), no «خطر خصم», no readiness weight. A finding is never a block and never a
+     * changed figure.
      */
     public const ANNEX_EXCLUSION_PAIRS = [
         ['item' => '305010401', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 424],
@@ -224,8 +227,8 @@ final class CatalogRepository
         ['item' => '305010502', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 428],
         ['item' => '305020503', 'with' => ['2021' => self::ANNEX_501_2021, '2026' => self::ANNEX_501_2026], 'status' => 'applies', 'annex_row' => 456],
         ['item' => '504020001', 'with' => ['2021' => self::ANNEX_50401, '2026' => self::ANNEX_50401], 'status' => 'applies', 'annex_row' => 761],
-        ['item' => '306020001', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'owner', 'annex_row' => 465],
-        ['item' => '306020002', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'owner', 'annex_row' => 466],
+        ['item' => '306020001', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'review', 'annex_row' => 465],
+        ['item' => '306020002', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'review', 'annex_row' => 466],
         ['item' => '306020004', 'with' => ['2021' => ['301010308'], '2026' => ['301010308']], 'status' => 'applies', 'annex_row' => 468],
         ['item' => '601000003', 'with' => ['2021' => ['601000001'], '2026' => ['601000001']], 'status' => 'applies', 'annex_row' => 808],
         ['item' => '601000004', 'with' => ['2021' => ['601000001'], '2026' => ['601000001']], 'status' => 'applies', 'annex_row' => 809],
@@ -238,8 +241,8 @@ final class CatalogRepository
 
     /**
      * The annex pairs present together among an order's BOQ codes for its price-list year (2021 = the 2021 codes, else
-     * 2026): item + the partner codes found + status («applies» → the engine's review warning V-59; «owner» → listed as
-     * waiting for the owner, never applied) + the annex row. Codes are compared as 9 digits (leading zeros dropped).
+     * 2026): item + the partner codes found + status («applies» → the engine's review warning V-59; «review» → an info
+     * check that the tile area is not also in the 301010308 basis) + the annex row. Codes are compared as 9 digits (leading zeros dropped).
      *
      * @param list<string> $codes
      * @return list<array{item:string, with:list<string>, status:string, annex_row:int}>

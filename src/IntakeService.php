@@ -566,12 +566,34 @@ final class IntakeService
             if ($own) {
                 $this->pdo->commit();
             }
+            // batch 32 (G1): the new sketch section's reading is a slice of the bundle's stored text — read before batch 31
+            // it has no table block and the two OCR engines glued; it is read again from its own cut file
+            if ($res['ok'] && $res['children'] !== [] && $this->rereadSketchSections($orderId, $res['children'], $userId, $actorRole)) {
+                $res['message'] .= ' وقسم الكروكي اتقرا تاني من ملفه (الجدول المطبوع وكل قراءة لوحدها).';
+            }
             return $res;
         } catch (Throwable $e) {
             if ($own && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Batch 32 (G1) + review LOW-3: the stale sketch sections read again from their own files AFTER the split / the kind
+     * change is committed — a failing re-read (Python, OCR, the disk) never reports the split / the kind as failed: the
+     * old reading stays, the error is logged (as BoqPreparationService::parsePendingDocuments), the next prepare tries again.
+     *
+     * @param list<int> $docIds
+     */
+    private function rereadSketchSections(int $orderId, array $docIds, ?int $userId, string $actorRole): bool
+    {
+        try {
+            return $this->ocrService->rereadStaleSketchSections($orderId, $this->docRepo, $docIds, $userId, $actorRole) !== [];
+        } catch (Throwable $e) {
+            error_log('[MI PRO] sketch section re-read after split / kind #' . $orderId . ': ' . $e->getMessage());
+            return false;
         }
     }
 
@@ -620,7 +642,12 @@ final class IntakeService
             }
             throw $e;
         }
-        return ['ok' => true, 'message' => 'اتغير نوع القسم لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».'];
+        $msg = 'اتغير نوع القسم لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».';
+        // batch 32 (G1): a section made «كروكي» whose reading is a stale bundle slice is read again from its own file
+        if ($newType === 'sketch' && $this->rereadSketchSections($orderId, [$docId], $userId, $actorRole)) {
+            $msg .= ' واتقرا تاني من ملفه (الجدول المطبوع وكل قراءة لوحدها).';
+        }
+        return ['ok' => true, 'message' => $msg];
     }
 
     /**

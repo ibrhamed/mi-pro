@@ -214,6 +214,13 @@ final class BoqPreparationService
                 $this->docRepo->updateParseStatus((int)$doc['id'], 'failed', $e->getMessage());
             }
         }
+        // batch 32 (G1): a sketch section whose reading is a stale slice of a bundle read before batch 31 (no table block,
+        // the two OCR engines glued) is read again from its own cut file before the build (OcrService::sketchReadingStale)
+        try {
+            $parsedDocs += count($this->ocrService->rereadStaleSketchSections($workOrderId, $this->docRepo));
+        } catch (Throwable $e) {
+            error_log('[MI PRO] sketch section re-read #' . $workOrderId . ': ' . $e->getMessage()); // the old reading stays
+        }
         return $parsedDocs;
     }
 
@@ -452,6 +459,24 @@ final class BoqPreparationService
                 $trenchRows = $this->trenchCalc->listTrenchRows($workOrderId);
             }
         }
+        // batch 32 (G1): a sketch section read again from its own file replaces the auto rows of its OLD reading (the
+        // employee's rows stay and are listed «اتعدّل يدوي، ما اتغيرش»); inside the preview, archived never deleted
+        $trenchReplaced = 0;
+        $trenchKept = [];
+        $trenchChoice = '';
+        if ($trenchRows !== [] && $ocrResults !== []) {
+            $re = $this->replaceStaleAutoRows($workOrderId, $ocrResults, $orderRow, $userId);
+            $trenchReplaced = $re['archived'];
+            $trenchKept = $re['kept'];
+            $trenchChoice = $re['choice'];
+            $ocrTrenchesAdded += $re['added'];
+            if ($re['implausible'] !== []) {
+                $ocrTrenchesImplausible = $re['implausible'];
+            }
+            if ($re['added'] > 0 || $re['archived'] > 0) {
+                $trenchRows = $this->trenchCalc->listTrenchRows($workOrderId);
+            }
+        }
 
         $trenchRes = $this->trenchCalc->calculateAndSyncBoq($workOrderId, $userId);
         $qtyRes    = $this->excelParser->syncQtyCalcToBoq($workOrderId, $userId);
@@ -516,6 +541,12 @@ final class BoqPreparationService
             'drawing_items'  => $drawingApplied,
             'smart_staged'   => $smartStaged,
             'smart_skipped_rejected' => $smartRejected,
+            'trench_replaced' => $trenchReplaced,   // batch 32 (G1): old auto rows archived for the new sketch reading
+            'trench_kept_edited' => $trenchKept,    // the employee's rows left as they are («اتعدّل يدوي، ما اتغيرش») + archived surfaces held back (LOW-2)
+            // review HIGH-1: rows that are not this drawing's own old reading → nothing replaced, the employee chooses
+            'trench_needs_choice' => $trenchChoice,
+            // re-review LOW-1: only the rows left as they are — the «choose» line is trench_needs_choice, its own line
+            'preview_notes'  => $trenchReplaced > 0 ? $trenchKept : [],
             'score'          => $eval['score'],
             'errors'         => $eval['errors'],
         ];
@@ -531,6 +562,76 @@ final class BoqPreparationService
         );
 
         return $summary;
+    }
+
+    /**
+     * Batch 32 (G1): the auto trench rows of an OLD sketch reading replaced from the reading of a sketch section read again
+     * from its own file (OcrService::SECTION_REREAD_NOTE) — the rows TrenchCalcEngine::autoRowsToReplace names, through
+     * addExtractedRows(MOVE_REPLACE_AUTO) (archived, never deleted; refused with nothing archived when a length is rejected
+     * or no row is left). The rows the employee owns stay; the new reading adds no row of their surface. Nothing happens
+     * when no section was re-read, when the order has a row typed by hand / of another drawing, or when the new rows are
+     * already there.
+     *
+     * @param array<int, array<string, mixed>> $ocrResults OcrService::listByOrder
+     * @param array<string, mixed> $orderRow
+     * Review HIGH-1 (coordinator decision 2026-12-10, docs/reports/batch27_guide_v2.md:151): when the order has rows that
+     * are not this drawing's own old reading (typed by hand, untagged, of another package / a deleted document, a route
+     * row), nothing is replaced — `choice` = the line that sends the employee to the existing choice screen.
+     *
+     * @return array{added:int, archived:int, kept:list<string>, implausible:list<string>, choice:string}
+     */
+    /** Review HIGH-1: the sketch section was read again but the order's rows are not all its own old reading. */
+    public const REREAD_CHOICE_NOTE = 'قسم الكروكي اتقرا تاني من ملفه، بس أطواله ما اتنقلتش لجدول الحفر لوحدها: على الأمر صفوف حفر مش من نفس المخطط (من غير مصدر، أو من مستند تاني، أو مسار، أو يدوي). من تبويب المستندات اضغط «نقل أطوال الكروكي إلى جدول الحفريات» واختار «استبدال» أو «إضافة مسار جديد».';
+
+    private function replaceStaleAutoRows(int $workOrderId, array $ocrResults, array $orderRow, int $userId): array
+    {
+        $none = ['added' => 0, 'archived' => 0, 'kept' => [], 'implausible' => [], 'choice' => ''];
+        if (!DocumentRepository::splitReady($this->pdo)) {
+            return $none;
+        }
+        $st = $this->pdo->prepare("SELECT id, original_name FROM wo_documents WHERE work_order_id = :wo AND deleted_at IS NULL AND parent_doc_id IS NOT NULL
+            AND doc_type = 'sketch' AND parse_summary LIKE :note ORDER BY id DESC");
+        $st->execute([':wo' => $workOrderId, ':note' => '%' . OcrService::SECTION_REREAD_NOTE . '%']);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $sec) {
+            $secId = (int)$sec['id'];
+            $ocrRow = null;
+            foreach ($ocrResults as $o) {
+                if ((int)($o['document_id'] ?? 0) === $secId) {
+                    $ocrRow = $o;
+                    break;
+                }
+            }
+            if ($ocrRow === null) {
+                continue;
+            }
+            $plan = $this->trenchCalc->autoRowsToReplace($workOrderId, $secId, (string)($ocrRow['created_at'] ?? ''));
+            if ($plan['already_moved']) {   // re-review M-1: the employee chose already (or it was replaced) — no line again
+                continue;
+            }
+            if ($plan['blocked'] !== null && $plan['blocked'] !== 'already_new') {
+                return ['choice' => self::REREAD_CHOICE_NOTE] + $none;
+            }
+            if ($plan['blocked'] !== null || $plan['replace'] === []) {
+                continue;
+            }
+            $readerResult = $orderRow !== [] ? (new DrawingReader($this->docRepo, dirname(__DIR__)))->latest($orderRow) : null;
+            $sugg = OcrService::trenchRowsFromOcr($ocrRow, (string)($orderRow['wo_type'] ?? ''), 0, OcrService::readerLengthTable($readerResult, $secId), true);
+            $rows = array_values(array_filter($sugg['rows'], static fn(array $r): bool
+                => preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($r['notes'] ?? ''), $m) !== 1 || !in_array($m[1], $plan['kept_surfaces'], true)));
+            if ($rows === []) {
+                continue;
+            }
+            $ext = $this->trenchCalc->addExtractedRows($workOrderId, $rows, $secId, TrenchCalcEngine::MOVE_REPLACE_AUTO, '', $userId,
+                (string)$sec['original_name'], '', $plan['replace']);
+            if ($ext['refused'] !== null || $ext['needs_choice'] !== null) {
+                return ['implausible' => $ext['implausible']] + $none;
+            }
+            return ['added' => $ext['added'], 'archived' => $ext['archived'], 'implausible' => $ext['implausible'],
+                // re-review LOW-2: a surface the employee archived is named too, never silently missing
+                'kept' => array_merge(array_map([TrenchCalcEngine::class, 'keptRowLine'], $plan['kept']),
+                    array_map([TrenchCalcEngine::class, 'archivedSurfaceLine'], $plan['archived_surfaces']))] + $none;
+        }
+        return $none;
     }
 
     /**
