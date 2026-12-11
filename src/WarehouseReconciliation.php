@@ -175,6 +175,20 @@ final class WarehouseReconciliation
     }
 
     /**
+     * S-12 «مرتجع مقترح» (SmartSuggestionEngine::buildReturnMaterialSuggestions) merged here (coordinator 2026-12-11,
+     * «التوحيد بدل التكديس»): with a warehouse statement on the order the reconciliation is the only source of a return,
+     * so the estimate is dropped; without one it is shown inside the same section as «تقدير مبدئي (مفيش بيان مستودع)».
+     *
+     * @param list<array<string, mixed>> $s12    buildReturnMaterialSuggestions() rows
+     * @param list<array<string, mixed>> $ocrRows the order's OCR rows
+     * @return list<array<string, mixed>>
+     */
+    public static function returnEstimates(array $s12, array $ocrRows): array
+    {
+        return self::statementByCode($ocrRows) === null ? array_values($s12) : [];
+    }
+
+    /**
      * @param list<array<string, mixed>> $rows forOrder()
      * @return array<string, int> count per status (STATUS_LABELS keys)
      */
