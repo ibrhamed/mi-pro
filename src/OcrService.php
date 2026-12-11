@@ -836,7 +836,8 @@ final class OcrService
                 $ok = $c['status'] === 'ok' && ($prev === null || $prev['status'] === 'ok');
                 $sum = static fn(?float $a, ?float $b): ?float => $a === null || $b === null ? null : $a + $b;
                 $cables[$size] = $prev === null ? $c : ['value' => $ok ? $sum($prev['value'], $c['value']) : null, 'status' => $ok ? 'ok' : 'unclear',
-                    'extra' => $sum($prev['extra'], $c['extra']), 'trench' => $sum($prev['trench'], $c['trench']), 'total' => $sum($prev['total'], $c['total'])];
+                    'extra' => $sum($prev['extra'], $c['extra']), 'trench' => $sum($prev['trench'], $c['trench']), 'total' => $sum($prev['total'], $c['total']),
+                    'computed' => $ok ? ($prev['computed'] ?? $c['computed'] ?? null) : null];
             }
         }
         return ['source' => 'scan', 'page' => $tables[0]['page'], 'excavation' => $exc, 'cables' => $cables,
@@ -905,10 +906,14 @@ final class OcrService
                 }
             } elseif ($c[0] === 'ABEXT' && count($c) === 6) {
                 [, $size, $extra, $trench, $total, $state] = $c;
-                $ok = $state === 'ok' && is_numeric($total);
+                // batch 34 (G5 §6.1): «calc-<cell>» = the reader computed that one cell from the other two (extra + trench =
+                // total) and a reading of the cell itself gave the same number — the size is adopted, the cell is «محسوبة»
+                $computed = preg_match('/^calc-(extra|trench|total)$/', $state, $cm) === 1 ? $cm[1] : null;
+                $ok = ($state === 'ok' && is_numeric($total)) || ($computed !== null && is_numeric($extra) && is_numeric($trench) && is_numeric($total)
+                    && abs((float)$extra + (float)$trench - (float)$total) < 0.05);
                 $cables[$size] = ['value' => $ok ? (float)$total : null, 'status' => $ok ? 'ok' : 'unclear',
                     'extra' => is_numeric($extra) ? (float)$extra : null, 'trench' => is_numeric($trench) ? (float)$trench : null,
-                    'total' => is_numeric($total) ? (float)$total : null];
+                    'total' => is_numeric($total) ? (float)$total : null, 'computed' => $ok ? $computed : null];
                 if (!$ok) {
                     $warnings[] = 'جدول التمديد تحت الكروكي: مقاس ' . $size . ' (الإضافي + داخل الحفر ≠ الإجمالي أو خانة مش واضحة) — سايبينه فاضي، أدخله';
                 }

@@ -1610,8 +1610,10 @@ final class RulesEngine
         }
         foreach (DrawingCompare::CABLE_TABLE_MAP as [, , $sizes, $code]) {
             $sum = null;
+            $computed = false;
             foreach ($sizes as $size) {
                 $cell = $lengthTable['cables'][$size] ?? null;
+                $computed = $computed || (is_array($cell) && !empty($cell['computed'])); // batch 34: a cell the scanned reader computed
                 if (!is_array($cell) || ($cell['status'] ?? '') === 'blank') {
                     continue;
                 }
@@ -1631,7 +1633,7 @@ final class RulesEngine
             $out['rows'][] = ['code' => $code, 'table' => $sum, 'boq' => $boq, 'status' => $ev['status'], 'severity' => $severity, 'diff_pct' => $ev['diff_pct'],
                 'downgraded' => $severity !== $ev['severity']];
             $line = "{$code} (" . Helpers::formatMeters($boq) . 'م في المقايسة مقابل جدول المخطط «تمديد ' . implode(' + ', $sizes) . '» ' . Helpers::formatMeters($sum)
-                . 'م — فرق ' . number_format($ev['diff_pct'] * 100, 2) . "% — {$ev['status']})";
+                . 'م' . ($computed ? ' (فيه خانة محسوبة من الخانتين التانيين)' : '') . ' — فرق ' . number_format($ev['diff_pct'] * 100, 2) . "% — {$ev['status']})";
             // review M-B of 01c16c1c: over the tolerance but not from the order's one drawing = its own warning (outside, to be
             // reviewed), never under «ضمن السماح، المعتمد: الجدول» (guide :55: above 3 % the table is not adopted)
             if ($severity !== $ev['severity']) {

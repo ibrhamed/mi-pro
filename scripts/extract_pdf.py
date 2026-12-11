@@ -834,19 +834,26 @@ def matlist_grid_page(page) -> str:
             pass
 
 
-def asbuilt_table_block(image) -> str:
+def asbuilt_table_block(image, page=None) -> str:
     """Batch 31 (D): the excavation / extension table printed under a SCANNED sketch, as its cell block
     (scripts/asbuilt_table.py, ported from the owner's mq-whsource ingest_asbuilt.read_table), or "" when the page has no
     such grid. `image` = a PNG path or a PIL image (rendered at 200 dpi, the reference's «≥200 dpi»). A vector page is never
-    read here: its text is exact and the drawing reader reads its table (the vector path is unchanged)."""
+    read here: its text is exact and the drawing reader reads its table (the vector path is unchanged).
+    Batch 34 (G5 §6.1): `page` = the PDF page, rendered again at asbuilt_table.HIRES_DPI only when the first reading left a
+    تمديد cell empty (read_table_2pass)."""
     try:
         from PIL import Image
         here = os.path.dirname(os.path.abspath(__file__))
         if here not in sys.path:
             sys.path.insert(0, here)  # run with -I (no script folder on the path)
-        from asbuilt_table import table_block
+        from asbuilt_table import table_block, HIRES_DPI
         im = Image.open(image) if isinstance(image, str) else image
-        return table_block(im)
+
+        def hires():
+            pix = page.get_pixmap(dpi=HIRES_DPI, colorspace=fitz.csGRAY)
+            return Image.frombytes("L", (pix.width, pix.height), pix.samples)
+
+        return table_block(im, hires if page is not None else None)
     except Exception:
         return ""
 
@@ -920,7 +927,7 @@ def main() -> None:
                     try:
                         from PIL import Image
                         pix = page.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
-                        ab = asbuilt_table_block(Image.frombytes("L", (pix.width, pix.height), pix.samples))
+                        ab = asbuilt_table_block(Image.frombytes("L", (pix.width, pix.height), pix.samples), page)
                     except Exception:
                         ab = ""
                     if ab:
@@ -945,7 +952,7 @@ def main() -> None:
                             if m:
                                 o_txt = o_txt + "\n" + m
                         if o_txt:
-                            ab = asbuilt_table_block(tmp_png)
+                            ab = asbuilt_table_block(tmp_png, page)
                             if ab:
                                 o_txt = o_txt + "\n" + ab
                         if o_txt:
