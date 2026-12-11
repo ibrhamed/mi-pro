@@ -131,7 +131,9 @@ final class OcrService
     public function rereadStaleSketchSections(int $workOrderId, DocumentRepository $docRepo, ?array $onlyDocIds = null, ?int $userId = null,
         string $actorRole = 'system', ?\Closure $reader = null): array
     {
-        if (!DocumentRepository::splitReady($this->pdo)) {
+        // review LOW-4: never on a locked order (approved, a version in wo_versions, a certificate / invoice / collection —
+        // WorkOrderRepository::lockedOrder, the one test): its readings stay as they were delivered
+        if (!DocumentRepository::splitReady($this->pdo) || WorkOrderRepository::lockedOrder($this->pdo, $workOrderId)) {
             return [];
         }
         $st = $this->pdo->prepare("SELECT * FROM wo_documents WHERE work_order_id = :wo AND deleted_at IS NULL AND parent_doc_id IS NOT NULL AND doc_type = 'sketch' ORDER BY id");

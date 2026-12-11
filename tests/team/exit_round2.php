@@ -159,6 +159,17 @@ try {
     check($boomThrows && $kr['ok'] === true && !str_contains((string)$kr['message'], 'اتقرا تاني') && (int)$ocr->latestForDocument($wo, $sec)['id'] === $oldId,
         'LOW3-1 the re-read throws (precondition) yet «حدّد النوع» → كروكي reports ok, the old reading stays');
     $pdo->exec('ROLLBACK TO SAVEPOINT l3');
+    // review LOW-4: no re-read on a locked order (approved / a version / a certificate)
+    $pdo->exec('SAVEPOINT l4');
+    $pdo->exec("UPDATE work_orders SET status = 'approved' WHERE id = {$wo}");
+    $lockedCalls = 0;
+    $countReader = static function (array $doc, string $path) use (&$lockedCalls, $newText): array {
+        $lockedCalls++;
+        return ['engine' => 'scanned-winrt-ar+tesseract', 'text' => $newText, 'confidence' => 84, 'warning' => ''];
+    };
+    check($ocr->rereadStaleSketchSections($wo, $docRepo, null, $uid, 'admin', $countReader) === [] && $lockedCalls === 0,
+        'LOW4-1 a locked (approved) order: its sketch section is not read again');
+    $pdo->exec('ROLLBACK TO SAVEPOINT l4');
 
     // round 1 rows: the old reading's auto rows, tagged with the bundle (now split) — AS 111.4, NG 4 — and one auto T row
     // the employee edited on the frame (kept)
