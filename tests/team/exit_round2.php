@@ -115,6 +115,14 @@ try {
     check(OcrService::sketchReadingStale($secRow, $ocr->latestForDocument($wo, $sec)), 'G1-3 the section\'s bundle slice (scanned, no table, glued) is stale');
     check(!OcrService::sketchReadingStale($secRow, ['engine' => 'manual-verified', 'extracted_text' => $oldText]), 'G1-3b a reading verified by hand is never stale');
     check(!OcrService::sketchReadingStale(['parent_doc_id' => null, 'doc_type' => 'sketch'] + $secRow, $ocr->latestForDocument($wo, $sec)), 'G1-3c an uploaded sketch (not a section) is not re-read');
+    // review M-1: a re-read that is not the batch-31 reader's (pdftotext only: no «(OCR:», no engine line / table) is dropped
+    $oldId = (int)$ocr->latestForDocument($wo, $sec)['id'];
+    $weak = static fn(array $doc, string $path): array => ['engine' => 'pdftotext', 'text' => "--- PAGE 1 ---\n25.5AS\n", 'confidence' => 90, 'warning' => ''];
+    check($ocr->rereadStaleSketchSections($wo, $docRepo, null, $uid, 'admin', $weak) === [] && (int)$ocr->latestForDocument($wo, $sec)['id'] === $oldId
+        && !str_contains((string)$docRepo->findById($wo, $sec)['parse_summary'], OcrService::SECTION_REREAD_NOTE),
+        'M1-1 a pdftotext-only re-read keeps the old reading and writes no «اتقرا تاني من ملف القسم» marker');
+    check(!OcrService::sectionRereadUsable("--- PAGE 1 (OCR:tesseract) ---\n25.5AS\n") && OcrService::sectionRereadUsable($newText),
+        'M1-2 an OCR page alone is not enough; the engine line or the table block is required');
 
     // round 1 rows: the old reading's auto rows, tagged with the bundle (now split) — AS 111.4, NG 4 — and one auto T row
     // the employee edited on the frame (kept)

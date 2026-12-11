@@ -148,7 +148,10 @@ final class OcrService
                 continue;
             }
             $read = $reader !== null ? $reader($doc, $path) : $this->readDocument($doc, $path);
-            if (trim((string)($read['text'] ?? '')) === '') {
+            // review M-1: only a reading of the batch-31 reader is taken — an OCR page («(OCR:») with the second engine on its
+            // own line or the table printed under the sketch; anything else (a pdftotext-only text, an empty or failed
+            // read) keeps the old reading and writes no SECTION_REREAD_NOTE (the next prepare may try again)
+            if (!self::sectionRereadUsable((string)($read['text'] ?? ''))) {
                 continue;
             }
             $this->saveResult($workOrderId, $docId, (string)$read['engine'], (string)$read['text'], (int)$read['confidence']);
@@ -164,6 +167,12 @@ final class OcrService
             $done[] = $docId;
         }
         return $done;
+    }
+
+    /** Review M-1: a re-read of a sketch section is kept only when it carries the batch-31 reader's marks. */
+    public static function sectionRereadUsable(string $text): bool
+    {
+        return str_contains($text, '(OCR:') && (str_contains($text, self::OCR_ENGINE_SEPARATOR) || str_contains($text, self::SCANNED_TABLE_HEADER));
     }
 
     /**
