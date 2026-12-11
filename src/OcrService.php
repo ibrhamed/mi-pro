@@ -2173,7 +2173,8 @@ final class OcrService
         if ($py === null) {
             return '';
         }
-        $decoded = json_decode(trim($this->runCli([$py, $script, '--warehouse-grid', $filePath])), true);
+        // review L1 (batch 31): -I / -B and a total timeout, as DrawingReader::runReader
+        $decoded = json_decode(trim($this->runCli([$py, '-I', '-B', $script, '--warehouse-grid', $filePath], self::WAREHOUSE_GRID_TIMEOUT_SECONDS)), true);
         return is_array($decoded) && !empty($decoded['ok']) ? trim((string)($decoded['text'] ?? '')) : '';
     }
 
@@ -2961,7 +2962,7 @@ final class OcrService
         if ($py === null) {
             return null;
         }
-        $raw = $this->runCli([$py, $script, $filePath]);
+        $raw = $this->runCli([$py, '-I', '-B', $script, $filePath], self::EXTRACT_TIMEOUT_SECONDS); // review L1: as DrawingReader::runReader
         $decoded = json_decode(trim($raw), true);
         if (!is_array($decoded) || empty($decoded['ok'])) {
             return null;
@@ -3043,10 +3044,50 @@ final class OcrService
     /**
      * @param array<int, string> $args
      */
-    private function runCli(array $args): string
+    /** Review L1 (batch 31): the total time scripts/extract_pdf.py may take on one document (every page OCR'd by two engines). */
+    private const EXTRACT_TIMEOUT_SECONDS = 600.0;
+    /** Review L1 (batch 31): the total time of extract_pdf.py --warehouse-grid on one document. */
+    private const WAREHOUSE_GRID_TIMEOUT_SECONDS = 180.0;
+
+    /**
+     * Runs a command (argument array, no shell) and returns its stdout. $timeout (seconds, review L1 of batch 31) = a total
+     * limit as DrawingReader::runReader: stdout goes to a temp file (no pipe to fill), the process is polled and terminated
+     * at the deadline, and a timed-out run returns '' (the caller's «nothing read» path). null = waits, as before.
+     *
+     * @param list<string> $args
+     */
+    private function runCli(array $args, ?float $timeout = null): string
     {
         if (!function_exists('proc_open')) {
             return '';
+        }
+        if ($timeout !== null) {
+            $out = tempnam(sys_get_temp_dir(), 'mipro_ocr');
+            if ($out === false) {
+                return '';
+            }
+            try {
+                $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+                $proc = @proc_open($args, [0 => ['pipe', 'r'], 1 => ['file', $out, 'w'], 2 => ['file', $null, 'w']], $pipes);
+                if (!is_resource($proc)) {
+                    return '';
+                }
+                fclose($pipes[0]);
+                $deadline = microtime(true) + $timeout;
+                while (($status = proc_get_status($proc))['running'] && microtime(true) < $deadline) {
+                    usleep(100000);
+                }
+                if ($status['running']) {
+                    proc_terminate($proc);
+                    proc_close($proc);
+                    error_log('extract_pdf timed out after ' . $timeout . ' s on ' . basename((string)end($args)));
+                    return '';
+                }
+                proc_close($proc);
+                return (string)file_get_contents($out);
+            } finally {
+                @unlink($out);
+            }
         }
 
         $descriptors = [

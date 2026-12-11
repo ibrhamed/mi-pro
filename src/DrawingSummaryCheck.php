@@ -23,9 +23,11 @@ final class DrawingSummaryCheck
      * conflict: HORUS (DrawingSummaryTableCheck, which this class ports) reads the table as a cross-check only; the guide v2
      * is the owner's newer document — it governs. This screen (a vector drawing's summary table) still only shows the
      * comparison and writes nothing; the table as the base of the trench rows is OcrService::suggestTrenchRows (scanned
-     * sketch) and the batch-27 split (vector drawing).
+     * sketch) and the batch-27 split (vector drawing). Review L3: the NOTE says the three grades are those of the SCANNED
+     * sketch's table (RulesEngine V-62); a vector drawing's table splits its surfaces only when it matches the marks within
+     * 0.5 m (the batch-27 rule, unchanged).
      */
-    public const NOTE = 'جدول الحفرية والتمديد تحت المخطط هو الأساس لو موجود (دليل المالك v2)، وعلامات الرسم للمقارنة: فرق لحد 0.5 م مطابق، ولحد 2% (الكابل 3%) المعتمد الجدول، وأكتر من كده «راجع» ومحتاج قرار.';
+    public const NOTE = 'جدول الحفرية والتمديد تحت المخطط هو الأساس لو موجود (دليل المالك v2)، وعلامات الرسم للمقارنة. في الكروكي الممسوح: فرق لحد 0.5 م مطابق، ولحد 2% (الكابل 3%) المعتمد الجدول، وأكتر من كده «راجع» ومحتاج قرار. في المخطط الرقمي الجدول بيقسّم الأطوال لما يطابق العلامات في حدود 0.5 م.';
 
     /** HORUS SourceDrawingLayout::inside (tolerance 0.12 pt). */
     public static function inside(array $point, array $box, float $tolerance = .12): bool

@@ -14387,6 +14387,20 @@ $b31rOcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
 assertTrue(count($b31rL6) === 2 && $b31rL6[0]['length'] === 12.5 && $b31rL6[0]['lv'] === 3 && $b31rL6[0]['mv'] === 0 && $b31rL6[1]['lv'] === null && $b31rL6[1]['mv'] === null
     && substr_count($b31rOcrSrc, '(CONC|AS|NG|CP|T|I)\\b/i') === 1 && substr_count($b31rOcrSrc, 'self::SEGMENT_LABEL_RE') === 2,
     'B31-R-L6: «12.5» / «AS 3-300LT» over two lines = one 12.5 AS segment with 3 LV; «8.0NG» then «2-500» on the next line = no mark; one shared label regex (' . json_encode($b31rL6, JSON_UNESCAPED_UNICODE) . ')');
+// R-L1..L4: extract_pdf runs with -I -B and a total timeout (as DrawingReader::runReader); --tessdata-dir only when it holds
+// every language of the call; the NOTE names the scanned sketch's grades; ADR-154 and «مستند #id» only in «تفاصيل فنية»
+$b31rOcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
+$b31rAbt = (string)file_get_contents($root . '/scripts/asbuilt_table.py');
+$b31rPml = \MiPro\PackageMaterialList::fromOcrResults([['id' => 1, 'document_id' => 77, 'original_name' => 'pkg.pdf', 'extracted_text' => "--- PAGE 4 (OCR:winrt-ar+tesseract) ---\nMaterial List\n" . \MiPro\PackageMaterialList::GRID_HEADER
+    . "\nMLGRID|1|8111006|1010101006|M|30|52|-22\nMLGRID|2|8111007|1010101007|M|182|?|-4\n"]]);
+$b31rV48 = 'المنفذ من «قائمة المواد» في الحزمة بس. x [ADR-154 · مستند #77]';
+assertTrue(substr_count($b31rOcrSrc, "[\$py, '-I', '-B', \$script") === 2 && str_contains($b31rOcrSrc, 'self::EXTRACT_TIMEOUT_SECONDS') && str_contains($b31rOcrSrc, 'proc_terminate($proc)')
+    && str_contains($b31rAbt, 'all(os.path.isfile(os.path.join(td, f"{lg}.traineddata")) for lg in lang.split("+")')
+    && str_contains(\MiPro\DrawingSummaryCheck::NOTE, 'في الكروكي الممسوح')
+    && ($b31rPml['unread']['8111007']['where'] ?? '') === '«pkg.pdf» ص4 مسلسل 2' && (int)$b31rPml['unread']['8111007']['doc'] === 77
+    && !str_contains(\MiPro\Helpers::plain($b31rV48), 'ADR') && !str_contains(\MiPro\Helpers::plain($b31rV48), 'مستند #')
+    && !str_contains((string)file_get_contents($root . '/src/RulesEngine.php'), 'بس (ADR-154)'),
+    'B31-R-L1..L4: -I -B + timeout on both extract_pdf calls; tessdata dir per language; NOTE for the scanned sketch; the unread row names the file, not «مستند #id»; V-48 keeps ADR-154 / the ids for «تفاصيل فنية» only (' . json_encode($b31rPml['unread'], JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B31-R-END
 echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
 echo "=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

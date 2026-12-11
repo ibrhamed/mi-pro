@@ -1015,14 +1015,18 @@ final class RulesEngine
         $asbUnread = $asb['unread'] ?? [];
         $unreadText = $asbUnread === [] ? '' : 'خانة «المنفذ» ما اتقراتش في قائمة مواد الحزمة، فبند المادة ما اتحسبش لحد ما تدخل المنفذ (غير مقروء: أدخله): '
             . implode(' · ', array_slice($asbUnread, 0, 6)) . (count($asbUnread) > 6 ? '…' : '') . '.';
+        // review L4 (batch 31): the source (ADR-154) and the documents' ids go to «تفاصيل فنية» — a trailing bracket
+        // Helpers::plain strips for the employee (the finding's technical details keep the original message)
+        $asbDocs = array_values(array_unique(array_filter(array_map(static fn(array $u): int => (int)($u['doc'] ?? 0), $asbList['unread'] ?? []))));
+        $asbTech = ' [ADR-154' . ($asbDocs !== [] ? ' · مستند #' . implode('، #', $asbDocs) : '') . ']';
         if ($asb['missing'] !== [] && !isset($decidedRules['V-48'])) {
             $addFinding('V-48', 'warning', $asb['found'] ? 'مادة بتتحاسب في بند كابل / طقم ومنفذها مش في قائمة مواد الحزمة' : 'مصدر المنفذ (قائمة مواد الحزمة) مش موجود',
-                ($asb['found'] ? 'المنفذ من «قائمة المواد» في الحزمة بس (ADR-154)، والمادة دي مش فيها، فبندها ما اتحسبش: '
+                ($asb['found'] ? 'المنفذ من «قائمة المواد» في الحزمة بس، والمادة دي مش فيها، فبندها ما اتحسبش: '
                     : 'مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: ')
                 . implode(' · ', array_slice($asb['missing'], 0, 6)) . (count($asb['missing']) > 6 ? '…' : '')
-                . '. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.' . ($unreadText !== '' ? ' ' . $unreadText : ''), 2);
+                . '. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.' . ($unreadText !== '' ? ' ' . $unreadText : '') . $asbTech, 2);
         } elseif ($asbUnread !== [] && !isset($decidedRules['V-48'])) {
-            $addFinding('V-48', 'warning', 'منفذ مادة في قائمة مواد الحزمة غير مقروء: أدخله', 'المنفذ من «قائمة المواد» في الحزمة بس (ADR-154). ' . $unreadText, 2);
+            $addFinding('V-48', 'warning', 'منفذ مادة في قائمة مواد الحزمة غير مقروء: أدخله', 'المنفذ من «قائمة المواد» في الحزمة بس. ' . $unreadText . $asbTech, 2);
         }
         if ($asb['unplanned'] !== [] && !isset($decidedRules['V-49'])) {
             $addFinding('V-49', 'warning', 'كابل غير مخطط: بند تمديده ما بيتحسبش (ADR-020)',

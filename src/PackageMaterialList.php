@@ -226,12 +226,14 @@ final class PackageMaterialList
             foreach ($parsed['unreadable'] as $p) {
                 $unreadable[] = ($doc > 0 ? 'مستند #' . $doc . ' ' : '') . 'ص' . $p;
             }
+            // review L4 (batch 31): the employee's labels name the file, never «مستند #id» (the id stays in `doc`)
+            $file = trim((string)($o['original_name'] ?? '')) !== '' ? '«' . trim((string)$o['original_name']) . '» ' : '';
             foreach ($parsed['partial'] as $p) {
-                $partial[] = ($doc > 0 ? 'مستند #' . $doc . ' ' : '') . 'ص' . $p;
+                $partial[] = $file . 'ص' . $p;
             }
             foreach ($parsed['unread'] as $r) {
                 $unread[$r['norm']] ??= ['code' => $r['code'], 'page' => $r['page'], 'doc' => $doc, 'why' => $r['why'],
-                    'where' => ($doc > 0 ? 'مستند #' . $doc . ' ' : '') . 'ص' . $r['page'] . ($r['sn'] !== null ? ' مسلسل ' . $r['sn'] : '')];
+                    'where' => $file . 'ص' . $r['page'] . ($r['sn'] !== null ? ' مسلسل ' . $r['sn'] : '')];
             }
             foreach ($parsed['rows'] as $r) {
                 $norm = $r['norm'];

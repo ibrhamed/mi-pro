@@ -87,7 +87,9 @@ def _ocr(cell: Image.Image, lang: str = "eng", extra: str = "") -> str:
         c.save(path)
         args = [tess, path, "stdout", "--psm", "7", "-l", lang]
         td = _tessdata()
-        if td:
+        # review L2 (batch 31): the dir only when it holds EVERY language of this call (an «eng» call keeps Tesseract's own
+        # tessdata when the chosen dir has no eng.traineddata)
+        if td and all(os.path.isfile(os.path.join(td, f"{lg}.traineddata")) for lg in lang.split("+") if lg):
             args[1:1] = ["--tessdata-dir", td]
         for part in extra.split():
             args.append(part)
