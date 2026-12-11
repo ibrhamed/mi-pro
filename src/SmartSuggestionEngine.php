@@ -458,8 +458,9 @@ final class SmartSuggestionEngine
 
     /**
      * The distribution-cabinet kinds an order's materials name (material code => description), by the one classifier
-     * isFiberPillar (a cabinet = «PILLAR» / «كابين» in the description, as in the S-01 pillar branch). The quantity plays
-     * no part: a listed cabinet whose «المنفذ» was not read still tells its kind.
+     * isFiberPillar (a cabinet = «PILLAR» / «كابين» in the description, as in the S-01 pillar branch). The caller passes
+     * only rows with a quantity (a read 0 = not issued / not executed names no cabinet — batch 33 review LOW) plus, whatever
+     * their quantity, the listed rows whose «المنفذ» was not read (they still tell their kind).
      *
      * @param array<string, string> $descByCode
      * @return array{steel: list<string>, fiber: list<string>} material codes (no leading zeros) of each kind
@@ -1723,6 +1724,7 @@ final class SmartSuggestionEngine
         $matLinkRepo = new MaterialLinkRepository($this->pdo);
         $rmuNet = 0.0; // ground-equipment earthing: one quantity for the whole order, added after the loop
         $txNet = 0.0;
+        $pillarDescs = []; // batch 33 (S-04): material => description of every row with a quantity (net / as-built > 0)
 
         foreach ($allMats as $mc => $m) {
             $mcStr = (string)$mc;
@@ -1742,6 +1744,8 @@ final class SmartSuggestionEngine
             if ($net <= 0) {
                 continue;
             }
+            // batch 33 review LOW: a row whose read quantity is 0 (not issued / not executed) names no cabinet for S-04
+            $pillarDescs[$normCode] = $desc !== '' ? $desc : strtoupper($this->catalogDescription($normCode));
             if (str_contains($desc, '15KV') || str_contains($desc, '13.8') || $normCode === '8114004' || $normCode === '8113005') {
                 if (str_contains($desc, '500') || $normCode === '8114004') {
                     $detectedMvSizes['500'] = true;
@@ -2227,14 +2231,10 @@ final class SmartSuggestionEngine
             }
         }
         // batch 33 (S-04 steel / fibreglass, coordinator 2026-12-11 from the sources): the cabinet kinds the order's own
-        // materials name (its rows, the package list rows, a listed row whose «المنفذ» was not read) by the one classifier
-        // isFiberPillar — a historical cabinet item of the other kind is swapped for its counterpart (historicalPillarCode)
-        $pillarDescs = [];
-        foreach ($allMats as $pmc => $pm) {
-            $pNorm = ltrim((string)$pmc, '0');
-            $pDesc = strtoupper(trim((string)($pm['description'] ?? '')));
-            $pillarDescs[$pNorm] = $pDesc !== '' ? $pDesc : strtoupper($this->catalogDescription($pNorm));
-        }
+        // materials name (its rows and the package list rows with a quantity — collected in the S-01 loop above, a read 0
+        // does not count — and, whatever their quantity, a listed row whose «المنفذ» was not read or is in conflict) by the
+        // one classifier isFiberPillar — a historical cabinet item of the other kind is swapped for its counterpart
+        // (historicalPillarCode)
         if ($asbuiltList['found']) {
             foreach (array_merge(array_keys($asbuiltList['unread']), array_keys($asbuiltList['conflicts'])) as $pNorm) {
                 $pNorm = ltrim((string)$pNorm, '0');

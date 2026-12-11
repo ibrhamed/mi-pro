@@ -10,6 +10,7 @@ declare(strict_types=1);
  *  S1 pure: pillarKinds / historicalPillarCode (2021 + 2026 pairs, both kinds / none = unchanged)
  *  S2 the #21772 exit-test page (its «المنفذ» of 8312027 unread) → S-04 card 309010101, never 309010102, tier C, not staged
  *  S3 the same page with the fibreglass 8312001 instead → S-04 card 309010102
+ *  S5 (review LOW) a cabinet row whose «المنفذ» is read as 0 names no cabinet → S-04 keeps the historical 309010102
  * Read only (buildSuggestions on the order row of #21772; nothing is written). Needs a mipro_test_* copy of mipro_golden.
  * Usage: MIPRO_DB_NAME=mipro_test_b33 php tests/team/b33_s04.php
  */
@@ -75,15 +76,15 @@ $grid = static function (array $lines): string {
     return "--- PAGE 4 (OCR:winrt-ar+tesseract) ---\nMaterial List garbled\n" . PackageMaterialList::GRID_HEADER . "\n"
         . implode("\n", array_map(static fn(array $c): string => 'MLGRID|' . implode('|', $c), $lines)) . "\n";
 };
-$page = static fn(string $pillar): array => [['?', '8020201', '1050401003', 'EA', '1', '?', '0'], ['2', '8111006', '1010101006', 'M', '30', '52', '-22'],
+$page = static fn(string $pillar, string $actual = '?'): array => [['?', '8020201', '1050401003', 'EA', '1', '?', '0'], ['2', '8111006', '1010101006', 'M', '30', '52', '-22'],
     ['3', '8111007', '1010101007', 'M', '182', '186', '-4'], ['4', '8111101', '1040101001', 'M', '10', '5', '5'],
     ['5', '8121010', '1010301003', 'KIT', '2', '2', '0'], ['6', '8122012', '1050301012', 'EA', '0', '3', '-3'],
     ['7', '8202030', '1050301003', 'EA', '2', '2', '0'], ['8', '8202054', '1040202002', 'EA', '2', '2', '0'],
-    ['9', '8202098', '1049901001', 'EA', '2', '2', '0'], ['10', $pillar, '1010401001', 'EA', '1', '?', '0'],
+    ['9', '8202098', '1049901001', 'EA', '2', '2', '0'], ['10', $pillar, '1010401001', 'EA', '1', $actual, $actual === '?' ? '0' : (string)(1 - (int)$actual)],
     ['?', '8372001', '1019907001', 'EA', '3', '1', '2']];
 $eng = new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo), new AuditLogger($pdo));
-$s04 = static function (string $pillar) use ($eng, $order, $grid, $page): array {
-    $ocr = [['id' => 1, 'document_id' => 177, 'extracted_text' => $grid($page($pillar))]];
+$s04 = static function (string $pillar, string $actual = '?') use ($eng, $order, $grid, $page): array {
+    $ocr = [['id' => 1, 'document_id' => 177, 'extracted_text' => $grid($page($pillar, $actual))]];
     $cards = $eng->buildSuggestions($order, [], [], [], [], $ocr);
     $out = [];
     foreach ($cards as $c) {
@@ -102,6 +103,9 @@ $check(isset($st['309010101']) && !isset($st['309010102']) && $st['309010101']['
 [$fi, $fiStaged] = $s04('8312001');
 $check(isset($fi['309010102']) && !isset($fi['309010101']) && $fi['309010102']['src'] === 'S-04' && !in_array('309010102', $fiStaged, true),
     'S3 the same page with the fibreglass 8312001: S-04 keeps 309010102 (' . json_encode($fi, JSON_UNESCAPED_UNICODE) . ')');
+[$z] = $s04('8312027', '0');
+$check(isset($z['309010102']) && !isset($z['309010101']) && !str_contains($z['309010102']['reason'], 'نوع الكبينة'),
+    'S5 (review LOW) 8312027 read with «المنفذ» 0 (planned 1, balance 1): no cabinet on the order → S-04 keeps the historical 309010102 unswapped (' . json_encode($z, JSON_UNESCAPED_UNICODE) . ')');
 $sum1 = (string)$pdo->query('SELECT CONCAT(contractor_total, "/", consultant_total, "/", status) FROM work_orders WHERE id = 21772')->fetchColumn();
 $check($sum0 === $sum1, "S4 nothing written: #21772 {$sum0} = {$sum1}");
 
