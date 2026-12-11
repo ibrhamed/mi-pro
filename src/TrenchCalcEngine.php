@@ -1645,6 +1645,13 @@ final class TrenchCalcEngine
         $ours = static fn(?int $doc): bool => $doc !== null && ($doc === $sectionDocId || ($parentId !== null && $doc === $parentId));
         $surfOf = static fn(string $notes): string => preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', $notes, $sm) === 1 ? $sm[1] : '';
         $tagOf = static fn(string $notes): ?int => preg_match('/\[sketch:doc(\d+)#/u', $notes, $tm) === 1 ? (int)$tm[1] : null;
+        foreach ($this->userArchivedRows($workOrderId) as $a) {
+            $notes = (string)($a['notes'] ?? '');
+            if ($ours($tagOf($notes)) && ($surf = $surfOf($notes)) !== '') {
+                $out['archived_surfaces'][$surf] = $surf;
+                $out['kept_surfaces'][$surf] = $surf;
+            }
+        }
         $edited = $this->userEditedFields($workOrderId);
         foreach ($this->listTrenchRows($workOrderId) as $r) {
             $id = (int)$r['id'];
@@ -1668,7 +1675,11 @@ final class TrenchCalcEngine
                 $out['blocked'] ??= 'other_drawing';
                 continue;
             }
-            if (self::isCalcExcluded($r) || isset($edited[$id])) {
+            if (self::isCalcExcluded($r)) {
+                $out['kept'][] = $r;   // listed «مستبعد من الحساب»; its surface still gets the new row (M-2a)
+                continue;
+            }
+            if (isset($edited[$id])) {
                 $out['kept'][] = $r;
                 if ($surf !== '') {
                     $out['kept_surfaces'][$surf] = $surf;
@@ -1689,13 +1700,48 @@ final class TrenchCalcEngine
     /** The marker routeNoted() writes in a «إضافة مسار جديد» row's note (batch 27b M-A). */
     public const ROUTE_NOTE_MARK = ' — مسار: ';
 
+    /** Batch 32 review M-2a: the title of a kept row the employee left out of the calculation. */
+    public const KEPT_EXCLUDED_LABEL = 'مستبعد من الحساب';
+
+    /**
+     * Batch 32 review M-2b: the trench rows the employee archived by hand (the row's «أرشف» — audit data.row_archived on
+     * wo_trench_rows, as HorusReviewImporter::userArchivedSegments reads its own), each as it was (row_json).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function userArchivedRows(int $workOrderId): array
+    {
+        $st = $this->pdo->prepare("SELECT after_json FROM audit_events WHERE work_order_id = :wo AND event_type = 'data.row_archived'");
+        $st->execute([':wo' => $workOrderId]);
+        $ids = [];
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $json) {
+            $a = json_decode((string)$json, true);
+            if (is_array($a) && (string)($a['table'] ?? '') === 'wo_trench_rows' && (int)($a['original_id'] ?? 0) > 0) {
+                $ids[(int)$a['original_id']] = true;
+            }
+        }
+        if ($ids === []) {
+            return [];
+        }
+        $q = $this->pdo->prepare('SELECT row_json FROM wo_trench_rows_archive WHERE work_order_id = :wo AND original_id IN (' . implode(',', array_keys($ids)) . ')');
+        $q->execute([':wo' => $workOrderId]);
+        $out = [];
+        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $json) {
+            $r = json_decode((string)$json, true);
+            if (is_array($r)) {
+                $out[] = $r;
+            }
+        }
+        return $out;
+    }
+
     /** Batch 32 (G1): one kept row as the preview lists it — «AS 12.5 م: اتعدّل يدوي، ما اتغيرش». */
     public static function keptRowLine(array $row): string
     {
         $surf = preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($row['notes'] ?? ''), $sm) === 1 ? $sm[1] . ' ' : '';
         $layer = trim((string)($row['street_layer'] ?? ''));
         return trim($surf . ($layer !== '' ? $layer . ' ' : '') . self::fmtLength((float)($row['length_m'] ?? 0)) . ' م') . ': '
-            . self::KEPT_EDITED_LABEL;
+            . (self::isCalcExcluded($row) ? self::KEPT_EXCLUDED_LABEL : self::KEPT_EDITED_LABEL);
     }
 
     private static function fmtLength(float $v): string

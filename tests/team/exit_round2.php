@@ -268,6 +268,50 @@ try {
     check($got === ['AS' => [60.2], 'NG' => [4.0], 'T' => [3.0]], 'H1-9 … and brings the new reading: AS 60.2 / T 3 / NG 4 (' . json_encode($got) . ')');
     $pdo->exec('ROLLBACK TO SAVEPOINT h1');
 
+    // review M-2: (a) a row of this drawing the employee left out of the calculation stays («مستبعد من الحساب») but does
+    // not hold its surface back — the new reading adds that surface; (b) a surface whose auto row the employee archived by
+    // hand never comes back (as HorusReviewImporter::userArchivedSegments)
+    $surfLens = static function () use ($trench, $wo): array {
+        $g = [];
+        foreach ($trench->listTrenchRows($wo) as $r) {
+            if (preg_match('/\((AS|NG|T)\)/', (string)$r['notes'], $m) === 1) {
+                $g[$m[1]][] = round((float)$r['length_m'], 2) . ((int)($r['calc_excluded'] ?? 0) === 1 ? 'x' : '');
+            }
+        }
+        ksort($g);
+        return $g;
+    };
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $xAs = $autoRow('إسفلتي رئيسي / فرعي', 111.4, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) ' . TrenchCalcEngine::sourceTag($bundle, 1, 'AS'));
+    $xNg = $autoRow('ترابي', 9.0, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (NG) ' . TrenchCalcEngine::sourceTag($bundle, 2, 'NG'));
+    $pdo->exec("UPDATE wo_trench_rows SET calc_excluded = 1 WHERE id = {$xNg}");
+    $p = $trench->autoRowsToReplace($wo, $sec, $freshAt);
+    check($p['blocked'] === null && $p['replace'] === [$xAs] && !in_array('NG', $p['kept_surfaces'], true) && count($p['kept']) === 1
+        && str_contains(TrenchCalcEngine::keptRowLine($p['kept'][0]), TrenchCalcEngine::KEPT_EXCLUDED_LABEL),
+        'M2-1 an excluded row is kept, titled «مستبعد من الحساب», and does not hold its surface (NG) back');
+    $rb = $prep->buildBoq($wo, $uid, 'admin', 0);
+    $g = $surfLens();
+    check((int)$rb['trench_replaced'] === 1 && ($g['NG'] ?? []) === ['9x', '4'] && ($g['AS'] ?? []) === ['60.2']
+        && in_array(TrenchCalcEngine::keptRowLine($p['kept'][0]), (array)$rb['preview_notes'], true),
+        'M2-2 the build adds the new NG 4 beside the excluded NG 9 (listed in the preview), AS 111.4 → 60.2 (' . json_encode($g) . ')');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $aAs = $autoRow('إسفلتي رئيسي / فرعي', 111.4, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) ' . TrenchCalcEngine::sourceTag($bundle, 1, 'AS'));
+    $aNg = $autoRow('ترابي', 9.0, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (NG) ' . TrenchCalcEngine::sourceTag($bundle, 2, 'NG'));
+    // the employee's «أرشف» on the AS row (public/index.php: archiveTrenchRow + audit data.row_archived)
+    $trench->archiveTrenchRow($wo, $aAs, 'الموظف: مش حفر أسفلت', $uid);
+    $audit->log($wo, 'data.row_archived', $uid, 'admin', null, ['table' => 'wo_trench_rows', 'archived_to' => 'wo_trench_rows_archive', 'original_id' => $aAs], 'الموظف: مش حفر أسفلت');
+    $p = $trench->autoRowsToReplace($wo, $sec, $freshAt);
+    check($p['blocked'] === null && $p['replace'] === [$aNg] && $p['archived_surfaces'] === ['AS'] && in_array('AS', $p['kept_surfaces'], true),
+        'M2-3 a surface whose auto row the employee archived is held back (archived_surfaces AS)');
+    $prep->buildBoq($wo, $uid, 'admin', 0);
+    $g = $surfLens();
+    check(!isset($g['AS']) && ($g['NG'] ?? []) === ['4'] && ($g['T'] ?? []) === ['3'], 'M2-4 the build never brings the archived AS back; NG 9 → 4, T 3 added (' . json_encode($g) . ')');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
     // G2: the order has a sketch, no SAP file and no material row — SAP is never «missing before 155», only information
     $ev = (new RulesEngine($pdo))->evaluate($wo);
     $codes = array_column($ev['items'], 'rule_code');
