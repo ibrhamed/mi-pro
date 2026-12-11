@@ -341,6 +341,16 @@ try {
     ksort($got);
     check($got === ['AS' => [60.2], 'NG' => [4.0], 'T' => [3.0]], 'H1-9 … and brings the new reading: AS 60.2 / T 3 / NG 4 (' . json_encode($got) . ')');
     $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+    // review LOW-9: a CP row moved to the frame is tagged «:CP», as autoRowsToReplace / keptRowLine read it (never «:X»)
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $cpRow = $moveRows[0];
+    $cpRow['notes'] = preg_replace('/\((AS|NG|T)\)/', '(CP)', (string)$cpRow['notes'], 1);
+    $cpRes = $trench->addExtractedRows($wo, [$cpRow], $sec, null, '', $uid, 'cp.pdf', 'اختبار');
+    $cpNotes = implode(' ', array_column($trench->listTrenchRows($wo), 'notes'));
+    check((int)$cpRes['added'] === 1 && str_contains($cpNotes, TrenchCalcEngine::sourceTag($sec, 1, 'CP')) && !str_contains($cpNotes, ':X]'),
+        'LOW9-1 a CP row gets the tag ' . TrenchCalcEngine::sourceTag($sec, 1, 'CP'));
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
 
     // review M-2: (a) a row of this drawing the employee left out of the calculation stays («مستبعد من الحساب») but does
     // not hold its surface back — the new reading adds that surface; (b) a surface whose auto row the employee archived by

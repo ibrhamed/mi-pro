@@ -1562,7 +1562,8 @@ final class TrenchCalcEngine
             $pull = $this->cablePullTotals($workOrderId);
             $plan = [];
             foreach (array_values($rows) as $i => $row) {
-                $surface = preg_match('/\((AS|NG|T|I|CER|CONC)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
+                // review LOW-9: CP too — the same surface set as autoRowsToReplace / keptRowLine (a CP row was tagged «:X»)
+                $surface = preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($row['notes'] ?? ''), $sm) ? $sm[1] : 'X';
                 $tag = self::sourceTag($docId, $i + 1, $surface);
                 if (isset($existingKeys[$tag])) {
                     $out['duplicates']++;
