@@ -427,6 +427,18 @@ final class SmartSuggestionEngine
     }
 
     /**
+     * Batch 33 review LOW: THE test of a distribution-cabinet (mini-pillar) material — «PILLAR» / «كابين» in the description
+     * (upper-case) — used by S-01 (the pillar branch), S-04 (pillarKinds) and the site questions Q-08 / Q-08B. With a
+     * material code, a FIBER_PILLAR_CODES code counts too (S-04 passes it: a listed 8312001 row with no description; S-01 /
+     * Q-08 do not, as before). V-42 (RulesEngine) keeps its own «^PILLAR,» prefix — not the same set (see the batch 33 report).
+     */
+    public static function isPillarMaterial(string $descUpper, string $materialCode = ''): bool
+    {
+        return str_contains($descUpper, 'PILLAR') || str_contains($descUpper, 'كابين')
+            || ($materialCode !== '' && in_array(ltrim(trim($materialCode), '0'), self::FIBER_PILLAR_CODES, true));
+    }
+
+    /**
      * A distribution cabinet (mini-pillar) material description (upper-case) of the fiberglass type — base item
      * 307010102 (2021: 308010102) instead of the steel 307010101 (2021: 308010101). Shared by the suggestion engine and
      * the site questions Q-08 / Q-08B (RN-015).
@@ -474,7 +486,7 @@ final class SmartSuggestionEngine
         foreach ($descByCode as $code => $desc) {
             $desc = strtoupper((string)$desc);
             $norm = ltrim(trim((string)$code), '0');
-            if (!str_contains($desc, 'PILLAR') && !str_contains($desc, 'كابين') && !in_array($norm, self::FIBER_PILLAR_CODES, true)) {
+            if (!self::isPillarMaterial($desc, $norm)) {
                 continue;
             }
             $out[self::isFiberPillar($desc, $norm) ? 'fiber' : 'steel'][] = $norm;
@@ -1907,7 +1919,7 @@ final class SmartSuggestionEngine
             } elseif ((str_contains($desc, 'DUCT') || str_contains($desc, 'PVC') || str_contains($desc, 'CONDUIT')) && str_contains($desc, '6')) {
                 $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'C', '?tab=materials',
                     [], false, self::SO_DESCRIPTION);
-            } elseif (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
+            } elseif (self::isPillarMaterial($desc)) {
                 // قاعدة خرسانية للوحة توزيع فرعية: حديدية 307010101 (2021: 308010101) / ألياف زجاجية 307010102 (2021: 308010102)
                 $isFiber = self::isFiberPillar($desc, $normCode);
                 $pillarCode = $priceYear === 2021

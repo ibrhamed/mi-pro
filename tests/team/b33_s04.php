@@ -7,7 +7,8 @@ declare(strict_types=1);
  * material list (document 177, MLGRID row 10) lists 8312027 «PILLAR,STL,400A,5WAY,W/O BASE» — a steel cabinet — so S-04
  * proposes 309010101 (the approved 802 packages, SiteQuestionService Q-08: 8312027 = 309010101 + 308010101 + 310010001;
  * fibreglass only for 8312001 / GRP / GLASS / FIBER — isFiberPillar / FIBER_PILLAR_CODES).
- *  S1 pure: pillarKinds / historicalPillarCode (2021 + 2026 pairs, both kinds / none = unchanged)
+ *  S1 pure: pillarKinds / historicalPillarCode (2021 + 2026 pairs, both kinds / none = unchanged); S1d (review LOW) the one
+ *     cabinet test isPillarMaterial = the old inline «PILLAR / كابين» test, used by S-01, S-04 and Q-08
  *  S2 the #21772 exit-test page (its «المنفذ» of 8312027 unread) → S-04 card 309010101, never 309010102, tier C, not staged
  *  S3 the same page with the fibreglass 8312001 instead → S-04 card 309010102
  *  S5 (review LOW) a cabinet row whose «المنفذ» is read as 0 names no cabinet → S-04 keeps the historical 309010102
@@ -66,6 +67,20 @@ $check($h('309010102', 2021, $steelK) === '309010101' && $h('308010102', 2021, $
 $check($h('309010102', 2021, $bothK) === '309010102' && $h('309010102', 2021, $noneK) === '309010102' && $h('309010101', 2021, $steelK) === '309010101'
     && $h('307030001', 2021, $steelK) === '307030001' && $h('308010101', 2021, $fiberK) === '308010102' && $h('309010102', 2030, $steelK) === '309010102',
     'S1c unchanged: both kinds / no cabinet on the order, the same kind already, a non-cabinet item, an unknown year');
+
+$old = static fn(string $d): bool => str_contains($d, 'PILLAR') || str_contains($d, 'كابين');
+$same = true;
+foreach (['PILLAR,STL,400A,5WAY,W/O BASE,BEIGE', 'BASE,PILLAR DIST LV,GLASS REINF', 'كابينة توزيع', 'CABLE,PWR,600V/1KV,4X300', '', 'RMU,3WAY'] as $d) {
+    $same = $same && SmartSuggestionEngine::isPillarMaterial($d) === $old($d);
+}
+$eng0 = (string)file_get_contents($root . '/src/SmartSuggestionEngine.php');
+$sqs0 = (string)file_get_contents($root . '/src/SiteQuestionService.php');
+$check($same && SmartSuggestionEngine::isPillarMaterial('', '908312001') && !SmartSuggestionEngine::isPillarMaterial('', '8312027')
+    && substr_count($eng0, "str_contains(\$descUpper, 'PILLAR') || str_contains(\$descUpper, 'كابين')") === 1
+    && !str_contains($eng0, "str_contains(\$desc, 'PILLAR')") && !str_contains($sqs0, "str_contains(\$desc, 'PILLAR')")
+    && str_contains($eng0, '} elseif (self::isPillarMaterial($desc)) {') && str_contains($eng0, 'if (!self::isPillarMaterial($desc, $norm)) {')
+    && str_contains($sqs0, 'if (SmartSuggestionEngine::isPillarMaterial($desc)) {'),
+    'S1d (review LOW) isPillarMaterial = the old «PILLAR / كابين» test on descriptions (a FIBER_PILLAR_CODES code counts only when passed — S-04); the one definition, used by S-01, S-04 (pillarKinds) and Q-08');
 
 // ---- S2 / S3 buildSuggestions on #21772 with its exit-test material list page (batch 31 Suite B31-A2 fixture, 262003121 p.4)
 $order = $pdo->query("SELECT * FROM work_orders WHERE id = 21772 AND wo_number = '262003121'")->fetch();

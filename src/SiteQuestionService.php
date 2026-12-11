@@ -256,7 +256,7 @@ final class SiteQuestionService
             if ($net <= 0) {
                 continue;
             }
-            if (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
+            if (SmartSuggestionEngine::isPillarMaterial($desc)) { // batch 33: the one cabinet test (S-01 / S-04 / Q-08)
                 $pillarsMat += $net;
                 if (SmartSuggestionEngine::isFiberPillar($desc, $mc)) {
                     $pillarsFiberMat += $net;
