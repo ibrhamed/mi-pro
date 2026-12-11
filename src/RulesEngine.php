@@ -1561,20 +1561,23 @@ final class RulesEngine
      * tables (OcrService::scannedTableReview()['tables']). `questions` = one plain line per row still asking its count
      * (TrenchCalcEngine::cableQuestionOpen). `mismatch` (only when no row asks, and a row's count came from this batch —
      * the employee's answer or the table's rule): S = «داخل الحفر» (OcrService::cableCountRule) against Σ(length × LV count)
-     * + the pull; the pull's own count is not stored (no BOQ item), so it is the whole number of cables ≥ 1 that fits the
-     * gap best, and a gap left above 0.5 m is the warning, with the difference in metres. Documents whose S differ = no
+     * + the pull; the pull's own count is never inferred (review MEDIUM 5): it is known only from the table's rule (every
+     * row given its one cable by cableCountRule = every metre, the pull included, carries one), else the pull stays in the
+     * difference and the line says so. A difference above 0.5 m is the warning, in metres. Documents whose S differ = no
      * mismatch (which drawing is not known). Rows out of the calculation are not counted.
      *
      * @param list<array<string, mixed>> $tables
      * @param list<array<string, mixed>> $trenchRows
-     * @return array{questions: list<string>, mismatch: ?string, s: ?float, sum: float, pull: float, pull_cables: int, diff: ?float}
+     * @return array{questions: list<string>, mismatch: ?string, s: ?float, sum: float, pull: float, pull_cables: ?int, diff: ?float}
      */
     public static function cableCountCheck(array $tables, array $trenchRows): array
     {
-        $out = ['questions' => [], 'mismatch' => null, 's' => null, 'sum' => 0.0, 'pull' => 0.0, 'pull_cables' => 0, 'diff' => null];
+        $out = ['questions' => [], 'mismatch' => null, 's' => null, 'sum' => 0.0, 'pull' => 0.0, 'pull_cables' => null, 'diff' => null];
         $rows = array_values(array_filter(TrenchCalcEngine::dedupeAutoRows($trenchRows)['rows'], static fn(array $r): bool => !TrenchCalcEngine::isCalcExcluded($r)));
         $fromBatch = false;
+        $allRule = $rows !== [];
         foreach ($rows as $r) {
+            $allRule = $allRule && TrenchCalcEngine::cableCountSource($r) === 'rule';
             if (TrenchCalcEngine::cableQuestionOpen($r)) {
                 $out['questions'][] = (string)$r['street_layer'] . ' ' . Helpers::formatMeters((float)$r['length_m']) . ' م: '
                     . (str_contains((string)$r['notes'], OcrService::CABLE_QUESTION_MV) ? OcrService::CABLE_QUESTION_MV : OcrService::CABLE_QUESTION);
@@ -1602,15 +1605,17 @@ final class RulesEngine
         foreach ($rows as $r) {
             $sum += (float)$r['length_m'] * (int)($r['lv_cables'] ?? 0);
         }
-        $gap = $s - $sum;
-        $k = $pull > 0 ? max(1, (int)round($gap / $pull)) : 0;
-        $diff = round(abs($gap - $k * $pull), 3);
+        // the pull's count only from a source: the rule (one cable on every metre); never a count fitted to the gap
+        $k = $pull > 0 && $allRule ? 1 : null;
+        $diff = round(abs($s - $sum - ($k ?? 0) * $pull), 3);
         $out = ['s' => $s, 'sum' => round($sum, 3), 'pull' => $pull, 'pull_cables' => $k, 'diff' => $diff] + $out;
         if ($diff > OcrService::CABLE_RULE_TOLERANCE_M + 0.0005) {
             $f = static fn(float $v): string => Helpers::formatMeters($v);
-            $out['mismatch'] = 'Σ(الطول × عدد الكابلات) لصفوف الحفر ' . $f($sum) . ' م'
-                . ($pull > 0 ? ' + السحب ' . $f($pull) . ' م × ' . $k . ' (أقرب عدد كابلات للسحب) = ' . $f($sum + $k * $pull) . ' م' : '')
-                . '، وجدول التمديد تحت الكروكي بيقول داخل الحفر ' . $f($s) . ' م: الفرق ' . $f($diff) . ' م. الإجابات زي ما هي؛ راجع عدد الكابلات على الرسم.';
+            $out['mismatch'] = 'مجموع (الطول × عدد الكابلات) لصفوف الحفر ' . $f($sum) . ' م'
+                . ($k !== null ? ' + السحب ' . $f($pull) . ' م = ' . $f($sum + $pull) . ' م' : '')
+                . '، وجدول التمديد تحت الكروكي بيقول داخل الحفر ' . $f($s) . ' م: الفرق ' . $f($diff) . ' م'
+                . ($pull > 0 && $k === null ? ' (منه سحب ' . $f($pull) . ' م في ماسورة قايمة، وعدد كابلاته مش مكتوب)' : '')
+                . '. الإجابات زي ما هي؛ راجع عدد الكابلات على الرسم.';
         }
         return $out;
     }

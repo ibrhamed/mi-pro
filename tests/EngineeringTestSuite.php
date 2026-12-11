@@ -14481,7 +14481,7 @@ echo "PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» l
 //   B34-3 G6: per surface (Σ = Σ but asphalt / earth each off → «راجع»); column 2 = ترابي by the marks; two copies → the one
 //         that agrees with its marks (262008879 صبه 1.6), with its note; copies not summed
 //   B34-4 the answer typed on a row that asks = source user; V-64 after the answers: #21772 as the package = a warning,
-//         «الفرق 1.5 م»; the sketch tile rows carry no width of their own (306020003 = length × trench width)
+//         «الفرق 20.5 م» (the pull's count never guessed — review MEDIUM 5); the sketch tile rows carry no width of their own (306020003 = length × trench width)
 // -------------------------------------------------------------------------
 // @@SUITE-B34-BEGIN
 $b34H = OcrService::SCANNED_TABLE_HEADER;
@@ -14528,9 +14528,9 @@ $b34V64 = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($b34T2177
     'length_m' => $k[1], 'lv_cables' => $k[2], 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x ' . TrenchCalcEngine::CABLE_ANSWER_MARK . ' [sketch:doc1#' . $i . ']'], $b34Key, array_keys($b34Key)));
 $b34Tile = TrenchCalcEngine::accumulate([1 => ['lv_cables' => 3] + $b34R21772['T']], 2021);
 assertTrue(TrenchCalcEngine::cableCountSource(['lv_cables' => 3, 'mv_cables' => 0, 'notes' => $b34Answered]) === 'user' && !str_contains($b34Answered, OcrService::CABLE_QUESTION)
-    && $b34V64['diff'] === 1.5 && str_contains((string)$b34V64['mismatch'], 'الفرق 1.5 م') && \MiPro\RuleRegistry::canonicalDefinition('V-64')['severity'] === 'warning'
+    && $b34V64['diff'] === 20.5 && str_contains((string)$b34V64['mismatch'], 'الفرق 20.5 م') && $b34V64['pull_cables'] === null && \MiPro\RuleRegistry::canonicalDefinition('V-64')['severity'] === 'warning'
     && (float)($b34Tile['306020003']['qty'] ?? 0) === 1.2,
-    'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package = a warning «الفرق 1.5 م» (never a blocker); the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
+    'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package = a warning «الفرق 20.5 م» with the pull named, its count never guessed (never a blocker); the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
 // @@SUITE-B34-END
 echo "PASS [Suite B34 - the extension cells, R-G5 one cable / a question per row, G6 per surface and the copies, V-64 a warning]\n";
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
