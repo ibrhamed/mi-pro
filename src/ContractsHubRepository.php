@@ -638,8 +638,9 @@ final class ContractsHubRepository
     /**
      * @param string $code exact item_code for the one-item 20-region export (review LOW 4): «201040003» must not pull in
      *                     «21/201040003» the way the free-text $q (mb_stripos) does
+     * @param array{src?:string, volt?:string, arch?:string} $filters the ops tab's filters (batch 35: the CSV = the screen)
      */
-    public function export(string $tab, string $q = '', string $code = ''): ?array
+    public function export(string $tab, string $q = '', string $code = '', array $filters = []): ?array
     {
         switch ($tab) {
             case 'regions':
@@ -671,7 +672,7 @@ final class ContractsHubRepository
                 return ['name' => 'region_prices_v3', 'rows' => $rows];
             case 'ops':
                 $rows = [['م', 'المصدر', 'التصنيف', 'الحالة', 'الجهد', 'رقم الإشعار', 'رقم الأمر', 'الأرشفة', 'المبلغ', 'المصدر']];
-                foreach ($this->ops($q) as $o) {
+                foreach ($this->ops($q, (string)($filters['src'] ?? ''), (string)($filters['volt'] ?? ''), (string)($filters['arch'] ?? '')) as $o) {
                     $rows[] = [$o['sn'] ?? '', $o['src'] ?? '', $o['cat'] ?? '', $o['st'] ?? '', $o['volt'] ?? '', $o['mc'] ?? '', $o['wo'] ?? '', $o['arch'] ?? '', $o['amt'] ?? '', self::OWNER_SOURCE];
                 }
                 return ['name' => 'ops_register_v3', 'rows' => $rows];

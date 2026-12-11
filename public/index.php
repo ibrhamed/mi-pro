@@ -1253,7 +1253,8 @@ if ($routePath === '/contracts' && $method === 'GET') {
 }
 
 if ($routePath === '/contracts/export' && $method === 'GET') {
-    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')), trim((string)($_GET['code'] ?? '')));
+    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')), trim((string)($_GET['code'] ?? '')),
+        ['src' => trim((string)($_GET['src'] ?? '')), 'volt' => trim((string)($_GET['volt'] ?? '')), 'arch' => trim((string)($_GET['arch'] ?? ''))]); // batch 35: ops filters
     if ($hubExport === null) {
         http_response_code(404);
         echo 'لا يوجد تصدير لهذا التبويب';
