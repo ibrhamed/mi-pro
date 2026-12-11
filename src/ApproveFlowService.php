@@ -280,6 +280,7 @@ final class ApproveFlowService
         if ($unverified > 0) {
             $clear[] = ['kind' => 'verify_all', 'title' => 'بنود مستخرجة آلياً مستنية تأكيدك', 'detail' => RadarService::fmtInt($unverified) . ' سطر بمصدر'
                 . ($bySource['rules'] !== [] ? ' — و' . RadarService::fmtInt(count($bySource['rules'])) . ' سطر ' . BoqRepository::RULES_REVIEW_NOTE : '')
+                . ($bySource['infer'] !== [] ? ' — و' . RadarService::fmtInt(count($bySource['infer'])) . ' سطر ' . BoqRepository::AUTO_INFER_NOTE : '')
                 . ($bySource['without'] !== [] ? ' — و' . RadarService::fmtInt(count($bySource['without'])) . ' سطر ' . BoqRepository::NEEDS_SOURCE_NOTE : ''),
                 'action' => Helpers::url($base . '/boq/verify-all'), 'button' => 'أكّد ' . RadarService::fmtInt($unverified) . ' سطر بمصدر', 'fields' => [], 'perm' => 'orders.verify'];
         }
