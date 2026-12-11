@@ -2798,8 +2798,9 @@ final class TrenchCalcEngine
                 // session): «الفرادة بيتم استخدامها لاي نوع as» — every asphalt (AS) type, main / secondary and protected alike. The
                 // reader (OcrService::surfaceTrenchFields) infers use_paver only from a protected-street width (that width makes the
                 // row «مصان»), so a main / secondary row gets paver only from a source (a «فرادة = نعم» cell in the package) or
-                // from the employee — no default.
-                if ($paver && $trenchWidth > 1.0) {
+                // from the employee — no default. Batch 35 review: a segment whose street class is still pending (D-18,
+                // streetClassPending) gets no paver, the same as its milling — $isMain is false for it.
+                if ($paver && $trenchWidth > 1.0 && ($isProtected || $isMain)) {
                     $paverArea = round(($trenchWidth - 1.0) * $len, 2);
                     $push($tid, '306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
                 }

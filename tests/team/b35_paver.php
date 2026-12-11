@@ -10,6 +10,8 @@ declare(strict_types=1);
  *  P3 main / secondary, use_paver = 0, width 1.2 → no 306010003
  *  P4 protected, use_paver = 1, width 1.2 → 306010003 = 2.0 (as before)
  *  P5 the milling of P1 is unchanged: main / sub w ≥ 1 → no 306010004; a concrete soil → no paver
+ *  P7 (review LOW) a segment whose street class is still pending (D-18, streetClassPending) → no paver, like its milling;
+ *     the same row once the class is chosen → 2.0
  * Pure (TrenchCalcEngine::accumulate), no DB.
  * Usage: php tests/team/b35_paver.php
  */
@@ -45,6 +47,13 @@ $check($q($p1, '306010001') === 12.0 && $q($p1, '306010004') === null && $q($p5c
 foreach ([2021] as $y) {
     $check($q(TrenchCalcEngine::accumulate([$row($main, 4, 1)], $y), '306010003') === 2.0, "P6 the same on a {$y} order (same code)");
 }
+
+$pend = $row($main, 4, 1) + ['notes' => TrenchCalcEngine::STREET_CLASS_PENDING];
+$chosen = $row($main, 4, 1) + ['notes' => '[نوع الشارع: اختيار المستخدم]'];
+$p7 = TrenchCalcEngine::accumulate([$pend], 2026);
+$check(TrenchCalcEngine::streetClassPending($pend) && $q($p7, '306010003') === null && $q($p7, '306010004') === null && $q($p7, '306010001') === 12.0
+    && !TrenchCalcEngine::streetClassPending($chosen) && $q(TrenchCalcEngine::accumulate([$chosen], 2026), '306010003') === 2.0,
+    'P7 pending street class → no paver (and no milling), re-asphalt stays; class chosen → 306010003 = 2.0');
 
 echo $fails === 0 ? "ALL B35 PAVER CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);
