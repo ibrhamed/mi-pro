@@ -121,6 +121,12 @@ check(!str_contains($l2['templates/orders/export_full_pack.php'], 'أضف صرف
     && str_contains($l2['templates/orders/tabs/documents.php'], 'صرفية SAP اختيارية)')
     && str_contains(\MiPro\SubmissionPackDataBuilder::packageOrderForType('401')[1], 'SAP اختياري'),
     'LOW2-1 the documents tab / the full pack / the meter pack order ask for UDS + the warehouse statement, SAP optional');
+// review LOW-6: an inconsistent warehouse row names the statement's file, not «مستند #id»
+$l6 = \MiPro\WarehouseReconciliation::forOrder([['material_code' => '08111006', 'description' => 'T', 'unit' => 'M', 'exec_qty' => 80.0]],
+    [['document_id' => 11, 'original_name' => 'بيان مستودع 262003121.pdf', 'extracted_text' => '',
+        'extracted_items_json' => json_encode([['context' => 'WAREHOUSE: 8111006|80|100|5|99']])]]);
+$l6r = implode(' ', $l6[0]['reasons'] ?? []);
+check(str_contains($l6r, '«بيان مستودع 262003121.pdf»') && !str_contains($l6r, 'مستند #'), 'LOW6-1 the fault reason names «بيان مستودع 262003121.pdf», not «مستند #11»');
 
 $pdo->beginTransaction();
 try {

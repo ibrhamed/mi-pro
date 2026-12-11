@@ -129,6 +129,14 @@ final class WarehouseReconciliation
         if ($screens['warehouse'] === []) {
             return null;
         }
+        // review LOW-6: the employee reads the statement's file name, never «مستند #id» (OcrService::listByOrder carries it)
+        $names = [];
+        foreach ($ocrRows as $o) {
+            $nm = trim((string)($o['original_name'] ?? ''));
+            if ($nm !== '' && (int)($o['document_id'] ?? 0) > 0) {
+                $names[(int)$o['document_id']] = $nm;
+            }
+        }
         $vals = [];
         foreach ($screens['warehouse'] as $w) {
             $n = self::norm((string)$w['code']);
@@ -142,7 +150,8 @@ final class WarehouseReconciliation
                 $check = OcrService::warehouseIdentity($issued, $used, $ret, $num($w['balance'] ?? null));
             }
             if ($check === 'fault') {
-                $vals[$n]['reasons'][] = 'صف بيان المستودع مش متسق (المصروف − المستخدم − الرجيع ≠ المتبقي) — مستند #' . (int)($w['doc'] ?? 0);
+                $vals[$n]['reasons'][] = 'صف بيان المستودع مش متسق (المصروف − المستخدم − الرجيع ≠ المتبقي) — '
+                    . (isset($names[(int)($w['doc'] ?? 0)]) ? '«' . $names[(int)$w['doc']] . '»' : 'مستند #' . (int)($w['doc'] ?? 0));
                 continue;
             }
             $vals[$n]['issued'][] = $issued;
