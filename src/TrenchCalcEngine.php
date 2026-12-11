@@ -803,6 +803,63 @@ final class TrenchCalcEngine
         return $out;
     }
 
+    /** Batch 35 review: the one plain line on a segment whose paver mark came along with a layer change (paverLayerCheckIds). */
+    public const PAVER_LAYER_NOTE = 'الفرادة متعلّمة "نعم" على المقطع ده — اتأكد إنها اتعملت فعلاً';
+
+    /**
+     * Batch 35 review: paver bills on any asphalt (L-41), so a «فرادة = نعم» set while the segment was «مصان» stays when the
+     * layer becomes «رئيسي / فرعي» — kept, never hidden, but flagged for the employee to confirm (PAVER_LAYER_NOTE).
+     * Display only: nothing is changed or blocked. Reads the frame's edit trail (EDIT_AUDIT_EVENT, in order).
+     *
+     * @return array<int, true> row id => flagged
+     */
+    public function paverLayerChecks(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT before_json, after_json FROM audit_events WHERE work_order_id = :wo AND event_type = :ev ORDER BY id');
+        $stmt->execute([':wo' => $workOrderId, ':ev' => self::EDIT_AUDIT_EVENT]);
+        $events = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $e) {
+            $events[] = ['before' => (array)(json_decode((string)$e['before_json'], true)['rows'] ?? []),
+                'after' => (array)(json_decode((string)$e['after_json'], true)['rows'] ?? [])];
+        }
+        return self::paverLayerCheckIds($events, $this->listTrenchRows($workOrderId));
+    }
+
+    /**
+     * Pure part of paverLayerChecks. A row is flagged when an edit moved its layer «إسفلتي مصان» → «إسفلتي رئيسي / فرعي»
+     * without setting use_paver in that same edit; a later edit that sets use_paver clears it; and it stays flagged only
+     * while the row is still «رئيسي / فرعي» with use_paver = 1.
+     *
+     * @param list<array{before: array<int|string, array<string, mixed>>, after: array<int|string, array<string, mixed>>}> $events oldest first
+     * @param array<int, array<string, mixed>> $rows the current rows
+     * @return array<int, true>
+     */
+    public static function paverLayerCheckIds(array $events, array $rows): array
+    {
+        $flag = [];
+        foreach ($events as $ev) {
+            foreach ((array)($ev['after'] ?? []) as $id => $cells) {
+                $cells = (array)$cells;
+                if (array_key_exists('use_paver', $cells)) {
+                    unset($flag[(int)$id]);
+                    continue;
+                }
+                $was = (array)($ev['before'][$id] ?? []);
+                if ((string)($cells['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && (string)($was['street_layer'] ?? '') === 'إسفلتي مصان') {
+                    $flag[(int)$id] = true;
+                }
+            }
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $id = (int)($r['id'] ?? 0);
+            if (isset($flag[$id]) && (string)($r['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && !empty($r['use_paver'])) {
+                $out[$id] = true;
+            }
+        }
+        return $out;
+    }
+
     /** Whether wo_trench_rows has the source columns (migration 015); cached per engine. */
     public function hasSourceColumns(): bool
     {

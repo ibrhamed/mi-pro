@@ -22,9 +22,12 @@ use MiPro\TrenchCalcEngine;
  * @var bool $trenchCurbs wo_trench_rows has the curbs flag (migration 045) — else the «بردورات» cells stay empty
  * @var list<array<string, mixed>> $trenchBoxes b21: the order's joint boxes «مربع اللحام» (wo_trench_boxes, migration 074) —
  *      shown under the totals, added / edited / archived through POST /orders/{id}/trench/box (op = add / edit / archive)
+ * @var array<int, true> $trenchPaverChecks batch 35 review: segments whose «فرادة = نعم» came along with a layer change «مصان» →
+ *      «رئيسي / فرعي» (TrenchCalcEngine::paverLayerChecks) — one plain line under the row, display only
  */
 $tfEdit = !$isLocked && Auth::can('orders.edit');
 $tfCurbs = (bool)($trenchCurbs ?? false);
+$tfPaverChecks = $trenchPaverChecks ?? [];
 
 $tfNum = static function (mixed $v): string {
     $n = (float)$v;
@@ -247,6 +250,11 @@ $tfBoxForm = static function (string $op, ?array $bx) use ($orderId, $tfListLaye
                     . ($one ? 'المصدر' : $g['segments'] . ' مقطع') . ' ▾</button>';
                 ?>
                 <tr class="rn061-excav-row" data-row="<?= $gKey ?>"><?= $tfCells($gKey, $g['ids'], $gVals, $lenCell) ?></tr>
+                <?php $tfPaverIds = array_values(array_filter($g['ids'], static fn($id): bool => isset($tfPaverChecks[(int)$id]))); ?>
+                <?php if ($tfPaverIds !== []): ?>
+                    <!-- batch 35 review: paver kept after «مصان» → «رئيسي / فرعي» (L-41) — never hidden, the employee confirms it -->
+                    <tr class="tf-paver-note no-print" data-paver-check="<?= Security::e(implode(',', $tfPaverIds)) ?>"><td colspan="12" class="form-hint"><?= $one ? '' : Security::e(implode('، ', array_map(static fn($id): string => 'مقطع ' . $tfPos[(int)$id], $tfPaverIds)) . ': ') ?><?= Security::e(TrenchCalcEngine::PAVER_LAYER_NOTE) ?></td></tr>
+                <?php endif; ?>
                 <?php if ($one): ?>
                     <tr class="tf-meta no-print" data-parent="<?= $gKey ?>" hidden><td colspan="12"><?= $tfMeta($tfById[$g['ids'][0]]) ?></td></tr>
                 <?php else: ?>

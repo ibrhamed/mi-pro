@@ -4340,6 +4340,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'qtyRows'               => $qtyRows,
         'trenchRows'            => $trenchRows,
         'trenchEdited'          => $trenchCalc->userEditedFields($orderId),
+        'trenchPaverChecks'     => $trenchCalc->paverLayerChecks($orderId), // batch 35 review: paver kept after «مصان» → «رئيسي / فرعي»
         'trenchCurbs'           => $trenchCalc->hasCurbsColumn(), // migration 045: the frame's «بردورات» cell
         'trenchBoxes'           => $trenchCalc->listTrenchBoxes($orderId), // b21: the joint boxes «مربع اللحام» (migration 074)
         'siteAnswers'           => $siteAnswers,
