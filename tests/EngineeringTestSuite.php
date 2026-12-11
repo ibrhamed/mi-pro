@@ -14478,12 +14478,12 @@ echo "PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» l
 // batch's team checks (tests/team/b35_*.php have the cases): paver 306010003 on main / sub (L-41), classifyWorkOrder (67 types, SEC by name), the 46-line form, the 4 closure alerts
 // (HORUS fields not computed), the one 23-stage card, the ops CSV filters, the paver note after a layer change, the paver
 // source guard on main / sub (b35_paver_guard: its DB case G5 only with MIPRO_B35_G5=1), migration 090 (b35_m090: schema.sql here;
-// its apply / idempotency cases only with MIPRO_B35_M090=1 on a fresh private copy). Each script is pure / static (no DB). b35_pack (the
+// its apply / idempotency cases only with MIPRO_B35_M090=1 on a fresh private copy), the apply_batch -Batch 35 wiring (b35_gate). Each script is pure / static (no DB). b35_pack (the
 // pack = ref_region_prices / contract_items) is a data check on a clean copy, not here: earlier suites edit catalog rows of this DB.
 // -------------------------------------------------------------------------
 // @@SUITE-B35-BEGIN
 $b35Res = [];
-foreach (['b35_paver', 'b35_paver_layer', 'b35_paver_guard', 'b35_m090', 'b35_classify', 'b35_cert_cap', 'b35_closure', 'b35_stages', 'b35_ops_csv'] as $b35S) {
+foreach (['b35_paver', 'b35_paver_layer', 'b35_paver_guard', 'b35_m090', 'b35_classify', 'b35_cert_cap', 'b35_closure', 'b35_stages', 'b35_ops_csv', 'b35_gate'] as $b35S) {
     $b35Out = [];
     exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/tests/team/' . $b35S . '.php') . ' 2>&1', $b35Out, $b35Rc);
     $b35Res[$b35S] = $b35Rc === 0 && preg_grep('/^FAIL/', $b35Out) === [] ? 'ok' : 'exit ' . $b35Rc . ': ' . implode(' | ', preg_grep('/^FAIL/', $b35Out) ?: array_slice($b35Out, -2));
