@@ -1564,9 +1564,9 @@ final class RulesEngine
      * tables (OcrService::scannedTableReview()['tables']). `questions` = one plain line per row still asking its count
      * (TrenchCalcEngine::cableQuestionOpen). `mismatch` (only when no row asks, and a row's count came from this batch —
      * the employee's answer or the table's rule): S = «داخل الحفر» (OcrService::cableCountRule) against Σ(length × LV count)
-     * + the pull; the pull's own count is never inferred (review MEDIUM 5): it is known only from the table's rule (every
-     * row given its one cable by cableCountRule = every metre, the pull included, carries one), else the pull stays in the
-     * difference and the line says so. A difference above 0.5 m is the warning, in metres. Documents whose S differ = no
+     * + the pull; the pull's own count is never inferred (review MEDIUM 5): it is known only from the table's rule
+     * (cableCountRule holds on every table = every metre, the pull included, carries one — review LOW 2: read from the
+     * table, not from each row's source) or the pull rows' answers. A difference above 0.5 m is the warning, in metres. Documents whose S differ = no
      * mismatch (which drawing is not known). Rows out of the calculation are not counted.
      * Batch 34 (coordinator 2026-12-11): the pull rows (TrenchCalcEngine::isPullRow, asked «كام كابل اتسحب في المقطع ده؟»)
      * give the pull's cable metres once answered (Σ length × count, source = user). Until then the pull is neither a
@@ -1588,9 +1588,7 @@ final class RulesEngine
             }
         }
         $fromBatch = false;
-        $allRule = $rows !== [];
         foreach ($rows as $r) {
-            $allRule = $allRule && TrenchCalcEngine::cableCountSource($r) === 'rule';
             if (TrenchCalcEngine::cableQuestionOpen($r)) {
                 $out['questions'][] = (string)$r['street_layer'] . ' ' . Helpers::formatMeters((float)$r['length_m']) . ' م: '
                     . (str_contains((string)$r['notes'], OcrService::CABLE_QUESTION_MV) ? OcrService::CABLE_QUESTION_MV : OcrService::CABLE_QUESTION);
@@ -1614,13 +1612,16 @@ final class RulesEngine
         }
         $s = (float)$rules[0]['s'];
         $pull = (float)$rules[0]['pull'];
+        // review LOW 2: the table's own rule (S = Σ dug + pull ±0.5) says one cable on every metre, the pull's included — read
+        // from the table, not from each row's source (a row whose count came from its own mark does not undo it)
+        $holds = array_filter($rules, static fn(array $r): bool => !$r['holds']) === [];
         $sum = 0.0;
         foreach ($rows as $r) {
             $sum += (float)$r['length_m'] * (int)($r['lv_cables'] ?? 0);
         }
         $f = static fn(float $v): string => Helpers::formatMeters($v);
-        // the pull's cable metres only from a source: the employee's answers on the pull rows, or the rule (one cable on every
-        // metre); never a count fitted to the gap
+        // the pull's cable metres only from a source: the employee's answers on the pull rows, or the table's rule (one cable
+        // on every metre); never a count fitted to the gap
         $pullM = null;
         $k = null;
         $pullOpen = array_filter($pullRows, [TrenchCalcEngine::class, 'cableQuestionOpen']);
@@ -1632,7 +1633,7 @@ final class RulesEngine
                 $counts[(int)($r['lv_cables'] ?? 0)] = true;
             }
             $k = count($counts) === 1 ? (int)array_key_first($counts) : null;
-        } elseif ($pull > 0 && $allRule) {
+        } elseif ($pull > 0 && $holds) {
             $pullM = $pull;
             $k = 1;
         }

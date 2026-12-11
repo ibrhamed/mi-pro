@@ -210,6 +210,10 @@ $t136 = "--- PAGE 9 (OCR:winrt-ar+tesseract) ---\n185 SQMM\n29.3AS 1.4NG\n{$H}\n
 $ruleRow = static fn(int $i, string $layer, float $len): array => ['id' => $i, 'street_layer' => $layer, 'length_m' => $len, 'lv_cables' => 1, 'mv_cables' => 0, 'calc_excluded' => 0,
     'notes' => 'مستخرج آلياً من الكروكي — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE . ' ' . TrenchCalcEngine::sourceTag(1, $i, $layer)];
 $pull136 = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t136)], [$ruleRow(1, 'إسفلتي رئيسي / فرعي', 29.3), $ruleRow(2, 'ترابي', 1.4), $ruleRow(3, 'بلاط', 0.8)]);
+// review LOW 2: the rule holds on 252109136's table, one row's count came from its own mark (1) — the pull is still the
+// rule's one cable (from the table, not from each row's source): 0, no warning
+$markRow = ['notes' => 'مستخرج آلياً من الكروكي — منخفض 1 كابل من علامة المقطع «1-185LT» ' . TrenchCalcEngine::sourceTag(1, 2, 'ترابي')] + $ruleRow(2, 'ترابي', 1.4);
+$pullMark = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t136)], [$ruleRow(1, 'إسفلتي رئيسي / فرعي', 29.3), $markRow, $ruleRow(3, 'بلاط', 0.8)]);
 $def = RuleRegistry::canonicalDefinition('V-64') ?? [];
 $check(count(array_filter($readerRows, static fn(array $r): bool => !TrenchCalcEngine::isPullRow($r))) === 6 && count($readerRows) === 7 && $unmatched === 0
     && count($open['questions']) === 6 && $open['mismatch'] === null
@@ -218,9 +222,10 @@ $check(count(array_filter($readerRows, static fn(array $r): bool => !TrenchCalcE
     && $done2['diff'] === 1.5 && $done2['pull_cables'] === 2 && is_string($done2['mismatch']) && str_contains($done2['mismatch'], 'الفرق 1.5 م')
     && !preg_match('/×\s*\d|أقرب عدد|Σ/u', $done2['mismatch']) && !preg_match('/V-\d|R-G5|G5/u', $done2['mismatch'])
     && $one['mismatch'] === null && $one['diff'] === 0.0 && $pull136['mismatch'] === null && $pull136['diff'] === 0.0 && $pull136['pull_cables'] === 1
+    && TrenchCalcEngine::cableCountSource($markRow) === 'mark' && $pullMark['mismatch'] === null && $pullMark['diff'] === 0.0 && $pullMark['pull_cables'] === 1
     && ($def['severity'] ?? '') === 'warning' && RuleRegistry::decidedBy('V-64')['decided_by'] === 'official' && in_array('V-64', Helpers::knownCodes(), true)
     && !str_contains(Helpers::plain('راجع [V-64]'), 'V-64'),
-    'G5 V-64: the reader\'s 6 segment rows of #21772 ask → 6 questions (+ the pull row); answered as the package (3,3,3,2,2,1): 193.7 vs 214.2 with the pull open → no difference, «سحب 9.5 م لسه عدد كابلاته مش متحدد»; the pull answered 2 → a warning «الفرق 1.5 م» — the pull\'s count never guessed (review MEDIUM 5); the rule\'s rows (34 + 1 = 35; 252109136 33.5 + its pull 2.5 × 1 by the rule = 34) match; V-64 warning / official / known (' . json_encode([$done, $done2, $one['diff']], JSON_UNESCAPED_UNICODE) . ')');
+    'G5 V-64: the reader\'s 6 segment rows of #21772 ask → 6 questions (+ the pull row); answered as the package (3,3,3,2,2,1): 193.7 vs 214.2 with the pull open → no difference, «سحب 9.5 م لسه عدد كابلاته مش متحدد»; the pull answered 2 → a warning «الفرق 1.5 م» — the pull\'s count never guessed (review MEDIUM 5); the rule\'s rows (34 + 1 = 35; 252109136 33.5 + its pull 2.5 × 1 by the rule = 34) match, also with one row counted from its own mark (review LOW 2: k = 1 from the table\'s rule); V-64 warning / official / known (' . json_encode([$done, $done2, $one['diff'], $pullMark], JSON_UNESCAPED_UNICODE) . ')');
 
 echo $fails === 0 ? "ALL B34 G5 CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);
