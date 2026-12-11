@@ -413,6 +413,79 @@ final class ContractsHubRepository
         return null;
     }
 
+    /** «النوع م → القسم» (owner's integration spec CLAUDE_INTEGRATION_PROMPT.md §2, docs/data/owner_integration_pack_2026-12-11.json) */
+    public const DIVISION_SETS = [
+        'توصيلات' => ['1', '2', '3', '7', '16', '17', '401', '402', '404', '405', '407', '408', '409', '801', '802', '803', '804', '805', '806', '810', '901'],
+        'مشاريع'  => ['20', '21', '22', '23', '24', '25', '26', '29', '56', '69', '73', '74', '80', '81', '85', '86', '90', '91', '95', '111', '140', '152',
+            '334', '341', '342', '344', '350', '360', '403', '410', '430', '432', '434', '440', '441', '442', '443', '444', '450', '460', '465', '466',
+            '470', '501', '502', '503'],
+    ];
+    /** «النوع إ = X»: no consultant, SEC supervises directly (spec §2) — by these type codes or by the consultant name «SEC» */
+    public const SEC_DIRECT_CODES = ['1', '2', '3', '7', '17', '20', '24', '26', '56', '69', '73', '80', '152', '503'];
+    public const SEC_DIRECT_LABEL = 'بدون استشاري — إشراف SEC مباشر';
+    /** «النوع م → النوع إ» (spec §2) */
+    public const CONSULTANT_SETS = [
+        '912' => ['401', '801', '901'],
+        '913' => ['402', '403', '404', '405', '407', '408', '410', '802', '803', '804', '805', '806', '810'],
+        '914' => ['360', '460', '466'],
+        '915' => ['341', '342', '344', '441', '442', '444'],
+        '916' => ['350', '450'],
+        '917' => ['409'],
+        '919' => ['334', '432', '434'],
+        '920' => ['430'],
+    ];
+    public const NEEDS_REVIEW = 'يحتاج مراجعة';
+
+    /**
+     * classifyWorkOrder(contractorCode, consultantName) of the owner's spec §2 — pure and deterministic (no DB): the division
+     * and the consultant code «النوع إ» come only from the spec's sets (DIVISION_SETS / SEC_DIRECT_CODES / CONSULTANT_SETS);
+     * scope / excavation / the consultant description from the owner's orderTypes (OWNER_REFERENCE_FILE). Display only: it
+     * never writes an order nor changes a price.
+     *  - consultant: trim + upper-case name = «SEC», or a code of SEC_DIRECT_CODES → «X» (SEC_DIRECT_LABEL); else the set
+     *    holding the code (912..920); else «يحتاج مراجعة».
+     *  - division: the set holding the code, else «يحتاج مراجعة».
+     *
+     * @return array{code:string, division:string, consultant_code:string, consultant_label:string, scope:string, excavation:string, basis:string}
+     */
+    public static function classifyWorkOrder(string $contractorCode, string $consultantName = ''): array
+    {
+        $code = trim($contractorCode);
+        $division = self::NEEDS_REVIEW;
+        foreach (self::DIVISION_SETS as $div => $codes) {
+            if (in_array($code, $codes, true)) {
+                $division = $div;
+                break;
+            }
+        }
+        $ref = [];
+        foreach (self::ownerReference()['orderTypes'] ?? [] as $t) {
+            if ((string)($t['code'] ?? '') === $code) {
+                $ref = $t;
+                break;
+            }
+        }
+        $cons = self::NEEDS_REVIEW;
+        $label = self::NEEDS_REVIEW;
+        $basis = 'none';
+        if (mb_strtoupper(trim($consultantName)) === 'SEC' || in_array($code, self::SEC_DIRECT_CODES, true)) {
+            $cons = 'X';
+            $label = self::SEC_DIRECT_LABEL;
+            $basis = in_array($code, self::SEC_DIRECT_CODES, true) ? 'sec_code' : 'sec_name';
+        } else {
+            foreach (self::CONSULTANT_SETS as $cc => $codes) {
+                if (in_array($code, $codes, true)) {
+                    $cons = (string)$cc;
+                    $label = (string)($ref['consDesc'] ?? '') !== '' && (string)($ref['cons'] ?? '') === $cons ? (string)$ref['consDesc'] : $cons;
+                    $basis = 'set';
+                    break;
+                }
+            }
+        }
+        $dash = static fn(string $v): string => $v === '—' ? '' : $v;
+        return ['code' => $code, 'division' => $division, 'consultant_code' => $cons, 'consultant_label' => $label,
+            'scope' => $dash((string)($ref['scope'] ?? '')), 'excavation' => $dash((string)($ref['excavation'] ?? '')), 'basis' => $basis];
+    }
+
     /** the official lists the app already keeps, each with the place it is kept @return list<array{title:string, source:string, items:list<string>}> */
     public function officialLists(): array
     {

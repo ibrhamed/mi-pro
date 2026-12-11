@@ -1203,6 +1203,10 @@ if ($routePath === '/contracts' && $method === 'GET') {
             $hubCode = trim((string)($_GET['code'] ?? ''));
             $hubData['classifyCode'] = $hubCode;
             $hubData['classified'] = $hub->classify($hubCode);
+            // batch 35: the spec's classifyWorkOrder (division + «النوع إ»), with the optional consultant name (display only)
+            $hubData['classifyName'] = mb_substr(trim((string)($_GET['cons_name'] ?? '')), 0, 80);
+            $hubData['workClass'] = $hubCode === '' ? null
+                : \MiPro\ContractsHubRepository::classifyWorkOrder((string)($hubData['classified']['code'] ?? $hubCode), $hubData['classifyName']);
             break;
         case 'lists':
             $hubData['lists'] = $hub->officialLists();
@@ -1214,6 +1218,10 @@ if ($routePath === '/contracts' && $method === 'GET') {
             $hubCode = trim((string)($_GET['code'] ?? ''));
             $hubData['classifyCode'] = $hubCode;
             $hubData['classified'] = $hub->classify($hubCode);
+            // batch 35: the spec's classifyWorkOrder (division + «النوع إ»), with the optional consultant name (display only)
+            $hubData['classifyName'] = mb_substr(trim((string)($_GET['cons_name'] ?? '')), 0, 80);
+            $hubData['workClass'] = $hubCode === '' ? null
+                : \MiPro\ContractsHubRepository::classifyWorkOrder((string)($hubData['classified']['code'] ?? $hubCode), $hubData['classifyName']);
             $hubData['register'] = $hub->registerStats();
             $hubCalcIn = [
                 'lv' => max(0, min(50, (int)CatalogRepository::parseNumber((string)($_GET['lv'] ?? '2')))), 'mv' => max(0, min(50, (int)CatalogRepository::parseNumber((string)($_GET['mv'] ?? '0')))),
