@@ -446,6 +446,60 @@ final class SmartSuggestionEngine
     public const FIBER_PILLAR_CODES = ['8312001', '908312001'];
 
     /**
+     * Batch 33 (S-04, coordinator 2026-12-11): the cabinet items of each contract year, steel => fibreglass — the
+     * installation (2021 309010101 / 309010102, 2026 308010101 / 308010102: RulesEngine::V42_EQUIPMENT) and the base
+     * (2021 308010101 / 308010102, 2026 307010101 / 307010102: the S-01 pillar branch). Approved 802 packages
+     * (SiteQuestionService::DEFAULT_QUESTIONS Q-08): steel 8312027 = 309010101 + 308010101, GRP 8312001 = 309010102.
+     */
+    public const PILLAR_ITEM_PAIRS = [
+        2021 => ['309010101' => '309010102', '308010101' => '308010102'],
+        2026 => ['308010101' => '308010102', '307010101' => '307010102'],
+    ];
+
+    /**
+     * The distribution-cabinet kinds an order's materials name (material code => description), by the one classifier
+     * isFiberPillar (a cabinet = «PILLAR» / «كابين» in the description, as in the S-01 pillar branch). The quantity plays
+     * no part: a listed cabinet whose «المنفذ» was not read still tells its kind.
+     *
+     * @param array<string, string> $descByCode
+     * @return array{steel: list<string>, fiber: list<string>} material codes (no leading zeros) of each kind
+     */
+    public static function pillarKinds(array $descByCode): array
+    {
+        $out = ['steel' => [], 'fiber' => []];
+        foreach ($descByCode as $code => $desc) {
+            $desc = strtoupper((string)$desc);
+            $norm = ltrim(trim((string)$code), '0');
+            if (!str_contains($desc, 'PILLAR') && !str_contains($desc, 'كابين') && !in_array($norm, self::FIBER_PILLAR_CODES, true)) {
+                continue;
+            }
+            $out[self::isFiberPillar($desc, $norm) ? 'fiber' : 'steel'][] = $norm;
+        }
+        return $out;
+    }
+
+    /**
+     * S-04 (historical co-occurrence) names a cabinet item of the type's history (on 802: 309010102, fibreglass, 100% of 11);
+     * when the order's own cabinets are all of the other kind the counterpart of the same year is proposed instead
+     * (#21772: 8312027 «PILLAR,STL…» → 309010101). No cabinet, or both kinds, on the order = the item as it is.
+     *
+     * @param array{steel: list<string>, fiber: list<string>} $kinds pillarKinds()
+     */
+    public static function historicalPillarCode(string $code, int $priceYear, array $kinds): string
+    {
+        $pairs = self::PILLAR_ITEM_PAIRS[$priceYear] ?? [];
+        $steelOnly = $kinds['steel'] !== [] && $kinds['fiber'] === [];
+        $fiberOnly = $kinds['fiber'] !== [] && $kinds['steel'] === [];
+        if ($steelOnly && ($steel = array_search($code, $pairs, true)) !== false) {
+            return (string)$steel;
+        }
+        if ($fiberOnly && isset($pairs[$code])) {
+            return $pairs[$code];
+        }
+        return $code;
+    }
+
+    /**
      * An SAP material description (upper-case) that is a ring main unit. A «CPT SET FOR SRMU» (control power transformer
      * set, material 7110090) is an accessory of the unit, not a unit. Shared by the suggestion engine and Q-09 / Q-12.
      */
@@ -2172,6 +2226,24 @@ final class SmartSuggestionEngine
                 }
             }
         }
+        // batch 33 (S-04 steel / fibreglass, coordinator 2026-12-11 from the sources): the cabinet kinds the order's own
+        // materials name (its rows, the package list rows, a listed row whose «المنفذ» was not read) by the one classifier
+        // isFiberPillar — a historical cabinet item of the other kind is swapped for its counterpart (historicalPillarCode)
+        $pillarDescs = [];
+        foreach ($allMats as $pmc => $pm) {
+            $pNorm = ltrim((string)$pmc, '0');
+            $pDesc = strtoupper(trim((string)($pm['description'] ?? '')));
+            $pillarDescs[$pNorm] = $pDesc !== '' ? $pDesc : strtoupper($this->catalogDescription($pNorm));
+        }
+        if ($asbuiltList['found']) {
+            foreach (array_merge(array_keys($asbuiltList['unread']), array_keys($asbuiltList['conflicts'])) as $pNorm) {
+                $pNorm = ltrim((string)$pNorm, '0');
+                if (!isset($pillarDescs[$pNorm])) {
+                    $pillarDescs[$pNorm] = strtoupper($this->catalogDescription($pNorm));
+                }
+            }
+        }
+        $pillarKinds = self::pillarKinds($pillarDescs);
         $histAdded = 0;
         foreach ($histItems as $hi) {
             $hCode = (string)$hi['item_code'];
@@ -2179,6 +2251,13 @@ final class SmartSuggestionEngine
             $hSamp = (int)$hi['samples'];
             if ($hCode === '' || $hPct < 70.0 || $hSamp < 5) {
                 continue;
+            }
+            $hPillarNote = '';
+            $hPillar = self::historicalPillarCode($hCode, $priceYear, $pillarKinds);
+            if ($hPillar !== $hCode) {
+                $hKindTxt = $pillarKinds['steel'] !== [] ? 'حديد (' . implode('، ', $pillarKinds['steel']) . ')' : 'ألياف زجاجية (' . implode('، ', $pillarKinds['fiber']) . ')';
+                $hPillarNote = " · نوع الكبينة في مواد الأمر {$hKindTxt}: {$hPillar} بدل {$hCode} المتكرر";
+                $hCode = $hPillar;
             }
             if (in_array($woType, ['401', '801'], true) && $hCode === '304010101') {
                 continue;
@@ -2191,7 +2270,7 @@ final class SmartSuggestionEngine
                 $hCode,
                 (float)$hi['avg_qty'],
                 "تعلم تاريخي (S-04 · {$hSamp} معاملة نوع {$woType})" . $smallSampleTxt,
-                "بند متكرر بنسبة {$hPct}% في {$hSamp} معاملة مكتملة سابقة للنوع {$woType}{$smallSampleTxt}",
+                "بند متكرر بنسبة {$hPct}% في {$hSamp} معاملة مكتملة سابقة للنوع {$woType}{$smallSampleTxt}{$hPillarNote}",
                 'rules',
                 'S-04',
                 'C',
