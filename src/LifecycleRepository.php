@@ -491,7 +491,7 @@ final class LifecycleRepository
 
     /**
      * A yes / no value of the register: true / 1 / «1» / «نعم» / «yes» / «true» → true; false / 0 / «0» / «لا» / «no» /
-     * «false» / '' → false; null or anything else → null (unknown, never guessed).
+     * «false» → false; null, '' (an empty cell — batch 35 review: «مش معروف») or anything else → null (unknown, never guessed).
      */
     public static function closureBool(mixed $v): ?bool
     {
@@ -501,7 +501,7 @@ final class LifecycleRepository
         $s = mb_strtolower(trim((string)$v));
         return match (true) {
             in_array($s, ['1', 'نعم', 'yes', 'true'], true) => true,
-            in_array($s, ['', '0', 'لا', 'no', 'false'], true) => false,
+            in_array($s, ['0', 'لا', 'no', 'false'], true) => false,
             default => null,
         };
     }

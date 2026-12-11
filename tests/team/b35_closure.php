@@ -12,7 +12,8 @@ declare(strict_types=1);
  *  A6 closureRecord maps only certificate_amount (OLAP), estimated_amount (contractor_total), assigned_date (OLAP
  *     delivered_to_contractor_at); every HORUS field is null → all 4 alerts unknown on a MI PRO order today
  *  A7 the order tab shows it read only (no form / write) with the plain HORUS line
- *  A8 (review LOW) yes / no fields: «لا» / «no» / «0» / '' → false (closureRecord + closureAlerts); unknown text → unknown
+ *  A8 (review LOW) yes / no fields: «لا» / «no» / «0» → false (closureRecord + closureAlerts); '' (an empty cell) and unknown
+ *     text → unknown (follow-up review: an empty cell is «مش معروف», not «لا»)
  *  A9 (review LOW) an invalid date (assigned_date / today) → «late» unknown, never an exception; closureRecord → null
  *  A10 (review LOW) estimated_amount = contractor_total is marked «مؤقت — محتاج تأكيد» (technical details + design note)
  *  A11 (review LOW) the «needs the HORUS register» line is for canSeeTech only; an employee sees no block when no alert
@@ -71,18 +72,18 @@ $check(str_contains($blk, 'التنبيهات دي محتاجة حالة سجل 
     'A7 the follow-up tab shows the alerts read only, the plain HORUS line, the mapping behind «تفاصيل فنية»');
 
 $b = static fn($v): ?bool => L::closureBool($v);
-$check($b('لا') === false && $b('no') === false && $b('0') === false && $b('') === false && $b(0) === false && $b(false) === false
+$check($b('لا') === false && $b('no') === false && $b('0') === false && $b('') === null && $b('  ') === null && $b(0) === false && $b(false) === false
     && $b('نعم') === true && $b('Yes') === true && $b('1') === true && $b(1) === true && $b(null) === null && $b('ربما') === null
     && $st(['complete_155' => 'لا', 'certificate_ok' => 'no'], 'certificate_short') === 'off'
     && $st(['complete_155' => 'نعم', 'certificate_ok' => '0'], 'certificate_short') === 'on'
     && $st(['engine' => L::CLOSURE_ENGINE_NEEDS_300, 'complete_300' => 'لا'], 'action_300') === 'on'
-    && $st(['engine' => L::CLOSURE_ENGINE_NEEDS_300, 'complete_300' => ''], 'action_300') === 'on'
+    && $st(['engine' => L::CLOSURE_ENGINE_NEEDS_300, 'complete_300' => ''], 'action_300') === 'unknown'
     && $st(['engine' => L::CLOSURE_ENGINE_NEEDS_300, 'complete_300' => 'نعم'], 'action_300') === 'off'
     && $st(['complete_155' => 'ربما'], 'late') === 'unknown',
-    'A8 yes / no: «لا» / «no» / «0» / \'\' = false, «نعم» / «yes» / «1» = true, anything else = unknown');
+    'A8 yes / no: «لا» / «no» / «0» = false, «نعم» / «yes» / «1» = true, \'\' (empty) and anything else = unknown');
 $h = L::closureRecord(['contractor_total' => 1000], ['certificate_amount' => 900, 'delivered_to_contractor_at' => '2026-10-01 08:00:00'],
     ['status' => 'مرفق', 'complete_155' => 'لا', 'certificate_ok' => '', 'complete_300' => 'no']);
-$check($h['complete_155'] === false && $h['certificate_ok'] === false && $h['complete_300'] === false && $h['status'] === 'مرفق' && $h['engine'] === null
+$check($h['complete_155'] === false && $h['certificate_ok'] === null && $h['complete_300'] === false && $h['status'] === 'مرفق' && $h['engine'] === null
     && $h['assigned_date'] === '2026-10-01', 'A8b closureRecord normalises the register yes / no values it is given');
 $bad = null;
 try {
