@@ -10,6 +10,7 @@ declare(strict_types=1);
  *  P4 the note text is the plain line asked for
  *  P5 the «استخدام الفرادة» cell is drawn on every row (edit frame + printout), and the order page passes
  *     trenchPaverChecks to the frame, which draws the note row
+ *  P6 (review LOW) the column title says any asphalt above 1 m (L-41), not «المصان بس»
  * Pure + static, no DB.
  * Usage: php tests/team/b35_paver_layer.php
  */
@@ -53,6 +54,9 @@ $check(str_contains($tpl, "'<td>' . \$tfCell(\$key, 'use_paver', \$v['use_paver'
     && str_contains($tpl, 'T' . 'renchCalcEngine::PAVER_LAYER_NOTE') && str_contains($tpl, 'data-paver-check=')
     && str_contains($idx, "'trenchPaverChecks'     => \$trenchCalc->paverLayerChecks(\$orderId)"),
     'P5 the paver cell is on every row (frame + printout), the note row is wired');
+
+$check(str_contains($tpl, 'title="فرادة 306010003 — على أي أسفلت (رئيسي / فرعي ومصان) لما عرض الخندق أكتر من 1 م"')
+    && !str_contains($tpl, 'على الأسفلت المصان بس'), 'P6 the «استخدام الفرادة» title = any asphalt (main / secondary and protected), trench > 1 m');
 
 echo $fails === 0 ? "ALL B35 PAVER LAYER CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

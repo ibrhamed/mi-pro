@@ -211,7 +211,7 @@ $tfBoxForm = static function (string $op, ?array $bx) use ($orderId, $tfListLaye
                 <th colspan="5">طول الحفرية وعدد الكابلات</th>
                 <th colspan="2">البلاط والإعادات الأخرى</th>
                 <th rowspan="3" style="width:5%;"<?= $tfCurbs ? ' title="بردورات 306020012 — على صفوف البلاط بس"' : '' ?>>بردورات<br>الأرصفة</th>
-                <th rowspan="3" style="width:6%;" title="فرادة 306010003 — على الأسفلت المصان بس">استخدام<br>الفرادة</th>
+                <th rowspan="3" style="width:6%;" title="فرادة 306010003 — على أي أسفلت (رئيسي / فرعي ومصان) لما عرض الخندق أكتر من 1 م">استخدام<br>الفرادة</th>
                 <th rowspan="3" style="width:7%;">عرض الشارع<br>المصان</th>
             </tr>
             <tr>
