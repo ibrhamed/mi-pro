@@ -183,6 +183,28 @@ try {
     $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes, created_at)
         VALUES (:wo, 'ترابي', 'عاديه', 1, 0, 7, 0, 0, 0, '', 'إدخال يدوي', '2026-12-10 23:00:00')")->execute([':wo' => $wo]);
     check($trench->autoRowsToReplace($wo, $sec, '2026-12-31 00:00:00')['blocked'] === 'manual_row', 'G1-19 a row typed by hand blocks the automatic replacement');
+
+    // G2: the order has a sketch, no SAP file and no material row — SAP is never «missing before 155», only information
+    $ev = (new RulesEngine($pdo))->evaluate($wo);
+    $codes = array_column($ev['items'], 'rule_code');
+    $byCode = array_column($ev['items'], null, 'rule_code');
+    check((int)$pdo->query("SELECT COUNT(*) FROM wo_documents WHERE work_order_id = {$wo} AND doc_type = 'sap_excel' AND deleted_at IS NULL")->fetchColumn() === 0
+        && (int)$pdo->query("SELECT COUNT(*) FROM wo_materials WHERE work_order_id = {$wo}")->fetchColumn() === 0, 'G2-0 the order has no SAP file and no material row');
+    $v33 = $byCode['V-33'] ?? null;
+    check($v33 === null || !str_contains((string)$v33['message'], 'SAP'), 'G2-1 no «مستندات أساسية ناقصة قبل 155: صرفية SAP» (V-33 never names SAP)');
+    check(isset($byCode['D-02B']) && $byCode['D-02B']['severity'] === 'info' && str_contains((string)$byCode['D-02B']['title'], 'اختياري'),
+        'G2-2 a plain information line instead (D-02B info, «اختياري»)');
+    foreach ($ev['items'] as $f) {
+        if (str_contains((string)$f['title'] . (string)$f['message'], 'SAP') && $f['rule_code'] !== 'D-02B') {
+            check($f['severity'] === 'info', "G2-3 every other SAP line is information ({$f['rule_code']})");
+        }
+    }
+    $row4 = array_values(array_filter(RulesEngine::buildPre155Checklist(['wo_type' => '802', 'status' => 'draft'], [], [], [], []), static fn(array $r): bool => $r['num'] === 4));
+    check($row4 !== [] && !str_contains((string)$row4[0]['note'], 'SAP'), 'G2-4 the pre-155 checklist item 4 asks for the UDS balance + warehouse statement, not SAP');
+    $penalty = (new RulesEngine($pdo))->evaluate($wo)['score'];
+    $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by)
+        VALUES (:wo, 'sap_excel', 'sap.xlsx', 'r2_sap.xlsx', 'application/octet-stream', 10, 'parsed', :u)")->execute([':wo' => $wo, ':u' => $uid]);
+    check((new RulesEngine($pdo))->evaluate($wo)['score'] === $penalty, 'G2-5 attaching a SAP file moves no readiness point (D-02B penalty 0)');
 } finally {
     if ($pdo->inTransaction()) {
         $pdo->rollBack(); // the test leaves the database as it was

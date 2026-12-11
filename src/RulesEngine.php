@@ -1488,7 +1488,7 @@ final class RulesEngine
             [2,  'نموذج استلام موقع العمل', true, $hasDocKw(['استلام', 'موقع', 'handover', 'site']), 'تأكد من تعبئة تاريخ البدء والانتهاء الفعلي وختم الاستشاري'],
             // RN-028: no trench / cable work → the quantities sheet does not apply («لا ينطبق: من غير حفريات»)
             [3,  'حساب الكميات (نموذج العقد الموحد)', $hasQty || self::orderHasTrenchWork($boqItems), $hasQty, $hasQty ? count($trenchRows) . ' صف حفريات محفوظ بالنظام' : (self::orderHasTrenchWork($boqItems) ? 'أدخل صفوف الحفريات في تبويب حساب الكميات' : 'لا ينطبق: من غير حفريات')],
-            [4,  'بيان المواد (قائمة المواد وموازنتها)', true, $hasMats, $hasMats ? count($materials) . ' مادة مسجلة — أرفق بيان المستودع وشاشة UDS' : 'ارفع صرفية SAP أو أدخل المواد'],
+            [4,  'بيان المواد (قائمة المواد وموازنتها)', true, $hasMats, $hasMats ? count($materials) . ' مادة مسجلة — أرفق بيان المستودع وشاشة UDS' : 'ارفع موازنة مواد UDS وبيان المستودع أو أدخل المواد'],
             [5,  'بيان الأعمال المنفذة (المقايسة المسعّرة)', true, $hasBoq, $hasBoq ? count($boqItems) . ' بند مسعّر' : 'بيان الأعمال فارغ'],
             [6,  'الرسم المنفذ (الأزبلت As-Built)', true, $hasSketch, $hasSketch ? 'مرفق ومربوط بالكروكي' : 'ارفع ملف الأزبلت PDF'],
             [7,  'رسم العدادات', $hasMeter, !$hasMeter || $hasDocKw(['عداد', 'meter']), $hasMeter ? 'إلزامي لأوامر العدادات والإيصال' : 'لا ينطبق على نوع الأمر'],
@@ -2260,9 +2260,9 @@ final class RulesEngine
         if (!$hasSketch) {
             $v33Missing[] = 'الأزبلت/الكروكي';
         }
-        if (!$hasSap && $materials === []) {
-            $v33Missing[] = 'صرفية SAP';
-        }
+        // batch 32 (G2): a SAP disbursement is never a «missing before 155» document — it comes when it comes (board item 5,
+        // owner 2026-12-11 «ملف الساب مش بيجي باستمرار»); a missing SAP file is the D-02B information line only (penalty 0).
+        // The order's materials come from the UDS balance + the warehouse statement + the take-off (D-02D / row 4 below).
         // batch 22 (owner 2026-12-10, L-10): the Balady excavation permits are not a missing document any more
         // (PERMIT_CHECKS_SILENCED) — code kept for Phase 3; the as-built and the SAP issue stay
         if (!self::PERMIT_CHECKS_SILENCED && $asphaltTrenchM > 0 && $permitUnique === 0) {
