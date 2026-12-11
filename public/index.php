@@ -391,7 +391,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     // an order whose BOQ has no line says why, with the tab that fixes it (BoqPreparationService::whyEmpty; [] otherwise)
     $whyEmptyOf = static fn(bool $noop): array => $noop && in_array($actionKey, BoqPreparationService::WHY_EMPTY_ACTIONS, true)
         ? $prepService->whyEmpty($orderId) : [];
-    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null, array $notes = []) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
+    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null, array $notes = [], string $choice = '') use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
         $renderPage('orders/change_preview', [
             'pageTitle'   => 'معاينة قبل التنفيذ',
             'order'       => $woRepo->findById($orderId),
@@ -406,6 +406,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
             'error'       => $error,
             'whyEmpty'    => $whyEmpty ?? $whyEmptyOf($tok === null),
             'previewNotes' => $notes, // batch 32 (G1): rows the run leaves as they are («اتعدّل يدوي، ما اتغيرش»)
+            'previewChoice' => $choice, // batch 32 re-review LOW-1: «اختار استبدال / مسار جديد» — its own line, not a kept row
         ], 'orders');
         exit;
     };
@@ -436,7 +437,8 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
             exit;
         }
         $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null, $whyEmpty,
-            is_array($pv['result'] ?? null) ? array_map('strval', (array)($pv['result']['preview_notes'] ?? [])) : []);
+            is_array($pv['result'] ?? null) ? array_map('strval', (array)($pv['result']['preview_notes'] ?? [])) : [],
+            is_array($pv['result'] ?? null) ? (string)($pv['result']['trench_needs_choice'] ?? '') : '');
     }
     try {
         $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);

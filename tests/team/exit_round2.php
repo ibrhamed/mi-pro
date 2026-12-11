@@ -292,8 +292,16 @@ try {
     $rb = $prep->buildBoq($wo, $uid, 'admin', 0);
     $ids = array_map('intval', array_column($trench->listTrenchRows($wo), 'id'));
     check((int)$rb['trench_replaced'] === 0 && in_array($b1, $ids, true) && in_array($b2, $ids, true)
-        && (string)$rb['trench_needs_choice'] === BoqPreparationService::REREAD_CHOICE_NOTE && in_array(BoqPreparationService::REREAD_CHOICE_NOTE, (array)$rb['preview_notes'], true),
-        'H1-2 the build replaces nothing (B1 and B2 rows untouched) and the preview sends the employee to «استبدال» / «إضافة مسار جديد»');
+        && (string)$rb['trench_needs_choice'] === BoqPreparationService::REREAD_CHOICE_NOTE && !in_array(BoqPreparationService::REREAD_CHOICE_NOTE, (array)$rb['preview_notes'], true),
+        'H1-2 the build replaces nothing (B1 and B2 rows untouched) and the preview sends the employee to «استبدال» / «إضافة مسار جديد» (its own line, not a kept row — re-review LOW-1)');
+    // re-review LOW-1: the choice line has its own heading in the preview, never under «صفوف ما اتغيرتش:»
+    $tpl = str_replace("\r\n", "\n", (string)file_get_contents(dirname(__DIR__, 2) . '/templates/orders/change_preview.php'));
+    $idx = str_replace("\r\n", "\n", (string)file_get_contents(dirname(__DIR__, 2) . '/public/index.php'));
+    $cPos = strpos($tpl, '<p data-preview-choice>');
+    $kPos = strpos($tpl, '<p data-preview-kept>');
+    check($cPos !== false && $kPos !== false && $cPos < $kPos && str_contains($tpl, 'محتاج اختيارك:') && str_contains($tpl, "|| \$previewChoice !== ''")
+        && str_contains($idx, "'previewChoice' => \$choice") && str_contains($idx, "['trench_needs_choice']"),
+        'RL1-1 the preview shows the choice under its own «محتاج اختيارك:» line (index.php passes trench_needs_choice), apart from the kept rows');
     $pdo->exec('ROLLBACK TO SAVEPOINT h1');
 
     $pdo->exec('SAVEPOINT h1');

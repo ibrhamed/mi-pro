@@ -23,8 +23,10 @@ use MiPro\Security;
  * @var list<array{text:string, link:string, link_label:string, tech:string}> $whyEmpty batch 30 «ليه مفيش بنود»
  *      (BoqPreparationService::whyEmpty, computed by the route — [] = no card)
  * @var list<string> $previewNotes batch 32 (G1): rows the run leaves as they are («اتعدّل يدوي، ما اتغيرش»), [] = none
+ * @var string $previewChoice batch 32 re-review LOW-1: the sketch reading waits for the employee's choice ('' = none)
  */
 $previewNotes = isset($previewNotes) && is_array($previewNotes) ? $previewNotes : [];
+$previewChoice = isset($previewChoice) && is_string($previewChoice) ? trim($previewChoice) : '';
 $fmt = static fn(float $v): string => number_format($v, 2);
 $fmtQ = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ','), '0'), '.');
 $sign = static fn(float $v): string => ($v > 0 ? '+' : '') . number_format($v, 2);
@@ -149,7 +151,7 @@ $renderCodes = static function (array $byCode) use ($kindLabel, $fmt, $fmtQ, $si
 
 <?php
 $tr = $diff['trench'];
-$hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !== [] || $diff['header'] !== [] || $diff['other'] !== [] || ($diff['boxes'] ?? []) !== [] || $previewNotes !== [];
+$hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !== [] || $diff['header'] !== [] || $diff['other'] !== [] || ($diff['boxes'] ?? []) !== [] || $previewNotes !== [] || $previewChoice !== '';
 ?>
 <?php if ($hasOther): ?>
 <section class="card">
@@ -164,6 +166,9 @@ $hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !==
                     <?php endforeach; ?>
                 </ul>
             <?php endif; ?>
+        <?php endif; ?>
+        <?php if ($previewChoice !== ''): ?>
+            <p data-preview-choice><strong>محتاج اختيارك:</strong> <?= Security::e($previewChoice) ?></p>
         <?php endif; ?>
         <?php if ($previewNotes !== []): ?>
             <p data-preview-kept><strong>صفوف ما اتغيرتش:</strong></p>

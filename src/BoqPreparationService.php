@@ -545,7 +545,8 @@ final class BoqPreparationService
             'trench_kept_edited' => $trenchKept,    // the employee's rows left as they are («اتعدّل يدوي، ما اتغيرش»)
             // review HIGH-1: rows that are not this drawing's own old reading → nothing replaced, the employee chooses
             'trench_needs_choice' => $trenchChoice,
-            'preview_notes'  => array_values(array_filter(array_merge($trenchReplaced > 0 ? $trenchKept : [], [$trenchChoice]))),
+            // re-review LOW-1: only the rows left as they are — the «choose» line is trench_needs_choice, its own line
+            'preview_notes'  => $trenchReplaced > 0 ? $trenchKept : [],
             'score'          => $eval['score'],
             'errors'         => $eval['errors'],
         ];
