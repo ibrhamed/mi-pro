@@ -5,7 +5,7 @@ declare(strict_types=1);
  * MI PRO — batch 34 item 2, R-G5 (design docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md §2, coordinator §7-أ-1):
  * where the sketch becomes trench rows (OcrService::suggestTrenchRows, a NEW reading = segment marks on), a row with no
  * cable mark gets its count from the scanned extension table only when S = Σ «داخل الحفر» (LV) equals L = Σ «حفرية»
- * (+ «سحب») within 0.5 m — then ONE LV cable and the note «من جدول التمديد: داخل الحفر = Σ الحفر ⇒ كابل واحد»; otherwise
+ * (+ «سحب») within 0.5 m — then ONE LV cable and the note «من جدول التمديد: داخل الحفر = مجموع الحفر، يبقى كابل واحد»; otherwise
  * one question per row «كام كابل جهد منخفض في المقطع ده؟», answered in the excavation table (source = user). No default.
  *  G1 cableCountRule: holds on 252109352's table (35 = 34 + 1), silent on #21772 (214.2 vs 76.9), on an unread «داخل الحفر»,
  *     on an unread dug cell, on the MV table (no «داخل الحفر»)

@@ -9,6 +9,8 @@ declare(strict_types=1);
  * total» stays: three cells read that do not add up are not adopted.
  *  R1 complete_extension (pure, scripts/asbuilt_table.py): 172 + 14 = 186 confirmed by the cell's own reading «186»;
  *     52 − 42.2 = 9.8 confirmed by «9.8»; a contradicting reading (5 + 21 vs «39») or a negative cell = not computed
+ *  R1b read_table_2pass (review LOW): the second pass only fills a cell the first left empty — a size the first pass read
+ *     whole is kept as it is even when the second reads it otherwise, a cell it read is never emptied
  *  R2 the real package page #21772 = 262003121 p9 (OneDrive «pdf المعاملات المعتمدة»): 300 = 14 | 172 | 186 calc-total and
  *     185 = 9.8 | 42.2 | 52 calc-extra (SKIP naming the file when it is not on this machine — never a faked pass)
  *  R3 OcrService::scannedLengthTable: «calc-total» = adopted (value 186, computed total); an old «?» block = not adopted (PHP
@@ -56,6 +58,21 @@ $check(is_array($r1) && $r1['300LT']['total'] == 186 && $r1['300LT']['computed']
     && $r1['185LT']['extra'] == 9.8 && $r1['185LT']['computed'] === 'extra'
     && $r1['70LT']['total'] === null && !isset($r1['70LT']['computed']) && $r1['500']['extra'] === null && $r1['X']['total'] === null,
     'R1 complete_extension: 14 + 172 = 186 (the cell read «186»), 52 − 42.2 = 9.8 (the second pass read «9.8»); 5 + 21 vs the cell\'s «39» = not computed; 59 − 65 < 0 = not computed; no reading of the cell = not computed (' . $out . ')');
+
+// R1b: the second pass fills only the empty cells (read_table stubbed: two passes that disagree)
+$snippet2 = 'import sys, json; sys.path.insert(0, sys.argv[1]); import asbuilt_table as a' . "\n"
+    . 't1 = {"raw": {}, "extension_found": True, "excavation_found": True, "extension": {"300LT": {"extra": 14.0, "trench": 172.0, "total": 186.0, "verified": True}, "185LT": {"extra": None, "trench": 42.2, "total": 52.0, "verified": False}}}' . "\n"
+    . 't2 = {"raw": {}, "extension_found": True, "excavation_found": True, "extension": {"300LT": {"extra": 15.0, "trench": 170.0, "total": 185.0, "verified": True}, "185LT": {"extra": 9.8, "trench": 41.0, "total": 52.0, "verified": False}}}' . "\n"
+    . 'seq = [t1, t2]; a.read_table = lambda p: seq.pop(0); a.complete_extension = lambda e, r: e' . "\n"
+    . 'print(json.dumps(a.read_table_2pass(None, lambda: None)["extension"]))';
+$tmp = tempnam(sys_get_temp_dir(), 'b34r');
+file_put_contents($tmp, $snippet2);
+[$code, $out2] = $run([$tmp, $root . DIRECTORY_SEPARATOR . 'scripts']);
+@unlink($tmp);
+$r1b = json_decode(trim($out2), true);
+$check(is_array($r1b) && $r1b['300LT'] == ['extra' => 14.0, 'trench' => 172.0, 'total' => 186.0, 'verified' => true]
+    && $r1b['185LT']['extra'] == 9.8 && $r1b['185LT']['trench'] == 42.2 && $r1b['185LT']['total'] == 52.0 && $r1b['185LT']['verified'] === true,
+    'R1b the second pass only fills the empty cells: 300 read whole (14 | 172 | 186) kept though the second pass read 15 | 170 | 185; 185\'s empty «الإضافي» = 9.8 from the second pass, its 42.2 kept (not 41, not emptied) (' . $out2 . ')');
 
 // R2: the real page of #21772
 $pkgDir = (string)(getenv('MIPRO_GOLDEN_PDF_DIR') ?: 'C:/Users/ibrha/OneDrive/Alsahly/مساحة العمل HORUS/pdf المعاملات المعتمدة');

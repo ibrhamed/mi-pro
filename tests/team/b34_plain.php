@@ -27,7 +27,7 @@ $check = static function (bool $ok, string $msg) use (&$fails): void {
         $fails++;
     }
 };
-$tech = '/\b[A-Z]{1,2}-\d+\b|R-G5|\bG[56]\b|calc-|ABEX|asbuilt|sha256|\btier\b|batch|SEGMENT_|CABLE_|\[sketch:/u';
+$tech = '/\b[A-Z]{1,2}-\d+\b|R-G5|\bG[56]\b|calc-|ABEX|asbuilt|sha256|\btier\b|batch|SEGMENT_|CABLE_|\[sketch:|Σ|⇒/u';   // review LOW: no «Σ» / «⇒» either
 $bad = static fn(array $texts): array => array_values(array_filter($texts, static fn(string $t): bool => preg_match($tech, $t) === 1 || preg_match('/\p{Arabic}/u', $t) !== 1));
 
 // P1

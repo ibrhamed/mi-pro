@@ -3066,7 +3066,7 @@ final class OcrService
      * every metre dug carries one cable, so no segment carries two. Checked on the 12 drawings of the golden packages: 9
      * orders, 28 segments, 28 right; silent on the 3 orders with segments of more than one cable.
      */
-    public const CABLE_RULE_NOTE = 'من جدول التمديد: داخل الحفر = Σ الحفر ⇒ كابل واحد';
+    public const CABLE_RULE_NOTE = 'من جدول التمديد: داخل الحفر = مجموع الحفر، يبقى كابل واحد';
     /** Batch 34 (G5 §2): the one question to the employee per row when the rule is silent (never a default count). */
     public const CABLE_QUESTION = 'كام كابل جهد منخفض في المقطع ده؟';
     /** Batch 34: the same question on an MV drawing (the MV table has no «داخل الحفر» cell — always asked). */
@@ -3141,7 +3141,7 @@ final class OcrService
             $l += $tl;
             $pull += $tp;
             if ($why === '' && abs($ts - $tl) > self::CABLE_RULE_TOLERANCE_M + 0.0005) {
-                $why = 'داخل الحفر ' . self::fmtLen($ts) . ' م وΣ الحفر والسحب ' . self::fmtLen($tl) . ' م مش متساويين: في مقاطع فيها أكتر من كابل';
+                $why = 'داخل الحفر ' . self::fmtLen($ts) . ' م ومجموع الحفر والسحب ' . self::fmtLen($tl) . ' م مش متساويين: في مقاطع فيها أكتر من كابل';
             }
         }
         if ($stated === 0) {
@@ -3378,6 +3378,12 @@ final class OcrService
             }
         }
         $shown = $keptMarks !== [] ? $keptMarks : $bySurf;
+        // review LOW: a page left out as a second copy of another page's drawing, said in plain words on the rows
+        $copyNote = '';
+        foreach ((array)($baseTable['copies'] ?? []) as $cp => $kp) {
+            $copyNote .= ($copyNote === '' ? ' · ' : '، ') . 'ص' . (int)$cp . ' نسخة تانية من رسم ص' . (int)$kp;
+        }
+        $copyNote .= $copyNote !== '' ? ': اتحسبت مرة واحدة' : '';
         $out = [];
         foreach (self::TABLE_DUG_SURFACES as $ts) {
             if (!array_key_exists($ts, $cmp['known']) || $cmp['known'][$ts] <= 0) {
@@ -3385,7 +3391,7 @@ final class OcrService
             }
             $surf = $ts === 'T' ? $tileMark : $ts;
             // batch 34: «راجع» first, then how the cell was taken — the table mark last (the note is cut at 260 characters)
-            $out[] = [$surf, round($cmp['known'][$ts], 2), $review . ($cellNotes[$ts] ?? '') . ' · جدول الحفر: ' . $labels[$ts] . ' ' . self::fmtLen($cmp['known'][$ts]) . 'م (علامات '
+            $out[] = [$surf, round($cmp['known'][$ts], 2), $review . ($cellNotes[$ts] ?? '') . $copyNote . ' · جدول الحفر: ' . $labels[$ts] . ' ' . self::fmtLen($cmp['known'][$ts]) . 'م (علامات '
                 . $surf . ' ' . self::fmtLen((float)($shown[$surf] ?? 0.0)) . 'م) — ' . self::TABLE_BASE_MARK];
         }
         foreach ($marks as [$s, $l]) {

@@ -329,12 +329,9 @@ CELLS = ("extra", "trench", "total")
 
 
 def _merge_cell(a, b):
-    """One تمديد cell read twice: the reading of either pass; two readings that differ = not read."""
-    if a is None:
-        return b
-    if b is None or abs(a - b) < 0.005:
-        return a
-    return None
+    """One تمديد cell read twice: the second pass only fills a cell the first left empty (review LOW of batch 34: a cell
+    the first pass read is never overwritten nor emptied by the second)."""
+    return b if a is None else a
 
 
 def _raw_number(raw) -> float | None:
@@ -380,6 +377,9 @@ def read_table_2pass(page: Image.Image, hires=None) -> dict:
             for size in [s for s in SIZES if s in t["extension"] or s in t2["extension"]]:
                 a = t["extension"].get(size, dict.fromkeys(CELLS))
                 b = t2["extension"].get(size, dict.fromkeys(CELLS))
+                if None not in (a[k] for k in CELLS):   # every cell read by the first pass: that size is kept as it is
+                    merged[size] = a
+                    continue
                 extra, trench, total = (_merge_cell(a[k], b[k]) for k in CELLS)
                 if extra is trench is total is None:
                     continue
