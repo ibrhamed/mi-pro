@@ -255,7 +255,7 @@
 #   both rules text only with their own money gates; then recalc_all. The engine: G1 a stale sketch section is read again
 #   from its own file (resplit / «حدّد النوع» / prepare only - recalc_all reads nothing), G2 a missing SAP file is the D-02B
 #   information line only (penalty 0, never «ناقص قبل 155» in V-33), G3 S1-DRAWING with a sketch asks for the counts.
-#   GATE money: #4 / #16 / #46 / #74 / #172 / #173 unchanged and #21772 at 0.00 / 0.00; GATE scope: no other order's totals /
+#   GATE money: #4 / #16 / #46 / #74 / #172 / #173 unchanged and #21772 at 2586.00 / 310.32 (live after exit-test round 2); GATE scope: no other order's totals /
 #   status move. GATE readiness (batch 32 only): an order moves only if it carried D-02B before the steps, and then to
 #   min(100, before + 10), or + 14 when its V-33 named the SAP disbursement only (the V-33 penalty 4 goes with it); every
 #   other order's readiness is unchanged. Measured on a golden clone (mipro_golden + the pending steps): 64 orders move
@@ -887,7 +887,7 @@ try {
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
             @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
-            @{ id = 21772; wo = '262003121'; totals = '0.00 / 0.00'; changedBy = ''; then = '' }) }  # rules / readiness only, no money
+            @{ id = 21772; wo = '262003121'; totals = '2586.00 / 310.32'; changedBy = ''; then = '' }) }  # rules / readiness only, no money (live after the coordinator's exit-test round 2: 304010102 186 + 304010101 52 + 305010302 2)
         elseif ($Batch -eq '31') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-31 (money gates; measured on mipro_b31_measure)
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
             @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
