@@ -1,0 +1,241 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MI PRO — batch 34 item 4, the golden test of G5 / G6 (design docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md §6.4,
+ * coordinator §7-أ) on the 12 approved packages of the design's evidence line. Pure (no DB).
+ *
+ * Sources (read-only, never copied into the repo):
+ *  - the package PDFs: «…/pdf المعاملات المعتمدة/التصميم الفني/معتمد حديث/<type>    <wo>.pdf» and 252017451 under
+ *    «…/عصف/معتمد/252017451/252017451    444.pdf» (MIPRO_GOLDEN_PDF_DIR overrides the folder);
+ *  - the approved keys: «G:/My Drive/HORUS ACOS  MAQAWELONA/tests/golden/<wo>.json» (MIPRO_GOLDEN_KEY_DIR overrides).
+ * A missing file is a SKIP line that names it — never a figure in its place.
+ *
+ * The table cells below are the cells PRINTED under each sketch, page by page, as read off the package pages for the design
+ * (§2, rendered at 200 dpi and checked cell by cell again for this batch); the live scanned reader is not exact on these
+ * scans (two readers disagree on many cells: they stay empty), so the test feeds the printed cells in the reader's block
+ * format, exactly as asbuilt_table.py writes a page it reads right. The marks of each page are the approved key's segment
+ * lengths (every cell = Σ its marks = the key on 10 of the 12 drawings, §5-أ), written as the drawing writes them
+ * («46.2AS», «1.6 صبه»); on 262008615 the marks are 70 m of asphalt (the key) against the table's 72.5.
+ *
+ *  K1 the files: 12 PDFs with the sketch page(s), 12 keys
+ *  K2 R-G5 on the 9 orders whose segments carry one LV cable each (the key): every row 1 LV + the rule's note, width 0.40
+ *  K3 #21772, 262008615 (LV, segments of 2 and 3 cables in the key) and 252017451 (MV) → a question per row, no number
+ *  K4 262008879 slab: p9 1.3 / p10 1.6 — the copy that agrees with the marks (p10, 1.6 = the key) is taken with its note
+ *     (coordinator 7-أ-2; the design's §6.4 «راجع» was before that decision), never p9's 1.3
+ *  K5 #21772 after the answers: the reader's rows answered (count typed) → 306010001 = 24.08, 306020003 = 1.2,
+ *     301010308 = 135; the key's segments (its answers, street widths) → + 306010004 = 189.72 — the key's own figures
+ * Usage: php tests/team/b34_golden.php
+ */
+
+$root = dirname(__DIR__, 2);
+require_once $root . '/src/bootstrap.php';
+
+use MiPro\OcrService;
+use MiPro\TrenchCalcEngine;
+
+$fails = 0;
+$skips = [];
+$check = static function (bool $ok, string $msg) use (&$fails): void {
+    echo ($ok ? 'PASS' : 'FAIL') . ": {$msg}\n";
+    if (!$ok) {
+        $fails++;
+    }
+};
+$pdfDir = rtrim((string)(getenv('MIPRO_GOLDEN_PDF_DIR') ?: 'C:/Users/ibrha/OneDrive/Alsahly/مساحة العمل HORUS/pdf المعاملات المعتمدة'), '/\\');
+$keyDir = rtrim((string)(getenv('MIPRO_GOLDEN_KEY_DIR') ?: 'G:/My Drive/HORUS ACOS  MAQAWELONA/tests/golden'), '/\\');
+
+// wo => [type, pdf (under $pdfDir), pages => [page => [cells (reader column => printed value, '' = blank), extension lines]], expected]
+// extension line = size|extra|trench|total as printed; the MV table prints the total only
+$G = [
+    '262003121' => ['802', 'التصميم الفني/معتمد حديث/802    262003121.pdf', [9 => [['pull' => '9.5', 'slab' => '', 'ceramic' => '', 'tiles' => '3', 'col2' => '4.2', 'asphalt' => '60.2'], ['300|14|172|186', '185|9.8|42.2|52']]], 'question'],
+    '262008879' => ['802', 'التصميم الفني/معتمد حديث/802    262008879.pdf', [
+        9 => [['pull' => '', 'slab' => '1.3', 'ceramic' => '1.2', 'col3' => '', 'col2' => '', 'asphalt' => '52.2'], ['185|5|55|60']],
+        10 => [['pull' => '', 'slab' => '1.6', 'ceramic' => '1.2', 'col3' => '', 'col2' => '', 'asphalt' => '52.2'], ['185|5|55|60']]], 'rule'],
+    '262008615' => ['802', 'التصميم الفني/معتمد حديث/802    262008615.pdf', [9 => [['pull' => '', 'slab' => '', 'ceramic' => '', 'col3' => '', 'col2' => '6.4', 'asphalt' => '72.5'], ['300|4|65|69', '185|14.6|78.4|93']]], 'question'],
+    '252062016' => ['402', 'التصميم الفني/معتمد حديث/402    252062016.pdf', [9 => [['pull' => '', 'slab' => '', 'reinstall' => '2', 'tiles' => '', 'earth' => '2.5', 'asphalt' => '101.5'], ['300|4|106|110']]], 'rule'],
+    '252109093' => ['402', 'التصميم الفني/معتمد حديث/402    252109093.pdf', [8 => [['pull' => '', 'slab' => '', 'ceramic' => '', 'tiles' => '', 'earth' => '11', 'asphalt' => ''], ['70|5|11|16']]], 'rule'],
+    '252109136' => ['402', 'التصميم الفني/معتمد حديث/402    252109136.pdf', [9 => [['pull' => '2.5', 'slab' => '', 'ceramic' => '0.8', 'tiles' => '', 'earth' => '1.4', 'asphalt' => '29.3'], ['185|5|34|39']]], 'rule'],
+    '252109352' => ['806', 'التصميم الفني/معتمد حديث/806    252109352.pdf', [8 => [['pull' => '', 'slab' => '', 'ceramic' => '1', 'tiles' => '', 'earth' => '34', 'asphalt' => ''], ['70|5|35|40']]], 'rule'],
+    '252112714' => ['402', 'التصميم الفني/معتمد حديث/402    252112714.pdf', [8 => [['pull' => '', 'slab' => '', 'ceramic' => '', 'tiles' => '1', 'earth' => '2', 'asphalt' => ''], ['70|4|3|7']]], 'rule'],
+    '262004489' => ['802', 'التصميم الفني/معتمد حديث/802    262004489.pdf', [8 => [['pull' => '', 'slab' => '', 'ceramic' => '', 'tiles' => '', 'earth' => '7', 'asphalt' => ''], ['70|5|7|12']]], 'rule'],
+    '262005827' => ['802', 'التصميم الفني/معتمد حديث/802    262005827.pdf', [9 => [['pull' => '', 'slab' => '', 'ceramic' => '2', 'reinstall' => '2.5', 'earth' => '1.7', 'asphalt' => '35.8'], ['185|5|42|47']]], 'rule'],
+    '262012833' => ['802', 'التصميم الفني/معتمد حديث/802    262012833.pdf', [
+        9 => [['pull' => '', 'slab' => '', 'ceramic' => '1', 'reinstall' => '1.5', 'earth' => '1.7', 'asphalt' => '27.8'], ['185|5|32|37']],
+        10 => [['pull' => '', 'slab' => '', 'ceramic' => '1', 'reinstall' => '1.5', 'earth' => '1.7', 'asphalt' => '27.8'], ['185|5|32|37']]], 'rule'],
+    '252017451' => ['444', 'عصف/معتمد/252017451/252017451    444.pdf', [10 => [['earth' => '629.5', 'asphalt' => '6236.5'], ['500|?|?|7877']]], 'question_mv'],
+];
+
+// K1 the files (the page count by PyMuPDF, the Python of the drawing reader)
+$py = \MiPro\DrawingReader::pythonPath();
+$keys = [];
+$present = [];
+foreach ($G as $wo => [$type, $pdf, $pages]) {
+    $wo = (string)$wo;
+    $pdfPath = $pdfDir . '/' . $pdf;
+    $keyPath = $keyDir . '/' . $wo . '.json';
+    if (!is_file($pdfPath)) {
+        $skips[] = "الملف مش موجود: {$pdfPath}";
+        continue;
+    }
+    if (!is_file($keyPath)) {
+        $skips[] = "مفتاح الحزمة مش موجود: {$keyPath}";
+        continue;
+    }
+    $key = json_decode((string)file_get_contents($keyPath), true);
+    $pdfHead = (string)file_get_contents($pdfPath, false, null, 0, 5);
+    $pagesInFile = $py === null ? 0 : (int)trim((string)shell_exec(escapeshellarg($py) . ' -I -c ' . escapeshellarg('import sys, fitz; print(fitz.open(sys.argv[1]).page_count)') . ' ' . escapeshellarg($pdfPath) . ' 2>' . (PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null')));
+    if (!is_array($key) || $pdfHead !== '%PDF-' || $pagesInFile < max(array_keys($pages))) {
+        $skips[] = "الملف مش مقروء أو ناقص صفحة الكروكي: {$pdfPath}";
+        continue;
+    }
+    $keys[$wo] = $key;
+    $present[] = $wo;
+}
+foreach ($skips as $s) {
+    echo "SKIP: {$s}\n";
+}
+$check(count($present) === count($G), 'K1 the 12 package PDFs (with their sketch pages) and the 12 approved keys are there (' . count($present) . ' of ' . count($G) . ')');
+
+// the reading of a package's sketch page(s) as MI PRO stores it: the marks, then the printed table block
+$marksOf = static function (array $key): string {
+    $m = [];
+    foreach ((array)($key['order']['segments'] ?? []) as $s) {
+        $len = number_format((float)$s['length'], 1, '.', '');
+        $layer = (string)$s['layer'];
+        $tile = (string)($s['tile_type'] ?? '');
+        $m[] = match (true) {
+            str_starts_with($layer, 'إسفلتي') => $len . 'AS',
+            $layer === 'ترابي' => $len . 'NG',
+            $layer === 'صبات' => $len . ' صبه',
+            $layer === 'بلاط' && str_contains($tile, 'سيراميك') => $len . ' سيراميك',
+            default => $len . 'T',
+        };
+    }
+    return implode("\n", $m);
+};
+$reading = static function (string $wo, array $pages, string $marks): string {
+    $t = '';
+    foreach ($pages as $p => [$cells, $ext]) {
+        $t .= "--- PAGE {$p} (OCR:winrt-ar+tesseract) ---\n" . ($wo === '252017451' ? "500 SQMM H.T\n" : "300 SQMM 185 SQMM 70 SQMM\n") . $marks . "\n" . OcrService::SCANNED_TABLE_HEADER . "\n";
+        foreach ($cells as $col => $v) {
+            $t .= "ABEXC|{$col}|{$v}|" . ($v === '' ? 'blank' : (str_starts_with($col, 'col') ? 'unassigned' : 'ok')) . "\n";
+        }
+        foreach ($ext as $e) {
+            $t .= 'ABEXT|' . $e . '|' . (str_contains($e, '?') ? 'unsure' : 'ok') . "\n";
+        }
+    }
+    return $t;
+};
+$out = [];
+foreach ($present as $wo) {
+    [$type, , $pages, $expect] = $G[$wo];
+    $marks = $marksOf($keys[$wo]);
+    $prefix = $wo === '252017451' ? 'H.T-' : 'L.T-';
+    $r = OcrService::trenchRowsFromOcr(['extracted_text' => $reading($wo, $pages, $marks), 'original_name' => $prefix . $wo . '.pdf'], $type, 0, null, true);
+    $out[$wo] = ['expect' => $expect, 'rows' => $r['rows'], 'table' => $r['scanned_table'], 'rule' => OcrService::cableCountRule($r['scanned_table'])];
+}
+
+// K2
+$k2 = [];
+foreach ($out as $wo => $o) {
+    $wo = (string)$wo;
+    if ($o['expect'] !== 'rule') {
+        continue;
+    }
+    $ok = $o['rule']['holds'] && $o['rows'] !== [];
+    foreach ($o['rows'] as $row) {
+        $ok = $ok && (int)$row['lv_cables'] === 1 && (int)$row['mv_cables'] === 0 && str_contains((string)$row['notes'], OcrService::CABLE_RULE_NOTE)
+            && TrenchCalcEngine::lvWidth((int)$row['lv_cables']) === 0.40;
+    }
+    // the approved key: every segment of these orders carries one LV cable
+    $ok = $ok && array_filter((array)$keys[$wo]['order']['segments'], static fn(array $s): bool => (int)($s['lv_cables'] ?? 0) !== 1) === [];
+    $k2[$wo] = $ok ? 'S ' . $o['rule']['s'] . ' = L ' . $o['rule']['l'] . ' → ' . count($o['rows']) . ' صف × 1' : 'FAIL ' . json_encode([$o['rule'], array_map(static fn(array $r): array => [$r['length_m'], $r['lv_cables']], $o['rows'])], JSON_UNESCAPED_UNICODE);
+}
+$check(count($k2) === 9 && array_filter($k2, static fn(string $v): bool => str_starts_with($v, 'FAIL')) === [],
+    'K2 R-G5 on the 9 one-cable orders: every row 1 LV + «من جدول التمديد…», width 0.40 (' . json_encode($k2, JSON_UNESCAPED_UNICODE) . ')');
+
+// K3
+$k3 = [];
+foreach ($out as $wo => $o) {
+    if (!str_starts_with($o['expect'], 'question')) {
+        continue;
+    }
+    $q = $o['expect'] === 'question_mv' ? OcrService::CABLE_QUESTION_MV : OcrService::CABLE_QUESTION;
+    $ok = !$o['rule']['holds'] && $o['rows'] !== [];
+    foreach ($o['rows'] as $row) {
+        $ok = $ok && (int)$row['lv_cables'] + (int)$row['mv_cables'] === 0 && str_contains((string)$row['notes'], OcrService::CABLE_QUESTION_MARK . $q)
+            && TrenchCalcEngine::cableCountSource($row) === 'question';
+    }
+    $k3[$wo] = ($ok ? '' : 'FAIL ') . count($o['rows']) . ' سؤال — ' . $o['rule']['why'];
+}
+$check(count($k3) === 3 && array_filter($k3, static fn(string $v): bool => str_starts_with($v, 'FAIL')) === [],
+    'K3 #21772 (214.2 ≠ 76.9), 262008615 (143.4 ≠ 78.9), 252017451 (MV, no «داخل الحفر») → a question per row, no number (' . json_encode($k3, JSON_UNESCAPED_UNICODE) . ')');
+
+// K4
+$k4 = null;
+if (isset($out['262008879'])) {
+    foreach ($out['262008879']['rows'] as $row) {
+        if (str_contains((string)$row['notes'], '(CONC)')) {
+            $k4 = [(float)$row['length_m'], str_contains((string)$row['notes'], OcrService::COPY_AGREES_NOTE)];
+        }
+    }
+}
+$keySlab = array_values(array_filter((array)($keys['262008879']['order']['segments'] ?? []), static fn(array $s): bool => $s['layer'] === 'صبات'))[0]['length'] ?? null;
+$check($k4 === [1.6, true] && (float)$keySlab === 1.6 && ($out['262008879']['table']['copies'] ?? null) === [10 => 9],
+    'K4 262008879 slab: p9 1.3 / p10 1.6 → 1.6 (the copy that agrees with the marks, = the key), with «' . OcrService::COPY_AGREES_NOTE . '»; never 1.3 (' . json_encode($k4) . ')');
+
+// K5 #21772 after the answers (tile texts → codes as scripts/exam_golden.php tileCode())
+$tileCode = ['توريد وتركيب بلاط أرصفة خرساني' => '306020003', 'خلع وإعادة تركيب بلاط أرصفة من نوع الانترلوك' => '306020001', 'توريد وتركيب بلاط أرصفة سيراميك أوميزايكو' => '306020005'];
+$exp = $keys['262003121']['expected_sheet'] ?? [];
+$k5Read = [];
+$k5Key = [];
+if (isset($out['262003121'])) {
+    // (a) the reader's rows, the count typed by the employee (any 1–3 = the LV 1–3 trench width 0.40), the question answered
+    $answered = [];
+    foreach (array_values($out['262003121']['rows']) as $i => $row) {
+        $answered[$i] = ['id' => $i + 1, 'lv_cables' => 3, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$row['notes'])] + $row;
+    }
+    $acc = TrenchCalcEngine::accumulate($answered, 2021);
+    foreach (['306010001', '306020003', '301010308'] as $c) {
+        $k5Read[$c] = (float)($acc[$c]['qty'] ?? 0.0);
+    }
+    $src = array_unique(array_map([TrenchCalcEngine::class, 'cableCountSource'], $answered));
+    // (b) the key's segments (its answers and street widths), the rows exam_golden.php writes
+    $rows = [];
+    foreach ((array)$keys['262003121']['order']['segments'] as $i => $s) {
+        $rows[$i] = ['id' => $i + 1, 'street_layer' => (string)$s['layer'], 'soil_type' => (string)($s['soil'] ?? 'عاديه'), 'lv_cables' => (int)($s['lv_cables'] ?? 0),
+            'mv_cables' => (int)($s['mv_cables'] ?? 0), 'length_m' => (float)$s['length'], 'protected_width' => isset($s['street_width']) ? (float)$s['street_width'] : null,
+            'use_paver' => !empty($s['faradah']) ? 1 : 0, 'tile_type' => $tileCode[(string)($s['tile_type'] ?? '')] ?? '', 'tile_width' => 0.0, 'calc_excluded' => 0, 'notes' => ''];
+    }
+    $accK = TrenchCalcEngine::accumulate($rows, 2021);
+    foreach (['306010001', '306010004', '306020003', '301010308'] as $c) {
+        $k5Key[$c] = (float)($accK[$c]['qty'] ?? 0.0);
+    }
+}
+$check($k5Read === ['306010001' => 24.08, '306020003' => 1.2, '301010308' => 135.0] && ($src ?? null) === ['user']
+    && $k5Key === ['306010001' => 24.08, '306010004' => 189.72, '306020003' => 1.2, '301010308' => 135.0]
+    && (float)($exp['306010001'] ?? 0) === 24.08 && (float)($exp['306010004'] ?? 0) === 189.72 && (float)($exp['306020003'] ?? 0) === 1.2 && (float)($exp['301010308'] ?? 0) === 135.0,
+    'K5 #21772 after the answers: the reader\'s rows answered → 306010001 24.08, 306020003 1.2, 301010308 135 (source user); the key\'s segments → + 306010004 189.72 = the approved sheet (' . json_encode([$k5Read, $k5Key], JSON_UNESCAPED_UNICODE) . ')');
+
+// K6 the tile area of every approved key = the tile length × the TRENCH width (the official model J9 = V9) — the reader's rows
+// carry no tile width of their own (OcrService::surfaceTrenchFields tile_width 0 → TrenchCalcEngine R-11 the trench width)
+$k6 = [];
+foreach ($keys as $wo => $key) {
+    $by = [];
+    foreach ((array)($key['order']['segments'] ?? []) as $s) {
+        $code = $tileCode[(string)($s['tile_type'] ?? '')] ?? null;
+        if ($code !== null && ($s['soil'] ?? '') === 'باستخدام نواتج الحفريه') {
+            $by[$code] = round(($by[$code] ?? 0.0) + (float)$s['length'] * TrenchCalcEngine::lvWidth((int)($s['lv_cables'] ?? 0)), 3);
+        }
+    }
+    foreach ($by as $code => $q) {
+        $k6[(string)$wo . ' ' . $code] = [$q, (float)($key['expected_sheet'][$code] ?? -1)];
+    }
+}
+$fields = OcrService::surfaceTrenchFields('T');
+$check(count($k6) >= 8 && array_filter($k6, static fn(array $p): bool => abs($p[0] - $p[1]) > 0.005) === [] && $fields['tile_width'] === 0.0,
+    'K6 every approved tile item = tile length × trench width (' . count($k6) . ' items); the reader\'s tile rows carry no width of their own (' . json_encode($k6) . ')');
+
+echo $fails === 0 ? 'ALL B34 GOLDEN CHECKS PASSED' . ($skips !== [] ? ' (' . count($skips) . ' SKIP)' : '') . "\n" : "{$fails} FAILURE(S)\n";
+exit($fails === 0 ? 0 : 1);

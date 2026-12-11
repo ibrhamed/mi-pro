@@ -3415,7 +3415,10 @@ final class OcrService
             'soil_type'       => $layerMap[$surface][1],
             'protected_width' => ($isAsphalt && $width > 0) ? $width : 0.0,
             'use_paver'       => ($isAsphalt && $width >= 2.0) ? 1 : 0,
-            'tile_width'      => in_array($surface, ['T', 'I', 'CER'], true) ? 0.6 : 0.0,
+            // batch 34 (G5 golden, design §4): no tile width of its own — 0 = the trench width (TrenchCalcEngine R-11 $effTileW),
+            // as the official quantity model sets it (J9 = V9) and every approved key bills it (262003121 306020003 1.2 =
+            // 3 × 0.40, 262008879 306020005 0.48 = 1.2 × 0.40, 262005827 306020001 1.0 = 2.5 × 0.40 …); the 0.6 m before had no source
+            'tile_width'      => 0.0,
             'tile_type'       => match ($surface) { 'I' => '306020002', 'CER' => '306020005', default => '306020003' },
         ];
     }
