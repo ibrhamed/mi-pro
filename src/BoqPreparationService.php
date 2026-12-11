@@ -542,7 +542,7 @@ final class BoqPreparationService
             'smart_staged'   => $smartStaged,
             'smart_skipped_rejected' => $smartRejected,
             'trench_replaced' => $trenchReplaced,   // batch 32 (G1): old auto rows archived for the new sketch reading
-            'trench_kept_edited' => $trenchKept,    // the employee's rows left as they are («اتعدّل يدوي، ما اتغيرش»)
+            'trench_kept_edited' => $trenchKept,    // the employee's rows left as they are («اتعدّل يدوي، ما اتغيرش») + archived surfaces held back (LOW-2)
             // review HIGH-1: rows that are not this drawing's own old reading → nothing replaced, the employee chooses
             'trench_needs_choice' => $trenchChoice,
             // re-review LOW-1: only the rows left as they are — the «choose» line is trench_needs_choice, its own line
@@ -627,7 +627,9 @@ final class BoqPreparationService
                 return ['implausible' => $ext['implausible']] + $none;
             }
             return ['added' => $ext['added'], 'archived' => $ext['archived'], 'implausible' => $ext['implausible'],
-                'kept' => array_map([TrenchCalcEngine::class, 'keptRowLine'], $plan['kept'])] + $none;
+                // re-review LOW-2: a surface the employee archived is named too, never silently missing
+                'kept' => array_merge(array_map([TrenchCalcEngine::class, 'keptRowLine'], $plan['kept']),
+                    array_map([TrenchCalcEngine::class, 'archivedSurfaceLine'], $plan['archived_surfaces']))] + $none;
         }
         return $none;
     }

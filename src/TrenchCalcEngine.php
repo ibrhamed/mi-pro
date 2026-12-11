@@ -1712,6 +1712,9 @@ final class TrenchCalcEngine
     /** Batch 32 review M-2a: the title of a kept row the employee left out of the calculation. */
     public const KEPT_EXCLUDED_LABEL = 'مستبعد من الحساب';
 
+    /** Batch 32 re-review LOW-2: the title of a surface whose auto row the employee archived — the re-read never brings it back. */
+    public const ARCHIVED_SURFACE_LABEL = 'اتشال بإيدك قبل كده، ما رجعش';
+
     /**
      * Batch 32 review M-2b: the trench rows the employee archived by hand (the row's «أرشف» — audit data.row_archived on
      * wo_trench_rows, as HorusReviewImporter::userArchivedSegments reads its own), each as it was (row_json).
@@ -1751,6 +1754,12 @@ final class TrenchCalcEngine
         $layer = trim((string)($row['street_layer'] ?? ''));
         return trim($surf . ($layer !== '' ? $layer . ' ' : '') . self::fmtLength((float)($row['length_m'] ?? 0)) . ' م') . ': '
             . (self::isCalcExcluded($row) ? self::KEPT_EXCLUDED_LABEL : self::KEPT_EDITED_LABEL);
+    }
+
+    /** Batch 32 re-review LOW-2: one held-back archived surface as the preview lists it — «AS: اتشال بإيدك قبل كده، ما رجعش». */
+    public static function archivedSurfaceLine(string $surface): string
+    {
+        return $surface . ': ' . self::ARCHIVED_SURFACE_LABEL;
     }
 
     private static function fmtLength(float $v): string

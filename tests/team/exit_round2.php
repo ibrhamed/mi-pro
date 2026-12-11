@@ -417,9 +417,13 @@ try {
     $p = $trench->autoRowsToReplace($wo, $sec, $freshAt);
     check($p['blocked'] === null && $p['replace'] === [$aNg] && $p['archived_surfaces'] === ['AS'] && in_array('AS', $p['kept_surfaces'], true),
         'M2-3 a surface whose auto row the employee archived is held back (archived_surfaces AS)');
-    $prep->buildBoq($wo, $uid, 'admin', 0);
+    $rb = $prep->buildBoq($wo, $uid, 'admin', 0);
     $g = $surfLens();
     check(!isset($g['AS']) && ($g['NG'] ?? []) === ['4'] && ($g['T'] ?? []) === ['3'], 'M2-4 the build never brings the archived AS back; NG 9 → 4, T 3 added (' . json_encode($g) . ')');
+    // re-review LOW-2: the held-back surface is named in the preview, not silently missing
+    check((int)$rb['trench_replaced'] > 0 && in_array('AS: اتشال بإيدك قبل كده، ما رجعش', (array)$rb['preview_notes'], true)
+        && TrenchCalcEngine::archivedSurfaceLine('AS') === 'AS: ' . TrenchCalcEngine::ARCHIVED_SURFACE_LABEL,
+        'RL2-1 the preview says «AS: اتشال بإيدك قبل كده، ما رجعش» (' . json_encode($rb['preview_notes'], JSON_UNESCAPED_UNICODE) . ')');
     $pdo->exec('ROLLBACK TO SAVEPOINT h1');
 
     // G2: the order has a sketch, no SAP file and no material row — SAP is never «missing before 155», only information
