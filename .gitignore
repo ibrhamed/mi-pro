@@ -27,3 +27,5 @@ docs/reviewer/wa_sahly_teams_chat_copy.txt
 docs/reports/*mipro_test_g2*
 # batch 30 (review L8): Python bytecode of the scripts/ helpers run by hand (the app runs them with -B)
 scripts/__pycache__/
+# batch 35 review: generated caches (ContractsHubRepository::cachedEngineStages) - never commit
+storage/cache/

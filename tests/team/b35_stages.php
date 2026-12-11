@@ -9,6 +9,8 @@ declare(strict_types=1);
  *  S2 the card markup lives in the partial only; both pages require it (no copy)
  *  S3 the source label «مرجع سجل HORUS — ملف المالك v3، قراءة بس»; no form / link that writes
  *  S4 DashboardController passes engineStages; no counter (DashboardRepository, RulesEngine, /today) reads it
+ *  S5 (review LOW) the parsed stages are cached by the v3 file's mtime + size: the 2nd call reads the cache without decoding
+ *     the 471 KB file; the cache dir is git-ignored (a throw-away temp dir here)
  * Static + the reference file, no DB.
  * Usage: php tests/team/b35_stages.php
  */
@@ -46,6 +48,20 @@ foreach (['src/DashboardRepository.php', 'src/RulesEngine.php', 'src/RadarServic
 }
 $check(preg_match("/'engineStages'\s*=>\s*\(new \\\\MiPro\\\\ContractsHubRepository\(\\\$pdo\)\)->engineStages\(\)/", $ctl) === 1 && $readers === [],
     'S4 /dashboard gets engineStages from the hub; no counter / blocker / «عملي اليوم» reads it (' . json_encode($readers) . ')');
+
+$tmpDir = sys_get_temp_dir() . '/mipro_b35_stages_' . getmypid() . '_' . bin2hex(random_bytes(3));
+$regs = new ReflectionProperty(Hub::class, 'ownerRegisters');
+$regs->setValue(null, null);
+$first = Hub::cachedEngineStages($tmpDir);
+$files = glob($tmpDir . '/engine_stages_*.json') ?: [];
+$stat = stat($root . '/' . Hub::OWNER_REGISTERS_FILE);
+$regs->setValue(null, null); // a new request: nothing parsed yet
+$second = Hub::cachedEngineStages($tmpDir);
+$check($first === $st && $second === $st && count($files) === 1
+    && basename($files[0]) === 'engine_stages_' . $stat['mtime'] . '_' . $stat['size'] . '.json'
+    && $regs->getValue() === null && in_array('storage/cache/', array_map('trim', file($root . '/.gitignore')), true)
+    && str_contains((string)file_get_contents($root . '/src/ContractsHubRepository.php'), "return self::cachedEngineStages();"),
+    'S5 cached by mtime + size: 2nd call = same 23 stages without decoding the v3 file; storage/cache/ is git-ignored');
 
 echo $fails === 0 ? "ALL B35 STAGES CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

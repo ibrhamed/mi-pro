@@ -225,8 +225,40 @@ final class ContractsHubRepository
     /** @return list<array{engine:string, leader:string, count:int}> HORUS follow-up / closing stages (leader × engine) */
     public function engineStages(): array
     {
-        return array_map(static fn(array $e): array => ['engine' => (string)($e['engine'] ?? ''), 'leader' => (string)($e['leader'] ?? ''), 'count' => (int)($e['count'] ?? 0)],
+        return self::cachedEngineStages();
+    }
+
+    /** batch 35 review: where the parsed 23 stages are kept between requests (generated, git-ignored, never committed) */
+    public const ENGINE_STAGES_CACHE_DIR = 'storage/cache';
+
+    /**
+     * The 23 stages without decoding the 471 KB v3 file on every dashboard load (batch 35 review): the parsed list is kept
+     * in ENGINE_STAGES_CACHE_DIR/engine_stages_<mtime>_<size>.json — keyed by the source file's mtime + size, so a new file
+     * is read again; the cache holds only what engineStages() returns (no second copy of the owner's data). A cache that
+     * cannot be read or written = parse the file as before (best effort, never an error).
+     *
+     * @return list<array{engine:string, leader:string, count:int}>
+     */
+    public static function cachedEngineStages(?string $cacheDir = null): array
+    {
+        $src = self::root() . '/' . self::OWNER_REGISTERS_FILE;
+        $stat = is_file($src) ? @stat($src) : false;
+        $dir = $cacheDir ?? self::root() . '/' . self::ENGINE_STAGES_CACHE_DIR;
+        $file = $stat !== false ? $dir . '/engine_stages_' . (int)$stat['mtime'] . '_' . (int)$stat['size'] . '.json' : '';
+        if ($file !== '' && is_file($file)) {
+            $cached = json_decode((string)file_get_contents($file), true);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+        $stages = array_map(static fn(array $e): array => ['engine' => (string)($e['engine'] ?? ''), 'leader' => (string)($e['leader'] ?? ''), 'count' => (int)($e['count'] ?? 0)],
             self::ownerRegisters()['engineStages'] ?? []);
+        $json = json_encode($stages, JSON_UNESCAPED_UNICODE);
+        // a half-written file read by another request fails json_decode above and that request parses the source instead
+        if ($file !== '' && $json !== false && (is_dir($dir) || @mkdir($dir, 0775, true) || is_dir($dir))) {
+            @file_put_contents($file, $json, LOCK_EX);
+        }
+        return $stages;
     }
 
     /** header tiles @return list<array{key:string, status?:string, label:string, value:int, source:string}> */
