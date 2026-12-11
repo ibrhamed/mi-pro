@@ -521,6 +521,8 @@ final class BoqRepository
 
     /** Batch 29 review M5: the source_ref mark of a line the engine generated («توليد آلي بقواعد …») — never a source. */
     public const RULE_DERIVED_MARK = 'توليد آلي';
+    /** b29 tools check (board 2, 2026-12-11): «استنتاج تلقائي من المرفقات (…)» names no file / page — no source for «أكّد الكل». */
+    public const AUTO_INFER_MARK = 'استنتاج تلقائي';
 
     /** Batch 29: a line carries a source text when its source_ref is not blank (the same test as sourceRefSql). */
     public static function hasSourceRef(array $item): bool
@@ -531,7 +533,7 @@ final class BoqRepository
     /** Batch 29 review M5: a line the engine computed (source «rules» or «توليد آلي …» in its ref) — its ref is no source. */
     public static function isRuleDerived(array $item): bool
     {
-        return (string)($item['source'] ?? '') === 'rules' || str_contains((string)($item['source_ref'] ?? ''), self::RULE_DERIVED_MARK);
+        return (string)($item['source'] ?? '') === 'rules' || str_contains((string)($item['source_ref'] ?? ''), self::RULE_DERIVED_MARK) || str_contains((string)($item['source_ref'] ?? ''), self::AUTO_INFER_MARK);
     }
 
     /** Batch 29: the SQL condition of a line with a source text (hasSourceRef); `$alias` = the table alias with its dot. */
@@ -543,7 +545,7 @@ final class BoqRepository
     /** Batch 29 review M5: a REAL source — a source text that is not the engine's own rules (isRuleDerived). */
     public static function realSourceSql(string $alias = ''): string
     {
-        return '(' . self::sourceRefSql($alias) . " AND COALESCE({$alias}source, '') <> 'rules' AND {$alias}source_ref NOT LIKE '%" . self::RULE_DERIVED_MARK . "%')";
+        return '(' . self::sourceRefSql($alias) . " AND COALESCE({$alias}source, '') <> 'rules' AND {$alias}source_ref NOT LIKE '%" . self::RULE_DERIVED_MARK . "%' AND {$alias}source_ref NOT LIKE '%" . self::AUTO_INFER_MARK . "%')";
     }
 
     /**

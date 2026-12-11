@@ -13213,7 +13213,7 @@ foreach ($rdGroups['error'] as $rdG) {
     }
 }
 $rdExpected = $pdo->query("SELECT DISTINCT wo.id, COALESCE(NULLIF(w.rule_code, ''), '') AS code FROM wo_warnings w JOIN work_orders wo ON wo.id = w.work_order_id
-    WHERE w.severity = 'error' AND NOT " . \MiPro\DashboardRepository::awaitingDocsSql('w', 'wo') . ' AND ' . \MiPro\DashboardRepository::needDecisionWhereSql('wo'))->fetchAll(); // batch 29 M6: «مستني المستندات» apart
+    WHERE w.severity = 'error' AND w.rule_code NOT IN ('" . implode("','", \MiPro\RulesEngine::COUNTED_AS_LINES_RULES) . "') AND NOT " . \MiPro\DashboardRepository::awaitingDocsSql('w', 'wo') . ' AND ' . \MiPro\DashboardRepository::needDecisionWhereSql('wo'))->fetchAll(); // b29 tools check: D-09 = its lines (amber); batch 29 M6: «مستني المستندات» apart
 $rdMissing = array_values(array_filter($rdExpected, static fn(array $r): bool => !isset($rdPairs[(int)$r['id'] . '|' . (string)$r['code']])));
 assertTrue(count($rdIds) === $rdRed && $rdSum >= $rdRed && $rdMissing === [] && count($rdPairs) === count($rdExpected) && $rdSig() === $rdBefore
     && array_filter($rdGroups['warning'], static fn(array $g): bool => $g['severity'] !== 'warning') === [],

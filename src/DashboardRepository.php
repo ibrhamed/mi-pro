@@ -269,7 +269,7 @@ final class DashboardRepository
     {
         $p = $alias !== '' ? $alias . '.' : '';
         // batch 29 review M6: a D-03 «مستني المستندات» (no document on the order) is not a blocking error (awaitingDocsSql)
-        $err = "EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = {$p}id AND w.severity = 'error' AND NOT " . self::awaitingDocsSql('w', $alias !== '' ? $alias : 'work_orders') . ')';
+        $err = "EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = {$p}id AND w.severity = 'error'" . self::linesRulesSql('w') . " AND NOT " . self::awaitingDocsSql('w', $alias !== '' ? $alias : 'work_orders') . ')';
         // decision D4 (review M4): `$excludedColumn` (BoqRepository::hasExcludedColumn) — a line out of the totals is not «amber»
         $counted = $excludedColumn ? ' AND ' . CalculationEngine::countedSql('b.') : '';
         $unv = "EXISTS (SELECT 1 FROM wo_boq_items b WHERE b.work_order_id = {$p}id AND b.verification_state = 'auto_extracted'{$counted})";
@@ -305,7 +305,7 @@ final class DashboardRepository
                    COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt = 0 AND t.boq_cnt = 0), 0) AS blue,
                    COALESCE(SUM(t.err_cnt = 0 AND t.unverified_cnt = 0 AND t.boq_cnt > 0), 0) AS teal
             FROM (
-                SELECT (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error' AND NOT " . self::awaitingDocsSql('w', 'wo') . ") AS err_cnt,
+                SELECT (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error'" . self::linesRulesSql('w') . " AND NOT " . self::awaitingDocsSql('w', 'wo') . ") AS err_cnt,
                        (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted'{$this->countedOnly('b.')}) AS unverified_cnt,
                        (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt
                 FROM work_orders wo
@@ -341,7 +341,7 @@ final class DashboardRepository
                    wo.contractor_total, wo.readiness_score, MIN(w.id) AS first_warning_id, MAX(" . self::awaitingDocsSql('w', 'wo') . ") AS awaiting
             FROM wo_warnings w
             JOIN work_orders wo ON wo.id = w.work_order_id
-            WHERE w.severity IN ('error', 'warning') AND " . self::needDecisionWhereSql('wo') . "
+            WHERE w.severity IN ('error', 'warning') AND NOT (w.severity = 'error'" . self::linesRulesSql('w', true) . ") AND " . self::needDecisionWhereSql('wo') . "
             GROUP BY w.severity, COALESCE(NULLIF(w.rule_code, ''), ''), wo.id, wo.wo_number, wo.wo_type, wo.location, wo.contractor_total, wo.readiness_score
             ORDER BY wo.contractor_total DESC, wo.id ASC
         ")->fetchAll();
@@ -396,11 +396,11 @@ final class DashboardRepository
             SELECT wo.id, wo.wo_number, wo.wo_type, wo.contract_no, wo.location,
                    wo.status, wo.operational_stage, wo.readiness_score,
                    wo.contractor_total, wo.updated_at,
-                   (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error' AND NOT " . self::awaitingDocsSql('w', 'wo') . ") AS err_cnt,
+                   (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error'" . self::linesRulesSql('w') . " AND NOT " . self::awaitingDocsSql('w', 'wo') . ") AS err_cnt,
                    (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'warning') AS warn_cnt,
-                   (SELECT w.rule_code FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_rule,
-                   (SELECT w.title FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_title,
-                   (SELECT w.message FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), w.id ASC LIMIT 1) AS top_details,
+                   (SELECT w.rule_code FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), (1 = 1" . self::linesRulesSql('w', true) . "), w.id ASC LIMIT 1) AS top_rule,
+                   (SELECT w.title FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), (1 = 1" . self::linesRulesSql('w', true) . "), w.id ASC LIMIT 1) AS top_title,
+                   (SELECT w.message FROM wo_warnings w WHERE w.work_order_id = wo.id ORDER BY FIELD(w.severity,'error','warning','info'), (1 = 1" . self::linesRulesSql('w', true) . "), w.id ASC LIMIT 1) AS top_details,
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted'{$this->countedOnly('b.')}) AS unverified_cnt,
                    (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
                    (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS doc_cnt
@@ -426,7 +426,7 @@ final class DashboardRepository
         ];
         $groups = [];
         // batch 29 review M6: a D-03 «مستني المستندات» (no document) is not a blocking error here either (awaitingDocsSql)
-        foreach ($this->pdo->query($this->decisionOrdersSql(" AND NOT EXISTS (SELECT 1 FROM wo_warnings w0 WHERE w0.work_order_id = wo.id AND w0.severity = 'error' AND NOT "
+        foreach ($this->pdo->query($this->decisionOrdersSql(" AND NOT EXISTS (SELECT 1 FROM wo_warnings w0 WHERE w0.work_order_id = wo.id AND w0.severity = 'error'" . self::linesRulesSql('w0') . " AND NOT "
             . self::awaitingDocsSql('w0', 'wo') . ")"))->fetchAll() as $r) {
             $c = self::cardTone($r);
             $t = (string)$c['tone'];
@@ -690,5 +690,16 @@ final class DashboardRepository
             }
             return $ev;
         }, $stmt->fetchAll());
+    }
+
+    /**
+     * b29 tools check (board 2, 2026-12-11): D-09 is counted as its lines (RulesEngine::COUNTED_AS_LINES_RULES, the same as
+     * approvalBlockers / blockerSourceCounts), so it is no «مانع حرج» on /today: an order whose only error is D-09 is «amber»
+     * (بانتظار تأكيد D-09), not «red». `$in` = true gives the positive condition (rule IN the list) for an exclusion.
+     */
+    private static function linesRulesSql(string $alias, bool $in = false): string
+    {
+        $codes = implode(',', array_map(static fn(string $c): string => "'" . str_replace("'", "''", $c) . "'", RulesEngine::COUNTED_AS_LINES_RULES));
+        return " AND {$alias}.rule_code " . ($in ? 'IN' : 'NOT IN') . " ({$codes})";
     }
 }
