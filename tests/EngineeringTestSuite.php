@@ -14019,7 +14019,7 @@ echo "PASS [Suite B31 A2 - material list accepted per row]: exit-test page 9 row
 // SUITE B31 D: the excavation / extension table printed under a SCANNED sketch is the base (owner's guide v2 p1).
 // scripts/asbuilt_table.py = the owner's mq-whsource ingest_asbuilt.read_table ported as it is (grid from the ruled lines,
 // two readers per excavation cell, extra + trench = total per size); a cell not sure = empty + warning; the marks are
-// compared (±0.5 m متطابق, ≤ 2 % the table, above «راجع» V-55 blocks); the two OCR readings of one page are one reading
+// compared (±0.5 m متطابق, ≤ 2 % the table, above «راجع» V-62 blocks); the two OCR readings of one page are one reading
 // (21772: 111.4 m = 60.2 + the 25.5 / 25.7 labels read again); milling is never asphalt; the vector path is unchanged.
 // -------------------------------------------------------------------------
 // @@SUITE-B31-D-BEGIN
@@ -14144,7 +14144,7 @@ $b31dRvOk = \MiPro\OcrService::scannedTableReview([['id' => 1, 'document_id' => 
 $b31dV23 = \MiPro\RulesEngine::drawingTableCableTolerance($b31dRv['tables'][0] ?? null, ['304010102' => 200.0, '304010101' => 52.0], 0.03, true);
 assertTrue(count($b31dRv['review']) === 1 && str_contains($b31dRv['review'][0], '«sk.pdf»') && $b31dRvOk['review'] === [] && count($b31dRvOk['tables']) === 1
     && count($b31dV23['outside']) === 1 && str_contains($b31dV23['outside'][0], '304010102') && $b31dV23['within'] === [],
-    'B31-D3b: the order-level review names the drawing above 2 % (RulesEngine V-55 «راجع» blocks), none when within; the scanned «تمديد» feeds V-23 (300 = 186 vs 200 billed > 3 % = outside, 185 + 70 = 52 = match) (' . json_encode([$b31dRv['review'], $b31dV23], JSON_UNESCAPED_UNICODE) . ')');
+    'B31-D3b: the order-level review names the drawing above 2 % (RulesEngine V-62 «راجع» blocks), none when within; the scanned «تمديد» feeds V-23 (300 = 186 vs 200 billed > 3 % = outside, 185 + 70 = 52 = match) (' . json_encode([$b31dRv['review'], $b31dV23], JSON_UNESCAPED_UNICODE) . ')');
 // D-4: one page read by two OCR engines = one reading (21772 p.6: 111.4 m was 60.2 + 25.5 / 25.7 read again); milling is never asphalt
 [$b31dE] = $b31dRows($b31dPage("25.5AS\n2.5AS\n25.7AS\nSP", '', "25.5AS 25.7AS\n4.5AS 2.0AS\nSP"));
 $b31dMill = \MiPro\OcrService::sketchItems("--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n25.5AS\n25.7AS\n9.0AS\nكشط اشتراط فئة أ بعرض 4 متر 51.2\n");
@@ -14320,6 +14320,58 @@ assertTrue(count($b31rT) === 1 && (int)$b31rT[0]['document_id'] === 501 && $b31r
     && $b31rV23Two['outside'] === [] && count($b31rV23Two['downgraded']) === 1 && count($b31rV23One['outside']) === 1
     && str_contains($b31rRe, "self::scannedCableTableSole(\$v23Auth['drawing_ids'] ?? [], \$scannedTables)") && !str_contains($b31rRe, 'count($scannedTables) === 1;'),
     'B31-R-M2: two sketch documents, one table read (300 = 186 vs 200 billed) = a downgraded warning, no blocking error; one drawing with its own table = blocks; another document\'s table never blocks (' . json_encode([$b31rV23Two, $b31rV23One], JSON_UNESCAPED_UNICODE) . ')');
+// R-M4: the scanned table has its own codes — V-62 «راجع» (blocks) and V-63 cells not read (warning); V-55 stays SketchChecks'
+// labels-vs-table warning (migration 046), never emitted by the scanned check; a decision on one never clears the other.
+// One comparison function (marksTableStatus) for the vector split, the «حفرية» cell and the scanned base.
+$b31rRe = (string)file_get_contents($root . '/src/RulesEngine.php');
+$b31rOcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
+$b31rDef = \MiPro\RuleRegistry::canonicalDefinition('V-62') ?? [];
+assertTrue(RulesEngine::SCANNED_TABLE_RULE === 'V-62' && RulesEngine::SCANNED_TABLE_CELLS_RULE === 'V-63' && \MiPro\SketchChecks::RULE_TABLE === 'V-55'
+    && ($b31rDef['severity'] ?? '') === 'block_approve' && str_contains((string)($b31rDef['source_ref'] ?? ''), 'س93–95') && str_contains((string)($b31rDef['source_ref'] ?? ''), '2026-12-11')
+    && (\MiPro\RuleRegistry::canonicalDefinition('V-63')['severity'] ?? '') === 'warning'
+    && \MiPro\RuleRegistry::decidedBy('V-62')['decided_by'] === 'official' && \MiPro\RuleRegistry::decidedBy('V-63')['decided_by'] === 'official'
+    && in_array('V-62', \MiPro\Helpers::knownCodes(), true) && in_array('V-63', \MiPro\Helpers::knownCodes(), true)
+    && !str_contains($b31rRe, "\$addFinding('V-55'") && substr_count($b31rOcrSrc, 'self::marksTableStatus(') === 4 && substr_count($b31rOcrSrc, "isset(\$bySurf['T'], \$bySurf['I'])") === 1
+    && OcrService::marksTableStatus(60.2, 60.6)['status'] === 'متطابق' && OcrService::marksTableStatus(61.2, 62.4)['status'] === 'ضمن السماح، المعتمد: الجدول'
+    && OcrService::marksTableStatus(60.2, 63.2)['status'] === 'راجع',
+    'B31-R-M4a: V-62 (block_approve, guide v2 p3 lines 93–95 + design 2026-12-11) and V-63 (warning) registered and known; V-55 untouched; one comparison (marksTableStatus ×4 uses) and one tile rule');
+$b31rWoc = new WorkOrderRepository($pdo);
+$b31rAdmin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
+$b31rClean = static function () use ($pdo): void {
+    $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number = '2026555641'")->fetchAll(PDO::FETCH_COLUMN));
+    if ($ids !== []) {
+        $in = implode(',', $ids);
+        foreach (['wo_boq_items', 'wo_trench_rows', 'wo_ocr_results', 'wo_documents', 'wo_warnings', 'wo_decisions', 'wo_versions', 'wo_financial_lifecycle'] as $t) {
+            $pdo->exec("DELETE FROM {$t} WHERE work_order_id IN ({$in})");
+        }
+        $pdo->exec("DELETE FROM work_orders WHERE id IN ({$in})");
+    }
+};
+$b31rClean();
+$b31rWo = $b31rWoc->create(['wo_number' => '2026555641', 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار B31 جدول الكروكي'], $b31rAdmin);
+$pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', 'sk.pdf', 'b31r_sk.pdf', 'application/pdf', 1, 'ocr_done', :u)")
+    ->execute([':wo' => $b31rWo, ':u' => $b31rAdmin]);
+$b31rDoc = (int)$pdo->lastInsertId();
+$pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'test', :t, '[]', 80)")
+    ->execute([':wo' => $b31rWo, ':d' => $b31rDoc, ':t' => "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 25.5AS 25.7AS\n"
+        . OcrService::SCANNED_TABLE_HEADER . "\nABEXC|asphalt|60.2|ok\nABEXC|tiles||unsure\nABEXT|300|?|172|?|unsure\n"]);
+$b31rCodes = static function () use ($pdo, $b31rWo): array {
+    $f = (new RulesEngine($pdo))->evaluate($b31rWo);
+    $out = [];
+    foreach ((array)($f['items'] ?? []) as $x) {
+        if (is_array($x) && in_array($x['rule_code'] ?? '', ['V-55', 'V-62', 'V-63'], true)) {
+            $out[] = $x['rule_code'] . ':' . $x['severity'];
+        }
+    }
+    sort($out);
+    return $out;
+};
+$b31rBefore = $b31rCodes();
+(new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo)))->recordDecision($b31rWo, 'V-63', 'اختبار: الخانات اتراجعت', $b31rAdmin);
+$b31rAfter = $b31rCodes();
+$b31rClean();
+assertTrue($b31rBefore === ['V-62:error', 'V-63:warning'] && $b31rAfter === ['V-62:error'],
+    'B31-R-M4b: marks 111.4 vs table 60.2 = V-62 error, the unsure cells = V-63 warning, no V-55 from it; a V-63 decision clears V-63 only — V-62 still blocks (' . json_encode([$b31rBefore, $b31rAfter]) . ')');
 // @@SUITE-B31-R-END
 echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
 echo "=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

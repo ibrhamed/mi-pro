@@ -819,7 +819,7 @@ final class OcrService
      * Batch 31 (D): a scanned table against the drawing's marks, per the guide v2 tolerance (coordinator's design note):
      * compared over the dug surfaces the table states (a cell read or blank; a cell not read and a column whose header was
      * not read are left out — their marks stay as they are). Σ marks vs Σ table: ≤ 0.5 m «متطابق», ≤ 2 % «ضمن السماح،
-     * المعتمد: الجدول», above «راجع» (review = true, a blocker in RulesEngine V-55). `known` = the surfaces the table states.
+     * المعتمد: الجدول», above «راجع» (review = true, a blocker in RulesEngine V-62). `known` = the surfaces the table states.
      *
      * @param array<string, float> $marksBySurf Σ marks per surface (AS / NG / T / I / CONC)
      * @param array<string, mixed> $table scannedLengthTable
@@ -855,16 +855,62 @@ final class OcrService
             }
         }
         $tableSum = array_sum($known);
-        $diff = round(abs($marks - $tableSum), 3);
+        $cmp = self::marksTableStatus($marks, $tableSum);
+        return ['known' => $known, 'open' => $open, 'marks' => round($marks, 3), 'table' => round($tableSum, 3), 'diff' => $cmp['diff'], 'status' => $cmp['status'],
+            'review' => $cmp['status'] === 'راجع'];
+    }
+
+    /**
+     * Batch 31 (review M4): THE comparison of a drawing's marks with its table (one function for the three mechanisms —
+     * the vector table's surface split tableSplit, the «حفرية» asphalt cell of sketchTable, the scanned table's base
+     * tableBaseCompare): diff_raw = |marks − table|, diff = it rounded to the millimetre; status by the guide v2 p2 §3 /
+     * p3 lines 93–95 tolerance: ≤ TABLE_MARKS_TOLERANCE_M «متطابق», ≤ TABLE_BASE_TOLERANCE of the table «ضمن السماح،
+     * المعتمد: الجدول», above «راجع». The vector path reads only diff_raw / «متطابق» as before (batch 27 split ±0.5 m; the
+     * «حفرية» cell governs when it differs by 5 mm or more).
+     *
+     * @return array{diff_raw: float, diff: float, status: string}
+     */
+    public static function marksTableStatus(float $marks, float $table): array
+    {
+        $raw = abs($marks - $table);
+        $diff = round($raw, 3);
         if ($diff <= self::TABLE_MARKS_TOLERANCE_M + 0.0005) {
             $status = 'متطابق';
-        } elseif ($tableSum > 0 && $diff / $tableSum <= self::TABLE_BASE_TOLERANCE + 0.00005) {
+        } elseif ($table > 0 && $diff / $table <= self::TABLE_BASE_TOLERANCE + 0.00005) {
             $status = 'ضمن السماح، المعتمد: الجدول';
         } else {
             $status = 'راجع';
         }
-        return ['known' => $known, 'open' => $open, 'marks' => round($marks, 3), 'table' => round($tableSum, 3), 'diff' => $diff, 'status' => $status,
-            'review' => $status === 'راجع'];
+        return ['diff_raw' => $raw, 'diff' => $diff, 'status' => $status];
+    }
+
+    /**
+     * Batch 31 (review M4 / L5): the drawing's marks Σ per surface ([surface, length, note] rows of suggestTrenchRows).
+     *
+     * @param list<array{0:string, 1:float, 2:string}> $marks
+     * @return array<string, float>
+     */
+    private static function marksBySurface(array $marks): array
+    {
+        $bySurf = [];
+        foreach ($marks as [$s, $l]) {
+            $bySurf[$s] = ($bySurf[$s] ?? 0.0) + $l;
+        }
+        return $bySurf;
+    }
+
+    /**
+     * Batch 31 (review L5): the one tile rule of a drawing table — its «بلاط» cell stands for the T or the I marks; with
+     * both on one drawing which tile is not known (null: the table's tile cell governs nothing), else the mark it stands for.
+     *
+     * @param array<string, float> $bySurf
+     */
+    private static function tileMarkOf(array $bySurf): ?string
+    {
+        if (isset($bySurf['T'], $bySurf['I'])) {
+            return null;
+        }
+        return isset($bySurf['I']) ? 'I' : 'T';
     }
 
     /** Review M1 / M6 (batch 31): the order of the comparison statuses, the worst one wins over the pages. */
@@ -920,7 +966,7 @@ final class OcrService
 
     /**
      * Batch 31 (D): the scanned tables of an order's readings (the newest reading of each document) against their own
-     * marks (tableBaseCompare): `review` = one line per document above the tolerance («راجع», RulesEngine V-55 blocks),
+     * marks (tableBaseCompare): `review` = one line per document above the tolerance («راجع», RulesEngine V-62 blocks; warnings = V-63),
      * `warnings` = the table cells left empty (not sure), `tables` = the tables read (for V-23, cable 3 %).
      *
      * @param array<int, array<string, mixed>> $ocrResults wo_ocr_results rows (+ original_name)
@@ -2497,7 +2543,7 @@ final class OcrService
      * (scannedLengthTable). It is the base: every dug surface the table states gives its row with the cell's length (a
      * blank cell = no row), whatever the marks say; a cell not read / a column whose header was not read leaves that
      * surface on its marks (never guessed). The marks are compared (tableBaseCompare): ≤ 0.5 m متطابق, ≤ 2 % the table,
-     * above = the rows still take the table and carry TABLE_REVIEW_MARK (RulesEngine V-55 blocks: «راجع»). Documented
+     * above = the rows still take the table and carry TABLE_REVIEW_MARK (RulesEngine V-62 blocks: «راجع»). Documented
      * conflict: HORUS (DrawingSummaryCheck) reads the table for comparison only; the guide v2 (the owner's newer document)
      * says base — the guide wins. A vector drawing's table (`$tableCells`) keeps the batch-27 split rule as it was.
      *
@@ -2562,7 +2608,7 @@ final class OcrService
                 continue;
             }
             $tableNote = $governed !== null ? (string)$splitNote : '';
-            if ($governed === null && $surf === 'AS' && $tableAsphalt !== null && $tableAsphalt > 0 && abs($tableAsphalt - $len) >= 0.005) {
+            if ($governed === null && $surf === 'AS' && $tableAsphalt !== null && $tableAsphalt > 0 && self::marksTableStatus($len, $tableAsphalt)['diff_raw'] >= 0.005) {
                 $tableNote = ' · جدول المخطط «حفرية ' . self::fmtLen($tableAsphalt) . 'م» بيحكم (ملصقات AS = ' . self::fmtLen($len) . 'م)';
                 $len = round($tableAsphalt, 2);
             }
@@ -2747,15 +2793,12 @@ final class OcrService
      */
     private static function tableBase(array $marks, array $baseTable): array
     {
-        $bySurf = [];
-        foreach ($marks as [$s, $l]) {
-            $bySurf[$s] = ($bySurf[$s] ?? 0.0) + $l;
-        }
+        $bySurf = self::marksBySurface($marks);
         $cmp = self::scannedTableBase($bySurf, $baseTable);
         if ($cmp['why'] !== '') { // M1 / M6: the marks stay the base, each row with «راجع» and why
             return [array_map(static fn(array $m): array => [$m[0], $m[1], ' · راجع: ' . $cmp['why']], $marks), $cmp];
         }
-        if (isset($bySurf['T'], $bySurf['I']) && array_key_exists('T', $cmp['known'])) {
+        if (self::tileMarkOf($bySurf) === null && array_key_exists('T', $cmp['known'])) {
             // the table's «بلاط» cell over both T and I marks: which tile is not known — that surface stays on its marks
             unset($cmp['known']['T']);
             $cmp['open'][] = 'T';
@@ -2765,7 +2808,7 @@ final class OcrService
         }
         $labels = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة'];
         $review = $cmp['review'] ? ' · ' . self::TABLE_REVIEW_MARK . ' (علامات ' . self::fmtLen($cmp['marks']) . 'م، الجدول ' . self::fmtLen($cmp['table']) . 'م)' : '';
-        $tileMark = isset($bySurf['I']) ? 'I' : 'T';
+        $tileMark = self::tileMarkOf($bySurf) ?? 'T';
         $out = [];
         foreach (self::TABLE_DUG_SURFACES as $ts) {
             if (!array_key_exists($ts, $cmp['known']) || $cmp['known'][$ts] <= 0) {
@@ -2798,19 +2841,17 @@ final class OcrService
         if ($tableCells === null || $marks === []) {
             return null;
         }
-        $bySurf = [];
-        foreach ($marks as [$s, $l]) {
-            $bySurf[$s] = ($bySurf[$s] ?? 0.0) + $l;
-        }
+        $bySurf = self::marksBySurface($marks);
         $marksDug = array_sum($bySurf);
-        if (abs($marksDug - (float)$tableCells['dug']) > self::TABLE_MARKS_TOLERANCE_M + 0.0005) {
+        if (self::marksTableStatus($marksDug, (float)$tableCells['dug'])['diff_raw'] > self::TABLE_MARKS_TOLERANCE_M + 0.0005) {
             return null;
         }
         // the table's «بلاط» cell stands for the T or the I marks — both on one drawing: which tile is not known
-        if (isset($bySurf['T'], $bySurf['I']) && isset($tableCells['cells']['T'])) {
+        $tileMark = self::tileMarkOf($bySurf);
+        if ($tileMark === null && isset($tableCells['cells']['T'])) {
             return null;
         }
-        $tileMark = isset($bySurf['I']) ? 'I' : 'T';
+        $tileMark ??= 'T';
         $labels = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة'];
         $out = [];
         $differs = false;
@@ -2818,7 +2859,7 @@ final class OcrService
             $cell = (float)($tableCells['cells'][$ts] ?? 0.0);
             $surf = $ts === 'T' ? $tileMark : $ts;
             $m = (float)($bySurf[$surf] ?? 0.0);
-            if (abs($cell - $m) >= 0.005) {
+            if (self::marksTableStatus($m, $cell)['diff_raw'] >= 0.005) {
                 $differs = true;
             }
             if ($cell > 0) {

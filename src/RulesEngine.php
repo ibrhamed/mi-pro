@@ -867,20 +867,23 @@ final class RulesEngine
             $permitUnique,
             $addFinding,
             $allTrenchRows,
-            ($v55Scan = OcrService::scannedTableReview($ocrResults))['tables']
+            ($scanTables = OcrService::scannedTableReview($ocrResults))['tables']
         );
 
-        // V-55 (batch 31 D, owner's guide v2 p1 «جدول الحفرية والتمديد المطبوع أسفل المخطط هو الأساس» + p2 §3 tolerance as the
-        // coordinator's design note reads it): the table printed under a SCANNED sketch is the base of the trench rows; its
-        // marks differ from it above 2 % ⇒ «راجع» blocks (a recorded V-55 decision releases it). Cells the reader was not
-        // sure of stay empty ⇒ a warning to enter them. HORUS (DrawingSummaryCheck) compares only — the guide v2 governs.
-        if ($v55Scan['review'] !== [] && !isset($decidedRules['V-55'])) {
-            $addFinding('V-55', 'error', 'جدول الحفر تحت الكروكي وعلامات الرسم مختلفين أكتر من 2%: راجع',
-                implode(' · ', $v55Scan['review']) . '. الجدول هو الأساس (دليل المالك v2)، والفرق ده أكبر من السماح: راجع الأطوال على الكروكي وسجّل قرار قبل الاعتماد.', 8);
+        // V-62 (batch 31 D + review M4, owner's guide v2 p1 «جدول الحفرية والتمديد المطبوع أسفل المخطط هو الأساس» + p3
+        // lines 93–95 tolerance as the coordinator's design note 2026-12-11 reads it): the table printed under a SCANNED
+        // sketch is the base of the trench rows; its marks differ from it above 2 % (page by page), or it cannot be the base
+        // (a panel without its table, an all-blank table) ⇒ «راجع» blocks (a recorded V-62 decision releases it). V-63: cells
+        // the reader was not sure of stay empty ⇒ a warning to enter them (its own code: a decision on one never clears the
+        // other). Not V-55: that is SketchChecks' labels-vs-table warning above 0.5 m (migration 046), unchanged.
+        // HORUS (DrawingSummaryCheck) compares only — the guide v2 governs.
+        if ($scanTables['review'] !== [] && !isset($decidedRules[self::SCANNED_TABLE_RULE])) {
+            $addFinding(self::SCANNED_TABLE_RULE, 'error', 'جدول الحفر تحت الكروكي وعلامات الرسم مختلفين أكتر من 2%: راجع',
+                implode(' · ', $scanTables['review']) . '. الجدول هو الأساس (دليل المالك v2)، والفرق ده أكبر من السماح: راجع الأطوال على الكروكي وسجّل قرار قبل الاعتماد.', 8);
         }
-        if ($v55Scan['warnings'] !== [] && !isset($decidedRules['V-55'])) {
-            $addFinding('V-55', 'warning', 'خانات في جدول الحفر / التمديد تحت الكروكي ما اتقراتش: أدخلها',
-                implode(' · ', array_slice($v55Scan['warnings'], 0, 6)) . (count($v55Scan['warnings']) > 6 ? '…' : '') . '.', 1);
+        if ($scanTables['warnings'] !== [] && !isset($decidedRules[self::SCANNED_TABLE_CELLS_RULE])) {
+            $addFinding(self::SCANNED_TABLE_CELLS_RULE, 'warning', 'خانات في جدول الحفر / التمديد تحت الكروكي ما اتقراتش: أدخلها',
+                implode(' · ', array_slice($scanTables['warnings'], 0, 6)) . (count($scanTables['warnings']) > 6 ? '…' : '') . '.', 1);
         }
 
         // V-60 (batch 27, owner's guide v2 p1 §1 CP «أمتار تمديد من غير حفر جديد؛ يطلع تنبيه مراجعة لما يوصل ≥ 100 m»): the
@@ -1525,6 +1528,11 @@ final class RulesEngine
      * list is not SEC-FORM-21 of item 16), warehouse (item 4 counts registered materials, not an attachment).
      */
     public const PRE155_KIND_ITEMS = ['photos' => [19], 'lab_cert' => [21]];
+
+    /** Batch 31 (review M4): the scanned sketch's table vs its marks above the guide v2 tolerance — blocks (RuleRegistry). */
+    public const SCANNED_TABLE_RULE = 'V-62';
+    /** Batch 31 (review M4): cells of the scanned sketch's table the reader was not sure of — a warning, its own decision. */
+    public const SCANNED_TABLE_CELLS_RULE = 'V-63';
 
     /**
      * Batch 31 (review M2): the «تمديد» table read under a scanned sketch may BLOCK V-23 only when the order has ONE active
