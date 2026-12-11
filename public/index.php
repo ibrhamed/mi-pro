@@ -2651,7 +2651,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePa
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     try {
-        $trenchCalc->addTrenchRow($orderId, $_POST);
+        // batch 35 (migration 090): a paver the employee marks on the add line is his choice (paver_source = 'user')
+        $trenchCalc->addTrenchRow($orderId, $_POST, [], !empty($_POST['use_paver'])
+            ? ['source' => 'user', 'by' => (int)$currentUser['id'], 'at' => date('Y-m-d H:i:s')] : []);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتضافش صف الحفرية.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
@@ -2852,7 +2854,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routeP
                 if ($changes === []) {
                     continue;
                 }
-                $res = $trenchCalc->editTrenchRows($orderId, array_filter(explode(',', (string)($line['ids'] ?? ''))), $changes);
+                $res = $trenchCalc->editTrenchRows($orderId, array_filter(explode(',', (string)($line['ids'] ?? ''))), $changes, (int)$currentUser['id']);
                 foreach ($res['after'] as $id => $cells) {
                     $before[$id] = ($before[$id] ?? []) + $res['before'][$id];
                     $after[$id] = array_merge($after[$id] ?? [], $cells);

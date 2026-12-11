@@ -253,7 +253,7 @@ $tfBoxForm = static function (string $op, ?array $bx) use ($orderId, $tfListLaye
                 <?php
                 // batch 35: a paver kept after «مصان» → «رئيسي / فرعي» (paverLayerChecks), or the reader's mark alone on a
                 // «رئيسي / فرعي» row (paverUnsourced: not billed) — never hidden; the employee confirms it (POST /trench/save,
-                // use_paver = 1 → PAVER_USER_MARK, through the same preview)
+                // use_paver = 1 → paver_source = 'user', migration 090, through the same preview)
                 $tfPaverIds = array_values(array_filter($g['ids'], static fn($id): bool => isset($tfPaverChecks[(int)$id]) || TrenchCalcEngine::paverUnsourced($tfById[(int)$id])));
                 $tfPaverOpen = array_values(array_filter($tfPaverIds, static fn($id): bool => TrenchCalcEngine::paverUnsourced($tfById[(int)$id])));
                 ?>

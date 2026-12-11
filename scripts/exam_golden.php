@@ -323,7 +323,7 @@ foreach ($files as $f) {
                 'use_paver'       => !empty($s['faradah']),
                 'tile_type'       => tileCode((string)($s['tile_type'] ?? '')),
                 'notes'           => 'golden exam (rolled back)',
-            ]);
+            ], [], !empty($s['faradah']) ? ['source' => 'template'] : []); // migration 090: the package's «فرادة» cell (a no-op without the column)
         }
         $insM = $pdo->prepare('INSERT INTO wo_materials (work_order_id, document_id, material_code, description, unit, disbursed_qty, returned_qty, net_qty, planned_qty, unit_cost, notes)
                                VALUES (:id, NULL, :code, :d, :u, :dis, 0, :dis2, :pl, 0, :n)');

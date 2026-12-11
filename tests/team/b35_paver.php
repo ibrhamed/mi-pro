@@ -5,7 +5,8 @@ declare(strict_types=1);
  * MI PRO — batch 35, paver 306010003 (owner decision 2026-12-11 «Yes, follow the template», ultra's session;
  * docs/CONFLICTS_LEDGER.md L-41; the 2026 template row 50, spec CLAUDE_INTEGRATION_PROMPT.md §3,
  * docs/drawing_symbols_guide_v2_2026-12-10.md:71). It replaces OR-32's «protected only» (owner 2026-11-23).
- *  P1 main / secondary, use_paver = 1, width 1.2 (MV 4), 10 m → 306010003 = (1.2 − 1) × 10 = 2.0
+ *  P1 main / secondary, use_paver = 1 from the quantity model (paver_source = template, migration 090), width 1.2 (MV 4),
+ *     10 m → 306010003 = (1.2 − 1) × 10 = 2.0
  *  P2 main / secondary, width 0.9 (MV 3) → no 306010003
  *  P3 main / secondary, use_paver = 0, width 1.2 → no 306010003
  *  P4 protected, use_paver = 1, width 1.2 → 306010003 = 2.0 (as before)
@@ -29,7 +30,8 @@ $check = static function (bool $ok, string $msg) use (&$fails): void {
     }
 };
 $row = static fn(string $layer, int $mv, int $paver, string $soil = 'عاديه'): array => ['id' => 1, 'street_layer' => $layer, 'soil_type' => $soil,
-    'lv_cables' => 0, 'mv_cables' => $mv, 'length_m' => 10.0, 'protected_width' => 0.0, 'use_paver' => $paver, 'tile_width' => 0.0, 'tile_type' => ''];
+    'lv_cables' => 0, 'mv_cables' => $mv, 'length_m' => 10.0, 'protected_width' => 0.0, 'use_paver' => $paver, 'tile_width' => 0.0, 'tile_type' => '',
+    'paver_source' => 'template']; // migration 090: a paver from a «فرادة = نعم» cell (main / sub needs a source — b35_paver_guard)
 $main = 'إسفلتي رئيسي / فرعي';
 $q = static fn(array $acc, string $code): ?float => isset($acc[$code]) ? round((float)$acc[$code]['qty'], 3) : null;
 
