@@ -2733,10 +2733,12 @@ final class TrenchCalcEngine
                     $push($tid, $millCode, $protMill, 'R-07', "R-07 · صف {$rowNum}: كشط مصان ({$pWidth} − {$trenchWidth}) × {$len} = {$protMill} م2");
                 }
 
-                // Paver (الفرادة 306010003) on protected asphalt (AS, «إسفلتي مصان») ONLY — owner decision 2026-11-23
-                // (docs/OWNER_REQUIREMENTS.md OR-32 = HORUS runtime/boq/alameen/engine.py:159-165: maintained and O=«نعم» and V>1;
-                // a concrete-slab soil is already excluded above). Main / secondary streets keep re-asphalt and milling only.
-                if ($isProtected && $paver && $trenchWidth > 1.0) {
+                // Paver (الفرادة 306010003) on «إسفلتي رئيسي / فرعي» AND «إسفلتي مصان» when use_paver = 1 and width > 1 m,
+                // area (w − 1) × L — owner decision 2026-12-11 («Yes, follow the template», ultra's session; CONFLICTS_LEDGER
+                // L-41): the 2026 template row 50, spec CLAUDE_INTEGRATION_PROMPT.md §3, docs/drawing_symbols_guide_v2_2026-12-10.md:71.
+                // It replaces OR-32's «protected only» (owner 2026-11-23, HORUS alameen/engine.py:159-165). A concrete-slab
+                // soil is already excluded above; the milling lines above are unchanged.
+                if ($paver && $trenchWidth > 1.0) {
                     $paverArea = round(($trenchWidth - 1.0) * $len, 2);
                     $push($tid, '306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
                 }

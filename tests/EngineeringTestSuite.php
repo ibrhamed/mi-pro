@@ -1123,13 +1123,14 @@ $aeAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_
 assertTrue($aeAudit === count($aeY2Inh),
     "Review LOW 2: every live-recalculation inheritance is in the audit (data.boq_review_inherited with old_id / new_id / reason): {$aeAudit} events for " . count($aeY2Inh) . ' inherited rows');
 
-// OR-32 (owner decision 2026-11-23 = HORUS runtime/boq/alameen/engine.py:159-165): paver 306010003 on protected asphalt only
+// Paver 306010003: OR-32 (owner 2026-11-23, «protected only») was replaced by the owner's decision 2026-12-11 «Yes, follow the template»
+// (ultra's session; docs/CONFLICTS_LEDGER.md L-41; template 2026 row 50, spec §3): main / secondary AND protected, use_paver = 1, w > 1 m
 $aePav = ['soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 4, 'length_m' => 10.0, 'protected_width' => 0.0, 'use_paver' => 1, 'tile_width' => 0.0, 'tile_type' => '', 'id' => 1];
 $aeMain = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي'] + $aePav], 2026);
 $aeProt = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان'] + $aePav], 2026);
 $aeConc = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان', 'soil_type' => 'صبة خرسانية'] + $aePav], 2026);
-assertTrue(!isset($aeMain['306010003']) && isset($aeMain['306010001']) && abs((float)($aeProt['306010003']['qty'] ?? 0) - 2.0) < 0.001 && !isset($aeConc['306010003']),
-    'OR-32: paver 306010003 = (w − 1) × L on protected asphalt only (w 1.2 × 10 m → 2.0 m2); none on a main / secondary street (re-asphalt kept) or a concrete soil (' . json_encode([array_keys($aeMain), $aeProt['306010003'] ?? null]) . ')');
+assertTrue(abs((float)($aeMain['306010003']['qty'] ?? 0) - 2.0) < 0.001 && isset($aeMain['306010001']) && abs((float)($aeProt['306010003']['qty'] ?? 0) - 2.0) < 0.001 && !isset($aeConc['306010003']),
+    'L-41 (owner 2026-12-11, replaces OR-32): paver 306010003 = (w − 1) × L on a main / secondary street AND on protected asphalt (w 1.2 × 10 m → 2.0 m2, re-asphalt kept); none on a concrete soil (' . json_encode([array_keys($aeMain), $aeProt['306010003'] ?? null]) . ')');
 
 // Review note 1: a site answer on an item the trench rules generate (Q-05 = 2026 protected milling 306010005) never adopts
 // nor archives the generated row; a recalculation leaves the answer row alone — no mutual duplication.
