@@ -14424,6 +14424,53 @@ assertTrue(str_contains($b31rAb, "'29', '30', '31'") && substr_count($b31rAbStep
     'B31-R-M3: apply_batch -Batch 31 = recalc_all only; money gates #4 / #16 / #46 / #74 / #172 / #173 + #21772 0.00 / 0.00 (' . json_encode($b31rGates) . ')');
 // @@SUITE-B31-R-END
 echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
+// -------------------------------------------------------------------------
+// SUITE B33 (batch 33, the coordinator 2026-12-11 after the review; docs/design_b33_2026-12-11.md): the full run exercises
+// the team checks of batch 33 too (tests/team/b33_s04.php, b33_label.php, suite_verdict.php have the full cases).
+//   B33-1 S-04 follows the order's cabinet kind: the #21772 exit-test page (B31-A2's $b31Grid / $b31Exit, 8312027 «PILLAR,STL»
+//         with «المنفذ» unread) → 309010101; the same page with the fibreglass 8312001 → 309010102 (tier C, never staged)
+//   B33-2 the dashboard card of blocking_errors is titled «الأخطاء الحرجة» (blockingErrorSql counts errors only)
+//   B33-3 Get-SuiteVerdict (tests\suite_verdict.ps1): a FAIL line fails an exit-0 suite, a clean one passes, «fail:» is no FAIL
+// No new DB: the type_stats row S-04 reads is added and rolled back in one transaction on this DB.
+// -------------------------------------------------------------------------
+// @@SUITE-B33-BEGIN
+$b33Order = $pdo->query("SELECT * FROM work_orders WHERE id = 21772 AND wo_number = '262003121'")->fetch();
+$b33Cards = static function (string $pillar) use ($pdo, $b33Order, $b31Grid, $b31Exit, $amBoq): array {
+    $page = array_map(static fn(array $r): array => $r[1] === '8312027' ? array_replace($r, [1 => $pillar]) : $r, $b31Exit);
+    $cards = (new SmartSuggestionEngine($pdo, new CatalogRepository($pdo), $amBoq, new AuditLogger($pdo)))->buildSuggestions($b33Order, [], [], [], [],
+        [['id' => 1, 'document_id' => 177, 'extracted_text' => $b31Grid($page, 4)]]);
+    $staged = array_column(BoqPreparationService::stageable($cards), 'item_code');
+    $out = [];
+    foreach ($cards as $c) {
+        if (in_array((string)$c['item_code'], ['309010101', '309010102'], true)) {
+            $out[(string)$c['item_code']] = (string)$c['source_id'] . '/' . (string)$c['confidence_tier'] . (in_array($c['item_code'], $staged, true) ? '/staged' : '');
+        }
+    }
+    return $out;
+};
+$b33Steel = $b33Fiber = null;
+if (is_array($b33Order)) {
+    $pdo->beginTransaction();
+    $pdo->exec("INSERT INTO type_stats (wo_type, item_code, sample_orders, occurrences, frequency_pct, avg_qty) VALUES ('802', '309010102', 11, 9999, 100.00, 1.000)
+        ON DUPLICATE KEY UPDATE sample_orders = GREATEST(sample_orders, 11), occurrences = 9999, frequency_pct = 100.00");
+    $b33Steel = $b33Cards('8312027');
+    $b33Fiber = $b33Cards('8312001');
+    $pdo->rollBack();
+}
+assertTrue($b33Steel === ['309010101' => 'S-04/C'] && $b33Fiber === ['309010102' => 'S-04/C'],
+    'B33-1: S-04 on the #21772 exit-test page: 8312027 STL (unread «المنفذ») → 309010101, the fibreglass 8312001 → 309010102; tier C, never staged (' . json_encode([$b33Steel, $b33Fiber]) . ')');
+$b33Tpl = (string)file_get_contents($root . '/templates/dashboard/index.php');
+assertTrue(preg_match('#<span class="stat-label">الأخطاء الحرجة</span>\s*<span class="stat-value num" style="[^"]*">\s*<\?= Security::e\(\$summary\[\'blocking_errors\'\]\) \?>#u', $b33Tpl) === 1
+    && !str_contains($b33Tpl, 'الأخطاء الحرجة / غير المؤكد'),
+    'B33-2: the dashboard card of blocking_errors is titled «الأخطاء الحرجة» (no «/ غير المؤكد»)');
+$b33Vd = [];
+exec('powershell -NoProfile -ExecutionPolicy Bypass -Command ' . escapeshellarg('. \'' . $root . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'suite_verdict.ps1\'; '
+    . '$a = Get-SuiteVerdict 0 @(\'PASS: x\', (\'FA\' + \'IL: y\')); $b = Get-SuiteVerdict 0 @(\'PASS: x\'); $c = Get-SuiteVerdict 0 @(\'fail: lower\'); $d = Get-SuiteVerdict 2 @(); '
+    . 'Write-Output (\'{0}{1}|{2}{3}|{4}|{5}\' -f $a.Failed, $a.FailLines, $b.Failed, $b.FailLines, $c.Failed, $d.Failed)') . ' 2>&1', $b33Vd);
+assertTrue(trim(implode('', $b33Vd)) === 'True1|False0|False|True',
+    'B33-3: Get-SuiteVerdict — a FAIL line fails an exit-0 suite (1 line), a clean suite passes, a lowercase «fail:» is no FAIL line, exit 2 still fails (' . json_encode($b33Vd) . ')');
+// @@SUITE-B33-END
+echo "PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» label, the suite verdict]\n";
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
 // the LAST suite, so the banner below is printed only when no assertion failed; tests\run_tests.ps1 also counts the «FAIL:»
 // lines of the output (tests\suite_verdict.ps1). Keep this block the last thing before the banner when a suite is added.
