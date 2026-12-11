@@ -456,6 +456,9 @@ final class SmartSuggestionEngine
         2026 => ['308010101' => '308010102', '307010101' => '307010102'],
     ];
 
+    /** The fibreglass cabinet base item of each year (S-01: 2021 308010102, 2026 307010102) — SO_FIBER_BASE when S-04 names it. */
+    public const PILLAR_FIBER_BASE = [2021 => '308010102', 2026 => '307010102'];
+
     /**
      * The distribution-cabinet kinds an order's materials name (material code => description), by the one classifier
      * isFiberPillar (a cabinet = «PILLAR» / «كابين» in the description, as in the S-01 pillar branch). The caller passes
@@ -1016,6 +1019,8 @@ final class SmartSuggestionEngine
     public const SO_MAT_GROUP = 'الكمية من كود مجموعة المادة مش من رقم المادة نفسه — أكّد البند والكمية من الموقع';
     public const SO_DESCRIPTION = 'الكمية مستنتجة من وصف المادة مش من ربط مؤكد — أكّد البند والكمية من الموقع';
     public const SO_BASE = 'القاعدة مستنتجة من صرف المعدة — اتعملت قاعدة جديدة ولا اتركبت على قاعدة موجودة؟ (سؤال للموقع)';
+    /** A fibreglass cabinet's base (S-01 pillar branch, S-04 swap — batch 33 review LOW): billed only when one was built. */
+    public const SO_FIBER_BASE = 'قاعدة الكبينة الألياف بتتحسب بس لو اتعملت (تركيبها شامل الجزء السفلي — الملحق R505 / R525)';
     public const SO_GIS = 'الرفع المساحي مستنتج من المعدة — اتعمل رفع GIS فعلاً؟ (سؤال للموقع)';
     public const SO_GIS_TYPE = 'الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)';
     public const SO_EARTHING = 'التأريض مستنتج من عدد المعدات — اتعمل تأريض جديد ولا موجود؟ (سؤال للموقع)';
@@ -1912,7 +1917,7 @@ final class SmartSuggestionEngine
                 // lower part and the fixing concrete — appendix R505 / R525, RulesEngine::V42_EQUIPMENT pillar_fiber base
                 // null; approved 252087748: no base): a suggestion by a click, never staged
                 $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): قاعدة خرسانية لـ {$net} لوحة/كبينة توزيع فرعية", 'sap', 'S-01', 'B', '?tab=materials',
-                    [], false, $isFiber ? 'قاعدة الكبينة الألياف بتتحسب بس لو اتعملت (تركيبها شامل الجزء السفلي — الملحق R505 / R525)' : self::SO_BASE);
+                    [], false, $isFiber ? self::SO_FIBER_BASE : self::SO_BASE);
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'C', '?tab=materials',
                     [], false, self::SO_GIS);
             } elseif (self::isStationMaterial($desc)) {
@@ -2253,8 +2258,14 @@ final class SmartSuggestionEngine
                 continue;
             }
             $hPillarNote = '';
+            $hSoWhy = '';
             $hPillar = self::historicalPillarCode($hCode, $priceYear, $pillarKinds);
             if ($hPillar !== $hCode) {
+                // batch 33 review LOW: a steel base swapped into the fibreglass base keeps S-01's caveat (R505 / R525: billed
+                // only when one was built) — a suggestion only, like the S-01 card of the same base
+                if ($hPillar === (self::PILLAR_FIBER_BASE[$priceYear] ?? '')) {
+                    $hSoWhy = self::SO_FIBER_BASE;
+                }
                 $hKindTxt = $pillarKinds['steel'] !== [] ? 'حديد (' . implode('، ', $pillarKinds['steel']) . ')' : 'ألياف زجاجية (' . implode('، ', $pillarKinds['fiber']) . ')';
                 $hPillarNote = " · نوع الكبينة في مواد الأمر {$hKindTxt}: {$hPillar} بدل {$hCode} المتكرر";
                 $hCode = $hPillar;
@@ -2274,7 +2285,10 @@ final class SmartSuggestionEngine
                 'rules',
                 'S-04',
                 'C',
-                '?tab=review'
+                '?tab=review',
+                [],
+                false,
+                $hSoWhy
             );
             $histAdded++;
             if ($histAdded >= 4) {

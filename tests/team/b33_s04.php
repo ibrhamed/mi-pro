@@ -11,7 +11,9 @@ declare(strict_types=1);
  *  S2 the #21772 exit-test page (its «المنفذ» of 8312027 unread) → S-04 card 309010101, never 309010102, tier C, not staged
  *  S3 the same page with the fibreglass 8312001 instead → S-04 card 309010102
  *  S5 (review LOW) a cabinet row whose «المنفذ» is read as 0 names no cabinet → S-04 keeps the historical 309010102
- * Read only (buildSuggestions on the order row of #21772; nothing is written). Needs a mipro_test_* copy of mipro_golden.
+ *  S6 (review LOW) a historical steel base 308010101 on a fibreglass-only order → 308010102 with S-01's caveat (SO_FIBER_BASE,
+ *     suggestion only); on a steel order it stays 308010101 without it (a type_stats row added in a rolled-back transaction)
+ * Read only (buildSuggestions on the order row of #21772; S6's type_stats row is rolled back). Needs a mipro_test_* copy of mipro_golden.
  * Usage: MIPRO_DB_NAME=mipro_test_b33 php tests/team/b33_s04.php
  */
 
@@ -89,7 +91,7 @@ $s04 = static function (string $pillar, string $actual = '?') use ($eng, $order,
     $out = [];
     foreach ($cards as $c) {
         if (in_array((string)$c['item_code'], ['309010101', '309010102', '308010101', '308010102'], true)) {
-            $out[(string)$c['item_code']] = ['src' => $c['source_id'], 'tier' => $c['confidence_tier'], 'reason' => $c['reason']];
+            $out[(string)$c['item_code']] = ['src' => $c['source_id'], 'tier' => $c['confidence_tier'], 'reason' => $c['reason'], 'so' => !empty($c['suggest_only'])];
         }
     }
     return [$out, array_column(BoqPreparationService::stageable($cards), 'item_code')];
@@ -106,6 +108,15 @@ $check(isset($fi['309010102']) && !isset($fi['309010101']) && $fi['309010102']['
 [$z] = $s04('8312027', '0');
 $check(isset($z['309010102']) && !isset($z['309010101']) && !str_contains($z['309010102']['reason'], 'نوع الكبينة'),
     'S5 (review LOW) 8312027 read with «المنفذ» 0 (planned 1, balance 1): no cabinet on the order → S-04 keeps the historical 309010102 unswapped (' . json_encode($z, JSON_UNESCAPED_UNICODE) . ')');
+$pdo->beginTransaction();
+$pdo->exec("INSERT INTO type_stats (wo_type, item_code, sample_orders, occurrences, frequency_pct, avg_qty) VALUES ('802', '308010101', 11, 999, 100.00, 1.000)");
+[$fb] = $s04('8312001');
+[$sb] = $s04('8312027');
+$pdo->rollBack();
+$check(isset($fb['308010102']) && !isset($fb['308010101']) && $fb['308010102']['src'] === 'S-04' && $fb['308010102']['so']
+    && str_contains($fb['308010102']['reason'], SmartSuggestionEngine::SO_FIBER_BASE)
+    && isset($sb['308010101']) && !isset($sb['308010102']) && !str_contains($sb['308010101']['reason'], SmartSuggestionEngine::SO_FIBER_BASE),
+    'S6 (review LOW) the historical steel base 308010101: fibreglass-only order → 308010102 with S-01\'s caveat (suggestion only, R505 / R525); steel order → 308010101 as it is (' . json_encode([$fb, $sb], JSON_UNESCAPED_UNICODE) . ')');
 $sum1 = (string)$pdo->query('SELECT CONCAT(contractor_total, "/", consultant_total, "/", status) FROM work_orders WHERE id = 21772')->fetchColumn();
 $check($sum0 === $sum1, "S4 nothing written: #21772 {$sum0} = {$sum1}");
 
