@@ -9,6 +9,7 @@ declare(strict_types=1);
  *  V2 one «FAIL:» line, then «ALL … PASSED» and exit 0 (the CONTINUE case) → exit ≠ 0, the last line shows FAIL lines: 1
  *  V3 «FAIL [AC-1]:» (acceptance style) → failed; V4 KNOWN-FAIL only + exit 3 → 0; V5 KNOWN-FAIL + FAIL + exit 3 → failed;
  *  V6 exit 2 with no FAIL line → failed (the non-CONTINUE behaviour is unchanged)
+ *  V6b (review LOW) the match is case-sensitive: «fail:» / «Fail [x]:» lines are not FAIL lines
  *  V7 dot-sourcing the verdict file leaves the runner's $Suite / $php alone; run_tests.ps1 uses it and prints the count
  *  V8 EngineeringTestSuite: the CONTINUE / KNOWN-FAIL verdict is after the last suite, right before the «ALL … PASSED» banner
  * Usage: php tests/team/suite_verdict.php
@@ -48,6 +49,8 @@ $check($r5['code'] === 1 && str_contains($r5['last'], 'FAIL lines: 1'), 'V5 KNOW
 $r6 = $run('fwrite(STDERR, "boom\n"); exit(2);');
 $check($r6['code'] === 1 && $r6['last'] === '=== RUN EXIT 1 (FAIL lines: 0) ===', 'V6 exit 2 without a FAIL line: still a failure (non-CONTINUE behaviour unchanged) (' . json_encode($r6) . ')');
 
+$r6b = $run('echo "PASS: one\nfail: a lowercase word in a message\nFail [x]: mixed case\n"; exit(0);');
+$check($r6b['code'] === 0 && $r6b['last'] === '=== RUN EXIT 0 (FAIL lines: 0) ===', 'V6b (review LOW) case-sensitive: «fail:» / «Fail [x]:» are not FAIL lines (' . json_encode($r6b) . ')');
 $dot = [];
 exec('powershell -NoProfile -ExecutionPolicy Bypass -Command ' . escapeshellarg('$Suite = \'all\'; $php = \'P\'; . \'' . $verdictPs . '\'; Write-Output ($Suite + \'|\' + $php + \'|\' + (Get-SuiteVerdict 0 @(\'x\', \'FAIL: y\')).FailLines)') . ' 2>&1', $dot);
 $rt = str_replace("\r\n", "\n", (string)file_get_contents($root . '/tests/run_tests.ps1'));
