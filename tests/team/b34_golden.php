@@ -21,7 +21,11 @@ declare(strict_types=1);
  *  K1 the files: 12 PDFs with the sketch page(s), 12 keys
  *  K2 R-G5 on the 9 orders whose segments carry one LV cable each (the key): every row 1 LV + the rule's note, width 0.40
  *  K3 #21772, 262008615 (LV, segments of 2 and 3 cables in the key) and 252017451 (MV) → a question per row, no number;
- *     review MEDIUM 4: asked per segment — #21772 = 6 questions (51.2 / 4.5 / 4.5 asphalt, 4.2 earth, 2 / 1 tiles, design §2)
+ *     review MEDIUM 4: one question per DRAWN segment (+ the pull's own question) — on the key's six segments as marks
+ *     (51.2 / 4.5 / 4.5 asphalt, 4.2 earth, 2 / 1 tiles) that is 6
+ *  K3b (review LOW 1) #21772 on the drawing's REAL marks (page 9: 25.5 / 2.5 / 25.7 / 4.5 / 2.0 AS, 3.0 / 0.2 / 1.0 NG,
+ *     2.0 / 1.0 T): 10 questions; with the small «0.2NG» not read (3.0 / 1.0 NG = 4.0 ≠ the table's 4.2, so earth stays
+ *     one row) 8 — each + the pull's question
  *  K4 262008879 slab: p9 1.3 / p10 1.6 — the copy that agrees with the marks (p10, 1.6 = the key) is taken with its note
  *     (coordinator 7-أ-2; the design's §6.4 «راجع» was before that decision), never p9's 1.3
  *  K4b the same drawing with no slab mark («1.6 صبه» left out) → no automatic pick: no slab number, the one question
@@ -180,7 +184,19 @@ foreach ($out as $wo => $o) {
     $k3[$wo] = ($ok ? '' : 'FAIL ') . (count($o['rows']) - $pulls) . ' سؤال' . ($pulls > 0 ? ' + ' . $pulls . ' سحب' : '') . ' — ' . $o['rule']['why'];
 }
 $check(count($k3) === 3 && array_filter($k3, static fn(string $v): bool => str_starts_with($v, 'FAIL')) === [] && str_starts_with($k3['262003121'] ?? '', '6 سؤال + 1 سحب'),
-    'K3 #21772 (214.2 ≠ 76.9) → 6 questions, one per segment, + the pull\'s question (9.5 m); 262008615 (143.4 ≠ 78.9), 252017451 (MV, no «داخل الحفر») → a question per row, no number (' . json_encode($k3, JSON_UNESCAPED_UNICODE) . ')');
+    'K3 #21772 (214.2 ≠ 76.9) → one question per drawn segment (6 on the key\'s segments as marks) + the pull\'s question (9.5 m); 262008615 (143.4 ≠ 78.9), 252017451 (MV, no «داخل الحفر») → a question per row, no number (' . json_encode($k3, JSON_UNESCAPED_UNICODE) . ')');
+
+// K3b (review LOW 1) the same page with the drawing's real marks
+$k3b = [];
+if (isset($G['262003121'][2], $keys['262003121'])) {
+    foreach (['with 0.2NG' => '25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 3.0NG 0.2NG 1.0NG 2.0T 1.0T', 'no 0.2NG' => '25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 3.0NG 1.0NG 2.0T 1.0T'] as $case => $real) {
+        $rr = OcrService::trenchRowsFromOcr(['extracted_text' => $reading('262003121', $G['262003121'][2], $real), 'original_name' => 'L.T-262003121.pdf'], '802', 0, null, true)['rows'];
+        $k3b[$case] = [count(array_filter($rr, static fn(array $r): bool => !TrenchCalcEngine::isPullRow($r) && TrenchCalcEngine::cableQuestionOpen($r))),
+            count(array_filter($rr, static fn(array $r): bool => TrenchCalcEngine::isPullRow($r) && TrenchCalcEngine::cableQuestionOpen($r)))];
+    }
+}
+$check($k3b === ['with 0.2NG' => [10, 1], 'no 0.2NG' => [8, 1]],
+    'K3b #21772 on the drawing\'s real marks: 10 questions (5 asphalt, 3 earth, 2 tiles) + the pull; the «0.2NG» mark not read → 8 (earth 4.0 ≠ 4.2 stays one row) + the pull (' . json_encode($k3b, JSON_UNESCAPED_UNICODE) . ')');
 
 // K4
 $k4 = null;
