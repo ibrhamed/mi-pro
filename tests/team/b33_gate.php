@@ -11,7 +11,9 @@ declare(strict_types=1);
  *     #21772 262003121 64 → 54 with a new D-18 (coordinator decision 2026-12-11, option 1; docs/reports/batch33_measure_mi_pro.md);
  *     batch 32's rule (+10 on an order that carried D-02B) unchanged
  *  G4 the readiness query matches D-18 by HEX (ASCII-safe) and the exception names its reason
- * Usage: php tests/team/b33_gate.php
+ *  G5 (review LOW) the scope gate of batch 33 includes #172's STATUS (its totals stay on the money gate); older batches keep
+ *     «id <> 172» — run on the real $readOthers when MIPRO_DB_NAME names a mipro_test_* copy (else the static part only)
+ * Usage: php tests/team/b33_gate.php   [MIPRO_DB_NAME=mipro_test_<x> for G5 on a copy]
  */
 
 $root = dirname(__DIR__, 2);
@@ -86,6 +88,33 @@ $rqAst = str_replace("\r\n", "\n", $ab);
 $check(str_contains($rqAst, "w.rule_code = 'D-18' AND HEX(LEFT(w.message, 14)) = '" . strtoupper(bin2hex('حدد نوع الشارع')) . "'") && str_contains($rqAst, 'audit 2322 / 2323')
     && str_contains($rqAst, 'batch33_measure_mi_pro.md') && str_contains($rqAst, 'mipro_test_b33m_base'),
     'G4 the readiness query reads D-18 «حدد نوع الشارع…» by the HEX of its UTF-8 (PowerShell 5.1 reads the BOM-less file as ANSI); the exception names its reason (trench rows 680-682, audit 2322 / 2323, the measurement report)');
+
+// ---- G5 #172's status in the batch 33 scope gate
+$g5Static = str_contains($ab, "elseif (\$Batch -eq '33') { '172' } else { '0' })") && str_contains($ab, "\$scopeIds = \$(if (\$Batch -eq '33') { '1 = 1' } else { 'id <> 172' })")
+    && str_contains($ab, 'FROM work_orders WHERE $scopeIds$newHeaderRows ORDER BY id');
+$g5Db = (string)getenv('MIPRO_DB_NAME');
+$g5Out = ['(static only: no MIPRO_DB_NAME mipro_test_*)'];
+$g5Live = true;
+if (preg_match('/^mipro_test_[a-z0-9_]+$/', $g5Db) === 1) {
+    $ps5 = <<<'PS'
+$t = $null; $e = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:B33_AB, [ref]$t, [ref]$e)
+$a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$readOthers' }, $true)
+$readOthers = [scriptblock]::Create($a.Right.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
+$mysqlBin = 'C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin'; $auth = @('-u', 'root'); $targetDb = $env:MIPRO_DB_NAME; $gateMaxId = 0
+$Batch = '33'; $v33 = & $readOthers
+$Batch = '32'; $v32 = & $readOthers
+$r33 = @($v33 | Where-Object { $_ -like "172`t*" }); $r32 = @($v32 | Where-Object { $_ -like "172`t*" })
+Write-Output ("{0}|{1}|{2}|{3}" -f $r33.Count, ($r33 -join '').Replace("`t", ' '), $r32.Count, ($v33.Count - $v32.Count))
+PS;
+    $psFile5 = tempnam(sys_get_temp_dir(), 'mipro_b33_g5_') . '.ps1';
+    file_put_contents($psFile5, $ps5);
+    $g5Out = [];
+    exec('powershell -NoProfile -ExecutionPolicy Bypass -File ' . escapeshellarg($psFile5) . ' 2>&1', $g5Out);
+    @unlink($psFile5);
+    $g5Live = preg_match('/^1\|172 \w+ money-gate money-gate\|0\|1$/', trim(implode('', $g5Out))) === 1;
+}
+$check($g5Static && $g5Live, 'G5 (review LOW) batch 33 scope gate: #172 in with its status, its totals «money-gate»; batch 32 still «id <> 172» (' . json_encode($g5Out, JSON_UNESCAPED_UNICODE) . ')');
 
 echo $fails === 0 ? "ALL B33 GATE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

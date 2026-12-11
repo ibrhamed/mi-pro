@@ -1026,18 +1026,21 @@ try {
         $gateMaxId = [long]$mx[0]
     }
     $readOthers = {
-        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '26') { '4' } elseif ($Batch -eq '27') { '46' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } else { '0' })   # the order whose totals the money gate follows instead
+        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '26') { '4' } elseif ($Batch -eq '27') { '46' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } elseif ($Batch -eq '33') { '172' } else { '0' })   # the order whose totals the money gate follows instead
         $newHeaderRows = $(if ($Batch -eq '15') { " AND NOT (id > $gateMaxId AND operational_stage = 'olap_header' AND contractor_total = 0 AND consultant_total = 0 AND wo_number IN ('262069331', '262076513', '262088399', '262091405'))" } else { '' })
         # batch 29: 085 moves #6 / #8 / #9 / #17 «ready» -> «review» (its own gate follows them); their totals stay gated here
         $statusGated = $(if ($Batch -eq '29') { '6, 8, 9, 17' } else { '0' })
-        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, IF(id IN ($statusGated), 'status-085', status), IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE id <> 172$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        # @@BATCH-33 (review LOW): #172 is in the scope gate for its STATUS (the money gate reads totals only); its totals stay
+        # with its money gate ('money-gate' above). Older batches keep «id <> 172».
+        $scopeIds = $(if ($Batch -eq '33') { '1 = 1' } else { 'id <> 172' })
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, IF(id IN ($statusGated), 'status-085', status), IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE $scopeIds$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
         return , $v
     }
     $othersBefore = $null
     if ($Batch -ne '1') {
         $othersBefore = & $readOthers
-        Write-Log "GATE scope: $($othersBefore.Count) orders other than #172 recorded before the steps"
+        Write-Log "GATE scope: $($othersBefore.Count) orders other than #172 recorded before the steps$(if ($Batch -eq '33') { ' (batch 33: #172 included for its status, its totals on the money gate)' })"
     }
     # @@BATCH-32-BEGIN (readiness gate): id, readiness, carried D-02B, V-33 named the SAP disbursement only (its message ends
     # «SAP.» with no «/» of the as-built) - recorded before the steps; after each step an order may move only if it carried
