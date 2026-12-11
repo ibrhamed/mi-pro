@@ -872,7 +872,8 @@ final class RulesEngine
             $permitUnique,
             $addFinding,
             $allTrenchRows,
-            ($scanTables = OcrService::scannedTableReview($ocrResults))['tables']
+            // batch 36: the employee's choices on the «راجع» surfaces (TrenchCalcEngine::surfaceChoices) resolve them
+            ($scanTables = OcrService::scannedTableReview($ocrResults, $this->surfaceChoicesOf($workOrderId)))['tables']
         );
 
         // V-62 (batch 31 D + review M4, owner's guide v2 p1 «جدول الحفرية والتمديد المطبوع أسفل المخطط هو الأساس» + p3
@@ -1576,6 +1577,19 @@ final class RulesEngine
      * @param list<array<string, mixed>> $trenchRows
      * @return array{questions: list<string>, mismatch: ?string, pull_open: ?string, s: ?float, sum: float, pull: float, pull_cables: ?int, pull_m: ?float, diff: ?float}
      */
+    /**
+     * Batch 36: the employee's choices on the order's «راجع» surfaces (wo_decisions «V62:…», TrenchCalcEngine::surfaceChoices)
+     * — document id => «page:SURF» => M / T.
+     *
+     * @return array<int, array<string, string>>
+     */
+    private function surfaceChoicesOf(int $workOrderId): array
+    {
+        $st = $this->pdo->prepare('SELECT rule_code FROM wo_decisions WHERE work_order_id = :wo AND rule_code LIKE :p ORDER BY id ASC');
+        $st->execute([':wo' => $workOrderId, ':p' => TrenchCalcEngine::SURFACE_CHOICE_PREFIX . '%']);
+        return TrenchCalcEngine::surfaceChoicesFromCodes($st->fetchAll(PDO::FETCH_COLUMN));
+    }
+
     public static function cableCountCheck(array $tables, array $trenchRows): array
     {
         $out = ['questions' => [], 'mismatch' => null, 'pull_open' => null, 's' => null, 'sum' => 0.0, 'pull' => 0.0, 'pull_cables' => null, 'pull_m' => null, 'diff' => null];

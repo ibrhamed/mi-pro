@@ -445,6 +445,8 @@ final class BoqPreparationService
                 // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs
                 // the asphalt length, the voltage from the drawing name (L.T / H.T), never a default «1 MV cable»
                 // batch 31 (C): a new reading — each row's cable count only from its segments' marks («3-300LT»), no default
+                // batch 36: the employee's choices on this drawing's «راجع» surfaces (none = the table, as before)
+                $ocrRow['surface_choices'] = $this->trenchCalc->surfaceChoices($workOrderId)[(int)($ocrRow['document_id'] ?? 0)] ?? [];
                 $suggT = OcrService::trenchRowsFromOcr($ocrRow, (string)($orderRow['wo_type'] ?? ''), 0,
                     OcrService::readerLengthTable($readerResult, (int)($ocrRow['document_id'] ?? 0)), true);
                 if ($suggT['rows'] !== []) {
@@ -615,6 +617,7 @@ final class BoqPreparationService
                 continue;
             }
             $readerResult = $orderRow !== [] ? (new DrawingReader($this->docRepo, dirname(__DIR__)))->latest($orderRow) : null;
+            $ocrRow['surface_choices'] = $this->trenchCalc->surfaceChoices($workOrderId)[$secId] ?? []; // batch 36
             $sugg = OcrService::trenchRowsFromOcr($ocrRow, (string)($orderRow['wo_type'] ?? ''), 0, OcrService::readerLengthTable($readerResult, $secId), true);
             $rows = array_values(array_filter($sugg['rows'], static fn(array $r): bool
                 => preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($r['notes'] ?? ''), $m) !== 1 || !in_array($m[1], $plan['kept_surfaces'], true)));
