@@ -44,7 +44,7 @@ $boqYearLabel = match (true) {
                 <button type="submit" class="btn btn-primary btn-sm">أكّد <?= Security::e(count($bySource['with'])) ?> سطر بمصدر</button>
             </form>
         <?php endif; ?>
-        <?php foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $bsKey => $bsNote): // review M5 ?>
+        <?php foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'infer' => BoqRepository::AUTO_INFER_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $bsKey => $bsNote): // review M5 ?>
             <?php if (!$isLocked && $bySource[$bsKey] !== []): ?>
                 <span class="badge badge-review" title="<?= Security::e(implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], $bySource[$bsKey]))) ?>"><?= Security::e(count($bySource[$bsKey])) ?> سطر <?= Security::e($bsNote) ?></span>
             <?php endif; ?>

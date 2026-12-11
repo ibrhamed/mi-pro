@@ -427,6 +427,18 @@ final class SmartSuggestionEngine
     }
 
     /**
+     * Batch 33 review LOW: THE test of a distribution-cabinet (mini-pillar) material — «PILLAR» / «كابين» in the description
+     * (upper-case) — used by S-01 (the pillar branch), S-04 (pillarKinds) and the site questions Q-08 / Q-08B. With a
+     * material code, a FIBER_PILLAR_CODES code counts too (S-04 passes it: a listed 8312001 row with no description; S-01 /
+     * Q-08 do not, as before). V-42 (RulesEngine) keeps its own «^PILLAR,» prefix — not the same set (see the batch 33 report).
+     */
+    public static function isPillarMaterial(string $descUpper, string $materialCode = ''): bool
+    {
+        return str_contains($descUpper, 'PILLAR') || str_contains($descUpper, 'كابين')
+            || ($materialCode !== '' && in_array(ltrim(trim($materialCode), '0'), self::FIBER_PILLAR_CODES, true));
+    }
+
+    /**
      * A distribution cabinet (mini-pillar) material description (upper-case) of the fiberglass type — base item
      * 307010102 (2021: 308010102) instead of the steel 307010101 (2021: 308010101). Shared by the suggestion engine and
      * the site questions Q-08 / Q-08B (RN-015).
@@ -444,6 +456,64 @@ final class SmartSuggestionEngine
      * without leading zeros, in the «908…» catalog form too.
      */
     public const FIBER_PILLAR_CODES = ['8312001', '908312001'];
+
+    /**
+     * Batch 33 (S-04, coordinator 2026-12-11): the cabinet items of each contract year, steel => fibreglass — the
+     * installation (2021 309010101 / 309010102, 2026 308010101 / 308010102: RulesEngine::V42_EQUIPMENT) and the base
+     * (2021 308010101 / 308010102, 2026 307010101 / 307010102: the S-01 pillar branch). Approved 802 packages
+     * (SiteQuestionService::DEFAULT_QUESTIONS Q-08): steel 8312027 = 309010101 + 308010101, GRP 8312001 = 309010102.
+     */
+    public const PILLAR_ITEM_PAIRS = [
+        2021 => ['309010101' => '309010102', '308010101' => '308010102'],
+        2026 => ['308010101' => '308010102', '307010101' => '307010102'],
+    ];
+
+    /** The fibreglass cabinet base item of each year (S-01: 2021 308010102, 2026 307010102) — SO_FIBER_BASE when S-04 names it. */
+    public const PILLAR_FIBER_BASE = [2021 => '308010102', 2026 => '307010102'];
+
+    /**
+     * The distribution-cabinet kinds an order's materials name (material code => description), by the one classifier
+     * isFiberPillar (a cabinet = «PILLAR» / «كابين» in the description, as in the S-01 pillar branch). The caller passes
+     * only rows with a quantity (a read 0 = not issued / not executed names no cabinet — batch 33 review LOW) plus, whatever
+     * their quantity, the listed rows whose «المنفذ» was not read (they still tell their kind).
+     *
+     * @param array<string, string> $descByCode
+     * @return array{steel: list<string>, fiber: list<string>} material codes (no leading zeros) of each kind
+     */
+    public static function pillarKinds(array $descByCode): array
+    {
+        $out = ['steel' => [], 'fiber' => []];
+        foreach ($descByCode as $code => $desc) {
+            $desc = strtoupper((string)$desc);
+            $norm = ltrim(trim((string)$code), '0');
+            if (!self::isPillarMaterial($desc, $norm)) {
+                continue;
+            }
+            $out[self::isFiberPillar($desc, $norm) ? 'fiber' : 'steel'][] = $norm;
+        }
+        return $out;
+    }
+
+    /**
+     * S-04 (historical co-occurrence) names a cabinet item of the type's history (on 802: 309010102, fibreglass, 100% of 11);
+     * when the order's own cabinets are all of the other kind the counterpart of the same year is proposed instead
+     * (#21772: 8312027 «PILLAR,STL…» → 309010101). No cabinet, or both kinds, on the order = the item as it is.
+     *
+     * @param array{steel: list<string>, fiber: list<string>} $kinds pillarKinds()
+     */
+    public static function historicalPillarCode(string $code, int $priceYear, array $kinds): string
+    {
+        $pairs = self::PILLAR_ITEM_PAIRS[$priceYear] ?? [];
+        $steelOnly = $kinds['steel'] !== [] && $kinds['fiber'] === [];
+        $fiberOnly = $kinds['fiber'] !== [] && $kinds['steel'] === [];
+        if ($steelOnly && ($steel = array_search($code, $pairs, true)) !== false) {
+            return (string)$steel;
+        }
+        if ($fiberOnly && isset($pairs[$code])) {
+            return $pairs[$code];
+        }
+        return $code;
+    }
 
     /**
      * An SAP material description (upper-case) that is a ring main unit. A «CPT SET FOR SRMU» (control power transformer
@@ -961,6 +1031,8 @@ final class SmartSuggestionEngine
     public const SO_MAT_GROUP = 'الكمية من كود مجموعة المادة مش من رقم المادة نفسه — أكّد البند والكمية من الموقع';
     public const SO_DESCRIPTION = 'الكمية مستنتجة من وصف المادة مش من ربط مؤكد — أكّد البند والكمية من الموقع';
     public const SO_BASE = 'القاعدة مستنتجة من صرف المعدة — اتعملت قاعدة جديدة ولا اتركبت على قاعدة موجودة؟ (سؤال للموقع)';
+    /** A fibreglass cabinet's base (S-01 pillar branch, S-04 swap — batch 33 review LOW): billed only when one was built. */
+    public const SO_FIBER_BASE = 'قاعدة الكبينة الألياف بتتحسب بس لو اتعملت (تركيبها شامل الجزء السفلي — الملحق R505 / R525)';
     public const SO_GIS = 'الرفع المساحي مستنتج من المعدة — اتعمل رفع GIS فعلاً؟ (سؤال للموقع)';
     public const SO_GIS_TYPE = 'الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)';
     public const SO_EARTHING = 'التأريض مستنتج من عدد المعدات — اتعمل تأريض جديد ولا موجود؟ (سؤال للموقع)';
@@ -1669,6 +1741,7 @@ final class SmartSuggestionEngine
         $matLinkRepo = new MaterialLinkRepository($this->pdo);
         $rmuNet = 0.0; // ground-equipment earthing: one quantity for the whole order, added after the loop
         $txNet = 0.0;
+        $pillarDescs = []; // batch 33 (S-04): material => description of every row with a quantity (net / as-built > 0)
 
         foreach ($allMats as $mc => $m) {
             $mcStr = (string)$mc;
@@ -1688,6 +1761,8 @@ final class SmartSuggestionEngine
             if ($net <= 0) {
                 continue;
             }
+            // batch 33 review LOW: a row whose read quantity is 0 (not issued / not executed) names no cabinet for S-04
+            $pillarDescs[$normCode] = $desc !== '' ? $desc : strtoupper($this->catalogDescription($normCode));
             if (str_contains($desc, '15KV') || str_contains($desc, '13.8') || $normCode === '8114004' || $normCode === '8113005') {
                 if (str_contains($desc, '500') || $normCode === '8114004') {
                     $detectedMvSizes['500'] = true;
@@ -1844,7 +1919,7 @@ final class SmartSuggestionEngine
             } elseif ((str_contains($desc, 'DUCT') || str_contains($desc, 'PVC') || str_contains($desc, 'CONDUIT')) && str_contains($desc, '6')) {
                 $addCandidate('302010002', $net, 'بنود من المواد (SAP)', "مادة SAP ({$mcStr}): مواسير 6 بوصة بصافي {$net}", 'sap', 'S-01', 'C', '?tab=materials',
                     [], false, self::SO_DESCRIPTION);
-            } elseif (str_contains($desc, 'PILLAR') || str_contains($desc, 'كابين')) {
+            } elseif (self::isPillarMaterial($desc)) {
                 // قاعدة خرسانية للوحة توزيع فرعية: حديدية 307010101 (2021: 308010101) / ألياف زجاجية 307010102 (2021: 308010102)
                 $isFiber = self::isFiberPillar($desc, $normCode);
                 $pillarCode = $priceYear === 2021
@@ -1854,7 +1929,7 @@ final class SmartSuggestionEngine
                 // lower part and the fixing concrete — appendix R505 / R525, RulesEngine::V42_EQUIPMENT pillar_fiber base
                 // null; approved 252087748: no base): a suggestion by a click, never staged
                 $addCandidate($pillarCode, $net, "بنود من المواد (SAP — {$priceYear})", "مادة SAP ({$mcStr}): قاعدة خرسانية لـ {$net} لوحة/كبينة توزيع فرعية", 'sap', 'S-01', 'B', '?tab=materials',
-                    [], false, $isFiber ? 'قاعدة الكبينة الألياف بتتحسب بس لو اتعملت (تركيبها شامل الجزء السفلي — الملحق R505 / R525)' : self::SO_BASE);
+                    [], false, $isFiber ? self::SO_FIBER_BASE : self::SO_BASE);
                 $addCandidate('102000002', $net, 'حزمة بنود متلازمة (S-03 / GIS)', "رفع مساحي GIS لـ {$net} كابينة توزيع أرضية", 'rules', 'S-03', 'C', '?tab=materials',
                     [], false, self::SO_GIS);
             } elseif (self::isStationMaterial($desc)) {
@@ -2172,6 +2247,20 @@ final class SmartSuggestionEngine
                 }
             }
         }
+        // batch 33 (S-04 steel / fibreglass, coordinator 2026-12-11 from the sources): the cabinet kinds the order's own
+        // materials name (its rows and the package list rows with a quantity — collected in the S-01 loop above, a read 0
+        // does not count — and, whatever their quantity, a listed row whose «المنفذ» was not read or is in conflict) by the
+        // one classifier isFiberPillar — a historical cabinet item of the other kind is swapped for its counterpart
+        // (historicalPillarCode)
+        if ($asbuiltList['found']) {
+            foreach (array_merge(array_keys($asbuiltList['unread']), array_keys($asbuiltList['conflicts'])) as $pNorm) {
+                $pNorm = ltrim((string)$pNorm, '0');
+                if (!isset($pillarDescs[$pNorm])) {
+                    $pillarDescs[$pNorm] = strtoupper($this->catalogDescription($pNorm));
+                }
+            }
+        }
+        $pillarKinds = self::pillarKinds($pillarDescs);
         $histAdded = 0;
         foreach ($histItems as $hi) {
             $hCode = (string)$hi['item_code'];
@@ -2179,6 +2268,19 @@ final class SmartSuggestionEngine
             $hSamp = (int)$hi['samples'];
             if ($hCode === '' || $hPct < 70.0 || $hSamp < 5) {
                 continue;
+            }
+            $hPillarNote = '';
+            $hSoWhy = '';
+            $hPillar = self::historicalPillarCode($hCode, $priceYear, $pillarKinds);
+            if ($hPillar !== $hCode) {
+                // batch 33 review LOW: a steel base swapped into the fibreglass base keeps S-01's caveat (R505 / R525: billed
+                // only when one was built) — a suggestion only, like the S-01 card of the same base
+                if ($hPillar === (self::PILLAR_FIBER_BASE[$priceYear] ?? '')) {
+                    $hSoWhy = self::SO_FIBER_BASE;
+                }
+                $hKindTxt = $pillarKinds['steel'] !== [] ? 'حديد (' . implode('، ', $pillarKinds['steel']) . ')' : 'ألياف زجاجية (' . implode('، ', $pillarKinds['fiber']) . ')';
+                $hPillarNote = " · نوع الكبينة في مواد الأمر {$hKindTxt}: {$hPillar} بدل {$hCode} المتكرر";
+                $hCode = $hPillar;
             }
             if (in_array($woType, ['401', '801'], true) && $hCode === '304010101') {
                 continue;
@@ -2191,11 +2293,14 @@ final class SmartSuggestionEngine
                 $hCode,
                 (float)$hi['avg_qty'],
                 "تعلم تاريخي (S-04 · {$hSamp} معاملة نوع {$woType})" . $smallSampleTxt,
-                "بند متكرر بنسبة {$hPct}% في {$hSamp} معاملة مكتملة سابقة للنوع {$woType}{$smallSampleTxt}",
+                "بند متكرر بنسبة {$hPct}% في {$hSamp} معاملة مكتملة سابقة للنوع {$woType}{$smallSampleTxt}{$hPillarNote}",
                 'rules',
                 'S-04',
                 'C',
-                '?tab=review'
+                '?tab=review',
+                [],
+                false,
+                $hSoWhy
             );
             $histAdded++;
             if ($histAdded >= 4) {

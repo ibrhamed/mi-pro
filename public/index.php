@@ -2595,9 +2595,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/boq/verify-all$#', $rou
     $rulesEngine->evaluate($orderId);
     $auditLogger->log($orderId, 'boq.verify_all', $currentUser['id'], Auth::role(), null,
         ['verified_count' => $cnt, 'left_rules' => array_map(static fn(array $b): int => (int)$b['id'], $left['rules']),
+            'left_auto_inferred' => array_map(static fn(array $b): int => (int)$b['id'], $left['infer']),
             'left_without_source' => array_map(static fn(array $b): int => (int)$b['id'], $left['without'])], 'تأكيد جماعي للبنود المستخرجة آلياً اللي ليها مصدر حقيقي بعد المراجعة');
     $leftMsg = '';
-    foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $lk => $lNote) {
+    foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'infer' => BoqRepository::AUTO_INFER_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $lk => $lNote) {
         if ($left[$lk] !== []) {
             $leftMsg .= ' — ' . count($left[$lk]) . ' سطر ' . $lNote . ': '
                 . implode('، ', array_map(static fn(array $b): string => (string)$b['item_code'], array_slice($left[$lk], 0, 8))) . (count($left[$lk]) > 8 ? '…' : '');

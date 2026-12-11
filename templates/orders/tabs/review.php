@@ -850,7 +850,7 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <button type="submit" class="btn btn-secondary btn-block">أكّد <?= Security::e(count($rvBySource['with'])) ?> سطر بمصدر</button>
                 </form>
                 <?php endif; ?>
-                <?php foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $rvKey => $rvNote): ?>
+                <?php foreach (['rules' => BoqRepository::RULES_REVIEW_NOTE, 'infer' => BoqRepository::AUTO_INFER_NOTE, 'without' => BoqRepository::NEEDS_SOURCE_NOTE] as $rvKey => $rvNote): ?>
                     <?php if ($rvBySource[$rvKey] !== []): ?>
                         <div class="form-hint" style="text-align:center; margin-top:0.35rem;"><span class="num"><?= Security::e(count($rvBySource[$rvKey])) ?></span> سطر <?= Security::e($rvNote) ?></div>
                     <?php endif; ?>

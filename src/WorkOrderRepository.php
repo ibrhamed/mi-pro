@@ -184,7 +184,7 @@ final class WorkOrderRepository
             } elseif ($stage === 'collected') {
                 $clauses[] = "EXISTS (SELECT 1 FROM wo_financial_lifecycle lc WHERE lc.work_order_id = wo.id AND lc.collection_status = 'collected')";
             } elseif ($stage === 'alerts') {
-                $clauses[] = "(EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') OR (wo.delivery_date IS NOT NULL AND wo.status <> 'approved' AND DATEDIFF(CURDATE(), wo.delivery_date) > 60))";
+                $clauses[] = "(EXISTS (SELECT 1 FROM wo_warnings w WHERE w.work_order_id = wo.id AND " . DashboardRepository::blockingErrorSql('w', 'wo') . ") OR (wo.delivery_date IS NOT NULL AND wo.status <> 'approved' AND DATEDIFF(CURDATE(), wo.delivery_date) > 60))";
             } elseif (isset(self::DECISION_STAGES[$stage])) {
                 // the same orders the «عملي اليوم» cards count (DashboardRepository::getTodayDecisionSummary)
                 $clauses[] = DashboardRepository::needDecisionWhereSql('wo');
@@ -1088,7 +1088,7 @@ final class WorkOrderRepository
                 wo.contractor_total, wo.readiness_score, wo.delivery_date,
                 (SELECT COUNT(*) FROM wo_documents d WHERE d.work_order_id = wo.id AND d.deleted_at IS NULL) AS docs_cnt,
                 (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id) AS boq_cnt,
-                (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_cnt,
+                (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND " . DashboardRepository::blockingErrorSql('w', 'wo') . ") AS err_cnt,
                 (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'warning') AS warn_cnt,
                 (SELECT lc.collection_status FROM wo_financial_lifecycle lc WHERE lc.work_order_id = wo.id LIMIT 1) AS coll_status
             FROM work_orders wo
@@ -1178,7 +1178,7 @@ final class WorkOrderRepository
             // Build top-impact Smart Brief recommendations (prioritized by SAR value + critical alerts)
             if (($errs > 0 || $warns > 0 || $isOverdue) && $val > 0 && count($briefPriorities) < 5) {
                 $reason = $errs > 0
-                    ? "{$errs} خطأ حرج (D-09/أسعار) يمنع الاعتماد"
+                    ? "{$errs} خطأ حرج يمنع الاعتماد"
                     : ($isOverdue ? 'تجاوز مهلة 60 يوماً — مخاطرة غرامة تأخير' : "{$warns} تنبيه تدقيق قبل التسليم");
                 $briefPriorities[] = [
                     'id'         => (int)$r['id'],
