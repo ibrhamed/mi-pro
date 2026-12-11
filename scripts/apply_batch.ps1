@@ -913,7 +913,7 @@ try {
             @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '35') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-35 (money gates; the live totals after batch 33)
-            @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
+            @{ id = 16; wo = '252113059'; totals = '710224.40 / 84753.28'; changedBy = ''; then = '' },   # 2026-12-12 00:38-00:39: owner re-counted 7 lines (items 1147-1153) from the UI (audit_events 2336-2354; was 700208.40 / 84025.00) - the owner confirmed it was intended (coordinator relay)
             @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
