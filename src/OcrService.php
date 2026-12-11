@@ -1071,9 +1071,10 @@ final class OcrService
      * Batch 31 (D): the table block of ONE sketch page (scannedLengthTable), or null when the page carries none.
      *
      * Batch 34 (G6, design §5-ب): `$marks` = the page's dug marks (dugMarks): the ONE column whose header was not read is
-     * given its surface from them — the surface it may be whose Σ marks equals its value (±0.05; exactly one), else column 2
-     * is «ترابي» when the page has NG marks (the coordinator's brief) — never a surface the table already states, never
-     * when two match. A header that was read always governs (asbuilt_table.py STEMS).
+     * given its surface from them — the ONE surface it may be whose marks fall within TABLE_MARKS_TOLERANCE_M (0.5 m) of
+     * its value while every other candidate's fall outside (#21772: 4.2 vs ترابي 4.0) — never a surface the table already
+     * states, never when two fall inside or none does (the column stays «حدّد السطح», a question: no fallback to «ترابي»
+     * for any NG mark — review HIGH 2, design §5-ب). A header that was read always governs (asbuilt_table.py STEMS).
      *
      * @param array{page:int, scanned:?bool, text:string} $pg
      * @param array<string, float> $marks
@@ -1134,8 +1135,9 @@ final class OcrService
             $v = (float)$exc[$k]['value'];
             $own = array_column(array_filter($exc, static fn(array $e): bool => $e['surface'] !== 'UNKNOWN' && $e['status'] === 'ok' && (float)$e['value'] > 0), 'surface');
             $cands = array_values(array_diff($exc[$k]['may_be'], $own));
-            $match = array_values(array_filter($cands, static fn(string $s): bool => self::surfaceMarks($marks, $s) > 0 && abs(self::surfaceMarks($marks, $s) - $v) <= self::MARKS_AGREE_M));
-            $to = count($match) === 1 ? $match[0] : ($match === [] && $exc[$k]['col'] === 'col2' && in_array('NG', $cands, true) && (float)($marks['NG'] ?? 0.0) > 0 ? 'NG' : null);
+            $match = array_values(array_filter($cands, static fn(string $s): bool => self::surfaceMarks($marks, $s) > 0
+                && abs(self::surfaceMarks($marks, $s) - $v) <= self::TABLE_MARKS_TOLERANCE_M + 0.0005));
+            $to = count($match) === 1 ? $match[0] : null;
             if ($to !== null) {
                 unset($warnings[$exc[$k]['warn']]);
                 $warnings = array_values($warnings);

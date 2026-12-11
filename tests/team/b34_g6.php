@@ -8,7 +8,7 @@ declare(strict_types=1);
  *  H1 per surface: totals equal (56.2 = 56.2) but asphalt 50 vs 52.2 and earth 6.2 vs 4 → «راجع» (Σ vs Σ said «متطابق»);
  *     262008615 asphalt 72.5 vs marks 70 → «راجع», the review line names the surface with its two numbers
  *  H2 the table beats the marks within 0.5 m: #21772 earth 4.2 (table) vs 4.0 (the 0.2NG mark not read) → 4.2, «متطابق»
- *  H3 column 2: = Σ NG → ترابي; = Σ T («فك وتركيب» 6.4, 262008615) → بلاط; no match + NG marks → ترابي (brief); NG and T
+ *  H3 column 2: = Σ NG → ترابي; = Σ T («فك وتركيب» 6.4, 262008615) → بلاط; NG 4.0 vs 4.2 within 0.5 m → ترابي; no fallback (review HIGH 2); NG and T
  *     both equal → stays unknown; no NG mark and no match → stays unknown; a table that read «ترابي» itself → stays unknown
  *  H4 two copies (262008879 p9 صبه 1.3 / p10 1.6, marks «صبه 1.6»): p10 agrees → 1.6 + «اتاخد رقم النسخة اللي بتتفق مع
  *     علامات الرسم»; copies not summed (asphalt 52.2, cable 185 = 60); neither agrees → empty + «أنهي رقم الصح؟»; two
@@ -77,8 +77,12 @@ $hBrief = $col('20.0AS 3.0NG 1.0NG', ['col2' => '4.2', 'asphalt' => '20']);
 $hBoth = $col('20.0AS 4.2NG 4.2T', ['col2' => '4.2', 'asphalt' => '20']);
 $hNone = $col('20.0AS', ['col2' => '4.2', 'asphalt' => '20']);
 $hOwn = $col('20.0AS 4.0NG', ['col2' => '4.2', 'earth' => '4', 'asphalt' => '20']);
-$check($hNg === ['NG', 0] && $hT === ['T', 0] && $hBrief === ['NG', 0] && $hBoth === ['UNKNOWN', 1] && $hNone === ['UNKNOWN', 1] && $hOwn === ['UNKNOWN', 1],
-    'H3 column 2: 4.2 = Σ NG → ترابي; 6.4 = Σ T (فك وتركيب) → بلاط; NG 4.0 ≠ 4.2 but NG marks → ترابي; NG and T both 4.2 / no NG mark / «ترابي» read in its own column → stays «حدّد السطح» (' . json_encode([$hNg, $hT, $hBrief, $hBoth, $hNone, $hOwn]) . ')');
+// review HIGH 2: no fallback to «ترابي» — 6.4 (فك وتركيب, its marks not read) with NG 2.0 → stays unknown; NG 4.0 / T 4.4 both within 0.5 → unknown
+$h615 = $col('72.5AS 2.0NG', ['col2' => '6.4', 'asphalt' => '72.5']);
+$hTwo = $col('20.0AS 4.0NG 4.4T', ['col2' => '4.2', 'asphalt' => '20']);
+$check($hNg === ['NG', 0] && $hT === ['T', 0] && $hBrief === ['NG', 0] && $hBoth === ['UNKNOWN', 1] && $hNone === ['UNKNOWN', 1] && $hOwn === ['UNKNOWN', 1]
+    && $h615 === ['UNKNOWN', 1] && $hTwo === ['UNKNOWN', 1],
+    'H3 column 2: 4.2 = Σ NG → ترابي; 6.4 = Σ T (فك وتركيب) → بلاط; NG 4.0 vs 4.2 within 0.5 → ترابي; NG and T both 4.2 / no NG mark / «ترابي» read in its own column → stays «حدّد السطح»; review HIGH 2: 6.4 with NG 2.0 only (no fallback) / NG 4.0 and T 4.4 both within 0.5 → «حدّد السطح» (' . json_encode([$hNg, $hT, $hBrief, $hBoth, $hNone, $hOwn, $h615, $hTwo]) . ')');
 
 // H4 — 262008879 as printed (p9 / p10, design §2) with the marks of the drawing («46.2AS 3.0AS 3.0AS», «1.6 صبه», «1.2 سيراميك»)
 $c879 = static fn(string $slab): array => ['pull' => '', 'slab' => $slab, 'ceramic' => '1.2', 'col3' => '', 'col2' => '', 'asphalt' => '52.2'];
