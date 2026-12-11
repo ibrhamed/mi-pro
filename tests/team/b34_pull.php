@@ -100,7 +100,8 @@ $check($open['questions'] === [] && $open['mismatch'] === null && $open['diff'] 
     && $open['pull_open'] === 'سحب 9.5 م لسه عدد كابلاته مش متحدد'
     && is_string($over['mismatch']) && str_contains($over['mismatch'], 'أكتر بـ') && $over['pull_open'] !== null
     && $byK[1][0] === 11.0 && $byK[2][0] === 1.5 && $byK[3][0] === 8.0 && $byK[2][1] === 19.0 && $byK[2][2] === 2 && $byK[2][3] === null
-    && is_string($byK[2][4]) && str_contains($byK[2][4], 'الفرق 1.5 م') && str_contains($byK[2][4], '+ السحب 19 م'),
+    && is_string($byK[2][4]) && str_contains($byK[2][4], 'الفرق المتبقي 1.5 م') && str_contains($byK[2][4], '+ أمتار تمديد من غير حفر جديد (سحب 9.5 م × 2 كابل) 19 م = 212.7 م')
+    && !str_contains($byK[2][4], 'ماسورة قايمة'),
     'P2 V-64 #21772 (key 193.7, S 214.2): the pull open → no difference / no warning, the line «سحب 9.5 م لسه عدد كابلاته مش متحدد»; rows alone above S → the warning; pull answered 1 / 2 / 3 → 11 / 1.5 / 8 m — the key states no pull count, so the true difference is shown (' . json_encode([$open, $byK], JSON_UNESCAPED_UNICODE) . ')');
 
 // P3 (DB)
@@ -151,7 +152,7 @@ $check(!isset($res['error']) && ($res['stored'] ?? null) === [11, 1, OcrService:
     && count($res['open'] ?? []) === 1 && ($o['severity'] ?? '') === 'info' && str_contains((string)($o['message'] ?? ''), 'سحب 9.5 م لسه عدد كابلاته مش متحدد')
     && !str_contains((string)($o['message'] ?? ''), 'الفرق') && ($res['v44'] ?? null) === [] && str_contains((string)($res['why'] ?? ''), 'سحب')
     && ($res['src'] ?? null) === ['user', 1, 1]
-    && count($res['done'] ?? []) === 1 && ($d['severity'] ?? '') === 'warning' && str_contains((string)($d['message'] ?? ''), 'الفرق 2.5 م'),
+    && count($res['done'] ?? []) === 1 && ($d['severity'] ?? '') === 'warning' && str_contains((string)($d['message'] ?? ''), 'الفرق المتبقي 2.5 م'),
     'P3 (DB) the pull row stored out of the calculation; all trench rows answered, the pull open → V-64 «info» «سحب 9.5 م لسه عدد كابلاته مش متحدد», no difference; V-44 silent; the table says why; the pull answered 1 → source user, still out; V-64 warning with the true difference (214.2 − 202.2 − 9.5 = 2.5 m) (' . json_encode($res, JSON_UNESCAPED_UNICODE) . ')');
 
 echo $fails === 0 ? "ALL B34 PULL CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";

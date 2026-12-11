@@ -14536,7 +14536,7 @@ $b34V64p = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($b34T217
 $b34Tile = TrenchCalcEngine::accumulate([1 => ['lv_cables' => 3] + $b34R21772['T']], 2021);
 assertTrue(TrenchCalcEngine::cableCountSource(['lv_cables' => 3, 'mv_cables' => 0, 'notes' => $b34Answered]) === 'user' && !str_contains($b34Answered, OcrService::CABLE_QUESTION)
     && $b34V64['diff'] === null && $b34V64['mismatch'] === null && $b34V64['pull_open'] === 'سحب 9.5 م لسه عدد كابلاته مش متحدد' && $b34V64['pull_cables'] === null
-    && $b34V64p['diff'] === 1.5 && str_contains((string)$b34V64p['mismatch'], 'الفرق 1.5 م') && TrenchCalcEngine::accumulate([$b34Pull], 2021) === [] && \MiPro\RuleRegistry::canonicalDefinition('V-64')['severity'] === 'warning'
+    && $b34V64p['diff'] === 1.5 && str_contains((string)$b34V64p['mismatch'], 'الفرق المتبقي 1.5 م') && str_contains((string)$b34V64p['mismatch'], 'أمتار تمديد من غير حفر جديد') && TrenchCalcEngine::accumulate([$b34Pull], 2021) === [] && \MiPro\RuleRegistry::canonicalDefinition('V-64')['severity'] === 'warning'
     && (float)($b34Tile['306020003']['qty'] ?? 0) === 1.2,
     'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package, the pull open = «سحب 9.5 م لسه عدد كابلاته مش متحدد» (no difference); the pull answered 2 = a warning «الفرق 1.5 م» (never a blocker), the pull row computes nothing; the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['pull_open'], $b34V64p['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
 // @@SUITE-B34-END

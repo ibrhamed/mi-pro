@@ -1651,9 +1651,12 @@ final class RulesEngine
         $diff = round(abs($s - $sum - (float)$pullM), 3);
         $out['diff'] = $diff;
         if ($diff > OcrService::CABLE_RULE_TOLERANCE_M + 0.0005) {
+            // review LOW 5: the pull in plain words, and — once it carries a cable — the gap named as what is left after it
+            $withPull = $pull > 0 && (float)$pullM > 0;
             $out['mismatch'] = 'مجموع (الطول × عدد الكابلات) لصفوف الحفر ' . $f($sum) . ' م'
-                . ($pullM !== null && $pull > 0 ? ' + السحب ' . $f((float)$pullM) . ' م = ' . $f($sum + (float)$pullM) . ' م' : '')
-                . '، وجدول التمديد تحت الكروكي بيقول داخل الحفر ' . $f($s) . ' م: الفرق ' . $f($diff) . ' م'
+                . ($withPull ? ' + أمتار تمديد من غير حفر جديد (سحب ' . $f($pull) . ' م' . ($k !== null ? ' × ' . $k . ' كابل' : '') . ') ' . $f((float)$pullM) . ' م = '
+                    . $f($sum + (float)$pullM) . ' م' : '')
+                . '، وجدول التمديد تحت الكروكي بيقول داخل الحفر ' . $f($s) . ' م: ' . ($withPull ? 'الفرق المتبقي ' : 'الفرق ') . $f($diff) . ' م'
                 . '. الإجابات زي ما هي؛ راجع عدد الكابلات على الرسم.';
         }
         return $out;

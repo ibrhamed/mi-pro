@@ -219,8 +219,8 @@ $check(count(array_filter($readerRows, static fn(array $r): bool => !TrenchCalcE
     && count($open['questions']) === 6 && $open['mismatch'] === null
     && $done['questions'] === [] && $done['sum'] === 193.7 && $done['pull_cables'] === null && $done['diff'] === null && $done['mismatch'] === null
     && $done['pull_open'] === 'سحب 9.5 م لسه عدد كابلاته مش متحدد'
-    && $done2['diff'] === 1.5 && $done2['pull_cables'] === 2 && is_string($done2['mismatch']) && str_contains($done2['mismatch'], 'الفرق 1.5 م')
-    && !preg_match('/×\s*\d|أقرب عدد|Σ/u', $done2['mismatch']) && !preg_match('/V-\d|R-G5|G5/u', $done2['mismatch'])
+    && $done2['diff'] === 1.5 && $done2['pull_cables'] === 2 && is_string($done2['mismatch']) && str_contains($done2['mismatch'], 'الفرق المتبقي 1.5 م') && str_contains($done2['mismatch'], 'أمتار تمديد من غير حفر جديد (سحب 9.5 م × 2 كابل) 19 م')
+    && !preg_match('/أقرب عدد|Σ/u', $done2['mismatch']) && !preg_match('/V-\d|R-G5|G5/u', $done2['mismatch'])
     && $one['mismatch'] === null && $one['diff'] === 0.0 && $pull136['mismatch'] === null && $pull136['diff'] === 0.0 && $pull136['pull_cables'] === 1
     && TrenchCalcEngine::cableCountSource($markRow) === 'mark' && $pullMark['mismatch'] === null && $pullMark['diff'] === 0.0 && $pullMark['pull_cables'] === 1
     && ($def['severity'] ?? '') === 'warning' && RuleRegistry::decidedBy('V-64')['decided_by'] === 'official' && in_array('V-64', Helpers::knownCodes(), true)
