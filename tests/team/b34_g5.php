@@ -214,6 +214,15 @@ $pull136 = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t136)],
 // rule's one cable (from the table, not from each row's source): 0, no warning
 $markRow = ['notes' => 'مستخرج آلياً من الكروكي — منخفض 1 كابل من علامة المقطع «1-185LT» ' . TrenchCalcEngine::sourceTag(1, 2, 'ترابي')] + $ruleRow(2, 'ترابي', 1.4);
 $pullMark = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t136)], [$ruleRow(1, 'إسفلتي رئيسي / فرعي', 29.3), $markRow, $ruleRow(3, 'بلاط', 0.8)]);
+// review LOW 4: two segment rows of the same length and surface are the same geometry — untagged they dedupe to one, so a
+// split row needs its source tag (addExtractedRows writes one per row)
+$twin = ['street_layer' => 'إسفلتي رئيسي / فرعي', 'soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 0, 'length_m' => 4.5, 'protected_width' => 0, 'use_paver' => 0,
+    'tile_width' => 0, 'tile_type' => '', 'calc_excluded' => 0, 'notes' => 'مستخرج آلياً من الكروكي (AS) — سؤال: ' . OcrService::CABLE_QUESTION];
+$twinUntagged = count(TrenchCalcEngine::dedupeAutoRows([['id' => 1] + $twin, ['id' => 2] + $twin])['rows']);
+$twinTagged = count(TrenchCalcEngine::dedupeAutoRows([['id' => 1, 'notes' => $twin['notes'] . ' ' . TrenchCalcEngine::sourceTag(1, 2, 'AS')] + $twin,
+    ['id' => 2, 'notes' => $twin['notes'] . ' ' . TrenchCalcEngine::sourceTag(1, 4, 'AS')] + $twin])['rows']);
+$check($twinUntagged === 1 && $twinTagged === 2,
+    'G4c review LOW 4: two 4.5 m asphalt segment rows — untagged = one (same geometry), tagged = two: a split row needs its tag (' . json_encode([$twinUntagged, $twinTagged]) . ')');
 $def = RuleRegistry::canonicalDefinition('V-64') ?? [];
 $check(count(array_filter($readerRows, static fn(array $r): bool => !TrenchCalcEngine::isPullRow($r))) === 6 && count($readerRows) === 7 && $unmatched === 0
     && count($open['questions']) === 6 && $open['mismatch'] === null

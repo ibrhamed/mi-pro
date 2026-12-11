@@ -1356,9 +1356,11 @@ final class TrenchCalcEngine
             }
             if (self::isAutoExtracted($r)) {
                 // Tagged rows: same source tag = same segment (different tags are always kept).
-                // Untagged legacy rows: same geometry as an earlier auto row. Safe because one sketch push
-                // (OcrService::suggestTrenchRows) aggregates per surface and yields at most ONE row per
-                // layer/soil/tile type, so two identical untagged auto rows can only come from a repeated push.
+                // Untagged legacy rows: same geometry as an earlier auto row. Safe only for the rows written before
+                // the source tag: such a push aggregated per surface (at most ONE row per layer/soil/tile type), so two
+                // identical untagged auto rows came from a repeated push. Batch 34 (review LOW 4): a NEW reading may give
+                // one row per segment (OcrService::segmentQuestionRows, the pull rows) — two segments of the same length
+                // are the same geometry, so those rows REQUIRE their tag (addExtractedRows writes sourceTag per row).
                 $key = self::autoRowKey($r);
                 $fp = 'fp:' . self::rowFingerprint($r);
                 if (isset($seen[$key]) || (str_starts_with($key, 'fp:') && isset($seen[$fp]))) {
