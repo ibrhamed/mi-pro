@@ -14422,7 +14422,9 @@ $b31rGates = [];
 foreach ($b31rGm as $g) {
     $b31rGates[(int)$g[1]] = $g[3];
 }
-assertTrue(str_contains($b31rAb, "'29', '30', '31')]") && substr_count($b31rAbSteps, "file = '") === 1 && str_contains($b31rAbSteps, "scripts\\recalc_all.php") && !str_contains($b31rAbSteps, 'migrations')
+// The ValidateSet check is a prefix, not the closing «')]»: batch 32 appended '32' to the set (the batch 32 wiring, 0ada116a) and
+// that must not fail the batch 31 check (full run m57, 2026-12-11).
+assertTrue(str_contains($b31rAb, "'29', '30', '31'") && substr_count($b31rAbSteps, "file = '") === 1 && str_contains($b31rAbSteps, "scripts\\recalc_all.php") && !str_contains($b31rAbSteps, 'migrations')
     && $b31rGates === [4 => '6173404.77 / 739076.25', 16 => '700208.40 / 84025.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
         172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '0.00 / 0.00']
     && is_file($root . '/docs/reports/batch31_measure_mi_pro.md'),
