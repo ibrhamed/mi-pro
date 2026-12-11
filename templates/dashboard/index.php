@@ -40,7 +40,7 @@ use MiPro\Security;
         <span class="form-hint">المتبقي قيد التحصيل: <strong class="num"><?= Security::e(number_format((float)$summary['outstanding_total'], 2)) ?></strong></span>
     </div>
     <div class="stat-card">
-        <span class="stat-label">الأخطاء الحرجة / غير المؤكد</span>
+        <span class="stat-label">الأخطاء الحرجة</span>
         <span class="stat-value num" style="color:<?= ($summary['blocking_errors'] > 0) ? 'var(--danger-text)' : 'var(--brand)' ?>;">
             <?= Security::e($summary['blocking_errors']) ?>
         </span>
