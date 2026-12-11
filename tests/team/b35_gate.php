@@ -37,16 +37,16 @@ $gatesOf = static function (string $batch, string $next) use ($ab): array {
 // ---- G1
 $steps35 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'35\'\) \{(.*?)\} elseif \(\$Batch -eq \'33\'\).*$/s', '$1', $ab);
 $gates35 = $gatesOf('35', '33');
-$live = [4 => '6173404.77 / 739076.25', 16 => '700208.40 / 84025.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
+$live = [4 => '6173404.77 / 739076.25', 16 => '710224.40 / 84753.28', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
     172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '2586.00 / 310.32'];
 $check(preg_match("/\\[ValidateSet\\([^\\]]*'33', '35'[,)]/", $ab) === 1 && substr_count($steps35, "file = '") === 2
     && str_contains($steps35, "@{ name = 'migration 090'; file = 'database\\migrations\\090_trench_paver_source.php'; args = @('--apply', \"--confirm=\$confirmText\") }")
     && strpos($steps35, '090_trench_paver_source.php') < strpos($steps35, "scripts\\recalc_all.php")
-    && $gates35 === $live && $gates35 === $gatesOf('33', '32')
+    && $gates35 === $live && $gates35 === array_replace($gatesOf('33', '32'), [16 => '710224.40 / 84753.28'])
     && str_contains($ab, "if (\$Batch -eq '35') { \$state.steps_source = ") && str_contains($ab, 'docs/reports/batch35_measure.md')
     && preg_match('/if \(\$Batch -eq \'32\' -or \$Batch -eq \'33\' -or \$Batch -eq \'35\'\) \{/', $ab) === 1
     && is_file($root . '/database/migrations/090_trench_paver_source.php'),
-    'G1 apply_batch -Batch 35 = 090 (--apply + confirm) then recalc_all; money gates = the live values after batch 33 (7 orders, = batch 33\'s), readiness recorded (' . json_encode($gates35) . ')');
+    'G1 apply_batch -Batch 35 = 090 (--apply + confirm) then recalc_all; money gates = the live values after batch 33 (7 orders, = batch 33\'s except #16 = 710,224.40 / 84,753.28: the owner re-counted 7 lines from the UI on 2026-12-12), readiness recorded (' . json_encode($gates35) . ')');
 
 // ---- G2 the readiness gate, the scriptblock of apply_batch.ps1 itself (AST) on fake readings
 $ps = <<<'PS'
