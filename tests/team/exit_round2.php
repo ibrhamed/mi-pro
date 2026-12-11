@@ -25,6 +25,8 @@ require_once $root . '/src/bootstrap.php';
 use MiPro\AuditLogger;
 use MiPro\BoqPreparationService;
 use MiPro\BoqRepository;
+use MiPro\WorkOrderRepository;
+use MiPro\IntakeService;
 use MiPro\CatalogRepository;
 use MiPro\Database;
 use MiPro\DocumentRepository;
@@ -143,6 +145,20 @@ try {
         'M1-1 a pdftotext-only re-read keeps the old reading and writes no «اتقرا تاني من ملف القسم» marker');
     check(!OcrService::sectionRereadUsable("--- PAGE 1 (OCR:tesseract) ---\n25.5AS\n") && OcrService::sectionRereadUsable($newText),
         'M1-2 an OCR page alone is not enough; the engine line or the table block is required');
+    // review LOW-3: a re-read that throws after «حدّد النوع» (or «أعد التقسيم») never reports the change as failed
+    $boomOcr = new OcrService($pdo, static function (): ?string { throw new RuntimeException('python gone (test)'); });
+    $boomThrows = false;
+    try {
+        $boomOcr->rereadStaleSketchSections($wo, $docRepo, [$sec], $uid, 'admin');
+    } catch (Throwable $e) {
+        $boomThrows = true;
+    }
+    $boomIntake = new IntakeService($pdo, $root, new WorkOrderRepository($pdo), $docRepo, new ExcelParserService($pdo, $cat, $boq), $boomOcr, $prep);
+    $pdo->exec('SAVEPOINT l3');
+    $kr = $boomIntake->changeSectionKind($wo, $sec, 'sketch', $uid, 'admin');
+    check($boomThrows && $kr['ok'] === true && !str_contains((string)$kr['message'], 'اتقرا تاني') && (int)$ocr->latestForDocument($wo, $sec)['id'] === $oldId,
+        'LOW3-1 the re-read throws (precondition) yet «حدّد النوع» → كروكي reports ok, the old reading stays');
+    $pdo->exec('ROLLBACK TO SAVEPOINT l3');
 
     // round 1 rows: the old reading's auto rows, tagged with the bundle (now split) — AS 111.4, NG 4 — and one auto T row
     // the employee edited on the frame (kept)
