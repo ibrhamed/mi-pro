@@ -805,7 +805,7 @@ final class OcrService
             if (array_sum($marks) > 0) {
                 $pageMarks[$pg['page']] = $marks;
             }
-            $t = self::scannedPageTable($pg);
+            $t = self::scannedPageTable($pg, $marks);
             if ($t !== null) {
                 $tables[] = $t;
             }
@@ -813,13 +813,19 @@ final class OcrService
         if ($tables === []) {
             return null;
         }
-        $many = count($tables) > 1;
+        // batch 34 (G6, coordinator 7-أ-2): a page that is a second copy of another page's drawing is not a panel — its
+        // cells are not summed; where the copies differ, the copy that agrees with its marks is taken, else a question
+        [$tables, $copies] = self::resolveTableCopies($tables, $pageMarks);
+        $many = count($tables) - count($copies) > 1;
         $exc = [];
         $warnings = [];
         $cables = [];
         $dug = 0.0;
         $dugKnown = true;
         foreach ($tables as $t) {
+            if (isset($copies[(int)$t['page']])) {
+                continue;
+            }
             foreach ($t['excavation'] as $e) {
                 $exc[] = $e + ['page' => $t['page']];
             }
@@ -841,7 +847,164 @@ final class OcrService
             }
         }
         return ['source' => 'scan', 'page' => $tables[0]['page'], 'excavation' => $exc, 'cables' => $cables,
-            'excavation_dug_m' => $dugKnown ? round($dug, 3) : null, 'warnings' => $warnings, 'tables' => $tables, 'page_marks' => $pageMarks];
+            'excavation_dug_m' => $dugKnown ? round($dug, 3) : null, 'warnings' => $warnings, 'tables' => $tables, 'page_marks' => $pageMarks,
+            'copies' => $copies];
+    }
+
+    /** Batch 34 (G6, coordinator 7-أ-2): the note of a table cell taken from the one copy of the drawing that agrees with its marks. */
+    public const COPY_AGREES_NOTE = 'اتاخد رقم النسخة اللي بتتفق مع علامات الرسم';
+    /** Batch 34 (G6): a cell / a copy agrees with the marks within this (m) — the design's ±0.05 (§5-ب, 7-أ-2). */
+    public const MARKS_AGREE_M = 0.05;
+
+    /**
+     * Batch 34 (G6, design §5-أ.4 + coordinator 7-أ-2): the tables of a document's sketch pages, a page that is a second copy
+     * of an earlier page's drawing found and resolved. B is a copy of A when they state the same cable sizes with the same
+     * totals (±0.05, at least one size), the same columns not blank, and more of those cells equal than different (two
+     * panels of one sketch state different cells: they stay panels, B31 M1). Per column where the copies differ: exactly
+     * one copy agrees with its own page's marks (±0.05) → that number, with COPY_AGREES_NOTE; both or neither → the cell
+     * is left empty with one question to the employee (a warning: «أنهي رقم الصح؟»), never a guess. The copy pages stay
+     * in the list (page-by-page reading); `copies` = copy page => the page kept.
+     *
+     * @param list<array<string, mixed>> $tables scannedPageTable, page order
+     * @param array<int, array<string, float>> $pageMarks
+     * @return array{0: list<array<string, mixed>>, 1: array<int, int>}
+     */
+    private static function resolveTableCopies(array $tables, array $pageMarks): array
+    {
+        $copies = [];
+        $n = count($tables);
+        for ($i = 0; $i < $n; $i++) {
+            if (isset($copies[(int)$tables[$i]['page']])) {
+                continue;
+            }
+            $group = [];
+            for ($j = $i + 1; $j < $n; $j++) {
+                if (!isset($copies[(int)$tables[$j]['page']]) && self::isTableCopy($tables[$i], $tables[$j])) {
+                    $copies[(int)$tables[$j]['page']] = (int)$tables[$i]['page'];
+                    $group[] = $tables[$j];
+                }
+            }
+            if ($group !== []) {
+                $tables[$i] = self::mergeTableCopies($tables[$i], $group, $pageMarks);
+            }
+        }
+        return [$tables, $copies];
+    }
+
+    /** Batch 34 (G6): the cells of a page table not blank, column => value (null = not read). */
+    private static function tableCellValues(array $t): array
+    {
+        $out = [];
+        foreach ((array)$t['excavation'] as $e) {
+            if (($e['status'] ?? '') !== 'blank') {
+                $out[(string)($e['col'] ?? $e['label'])] = isset($e['value']) && is_numeric($e['value']) ? (float)$e['value'] : null;
+            }
+        }
+        return $out;
+    }
+
+    /** Batch 34 (G6): B is a second copy of A's drawing (resolveTableCopies). */
+    private static function isTableCopy(array $a, array $b): bool
+    {
+        $ca = (array)$a['cables'];
+        $cb = (array)$b['cables'];
+        $ka = array_map('strval', array_keys($ca));
+        $kb = array_map('strval', array_keys($cb));
+        sort($ka);
+        sort($kb);
+        if ($ca === [] || $ka !== $kb) {
+            return false;
+        }
+        foreach ($ca as $size => $c) {
+            $x = $c['total'] ?? null;
+            $y = $cb[$size]['total'] ?? null;
+            if (!is_numeric($x) || !is_numeric($y) || abs((float)$x - (float)$y) > self::MARKS_AGREE_M) {
+                return false;
+            }
+        }
+        $va = self::tableCellValues($a);
+        $vb = self::tableCellValues($b);
+        $sa = array_keys($va);
+        $sb = array_keys($vb);
+        sort($sa);
+        sort($sb);
+        if ($sa !== $sb) {
+            return false;
+        }
+        $eq = 0;
+        $ne = 0;
+        foreach ($va as $k => $v) {
+            if ($v !== null && $vb[$k] !== null) {
+                abs($v - $vb[$k]) <= self::MARKS_AGREE_M ? $eq++ : $ne++;
+            }
+        }
+        return $eq > $ne;
+    }
+
+    /** Batch 34 (G6): Σ marks of one table surface on one page (the «بلاط» cell stands for T and I). */
+    private static function surfaceMarks(array $marks, string $ts): float
+    {
+        return $ts === 'T' ? (float)($marks['T'] ?? 0.0) + (float)($marks['I'] ?? 0.0) : (float)($marks[$ts] ?? 0.0);
+    }
+
+    /**
+     * Batch 34 (G6, 7-أ-2): the kept page's table with its copies' differing cells resolved (resolveTableCopies).
+     *
+     * @param list<array<string, mixed>> $copies
+     * @param array<int, array<string, float>> $pageMarks
+     */
+    private static function mergeTableCopies(array $kept, array $copies, array $pageMarks): array
+    {
+        $all = array_merge([$kept], $copies);
+        foreach ($kept['excavation'] as $k => $e) {
+            if (($e['status'] ?? '') === 'blank') {
+                continue;
+            }
+            $col = (string)($e['col'] ?? $e['label']);
+            $vals = [];
+            foreach ($all as $t) {
+                $v = self::tableCellValues($t)[$col] ?? null;
+                if ($v !== null) {
+                    $vals[(int)$t['page']] = $v;
+                }
+            }
+            if (count($vals) < 2 || max($vals) - min($vals) <= self::MARKS_AGREE_M) {
+                continue;
+            }
+            $where = implode('، ', array_map(static fn(int $p, float $v): string => 'ص' . $p . ': ' . self::fmtLen($v) . ' م', array_keys($vals), $vals));
+            $agree = [];
+            if ($e['surface'] !== 'UNKNOWN') {
+                foreach ($vals as $p => $v) {
+                    if (abs(self::surfaceMarks((array)($pageMarks[$p] ?? []), (string)$e['surface']) - $v) <= self::MARKS_AGREE_M) {
+                        $agree[$p] = $v;
+                    }
+                }
+            }
+            if (count($agree) === 1) {
+                $kept['excavation'][$k] = ['value' => reset($agree), 'status' => 'ok', 'copy_note' => self::COPY_AGREES_NOTE . ' (' . $where . ')'] + $e;
+            } else {
+                $kept['excavation'][$k] = ['value' => null, 'status' => 'unclear'] + $e;
+                $kept['warnings'][] = 'نسختين من الرسم مختلفين في خانة «' . $e['label'] . '» (' . $where . '): أنهي رقم الصح؟ أدخله في جدول الحفر';
+            }
+        }
+        $kept['excavation_dug_m'] = self::pageDug($kept['excavation']);
+        $kept['copies'] = array_map(static fn(array $t): int => (int)$t['page'], $copies);
+        return $kept;
+    }
+
+    /** Batch 31 (D): Σ the dug cells of one page table — null when a dug cell is not read or a column header is not read. */
+    private static function pageDug(array $exc): ?float
+    {
+        $dug = [];
+        foreach ($exc as $e) {
+            if ($e['surface'] === 'UNKNOWN' || ($e['status'] === 'unclear' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true))) {
+                return null;
+            }
+            if ($e['status'] === 'ok' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true)) {
+                $dug[] = (float)$e['value'];
+            }
+        }
+        return $dug !== [] ? round(array_sum($dug), 3) : null;
     }
 
     /**
@@ -857,6 +1020,37 @@ final class OcrService
                 $out[$m[1]] = (float)$m[2];
             }
         }
+        // batch 34 (G6): a slab / ceramic segment marked in words next to its length («1.6 صبه», «1.2 سيراميك» — 262008879 p9;
+        // the OCR reads «صبه 1.6», «سيرامل 1.2»): for the comparison with the table only, never a trench row of its own
+        $words = self::wordMarks(self::latinDigits($pageText));
+        foreach ($words as $surf => $len) {
+            if ($surf === 'CER' || !isset($out[$surf])) {
+                $out[$surf] = $len;
+            }
+        }
+        return $out;
+    }
+
+    /** Batch 34 (G6): the words of a surface marked in Arabic on a scanned sketch (OCR spellings included). */
+    private const WORD_MARKS = ['CONC' => 'صب[هة]', 'CER' => 'س[يى]?را?م[يى]?[كل]'];
+
+    /**
+     * Batch 34 (G6): Σ the lengths marked in words on one sketch page («1.6 صبه» / «صبه 1.6»): a decimal length right next
+     * to the word, either side (a table header «صبه سرامل» has none; the cell block is Latin), per surface.
+     *
+     * @return array<string, float>
+     */
+    private static function wordMarks(string $pageText): array
+    {
+        $at = strpos($pageText, self::SCANNED_TABLE_HEADER);
+        $text = $at === false ? $pageText : substr($pageText, 0, $at);
+        $out = [];
+        foreach (self::WORD_MARKS as $surf => $word) {
+            $n = preg_match_all('/(?<![\d.])(\d+\.\d+)[ \t]*(?:' . $word . ')(?!\p{L})|(?<!\p{L})(?:' . $word . ')[ \t]*(\d+\.\d+)(?![\d.])/u', $text, $m, PREG_SET_ORDER);
+            foreach ($n ? $m : [] as $hit) {
+                $out[$surf] = round(($out[$surf] ?? 0.0) + (float)(($hit[1] ?? '') !== '' ? $hit[1] : $hit[2]), 3);
+            }
+        }
         return $out;
     }
 
@@ -869,10 +1063,16 @@ final class OcrService
     /**
      * Batch 31 (D): the table block of ONE sketch page (scannedLengthTable), or null when the page carries none.
      *
+     * Batch 34 (G6, design §5-ب): `$marks` = the page's dug marks (dugMarks): the ONE column whose header was not read is
+     * given its surface from them — the surface it may be whose Σ marks equals its value (±0.05; exactly one), else column 2
+     * is «ترابي» when the page has NG marks (the coordinator's brief) — never a surface the table already states, never
+     * when two match. A header that was read always governs (asbuilt_table.py STEMS).
+     *
      * @param array{page:int, scanned:?bool, text:string} $pg
+     * @param array<string, float> $marks
      * @return array<string, mixed>|null
      */
-    private static function scannedPageTable(array $pg): ?array
+    private static function scannedPageTable(array $pg, array $marks = []): ?array
     {
         $labels = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة', 'CP' => 'سحب'];
         $at = strpos($pg['text'], self::SCANNED_TABLE_HEADER);
@@ -889,7 +1089,8 @@ final class OcrService
                 $v = is_numeric($value) ? (float)$value : null;
                 if (preg_match('/^col(\d)$/', $col, $cm) === 1) {
                     $may = $cm[1] === '2' ? ['NG', 'T'] : ['T'];
-                    $exc[] = ['surface' => 'UNKNOWN', 'label' => 'عمود ' . $cm[1] . ' من اليمين', 'value' => $v, 'status' => $state === 'blank' ? 'blank' : 'unclear', 'may_be' => $may];
+                    $exc[] = ['surface' => 'UNKNOWN', 'label' => 'عمود ' . $cm[1] . ' من اليمين', 'value' => $v, 'status' => $state === 'blank' ? 'blank' : 'unclear', 'may_be' => $may,
+                        'col' => $col, 'read' => $state === 'unassigned', 'warn' => $state !== 'blank' ? count($warnings) : null];
                     if ($state !== 'blank') {
                         $warnings[] = 'جدول الحفر تحت الكروكي: عنوان العمود ' . $cm[1] . ' من اليمين' . ($v !== null ? ' (' . Helpers::formatMeters($v) . ' م)' : '') . ' ما اتقراش — حدّد السطح وأدخله';
                     }
@@ -900,7 +1101,7 @@ final class OcrService
                     continue;
                 }
                 $status = $state === 'ok' && $v !== null ? 'ok' : ($state === 'blank' ? 'blank' : 'unclear');
-                $exc[] = ['surface' => $surf, 'label' => $labels[$surf], 'value' => $status === 'ok' ? $v : null, 'status' => $status];
+                $exc[] = ['surface' => $surf, 'label' => $labels[$surf], 'value' => $status === 'ok' ? $v : null, 'status' => $status, 'col' => $col];
                 if ($status === 'unclear') {
                     $warnings[] = 'جدول الحفر تحت الكروكي: خانة «' . $labels[$surf] . '» مش واضحة — سايبينها فاضية، أدخلها';
                 }
@@ -919,17 +1120,27 @@ final class OcrService
                 }
             }
         }
-        $dug = [];
-        $unclear = false;
-        foreach ($exc as $e) {
-            if ($e['surface'] === 'UNKNOWN' || ($e['status'] === 'unclear' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true))) {
-                $unclear = true;
-            } elseif ($e['status'] === 'ok' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true)) {
-                $dug[] = (float)$e['value'];
+        // batch 34 (G6 §5-ب): the one column whose header was not read, given its surface by the page's marks
+        $unknown = array_keys(array_filter($exc, static fn(array $e): bool => $e['surface'] === 'UNKNOWN' && $e['status'] !== 'blank'));
+        if (count($unknown) === 1 && $exc[$unknown[0]]['read'] && $exc[$unknown[0]]['value'] !== null && $marks !== []) {
+            $k = $unknown[0];
+            $v = (float)$exc[$k]['value'];
+            $own = array_column(array_filter($exc, static fn(array $e): bool => $e['surface'] !== 'UNKNOWN' && $e['status'] === 'ok' && (float)$e['value'] > 0), 'surface');
+            $cands = array_values(array_diff($exc[$k]['may_be'], $own));
+            $match = array_values(array_filter($cands, static fn(string $s): bool => self::surfaceMarks($marks, $s) > 0 && abs(self::surfaceMarks($marks, $s) - $v) <= self::MARKS_AGREE_M));
+            $to = count($match) === 1 ? $match[0] : ($match === [] && $exc[$k]['col'] === 'col2' && in_array('NG', $cands, true) && (float)($marks['NG'] ?? 0.0) > 0 ? 'NG' : null);
+            if ($to !== null) {
+                unset($warnings[$exc[$k]['warn']]);
+                $warnings = array_values($warnings);
+                $exc[$k] = ['surface' => $to, 'label' => $labels[$to], 'value' => $v, 'status' => 'ok', 'col' => $exc[$k]['col'],
+                    'assigned' => $exc[$k]['label'] . ' = ' . $labels[$to] . ' من علامات الرسم'];
             }
         }
+        foreach ($exc as $k => $e) {
+            unset($exc[$k]['warn'], $exc[$k]['read']);
+        }
         return ['source' => 'scan', 'page' => $pg['page'], 'excavation' => $exc, 'cables' => $cables,
-            'excavation_dug_m' => $dug !== [] && !$unclear ? round(array_sum($dug), 3) : null, 'warnings' => $warnings];
+            'excavation_dug_m' => self::pageDug($exc), 'warnings' => $warnings];
     }
 
     /** Batch 31 (D, guide v2 p2 §3 as the coordinator's design note reads it): above this share the table is not adopted. */
@@ -942,8 +1153,11 @@ final class OcrService
     /**
      * Batch 31 (D): a scanned table against the drawing's marks, per the guide v2 tolerance (coordinator's design note):
      * compared over the dug surfaces the table states (a cell read or blank; a cell not read and a column whose header was
-     * not read are left out — their marks stay as they are). Σ marks vs Σ table: ≤ 0.5 m «متطابق», ≤ 2 % «ضمن السماح،
-     * المعتمد: الجدول», above «راجع» (review = true, a blocker in RulesEngine V-62). `known` = the surfaces the table states.
+     * not read are left out — their marks stay as they are). Batch 34 (G6, design §5-أ): EACH SURFACE on its own — its
+     * marks vs its cell: ≤ 0.5 m «متطابق», ≤ 2 % «ضمن السماح، المعتمد: الجدول», above «راجع» (review = true, a blocker in
+     * RulesEngine V-62); the worst surface is the status (Σ vs Σ hid 262008879's slab 1.3 vs 1.6 in a 0.3 m total).
+     * `surfaces` = per surface marks / table / diff / status; `marks` / `table` / `diff` = the totals, as before.
+     * `known` = the surfaces the table states.
      *
      * @param array<string, float> $marksBySurf Σ marks per surface (AS / NG / T / I / CONC)
      * @param array<string, mixed> $table scannedLengthTable
@@ -972,16 +1186,27 @@ final class OcrService
             unset($known[$s]);
         }
         $marks = 0.0;
-        foreach ($marksBySurf as $s => $l) {
-            $ts = $s === 'I' ? 'T' : $s;
-            if (array_key_exists($ts, $known)) {
-                $marks += $l;
+        $surfaces = [];
+        $status = 'متطابق';
+        // a «سيراميك» cell whose page has no ceramic mark but tile marks: the drawing marked the ceramic as a tile (T) —
+        // the tile cells and their marks are one comparison (بلاط + سيراميك), as R-09 sums them (design §4)
+        $groups = $known;
+        if (isset($groups['CER']) && self::surfaceMarks($marksBySurf, 'CER') <= 0 && self::surfaceMarks($marksBySurf, 'T') > 0) {
+            $groups['T'] = ($groups['T'] ?? 0.0) + $groups['CER'];
+            unset($groups['CER']);
+        }
+        foreach ($groups as $ts => $tv) {
+            $m = self::surfaceMarks($marksBySurf, $ts);
+            $marks += $m;
+            $cmp = self::marksTableStatus($m, $tv);
+            $surfaces[$ts] = ['marks' => round($m, 3), 'table' => round($tv, 3), 'diff' => $cmp['diff'], 'status' => $cmp['status']];
+            if (self::TABLE_STATUS_RANK[$cmp['status']] > self::TABLE_STATUS_RANK[$status]) {
+                $status = $cmp['status'];
             }
         }
         $tableSum = array_sum($known);
-        $cmp = self::marksTableStatus($marks, $tableSum);
-        return ['known' => $known, 'open' => $open, 'marks' => round($marks, 3), 'table' => round($tableSum, 3), 'diff' => $cmp['diff'], 'status' => $cmp['status'],
-            'review' => $cmp['status'] === 'راجع'];
+        return ['known' => $known, 'open' => $open, 'marks' => round($marks, 3), 'table' => round($tableSum, 3), 'diff' => round(abs($marks - $tableSum), 3),
+            'status' => $status, 'review' => $status === 'راجع', 'surfaces' => $surfaces];
     }
 
     /**
@@ -1061,10 +1286,14 @@ final class OcrService
         $pages = [];
         $status = 'متطابق';
         $blank = [];
+        $copies = array_map('intval', array_keys((array)($table['copies'] ?? [])));
         foreach ($pageTables as $t) {
+            if (in_array((int)$t['page'], $copies, true)) { // batch 34 (G6): a second copy — its cells were resolved into the kept page
+                continue;
+            }
             $pm = $pageMarks[(int)$t['page']] ?? [];
             $pc = self::tableBaseCompare($pm, $t);
-            $pages[] = ['page' => (int)$t['page'], 'status' => $pc['status'], 'marks' => $pc['marks'], 'table' => $pc['table'], 'diff' => $pc['diff']];
+            $pages[] = ['page' => (int)$t['page'], 'status' => $pc['status'], 'marks' => $pc['marks'], 'table' => $pc['table'], 'diff' => $pc['diff'], 'surfaces' => $pc['surfaces']];
             if ($pc['known'] !== [] && $pc['table'] <= 0 && array_sum($pm) > 0) {
                 $blank[] = (int)$t['page'];
             }
@@ -1072,7 +1301,7 @@ final class OcrService
                 $status = $pc['status'];
             }
         }
-        $missing = array_values(array_diff(array_map('intval', array_keys($pageMarks)), array_column($pages, 'page')));
+        $missing = array_values(array_diff(array_map('intval', array_keys($pageMarks)), array_column($pages, 'page'), $copies));
         $why = '';
         if ($missing !== []) {
             $why = 'جدول الحفر مش موجود على كل لوحات الكروكي (' . implode('، ', array_map(static fn(int $p): string => 'ص' . $p, $missing))
@@ -1121,8 +1350,18 @@ final class OcrService
             if ($cmp['why'] !== '') {
                 $out['review'][] = $where . ': ' . $cmp['why'];
             } elseif ($cmp['review'] && $cmp['known'] !== []) {
-                $out['review'][] = $where . ': علامات الرسم ' . self::fmtLen($cmp['marks']) . ' م والجدول تحت الكروكي ' . self::fmtLen($cmp['table'])
-                    . ' م (فرق ' . self::fmtLen($cmp['diff']) . ' م، أكتر من 2%)';
+                // batch 34 (G6): per surface — the surfaces above the tolerance, each with its two numbers
+                $names = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة'];
+                $lines = [];
+                foreach ($cmp['pages'] as $pgc) {
+                    foreach ((array)($pgc['surfaces'] ?? []) as $ts => $sc) {
+                        if ($sc['status'] === 'راجع') {
+                            $lines[] = (count($cmp['pages']) > 1 ? 'ص' . $pgc['page'] . ' ' : '') . ($names[$ts] ?? $ts) . ': علامات الرسم ' . self::fmtLen($sc['marks'])
+                                . ' م والجدول تحت الكروكي ' . self::fmtLen($sc['table']) . ' م (فرق ' . self::fmtLen($sc['diff']) . ' م)';
+                        }
+                    }
+                }
+                $out['review'][] = $where . ': ' . implode('، ', $lines) . ' — أكتر من 2%';
             }
         }
         return $out;
@@ -2887,7 +3126,10 @@ final class OcrService
         if ($rule['holds'] && $multi === [] && $voltage !== 'MV') {
             return [1, 0, 'منخفض 1 كابل ' . self::CABLE_RULE_NOTE];
         }
-        return [0, 0, $note . ' — ' . self::CABLE_QUESTION_MARK . ($voltage === 'MV' ? self::CABLE_QUESTION_MV : self::CABLE_QUESTION)];
+        // the question takes the place of «، أدخله في جدول الحفر» (the row's note is cut at 260 characters: the table's «راجع» must stay)
+        $q = self::CABLE_QUESTION_MARK . ($voltage === 'MV' ? self::CABLE_QUESTION_MV : self::CABLE_QUESTION);
+        $asked = (string)preg_replace('/، أدخله في جدول الحفر$/u', ' — ' . $q, $note, 1, $n);
+        return [0, 0, $n === 1 ? $asked : $note . ' — ' . $q];
     }
 
     /** Batch 34: the words before the question in a row's note (RulesEngine V-64 / TrenchCalcEngine find the open questions by them). */
@@ -3047,18 +3289,40 @@ final class OcrService
         $labels = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة'];
         $review = $cmp['review'] ? ' · ' . self::TABLE_REVIEW_MARK . ' (علامات ' . self::fmtLen($cmp['marks']) . 'م، الجدول ' . self::fmtLen($cmp['table']) . 'م)' : '';
         $tileMark = self::tileMarkOf($bySurf) ?? 'T';
+        // batch 34 (G6): a cell taken from the copy that agrees with its marks / a column given its surface by the marks — said on the row
+        $cellNotes = [];
+        foreach ((array)($baseTable['excavation'] ?? []) as $e) {
+            foreach (['assigned', 'copy_note'] as $nk) {
+                if (isset($e[$nk]) && $e['surface'] !== 'UNKNOWN') {
+                    $cellNotes[$e['surface']] = ($cellNotes[$e['surface']] ?? '') . ' · ' . $e[$nk];
+                }
+            }
+        }
+        // batch 34 (G6): a document with a second copy of its drawing — a surface left on its marks takes the kept pages' marks
+        // only (the copy repeats every mark: summed, it doubles); the marks said on a row = the kept pages' (words included)
+        $copies = array_map('intval', array_keys((array)($baseTable['copies'] ?? [])));
+        $keptMarks = [];
+        foreach ((array)($baseTable['page_marks'] ?? []) as $p => $pm) {
+            if (!in_array((int)$p, $copies, true)) {
+                foreach ($pm as $s => $l) {
+                    $keptMarks[$s] = ($keptMarks[$s] ?? 0.0) + $l;
+                }
+            }
+        }
+        $shown = $keptMarks !== [] ? $keptMarks : $bySurf;
         $out = [];
         foreach (self::TABLE_DUG_SURFACES as $ts) {
             if (!array_key_exists($ts, $cmp['known']) || $cmp['known'][$ts] <= 0) {
                 continue;
             }
             $surf = $ts === 'T' ? $tileMark : $ts;
-            $out[] = [$surf, round($cmp['known'][$ts], 2), ' · جدول الحفر: ' . $labels[$ts] . ' ' . self::fmtLen($cmp['known'][$ts]) . 'م (علامات '
-                . $surf . ' ' . self::fmtLen((float)($bySurf[$surf] ?? 0.0)) . 'م) — ' . self::TABLE_BASE_MARK . $review];
+            // batch 34: «راجع» first, then how the cell was taken — the table mark last (the note is cut at 260 characters)
+            $out[] = [$surf, round($cmp['known'][$ts], 2), $review . ($cellNotes[$ts] ?? '') . ' · جدول الحفر: ' . $labels[$ts] . ' ' . self::fmtLen($cmp['known'][$ts]) . 'م (علامات '
+                . $surf . ' ' . self::fmtLen((float)($shown[$surf] ?? 0.0)) . 'م) — ' . self::TABLE_BASE_MARK];
         }
         foreach ($marks as [$s, $l]) {
             if (!array_key_exists($s === 'I' ? 'T' : $s, $cmp['known'])) {
-                $out[] = [$s, $l, ' · خانة ' . ($labels[$s === 'I' ? 'T' : $s] ?? $s) . ' في جدول الحفر ما اتقراتش: الطول من علامات الرسم — راجعه'];
+                $out[] = [$s, $copies !== [] && isset($keptMarks[$s]) ? round($keptMarks[$s], 2) : $l, ' · خانة ' . ($labels[$s === 'I' ? 'T' : $s] ?? $s) . ' في جدول الحفر ما اتقراتش: الطول من علامات الرسم — راجعه'];
             }
         }
         return [$out, $cmp];
