@@ -1526,6 +1526,19 @@ final class RulesEngine
      */
     public const PRE155_KIND_ITEMS = ['photos' => [19], 'lab_cert' => [21]];
 
+    /**
+     * Batch 31 (review M2): the «تمديد» table read under a scanned sketch may BLOCK V-23 only when the order has ONE active
+     * drawing document (DrawingReader::tableAuthority's count: readableDrawings) and the one table read is that document's.
+     * Two drawings with one table read = a warning only (the other drawing's cables are not in that table).
+     *
+     * @param list<int> $drawingIds DrawingReader::tableAuthority drawing_ids
+     * @param list<array<string, mixed>> $scannedTables OcrService::scannedTableReview tables (with document_id)
+     */
+    public static function scannedCableTableSole(array $drawingIds, array $scannedTables): bool
+    {
+        return count($drawingIds) === 1 && count($scannedTables) === 1 && (int)($scannedTables[0]['document_id'] ?? 0) === (int)$drawingIds[0];
+    }
+
     /** V-60 (batch 27, owner's guide v2 p1 §1): CP (pulled in an existing duct) at or above this length = a review warning. */
     public const CP_REVIEW_M = 100.0;
     /** V-61 (batch 27, owner's guide v2 p3 §4): the most joint boxes («مربعات اللحام») an order should have. */
@@ -1884,12 +1897,13 @@ final class RulesEngine
         // second drawing, or the reader cache = a warning only
         $v23Auth = (new DrawingReader(new DocumentRepository($this->pdo, dirname(__DIR__)), dirname(__DIR__)))->tableAuthority($order);
         // batch 31 (D): no drawing-reader table → the «تمديد» table read under a SCANNED sketch (only sizes whose extra +
-        // trench = total; a size left empty is not compared); it blocks only when it is the one scanned table of the order
+        // trench = total; a size left empty is not compared); review M2: it blocks only when it is read from the order's ONE
+        // active drawing document, counted like tableAuthority (scannedCableTableSole) — not from the number of tables read
         $v23Table = $v23Auth['length_table'];
         $v23Sole = $v23Auth['sole'];
         if ($v23Table === null && $scannedTables !== []) {
             $v23Table = $scannedTables[0];
-            $v23Sole = count($scannedTables) === 1;
+            $v23Sole = self::scannedCableTableSole($v23Auth['drawing_ids'] ?? [], $scannedTables);
         }
         $v23Drawing = self::drawingTableCableTolerance($v23Table, $boqQtyByCode, $k06Tolerance, $v23Sole);
         array_push($v23Within, ...$v23Drawing['within']);

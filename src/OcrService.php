@@ -943,7 +943,7 @@ final class OcrService
                 continue;
             }
             $where = trim((string)($o['original_name'] ?? '')) !== '' ? '«' . trim((string)$o['original_name']) . '»' : 'الكروكي';
-            $out['tables'][] = $table;
+            $out['tables'][] = $table + ['document_id' => (int)($o['document_id'] ?? 0)];
             foreach ($table['warnings'] as $w) {
                 $out['warnings'][] = $where . ': ' . $w;
             }

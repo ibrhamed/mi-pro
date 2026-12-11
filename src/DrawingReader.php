@@ -381,7 +381,10 @@ final class DrawingReader
      * to a second drawing gives the table with `sole` = false (a warning only).
      *
      * @param array<string, mixed> $order
-     * @return array{length_table: array<string, mixed>|null, document_id: int, drawings: int, sole: bool, source: string}
+     * Batch 31 (review M2): `drawing_ids` = the ids of those drawings, for the «تمديد» table read under a scanned sketch
+     * (RulesEngine::scannedCableTableSole — the same count).
+     *
+     * @return array{length_table: array<string, mixed>|null, document_id: int, drawings: int, drawing_ids: list<int>, sole: bool, source: string}
      */
     public function tableAuthority(array $order): array
     {
@@ -398,6 +401,7 @@ final class DrawingReader
             'length_table' => is_array($table) ? $table : null,
             'document_id'  => $docId,
             'drawings'     => count($drawings),
+            'drawing_ids'  => array_map(static fn(array $d): int => (int)$d['id'], $drawings),
             'sole'         => $source === 'result' && count($drawings) === 1 && $docId > 0 && (int)$drawings[0]['id'] === $docId,
             'source'       => $source,
         ];

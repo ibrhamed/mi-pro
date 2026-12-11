@@ -14308,6 +14308,18 @@ $b31rBlRv = OcrService::scannedTableReview([['id' => 1, 'document_id' => 3, 'ext
 assertTrue($b31rBlC['base'] === false && $b31rBlC['review'] === true && $b31rBl['AS'][0] === 28.0 && str_contains($b31rBl['AS'][1], 'راجع: جدول الحفر تحت الكروكي فاضي')
     && count($b31rBlRv['review']) === 1 && str_contains($b31rBlRv['review'][0], 'فاضي'),
     'B31-R-M6: an all-blank table under a sketch with 28 m of AS marks = the marks (28), «راجع», and the order-level review line (' . json_encode([$b31rBl, $b31rBlRv['review']], JSON_UNESCAPED_UNICODE) . ')');
+// R-M2: V-23 «sole» from the order's active drawing documents (DrawingReader::tableAuthority's count), not from the tables
+// read — two sketch documents and one table read = a warning only (no blocking error); one drawing, its own table = blocks
+$b31rT = OcrService::scannedTableReview([['id' => 9, 'document_id' => 501, 'extracted_text' => "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM 300 SQMM\n25.5AS 2.5AS\n"
+    . OcrService::SCANNED_TABLE_HEADER . "\nABEXC|asphalt|28|ok\nABEXT|300|14|172|186|ok\n"]])['tables'];
+$b31rTwoDocs = RulesEngine::scannedCableTableSole([501, 502], $b31rT);
+$b31rV23Two = RulesEngine::drawingTableCableTolerance($b31rT[0] ?? null, ['304010102' => 200.0], 0.03, $b31rTwoDocs);
+$b31rV23One = RulesEngine::drawingTableCableTolerance($b31rT[0] ?? null, ['304010102' => 200.0], 0.03, RulesEngine::scannedCableTableSole([501], $b31rT));
+$b31rRe = (string)file_get_contents($root . '/src/RulesEngine.php');
+assertTrue(count($b31rT) === 1 && (int)$b31rT[0]['document_id'] === 501 && $b31rTwoDocs === false && RulesEngine::scannedCableTableSole([502], $b31rT) === false
+    && $b31rV23Two['outside'] === [] && count($b31rV23Two['downgraded']) === 1 && count($b31rV23One['outside']) === 1
+    && str_contains($b31rRe, "self::scannedCableTableSole(\$v23Auth['drawing_ids'] ?? [], \$scannedTables)") && !str_contains($b31rRe, 'count($scannedTables) === 1;'),
+    'B31-R-M2: two sketch documents, one table read (300 = 186 vs 200 billed) = a downgraded warning, no blocking error; one drawing with its own table = blocks; another document\'s table never blocks (' . json_encode([$b31rV23Two, $b31rV23One], JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B31-R-END
 echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
 echo "=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
