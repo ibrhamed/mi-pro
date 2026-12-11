@@ -777,13 +777,9 @@ if ($routePath === '/warehouse/export' && $method === 'GET') {
     echo "\xEF\xBB\xBF";
     $whOut = fopen('php://output', 'w');
     if ($whOut !== false) {
-        $n = static fn(?float $v): string => $v === null ? '' : number_format($v, 2, '.', ''); // a missing value stays blank, never 0
-        fputcsv($whOut, Helpers::csvSafeRow(['أمر العمل', 'النوع', 'العقد', 'كود المادة', 'كود المجموعة', 'الوصف', 'الوحدة', 'المصروف', 'المنفّذ', 'المرتجع', 'الصافي', 'الإجراء', 'الكمية المطلوبة', 'المستخدم بالموقع', 'السبب']));
-        foreach ($rows as $r) {
-            fputcsv($whOut, Helpers::csvSafeRow([(string)$r['wo_number'], (string)$r['wo_type'], (string)$r['contract_no'], (string)$r['code'], (string)$r['group'],
-                (string)$r['description'], (string)$r['unit'], $n($r['issued']), $n($r['exec']), $n($r['returned']), $n($r['net']),
-                \MiPro\WarehouseReconciliation::STATUS_LABELS[$r['status']], $r['status'] === 'balanced' ? '' : $n($r['quantity']),
-                $n($r['used_site']), implode(' · ', array_merge($r['reasons'], $r['notes']))]));
+        // review LOW-7: the rows (each through Helpers::csvSafeRow) built and tested in one place
+        foreach (\MiPro\WarehouseReconciliation::exportCsvRows($rows) as $csvRow) {
+            fputcsv($whOut, $csvRow);
         }
         fclose($whOut);
     }

@@ -211,6 +211,27 @@ final class WarehouseReconciliation
     }
 
     /**
+     * The CSV of /warehouse/export (design §5; review LOW-7): the header then one row per portfolio row, every cell through
+     * Helpers::csvSafeRow (a text cell starting = + - @ / tab / CR gets a leading «'» — a material description, a code or a
+     * reason read from a document never runs as a formula); a missing value stays blank, never 0.
+     *
+     * @param list<array<string, mixed>> $rows portfolio() rows
+     * @return list<list<string>>
+     */
+    public static function exportCsvRows(array $rows): array
+    {
+        $n = static fn(?float $v): string => $v === null ? '' : number_format($v, 2, '.', '');
+        $out = [Helpers::csvSafeRow(['أمر العمل', 'النوع', 'العقد', 'كود المادة', 'كود المجموعة', 'الوصف', 'الوحدة', 'المصروف', 'المنفّذ', 'المرتجع', 'الصافي', 'الإجراء', 'الكمية المطلوبة', 'المستخدم بالموقع', 'السبب'])];
+        foreach ($rows as $r) {
+            $out[] = Helpers::csvSafeRow([(string)$r['wo_number'], (string)$r['wo_type'], (string)$r['contract_no'], (string)$r['code'], (string)$r['group'],
+                (string)$r['description'], (string)$r['unit'], $n($r['issued']), $n($r['exec']), $n($r['returned']), $n($r['net']),
+                self::STATUS_LABELS[$r['status']], $r['status'] === 'balanced' ? '' : $n($r['quantity']),
+                $n($r['used_site']), implode(' · ', array_merge($r['reasons'], $r['notes']))]);
+        }
+        return $out;
+    }
+
+    /**
      * Every order (not archived) that has materials or a warehouse statement, one row per (order × material), in
      * work-order order. Read-only.
      *

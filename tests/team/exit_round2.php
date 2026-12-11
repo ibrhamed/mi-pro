@@ -127,6 +127,19 @@ $l6 = \MiPro\WarehouseReconciliation::forOrder([['material_code' => '08111006', 
         'extracted_items_json' => json_encode([['context' => 'WAREHOUSE: 8111006|80|100|5|99']])]]);
 $l6r = implode(' ', $l6[0]['reasons'] ?? []);
 check(str_contains($l6r, '«بيان مستودع 262003121.pdf»') && !str_contains($l6r, 'مستند #'), 'LOW6-1 the fault reason names «بيان مستودع 262003121.pdf», not «مستند #11»');
+// review LOW-7 (design §5): /warehouse/export — a cell read from a document that starts = + - @ never runs as a formula
+$l7 = \MiPro\WarehouseReconciliation::exportCsvRows([['wo_number' => '262003121', 'wo_type' => '802', 'contract_no' => '4400014765', 'code' => '+SUM(1,1)',
+    'group' => '@1010101006', 'description' => '=HYPERLINK("http://x","y")', 'unit' => '-M', 'issued' => -3.0, 'exec' => 52.0, 'returned' => null,
+    'net' => -55.0, 'status' => 'issue', 'quantity' => 55.0, 'used_site' => null, 'reasons' => ["\tcmd|' /C calc'!A0"], 'notes' => []]]);
+$l7r = $l7[1] ?? [];
+$l7fh = fopen('php://memory', 'w+');
+fputcsv($l7fh, $l7r);
+rewind($l7fh);
+$l7Back = fgetcsv($l7fh);
+fclose($l7fh);
+check(count($l7) === 2 && $l7r[3] === "'+SUM(1,1)" && $l7r[4] === "'@1010101006" && $l7r[5] === "'=HYPERLINK(\"http://x\",\"y\")" && $l7r[6] === "'-M"
+    && str_starts_with($l7r[14], "'") && $l7r[7] === '-3.00' && $l7r[9] === '' && $l7Back === $l7r,
+    'LOW7-1 the warehouse CSV: = + - @ / tab cells get a leading «\'», a negative number stays -3.00, a missing value stays blank');
 
 $pdo->beginTransaction();
 try {
