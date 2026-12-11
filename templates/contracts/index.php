@@ -301,18 +301,7 @@ case 'calc':
                 <p class="form-hint">المصدر: كل تقارير أولاب المستوردة.</p><?= Helpers::techDetails(['الجداول' => ['olap_work_orders', 'olap_wo_types']]) ?>
             </div>
         </section>
-        <section class="card hub-card" id="hub-engine-stages" data-hub-engine-stages="<?= count($engineStages ?? []) ?>">
-            <div class="card-header"><h2 class="card-title">محرك الإغلاق: مراحل المتابعة والإغلاق (القائد × المحرك)</h2></div>
-            <p class="hub-note hub-note-warn">مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (سجل HORUS). <strong>مش متربط</strong> بحالات أولاب ولا بموانع الاعتماد ولا بعدّادات «عملي اليوم» — مفيش جدول ربط رسمي بين المجموعتين لسه.</p>
-            <div class="table-wrap"><table class="table table-compact">
-                <thead><tr><th>#</th><th>مرحلة المحرك</th><th>القائد</th><th>أوامر في ملف المالك</th></tr></thead>
-                <tbody>
-                <?php foreach (($engineStages ?? []) as $esI => $es): ?>
-                    <tr><td class="num"><?= $esI + 1 ?></td><td><?= Security::e($es['engine']) ?></td><td><?= Security::e($es['leader']) ?></td><td class="num"><?= number_format($es['count']) ?></td></tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table></div>
-        </section>
+        <?php require __DIR__ . '/../partials/engine_stages_card.php'; // batch 35: one card, also on /dashboard ?>
     </div>
     <?php break;
 

@@ -1,0 +1,51 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MI PRO — batch 35 item 4: the 23-stage closure matrix (spec §5.4) on /dashboard — ONE partial
+ * (templates/partials/engine_stages_card.php) for /contracts?tab=calc and /dashboard, labelled with its source, read only,
+ * in no counter.
+ *  S1 engineStages() = 23 = the pack's engine_stages (same file as before)
+ *  S2 the card markup lives in the partial only; both pages require it (no copy)
+ *  S3 the source label «مرجع سجل HORUS — ملف المالك v3، قراءة بس»; no form / link that writes
+ *  S4 DashboardController passes engineStages; no counter (DashboardRepository, RulesEngine, /today) reads it
+ * Static + the reference file, no DB.
+ * Usage: php tests/team/b35_stages.php
+ */
+
+$root = dirname(__DIR__, 2);
+require_once $root . '/src/bootstrap.php';
+
+use MiPro\ContractsHubRepository as Hub;
+
+$fails = 0;
+$check = static function (bool $ok, string $msg) use (&$fails): void {
+    echo ($ok ? 'PASS' : 'FAIL') . ": {$msg}\n";
+    if (!$ok) {
+        $fails++;
+    }
+};
+$pack = json_decode((string)file_get_contents($root . '/docs/data/owner_integration_pack_2026-12-11.json'), true);
+$st = (new ReflectionClass(Hub::class))->newInstanceWithoutConstructor()->engineStages(); // reads the v3 file only (no PDO)
+$check(count($st) === 23 && array_column($st, 'engine') === array_column($pack['engine_stages'], 'engine')
+    && array_column($st, 'count') === array_map('intval', array_column($pack['engine_stages'], 'count')), 'S1 23 stages = the pack (engine / count)');
+$part = (string)file_get_contents($root . '/templates/partials/engine_stages_card.php');
+$hub = (string)file_get_contents($root . '/templates/contracts/index.php');
+$dash = (string)file_get_contents($root . '/templates/dashboard/index.php');
+$req = "require __DIR__ . '/../partials/engine_stages_card.php';";
+$check(str_contains($part, 'id="hub-engine-stages"') && !str_contains($hub, 'id="hub-engine-stages"') && !str_contains($dash, 'id="hub-engine-stages"')
+    && str_contains($hub, $req) && str_contains($dash, $req), 'S2 one partial, required by the calc tab and the dashboard (no copied markup)');
+$check(str_contains($part, 'مرجع سجل HORUS — ملف المالك v3، قراءة بس') && !preg_match('#<form|method="post"|href=#i', $part),
+    'S3 the source label is on the card, nothing on it writes or links out');
+$ctl = (string)file_get_contents($root . '/src/Http/DashboardController.php');
+$readers = [];
+foreach (['src/DashboardRepository.php', 'src/RulesEngine.php', 'src/RadarService.php', 'templates/today/index.php'] as $f) {
+    if (preg_match('/engineStages|engine_stages/', (string)file_get_contents($root . '/' . $f)) === 1) {
+        $readers[] = $f;
+    }
+}
+$check(preg_match("/'engineStages'\s*=>\s*\(new \\\\MiPro\\\\ContractsHubRepository\(\\\$pdo\)\)->engineStages\(\)/", $ctl) === 1 && $readers === [],
+    'S4 /dashboard gets engineStages from the hub; no counter / blocker / «عملي اليوم» reads it (' . json_encode($readers) . ')');
+
+echo $fails === 0 ? "ALL B35 STAGES CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
+exit($fails === 0 ? 0 : 1);

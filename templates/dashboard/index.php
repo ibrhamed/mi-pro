@@ -8,6 +8,7 @@ use MiPro\Security;
 /** @var array<string, mixed> $summary */
 /** @var array<int, array<string, mixed>> $exceptions */
 /** @var array<int, array<string, mixed>> $pipeline */
+/** @var list<array{engine:string, leader:string, count:int}> $engineStages ContractsHubRepository::engineStages() (batch 35) */
 ?>
 
 <div class="page-header">
@@ -113,6 +114,9 @@ use MiPro\Security;
         </div>
     <?php endif; ?>
 </section>
+
+<?php // batch 35 (spec §5.4): the 23-stage closure matrix — the same card as /contracts?tab=calc, read only, in no counter
+require __DIR__ . '/../partials/engine_stages_card.php'; ?>
 
 <!-- Open Blocking Exceptions & Unverified Items Queue -->
 <details class="card" id="dash-exceptions">
