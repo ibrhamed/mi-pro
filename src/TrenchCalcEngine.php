@@ -1135,6 +1135,17 @@ final class TrenchCalcEngine
                 $diff['street_layer'] = (string)$changes['street_layer']; // chosen, even when it equals the stored value
                 $diff['notes'] = trim(str_replace(self::STREET_CLASS_PENDING, '', (string)$row['notes'])) . ' [نوع الشارع: اختيار المستخدم]';
             }
+            // batch 35: «فرادة = نعم» chosen by the employee on a reader row IS the paver's source (paverSourced) — marked,
+            // even when it equals the stored (automatic) value; «—» takes the mark away
+            if (array_key_exists('use_paver', $changes) && self::isReaderRow($row)) {
+                $notesNow = (string)($diff['notes'] ?? $row['notes'] ?? '');
+                $notesClean = trim(str_replace(self::PAVER_USER_MARK, '', $notesNow));
+                $notesWant = (string)$changes['use_paver'] === '1' ? trim($notesClean . ' ' . self::PAVER_USER_MARK) : $notesClean;
+                if ($notesWant !== $notesNow) {
+                    $diff['notes'] = $notesWant;
+                    $diff['use_paver'] = (string)$changes['use_paver'];
+                }
+            }
             // M-C: «مصان» is a class with its paved width — none from the drawing / the user = asked for, never a default
             $final = array_merge($row, $diff);
             if (isset($diff['street_layer']) && (string)$final['street_layer'] === 'إسفلتي مصان' && (float)($final['protected_width'] ?? 0) <= 0) {
@@ -1309,6 +1320,39 @@ final class TrenchCalcEngine
     public static function isAutoExtracted(array $row): bool
     {
         return str_starts_with(trim((string)($row['notes'] ?? '')), self::AUTO_NOTE_PREFIX);
+    }
+
+    /** Batch 35 (coordinator after L-41): the note mark of a paver the employee set on a reader row (editTrenchRows). */
+    public const PAVER_USER_MARK = '[الفرادة: اختيار المستخدم]';
+
+    /**
+     * A row made by the sketch readers — OcrService (isAutoExtracted) or the segment review (HorusReviewImporter,
+     * source_ref «horus:») — whose use_paver is the readers' automatic mark (OcrService::surfaceTrenchFields: asphalt
+     * width ≥ 2), not a «فرادة = نعم» cell.
+     */
+    public static function isReaderRow(array $row): bool
+    {
+        return self::isAutoExtracted($row) || str_starts_with((string)($row['source_ref'] ?? ''), HorusReviewImporter::SOURCE_PREFIX . ':');
+    }
+
+    /**
+     * Batch 35 (coordinator after L-41: L-41 says which streets allow paver, it adds none by itself): the use_paver of a
+     * row comes from a source — a drawing / template «فرادة = نعم» cell (owner_doc, golden packages, any non-reader row) or
+     * the employee (PAVER_USER_MARK, set when he chooses it on the frame / the add form makes a non-reader row). A reader
+     * row's own mark is not a source. Only «رئيسي / فرعي» rows read this; «مصان» keeps its behaviour from before batch 35.
+     */
+    public static function paverSourced(array $row): bool
+    {
+        return !self::isReaderRow($row) || str_contains((string)($row['notes'] ?? ''), self::PAVER_USER_MARK);
+    }
+
+    /** Batch 35: what the frame says under a «رئيسي / فرعي» row whose «فرادة = نعم» is the reader's mark only (not billed). */
+    public const PAVER_UNSOURCED_NOTE = 'مش محسوبة في المقايسة لحد ما تأكدها.';
+
+    /** A «رئيسي / فرعي» row marked «فرادة = نعم» by the reader only: kept and shown, not billed (paverSourced). */
+    public static function paverUnsourced(array $row): bool
+    {
+        return (string)($row['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && !empty($row['use_paver']) && !self::paverSourced($row);
     }
 
     /** Stable source key of one sketch segment row: document + segment position (P0-1 unique key). */
@@ -2799,8 +2843,10 @@ final class TrenchCalcEngine
                 // reader (OcrService::surfaceTrenchFields) infers use_paver only from a protected-street width (that width makes the
                 // row «مصان»), so a main / secondary row gets paver only from a source (a «فرادة = نعم» cell in the package) or
                 // from the employee — no default. Batch 35 review: a segment whose street class is still pending (D-18,
-                // streetClassPending) gets no paver, the same as its milling — $isMain is false for it.
-                if ($paver && $trenchWidth > 1.0 && ($isProtected || $isMain)) {
+                // streetClassPending) gets no paver, the same as its milling — $isMain is false for it. Batch 35 (coordinator
+                // after L-41): on «رئيسي / فرعي» the reader's automatic mark alone bills nothing — paverSourced (a «فرادة = نعم»
+                // cell or the employee); «مصان» unchanged (golden #74 306010003 = 896.25).
+                if ($paver && $trenchWidth > 1.0 && ($isProtected || ($isMain && self::paverSourced($r)))) {
                     $paverArea = round(($trenchWidth - 1.0) * $len, 2);
                     $push($tid, '306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
                 }

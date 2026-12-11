@@ -250,10 +250,20 @@ $tfBoxForm = static function (string $op, ?array $bx) use ($orderId, $tfListLaye
                     . ($one ? 'المصدر' : $g['segments'] . ' مقطع') . ' ▾</button>';
                 ?>
                 <tr class="rn061-excav-row" data-row="<?= $gKey ?>"><?= $tfCells($gKey, $g['ids'], $gVals, $lenCell) ?></tr>
-                <?php $tfPaverIds = array_values(array_filter($g['ids'], static fn($id): bool => isset($tfPaverChecks[(int)$id]))); ?>
+                <?php
+                // batch 35: a paver kept after «مصان» → «رئيسي / فرعي» (paverLayerChecks), or the reader's mark alone on a
+                // «رئيسي / فرعي» row (paverUnsourced: not billed) — never hidden; the employee confirms it (POST /trench/save,
+                // use_paver = 1 → PAVER_USER_MARK, through the same preview)
+                $tfPaverIds = array_values(array_filter($g['ids'], static fn($id): bool => isset($tfPaverChecks[(int)$id]) || TrenchCalcEngine::paverUnsourced($tfById[(int)$id])));
+                $tfPaverOpen = array_values(array_filter($tfPaverIds, static fn($id): bool => TrenchCalcEngine::paverUnsourced($tfById[(int)$id])));
+                ?>
                 <?php if ($tfPaverIds !== []): ?>
-                    <!-- batch 35 review: paver kept after «مصان» → «رئيسي / فرعي» (L-41) — never hidden, the employee confirms it -->
-                    <tr class="tf-paver-note no-print" data-paver-check="<?= Security::e(implode(',', $tfPaverIds)) ?>"><td colspan="12" class="form-hint"><?= $one ? '' : Security::e(implode('، ', array_map(static fn($id): string => 'مقطع ' . $tfPos[(int)$id], $tfPaverIds)) . ': ') ?><?= Security::e(TrenchCalcEngine::PAVER_LAYER_NOTE) ?></td></tr>
+                    <tr class="tf-paver-note no-print" data-paver-check="<?= Security::e(implode(',', $tfPaverIds)) ?>" data-paver-unsourced="<?= Security::e(implode(',', $tfPaverOpen)) ?>"><td colspan="12" class="form-hint"><?= $one ? '' : Security::e(implode('، ', array_map(static fn($id): string => 'مقطع ' . $tfPos[(int)$id], $tfPaverIds)) . ': ') ?><?= Security::e(TrenchCalcEngine::PAVER_LAYER_NOTE) ?><?= $tfPaverOpen !== [] ? ' ' . Security::e(TrenchCalcEngine::PAVER_UNSOURCED_NOTE) : '' ?>
+                        <?php if ($tfEdit && $tfPaverOpen !== []): ?>
+                            <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/trench/save')) ?>" style="display:inline;"><?= Security::csrfField() ?><input type="hidden" name="complete" value="1">
+                                <?php foreach ($tfPaverOpen as $tfPid): ?><input type="hidden" name="rows[p<?= (int)$tfPid ?>][ids]" value="<?= (int)$tfPid ?>"><input type="hidden" name="rows[p<?= (int)$tfPid ?>][use_paver]" value="1"><input type="hidden" name="rows[p<?= (int)$tfPid ?>][was_use_paver]" value="0"><?php endforeach; ?>
+                                <button type="submit" class="btn btn-secondary btn-sm">الفرادة اتعملت — احسبها</button></form>
+                        <?php endif; ?></td></tr>
                 <?php endif; ?>
                 <?php if ($one): ?>
                     <tr class="tf-meta no-print" data-parent="<?= $gKey ?>" hidden><td colspan="12"><?= $tfMeta($tfById[$g['ids'][0]]) ?></td></tr>
