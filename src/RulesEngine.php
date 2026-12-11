@@ -868,7 +868,6 @@ final class RulesEngine
             $woType,
             $priceYear,
             $hasSketch,
-            $hasSap,
             $asphaltTrenchM,
             $permitUnique,
             $addFinding,
@@ -1743,8 +1742,7 @@ final class RulesEngine
         string $woType,
         int $priceYear,
         bool $hasSketch,
-        bool $hasSap,
-        float $asphaltTrenchM,
+        float $asphaltTrenchM, // batch 32 review LOW-2: the dead bool $hasSap left (V-33 no longer names SAP; D-02B reads it itself)
         int $permitUnique,
         callable $addFinding,
         array $allTrenchRows = [], // re-review M2: every row (excluded ones too) for the frame's segment numbering

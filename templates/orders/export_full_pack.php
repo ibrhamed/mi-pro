@@ -172,7 +172,7 @@ $isMeter = in_array($woType, ['402', '404', '804'], true);
             </thead>
             <tbody>
                 <?php if ($materials === []): ?>
-                    <tr><td colspan="8" class="ctr" style="padding:1.2rem; color:#74726b;">لا توجد مواد مسجلة — أضف صرفية SAP من تبويب «المواد».</td></tr>
+                    <tr><td colspan="8" class="ctr" style="padding:1.2rem; color:#74726b;">لا توجد مواد مسجلة — ارفع موازنة مواد UDS وبيان المستودع أو أدخل المواد من تبويب «المواد» (صرفية SAP اختيارية لما تيجي).</td></tr>
                 <?php else: $mi = 1; foreach ($materials as $m): ?>
                     <tr>
                         <td class="ctr"><?= $mi++ ?></td>

@@ -16,7 +16,7 @@ use MiPro\TrenchCalcEngine;
             <div class="section-toolbar">
                 <div>
                     <h2 class="card-title">مستندات أمر العمل والقراءة التلقائية (Excel / OCR)</h2>
-                    <p class="form-hint" style="margin:0.2rem 0 0;">ارفع الكروكي وصرفية SAP؛ يقوم النظام بالقراءة والتحليل تلقائياً. نموذج حساب الكميات بيطلّعه النظام، ولو رفعت نسخة معمولة قبل كده بتتقارن بحساب النظام بس.</p>
+                    <p class="form-hint" style="margin:0.2rem 0 0;">ارفع الكروكي وموازنة مواد UDS وبيان المستودع (صرفية SAP اختيارية لما تيجي)؛ يقوم النظام بالقراءة والتحليل تلقائياً. نموذج حساب الكميات بيطلّعه النظام، ولو رفعت نسخة معمولة قبل كده بتتقارن بحساب النظام بس.</p>
                 </div>
             </div>
 
@@ -86,7 +86,7 @@ use MiPro\TrenchCalcEngine;
             <?php if ($documents === []): ?>
                 <div class="empty-state" style="padding:1.75rem;">
                     <h3>لا توجد مستندات مرفوعة بعد</h3>
-                    <p>ارفع ملف الكروكي (PDF/صورة) أو ملف صرفية SAP.</p>
+                    <p>ارفع ملف الكروكي (PDF/صورة) أو موازنة مواد UDS أو بيان المستودع (صرفية SAP اختيارية).</p>
                 </div>
             <?php else: ?>
                 <div class="table-wrap" style="margin-top:1rem;">

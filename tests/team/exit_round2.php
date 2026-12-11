@@ -109,6 +109,16 @@ foreach (['088_warehouse_recon_rule_titles.php', '089_rule_rows_v59_v33.php'] as
 // review LOW-1: 089 writes its rule version with a plain INSERT, as 088 (a version already there is an error, never skipped)
 $l1 = str_replace("\r\n", "\n", (string)file_get_contents($root . '/database/migrations/089_rule_rows_v59_v33.php'));
 check(!str_contains($l1, 'INSERT IGNORE') && str_contains($l1, "INSERT INTO rule_versions"), 'LOW1-1 089: plain INSERT INTO rule_versions (no INSERT IGNORE), as 088');
+// review LOW-2: no employee text asks to upload SAP any more (board item 5: SAP optional — UDS + the warehouse statement)
+$l2 = [];
+foreach (['templates/orders/export_full_pack.php', 'templates/orders/tabs/documents.php'] as $l2File) {
+    $l2[$l2File] = (string)file_get_contents($root . '/' . $l2File);
+}
+check(!str_contains($l2['templates/orders/export_full_pack.php'], 'أضف صرفية SAP') && !str_contains($l2['templates/orders/tabs/documents.php'], 'ارفع الكروكي وصرفية SAP')
+    && !str_contains($l2['templates/orders/tabs/documents.php'], 'أو ملف صرفية SAP') && substr_count($l2['templates/orders/tabs/documents.php'], 'صرفية SAP اختيارية') === 2
+    && str_contains($l2['templates/orders/tabs/documents.php'], 'صرفية SAP اختيارية)')
+    && str_contains(\MiPro\SubmissionPackDataBuilder::packageOrderForType('401')[1], 'SAP اختياري'),
+    'LOW2-1 the documents tab / the full pack / the meter pack order ask for UDS + the warehouse statement, SAP optional');
 
 $pdo->beginTransaction();
 try {
