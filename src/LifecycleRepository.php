@@ -462,4 +462,80 @@ final class LifecycleRepository
     {
         return self::STATUSES[$status] ?? 'غير محدد';
     }
+
+    // ---- batch 35: the closure engine's 4 alerts (owner's spec CLAUDE_INTEGRATION_PROMPT.md §4), read only ----
+
+    /** spec §4 values of the HORUS register (status / engine / certificate) */
+    public const CLOSURE_STATUS_ATTACHED = 'مرفق';
+    public const CLOSURE_ENGINE_DONE = '✅ مستوفٍ لشروط الإغلاق';
+    public const CLOSURE_ENGINE_NEEDS_300 = 'مطلوب استكمال إجراء 300';
+    public const CLOSURE_CERTIFICATE_DONE = 'DONE';
+    public const CLOSURE_LATE_DAYS = 60;
+
+    /** key => [label, the record fields it reads] (spec §4, in its order) */
+    public const CLOSURE_ALERTS = [
+        'lower_value'       => ['⚠️ قيمة أقل', ['status', 'certificate_amount', 'estimated_amount']],
+        'late'              => ['🔴 متأخر', ['engine', 'complete_155', 'assigned_date']],
+        'certificate_short' => ['⚠️ شهادة ناقصة', ['status', 'complete_155', 'certificate_ok']],
+        'action_300'        => ['⚠️ إجراء 300', ['status', 'engine', 'certificate', 'complete_300']],
+    ];
+
+    /** the record fields that only the HORUS register holds (no MI PRO column has them — docs/design_b35_integration_spec_2026-12-11.md §3) */
+    public const CLOSURE_HORUS_FIELDS = ['status', 'engine', 'complete_155', 'complete_300', 'certificate_ok', 'certificate'];
+
+    /**
+     * The normalised closure record of one order: ONLY the fields MI PRO has with a cited source (design note §3);
+     * every HORUS-register field is null (unknown), never guessed.
+     *  certificate_amount = olap_work_orders.certificate_amount (OLAP_FIELDS), estimated_amount = work_orders.contractor_total,
+     *  assigned_date = olap_work_orders.delivered_to_contractor_at («تاريخ الإسناد (أولاب)», tabs/certificate.php).
+     *
+     * @param array<string, mixed> $order
+     * @param array<string, mixed>|null $olapJob
+     * @return array<string, mixed>
+     */
+    public static function closureRecord(array $order, ?array $olapJob): array
+    {
+        $num = static fn($v): ?float => $v === null || trim((string)$v) === '' ? null : (float)$v;
+        $date = trim((string)($olapJob['delivered_to_contractor_at'] ?? ''));
+        return array_fill_keys(self::CLOSURE_HORUS_FIELDS, null) + [
+            'certificate_amount' => $num($olapJob['certificate_amount'] ?? null),
+            'estimated_amount'   => $num($order['contractor_total'] ?? null),
+            'assigned_date'      => $date !== '' ? substr($date, 0, 10) : null,
+        ];
+    }
+
+    /**
+     * The 4 alerts of spec §4 on a normalised record, exactly as the spec says. A field the alert reads that is null =
+     * the alert is not computed (state «unknown», with the missing fields) — nothing guessed. Pure: no DB, no write; it
+     * never changes a status, readiness or blocker.
+     *  lower_value       status = «مرفق» AND certificate_amount < estimated_amount (equal = no alert)
+     *  late              engine ≠ «✅ مستوفٍ لشروط الإغلاق» AND NOT complete_155 AND (today − assigned_date) > 60 days (60 = no alert)
+     *  certificate_short status = «مرفق» AND complete_155 AND NOT certificate_ok
+     *  action_300        status = «مرفق» AND engine = «مطلوب استكمال إجراء 300» AND certificate = «DONE» AND NOT complete_300
+     *
+     * @param array<string, mixed> $rec
+     * @return array<string, array{label:string, state:string, missing:list<string>}> state = on | off | unknown
+     */
+    public static function closureAlerts(array $rec, string $today): array
+    {
+        $out = [];
+        foreach (self::CLOSURE_ALERTS as $key => [$label, $fields]) {
+            $missing = array_values(array_filter($fields, static fn(string $f): bool => !array_key_exists($f, $rec) || $rec[$f] === null || $rec[$f] === ''));
+            if ($missing !== []) {
+                $out[$key] = ['label' => $label, 'state' => 'unknown', 'missing' => $missing];
+                continue;
+            }
+            $attached = (string)($rec['status'] ?? '') === self::CLOSURE_STATUS_ATTACHED;
+            $on = match ($key) {
+                'lower_value'       => $attached && (float)$rec['certificate_amount'] < (float)$rec['estimated_amount'],
+                'late'              => (string)$rec['engine'] !== self::CLOSURE_ENGINE_DONE && !$rec['complete_155']
+                    && (int)(new \DateTimeImmutable(substr((string)$rec['assigned_date'], 0, 10)))->diff(new \DateTimeImmutable(substr($today, 0, 10)))->format('%r%a') > self::CLOSURE_LATE_DAYS,
+                'certificate_short' => $attached && (bool)$rec['complete_155'] && !$rec['certificate_ok'],
+                'action_300'        => $attached && (string)$rec['engine'] === self::CLOSURE_ENGINE_NEEDS_300
+                    && (string)$rec['certificate'] === self::CLOSURE_CERTIFICATE_DONE && !$rec['complete_300'],
+            };
+            $out[$key] = ['label' => $label, 'state' => $on ? 'on' : 'off', 'missing' => []];
+        }
+        return $out;
+    }
 }
