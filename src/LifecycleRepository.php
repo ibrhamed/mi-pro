@@ -462,4 +462,142 @@ final class LifecycleRepository
     {
         return self::STATUSES[$status] ?? 'غير محدد';
     }
+
+    // ---- batch 35: the closure engine's 4 alerts (owner's spec CLAUDE_INTEGRATION_PROMPT.md §4), read only ----
+
+    /** spec §4 values of the HORUS register (status / engine / certificate) */
+    public const CLOSURE_STATUS_ATTACHED = 'مرفق';
+    public const CLOSURE_ENGINE_DONE = '✅ مستوفٍ لشروط الإغلاق';
+    public const CLOSURE_ENGINE_NEEDS_300 = 'مطلوب استكمال إجراء 300';
+    public const CLOSURE_CERTIFICATE_DONE = 'DONE';
+    public const CLOSURE_LATE_DAYS = 60;
+
+    /** key => [label, the record fields it reads] (spec §4, in its order) */
+    public const CLOSURE_ALERTS = [
+        'lower_value'       => ['⚠️ قيمة أقل', ['status', 'certificate_amount', 'estimated_amount']],
+        'late'              => ['🔴 متأخر', ['engine', 'complete_155', 'assigned_date']],
+        'certificate_short' => ['⚠️ شهادة ناقصة', ['status', 'complete_155', 'certificate_ok']],
+        'action_300'        => ['⚠️ إجراء 300', ['status', 'engine', 'certificate', 'complete_300']],
+    ];
+
+    /** the record fields that only the HORUS register holds (no MI PRO column has them — docs/design_b35_integration_spec_2026-12-11.md §3) */
+    public const CLOSURE_HORUS_FIELDS = ['status', 'engine', 'complete_155', 'complete_300', 'certificate_ok', 'certificate'];
+
+    /** the yes / no fields of the record (normalised by closureBool) */
+    public const CLOSURE_BOOL_FIELDS = ['complete_155', 'complete_300', 'certificate_ok'];
+
+    /** batch 35 review: estimated_amount = contractor_total is a provisional mapping («مؤقت — محتاج تأكيد», design note §3) */
+    public const CLOSURE_ESTIMATED_PROVISIONAL = 'مؤقت — محتاج تأكيد';
+
+    /**
+     * A yes / no value of the register: true / 1 / «1» / «نعم» / «yes» / «true» → true; false / 0 / «0» / «لا» / «no» /
+     * «false» → false; null, '' (an empty cell — batch 35 review: «مش معروف») or anything else → null (unknown, never guessed).
+     */
+    public static function closureBool(mixed $v): ?bool
+    {
+        if ($v === null || is_bool($v)) {
+            return $v;
+        }
+        $s = mb_strtolower(trim((string)$v));
+        return match (true) {
+            in_array($s, ['1', 'نعم', 'yes', 'true'], true) => true,
+            in_array($s, ['0', 'لا', 'no', 'false'], true) => false,
+            default => null,
+        };
+    }
+
+    /** A Y-m-d date (the first 10 chars), or null when it is not a real calendar date — never an exception. */
+    public static function closureDate(mixed $v): ?\DateTimeImmutable
+    {
+        $s = substr(trim((string)$v), 0, 10);
+        try {
+            $d = new \DateTimeImmutable($s);
+        } catch (\Exception) {
+            return null;
+        }
+        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $s) === 1 && $d->format('Y-m-d') === $s ? $d : null;
+    }
+
+    /**
+     * The normalised closure record of one order: ONLY the fields MI PRO has with a cited source (design note §3);
+     * every HORUS-register field is null (unknown), never guessed.
+     *  certificate_amount = olap_work_orders.certificate_amount (OLAP_FIELDS), estimated_amount = work_orders.contractor_total
+     *  (CLOSURE_ESTIMATED_PROVISIONAL: «مؤقت — محتاج تأكيد»), assigned_date = olap_work_orders.delivered_to_contractor_at
+     *  («تاريخ الإسناد (أولاب)», tabs/certificate.php) — an invalid date = null (closureDate).
+     * $horus = the register values when a sourced one exists (none today): its yes / no fields go through closureBool.
+     *
+     * @param array<string, mixed> $order
+     * @param array<string, mixed>|null $olapJob
+     * @param array<string, mixed> $horus
+     * @return array<string, mixed>
+     */
+    public static function closureRecord(array $order, ?array $olapJob, array $horus = []): array
+    {
+        $num = static fn($v): ?float => $v === null || trim((string)$v) === '' ? null : (float)$v;
+        $date = self::closureDate($olapJob['delivered_to_contractor_at'] ?? '');
+        $rec = array_fill_keys(self::CLOSURE_HORUS_FIELDS, null);
+        foreach (self::CLOSURE_HORUS_FIELDS as $f) {
+            if (array_key_exists($f, $horus)) {
+                $rec[$f] = in_array($f, self::CLOSURE_BOOL_FIELDS, true) ? self::closureBool($horus[$f]) : $horus[$f];
+            }
+        }
+        return $rec + [
+            'certificate_amount' => $num($olapJob['certificate_amount'] ?? null),
+            'estimated_amount'   => $num($order['contractor_total'] ?? null),
+            'assigned_date'      => $date?->format('Y-m-d'),
+        ];
+    }
+
+    /**
+     * The 4 alerts of spec §4 on a normalised record, exactly as the spec says. A field the alert reads that is null =
+     * the alert is not computed (state «unknown», with the missing fields) — nothing guessed; so is a yes / no field that is
+     * not a yes / no (closureBool = null) and an invalid date (closureDate = null, never an exception). Pure: no DB, no write; it
+     * never changes a status, readiness or blocker.
+     *  lower_value       status = «مرفق» AND certificate_amount < estimated_amount (equal = no alert)
+     *  late              engine ≠ «✅ مستوفٍ لشروط الإغلاق» AND NOT complete_155 AND (today − assigned_date) > 60 days (60 = no alert)
+     *  certificate_short status = «مرفق» AND complete_155 AND NOT certificate_ok
+     *  action_300        status = «مرفق» AND engine = «مطلوب استكمال إجراء 300» AND certificate = «DONE» AND NOT complete_300
+     *
+     * @param array<string, mixed> $rec
+     * @return array<string, array{label:string, state:string, missing:list<string>}> state = on | off | unknown
+     */
+    public static function closureAlerts(array $rec, string $today): array
+    {
+        $out = [];
+        foreach (self::CLOSURE_ALERTS as $key => [$label, $fields]) {
+            $val = [];
+            $missing = [];
+            foreach ($fields as $f) {
+                $v = $rec[$f] ?? null;
+                $v = match (true) {
+                    in_array($f, self::CLOSURE_BOOL_FIELDS, true) => self::closureBool($v),
+                    $f === 'assigned_date' => self::closureDate($v ?? ''),
+                    default => $v === '' ? null : $v,
+                };
+                if ($v === null) {
+                    $missing[] = $f;
+                }
+                $val[$f] = $v;
+            }
+            $now = self::closureDate($today);
+            if ($key === 'late' && $now === null && !in_array('assigned_date', $missing, true)) {
+                $missing[] = 'today';
+            }
+            if ($missing !== []) {
+                $out[$key] = ['label' => $label, 'state' => 'unknown', 'missing' => $missing];
+                continue;
+            }
+            $attached = (string)($val['status'] ?? '') === self::CLOSURE_STATUS_ATTACHED;
+            $on = match ($key) {
+                'lower_value'       => $attached && (float)$val['certificate_amount'] < (float)$val['estimated_amount'],
+                'late'              => (string)$val['engine'] !== self::CLOSURE_ENGINE_DONE && !$val['complete_155']
+                    && (int)$val['assigned_date']->diff($now)->format('%r%a') > self::CLOSURE_LATE_DAYS,
+                'certificate_short' => $attached && $val['complete_155'] && !$val['certificate_ok'],
+                'action_300'        => $attached && (string)$val['engine'] === self::CLOSURE_ENGINE_NEEDS_300
+                    && (string)$val['certificate'] === self::CLOSURE_CERTIFICATE_DONE && !$val['complete_300'],
+            };
+            $out[$key] = ['label' => $label, 'state' => $on ? 'on' : 'off', 'missing' => []];
+        }
+        return $out;
+    }
 }

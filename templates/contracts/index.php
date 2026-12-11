@@ -38,31 +38,40 @@ $pager = static function (array $paged, callable $url): void {
         <?php if ($paged['page'] < $paged['pages']): ?><a class="btn btn-secondary btn-sm" href="<?= Security::e($url($paged['page'] + 1)) ?>">التالي</a><?php endif; ?>
     </div>
 <?php };
-$classifyCard = static function (string $tab, string $code, ?array $t) { ?>
+// batch 35: $wc = ContractsHubRepository::classifyWorkOrder (the spec's sets) — division and «النوع إ», with the optional
+// consultant name («SEC» = X); display only
+$classifyCard = static function (string $tab, string $code, ?array $t, string $consName = '', ?array $wc = null) { ?>
     <section class="card hub-card" id="hub-classify" data-hub-classify="<?= $t === null ? '' : Security::e($t['code']) ?>">
         <div class="card-header"><h2 class="card-title">حاسبة التصنيف: نوع الأمر ← رمز الاستشاري والقسم والنطاق</h2></div>
         <div class="card-body">
             <form method="get" action="<?= Security::e(Helpers::url('/contracts')) ?>#hub-classify" class="hub-search">
                 <input type="hidden" name="tab" value="<?= Security::e($tab) ?>">
                 <input class="input num" type="text" name="code" value="<?= Security::e($code) ?>" placeholder="نوع الأمر (مثلاً 801) أو رمز الاستشاري (912)" aria-label="الرمز" dir="ltr" inputmode="numeric">
+                <input class="input" type="text" name="cons_name" value="<?= Security::e($consName) ?>" placeholder="اسم الاستشاري (اختياري، مثلاً SEC)" aria-label="اسم الاستشاري" maxlength="80">
                 <button type="submit" class="btn btn-primary btn-sm">صنّف</button>
             </form>
             <?php if ($code !== '' && $t === null): ?>
                 <p class="hub-note hub-note-warn">الرمز <strong dir="ltr"><?= Security::e($code) ?></strong> مش موجود في <?= Helpers::canSeeTech() ? 'olap_wo_types' : 'أنواع أوامر أولاب' ?> ولا في رموز الاستشاري.</p>
+                <?php if ($wc !== null): ?><p class="hub-note" data-hub-work-class="<?= Security::e($wc['consultant_code']) ?>">القسم: <?= Security::e($wc['division']) ?> · رمز الاستشاري: <?= Security::e($wc['consultant_code'] === 'X' ? 'X — ' . $wc['consultant_label'] : $wc['consultant_label']) ?></p><?php endif; ?>
             <?php elseif ($t !== null): ?>
                 <dl class="hub-dl">
                     <div><dt>نوع الأمر</dt><dd><strong class="num" dir="ltr"><?= Security::e($t['code']) ?></strong> — <?= Security::e($t['name']) ?></dd></div>
+                    <?php if ($wc !== null): // classifyWorkOrder (the spec's sets) replaces the owner file's «رمز الاستشاري» / «القسم» columns; the else branch shows those columns only when a caller passes no $wc (both tabs always pass it when a code is given) ?>
+                    <div data-hub-work-class="<?= Security::e($wc['consultant_code']) ?>"><dt>رمز الاستشاري (النوع إ)</dt><dd><strong class="num" dir="ltr"><?= Security::e($wc['consultant_code']) ?></strong> <?= Security::e($wc['consultant_label'] !== $wc['consultant_code'] ? $wc['consultant_label'] : '') ?><?= $wc['basis'] === 'sec_name' ? ' <span class="form-hint">(لأن اسم الاستشاري SEC)</span>' : '' ?></dd></div>
+                    <div><dt>القسم / النطاق</dt><dd><?= Security::e($wc['division'] . ' / ' . ($wc['scope'] ?: '—')) ?></dd></div>
+                    <?php else: ?>
                     <div><dt>رمز الاستشاري</dt><dd><strong class="num" dir="ltr"><?= Security::e($t['cons'] ?: '—') ?></strong> <?= Security::e($t['cons_desc']) ?></dd></div>
-                    <div><dt>مجموعة الاستشاري</dt><dd><?= Security::e($t['cons_group'] ?: '—') ?></dd></div>
                     <div><dt>القسم / النطاق</dt><dd><?= Security::e(($t['division'] ?: '—') . ' / ' . ($t['scope'] ?: '—')) ?></dd></div>
+                    <?php endif; ?>
+                    <div><dt>مجموعة الاستشاري</dt><dd><?= Security::e($t['cons_group'] ?: '—') ?></dd></div>
                     <div><dt>فيه حفرية؟</dt><dd><?= Security::e($t['excavation'] ?: '—') ?></dd></div>
                     <div><dt>أوامر في أولاب</dt><dd class="num"><?= number_format($t['olap_count']) ?></dd></div>
                     <div><dt>سيناريو المقايسة</dt><dd><?= Security::e($t['scenario'] !== '' ? $t['scenario'] . ' (' . $t['mapping'] . ')' : '— (' . $t['mapping'] . ')') ?></dd></div>
                 </dl>
                 <?php if (Helpers::canSeeTech()): ?>
-                <p class="form-hint">نوع الأمر وعدد أوامره من olap_wo_types؛ رمز الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (مفيش جدول رسمي عندنا بيحفظهم).</p>
+                <p class="form-hint">نوع الأمر وعدد أوامره من olap_wo_types؛ القسم ورمز الاستشاري بقواعد ContractsHubRepository::classifyWorkOrder (مواصفة التكامل §2)؛ النطاق والحفرية ومجموعة الاستشاري من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (مفيش جدول رسمي عندنا بيحفظهم).</p>
                 <?php else: ?>
-                <p class="form-hint">نوع الأمر وعدد أوامره من تقارير أولاب؛ رمز الاستشاري والقسم والنطاق والحفرية من ملف المالك.</p>
+                <p class="form-hint">نوع الأمر وعدد أوامره من تقارير أولاب؛ القسم ورمز الاستشاري بقواعد المالك للتصنيف؛ النطاق والحفرية من ملف المالك. ده عرض بس، ومش بيغيّر أي أمر ولا سعر.</p>
                 <?php endif; ?>
             <?php endif; ?>
         </div>
@@ -154,7 +163,7 @@ case 'codes':
         <h2 class="card-title">رموز المقاول (نوع الأمر) ↔ رموز الاستشاري</h2>
         <?php $searchForm('codes', $q, 'نوع الأمر أو الاسم أو رمز الاستشاري أو القسم'); ?>
     </div>
-    <div class="card-body"><?php $classifyCard('codes', (string)($classifyCode ?? ''), $classified ?? null); ?></div>
+    <div class="card-body"><?php $classifyCard('codes', (string)($classifyCode ?? ''), $classified ?? null, (string)($classifyName ?? ''), $workClass ?? null); ?></div>
     <?php if (Helpers::canSeeTech()): ?>
     <p class="hub-note">نوع الأمر واسمه وعدد أوامره من <code>olap_wo_types</code>؛ «شائع» = في <code>Helpers::commonWoTypes</code>. أعمدة الاستشاري والقسم والنطاق والحفرية من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?>.</p>
     <?php else: ?>
@@ -276,7 +285,7 @@ case 'calc':
                 <?php endif; ?>
             </div>
         </section>
-        <?php $classifyCard('calc', (string)($classifyCode ?? ''), $classified ?? null); ?>
+        <?php $classifyCard('calc', (string)($classifyCode ?? ''), $classified ?? null, (string)($classifyName ?? ''), $workClass ?? null); ?>
         <section class="card hub-card" id="hub-register">
             <div class="card-header"><h2 class="card-title">توزيع سجل الأوامر (أولاب): <span class="num"><?= number_format((int)($register['total'][0]['n'] ?? 0)) ?></span> أمر</h2></div>
             <div class="card-body hub-dist-grid">
@@ -292,18 +301,7 @@ case 'calc':
                 <p class="form-hint">المصدر: كل تقارير أولاب المستوردة.</p><?= Helpers::techDetails(['الجداول' => ['olap_work_orders', 'olap_wo_types']]) ?>
             </div>
         </section>
-        <section class="card hub-card" id="hub-engine-stages" data-hub-engine-stages="<?= count($engineStages ?? []) ?>">
-            <div class="card-header"><h2 class="card-title">محرك الإغلاق: مراحل المتابعة والإغلاق (القائد × المحرك)</h2></div>
-            <p class="hub-note hub-note-warn">مرجع للقراءة بس من <?= Security::e(ContractsHubRepository::OWNER_SOURCE) ?> (سجل HORUS). <strong>مش متربط</strong> بحالات أولاب ولا بموانع الاعتماد ولا بعدّادات «عملي اليوم» — مفيش جدول ربط رسمي بين المجموعتين لسه.</p>
-            <div class="table-wrap"><table class="table table-compact">
-                <thead><tr><th>#</th><th>مرحلة المحرك</th><th>القائد</th><th>أوامر في ملف المالك</th></tr></thead>
-                <tbody>
-                <?php foreach (($engineStages ?? []) as $esI => $es): ?>
-                    <tr><td class="num"><?= $esI + 1 ?></td><td><?= Security::e($es['engine']) ?></td><td><?= Security::e($es['leader']) ?></td><td class="num"><?= number_format($es['count']) ?></td></tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table></div>
-        </section>
+        <?php require __DIR__ . '/../partials/engine_stages_card.php'; // batch 35: one card, also on /dashboard ?>
     </div>
     <?php break;
 

@@ -50,6 +50,8 @@ final class DashboardController
                 'summary'    => $dashRepo->getPortfolioSummary(),
                 'exceptions' => $dashRepo->getExceptionQueue(15),
                 'pipeline'   => $dashRepo->getFinancialPipeline(25),
+                // batch 35: the HORUS register's 23 closing stages (owner's v3 file) — a read-only reference card, no counter
+                'engineStages' => (new \MiPro\ContractsHubRepository($pdo))->engineStages(),
             ], 'dashboard');
             return true;
         }

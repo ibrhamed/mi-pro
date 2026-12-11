@@ -225,8 +225,40 @@ final class ContractsHubRepository
     /** @return list<array{engine:string, leader:string, count:int}> HORUS follow-up / closing stages (leader × engine) */
     public function engineStages(): array
     {
-        return array_map(static fn(array $e): array => ['engine' => (string)($e['engine'] ?? ''), 'leader' => (string)($e['leader'] ?? ''), 'count' => (int)($e['count'] ?? 0)],
+        return self::cachedEngineStages();
+    }
+
+    /** batch 35 review: where the parsed 23 stages are kept between requests (generated, git-ignored, never committed) */
+    public const ENGINE_STAGES_CACHE_DIR = 'storage/cache';
+
+    /**
+     * The 23 stages without decoding the 471 KB v3 file on every dashboard load (batch 35 review): the parsed list is kept
+     * in ENGINE_STAGES_CACHE_DIR/engine_stages_<mtime>_<size>.json — keyed by the source file's mtime + size, so a new file
+     * is read again; the cache holds only what engineStages() returns (no second copy of the owner's data). A cache that
+     * cannot be read or written = parse the file as before (best effort, never an error).
+     *
+     * @return list<array{engine:string, leader:string, count:int}>
+     */
+    public static function cachedEngineStages(?string $cacheDir = null): array
+    {
+        $src = self::root() . '/' . self::OWNER_REGISTERS_FILE;
+        $stat = is_file($src) ? @stat($src) : false;
+        $dir = $cacheDir ?? self::root() . '/' . self::ENGINE_STAGES_CACHE_DIR;
+        $file = $stat !== false ? $dir . '/engine_stages_' . (int)$stat['mtime'] . '_' . (int)$stat['size'] . '.json' : '';
+        if ($file !== '' && is_file($file)) {
+            $cached = json_decode((string)file_get_contents($file), true);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+        $stages = array_map(static fn(array $e): array => ['engine' => (string)($e['engine'] ?? ''), 'leader' => (string)($e['leader'] ?? ''), 'count' => (int)($e['count'] ?? 0)],
             self::ownerRegisters()['engineStages'] ?? []);
+        $json = json_encode($stages, JSON_UNESCAPED_UNICODE);
+        // a half-written file read by another request fails json_decode above and that request parses the source instead
+        if ($file !== '' && $json !== false && (is_dir($dir) || @mkdir($dir, 0775, true) || is_dir($dir))) {
+            @file_put_contents($file, $json, LOCK_EX);
+        }
+        return $stages;
     }
 
     /** header tiles @return list<array{key:string, status?:string, label:string, value:int, source:string}> */
@@ -413,6 +445,79 @@ final class ContractsHubRepository
         return null;
     }
 
+    /** «النوع م → القسم» (owner's integration spec CLAUDE_INTEGRATION_PROMPT.md §2, docs/data/owner_integration_pack_2026-12-11.json) */
+    public const DIVISION_SETS = [
+        'توصيلات' => ['1', '2', '3', '7', '16', '17', '401', '402', '404', '405', '407', '408', '409', '801', '802', '803', '804', '805', '806', '810', '901'],
+        'مشاريع'  => ['20', '21', '22', '23', '24', '25', '26', '29', '56', '69', '73', '74', '80', '81', '85', '86', '90', '91', '95', '111', '140', '152',
+            '334', '341', '342', '344', '350', '360', '403', '410', '430', '432', '434', '440', '441', '442', '443', '444', '450', '460', '465', '466',
+            '470', '501', '502', '503'],
+    ];
+    /** «النوع إ = X»: no consultant, SEC supervises directly (spec §2) — by these type codes or by the consultant name «SEC» */
+    public const SEC_DIRECT_CODES = ['1', '2', '3', '7', '17', '20', '24', '26', '56', '69', '73', '80', '152', '503'];
+    public const SEC_DIRECT_LABEL = 'بدون استشاري — إشراف SEC مباشر';
+    /** «النوع م → النوع إ» (spec §2) */
+    public const CONSULTANT_SETS = [
+        '912' => ['401', '801', '901'],
+        '913' => ['402', '403', '404', '405', '407', '408', '410', '802', '803', '804', '805', '806', '810'],
+        '914' => ['360', '460', '466'],
+        '915' => ['341', '342', '344', '441', '442', '444'],
+        '916' => ['350', '450'],
+        '917' => ['409'],
+        '919' => ['334', '432', '434'],
+        '920' => ['430'],
+    ];
+    public const NEEDS_REVIEW = 'يحتاج مراجعة';
+
+    /**
+     * classifyWorkOrder(contractorCode, consultantName) of the owner's spec §2 — pure and deterministic (no DB): the division
+     * and the consultant code «النوع إ» come only from the spec's sets (DIVISION_SETS / SEC_DIRECT_CODES / CONSULTANT_SETS);
+     * scope / excavation / the consultant description from the owner's orderTypes (OWNER_REFERENCE_FILE). Display only: it
+     * never writes an order nor changes a price.
+     *  - consultant: trim + upper-case name = «SEC», or a code of SEC_DIRECT_CODES → «X» (SEC_DIRECT_LABEL); else the set
+     *    holding the code (912..920); else «يحتاج مراجعة».
+     *  - division: the set holding the code, else «يحتاج مراجعة».
+     *
+     * @return array{code:string, division:string, consultant_code:string, consultant_label:string, scope:string, excavation:string, basis:string}
+     */
+    public static function classifyWorkOrder(string $contractorCode, string $consultantName = ''): array
+    {
+        $code = trim($contractorCode);
+        $division = self::NEEDS_REVIEW;
+        foreach (self::DIVISION_SETS as $div => $codes) {
+            if (in_array($code, $codes, true)) {
+                $division = $div;
+                break;
+            }
+        }
+        $ref = [];
+        foreach (self::ownerReference()['orderTypes'] ?? [] as $t) {
+            if ((string)($t['code'] ?? '') === $code) {
+                $ref = $t;
+                break;
+            }
+        }
+        $cons = self::NEEDS_REVIEW;
+        $label = self::NEEDS_REVIEW;
+        $basis = 'none';
+        if (mb_strtoupper(trim($consultantName)) === 'SEC' || in_array($code, self::SEC_DIRECT_CODES, true)) {
+            $cons = 'X';
+            $label = self::SEC_DIRECT_LABEL;
+            $basis = in_array($code, self::SEC_DIRECT_CODES, true) ? 'sec_code' : 'sec_name';
+        } else {
+            foreach (self::CONSULTANT_SETS as $cc => $codes) {
+                if (in_array($code, $codes, true)) {
+                    $cons = (string)$cc;
+                    $label = (string)($ref['consDesc'] ?? '') !== '' && (string)($ref['cons'] ?? '') === $cons ? (string)$ref['consDesc'] : $cons;
+                    $basis = 'set';
+                    break;
+                }
+            }
+        }
+        $dash = static fn(string $v): string => $v === '—' ? '' : $v;
+        return ['code' => $code, 'division' => $division, 'consultant_code' => $cons, 'consultant_label' => $label,
+            'scope' => $dash((string)($ref['scope'] ?? '')), 'excavation' => $dash((string)($ref['excavation'] ?? '')), 'basis' => $basis];
+    }
+
     /** the official lists the app already keeps, each with the place it is kept @return list<array{title:string, source:string, items:list<string>}> */
     public function officialLists(): array
     {
@@ -565,8 +670,9 @@ final class ContractsHubRepository
     /**
      * @param string $code exact item_code for the one-item 20-region export (review LOW 4): «201040003» must not pull in
      *                     «21/201040003» the way the free-text $q (mb_stripos) does
+     * @param array{src?:string, volt?:string, arch?:string} $filters the ops tab's filters (batch 35: the CSV = the screen)
      */
-    public function export(string $tab, string $q = '', string $code = ''): ?array
+    public function export(string $tab, string $q = '', string $code = '', array $filters = []): ?array
     {
         switch ($tab) {
             case 'regions':
@@ -598,7 +704,7 @@ final class ContractsHubRepository
                 return ['name' => 'region_prices_v3', 'rows' => $rows];
             case 'ops':
                 $rows = [['م', 'المصدر', 'التصنيف', 'الحالة', 'الجهد', 'رقم الإشعار', 'رقم الأمر', 'الأرشفة', 'المبلغ', 'المصدر']];
-                foreach ($this->ops($q) as $o) {
+                foreach ($this->ops($q, (string)($filters['src'] ?? ''), (string)($filters['volt'] ?? ''), (string)($filters['arch'] ?? '')) as $o) {
                     $rows[] = [$o['sn'] ?? '', $o['src'] ?? '', $o['cat'] ?? '', $o['st'] ?? '', $o['volt'] ?? '', $o['mc'] ?? '', $o['wo'] ?? '', $o['arch'] ?? '', $o['amt'] ?? '', self::OWNER_SOURCE];
                 }
                 return ['name' => 'ops_register_v3', 'rows' => $rows];

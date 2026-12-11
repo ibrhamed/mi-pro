@@ -11,6 +11,38 @@ namespace MiPro;
 final class SubmissionPackDataBuilder
 {
     /**
+     * Batch 35 (owner's spec CLAUDE_INTEGRATION_PROMPT.md §3 + his xcutor app/official_excel.py:103): the official form
+     * «بيان بالأعمال المنفذة» (/export/full-pack, page 1) holds 46 item lines; more needs continuation pages first.
+     */
+    public const CERTIFICATE_LINE_CAPACITY = 46;
+    public const CERTIFICATE_OVER_CAPACITY = 'شهادة الأعمال تتسع 46 بندًا؛ يجب تجهيز صفحات تابع قبل هذا التصدير.';
+
+    /**
+     * The lines of the official certificate form: what the form prints = max(the counted lines — export_full_pack.php prints
+     * one row per CalculationEngine::countedItems line —, their distinct item codes) (batch 35 review: two lines of one code
+     * are two printed rows). over = more than CERTIFICATE_LINE_CAPACITY: that one export stops with CERTIFICATE_OVER_CAPACITY;
+     * BOQ editing and every other export are unchanged.
+     *
+     * @param array<int, array<string, mixed>> $boqItems
+     * @return array{lines:int, printed:int, codes:int, capacity:int, over:bool, message:string}
+     */
+    public static function certificateCapacity(array $boqItems): array
+    {
+        $codes = [];
+        $counted = CalculationEngine::countedItems($boqItems);
+        foreach ($counted as $i) {
+            $c = trim((string)($i['item_code'] ?? ''));
+            if ($c !== '') {
+                $codes[$c] = true;
+            }
+        }
+        $printed = count($counted);
+        $lines = max($printed, count($codes));
+        $over = $lines > self::CERTIFICATE_LINE_CAPACITY;
+        return ['lines' => $lines, 'printed' => $printed, 'codes' => count($codes), 'capacity' => self::CERTIFICATE_LINE_CAPACITY, 'over' => $over, 'message' => $over ? self::CERTIFICATE_OVER_CAPACITY : ''];
+    }
+
+    /**
      * Official Form 155 field-verification steps.
      *
      * @return array<int, array{code:string,label:string,note:string}>

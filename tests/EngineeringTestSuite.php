@@ -1123,13 +1123,15 @@ $aeAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_
 assertTrue($aeAudit === count($aeY2Inh),
     "Review LOW 2: every live-recalculation inheritance is in the audit (data.boq_review_inherited with old_id / new_id / reason): {$aeAudit} events for " . count($aeY2Inh) . ' inherited rows');
 
-// OR-32 (owner decision 2026-11-23 = HORUS runtime/boq/alameen/engine.py:159-165): paver 306010003 on protected asphalt only
+// Paver 306010003: OR-32 (owner 2026-11-23, «protected only») was replaced by the owner's decision 2026-12-11 «Yes, follow the template»
+// (ultra's session; docs/CONFLICTS_LEDGER.md L-41; template 2026 row 50, spec §3): main / secondary AND protected, use_paver = 1, w > 1 m
 $aePav = ['soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 4, 'length_m' => 10.0, 'protected_width' => 0.0, 'use_paver' => 1, 'tile_width' => 0.0, 'tile_type' => '', 'id' => 1];
-$aeMain = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي'] + $aePav], 2026);
+$aeMain = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي', 'paver_source' => 'template'] + $aePav], 2026); // migration 090: a sourced paver
+$aeMainReader = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي', 'paver_source' => 'reader'] + $aePav], 2026);
 $aeProt = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان'] + $aePav], 2026);
 $aeConc = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان', 'soil_type' => 'صبة خرسانية'] + $aePav], 2026);
-assertTrue(!isset($aeMain['306010003']) && isset($aeMain['306010001']) && abs((float)($aeProt['306010003']['qty'] ?? 0) - 2.0) < 0.001 && !isset($aeConc['306010003']),
-    'OR-32: paver 306010003 = (w − 1) × L on protected asphalt only (w 1.2 × 10 m → 2.0 m2); none on a main / secondary street (re-asphalt kept) or a concrete soil (' . json_encode([array_keys($aeMain), $aeProt['306010003'] ?? null]) . ')');
+assertTrue(abs((float)($aeMain['306010003']['qty'] ?? 0) - 2.0) < 0.001 && isset($aeMain['306010001']) && abs((float)($aeProt['306010003']['qty'] ?? 0) - 2.0) < 0.001 && !isset($aeConc['306010003']) && !isset($aeMainReader['306010003']),
+    'L-41 (owner 2026-12-11, replaces OR-32): paver 306010003 = (w − 1) × L on a main / secondary street (a sourced paver, migration 090 — the reader mark alone: none) AND on protected asphalt (w 1.2 × 10 m → 2.0 m2, re-asphalt kept); none on a concrete soil (' . json_encode([array_keys($aeMain), $aeProt['306010003'] ?? null]) . ')');
 
 // Review note 1: a site answer on an item the trench rules generate (Q-05 = 2026 protected milling 306010005) never adopts
 // nor archives the generated row; a recalculation leaves the answer row alone — no mutual duplication.
@@ -14471,6 +14473,24 @@ assertTrue(trim(implode('', $b33Vd)) === 'True1|False0|False|True',
     'B33-3: Get-SuiteVerdict — a FAIL line fails an exit-0 suite (1 line), a clean suite passes, a lowercase «fail:» is no FAIL line, exit 2 still fails (' . json_encode($b33Vd) . ')');
 // @@SUITE-B33-END
 echo "PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» label, the suite verdict]\n";
+// -------------------------------------------------------------------------
+// SUITE B35 (batch 35, the owner's integration spec; docs/design_b35_integration_spec_2026-12-11.md): the full run runs the
+// batch's team checks (tests/team/b35_*.php have the cases): paver 306010003 on main / sub (L-41), classifyWorkOrder (67 types, SEC by name), the 46-line form, the 4 closure alerts
+// (HORUS fields not computed), the one 23-stage card, the ops CSV filters, the paver note after a layer change, the paver
+// source guard on main / sub (b35_paver_guard: its DB case G5 only with MIPRO_B35_G5=1), migration 090 (b35_m090: schema.sql here;
+// its apply / idempotency cases only with MIPRO_B35_M090=1 on a fresh private copy), the apply_batch -Batch 35 wiring (b35_gate). Each script is pure / static (no DB). b35_pack (the
+// pack = ref_region_prices / contract_items) is a data check on a clean copy, not here: earlier suites edit catalog rows of this DB.
+// -------------------------------------------------------------------------
+// @@SUITE-B35-BEGIN
+$b35Res = [];
+foreach (['b35_paver', 'b35_paver_layer', 'b35_paver_guard', 'b35_m090', 'b35_classify', 'b35_cert_cap', 'b35_closure', 'b35_stages', 'b35_ops_csv', 'b35_gate'] as $b35S) {
+    $b35Out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/tests/team/' . $b35S . '.php') . ' 2>&1', $b35Out, $b35Rc);
+    $b35Res[$b35S] = $b35Rc === 0 && preg_grep('/^FAIL/', $b35Out) === [] ? 'ok' : 'exit ' . $b35Rc . ': ' . implode(' | ', preg_grep('/^FAIL/', $b35Out) ?: array_slice($b35Out, -2));
+}
+assertTrue(array_unique(array_values($b35Res)) === ['ok'], 'B35: the batch 35 team checks all pass (' . json_encode($b35Res, JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B35-END
+echo "PASS [Suite B35 - paver on main / sub, classifyWorkOrder, the 46-line form, closure alerts, the 23-stage card, ops CSV]\n";
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
 // the LAST suite, so the banner below is printed only when no assertion failed; tests\run_tests.ps1 also counts the «FAIL:»
 // lines of the output (tests\suite_verdict.ps1). Keep this block the last thing before the banner when a suite is added.

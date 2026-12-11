@@ -19,6 +19,8 @@ $hubCurrent = $hubTab ?? match ($contractsTab ?? 'catalog') {
 $hubStats = $hubStats ?? [];
 $hubExportable = ['assemblies', 'materials', 'links', 'codes', 'lists', 'qty', 'ops', 'stations', 'cancelled'];
 $hubSearch = trim((string)($q ?? $search ?? ''));
+// batch 35: the ops CSV carries the screen's filters (source / voltage / archive) too, so the file = what is shown
+$hubExportFilters = $hubCurrent === 'ops' ? array_filter(array_map(static fn($v): string => trim((string)$v), (array)($opsFilter ?? [])), static fn(string $v): bool => $v !== '') : [];
 ?>
 <div class="hub-head">
     <?php if ($hubStats !== []): ?>
@@ -38,7 +40,7 @@ $hubSearch = trim((string)($q ?? $search ?? ''));
             <?php endforeach; ?>
         </nav>
         <?php if (in_array($hubCurrent, $hubExportable, true)): ?>
-            <a class="btn btn-secondary btn-sm hub-export" href="<?= Security::e(Helpers::url('/contracts/export') . '?' . http_build_query(['tab' => $hubCurrent] + ($hubSearch !== '' ? ['q' => $hubSearch] : []))) ?>">تصدير CSV</a>
+            <a class="btn btn-secondary btn-sm hub-export" href="<?= Security::e(Helpers::url('/contracts/export') . '?' . http_build_query(['tab' => $hubCurrent] + ($hubSearch !== '' ? ['q' => $hubSearch] : []) + $hubExportFilters)) ?>">تصدير CSV</a>
         <?php endif; ?>
     </div>
 </div>

@@ -263,6 +263,39 @@ $cleanEventLabel = static function (string $eventType): string {
                     <?php endif; ?>
                     مرجع سند الدفع SEC (شرط «التحصيل والإغلاق») يُسجَّل في «دورة الشهادة والمستخلص والتحصيل» أعلاه.
                 </p>
+                <?php
+                // batch 35 (owner's spec §4): the closure engine's 4 alerts — read only, never a status / readiness / blocker.
+                // Only the fields MI PRO has with a source are filled (LifecycleRepository::closureRecord); an alert that
+                // needs a HORUS-register field is not computed and says so in one plain line.
+                $closureRec = LifecycleRepository::closureRecord($order, $olapJob);
+                $closureAlerts = LifecycleRepository::closureAlerts($closureRec, date('Y-m-d'));
+                $closureOn = array_filter($closureAlerts, static fn(array $a): bool => $a['state'] === 'on');
+                $closureHorus = array_filter($closureAlerts, static fn(array $a): bool => array_intersect($a['missing'], LifecycleRepository::CLOSURE_HORUS_FIELDS) !== []);
+                $closureOther = array_filter($closureAlerts, static fn(array $a): bool => $a['state'] === 'unknown' && array_intersect($a['missing'], LifecycleRepository::CLOSURE_HORUS_FIELDS) === []);
+                // batch 35 review: the «needs the HORUS register» line is for the owner only (canSeeTech); an employee sees
+                // nothing when no alert can be computed, and the internal name never reaches him
+                $closureTech = Helpers::canSeeTech();
+                $closureComputed = count(array_filter($closureAlerts, static fn(array $a): bool => $a['state'] !== 'unknown'));
+                ?>
+                <?php if ($closureTech || $closureComputed > 0): ?>
+                <div class="form-hint" style="margin:0 0 0.65rem;" data-closure-alerts="<?= count($closureOn) ?>">
+                    <strong>تنبيهات الإغلاق (عرض بس):</strong>
+                    <?php foreach ($closureOn as $ca): ?><span class="badge badge-review" data-closure-alert-on><?= Security::e($ca['label']) ?></span> <?php endforeach; ?>
+                    <?php if ($closureOn === [] && count($closureHorus) + count($closureOther) < count($closureAlerts)): ?>مفيش تنبيه.<?php endif; ?>
+                    <?php if ($closureTech && $closureHorus !== []): ?>
+                        <span data-closure-horus="<?= count($closureHorus) ?>"><?= Security::e(implode('، ', array_column($closureHorus, 'label'))) ?>: التنبيهات دي محتاجة حالة سجل HORUS، ومش موجودة في النظام.</span>
+                    <?php endif; ?>
+                    <?php if ($closureOther !== []): ?>
+                        <span><?= Security::e(implode('، ', array_column($closureOther, 'label'))) ?>: ناقص تاريخ الإسناد أو قيمة الشهادة من أولاب.</span>
+                    <?php endif; ?>
+                    <?= Helpers::techDetails([
+                        'المصدر' => 'CLAUDE_INTEGRATION_PROMPT.md §4 · LifecycleRepository::closureAlerts',
+                        'الربط' => ['certificate_amount = olap_work_orders.certificate_amount', 'estimated_amount = work_orders.contractor_total (' . LifecycleRepository::CLOSURE_ESTIMATED_PROVISIONAL . ')', 'assigned_date = olap_work_orders.delivered_to_contractor_at'],
+                        'من سجل HORUS (مش موجود)' => LifecycleRepository::CLOSURE_HORUS_FIELDS,
+                        'القيم' => json_encode(array_filter($closureRec, static fn($v): bool => $v !== null), JSON_UNESCAPED_UNICODE),
+                    ]) ?>
+                </div>
+                <?php endif; ?>
                 <?php if (Auth::can('lifecycle.edit')): ?>
                     <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/stage/update')) ?>" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem; align-items:end; margin:0;">
                         <?= Security::csrfField() ?>

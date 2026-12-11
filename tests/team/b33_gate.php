@@ -39,11 +39,12 @@ $gatesOf = static function (string $batch, string $next) use ($ab): array {
 // ---- G1
 $steps33 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'33\'\) \{(.*?)\} elseif \(\$Batch -eq \'32\'\).*$/s', '$1', $ab);
 $gates33 = $gatesOf('33', '32');
-$check(str_contains($ab, "'30', '31', '32', '33')]") && substr_count($steps33, "file = '") === 1 && str_contains($steps33, "scripts\\recalc_all.php")
+// a prefix, not the closing «')]»: batch 35 appended '35' (the batch 35 wiring) — as B31-R-M3 after batch 32
+$check(str_contains($ab, "'30', '31', '32', '33'") && substr_count($steps33, "file = '") === 1 && str_contains($steps33, "scripts\\recalc_all.php")
     && !str_contains($steps33, 'migrations') && str_contains($ab, "if (\$Batch -eq '33') { \$state.steps_source = ")
     && $gates33 === [4 => '6173404.77 / 739076.25', 16 => '700208.40 / 84025.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
         172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '2586.00 / 310.32']
-    && str_contains($ab, "if (\$Batch -eq '32' -or \$Batch -eq '33') {"),
+    && preg_match('/if \(\$Batch -eq \'32\' -or \$Batch -eq \'33\'(?: -or \$Batch -eq \'\d+\')*\) \{/', $ab) === 1,
     'G1 apply_batch -Batch 33 = recalc_all only; money gates #4 / #16 / #46 / #74 / #172 / #173 / #21772 at the live values, none expected to move; readiness recorded (' . json_encode($gates33) . ')');
 
 // ---- G2 the B31-R-M3 regexes of EngineeringTestSuite, as they are there

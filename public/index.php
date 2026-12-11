@@ -1203,6 +1203,10 @@ if ($routePath === '/contracts' && $method === 'GET') {
             $hubCode = trim((string)($_GET['code'] ?? ''));
             $hubData['classifyCode'] = $hubCode;
             $hubData['classified'] = $hub->classify($hubCode);
+            // batch 35: the spec's classifyWorkOrder (division + «النوع إ»), with the optional consultant name (display only)
+            $hubData['classifyName'] = mb_substr(trim((string)($_GET['cons_name'] ?? '')), 0, 80);
+            $hubData['workClass'] = $hubCode === '' ? null
+                : \MiPro\ContractsHubRepository::classifyWorkOrder((string)($hubData['classified']['code'] ?? $hubCode), $hubData['classifyName']);
             break;
         case 'lists':
             $hubData['lists'] = $hub->officialLists();
@@ -1214,6 +1218,10 @@ if ($routePath === '/contracts' && $method === 'GET') {
             $hubCode = trim((string)($_GET['code'] ?? ''));
             $hubData['classifyCode'] = $hubCode;
             $hubData['classified'] = $hub->classify($hubCode);
+            // batch 35: the spec's classifyWorkOrder (division + «النوع إ»), with the optional consultant name (display only)
+            $hubData['classifyName'] = mb_substr(trim((string)($_GET['cons_name'] ?? '')), 0, 80);
+            $hubData['workClass'] = $hubCode === '' ? null
+                : \MiPro\ContractsHubRepository::classifyWorkOrder((string)($hubData['classified']['code'] ?? $hubCode), $hubData['classifyName']);
             $hubData['register'] = $hub->registerStats();
             $hubCalcIn = [
                 'lv' => max(0, min(50, (int)CatalogRepository::parseNumber((string)($_GET['lv'] ?? '2')))), 'mv' => max(0, min(50, (int)CatalogRepository::parseNumber((string)($_GET['mv'] ?? '0')))),
@@ -1245,7 +1253,8 @@ if ($routePath === '/contracts' && $method === 'GET') {
 }
 
 if ($routePath === '/contracts/export' && $method === 'GET') {
-    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')), trim((string)($_GET['code'] ?? '')));
+    $hubExport = (new \MiPro\ContractsHubRepository($pdo))->export((string)($_GET['tab'] ?? ''), trim((string)($_GET['q'] ?? '')), trim((string)($_GET['code'] ?? '')),
+        ['src' => trim((string)($_GET['src'] ?? '')), 'volt' => trim((string)($_GET['volt'] ?? '')), 'arch' => trim((string)($_GET['arch'] ?? ''))]); // batch 35: ops filters
     if ($hubExport === null) {
         http_response_code(404);
         echo 'لا يوجد تصدير لهذا التبويب';
@@ -2642,7 +2651,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/add$#', $routePa
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
     }
     try {
-        $trenchCalc->addTrenchRow($orderId, $_POST);
+        // batch 35 (migration 090): a paver the employee marks on the add line is his choice (paver_source = 'user')
+        $trenchCalc->addTrenchRow($orderId, $_POST, [], !empty($_POST['use_paver'])
+            ? ['source' => 'user', 'by' => (int)$currentUser['id'], 'at' => date('Y-m-d H:i:s')] : []);
     } catch (\InvalidArgumentException $e) {
         Security::flash('error', $e->getMessage() . ' — ما اتضافش صف الحفرية.');
         Helpers::redirect('/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table');
@@ -2843,7 +2854,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routeP
                 if ($changes === []) {
                     continue;
                 }
-                $res = $trenchCalc->editTrenchRows($orderId, array_filter(explode(',', (string)($line['ids'] ?? ''))), $changes);
+                $res = $trenchCalc->editTrenchRows($orderId, array_filter(explode(',', (string)($line['ids'] ?? ''))), $changes, (int)$currentUser['id']);
                 foreach ($res['after'] as $id => $cells) {
                     $before[$id] = ($before[$id] ?? []) + $res['before'][$id];
                     $after[$id] = array_merge($after[$id] ?? [], $cells);
@@ -4331,6 +4342,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'qtyRows'               => $qtyRows,
         'trenchRows'            => $trenchRows,
         'trenchEdited'          => $trenchCalc->userEditedFields($orderId),
+        'trenchPaverChecks'     => $trenchCalc->paverLayerChecks($orderId), // batch 35 review: paver kept after «مصان» → «رئيسي / فرعي»
         'trenchCurbs'           => $trenchCalc->hasCurbsColumn(), // migration 045: the frame's «بردورات» cell
         'trenchBoxes'           => $trenchCalc->listTrenchBoxes($orderId), // b21: the joint boxes «مربع اللحام» (migration 074)
         'siteAnswers'           => $siteAnswers,
