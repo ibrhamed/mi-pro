@@ -79,13 +79,14 @@
 
 - **الدالة:** `LifecycleRepository::closureAlerts(record, today)`، دالة pure بنفس شروط المواصفة. أي حقل لازم للتنبيه ومش موجود (null) يخلّي التنبيه «ما اتحسبش»، ومفيش تخمين.
 - **الحدود:** «متأخر» بيشتغل من اليوم 61 (أكتر من 60)، و«قيمة أقل» لما الشهادة أقل بس (التساوي مش تنبيه).
+- **التطبيع (مراجعة الدفعة 35):** خانات نعم / لا (`complete_155` و`complete_300` و`certificate_ok`) بتعدّي على `closureBool`: «لا» / «no» / «0» / '' = false، و«نعم» / «yes» / «1» = true، وأي حاجة تانية = مش معروف. والتاريخ اللي مش صالح (`closureDate`، Y-m-d حقيقي بس) = مش معروف، من غير exception.
 
 **ربط الحقول (بس اللي ليه سبب):**
 
 | حقل المواصفة | MI PRO | السبب |
 |---|---|---|
 | `certificate_amount` | `olap_work_orders.certificate_amount` | `LifecycleRepository::OLAP_FIELDS` بيربطه بنفس الحقل من 1.11 |
-| `estimated_amount` | `work_orders.contractor_total` | إجمالي المقاول قبل الضريبة = تقدير المقايسة (مثال المنسّق) |
+| `estimated_amount` | `work_orders.contractor_total` (**مؤقت — محتاج تأكيد**) | إجمالي المقاول قبل الضريبة = تقدير المقايسة (مثال المنسّق). ربط مؤقت لحد ما المالك يأكّد إن «القيمة التقديرية» في سجل HORUS هي الإجمالي ده، ومكتوب كده كمان ورا «تفاصيل فنية» (`LifecycleRepository::CLOSURE_ESTIMATED_PROVISIONAL`) |
 | `assigned_date` | `olap_work_orders.delivered_to_contractor_at` | نفس الحقل اللي «تاريخ الإسناد (أولاب)» بيعرضه في `templates/orders/tabs/certificate.php` |
 | `status` («مرفق») | مفيش | «مرفق» حالة في «حالة السجل» بتاعة HORUS (قوائم الحزمة). و`wo_status` في أولاب ليه 7 قيم تانية خالص (منتهي، تم تسليم المقاول …) |
 | `engine` («✅ مستوفٍ لشروط الإغلاق» / «مطلوب استكمال إجراء 300») | مفيش | نص محرك الإغلاق في HORUS |

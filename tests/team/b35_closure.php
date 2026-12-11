@@ -12,6 +12,9 @@ declare(strict_types=1);
  *  A6 closureRecord maps only certificate_amount (OLAP), estimated_amount (contractor_total), assigned_date (OLAP
  *     delivered_to_contractor_at); every HORUS field is null → all 4 alerts unknown on a MI PRO order today
  *  A7 the order tab shows it read only (no form / write) with the plain HORUS line
+ *  A8 (review LOW) yes / no fields: «لا» / «no» / «0» / '' → false (closureRecord + closureAlerts); unknown text → unknown
+ *  A9 (review LOW) an invalid date (assigned_date / today) → «late» unknown, never an exception; closureRecord → null
+ *  A10 (review LOW) estimated_amount = contractor_total is marked «مؤقت — محتاج تأكيد» (technical details + design note)
  * Pure + static, no DB.
  * Usage: php tests/team/b35_closure.php
  */
@@ -64,6 +67,32 @@ $blkFrom = (int)strpos($tpl, 'batch 35 (owner\'s spec §4)');
 $blk = substr($tpl, $blkFrom, (int)strpos($tpl, "Auth::can('lifecycle.edit')", $blkFrom) - $blkFrom);
 $check(str_contains($blk, 'التنبيهات دي محتاجة حالة سجل HORUS، ومش موجودة في النظام') && !str_contains($blk, '<form') && str_contains($blk, 'Helpers::techDetails('),
     'A7 the follow-up tab shows the alerts read only, the plain HORUS line, the mapping behind «تفاصيل فنية»');
+
+$b = static fn($v): ?bool => L::closureBool($v);
+$check($b('لا') === false && $b('no') === false && $b('0') === false && $b('') === false && $b(0) === false && $b(false) === false
+    && $b('نعم') === true && $b('Yes') === true && $b('1') === true && $b(1) === true && $b(null) === null && $b('ربما') === null
+    && $st(['complete_155' => 'لا', 'certificate_ok' => 'no'], 'certificate_short') === 'off'
+    && $st(['complete_155' => 'نعم', 'certificate_ok' => '0'], 'certificate_short') === 'on'
+    && $st(['engine' => L::CLOSURE_ENGINE_NEEDS_300, 'complete_300' => 'لا'], 'action_300') === 'on'
+    && $st(['engine' => L::CLOSURE_ENGINE_NEEDS_300, 'complete_300' => ''], 'action_300') === 'on'
+    && $st(['engine' => L::CLOSURE_ENGINE_NEEDS_300, 'complete_300' => 'نعم'], 'action_300') === 'off'
+    && $st(['complete_155' => 'ربما'], 'late') === 'unknown',
+    'A8 yes / no: «لا» / «no» / «0» / \'\' = false, «نعم» / «yes» / «1» = true, anything else = unknown');
+$h = L::closureRecord(['contractor_total' => 1000], ['certificate_amount' => 900, 'delivered_to_contractor_at' => '2026-10-01 08:00:00'],
+    ['status' => 'مرفق', 'complete_155' => 'لا', 'certificate_ok' => '', 'complete_300' => 'no']);
+$check($h['complete_155'] === false && $h['certificate_ok'] === false && $h['complete_300'] === false && $h['status'] === 'مرفق' && $h['engine'] === null
+    && $h['assigned_date'] === '2026-10-01', 'A8b closureRecord normalises the register yes / no values it is given');
+$bad = null;
+try {
+    $bad = [$st(['assigned_date' => 'not a date'], 'late'), $st(['assigned_date' => '2026-02-30'], 'late'), $st([], 'late', 'xx'),
+        L::closureRecord([], ['delivered_to_contractor_at' => '31/12/2026'])['assigned_date'], $st([], 'late')];
+} catch (\Throwable $e) {
+    $bad = $e->getMessage();
+}
+$check($bad === ['unknown', 'unknown', 'unknown', null, 'on'], 'A9 an invalid date → «late» unknown / record null, no exception (got ' . json_encode($bad, JSON_UNESCAPED_UNICODE) . ')');
+$note = (string)file_get_contents($root . '/docs/design_b35_integration_spec_2026-12-11.md');
+$check(L::CLOSURE_ESTIMATED_PROVISIONAL === 'مؤقت — محتاج تأكيد' && str_contains($blk, 'LifecycleRepository::CLOSURE_ESTIMATED_PROVISIONAL')
+    && str_contains($note, '`work_orders.contractor_total` (**مؤقت — محتاج تأكيد**)'), 'A10 estimated_amount mapping marked «مؤقت — محتاج تأكيد» (tech details + design note)');
 
 echo $fails === 0 ? "ALL B35 CLOSURE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

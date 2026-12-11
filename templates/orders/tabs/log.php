@@ -285,7 +285,7 @@ $cleanEventLabel = static function (string $eventType): string {
                     <?php endif; ?>
                     <?= Helpers::techDetails([
                         'المصدر' => 'CLAUDE_INTEGRATION_PROMPT.md §4 · LifecycleRepository::closureAlerts',
-                        'الربط' => ['certificate_amount = olap_work_orders.certificate_amount', 'estimated_amount = work_orders.contractor_total', 'assigned_date = olap_work_orders.delivered_to_contractor_at'],
+                        'الربط' => ['certificate_amount = olap_work_orders.certificate_amount', 'estimated_amount = work_orders.contractor_total (' . LifecycleRepository::CLOSURE_ESTIMATED_PROVISIONAL . ')', 'assigned_date = olap_work_orders.delivered_to_contractor_at'],
                         'من سجل HORUS (مش موجود)' => LifecycleRepository::CLOSURE_HORUS_FIELDS,
                         'القيم' => json_encode(array_filter($closureRec, static fn($v): bool => $v !== null), JSON_UNESCAPED_UNICODE),
                     ]) ?>
