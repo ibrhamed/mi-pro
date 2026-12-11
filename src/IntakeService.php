@@ -566,6 +566,12 @@ final class IntakeService
             if ($own) {
                 $this->pdo->commit();
             }
+            // batch 32 (G1): the new sketch section's reading is a slice of the bundle's stored text — read before batch 31
+            // it has no table block and the two OCR engines glued; it is read again from its own cut file
+            if ($res['ok'] && $res['children'] !== []
+                && $this->ocrService->rereadStaleSketchSections($orderId, $this->docRepo, $res['children'], $userId, $actorRole) !== []) {
+                $res['message'] .= ' وقسم الكروكي اتقرا تاني من ملفه (الجدول المطبوع وكل قراءة لوحدها).';
+            }
             return $res;
         } catch (Throwable $e) {
             if ($own && $this->pdo->inTransaction()) {
@@ -620,7 +626,12 @@ final class IntakeService
             }
             throw $e;
         }
-        return ['ok' => true, 'message' => 'اتغير نوع القسم لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».'];
+        $msg = 'اتغير نوع القسم لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».';
+        // batch 32 (G1): a section made «كروكي» whose reading is a stale bundle slice is read again from its own file
+        if ($newType === 'sketch' && $this->ocrService->rereadStaleSketchSections($orderId, $this->docRepo, [$docId], $userId, $actorRole) !== []) {
+            $msg .= ' واتقرا تاني من ملفه (الجدول المطبوع وكل قراءة لوحدها).';
+        }
+        return ['ok' => true, 'message' => $msg];
     }
 
     /**

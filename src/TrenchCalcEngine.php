@@ -1394,6 +1394,15 @@ final class TrenchCalcEngine
     public const MOVE_REPLACE = 'replace';
     public const MOVE_ADD_ROUTE = 'add_route';
 
+    /**
+     * Batch 32 (G1): the system's own replacement after a sketch section was read again from its file — ONLY the auto rows
+     * the caller names ($replaceIds, autoRowsToReplace) are archived, every other row of the order stays as it is.
+     */
+    public const MOVE_REPLACE_AUTO = 'replace_auto';
+
+    /** Batch 32 (G1): the line a kept row gets in the preview / the summary (edited, excluded or typed by the employee). */
+    public const KEPT_EDITED_LABEL = 'اتعدّل يدوي، ما اتغيرش';
+
     /** The refusal of a move on an approved / delivered order (plain Arabic, employee-facing). */
     public const MOVE_LOCKED_MESSAGE = 'الأمر معتمد أو اتسلّم، فما ينفعش نغيّر جدول الحفر. افتح إصدار جديد الأول.';
 
@@ -1489,8 +1498,9 @@ final class TrenchCalcEngine
      * @return array{added: int, duplicates: int, implausible: array<int, string>, refused: ?string, needs_choice: ?array, archived: int, choice: ?string, existing_m: float, new_m: float}
      */
     public function addExtractedRows(int $workOrderId, array $rows, ?int $docId, ?string $choice = null, string $routeNote = '', ?int $userId = null,
-        string $docName = '', string $userName = ''): array
+        string $docName = '', string $userName = '', array $replaceIds = []): array
     {
+        $replaceIds = array_values(array_unique(array_map('intval', $replaceIds)));
         $out = ['added' => 0, 'duplicates' => 0, 'implausible' => [], 'refused' => null, 'needs_choice' => null, 'archived' => 0, 'choice' => null,
             'existing_m' => 0.0, 'new_m' => 0.0];
         $routeNote = self::cleanRouteNote($routeNote);
@@ -1520,7 +1530,10 @@ final class TrenchCalcEngine
                 if ($choice === null || $choice === '') {
                     return $stop(['needs_choice' => $sum] + $out);
                 }
-                if ($choice !== self::MOVE_REPLACE && $choice !== self::MOVE_ADD_ROUTE) {
+                if ($choice === self::MOVE_REPLACE_AUTO && $replaceIds === []) {
+                    return $stop(['refused' => 'مفيش صفوف آلية قديمة تتبدل.'] + $out);
+                }
+                if ($choice !== self::MOVE_REPLACE && $choice !== self::MOVE_ADD_ROUTE && $choice !== self::MOVE_REPLACE_AUTO) {
                     return $stop(['refused' => 'اختار «استبدال» أو «إضافة مسار جديد».'] + $out);
                 }
                 if ($choice === self::MOVE_ADD_ROUTE && $routeNote === '') {
@@ -1538,6 +1551,9 @@ final class TrenchCalcEngine
             $existingKeys = [];
             if ($choice !== self::MOVE_REPLACE) {   // after a replace nothing is left; a new route never matches another route's row
                 foreach ($this->listTrenchRows($workOrderId) as $ex) {
+                    if (in_array((int)($ex['id'] ?? 0), $replaceIds, true)) {
+                        continue;   // G1: a row being replaced never blocks its new copy
+                    }
                     if (self::isAutoExtracted($ex) && preg_match('/\[sketch:[^\]]+\]/u', (string)($ex['notes'] ?? ''), $tm) === 1) {
                         $existingKeys[$tm[0]] = true;
                     }
@@ -1559,7 +1575,7 @@ final class TrenchCalcEngine
                 $existingKeys[$tag] = true;
                 $plan[] = [$row, $tag];
             }
-            if ($choice === self::MOVE_REPLACE && ($plan === [] || $out['implausible'] !== [])) {
+            if (($choice === self::MOVE_REPLACE || $choice === self::MOVE_REPLACE_AUTO) && ($plan === [] || $out['implausible'] !== [])) {
                 return $stop(['refused' => self::MOVE_REPLACE_REJECTED, 'choice' => null] + $out);
             }
 
@@ -1569,6 +1585,14 @@ final class TrenchCalcEngine
                 $ids->execute([':wo' => $workOrderId]);
                 foreach ($ids->fetchAll(PDO::FETCH_COLUMN) as $rid) {
                     if ($this->archiveTrenchRow($workOrderId, (int)$rid, $reason, $userId) !== null) {   // the user path (L2)
+                        $out['archived']++;
+                    }
+                }
+            }
+            if ($choice === self::MOVE_REPLACE_AUTO) {   // G1: only the named auto rows, each archived (never a raw delete)
+                $reason = Helpers::strSub('صف آلي من قراءة قديمة للكروكي — اتبدل بقراءة ' . ($docName !== '' ? '«' . $docName . '»' : 'القسم') . ' من ملفه (الدفعة 32)', 0, 500);
+                foreach ($replaceIds as $rid) {
+                    if ($this->archiveTrenchRow($workOrderId, $rid, $reason, $userId) !== null) {
                         $out['archived']++;
                     }
                 }
@@ -1592,6 +1616,75 @@ final class TrenchCalcEngine
             throw $e;
         }
         return $out;
+    }
+
+    /**
+     * Batch 32 (G1, exit test round 2 on 262003121): the order's trench rows a NEW reading of sketch section $sectionDocId
+     * (read again from its own file at $readingAt) replaces — the auto rows (isAutoExtracted) of an OLD reading that the
+     * employee never touched: not edited on the frame (userEditedFields), not left out of the calculation, tagged with a
+     * document that is no longer an active reader document (the bundle that was split, a deleted document) or untagged, or
+     * tagged with this very section but written before its new reading. `kept` = the rows the employee owns (edited,
+     * excluded) — never touched, listed «اتعدّل يدوي، ما اتغيرش»; `kept_surfaces` = their surface codes (the new reading
+     * adds no row of such a surface: never the same length twice). `blocked` (nothing replaced at all): a row typed by
+     * hand (the order is the employee's — the choice screen of «انقل للحفر» decides), an auto row of another active
+     * drawing, or rows of the new reading already on the order.
+     *
+     * @return array{replace: list<int>, kept: list<array<string, mixed>>, kept_surfaces: list<string>, blocked: ?string}
+     */
+    public function autoRowsToReplace(int $workOrderId, int $sectionDocId, string $readingAt): array
+    {
+        $out = ['replace' => [], 'kept' => [], 'kept_surfaces' => [], 'blocked' => null];
+        $readers = [];
+        $st = $this->pdo->prepare('SELECT * FROM wo_documents WHERE work_order_id = :wo AND deleted_at IS NULL');
+        $st->execute([':wo' => $workOrderId]);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $d) {
+            if ((string)($d['parse_status'] ?? '') !== 'split'
+                && (($d['parent_doc_id'] ?? null) === null || in_array((string)$d['doc_type'], DocumentRepository::READER_KINDS, true))) {
+                $readers[(int)$d['id']] = true;
+            }
+        }
+        $edited = $this->userEditedFields($workOrderId);
+        foreach ($this->listTrenchRows($workOrderId) as $r) {
+            $id = (int)$r['id'];
+            $notes = (string)($r['notes'] ?? '');
+            $surf = preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', $notes, $sm) === 1 ? $sm[1] : '';
+            if (!self::isAutoExtracted($r)) {
+                $out['kept'][] = $r;
+                $out['blocked'] ??= 'manual_row';
+                continue;
+            }
+            if (self::isCalcExcluded($r) || isset($edited[$id])) {
+                $out['kept'][] = $r;
+                if ($surf !== '') {
+                    $out['kept_surfaces'][$surf] = $surf;
+                }
+                continue;
+            }
+            $tagDoc = preg_match('/\[sketch:doc(\d+)#/u', $notes, $tm) === 1 ? (int)$tm[1] : null;
+            if ($tagDoc === $sectionDocId) {
+                if ((string)($r['created_at'] ?? '') !== '' && (string)$r['created_at'] < $readingAt) {
+                    $out['replace'][] = $id;
+                } else {
+                    $out['blocked'] ??= 'already_new';
+                }
+                continue;
+            }
+            if ($tagDoc !== null && isset($readers[$tagDoc])) {
+                $out['blocked'] ??= 'other_drawing';
+                continue;
+            }
+            $out['replace'][] = $id;
+        }
+        $out['kept_surfaces'] = array_values($out['kept_surfaces']);
+        return $out;
+    }
+
+    /** Batch 32 (G1): one kept row as the preview lists it — «AS 12.5 م: اتعدّل يدوي، ما اتغيرش». */
+    public static function keptRowLine(array $row): string
+    {
+        $surf = preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($row['notes'] ?? ''), $sm) === 1 ? $sm[1] . ' ' : '';
+        $layer = trim((string)($row['street_layer'] ?? ''));
+        return trim($surf . ($layer !== '' ? $layer . ' ' : '') . self::fmtLength((float)($row['length_m'] ?? 0)) . ' م') . ': ' . self::KEPT_EDITED_LABEL;
     }
 
     private static function fmtLength(float $v): string

@@ -1,0 +1,195 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MI PRO — batch 32: the gaps of exit test round 2 on 21772 (262003121), docs/design_b32_exit_round2_gaps_2026-12-11.md.
+ * G1: a sketch SECTION whose stored reading is the old glued two-engine text (no table block) is read again from its own
+ * file (the reader is injected here: the batch-31 text = engine separator + table block) → AS counted once, the table is
+ * the base, the old auto rows archived and replaced, an edited row kept and listed «اتعدّل يدوي، ما اتغيرش», no loop.
+ * Everything runs inside ONE transaction that is rolled back at the end: the DB is left as it was.
+ * Usage: MIPRO_DB_NAME=mipro_test_<x> php tests/team/exit_round2.php   (a copy of mipro_golden with the pending steps)
+ */
+
+$root = dirname(__DIR__, 2);
+$dbEnv = (string)getenv('MIPRO_DB_NAME');
+if (preg_match('/^mipro_(test|wt)_[a-z0-9_]+$/', $dbEnv) !== 1) {
+    fwrite(STDERR, "ABORT: set MIPRO_DB_NAME to a mipro_test_* / mipro_wt_* database (got '" . ($dbEnv !== '' ? $dbEnv : '?') . "').\n");
+    exit(2);
+}
+// the section's file lives in a private folder (never storage/uploads)
+$upDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_exit_round2_' . getmypid();
+putenv('MIPRO_UPLOADS_DIR=' . $upDir);
+
+require_once $root . '/src/bootstrap.php';
+
+use MiPro\AuditLogger;
+use MiPro\BoqPreparationService;
+use MiPro\BoqRepository;
+use MiPro\CatalogRepository;
+use MiPro\Database;
+use MiPro\DocumentRepository;
+use MiPro\ExcelParserService;
+use MiPro\OcrService;
+use MiPro\RulesEngine;
+use MiPro\SmartSuggestionEngine;
+use MiPro\TrenchCalcEngine;
+
+$config = require $root . '/config/config.php';
+if ((string)$config['db']['name'] !== $dbEnv) {
+    fwrite(STDERR, "ABORT: config DB '{$config['db']['name']}' is not MIPRO_DB_NAME '{$dbEnv}'.\n");
+    exit(2);
+}
+$pdo = Database::connect($config['db']);
+$passed = 0;
+function check(bool $cond, string $msg): void
+{
+    global $pdo, $passed;
+    if (!$cond) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        echo "FAIL: {$msg}\n";
+        exit(1);
+    }
+    $passed++;
+    echo "PASS: {$msg}\n";
+}
+
+$cat = new CatalogRepository($pdo);
+$boq = new BoqRepository($pdo);
+$docRepo = new DocumentRepository($pdo, $root);
+$ocr = new OcrService($pdo);
+$trench = new TrenchCalcEngine($pdo, $cat, $boq);
+$audit = new AuditLogger($pdo);
+$prep = new BoqPreparationService($pdo, $docRepo, new ExcelParserService($pdo, $cat, $boq), $ocr, $trench, $boq, new RulesEngine($pdo), $audit,
+    new SmartSuggestionEngine($pdo, $cat, $boq, $audit));
+check(DocumentRepository::splitReady($pdo), 'G1-0 wo_documents has the section columns (migration 087)');
+
+// an order with no document and no trench row (21772 on the golden snapshot)
+$wo = (int)$pdo->query("SELECT o.id FROM work_orders o WHERE o.deleted_at IS NULL AND o.wo_number = '262003121'
+    AND NOT EXISTS (SELECT 1 FROM wo_documents d WHERE d.work_order_id = o.id) AND NOT EXISTS (SELECT 1 FROM wo_trench_rows t WHERE t.work_order_id = o.id)")->fetchColumn();
+if ($wo === 0) {
+    $wo = (int)$pdo->query("SELECT o.id FROM work_orders o WHERE o.deleted_at IS NULL AND o.status <> 'approved'
+        AND NOT EXISTS (SELECT 1 FROM wo_documents d WHERE d.work_order_id = o.id) AND NOT EXISTS (SELECT 1 FROM wo_trench_rows t WHERE t.work_order_id = o.id)
+        AND NOT EXISTS (SELECT 1 FROM wo_versions v WHERE v.work_order_id = o.id) ORDER BY o.id DESC LIMIT 1")->fetchColumn();
+}
+check($wo > 0, "G1-0 a test order with no document / trench row (#{$wo})");
+$uid = (int)$pdo->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+@mkdir($upDir . DIRECTORY_SEPARATOR . 'wo_' . $wo, 0700, true);
+file_put_contents($upDir . DIRECTORY_SEPARATOR . 'wo_' . $wo . DIRECTORY_SEPARATOR . 'r2_sketch.pdf', "%PDF-1.4\n% section cut (the reader is injected)\n");
+
+// round 1: the 46-page bundle read before batch 31 — the scanned sketch page's two OCR readings GLUED (no separator,
+// no table block): 25.5AS / 25.7AS read by both engines = 111.4 m of asphalt (the printed table says 60.2)
+$oldText = "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\nأرضاه\n25.5AS\n2.5AS\n25.7AS\n4.5AS\n2.0AS\n3.0NG\n1.0NG\n25.5AS 25.7AS\n";
+// batch 31 reader on the section's own file: the second engine after its line, the table printed under the sketch
+$newText = "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\nأرضاه\n25.5AS\n2.5AS\n25.7AS\n4.5AS\n2.0AS\n3.0NG\n1.0NG\n"
+    . OcrService::OCR_ENGINE_SEPARATOR . "\n25.5AS 25.7AS\n" . OcrService::SCANNED_TABLE_HEADER
+    . "\nABEXC|pull|9.5|ok\nABEXC|tiles|3|ok\nABEXC|earth|4|ok\nABEXC|asphalt|60.2|ok\n";
+$asOf = static function (string $text): float {
+    $s = 0.0;
+    foreach (OcrService::sketchItems(OcrService::sketchPagesText($text)) as $it) {
+        if (preg_match('/^AS:\s*(\d+(?:\.\d+)?)m$/', (string)($it['context'] ?? ''), $m) === 1) {
+            $s += (float)$m[1];
+        }
+    }
+    return round($s, 2);
+};
+check(abs($asOf($oldText) - 111.4) < 0.01, 'G1-1 the old glued reading counts AS twice (111.4)');
+check(abs($asOf($newText) - 60.2) < 0.01, 'G1-2 the batch-31 reading counts each AS mark once (60.2)');
+
+$pdo->beginTransaction();
+try {
+    $ins = $pdo->prepare('INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, parse_summary,
+        page_range, parent_doc_id, page_from, page_to, kind_confidence, kind_why, uploaded_by) VALUES (:wo, :t, :n, :s, :m, 10, :ps, :sum, :pr, :par, :pf, :pt, :kc, :kw, :u)');
+    $ins->execute([':wo' => $wo, ':t' => 'other', ':n' => '262003121.pdf', ':s' => 'r2_bundle.pdf', ':m' => 'application/pdf', ':ps' => 'split',
+        ':sum' => 'حزمة اتقسمت لـ 25 أقسام', ':pr' => null, ':par' => null, ':pf' => null, ':pt' => null, ':kc' => null, ':kw' => null, ':u' => $uid]);
+    $bundle = (int)$pdo->lastInsertId();
+    $ins->execute([':wo' => $wo, ':t' => 'sketch', ':n' => '262003121 ص6.pdf', ':s' => 'r2_sketch.pdf', ':m' => 'application/pdf', ':ps' => 'ocr_done',
+        ':sum' => 'قسم من الحزمة (ص6)', ':pr' => 'ص6 الكروكي', ':par' => $bundle, ':pf' => 6, ':pt' => 6, ':kc' => 0.9, ':kw' => 'رموز كروكي', ':u' => $uid]);
+    $sec = (int)$pdo->lastInsertId();
+    $ocr->saveSectionText($wo, $sec, 'scanned-winrt-ar+tesseract', $oldText, 84);
+    $secRow = $docRepo->findById($wo, $sec);
+    check(OcrService::sketchReadingStale($secRow, $ocr->latestForDocument($wo, $sec)), 'G1-3 the section\'s bundle slice (scanned, no table, glued) is stale');
+    check(!OcrService::sketchReadingStale($secRow, ['engine' => 'manual-verified', 'extracted_text' => $oldText]), 'G1-3b a reading verified by hand is never stale');
+    check(!OcrService::sketchReadingStale(['parent_doc_id' => null, 'doc_type' => 'sketch'] + $secRow, $ocr->latestForDocument($wo, $sec)), 'G1-3c an uploaded sketch (not a section) is not re-read');
+
+    // round 1 rows: the old reading's auto rows, tagged with the bundle (now split) — AS 111.4, NG 4 — and one auto T row
+    // the employee edited on the frame (kept)
+    $row = $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes, created_at)
+        VALUES (:wo, :l, :s, 0, 0, :len, 0, 0, 0, '', :n, '2026-12-10 23:45:00')");
+    $row->execute([':wo' => $wo, ':l' => 'إسفلتي رئيسي / فرعي', ':s' => 'عاديه', ':len' => 111.4, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) — قديم ' . TrenchCalcEngine::sourceTag($bundle, 1, 'AS')]);
+    $oldAs = (int)$pdo->lastInsertId();
+    $row->execute([':wo' => $wo, ':l' => 'ترابي', ':s' => 'باستخدام نواتج الحفريه', ':len' => 4.0, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (NG) — قديم ' . TrenchCalcEngine::sourceTag($bundle, 2, 'NG')]);
+    $oldNg = (int)$pdo->lastInsertId();
+    $row->execute([':wo' => $wo, ':l' => 'بلاط', ':s' => 'باستخدام نواتج الحفريه', ':len' => 5.0, ':n' => TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (T) — قديم ' . TrenchCalcEngine::sourceTag($bundle, 3, 'T')]);
+    $editedT = (int)$pdo->lastInsertId();
+    $audit->log($wo, TrenchCalcEngine::EDIT_AUDIT_EVENT, $uid, 'admin', null, ['rows' => [(string)$editedT => ['length_m' => 5.0]]], 'تعديل الموظف (اختبار)');
+
+    // the re-read (injected reader = the batch-31 extract_pdf.py output of the section's file)
+    $calls = 0;
+    $reader = static function (array $doc, string $path) use (&$calls, $newText): array {
+        $calls++;
+        return ['engine' => 'scanned-winrt-ar+tesseract', 'text' => $newText, 'confidence' => 84, 'warning' => ''];
+    };
+    $archBefore = (int)$pdo->query("SELECT COUNT(*) FROM wo_ocr_results_archive WHERE work_order_id = {$wo}")->fetchColumn();
+    $done = $ocr->rereadStaleSketchSections($wo, $docRepo, null, $uid, 'admin', $reader);
+    check($done === [$sec] && $calls === 1, 'G1-4 the stale sketch section (only it) is read again from its own file');
+    $fresh = $ocr->latestForDocument($wo, $sec);
+    check(str_contains((string)$fresh['extracted_text'], OcrService::SCANNED_TABLE_HEADER) && str_contains((string)$fresh['extracted_text'], OcrService::OCR_ENGINE_SEPARATOR),
+        'G1-5 the new reading carries the table block and the engine line');
+    check((int)$pdo->query("SELECT COUNT(*) FROM wo_ocr_results_archive WHERE work_order_id = {$wo}")->fetchColumn() === $archBefore + 1,
+        'G1-6 the old reading is archived (wo_ocr_results_archive), never deleted');
+    check(str_contains((string)$docRepo->findById($wo, $sec)['parse_summary'], OcrService::SECTION_REREAD_NOTE)
+        && (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_id = {$wo} AND event_type = '" . OcrService::SECTION_REREAD_EVENT . "'")->fetchColumn() === 1,
+        'G1-7 the section is noted «اتقرا تاني من ملف القسم» + one audit event');
+    check($ocr->rereadStaleSketchSections($wo, $docRepo, null, $uid, 'admin', $reader) === [] && $calls === 1, 'G1-8 a second run reads nothing again (no loop)');
+    $table = OcrService::scannedLengthTable((string)$fresh['extracted_text']);
+    check($table !== null && abs($asOf((string)$fresh['extracted_text']) - 60.2) < 0.01, 'G1-9 the new reading: AS once (60.2) and its table is read');
+
+    $plan = $trench->autoRowsToReplace($wo, $sec, (string)$fresh['created_at']);
+    sort($plan['replace']);
+    check($plan['replace'] === [$oldAs, $oldNg] && $plan['blocked'] === null && $plan['kept_surfaces'] === ['T'],
+        'G1-10 the plan: the two untouched auto rows are replaced, the edited T row is kept');
+
+    // the build (as «جهّز المقايسة» inside its preview): the auto rows replaced from the new reading
+    $res = $prep->buildBoq($wo, $uid, 'admin', 0);
+    $rows = [];
+    foreach ($trench->listTrenchRows($wo) as $r) {
+        $rows[(int)$r['id']] = $r;
+    }
+    $bySurf = [];
+    foreach ($rows as $r) {
+        if (preg_match('/\((AS|NG|T)\)/', (string)$r['notes'], $m) === 1) {
+            $bySurf[$m[1]][] = round((float)$r['length_m'], 2);
+        }
+    }
+    check(!isset($rows[$oldAs]) && !isset($rows[$oldNg]) && (int)$res['trench_replaced'] === 2, 'G1-11 the old AS 111.4 / NG 4 auto rows left the table (2 replaced)');
+    check((int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows_archive WHERE work_order_id = {$wo} AND original_id IN ({$oldAs}, {$oldNg}) AND reason LIKE '%الدفعة 32%'")->fetchColumn() === 2,
+        'G1-12 both are archived (wo_trench_rows_archive, reason «الدفعة 32»), never a hard delete');
+    check(($bySurf['AS'] ?? []) === [60.2], 'G1-13 asphalt = 60.2 once (the table base), not 111.4');
+    check(($bySurf['NG'] ?? []) === [4.0], 'G1-14 earth = 4 from the new reading');
+    check(isset($rows[$editedT]) && (float)$rows[$editedT]['length_m'] === 5.0 && ($bySurf['T'] ?? []) === [5.0],
+        'G1-15 the edited T row stays as it is and no new T row is added (never the same length twice)');
+    $newAs = array_values(array_filter($rows, static fn(array $r): bool => str_contains((string)$r['notes'], '(AS)')))[0];
+    check(str_contains((string)$newAs['notes'], TrenchCalcEngine::sourceTag($sec, 1, 'AS')) || str_contains((string)$newAs['notes'], '[sketch:doc' . $sec . '#'),
+        'G1-16 the new rows are tagged with the sketch section');
+    $notes = (array)$res['preview_notes'];
+    check(count($notes) === 1 && str_contains($notes[0], TrenchCalcEngine::KEPT_EDITED_LABEL) && str_contains($notes[0], 'T'),
+        'G1-17 the preview lists the kept row «اتعدّل يدوي، ما اتغيرش»');
+    $res2 = $prep->buildBoq($wo, $uid, 'admin', 0);
+    check((int)$res2['trench_replaced'] === 0 && count($trench->listTrenchRows($wo)) === count($rows), 'G1-18 a second build changes no trench row');
+
+    // a row typed by hand: the system never replaces anything on its own (the choice screen of «انقل للحفر» decides)
+    $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes, created_at)
+        VALUES (:wo, 'ترابي', 'عاديه', 1, 0, 7, 0, 0, 0, '', 'إدخال يدوي', '2026-12-10 23:00:00')")->execute([':wo' => $wo]);
+    check($trench->autoRowsToReplace($wo, $sec, '2026-12-31 00:00:00')['blocked'] === 'manual_row', 'G1-19 a row typed by hand blocks the automatic replacement');
+} finally {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack(); // the test leaves the database as it was
+    }
+    @unlink($upDir . DIRECTORY_SEPARATOR . 'wo_' . $wo . DIRECTORY_SEPARATOR . 'r2_sketch.pdf');
+    @rmdir($upDir . DIRECTORY_SEPARATOR . 'wo_' . $wo);
+    @rmdir($upDir);
+}
+
+echo "exit_round2: {$passed} PASS\n";

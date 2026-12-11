@@ -82,6 +82,88 @@ final class OcrService
         return $this->saveResult($workOrderId, $docId, $engine, $text, $confidence);
     }
 
+    /** Batch 32 (G1): the note a sketch section's parse_summary gets once it was read again from its own cut file. */
+    public const SECTION_REREAD_NOTE = 'اتقرا تاني من ملف القسم';
+
+    /** Batch 32 (G1): the audit event of that re-read (before = the old reading's engine, after = the new one). */
+    public const SECTION_REREAD_EVENT = 'ocr.section_reread';
+
+    /**
+     * Batch 32 (G1, exit test round 2 on 262003121): a sketch SECTION whose reading is a slice of a bundle read before
+     * batch 31 — a scanned page («(OCR:» in its header) with neither the table block of scripts/asbuilt_table.py
+     * (SCANNED_TABLE_HEADER, reader D) nor the line between the two OCR engines (OCR_ENGINE_SEPARATOR): its labels read by
+     * both engines are summed twice (111.4 m asphalt for 60.2) and its printed table never counts. Never stale: a document
+     * that is not a sketch section, a reading the employee verified by hand (manual-verified), a section already read
+     * again from its file (SECTION_REREAD_NOTE — no loop when the machine cannot give the block), a vector page.
+     *
+     * @param array<string, mixed> $doc wo_documents row
+     * @param array<string, mixed>|null $reading its newest reading (latestForDocument)
+     */
+    public static function sketchReadingStale(array $doc, ?array $reading): bool
+    {
+        if (($doc['parent_doc_id'] ?? null) === null || (string)($doc['doc_type'] ?? '') !== 'sketch' || !empty($doc['deleted_at'])
+            || str_contains((string)($doc['parse_summary'] ?? ''), self::SECTION_REREAD_NOTE) || $reading === null
+            || str_starts_with((string)($reading['engine'] ?? ''), 'manual-verified')) {
+            return false;
+        }
+        $text = (string)($reading['extracted_text'] ?? '');
+        if (str_contains($text, self::SCANNED_TABLE_HEADER) || str_contains($text, self::OCR_ENGINE_SEPARATOR)) {
+            return false;
+        }
+        return preg_match('/^--- PAGE \d+ \(OCR:/m', $text) === 1;
+    }
+
+    /**
+     * Batch 32 (G1): reads again, from its own cut PDF, every sketch section of the order whose reading is stale
+     * (sketchReadingStale) — readDocument (scripts/extract_pdf.py: OCR of each engine apart + the D table block), saved the
+     * normal way (the old reading archived first, saveResult), the section's parse_summary noted (SECTION_REREAD_NOTE) and
+     * one audit event. Only a reading with text replaces the old one (no Python / no text: the old reading stays and the
+     * next run tries again). Called after «أعد التقسيم», after «حدّد النوع» → كروكي and by every preparation
+     * (BoqPreparationService::parsePendingDocuments). Never a bundle, never a reading verified by hand.
+     *
+     * @param list<int>|null $onlyDocIds the sections to look at (null = every sketch section of the order)
+     * @param (\Closure(array<string, mixed>, string): array{engine:string, text:string, confidence:int, warning?:string})|null $reader
+     *        the reader (tests only); default readDocument
+     * @return list<int> the sections read again
+     */
+    public function rereadStaleSketchSections(int $workOrderId, DocumentRepository $docRepo, ?array $onlyDocIds = null, ?int $userId = null,
+        string $actorRole = 'system', ?\Closure $reader = null): array
+    {
+        if (!DocumentRepository::splitReady($this->pdo)) {
+            return [];
+        }
+        $st = $this->pdo->prepare("SELECT * FROM wo_documents WHERE work_order_id = :wo AND deleted_at IS NULL AND parent_doc_id IS NOT NULL AND doc_type = 'sketch' ORDER BY id");
+        $st->execute([':wo' => $workOrderId]);
+        $done = [];
+        foreach ($st->fetchAll() as $doc) {
+            $docId = (int)$doc['id'];
+            if ($onlyDocIds !== null && !in_array($docId, $onlyDocIds, true)) {
+                continue;
+            }
+            $old = $this->latestForDocument($workOrderId, $docId);
+            $path = $docRepo->getFilePath($doc);
+            if (!self::sketchReadingStale($doc, $old) || !is_file($path)) {
+                continue;
+            }
+            $read = $reader !== null ? $reader($doc, $path) : $this->readDocument($doc, $path);
+            if (trim((string)($read['text'] ?? '')) === '') {
+                continue;
+            }
+            $this->saveResult($workOrderId, $docId, (string)$read['engine'], (string)$read['text'], (int)$read['confidence']);
+            $summary = trim((string)($doc['parse_summary'] ?? ''));
+            $this->pdo->prepare('UPDATE wo_documents SET parse_summary = :ps WHERE id = :id AND work_order_id = :wo')
+                ->execute([':ps' => ($summary !== '' ? $summary . ' — ' : '') . self::SECTION_REREAD_NOTE, ':id' => $docId, ':wo' => $workOrderId]);
+            $text = (string)$read['text'];
+            (new AuditLogger($this->pdo))->log($workOrderId, self::SECTION_REREAD_EVENT, $userId, $actorRole,
+                ['document_id' => $docId, 'engine' => (string)($old['engine'] ?? '')],
+                ['document_id' => $docId, 'engine' => (string)$read['engine'], 'table_block' => str_contains($text, self::SCANNED_TABLE_HEADER),
+                    'engine_separator' => str_contains($text, self::OCR_ENGINE_SEPARATOR)],
+                'قسم الكروكي «' . (string)$doc['original_name'] . '» اتقرا تاني من ملفه (قارئ الدفعة 31: الجدول + كل محرك لوحده)');
+            $done[] = $docId;
+        }
+        return $done;
+    }
+
     /**
      * Quick read-only PDF entity peek before creating a work order (used by /orders/intake).
      *

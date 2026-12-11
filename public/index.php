@@ -391,7 +391,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     // an order whose BOQ has no line says why, with the tab that fixes it (BoqPreparationService::whyEmpty; [] otherwise)
     $whyEmptyOf = static fn(bool $noop): array => $noop && in_array($actionKey, BoqPreparationService::WHY_EMPTY_ACTIONS, true)
         ? $prepService->whyEmpty($orderId) : [];
-    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
+    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null, array $notes = []) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
         $renderPage('orders/change_preview', [
             'pageTitle'   => 'معاينة قبل التنفيذ',
             'order'       => $woRepo->findById($orderId),
@@ -405,6 +405,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
             'back'        => $back,
             'error'       => $error,
             'whyEmpty'    => $whyEmpty ?? $whyEmptyOf($tok === null),
+            'previewNotes' => $notes, // batch 32 (G1): rows the run leaves as they are («اتعدّل يدوي، ما اتغيرش»)
         ], 'orders');
         exit;
     };
@@ -434,7 +435,8 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
                     'by_code' => array_slice($pv['diff']['by_code'], 0, 20), 'totals' => $pv['diff']['totals']]], JSON_UNESCAPED_UNICODE);
             exit;
         }
-        $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null, $whyEmpty);
+        $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null, $whyEmpty,
+            is_array($pv['result'] ?? null) ? array_map('strval', (array)($pv['result']['preview_notes'] ?? [])) : []);
     }
     try {
         $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
@@ -1777,6 +1779,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     }
     if (!empty($res['trench_duplicates_skipped'])) {
         $metaSuffix .= ' · تم تجاهل ' . (int)$res['trench_duplicates_skipped'] . ' صف حفرية مكرر من نفس الكروكي';
+    }
+    if (!empty($res['trench_replaced'])) { // batch 32 (G1): the old auto rows archived for the sketch section's new reading
+        $metaSuffix .= ' · اتأرشف ' . (int)$res['trench_replaced'] . ' صف حفر آلي من قراءة قديمة للكروكي واتبدل بقراءته الجديدة'
+            . (!empty($res['trench_kept_edited']) ? ' (ما اتغيرش: ' . implode('، ', (array)$res['trench_kept_edited']) . ')' : '');
     }
     if (!empty($res['smart_skipped_rejected'])) {
         $metaSuffix .= ' · ما رجعتش بنود شلتها قبل كده: ' . implode('، ', $res['smart_skipped_rejected']);

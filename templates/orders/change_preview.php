@@ -22,7 +22,9 @@ use MiPro\Security;
  * @var string|null $error
  * @var list<array{text:string, link:string, link_label:string, tech:string}> $whyEmpty batch 30 «ليه مفيش بنود»
  *      (BoqPreparationService::whyEmpty, computed by the route — [] = no card)
+ * @var list<string> $previewNotes batch 32 (G1): rows the run leaves as they are («اتعدّل يدوي، ما اتغيرش»), [] = none
  */
+$previewNotes = isset($previewNotes) && is_array($previewNotes) ? $previewNotes : [];
 $fmt = static fn(float $v): string => number_format($v, 2);
 $fmtQ = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ','), '0'), '.');
 $sign = static fn(float $v): string => ($v > 0 ? '+' : '') . number_format($v, 2);
@@ -147,7 +149,7 @@ $renderCodes = static function (array $byCode) use ($kindLabel, $fmt, $fmtQ, $si
 
 <?php
 $tr = $diff['trench'];
-$hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !== [] || $diff['header'] !== [] || $diff['other'] !== [] || ($diff['boxes'] ?? []) !== [];
+$hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !== [] || $diff['header'] !== [] || $diff['other'] !== [] || ($diff['boxes'] ?? []) !== [] || $previewNotes !== [];
 ?>
 <?php if ($hasOther): ?>
 <section class="card">
@@ -162,6 +164,14 @@ $hasOther = $tr['changed_any'] || $diff['counts'] !== [] || $diff['answers'] !==
                     <?php endforeach; ?>
                 </ul>
             <?php endif; ?>
+        <?php endif; ?>
+        <?php if ($previewNotes !== []): ?>
+            <p data-preview-kept><strong>صفوف ما اتغيرتش:</strong></p>
+            <ul data-preview-kept-list>
+                <?php foreach ($previewNotes as $note): ?>
+                    <li><?= Security::e($note) ?></li>
+                <?php endforeach; ?>
+            </ul>
         <?php endif; ?>
         <?php if ($diff['counts'] !== []): ?>
             <p><strong>أعداد الكروكي:</strong>
