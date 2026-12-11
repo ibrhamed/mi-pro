@@ -16,7 +16,8 @@ $engineStages = $engineStages ?? [];
 ?>
 <section class="card hub-card" id="hub-engine-stages" data-hub-engine-stages="<?= count($engineStages) ?>">
     <div class="card-header"><h2 class="card-title">محرك الإغلاق: مراحل المتابعة والإغلاق (القائد × المحرك)</h2></div>
-    <p class="hub-note hub-note-warn" data-engine-stages-source>مرجع سجل HORUS — ملف المالك v3، قراءة بس. <strong>مش متربط</strong> بحالات أولاب ولا بموانع الاعتماد ولا بعدّادات «عملي اليوم» — مفيش جدول ربط رسمي بين المجموعتين لسه.</p>
+    <?php // batch 35 review (owner's rule «اخفي الباك إند عن المستخدم»): «HORUS» and the v3 file name only for canSeeTech ?>
+    <p class="hub-note hub-note-warn" data-engine-stages-source><?= Helpers::canSeeTech() ? 'مرجع سجل HORUS — ملف المالك v3، قراءة بس.' : 'مرجع ملف المالك — قراءة بس.' ?> <strong>مش متربط</strong> بحالات أولاب ولا بموانع الاعتماد ولا بعدّادات «عملي اليوم» — مفيش جدول ربط رسمي بين المجموعتين لسه.</p>
     <div class="table-wrap"><table class="table table-compact">
         <thead><tr><th>#</th><th>مرحلة المحرك</th><th>القائد</th><th>أوامر في ملف المالك</th></tr></thead>
         <tbody>
@@ -25,5 +26,5 @@ $engineStages = $engineStages ?? [];
         <?php endforeach; ?>
         </tbody>
     </table></div>
-    <?= Helpers::techDetails(['المصدر' => [ContractsHubRepository::OWNER_SOURCE, ContractsHubRepository::OWNER_REGISTERS_FILE]]) ?>
+    <?= Helpers::techDetails(['السجل' => 'HORUS (مراحل المتابعة والإغلاق)', 'المصدر' => [ContractsHubRepository::OWNER_SOURCE, ContractsHubRepository::OWNER_REGISTERS_FILE]]) ?>
 </section>
