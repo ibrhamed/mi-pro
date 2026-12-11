@@ -96,6 +96,9 @@ $asOf = static function (string $text): float {
 };
 check(abs($asOf($oldText) - 111.4) < 0.01, 'G1-1 the old glued reading counts AS twice (111.4)');
 check(abs($asOf($newText) - 60.2) < 0.01, 'G1-2 the batch-31 reading counts each AS mark once (60.2)');
+// L-15 (owner decision D-016 item 4, docs/CONFLICTS_LEDGER.md L-15): step 211 carries the official form 155 text (K:67)
+$l15 = array_column(\MiPro\SubmissionPackDataBuilder::form155Steps(), 'label', 'code');
+check(($l15['211'] ?? '') === 'فحص المعدات بالموقع', 'L15-1 form 155 step 211 = «فحص المعدات بالموقع» (D-016 item 4)');
 
 $pdo->beginTransaction();
 try {

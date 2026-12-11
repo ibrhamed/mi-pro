@@ -19,7 +19,9 @@ final class SubmissionPackDataBuilder
     {
         return [
             ['code' => '205', 'label' => 'الانتهاء من تركيب المحطة / المحول / الكابلات', 'note' => ''],
-            ['code' => '211', 'label' => 'فحص المعدات واختبارات العزل والضغط العالي بالموقع', 'note' => ''],
+            // L-15 (batch 32): the official form 155 text (K:67), owner decision D-016 item 4 (2026-10-06, INB:377) — one SEC
+            // step (assets / equipment check under the same code); «واختبارات العزل والضغط العالي» had no source
+            ['code' => '211', 'label' => 'فحص المعدات بالموقع', 'note' => ''],
             ['code' => '213', 'label' => 'ربط كابلات المشترك / التغذية', 'note' => ''],
             ['code' => '203', 'label' => 'تمتير الحفرية ومطابقتها مع الكروكي (As-Built)', 'note' => $totalTrenchLen > 0 ? ("إجمالي الحفر: {$totalTrenchLen} م") : ''],
             ['code' => '190', 'label' => 'انتهاء التركيبات وإيصال الخدمة الكهربائية', 'note' => ''],
