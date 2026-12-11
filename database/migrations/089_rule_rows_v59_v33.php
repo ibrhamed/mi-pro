@@ -6,7 +6,8 @@ declare(strict_types=1);
  * V-59 (L-21, 030cf64b): the formula of the row still read «مستني قرار المالك» while the code (info, weight 0, annex tile)
  * and the registry carry the L-21 text. V-33 (batch 32 G2, docs/design_b32_exit_round2_gaps_2026-12-11.md): a SAP
  * disbursement is no longer a «missing before 155» document (board item 5 / D-02B information only). Title / formula /
- * severity / source_ref copied from the registry; a new rule_versions row for each (INSERT IGNORE on uq_rule_ver), the rule
+ * severity / source_ref copied from the registry; a new rule_versions row for each (a plain INSERT as 088: a version already there fails on uq_rule_ver and rolls
+ * everything back — review LOW-1), the rule
  * kept and active. No order data, no money (the readiness change is the code's, recomputed by recalc_all).
  * Gates (else rolled back, exit 4): every order's totals unchanged; no BOQ line changes; only the two rules change.
  *
@@ -89,7 +90,7 @@ try {
         $pdo->prepare('UPDATE rules SET title = :t, formula = :f, severity = :s, source_ref = :sref, current_version = :v, updated_by = :u WHERE rule_id = :rid')
             ->execute([':t' => $want['title'], ':f' => $want['formula'], ':s' => $want['severity'], ':sref' => $want['source_ref'], ':v' => $ver,
                 ':u' => $adminId ?: null, ':rid' => $rid]);
-        $pdo->prepare('INSERT IGNORE INTO rule_versions (rule_id, version_no, formula, tolerance, severity, source_ref, change_note, changed_by)
+        $pdo->prepare('INSERT INTO rule_versions (rule_id, version_no, formula, tolerance, severity, source_ref, change_note, changed_by)
             VALUES (:rid, :v, :f, :tol, :s, :sref, :note, :u)')
             ->execute([':rid' => $rid, ':v' => $ver, ':f' => $want['formula'], ':tol' => $row['tolerance'], ':s' => $want['severity'],
                 ':sref' => $want['source_ref'], ':note' => mb_substr($note . ' ' . M089_TAG, 0, 500), ':u' => $adminId ?: null]);

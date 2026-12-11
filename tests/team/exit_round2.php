@@ -106,6 +106,9 @@ foreach (['088_warehouse_recon_rule_titles.php', '089_rule_rows_v59_v33.php'] as
     check($m3Set !== false && $m3Set > (int)strpos($m3, 'Database::connect(') && $m3Set < (int)strpos($m3, 'GROUP_CONCAT('),
         "M3-1 {$m3File}: SET SESSION group_concat_max_len after connect, before its first GROUP_CONCAT signature");
 }
+// review LOW-1: 089 writes its rule version with a plain INSERT, as 088 (a version already there is an error, never skipped)
+$l1 = str_replace("\r\n", "\n", (string)file_get_contents($root . '/database/migrations/089_rule_rows_v59_v33.php'));
+check(!str_contains($l1, 'INSERT IGNORE') && str_contains($l1, "INSERT INTO rule_versions"), 'LOW1-1 089: plain INSERT INTO rule_versions (no INSERT IGNORE), as 088');
 
 $pdo->beginTransaction();
 try {
