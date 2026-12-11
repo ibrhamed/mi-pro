@@ -180,7 +180,7 @@ $only = $onlyD09[0];
 $exq = array_column($dash->getExceptionQueue(50), null, 'id');
 $crit = array_column($dash->getDailyBriefData()['critical_orders'], null, 'id');
 $woRepo = new \MiPro\WorkOrderRepository($pdo);
-$errDirect = static fn(int $id): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = {$id} AND severity = 'error' AND rule_code <> 'D-09'")->fetchColumn();
+$errDirect = static fn(int $id): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings w JOIN work_orders wo ON wo.id = w.work_order_id WHERE w.work_order_id = {$id} AND " . DashboardRepository::blockingErrorSql('w', 'wo'))->fetchColumn();
 $alertIds = [];
 for ($pg = 1; $pg < 200; $pg++) {
     $alerts = $woRepo->listPaginated('', '', $pg, 200, '', 'alerts');
@@ -198,5 +198,53 @@ check((!isset($exq[$only]) || (int)$exq[$only]['err_count'] === 0) && array_filt
 check(in_array($only, $alertIds, true) === $overdue($only)
     && array_filter($alertIds, static fn(int $id): bool => $errDirect($id) === 0 && !$overdue($id)) === [],
     'T4-2 فلتر «التنبيهات» في قايمة الأوامر (' . count($alertIds) . '): أمر خطأه الوحيد D-09 (#' . $only . ') بيظهر بس لو متأخر');
+
+// ---- T5 the coordinator's rule (2026-12-11): ONE definition of a blocking error — the /today cards and every list /
+// counter give the same number (no D-09: it is its lines; no D-03 «مستني المستندات» on an order with no document)
+$hasDocs = static fn(int $id): bool => (bool)$pdo->query("SELECT 1 FROM wo_documents WHERE work_order_id = {$id} AND deleted_at IS NULL LIMIT 1")->fetchColumn();
+$cardErr = []; // the card definition, computed here in PHP from the rows
+foreach ($pdo->query("SELECT w.work_order_id, w.rule_code FROM wo_warnings w JOIN work_orders wo ON wo.id = w.work_order_id WHERE w.severity = 'error' AND wo.deleted_at IS NULL AND " . \MiPro\WorkOrderRepository::boqScopeSql('wo')) as $r) {
+    $id = (int)$r['work_order_id'];
+    if (in_array((string)$r['rule_code'], RulesEngine::COUNTED_AS_LINES_RULES, true) || ((string)$r['rule_code'] === RulesEngine::AWAITING_DOCS_RULE && !$hasDocs($id))) {
+        continue;
+    }
+    $cardErr[$id] = ($cardErr[$id] ?? 0) + 1;
+}
+$d03Only = array_map('intval', $pdo->query("SELECT DISTINCT w.work_order_id FROM wo_warnings w WHERE w.severity = 'error' AND w.rule_code = '" . RulesEngine::AWAITING_DOCS_RULE . "'
+    AND NOT EXISTS (SELECT 1 FROM wo_documents d WHERE d.work_order_id = w.work_order_id AND d.deleted_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM wo_warnings x WHERE x.work_order_id = w.work_order_id AND x.severity = 'error' AND x.rule_code NOT IN ('D-03', 'D-09'))")->fetchAll(PDO::FETCH_COLUMN));
+check($dash->getPortfolioSummary()['blocking_errors'] === array_sum($cardErr),
+    'T5-1 «الأخطاء الحرجة المفتوحة» = ' . array_sum($cardErr) . ' (من غير D-09 ومن غير «مستني المستندات»؛ فيه ' . count($d03Only) . ' أمر خطأهم الوحيد D-03 من غير مستند)');
+$exq = $dash->getExceptionQueue(50);
+$crit = $dash->getDailyBriefData()['critical_orders'];
+$radar = $dash->blockerSourceCounts(array_map(static fn(array $r): int => (int)$r['id'], array_merge($exq, $crit)));
+$off = array_merge(
+    array_filter($exq, static fn(array $r): bool => (int)$r['err_count'] !== ($cardErr[(int)$r['id']] ?? 0) || (int)$r['err_count'] !== (int)$radar[(int)$r['id']]['rule_errors']),
+    array_filter($crit, static fn(array $r): bool => (int)$r['err_cnt'] !== ($cardErr[(int)$r['id']] ?? 0) || (int)$r['err_cnt'] !== (int)$radar[(int)$r['id']]['rule_errors']));
+check($off === [], 'T5-2 الاستثناءات (' . count($exq) . ') والحرجة (' . count($crit) . '): عدد أخطاء كل أمر = عدّ الكروت والرادار ' . json_encode(array_column($off, 'id')));
+$redIds = $inTone('red');
+$redExpected = array_values(array_intersect(array_map('intval', $pdo->query('SELECT wo.id FROM work_orders wo WHERE ' . DashboardRepository::needDecisionWhereSql('wo'))->fetchAll(PDO::FETCH_COLUMN)), array_keys($cardErr)));
+sort($redIds);
+sort($redExpected);
+$alertExpected = [];
+foreach ($pdo->query("SELECT wo.id FROM work_orders wo WHERE wo.deleted_at IS NULL AND " . \MiPro\WorkOrderRepository::boqScopeSql('wo')) as $r) {
+    if (isset($cardErr[(int)$r['id']]) || $overdue((int)$r['id'])) {
+        $alertExpected[] = (int)$r['id'];
+    }
+}
+$alertIds = [];
+for ($pg = 1; $pg < 200; $pg++) {
+    $alerts = $woRepo->listPaginated('', '', $pg, 200, '', 'alerts');
+    foreach ($alerts['items'] as $r) {
+        $alertIds[] = (int)$r['id'];
+    }
+    if (count($alertIds) >= (int)$alerts['total'] || $alerts['items'] === []) {
+        break;
+    }
+}
+sort($alertIds);
+sort($alertExpected);
+check($redIds === $redExpected && $alertIds === $alertExpected && array_intersect($d03Only, $redIds) === [],
+    'T5-3 كارت «مانع حرج» (' . count($redIds) . ') وفلتر «التنبيهات» (' . count($alertIds) . ') = نفس التعريف، والأوامر اللي خطأها الوحيد «مستني المستندات» مش حمرا');
 
 echo "ALL PASS\n";
