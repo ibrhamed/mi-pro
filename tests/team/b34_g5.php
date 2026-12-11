@@ -9,6 +9,8 @@ declare(strict_types=1);
  * one question per row «كام كابل جهد منخفض في المقطع ده؟», answered in the excavation table (source = user). No default.
  *  G1 cableCountRule: holds on 252109352's table (35 = 34 + 1), silent on #21772 (214.2 vs 76.9), on an unread «داخل الحفر»,
  *     on an unread dug cell, on the MV table (no «داخل الحفر»)
+ *  G1b review HIGH 1: two sheets, sheet 1 S = L = 20, sheet 2 30 m of asphalt with its extension cells unread (or MV only)
+ *     → silent, its rows a question (no evidence = no number)
  *  G2 the rows: rule → 1 LV + the note (width 0.40 by lvWidth(1)); silent → 0 + the question, «عدد الكابلات للمقطع X:» kept
  *     first; an MV drawing → the MV question; a row with its own mark keeps the mark; the old path (rows already written,
  *     segment marks off) unchanged
@@ -68,6 +70,17 @@ $check($r352['holds'] === true && $r352['s'] === 35.0 && $r352['l'] === 35.0
     && $r21772['holds'] === false && $r21772['s'] === 214.2 && $r21772['l'] === 76.9 && $r21772['pull'] === 9.5 && str_contains($r21772['why'], 'أكتر من كابل')
     && $rTrench['holds'] === false && $rTrench['s'] === null && $rDug['holds'] === false && $rDug['s'] === null && $rMv['holds'] === false && $rMv['s'] === null,
     'G1 R-G5: 252109352 S 35 = L 34 + 1 → holds; #21772 S 214.2 ≠ L 76.9 (with the pull 9.5) → silent; an unread «داخل الحفر», an unread dug cell, the MV table → silent (' . json_encode([$r352, $r21772['why'], $rTrench['why'], $rMv['why']], JSON_UNESCAPED_UNICODE) . ')');
+
+// G1b — review HIGH 1 (two sheets; sheet 2 = dug cells with no LV «داخل الحفر»)
+$sh1 = "--- PAGE 8 (OCR:winrt-ar+tesseract) ---\n70 SQMM\n20.0AS\n{$H}\nABEXC|earth||blank\nABEXC|asphalt|20|ok\nABEXT|70|5|20|25|ok\n";
+$sh2 = "--- PAGE 9 (OCR:winrt-ar+tesseract) ---\n70 SQMM\n30.0AS\n{$H}\nABEXC|earth||blank\nABEXC|asphalt|30|ok\n";
+$sh2mv = "--- PAGE 9 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n30.0AS\n{$H}\nABEXC|earth||blank\nABEXC|asphalt|30|ok\nABEXT|500|5|30|35|ok\n";
+$g1b = [$rule($sh1), $rule($sh1 . $sh2), $rule($sh1 . $sh2mv)];
+$g1bRows = OcrService::trenchRowsFromOcr(['extracted_text' => $sh1 . $sh2, 'original_name' => 'L.T-262000004.pdf'], '802', 0, null, true)['rows'];
+$g1bAsked = array_filter($g1bRows, static fn(array $r): bool => (int)$r['lv_cables'] === 0 && str_contains((string)$r['notes'], OcrService::CABLE_QUESTION));
+$check($g1b[0]['holds'] === true && $g1b[1]['holds'] === false && $g1b[2]['holds'] === false && str_contains($g1b[1]['why'], 'ص9')
+    && $g1bRows !== [] && count($g1bAsked) === count($g1bRows),
+    'G1b review HIGH 1: sheet 1 alone (S 20 = L 20) → holds; + sheet 2 with 30 m asphalt and its extension unread / MV only → silent, every row a question, no lv = 1 (' . json_encode([$g1b[1]['why'], $g1b[2]['why'], count($g1bRows), count($g1bAsked)], JSON_UNESCAPED_UNICODE) . ')');
 
 // G2
 $rows = static function (string $t, string $type = '802', bool $marks = true, string $name = 'L.T-262000004.pdf'): array {

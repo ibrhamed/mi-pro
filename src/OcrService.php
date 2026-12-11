@@ -3058,7 +3058,9 @@ final class OcrService
      * Batch 34 (G5 §2, R-G5): the cable-count rule of a scanned extension table (scannedLengthTable): per table (one per
      * sketch page; a page that is a second copy of another is left out — `copies`) S = Σ «داخل الحفر» of the LV sizes
      * (SEGMENT_CABLE_SIZES), L = Σ «حفرية» cells — every dug surface, a column whose header was not read, and «سحب» (pull,
-     * coordinator 7-أ-1). The rule HOLDS when every table that states an LV size has S and L read and |S − L| ≤ 0.5 m:
+     * coordinator 7-أ-1). The rule HOLDS when every table that states an LV size has S and L read and |S − L| ≤ 0.5 m,
+     * and no table has dug cells without an LV «داخل الحفر» (its extension cells unread, or MV only: its rows have no
+     * evidence — review HIGH 1 of batch 34, design §6.2):
      * then every segment carries exactly one LV cable (each carries ≥ 1 and Σ length × count = Σ length). Silent (holds =
      * false) when a cell is not read, an LV size has no «داخل الحفر» (the MV table), or S ≠ L — never a default count.
      *
@@ -3093,6 +3095,11 @@ final class OcrService
                 $ts = ($ts ?? 0.0) + (float)$c['trench'];
             }
             if ($ts === null) {
+                // a sheet with dug cells but no LV «داخل الحفر» (extension unread / MV only): its rows have no evidence → silent
+                $dugCells = array_filter((array)($t['excavation'] ?? []), static fn(array $e): bool => ($e['status'] ?? '') !== 'blank');
+                if ($dugCells !== []) {
+                    return ['why' => 'جدول الحفر في ص' . (int)($t['page'] ?? 0) . ' فيه أطوال من غير خانة «داخل الحفر» لكابل جهد منخفض'] + $out;
+                }
                 continue;
             }
             $tl = 0.0;
