@@ -8,8 +8,9 @@ declare(strict_types=1);
  *  J2 the older checks still hold with '34': B31-R-M3 (ValidateSet prefix «'29', '30', '31'», 31's steps / gates), batch 33's
  *     steps and gates unchanged
  *  J3 the readiness gate ($checkReady of apply_batch.ps1 itself, through PowerShell, on fake readings): batch 34 = no move
- *     OK; a move on an order whose reading carries a scanned table = allowed and LISTED; any other move = FAIL; batch 33's
- *     rule unchanged
+ *     OK; a move = allowed and LISTED only as $readyExpected34 names it (id, exact before -> after — review MEDIUM 6; the
+ *     file's own list is an empty placeholder: any move fails, a scanned table alone allows nothing); another value, any
+ *     other order, or an expected move that did not happen = FAIL; batch 33's rule unchanged
  *  J4 (DB copy) the real $readReady / $readOthers on a mipro_test_* copy: 7 columns (the scanned-table flag last), batch 34's
  *     scope includes #172 with its status, totals «money-gate»
  * Usage: php tests/team/b34_gate.php   [MIPRO_DB_NAME=mipro_test_<x> for J4]
@@ -64,7 +65,14 @@ $readyBefore = @{ [long]1 = @{ score = 50; d02b = $true; sapOnly = $false; d18 =
 function After([int]$s1, [int]$s21772) { return @{ [long]1 = @{ score = $s1; d18 = $false }; [long]2 = @{ score = 40; d18 = $false }; [long]21772 = @{ score = $s21772; d18 = $false } } }
 $res = @()
 $Batch = '34'
-foreach ($c in @(@(50, 64), @(50, 59), @(60, 64), @(60, 70))) {
+$fileList = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$readyExpected34' }, $true)
+$readyExpected34 = & ([scriptblock]::Create($fileList.Right.Extent.Text))
+$res += "file:$($readyExpected34.Count)"
+foreach ($c in @(@(50, 64), @(50, 59), @(60, 64))) {   # the file's (empty) list: unchanged OK; #21772 (scanned table) 64->59 FAIL; #1 +10 FAIL
+    $r = & $checkReady (After $c[0] $c[1]); $res += "$($r.bad.Count)/$(@($r.named).Count)"
+}
+$readyExpected34 = @{ [long]21772 = @(64, 59) }   # a filled list: exactly 64->59 listed; 64->60 / no move / #1 moving = FAIL
+foreach ($c in @(@(50, 59), @(50, 60), @(50, 64), @(60, 59))) {
     $r = & $checkReady (After $c[0] $c[1]); $res += "$($r.bad.Count)/$(@($r.named).Count)"
 }
 $r = & $checkReady (After 50 59); $res += (@($r.named) -join '')
@@ -78,9 +86,10 @@ $out = [];
 exec('powershell -NoProfile -ExecutionPolicy Bypass -File ' . escapeshellarg($psFile) . ' 2>&1', $out);
 @unlink($psFile);
 $got = trim(implode('', $out));
-// unchanged = OK; #21772 (scanned table) 64→59 = allowed, listed; #1 (no scanned table) +10 = FAIL; both = FAIL (#1) + listed (#21772); batch 33 = FAIL
-$check(str_starts_with($got, '0/0|0/1|1/0|1/1|#21772 262003121 64->59 (its scanned sketch table') && str_ends_with($got, '|1/0'),
-    'J3 readiness gate (the real $checkReady): batch 34 unchanged = OK; a move on an order with a scanned sketch table = listed by name; any other move = FAIL; batch 33 unchanged (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
+// the file's list empty: unchanged OK, any move FAIL (the scanned table allows nothing); filled 21772 64->59: exact = listed,
+// 64->60 FAIL twice (not that value + the expected one not made), no move FAIL (expected), #1 +10 FAIL + #21772 listed; batch 33 = FAIL
+$check($got === 'file:0|0/0|1/0|1/0|0/1|2/0|1/0|1/1|#21772 262003121 64->59 (expected, measured)|1/0',
+    'J3 readiness gate (the real $checkReady, review MEDIUM 6): the file\'s expected list is an empty placeholder → batch 34 unchanged = OK, any move FAIL (a scanned table alone allows nothing); a filled list: only the exact before → after listed, another value / an expected move not made / any other order = FAIL; batch 33 unchanged (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
 
 // J4
 $db = (string)getenv('MIPRO_DB_NAME');
