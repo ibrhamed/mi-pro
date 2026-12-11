@@ -14256,7 +14256,7 @@ assertTrue($b31cAdd['added'] === 2 && count($b31cStored) === 2 && array_sum(arra
     'B31-C2b: a new reading without marks writes 0-cable rows; the card keeps the batch-30 line and adds «عدد الكابلات للمقطع 25.5AS / 2.5AS / 4.0NG» with the excavation table link, no code in the text (' . json_encode([$b31cAdd['added'], $b31cStored, $b31cWhy], JSON_UNESCAPED_UNICODE) . ')');
 $b31cClean();
 // C-3 (grep): no default anywhere on the new reading, no extension ÷ excavation; the old rule only where rows already written are re-derived
-$b31cOcr = (string)file_get_contents($root . '/src/OcrService.php');
+$b31cOcr = str_replace("\r\n", "\n", (string)file_get_contents($root . '/src/OcrService.php')); // a CRLF checkout (core.autocrlf, main / live) must not empty the function bodies below
 $b31cBody = static function (string $src, string $fn): string {
     $at = strpos($src, 'public static function ' . $fn . '(');
     $end = $at === false ? false : strpos($src, "\n    }\n", $at);
