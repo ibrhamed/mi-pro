@@ -55,8 +55,8 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:B35_AB, [r
 $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$checkReady' }, $true)
 $checkReady = [scriptblock]::Create($a.Right.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
 $readyBefore = @{ [long]1 = @{ score = 50; d02b = $true; sapOnly = $false; d18 = $false; wo = '1' }; [long]2 = @{ score = 40; d02b = $false; sapOnly = $false; d18 = $false; wo = '2' };
-    [long]21772 = @{ score = 64; d02b = $true; sapOnly = $false; d18 = $false; wo = '262003121' } }
-function After([int]$s1, [int]$s21772, [bool]$d18) { return @{ [long]1 = @{ score = $s1; d18 = $false }; [long]2 = @{ score = 40; d18 = $false }; [long]21772 = @{ score = $s21772; d18 = $d18 } } }
+    [long]21772 = @{ score = 64; d02b = $true; sapOnly = $false; d18 = $false; wo = '262003121' }; [long]16 = @{ score = 75; d02b = $false; sapOnly = $false; d18 = $false; wo = '252113059' } }
+function After([int]$s1, [int]$s21772, [bool]$d18, [int]$s16 = 75) { return @{ [long]1 = @{ score = $s1; d18 = $false }; [long]2 = @{ score = 40; d18 = $false }; [long]21772 = @{ score = $s21772; d18 = $d18 }; [long]16 = @{ score = $s16; d18 = $false } } }
 $res = @()
 $Batch = '35'
 foreach ($c in @(@(50, 64, $false), @(60, 64, $false), @(50, 54, $true), @(40, 64, $false))) {
@@ -64,6 +64,11 @@ foreach ($c in @(@(50, 64, $false), @(60, 64, $false), @(50, 54, $true), @(40, 6
 }
 $Batch = '33'; $r = & $checkReady (After 50 54 $true); $res += "$($r.bad.Count)/$(@($r.named).Count)"
 $Batch = '32'; $r = & $checkReady (After 60 64 $false); $res += "$($r.bad.Count)/$($r.plus10)"
+# batch 35's ONE named exception: #16 75->72 = OK (named); 75->70 and 75->76 = FAIL; #16 72 with another order moving = FAIL
+$Batch = '35'
+foreach ($c in @(@(50, 64, $false, 72), @(50, 64, $false, 70), @(50, 64, $false, 76), @(60, 64, $false, 72))) {
+    $r = & $checkReady (After $c[0] $c[1] $c[2] $c[3]); $res += "$($r.bad.Count)/$(@($r.named).Count)"
+}
 Write-Output ($res -join '|')
 PS;
 $psFile = tempnam(sys_get_temp_dir(), 'mipro_b35_gate_') . '.ps1';
@@ -74,8 +79,8 @@ exec('powershell -NoProfile -ExecutionPolicy Bypass -File ' . escapeshellarg($ps
 @unlink($psFile);
 // 35: unchanged = OK; #1 +10 = FAIL; #21772 64→54 with D-18 = FAIL (33's exception is 33's only); #1 −10 = FAIL;
 // 33 keeps its named exception; 32 keeps +10 on D-02B
-$check(trim(implode('', $out)) === '0/0|1/0|1/0|1/0|0/1|0/1',
-    'G2 readiness gate (the real $checkReady): batch 35 unchanged = OK, any move = FAIL (#21772 64→54 too); batch 33 exception and batch 32 rule unchanged (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
+$check(trim(implode('', $out)) === '0/0|1/0|1/0|1/0|0/1|0/1|0/1|1/0|1/0|1/1',
+    'G2 readiness gate (the real $checkReady): batch 35 unchanged = OK, any move = FAIL (#21772 64→54 too) except the ONE named #16 75→72; batch 33 exception and batch 32 rule unchanged (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
 
 // ---- G3 the batch 33 gate test still holds
 $o3 = [];

@@ -1081,7 +1081,13 @@ try {
             $a = $(if ($after.ContainsKey($id)) { $after[$id].score } else { $b.score })
             if ($a -eq $b.score) { continue }
             # @@BATCH-35: batch 35 moves no readiness (measured on a private copy, docs/reports/batch35_measure.md) - any move fails
-            if ($Batch -eq '35') { $bad += "#$id $($b.score)->$a (batch 35 moves no readiness)"; continue }
+            # ONE named exception (owner / coordinator decision 2026-12-12): #16 252113059 exactly 75 -> 72. The owner re-counted 7 lines on
+            # it from the UI at 00:38-00:39 (audit_events 2336-2354) after its last rules evaluation, so the stored readiness is stale;
+            # the BASE code (fb8ecf31 = live) gives the same 72 on a fresh copy of mi_pro (mipro_test_chk16) - not batch 35. Any other move = FAIL.
+            if ($Batch -eq '35') {
+                if ($id -eq 16 -and $b.wo -eq '252113059' -and $b.score -eq 75 -and $a -eq 72) { $named += "#16 75->72 (owner's UI re-count of 2026-12-12 00:38-00:39: stale stored readiness; the base code gives the same)"; continue }
+                $bad += "#$id $($b.score)->$a (batch 35 moves no readiness; #16 is allowed only 75->72)"; continue
+            }
             # @@BATCH-33: batch 33 moves no readiness (measured on a golden clone) - any move fails the gate, with ONE named
             # exception (coordinator decision 2026-12-11, option 1): #21772 262003121 exactly 64 -> 54 when D-18 «حدد نوع الشارع…»
             # is new on it. Its trench rows 680-682 were created on live at 15:05:36 by «نقل أطوال الكروكي» (audit 2322 / 2323),
