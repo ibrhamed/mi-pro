@@ -604,6 +604,9 @@ final class BoqPreparationService
                 continue;
             }
             $plan = $this->trenchCalc->autoRowsToReplace($workOrderId, $secId, (string)($ocrRow['created_at'] ?? ''));
+            if ($plan['already_moved']) {   // re-review M-1: the employee chose already (or it was replaced) — no line again
+                continue;
+            }
             if ($plan['blocked'] !== null && $plan['blocked'] !== 'already_new') {
                 return ['choice' => self::REREAD_CHOICE_NOTE] + $none;
             }

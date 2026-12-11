@@ -340,7 +340,25 @@ try {
     }
     ksort($got);
     check($got === ['AS' => [60.2], 'NG' => [4.0], 'T' => [3.0]], 'H1-9 … and brings the new reading: AS 60.2 / T 3 / NG 4 (' . json_encode($got) . ')');
+    // re-review M-1: once the employee chose, the «choose» line never comes back
+    check((string)$prep->buildBoq($wo, $uid, 'admin', 0)['trench_needs_choice'] === '', 'RM1-1 after «استبدال» a later «جهّز» asks nothing (trench_needs_choice empty)');
     $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+    // re-review M-1: «إضافة مسار جديد» keeps the old untagged rows (and a row typed by hand) — the reading WAS moved, so a
+    // later «جهّز» must not say «أطواله ما اتنقلتش» again
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $autoRow('إسفلتي رئيسي / فرعي', 111.4, TrenchCalcEngine::AUTO_NOTE_PREFIX);
+    $autoRow('ترابي', 4.0, TrenchCalcEngine::AUTO_NOTE_PREFIX);
+    $pdo->prepare("INSERT INTO wo_trench_rows (work_order_id, street_layer, soil_type, lv_cables, mv_cables, length_m, protected_width, use_paver, tile_width, tile_type, notes, created_at)
+        VALUES (:wo, 'ترابي', 'عاديه', 1, 0, 7, 0, 0, 0, '', 'إدخال يدوي', '2026-12-10 23:00:00')")->execute([':wo' => $wo]);
+    check((string)$prep->buildBoq($wo, $uid, 'admin', 0)['trench_needs_choice'] === BoqPreparationService::REREAD_CHOICE_NOTE, 'RM1-2 before the choice: the line is there');
+    $cr = $trench->addExtractedRows($wo, $moveRows, $sec, TrenchCalcEngine::MOVE_ADD_ROUTE, 'مسار الكروكي ص6', $uid, '262003121 ص6.pdf', 'اختبار');
+    $rb = $prep->buildBoq($wo, $uid, 'admin', 0);
+    check($cr['refused'] === null && (int)$cr['added'] === 3 && (string)$rb['trench_needs_choice'] === '' && (int)$rb['trench_replaced'] === 0
+        && !in_array(BoqPreparationService::REREAD_CHOICE_NOTE, (array)$rb['preview_notes'], true),
+        'RM1-3 after «إضافة مسار جديد» (old untagged + a hand row stay) a later «جهّز» asks nothing and replaces nothing');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
     // review LOW-9: a CP row moved to the frame is tagged «:CP», as autoRowsToReplace / keptRowLine read it (never «:X»)
     $pdo->exec('SAVEPOINT h1');
     $clearRows();

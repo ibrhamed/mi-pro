@@ -1634,11 +1634,14 @@ final class TrenchCalcEngine
      * drawing whose auto row the employee archived by hand (data.row_archived, as HorusReviewImporter::userArchivedSegments):
      * they never come back (review M-2b). `kept_surfaces` = the surfaces the new reading must not add (edited + archived).
      *
-     * @return array{replace: list<int>, kept: list<array<string, mixed>>, kept_surfaces: list<string>, archived_surfaces: list<string>, blocked: ?string}
+     * `already_moved` (re-review M-1): a row of this section written at / after its new reading is on the order — the reading
+     * was moved already (by the employee's choice or the automatic replace): no replace, no «choose» line.
+     *
+     * @return array{replace: list<int>, kept: list<array<string, mixed>>, kept_surfaces: list<string>, archived_surfaces: list<string>, blocked: ?string, already_moved: bool}
      */
     public function autoRowsToReplace(int $workOrderId, int $sectionDocId, string $readingAt): array
     {
-        $out = ['replace' => [], 'kept' => [], 'kept_surfaces' => [], 'archived_surfaces' => [], 'blocked' => null];
+        $out = ['replace' => [], 'kept' => [], 'kept_surfaces' => [], 'archived_surfaces' => [], 'blocked' => null, 'already_moved' => false];
         $st = $this->pdo->prepare('SELECT parent_doc_id FROM wo_documents WHERE id = :id AND work_order_id = :wo');
         $st->execute([':id' => $sectionDocId, ':wo' => $workOrderId]);
         $parent = $st->fetchColumn();
@@ -1658,6 +1661,11 @@ final class TrenchCalcEngine
             $id = (int)$r['id'];
             $notes = (string)($r['notes'] ?? '');
             $surf = $surfOf($notes);
+            // re-review M-1: an active row of THIS section written at / after its new reading = the reading was moved
+            // already (the employee's «استبدال» / «إضافة مسار جديد», or the automatic replace) — nothing left to ask
+            if ($tagOf($notes) === $sectionDocId && (string)($r['created_at'] ?? '') !== '' && (string)$r['created_at'] >= $readingAt) {
+                $out['already_moved'] = true;
+            }
             if (!self::isAutoExtracted($r)) {
                 $out['kept'][] = $r;
                 $out['blocked'] ??= 'manual_row';
