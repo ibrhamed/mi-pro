@@ -39,6 +39,7 @@ if ($refusal !== null) {
     exit(1);
 }
 $pdo = Database::connect($config['db']);
+$pdo->exec('SET SESSION group_concat_max_len = 1073741824'); // review M-3: the signatures cover EVERY row (default 1024 would cut), as 087
 
 const M089_EVENT = 'data.migration_089';
 const M089_TAG = '(migration 089)';

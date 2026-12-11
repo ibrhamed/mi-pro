@@ -99,6 +99,13 @@ check(abs($asOf($newText) - 60.2) < 0.01, 'G1-2 the batch-31 reading counts each
 // L-15 (owner decision D-016 item 4, docs/CONFLICTS_LEDGER.md L-15): step 211 carries the official form 155 text (K:67)
 $l15 = array_column(\MiPro\SubmissionPackDataBuilder::form155Steps(), 'label', 'code');
 check(($l15['211'] ?? '') === 'فحص المعدات بالموقع', 'L15-1 form 155 step 211 = «فحص المعدات بالموقع» (D-016 item 4)');
+// review M-3: 088 / 089 lift group_concat_max_len right after connect (as 087) — their MD5(GROUP_CONCAT(…)) gates cover every row
+foreach (['088_warehouse_recon_rule_titles.php', '089_rule_rows_v59_v33.php'] as $m3File) {
+    $m3 = str_replace("\r\n", "\n", (string)file_get_contents($root . '/database/migrations/' . $m3File));
+    $m3Set = strpos($m3, "\$pdo->exec('SET SESSION group_concat_max_len = 1073741824');");
+    check($m3Set !== false && $m3Set > (int)strpos($m3, 'Database::connect(') && $m3Set < (int)strpos($m3, 'GROUP_CONCAT('),
+        "M3-1 {$m3File}: SET SESSION group_concat_max_len after connect, before its first GROUP_CONCAT signature");
+}
 
 $pdo->beginTransaction();
 try {
