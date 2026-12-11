@@ -197,6 +197,7 @@ if (isset($out['262003121'])) {
         $answered[$i] = ['id' => $i + 1, 'lv_cables' => 3, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$row['notes'])] + $row;
     }
     $acc = TrenchCalcEngine::accumulate($answered, 2021);
+    $paverRead = isset($acc['306010003']);
     foreach (['306010001', '306020003', '301010308'] as $c) {
         $k5Read[$c] = (float)($acc[$c]['qty'] ?? 0.0);
     }
@@ -209,14 +210,16 @@ if (isset($out['262003121'])) {
             'use_paver' => !empty($s['faradah']) ? 1 : 0, 'tile_type' => $tileCode[(string)($s['tile_type'] ?? '')] ?? '', 'tile_width' => 0.0, 'calc_excluded' => 0, 'notes' => ''];
     }
     $accK = TrenchCalcEngine::accumulate($rows, 2021);
+    $paverKey = isset($accK['306010003']);
     foreach (['306010001', '306010004', '306020003', '301010308'] as $c) {
         $k5Key[$c] = (float)($accK[$c]['qty'] ?? 0.0);
     }
 }
 $check($k5Read === ['306010001' => 24.08, '306020003' => 1.2, '301010308' => 135.0] && ($src ?? null) === ['user']
     && $k5Key === ['306010001' => 24.08, '306010004' => 189.72, '306020003' => 1.2, '301010308' => 135.0]
+    && ($paverRead ?? true) === false && ($paverKey ?? true) === false && !isset($exp['306010003'])
     && (float)($exp['306010001'] ?? 0) === 24.08 && (float)($exp['306010004'] ?? 0) === 189.72 && (float)($exp['306020003'] ?? 0) === 1.2 && (float)($exp['301010308'] ?? 0) === 135.0,
-    'K5 #21772 after the answers: the reader\'s rows answered → 306010001 24.08, 306020003 1.2, 301010308 135 (source user); the key\'s segments → + 306010004 189.72 = the approved sheet (' . json_encode([$k5Read, $k5Key], JSON_UNESCAPED_UNICODE) . ')');
+    'K5 #21772 after the answers: the reader\'s rows answered → 306010001 24.08, 306020003 1.2, 301010308 135 (source user); the key\'s segments → + 306010004 189.72 = the approved sheet; no paver 306010003 on either (the key has none: coordinator 2026-12-11) (' . json_encode([$k5Read, $k5Key], JSON_UNESCAPED_UNICODE) . ')');
 
 // K6 the tile area of every approved key = the tile length × the TRENCH width (the official model J9 = V9) — the reader's rows
 // carry no tile width of their own (OcrService::surfaceTrenchFields tile_width 0 → TrenchCalcEngine R-11 the trench width)
@@ -233,9 +236,12 @@ foreach ($keys as $wo => $key) {
         $k6[(string)$wo . ' ' . $code] = [$q, (float)($key['expected_sheet'][$code] ?? -1)];
     }
 }
-$fields = OcrService::surfaceTrenchFields('T');
-$check(count($k6) >= 8 && array_filter($k6, static fn(array $p): bool => abs($p[0] - $p[1]) > 0.005) === [] && $fields['tile_width'] === 0.0,
-    'K6 every approved tile item = tile length × trench width (' . count($k6) . ' items); the reader\'s tile rows carry no width of their own (' . json_encode($k6) . ')');
+// a NEW reading (segment marks on) → tile width 0; the old rule (072 / 082 re-derive, segment marks off) keeps its 0.6
+$tileNew = array_values(array_filter($out['262003121']['rows'] ?? [], static fn(array $r): bool => str_contains((string)$r['notes'], '(T)')))[0]['tile_width'] ?? null;
+$tileOld = array_values(array_filter(OcrService::trenchRowsFromOcr(['extracted_text' => "--- PAGE 1 ---\n25.5AS 2.0T\n", 'original_name' => 'L.T-1.pdf'], '802')['rows'],
+    static fn(array $r): bool => str_contains((string)$r['notes'], '(T)')))[0]['tile_width'] ?? null;
+$check(count($k6) >= 8 && array_filter($k6, static fn(array $p): bool => abs($p[0] - $p[1]) > 0.005) === [] && $tileNew === 0.0 && $tileOld === 0.6,
+    'K6 every approved tile item = tile length × trench width (' . count($k6) . ' items); a new reading\'s tile row carries no width of its own, the old rule (072 / 082) keeps 0.6 (' . json_encode([$k6, $tileNew, $tileOld]) . ')');
 
 echo $fails === 0 ? 'ALL B34 GOLDEN CHECKS PASSED' . ($skips !== [] ? ' (' . count($skips) . ' SKIP)' : '') . "\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

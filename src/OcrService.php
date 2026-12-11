@@ -2998,7 +2998,11 @@ final class OcrService
                 'length_m'        => $len,
                 'protected_width' => $protWidth,
                 'use_paver'       => $fields['use_paver'],
-                'tile_width'      => $fields['tile_width'],
+                // batch 34 (G5 golden, design §4): a NEW reading (segment marks on) gives a tile row no width of its own — 0 = the
+                // trench width (TrenchCalcEngine R-11 $effTileW), as the official quantity model sets it (J9 = V9) and every
+                // approved key bills it (262003121 306020003 1.2 = 3 × 0.40, 262008879 306020005 0.48 = 1.2 × 0.40 … 11 of 11);
+                // the 0.6 m of surfaceTrenchFields has no source. Rows re-derived by the old rule (072 / 082) keep it.
+                'tile_width'      => $segments !== null ? 0.0 : $fields['tile_width'],
                 'tile_type'       => $fields['tile_type'],
                 // batch 27: a table split note goes first (it must survive the 260-character cut: 072 reads its mark)
                 // batch 31 (C): with segment marks the cable note goes right after the surface (the segment names must survive
@@ -3415,10 +3419,7 @@ final class OcrService
             'soil_type'       => $layerMap[$surface][1],
             'protected_width' => ($isAsphalt && $width > 0) ? $width : 0.0,
             'use_paver'       => ($isAsphalt && $width >= 2.0) ? 1 : 0,
-            // batch 34 (G5 golden, design §4): no tile width of its own — 0 = the trench width (TrenchCalcEngine R-11 $effTileW),
-            // as the official quantity model sets it (J9 = V9) and every approved key bills it (262003121 306020003 1.2 =
-            // 3 × 0.40, 262008879 306020005 0.48 = 1.2 × 0.40, 262005827 306020001 1.0 = 2.5 × 0.40 …); the 0.6 m before had no source
-            'tile_width'      => 0.0,
+            'tile_width'      => in_array($surface, ['T', 'I', 'CER'], true) ? 0.6 : 0.0,
             'tile_type'       => match ($surface) { 'I' => '306020002', 'CER' => '306020005', default => '306020003' },
         ];
     }
