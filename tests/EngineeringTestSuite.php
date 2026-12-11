@@ -13629,7 +13629,9 @@ foreach (array_merge($p28OwnPaths, ['/orders/172?tab=boq', '/orders/172?tab=comp
         // rule 4: the contractor total once on the employee's page (the header), the OLAP comparison one line in the header
         $p28TotalN = substr_count(strip_tags($p28Seen1), $p28Total172);
         $p28OneLine = str_contains($p28E['body'], 'data-olap-estimate>') && str_contains($p28E['body'], 'data-olap-diff-estimate>') && !str_contains($p28Seen1, 'أجور أولاب المسجّلة');
-        $p28S1 = str_contains($p28Seen1, 'ناقص: ارفع المخطط') || !str_contains($p28O['body'], 'S1-DRAWING');
+        // batch 32 (G3, docs/design_b32_exit_round2_gaps_2026-12-11.md): 172 has a sketch, so its S1 line asks for the counts
+        // from the sketch («ناقص: أعداد المخطط … أدخلها من الكروكي»), never «ارفع المخطط»; an order with no sketch keeps «ناقص: ارفع المخطط»
+        $p28S1 = str_contains($p28Seen1, 'ناقص: ارفع المخطط') || str_contains($p28Seen1, \MiPro\RulesEngine::S1_DRAWING_SKETCH_TITLE) || !str_contains($p28O['body'], 'S1-DRAWING');
     }
 }
 $p28Hits = array_filter($p28Hits);

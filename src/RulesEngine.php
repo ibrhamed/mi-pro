@@ -11,6 +11,12 @@ use Throwable;
  */
 final class RulesEngine
 {
+    /**
+     * Batch 32 (G3): the plain title of S1-DRAWING when the order HAS a sketch (uploaded or a section of a bundle): the
+     * drawing counts are missing, not the drawing — Helpers::ruleTitle keeps it as it is (a «ناقص:» line).
+     */
+    public const S1_DRAWING_SKETCH_TITLE = 'ناقص: أعداد المخطط (مغذيات / كبائن / نهايات) — أدخلها من الكروكي';
+
     /** Batch 25 (L-01): the information note of an office file / draft with 306010006 next to the engine's 306010004. */
     public const MILLING_OFFICE_006_NOTE = 'ملف المكتب فيه 306010006 (كشط مقاول الأمانة)، والمحرك طلّع 306010004 بالفرادة. لو مقاول الأمانة هو اللي نفّذ فعلاً ارفع المستند';
 
@@ -1996,7 +2002,15 @@ final class RulesEngine
             }
         }
         if ($s1Counts === 0 && $s1HasTermLines) {
-            $addFinding('S1-DRAWING', 'info', 'ما اتفحصتش: مفيش أعداد من المخطط', 'ما اتفحصتش: مفيش أعداد من المخطط (V-22 / V-24) — القاعدة محتاجة مدخلات', 0);
+            // batch 32 (G3): the counts are typed from the sketch (review tab); the vector drawing reader (DrawingReader) only
+            // compares — so with a sketch on the order (an upload or a section of a bundle) the missing input is the COUNTS,
+            // never «ارفع المخطط»: a vector drawing (PDF / DWG) is optional then
+            if ($hasSketch) {
+                $addFinding('S1-DRAWING', 'info', self::S1_DRAWING_SKETCH_TITLE,
+                    'أعداد المخطط (مغذيات LV / كبائن / لحامات ونهايات MV) مش متدخلة، فـ V-22 / V-24 ما اتفحصوش. أدخلها من الكروكي في تبويب المراجعة. المخطط المتجهي (PDF / DWG) اختياري مع وجود الكروكي.', 0);
+            } else {
+                $addFinding('S1-DRAWING', 'info', 'ما اتفحصتش: مفيش أعداد من المخطط', 'ما اتفحصتش: مفيش أعداد من المخطط (V-22 / V-24) — القاعدة محتاجة مدخلات', 0);
+            }
         }
 
         // V-25: اتساق الخندق × عدد الكابلات مع إجمالي التمديد

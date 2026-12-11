@@ -89,12 +89,14 @@ $hasDrawingRow = static function (string $key) use ($drawingCounts): bool {
 // AG-5: the same drawing read the excavation tab shows (DrawingReader::latest → DrawingCompare::readerCounts). The reader
 // is compare-only (owner 2026-12-08): its number is shown as the source, the input stays empty — nothing is saved from it
 $readerDrawing = \MiPro\DrawingCompare::readerCounts($order, $readerCacheData ?? null);
-$drawingRowMeta = static function (string $key, string $label, string $rule, string $activeSrc, string $activeTier) use ($drawingCounts, $hasDrawingRow, $readerDrawing): array {
+// batch 32 (G3): a sketch on the order (an upload or a section of a bundle) IS the drawing the counts are typed from
+$orderHasSketch = (bool)array_filter($documents ?? [], static fn(array $d): bool => (string)($d['doc_type'] ?? '') === 'sketch');
+$drawingRowMeta = static function (string $key, string $label, string $rule, string $activeSrc, string $activeTier) use ($drawingCounts, $hasDrawingRow, $readerDrawing, $orderHasSketch): array {
     $hasVal = $hasDrawingRow($key);
     $src = $hasVal ? $activeSrc : 'لم يُستورد المخطط بعد';
     $tier = $hasVal ? $activeTier : 'C';
     // batch 28b: the employee sees a plain source («من الكروكي» / «من المخطط: 11 — للمقارنة بس» / «ناقص: ارفع المخطط»)
-    $plainSrc = $hasVal ? Helpers::sourceName($activeSrc) : 'ناقص: ارفع المخطط';
+    $plainSrc = $hasVal ? Helpers::sourceName($activeSrc) : ($orderHasSketch ? 'ناقص: أدخله من الكروكي (المخطط المتجهي اختياري)' : 'ناقص: ارفع المخطط');
     if (!$hasVal && $readerDrawing !== null) {
         $rv = $readerDrawing['counts'][$key] ?? null;
         $readTxt = 'المخطط اتقرا (' . $readerDrawing['points'] . ' نقطة' . ($readerDrawing['read_at'] !== '' ? ' · ' . $readerDrawing['read_at'] : '') . ')';

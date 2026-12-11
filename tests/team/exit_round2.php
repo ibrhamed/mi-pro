@@ -205,6 +205,20 @@ try {
     $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by)
         VALUES (:wo, 'sap_excel', 'sap.xlsx', 'r2_sap.xlsx', 'application/octet-stream', 10, 'parsed', :u)")->execute([':wo' => $wo, ':u' => $uid]);
     check((new RulesEngine($pdo))->evaluate($wo)['score'] === $penalty, 'G2-5 attaching a SAP file moves no readiness point (D-02B penalty 0)');
+
+    // G3: an order whose only drawing is a sketch SECTION (kind sketch, 0.9) with an LV termination line and no drawing counts
+    $pdo->exec("DELETE FROM wo_drawing_counts WHERE work_order_id = {$wo}");
+    $pdo->prepare("INSERT INTO wo_boq_items (work_order_id, item_code, description, unit, quantity, contractor_unit_price, consultant_unit_price, contractor_line_total,
+        consultant_line_total, source, verification_state, created_by) VALUES (:wo, '305010302', 'نهايات 300', 'EA', 2, 248, 29.76, 496, 59.52, 'manual', 'user_reviewed', :u)")
+        ->execute([':wo' => $wo, ':u' => $uid]);
+    $s1 = array_column((new RulesEngine($pdo))->evaluate($wo)['items'], null, 'rule_code')['S1-DRAWING'] ?? null;
+    check($s1 !== null && $s1['severity'] === 'info', 'G3-1 the check still runs (S1-DRAWING info: the drawing counts are missing)');
+    $shown = \MiPro\Helpers::ruleTitle('S1-DRAWING', (string)$s1['title']) . ' ' . \MiPro\Helpers::ruleMessage('S1-DRAWING', (string)$s1['message'], (string)$s1['title']);
+    check(!str_contains($shown, 'ارفع المخطط') && str_contains($shown, 'الكروكي'), 'G3-2 with a sketch section the employee reads «أدخلها من الكروكي», never «ارفع المخطط»: ' . $shown);
+    check(str_contains((string)$s1['message'], 'اختياري'), 'G3-3 the message says a vector drawing (PDF / DWG) is optional when a sketch exists');
+    $pdo->exec("UPDATE wo_documents SET deleted_at = NOW() WHERE work_order_id = {$wo} AND doc_type = 'sketch'");
+    $s1n = array_column((new RulesEngine($pdo))->evaluate($wo)['items'], null, 'rule_code')['S1-DRAWING'] ?? null;
+    check($s1n !== null && \MiPro\Helpers::ruleTitle('S1-DRAWING', (string)$s1n['title']) === 'ناقص: ارفع المخطط', 'G3-4 with no sketch at all it still says «ناقص: ارفع المخطط»');
 } finally {
     if ($pdo->inTransaction()) {
         $pdo->rollBack(); // the test leaves the database as it was
