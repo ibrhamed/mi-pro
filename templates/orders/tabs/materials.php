@@ -144,6 +144,8 @@ use MiPro\TrenchCalcEngine;
 
             <?php require dirname(__DIR__) . '/partials/frame_footer.php'; ?>
 
+            <?php require dirname(__DIR__) . '/partials/warehouse_recon.php'; // board item 5: المطلوب صرفه / إرجاعه ?>
+
             <details class="sub-card no-print" style="margin-top:0.85rem;">
                 <summary style="cursor:pointer; font-weight:700; color:var(--brand);">إضافة مادة أو مراجعة المقترحات العكسية (<?= Security::e(count($reverseMatSuggestions) + count($returnMatSuggestions)) ?>)</summary>
                 <div style="margin-top:0.75rem;">
