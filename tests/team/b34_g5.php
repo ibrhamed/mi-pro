@@ -17,7 +17,8 @@ declare(strict_types=1);
  *  G3 no default: unmarkedRowCables gives 1 only through the rule (grep: no other literal count)
  *  G4 (DB) the answer: a count typed on a row that asks = «[عدد الكابلات: إجابة الموظف]», the question gone, source user
  *  G5 V-64 (RulesEngine::cableCountCheck): open questions listed one per row; after the answers Σ(length × count) vs S, the
- *     pull's count never guessed (review MEDIUM 5: only the rule gives it — one cable per metre), a gap above 0.5 m = a
+ *     pull's count never guessed (review MEDIUM 5: the rule — one cable per metre — or the employee's answer on the pull
+ *     row, tests/team/b34_pull.php; unanswered = an information line, no difference), a gap above 0.5 m = a
  *     WARNING with the difference in metres (never a blocker); the rule's rows (with a pull: 252109136) match exactly; V-64 registered warning, decided_by official, known code (out of the employee text)
  * Usage: MIPRO_DB_NAME=mipro_test_b34 php tests/team/b34_g5.php
  */
@@ -86,6 +87,9 @@ $check($g1b[0]['holds'] === true && $g1b[1]['holds'] === false && $g1b[2]['holds
 $rows = static function (string $t, string $type = '802', bool $marks = true, string $name = 'L.T-262000004.pdf'): array {
     $out = [];
     foreach (OcrService::trenchRowsFromOcr(['extracted_text' => $t, 'original_name' => $name], $type, 0, null, $marks)['rows'] as $row) {
+        if (TrenchCalcEngine::isPullRow($row)) { // the pull's own row: tests/team/b34_pull.php
+            continue;
+        }
         preg_match('/\((AS|NG|T|I|CER|CONC)\)/u', (string)$row['notes'], $m);
         // review MEDIUM 4: a surface may give one row per segment — the first row of each surface is kept for the look-ups,
         // every row is checked through $GLOBALS['g2All']
@@ -196,6 +200,9 @@ $answer = static function (array $rows) use ($key): array {
 [$answeredRows, $unmatched] = $answer($readerRows);
 $open = RulesEngine::cableCountCheck($tables, array_map(static fn(array $r, int $i): array => ['id' => $i + 1] + $r, $readerRows, array_keys($readerRows)));
 $done = RulesEngine::cableCountCheck($tables, $answeredRows);
+// the pull row answered 2 (the test's answer — the key states no pull count): the true difference |214.2 − 193.7 − 19| = 1.5
+$done2 = RulesEngine::cableCountCheck($tables, array_map(static fn(array $r): array => TrenchCalcEngine::isPullRow($r)
+    ? ['lv_cables' => 2, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$r['notes'])] + $r : $r, $answeredRows));
 $one = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t352)], [['id' => 1, 'street_layer' => 'ترابي', 'length_m' => 34.0, 'lv_cables' => 1, 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE],
     ['id' => 2, 'street_layer' => 'بلاط', 'length_m' => 1.0, 'lv_cables' => 1, 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE]]);
 // 252109136 (design §2): asphalt 29.3 + earth 1.4 + ceramic 0.8 + pull 2.5 = 34 = «داخل الحفر» — every row the rule's one cable
@@ -204,14 +211,16 @@ $ruleRow = static fn(int $i, string $layer, float $len): array => ['id' => $i, '
     'notes' => 'مستخرج آلياً من الكروكي — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE . ' ' . TrenchCalcEngine::sourceTag(1, $i, $layer)];
 $pull136 = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t136)], [$ruleRow(1, 'إسفلتي رئيسي / فرعي', 29.3), $ruleRow(2, 'ترابي', 1.4), $ruleRow(3, 'بلاط', 0.8)]);
 $def = RuleRegistry::canonicalDefinition('V-64') ?? [];
-$check(count($readerRows) === 6 && $unmatched === 0 && count($open['questions']) === 6 && $open['mismatch'] === null
-    && $done['questions'] === [] && $done['sum'] === 193.7 && $done['pull_cables'] === null && $done['diff'] === 20.5 && is_string($done['mismatch'])
-    && str_contains($done['mismatch'], 'الفرق 20.5 م') && str_contains($done['mismatch'], 'منه سحب 9.5 م') && !preg_match('/×\s*\d|أقرب عدد|Σ/u', $done['mismatch'])
-    && !preg_match('/V-\d|R-G5|G5/u', $done['mismatch'])
+$check(count(array_filter($readerRows, static fn(array $r): bool => !TrenchCalcEngine::isPullRow($r))) === 6 && count($readerRows) === 7 && $unmatched === 0
+    && count($open['questions']) === 6 && $open['mismatch'] === null
+    && $done['questions'] === [] && $done['sum'] === 193.7 && $done['pull_cables'] === null && $done['diff'] === null && $done['mismatch'] === null
+    && $done['pull_open'] === 'سحب 9.5 م لسه عدد كابلاته مش متحدد'
+    && $done2['diff'] === 1.5 && $done2['pull_cables'] === 2 && is_string($done2['mismatch']) && str_contains($done2['mismatch'], 'الفرق 1.5 م')
+    && !preg_match('/×\s*\d|أقرب عدد|Σ/u', $done2['mismatch']) && !preg_match('/V-\d|R-G5|G5/u', $done2['mismatch'])
     && $one['mismatch'] === null && $one['diff'] === 0.0 && $pull136['mismatch'] === null && $pull136['diff'] === 0.0 && $pull136['pull_cables'] === 1
     && ($def['severity'] ?? '') === 'warning' && RuleRegistry::decidedBy('V-64')['decided_by'] === 'official' && in_array('V-64', Helpers::knownCodes(), true)
     && !str_contains(Helpers::plain('راجع [V-64]'), 'V-64'),
-    'G5 V-64: the reader\'s 6 segment rows of #21772 ask → 6 questions; answered as the package (3,3,3,2,2,1): 193.7 vs 214.2 → a warning «الفرق 20.5 م (منه سحب 9.5 م …)» — the pull\'s count never guessed (review MEDIUM 5); the rule\'s rows (34 + 1 = 35; 252109136 33.5 + its pull 2.5 × 1 by the rule = 34) match; V-64 warning / official / known (' . json_encode([$done, $one['diff']], JSON_UNESCAPED_UNICODE) . ')');
+    'G5 V-64: the reader\'s 6 segment rows of #21772 ask → 6 questions (+ the pull row); answered as the package (3,3,3,2,2,1): 193.7 vs 214.2 with the pull open → no difference, «سحب 9.5 م لسه عدد كابلاته مش متحدد»; the pull answered 2 → a warning «الفرق 1.5 م» — the pull\'s count never guessed (review MEDIUM 5); the rule\'s rows (34 + 1 = 35; 252109136 33.5 + its pull 2.5 × 1 by the rule = 34) match; V-64 warning / official / known (' . json_encode([$done, $done2, $one['diff']], JSON_UNESCAPED_UNICODE) . ')');
 
 echo $fails === 0 ? "ALL B34 G5 CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

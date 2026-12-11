@@ -3050,8 +3050,45 @@ final class OcrService
             $cableNote = implode(' · ', array_unique(array_map(static fn(array $r): string => (string)preg_replace('/^مستخرج آلياً من الكروكي \([A-Z]+\)[^—]*— ([^—]+).*$/u', '$1', (string)$r['notes']), $rows)));
             $cableNote = trim((string)preg_replace('/\s+·/u', ' ·', $cableNote));
         }
+        // batch 34 (coordinator 2026-12-11): the rule silent on an LV table that states a pull («سحب») → the pull asked too, one
+        // row per pull segment (out of every quantity), so V-64 counts the pulled cable from the employee's answer, never a guess
+        if ($segments !== null && $cableRule !== null && !$cableRule['holds'] && $cableRule['s'] !== null && $voltage !== 'MV') {
+            foreach (self::pullQuestionRows((float)$cableRule['pull'], $segments) as $pr) {
+                $rows[] = $pr;
+            }
+        }
         return ['rows' => $rows, 'sp_count' => $spCount, 'lv' => $lv, 'mv' => $mv, 'cable_note' => $cableNote, 'table_split' => $split !== null,
             'table_base' => $baseCmp];
+    }
+
+    /**
+     * Batch 34 (coordinator 2026-12-11): the pull rows of a scanned table — `$pull` = Σ its «سحب» cells (cableCountRule,
+     * a copy page left out) — one row per CP segment of the drawing when they sum to it (±5 mm), else one row of its
+     * length; each asks CABLE_QUESTION_PULL (a CP segment with its own cable mark keeps it). Layer PULL_LAYER,
+     * calc_excluded = 1: no excavation, no BOQ item. [] when no pull is stated.
+     *
+     * @param list<array<string, mixed>> $segments segmentCables
+     * @return list<array<string, mixed>>
+     */
+    private static function pullQuestionRows(float $pull, array $segments): array
+    {
+        if ($pull <= 0) {
+            return [];
+        }
+        $own = array_values(array_filter($segments, static fn(array $g): bool => $g['surface'] === 'CP' && (float)$g['length'] > 0));
+        $parts = $own !== [] && abs(array_sum(array_map(static fn(array $g): float => (float)$g['length'], $own)) - $pull) <= 0.005
+            ? $own : [['label' => 'سحب ' . self::fmtLen($pull) . 'م', 'surface' => 'CP', 'length' => $pull, 'lv' => null, 'mv' => null, 'mark' => '', 'conflict' => false]];
+        $out = [];
+        foreach ($parts as $g) {
+            [$lv, $mv, $note] = self::segmentRowCables([$g], 'CP', (float)$g['length']);
+            if ($lv === 0 && $mv === 0) {
+                $note = (string)preg_replace('/، أدخله في جدول الحفر$/u', '', $note) . ' — ' . self::CABLE_QUESTION_MARK . self::CABLE_QUESTION_PULL;
+            }
+            $out[] = ['street_layer' => self::PULL_LAYER, 'soil_type' => 'عاديه', 'lv_cables' => $lv, 'mv_cables' => $mv, 'length_m' => round((float)$g['length'], 3),
+                'protected_width' => 0.0, 'use_paver' => 0, 'tile_width' => 0.0, 'tile_type' => '', 'calc_excluded' => 1,
+                'notes' => Helpers::strSub('مستخرج آلياً من الكروكي (CP) — ' . $note . ' · أمتار تمديد من غير حفر جديد: مالهاش بند ولا بتدخل في الكميات — يرجى المراجعة البشرية', 0, 260)];
+        }
+        return $out;
     }
 
     /** Batch 31 (C): mq-whsource engine/network.py SIZE_OF — the catalogue cable sizes and their voltage (500 = MV). */
@@ -3071,6 +3108,10 @@ final class OcrService
     public const CABLE_QUESTION = 'كام كابل جهد منخفض في المقطع ده؟';
     /** Batch 34: the same question on an MV drawing (the MV table has no «داخل الحفر» cell — always asked). */
     public const CABLE_QUESTION_MV = 'كام كابل جهد متوسط في المقطع ده؟';
+    /** Batch 34 (coordinator 2026-12-11, design §3): the question of a pull segment («سحب» — cable pulled in an existing duct). */
+    public const CABLE_QUESTION_PULL = 'كام كابل اتسحب في المقطع ده؟';
+    /** Batch 34: the layer of a pull row — no excavation, no BOQ item, out of every quantity (calc_excluded; accumulate skips it). */
+    public const PULL_LAYER = 'سحب';
     /** Batch 34: how the employee counts them on the drawing (design §2). */
     public const CABLE_QUESTION_HINT = 'عدّ الخطوط الملونة اللي ماشية جنب بعض على الرسم';
     /** Batch 34 (G5 §2): the R-G5 tolerance between Σ inside the trench and Σ dug + pulled (m). */

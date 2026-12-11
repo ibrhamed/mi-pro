@@ -38,6 +38,7 @@ $root = dirname(__DIR__, 2);
 require_once $root . '/src/bootstrap.php';
 
 use MiPro\OcrService;
+use MiPro\RulesEngine;
 use MiPro\TrenchCalcEngine;
 
 $fails = 0;
@@ -169,14 +170,17 @@ foreach ($out as $wo => $o) {
     }
     $q = $o['expect'] === 'question_mv' ? OcrService::CABLE_QUESTION_MV : OcrService::CABLE_QUESTION;
     $ok = !$o['rule']['holds'] && $o['rows'] !== [];
+    $pulls = 0;
     foreach ($o['rows'] as $row) {
-        $ok = $ok && (int)$row['lv_cables'] + (int)$row['mv_cables'] === 0 && str_contains((string)$row['notes'], OcrService::CABLE_QUESTION_MARK . $q)
+        $pull = TrenchCalcEngine::isPullRow($row); // the pull's own question (tests/team/b34_pull.php)
+        $pulls += $pull ? 1 : 0;
+        $ok = $ok && (int)$row['lv_cables'] + (int)$row['mv_cables'] === 0 && str_contains((string)$row['notes'], OcrService::CABLE_QUESTION_MARK . ($pull ? OcrService::CABLE_QUESTION_PULL : $q))
             && TrenchCalcEngine::cableCountSource($row) === 'question';
     }
-    $k3[$wo] = ($ok ? '' : 'FAIL ') . count($o['rows']) . ' سؤال — ' . $o['rule']['why'];
+    $k3[$wo] = ($ok ? '' : 'FAIL ') . (count($o['rows']) - $pulls) . ' سؤال' . ($pulls > 0 ? ' + ' . $pulls . ' سحب' : '') . ' — ' . $o['rule']['why'];
 }
-$check(count($k3) === 3 && array_filter($k3, static fn(string $v): bool => str_starts_with($v, 'FAIL')) === [] && str_starts_with($k3['262003121'] ?? '', '6 سؤال'),
-    'K3 #21772 (214.2 ≠ 76.9) → 6 questions, one per segment; 262008615 (143.4 ≠ 78.9), 252017451 (MV, no «داخل الحفر») → a question per row, no number (' . json_encode($k3, JSON_UNESCAPED_UNICODE) . ')');
+$check(count($k3) === 3 && array_filter($k3, static fn(string $v): bool => str_starts_with($v, 'FAIL')) === [] && str_starts_with($k3['262003121'] ?? '', '6 سؤال + 1 سحب'),
+    'K3 #21772 (214.2 ≠ 76.9) → 6 questions, one per segment, + the pull\'s question (9.5 m); 262008615 (143.4 ≠ 78.9), 252017451 (MV, no «داخل الحفر») → a question per row, no number (' . json_encode($k3, JSON_UNESCAPED_UNICODE) . ')');
 
 // K4
 $k4 = null;
@@ -228,7 +232,12 @@ if (isset($out['262003121'])) {
     $surfOf = static fn(string $layer): string => str_starts_with($layer, 'إسفلتي') ? 'AS' : ($layer === 'ترابي' ? 'NG' : 'T');
     $left = (array)$keys['262003121']['order']['segments'];
     $answered = [];
+    $pullRows = [];
     foreach (array_values($out['262003121']['rows']) as $i => $row) {
+        if (TrenchCalcEngine::isPullRow($row)) { // the pull: no BOQ item (answered in K5b)
+            $pullRows[] = ['id' => $i + 1, 'notes' => (string)$row['notes'] . ' ' . TrenchCalcEngine::sourceTag(1, $i + 1, 'CP')] + $row;
+            continue;
+        }
         preg_match('/\((AS|NG|T)\)/u', (string)$row['notes'], $m);
         $row = ['id' => $i + 1, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$row['notes']) . ' ' . TrenchCalcEngine::sourceTag(1, $i + 1, (string)$row['street_layer'])] + $row;
         foreach ($left as $j => $s) {
@@ -253,6 +262,14 @@ if (isset($out['262003121'])) {
         $k5Read[$c] = (float)($acc[$c]['qty'] ?? 0.0);
     }
     $src = array_unique(array_map([TrenchCalcEngine::class, 'cableCountSource'], $answered));
+    // K5b V-64 after every answer, the pull's included: the key states no pull count (its segments carry none — the pull has
+    // no BOQ item), and 20.5 m (214.2 − 193.7) is no whole multiple of 9.5 m (design §3), so no answer closes it: the true
+    // difference is shown — answered 2: |214.2 − 193.7 − 19| = 1.5 m
+    $k5bOpen = RulesEngine::cableCountCheck([$out['262003121']['table']], array_merge($answered, $pullRows));
+    $k5bDone = RulesEngine::cableCountCheck([$out['262003121']['table']], array_merge($answered, array_map(static fn(array $r): array
+        => ['lv_cables' => 2, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$r['notes'])] + $r, $pullRows)));
+    $k5b = [count($pullRows), $k5bOpen['pull_open'], $k5bOpen['diff'], $k5bDone['sum'], $k5bDone['s'], $k5bDone['pull_m'], $k5bDone['diff'], (array)$keys['262003121']['order']['segments']];
+    $k5b[7] = array_filter($k5b[7], static fn(array $s): bool => str_contains((string)$s['layer'], 'سحب')) === [];
     // (b) the key's segments (its answers and street widths), the rows exam_golden.php writes
     $rows = [];
     foreach ((array)$keys['262003121']['order']['segments'] as $i => $s) {
@@ -271,6 +288,9 @@ $check($k5Read === ['_unmatched' => 0, '_rows' => 6, '306010001' => 24.08, '3060
     && ($paverRead ?? true) === false && ($paverKey ?? true) === false && !isset($exp['306010003'])
     && (float)($exp['306010001'] ?? 0) === 24.08 && (float)($exp['306010004'] ?? 0) === 189.72 && (float)($exp['306020003'] ?? 0) === 1.2 && (float)($exp['301010308'] ?? 0) === 135.0,
     'K5 #21772 after the per-segment answers: the reader\'s 6 rows answered as the package → 306010001 24.08, 306010004 189.72, 306020003 1.2, 301010308 135 (source user) = the key\'s segments = the approved sheet; no paver 306010003 on either (the key has none: coordinator 2026-12-11) (' . json_encode([$k5Read, $k5Key], JSON_UNESCAPED_UNICODE) . ')');
+
+$check(($k5b ?? null) === [1, 'سحب 9.5 م لسه عدد كابلاته مش متحدد', null, 193.7, 214.2, 19.0, 1.5, true],
+    'K5b #21772 V-64 after the answers: the pull open → «سحب 9.5 م لسه عدد كابلاته مش متحدد», no difference; the pull answered 2 → 193.7 + 19 vs 214.2 = 1.5 m shown (the key has no pull count / no pull segment; 20.5 is no multiple of 9.5) (' . json_encode($k5b ?? null, JSON_UNESCAPED_UNICODE) . ')');
 
 // K6 the tile area of every approved key = the tile length × the TRENCH width (the official model J9 = V9) — the reader's rows
 // carry no tile width of their own (OcrService::surfaceTrenchFields tile_width 0 → TrenchCalcEngine R-11 the trench width)

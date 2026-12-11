@@ -152,6 +152,9 @@ final class HorusReviewImporter
     public static function excludedReason(array $row): string
     {
         $n = (string)($row['notes'] ?? '');
+        if (TrenchCalcEngine::isPullRow($row)) { // batch 34: cable pulled in an existing duct — no excavation, no BOQ item
+            return 'سحب في ماسورة موجودة من غير حفر (اكتب عدد كابلاته بس)';
+        }
         $why = [];
         if (preg_match('/مكرر \(مجموعة (\d+)\)/u', $n, $m) === 1) {
             $why[] = "مقطع مكرر (مجموعة {$m[1]})";

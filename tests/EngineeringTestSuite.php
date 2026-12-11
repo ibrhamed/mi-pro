@@ -14480,8 +14480,9 @@ echo "PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» l
 //   B34-2 R-G5: S = L ±0.5 m → one LV cable + the rule's note; S ≠ L → one question per row, no number; MV → the MV question
 //   B34-3 G6: per surface (Σ = Σ but asphalt / earth each off → «راجع»); column 2 = ترابي by the marks; two copies → the one
 //         that agrees with its marks (262008879 صبه 1.6), with its note; copies not summed
-//   B34-4 the answer typed on a row that asks = source user; V-64 after the answers: #21772 as the package = a warning,
-//         «الفرق 20.5 م» (the pull's count never guessed — review MEDIUM 5); the sketch tile rows carry no width of their own (306020003 = length × trench width)
+//   B34-4 the answer typed on a row that asks = source user; V-64 after the answers: #21772 as the package with the pull
+//         open = no difference, «سحب 9.5 م لسه عدد كابلاته مش متحدد»; the pull row answered 2 = a warning «الفرق 1.5 م» (the
+//         pull's count never guessed — review MEDIUM 5, coordinator 2026-12-11); the sketch tile rows carry no width of their own (306020003 = length × trench width)
 // -------------------------------------------------------------------------
 // @@SUITE-B34-BEGIN
 $b34H = OcrService::SCANNED_TABLE_HEADER;
@@ -14491,6 +14492,9 @@ $b34Rows = static function (string $t, string $type = '802', string $name = 'L.T
     $r = OcrService::trenchRowsFromOcr(['extracted_text' => $t, 'original_name' => $name], $type, 0, null, true);
     $by = [];
     foreach ($r['rows'] as $row) {
+        if (TrenchCalcEngine::isPullRow($row)) { // the pull's own row (B34-4)
+            continue;
+        }
         preg_match('/\((AS|NG|T|I|CER|CONC)\)/u', (string)$row['notes'], $m);
         // review MEDIUM 4: a surface asked per segment gives one row per segment — here the first row, its length = their sum
         $s = $m[1] ?? '?';
@@ -14526,11 +14530,15 @@ $b34Answered = TrenchCalcEngine::cableAnsweredNote((string)$b34R21772['NG']['not
 $b34Key = [['إسفلتي مصان', 51.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 3], ['ترابي', 4.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 2], ['بلاط', 2.0, 2], ['بلاط', 1.0, 1]];
 $b34V64 = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($b34T21772)], array_map(static fn(array $k, int $i): array => ['id' => $i + 1, 'street_layer' => $k[0],
     'length_m' => $k[1], 'lv_cables' => $k[2], 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x ' . TrenchCalcEngine::CABLE_ANSWER_MARK . ' [sketch:doc1#' . $i . ']'], $b34Key, array_keys($b34Key)));
+$b34Pull = ['id' => 9, 'street_layer' => OcrService::PULL_LAYER, 'length_m' => 9.5, 'lv_cables' => 2, 'mv_cables' => 0, 'calc_excluded' => 1, 'notes' => 'x ' . TrenchCalcEngine::CABLE_ANSWER_MARK . ' [sketch:doc1#9:CP]'];
+$b34V64p = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($b34T21772)], array_merge(array_map(static fn(array $k, int $i): array => ['id' => $i + 1, 'street_layer' => $k[0],
+    'length_m' => $k[1], 'lv_cables' => $k[2], 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x ' . TrenchCalcEngine::CABLE_ANSWER_MARK . ' [sketch:doc1#' . $i . ']'], $b34Key, array_keys($b34Key)), [$b34Pull]));
 $b34Tile = TrenchCalcEngine::accumulate([1 => ['lv_cables' => 3] + $b34R21772['T']], 2021);
 assertTrue(TrenchCalcEngine::cableCountSource(['lv_cables' => 3, 'mv_cables' => 0, 'notes' => $b34Answered]) === 'user' && !str_contains($b34Answered, OcrService::CABLE_QUESTION)
-    && $b34V64['diff'] === 20.5 && str_contains((string)$b34V64['mismatch'], 'الفرق 20.5 م') && $b34V64['pull_cables'] === null && \MiPro\RuleRegistry::canonicalDefinition('V-64')['severity'] === 'warning'
+    && $b34V64['diff'] === null && $b34V64['mismatch'] === null && $b34V64['pull_open'] === 'سحب 9.5 م لسه عدد كابلاته مش متحدد' && $b34V64['pull_cables'] === null
+    && $b34V64p['diff'] === 1.5 && str_contains((string)$b34V64p['mismatch'], 'الفرق 1.5 م') && TrenchCalcEngine::accumulate([$b34Pull], 2021) === [] && \MiPro\RuleRegistry::canonicalDefinition('V-64')['severity'] === 'warning'
     && (float)($b34Tile['306020003']['qty'] ?? 0) === 1.2,
-    'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package = a warning «الفرق 20.5 م» with the pull named, its count never guessed (never a blocker); the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
+    'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package, the pull open = «سحب 9.5 م لسه عدد كابلاته مش متحدد» (no difference); the pull answered 2 = a warning «الفرق 1.5 م» (never a blocker), the pull row computes nothing; the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['pull_open'], $b34V64p['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
 // @@SUITE-B34-END
 echo "PASS [Suite B34 - the extension cells, R-G5 one cable / a question per row, G6 per surface and the copies, V-64 a warning]\n";
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after

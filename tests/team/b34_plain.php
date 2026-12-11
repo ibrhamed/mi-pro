@@ -52,12 +52,15 @@ $tables = [OcrService::scannedLengthTable($t21772)];
 $asked = static fn(int $lv, bool $a): array => ['id' => 1, 'street_layer' => 'ترابي', 'length_m' => 4.2, 'lv_cables' => $lv, 'mv_cables' => 0, 'calc_excluded' => 0,
     'notes' => 'x' . ($a ? ' ' . TrenchCalcEngine::CABLE_ANSWER_MARK : ' — ' . OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION)];
 $v64q = RulesEngine::cableCountCheck($tables, [$asked(0, false)]);
-$v64w = RulesEngine::cableCountCheck($tables, [$asked(3, true)]);
+$pullRow = static fn(int $lv): array => ['id' => 2, 'street_layer' => OcrService::PULL_LAYER, 'length_m' => 9.5, 'lv_cables' => $lv, 'mv_cables' => 0, 'calc_excluded' => 1,
+    'notes' => 'x' . ($lv > 0 ? ' ' . TrenchCalcEngine::CABLE_ANSWER_MARK : ' — ' . OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION_PULL)];
+$v64w = RulesEngine::cableCountCheck($tables, [$asked(3, true), $pullRow(1)]);
+$v64p = RulesEngine::cableCountCheck($tables, [$asked(3, true), $pullRow(0)]);
 $v23 = RulesEngine::drawingTableCableTolerance($tables[0], ['304010102' => 190.0], 0.03, true);
-$runtime = array_merge($runtime, $v64q['questions'], [(string)$v64w['mismatch']], $v23['within'], $v23['outside'], $v23['downgraded'] ?? []);
+$runtime = array_merge($runtime, $v64q['questions'], [(string)$v64w['mismatch'], (string)$v64p['pull_open']], $v23['within'], $v23['outside'], $v23['downgraded'] ?? []);
 $has = static fn(string $w): bool => array_filter($runtime, static fn(string $t): bool => str_contains($t, $w)) !== [];
 $check(count($runtime) >= 12 && $bad($runtime) === [] && $has(OcrService::CABLE_QUESTION) && $has(OcrService::CABLE_RULE_NOTE) && $has(OcrService::COPY_AGREES_NOTE)
-    && $has('أنهي رقم الصح؟') && $has('= ترابي من علامات الرسم') && $has('الفرق') && $has('محسوبة') && $has('أسفلت: علامات الرسم 70 م'),
+    && $has('أنهي رقم الصح؟') && $has('= ترابي من علامات الرسم') && $has('الفرق') && $has('لسه عدد كابلاته مش متحدد') && $has(OcrService::CABLE_QUESTION_PULL) && $has('محسوبة') && $has('أسفلت: علامات الرسم 70 م'),
     'P2 the run-time texts (row notes with the question / the rule / column 2 / the copy note, the copies\' question, the per-surface «راجع» line, V-64 questions and warning, V-23 «محسوبة») carry no code, state or stamp ('
     . count($runtime) . ' texts; ' . json_encode($bad($runtime), JSON_UNESCAPED_UNICODE) . ')');
 

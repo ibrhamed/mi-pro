@@ -1115,13 +1115,21 @@ final class TrenchCalcEngine
     {
         $notes = (string)($row['notes'] ?? '');
         return (int)($row['lv_cables'] ?? 0) + (int)($row['mv_cables'] ?? 0) === 0
-            && (str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION) || str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION_MV));
+            && (str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION) || str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION_MV)
+                || str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION_PULL));
+    }
+
+    /** Batch 34: a pull row (OcrService::PULL_LAYER — cable pulled in an existing duct): no excavation, never in a quantity. */
+    public static function isPullRow(array $row): bool
+    {
+        return trim((string)($row['street_layer'] ?? '')) === OcrService::PULL_LAYER;
     }
 
     /** Batch 34 (G5): a row's note once its question is answered — the question out, CABLE_ANSWER_MARK in. */
     public static function cableAnsweredNote(string $notes): string
     {
-        $q = '/\s*—\s*' . preg_quote(OcrService::CABLE_QUESTION_MARK, '/') . '(?:' . preg_quote(OcrService::CABLE_QUESTION, '/') . '|' . preg_quote(OcrService::CABLE_QUESTION_MV, '/') . ')/u';
+        $q = '/\s*—\s*' . preg_quote(OcrService::CABLE_QUESTION_MARK, '/') . '(?:' . preg_quote(OcrService::CABLE_QUESTION, '/') . '|' . preg_quote(OcrService::CABLE_QUESTION_MV, '/')
+            . '|' . preg_quote(OcrService::CABLE_QUESTION_PULL, '/') . ')/u';
         $notes = trim((string)preg_replace($q, '', $notes));
         return str_contains($notes, self::CABLE_ANSWER_MARK) ? $notes : trim($notes . ' ' . self::CABLE_ANSWER_MARK);
     }
@@ -1646,7 +1654,8 @@ final class TrenchCalcEngine
                     $note = self::routeNoted($note, $routeNote);
                 }
                 $row['notes'] = Helpers::strSub($note, 0, 299 - mb_strlen($tag)) . ' ' . $tag;   // notes = varchar(300), the tag kept whole
-                $this->addTrenchRow($workOrderId, $row);
+                // batch 34: a pull row is written out of every quantity (calc_excluded = 1)
+                $this->addTrenchRow($workOrderId, $row, !empty($row['calc_excluded']) ? ['calc_excluded' => 1] : []);
                 $out['added']++;
             }
             if ($ownTx) {
@@ -2656,8 +2665,8 @@ final class TrenchCalcEngine
         };
 
         foreach ($rows as $idx => $r) {
-            if (self::isCalcExcluded($r)) { // migration 015: a row the user has not included yet never counts
-                continue;
+            if (self::isCalcExcluded($r) || self::isPullRow($r)) { // migration 015: a row the user has not included yet never counts;
+                continue;                                          // batch 34: a pull row never (no excavation, no BOQ item)
             }
             $rowNum = $idx + 1;
             $tid    = (int)($r['id'] ?? 0);
