@@ -2278,7 +2278,7 @@ final class RulesEngine
         // owner 2026-12-11 «ملف الساب مش بيجي باستمرار»); a missing SAP file is the D-02B information line only (penalty 0).
         // The order's materials come from the UDS balance + the warehouse statement + the take-off (D-02D / row 4 below).
         // batch 22 (owner 2026-12-10, L-10): the Balady excavation permits are not a missing document any more
-        // (PERMIT_CHECKS_SILENCED) — code kept for Phase 3; the as-built and the SAP issue stay
+        // (PERMIT_CHECKS_SILENCED) — code kept for Phase 3; the as-built stays (SAP left V-33 in batch 32 G2)
         if (!self::PERMIT_CHECKS_SILENCED && $asphaltTrenchM > 0 && $permitUnique === 0) {
             $hasPermitDoc = false;
             foreach ($docs as $d) {
