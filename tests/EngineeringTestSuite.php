@@ -14153,21 +14153,24 @@ assertTrue($b31dE['AS'][0] === 60.2 && in_array('SP: count=1', array_column(\MiP
     && in_array('AS: 60.2m', $b31dMillCtx, true) && in_array('MILLING: class=أ width=4', $b31dMillCtx, true)
     && \MiPro\OcrService::sketchMilling("متر 4 بعرص أ فئة اشتراط كشط") === ['class' => 'أ', 'width' => 4.0, 'text' => 'متر 4 بعرص أ فئة اشتراط كشط'],
     'B31-D4: the two readings of one page give each mark once (AS 60.2, not 111.4; SP 1, not 2); the milling mark «كشط … فئة أ بعرض 4» (also read right to left) is its own item — its 51.2 never joins the asphalt (' . json_encode([$b31dE, $b31dMillCtx], JSON_UNESCAPED_UNICODE) . ')');
-// D-5: the vector path is unchanged — no stored reading carries a table block or a second-engine line, so every page is read as
-// before (order 172's drawing included: its table is the drawing reader's, batch 27)
+// D-5: the vector path is unchanged — a page without the second-engine line reads as before, and a vector page (no OCR in
+// its header) never carries it; no stored reading has a scanned table block (order 172's drawing included: its table is the
+// drawing reader's, batch 27). Note: migration 079 re-reads document #179 of 172 with scripts/extract_pdf.py when the test
+// pipeline applies it, so its SCANNED pages now carry the line — only those pages merge their two readings.
 $b31dSame = true;
 $b31dScan = 0;
 foreach ($pdo->query('SELECT id, extracted_text FROM wo_ocr_results')->fetchAll(PDO::FETCH_ASSOC) as $b31dO) {
     $b31dT = (string)$b31dO['extracted_text'];
     foreach (\MiPro\OcrService::pageBlocks($b31dT) as $b31dB) {
-        $b31dSame = $b31dSame && \MiPro\OcrService::mergeEngineReadings($b31dB['text']) === $b31dB['text'];
+        $b31dSep = str_contains($b31dB['text'], \MiPro\OcrService::OCR_ENGINE_SEPARATOR);
+        $b31dSame = $b31dSame && ($b31dSep ? str_contains($b31dB['header'], 'OCR') : \MiPro\OcrService::mergeEngineReadings($b31dB['text']) === $b31dB['text']);
     }
     $b31dScan += \MiPro\OcrService::scannedLengthTable($b31dT) !== null ? 1 : 0;
 }
 $b31d172 = $pdo->query("SELECT o.extracted_text, d.original_name FROM wo_ocr_results o JOIN wo_documents d ON d.id = o.document_id JOIN work_orders w ON w.id = d.work_order_id WHERE w.wo_number = '262089911' ORDER BY o.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
 $b31d172r = is_array($b31d172) ? \MiPro\OcrService::trenchRowsFromOcr($b31d172, '402') : null;
 assertTrue($b31dSame && $b31dScan === 0 && is_array($b31d172r) && $b31d172r['scanned_table'] === null && $b31d172r['table_base'] === null,
-    'B31-D5: no stored reading has a second-engine line or a scanned table block: every page reads as before; 172 (vector drawing) = no scanned table, no table base (' . json_encode([$b31dSame, $b31dScan], JSON_UNESCAPED_UNICODE) . ')');
+    'B31-D5: a page without the second-engine line reads as before, a vector page never has it, no stored reading has a scanned table block; 172 (vector drawing) = no scanned table, no table base (' . json_encode([$b31dSame, $b31dScan], JSON_UNESCAPED_UNICODE) . ')');
 foreach (glob($b31dTmp . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
     @unlink($f);
 }
@@ -14268,4 +14271,43 @@ assertTrue($b31cMarkSrc !== '' && preg_match('/\?\?\s*[1-9]|\?\s*\$\w+\s*:\s*[1-
     'B31-C3: segmentCables / segmentRowCables hold no default count; no extension ÷ excavation in src or the routes; buildBoq and «نقل أطوال المخطط» read the marks; 072 re-derives written rows by the old rule (unchanged: L.T = the LV 1–3 band) (' . json_encode($b31cDiv, JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B31-C-END
 echo "PASS [Suite B31 C - cable count per segment from its mark only]: «3-300LT» fills its segment, no mark = 0 + «عدد الكابلات للمقطع X», no default, no extension ÷ excavation, written rows untouched\n";
-echo "=== ALL 53 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
+// -------------------------------------------------------------------------
+// SUITE B31 R: the review of batch 31 (3a974766..e3ff265e, «موافق», 7 MEDIUM) — the fixes, one group per commit.
+// -------------------------------------------------------------------------
+// @@SUITE-B31-R-BEGIN
+$b31rBlk = static function (array $c): string {
+    $o = OcrService::SCANNED_TABLE_HEADER . "\n";
+    foreach (['pull', 'slab', 'ceramic', 'tiles', 'earth', 'asphalt'] as $k) {
+        $o .= 'ABEXC|' . $k . '|' . ($c[$k] ?? '') . '|' . (isset($c[$k]) ? 'ok' : 'blank') . "\n";
+    }
+    return $o;
+};
+$b31rPg = static fn(int $n, string $labels, string $block): string => "--- PAGE {$n} (OCR:winrt-ar+tesseract) ---\n500 SQMM\n{$labels}\n{$block}";
+$b31rRows = static function (string $t): array {
+    $r = OcrService::trenchRowsFromOcr(['extracted_text' => $t, 'original_name' => 'L.T-262000003.pdf'], '802');
+    $by = [];
+    foreach ($r['rows'] as $row) {
+        preg_match('/\((AS|NG|T|I|CONC)\)/u', (string)$row['notes'], $m);
+        $by[$m[1] ?? '?'] = [(float)$row['length_m'], (string)$row['notes']];
+    }
+    return [$by, $r['table_base']];
+};
+// R-M1: a sketch of two panels — each page's own table against the marks of that page
+[$b31rTwo, $b31rTwoC] = $b31rRows($b31rPg(1, '25.5AS 2.5AS', $b31rBlk(['asphalt' => 28])) . $b31rPg(2, '10.0AS 4.0NG', $b31rBlk(['asphalt' => 10, 'earth' => 4])));
+[$b31rMiss, $b31rMissC] = $b31rRows($b31rPg(1, '25.5AS 2.5AS', $b31rBlk(['asphalt' => 28])) . $b31rPg(2, '10.0AS 4.0NG', ''));
+[$b31rCan, $b31rCanC] = $b31rRows($b31rPg(1, '25.5AS 2.5AS', $b31rBlk(['asphalt' => 30])) . $b31rPg(2, '10.0AS 2.0AS', $b31rBlk(['asphalt' => 10])));
+assertTrue($b31rTwoC['base'] === true && $b31rTwoC['status'] === 'متطابق' && array_column($b31rTwoC['pages'], 'page') === [1, 2]
+    && $b31rTwo['AS'][0] === 38.0 && $b31rTwo['NG'][0] === 4.0 && str_contains($b31rTwo['AS'][1], OcrService::TABLE_BASE_MARK)
+    && $b31rMissC['base'] === false && $b31rMissC['review'] === true && str_contains($b31rMissC['why'], 'ص2')
+    && $b31rMiss['AS'][0] === 38.0 && $b31rMiss['NG'][0] === 4.0 && !str_contains($b31rMiss['AS'][1], OcrService::TABLE_BASE_MARK) && str_contains($b31rMiss['AS'][1], 'راجع: جدول الحفر مش موجود على كل لوحات')
+    && $b31rCanC['diff'] === 0.0 && $b31rCanC['status'] === 'راجع' && array_column($b31rCanC['pages'], 'status') === ['راجع', 'راجع'],
+    'B31-R-M1: two panels with two tables = each page against its own table (AS 28 + 10 = 38, NG 4, the table base); page 2 with marks and no table = the marks stay the base + «راجع» naming ص2; page differences that cancel over the document (28 vs 30, 12 vs 10) are still «راجع» (' . json_encode([$b31rTwoC['pages'], $b31rMissC['why'], $b31rCanC['pages']], JSON_UNESCAPED_UNICODE) . ')');
+// R-M6: a table that states 0 m dug where its page's marks have lengths is not «0 m»: the marks stay + «راجع»
+[$b31rBl, $b31rBlC] = $b31rRows($b31rPg(1, '25.5AS 2.5AS', $b31rBlk([])));
+$b31rBlRv = OcrService::scannedTableReview([['id' => 1, 'document_id' => 3, 'extracted_text' => $b31rPg(1, '25.5AS 2.5AS', $b31rBlk([]))]]);
+assertTrue($b31rBlC['base'] === false && $b31rBlC['review'] === true && $b31rBl['AS'][0] === 28.0 && str_contains($b31rBl['AS'][1], 'راجع: جدول الحفر تحت الكروكي فاضي')
+    && count($b31rBlRv['review']) === 1 && str_contains($b31rBlRv['review'][0], 'فاضي'),
+    'B31-R-M6: an all-blank table under a sketch with 28 m of AS marks = the marks (28), «راجع», and the order-level review line (' . json_encode([$b31rBl, $b31rBlRv['review']], JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B31-R-END
+echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
+echo "=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";

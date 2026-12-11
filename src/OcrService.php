@@ -663,73 +663,149 @@ final class OcrService
     public const SCANNED_TABLE_SURFACES = ['asphalt' => 'AS', 'earth' => 'NG', 'tiles' => 'T', 'reinstall' => 'T', 'ceramic' => 'CER', 'slab' => 'CONC', 'pull' => 'CP'];
 
     /**
-     * Batch 31 (D, owner's guide v2 p1 «جدول الحفرية والتمديد المطبوع أسفل المخطط هو الأساس»): the table printed under a
-     * SCANNED sketch, as scripts/asbuilt_table.py read it (ported from the owner's mq-whsource ingest_asbuilt.read_table: two
-     * readers per excavation cell, extra + trench = total per cable size), in the drawing reader's length_table shape
-     * (excavation [{surface, label, value, status ok / blank / unclear}], cables {size: {value, status, extra, trench}},
-     * excavation_dug_m) + source «scan», page and the employee's plain-Arabic warnings. A column whose header was not read
-     * is «UNKNOWN» with the surfaces it may be. null = no sketch page of the text carries the block (a vector drawing never
+     * Batch 31 (D, owner's guide v2 p1 «جدول الحفرية والتمديد المطبوع أسفل المخطط هو الأساس»): the tables printed under a
+     * SCANNED sketch, as scripts/asbuilt_table.py read them (ported from the owner's mq-whsource ingest_asbuilt.read_table:
+     * two readers per excavation cell, extra + trench = total per cable size), in the drawing reader's length_table shape
+     * (excavation [{surface, label, value, status ok / blank / unclear, page}], cables {size: {value, status, extra, trench}},
+     * excavation_dug_m) + source «scan» and the employee's plain-Arabic warnings. A column whose header was not read is
+     * «UNKNOWN» with the surfaces it may be. null = no sketch page of the text carries the block (a vector drawing never
      * does: its table is the drawing reader's).
+     * Review M1 (batch 31): a sketch of several panels — every sketch page's OWN table is read (`tables`, one per page) and
+     * the dug marks of every sketch page are kept (`page_marks`, page => Σ marks per surface), so the comparison is page by
+     * page, as SketchChecks compares a table with the labels of the SAME page (scannedTableBase). The combined excavation /
+     * cables are the sum of the pages' cells (a size or surface not sure on one page = not sure).
      *
      * @return array<string, mixed>|null
      */
     public static function scannedLengthTable(string $text): ?array
     {
-        $labels = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة', 'CP' => 'سحب'];
+        $tables = [];
+        $pageMarks = [];
         foreach (self::sketchPages($text) as $pg) {
-            $at = strpos($pg['text'], self::SCANNED_TABLE_HEADER);
-            if ($at === false) {
-                continue;
+            $marks = self::dugMarks($pg['text']);
+            if (array_sum($marks) > 0) {
+                $pageMarks[$pg['page']] = $marks;
             }
-            $exc = [];
-            $cables = [];
-            $warnings = [];
-            foreach (preg_split('/\R/u', substr($pg['text'], $at)) ?: [] as $line) {
-                $c = explode('|', trim($line));
-                if ($c[0] === 'ABEXC' && count($c) === 4) {
-                    [, $col, $value, $state] = $c;
-                    $v = is_numeric($value) ? (float)$value : null;
-                    if (preg_match('/^col(\d)$/', $col, $cm) === 1) {
-                        $may = $cm[1] === '2' ? ['NG', 'T'] : ['T'];
-                        $exc[] = ['surface' => 'UNKNOWN', 'label' => 'عمود ' . $cm[1] . ' من اليمين', 'value' => $v, 'status' => $state === 'blank' ? 'blank' : 'unclear', 'may_be' => $may];
-                        if ($state !== 'blank') {
-                            $warnings[] = 'جدول الحفر تحت الكروكي: عنوان العمود ' . $cm[1] . ' من اليمين' . ($v !== null ? ' (' . Helpers::formatMeters($v) . ' م)' : '') . ' ما اتقراش — حدّد السطح وأدخله';
-                        }
-                        continue;
-                    }
-                    $surf = self::SCANNED_TABLE_SURFACES[$col] ?? null;
-                    if ($surf === null) {
-                        continue;
-                    }
-                    $status = $state === 'ok' && $v !== null ? 'ok' : ($state === 'blank' ? 'blank' : 'unclear');
-                    $exc[] = ['surface' => $surf, 'label' => $labels[$surf], 'value' => $status === 'ok' ? $v : null, 'status' => $status];
-                    if ($status === 'unclear') {
-                        $warnings[] = 'جدول الحفر تحت الكروكي: خانة «' . $labels[$surf] . '» مش واضحة — سايبينها فاضية، أدخلها';
-                    }
-                } elseif ($c[0] === 'ABEXT' && count($c) === 6) {
-                    [, $size, $extra, $trench, $total, $state] = $c;
-                    $ok = $state === 'ok' && is_numeric($total);
-                    $cables[$size] = ['value' => $ok ? (float)$total : null, 'status' => $ok ? 'ok' : 'unclear',
-                        'extra' => is_numeric($extra) ? (float)$extra : null, 'trench' => is_numeric($trench) ? (float)$trench : null,
-                        'total' => is_numeric($total) ? (float)$total : null];
-                    if (!$ok) {
-                        $warnings[] = 'جدول التمديد تحت الكروكي: مقاس ' . $size . ' (الإضافي + داخل الحفر ≠ الإجمالي أو خانة مش واضحة) — سايبينه فاضي، أدخله';
-                    }
-                }
+            $t = self::scannedPageTable($pg);
+            if ($t !== null) {
+                $tables[] = $t;
             }
-            $dug = [];
-            $unclear = false;
-            foreach ($exc as $e) {
-                if ($e['surface'] === 'UNKNOWN' || ($e['status'] === 'unclear' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true))) {
-                    $unclear = true;
-                } elseif ($e['status'] === 'ok' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true)) {
-                    $dug[] = (float)$e['value'];
-                }
-            }
-            return ['source' => 'scan', 'page' => $pg['page'], 'excavation' => $exc, 'cables' => $cables,
-                'excavation_dug_m' => $dug !== [] && !$unclear ? round(array_sum($dug), 3) : null, 'warnings' => $warnings];
         }
-        return null;
+        if ($tables === []) {
+            return null;
+        }
+        $many = count($tables) > 1;
+        $exc = [];
+        $warnings = [];
+        $cables = [];
+        $dug = 0.0;
+        $dugKnown = true;
+        foreach ($tables as $t) {
+            foreach ($t['excavation'] as $e) {
+                $exc[] = $e + ['page' => $t['page']];
+            }
+            foreach ($t['warnings'] as $w) {
+                $warnings[] = ($many ? 'لوحة ص' . $t['page'] . ': ' : '') . $w;
+            }
+            if ($t['excavation_dug_m'] === null) {
+                $dugKnown = false;
+            } else {
+                $dug += (float)$t['excavation_dug_m'];
+            }
+            foreach ($t['cables'] as $size => $c) {
+                $prev = $cables[$size] ?? null;
+                $ok = $c['status'] === 'ok' && ($prev === null || $prev['status'] === 'ok');
+                $sum = static fn(?float $a, ?float $b): ?float => $a === null || $b === null ? null : $a + $b;
+                $cables[$size] = $prev === null ? $c : ['value' => $ok ? $sum($prev['value'], $c['value']) : null, 'status' => $ok ? 'ok' : 'unclear',
+                    'extra' => $sum($prev['extra'], $c['extra']), 'trench' => $sum($prev['trench'], $c['trench']), 'total' => $sum($prev['total'], $c['total'])];
+            }
+        }
+        return ['source' => 'scan', 'page' => $tables[0]['page'], 'excavation' => $exc, 'cables' => $cables,
+            'excavation_dug_m' => $dugKnown ? round($dug, 3) : null, 'warnings' => $warnings, 'tables' => $tables, 'page_marks' => $pageMarks];
+    }
+
+    /**
+     * Batch 31 (review M1): the dug marks of a text — one sketch page's text, or a whole reading (sketchItems), Σ per surface.
+     *
+     * @return array<string, float>
+     */
+    private static function dugMarks(string $pageText): array
+    {
+        $out = [];
+        foreach (self::sketchItems(self::latinDigits($pageText)) as $it) {
+            if (preg_match('/^(AS|NG|T|I|CONC):\s*(\d+(?:\.\d+)?)m$/', (string)($it['context'] ?? ''), $m) === 1) {
+                $out[$m[1]] = (float)$m[2];
+            }
+        }
+        return $out;
+    }
+
+    /** Arabic-Indic digits → Latin (the readers' texts; one map for the sketch readers). */
+    private static function latinDigits(string $text): string
+    {
+        return strtr($text, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9']);
+    }
+
+    /**
+     * Batch 31 (D): the table block of ONE sketch page (scannedLengthTable), or null when the page carries none.
+     *
+     * @param array{page:int, scanned:?bool, text:string} $pg
+     * @return array<string, mixed>|null
+     */
+    private static function scannedPageTable(array $pg): ?array
+    {
+        $labels = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط', 'CER' => 'سيراميك', 'CONC' => 'صبة', 'CP' => 'سحب'];
+        $at = strpos($pg['text'], self::SCANNED_TABLE_HEADER);
+        if ($at === false) {
+            return null;
+        }
+        $exc = [];
+        $cables = [];
+        $warnings = [];
+        foreach (preg_split('/\R/u', substr($pg['text'], $at)) ?: [] as $line) {
+            $c = explode('|', trim($line));
+            if ($c[0] === 'ABEXC' && count($c) === 4) {
+                [, $col, $value, $state] = $c;
+                $v = is_numeric($value) ? (float)$value : null;
+                if (preg_match('/^col(\d)$/', $col, $cm) === 1) {
+                    $may = $cm[1] === '2' ? ['NG', 'T'] : ['T'];
+                    $exc[] = ['surface' => 'UNKNOWN', 'label' => 'عمود ' . $cm[1] . ' من اليمين', 'value' => $v, 'status' => $state === 'blank' ? 'blank' : 'unclear', 'may_be' => $may];
+                    if ($state !== 'blank') {
+                        $warnings[] = 'جدول الحفر تحت الكروكي: عنوان العمود ' . $cm[1] . ' من اليمين' . ($v !== null ? ' (' . Helpers::formatMeters($v) . ' م)' : '') . ' ما اتقراش — حدّد السطح وأدخله';
+                    }
+                    continue;
+                }
+                $surf = self::SCANNED_TABLE_SURFACES[$col] ?? null;
+                if ($surf === null) {
+                    continue;
+                }
+                $status = $state === 'ok' && $v !== null ? 'ok' : ($state === 'blank' ? 'blank' : 'unclear');
+                $exc[] = ['surface' => $surf, 'label' => $labels[$surf], 'value' => $status === 'ok' ? $v : null, 'status' => $status];
+                if ($status === 'unclear') {
+                    $warnings[] = 'جدول الحفر تحت الكروكي: خانة «' . $labels[$surf] . '» مش واضحة — سايبينها فاضية، أدخلها';
+                }
+            } elseif ($c[0] === 'ABEXT' && count($c) === 6) {
+                [, $size, $extra, $trench, $total, $state] = $c;
+                $ok = $state === 'ok' && is_numeric($total);
+                $cables[$size] = ['value' => $ok ? (float)$total : null, 'status' => $ok ? 'ok' : 'unclear',
+                    'extra' => is_numeric($extra) ? (float)$extra : null, 'trench' => is_numeric($trench) ? (float)$trench : null,
+                    'total' => is_numeric($total) ? (float)$total : null];
+                if (!$ok) {
+                    $warnings[] = 'جدول التمديد تحت الكروكي: مقاس ' . $size . ' (الإضافي + داخل الحفر ≠ الإجمالي أو خانة مش واضحة) — سايبينه فاضي، أدخله';
+                }
+            }
+        }
+        $dug = [];
+        $unclear = false;
+        foreach ($exc as $e) {
+            if ($e['surface'] === 'UNKNOWN' || ($e['status'] === 'unclear' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true))) {
+                $unclear = true;
+            } elseif ($e['status'] === 'ok' && in_array($e['surface'], self::TABLE_DUG_SURFACES, true)) {
+                $dug[] = (float)$e['value'];
+            }
+        }
+        return ['source' => 'scan', 'page' => $pg['page'], 'excavation' => $exc, 'cables' => $cables,
+            'excavation_dug_m' => $dug !== [] && !$unclear ? round(array_sum($dug), 3) : null, 'warnings' => $warnings];
     }
 
     /** Batch 31 (D, guide v2 p2 §3 as the coordinator's design note reads it): above this share the table is not adopted. */
@@ -791,6 +867,57 @@ final class OcrService
             'review' => $status === 'راجع'];
     }
 
+    /** Review M1 / M6 (batch 31): the order of the comparison statuses, the worst one wins over the pages. */
+    private const TABLE_STATUS_RANK = ['متطابق' => 0, 'ضمن السماح، المعتمد: الجدول' => 1, 'راجع' => 2];
+
+    /**
+     * Batch 31 (D + review M1 / M6): whether the scanned tables are the base of the trench rows, compared PAGE BY PAGE (each
+     * sketch page's table against the marks of that same page — SketchChecks' same-page rule; the worst page's status
+     * wins). The tables are the base only when every sketch page that has dug marks has its own table (M1: a panel without
+     * a table cannot be governed by another panel's table) and no table states 0 m of excavation on a page whose marks
+     * have lengths (M6: an all-blank table read where the drawing has lengths is not «0 m dug»). Otherwise the marks stay
+     * the base and the status is «راجع» with the reason (`why`, plain Arabic). `known` / `open` = the combined surfaces
+     * (tableBaseCompare over the whole document; a surface not sure on one page is open).
+     *
+     * @param array<string, float> $marksBySurf Σ marks per surface of the whole document
+     * @param array<string, mixed> $table scannedLengthTable (or one page's table, compared with the document marks)
+     * @return array<string, mixed> tableBaseCompare + base (bool), why (string), pages (list)
+     */
+    public static function scannedTableBase(array $marksBySurf, array $table): array
+    {
+        $cmp = self::tableBaseCompare($marksBySurf, $table);
+        $pageTables = isset($table['tables']) && is_array($table['tables']) ? $table['tables'] : [$table];
+        $pageMarks = isset($table['page_marks']) && is_array($table['page_marks']) ? $table['page_marks'] : [(int)($table['page'] ?? 0) => $marksBySurf];
+        $pages = [];
+        $status = 'متطابق';
+        $blank = [];
+        foreach ($pageTables as $t) {
+            $pm = $pageMarks[(int)$t['page']] ?? [];
+            $pc = self::tableBaseCompare($pm, $t);
+            $pages[] = ['page' => (int)$t['page'], 'status' => $pc['status'], 'marks' => $pc['marks'], 'table' => $pc['table'], 'diff' => $pc['diff']];
+            if ($pc['known'] !== [] && $pc['table'] <= 0 && array_sum($pm) > 0) {
+                $blank[] = (int)$t['page'];
+            }
+            if ($pc['known'] !== [] && self::TABLE_STATUS_RANK[$pc['status']] > self::TABLE_STATUS_RANK[$status]) {
+                $status = $pc['status'];
+            }
+        }
+        $missing = array_values(array_diff(array_map('intval', array_keys($pageMarks)), array_column($pages, 'page')));
+        $why = '';
+        if ($missing !== []) {
+            $why = 'جدول الحفر مش موجود على كل لوحات الكروكي (' . implode('، ', array_map(static fn(int $p): string => 'ص' . $p, $missing))
+                . ' من غير جدول): الأطوال من علامات الرسم';
+        } elseif ($blank !== []) {
+            $why = 'جدول الحفر تحت الكروكي فاضي (' . implode('، ', array_map(static fn(int $p): string => 'ص' . $p, $blank))
+                . ') وعلامات الرسم فيها أطوال: الأطوال من علامات الرسم';
+        }
+        $base = $why === '' && array_filter($cmp['known'], static fn(float $v): bool => $v > 0) !== [];
+        if ($why !== '') {
+            $status = 'راجع';
+        }
+        return ['status' => $status, 'review' => $status === 'راجع', 'base' => $base, 'why' => $why, 'pages' => $pages] + $cmp;
+    }
+
     /**
      * Batch 31 (D): the scanned tables of an order's readings (the newest reading of each document) against their own
      * marks (tableBaseCompare): `review` = one line per document above the tolerance («راجع», RulesEngine V-55 blocks),
@@ -820,14 +947,10 @@ final class OcrService
             foreach ($table['warnings'] as $w) {
                 $out['warnings'][] = $where . ': ' . $w;
             }
-            $bySurf = [];
-            foreach (self::sketchItems(strtr($text, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9'])) as $it) {
-                if (preg_match('/^(AS|NG|T|I|CONC):\s*(\d+(?:\.\d+)?)m$/', (string)($it['context'] ?? ''), $m) === 1) {
-                    $bySurf[$m[1]] = (float)$m[2];
-                }
-            }
-            $cmp = self::tableBaseCompare($bySurf, $table);
-            if ($cmp['review'] && $cmp['known'] !== []) {
+            $cmp = self::scannedTableBase(self::dugMarks((string)($o['extracted_text'] ?? '')), $table);
+            if ($cmp['why'] !== '') {
+                $out['review'][] = $where . ': ' . $cmp['why'];
+            } elseif ($cmp['review'] && $cmp['known'] !== []) {
                 $out['review'][] = $where . ': علامات الرسم ' . self::fmtLen($cmp['marks']) . ' م والجدول تحت الكروكي ' . self::fmtLen($cmp['table'])
                     . ' م (فرق ' . self::fmtLen($cmp['diff']) . ' م، أكتر من 2%)';
             }
@@ -2614,7 +2737,9 @@ final class OcrService
     /**
      * Batch 31 (D): the rows a scanned table gives as the base (suggestTrenchRows) — [surface, length, note] per surface the
      * table states with a length (table order AS, NG, T, CER, CONC), then the marks of the surfaces it leaves open; and the
-     * comparison (tableBaseCompare). [null, compare] when the table states no dug surface (the marks stay, as before).
+     * comparison (scannedTableBase, page by page). [null, compare] when the table states no dug surface (the marks stay,
+     * as before). Review M1 / M6: when the tables are not the base (a sketch page with marks has no table of its own, or a
+     * table states 0 m where its page's marks have lengths) every row keeps its marks and carries «راجع» with the reason.
      *
      * @param list<array{0:string, 1:float, 2:string}> $marks
      * @param array<string, mixed> $baseTable scannedLengthTable
@@ -2626,7 +2751,10 @@ final class OcrService
         foreach ($marks as [$s, $l]) {
             $bySurf[$s] = ($bySurf[$s] ?? 0.0) + $l;
         }
-        $cmp = self::tableBaseCompare($bySurf, $baseTable);
+        $cmp = self::scannedTableBase($bySurf, $baseTable);
+        if ($cmp['why'] !== '') { // M1 / M6: the marks stay the base, each row with «راجع» and why
+            return [array_map(static fn(array $m): array => [$m[0], $m[1], ' · راجع: ' . $cmp['why']], $marks), $cmp];
+        }
         if (isset($bySurf['T'], $bySurf['I']) && array_key_exists('T', $cmp['known'])) {
             // the table's «بلاط» cell over both T and I marks: which tile is not known — that surface stays on its marks
             unset($cmp['known']['T']);
