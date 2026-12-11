@@ -722,7 +722,8 @@ final class OcrService
     /**
      * Batch 31 (D): the sketch tokens of a page read by two OCR engines, each printed mark once: the second reading keeps
      * only the marks the first did not give (per mark: max of the two counts, never their sum) — segment labels, SP marks,
-     * crossing labels. A page without OCR_ENGINE_SEPARATOR is returned as it is (a stored reading made before batch 31 still
+     * crossing labels, and (batch 34, review MEDIUM 3) the slab / ceramic lengths marked in words («صبه 1.6» read by both
+     * engines = one 1.6, not 3.2 — wordMarks). A page without OCR_ENGINE_SEPARATOR is returned as it is (a stored reading made before batch 31 still
      * sums both readings: the drawing's own table, when read, is the base and «راجع» shows the gap — scannedLengthTable).
      */
     public static function mergeEngineReadings(string $page): string
@@ -739,8 +740,20 @@ final class OcrService
             '/(?<![A-Za-z0-9.])(?:\d{1,2}(?:[ \t]*-[ \t]*|[ \t]?))?SP(?:-\d{1,2}|\d{1,2})?(?![A-Za-z0-9.])/i', // SP marks (sketchJoints)
             '/(?<![\d.])\d+(?:\.\d+)?\s*[xX×]\s*\d{1,2}\s*P(?![A-Za-z0-9])/u', // crossing pipes (crossingPipeLabels)
         ];
+        $words = implode('|', self::WORD_MARKS);
+        $wordRe = '/(?<![\d.])\d+\.\d+[ \t]*(?:' . $words . ')(?!\p{L})|(?<!\p{L})(?:' . $words . ')[ \t]*\d+\.\d+(?![\d.])/u';
+        $patterns[] = $wordRe; // batch 34: slab / ceramic lengths marked in words (wordMarks)
+        $wordKey = static function (string $t): string {
+            foreach (self::WORD_MARKS as $surf => $word) {
+                if (preg_match('/' . $word . '/u', $t) === 1 && preg_match('/\d+\.\d+/', $t, $n) === 1) {
+                    return $surf . sprintf('%.2f', (float)$n[0]);
+                }
+            }
+            return $t;
+        };
         foreach ($patterns as $re) {
-            $key = $re === $labelRe ? [self::class, 'labelKey'] : static fn(string $t): string => strtoupper((string)preg_replace('/\s+/u', '', $t));
+            $key = $re === $labelRe ? [self::class, 'labelKey'] : ($re === $wordRe ? $wordKey
+                : static fn(string $t): string => strtoupper((string)preg_replace('/\s+/u', '', $t)));
             $have = [];
             if (preg_match_all($re, $first, $m)) {
                 foreach ($m[0] as $t) {

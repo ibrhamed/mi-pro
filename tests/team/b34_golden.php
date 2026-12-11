@@ -25,6 +25,8 @@ declare(strict_types=1);
  *     (coordinator 7-أ-2; the design's §6.4 «راجع» was before that decision), never p9's 1.3
  *  K4b the same drawing with no slab mark («1.6 صبه» left out) → no automatic pick: no slab number, the one question
  *     (coordinator 2026-12-11: no marks / marks incomplete = no auto pick)
+ *  K4c the same drawing read by both OCR engines (the marks, «صبه 1.6» included, twice — review MEDIUM 3): the word mark
+ *     counts once (1.6, not 3.2), so the slab is still 1.6 with its note and no false «راجع»
  *  K5 #21772 after the answers: the reader's rows answered (count typed) → 306010001 = 24.08, 306020003 = 1.2,
  *     301010308 = 135; the key's segments (its answers, street widths) → + 306010004 = 189.72 — the key's own figures
  * Usage: php tests/team/b34_golden.php
@@ -186,6 +188,20 @@ if (isset($out['262008879'])) {
 $keySlab = array_values(array_filter((array)($keys['262008879']['order']['segments'] ?? []), static fn(array $s): bool => $s['layer'] === 'صبات'))[0]['length'] ?? null;
 $check($k4 === [1.6, true] && (float)$keySlab === 1.6 && ($out['262008879']['table']['copies'] ?? null) === [10 => 9],
     'K4 262008879 slab: p9 1.3 / p10 1.6 → 1.6 (the copy that agrees with the marks, = the key), with «اتاخد رقم علامات الرسم (1.6) بدل الجدول (1.3)»; never 1.3 (' . json_encode($k4) . ')');
+
+// K4c — both engines read the page (marks twice, as a stored two-engine reading carries them)
+$k4c = null;
+if (isset($out['262008879'])) {
+    $m2 = $marksOf($keys['262008879']);
+    $rc = OcrService::trenchRowsFromOcr(['extracted_text' => $reading('262008879', $G['262008879'][2], $m2 . "\n" . OcrService::OCR_ENGINE_SEPARATOR . "\n" . $m2),
+        'original_name' => 'L.T-262008879.pdf'], '802', 0, null, true);
+    $slab = array_values(array_filter($rc['rows'], static fn(array $r): bool => str_contains((string)$r['notes'], '(CONC)')))[0] ?? [];
+    $k4c = [(float)($slab['length_m'] ?? 0), str_contains((string)($slab['notes'] ?? ''), 'اتاخد رقم علامات الرسم (1.6) بدل الجدول (1.3)'),
+        array_map(static fn(array $pm): float => (float)($pm['CONC'] ?? 0), (array)($rc['scanned_table']['page_marks'] ?? [])),
+        str_contains(json_encode($rc['rows'], JSON_UNESCAPED_UNICODE), OcrService::TABLE_REVIEW_MARK)];
+}
+$check($k4c === [1.6, true, [9 => 1.6, 10 => 1.6], false],
+    'K4c 262008879 read by both engines: «صبه 1.6» counts once per page (1.6, not 3.2) → slab 1.6 + its note, no «راجع» (' . json_encode($k4c, JSON_UNESCAPED_UNICODE) . ')');
 
 // K4b — the same reading, the slab mark left out (marks of the other surfaces kept)
 $k4b = null;
