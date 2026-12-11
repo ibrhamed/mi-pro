@@ -107,9 +107,9 @@ final class DashboardRepository
             SELECT
                 wo.id, wo.wo_number, wo.wo_type, wo.location, wo.status,
                 wo.readiness_score, wo.contractor_total,
-                (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error') AS err_count,
+                (SELECT COUNT(*) FROM wo_warnings w WHERE w.work_order_id = wo.id AND w.severity = 'error'" . self::linesRulesSql('w') . ") AS err_count,
                 (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = wo.id AND b.verification_state = 'auto_extracted'{$this->countedOnly('b.')}) AS unverified_count,
-                (SELECT w2.title FROM wo_warnings w2 WHERE w2.work_order_id = wo.id ORDER BY FIELD(w2.severity,'error','warning','info'), w2.id ASC LIMIT 1) AS top_warning
+                (SELECT w2.title FROM wo_warnings w2 WHERE w2.work_order_id = wo.id ORDER BY FIELD(w2.severity,'error','warning','info'), (1 = 1" . self::linesRulesSql('w2', true) . "), w2.id ASC LIMIT 1) AS top_warning
             FROM work_orders wo
             WHERE wo.status <> 'approved' AND wo.deleted_at IS NULL AND " . WorkOrderRepository::boqScopeSql('wo') . "
             HAVING err_count > 0 OR unverified_count > 0
@@ -229,7 +229,7 @@ final class DashboardRepository
 
         $critical = $this->pdo->query("
             SELECT wo.id, wo.wo_number, wo.wo_type, wo.location, wo.contractor_total, wo.readiness_score,
-                   COUNT(CASE WHEN w.severity = 'error' THEN 1 END) AS err_cnt,
+                   COUNT(CASE WHEN w.severity = 'error'" . self::linesRulesSql('w') . " THEN 1 END) AS err_cnt,
                    COUNT(CASE WHEN w.severity = 'warning' THEN 1 END) AS warn_cnt,
                    GROUP_CONCAT(DISTINCT w.rule_code ORDER BY w.rule_code SEPARATOR ', ') AS rules_list
             FROM work_orders wo
@@ -595,10 +595,9 @@ final class DashboardRepository
         foreach (array_chunk($ids, 500) as $chunk) {
             $in = implode(',', $chunk);
             // batch 29: D-09 is counted once, as its lines (RulesEngine::COUNTED_AS_LINES_RULES, the same as approvalBlockers)
-            $asLines = implode(',', array_map(fn(string $c): string => (string)$this->pdo->quote($c), RulesEngine::COUNTED_AS_LINES_RULES));
             // review M6: a D-03 «مستني المستندات» (no document on the order) is not a blocker either (awaitingDocsSql)
             foreach ($this->pdo->query("SELECT w.work_order_id, COUNT(*) AS c FROM wo_warnings w JOIN work_orders wo ON wo.id = w.work_order_id
-                WHERE w.severity = 'error' AND w.rule_code NOT IN ({$asLines}) AND NOT " . self::awaitingDocsSql('w', 'wo') . " AND w.work_order_id IN ({$in}) GROUP BY w.work_order_id") as $r) {
+                WHERE w.severity = 'error'" . self::linesRulesSql('w') . " AND NOT " . self::awaitingDocsSql('w', 'wo') . " AND w.work_order_id IN ({$in}) GROUP BY w.work_order_id") as $r) {
                 $out[(int)$r['work_order_id']]['rule_errors'] = (int)$r['c'];
             }
             // decision D4 (review M4): a line out of the totals (panel 13a) is not awaiting review
@@ -697,7 +696,7 @@ final class DashboardRepository
      * approvalBlockers / blockerSourceCounts), so it is no «مانع حرج» on /today: an order whose only error is D-09 is «amber»
      * (بانتظار تأكيد D-09), not «red». `$in` = true gives the positive condition (rule IN the list) for an exclusion.
      */
-    private static function linesRulesSql(string $alias, bool $in = false): string
+    public static function linesRulesSql(string $alias, bool $in = false): string
     {
         $codes = implode(',', array_map(static fn(string $c): string => "'" . str_replace("'", "''", $c) . "'", RulesEngine::COUNTED_AS_LINES_RULES));
         return " AND {$alias}.rule_code " . ($in ? 'IN' : 'NOT IN') . " ({$codes})";

@@ -55,10 +55,14 @@ $state = static fn(int $id): string => (string)$pdo->query("SELECT verification_
 $hasExcl = (bool)$pdo->query("SHOW COLUMNS FROM wo_boq_items LIKE 'excluded_from_total'")->fetch();
 
 // ---- T1 «أكّد الكل»
-check(BoqRepository::isRuleDerived(['source' => 'sap', 'source_ref' => 'استنتاج تلقائي من المرفقات (ربط رسمي من كشف المواد (SAP))'])
-    && !BoqRepository::isRuleDerived(['source' => 'manual', 'source_ref' => 'owner_doc:x.pdf p3 S/N 1'])
-    && BoqRepository::isRuleDerived(['source' => 'rules', 'source_ref' => 'owner_doc:x.pdf p3']),
-    'T1-0 «استنتاج تلقائي من المرفقات (…)» = مش مصدر بملف (زي «توليد آلي»)، وowner_doc بصفحة = مصدر');
+$inferRow = ['source' => 'sap', 'source_ref' => 'استنتاج تلقائي من المرفقات (ربط رسمي من كشف المواد (SAP))', 'verification_state' => 'auto_extracted'];
+$t0 = BoqRepository::unverifiedBySource([$inferRow, ['source' => 'rules', 'source_ref' => 'توليد آلي بقواعد R-04', 'verification_state' => 'auto_extracted'],
+    ['source' => 'manual', 'source_ref' => 'owner_doc:x.pdf p3 S/N 1', 'verification_state' => 'auto_extracted']]);
+check(BoqRepository::isAutoInferred($inferRow) && !BoqRepository::isRuleDerived($inferRow)
+    && BoqRepository::isRuleDerived(['source' => 'rules', 'source_ref' => 'استنتاج تلقائي (x)']) && !BoqRepository::isAutoInferred(['source' => 'rules', 'source_ref' => 'استنتاج تلقائي (x)'])
+    && count($t0['infer']) === 1 && count($t0['rules']) === 1 && count($t0['with']) === 1 && $t0['without'] === []
+    && BoqRepository::autoSourceMatch($inferRow, [], []) === null,
+    'T1-0 «استنتاج تلقائي من المرفقات (…)» = خانة لوحدها (infer: «' . BoqRepository::AUTO_INFER_NOTE . '»)، مش قواعد ومش مصدر بملف');
 
 [$A, $B] = array_map('intval', $pdo->query("SELECT o.id FROM work_orders o WHERE o.deleted_at IS NULL AND o.status <> 'approved'
     AND (SELECT COUNT(*) FROM wo_boq_items b WHERE b.work_order_id = o.id AND b.verification_state <> 'approved_locked') >= 6 ORDER BY o.id LIMIT 2")->fetchAll(PDO::FETCH_COLUMN));
@@ -95,7 +99,7 @@ foreach ($spec as $lbl => $s) {
         $bad[] = $lbl . ' = ' . $state($ids[$lbl]);
     }
 }
-check($cnt === 1 && count($split['with']) === 1 && $bad === [], "T1-1 «أكّد الكل» على #{$A}: اتأكد سطر واحد (الملف + الصفحة)، والخمسة التانيين فضلوا مستنيين " . json_encode($bad, JSON_UNESCAPED_UNICODE));
+check($cnt === 1 && count($split['with']) === 1 && count($split['infer']) === 1 && count($split['rules']) === 2 && count($split['without']) === 1 && $bad === [], "T1-1 «أكّد الكل» على #{$A}: اتأكد سطر واحد (الملف + الصفحة)، والخمسة التانيين فضلوا مستنيين " . json_encode($bad, JSON_UNESCAPED_UNICODE));
 check($state($bRow) === 'auto_extracted', "T1-2 سطر الأمر التاني #{$B} ما اتلمسش");
 check($money($A) === $mA && $money($B) === $mB, "T1-3 الفلوس والحالة زي ما هم ({$mA} · {$mB})");
 
@@ -170,5 +174,29 @@ $redWithD09 = array_values(array_filter($cards, static fn(array $c): bool => $c[
     && (int)$pdo->query('SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = ' . (int)$c['id'] . " AND rule_code = 'D-09'")->fetchColumn() > 0));
 check(array_filter($redWithD09, static fn(array $c): bool => str_contains((string)$c['headline'], 'لم تُراجع وتُؤكّد بشرياً')) === [],
     'T3-5 كارت أحمر لأمر عليه D-09 + خطأ تاني: العنوان من الخطأ التاني مش من D-09 (' . count($redWithD09) . ' كارت)');
+
+// ---- T4 the coordinator's decision (c): D-09 is a waiting-for-confirmation item in the other lists too
+$only = $onlyD09[0];
+$exq = array_column($dash->getExceptionQueue(50), null, 'id');
+$crit = array_column($dash->getDailyBriefData()['critical_orders'], null, 'id');
+$woRepo = new \MiPro\WorkOrderRepository($pdo);
+$errDirect = static fn(int $id): int => (int)$pdo->query("SELECT COUNT(*) FROM wo_warnings WHERE work_order_id = {$id} AND severity = 'error' AND rule_code <> 'D-09'")->fetchColumn();
+$alertIds = [];
+for ($pg = 1; $pg < 200; $pg++) {
+    $alerts = $woRepo->listPaginated('', '', $pg, 200, '', 'alerts');
+    foreach ($alerts['items'] as $r) {
+        $alertIds[] = (int)$r['id'];
+    }
+    if (count($alertIds) >= (int)$alerts['total'] || $alerts['items'] === []) {
+        break;
+    }
+}
+$overdue = static fn(int $id): bool => (bool)$pdo->query("SELECT delivery_date IS NOT NULL AND status <> 'approved' AND DATEDIFF(CURDATE(), delivery_date) > 60 FROM work_orders WHERE id = {$id}")->fetchColumn();
+check((!isset($exq[$only]) || (int)$exq[$only]['err_count'] === 0) && array_filter($exq, static fn(array $r): bool => (int)$r['err_count'] !== $errDirect((int)$r['id'])) === []
+    && array_filter($crit, static fn(array $r): bool => (int)$r['err_cnt'] !== $errDirect((int)$r['id'])) === [],
+    'T4-1 قايمة الاستثناءات (' . count($exq) . ') والحرجة (' . count($crit) . '): عدد الأخطاء من غير D-09');
+check(in_array($only, $alertIds, true) === $overdue($only)
+    && array_filter($alertIds, static fn(int $id): bool => $errDirect($id) === 0 && !$overdue($id)) === [],
+    'T4-2 فلتر «التنبيهات» في قايمة الأوامر (' . count($alertIds) . '): أمر خطأه الوحيد D-09 (#' . $only . ') بيظهر بس لو متأخر');
 
 echo "ALL PASS\n";

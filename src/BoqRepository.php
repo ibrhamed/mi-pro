@@ -524,6 +524,9 @@ final class BoqRepository
     /** b29 tools check (board 2, 2026-12-11): «استنتاج تلقائي من المرفقات (…)» names no file / page — no source for «أكّد الكل». */
     public const AUTO_INFER_MARK = 'استنتاج تلقائي';
 
+    /** b29 tools check (coordinator decision b): the note on an «استنتاج تلقائي» line — confirmed one by one. */
+    public const AUTO_INFER_NOTE = 'محتاجة مراجعة: مصدرها من غير ملف أو صفحة';
+
     /** Batch 29: a line carries a source text when its source_ref is not blank (the same test as sourceRefSql). */
     public static function hasSourceRef(array $item): bool
     {
@@ -533,7 +536,13 @@ final class BoqRepository
     /** Batch 29 review M5: a line the engine computed (source «rules» or «توليد آلي …» in its ref) — its ref is no source. */
     public static function isRuleDerived(array $item): bool
     {
-        return (string)($item['source'] ?? '') === 'rules' || str_contains((string)($item['source_ref'] ?? ''), self::RULE_DERIVED_MARK) || str_contains((string)($item['source_ref'] ?? ''), self::AUTO_INFER_MARK);
+        return (string)($item['source'] ?? '') === 'rules' || str_contains((string)($item['source_ref'] ?? ''), self::RULE_DERIVED_MARK);
+    }
+
+    /** b29 tools check: a line whose ref is «استنتاج تلقائي من المرفقات (…)» (not a rules line) — names no file / page. */
+    public static function isAutoInferred(array $item): bool
+    {
+        return !self::isRuleDerived($item) && str_contains((string)($item['source_ref'] ?? ''), self::AUTO_INFER_MARK);
     }
 
     /** Batch 29: the SQL condition of a line with a source text (hasSourceRef); `$alias` = the table alias with its dot. */
@@ -542,7 +551,7 @@ final class BoqRepository
         return "({$alias}source_ref IS NOT NULL AND TRIM({$alias}source_ref) <> '')";
     }
 
-    /** Batch 29 review M5: a REAL source — a source text that is not the engine's own rules (isRuleDerived). */
+    /** Batch 29 review M5: a REAL source — a source text that is not the engine's own rules (isRuleDerived) nor «استنتاج تلقائي» (isAutoInferred). */
     public static function realSourceSql(string $alias = ''): string
     {
         return '(' . self::sourceRefSql($alias) . " AND COALESCE({$alias}source, '') <> 'rules' AND {$alias}source_ref NOT LIKE '%" . self::RULE_DERIVED_MARK . "%' AND {$alias}source_ref NOT LIKE '%" . self::AUTO_INFER_MARK . "%')";
@@ -550,20 +559,21 @@ final class BoqRepository
 
     /**
      * Batch 29 (+ review M5): the counted «auto_extracted» lines split — `with` = a real source (what «أكّد N سطر بمصدر»
-     * confirms), `rules` = computed by the engine's rules (RULES_REVIEW_NOTE, confirmed one by one), `without` = no source
-     * at all (NEEDS_SOURCE_NOTE). A line out of the totals is in none (decision D4).
+     * confirms), `rules` = computed by the engine's rules (RULES_REVIEW_NOTE, confirmed one by one), `infer` = «استنتاج
+     * تلقائي» with no file / page (AUTO_INFER_NOTE, one by one), `without` = no source at all (NEEDS_SOURCE_NOTE). A line out
+     * of the totals is in none (decision D4).
      *
      * @param array<int, array<string, mixed>> $boqItems
-     * @return array{with: list<array<string, mixed>>, rules: list<array<string, mixed>>, without: list<array<string, mixed>>}
+     * @return array{with: list<array<string, mixed>>, rules: list<array<string, mixed>>, infer: list<array<string, mixed>>, without: list<array<string, mixed>>}
      */
     public static function unverifiedBySource(array $boqItems): array
     {
-        $out = ['with' => [], 'rules' => [], 'without' => []];
+        $out = ['with' => [], 'rules' => [], 'infer' => [], 'without' => []];
         foreach ($boqItems as $bi) {
             if ((string)($bi['verification_state'] ?? '') !== 'auto_extracted' || CalculationEngine::isExcludedFromTotal($bi)) {
                 continue;
             }
-            $out[!self::hasSourceRef($bi) ? 'without' : (self::isRuleDerived($bi) ? 'rules' : 'with')][] = $bi;
+            $out[!self::hasSourceRef($bi) ? 'without' : (self::isRuleDerived($bi) ? 'rules' : (self::isAutoInferred($bi) ? 'infer' : 'with'))][] = $bi;
         }
         return $out;
     }
@@ -611,7 +621,7 @@ final class BoqRepository
     {
         $ref = trim((string)($item['source_ref'] ?? ''));
         if ((string)($item['verification_state'] ?? '') !== 'auto_extracted' || CalculationEngine::isExcludedFromTotal($item)
-            || $ref === '' || self::isRuleDerived($item)) {
+            || $ref === '' || self::isRuleDerived($item) || self::isAutoInferred($item)) {
             return null;
         }
         foreach (self::SUBMITTED_STATEMENT_MARKS as $mk) {
