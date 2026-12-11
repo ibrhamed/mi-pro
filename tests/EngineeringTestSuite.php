@@ -14472,6 +14472,22 @@ assertTrue(trim(implode('', $b33Vd)) === 'True1|False0|False|True',
     'B33-3: Get-SuiteVerdict — a FAIL line fails an exit-0 suite (1 line), a clean suite passes, a lowercase «fail:» is no FAIL line, exit 2 still fails (' . json_encode($b33Vd) . ')');
 // @@SUITE-B33-END
 echo "PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» label, the suite verdict]\n";
+// -------------------------------------------------------------------------
+// SUITE B35 (batch 35, the owner's integration spec; docs/design_b35_integration_spec_2026-12-11.md): the full run runs the
+// batch's team checks (tests/team/b35_*.php have the cases): paver 306010003 on main / sub (L-41), classifyWorkOrder (67 types, SEC by name), the 46-line form, the 4 closure alerts
+// (HORUS fields not computed), the one 23-stage card, the ops CSV filters. Each script is pure / static (no DB). b35_pack (the
+// pack = ref_region_prices / contract_items) is a data check on a clean copy, not here: earlier suites edit catalog rows of this DB.
+// -------------------------------------------------------------------------
+// @@SUITE-B35-BEGIN
+$b35Res = [];
+foreach (['b35_paver', 'b35_classify', 'b35_cert_cap', 'b35_closure', 'b35_stages', 'b35_ops_csv'] as $b35S) {
+    $b35Out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/tests/team/' . $b35S . '.php') . ' 2>&1', $b35Out, $b35Rc);
+    $b35Res[$b35S] = $b35Rc === 0 && preg_grep('/^FAIL/', $b35Out) === [] ? 'ok' : 'exit ' . $b35Rc . ': ' . implode(' | ', preg_grep('/^FAIL/', $b35Out) ?: array_slice($b35Out, -2));
+}
+assertTrue(array_unique(array_values($b35Res)) === ['ok'], 'B35: the batch 35 team checks all pass (' . json_encode($b35Res, JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B35-END
+echo "PASS [Suite B35 - paver on main / sub, classifyWorkOrder, the 46-line form, closure alerts, the 23-stage card, ops CSV]\n";
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
 // the LAST suite, so the banner below is printed only when no assertion failed; tests\run_tests.ps1 also counts the «FAIL:»
 // lines of the output (tests\suite_verdict.ps1). Keep this block the last thing before the banner when a suite is added.
