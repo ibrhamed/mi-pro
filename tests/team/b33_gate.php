@@ -39,11 +39,11 @@ $gatesOf = static function (string $batch, string $next) use ($ab): array {
 // ---- G1
 $steps33 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'33\'\) \{(.*?)\} elseif \(\$Batch -eq \'32\'\).*$/s', '$1', $ab);
 $gates33 = $gatesOf('33', '32');
-$check(str_contains($ab, "'30', '31', '32', '33')]") && substr_count($steps33, "file = '") === 1 && str_contains($steps33, "scripts\\recalc_all.php")
+$check(str_contains($ab, "'30', '31', '32', '33'") && substr_count($steps33, "file = '") === 1 && str_contains($steps33, "scripts\\recalc_all.php")
     && !str_contains($steps33, 'migrations') && str_contains($ab, "if (\$Batch -eq '33') { \$state.steps_source = ")
     && $gates33 === [4 => '6173404.77 / 739076.25', 16 => '700208.40 / 84025.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
         172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '2586.00 / 310.32']
-    && str_contains($ab, "if (\$Batch -eq '32' -or \$Batch -eq '33') {"),
+    && str_contains($ab, "if (\$Batch -eq '32' -or \$Batch -eq '33'"),
     'G1 apply_batch -Batch 33 = recalc_all only; money gates #4 / #16 / #46 / #74 / #172 / #173 / #21772 at the live values, none expected to move; readiness recorded (' . json_encode($gates33) . ')');
 
 // ---- G2 the B31-R-M3 regexes of EngineeringTestSuite, as they are there
@@ -90,7 +90,8 @@ $check(str_contains($rqAst, "w.rule_code = 'D-18' AND HEX(LEFT(w.message, 14)) =
     'G4 the readiness query reads D-18 «حدد نوع الشارع…» by the HEX of its UTF-8 (PowerShell 5.1 reads the BOM-less file as ANSI); the exception names its reason (trench rows 680-682, audit 2322 / 2323, the measurement report)');
 
 // ---- G5 #172's status in the batch 33 scope gate
-$g5Static = str_contains($ab, "elseif (\$Batch -eq '33') { '172' } else { '0' })") && str_contains($ab, "\$scopeIds = \$(if (\$Batch -eq '33') { '1 = 1' } else { 'id <> 172' })")
+// batch 34 (apply_batch '34' joins 33's scope / money-gated #172): the literals accept «-or $Batch -eq '34'»
+$g5Static = str_contains($ab, "elseif (\$Batch -eq '33' -or \$Batch -eq '34') { '172' } else { '0' })") && str_contains($ab, "\$scopeIds = \$(if (\$Batch -eq '33' -or \$Batch -eq '34') { '1 = 1' } else { 'id <> 172' })")
     && str_contains($ab, 'FROM work_orders WHERE $scopeIds$newHeaderRows ORDER BY id');
 $g5Db = (string)getenv('MIPRO_DB_NAME');
 $g5Out = ['(static only: no MIPRO_DB_NAME mipro_test_*)'];
