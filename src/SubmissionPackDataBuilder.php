@@ -18,24 +18,28 @@ final class SubmissionPackDataBuilder
     public const CERTIFICATE_OVER_CAPACITY = 'شهادة الأعمال تتسع 46 بندًا؛ يجب تجهيز صفحات تابع قبل هذا التصدير.';
 
     /**
-     * The lines of the official certificate form: the distinct item codes of the counted lines (CalculationEngine::countedItems
-     * — the same lines /export/full-pack prints). over = more than CERTIFICATE_LINE_CAPACITY: that one export stops with
-     * CERTIFICATE_OVER_CAPACITY; BOQ editing and every other export are unchanged.
+     * The lines of the official certificate form: what the form prints = max(the counted lines — export_full_pack.php prints
+     * one row per CalculationEngine::countedItems line —, their distinct item codes) (batch 35 review: two lines of one code
+     * are two printed rows). over = more than CERTIFICATE_LINE_CAPACITY: that one export stops with CERTIFICATE_OVER_CAPACITY;
+     * BOQ editing and every other export are unchanged.
      *
      * @param array<int, array<string, mixed>> $boqItems
-     * @return array{codes:int, capacity:int, over:bool, message:string}
+     * @return array{lines:int, printed:int, codes:int, capacity:int, over:bool, message:string}
      */
     public static function certificateCapacity(array $boqItems): array
     {
         $codes = [];
-        foreach (CalculationEngine::countedItems($boqItems) as $i) {
+        $counted = CalculationEngine::countedItems($boqItems);
+        foreach ($counted as $i) {
             $c = trim((string)($i['item_code'] ?? ''));
             if ($c !== '') {
                 $codes[$c] = true;
             }
         }
-        $over = count($codes) > self::CERTIFICATE_LINE_CAPACITY;
-        return ['codes' => count($codes), 'capacity' => self::CERTIFICATE_LINE_CAPACITY, 'over' => $over, 'message' => $over ? self::CERTIFICATE_OVER_CAPACITY : ''];
+        $printed = count($counted);
+        $lines = max($printed, count($codes));
+        $over = $lines > self::CERTIFICATE_LINE_CAPACITY;
+        return ['lines' => $lines, 'printed' => $printed, 'codes' => count($codes), 'capacity' => self::CERTIFICATE_LINE_CAPACITY, 'over' => $over, 'message' => $over ? self::CERTIFICATE_OVER_CAPACITY : ''];
     }
 
     /**
