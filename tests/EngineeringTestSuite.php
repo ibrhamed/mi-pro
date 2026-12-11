@@ -11738,6 +11738,15 @@ assertTrue($b24uClassic === ['', '', ''],
 $b24uHookOs = $b24uRender($b24uHook, ['ui' => 'os'], []);
 assertTrue(str_contains($b24uHookOs, "setAttribute('data-ui', 'os')") && !str_contains($b24uHookOs, 'mipro_ui=os'),
     'B24U-3: os_hook.php with ?ui=os sets data-ui=os and does not contain «mipro_ui=os» (the cookie is set only by the toggle button)');
+// B24U-5 (review note of batch 24): ?ui=classic and the old cookie both clear mipro_ui on «/» AND on the app's base path
+// (a cookie saved on «/» before a base-path change would otherwise keep the OS flag on forever)
+$b24uClear = "['/', " . json_encode(\MiPro\Helpers::url('/'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . "].forEach(";
+$b24uHookCl = $b24uRender($b24uHook, ['ui' => 'classic'], []);
+$b24uHookCk = $b24uRender($b24uHook, [], ['mipro_ui' => 'os']);
+assertTrue(str_contains($b24uHookCl, $b24uClear) && str_contains($b24uHookCk, $b24uClear)
+    && substr_count($b24uHookCl . $b24uHookCk, "'mipro_ui=; path=' + p + '; max-age=0; SameSite=Lax'") === 2
+    && !str_contains($b24uHookCl . $b24uHookCk, 'mipro_ui=os'),
+    'B24U-5: ?ui=classic and the old cookie clear mipro_ui on «/» and on the base path, and never write mipro_ui=os');
 // B24U-4 (batch 25 L7, no JavaScript): the server itself — GET /orders/172?ui=os sends no Set-Cookie mipro_ui and its HTML
 // carries the OS hook; the classic GET /orders/172 (no ?ui, no cookie) carries none of it
 $b24uCk = (string)tempnam(sys_get_temp_dir(), 'b24uCk_');

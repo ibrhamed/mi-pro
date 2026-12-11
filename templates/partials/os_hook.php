@@ -20,10 +20,12 @@ use MiPro\Security;
     <script>
         document.documentElement.setAttribute('data-ui', 'os');
         document.documentElement.setAttribute('data-os-base', <?= json_encode(Helpers::url('/'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>);
-        document.cookie = 'mipro_ui=; path=' + <?= json_encode(Helpers::url('/'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?> + '; max-age=0; SameSite=Lax';
+        // clear on the app's base path AND on «/» (a cookie saved before a base-path change stays on «/» otherwise)
+        ['/', <?= json_encode(Helpers::url('/'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>].forEach(function (p) { document.cookie = 'mipro_ui=; path=' + p + '; max-age=0; SameSite=Lax'; });
     </script>
 <?php elseif (($_GET['ui'] ?? null) === 'classic'): ?>
     <script>
-        document.cookie = 'mipro_ui=; path=' + <?= json_encode(Helpers::url('/'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?> + '; max-age=0; SameSite=Lax';
+        // clear on the app's base path AND on «/» (a cookie saved before a base-path change stays on «/» otherwise)
+        ['/', <?= json_encode(Helpers::url('/'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>].forEach(function (p) { document.cookie = 'mipro_ui=; path=' + p + '; max-age=0; SameSite=Lax'; });
     </script>
 <?php endif; ?>
