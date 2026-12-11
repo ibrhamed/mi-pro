@@ -272,12 +272,17 @@ $cleanEventLabel = static function (string $eventType): string {
                 $closureOn = array_filter($closureAlerts, static fn(array $a): bool => $a['state'] === 'on');
                 $closureHorus = array_filter($closureAlerts, static fn(array $a): bool => array_intersect($a['missing'], LifecycleRepository::CLOSURE_HORUS_FIELDS) !== []);
                 $closureOther = array_filter($closureAlerts, static fn(array $a): bool => $a['state'] === 'unknown' && array_intersect($a['missing'], LifecycleRepository::CLOSURE_HORUS_FIELDS) === []);
+                // batch 35 review: the «needs the HORUS register» line is for the owner only (canSeeTech); an employee sees
+                // nothing when no alert can be computed, and the internal name never reaches him
+                $closureTech = Helpers::canSeeTech();
+                $closureComputed = count(array_filter($closureAlerts, static fn(array $a): bool => $a['state'] !== 'unknown'));
                 ?>
+                <?php if ($closureTech || $closureComputed > 0): ?>
                 <div class="form-hint" style="margin:0 0 0.65rem;" data-closure-alerts="<?= count($closureOn) ?>">
                     <strong>تنبيهات الإغلاق (عرض بس):</strong>
                     <?php foreach ($closureOn as $ca): ?><span class="badge badge-review" data-closure-alert-on><?= Security::e($ca['label']) ?></span> <?php endforeach; ?>
                     <?php if ($closureOn === [] && count($closureHorus) + count($closureOther) < count($closureAlerts)): ?>مفيش تنبيه.<?php endif; ?>
-                    <?php if ($closureHorus !== []): ?>
+                    <?php if ($closureTech && $closureHorus !== []): ?>
                         <span data-closure-horus="<?= count($closureHorus) ?>"><?= Security::e(implode('، ', array_column($closureHorus, 'label'))) ?>: التنبيهات دي محتاجة حالة سجل HORUS، ومش موجودة في النظام.</span>
                     <?php endif; ?>
                     <?php if ($closureOther !== []): ?>
@@ -290,6 +295,7 @@ $cleanEventLabel = static function (string $eventType): string {
                         'القيم' => json_encode(array_filter($closureRec, static fn($v): bool => $v !== null), JSON_UNESCAPED_UNICODE),
                     ]) ?>
                 </div>
+                <?php endif; ?>
                 <?php if (Auth::can('lifecycle.edit')): ?>
                     <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/stage/update')) ?>" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem; align-items:end; margin:0;">
                         <?= Security::csrfField() ?>

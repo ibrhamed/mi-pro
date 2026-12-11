@@ -15,6 +15,8 @@ declare(strict_types=1);
  *  A8 (review LOW) yes / no fields: «لا» / «no» / «0» / '' → false (closureRecord + closureAlerts); unknown text → unknown
  *  A9 (review LOW) an invalid date (assigned_date / today) → «late» unknown, never an exception; closureRecord → null
  *  A10 (review LOW) estimated_amount = contractor_total is marked «مؤقت — محتاج تأكيد» (technical details + design note)
+ *  A11 (review LOW) the «needs the HORUS register» line is for canSeeTech only; an employee sees no block when no alert
+ *      can be computed; outside comments and «تفاصيل فنية» the word HORUS is only on that owner-only line
  * Pure + static, no DB.
  * Usage: php tests/team/b35_closure.php
  */
@@ -93,6 +95,15 @@ $check($bad === ['unknown', 'unknown', 'unknown', null, 'on'], 'A9 an invalid da
 $note = (string)file_get_contents($root . '/docs/design_b35_integration_spec_2026-12-11.md');
 $check(L::CLOSURE_ESTIMATED_PROVISIONAL === 'مؤقت — محتاج تأكيد' && str_contains($blk, 'LifecycleRepository::CLOSURE_ESTIMATED_PROVISIONAL')
     && str_contains($note, '`work_orders.contractor_total` (**مؤقت — محتاج تأكيد**)'), 'A10 estimated_amount mapping marked «مؤقت — محتاج تأكيد» (tech details + design note)');
+
+$code = implode("\n", array_filter(preg_split('/\R/u', $blk), static fn(string $l): bool => !str_starts_with(ltrim($l), '//')));
+$tdFrom = (int)strpos($code, 'Helpers::techDetails([');
+$visible = substr($code, 0, $tdFrom) . substr($code, (int)strpos($code, ']) ?>', $tdFrom));
+$horusLines = array_values(array_filter(preg_split('/\R/u', $visible), static fn(string $l): bool => preg_match('/(?<![_A-Za-z])HORUS(?![_A-Za-z])/', $l) === 1)); // the word, not CLOSURE_HORUS_FIELDS
+$check(str_contains($blk, '$closureTech = Helpers::canSeeTech();') && str_contains($blk, '<?php if ($closureTech || $closureComputed > 0): ?>')
+    && str_contains($blk, '<?php if ($closureTech && $closureHorus !== []): ?>')
+    && count($horusLines) === 1 && str_contains($horusLines[0], 'data-closure-horus'),
+    'A11 the HORUS line is owner-only; no block for an employee when nothing is computed (HORUS lines outside tech: ' . count($horusLines) . ')');
 
 echo $fails === 0 ? "ALL B35 CLOSURE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);
