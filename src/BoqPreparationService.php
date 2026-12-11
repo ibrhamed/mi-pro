@@ -463,10 +463,12 @@ final class BoqPreparationService
         // employee's rows stay and are listed «اتعدّل يدوي، ما اتغيرش»); inside the preview, archived never deleted
         $trenchReplaced = 0;
         $trenchKept = [];
+        $trenchChoice = '';
         if ($trenchRows !== [] && $ocrResults !== []) {
             $re = $this->replaceStaleAutoRows($workOrderId, $ocrResults, $orderRow, $userId);
             $trenchReplaced = $re['archived'];
             $trenchKept = $re['kept'];
+            $trenchChoice = $re['choice'];
             $ocrTrenchesAdded += $re['added'];
             if ($re['implausible'] !== []) {
                 $ocrTrenchesImplausible = $re['implausible'];
@@ -541,7 +543,9 @@ final class BoqPreparationService
             'smart_skipped_rejected' => $smartRejected,
             'trench_replaced' => $trenchReplaced,   // batch 32 (G1): old auto rows archived for the new sketch reading
             'trench_kept_edited' => $trenchKept,    // the employee's rows left as they are («اتعدّل يدوي، ما اتغيرش»)
-            'preview_notes'  => $trenchReplaced > 0 ? $trenchKept : [],
+            // review HIGH-1: rows that are not this drawing's own old reading → nothing replaced, the employee chooses
+            'trench_needs_choice' => $trenchChoice,
+            'preview_notes'  => array_values(array_filter(array_merge($trenchReplaced > 0 ? $trenchKept : [], [$trenchChoice]))),
             'score'          => $eval['score'],
             'errors'         => $eval['errors'],
         ];
@@ -569,11 +573,18 @@ final class BoqPreparationService
      *
      * @param array<int, array<string, mixed>> $ocrResults OcrService::listByOrder
      * @param array<string, mixed> $orderRow
-     * @return array{added:int, archived:int, kept:list<string>, implausible:list<string>}
+     * Review HIGH-1 (coordinator decision 2026-12-10, docs/reports/batch27_guide_v2.md:151): when the order has rows that
+     * are not this drawing's own old reading (typed by hand, untagged, of another package / a deleted document, a route
+     * row), nothing is replaced — `choice` = the line that sends the employee to the existing choice screen.
+     *
+     * @return array{added:int, archived:int, kept:list<string>, implausible:list<string>, choice:string}
      */
+    /** Review HIGH-1: the sketch section was read again but the order's rows are not all its own old reading. */
+    public const REREAD_CHOICE_NOTE = 'قسم الكروكي اتقرا تاني من ملفه، بس أطواله ما اتنقلتش لجدول الحفر لوحدها: على الأمر صفوف حفر مش من نفس المخطط (من غير مصدر، أو من مستند تاني، أو مسار، أو يدوي). من تبويب المستندات اضغط «نقل أطوال الكروكي إلى جدول الحفريات» واختار «استبدال» أو «إضافة مسار جديد».';
+
     private function replaceStaleAutoRows(int $workOrderId, array $ocrResults, array $orderRow, int $userId): array
     {
-        $none = ['added' => 0, 'archived' => 0, 'kept' => [], 'implausible' => []];
+        $none = ['added' => 0, 'archived' => 0, 'kept' => [], 'implausible' => [], 'choice' => ''];
         if (!DocumentRepository::splitReady($this->pdo)) {
             return $none;
         }
@@ -593,6 +604,9 @@ final class BoqPreparationService
                 continue;
             }
             $plan = $this->trenchCalc->autoRowsToReplace($workOrderId, $secId, (string)($ocrRow['created_at'] ?? ''));
+            if ($plan['blocked'] !== null && $plan['blocked'] !== 'already_new') {
+                return ['choice' => self::REREAD_CHOICE_NOTE] + $none;
+            }
             if ($plan['blocked'] !== null || $plan['replace'] === []) {
                 continue;
             }
@@ -609,7 +623,7 @@ final class BoqPreparationService
                 return ['implausible' => $ext['implausible']] + $none;
             }
             return ['added' => $ext['added'], 'archived' => $ext['archived'], 'implausible' => $ext['implausible'],
-                'kept' => array_map([TrenchCalcEngine::class, 'keptRowLine'], $plan['kept'])];
+                'kept' => array_map([TrenchCalcEngine::class, 'keptRowLine'], $plan['kept'])] + $none;
         }
         return $none;
     }

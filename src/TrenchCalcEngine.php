@@ -1459,7 +1459,7 @@ final class TrenchCalcEngine
     {
         $note = trim($note);
         $rest = str_starts_with($note, self::AUTO_NOTE_PREFIX) ? trim(substr($note, strlen(self::AUTO_NOTE_PREFIX))) : $note;
-        return self::AUTO_NOTE_PREFIX . ' — مسار: ' . self::cleanRouteNote($routeNote) . ($rest !== '' ? ' — ' . $rest : '');
+        return self::AUTO_NOTE_PREFIX . self::ROUTE_NOTE_MARK . self::cleanRouteNote($routeNote) . ($rest !== '' ? ' — ' . $rest : '');
     }
 
     /**
@@ -1620,37 +1620,52 @@ final class TrenchCalcEngine
 
     /**
      * Batch 32 (G1, exit test round 2 on 262003121): the order's trench rows a NEW reading of sketch section $sectionDocId
-     * (read again from its own file at $readingAt) replaces — the auto rows (isAutoExtracted) of an OLD reading that the
-     * employee never touched: not edited on the frame (userEditedFields), not left out of the calculation, tagged with a
-     * document that is no longer an active reader document (the bundle that was split, a deleted document) or untagged, or
-     * tagged with this very section but written before its new reading. `kept` = the rows the employee owns (edited,
-     * excluded) — never touched, listed «اتعدّل يدوي، ما اتغيرش»; `kept_surfaces` = their surface codes (the new reading
-     * adds no row of such a surface: never the same length twice). `blocked` (nothing replaced at all): a row typed by
-     * hand (the order is the employee's — the choice screen of «انقل للحفر» decides), an auto row of another active
-     * drawing, or rows of the new reading already on the order.
+     * (read again from its own file at $readingAt) replaces on its own — ONLY the auto rows (isAutoExtracted) of THIS
+     * drawing that the employee never touched: tagged with the section's parent bundle (the old reading of the bundle, before
+     * it was split) or with the section itself but written before its new reading. Everything else is the coordinator's
+     * decision of 2026-12-10 (docs/reports/batch27_guide_v2.md:151 — a drawing on an order that has rows = the employee
+     * picks «استبدال» or «إضافة مسار جديد», no guessing), so `blocked` (nothing replaced, the choice screen of «انقل للحفر»):
+     * a row typed by hand (manual_row), an auto row with no source tag (untagged), of another package / document or a deleted
+     * one (other_drawing), a «— مسار:» route row (route_row), rows of the new reading already there (already_new).
+     * `kept` = the employee's rows of this drawing, never touched: edited on the frame (userEditedFields — listed «اتعدّل
+     * يدوي، ما اتغيرش», its surface gets no new row: never the same length twice) or left out of the calculation (listed
+     * «مستبعد من الحساب»; it does NOT hold its surface back — review M-2a). `archived_surfaces` = the surfaces of this
+     * drawing whose auto row the employee archived by hand (data.row_archived, as HorusReviewImporter::userArchivedSegments):
+     * they never come back (review M-2b). `kept_surfaces` = the surfaces the new reading must not add (edited + archived).
      *
-     * @return array{replace: list<int>, kept: list<array<string, mixed>>, kept_surfaces: list<string>, blocked: ?string}
+     * @return array{replace: list<int>, kept: list<array<string, mixed>>, kept_surfaces: list<string>, archived_surfaces: list<string>, blocked: ?string}
      */
     public function autoRowsToReplace(int $workOrderId, int $sectionDocId, string $readingAt): array
     {
-        $out = ['replace' => [], 'kept' => [], 'kept_surfaces' => [], 'blocked' => null];
-        $readers = [];
-        $st = $this->pdo->prepare('SELECT * FROM wo_documents WHERE work_order_id = :wo AND deleted_at IS NULL');
-        $st->execute([':wo' => $workOrderId]);
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $d) {
-            if ((string)($d['parse_status'] ?? '') !== 'split'
-                && (($d['parent_doc_id'] ?? null) === null || in_array((string)$d['doc_type'], DocumentRepository::READER_KINDS, true))) {
-                $readers[(int)$d['id']] = true;
-            }
-        }
+        $out = ['replace' => [], 'kept' => [], 'kept_surfaces' => [], 'archived_surfaces' => [], 'blocked' => null];
+        $st = $this->pdo->prepare('SELECT parent_doc_id FROM wo_documents WHERE id = :id AND work_order_id = :wo');
+        $st->execute([':id' => $sectionDocId, ':wo' => $workOrderId]);
+        $parent = $st->fetchColumn();
+        $parentId = $parent !== false && $parent !== null ? (int)$parent : null;
+        $ours = static fn(?int $doc): bool => $doc !== null && ($doc === $sectionDocId || ($parentId !== null && $doc === $parentId));
+        $surfOf = static fn(string $notes): string => preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', $notes, $sm) === 1 ? $sm[1] : '';
+        $tagOf = static fn(string $notes): ?int => preg_match('/\[sketch:doc(\d+)#/u', $notes, $tm) === 1 ? (int)$tm[1] : null;
         $edited = $this->userEditedFields($workOrderId);
         foreach ($this->listTrenchRows($workOrderId) as $r) {
             $id = (int)$r['id'];
             $notes = (string)($r['notes'] ?? '');
-            $surf = preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', $notes, $sm) === 1 ? $sm[1] : '';
+            $surf = $surfOf($notes);
             if (!self::isAutoExtracted($r)) {
                 $out['kept'][] = $r;
                 $out['blocked'] ??= 'manual_row';
+                continue;
+            }
+            if (str_contains($notes, self::ROUTE_NOTE_MARK)) {
+                $out['blocked'] ??= 'route_row';
+                continue;
+            }
+            $tagDoc = $tagOf($notes);
+            if ($tagDoc === null) {
+                $out['blocked'] ??= 'untagged';
+                continue;
+            }
+            if (!$ours($tagDoc)) {
+                $out['blocked'] ??= 'other_drawing';
                 continue;
             }
             if (self::isCalcExcluded($r) || isset($edited[$id])) {
@@ -1660,31 +1675,27 @@ final class TrenchCalcEngine
                 }
                 continue;
             }
-            $tagDoc = preg_match('/\[sketch:doc(\d+)#/u', $notes, $tm) === 1 ? (int)$tm[1] : null;
-            if ($tagDoc === $sectionDocId) {
-                if ((string)($r['created_at'] ?? '') !== '' && (string)$r['created_at'] < $readingAt) {
-                    $out['replace'][] = $id;
-                } else {
-                    $out['blocked'] ??= 'already_new';
-                }
-                continue;
-            }
-            if ($tagDoc !== null && isset($readers[$tagDoc])) {
-                $out['blocked'] ??= 'other_drawing';
+            if ($tagDoc === $sectionDocId && !((string)($r['created_at'] ?? '') !== '' && (string)$r['created_at'] < $readingAt)) {
+                $out['blocked'] ??= 'already_new';
                 continue;
             }
             $out['replace'][] = $id;
         }
         $out['kept_surfaces'] = array_values($out['kept_surfaces']);
+        $out['archived_surfaces'] = array_values($out['archived_surfaces']);
         return $out;
     }
+
+    /** The marker routeNoted() writes in a «إضافة مسار جديد» row's note (batch 27b M-A). */
+    public const ROUTE_NOTE_MARK = ' — مسار: ';
 
     /** Batch 32 (G1): one kept row as the preview lists it — «AS 12.5 م: اتعدّل يدوي، ما اتغيرش». */
     public static function keptRowLine(array $row): string
     {
         $surf = preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($row['notes'] ?? ''), $sm) === 1 ? $sm[1] . ' ' : '';
         $layer = trim((string)($row['street_layer'] ?? ''));
-        return trim($surf . ($layer !== '' ? $layer . ' ' : '') . self::fmtLength((float)($row['length_m'] ?? 0)) . ' م') . ': ' . self::KEPT_EDITED_LABEL;
+        return trim($surf . ($layer !== '' ? $layer . ' ' : '') . self::fmtLength((float)($row['length_m'] ?? 0)) . ' م') . ': '
+            . self::KEPT_EDITED_LABEL;
     }
 
     private static function fmtLength(float $v): string

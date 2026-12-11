@@ -187,6 +187,87 @@ try {
         VALUES (:wo, 'ترابي', 'عاديه', 1, 0, 7, 0, 0, 0, '', 'إدخال يدوي', '2026-12-10 23:00:00')")->execute([':wo' => $wo]);
     check($trench->autoRowsToReplace($wo, $sec, '2026-12-31 00:00:00')['blocked'] === 'manual_row', 'G1-19 a row typed by hand blocks the automatic replacement');
 
+    // review HIGH-1 (coordinator decision 2026-12-10, docs/reports/batch27_guide_v2.md:151): the system replaces only THIS
+    // drawing's own old reading (tag = the section's parent bundle, or the section itself before its new reading); any
+    // other row → blocked, nothing replaced, the employee chooses on the existing screen. Each case on a savepoint.
+    $freshAt = (string)$fresh['created_at'];
+    $clearRows = static function () use ($pdo, $wo): void {
+        $pdo->exec("DELETE FROM wo_trench_rows WHERE work_order_id = {$wo}");   // test fixture only (rolled back)
+    };
+    $autoRow = static function (string $layer, float $len, string $note) use ($row, $wo): int {
+        global $pdo;
+        $row->execute([':wo' => $wo, ':l' => $layer, ':s' => 'عاديه', ':len' => $len, ':n' => $note]);
+        return (int)$pdo->lastInsertId();
+    };
+    $ins->execute([':wo' => $wo, ':t' => 'other', ':n' => 'حزمة تانية.pdf', ':s' => 'r2_bundle2.pdf', ':m' => 'application/pdf', ':ps' => 'split',
+        ':sum' => 'حزمة اتقسمت', ':pr' => null, ':par' => null, ':pf' => null, ':pt' => null, ':kc' => null, ':kw' => null, ':u' => $uid]);
+    $bundle2 = (int)$pdo->lastInsertId();
+    $ins->execute([':wo' => $wo, ':t' => 'sketch', ':n' => 'حزمة تانية ص2.pdf', ':s' => 'r2_sketch2.pdf', ':m' => 'application/pdf', ':ps' => 'ocr_done',
+        ':sum' => 'قسم من الحزمة (ص2)', ':pr' => 'ص2', ':par' => $bundle2, ':pf' => 2, ':pt' => 2, ':kc' => 0.9, ':kw' => 'رموز كروكي', ':u' => $uid]);
+    $ins->execute([':wo' => $wo, ':t' => 'sketch', ':n' => 'كروكي اتشال.pdf', ':s' => 'r2_gone.pdf', ':m' => 'application/pdf', ':ps' => 'ocr_done',
+        ':sum' => 'OCR', ':pr' => null, ':par' => null, ':pf' => null, ':pt' => null, ':kc' => null, ':kw' => null, ':u' => $uid]);
+    $goneDoc = (int)$pdo->lastInsertId();
+    $pdo->exec("UPDATE wo_documents SET deleted_at = NOW() WHERE id = {$goneDoc}");
+
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $b1 = $autoRow('إسفلتي رئيسي / فرعي', 111.4, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS) ' . TrenchCalcEngine::sourceTag($bundle, 1, 'AS'));
+    $b2 = $autoRow('ترابي', 7.0, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (NG) ' . TrenchCalcEngine::sourceTag($bundle2, 1, 'NG'));
+    $p = $trench->autoRowsToReplace($wo, $sec, $freshAt);
+    check($p['blocked'] === 'other_drawing', 'H1-1 two packages B1 / B2: re-reading B1\'s section is blocked by B2\'s row (' . (string)$p['blocked'] . ')');
+    $rb = $prep->buildBoq($wo, $uid, 'admin', 0);
+    $ids = array_map('intval', array_column($trench->listTrenchRows($wo), 'id'));
+    check((int)$rb['trench_replaced'] === 0 && in_array($b1, $ids, true) && in_array($b2, $ids, true)
+        && (string)$rb['trench_needs_choice'] === BoqPreparationService::REREAD_CHOICE_NOTE && in_array(BoqPreparationService::REREAD_CHOICE_NOTE, (array)$rb['preview_notes'], true),
+        'H1-2 the build replaces nothing (B1 and B2 rows untouched) and the preview sends the employee to «استبدال» / «إضافة مسار جديد»');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $autoRow('إسفلتي رئيسي / فرعي', 111.4, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (AS)');
+    check($trench->autoRowsToReplace($wo, $sec, $freshAt)['blocked'] === 'untagged', 'H1-3 an auto row with no source tag blocks (untagged)');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $autoRow('إسفلتي رئيسي / فرعي', 20.0, TrenchCalcEngine::routeNoted('(AS) ' . TrenchCalcEngine::sourceTag($bundle, 1, 'AS'), 'شارع الملك'));
+    check($trench->autoRowsToReplace($wo, $sec, $freshAt)['blocked'] === 'route_row', 'H1-4 a «— مسار:» row (even of this package) blocks (route_row)');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $autoRow('ترابي', 4.0, TrenchCalcEngine::AUTO_NOTE_PREFIX . ' (NG) ' . TrenchCalcEngine::sourceTag($goneDoc, 1, 'NG'));
+    check($trench->autoRowsToReplace($wo, $sec, $freshAt)['blocked'] === 'other_drawing', 'H1-5 a row of a deleted document blocks (other_drawing)');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
+    // live #21772 (exit test round 3): the old rows carry no tag, the note is exactly «مستخرج آلياً من الكروكي» → blocked;
+    // the existing flow («نقل أطوال الكروكي إلى جدول الحفريات») offers «استبدال», archives them, brings the new reading
+    $pdo->exec('SAVEPOINT h1');
+    $clearRows();
+    $u1 = $autoRow('إسفلتي رئيسي / فرعي', 111.4, TrenchCalcEngine::AUTO_NOTE_PREFIX);
+    $u2 = $autoRow('ترابي', 4.0, TrenchCalcEngine::AUTO_NOTE_PREFIX);
+    $rb = $prep->buildBoq($wo, $uid, 'admin', 0);
+    check((int)$rb['trench_replaced'] === 0 && (string)$rb['trench_needs_choice'] === BoqPreparationService::REREAD_CHOICE_NOTE,
+        'H1-6 #21772 case: untagged «مستخرج آلياً من الكروكي» rows are not replaced on their own (the employee chooses)');
+    $moveRows = OcrService::trenchRowsFromOcr($ocr->latestForDocument($wo, $sec), '802', 0, null, true)['rows'];
+    $c0 = $trench->addExtractedRows($wo, $moveRows, $sec, null, '', $uid, '262003121 ص6.pdf', 'اختبار');
+    check($c0['needs_choice'] !== null && (int)$c0['added'] === 0 && (int)$c0['archived'] === 0, 'H1-7 the existing move offers the choice screen («استبدال» / «إضافة مسار جديد»), nothing written');
+    $c1 = $trench->addExtractedRows($wo, $moveRows, $sec, TrenchCalcEngine::MOVE_REPLACE, '', $uid, '262003121 ص6.pdf', 'اختبار');
+    $left = $trench->listTrenchRows($wo);
+    $leftIds = array_map('intval', array_column($left, 'id'));
+    check($c1['refused'] === null && (int)$c1['archived'] === 2 && !in_array($u1, $leftIds, true) && !in_array($u2, $leftIds, true)
+        && (int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows_archive WHERE work_order_id = {$wo} AND original_id IN ({$u1}, {$u2}) AND reason LIKE 'استُبدل بمخطط%'")->fetchColumn() === 2,
+        'H1-8 «استبدال» archives both old rows (archiveTrenchRow, reason «استُبدل بمخطط …»), never a hard delete');
+    $got = [];
+    foreach ($left as $r) {
+        if (preg_match('/\((AS|NG|T)\)/', (string)$r['notes'], $m) === 1) {
+            $got[$m[1]][] = round((float)$r['length_m'], 2);
+        }
+    }
+    ksort($got);
+    check($got === ['AS' => [60.2], 'NG' => [4.0], 'T' => [3.0]], 'H1-9 … and brings the new reading: AS 60.2 / T 3 / NG 4 (' . json_encode($got) . ')');
+    $pdo->exec('ROLLBACK TO SAVEPOINT h1');
+
     // G2: the order has a sketch, no SAP file and no material row — SAP is never «missing before 155», only information
     $ev = (new RulesEngine($pdo))->evaluate($wo);
     $codes = array_column($ev['items'], 'rule_code');

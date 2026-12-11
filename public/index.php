@@ -1784,6 +1784,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
         $metaSuffix .= ' · اتأرشف ' . (int)$res['trench_replaced'] . ' صف حفر آلي من قراءة قديمة للكروكي واتبدل بقراءته الجديدة'
             . (!empty($res['trench_kept_edited']) ? ' (ما اتغيرش: ' . implode('، ', (array)$res['trench_kept_edited']) . ')' : '');
     }
+    if (!empty($res['trench_needs_choice'])) { // batch 32 review HIGH-1: the employee chooses, nothing replaced
+        $metaSuffix .= ' · ' . (string)$res['trench_needs_choice'];
+    }
     if (!empty($res['smart_skipped_rejected'])) {
         $metaSuffix .= ' · ما رجعتش بنود شلتها قبل كده: ' . implode('، ', $res['smart_skipped_rejected']);
     }
