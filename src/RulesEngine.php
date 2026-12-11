@@ -978,7 +978,7 @@ final class RulesEngine
 
         // V-59 (team prices task 2 — review warning «خطر خصم», never blocks, never changes a figure): two items the official
         // 2021 annex says are not used together, per edition (CatalogRepository::ANNEX_EXCLUSION_PAIRS, ADR-223). A pair whose
-        // status is «owner» (the official quantity model combines it) is only named as waiting for the owner (info)
+        // status is «review» (L-21: the quantity model and approved statements combine it) is only named as a check (info)
         $v59 = CatalogRepository::annexExclusionConflicts(array_map(static fn(array $b): string => (string)($b['item_code'] ?? ''), $boqItems), $priceYear);
         if ($v59 !== [] && !isset($decidedRules['V-59'])) {
             $fmt = static fn(array $c): string => $c['item'] . ' مع ' . implode(' / ', $c['with']) . ' (الملحق صف ' . $c['annex_row'] . ')';
@@ -989,7 +989,7 @@ final class RulesEngine
                 $applies !== [] ? 'warning' : 'info',
                 'بنود الملحق التفصيلي بيقول ما تتستخدمش مع بعض',
                 ($applies !== [] ? 'خطر خصم — راجع: ' . implode('، ', $applies) . '. ' : '')
-                    . ($owner !== [] ? 'مستني قرار المالك (الملحق بيمنع ونموذج حساب الكميات بيجمع): ' . implode('، ', $owner) . '.' : ''),
+                    . ($owner !== [] ? 'الجمع مسموح (نموذج حساب الكميات O53 وبيانات معتمدة)؛ اتأكد إن مساحة البلاط دي مش داخلة كمان في أساس نسبة 301010308: ' . implode('، ', $owner) . '.' : ''),
                 $applies !== [] ? 3 : 0
             );
         }
