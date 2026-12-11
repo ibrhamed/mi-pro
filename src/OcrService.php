@@ -3002,9 +3002,15 @@ final class OcrService
             $protWidth = $fields['protected_width'];
             $widthNote = $protWidth > 0 ? " · عرض مصان {$protWidth}م" : '';
             [$rowLv, $rowMv, $rowCableNote] = $segments !== null ? self::segmentRowCables($segments, $surf, $len) : [$lv, $mv, $cableNote];
+            $parts = [[$len, $rowLv, $rowMv, $rowCableNote]];
             if ($segments !== null && $rowLv === 0 && $rowMv === 0) { // batch 34 (G5): the extension table's one cable, or the question
                 [$rowLv, $rowMv, $rowCableNote] = self::unmarkedRowCables($cableRule ??= self::cableCountRule($baseTable), $segments, $rowCableNote, $voltage);
+                $parts = [[$len, $rowLv, $rowMv, $rowCableNote]];
+                if ($rowLv === 0 && $rowMv === 0) {
+                    $parts = self::segmentQuestionRows($cableRule, $segments, $surf, $len, $voltage) ?? $parts;
+                }
             }
+            foreach ($parts as [$len, $rowLv, $rowMv, $rowCableNote]) {
             // review M-C: an AS segment with no width mark and no class note = class pending (no milling, blocker D-18)
             $classMark = '';
             if ($surf === 'AS' && $protWidth <= 0) {
@@ -3035,6 +3041,7 @@ final class OcrService
                     ? "مستخرج آلياً من الكروكي ({$surf}){$classMark}{$tableNote} — {$cableNote}{$widthNote} — يرجى المراجعة البشرية"
                     : "مستخرج آلياً من الكروكي ({$surf}){$classMark} — {$cableNote}{$tableNote}{$widthNote} — يرجى المراجعة البشرية"), 0, 260),
             ];
+            }
         }
 
         if ($segments !== null) { // one count for the whole drawing only when every row has the same one
@@ -3163,6 +3170,34 @@ final class OcrService
         $q = self::CABLE_QUESTION_MARK . ($voltage === 'MV' ? self::CABLE_QUESTION_MV : self::CABLE_QUESTION);
         $asked = (string)preg_replace('/، أدخله في جدول الحفر$/u', ' — ' . $q, $note, 1, $n);
         return [0, 0, $n === 1 ? $asked : $note . ' — ' . $q];
+    }
+
+    /**
+     * Batch 34 (review MEDIUM 4, design §2 «على #21772 الأسئلة 6»): the rule silent, a surface row over SEVERAL segments is
+     * asked segment by segment — one row per segment, its own length, its own count (the segment's own mark when it has
+     * one — segmentRowCables — else the question), so a row mixing 3-cable and 2-cable segments is never one answer.
+     * Only when the segments of the surface sum to the row's length (the table's cell, ±5 mm): otherwise null (the row
+     * stays one row with one question — splitting would move metres between the table and the marks, never guessed).
+     *
+     * @param array{holds: bool} $rule cableCountRule
+     * @param list<array<string, mixed>> $segments segmentCables
+     * @return list<array{0: float, 1: int, 2: int, 3: string}>|null [length, lv, mv, note] per segment
+     */
+    private static function segmentQuestionRows(array $rule, array $segments, string $surface, float $length, ?string $voltage): ?array
+    {
+        $own = array_values(array_filter($segments, static fn(array $g): bool => $g['surface'] === $surface && (float)$g['length'] > 0));
+        if (count($own) < 2 || abs(array_sum(array_map(static fn(array $g): float => (float)$g['length'], $own)) - $length) > 0.005) {
+            return null;
+        }
+        $out = [];
+        foreach ($own as $g) {
+            [$lv, $mv, $note] = self::segmentRowCables([$g], $surface, (float)$g['length']);
+            if ($lv === 0 && $mv === 0) {
+                [$lv, $mv, $note] = self::unmarkedRowCables($rule, $segments, $note, $voltage);
+            }
+            $out[] = [round((float)$g['length'], 3), $lv, $mv, $note];
+        }
+        return $out;
     }
 
     /** Batch 34: the words before the question in a row's note (RulesEngine V-64 / TrenchCalcEngine find the open questions by them). */

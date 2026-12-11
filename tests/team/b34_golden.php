@@ -20,15 +20,17 @@ declare(strict_types=1);
  *
  *  K1 the files: 12 PDFs with the sketch page(s), 12 keys
  *  K2 R-G5 on the 9 orders whose segments carry one LV cable each (the key): every row 1 LV + the rule's note, width 0.40
- *  K3 #21772, 262008615 (LV, segments of 2 and 3 cables in the key) and 252017451 (MV) → a question per row, no number
+ *  K3 #21772, 262008615 (LV, segments of 2 and 3 cables in the key) and 252017451 (MV) → a question per row, no number;
+ *     review MEDIUM 4: asked per segment — #21772 = 6 questions (51.2 / 4.5 / 4.5 asphalt, 4.2 earth, 2 / 1 tiles, design §2)
  *  K4 262008879 slab: p9 1.3 / p10 1.6 — the copy that agrees with the marks (p10, 1.6 = the key) is taken with its note
  *     (coordinator 7-أ-2; the design's §6.4 «راجع» was before that decision), never p9's 1.3
  *  K4b the same drawing with no slab mark («1.6 صبه» left out) → no automatic pick: no slab number, the one question
  *     (coordinator 2026-12-11: no marks / marks incomplete = no auto pick)
  *  K4c the same drawing read by both OCR engines (the marks, «صبه 1.6» included, twice — review MEDIUM 3): the word mark
  *     counts once (1.6, not 3.2), so the slab is still 1.6 with its note and no false «راجع»
- *  K5 #21772 after the answers: the reader's rows answered (count typed) → 306010001 = 24.08, 306020003 = 1.2,
- *     301010308 = 135; the key's segments (its answers, street widths) → + 306010004 = 189.72 — the key's own figures
+ *  K5 #21772 after the answers: the READER's 6 segment rows answered as the package (counts 3 / 3 / 3 / 2 / 2 / 1, and on the
+ *     asphalt rows the street class / width the employee gives for D-18 — the key's) → 306010001 = 24.08, 306010004 =
+ *     189.72, 306020003 = 1.2, 301010308 = 135, no 306010003 (use_paver as the reader wrote it); the key's segments → the same
  * Usage: php tests/team/b34_golden.php
  */
 
@@ -173,8 +175,8 @@ foreach ($out as $wo => $o) {
     }
     $k3[$wo] = ($ok ? '' : 'FAIL ') . count($o['rows']) . ' سؤال — ' . $o['rule']['why'];
 }
-$check(count($k3) === 3 && array_filter($k3, static fn(string $v): bool => str_starts_with($v, 'FAIL')) === [],
-    'K3 #21772 (214.2 ≠ 76.9), 262008615 (143.4 ≠ 78.9), 252017451 (MV, no «داخل الحفر») → a question per row, no number (' . json_encode($k3, JSON_UNESCAPED_UNICODE) . ')');
+$check(count($k3) === 3 && array_filter($k3, static fn(string $v): bool => str_starts_with($v, 'FAIL')) === [] && str_starts_with($k3['262003121'] ?? '', '6 سؤال'),
+    'K3 #21772 (214.2 ≠ 76.9) → 6 questions, one per segment; 262008615 (143.4 ≠ 78.9), 252017451 (MV, no «داخل الحفر») → a question per row, no number (' . json_encode($k3, JSON_UNESCAPED_UNICODE) . ')');
 
 // K4
 $k4 = null;
@@ -221,14 +223,33 @@ $exp = $keys['262003121']['expected_sheet'] ?? [];
 $k5Read = [];
 $k5Key = [];
 if (isset($out['262003121'])) {
-    // (a) the reader's rows, the count typed by the employee (any 1–3 = the LV 1–3 trench width 0.40), the question answered
+    // (a) the reader's segment rows, each answered as the package: its count (the question) and, on an asphalt row, the
+    // street class / width (D-18, the employee's) — matched to the key's segment by surface and length
+    $surfOf = static fn(string $layer): string => str_starts_with($layer, 'إسفلتي') ? 'AS' : ($layer === 'ترابي' ? 'NG' : 'T');
+    $left = (array)$keys['262003121']['order']['segments'];
     $answered = [];
     foreach (array_values($out['262003121']['rows']) as $i => $row) {
-        $answered[$i] = ['id' => $i + 1, 'lv_cables' => 3, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$row['notes'])] + $row;
+        preg_match('/\((AS|NG|T)\)/u', (string)$row['notes'], $m);
+        $row = ['id' => $i + 1, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$row['notes']) . ' ' . TrenchCalcEngine::sourceTag(1, $i + 1, (string)$row['street_layer'])] + $row;
+        foreach ($left as $j => $s) {
+            if ($surfOf((string)$s['layer']) === ($m[1] ?? '') && abs((float)$s['length'] - (float)$row['length_m']) < 0.005) {
+                $row['lv_cables'] = (int)$s['lv_cables'];
+                if (($m[1] ?? '') === 'AS') {
+                    $row['street_layer'] = (string)$s['layer'];
+                    $row['protected_width'] = isset($s['street_width']) ? (float)$s['street_width'] : 0.0;
+                    $row['notes'] = str_replace(TrenchCalcEngine::STREET_CLASS_PENDING, '', (string)$row['notes']);
+                }
+                unset($left[$j]);
+                break;
+            }
+        }
+        $answered[$i] = $row;
     }
     $acc = TrenchCalcEngine::accumulate($answered, 2021);
     $paverRead = isset($acc['306010003']);
-    foreach (['306010001', '306020003', '301010308'] as $c) {
+    $k5Read['_unmatched'] = count($left);
+    $k5Read['_rows'] = count($answered);
+    foreach (['306010001', '306010004', '306020003', '301010308'] as $c) {
         $k5Read[$c] = (float)($acc[$c]['qty'] ?? 0.0);
     }
     $src = array_unique(array_map([TrenchCalcEngine::class, 'cableCountSource'], $answered));
@@ -245,11 +266,11 @@ if (isset($out['262003121'])) {
         $k5Key[$c] = (float)($accK[$c]['qty'] ?? 0.0);
     }
 }
-$check($k5Read === ['306010001' => 24.08, '306020003' => 1.2, '301010308' => 135.0] && ($src ?? null) === ['user']
+$check($k5Read === ['_unmatched' => 0, '_rows' => 6, '306010001' => 24.08, '306010004' => 189.72, '306020003' => 1.2, '301010308' => 135.0] && ($src ?? null) === ['user']
     && $k5Key === ['306010001' => 24.08, '306010004' => 189.72, '306020003' => 1.2, '301010308' => 135.0]
     && ($paverRead ?? true) === false && ($paverKey ?? true) === false && !isset($exp['306010003'])
     && (float)($exp['306010001'] ?? 0) === 24.08 && (float)($exp['306010004'] ?? 0) === 189.72 && (float)($exp['306020003'] ?? 0) === 1.2 && (float)($exp['301010308'] ?? 0) === 135.0,
-    'K5 #21772 after the answers: the reader\'s rows answered → 306010001 24.08, 306020003 1.2, 301010308 135 (source user); the key\'s segments → + 306010004 189.72 = the approved sheet; no paver 306010003 on either (the key has none: coordinator 2026-12-11) (' . json_encode([$k5Read, $k5Key], JSON_UNESCAPED_UNICODE) . ')');
+    'K5 #21772 after the per-segment answers: the reader\'s 6 rows answered as the package → 306010001 24.08, 306010004 189.72, 306020003 1.2, 301010308 135 (source user) = the key\'s segments = the approved sheet; no paver 306010003 on either (the key has none: coordinator 2026-12-11) (' . json_encode([$k5Read, $k5Key], JSON_UNESCAPED_UNICODE) . ')');
 
 // K6 the tile area of every approved key = the tile length × the TRENCH width (the official model J9 = V9) — the reader's rows
 // carry no tile width of their own (OcrService::surfaceTrenchFields tile_width 0 → TrenchCalcEngine R-11 the trench width)

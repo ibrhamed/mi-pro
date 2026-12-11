@@ -87,7 +87,10 @@ $rows = static function (string $t, string $type = '802', bool $marks = true, st
     $out = [];
     foreach (OcrService::trenchRowsFromOcr(['extracted_text' => $t, 'original_name' => $name], $type, 0, null, $marks)['rows'] as $row) {
         preg_match('/\((AS|NG|T|I|CER|CONC)\)/u', (string)$row['notes'], $m);
-        $out[$m[1] ?? '?'] = [(int)$row['lv_cables'], (int)$row['mv_cables'], (string)$row['notes']];
+        // review MEDIUM 4: a surface may give one row per segment — the first row of each surface is kept for the look-ups,
+        // every row is checked through $GLOBALS['g2All']
+        $out[$m[1] ?? '?'] ??= [(int)$row['lv_cables'], (int)$row['mv_cables'], (string)$row['notes']];
+        $GLOBALS['g2All'][$name . '|' . $type . '|' . (int)$marks][] = [(int)$row['lv_cables'], (int)$row['mv_cables'], (string)$row['notes'], (float)$row['length_m'], $m[1] ?? '?'];
     }
     return $out;
 };
@@ -97,14 +100,17 @@ $gMark = $rows(str_replace('34.0NG 1.0T', '34.0NG 3-70LT 1.0T', $t352), '806');
 $gOld = $rows($t21772, '802', false);
 $gMv = $rows("--- PAGE 10 (OCR:winrt-ar+tesseract) ---\n500 SQMM H.T\n285.0AS 420.0NG\n", '444', true, 'H.T-252017451.pdf');
 $allOne = $g352 !== [] && array_filter($g352, static fn(array $r): bool => $r[0] !== 1 || !str_contains($r[2], OcrService::CABLE_RULE_NOTE)) === [];
-$allAsk = $g21772 !== [] && array_filter($g21772, static fn(array $r): bool => $r[0] !== 0 || !str_contains($r[2], OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION)
+$all21772 = $GLOBALS['g2All']['L.T-262000004.pdf|802|1'] ?? [];
+$allAsk = $all21772 !== [] && array_filter($all21772, static fn(array $r): bool => $r[0] !== 0 || !str_contains($r[2], OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION)
     || !str_contains($r[2], OcrService::SEGMENT_CABLES_MISSING . ' ')) === [];
 $check($allOne && TrenchCalcEngine::lvWidth(1) === 0.40 && $allAsk
+    && array_map(static fn(array $r): string => $r[4] . ' ' . $r[3], $all21772) === ['AS 25.5', 'AS 2.5', 'AS 25.7', 'AS 4.5', 'AS 2', 'NG 3', 'NG 0.2', 'NG 1', 'T 2', 'T 1']
+    && str_contains($all21772[1][2], OcrService::SEGMENT_CABLES_MISSING . ' 2.5AS:')
     && str_contains($g21772['AS'][2], OcrService::SEGMENT_CABLES_MISSING . ' 25.5AS') && mb_strpos($g21772['AS'][2], OcrService::SEGMENT_CABLES_MISSING) < mb_strpos($g21772['AS'][2], OcrService::CABLE_QUESTION)
     && $gMark['NG'][0] === 3 && str_contains($gMark['NG'][2], 'من علامة المقطع')
     && array_filter($gOld, static fn(array $r): bool => str_contains($r[2], OcrService::CABLE_QUESTION) || str_contains($r[2], OcrService::CABLE_RULE_NOTE)) === []
     && $gMv !== [] && array_filter($gMv, static fn(array $r): bool => $r[0] + $r[1] !== 0 || !str_contains($r[2], OcrService::CABLE_QUESTION_MV)) === [],
-    'G2 252109352 → every row 1 LV + «من جدول التمديد…» (width 0.40); #21772 → every row 0 + «كام كابل جهد منخفض في المقطع ده؟» after «عدد الكابلات للمقطع 25.5AS…»; a «3-70LT» mark stays 3; rows already written (marks off) unchanged; the MV drawing → «كام كابل جهد متوسط…» (' . json_encode([$g352, $g21772['AS'] ?? null, $gMv], JSON_UNESCAPED_UNICODE) . ')');
+    'G2 252109352 → every row 1 LV + «من جدول التمديد…» (width 0.40); #21772 → one row per segment (review MEDIUM 4: asphalt 25.5 / 2.5 / 25.7 / 4.5 / 2 = the table\'s 60.2, earth 3 / 0.2 / 1 = 4.2, tiles 2 / 1), each 0 + «كام كابل جهد منخفض في المقطع ده؟» after its own «عدد الكابلات للمقطع X»; a «3-70LT» mark stays 3; rows already written (marks off) unchanged; the MV drawing → «كام كابل جهد متوسط…» (' . json_encode([$g352, array_map(static fn(array $r): string => $r[4] . ' ' . $r[3] . ' ' . $r[0], $all21772), $gMv], JSON_UNESCAPED_UNICODE) . ')');
 
 // G3
 $src = str_replace("\r\n", "\n", (string)file_get_contents($root . '/src/OcrService.php'));
@@ -147,6 +153,7 @@ $v64 = static function () use ($pdo, $wo, $admin): array {
     $pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'test', :t, '[]', 80)")
         ->execute([':wo' => $wo, ':d' => (int)$pdo->lastInsertId(), ':t' => $GLOBALS['t21772']]);
     $f = (new RulesEngine($pdo))->evaluate($wo);
+    $GLOBALS['g4bOpen'] = count(RulesEngine::cableCountCheck([OcrService::scannedLengthTable($GLOBALS['t21772'])], (new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo)))->listTrenchRows($wo))['questions']);
     return array_values(array_filter((array)($f['items'] ?? []), static fn($x): bool => is_array($x) && ($x['rule_code'] ?? '') === 'V-64'));
 };
 $GLOBALS['t21772'] = $t21772;
@@ -158,27 +165,47 @@ try {
 }
 $clean();
 $check(count($v64Found) === 1 && ($v64Found[0]['severity'] ?? '') === 'warning' && str_contains((string)($v64Found[0]['title'] ?? ''), 'كام كابل')
-    && substr_count((string)($v64Found[0]['message'] ?? ''), OcrService::CABLE_QUESTION) === 2,
-    'G4b V-64 on the order: the two rows still asking (AS, T) listed, one line each — a warning, not a blocker (' . json_encode($v64Found, JSON_UNESCAPED_UNICODE) . ')');
+    && ($GLOBALS['g4bOpen'] ?? 0) === 9 && substr_count((string)($v64Found[0]['message'] ?? ''), OcrService::CABLE_QUESTION) === 8 && str_contains((string)($v64Found[0]['message'] ?? ''), '…'),
+    'G4b V-64 on the order: the 9 segment rows still asking (one earth segment answered), 8 listed + «…», one line each — a warning, not a blocker (' . json_encode([$GLOBALS['g4bOpen'] ?? null, $v64Found], JSON_UNESCAPED_UNICODE) . ')');
 
 // G5 (pure): after the answers
 $tables = [OcrService::scannedLengthTable($t21772)];
-$asked = static fn(string $layer, float $len, int $lv, bool $answered, int $i): array => ['id' => $i, 'street_layer' => $layer, 'length_m' => $len, 'lv_cables' => $lv, 'mv_cables' => 0, 'calc_excluded' => 0,
-    'notes' => 'مستخرج آلياً من الكروكي — ' . OcrService::SEGMENT_CABLES_MISSING . ' X: مش مكتوب على الرسم' . ($answered ? ' ' . TrenchCalcEngine::CABLE_ANSWER_MARK : ' — ' . OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION) . ' [sketch:doc1#' . $i . ']'];
-// #21772's six segments as the approved package keys them (golden 262003121.json), answered 3 / 3 / 3 / 2 / 2 / 1
-$key = [['إسفلتي مصان', 51.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 3], ['ترابي', 4.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 2], ['بلاط', 2.0, 2], ['بلاط', 1.0, 1]];
-$open = RulesEngine::cableCountCheck($tables, array_map(static fn(array $k, int $i): array => $asked($k[0], $k[1], 0, false, $i + 1), $key, array_keys($key)));
-$done = RulesEngine::cableCountCheck($tables, array_map(static fn(array $k, int $i): array => $asked($k[0], $k[1], $k[2], true, $i + 1), $key, array_keys($key)));
+// #21772 drawn with the approved package's six segments (golden 262003121.json: 51.2AS 4.5AS 4.2NG 4.5AS 2T 1T): the READER's
+// rows (review MEDIUM 4: one per segment), answered as the package 3 / 3 / 3 / 2 / 2 / 1 (matched by surface and length)
+$t21772k = str_replace('25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 3.0NG 0.2NG 1.0NG 2.0T 1.0T', '51.2AS 4.5AS 4.2NG 4.5AS 2.0T 1.0T', $t21772);
+$tables = [OcrService::scannedLengthTable($t21772k)];
+$readerRows = OcrService::trenchRowsFromOcr(['extracted_text' => $t21772k, 'original_name' => 'L.T-262003121.pdf'], '802', 0, null, true)['rows'];
+foreach ($readerRows as $i => $r) { // the source tag addExtractedRows writes (one per row: two 4.5 m asphalt segments stay two rows)
+    $readerRows[$i]['notes'] = (string)$r['notes'] . ' ' . TrenchCalcEngine::sourceTag(1, $i + 1, (string)$r['street_layer']);
+}
+$key = [['AS', 51.2, 3], ['AS', 4.5, 3], ['NG', 4.2, 3], ['AS', 4.5, 2], ['T', 2.0, 2], ['T', 1.0, 1]];
+$answer = static function (array $rows) use ($key): array {
+    $left = $key;
+    foreach ($rows as $i => $r) {
+        preg_match('/\((AS|NG|T)\)/u', (string)$r['notes'], $m);
+        foreach ($left as $j => [$s, $len, $n]) {
+            if ($s === ($m[1] ?? '') && abs($len - (float)$r['length_m']) < 0.005) {
+                $rows[$i] = ['id' => $i + 1, 'lv_cables' => $n, 'notes' => TrenchCalcEngine::cableAnsweredNote((string)$r['notes'])] + $r;
+                unset($left[$j]);
+                break;
+            }
+        }
+    }
+    return [$rows, count($left)];
+};
+[$answeredRows, $unmatched] = $answer($readerRows);
+$open = RulesEngine::cableCountCheck($tables, array_map(static fn(array $r, int $i): array => ['id' => $i + 1] + $r, $readerRows, array_keys($readerRows)));
+$done = RulesEngine::cableCountCheck($tables, $answeredRows);
 $one = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($t352)], [['id' => 1, 'street_layer' => 'ترابي', 'length_m' => 34.0, 'lv_cables' => 1, 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE],
     ['id' => 2, 'street_layer' => 'بلاط', 'length_m' => 1.0, 'lv_cables' => 1, 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x — منخفض 1 كابل ' . OcrService::CABLE_RULE_NOTE]]);
 $def = RuleRegistry::canonicalDefinition('V-64') ?? [];
-$check(count($open['questions']) === 6 && $open['mismatch'] === null
+$check(count($readerRows) === 6 && $unmatched === 0 && count($open['questions']) === 6 && $open['mismatch'] === null
     && $done['questions'] === [] && $done['sum'] === 193.7 && $done['pull_cables'] === 2 && $done['diff'] === 1.5 && is_string($done['mismatch'])
     && str_contains($done['mismatch'], 'الفرق 1.5 م') && str_contains($done['mismatch'], 'السحب 9.5 م × 2') && !preg_match('/V-\d|R-G5|G5/u', $done['mismatch'])
     && $one['mismatch'] === null && $one['diff'] === 0.0
     && ($def['severity'] ?? '') === 'warning' && RuleRegistry::decidedBy('V-64')['decided_by'] === 'official' && in_array('V-64', Helpers::knownCodes(), true)
     && !str_contains(Helpers::plain('راجع [V-64]'), 'V-64'),
-    'G5 V-64: 6 rows ask → 6 questions; answered as the package (3,3,3,2,2,1): Σ 193.7 + pull 9.5 × 2 = 212.7 vs 214.2 → a warning «الفرق 1.5 م» (design §3); the rule\'s rows (34 + 1 = 35) match; V-64 warning / official / known (' . json_encode([$done, $one['diff']], JSON_UNESCAPED_UNICODE) . ')');
+    'G5 V-64: the reader\'s 6 segment rows of #21772 ask → 6 questions; answered as the package (3,3,3,2,2,1): Σ 193.7 + pull 9.5 × 2 = 212.7 vs 214.2 → a warning «الفرق 1.5 م» (design §3); the rule\'s rows (34 + 1 = 35) match; V-64 warning / official / known (' . json_encode([$done, $one['diff']], JSON_UNESCAPED_UNICODE) . ')');
 
 echo $fails === 0 ? "ALL B34 G5 CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

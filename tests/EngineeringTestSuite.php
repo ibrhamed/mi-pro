@@ -14241,7 +14241,8 @@ $b31cStored = $pdo->query('SELECT lv_cables, mv_cables FROM wo_trench_rows WHERE
 $b31cWhy = $b31cPrep->whyEmpty($b31cWo);
 $b31cTexts = array_column($b31cWhy, 'text');
 $b31cReasons = BoqPreparationService::missingSourceReasons([], [], $b31cTrench->listTrenchRows($b31cWo));
-assertTrue($b31cAdd['added'] === 2 && count($b31cStored) === 2 && array_sum(array_map(static fn(array $x): int => (int)$x['lv_cables'] + (int)$x['mv_cables'], $b31cStored)) === 0
+// batch 34 review MEDIUM 4: no extension table = the rule silent → the 2 asphalt segments are asked one by one (3 rows, not 2)
+assertTrue($b31cAdd['added'] === 3 && count($b31cStored) === 3 && array_sum(array_map(static fn(array $x): int => (int)$x['lv_cables'] + (int)$x['mv_cables'], $b31cStored)) === 0
     && ($b31cTexts[0] ?? '') === 'صفوف الحفر من غير عدد كابلات: أدخل العدد في جدول الحفر أو ارفع بيان التمديد'
     && in_array('عدد الكابلات للمقطع 25.5AS: أدخله في جدول الحفر', $b31cTexts, true) && in_array('عدد الكابلات للمقطع 2.5AS: أدخله في جدول الحفر', $b31cTexts, true)
     && in_array('عدد الكابلات للمقطع 4.0NG: أدخله في جدول الحفر', $b31cTexts, true)
@@ -14491,7 +14492,9 @@ $b34Rows = static function (string $t, string $type = '802', string $name = 'L.T
     $by = [];
     foreach ($r['rows'] as $row) {
         preg_match('/\((AS|NG|T|I|CER|CONC)\)/u', (string)$row['notes'], $m);
-        $by[$m[1] ?? '?'] = $row;
+        // review MEDIUM 4: a surface asked per segment gives one row per segment — here the first row, its length = their sum
+        $s = $m[1] ?? '?';
+        $by[$s] = isset($by[$s]) ? ['length_m' => round((float)$by[$s]['length_m'] + (float)$row['length_m'], 3)] + $by[$s] : $row;
     }
     return [$by, $r['table_base'], $r['scanned_table']];
 };

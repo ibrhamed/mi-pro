@@ -37,7 +37,9 @@ $rows = static function (string $t, string $name = 'L.T-262000005.pdf'): array {
     $by = [];
     foreach ($r['rows'] as $row) {
         preg_match('/\((AS|NG|T|I|CER|CONC)\)/u', (string)$row['notes'], $m);
-        $by[$m[1] ?? '?'] = [(float)$row['length_m'], (string)$row['notes'], (int)$row['lv_cables']];
+        // review MEDIUM 4: a surface asked per segment gives one row per segment — its length here = their sum, the first row's note
+        $s = $m[1] ?? '?';
+        $by[$s] = isset($by[$s]) ? [round($by[$s][0] + (float)$row['length_m'], 3), $by[$s][1], $by[$s][2]] : [(float)$row['length_m'], (string)$row['notes'], (int)$row['lv_cables']];
     }
     return [$by, $r['table_base'], $r['scanned_table']];
 };
