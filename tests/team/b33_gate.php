@@ -7,8 +7,10 @@ declare(strict_types=1);
  *     values after batch 32, the readiness gate recorded for 33
  *  G2 the batch 31 check of EngineeringTestSuite (B31-R-M3: its ValidateSet prefix, its steps / gates regexes) still holds
  *     with '33' added
- *  G3 the readiness gate ($checkReady, run through PowerShell on fake readings): batch 33 = any move fails; batch 32's rule
- *     (+10 on an order that carried D-02B) unchanged
+ *  G3 the readiness gate ($checkReady, run through PowerShell on fake readings): batch 33 = any move fails, except the named
+ *     #21772 262003121 64 → 54 with a new D-18 (coordinator decision 2026-12-11, option 1; docs/reports/batch33_measure_mi_pro.md);
+ *     batch 32's rule (+10 on an order that carried D-02B) unchanged
+ *  G4 the readiness query matches D-18 by HEX (ASCII-safe) and the exception names its reason
  * Usage: php tests/team/b33_gate.php
  */
 
@@ -59,12 +61,16 @@ $t = $null; $e = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:B33_AB, [ref]$t, [ref]$e)
 $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$checkReady' }, $true)
 $checkReady = [scriptblock]::Create($a.Right.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
-$readyBefore = @{ [long]1 = @{ score = 50; d02b = $true; sapOnly = $false }; [long]2 = @{ score = 40; d02b = $false; sapOnly = $false } }
-$same = @{ [long]1 = @{ score = 50 }; [long]2 = @{ score = 40 } }
-$plus10 = @{ [long]1 = @{ score = 60 }; [long]2 = @{ score = 40 } }
-$Batch = '33'; $r1 = & $checkReady $same; $r2 = & $checkReady $plus10
-$Batch = '32'; $r3 = & $checkReady $plus10
-Write-Output ("{0}|{1}|{2}|{3}" -f $r1.bad.Count, $r2.bad.Count, $r3.bad.Count, $r3.plus10)
+$readyBefore = @{ [long]1 = @{ score = 50; d02b = $true; sapOnly = $false; d18 = $false; wo = '1' }; [long]2 = @{ score = 40; d02b = $false; sapOnly = $false; d18 = $false; wo = '2' };
+    [long]21772 = @{ score = 64; d02b = $true; sapOnly = $false; d18 = $false; wo = '262003121' } }
+function After([int]$s1, [int]$s21772, [bool]$d18) { return @{ [long]1 = @{ score = $s1; d18 = $false }; [long]2 = @{ score = 40; d18 = $false }; [long]21772 = @{ score = $s21772; d18 = $d18 } } }
+$res = @()
+$Batch = '33'
+foreach ($c in @(@(50, 64, $false), @(60, 64, $false), @(50, 54, $true), @(50, 50, $true), @(50, 54, $false), @(60, 54, $true))) {
+    $r = & $checkReady (After $c[0] $c[1] $c[2]); $res += "$($r.bad.Count)/$(@($r.named).Count)"
+}
+$Batch = '32'; $r = & $checkReady (After 60 64 $false); $res += "$($r.bad.Count)/$($r.plus10)"
+Write-Output ($res -join '|')
 PS;
 $psFile = tempnam(sys_get_temp_dir(), 'mipro_b33_gate_') . '.ps1';
 file_put_contents($psFile, $ps);
@@ -72,8 +78,14 @@ putenv('B33_AB=' . $abFile);
 $out = [];
 exec('powershell -NoProfile -ExecutionPolicy Bypass -File ' . escapeshellarg($psFile) . ' 2>&1', $out);
 @unlink($psFile);
-$check(trim(implode('', $out)) === '0|1|0|1',
-    'G3 readiness gate: batch 33 unchanged = OK, any move (+10 even with D-02B) = FAIL; batch 32 keeps its +10 D-02B rule (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
+// unchanged = OK; #1 +10 = FAIL; #21772 64→54 with a new D-18 = OK (named, coordinator decision 2026-12-11 option 1);
+// 64→50 with D-18 = FAIL; 64→54 without D-18 = FAIL; the named move + any other move = FAIL (that one); batch 32 rule unchanged
+$check(trim(implode('', $out)) === '0/0|1/0|0/1|1/0|1/0|1/1|0/1',
+    'G3 readiness gate (the real $checkReady): batch 33 unchanged = OK, any move = FAIL; #21772 only 64→54 with a new D-18 passes (named), 64→50 / no D-18 / any other order = FAIL; batch 32 keeps its +10 D-02B rule (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
+$rqAst = str_replace("\r\n", "\n", $ab);
+$check(str_contains($rqAst, "w.rule_code = 'D-18' AND HEX(LEFT(w.message, 14)) = '" . strtoupper(bin2hex('حدد نوع الشارع')) . "'") && str_contains($rqAst, 'audit 2322 / 2323')
+    && str_contains($rqAst, 'batch33_measure_mi_pro.md') && str_contains($rqAst, 'mipro_test_b33m_base'),
+    'G4 the readiness query reads D-18 «حدد نوع الشارع…» by the HEX of its UTF-8 (PowerShell 5.1 reads the BOM-less file as ANSI); the exception names its reason (trench rows 680-682, audit 2322 / 2323, the measurement report)');
 
 echo $fails === 0 ? "ALL B33 GATE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

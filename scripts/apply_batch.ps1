@@ -1045,28 +1045,40 @@ try {
     $readyBefore = $null
     $readyLast = $null
     $readReady = {
-        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT o.id, IFNULL(o.readiness_score, -1), EXISTS(SELECT 1 FROM wo_warnings w WHERE w.work_order_id = o.id AND w.rule_code = 'D-02B'), EXISTS(SELECT 1 FROM wo_warnings w WHERE w.work_order_id = o.id AND w.rule_code = 'V-33' AND w.message LIKE '%SAP.' AND w.message NOT LIKE '%/%') FROM work_orders o WHERE o.deleted_at IS NULL ORDER BY o.id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
+        $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT o.id, IFNULL(o.readiness_score, -1), EXISTS(SELECT 1 FROM wo_warnings w WHERE w.work_order_id = o.id AND w.rule_code = 'D-02B'), EXISTS(SELECT 1 FROM wo_warnings w WHERE w.work_order_id = o.id AND w.rule_code = 'V-33' AND w.message LIKE '%SAP.' AND w.message NOT LIKE '%/%'), EXISTS(SELECT 1 FROM wo_warnings w WHERE w.work_order_id = o.id AND w.rule_code = 'D-18' AND HEX(LEFT(w.message, 14)) = 'D8ADD8AFD8AF20D986D988D8B920D8A7D984D8B4D8A7D8B1D8B9'), o.wo_number FROM work_orders o WHERE o.deleted_at IS NULL ORDER BY o.id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Readiness gate query failed: $($v -join ' ')" }
         $m = @{}
-        foreach ($line in $v) { $c = $line -split "`t"; $m[[long]$c[0]] = @{ score = [int]$c[1]; d02b = ($c[2] -eq '1'); sapOnly = ($c[3] -eq '1') } }
+        foreach ($line in $v) { $c = $line -split "`t"; $m[[long]$c[0]] = @{ score = [int]$c[1]; d02b = ($c[2] -eq '1'); sapOnly = ($c[3] -eq '1'); d18 = ($c[4] -eq '1'); wo = "$($c[5])" } }
         return $m
     }
     $checkReady = {
         param($after)
-        $bad = @(); $plus10 = 0; $plus14 = 0; $other = 0
+        $bad = @(); $plus10 = 0; $plus14 = 0; $other = 0; $named = @()
         foreach ($id in $readyBefore.Keys) {
             $b = $readyBefore[$id]
             $a = $(if ($after.ContainsKey($id)) { $after[$id].score } else { $b.score })
             if ($a -eq $b.score) { continue }
-            # @@BATCH-33: batch 33 moves no readiness (measured on a golden clone) - any move fails the gate
-            if ($Batch -eq '33') { $bad += "#$id $($b.score)->$a (batch 33 moves no readiness)"; continue }
+            # @@BATCH-33: batch 33 moves no readiness (measured on a golden clone) - any move fails the gate, with ONE named
+            # exception (coordinator decision 2026-12-11, option 1): #21772 262003121 exactly 64 -> 54 when D-18 «حدد نوع الشارع…»
+            # is new on it. Its trench rows 680-682 were created on live at 15:05:36 by «نقل أطوال الكروكي» (audit 2322 / 2323),
+            # after batch 32's recalc, so the stored rules predate them; the BASE code alone (1c56bfd9 = live) reproduces the
+            # move on mipro_test_b33m_base - not batch 33 (docs\reports\batch33_measure_mi_pro.md). Any other value = FAIL.
+            # (the D-18 text «حدد نوع الشارع» is matched in the readiness query as HEX(LEFT(message, 14)) of its UTF-8 bytes:
+            # Windows PowerShell 5.1 reads this BOM-less file as ANSI, so a literal Arabic string in the SQL would never match)
+            if ($Batch -eq '33') {
+                $an = $(if ($after.ContainsKey($id)) { $after[$id] } else { $null })
+                if ($id -eq 21772 -and $b.wo -eq '262003121' -and $b.score -eq 64 -and $a -eq 54 -and -not $b.d18 -and $null -ne $an -and $an.d18) {
+                    $named += "#21772 64->54 (D-18 new: trench rows 680-682 after batch 32's recalc)"; continue
+                }
+                $bad += "#$id $($b.score)->$a (batch 33 moves no readiness$(if ($id -eq 21772) { '; #21772 is allowed only 64->54 with a new D-18' }))"; continue
+            }
             if (-not $b.d02b -or $b.score -lt 0) { $bad += "#$id $($b.score)->$a (no D-02B before)"; continue }
             $exp = [math]::Min(100, $b.score + 10 + $(if ($b.sapOnly) { 4 } else { 0 }))
             $okMove = ($a -eq $exp) -or ($b.score -eq 0 -and $a -gt 0 -and $a -le $exp)
             if (-not $okMove) { $bad += "#$id $($b.score)->$a (expected $exp)"; continue }
             if ($a - $b.score -eq 10) { $plus10++ } elseif ($a - $b.score -eq 14) { $plus14++ } else { $other++ }
         }
-        return @{ bad = $bad; plus10 = $plus10; plus14 = $plus14; other = $other }
+        return @{ bad = $bad; plus10 = $plus10; plus14 = $plus14; other = $other; named = $named }
     }
     if ($Batch -eq '32' -or $Batch -eq '33') {   # @@BATCH-33: batch 33 records readiness too (no order may move)
         $readyBefore = & $readReady
@@ -1163,13 +1175,13 @@ try {
                 $state.notes += "- **gate readiness FAILED** after $failedStep"
                 break
             }
-            Write-Log "GATE readiness after $($step.name): +10 on $($rg.plus10), +14 on $($rg.plus14), other clamped $($rg.other); every other order unchanged"
+            Write-Log "GATE readiness after $($step.name): +10 on $($rg.plus10), +14 on $($rg.plus14), other clamped $($rg.other)$(if (@($rg.named).Count -gt 0) { '; named exception: ' + (@($rg.named) -join '; ') }); every other order unchanged"
             $readyLast = $rg
         }
     }
     if (-not $failedStep) {
         foreach ($mn in $moneyNeutral) { $state.notes += "- gate money #$($mn.id) ($($mn.wo)): as expected after every step, ends at $($mn.totals) (OK)" }
-        if ($Batch -eq '33' -and $null -ne $readyLast) { $state.notes += "- gate readiness (batch 33): no order's readiness moved after any step ($($readyBefore.Count) orders) (OK)" }
+        if ($Batch -eq '33' -and $null -ne $readyLast) { $state.notes += "- gate readiness (batch 33): no order's readiness moved after any step ($($readyBefore.Count) orders)$(if (@($readyLast.named).Count -gt 0) { ' except the named exception: ' + (@($readyLast.named) -join '; ') }) (OK)" }
         elseif ($null -ne $readyBefore -and $null -ne $readyLast) { $state.notes += "- gate readiness: only orders that carried D-02B moved - +10 on $($readyLast.plus10), +14 (V-33 SAP only) on $($readyLast.plus14), clamped at 100 / from 0 on $($readyLast.other); every other order unchanged (OK)" }
         if ($null -ne $othersBefore) { $state.notes += "- gate scope: $($othersBefore.Count) orders other than #172 unchanged (totals + status; a money-gated order's totals follow its money gate) after every step (OK)" }
     }
