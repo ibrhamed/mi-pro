@@ -11,7 +11,8 @@ declare(strict_types=1);
  *  G2 the same row with paver_source user / template / drawing → 306010003 = 2.0; before 090 a non-reader row → 2.0
  *  G3 «مصان» with the reader's paver mark (reader / NULL) → 306010003 = 2.0 (unchanged)
  *  G4 paverUnsourced / the frame: the reader-only paver on main / sub is shown with «مش محسوبة…» and a confirm form that
- *     posts use_paver = 1 (was 0) to /trench/save (the same preview); the readers strip the old note mark
+ *     posts use_paver = 1 (was 0) to /trench/save (the same preview — BoqChangeGuard::TRENCH_FIELDS has paver_source, so a
+ *     confirm on a stored 1 is a change, not «مفيش خانة اتغيرت»); the readers strip the old note mark
  *     (stripPaverMark, OcrService rows via addExtractedRows, HorusReviewImporter) and tag their rows 'reader'
  *  G5 (DB, only with MIPRO_B35_G5=1 and MIPRO_DB_NAME = mipro_test* that has migration 090; rolled back) editTrenchRows:
  *     a reader row with 290-char notes — «نعم» saves (no «Data too long»), paver_source = user + who + when, notes
@@ -62,9 +63,10 @@ $check(T::paverUnsourced($row($M, 'reader')) && T::paverUnsourced($row($M, null)
     && str_contains($tpl, '[use_paver]" value="1"><input type="hidden" name="rows[p<?= (int)$tfPid ?>][was_use_paver]" value="0">')
     && T::stripPaverMark('صف ' . T::LEGACY_PAVER_NOTE_MARK . ' من الرسم') === 'صف من الرسم' && T::stripPaverMark('صف عادي') === 'صف عادي'
     && str_contains($eng, "\$note = self::stripPaverMark(\$note);") && str_contains($eng, "\$this->addTrenchRow(\$workOrderId, \$row, [], ['source' => 'reader']);")
+    && preg_match("/TRENCH_FIELDS = \\[[^\\]]*'paver_source'\\]/", (string)file_get_contents($root . '/src/BoqChangeGuard.php')) === 1
     && str_contains($imp, 'TrenchCalcEngine::stripPaverMark($notes)') && substr_count($imp, "['source' => 'reader']") === 2
     && !preg_match('/notes[^;\n]*LEGACY_PAVER_NOTE_MARK|LEGACY_PAVER_NOTE_MARK[^;\n]*notes/', substr($eng, (int)strpos($eng, 'public function editTrenchRows'), 6000)),
-    'G4 unsourced paver shown «مش محسوبة…» + confirm form; readers strip the old mark and tag rows reader; editTrenchRows never writes notes for it');
+    'G4 unsourced paver shown «مش محسوبة…» + confirm form (the preview guard sees a paver_source change, so «نعم» on a stored 1 is no «nothing changed»); readers strip the old mark and tag rows reader; editTrenchRows never writes notes for it');
 
 $db = (string)getenv('MIPRO_DB_NAME');
 if (getenv('MIPRO_B35_G5') === '1' && preg_match('/\Amipro_test[a-z0-9_]*\z/', $db) === 1) {
