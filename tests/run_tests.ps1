@@ -78,12 +78,15 @@ $logWriter.AutoFlush = $true
 function Write-Log([string]$line) { Write-Host $line; $logWriter.WriteLine($line) }
 Write-Log "MI PRO tests $(Get-Date -Format s) suite=$Suite"
 Write-Log "RUN TMP: $runTmp"
-# Runs a native command, echoing stdout+stderr to the console and the log; returns its exit code.
-function Invoke-Logged([string]$exe, [string[]]$argList) {
+# Runs a native command, echoing stdout+stderr to the console and the log; returns its exit code. $capture (a
+# List[string]) also keeps the lines - the suites' «FAIL:» lines are counted from it (batch 33 d).
+function Invoke-Logged([string]$exe, [string[]]$argList, $capture = $null) {
     $ErrorActionPreference = 'Continue'   # PS 5.1 wraps native stderr lines as errors; here they are log lines
-    & $exe @argList 2>&1 | ForEach-Object { Write-Log ("$_") }
+    & $exe @argList 2>&1 | ForEach-Object { $l = "$_"; Write-Log $l; if ($null -ne $capture) { $capture.Add($l) } }
     return $LASTEXITCODE
 }
+# batch 33 d (full runs m54 / m57): a suite's verdict = its exit code AND its «FAIL:» lines (Get-SuiteVerdict)
+. (Join-Path $PSScriptRoot 'suite_verdict.ps1')
 
 # --- 1. the fixed snapshot: refreshed from live only with -RefreshGolden, verified on every run, then copied
 $goldenScript = Join-Path $root 'scripts\golden_snapshot.ps1'
@@ -548,6 +551,7 @@ $server = Start-Process -FilePath $php -ArgumentList '-S', "127.0.0.1:$Port", '-
 for ($i = 0; $i -lt 50; $i++) { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', $Port); $c.Close(); break } catch { Start-Sleep -Milliseconds 200 } }
 
 $failed = 0
+$failLinesTotal = 0
 try {
     $suites = switch ($Suite) {
         'engineering' { @('EngineeringTestSuite.php') }
@@ -556,16 +560,23 @@ try {
     }
     foreach ($s in $suites) {
         Write-Log "=== $s ==="
-        $code = Invoke-Logged $php @((Join-Path $PSScriptRoot $s))
-        Write-Log "=== $s EXIT $code ==="
-        if ($code -eq 3) { Write-Log 'NOTE: known failure(s) pending a decision - see ROADMAP.md' }
-        elseif ($code -ne 0) { $failed++ }
+        $suiteLines = New-Object System.Collections.Generic.List[string]
+        $code = Invoke-Logged $php @((Join-Path $PSScriptRoot $s)) $suiteLines
+        # batch 33 d: any «FAIL:» / «FAIL [id]:» line fails the suite, even when it exited 0 / 3 (MIPRO_TEST_CONTINUE=1)
+        $verdict = Get-SuiteVerdict $code $suiteLines.ToArray()
+        $failLinesTotal += $verdict.FailLines
+        Write-Log "=== $s EXIT $code (FAIL lines: $($verdict.FailLines)) ==="
+        if ($verdict.KnownOnly) { Write-Log 'NOTE: known failure(s) pending a decision - see ROADMAP.md' }
+        elseif ($verdict.Failed) {
+            $failed++
+            if ($code -eq 0 -or $code -eq 3) { Write-Log "FAILED: $s exited $code but printed $($verdict.FailLines) FAIL line(s) - counted as a failure" }
+        }
     }
 } finally {
     Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL, Env:MIPRO_ENV, Env:MIPRO_UPLOADS_DIR -ErrorAction SilentlyContinue
 }
 if ($g2Failed) { $failed++ }
-Write-Log "=== RUN EXIT $failed ==="
+Write-Log "=== RUN EXIT $failed (FAIL lines: $failLinesTotal) ==="
 $logWriter.Dispose()
 exit $failed

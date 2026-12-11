@@ -13644,15 +13644,8 @@ assertTrue($p28Hits === [] && !in_array(false, $p28OwnOk, true) && ($p28TotalN ?
 $pdo->prepare("DELETE FROM users WHERE username = 'qa_28b_eng'")->execute();
 echo "PASS [Suite 28B - plain view for the employee, «تفاصيل فنية» for the owner]: no codes / sha / tiers / reader stamps / OLAP / «المحرك» on /orders/172 and /today for the employee; the owner keeps them in a closed «تفاصيل فنية»; total once; OLAP one line.\n";
 // @@28B-END
-if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
-    echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
-    exit(1);
-}
-$knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
-if ($knownFails > 0) {
-    echo "=== ALL 49 SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
-    exit(3);
-}
+// (batch 33 d: the MIPRO_TEST_CONTINUE / KNOWN-FAIL verdict moved to the END of the file, before the «ALL … PASSED» banner -
+// here it ran before B30 / B31 / B32, so a FAIL in those suites still ended «ALL 54 … PASSED» / exit 0: full runs m54 / m57)
 // -------------------------------------------------------------------------
 // SUITE B30 (batch 30, migration 087; the coordinator 2026-12-11): (A) a bundle PDF is split into typed sections from the
 // text already read for it (scripts/page_kinds.py, ported from the owner's sorter package.py / ADR-047): pages below 0.7
@@ -14431,4 +14424,16 @@ assertTrue(str_contains($b31rAb, "'29', '30', '31'") && substr_count($b31rAbStep
     'B31-R-M3: apply_batch -Batch 31 = recalc_all only; money gates #4 / #16 / #46 / #74 / #172 / #173 + #21772 0.00 / 0.00 (' . json_encode($b31rGates) . ')');
 // @@SUITE-B31-R-END
 echo "PASS [Suite B31 R - the review fixes of batch 31]\n";
+// batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
+// the LAST suite, so the banner below is printed only when no assertion failed; tests\run_tests.ps1 also counts the «FAIL:»
+// lines of the output (tests\suite_verdict.ps1). Keep this block the last thing before the banner when a suite is added.
+if ((int)($GLOBALS['miproContinueFails'] ?? 0) > 0) {
+    echo '=== ' . $GLOBALS['miproContinueFails'] . " FAILURE(S) (MIPRO_TEST_CONTINUE) ===\n";
+    exit(1);
+}
+$knownFails = (int)($GLOBALS['miproKnownFails'] ?? 0);
+if ($knownFails > 0) {
+    echo "=== ALL SUITES RAN: {$knownFails} KNOWN-FAIL(S) PENDING A DECISION, NO OTHER FAILURES ===\n";
+    exit(3);
+}
 echo "=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===\n";
