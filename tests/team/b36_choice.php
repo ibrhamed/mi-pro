@@ -179,5 +179,22 @@ $c7 = [$m4(['9:AS' => 'M@68@72.5']), $m4(['9:AS' => 'M@70@72.5']), \MiPro\Trench
     'decision_note' => 'x' . \MiPro\TrenchCalcEngine::surfaceChoiceValues(70.0, 72.5)]])];
 $check($c7 === [[true, 1], [false, 0], [7 => ['9:AS' => 'M@70@72.5']]], 'C7 other numbers than the clicked ones: not taken, «راجع» again; the same numbers: taken (' . json_encode($c7, JSON_UNESCAPED_UNICODE) . ')');
 
+// ---- C8-C10 (second review 2026-12-12)
+$list = static fn(string $t, array $ch = []): array => array_map(static fn(array $c): array => [$c['page'], $c['surface'], $c['marks'], $c['table'], $c['complete']],
+    OcrService::surfaceChoiceList($ocr($t), $ch === [] ? [] : [7 => $ch]));
+// C8 (#21772 on live): a tile cell of 3 m with no tile mark at all — the table only, and the click closes it
+$tile = "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n300 SQMM\n25.5AS\n{$H}\nABEXC|asphalt|25.5|ok\nABEXC|tiles|3|ok\n";
+$tileNote = implode(' ', array_column($read($tile, ['1:T' => 'T']), 'notes'));
+$c8 = [$list($tile), $list($tile, ['1:T' => 'T']), OcrService::scannedTableReview($ocr($tile), [7 => ['1:T' => 'T']])['review'],
+    str_contains($tileNote, 'مفيش علامات بأطوال للسطح ده على الرسم'), str_contains($tileNote, 'من غير طول مكتوب')];
+$check($c8 === [[[1, 'T', 0.0, 3.0, false]], [], [], true, false], 'C8 a surface with no marks: the table only, and «خد الجدول» resolves it, its note says why (' . json_encode($c8, JSON_UNESCAPED_UNICODE) . ')');
+// C9 two cells of the same surface in one table: not offered (no one number to take)
+$two = $page($marksOf($segs) . "\n3.0T") . "ABEXC|tiles|3|ok\nABEXC|reinstall|2|ok\n";
+$c9 = array_values(array_filter($list($two), static fn(array $x): bool => $x[1] === 'T'));
+$check($c9 === [], 'C9 tiles + reinstall in one table: no button for tiles (' . json_encode($c9) . ')');
+// C10 a second sheet drawn without its table: the marks stay the base — nothing offered
+$noTable = $full . "--- PAGE 10 (OCR:winrt-ar+tesseract) ---\n300 SQMM\n30.0AS\n";
+$check($list($noTable) === [], 'C10 a sheet without its table: nothing offered (' . json_encode($list($noTable)) . ')');
+
 echo $fails === 0 ? "ALL B36 CHOICE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

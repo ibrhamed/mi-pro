@@ -4423,7 +4423,7 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'decisions'             => $decisions,
         'ocrResults'            => $ocrResults,
         // batch 36: the «راجع» surfaces of the scanned sketches still waiting for the employee's choice (quantities tab)
-        'surfaceChoices'        => $activeTab === 'quantities' ? OcrService::surfaceChoiceList($ocrResults, $trenchCalc->surfaceChoices($orderId), $readerCacheData) : [],
+        'surfaceChoices'        => $activeTab === 'quantities' && !$trenchCalc->isApprovedOrDelivered($orderId) && $trenchCalc->detailedSegmentCount($orderId) === 0 ? OcrService::surfaceChoiceList($ocrResults, $trenchCalc->surfaceChoices($orderId), $readerCacheData) : [],
         'versions'              => $versions,
         'drawingCounts'         => $drawingCounts,
         'contracts'             => $contracts,

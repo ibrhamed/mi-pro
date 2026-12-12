@@ -3485,11 +3485,23 @@ final class TrenchCalcEngine
         if ($mine === []) {
             throw new \RuntimeException('صفوف ' . $c['label'] . ' من الرسم ده مش في جدول الحفر (لسه ما اتنقلتش، أو مكتوبة يدوي) — انقل أطوال الرسم الأول. ما اتغيرش حاجة.');
         }
+        $latest = null;
+        foreach ($ocr as $o) {
+            if ((int)$o['document_id'] === $docId && ($latest === null || (int)$o['id'] > (int)$latest['id'])) {
+                $latest = $o;
+            }
+        }
+        $choices = $current;
+        $choices[$docId][$page . ':' . $surface] = $choice;
+        $read = OcrService::trenchRowsFromOcr(((array)$latest) + ['surface_choices' => $choices[$docId]], $woType, 0, null, true)['rows'];
+        // the key of each new row = its place in the whole reading (as a move of this drawing writes it — addExtractedRows)
+        $new = array_filter(array_values($read), static fn(array $r): bool
+            => preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($r['notes'] ?? ''), $sm) === 1 && in_array($sm[1], $codes, true));
         if ($choice === OcrService::SURFACE_CHOICE_TABLE) {
-            // review M2: «الجدول» is noted only on rows that carry the table's length
-            $sum = round(array_sum(array_map(static fn(array $r): float => self::isCalcExcluded($r) ? 0.0 : (float)$r['length_m'], $mine)), 3);
-            if (abs($sum - (float)$c['table']) > 0.05) {
-                throw new \RuntimeException('صفوف ' . $c['label'] . ' من الرسم ده مجموعها ' . $sum . ' م، مش ' . round((float)$c['table'], 3) . ' م بتاعة الجدول — عدّل الطول من الفريم الأول. ما اتغيرش حاجة.');
+            // review M2 / H2: «الجدول» is noted only on rows that carry what the reading gives this surface (every page)
+            $total = static fn(array $list): float => round(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $list)), 3);
+            if (abs($total($mine) - $total($new)) > 0.05) {
+                throw new \RuntimeException('صفوف ' . $c['label'] . ' من الرسم ده مجموعها ' . $total($mine) . ' م، وقراءة الجدول بتديها ' . $total($new) . ' م — راجع أطوال الصفوف في الفريم الأول. ما اتغيرش حاجة.');
             }
             $record();
             $upd = $this->pdo->prepare('UPDATE wo_trench_rows SET notes = :n WHERE id = :id AND work_order_id = :wo');
@@ -3504,18 +3516,6 @@ final class TrenchCalcEngine
             }
             return $out;
         }
-        $latest = null;
-        foreach ($ocr as $o) {
-            if ((int)$o['document_id'] === $docId && ($latest === null || (int)$o['id'] > (int)$latest['id'])) {
-                $latest = $o;
-            }
-        }
-        $choices = $current;
-        $choices[$docId][$page . ':' . $surface] = $choice;
-        $read = OcrService::trenchRowsFromOcr(((array)$latest) + ['surface_choices' => $choices[$docId]], $woType, 0, null, true)['rows'];
-        // the key of each new row = its place in the whole reading (as a move of this drawing writes it — addExtractedRows)
-        $new = array_filter(array_values($read), static fn(array $r): bool
-            => preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($r['notes'] ?? ''), $sm) === 1 && in_array($sm[1], $codes, true));
         if ($new === []) {
             throw new \RuntimeException('القراءة ما طلّعتش مقاطع ' . $c['label'] . ' من علامات الرسم — ما اتغيرش حاجة.');
         }

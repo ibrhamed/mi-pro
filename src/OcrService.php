@@ -891,9 +891,9 @@ final class OcrService
         if ($choice === self::SURFACE_CHOICE_MARKS) {
             return 'الموظف اختار مجموع علامات الرسم (' . self::fmtLen($marks) . ') بدل الجدول (' . self::fmtLen($table) . ')';
         }
-        return 'الموظف اختار الجدول (' . self::fmtLen($table) . ') ' . ($complete
-            ? 'بدل مجموع علامات الرسم (' . self::fmtLen($marks) . ')'
-            : '— فيه مقطع على الرسم من غير طول مكتوب');
+        return 'الموظف اختار الجدول (' . self::fmtLen($table) . ') ' . ($marks <= 0
+            ? '— مفيش علامات بأطوال للسطح ده على الرسم'
+            : ($complete ? 'بدل مجموع علامات الرسم (' . self::fmtLen($marks) . ')' : '— فيه مقطع على الرسم من غير طول مكتوب'));
     }
 
     /**
@@ -920,14 +920,14 @@ final class OcrService
             }
             $m = round(self::surfaceMarks($marks, $s), 3);
             $v = (float)$e['value'];
-            if ($m <= 0 || self::marksTableStatus($m, $v)['status'] !== 'راجع') {
+            if (self::marksTableStatus($m, $v)['status'] !== 'راجع') {
                 continue;
             }
             // review M4: the numbers read now are not the ones the employee clicked on: «راجع» again, nothing taken
             if ($boundM !== null && $boundT !== null && (abs((float)$boundM - $m) > 0.001 || abs((float)$boundT - $v) > 0.001)) {
                 continue;
             }
-            if ($choice === self::SURFACE_CHOICE_MARKS && !empty($complete[$s])) {
+            if ($choice === self::SURFACE_CHOICE_MARKS && !empty($complete[$s]) && $m > 0) {
                 $t['excavation'][$k] = ['value' => $m, 'chosen' => $choice, 'choice_note' => self::surfaceChoiceNote($choice, $m, $v)] + $e;
                 $changed = true;
             } elseif ($choice === self::SURFACE_CHOICE_TABLE) {
@@ -985,6 +985,9 @@ final class OcrService
             if ($table === null) {
                 continue;
             }
+            if (self::scannedTableBase(self::dugMarks($text), $table)['why'] !== '') {
+                continue; // a sheet without its table: the marks stay the base — no number of one page to choose
+            }
             $copies = array_map('intval', array_keys((array)($table['copies'] ?? [])));
             foreach ((array)$table['tables'] as $t) {
                 $p = (int)$t['page'];
@@ -994,7 +997,7 @@ final class OcrService
                 $direct = array_column(array_filter((array)$t['excavation'], static fn(array $e): bool => ($e['status'] ?? '') === 'ok'), 'surface');
                 $pc = self::tableBaseCompare((array)($table['page_marks'][$p] ?? []), $t);
                 foreach ($pc['surfaces'] as $ts => $sc) {
-                    if ($sc['status'] !== 'راجع' || !in_array($ts, self::SURFACE_CHOICE_SURFACES, true) || !in_array($ts, $direct, true)
+                    if ($sc['status'] !== 'راجع' || !in_array($ts, self::SURFACE_CHOICE_SURFACES, true) || (array_count_values($direct)[$ts] ?? 0) !== 1
                         || ($ts === 'T' && in_array('CER', $direct, true))) { // a tile group with the ceramic cell in it: not one cell
                         continue;
                     }

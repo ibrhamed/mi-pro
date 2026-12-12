@@ -106,7 +106,7 @@ $keyAs = ['8.0' => [3, 'إسفلتي مصان', 4], '40.0' => [2, 'إسفلتي 
 $woc = new WorkOrderRepository($pdo);
 $trench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
 $admin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
-$nums = ['2026555761', '2026555762', '2026555763', '2026555764'];
+$nums = ['2026555761', '2026555762', '2026555763', '2026555764', '2026555765'];
 $clean = static function () use ($pdo, $nums): void {
     $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number IN ('" . implode("','", $nums) . "')")->fetchAll(PDO::FETCH_COLUMN));
     if ($ids !== []) {
@@ -256,6 +256,12 @@ try {
     $tok8 = $csrf($req($base . '/orders/' . $wo3 . '?tab=quantities', $ck)['body']);
     $req($base . '/orders/' . $wo3 . '/decisions/add', $ck, ['_csrf_token' => $tok8, 'rule_code' => 'V62:' . $doc3 . ':9:AS:T', 'decision_note' => 'x']);
     $res['R8'] = [count($decs($wo3))];
+    // R9 (second review H2): two sheets, each with its table — the rows carry both, «الجدول» of page 9 is taken
+    [$wo5, $doc5] = $make($nums[4], $page($marks) . "--- PAGE 10 (OCR:winrt-ar+tesseract) ---\n300 SQMM\n30.0AS\n{$H}\nABEXC|asphalt|30|ok\n");
+    $sum9 = static fn(): float => round(array_sum(array_column($asOf($trench->listTrenchRows($wo5)), 'length_m')), 3);
+    $s0 = $sum9();
+    $f9 = $open($wo5, $doc5)('T');
+    $res['R9'] = [$s0, $sum9(), array_column($decs($wo5), 'rule_code') === ['V62:' . $doc5 . ':9:AS:T'], count($v62($wo5))];
 } catch (Throwable $e) {
     $res['error'] = $e->getMessage() . ' @' . $e->getFile() . ':' . $e->getLine();
     echo 'ERROR: ' . $res['error'] . "\n";
@@ -278,6 +284,8 @@ $check(($res['R5'] ?? null) === [true, 0, 0], 'R5 no trench row of the drawing: 
 $check(($res['R6'] ?? null) === [true, 0, true], 'R6 the asphalt row typed 70: «الجدول (72.5)» refused, nothing written (' . $j($res['R6'] ?? null) . ')');
 $check(($res['R7'] ?? null) === [6, 6, 6], 'R7 the typed soil is on the 6 segments, each still asking its street class (' . $j($res['R7'] ?? null) . ')');
 $check(($res['R8'] ?? null) === [0], 'R8 /decisions/add refuses a «V62:» code (' . $j($res['R8'] ?? null) . ')');
+
+$check(($res['R9'] ?? null) === [102.5, 102.5, true, 0], 'R9 two sheets with their tables: «خد الجدول» of page 9 taken, 102.5 m stays, V-62 gone (' . $j($res['R9'] ?? null) . ')');
 
 echo $fails === 0 ? "ALL B36 ROUTE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);
