@@ -913,7 +913,7 @@ try {
             @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }
         elseif ($Batch -eq '35') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-35 (money gates; the live totals after batch 33)
-            @{ id = 16; wo = '252113059'; totals = '710224.40 / 84753.28'; changedBy = ''; then = '' },   # 2026-12-12 00:38-00:39: owner re-counted 7 lines (items 1147-1153) from the UI (audit_events 2336-2354; was 700208.40 / 84025.00) - the owner confirmed it was intended (coordinator relay)
+            @{ id = 16; wo = '252113059'; totals = '719749.40 / 85966.00'; changedBy = ''; then = '' },   # 2026-12-12: the owner edited #16 by hand on live (audit_events 2336-2397: line re-counts, item edits, archived material rows; was 700208.40 / 84025.00 after batch 33) - owner-confirmed manual work, not the batch; the figures are the live ones at 03:11
             @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
@@ -1081,13 +1081,7 @@ try {
             $a = $(if ($after.ContainsKey($id)) { $after[$id].score } else { $b.score })
             if ($a -eq $b.score) { continue }
             # @@BATCH-35: batch 35 moves no readiness (measured on a private copy, docs/reports/batch35_measure.md) - any move fails
-            # ONE named exception (owner / coordinator decision 2026-12-12): #16 252113059 exactly 75 -> 72. The owner re-counted 7 lines on
-            # it from the UI at 00:38-00:39 (audit_events 2336-2354) after its last rules evaluation, so the stored readiness is stale;
-            # the BASE code (fb8ecf31 = live) gives the same 72 on a fresh copy of mi_pro (mipro_test_chk16) - not batch 35. Any other move = FAIL.
-            if ($Batch -eq '35') {
-                if ($id -eq 16 -and $b.wo -eq '252113059' -and $b.score -eq 75 -and $a -eq 72) { $named += "#16 75->72 (owner's UI re-count of 2026-12-12 00:38-00:39: stale stored readiness; the base code gives the same)"; continue }
-                $bad += "#$id $($b.score)->$a (batch 35 moves no readiness; #16 is allowed only 75->72)"; continue
-            }
+            if ($Batch -eq '35') { $bad += "#$id $($b.score)->$a (batch 35 moves no readiness)"; continue }
             # @@BATCH-33: batch 33 moves no readiness (measured on a golden clone) - any move fails the gate, with ONE named
             # exception (coordinator decision 2026-12-11, option 1): #21772 262003121 exactly 64 -> 54 when D-18 «حدد نوع الشارع…»
             # is new on it. Its trench rows 680-682 were created on live at 15:05:36 by «نقل أطوال الكروكي» (audit 2322 / 2323),

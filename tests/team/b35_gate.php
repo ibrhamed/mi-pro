@@ -37,16 +37,16 @@ $gatesOf = static function (string $batch, string $next) use ($ab): array {
 // ---- G1
 $steps35 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'35\'\) \{(.*?)\} elseif \(\$Batch -eq \'33\'\).*$/s', '$1', $ab);
 $gates35 = $gatesOf('35', '33');
-$live = [4 => '6173404.77 / 739076.25', 16 => '710224.40 / 84753.28', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
+$live = [4 => '6173404.77 / 739076.25', 16 => '719749.40 / 85966.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
     172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '2586.00 / 310.32'];
 $check(preg_match("/\\[ValidateSet\\([^\\]]*'33', '35'[,)]/", $ab) === 1 && substr_count($steps35, "file = '") === 2
     && str_contains($steps35, "@{ name = 'migration 090'; file = 'database\\migrations\\090_trench_paver_source.php'; args = @('--apply', \"--confirm=\$confirmText\") }")
     && strpos($steps35, '090_trench_paver_source.php') < strpos($steps35, "scripts\\recalc_all.php")
-    && $gates35 === $live && $gates35 === array_replace($gatesOf('33', '32'), [16 => '710224.40 / 84753.28'])
+    && $gates35 === $live && $gates35 === array_replace($gatesOf('33', '32'), [16 => '719749.40 / 85966.00'])
     && str_contains($ab, "if (\$Batch -eq '35') { \$state.steps_source = ") && str_contains($ab, 'docs/reports/batch35_measure.md')
     && preg_match('/if \(\$Batch -eq \'32\' -or \$Batch -eq \'33\' -or \$Batch -eq \'35\'\) \{/', $ab) === 1
     && is_file($root . '/database/migrations/090_trench_paver_source.php'),
-    'G1 apply_batch -Batch 35 = 090 (--apply + confirm) then recalc_all; money gates = the live values after batch 33 (7 orders, = batch 33\'s except #16 = 710,224.40 / 84,753.28: the owner re-counted 7 lines from the UI on 2026-12-12), readiness recorded (' . json_encode($gates35) . ')');
+    'G1 apply_batch -Batch 35 = 090 (--apply + confirm) then recalc_all; money gates = the live values after batch 33 (7 orders, = batch 33\'s except #16 = 719,749.40 / 85,966.00: the owner edited it by hand on live on 2026-12-12), readiness recorded (' . json_encode($gates35) . ')');
 
 // ---- G2 the readiness gate, the scriptblock of apply_batch.ps1 itself (AST) on fake readings
 $ps = <<<'PS'
@@ -55,8 +55,8 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:B35_AB, [r
 $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$checkReady' }, $true)
 $checkReady = [scriptblock]::Create($a.Right.Extent.Text.Trim().TrimStart('{').TrimEnd('}'))
 $readyBefore = @{ [long]1 = @{ score = 50; d02b = $true; sapOnly = $false; d18 = $false; wo = '1' }; [long]2 = @{ score = 40; d02b = $false; sapOnly = $false; d18 = $false; wo = '2' };
-    [long]21772 = @{ score = 64; d02b = $true; sapOnly = $false; d18 = $false; wo = '262003121' }; [long]16 = @{ score = 75; d02b = $false; sapOnly = $false; d18 = $false; wo = '252113059' } }
-function After([int]$s1, [int]$s21772, [bool]$d18, [int]$s16 = 75) { return @{ [long]1 = @{ score = $s1; d18 = $false }; [long]2 = @{ score = 40; d18 = $false }; [long]21772 = @{ score = $s21772; d18 = $d18 }; [long]16 = @{ score = $s16; d18 = $false } } }
+    [long]21772 = @{ score = 64; d02b = $true; sapOnly = $false; d18 = $false; wo = '262003121' } }
+function After([int]$s1, [int]$s21772, [bool]$d18) { return @{ [long]1 = @{ score = $s1; d18 = $false }; [long]2 = @{ score = 40; d18 = $false }; [long]21772 = @{ score = $s21772; d18 = $d18 } } }
 $res = @()
 $Batch = '35'
 foreach ($c in @(@(50, 64, $false), @(60, 64, $false), @(50, 54, $true), @(40, 64, $false))) {
@@ -64,11 +64,6 @@ foreach ($c in @(@(50, 64, $false), @(60, 64, $false), @(50, 54, $true), @(40, 6
 }
 $Batch = '33'; $r = & $checkReady (After 50 54 $true); $res += "$($r.bad.Count)/$(@($r.named).Count)"
 $Batch = '32'; $r = & $checkReady (After 60 64 $false); $res += "$($r.bad.Count)/$($r.plus10)"
-# batch 35's ONE named exception: #16 75->72 = OK (named); 75->70 and 75->76 = FAIL; #16 72 with another order moving = FAIL
-$Batch = '35'
-foreach ($c in @(@(50, 64, $false, 72), @(50, 64, $false, 70), @(50, 64, $false, 76), @(60, 64, $false, 72))) {
-    $r = & $checkReady (After $c[0] $c[1] $c[2] $c[3]); $res += "$($r.bad.Count)/$(@($r.named).Count)"
-}
 Write-Output ($res -join '|')
 PS;
 $psFile = tempnam(sys_get_temp_dir(), 'mipro_b35_gate_') . '.ps1';
@@ -79,8 +74,8 @@ exec('powershell -NoProfile -ExecutionPolicy Bypass -File ' . escapeshellarg($ps
 @unlink($psFile);
 // 35: unchanged = OK; #1 +10 = FAIL; #21772 64→54 with D-18 = FAIL (33's exception is 33's only); #1 −10 = FAIL;
 // 33 keeps its named exception; 32 keeps +10 on D-02B
-$check(trim(implode('', $out)) === '0/0|1/0|1/0|1/0|0/1|0/1|0/1|1/0|1/0|1/1',
-    'G2 readiness gate (the real $checkReady): batch 35 unchanged = OK, any move = FAIL (#21772 64→54 too) except the ONE named #16 75→72; batch 33 exception and batch 32 rule unchanged (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
+$check(trim(implode('', $out)) === '0/0|1/0|1/0|1/0|0/1|0/1',
+    'G2 readiness gate (the real $checkReady): batch 35 unchanged = OK, any move = FAIL (#21772 64→54 too); batch 33 exception and batch 32 rule unchanged (' . json_encode($out, JSON_UNESCAPED_UNICODE) . ')');
 
 // ---- G3 the batch 33 gate test still holds
 $o3 = [];
