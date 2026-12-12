@@ -425,6 +425,7 @@ $logStream = New-Object System.IO.FileStream($logFile, [System.IO.FileMode]::Cre
 $logWriter = New-Object System.IO.StreamWriter($logStream, $utf8)
 $logWriter.AutoFlush = $true
 . (Join-Path $PSScriptRoot 'lib\apply_common.ps1')
+. (Join-Path $PSScriptRoot 'lib\gates.ps1')   # plan item 2: the snapshot gate, beside the gates below
 
 $reportsDir = Join-Path $root 'docs\reports'
 New-Item -ItemType Directory -Force $reportsDir | Out-Null
@@ -541,6 +542,9 @@ function Get-OtherDbClients {
     return , $problems
 }
 try {
+    # --- the snapshot gate's measurement file, read before anything (an apply: before live is stopped)
+    $gateMoves = Join-Path $reportsDir "batch${Batch}_expected_moves.json"
+    [void](Read-GateMoves $gateMoves $Batch ($Mode -eq 'apply'))
     # --- batch 1: the reader's review file: read only, its content must be the reviewed one
     if ($usesHorusFile) {
         if (-not (Test-Path -LiteralPath $HorusFile)) { throw "Review file not found: $HorusFile" }
@@ -1189,6 +1193,10 @@ try {
             $state.notes += "- G-2 golden compare: OK - $g2Line"
         }
     }
+    # --- the snapshot gate (scripts\lib\gates.ps1), beside the gates above: «before» = now; moves only as the file names them
+    $observed = if ($Mode -eq 'dryrun') { Join-Path $root "storage\logs\batch${Batch}_observed_moves.json" } else { '' }
+    $gates = Start-LiveGates $targetDb $Batch $gateMoves ($Mode -eq 'apply') $observed
+    $oldGateFailed = $false   # money / scope / readiness only, for the agreement line
     Write-Log "=== (3..6) steps on $targetDb ==="
     $failedStep = $null
     $gateCode = 0
@@ -1218,6 +1226,7 @@ try {
             }
         }
         if ($r.Code -ne 0) { $failedStep = $step.name; break }
+        $newBad = Test-LiveGates $gates $targetDb $step.name   # read before the gates below, so both verdicts exist
         $mnFail = $null
         foreach ($mn in $moneyNeutral) {
             if ($mn.changedBy -eq $step.name) {
@@ -1230,10 +1239,11 @@ try {
             Write-Log "GATE money #$($mn.id) $($mn.wo) after $($step.name): totals=$got (expected $($mn.totals))"
             if ($got -ne $mn.totals) { $mnFail = "$($step.name): order #$($mn.id) $($mn.wo) totals $got <> expected $($mn.totals) (money gate)" }
         }
-        if ($mnFail) { $failedStep = $mnFail; $state.notes += "- **gate money FAILED** after $mnFail"; break }
+        if ($mnFail) { $oldGateFailed = $true; $failedStep = $mnFail; $state.notes += "- **gate money FAILED** after $mnFail"; break }
         if ($null -ne $othersBefore) {
             $moved = @(Compare-Object -ReferenceObject $othersBefore -DifferenceObject (& $readOthers))
             if ($moved.Count -gt 0) {
+                $oldGateFailed = $true
                 $failedStep = "$($step.name): $($moved.Count) order row(s) other than #172 changed (scope gate): $(($moved | Select-Object -First 10 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject -replace "`t", ' ')" }) -join '; ')"
                 Write-Log "GATE scope FAILED: $failedStep"
                 $state.notes += "- **gate scope FAILED** after $failedStep"
@@ -1244,6 +1254,7 @@ try {
         if ($null -ne $readyBefore) {
             $rg = & $checkReady (& $readReady)
             if ($rg.bad.Count -gt 0) {
+                $oldGateFailed = $true
                 $failedStep = "$($step.name): $($rg.bad.Count) order(s) moved readiness outside the batch $Batch rule (readiness gate): $(($rg.bad | Select-Object -First 10) -join '; ')"
                 Write-Log "GATE readiness FAILED: $failedStep"
                 $state.notes += "- **gate readiness FAILED** after $failedStep"
@@ -1252,6 +1263,13 @@ try {
             Write-Log "GATE readiness after $($step.name): +10 on $($rg.plus10), +14 on $($rg.plus14), other clamped $($rg.other)$(if (@($rg.named).Count -gt 0) { '; named exception: ' + (@($rg.named) -join '; ') }); every other order unchanged"
             $readyLast = $rg
         }
+        # an apply stops at once; a dry run goes on (so the observed measurement is whole) and fails at the end
+        if ($newBad.Count -gt 0 -and $Mode -eq 'apply') { $failedStep = "$($step.name): snapshot gate, $($newBad.Count) unnamed move(s)"; $state.notes += "- **gate snapshot FAILED** after $failedStep"; break }
+    }
+    if ($gateCode -eq 0) {   # a rolled-back recalc (exit 3 / 4) keeps its own code
+        $done = Complete-LiveGates $gates $targetDb $oldGateFailed $observed ([bool]$failedStep)
+        $state.notes += $done.notes
+        if ($done.failure -and -not $failedStep) { $failedStep = $done.failure; $state.notes += "- **gate snapshot FAILED** at the end: $($done.failure)" }
     }
     if (-not $failedStep) {
         foreach ($mn in $moneyNeutral) { $state.notes += "- gate money #$($mn.id) ($($mn.wo)): as expected after every step, ends at $($mn.totals) (OK)" }
