@@ -35,16 +35,16 @@ $gatesOf = static function (string $batch, string $next) use ($ab): array {
 };
 
 // ---- G1
-$steps35 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'35\'\) \{(.*?)\} elseif \(\$Batch -eq \'33\'\).*$/s', '$1', $ab);
-$gates35 = $gatesOf('35', '33');
+$steps35 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'35\'\) \{(.*?)\} elseif \(\$Batch -eq \'34\'\).*$/s', '$1', $ab);
+$gates35 = $gatesOf('35', '34');
 $live = [4 => '6173404.77 / 739076.25', 16 => '719749.40 / 85966.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
     172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '2586.00 / 310.32'];
-$check(preg_match("/\\[ValidateSet\\([^\\]]*'33', '35'[,)]/", $ab) === 1 && substr_count($steps35, "file = '") === 2
+$check(preg_match("/\\[ValidateSet\\([^\\]]*'33', '34', '35'[,)]/", $ab) === 1 && substr_count($steps35, "file = '") === 2
     && str_contains($steps35, "@{ name = 'migration 090'; file = 'database\\migrations\\090_trench_paver_source.php'; args = @('--apply', \"--confirm=\$confirmText\") }")
     && strpos($steps35, '090_trench_paver_source.php') < strpos($steps35, "scripts\\recalc_all.php")
     && $gates35 === $live && $gates35 === array_replace($gatesOf('33', '32'), [16 => '719749.40 / 85966.00'])
     && str_contains($ab, "if (\$Batch -eq '35') { \$state.steps_source = ") && str_contains($ab, 'docs/reports/batch35_measure.md')
-    && preg_match('/if \(\$Batch -eq \'32\' -or \$Batch -eq \'33\' -or \$Batch -eq \'35\'\) \{/', $ab) === 1
+    && preg_match('/if \(\$Batch -eq \'32\' -or \$Batch -eq \'33\'(?: -or \$Batch -eq \'\d+\')*\) \{/', $ab) === 1
     && is_file($root . '/database/migrations/090_trench_paver_source.php'),
     'G1 apply_batch -Batch 35 = 090 (--apply + confirm) then recalc_all; money gates = the live values after batch 33 (7 orders, = batch 33\'s except #16 = 719,749.40 / 85,966.00: the owner edited it by hand on live on 2026-12-12), readiness recorded (' . json_encode($gates35) . ')');
 
@@ -83,7 +83,7 @@ exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/tests/team/b33_
 $check($rc3 === 0 && preg_grep('/^FAIL/', $o3) === [], 'G3 tests/team/b33_gate.php passes with \'35\' added (' . (end($o3) ?: '') . ')');
 
 // ---- G4 scope gate
-$g4Static = str_contains($ab, "elseif (\$Batch -eq '35') { '172' }") && str_contains($ab, "if (\$Batch -eq '35') { \$scopeIds = '1 = 1' }");
+$g4Static = str_contains($ab, "elseif (\$Batch -eq '35' -or \$Batch -eq '34') { '172' }") && str_contains($ab, "if (\$Batch -eq '35' -or \$Batch -eq '34') { \$scopeIds = '1 = 1' }");
 $g4Db = (string)getenv('MIPRO_DB_NAME');
 $g4Out = ['(static only: no MIPRO_DB_NAME mipro_test_*)'];
 $g4Live = true;

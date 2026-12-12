@@ -14,13 +14,14 @@ What is changed for MI PRO (and only this):
     read by OcrService::scannedLengthTable:
         --- ASBUILT TABLE (cells) ---
         ABEXC|<column>|<value>|<state>        column: asphalt earth tiles reinstall ceramic slab pull joints col<n>
-        ABEXT|<size>|<extra>|<trench>|<total>|<state>   size 500 / 300 / 185 / 70; «?» = a cell not read; state ok / unsure
+        ABEXT|<size>|<extra>|<trench>|<total>|<state>   size 500 / 300 / 185 / 70; «?» = a cell not read; state ok / unsure /
+                                                        calc-<cell> (batch 34: that cell computed from the other two)
     Only numbers between «|» and lower-case words: no token of it reads as a sketch label («60.2AS», «SP», «300LT»).
 Guide v2 (owner, docs/drawing_symbols_guide_v2_2026-12-10.md p1): «the excavation / extension table printed under the
 drawing is the base» — the reference's own docstring calls it a reference for the labels (ADR-017 / 024); the newer owner
 guide governs (coordinator's design note docs/design_A2_C_D_exit_test_2026-12-11.md, D).
 
-Usage: asbuilt_table.py <image | pdf> [--page N] [--dpi 200]   → one JSON line {ok, page, excavation, states, extension, …}
+Usage: asbuilt_table.py <image | pdf> [--page N] [--dpi 200] [--dpi2 300]   → one JSON line {ok, page, excavation, states, extension, …}
 """
 import json
 import os
@@ -316,12 +317,93 @@ def _num(v) -> str:
     return "?" if v is None else ("%g" % v)
 
 
-def table_block(page: Image.Image) -> str:
-    """The cell block of one page image for the page's stored text, or "" (no excavation grid on the page)."""
+# Batch 34 (G5, design docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md §6.1): ABEXT carries the three تمديد cells
+# (extra | trench | total). A cell the first reading left empty is read again from the page rendered at HIRES_DPI; when
+# one cell is still empty it is COMPUTED from the other two (total = extra + trench) — only when a reading of that very
+# cell (the digits read_number saw before it refused them: a weak digit / a faint point) gives the same number, so the
+# arithmetic is confirmed by the cell itself and a misread neighbour never makes a figure. It is written «calc-<cell>»
+# in the block (OcrService::scannedPageTable shows it «محسوبة»). On 262003121 p9: 300LT 14 (300 dpi) + 172 = 186 (the
+# 200 dpi reading saw «186»), 185LT 52 − 42.2 = 9.8 (the 300 dpi reading saw «9.8»).
+HIRES_DPI = 300
+CELLS = ("extra", "trench", "total")
+
+
+def _merge_cell(a, b):
+    """One تمديد cell read twice: the second pass only fills a cell the first left empty (review LOW of batch 34: a cell
+    the first pass read is never overwritten nor emptied by the second)."""
+    return b if a is None else a
+
+
+def _raw_number(raw) -> float | None:
+    """The number in a refused reading («186», «9.8»), None when it is not a plain number («», «08?»)."""
+    raw = (raw or "").strip()
+    return float(raw) if re.fullmatch(r"\d+(?:\.\d+)?", raw) else None
+
+
+def complete_extension(ext: dict, raws: list[dict]) -> dict:
+    """Each size with exactly one cell empty: that cell = the other two (total = extra + trench), kept only when one of
+    the refused readings of that cell (`raws`, one dict per pass: «<size>/<cell>» → text) is the same number (±0.05);
+    the size is then verified and carries `computed` = the cell's name. A size with a cell < 0 or two empty stays as read."""
+    for size, e in ext.items():
+        empty = [k for k in CELLS if e[k] is None]
+        if len(empty) != 1:
+            continue
+        k = empty[0]
+        v = {"total": lambda: e["extra"] + e["trench"], "extra": lambda: e["total"] - e["trench"],
+             "trench": lambda: e["total"] - e["extra"]}[k]()
+        v = round(v, 2)
+        seen = [_raw_number(r.get(f"{size}/{k}")) for r in raws]
+        if v < 0 or (k == "trench" and v <= 0) or not any(x is not None and abs(x - v) < 0.05 for x in seen):
+            continue
+        e[k] = v
+        e["verified"] = True
+        e["computed"] = k
+    return ext
+
+
+def read_table_2pass(page: Image.Image, hires=None) -> dict:
+    """read_table; the تمديد cells left empty read again from `hires` (a callable giving the page at HIRES_DPI, or None =
+    one pass); then complete_extension. A size is «verified» only when its three cells add up (extra + trench = total)."""
+    t = read_table(page)
+    raws = [t["raw"]]
+    if hires is not None and not (t["extension_found"] and all(None not in (e[k] for k in CELLS) for e in t["extension"].values())):
+        try:
+            t2 = read_table(hires() if callable(hires) else hires)
+        except Exception:
+            t2 = None
+        if t2 is not None and t2["extension_found"]:
+            raws.append(t2["raw"])
+            merged = {}
+            for size in [s for s in SIZES if s in t["extension"] or s in t2["extension"]]:
+                a = t["extension"].get(size, dict.fromkeys(CELLS))
+                b = t2["extension"].get(size, dict.fromkeys(CELLS))
+                if None not in (a[k] for k in CELLS):   # every cell read by the first pass: that size is kept as it is
+                    merged[size] = a
+                    continue
+                extra, trench, total = (_merge_cell(a[k], b[k]) for k in CELLS)
+                if extra is trench is total is None:
+                    continue
+                ok = None not in (extra, trench, total) and abs(extra + trench - total) < 0.05
+                merged[size] = {"extra": extra, "trench": trench, "total": total, "verified": ok}
+            t["extension"] = merged
+            t["extension_found"] = True
+            t["second_pass_dpi"] = HIRES_DPI
+    complete_extension(t["extension"], raws)
+    return t
+
+
+def table_block(page: Image.Image, hires=None) -> str:
+    """The cell block of one page image for the page's stored text, or "" (no excavation grid on the page).
+    `hires` (batch 34): the page again at HIRES_DPI (a callable) for the تمديد cells the first reading left empty."""
     try:
-        t = read_table(page)
+        t = read_table_2pass(page, hires)
     except Exception:
         return ""
+    return block_of(t)
+
+
+def block_of(t: dict) -> str:
+    """The cell block of a read table (read_table / read_table_2pass), or "" when it has no excavation grid."""
     if not t["excavation_found"]:
         return ""
     lines = [BLOCK_HEADER]
@@ -331,8 +413,8 @@ def table_block(page: Image.Image) -> str:
             value = next((u["value"] for u in t["unassigned"] if "col%d" % u["column"] == key), None)
         lines.append("ABEXC|%s|%s|%s" % (key, "" if value is None else "%g" % value, state))
     for size, e in t["extension"].items():
-        lines.append("ABEXT|%s|%s|%s|%s|%s" % (re.sub(r"\D", "", size), _num(e["extra"]), _num(e["trench"]), _num(e["total"]),
-                                              "ok" if e["verified"] else "unsure"))
+        state = ("calc-" + e["computed"]) if e.get("computed") else ("ok" if e["verified"] else "unsure")
+        lines.append("ABEXT|%s|%s|%s|%s|%s" % (re.sub(r"\D", "", size), _num(e["extra"]), _num(e["trench"]), _num(e["total"]), state))
     if not t["extension_found"]:
         lines.append("ABNOTE|extension_cells")
     return "\n".join(lines)
@@ -359,8 +441,11 @@ def main() -> None:
     dpi = int(args[args.index("--dpi") + 1]) if "--dpi" in args else 200
     try:
         im = _image_of(args[0], page, dpi)
-        t = read_table(im)
-        print(json.dumps({"ok": True, "page": page, **t, "block": table_block(im)}, ensure_ascii=False))
+        # batch 34: a PDF page read below HIRES_DPI has its empty تمديد cells read again at HIRES_DPI («--dpi2 0» = one pass)
+        dpi2 = int(args[args.index("--dpi2") + 1]) if "--dpi2" in args else HIRES_DPI
+        hires = (lambda: _image_of(args[0], page, dpi2)) if args[0].lower().endswith(".pdf") and dpi2 > dpi else None
+        t = read_table_2pass(im, hires)
+        print(json.dumps({"ok": True, "page": page, **t, "block": block_of(t)}, ensure_ascii=False))
     except Exception as exc:
         print(json.dumps({"ok": False, "page": page, "error": str(exc)}, ensure_ascii=False))
 

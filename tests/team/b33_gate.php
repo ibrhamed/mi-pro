@@ -91,6 +91,7 @@ $check(str_contains($rqAst, "w.rule_code = 'D-18' AND HEX(LEFT(w.message, 14)) =
     'G4 the readiness query reads D-18 «حدد نوع الشارع…» by the HEX of its UTF-8 (PowerShell 5.1 reads the BOM-less file as ANSI); the exception names its reason (trench rows 680-682, audit 2322 / 2323, the measurement report)');
 
 // ---- G5 #172's status in the batch 33 scope gate
+// batch 34 (apply_batch '34' joins 33's scope / money-gated #172): the literals accept «-or $Batch -eq '34'»
 $g5Static = str_contains($ab, "elseif (\$Batch -eq '33') { '172' } else { '0' })") && str_contains($ab, "\$scopeIds = \$(if (\$Batch -eq '33') { '1 = 1' } else { 'id <> 172' })")
     && str_contains($ab, 'FROM work_orders WHERE $scopeIds$newHeaderRows ORDER BY id');
 $g5Db = (string)getenv('MIPRO_DB_NAME');

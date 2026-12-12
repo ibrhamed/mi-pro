@@ -14243,7 +14243,8 @@ $b31cStored = $pdo->query('SELECT lv_cables, mv_cables FROM wo_trench_rows WHERE
 $b31cWhy = $b31cPrep->whyEmpty($b31cWo);
 $b31cTexts = array_column($b31cWhy, 'text');
 $b31cReasons = BoqPreparationService::missingSourceReasons([], [], $b31cTrench->listTrenchRows($b31cWo));
-assertTrue($b31cAdd['added'] === 2 && count($b31cStored) === 2 && array_sum(array_map(static fn(array $x): int => (int)$x['lv_cables'] + (int)$x['mv_cables'], $b31cStored)) === 0
+// batch 34 review MEDIUM 4: no extension table = the rule silent → the 2 asphalt segments are asked one by one (3 rows, not 2)
+assertTrue($b31cAdd['added'] === 3 && count($b31cStored) === 3 && array_sum(array_map(static fn(array $x): int => (int)$x['lv_cables'] + (int)$x['mv_cables'], $b31cStored)) === 0
     && ($b31cTexts[0] ?? '') === 'صفوف الحفر من غير عدد كابلات: أدخل العدد في جدول الحفر أو ارفع بيان التمديد'
     && in_array('عدد الكابلات للمقطع 25.5AS: أدخله في جدول الحفر', $b31cTexts, true) && in_array('عدد الكابلات للمقطع 2.5AS: أدخله في جدول الحفر', $b31cTexts, true)
     && in_array('عدد الكابلات للمقطع 4.0NG: أدخله في جدول الحفر', $b31cTexts, true)
@@ -14491,6 +14492,75 @@ foreach (['b35_paver', 'b35_paver_layer', 'b35_paver_guard', 'b35_m090', 'b35_cl
 assertTrue(array_unique(array_values($b35Res)) === ['ok'], 'B35: the batch 35 team checks all pass (' . json_encode($b35Res, JSON_UNESCAPED_UNICODE) . ')');
 // @@SUITE-B35-END
 echo "PASS [Suite B35 - paver on main / sub, classifyWorkOrder, the 46-line form, closure alerts, the 23-stage card, ops CSV]\n";
+// -------------------------------------------------------------------------
+// SUITE B34 (batch 34, docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md + the coordinator's decisions 7-أ): the full
+// run exercises the key cases (tests/team/b34_reader.php, b34_g5.php, b34_g6.php, b34_golden.php, b34_plain.php,
+// b34_gate.php have the full cases). Pure: no row is written.
+//   B34-1 an ABEXT line «calc-<cell>» (one cell computed from the other two) is adopted; «?» is never computed in PHP
+//   B34-2 R-G5: S = L ±0.5 m → one LV cable + the rule's note; S ≠ L → one question per row, no number; MV → the MV question
+//   B34-3 G6: per surface (Σ = Σ but asphalt / earth each off → «راجع»); column 2 = ترابي by the marks; two copies → the one
+//         that agrees with its marks (262008879 صبه 1.6), with its note; copies not summed
+//   B34-4 the answer typed on a row that asks = source user; V-64 after the answers: #21772 as the package with the pull
+//         open = no difference, «سحب 9.5 م لسه عدد كابلاته مش متحدد»; the pull row answered 2 = a warning «الفرق 1.5 م» (the
+//         pull's count never guessed — review MEDIUM 5, coordinator 2026-12-11); the sketch tile rows carry no width of their own (306020003 = length × trench width)
+// -------------------------------------------------------------------------
+// @@SUITE-B34-BEGIN
+$b34H = OcrService::SCANNED_TABLE_HEADER;
+$b34T21772 = "--- PAGE 9 (OCR:winrt-ar+tesseract) ---\n300 SQMM\n25.5AS 2.5AS 25.7AS 4.5AS 2.0AS 3.0NG 1.0NG 2.0T 1.0T\n{$b34H}\nABEXC|pull|9.5|ok\nABEXC|slab||blank\nABEXC|ceramic||blank\nABEXC|tiles|3|ok\nABEXC|col2|4.2|unassigned\nABEXC|asphalt|60.2|ok\nABEXT|300|14|172|186|calc-total\nABEXT|185|9.8|42.2|52|calc-extra\n";
+$b34T352 = "--- PAGE 8 (OCR:winrt-ar+tesseract) ---\n70 SQMM\n34.0NG 1.0T\n{$b34H}\nABEXC|ceramic|1|ok\nABEXC|earth|34|ok\nABEXT|70|5|35|40|ok\n";
+$b34Rows = static function (string $t, string $type = '802', string $name = 'L.T-262000007.pdf'): array {
+    $r = OcrService::trenchRowsFromOcr(['extracted_text' => $t, 'original_name' => $name], $type, 0, null, true);
+    $by = [];
+    foreach ($r['rows'] as $row) {
+        if (TrenchCalcEngine::isPullRow($row)) { // the pull's own row (B34-4)
+            continue;
+        }
+        preg_match('/\((AS|NG|T|I|CER|CONC)\)/u', (string)$row['notes'], $m);
+        // review MEDIUM 4: a surface asked per segment gives one row per segment — here the first row, its length = their sum
+        $s = $m[1] ?? '?';
+        $by[$s] = isset($by[$s]) ? ['length_m' => round((float)$by[$s]['length_m'] + (float)$row['length_m'], 3)] + $by[$s] : $row;
+    }
+    return [$by, $r['table_base'], $r['scanned_table']];
+};
+// B34-1
+$b34C = OcrService::scannedLengthTable($b34T21772)['cables'];
+$b34Q = OcrService::scannedLengthTable(str_replace('ABEXT|300|14|172|186|calc-total', 'ABEXT|300|14|172|?|unsure', $b34T21772))['cables'];
+assertTrue($b34C['300']['value'] === 186.0 && $b34C['300']['computed'] === 'total' && $b34C['185']['value'] === 52.0 && $b34C['185']['computed'] === 'extra'
+    && $b34Q['300']['value'] === null && $b34Q['300']['computed'] === null,
+    'B34-1: «ABEXT|300|14|172|186|calc-total» → 186 (محسوبة), «185 … calc-extra» → 52; a «?» cell stays empty (no PHP-side computing) (' . json_encode([$b34C, $b34Q['300']]) . ')');
+// B34-2
+[$b34R352] = $b34Rows($b34T352, '806');
+[$b34R21772, $b34C21772] = $b34Rows($b34T21772);
+[$b34Mv] = $b34Rows("--- PAGE 10 (OCR:winrt-ar+tesseract) ---\n500 SQMM H.T\n{$b34H}\nABEXC|earth|629.5|ok\nABEXC|asphalt|6236.5|ok\nABEXT|500|?|?|7877|unsure\n", '444', 'H.T-252017451.pdf');
+$b34One = $b34R352 !== [] && array_filter($b34R352, static fn(array $r): bool => (int)$r['lv_cables'] !== 1 || !str_contains((string)$r['notes'], OcrService::CABLE_RULE_NOTE)) === [];
+$b34Ask = static fn(array $rows, string $q): bool => $rows !== [] && array_filter($rows, static fn(array $r): bool => (int)$r['lv_cables'] + (int)$r['mv_cables'] !== 0
+    || !str_contains((string)$r['notes'], OcrService::CABLE_QUESTION_MARK . $q)) === [];
+assertTrue($b34One && $b34Ask($b34R21772, OcrService::CABLE_QUESTION) && $b34Ask($b34Mv, OcrService::CABLE_QUESTION_MV) && TrenchCalcEngine::lvWidth(1) === 0.40,
+    'B34-2: R-G5 — 252109352 (35 = 34 + 1) every row 1 LV + «' . OcrService::CABLE_RULE_NOTE . '»; #21772 (214.2 ≠ 76.9) a question per row, no number; the MV drawing asks the MV count');
+// B34-3
+$b34Pg = static fn(int $n, string $slab): string => "--- PAGE {$n} (OCR:winrt-ar+tesseract) ---\n185 SQMM\n46.2AS 3.0AS 3.0AS\nصبه 1.6\nسيرامل 1.2\n{$b34H}\nABEXC|slab|{$slab}|ok\nABEXC|ceramic|1.2|ok\nABEXC|asphalt|52.2|ok\nABEXT|185|5|55|60|ok\n";
+[$b34R879, , $b34S879] = $b34Rows($b34Pg(9, '1.3') . $b34Pg(10, '1.6'), '802', 'L.T-262008879.pdf');
+$b34Hid = OcrService::tableBaseCompare(['AS' => 50.0, 'NG' => 6.2], ['excavation' => [['surface' => 'AS', 'status' => 'ok', 'value' => 52.2], ['surface' => 'NG', 'status' => 'ok', 'value' => 4.0]]]);
+assertTrue($b34Hid['diff'] === 0.0 && $b34Hid['status'] === 'راجع' && (float)$b34R21772['NG']['length_m'] === 4.2 && $b34C21772['surfaces']['NG']['status'] === 'متطابق'
+    && $b34S879['copies'] === [10 => 9] && (float)$b34R879['CONC']['length_m'] === 1.6 && str_contains((string)$b34R879['CONC']['notes'], OcrService::COPY_AGREES_NOTE)
+    && (float)$b34R879['AS']['length_m'] === 52.2 && $b34S879['cables']['185']['total'] === 60.0,
+    'B34-3: G6 — Σ 56.2 = 56.2 with asphalt / earth each off → «راجع»; #21772 column 2 = ترابي 4.2 (marks 4.0, «متطابق»); 262008879 p9 1.3 / p10 1.6 → 1.6 + «' . OcrService::COPY_AGREES_NOTE . '», asphalt 52.2 and cable 60 not doubled');
+// B34-4
+$b34Answered = TrenchCalcEngine::cableAnsweredNote((string)$b34R21772['NG']['notes']);
+$b34Key = [['إسفلتي مصان', 51.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 3], ['ترابي', 4.2, 3], ['إسفلتي رئيسي / فرعي', 4.5, 2], ['بلاط', 2.0, 2], ['بلاط', 1.0, 1]];
+$b34V64 = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($b34T21772)], array_map(static fn(array $k, int $i): array => ['id' => $i + 1, 'street_layer' => $k[0],
+    'length_m' => $k[1], 'lv_cables' => $k[2], 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x ' . TrenchCalcEngine::CABLE_ANSWER_MARK . ' [sketch:doc1#' . $i . ']'], $b34Key, array_keys($b34Key)));
+$b34Pull = ['id' => 9, 'street_layer' => OcrService::PULL_LAYER, 'length_m' => 9.5, 'lv_cables' => 2, 'mv_cables' => 0, 'calc_excluded' => 1, 'notes' => 'x ' . TrenchCalcEngine::CABLE_ANSWER_MARK . ' [sketch:doc1#9:CP]'];
+$b34V64p = RulesEngine::cableCountCheck([OcrService::scannedLengthTable($b34T21772)], array_merge(array_map(static fn(array $k, int $i): array => ['id' => $i + 1, 'street_layer' => $k[0],
+    'length_m' => $k[1], 'lv_cables' => $k[2], 'mv_cables' => 0, 'calc_excluded' => 0, 'notes' => 'x ' . TrenchCalcEngine::CABLE_ANSWER_MARK . ' [sketch:doc1#' . $i . ']'], $b34Key, array_keys($b34Key)), [$b34Pull]));
+$b34Tile = TrenchCalcEngine::accumulate([1 => ['lv_cables' => 3] + $b34R21772['T']], 2021);
+assertTrue(TrenchCalcEngine::cableCountSource(['lv_cables' => 3, 'mv_cables' => 0, 'notes' => $b34Answered]) === 'user' && !str_contains($b34Answered, OcrService::CABLE_QUESTION)
+    && $b34V64['diff'] === null && $b34V64['mismatch'] === null && $b34V64['pull_open'] === 'سحب 9.5 م لسه عدد كابلاته مش متحدد' && $b34V64['pull_cables'] === null
+    && $b34V64p['diff'] === 1.5 && str_contains((string)$b34V64p['mismatch'], 'الفرق المتبقي 1.5 م') && str_contains((string)$b34V64p['mismatch'], 'أمتار تمديد من غير حفر جديد') && TrenchCalcEngine::accumulate([$b34Pull], 2021) === [] && \MiPro\RuleRegistry::canonicalDefinition('V-64')['severity'] === 'warning'
+    && (float)($b34Tile['306020003']['qty'] ?? 0) === 1.2,
+    'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package, the pull open = «سحب 9.5 م لسه عدد كابلاته مش متحدد» (no difference); the pull answered 2 = a warning «الفرق 1.5 م» (never a blocker), the pull row computes nothing; the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['pull_open'], $b34V64p['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
+// @@SUITE-B34-END
+echo "PASS [Suite B34 - the extension cells, R-G5 one cable / a question per row, G6 per surface and the copies, V-64 a warning]\n";
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
 // the LAST suite, so the banner below is printed only when no assertion failed; tests\run_tests.ps1 also counts the «FAIL:»
 // lines of the output (tests\suite_verdict.ps1). Keep this block the last thing before the banner when a suite is added.

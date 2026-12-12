@@ -1185,6 +1185,13 @@ final class TrenchCalcEngine
                     $paverPlan[$id] = $yes ? ['source' => 'user', 'by' => $userId, 'at' => date('Y-m-d H:i:s')] : ['source' => null, 'by' => null, 'at' => null];
                 }
             }
+            // batch 34 (G5): a cable count typed on a row that asked «كام كابل …؟» IS the employee's answer (source = user)
+            if ((array_key_exists('lv_cables', $changes) || array_key_exists('mv_cables', $changes)) && self::cableQuestionOpen($row)) {
+                $answered = array_merge($row, $diff);
+                if ((int)($answered['lv_cables'] ?? 0) + (int)($answered['mv_cables'] ?? 0) > 0) {
+                    $diff['notes'] = self::cableAnsweredNote((string)($diff['notes'] ?? $row['notes'] ?? ''));
+                }
+            }
             // M-C: «مصان» is a class with its paved width — none from the drawing / the user = asked for, never a default
             $final = array_merge($row, $diff);
             if (isset($diff['street_layer']) && (string)$final['street_layer'] === 'إسفلتي مصان' && (float)($final['protected_width'] ?? 0) <= 0) {
@@ -1205,6 +1212,49 @@ final class TrenchCalcEngine
             $out['after'][$id] = $diff;
         }
         return $out;
+    }
+
+    /** Batch 34 (G5): the mark of a row whose cable count the employee gave as the answer to the row's question (source = user). */
+    public const CABLE_ANSWER_MARK = '[عدد الكابلات: إجابة الموظف]';
+
+    /** Batch 34 (G5): the row still asks its cable count (OcrService::unmarkedRowCables' question, no count yet). */
+    public static function cableQuestionOpen(array $row): bool
+    {
+        $notes = (string)($row['notes'] ?? '');
+        return (int)($row['lv_cables'] ?? 0) + (int)($row['mv_cables'] ?? 0) === 0
+            && (str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION) || str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION_MV)
+                || str_contains($notes, OcrService::CABLE_QUESTION_MARK . OcrService::CABLE_QUESTION_PULL));
+    }
+
+    /** Batch 34: a pull row (OcrService::PULL_LAYER — cable pulled in an existing duct): no excavation, never in a quantity. */
+    public static function isPullRow(array $row): bool
+    {
+        return trim((string)($row['street_layer'] ?? '')) === OcrService::PULL_LAYER;
+    }
+
+    /** Batch 34 (G5): a row's note once its question is answered — the question out, CABLE_ANSWER_MARK in. */
+    public static function cableAnsweredNote(string $notes): string
+    {
+        $q = '/\s*—\s*' . preg_quote(OcrService::CABLE_QUESTION_MARK, '/') . '(?:' . preg_quote(OcrService::CABLE_QUESTION, '/') . '|' . preg_quote(OcrService::CABLE_QUESTION_MV, '/')
+            . '|' . preg_quote(OcrService::CABLE_QUESTION_PULL, '/') . ')/u';
+        $notes = trim((string)preg_replace($q, '', $notes));
+        return str_contains($notes, self::CABLE_ANSWER_MARK) ? $notes : trim($notes . ' ' . self::CABLE_ANSWER_MARK);
+    }
+
+    /**
+     * Batch 34 (G5): where a row's cable count comes from — user (the employee answered the row's question), rule (the
+     * extension table: OcrService::CABLE_RULE_NOTE), mark (the segment's own mark «3-300LT»), question (still asked), or ''.
+     */
+    public static function cableCountSource(array $row): string
+    {
+        $notes = (string)($row['notes'] ?? '');
+        return match (true) {
+            str_contains($notes, self::CABLE_ANSWER_MARK) => 'user',
+            self::cableQuestionOpen($row) => 'question',
+            str_contains($notes, OcrService::CABLE_RULE_NOTE) => 'rule',
+            str_contains($notes, 'من علامة المقطع') => 'mark',
+            default => '',
+        };
     }
 
     /**
@@ -1468,9 +1518,11 @@ final class TrenchCalcEngine
             }
             if (self::isAutoExtracted($r)) {
                 // Tagged rows: same source tag = same segment (different tags are always kept).
-                // Untagged legacy rows: same geometry as an earlier auto row. Safe because one sketch push
-                // (OcrService::suggestTrenchRows) aggregates per surface and yields at most ONE row per
-                // layer/soil/tile type, so two identical untagged auto rows can only come from a repeated push.
+                // Untagged legacy rows: same geometry as an earlier auto row. Safe only for the rows written before
+                // the source tag: such a push aggregated per surface (at most ONE row per layer/soil/tile type), so two
+                // identical untagged auto rows came from a repeated push. Batch 34 (review LOW 4): a NEW reading may give
+                // one row per segment (OcrService::segmentQuestionRows, the pull rows) — two segments of the same length
+                // are the same geometry, so those rows REQUIRE their tag (addExtractedRows writes sourceTag per row).
                 $key = self::autoRowKey($r);
                 $fp = 'fp:' . self::rowFingerprint($r);
                 if (isset($seen[$key]) || (str_starts_with($key, 'fp:') && isset($seen[$fp]))) {
@@ -1767,7 +1819,8 @@ final class TrenchCalcEngine
                 }
                 $note = self::stripPaverMark($note); // batch 35: text read from a drawing can't carry the legacy paver mark
                 $row['notes'] = Helpers::strSub($note, 0, 299 - mb_strlen($tag)) . ' ' . $tag;   // notes = varchar(300), the tag kept whole
-                $this->addTrenchRow($workOrderId, $row, [], ['source' => 'reader']); // migration 090: the reader's own paver mark
+                // batch 34: a pull row is written out of every quantity (calc_excluded = 1)
+                $this->addTrenchRow($workOrderId, $row, !empty($row['calc_excluded']) ? ['calc_excluded' => 1] : [], ['source' => 'reader']); // migration 090: the reader's own paver mark
                 $out['added']++;
             }
             if ($ownTx) {
@@ -2777,8 +2830,8 @@ final class TrenchCalcEngine
         };
 
         foreach ($rows as $idx => $r) {
-            if (self::isCalcExcluded($r)) { // migration 015: a row the user has not included yet never counts
-                continue;
+            if (self::isCalcExcluded($r) || self::isPullRow($r)) { // migration 015: a row the user has not included yet never counts;
+                continue;                                          // batch 34: a pull row never (no excavation, no BOQ item)
             }
             $rowNum = $idx + 1;
             $tid    = (int)($r['id'] ?? 0);
