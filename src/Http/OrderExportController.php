@@ -14,8 +14,10 @@ use MiPro\MaterialLinkRepository;
 use MiPro\OrderFrameChecks;
 use MiPro\RulesEngine;
 use MiPro\SapRepository;
+use MiPro\Security;
 use MiPro\SiteQuestionService;
 use MiPro\SmartSuggestionEngine;
+use MiPro\SubmissionPackDataBuilder;
 use MiPro\TrenchCalcEngine;
 use MiPro\WorkOrderRepository;
 
@@ -89,6 +91,12 @@ final class OrderExportController
 
         if ($kind === 'full-pack') {
             $boqItems   = CalculationEngine::countedItems($boqRepo->listByOrder($orderId));
+            // batch 35: the official form holds 46 lines (SubmissionPackDataBuilder::certificateCapacity) — only this export stops
+            $capacity = SubmissionPackDataBuilder::certificateCapacity($boqItems);
+            if ($capacity['over']) {
+                Security::flash('error', $capacity['message']);
+                Helpers::redirect('/orders/' . $orderId . '?tab=log');
+            }
             $documents  = $docRepo->withoutIdenticalCopies($docRepo->listByOrder($orderId))['documents'];
             $trenchRows = $trenchCalc->listCalcTrenchRows($orderId);
             $materials  = $excelParser->listMaterials($orderId);

@@ -1123,13 +1123,15 @@ $aeAudit = (int)$pdo->query("SELECT COUNT(*) FROM audit_events WHERE work_order_
 assertTrue($aeAudit === count($aeY2Inh),
     "Review LOW 2: every live-recalculation inheritance is in the audit (data.boq_review_inherited with old_id / new_id / reason): {$aeAudit} events for " . count($aeY2Inh) . ' inherited rows');
 
-// OR-32 (owner decision 2026-11-23 = HORUS runtime/boq/alameen/engine.py:159-165): paver 306010003 on protected asphalt only
+// Paver 306010003: OR-32 (owner 2026-11-23, «protected only») was replaced by the owner's decision 2026-12-11 «Yes, follow the template»
+// (ultra's session; docs/CONFLICTS_LEDGER.md L-41; template 2026 row 50, spec §3): main / secondary AND protected, use_paver = 1, w > 1 m
 $aePav = ['soil_type' => 'عاديه', 'lv_cables' => 0, 'mv_cables' => 4, 'length_m' => 10.0, 'protected_width' => 0.0, 'use_paver' => 1, 'tile_width' => 0.0, 'tile_type' => '', 'id' => 1];
-$aeMain = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي'] + $aePav], 2026);
+$aeMain = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي', 'paver_source' => 'template'] + $aePav], 2026); // migration 090: a sourced paver
+$aeMainReader = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي رئيسي / فرعي', 'paver_source' => 'reader'] + $aePav], 2026);
 $aeProt = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان'] + $aePav], 2026);
 $aeConc = TrenchCalcEngine::accumulate([['street_layer' => 'إسفلتي مصان', 'soil_type' => 'صبة خرسانية'] + $aePav], 2026);
-assertTrue(!isset($aeMain['306010003']) && isset($aeMain['306010001']) && abs((float)($aeProt['306010003']['qty'] ?? 0) - 2.0) < 0.001 && !isset($aeConc['306010003']),
-    'OR-32: paver 306010003 = (w − 1) × L on protected asphalt only (w 1.2 × 10 m → 2.0 m2); none on a main / secondary street (re-asphalt kept) or a concrete soil (' . json_encode([array_keys($aeMain), $aeProt['306010003'] ?? null]) . ')');
+assertTrue(abs((float)($aeMain['306010003']['qty'] ?? 0) - 2.0) < 0.001 && isset($aeMain['306010001']) && abs((float)($aeProt['306010003']['qty'] ?? 0) - 2.0) < 0.001 && !isset($aeConc['306010003']) && !isset($aeMainReader['306010003']),
+    'L-41 (owner 2026-12-11, replaces OR-32): paver 306010003 = (w − 1) × L on a main / secondary street (a sourced paver, migration 090 — the reader mark alone: none) AND on protected asphalt (w 1.2 × 10 m → 2.0 m2, re-asphalt kept); none on a concrete soil (' . json_encode([array_keys($aeMain), $aeProt['306010003'] ?? null]) . ')');
 
 // Review note 1: a site answer on an item the trench rules generate (Q-05 = 2026 protected milling 306010005) never adopts
 // nor archives the generated row; a recalculation leaves the answer row alone — no mutual duplication.
@@ -7525,12 +7527,12 @@ foreach (preg_split('/^(?=if \((?:\$method === \'POST\' && preg_match\(\'#\^|\$r
     }
 }
 // ق-ز (one build button): /scenario/apply and the no-attachment branch of /auto-prepare share the $scenarioBuild closure,
-// which is the guarded call — so the scenario route has no engine call of its own (23 routes + the closure)
+// which is the guarded call — so the scenario route has no engine call of its own (25 routes; the closure is extra)
 $be13Scen = preg_match('/^\$scenarioBuild = static function.*?^};/ms', $be13Src, $be13SM) === 1 ? $be13SM[0] : '';
 $be13ScenOk = $be13Scen !== '' && str_contains($be13Scen, '$guardedBoqAction(') && str_contains($be13Scen, 'applyScenarioPreset(')
     && preg_match('/scenario\\/apply\$#.*?\$scenarioBuild\(/s', $be13Src) === 1;
-assertTrue(count($be13Guarded) === 24 && $be13ScenOk && $be13Open === ['/catalog/save', '/catalog/import'],
-    'BE-13 static coverage: the 24 BOQ-changing order routes (A1–A15, B1–B9, b21 /trench/box; /scenario/apply through the guarded $scenarioBuild closure) all go through $guardedBoqAction; only /catalog/save and /catalog/import (A16 / A17, spec phase 3) call an engine directly (' . json_encode([$be13Guarded, $be13Open]) . ')');
+assertTrue(count($be13Guarded) === 25 && $be13ScenOk && $be13Open === ['/catalog/save', '/catalog/import'],
+    'BE-13 static coverage: the 25 BOQ-changing order routes (A1–A15, B1–B9, b21 /trench/box, b36 /trench/surface-choice; /scenario/apply through the guarded $scenarioBuild closure) all go through $guardedBoqAction; only /catalog/save and /catalog/import (A16 / A17, spec phase 3) call an engine directly (' . json_encode([$be13Guarded, $be13Open]) . ')');
 
 foreach ([$be5Wo, $be6Wo, $be8Wo, $be15Wo, $be16Wo] as $beWo) {
     $beDrop($beWo);
@@ -9024,7 +9026,7 @@ assertTrue($bmNull === 0 && count($bmLabRows) === 17 && $bmLabBad === [] && arra
 // BM-3 the 17 corrected price_2021 rows = PriceList212.csv (Jeddah column) AND the 2021 contract file (Sheet1 column K),
 // their 2021 consultant price = 12 % of the corrected price (642 = 87.72, not its shifted 14.40; 795 = Cnslt21 128.28)
 $bmCsv = 'C:\\Users\\ibrha\\OneDrive\\horus-maqawelona-fresh\\csv_export\\PriceList212.csv';
-$bmXlsx = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_عقد الكهرباء.xlsx';
+$bmXlsx = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2021_عقد الكهرباء.xlsx';
 assertTrue(is_file($bmCsv) && hash_file('sha256', $bmCsv) === '3866beea46b65d43f4c5154abd307ec01fa608d89a799b298f507a31fcc8485a'
     && is_file($bmXlsx) && hash_file('sha256', $bmXlsx) === '7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8', 'BM-3: PriceList212.csv and the 2021 contract file present with their recorded SHA-256');
 $bmSrc = [];
@@ -14473,6 +14475,24 @@ assertTrue(trim(implode('', $b33Vd)) === 'True1|False0|False|True',
 // @@SUITE-B33-END
 echo "PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» label, the suite verdict]\n";
 // -------------------------------------------------------------------------
+// SUITE B35 (batch 35, the owner's integration spec; docs/design_b35_integration_spec_2026-12-11.md): the full run runs the
+// batch's team checks (tests/team/b35_*.php have the cases): paver 306010003 on main / sub (L-41), classifyWorkOrder (67 types, SEC by name), the 46-line form, the 4 closure alerts
+// (HORUS fields not computed), the one 23-stage card, the ops CSV filters, the paver note after a layer change, the paver
+// source guard on main / sub (b35_paver_guard: its DB case G5 only with MIPRO_B35_G5=1), migration 090 (b35_m090: schema.sql here;
+// its apply / idempotency cases only with MIPRO_B35_M090=1 on a fresh private copy), the apply_batch -Batch 35 wiring (b35_gate). Each script is pure / static (no DB). b35_pack (the
+// pack = ref_region_prices / contract_items) is a data check on a clean copy, not here: earlier suites edit catalog rows of this DB.
+// -------------------------------------------------------------------------
+// @@SUITE-B35-BEGIN
+$b35Res = [];
+foreach (['b35_paver', 'b35_paver_layer', 'b35_paver_guard', 'b35_m090', 'b35_classify', 'b35_cert_cap', 'b35_closure', 'b35_stages', 'b35_ops_csv', 'b35_gate'] as $b35S) {
+    $b35Out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/tests/team/' . $b35S . '.php') . ' 2>&1', $b35Out, $b35Rc);
+    $b35Res[$b35S] = $b35Rc === 0 && preg_grep('/^FAIL/', $b35Out) === [] ? 'ok' : 'exit ' . $b35Rc . ': ' . implode(' | ', preg_grep('/^FAIL/', $b35Out) ?: array_slice($b35Out, -2));
+}
+assertTrue(array_unique(array_values($b35Res)) === ['ok'], 'B35: the batch 35 team checks all pass (' . json_encode($b35Res, JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B35-END
+echo "PASS [Suite B35 - paver on main / sub, classifyWorkOrder, the 46-line form, closure alerts, the 23-stage card, ops CSV]\n";
+// -------------------------------------------------------------------------
 // SUITE B34 (batch 34, docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md + the coordinator's decisions 7-أ): the full
 // run exercises the key cases (tests/team/b34_reader.php, b34_g5.php, b34_g6.php, b34_golden.php, b34_plain.php,
 // b34_gate.php have the full cases). Pure: no row is written.
@@ -14541,6 +14561,20 @@ assertTrue(TrenchCalcEngine::cableCountSource(['lv_cables' => 3, 'mv_cables' => 
     'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package, the pull open = «سحب 9.5 م لسه عدد كابلاته مش متحدد» (no difference); the pull answered 2 = a warning «الفرق 1.5 م» (never a blocker), the pull row computes nothing; the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['pull_open'], $b34V64p['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
 // @@SUITE-B34-END
 echo "PASS [Suite B34 - the extension cells, R-G5 one cable / a question per row, G6 per surface and the copies, V-64 a warning]\n";
+// SUITE B36 (batch 36, coordinator 2026-12-11 option b): the employee's one click on a «راجع» surface — the reading and the
+// real route (tests/team/b36_choice.php, b36_route.php; the route check creates and removes its own orders on the test DB).
+// -------------------------------------------------------------------------
+// @@SUITE-B36-BEGIN
+$b36Res = [];
+foreach (['b36_choice', 'b36_route'] as $b36S) {
+    $b36Out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/tests/team/' . $b36S . '.php') . ' 2>&1', $b36Out, $b36Rc);
+    $b36Res[$b36S] = $b36Rc === 0 && preg_grep('/^FAIL/', $b36Out) === [] ? 'ok' : 'exit ' . $b36Rc . ': ' . implode(' | ', preg_grep('/^FAIL/', $b36Out) ?: array_slice($b36Out, -2));
+}
+assertTrue(array_unique(array_values($b36Res)) === ['ok'], 'B36: the batch 36 team checks all pass (' . json_encode($b36Res, JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B36-END
+echo "PASS [Suite B36 - the «راجع» surface: the marks' sum or the table, the employee's one click]\n";
+// -------------------------------------------------------------------------
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
 // the LAST suite, so the banner below is printed only when no assertion failed; tests\run_tests.ps1 also counts the «FAIL:»
 // lines of the output (tests\suite_verdict.ps1). Keep this block the last thing before the banner when a suite is added.

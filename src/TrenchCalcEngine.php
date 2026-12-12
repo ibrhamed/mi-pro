@@ -803,6 +803,63 @@ final class TrenchCalcEngine
         return $out;
     }
 
+    /** Batch 35 review: the one plain line on a segment whose paver mark came along with a layer change (paverLayerCheckIds). */
+    public const PAVER_LAYER_NOTE = 'الفرادة متعلّمة "نعم" على المقطع ده — اتأكد إنها اتعملت فعلاً';
+
+    /**
+     * Batch 35 review: paver bills on any asphalt (L-41), so a «فرادة = نعم» set while the segment was «مصان» stays when the
+     * layer becomes «رئيسي / فرعي» — kept, never hidden, but flagged for the employee to confirm (PAVER_LAYER_NOTE).
+     * Display only: nothing is changed or blocked. Reads the frame's edit trail (EDIT_AUDIT_EVENT, in order).
+     *
+     * @return array<int, true> row id => flagged
+     */
+    public function paverLayerChecks(int $workOrderId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT before_json, after_json FROM audit_events WHERE work_order_id = :wo AND event_type = :ev ORDER BY id');
+        $stmt->execute([':wo' => $workOrderId, ':ev' => self::EDIT_AUDIT_EVENT]);
+        $events = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $e) {
+            $events[] = ['before' => (array)(json_decode((string)$e['before_json'], true)['rows'] ?? []),
+                'after' => (array)(json_decode((string)$e['after_json'], true)['rows'] ?? [])];
+        }
+        return self::paverLayerCheckIds($events, $this->listTrenchRows($workOrderId));
+    }
+
+    /**
+     * Pure part of paverLayerChecks. A row is flagged when an edit moved its layer «إسفلتي مصان» → «إسفلتي رئيسي / فرعي»
+     * without setting use_paver in that same edit; a later edit that sets use_paver clears it; and it stays flagged only
+     * while the row is still «رئيسي / فرعي» with use_paver = 1.
+     *
+     * @param list<array{before: array<int|string, array<string, mixed>>, after: array<int|string, array<string, mixed>>}> $events oldest first
+     * @param array<int, array<string, mixed>> $rows the current rows
+     * @return array<int, true>
+     */
+    public static function paverLayerCheckIds(array $events, array $rows): array
+    {
+        $flag = [];
+        foreach ($events as $ev) {
+            foreach ((array)($ev['after'] ?? []) as $id => $cells) {
+                $cells = (array)$cells;
+                if (array_key_exists('use_paver', $cells)) {
+                    unset($flag[(int)$id]);
+                    continue;
+                }
+                $was = (array)($ev['before'][$id] ?? []);
+                if ((string)($cells['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && (string)($was['street_layer'] ?? '') === 'إسفلتي مصان') {
+                    $flag[(int)$id] = true;
+                }
+            }
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $id = (int)($r['id'] ?? 0);
+            if (isset($flag[$id]) && (string)($r['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && !empty($r['use_paver'])) {
+                $out[$id] = true;
+            }
+        }
+        return $out;
+    }
+
     /** Whether wo_trench_rows has the source columns (migration 015); cached per engine. */
     public function hasSourceColumns(): bool
     {
@@ -825,6 +882,37 @@ final class TrenchCalcEngine
     }
 
     private ?bool $curbsColumnReady = null;
+
+    /** Whether wo_trench_rows has the paver provenance columns (migration 090); cached per engine. */
+    public function hasPaverSourceColumns(): bool
+    {
+        if ($this->paverSourceReady === null) {
+            $this->paverSourceReady = (bool)$this->pdo->query("SHOW COLUMNS FROM wo_trench_rows LIKE 'paver_confirmed_at'")->fetch();
+        }
+        return $this->paverSourceReady;
+    }
+
+    private ?bool $paverSourceReady = null;
+
+    /**
+     * The paver provenance values as stored (migration 090), from code only — never from a posted form: source ∈
+     * PAVER_SOURCES or null, by = user id or null, at = 'Y-m-d H:i:s' or null. [] when the columns are not there yet.
+     *
+     * @param array{source?: ?string, by?: ?int, at?: ?string} $paver
+     * @return array<string, mixed>
+     */
+    private function paverValues(array $paver): array
+    {
+        if (!array_key_exists('source', $paver) || !$this->hasPaverSourceColumns()) {
+            return [];
+        }
+        $src = $paver['source'] === null ? null : (string)$paver['source'];
+        if ($src !== null && !in_array($src, self::PAVER_SOURCES, true)) {
+            throw new \InvalidArgumentException("مصدر فرادة مش معروف: {$src}");
+        }
+        return ['paver_source' => $src, 'paver_confirmed_by' => isset($paver['by']) ? (int)$paver['by'] : null,
+            'paver_confirmed_at' => isset($paver['at']) ? (string)$paver['at'] : null];
+    }
 
     /**
      * A curbs flag as a source gives it (owner projects, mq-cert-verify engine/rules.py:189 — `curbs in (True, "نعم")`):
@@ -904,8 +992,9 @@ final class TrenchCalcEngine
     /**
      * @param array<string, mixed> $data typed values (a posted form passes only this)
      * @param array<string, mixed> $source source fields of an imported row (SOURCE_COLUMNS, migration 015) — set by code only
+     * @param array{source?: ?string, by?: ?int, at?: ?string} $paver where use_paver came from (migration 090, paverValues) — code only
      */
-    public function addTrenchRow(int $workOrderId, array $data, array $source = []): int
+    public function addTrenchRow(int $workOrderId, array $data, array $source = [], array $paver = []): int
     {
         // Typed values: the one server-side number check (Helpers::parseUserNumber) — a bad value is refused with a
         // clear message (InvalidArgumentException) before anything is written, never cast to a wrong number.
@@ -919,6 +1008,7 @@ final class TrenchCalcEngine
         if ($this->hasCurbsColumn()) {
             $src['curbs'] = self::curbsFlag($data['curbs'] ?? null);
         }
+        $src += $this->paverValues($paver); // migration 090
         $srcCols = $src === [] ? '' : ', ' . implode(', ', array_keys($src));
         $srcVals = $src === [] ? '' : ', :s_' . implode(', :s_', array_keys($src));
         $stmt = $this->pdo->prepare("
@@ -956,8 +1046,9 @@ final class TrenchCalcEngine
      *
      * @param array<string, mixed> $data
      * @param array<string, mixed> $source
+     * @param array{source?: ?string, by?: ?int, at?: ?string} $paver migration 090: given = the provenance is set (null = cleared); absent = kept
      */
-    public function updateTrenchRow(int $workOrderId, int $rowId, array $data, array $source = []): bool
+    public function updateTrenchRow(int $workOrderId, int $rowId, array $data, array $source = [], array $paver = []): bool
     {
         $lv  = (int)(Helpers::parseUserNumber($data['lv_cables'] ?? null, 'عدد كابلات الجهد المنخفض', false, true) ?? 0);
         $mv  = (int)(Helpers::parseUserNumber($data['mv_cables'] ?? null, 'عدد كابلات الجهد المتوسط', false, true) ?? 0);
@@ -989,6 +1080,10 @@ final class TrenchCalcEngine
             $set .= ', curbs = :curbs';
             $params[':curbs'] = self::curbsFlag($data['curbs']);
         }
+        foreach ($this->paverValues($paver) as $k => $v) {
+            $set .= ", {$k} = :p_{$k}";
+            $params[':p_' . $k] = $v;
+        }
         $stmt = $this->pdo->prepare("UPDATE wo_trench_rows SET {$set} WHERE id = :id AND work_order_id = :wo");
         $stmt->execute($params);
         return $stmt->rowCount() > 0;
@@ -1019,9 +1114,10 @@ final class TrenchCalcEngine
      *
      * @param array<int, int> $rowIds
      * @param array<string, mixed> $changes field => typed value (EDITABLE_FIELDS)
+     * @param int|null $userId who chose «فرادة = نعم» (paver_confirmed_by, migration 090)
      * @return array{before: array<int, array<string, string>>, after: array<int, array<string, string>>} changed cells only
      */
-    public function editTrenchRows(int $workOrderId, array $rowIds, array $changes): array
+    public function editTrenchRows(int $workOrderId, array $rowIds, array $changes, ?int $userId = null): array
     {
         $changes = array_intersect_key($changes, self::EDITABLE_FIELDS);
         if (!$this->hasCurbsColumn()) {
@@ -1056,6 +1152,7 @@ final class TrenchCalcEngine
         $lists = ['street_layer' => self::STREET_LAYERS, 'soil_type' => self::SOIL_TYPES,
             'tile_type' => array_map('strval', array_keys(self::TILE_TYPES)), 'use_paver' => ['0', '1'], 'curbs' => ['0', '1']];
         $plan = [];
+        $paverPlan = [];
         foreach ($rowIds as $id) {
             if (!isset($rows[$id])) {
                 throw new \InvalidArgumentException("صف الحفرية #{$id} مش موجود على الأمر ده.");
@@ -1077,6 +1174,16 @@ final class TrenchCalcEngine
             if (array_key_exists('street_layer', $changes) && self::streetClassPending($row)) {
                 $diff['street_layer'] = (string)$changes['street_layer']; // chosen, even when it equals the stored value
                 $diff['notes'] = trim(str_replace(self::STREET_CLASS_PENDING, '', (string)$row['notes'])) . ' [نوع الشارع: اختيار المستخدم]';
+            }
+            // batch 35 (migration 090): «فرادة = نعم» chosen by the employee IS the paver's source — paver_source = 'user',
+            // who and when, even when use_paver is already 1 (the reader's mark becomes his choice); «—» clears them.
+            // The notes are never touched.
+            if (array_key_exists('use_paver', $changes) && $this->hasPaverSourceColumns()) {
+                $yes = (string)$changes['use_paver'] === '1';
+                if ($yes || (string)($row['paver_source'] ?? '') !== '' || (string)$row['use_paver'] !== '0') {
+                    $diff['use_paver'] = $yes ? '1' : '0';
+                    $paverPlan[$id] = $yes ? ['source' => 'user', 'by' => $userId, 'at' => date('Y-m-d H:i:s')] : ['source' => null, 'by' => null, 'at' => null];
+                }
             }
             // batch 34 (G5): a cable count typed on a row that asked «كام كابل …؟» IS the employee's answer (source = user)
             if ((array_key_exists('lv_cables', $changes) || array_key_exists('mv_cables', $changes)) && self::cableQuestionOpen($row)) {
@@ -1100,7 +1207,7 @@ final class TrenchCalcEngine
             }
         }
         foreach ($plan as $id => $diff) {
-            $this->updateTrenchRow($workOrderId, $id, array_merge($rows[$id], $diff));
+            $this->updateTrenchRow($workOrderId, $id, array_merge($rows[$id], $diff), [], $paverPlan[$id] ?? []);
             $out['before'][$id] = array_map('strval', array_intersect_key($rows[$id], $diff));
             $out['after'][$id] = $diff;
         }
@@ -1302,6 +1409,61 @@ final class TrenchCalcEngine
     public static function isAutoExtracted(array $row): bool
     {
         return str_starts_with(trim((string)($row['notes'] ?? '')), self::AUTO_NOTE_PREFIX);
+    }
+
+    /**
+     * Batch 35 (coordinator after L-41; migration 090): where a row's use_paver came from — wo_trench_rows.paver_source:
+     * 'reader' (the sketch readers' automatic mark, OcrService::surfaceTrenchFields: asphalt width ≥ 2), 'drawing' / 'template'
+     * (a «فرادة = نعم» cell of a drawing / the official quantity model), 'user' (the employee chose it — paver_confirmed_by /
+     * paver_confirmed_at). NULL = not known.
+     */
+    public const PAVER_SOURCES = ['reader', 'drawing', 'template', 'user'];
+
+    /** the paver sources that bill 306010003 on a «رئيسي / فرعي» row (paverSourced) */
+    public const PAVER_SOURCED = ['drawing', 'template', 'user'];
+
+    /**
+     * The note text a wip build (c6c5e05e) wrote for the employee's choice. Never written nor read by the engine: migration
+     * 090 turns it into paver_source = 'user' (the notes stay as they are) and the readers strip it from what they read
+     * (stripPaverMark), so a drawing can't carry it.
+     */
+    public const LEGACY_PAVER_NOTE_MARK = '[الفرادة: اختيار المستخدم]';
+
+    /** Reader / importer text without LEGACY_PAVER_NOTE_MARK (a drawing can't pose as the employee's choice). */
+    public static function stripPaverMark(string $text): string
+    {
+        return str_contains($text, self::LEGACY_PAVER_NOTE_MARK) ? trim((string)preg_replace('/\s{2,}/u', ' ', str_replace(self::LEGACY_PAVER_NOTE_MARK, '', $text))) : $text;
+    }
+
+    /**
+     * Batch 35 (coordinator after L-41: L-41 says WHICH streets allow paver, it adds none by itself): a row's use_paver has a
+     * source when paver_source is 'drawing' / 'template' / 'user' (the column only). 'reader' or NULL = no source: on a
+     * «رئيسي / فرعي» row no 306010003; «مصان» keeps its behaviour from before batch 35 (it does not read this).
+     * A database without migration 090 (the row has no paver_source key at all) keeps the rule 090's backfill encodes:
+     * a readers' row (isReaderRow) has no source, any other row has — so code deployed before the migration moves no
+     * order (#4's quantity-model rows stay billed). The notes are never read for it.
+     */
+    public static function paverSourced(array $row): bool
+    {
+        if (!array_key_exists('paver_source', $row)) {
+            return !self::isReaderRow($row);
+        }
+        return in_array((string)$row['paver_source'], self::PAVER_SOURCED, true);
+    }
+
+    /** A row the sketch readers made: OcrService (AUTO_NOTE_PREFIX, isAutoExtracted) or HorusReviewImporter (source_ref «horus:»). */
+    public static function isReaderRow(array $row): bool
+    {
+        return self::isAutoExtracted($row) || str_starts_with((string)($row['source_ref'] ?? ''), HorusReviewImporter::SOURCE_PREFIX . ':');
+    }
+
+    /** Batch 35: what the frame says under a «رئيسي / فرعي» row whose «فرادة = نعم» is the reader's mark only (not billed). */
+    public const PAVER_UNSOURCED_NOTE = 'مش محسوبة في المقايسة لحد ما تأكدها.';
+
+    /** A «رئيسي / فرعي» row marked «فرادة = نعم» by the reader only: kept and shown, not billed (paverSourced). */
+    public static function paverUnsourced(array $row): bool
+    {
+        return (string)($row['street_layer'] ?? '') === 'إسفلتي رئيسي / فرعي' && !empty($row['use_paver']) && !self::paverSourced($row);
     }
 
     /** Stable source key of one sketch segment row: document + segment position (P0-1 unique key). */
@@ -1655,9 +1817,10 @@ final class TrenchCalcEngine
                 if ($choice === self::MOVE_ADD_ROUTE) {
                     $note = self::routeNoted($note, $routeNote);
                 }
+                $note = self::stripPaverMark($note); // batch 35: text read from a drawing can't carry the legacy paver mark
                 $row['notes'] = Helpers::strSub($note, 0, 299 - mb_strlen($tag)) . ' ' . $tag;   // notes = varchar(300), the tag kept whole
                 // batch 34: a pull row is written out of every quantity (calc_excluded = 1)
-                $this->addTrenchRow($workOrderId, $row, !empty($row['calc_excluded']) ? ['calc_excluded' => 1] : []);
+                $this->addTrenchRow($workOrderId, $row, !empty($row['calc_excluded']) ? ['calc_excluded' => 1] : [], ['source' => 'reader']); // migration 090: the reader's own paver mark
                 $out['added']++;
             }
             if ($ownTx) {
@@ -2786,10 +2949,20 @@ final class TrenchCalcEngine
                     $push($tid, $millCode, $protMill, 'R-07', "R-07 · صف {$rowNum}: كشط مصان ({$pWidth} − {$trenchWidth}) × {$len} = {$protMill} م2");
                 }
 
-                // Paver (الفرادة 306010003) on protected asphalt (AS, «إسفلتي مصان») ONLY — owner decision 2026-11-23
-                // (docs/OWNER_REQUIREMENTS.md OR-32 = HORUS runtime/boq/alameen/engine.py:159-165: maintained and O=«نعم» and V>1;
-                // a concrete-slab soil is already excluded above). Main / secondary streets keep re-asphalt and milling only.
-                if ($isProtected && $paver && $trenchWidth > 1.0) {
+                // Paver (الفرادة 306010003) on «إسفلتي رئيسي / فرعي» AND «إسفلتي مصان» when use_paver = 1 and width > 1 m,
+                // area (w − 1) × L — owner decision 2026-12-11 («Yes, follow the template», ultra's session; CONFLICTS_LEDGER
+                // L-41): the 2026 template row 50, spec CLAUDE_INTEGRATION_PROMPT.md §3, docs/drawing_symbols_guide_v2_2026-12-10.md:71.
+                // It replaces OR-32's «protected only» (owner 2026-11-23, HORUS alameen/engine.py:159-165). A concrete-slab
+                // soil is already excluded above; the milling lines above are unchanged. Owner's clarification 2026-12-11 (coordinator's
+                // session): «الفرادة بيتم استخدامها لاي نوع as» — every asphalt (AS) type, main / secondary and protected alike. The
+                // reader (OcrService::surfaceTrenchFields) infers use_paver only from a protected-street width (that width makes the
+                // row «مصان»), so a main / secondary row gets paver only from a source (a «فرادة = نعم» cell in the package) or
+                // from the employee — no default. Batch 35 review: a segment whose street class is still pending (D-18,
+                // streetClassPending) gets no paver, the same as its milling — $isMain is false for it. Batch 35 (coordinator
+                // after L-41, migration 090): on «رئيسي / فرعي» only a sourced paver bills — paverSourced (paver_source =
+                // drawing / template / user); the reader's automatic mark or no known source bills nothing; «مصان» unchanged
+                // (golden #74 306010003 = 896.25).
+                if ($paver && $trenchWidth > 1.0 && ($isProtected || ($isMain && self::paverSourced($r)))) {
                     $paverArea = round(($trenchWidth - 1.0) * $len, 2);
                     $push($tid, '306010003', $paverArea, 'R-07', "R-07 · صف {$rowNum}: فرادة عرض>1م ({$trenchWidth} − 1) × {$len} = {$paverArea} م2");
                 }
@@ -3240,14 +3413,15 @@ final class TrenchCalcEngine
      *
      * @return array{choice: string, note: string, archived: list<int>, added: int, noted: int, decision_id: int, rows_before: list<array<string, mixed>>}
      */
-    public function applySurfaceChoice(int $workOrderId, int $docId, int $page, string $surface, string $choice, int $userId, string $woType): array
+    public function applySurfaceChoice(int $workOrderId, int $docId, int $page, string $surface, string $choice, int $userId, string $woType,
+        ?array $readerResult = null): array
     {
         if (!in_array($choice, [OcrService::SURFACE_CHOICE_MARKS, OcrService::SURFACE_CHOICE_TABLE], true)) {
             throw new \InvalidArgumentException('الاختيار لازم يكون «مجموع علامات الرسم» أو «الجدول».');
         }
         $ocr = (new OcrService($this->pdo))->listByOrder($workOrderId);
         $current = $this->surfaceChoices($workOrderId);
-        $open = array_values(array_filter(OcrService::surfaceChoiceList($ocr, $current), static fn(array $c): bool
+        $open = array_values(array_filter(OcrService::surfaceChoiceList($ocr, $current, $readerResult), static fn(array $c): bool
             => $c['doc_id'] === $docId && $c['page'] === $page && $c['surface'] === $surface));
         if ($open === []) {
             throw new \RuntimeException('السطح ده مش «راجع» دلوقتي على الرسم ده (أو اتاختار قبل كده) — ما اتغيرش حاجة.');

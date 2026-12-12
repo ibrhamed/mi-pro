@@ -60,7 +60,7 @@ const M061_SOURCES = [
     'G:\\My Drive\\Alsahly_SEC_Bot_BACKUP_20260826\\horus_status_fix\\references\\knowledge_2026_08_23\\UDSMtrlMnl2026D.xlsx',
     'C:\\Users\\ibrha\\OneDrive\\Alsahly\\مساحة العمل HORUS\\مجمع ارشادات وشروحات نظام العقد الموحد\\02_الأعمال_والمواد_والأسعار\\UDSMtrlMnl2026D.xlsx',
 ];
-const M061_BOOK26 = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2026_حساب كميات عقد 2026 النهائي.xlsx';
+const M061_BOOK26 = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2026_حساب كميات عقد 2026 النهائي.xlsx';
 const M061_BOOK26_SHA256 = 'ea083baae6dd279860fed8b9a952d65647f1b7b6a0d884aa9789eaf05db02d73';
 const M061_SOURCE_SHA256 = 'd1f95a6f2db6e5fecfc0ccb15771f2c0dc141dd66b3d2d780988f30595fa9b20';
 const M061_SHEET = 'بنود عمل ملغية من العقد';

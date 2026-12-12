@@ -69,7 +69,9 @@ if ($devCommon.TrimEnd('\') -ne $liveCommon.TrimEnd('\')) { Refuse "$LiveRoot is
 if (-not (Test-Path -LiteralPath $testLog)) { Refuse "no $testLog" }
 $lines = @(Get-Content -LiteralPath $testLog -Encoding UTF8 | Where-Object { $_.Trim() -ne '' })
 if ($lines.Count -lt 2) { Refuse 'test log is empty' }
-if ($lines[$lines.Count - 1].Trim() -ne '=== RUN EXIT 0 ===') { Refuse "test log does not end with '=== RUN EXIT 0 ===' (last: $($lines[$lines.Count - 1].Trim()))" }
+# batch 33 (d): the runner's last line became '=== RUN EXIT 0 (FAIL lines: 0) ==='; accept it, or the old form, but nothing with FAIL lines > 0
+$lastLine = $lines[$lines.Count - 1].Trim()
+if ($lastLine -cne '=== RUN EXIT 0 ===' -and $lastLine -cne '=== RUN EXIT 0 (FAIL lines: 0) ===') { Refuse "test log does not end with '=== RUN EXIT 0 (FAIL lines: 0) ===' (last: $lastLine)" }
 if ($lines[0] -notmatch '^MI PRO tests (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) suite=(\S+)') { Refuse "unrecognised test log header: $($lines[0])" }
 $testStart = [datetime]::ParseExact($Matches[1], 's', [Globalization.CultureInfo]::InvariantCulture)
 if ($Matches[2] -ne 'all') { Refuse "test run was suite=$($Matches[2]), need suite=all" }

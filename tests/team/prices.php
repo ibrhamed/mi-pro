@@ -164,7 +164,7 @@ foreach ($pairs as $i => $p) {
 $owners = array_values(array_map(static fn(array $p): string => $p['item'], array_filter($pairs, static fn(array $p): bool => $p['status'] === 'review')));
 check($owners === ['306020001', '306020002'], 'T2: exactly 306020001 / 306020002 (× 301010308) are an info check (L-21)');
 check(!in_array('owner', array_column($pairs, 'status'), true), 'T2: no annex pair waits for the owner (L-21 settled 2026-12-11)');
-$annexFile = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_الملحق التفصيلي لشرح بنود العقد الموحد.xlsx';
+$annexFile = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2021_الملحق التفصيلي لشرح بنود العقد الموحد.xlsx';
 if (is_file($annexFile)) {
     check(hash_file('sha256', $annexFile) === $ev['_meta']['sources']['annex_2021']['sha256'], 'T2: the official annex file is the one the evidence was built from');
     $rows = \MiPro\SimpleXlsx::readFile($annexFile, 'xlsx');

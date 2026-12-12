@@ -1,0 +1,1916 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MI PRO — نظام مقاولات ومقايسات العقد الموحد الذكي | HORUS ACOS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Cairo', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      --bg-app: #f4f6f9;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8fafc;
+      --border-color: #e2e8f0;
+      --text-primary: #0f172a;
+      --text-muted: #64748b;
+    }
+    html.dark {
+      --bg-app: #0b1120;
+      --bg-surface: #111827;
+      --bg-subtle: #1e293b;
+      --border-color: #1f2937;
+      --text-primary: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+    body {
+      font-family: 'Cairo', system-ui, sans-serif;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.35); border-radius: 9999px; }
+    .fade-in { animation: fadeIn 0.2s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    @media print {
+      aside, header, .no-print { display: none !important; }
+      main { margin: 0 !important; padding: 0 !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex bg-[var(--bg-app)] text-[var(--text-primary)] transition-colors duration-200">
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebar-backdrop" onclick="toggleMobileSidebar(false)" class="fixed inset-0 bg-slate-900/50 z-40 hidden lg:hidden backdrop-blur-xs"></div>
+
+  <!-- Sidebar (RTL Right) -->
+  <aside id="sidebar" class="fixed lg:sticky top-0 right-0 z-50 h-screen w-72 shrink-0 bg-slate-900 text-slate-100 flex flex-col border-l border-slate-800 transition-transform duration-200 translate-x-full lg:translate-x-0">
+    <!-- Brand -->
+    <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/20 font-bold text-white text-sm">
+          MI
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold text-base tracking-tight text-white">MI PRO</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold border border-emerald-500/30">v2.4 ذكي</span>
+          </div>
+          <p class="text-[11px] text-slate-400">مقايسات العقد الموحد • HORUS</p>
+        </div>
+      </div>
+      <button onclick="toggleMobileSidebar(false)" class="lg:hidden p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="إغلاق القائمة">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+    </div>
+
+    <!-- Active Contract Quick Pill -->
+    <div class="px-4 py-3 border-b border-slate-800/80 bg-slate-950/40">
+      <div class="text-[10px] text-slate-400 mb-1 flex items-center justify-between">
+        <span>العقد النشط الافتراضي</span>
+        <span class="text-cyan-400 font-mono">Jeddah SEC</span>
+      </div>
+      <select id="global-contract-select" onchange="onGlobalContractChange(this.value)" class="w-full bg-slate-800/90 border border-slate-700 text-xs text-slate-100 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <option value="all">كل العقود (2021 + 2026)</option>
+        <option value="4400023690">عقد 2026 — 4400023690</option>
+        <option value="4400014765">عقد 2021 — 4400014765</option>
+      </select>
+    </div>
+
+    <!-- Navigation Links -->
+    <nav class="flex-1 overflow-y-auto custom-scroll p-3 space-y-1" id="sidebar-nav">
+      <!-- Populated by JS -->
+    </nav>
+
+    <!-- Bottom Automation Status -->
+    <div class="p-3 m-3 rounded-xl bg-slate-800/70 border border-slate-700/70 text-xs">
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="font-semibold text-slate-200 flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          محرك الأتمتة الذكي
+        </span>
+        <span class="text-[10px] font-mono text-emerald-400">98.4%</span>
+      </div>
+      <p class="text-[11px] text-slate-400 leading-relaxed">
+        يقرأ النظام المخططات وملفات UDS تلقائياً؛ تدخلك مطلوب فقط لتأكيد الاستثناءات.
+      </p>
+    </div>
+  </aside>
+
+  <!-- Main Content Shell -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur border-b border-[var(--border-color)] px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <button onclick="toggleMobileSidebar(true)" class="lg:hidden p-2 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-subtle)]" aria-label="فتح القائمة">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+            <span>MI PRO</span>
+            <span>/</span>
+            <span id="header-breadcrumb">عملي اليوم</span>
+          </div>
+          <h1 id="header-title" class="text-lg font-extrabold truncate">لوحة عملي اليوم والقرارات الفورية</h1>
+        </div>
+      </div>
+
+      <!-- Quick Order Switcher + Save Status + Actions -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <!-- Active Order Quick Switcher -->
+        <div class="hidden sm:flex items-center gap-1.5 bg-[var(--bg-subtle)] border border-[var(--border-color)] rounded-xl px-2.5 py-1.5">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4 text-indigo-500"></i>
+          <span class="text-[11px] text-[var(--text-muted)]">الأمر النشط:</span>
+          <select id="active-order-switcher" onchange="switchActiveOrder(this.value)" class="bg-transparent text-xs font-bold font-mono focus:outline-none cursor-pointer">
+            <!-- Populated by JS -->
+          </select>
+        </div>
+
+        <!-- Auto-Save Indicator -->
+        <button onclick="triggerSaveDemo()" id="save-status-pill" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60" title="اضغط لمحاكاة الحفظ التلقائي">
+          <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
+          <span id="save-status-text">تم الحفظ تلقائياً</span>
+        </button>
+
+        <!-- Global Search -->
+        <button onclick="openSearchModal()" class="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] hover:border-indigo-400 text-xs text-[var(--text-muted)] transition">
+          <i data-lucide="search" class="w-3.5 h-3.5"></i>
+          <span class="hidden md:inline">بحث شامل...</span>
+          <kbd class="hidden md:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-color)]">Ctrl+K</kbd>
+        </button>
+
+        <!-- Notifications -->
+        <button onclick="toggleNotificationsDrawer(true)" class="relative p-2 rounded-xl border border-[var(--border-color)] hover:bg-[var(--bg-subtle)]" aria-label="التنبيهات">
+          <i data-lucide="bell" class="w-4 h-4"></i>
+          <span class="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center" id="notif-badge">3</span>
+        </button>
+
+        <!-- Theme Toggle -->
+        <button onclick="toggleTheme()" class="p-2 rounded-xl border border-[var(--border-color)] hover:bg-[var(--bg-subtle)]" aria-label="تبديل المظهر" title="الوضع الليلي / النهاري">
+          <i data-lucide="sun-moon" class="w-4 h-4"></i>
+        </button>
+
+        <!-- User Badge -->
+        <div class="hidden xl:flex items-center gap-2 pr-2 border-r border-[var(--border-color)]">
+          <div class="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-bold">إ</div>
+          <div class="text-right leading-tight">
+            <div class="text-xs font-bold">م. إبراهيم</div>
+            <div class="text-[10px] text-[var(--text-muted)]">مهندس مقايسات</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Conflict Resolution Banner (Hidden unless triggered in wizard) -->
+    <div id="conflict-banner" class="hidden bg-amber-50 dark:bg-amber-950/60 border-b border-amber-300 dark:border-amber-700 px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold">
+        <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
+        <span>تنبيه تعارض حفظ: توجد نسخة أحدث على الخادم للأمر <span class="font-mono font-bold" id="conflict-order-id">262039078</span> تم تعديلها منذ دقيقتين.</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="resolveConflict('local')" class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold">احتفظ بما كتبته هنا</button>
+        <button onclick="resolveConflict('server')" class="px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-amber-400 text-amber-900 dark:text-amber-200 font-bold hover:bg-amber-100">استعمل المحفوظ على الخادم</button>
+      </div>
+    </div>
+
+    <!-- Main Dynamic Screen Viewport -->
+    <main id="screen-root" class="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto space-y-6">
+      <!-- Rendered dynamically by JS -->
+    </main>
+  </div>
+
+  <!-- Order Details Slide-over Drawer -->
+  <div id="order-drawer-backdrop" onclick="closeOrderDrawer()" class="fixed inset-0 bg-slate-900/50 z-50 hidden backdrop-blur-xs"></div>
+  <aside id="order-drawer" class="fixed top-0 left-0 z-50 h-screen w-full max-w-lg bg-[var(--bg-surface)] border-r border-[var(--border-color)] shadow-2xl transform -translate-x-full transition-transform duration-200 flex flex-col">
+    <div class="p-4 border-b border-[var(--border-color)] flex items-center justify-between">
+      <div>
+        <span class="text-[11px] text-indigo-600 dark:text-indigo-400 font-bold">ملف الأمر التفصيلي</span>
+        <h3 id="drawer-order-title" class="text-base font-extrabold font-mono">—</h3>
+      </div>
+      <button onclick="closeOrderDrawer()" class="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)]"><i data-lucide="x" class="w-5 h-5"></i></button>
+    </div>
+    <div id="drawer-order-body" class="flex-1 overflow-y-auto custom-scroll p-5 space-y-4 text-sm"></div>
+    <div class="p-4 border-t border-[var(--border-color)] flex items-center justify-between gap-2 bg-[var(--bg-subtle)]">
+      <button onclick="closeOrderDrawer()" class="px-4 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold">إغلاق</button>
+      <button id="drawer-open-wizard-btn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5">
+        <i data-lucide="wand-2" class="w-4 h-4"></i>
+        فتح في معالج المقايسة
+      </button>
+    </div>
+  </aside>
+
+  <!-- Notifications Drawer -->
+  <div id="notif-backdrop" onclick="toggleNotificationsDrawer(false)" class="fixed inset-0 bg-slate-900/40 z-50 hidden"></div>
+  <aside id="notif-drawer" class="fixed top-0 left-0 z-50 h-screen w-full max-w-sm bg-[var(--bg-surface)] border-r border-[var(--border-color)] shadow-2xl transform -translate-x-full transition-transform duration-200 flex flex-col">
+    <div class="p-4 border-b border-[var(--border-color)] flex items-center justify-between">
+      <h3 class="font-extrabold text-sm flex items-center gap-2"><i data-lucide="bell-ring" class="w-4 h-4 text-indigo-500"></i> مركز التنبيهات الذكية</h3>
+      <button onclick="toggleNotificationsDrawer(false)" class="p-1 rounded-lg hover:bg-[var(--bg-subtle)]"><i data-lucide="x" class="w-4 h-4"></i></button>
+    </div>
+    <div id="notif-list" class="flex-1 overflow-y-auto custom-scroll p-4 space-y-3"></div>
+  </aside>
+
+  <!-- Generic Modal -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4 backdrop-blur-xs">
+    <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden fade-in">
+      <div class="px-5 py-4 border-b border-[var(--border-color)] flex items-center justify-between">
+        <h3 id="modal-title" class="font-extrabold text-base">—</h3>
+        <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)]"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="modal-body" class="p-5 overflow-y-auto custom-scroll text-sm space-y-4"></div>
+      <div id="modal-footer" class="px-5 py-3 border-t border-[var(--border-color)] bg-[var(--bg-subtle)] flex items-center justify-end gap-2"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 left-4 z-[60] flex flex-col gap-2 max-w-sm"></div>
+
+  <script>
+    // =========================================================================
+    // 1. STATE & AUTHENTIC DOMAIN DATA
+    // =========================================================================
+    const NAV_ITEMS = [
+      { id: 'today', label: 'عملي اليوم', icon: 'layout-dashboard', badge: () => ORDERS.filter(o => o.needsDecision).length },
+      { id: 'orders', label: 'سجل الأوامر', icon: 'folder-kanban' },
+      { id: 'wizard', label: 'معالج إعداد المقايسة', icon: 'wand-2', pill: '7 مراحل' },
+      { id: 'billing', label: 'ما بعد «مرفق» والتحصيل', icon: 'git-commit-horizontal' },
+      { id: 'contracts', label: 'العقود والأسعار والتحويل', icon: 'scale' },
+      { id: 'ai', label: 'الذكاء الاصطناعي والتدقيق', icon: 'sparkles', badge: () => AI_SUGGESTIONS.filter(s => s.status === 'pending').length },
+      { id: 'library', label: 'مكتبة الأدلة والشروحات', icon: 'book-open' },
+      { id: 'settings', label: 'الإعدادات والصلاحيات', icon: 'settings' }
+    ];
+
+    const ORDERS = [
+      {
+        id: '262039078',
+        type: '802',
+        typeLabel: 'شبكات وحفريات (802)',
+        contract: '4400023690',
+        contractYear: '2026',
+        district: 'حي النزهة — جدة',
+        status: 'قيد المراجعة النهائية',
+        stageStep: 4,
+        completeness: 92,
+        contractorTotal: 148650.00,
+        consultantTotal: 142310.00,
+        variancePct: 33.8,
+        needsDecision: true,
+        isEmergency: false,
+        delayDays: 14,
+        billingStage: 4,
+        alMayalStamp: true,
+        missingExecuted: false,
+        rejectMode: 'OK',
+        prepDate211: '2026-11-28',
+        summaryNote: 'تجاوز كمية الأسفلت والإسفلت المكشوط بنسبة 33.8% عن التصميم المبدئي بسبب تداخل مرافق قائمة.'
+      },
+      {
+        id: '251084312',
+        type: '801',
+        typeLabel: 'تركيب عدادات (801)',
+        contract: '4400023690',
+        contractYear: '2026',
+        district: 'حي الصفا — جدة',
+        status: 'جاهز لبوابة 155',
+        stageStep: 4,
+        completeness: 100,
+        contractorTotal: 34200.00,
+        consultantTotal: 34200.00,
+        variancePct: 4.2,
+        needsDecision: false,
+        isEmergency: false,
+        delayDays: 8,
+        billingStage: 5,
+        alMayalStamp: true,
+        missingExecuted: false,
+        rejectMode: 'OK',
+        prepDate211: '2026-12-01',
+        summaryNote: 'تم استبعاد وصلة 5م لكابل العداد تلقائياً ومطابقة المصروف والرجيع بنسبة 100%.'
+      },
+      {
+        id: '264011205',
+        type: '430',
+        typeLabel: 'تمديد جهد متوسط (430)',
+        contract: '4400014765',
+        contractYear: '2021',
+        district: 'حي أبحر الشمالية — جدة',
+        status: 'بانتظار مطابقة المواد',
+        stageStep: 2,
+        completeness: 68,
+        contractorTotal: 289400.00,
+        consultantTotal: 271100.00,
+        variancePct: 18.5,
+        needsDecision: true,
+        isEmergency: false,
+        delayDays: 64,
+        billingStage: 2,
+        alMayalStamp: false,
+        missingExecuted: true,
+        rejectMode: 'REJECT',
+        prepDate211: '2026-10-05',
+        summaryNote: 'يتطلب التحقق من بند حفر MV عمق 1.20م وعرض 0.60م + استكمال حقل المنفذ.'
+      },
+      {
+        id: '249077810',
+        type: '490',
+        typeLabel: 'طوارئ وصيانة (MC-490)',
+        contract: '4400023690',
+        contractYear: '2026',
+        district: 'حي الحمراء — جدة',
+        status: 'مسار طوارئ سريع',
+        stageStep: 3,
+        completeness: 85,
+        contractorTotal: 56800.00,
+        consultantTotal: 56800.00,
+        variancePct: 12.0,
+        needsDecision: true,
+        isEmergency: true,
+        delayDays: 35,
+        billingStage: 6,
+        alMayalStamp: true,
+        missingExecuted: false,
+        rejectMode: 'OK',
+        prepDate211: '2026-11-02',
+        summaryNote: 'أمر طوارئ MC- — تم ربط كابل 4×185 مم² ووصلة ربط مباشر أوتوماتيكياً.'
+      }
+    ];
+
+    const WIZARD_DOCS = [
+      { name: 'صورة أمر العمل من UDS', cat: 'إجباري', status: 'مرفق ومقروء آلياً', file: 'WO_262039078.pdf' },
+      { name: 'مخطط As-Built النهائي المعتمد', cat: 'إجباري', status: 'مرفق ومقروء آلياً', file: 'AsBuilt_262039078.pdf' },
+      { name: 'كشف صرف ورجيع المستودع', cat: 'إجباري', status: 'تمت المطابقة', file: 'Warehouse_Net.xlsx' },
+      { name: 'صور الموقع قبل وبعد الدفان', cat: 'إجباري', status: 'مكتمل (12 صورة)', file: 'Site_Photos.zip' },
+      { name: 'فسح الحفر وإعادة السفلتة (بلدي)', cat: 'شرطي', status: 'مطلوب لبند الأسفلت', file: 'Balady_Permit.pdf' },
+      { name: 'تقرير فني مبرر للتجاوز (>30%)', cat: 'شرطي', status: 'تم توليده آلياً للمراجعة', file: 'Tech_Justification_33pct.pdf' },
+      { name: 'شهادة اختبار الكابلات (Megger/Hipot)', cat: 'اختياري', status: 'غير مطلوب لأمر LV', file: '—' }
+    ];
+
+    let MATERIALS_ROWS = [
+      { code: '10045210', desc: 'كابل ألمنيوم 4×185 مم² جهد منخفض (XLPE)', udsActual: 245, issued: 260, returned: 15, siteExec: 245, exclude5m: false, boqCode: 'C-204', status: 'متطابق' },
+      { code: '10045288', desc: 'كابل عداد نحاس 4×25 مم² (توصيل مباشر)', udsActual: 42, issued: 50, returned: 3, siteExec: 47, exclude5m: true, boqCode: 'C-118', status: 'مستبعد 5م' },
+      { code: '20019304', desc: 'علبة توصيل أرضية (Joint LV 4×185)', udsActual: 3, issued: 4, returned: 1, siteExec: 3, exclude5m: false, boqCode: 'J-012', status: 'متطابق' },
+      { code: '30088120', desc: 'شريط تحذيري أصفر لكابلات الجهد المنخفض', udsActual: 250, issued: 300, returned: 0, siteExec: 245, exclude5m: false, boqCode: 'S-040', status: 'فائض مستودع' }
+    ];
+
+    let DRAWING_ROWS = [
+      { id: 1, seg: 'M1-M2', voltage: 'LV', surface: 'أسفلت رئيسي', length: 120.0, width: 0.45, depth: 0.80, asphaltM2: 54.0, millingM2: 54.0, curbM: 0, maintM: 0, pctFormula: '100%', tolerance: '±0.2م' },
+      { id: 2, seg: 'M2-M3', voltage: 'LV', surface: 'بلاط إنترلوك', length: 85.0, width: 0.45, depth: 0.80, asphaltM2: 0, millingM2: 0, curbM: 12.0, maintM: 85.0, pctFormula: '100%', tolerance: '±0.1م' },
+      { id: 3, seg: 'M3-TR1', voltage: 'MV', surface: 'أسفلت + بردورة', length: 40.0, width: 0.60, depth: 1.20, asphaltM2: 24.0, millingM2: 24.0, curbM: 18.0, maintM: 0, pctFormula: '100%', tolerance: '±0.4م' }
+    ];
+
+    let BOQ_ROWS = [
+      { item: '2026-EXC-01', desc: 'حفر خندق جهد منخفض LV عرض 0.45م عمق 0.80م في تربة عادية/أسفلت', unit: 'م.ط', takeoff: 205.0, site: 205.0, suggested: 205.0, approved: 205.0, rate: 145.0 },
+      { item: '2026-EXC-02', desc: 'حفر خندق جهد متوسط MV عرض 0.60م عمق 1.20م', unit: 'م.ط', takeoff: 40.0, site: 40.0, suggested: 40.0, approved: 40.0, rate: 215.0 },
+      { item: '2026-ASP-04', desc: 'إعادة سفلتة طبقة أساس وإسفلت ساخن + كشط (Milling)', unit: 'م²', takeoff: 78.0, site: 104.4, suggested: 104.4, approved: 104.4, rate: 190.0 },
+      { item: '2026-CBL-185', desc: 'تمديد وسحب كابل ألمنيوم 4×185 مم² شامل الرمل الناعم والشريط التحذيري', unit: 'م.ط', takeoff: 245.0, site: 245.0, suggested: 245.0, approved: 245.0, rate: 48.0 },
+      { item: '2026-JNT-03', desc: 'تركيب علبة لحام / توصيل أرضي LV 4×185 مم²', unit: 'عدد', takeoff: 3.0, site: 3.0, suggested: 3.0, approved: 3.0, rate: 850.0 }
+    ];
+
+    let AI_SUGGESTIONS = [
+      { id: 'ai-1', order: '262039078', title: 'استنتاج زيادة مسطحات الأسفلت (+33.8%) من صور الموقع', detail: 'تم رصد توسيع عرض القطع في المقطع M1-M2 إلى 0.65م لتفادي ماسورة مياه قائمة؛ يوصى بتوليد التقرير الفني المبرر.', confidence: 98, status: 'pending' },
+      { id: 'ai-2', order: '251084312', title: 'تطبيق قاعدة استبعاد 5م لكابل العداد 4×25 مم²', detail: 'وفق الدليل الإرشادي لبنود العقد، أول 5 أمتار مشمولة بسعر تركيب العداد ولا تُحتسب في بند التمديد.', confidence: 96, status: 'confirmed' },
+      { id: 'ai-3', order: '264011205', title: 'تنبيه ختم AL MAYAL المفقود (عقد 2026) وحالة REJECT', detail: 'الملف المرفوع يفتقد ختم المؤسسة المعتمد في الصفحة الأخيرة، كما أن حالة UDS مسجلة كـ REJECT وليس Rejected.', confidence: 91, status: 'pending' }
+    ];
+
+    const SCHEDULE_C_ITEMS = [
+      { code21: '101-A', code26: '2026-EXC-01', desc: 'حفر خندق LV (0.45 × 0.80م) وإعادة الردم والدمك', unit: 'م.ط', price21: 120, price26: 145, cat: 'حفريات' },
+      { code21: '104-B', code26: '2026-EXC-02', desc: 'حفر خندق MV (0.60 × 1.20م) شامل بلاطة الحماية', unit: 'م.ط', price21: 185, price26: 215, cat: 'حفريات' },
+      { code21: '302-C', code26: '2026-ASP-04', desc: 'إعادة السفلتة والكشط (Milling) بسماكة 7 سم', unit: 'م²', price21: 155, price26: 190, cat: 'إعادة أوضاع' },
+      { code21: '410-M', code26: '2026-CBL-185', desc: 'تمديد كابل LV 4×185 مم² داخل خندق محفور', unit: 'م.ط', price21: 38, price26: 48, cat: 'كابلات' },
+      { code21: '512-J', code26: '2026-JNT-03', desc: 'تنفيذ وصلة لحام أرضية 4×185 مم²', unit: 'عدد', price21: 720, price26: 850, cat: 'وصلات' },
+      { code21: '601-E', code26: '2026-MTR-01', desc: 'تركيب عداد ذكي 3 فاز شامل القاطع ووصلة 5م', unit: 'عدد', price21: 290, price26: 350, cat: 'عدادات' }
+    ];
+
+    const LIBRARY_DOCS = [
+      { id: 'lib-1', order: '01', title: 'دليل الموظف الجديد الذكي لإعداد المقايسات', type: 'دليل تشغيلي', contract: 'عام 2021 + 2026', pages: '5 صفحات', desc: 'شرح المراحل السبع كاملة بأقل إدخال ممكن من المستخدم، من استلام أمر العمل حتى إجراء 155.' },
+      { id: 'lib-2', order: '02', title: 'eUDSNew34 — دليل استخدام نظام UDS وإجراء 211 و155', type: 'مرجع رسمي SEC', contract: 'عام', pages: '34 صفحة', desc: 'خطوات رفع المرفقات على مرفق، معالجة REJECT vs Rejected، وتعديل الكميات قبل إجراء 155.' },
+      { id: 'lib-3', order: '03', title: 'الدليل الإرشادي لبنود العقد الموحد 2021 (4400014765)', type: 'مرجع بنود', contract: 'عقد 2021', pages: '90 صفحة', desc: 'تفسير بنود Schedule C لعقد 2021، قواعد التداخل، وشروط احتساب الحفر والردم والإسفلت.' },
+      { id: 'lib-4', order: '04', title: 'ملحق أسعار 2026 الرسمي وخريطة التحويل (UDSMtrlMnl2026B)', type: 'جدول أسعار وتحويل', contract: 'عقد 2026', pages: '918 بند', desc: 'الأسعار المعتمدة لعقد 4400023690 ومعاملات التحويل من بنود ومواد 2021 إلى 2026.' },
+      { id: 'lib-5', order: '05', title: '05_المصادر_المرجعية — فهرس أرشيف العقد الموحد', type: 'فهرس شامل', contract: 'عام', pages: 'فهرس حي', desc: 'خريطة ملفات الحفظ والمجلدات الرسمية المعتمدة داخل منظومة HORUS ACOS / MI PRO.' }
+    ];
+
+    const BILLING_STEPS = [
+      'إجراء 211', 'تعديل UDS', 'اعتماد التخطيط', 'إجراء 155', 'شهادة الإنجاز', 'إجراء 300', 'إعداد المستخلص', 'أمر الشراء PO', 'التحصيل'
+    ];
+
+    let state = {
+      screen: 'today',
+      wizardStep: 1,
+      wizardSubTabStep2: 'materials',
+      wizardSubTabStep3: 'takeoff',
+      contractsTab: 'compare',
+      activeOrderId: '262039078',
+      contractFilter: 'all',
+      todayFilter: 'all',
+      ordersSearch: '',
+      ordersTypeFilter: 'all',
+      scheduleSearch: '',
+      crosswalkCode: '101-A',
+      crosswalkQty: 100,
+      theme: 'light',
+      checklist155Done: [0, 1, 2, 3, 4],
+      roleMatrix: {
+        'مهندس مقايسات': { wizard: true, approve155: false, contracts: false, billing: true },
+        'مراجع فني': { wizard: true, approve155: true, contracts: true, billing: false },
+        'مدير مشروع': { wizard: true, approve155: true, contracts: true, billing: true },
+        'محاسب مستخلصات': { wizard: false, approve155: false, contracts: true, billing: true }
+      }
+    };
+
+    let activeCharts = [];
+
+    // =========================================================================
+    // 2. THEME & INITIALIZATION
+    // =========================================================================
+    function initTheme() {
+      try {
+        const saved = localStorage.getItem('mipro_theme');
+        if (saved === 'dark' || saved === 'light') state.theme = saved;
+      } catch (e) {}
+      applyTheme();
+    }
+
+    function applyTheme() {
+      const root = document.documentElement;
+      if (state.theme === 'dark') root.classList.add('dark');
+      else root.classList.remove('dark');
+    }
+
+    function toggleTheme() {
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      applyTheme();
+      try { localStorage.setItem('mipro_theme', state.theme); } catch (e) {}
+      showToast(state.theme === 'dark' ? 'تم تفعيل الوضع الليلي' : 'تم تفعيل الوضع النهاري', 'info');
+      renderScreen();
+    }
+
+    function getActiveOrder() {
+      return ORDERS.find(o => o.id === state.activeOrderId) || ORDERS[0];
+    }
+
+    function switchActiveOrder(orderId) {
+      state.activeOrderId = orderId;
+      const o = getActiveOrder();
+      showToast(`تم التحويل إلى أمر العمل ${o.id} (${o.typeLabel})`, 'success');
+      renderOrderSwitcher();
+      renderScreen();
+    }
+
+    function onGlobalContractChange(val) {
+      state.contractFilter = val;
+      renderScreen();
+    }
+
+    // =========================================================================
+    // 3. NAVIGATION & CHROME
+    // =========================================================================
+    function navigate(screenId) {
+      state.screen = screenId;
+      toggleMobileSidebar(false);
+      renderSidebar();
+      renderHeader();
+      renderScreen();
+    }
+
+    function toggleMobileSidebar(open) {
+      const sb = document.getElementById('sidebar');
+      const bd = document.getElementById('sidebar-backdrop');
+      if (open) {
+        sb.classList.remove('translate-x-full');
+        bd.classList.remove('hidden');
+      } else {
+        sb.classList.add('translate-x-full');
+        bd.classList.add('hidden');
+      }
+    }
+
+    function renderSidebar() {
+      const nav = document.getElementById('sidebar-nav');
+      nav.innerHTML = NAV_ITEMS.map(item => {
+        const active = state.screen === item.id;
+        const badgeCount = typeof item.badge === 'function' ? item.badge() : null;
+        return `
+          <button onclick="navigate('${item.id}')" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition ${
+            active
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25'
+              : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+          }">
+            <span class="flex items-center gap-2.5 truncate">
+              <i data-lucide="${item.icon}" class="w-4 h-4 shrink-0"></i>
+              <span class="truncate">${item.label}</span>
+            </span>
+            ${badgeCount ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold ${active ? 'bg-white text-indigo-700' : 'bg-amber-500/20 text-amber-300'}">${badgeCount}</span>` : ''}
+            ${item.pill ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${active ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-400'}">${item.pill}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function renderOrderSwitcher() {
+      const sel = document.getElementById('active-order-switcher');
+      sel.innerHTML = ORDERS.map(o => `<option value="${o.id}" ${o.id === state.activeOrderId ? 'selected' : ''}>${o.id} (${o.type})</option>`).join('');
+    }
+
+    function renderHeader() {
+      const current = NAV_ITEMS.find(n => n.id === state.screen);
+      document.getElementById('header-breadcrumb').textContent = current ? current.label : '';
+      const titles = {
+        today: 'لوحة عملي اليوم والقرارات الفورية',
+        orders: 'سجل أوامر العمل والمقايسات الموحد',
+        wizard: 'معالج إعداد المقايسة الذكي (7 مراحل في 4 خطوات)',
+        billing: 'متابعة ما بعد «مرفق» والتحصيل (9 محطات)',
+        contracts: 'العقود وقوائم الأسعار وخريطة التحويل (2021 ↔ 2026)',
+        ai: 'مساعد الذكاء الاصطناعي والتدقيق التلقائي',
+        library: 'مكتبة الأدلة والشروحات الرسمية المرتبة',
+        settings: 'إعدادات النظام والأختام وصلاحيات الفريق'
+      };
+      document.getElementById('header-title').textContent = titles[state.screen] || '';
+    }
+
+    function triggerSaveDemo() {
+      const txt = document.getElementById('save-status-text');
+      const pill = document.getElementById('save-status-pill');
+      txt.textContent = 'جاري الحفظ...';
+      pill.classList.add('opacity-75');
+      setTimeout(() => {
+        txt.textContent = 'تم الحفظ تلقائياً';
+        pill.classList.remove('opacity-75');
+        showToast('تمت مزامنة المسودة على الخادم بنجاح', 'success');
+      }, 650);
+    }
+
+    // =========================================================================
+    // 4. CHARTS CLEANUP & HELPERS
+    // =========================================================================
+    function destroyCharts() {
+      activeCharts.forEach(c => { try { c.destroy(); } catch (e) {} });
+      activeCharts = [];
+    }
+
+    function fmtSAR(n) {
+      return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ر.س';
+    }
+
+    function getFilteredOrders() {
+      return ORDERS.filter(o => state.contractFilter === 'all' || o.contract === state.contractFilter);
+    }
+
+    // =========================================================================
+    // 5. SCREEN RENDERERS
+    // =========================================================================
+    function renderScreen() {
+      destroyCharts();
+      const root = document.getElementById('screen-root');
+      root.innerHTML = '';
+      if (state.screen === 'today') renderTodayScreen(root);
+      else if (state.screen === 'orders') renderOrdersScreen(root);
+      else if (state.screen === 'wizard') renderWizardScreen(root);
+      else if (state.screen === 'billing') renderBillingScreen(root);
+      else if (state.screen === 'contracts') renderContractsScreen(root);
+      else if (state.screen === 'ai') renderAIScreen(root);
+      else if (state.screen === 'library') renderLibraryScreen(root);
+      else if (state.screen === 'settings') renderSettingsScreen(root);
+      lucide.createIcons();
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 1: عملي اليوم
+    // -------------------------------------------------------------------------
+    function renderTodayScreen(root) {
+      const list = getFilteredOrders();
+      const decisionCount = list.filter(o => o.needsDecision).length;
+      const ready155Count = list.filter(o => o.completeness === 100).length;
+      const totalValue = list.reduce((s, o) => s + o.contractorTotal, 0);
+      const delayedCount = list.filter(o => o.delayDays > 30).length;
+
+      const filteredQueue = list.filter(o => {
+        if (state.todayFilter === 'decision') return o.needsDecision;
+        if (state.todayFilter === 'ready155') return o.completeness === 100;
+        if (state.todayFilter === 'over30') return o.variancePct > 30;
+        if (state.todayFilter === 'emergency') return o.isEmergency;
+        return true;
+      });
+
+      root.innerHTML = `
+        <div class="fade-in space-y-6">
+          <!-- KPI Row -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 shadow-xs">
+              <div class="flex items-center justify-between text-xs text-[var(--text-muted)] mb-2">
+                <span>أوامر بانتظار قرارك</span>
+                <span class="p-2 rounded-xl bg-amber-500/10 text-amber-600"><i data-lucide="clock-alert" class="w-4 h-4"></i></span>
+              </div>
+              <div class="text-2xl font-extrabold tabular-nums">${decisionCount}</div>
+              <div class="text-[11px] text-amber-600 mt-1">قراءة آلية جاهزة للتأكيد السريع</div>
+            </div>
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 shadow-xs">
+              <div class="flex items-center justify-between text-xs text-[var(--text-muted)] mb-2">
+                <span>مقايسات جاهزة لبوابة 155</span>
+                <span class="p-2 rounded-xl bg-emerald-500/10 text-emerald-600"><i data-lucide="shield-check" class="w-4 h-4"></i></span>
+              </div>
+              <div class="text-2xl font-extrabold tabular-nums">${ready155Count}</div>
+              <div class="text-[11px] text-emerald-600 mt-1">اجتازت فحوصات الحماية الأربعة</div>
+            </div>
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 shadow-xs">
+              <div class="flex items-center justify-between text-xs text-[var(--text-muted)] mb-2">
+                <span>إجمالي قيمة المستخلصات المتوقعة</span>
+                <span class="p-2 rounded-xl bg-indigo-500/10 text-indigo-600"><i data-lucide="banknote" class="w-4 h-4"></i></span>
+              </div>
+              <div class="text-xl font-extrabold tabular-nums">${fmtSAR(totalValue)}</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-1">عقد 2021 + عقد 2026 المحدث</div>
+            </div>
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 shadow-xs">
+              <div class="flex items-center justify-between text-xs text-[var(--text-muted)] mb-2">
+                <span>تنبيهات التأخير (&gt;30 / &gt;60 يوم)</span>
+                <span class="p-2 rounded-xl bg-rose-500/10 text-rose-600"><i data-lucide="alert-octagon" class="w-4 h-4"></i></span>
+              </div>
+              <div class="text-2xl font-extrabold tabular-nums text-rose-600">${delayedCount}</div>
+              <div class="text-[11px] text-rose-600 mt-1">يتطلب متابعة مرفق / 211</div>
+            </div>
+          </div>
+
+          <!-- Queue + Chart Grid -->
+          <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+            <div class="xl:col-span-2 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 class="font-extrabold text-base">طابور العمل الذكي ذو الأولوية</h2>
+                  <p class="text-xs text-[var(--text-muted)]">اضغط «استئناف العمل» لفتح الأمر مباشرة في الخطوة المطلوبة</p>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${[
+                    { id: 'all', label: 'الكل' },
+                    { id: 'decision', label: 'يحتاج قرار' },
+                    { id: 'ready155', label: 'جاهز لـ 155' },
+                    { id: 'over30', label: 'تجاوز 30%' },
+                    { id: 'emergency', label: 'طوارئ MC-' }
+                  ].map(p => `
+                    <button onclick="state.todayFilter='${p.id}';renderScreen()" class="px-3 py-1 rounded-full text-xs font-bold border transition ${
+                      state.todayFilter === p.id
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-[var(--bg-subtle)] border-[var(--border-color)] hover:border-indigo-400'
+                    }">${p.label}</button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="space-y-3">
+                ${filteredQueue.map(o => `
+                  <div class="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]/70 hover:border-indigo-400 transition flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div class="space-y-1.5">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-mono font-extrabold text-sm text-indigo-600 dark:text-indigo-400">${o.id}</span>
+                        <span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200/80 dark:bg-slate-800">${o.typeLabel}</span>
+                        <span class="px-2 py-0.5 rounded-md text-[11px] font-mono bg-cyan-500/10 text-cyan-700 dark:text-cyan-300">عقد ${o.contractYear}</span>
+                        ${o.variancePct > 30 ? `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-500/15 text-rose-600">تجاوز ${o.variancePct}%</span>` : ''}
+                        ${o.isEmergency ? `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-500/15 text-amber-600">طوارئ MC-</span>` : ''}
+                      </div>
+                      <p class="text-xs text-[var(--text-muted)]">${o.district} • ${o.summaryNote}</p>
+                      <div class="flex items-center gap-4 text-[11px]">
+                        <span>اكتمال الحزمة: <strong class="tabular-nums">${o.completeness}%</strong></span>
+                        <span>إجمالي المقاول: <strong class="tabular-nums">${fmtSAR(o.contractorTotal)}</strong></span>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <button onclick="openOrderDrawer('${o.id}')" class="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-bold hover:bg-[var(--bg-subtle)]">تفاصيل</button>
+                      <button onclick="resumeInWizard('${o.id}', ${o.stageStep})" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+                        <i data-lucide="play" class="w-3.5 h-3.5"></i>
+                        استئناف العمل
+                      </button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Chart Card -->
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 flex flex-col justify-between">
+              <div>
+                <h2 class="font-extrabold text-base">توزيع الأوامر حسب العقد والمرحلة</h2>
+                <p class="text-xs text-[var(--text-muted)] mb-4">مقارنة حالة الإنجاز بين عقد 2021 وعقد 2026</p>
+                <div class="h-64 relative">
+                  <canvas id="today-chart"></canvas>
+                </div>
+              </div>
+              <div class="mt-4 pt-3 border-t border-[var(--border-color)] flex items-center justify-between text-xs">
+                <span class="text-[var(--text-muted)]">نسبة الأتمتة التلقائية</span>
+                <span class="font-extrabold text-emerald-600">87% إدخال آلي بدون تدخل</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const ctx = document.getElementById('today-chart');
+      if (ctx && window.Chart) {
+        const isDark = state.theme === 'dark';
+        const chart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: ['الهوية والحزمة', 'المواد والرسم', 'المقايسة', 'بوابة 155'],
+            datasets: [
+              { label: 'عقد 2026 (4400023690)', data: [4, 6, 5, 8], backgroundColor: '#6366f1', borderRadius: 6 },
+              { label: 'عقد 2021 (4400014765)', data: [2, 3, 2, 3], backgroundColor: '#06b6d4', borderRadius: 6 }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: isDark ? '#cbd5e1' : '#334155', font: { family: 'Cairo', size: 11 } } } },
+            scales: {
+              x: { ticks: { color: isDark ? '#94a3b8' : '#475569', font: { family: 'Cairo', size: 10 } }, grid: { display: false } },
+              y: { ticks: { color: isDark ? '#94a3b8' : '#475569', stepSize: 2 }, grid: { color: isDark ? '#1e293b' : '#f1f5f9' } }
+            }
+          }
+        });
+        activeCharts.push(chart);
+      }
+    }
+
+    function resumeInWizard(orderId, step) {
+      state.activeOrderId = orderId;
+      state.wizardStep = step || 1;
+      renderOrderSwitcher();
+      navigate('wizard');
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 2: سجل الأوامر
+    // -------------------------------------------------------------------------
+    function renderOrdersScreen(root) {
+      const filtered = getFilteredOrders().filter(o => {
+        const q = state.ordersSearch.trim().toLowerCase();
+        const matchQ = !q || o.id.includes(q) || o.district.toLowerCase().includes(q) || o.typeLabel.toLowerCase().includes(q);
+        const matchType = state.ordersTypeFilter === 'all' || o.type === state.ordersTypeFilter;
+        return matchQ && matchType;
+      });
+
+      root.innerHTML = `
+        <div class="fade-in space-y-5">
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+              <div class="relative flex-1 max-w-xs">
+                <i data-lucide="search" class="w-4 h-4 text-[var(--text-muted)] absolute right-3 top-2.5"></i>
+                <input type="text" value="${state.ordersSearch}" oninput="state.ordersSearch=this.value;renderScreen()" placeholder="ابحث برقم الأمر أو الحي..." class="w-full pr-9 pl-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <select onchange="state.ordersTypeFilter=this.value;renderScreen()" class="px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] text-xs font-semibold">
+                <option value="all" ${state.ordersTypeFilter==='all'?'selected':''}>جميع أنواع الأوامر</option>
+                <option value="801" ${state.ordersTypeFilter==='801'?'selected':''}>801 — عدادات</option>
+                <option value="802" ${state.ordersTypeFilter==='802'?'selected':''}>802 — شبكات وحفريات</option>
+                <option value="430" ${state.ordersTypeFilter==='430'?'selected':''}>430 — جهد متوسط</option>
+                <option value="490" ${state.ordersTypeFilter==='490'?'selected':''}>490 — طوارئ MC-</option>
+              </select>
+            </div>
+            <button onclick="openNewOrderModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i>
+              إضافة أمر عمل جديد
+            </button>
+          </div>
+
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-right text-xs">
+                <thead class="bg-[var(--bg-subtle)] border-b border-[var(--border-color)] text-[var(--text-muted)]">
+                  <tr>
+                    <th class="p-3.5 font-bold">رقم الأمر</th>
+                    <th class="p-3.5 font-bold">النوع والعقد</th>
+                    <th class="p-3.5 font-bold">الموقع</th>
+                    <th class="p-3.5 font-bold">الاكتمال</th>
+                    <th class="p-3.5 font-bold">إجمالي المقاول</th>
+                    <th class="p-3.5 font-bold">إجمالي الاستشاري</th>
+                    <th class="p-3.5 font-bold">نسبة الانحراف</th>
+                    <th class="p-3.5 font-bold">الحالة</th>
+                    <th class="p-3.5 font-bold text-center">إجراءات</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border-color)]">
+                  ${filtered.map(o => `
+                    <tr class="hover:bg-[var(--bg-subtle)]/60 transition">
+                      <td class="p-3.5 font-mono font-extrabold text-indigo-600 dark:text-indigo-400">${o.id}</td>
+                      <td class="p-3.5">
+                        <div class="font-bold">${o.typeLabel}</div>
+                        <div class="text-[11px] font-mono text-[var(--text-muted)]">${o.contract} (${o.contractYear})</div>
+                      </td>
+                      <td class="p-3.5">${o.district}</td>
+                      <td class="p-3.5 w-32">
+                        <div class="flex items-center gap-2">
+                          <div class="flex-1 h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div class="h-full ${o.completeness===100?'bg-emerald-500':'bg-indigo-500'}" style="width:${o.completeness}%"></div>
+                          </div>
+                          <span class="font-mono font-bold text-[11px]">${o.completeness}%</span>
+                        </div>
+                      </td>
+                      <td class="p-3.5 font-mono font-bold">${fmtSAR(o.contractorTotal)}</td>
+                      <td class="p-3.5 font-mono">${fmtSAR(o.consultantTotal)}</td>
+                      <td class="p-3.5">
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${o.variancePct>30?'bg-rose-500/15 text-rose-600':'bg-emerald-500/15 text-emerald-600'}">${o.variancePct}%</span>
+                      </td>
+                      <td class="p-3.5"><span class="px-2.5 py-1 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-color)] font-semibold">${o.status}</span></td>
+                      <td class="p-3.5 text-center">
+                        <div class="inline-flex items-center gap-1.5">
+                          <button onclick="openOrderDrawer('${o.id}')" class="px-2.5 py-1 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-subtle)] font-bold">عرض</button>
+                          <button onclick="resumeInWizard('${o.id}', ${o.stageStep})" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold hover:bg-indigo-700">المعالج</button>
+                        </div>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 3: معالج إعداد المقايسة (4 STEPS / 7 STAGES)
+    // -------------------------------------------------------------------------
+    function renderWizardScreen(root) {
+      const o = getActiveOrder();
+      const steps = [
+        { num: 1, title: 'الهوية والحزمة', sub: 'المفتاح الثلاثي + تصنيف المرفقات' },
+        { num: 2, title: 'المواد والرسم', sub: 'موازنة المواد + قراءة As-Built + المطابقة' },
+        { num: 3, title: 'المقايسة والكميات', sub: 'جدول الحصر + التسعير الرباعي + 30%' },
+        { num: 4, title: 'بوابة 155 والتصدير', sub: 'فحوصات الحماية الأربعة + التصدير المعتمد' }
+      ];
+
+      root.innerHTML = `
+        <div class="fade-in space-y-5">
+          <!-- Wizard Header & Stepper -->
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <span class="px-3 py-1 rounded-xl bg-indigo-600 text-white font-mono font-extrabold text-sm">${o.id}</span>
+                <div>
+                  <div class="font-extrabold text-sm">${o.typeLabel} — ${o.district}</div>
+                  <div class="text-[11px] text-[var(--text-muted)]">العقد <span class="font-mono">${o.contract}</span> (${o.contractYear}) • القاعدة الذكية: أقل إدخال بشري ممكن</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <button onclick="toggleConflictDemo()" class="px-3 py-1.5 rounded-xl border border-amber-400/60 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-bold">محاكاة تعارض حفظ</button>
+                <button onclick="openOrderDrawer('${o.id}')" class="px-3 py-1.5 rounded-xl border border-[var(--border-color)] text-xs font-bold">بطاقة الأمر</button>
+              </div>
+            </div>
+
+            <!-- 4-Step Stepper -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              ${steps.map(s => {
+                const active = state.wizardStep === s.num;
+                const done = state.wizardStep > s.num;
+                return `
+                  <button onclick="state.wizardStep=${s.num};renderScreen()" class="text-right p-3 rounded-xl border transition flex items-center gap-3 ${
+                    active
+                      ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                      : done
+                        ? 'border-emerald-500/50 bg-emerald-500/5'
+                        : 'border-[var(--border-color)] bg-[var(--bg-subtle)]/60 hover:border-indigo-300'
+                  }">
+                    <div class="w-8 h-8 rounded-full flex items-center justify-center font-extrabold text-xs shrink-0 ${
+                      active ? 'bg-indigo-600 text-white' : done ? 'bg-emerald-500 text-white' : 'bg-slate-200 dark:bg-slate-800 text-[var(--text-muted)]'
+                    }">${done ? '✓' : s.num}</div>
+                    <div class="min-w-0">
+                      <div class="text-xs font-extrabold truncate">${s.title}</div>
+                      <div class="text-[10px] text-[var(--text-muted)] truncate">${s.sub}</div>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Wizard Step Body -->
+          <div id="wizard-step-body"></div>
+
+          <!-- Wizard Footer Navigation -->
+          <div class="flex items-center justify-between pt-2">
+            <button onclick="if(state.wizardStep>1){state.wizardStep--;renderScreen()}" ${state.wizardStep===1?'disabled':''} class="px-4 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-xs font-bold disabled:opacity-40">السابق</button>
+            <div class="text-xs text-[var(--text-muted)]">الخطوة ${state.wizardStep} من 4</div>
+            <button onclick="if(state.wizardStep<4){state.wizardStep++;renderScreen()}else{showToast('الأمر جاهز للإرسال على بوابة 155!','success')}" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">
+              ${state.wizardStep < 4 ? 'الخطوة التالية ←' : 'اعتماد وإنهاء المعالج ✓'}
+            </button>
+          </div>
+        </div>
+      `;
+
+      const body = document.getElementById('wizard-step-body');
+      if (state.wizardStep === 1) renderWizardStep1(body, o);
+      else if (state.wizardStep === 2) renderWizardStep2(body, o);
+      else if (state.wizardStep === 3) renderWizardStep3(body, o);
+      else if (state.wizardStep === 4) renderWizardStep4(body, o);
+    }
+
+    function renderWizardStep1(container, o) {
+      container.innerHTML = `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <!-- 3-Part Key & Auto-Classification -->
+          <div class="lg:col-span-1 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+            <h3 class="font-extrabold text-sm flex items-center gap-2"><i data-lucide="key-round" class="w-4 h-4 text-indigo-500"></i> الهوية الثلاثية للأمر</h3>
+            <div class="space-y-3 text-xs">
+              <div>
+                <label class="block text-[var(--text-muted)] mb-1">رقم أمر العمل</label>
+                <input type="text" value="${o.id}" class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] font-mono font-bold" />
+              </div>
+              <div>
+                <label class="block text-[var(--text-muted)] mb-1">نوع الأمر</label>
+                <input type="text" value="${o.typeLabel}" readonly class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] font-bold" />
+              </div>
+              <div>
+                <label class="block text-[var(--text-muted)] mb-1">رقم العقد الموحد</label>
+                <input type="text" value="${o.contract} (${o.contractYear})" readonly class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] font-mono font-bold" />
+              </div>
+              <label class="flex items-center justify-between p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] cursor-pointer">
+                <span class="font-bold">وضع الطوارئ السريع (MC-)</span>
+                <input type="checkbox" ${o.isEmergency?'checked':''} onchange="toggleEmergencyMode(this.checked)" class="w-4 h-4 accent-amber-600" />
+              </label>
+              <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[11px]">
+                ✓ تم التحقق من عدم التكرار: المفتاح الثلاثي فريد في السجل.
+              </div>
+            </div>
+          </div>
+
+          <!-- Smart Dropzone & Auto-Classified Package -->
+          <div class="lg:col-span-2 bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-extrabold text-sm flex items-center gap-2"><i data-lucide="package-check" class="w-4 h-4 text-indigo-500"></i> حزمة المرفقات المصنفة تلقائياً</h3>
+              <span class="text-xs font-extrabold text-indigo-600">نسبة الاكتمال: ${o.completeness}%</span>
+            </div>
+
+            <div onclick="simulatePackageDrop()" class="border-2 border-dashed border-indigo-400/60 hover:border-indigo-500 bg-indigo-500/5 rounded-2xl p-5 text-center cursor-pointer transition">
+              <i data-lucide="upload-cloud" class="w-8 h-8 text-indigo-500 mx-auto mb-2"></i>
+              <div class="text-xs font-extrabold">اسحب مجلد الأمر أو ملفات PDF / Excel / صور الموقع هنا</div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-1">سيقوم النظام تلقائياً بقراءة النصوص، تصنيف المستندات (إجباري / شرطي / اختياري)، وتعبئة الخطوتين 2 و3.</div>
+            </div>
+
+            <div class="divide-y divide-[var(--border-color)] border border-[var(--border-color)] rounded-xl overflow-hidden text-xs">
+              ${WIZARD_DOCS.map(d => `
+                <div class="p-3 flex items-center justify-between gap-3 bg-[var(--bg-surface)]">
+                  <div>
+                    <div class="font-bold">${d.name}</div>
+                    <div class="text-[11px] font-mono text-[var(--text-muted)]">${d.file}</div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="px-2 py-0.5 rounded text-[10px] font-bold ${
+                      d.cat==='إجباري' ? 'bg-rose-500/15 text-rose-600' : d.cat==='شرطي' ? 'bg-amber-500/15 text-amber-600' : 'bg-slate-200 dark:bg-slate-800 text-[var(--text-muted)]'
+                    }">${d.cat}</span>
+                    <span class="text-[11px] font-semibold text-emerald-600">${d.status}</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWizardStep2(container, o) {
+      const subTabs = [
+        { id: 'materials', label: 'موازنة المواد (UDS والمستودع)' },
+        { id: 'drawing', label: 'قراءة المخطط As-Built وجدول الحصر' },
+        { id: 'compare', label: 'المطابقة والمقارنة الثلاثية' }
+      ];
+      container.innerHTML = `
+        <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-5">
+          <div class="flex flex-wrap gap-2 border-b border-[var(--border-color)] pb-3">
+            ${subTabs.map(t => `
+              <button onclick="state.wizardSubTabStep2='${t.id}';renderScreen()" class="px-4 py-2 rounded-xl text-xs font-bold transition ${
+                state.wizardSubTabStep2===t.id ? 'bg-indigo-600 text-white' : 'bg-[var(--bg-subtle)] hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }">${t.label}</button>
+            `).join('')}
+          </div>
+          <div id="step2-sub-body"></div>
+        </div>
+      `;
+      const sub = document.getElementById('step2-sub-body');
+      if (state.wizardSubTabStep2 === 'materials') {
+        sub.innerHTML = `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)] p-3.5 rounded-xl border border-[var(--border-color)] text-xs">
+              <div>
+                <span class="font-extrabold">معادلة المستودع الذكية:</span>
+                <span class="font-mono text-indigo-600 font-bold">الصافي = المصروف − الرجيع</span>
+                <span class="text-[var(--text-muted)] mr-2">• يتم ربط كل مادة ببند المقايسة تلقائياً</span>
+              </div>
+              <button onclick="toggleAll5mRule()" class="px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold hover:bg-amber-500/25">
+                تبديل قاعدة استبعاد 5م لكابل العداد
+              </button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-right text-xs border border-[var(--border-color)] rounded-xl overflow-hidden">
+                <thead class="bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                  <tr>
+                    <th class="p-3">كود المادة</th>
+                    <th class="p-3">الوصف</th>
+                    <th class="p-3">فعلي UDS</th>
+                    <th class="p-3">المصروف</th>
+                    <th class="p-3">الرجيع</th>
+                    <th class="p-3">صافي المستودع</th>
+                    <th class="p-3">منفذ الموقع</th>
+                    <th class="p-3">استبعاد 5م</th>
+                    <th class="p-3">بند BOQ</th>
+                    <th class="p-3">الحالة</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border-color)]">
+                  ${MATERIALS_ROWS.map((m, idx) => {
+                    const net = m.issued - m.returned;
+                    const finalSite = m.exclude5m ? Math.max(0, m.siteExec - 5) : m.siteExec;
+                    return `
+                      <tr>
+                        <td class="p-3 font-mono font-bold">${m.code}</td>
+                        <td class="p-3 font-semibold">${m.desc}</td>
+                        <td class="p-3 font-mono">${m.udsActual}</td>
+                        <td class="p-3 font-mono">${m.issued}</td>
+                        <td class="p-3 font-mono">${m.returned}</td>
+                        <td class="p-3 font-mono font-bold text-indigo-600">${net}</td>
+                        <td class="p-3 font-mono font-bold">${finalSite}</td>
+                        <td class="p-3">
+                          <input type="checkbox" ${m.exclude5m?'checked':''} onchange="MATERIALS_ROWS[${idx}].exclude5m=this.checked;renderScreen()" class="w-4 h-4 accent-indigo-600" />
+                        </td>
+                        <td class="p-3 font-mono text-cyan-600 font-bold">${m.boqCode}</td>
+                        <td class="p-3"><span class="px-2 py-0.5 rounded-md text-[11px] font-bold ${m.status==='متطابق'?'bg-emerald-500/15 text-emerald-600':'bg-amber-500/15 text-amber-600'}">${m.status}</span></td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      } else if (state.wizardSubTabStep2 === 'drawing') {
+        const totalLen = DRAWING_ROWS.reduce((s, r) => s + Number(r.length), 0);
+        const totalAsphalt = DRAWING_ROWS.reduce((s, r) => s + Number(r.asphaltM2), 0);
+        sub.innerHTML = `
+          <div class="space-y-4">
+            <!-- Mini Interactive As-Built SVG Schematic -->
+            <div class="p-4 rounded-xl bg-slate-950 text-slate-100 border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
+              <div class="space-y-1 text-xs">
+                <div class="text-cyan-400 font-bold">مخطط As-Built المقروء آلياً (S.L.D + مسار الحفر)</div>
+                <div class="text-slate-400">سماحية القراءة: <span class="font-mono text-emerald-400">±0.5م</span> • إجمالي الطول: <strong class="font-mono text-white">${totalLen.toFixed(1)} م.ط</strong> • الأسفلت: <strong class="font-mono text-white">${totalAsphalt.toFixed(1)} م²</strong></div>
+              </div>
+              <svg viewBox="0 0 360 64" class="w-full max-w-md h-16">
+                <line x1="20" y1="32" x2="150" y2="32" stroke="#38bdf8" stroke-width="4" />
+                <line x1="150" y1="32" x2="260" y2="32" stroke="#818cf8" stroke-width="4" stroke-dasharray="6 3" />
+                <line x1="260" y1="32" x2="340" y2="32" stroke="#f59e0b" stroke-width="5" />
+                <circle cx="20" cy="32" r="6" fill="#10b981" />
+                <circle cx="150" cy="32" r="6" fill="#38bdf8" />
+                <circle cx="260" cy="32" r="6" fill="#818cf8" />
+                <rect x="332" y="24" width="16" height="16" rx="3" fill="#f59e0b" />
+                <text x="20" y="16" fill="#94a3b8" font-size="9" text-anchor="middle">M1</text>
+                <text x="150" y="16" fill="#94a3b8" font-size="9" text-anchor="middle">M2 (120m LV)</text>
+                <text x="260" y="16" fill="#94a3b8" font-size="9" text-anchor="middle">M3 (85m)</text>
+                <text x="336" y="16" fill="#fbbf24" font-size="9" text-anchor="middle">TR1 (MV)</text>
+              </svg>
+            </div>
+
+            <div class="text-[11px] text-[var(--text-muted)]">يمكنك تعديل الطول أو العرض مباشرة في الجدول لإعادة احتساب مسطح الأسفلت والكشط تلقائياً:</div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-right text-xs border border-[var(--border-color)]">
+                <thead class="bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                  <tr>
+                    <th class="p-2.5">المقطع</th>
+                    <th class="p-2.5">الجهد</th>
+                    <th class="p-2.5">نوع السطح</th>
+                    <th class="p-2.5">الطول (م)</th>
+                    <th class="p-2.5">العرض (م)</th>
+                    <th class="p-2.5">العمق (م)</th>
+                    <th class="p-2.5">أسفلت (م²)</th>
+                    <th class="p-2.5">كشط (م²)</th>
+                    <th class="p-2.5">بردورة (م)</th>
+                    <th class="p-2.5">السماحية</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border-color)]">
+                  ${DRAWING_ROWS.map((r, i) => `
+                    <tr>
+                      <td class="p-2.5 font-mono font-bold">${r.seg}</td>
+                      <td class="p-2.5"><span class="px-2 py-0.5 rounded font-mono font-bold ${r.voltage==='MV'?'bg-amber-500/15 text-amber-600':'bg-cyan-500/15 text-cyan-600'}">${r.voltage}</span></td>
+                      <td class="p-2.5">${r.surface}</td>
+                      <td class="p-2.5"><input type="number" step="0.5" value="${r.length}" onchange="updateDrawingCell(${i},'length',this.value)" class="w-20 px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-subtle)] font-mono" /></td>
+                      <td class="p-2.5"><input type="number" step="0.05" value="${r.width}" onchange="updateDrawingCell(${i},'width',this.value)" class="w-16 px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-subtle)] font-mono" /></td>
+                      <td class="p-2.5 font-mono">${r.depth.toFixed(2)}</td>
+                      <td class="p-2.5 font-mono font-bold text-indigo-600">${r.asphaltM2.toFixed(1)}</td>
+                      <td class="p-2.5 font-mono">${r.millingM2.toFixed(1)}</td>
+                      <td class="p-2.5 font-mono">${r.curbM.toFixed(1)}</td>
+                      <td class="p-2.5 font-mono text-emerald-600">${r.tolerance}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      } else {
+        sub.innerHTML = `
+          <div class="space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div class="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]">
+                <div class="text-[var(--text-muted)] mb-1">1. قراءة UDS الرسمية</div>
+                <div class="text-lg font-extrabold font-mono">245.0 م.ط كابل</div>
+                <div class="text-[11px] text-emerald-600 mt-1">مطابق لصرف المستودع</div>
+              </div>
+              <div class="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]">
+                <div class="text-[var(--text-muted)] mb-1">2. حصر مخطط As-Built</div>
+                <div class="text-lg font-extrabold font-mono">245.0 م.ط حفر</div>
+                <div class="text-[11px] text-emerald-600 mt-1">ضمن سماحية ±0.5م</div>
+              </div>
+              <div class="p-4 rounded-xl border border-amber-400/50 bg-amber-500/10">
+                <div class="text-[var(--text-muted)] mb-1">3. رصد المنفذ في الموقع</div>
+                <div class="text-lg font-extrabold font-mono text-amber-700 dark:text-amber-300">104.4 م² أسفلت</div>
+                <div class="text-[11px] text-amber-700 dark:text-amber-300 mt-1">فارق +33.8% عن التصميم</div>
+              </div>
+            </div>
+            <div class="flex justify-end">
+              <button onclick="showToast('تم اعتماد المطابقة الثلاثية وترحيل الكميات للمقايسة','success');state.wizardStep=3;renderScreen()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                اعتماد القراءة الذكية والانتقال للمقايسة ✓
+              </button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function updateDrawingCell(idx, field, val) {
+      const num = parseFloat(val) || 0;
+      DRAWING_ROWS[idx][field] = num;
+      if (DRAWING_ROWS[idx].surface.includes('أسفلت')) {
+        DRAWING_ROWS[idx].asphaltM2 = DRAWING_ROWS[idx].length * DRAWING_ROWS[idx].width;
+        DRAWING_ROWS[idx].millingM2 = DRAWING_ROWS[idx].asphaltM2;
+      }
+      renderScreen();
+    }
+
+    function renderWizardStep3(container, o) {
+      const totalApproved = BOQ_ROWS.reduce((s, r) => s + r.approved * r.rate, 0);
+      const totalTakeoff = BOQ_ROWS.reduce((s, r) => s + r.takeoff * r.rate, 0);
+      const diffPct = totalTakeoff ? (((totalApproved - totalTakeoff) / totalTakeoff) * 100) : 0;
+
+      container.innerHTML = `
+        <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-color)] pb-3">
+            <div class="flex gap-2">
+              <button onclick="state.wizardSubTabStep3='takeoff';renderScreen()" class="px-4 py-2 rounded-xl text-xs font-bold ${state.wizardSubTabStep3==='takeoff'?'bg-indigo-600 text-white':'bg-[var(--bg-subtle)]'}">جدول الحصر النهائي</button>
+              <button onclick="state.wizardSubTabStep3='estimate';renderScreen()" class="px-4 py-2 rounded-xl text-xs font-bold ${state.wizardSubTabStep3==='estimate'?'bg-indigo-600 text-white':'bg-[var(--bg-subtle)]'}">مسودة المقايسة والتسعير الرباعي</button>
+            </div>
+            <div class="flex items-center gap-3 text-xs">
+              <span>إجمالي المقاول المعتمد: <strong class="font-mono text-indigo-600 text-sm">${fmtSAR(totalApproved)}</strong></span>
+              ${o.variancePct > 30 ? `
+                <button onclick="openTechReportModal()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold flex items-center gap-1.5">
+                  <i data-lucide="file-warning" class="w-3.5 h-3.5"></i>
+                  تقرير التجاوز الفني (&gt;30%)
+                </button>
+              ` : ''}
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-right text-xs border border-[var(--border-color)]">
+              <thead class="bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                <tr>
+                  <th class="p-3">كود البند</th>
+                  <th class="p-3">وصف البند</th>
+                  <th class="p-3">الوحدة</th>
+                  <th class="p-3">حصر المخطط</th>
+                  <th class="p-3">منفذ الموقع</th>
+                  <th class="p-3">مقترح النظام</th>
+                  <th class="p-3">المعتمد النهائي</th>
+                  <th class="p-3">سعر الوحدة</th>
+                  <th class="p-3">الإجمالي</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border-color)]">
+                ${BOQ_ROWS.map((r, i) => `
+                  <tr>
+                    <td class="p-3 font-mono font-bold text-indigo-600">${r.item}</td>
+                    <td class="p-3 font-semibold">${r.desc}</td>
+                    <td class="p-3">${r.unit}</td>
+                    <td class="p-3 font-mono">${r.takeoff}</td>
+                    <td class="p-3 font-mono">${r.site}</td>
+                    <td class="p-3 font-mono text-cyan-600 font-bold">${r.suggested}</td>
+                    <td class="p-3">
+                      <input type="number" step="0.1" value="${r.approved}" onchange="BOQ_ROWS[${i}].approved=parseFloat(this.value)||0;renderScreen()" class="w-20 px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--bg-subtle)] font-mono font-bold" />
+                    </td>
+                    <td class="p-3 font-mono">${r.rate}</td>
+                    <td class="p-3 font-mono font-extrabold">${fmtSAR(r.approved * r.rate)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="text-[11px] text-[var(--text-muted)] flex justify-between">
+            <span>الفارق التراكمي عن الحصر الأولي: <strong class="${diffPct>30?'text-rose-600':'text-emerald-600'} font-mono">${diffPct.toFixed(1)}%</strong></span>
+            <span>التسعير مطابق لجدول Schedule C عقد ${o.contractYear} (${o.contract})</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWizardStep4(container, o) {
+      const checks = [
+        { title: 'فحص حقل «المنفذ» في جميع البنود', ok: !o.missingExecuted, msg: o.missingExecuted ? 'يوجد بند بدون كمية منفذة' : 'جميع البنود مكتملة الكميات' },
+        { title: 'فحص ختم AL MAYAL المعتمد لعقد 2026', ok: o.alMayalStamp, msg: o.alMayalStamp ? 'الختم متوفر ومقروء في التذييل' : 'تحذير: الختم مفقود' },
+        { title: 'فحص حالة الإجراء (REJECT vs Rejected)', ok: o.rejectMode === 'OK', msg: o.rejectMode === 'OK' ? 'لا يوجد REJECT مانع للتصدير' : 'تنبيه: حالة REJECT نشطة' },
+        { title: 'فحص تاريخ «تم إعداد المقايسة» وربط 211 / 155', ok: !!o.prepDate211, msg: `مربوط بتاريخ ${o.prepDate211}` }
+      ];
+      const procedures = ['GIS 222', 'إجراء 211', 'رفع مرفق', 'إجراء 155'];
+
+      container.innerHTML = `
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <!-- 4 Automated Safeguards -->
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+            <h3 class="font-extrabold text-sm flex items-center gap-2"><i data-lucide="shield-alert" class="w-4 h-4 text-indigo-500"></i> فحوصات الحماية الأربعة قبل بوابة 155</h3>
+            <div class="space-y-2.5">
+              ${checks.map(c => `
+                <div class="p-3 rounded-xl border ${c.ok ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-rose-500/40 bg-rose-500/10'} flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <div class="font-bold">${c.title}</div>
+                    <div class="text-[11px] text-[var(--text-muted)]">${c.msg}</div>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-lg font-bold ${c.ok ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}">${c.ok ? 'ناجح ✓' : 'تنبيه !'}</span>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="pt-2">
+              <div class="text-xs font-bold mb-2">الإجراءات الأربعة المطلوبة لبوابة 155:</div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                ${procedures.map(p => `<div class="p-2.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-color)] text-center text-xs font-bold text-emerald-600">✓ ${p}</div>`).join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- Pre-155 Checklist & Export -->
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4 flex flex-col justify-between">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="font-extrabold text-sm">قائمة التحقق والتصدير المعتمد (23 مستنداً)</h3>
+                <span class="text-xs font-mono font-bold text-indigo-600">${state.checklist155Done.length}/5 مجموعات</span>
+              </div>
+              <div class="space-y-2 text-xs">
+                ${['مستندات الهوية وأمر العمل (5 ملفات)', 'مخططات As-Built وجدول الحصر (4 ملفات)', 'موازنة المواد وصرف المستودع (5 ملفات)', 'صور الموقع وتصاريح بلدي (6 ملفات)', 'المقايسة النهائية والتقرير الفني (3 ملفات)'].map((lbl, idx) => {
+                  const checked = state.checklist155Done.includes(idx);
+                  return `
+                    <label class="flex items-center justify-between p-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] cursor-pointer">
+                      <span class="font-semibold">${lbl}</span>
+                      <input type="checkbox" ${checked?'checked':''} onchange="toggle155Check(${idx})" class="w-4 h-4 accent-emerald-600" />
+                    </label>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="pt-3 border-t border-[var(--border-color)] space-y-2">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button onclick="openExportPreviewModal('pdf')" class="px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5">
+                  <i data-lucide="file-text" class="w-4 h-4"></i> تصدير PDF مدمج
+                </button>
+                <button onclick="showToast('تم تجهيز ملف Excel BOQ المعتمد بنجاح','success')" class="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5">
+                  <i data-lucide="sheet" class="w-4 h-4"></i> تصدير Excel BOQ
+                </button>
+                <button onclick="showToast('تم حفظ تقرير التدقيق النهائي','info')" class="px-3 py-2.5 rounded-xl border border-[var(--border-color)] hover:bg-[var(--bg-subtle)] text-xs font-bold flex items-center justify-center gap-1.5">
+                  <i data-lucide="clipboard-check" class="w-4 h-4"></i> تقرير التدقيق
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function toggle155Check(idx) {
+      if (state.checklist155Done.includes(idx)) state.checklist155Done = state.checklist155Done.filter(i => i !== idx);
+      else state.checklist155Done.push(idx);
+      renderScreen();
+    }
+
+    function toggleEmergencyMode(val) {
+      getActiveOrder().isEmergency = val;
+      showToast(val ? 'تم تفعيل مسار الطوارئ MC-' : 'تم إلغاء مسار الطوارئ', 'info');
+      renderScreen();
+    }
+
+    function toggleAll5mRule() {
+      MATERIALS_ROWS[1].exclude5m = !MATERIALS_ROWS[1].exclude5m;
+      showToast(MATERIALS_ROWS[1].exclude5m ? 'تم استبعاد 5م لكابل العداد تلقائياً' : 'تم إلغاء استبعاد 5م', 'info');
+      renderScreen();
+    }
+
+    function simulatePackageDrop() {
+      const o = getActiveOrder();
+      o.completeness = 100;
+      showToast('تم مسح المجلد وتصنيف 7 ملفات وتعبئة موازنة المواد تلقائياً!', 'success');
+      renderScreen();
+    }
+
+    function toggleConflictDemo() {
+      const b = document.getElementById('conflict-banner');
+      document.getElementById('conflict-order-id').textContent = state.activeOrderId;
+      b.classList.toggle('hidden');
+    }
+
+    function resolveConflict(choice) {
+      document.getElementById('conflict-banner').classList.add('hidden');
+      showToast(choice === 'local' ? 'تم اعتماد نسختك المحلية ورفعها للخادم' : 'تم استرجاع النسخة الأحدث من الخادم', 'success');
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 4: ما بعد «مرفق» والتحصيل
+    // -------------------------------------------------------------------------
+    function renderBillingScreen(root) {
+      const o = getActiveOrder();
+      root.innerHTML = `
+        <div class="fade-in space-y-6">
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 class="font-extrabold text-base">مسار ما بعد «مرفق» والتحصيل (9 محطات)</h2>
+                <p class="text-xs text-[var(--text-muted)]">تتبع فوري لحالة الأمر <span class="font-mono font-bold text-indigo-600">${o.id}</span> مع تنبيهات التأخير (60 يوم / +30 يوم)</p>
+              </div>
+              <div class="flex items-center gap-2">
+                ${o.delayDays > 60 ? `<span class="px-3 py-1 rounded-full bg-rose-500/15 text-rose-600 text-xs font-extrabold">تأخير حرج: ${o.delayDays} يوم (&gt;60d)</span>` : o.delayDays > 30 ? `<span class="px-3 py-1 rounded-full bg-amber-500/15 text-amber-600 text-xs font-extrabold">تنبيه تأخير: ${o.delayDays} يوم (+30d)</span>` : `<span class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-600 text-xs font-extrabold">ضمن المهلة (${o.delayDays} يوم)</span>`}
+              </div>
+            </div>
+
+            <!-- 9-Step Horizontal Pipeline -->
+            <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2 pt-2">
+              ${BILLING_STEPS.map((step, i) => {
+                const idx = i + 1;
+                const done = idx < o.billingStage;
+                const active = idx === o.billingStage;
+                return `
+                  <button onclick="getActiveOrder().billingStage=${idx};renderScreen()" class="p-2.5 rounded-xl border text-center transition ${
+                    active ? 'border-indigo-600 bg-indigo-600 text-white shadow-md' :
+                    done ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' :
+                    'border-[var(--border-color)] bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                  }">
+                    <div class="text-[10px] font-mono mb-1">${idx}/9</div>
+                    <div class="text-[11px] font-bold leading-tight">${step}</div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5">
+              <h3 class="font-extrabold text-sm mb-3">التدفق النقدي المتوقع للمستخلصات (SAR)</h3>
+              <div class="h-64"><canvas id="billing-chart"></canvas></div>
+            </div>
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-3">
+              <h3 class="font-extrabold text-sm">سجل الأوامر حسب مرحلة التحصيل</h3>
+              <div class="space-y-2.5">
+                ${ORDERS.map(ord => `
+                  <div onclick="switchActiveOrder('${ord.id}')" class="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] hover:border-indigo-400 cursor-pointer flex items-center justify-between text-xs">
+                    <div>
+                      <span class="font-mono font-extrabold text-indigo-600">${ord.id}</span>
+                      <span class="mx-1.5 text-[var(--text-muted)]">•</span>
+                      <span class="font-bold">${BILLING_STEPS[ord.billingStage - 1]}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono font-bold">${fmtSAR(ord.contractorTotal)}</span>
+                      <span class="px-2 py-0.5 rounded text-[10px] font-bold ${ord.delayDays>60?'bg-rose-500/15 text-rose-600':ord.delayDays>30?'bg-amber-500/15 text-amber-600':'bg-emerald-500/15 text-emerald-600'}">${ord.delayDays}d</span>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const ctx = document.getElementById('billing-chart');
+      if (ctx && window.Chart) {
+        const isDark = state.theme === 'dark';
+        const c = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels: ['أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'],
+            datasets: [{
+              label: 'قيمة المستخلصات المحصلة (ألف ر.س)',
+              data: [310, 420, 385, 510, 529],
+              borderColor: '#10b981',
+              backgroundColor: 'rgba(16,185,129,0.15)',
+              fill: true,
+              tension: 0.35
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { labels: { color: isDark ? '#cbd5e1' : '#334155', font: { family: 'Cairo' } } } },
+            scales: {
+              x: { ticks: { color: isDark ? '#94a3b8' : '#475569', font: { family: 'Cairo' } } },
+              y: { ticks: { color: isDark ? '#94a3b8' : '#475569' } }
+            }
+          }
+        });
+        activeCharts.push(c);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 5: العقود وقوائم الأسعار والتحويل
+    // -------------------------------------------------------------------------
+    function renderContractsScreen(root) {
+      const tabs = [
+        { id: 'compare', label: 'مقارنة العقدين (2021 vs 2026)' },
+        { id: 'schedule', label: 'جدول الأسعار Schedule C (918 بند)' },
+        { id: 'crosswalk', label: 'خريطة التحويل 2021→2026' },
+        { id: 'mapping', label: 'ربط المواد بالبنود' }
+      ];
+
+      root.innerHTML = `
+        <div class="fade-in space-y-5">
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-4 flex flex-wrap gap-2">
+            ${tabs.map(t => `
+              <button onclick="state.contractsTab='${t.id}';renderScreen()" class="px-4 py-2 rounded-xl text-xs font-bold transition ${
+                state.contractsTab===t.id ? 'bg-indigo-600 text-white' : 'bg-[var(--bg-subtle)] hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }">${t.label}</button>
+            `).join('')}
+          </div>
+          <div id="contracts-body" class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5"></div>
+        </div>
+      `;
+
+      const body = document.getElementById('contracts-body');
+      if (state.contractsTab === 'compare') {
+        body.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
+            <div class="p-5 rounded-2xl border border-cyan-500/40 bg-cyan-500/5 space-y-2">
+              <div class="font-extrabold text-base text-cyan-700 dark:text-cyan-300">عقد 2021 — 4400014765</div>
+              <p class="text-[var(--text-muted)]">المرجع الأساسي لأوامر الشبكات القائمة والعدادات السابقة مع دليل 90 صفحة.</p>
+              <ul class="space-y-1 pt-2">
+                <li>• عملة التسعير: ريال سعودي (Schedule C الكلاسيكي)</li>
+                <li>• متطلبات الختم: ختم المؤسسة التقليدي</li>
+                <li>• خريطة التحويل: يدعم التحويل الآلي إلى UDSMtrlMnl2026B</li>
+              </ul>
+            </div>
+            <div class="p-5 rounded-2xl border border-indigo-500/40 bg-indigo-500/5 space-y-2">
+              <div class="font-extrabold text-base text-indigo-700 dark:text-indigo-300">عقد 2026 / 2027 — 4400023690</div>
+              <p class="text-[var(--text-muted)]">العقد المحدث (918 بنداً) بضوابط فحص AL MAYAL وقواعد التداخل الحديثة.</p>
+              <ul class="space-y-1 pt-2">
+                <li>• عملة التسعير: ريال سعودي (ملحق أسعار 2026 الرسمي)</li>
+                <li>• متطلبات الختم: فحص إجباري لختم AL MAYAL</li>
+                <li>• قاعدة الطوارئ: تفعيل MC- والتقرير الفني التلقائي فوق 30%</li>
+              </ul>
+            </div>
+          </div>
+        `;
+      } else if (state.contractsTab === 'schedule') {
+        const q = state.scheduleSearch.trim().toLowerCase();
+        const items = SCHEDULE_C_ITEMS.filter(i => !q || i.code21.toLowerCase().includes(q) || i.code26.toLowerCase().includes(q) || i.desc.toLowerCase().includes(q));
+        body.innerHTML = `
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <input type="text" value="${state.scheduleSearch}" oninput="state.scheduleSearch=this.value;renderScreen()" placeholder="ابحث بكود البند أو الوصف في Schedule C..." class="w-full max-w-md px-3.5 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] text-xs" />
+              <span class="text-xs text-[var(--text-muted)]">عرض عينة من إجمالي 918 بنداً معتمداً</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-right text-xs border border-[var(--border-color)]">
+                <thead class="bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                  <tr><th class="p-3">كود 2021</th><th class="p-3">كود 2026</th><th class="p-3">التصنيف</th><th class="p-3">الوصف</th><th class="p-3">الوحدة</th><th class="p-3">سعر 2021</th><th class="p-3">سعر 2026</th></tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border-color)]">
+                  ${items.map(i => `
+                    <tr>
+                      <td class="p-3 font-mono">${i.code21}</td>
+                      <td class="p-3 font-mono font-bold text-indigo-600">${i.code26}</td>
+                      <td class="p-3">${i.cat}</td>
+                      <td class="p-3 font-semibold">${i.desc}</td>
+                      <td class="p-3">${i.unit}</td>
+                      <td class="p-3 font-mono">${i.price21} ر.س</td>
+                      <td class="p-3 font-mono font-bold text-emerald-600">${i.price26} ر.س</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      } else if (state.contractsTab === 'crosswalk') {
+        const selected = SCHEDULE_C_ITEMS.find(i => i.code21 === state.crosswalkCode) || SCHEDULE_C_ITEMS[0];
+        const total21 = selected.price21 * state.crosswalkQty;
+        const total26 = selected.price26 * state.crosswalkQty;
+        body.innerHTML = `
+          <div class="space-y-4 text-xs">
+            <h3 class="font-extrabold text-sm">حاسبة التحويل الفورية (2021 → UDSMtrlMnl2026B)</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-[var(--text-muted)] mb-1">بند عقد 2021</label>
+                <select onchange="state.crosswalkCode=this.value;renderScreen()" class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] font-bold">
+                  ${SCHEDULE_C_ITEMS.map(i => `<option value="${i.code21}" ${i.code21===state.crosswalkCode?'selected':''}>${i.code21} — ${i.desc}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[var(--text-muted)] mb-1">الكمية (${selected.unit})</label>
+                <input type="number" value="${state.crosswalkQty}" onchange="state.crosswalkQty=parseFloat(this.value)||0;renderScreen()" class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] font-mono font-bold" />
+              </div>
+              <div class="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30">
+                <div class="text-[var(--text-muted)]">المقابل في عقد 2026</div>
+                <div class="font-mono font-extrabold text-indigo-600 text-sm mt-0.5">${selected.code26}</div>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+              <div class="p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-color)]">
+                <div class="text-[var(--text-muted)]">الإجمالي بعقد 2021</div>
+                <div class="text-lg font-extrabold font-mono">${fmtSAR(total21)}</div>
+              </div>
+              <div class="p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-color)]">
+                <div class="text-[var(--text-muted)]">الإجمالي بعقد 2026</div>
+                <div class="text-lg font-extrabold font-mono text-emerald-600">${fmtSAR(total26)}</div>
+              </div>
+              <div class="p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-color)]">
+                <div class="text-[var(--text-muted)]">فارق التحديث</div>
+                <div class="text-lg font-extrabold font-mono text-indigo-600">+${fmtSAR(total26 - total21)}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div class="space-y-3 text-xs">
+            <h3 class="font-extrabold text-sm">كتالوج ربط المواد بالبنود التجميعية (Auto Material-to-BOQ)</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${MATERIALS_ROWS.map(m => `
+                <div class="p-3.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] flex items-center justify-between">
+                  <div>
+                    <div class="font-bold">${m.desc}</div>
+                    <div class="font-mono text-[11px] text-[var(--text-muted)]">كود المادة: ${m.code}</div>
+                  </div>
+                  <span class="px-3 py-1 rounded-lg bg-indigo-600 text-white font-mono font-bold">← ${m.boqCode}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 6: الذكاء الاصطناعي والتدقيق
+    // -------------------------------------------------------------------------
+    function renderAIScreen(root) {
+      root.innerHTML = `
+        <div class="fade-in space-y-5">
+          <div class="bg-gradient-to-l from-indigo-600 to-cyan-600 text-white rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="font-extrabold text-lg flex items-center gap-2"><i data-lucide="sparkles" class="w-5 h-5"></i> مساعد التدقيق والذكاء الاصطناعي (AI Copilot)</h2>
+              <p class="text-xs text-indigo-100 mt-1">يكتشف الشذوذ الهندسي وتجاوزات الـ 30% وقاعدة الـ 5 أمتار قبل الرفع على مرفق.</p>
+            </div>
+            <button onclick="showToast('تم تشغيل فحص الذكاء الاصطناعي الشامل على جميع الأوامر','success')" class="px-4 py-2 rounded-xl bg-white text-indigo-700 text-xs font-extrabold shadow-sm">إعادة فحص جميع الأوامر</button>
+          </div>
+
+          <div class="space-y-3">
+            ${AI_SUGGESTIONS.map((s, idx) => `
+              <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="space-y-1.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-600 font-mono text-xs font-bold">أمر ${s.order}</span>
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 text-xs font-bold">ثقة ${s.confidence}%</span>
+                    <span class="px-2 py-0.5 rounded text-xs font-bold ${s.status==='confirmed'?'bg-emerald-600 text-white':'bg-amber-500/15 text-amber-600'}">${s.status==='confirmed'?'تم التأكيد':'بانتظار التأكيد'}</span>
+                  </div>
+                  <div class="font-extrabold text-sm">${s.title}</div>
+                  <p class="text-xs text-[var(--text-muted)]">${s.detail}</p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button onclick="AI_SUGGESTIONS[${idx}].status='confirmed';showToast('تم تأكيد قراءة الذكاء الاصطناعي','success');renderScreen()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">تأكيد القراءة ✓</button>
+                  <button onclick="resumeInWizard('${s.order}', 2)" class="px-3.5 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold hover:bg-[var(--bg-subtle)]">تعديل في المعالج</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 7: مكتبة الأدلة والشروحات
+    // -------------------------------------------------------------------------
+    function renderLibraryScreen(root) {
+      root.innerHTML = `
+        <div class="fade-in grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          ${LIBRARY_DOCS.map(doc => `
+            <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-indigo-400 transition">
+              <div class="space-y-2">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="px-2.5 py-0.5 rounded-lg bg-indigo-500/10 text-indigo-600 font-mono font-bold">#${doc.order} • ${doc.type}</span>
+                  <span class="text-[var(--text-muted)]">${doc.pages}</span>
+                </div>
+                <h3 class="font-extrabold text-sm leading-snug">${doc.title}</h3>
+                <p class="text-xs text-[var(--text-muted)] leading-relaxed">${doc.desc}</p>
+              </div>
+              <div class="flex items-center justify-between pt-3 border-t border-[var(--border-color)] text-xs">
+                <span class="font-semibold text-cyan-600">${doc.contract}</span>
+                <button onclick="openLibraryModal('${doc.id}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">معاينة المحتوى</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 8: الإعدادات والصلاحيات
+    // -------------------------------------------------------------------------
+    function renderSettingsScreen(root) {
+      root.innerHTML = `
+        <div class="fade-in grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- General & Stamps -->
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+            <h2 class="font-extrabold text-base">الإعدادات العامة والأختام المعتمدة</h2>
+            <div class="space-y-3 text-xs">
+              <div class="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-color)]">
+                <div>
+                  <div class="font-bold">المظهر الافتراضي (Light / Dark)</div>
+                  <div class="text-[var(--text-muted)]">يُحفظ تلقائياً في متصفحك</div>
+                </div>
+                <button onclick="toggleTheme()" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 text-white font-bold">${state.theme==='dark'?'الوضع الليلي':'الوضع النهاري'}</button>
+              </div>
+              <div class="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-color)]">
+                <span class="font-bold">المنطقة الزمنية المعتمدة</span>
+                <span class="font-mono font-bold text-indigo-600">Asia/Riyadh (UTC+3)</span>
+              </div>
+              <div class="p-4 rounded-xl border border-indigo-500/30 bg-indigo-500/5 space-y-2">
+                <div class="font-extrabold text-indigo-700 dark:text-indigo-300">صندوق التوقيع والختم المعتمد في PDF:</div>
+                <div class="grid grid-cols-3 gap-2 text-center bg-white dark:bg-slate-900 p-3 rounded-xl border border-[var(--border-color)]">
+                  <div class="border-l border-[var(--border-color)] pl-2">
+                    <div class="text-[10px] text-[var(--text-muted)]">اسم المقاول وختمه</div>
+                    <div class="font-bold mt-1">مؤسسة السهلي للتجارة والمقاولات</div>
+                  </div>
+                  <div class="border-l border-[var(--border-color)] pl-2">
+                    <div class="text-[10px] text-[var(--text-muted)]">اسم الاستشاري</div>
+                    <div class="font-bold mt-1">PDC - عصف</div>
+                  </div>
+                  <div>
+                    <div class="text-[10px] text-[var(--text-muted)]">ختم الاستشاري</div>
+                    <div class="font-bold mt-1 text-emerald-600">جاهز للاعتماد</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Role-Based Access Matrix -->
+          <div class="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-5 space-y-4">
+            <h2 class="font-extrabold text-base">مصفوفة الصلاحيات (RBAC)</h2>
+            <div class="overflow-x-auto">
+              <table class="w-full text-right text-xs border border-[var(--border-color)]">
+                <thead class="bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                  <tr><th class="p-2.5">الدور الوظيفي</th><th class="p-2.5 text-center">إعداد المقايسة</th><th class="p-2.5 text-center">اعتماد 155</th><th class="p-2.5 text-center">إدارة العقود</th><th class="p-2.5 text-center">التحصيل</th></tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border-color)]">
+                  ${Object.entries(state.roleMatrix).map(([role, perms]) => `
+                    <tr>
+                      <td class="p-2.5 font-bold">${role}</td>
+                      ${['wizard','approve155','contracts','billing'].map(k => `
+                        <td class="p-2.5 text-center">
+                          <input type="checkbox" ${perms[k]?'checked':''} onchange="state.roleMatrix['${role}']['${k}']=this.checked;showToast('تم تحديث صلاحية ${role}','info')" class="w-4 h-4 accent-indigo-600" />
+                        </td>
+                      `).join('')}
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 6. MODALS, DRAWERS & TOASTS
+    // =========================================================================
+    function openOrderDrawer(orderId) {
+      const o = ORDERS.find(x => x.id === orderId);
+      if (!o) return;
+      document.getElementById('drawer-order-title').textContent = `أمر عمل ${o.id} — ${o.typeLabel}`;
+      document.getElementById('drawer-order-body').innerHTML = `
+        <div class="grid grid-cols-2 gap-3 text-xs">
+          <div class="p-3 rounded-xl bg-[var(--bg-subtle)]"><div class="text-[var(--text-muted)]">رقم العقد</div><div class="font-mono font-bold mt-0.5">${o.contract} (${o.contractYear})</div></div>
+          <div class="p-3 rounded-xl bg-[var(--bg-subtle)]"><div class="text-[var(--text-muted)]">الموقع</div><div class="font-bold mt-0.5">${o.district}</div></div>
+          <div class="p-3 rounded-xl bg-[var(--bg-subtle)]"><div class="text-[var(--text-muted)]">إجمالي المقاول</div><div class="font-mono font-bold text-indigo-600 mt-0.5">${fmtSAR(o.contractorTotal)}</div></div>
+          <div class="p-3 rounded-xl bg-[var(--bg-subtle)]"><div class="text-[var(--text-muted)]">إجمالي الاستشاري</div><div class="font-mono font-bold mt-0.5">${fmtSAR(o.consultantTotal)}</div></div>
+        </div>
+        <div class="p-3.5 rounded-xl border border-[var(--border-color)] text-xs space-y-1">
+          <div class="font-bold">ملخص الملاحظات الذكية:</div>
+          <p class="text-[var(--text-muted)] leading-relaxed">${o.summaryNote}</p>
+        </div>
+      `;
+      document.getElementById('drawer-open-wizard-btn').onclick = () => { closeOrderDrawer(); resumeInWizard(o.id, o.stageStep); };
+      document.getElementById('order-drawer-backdrop').classList.remove('hidden');
+      document.getElementById('order-drawer').classList.remove('-translate-x-full');
+    }
+
+    function closeOrderDrawer() {
+      document.getElementById('order-drawer-backdrop').classList.add('hidden');
+      document.getElementById('order-drawer').classList.add('-translate-x-full');
+    }
+
+    function toggleNotificationsDrawer(open) {
+      const bd = document.getElementById('notif-backdrop');
+      const dr = document.getElementById('notif-drawer');
+      if (open) {
+        document.getElementById('notif-list').innerHTML = AI_SUGGESTIONS.map(s => `
+          <div class="p-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] text-xs space-y-1">
+            <div class="font-bold text-indigo-600">أمر ${s.order} • ثقة ${s.confidence}%</div>
+            <div class="font-bold">${s.title}</div>
+            <div class="text-[var(--text-muted)]">${s.detail}</div>
+          </div>
+        `).join('');
+        bd.classList.remove('hidden');
+        dr.classList.remove('-translate-x-full');
+      } else {
+        bd.classList.add('hidden');
+        dr.classList.add('-translate-x-full');
+      }
+    }
+
+    function openModal(title, bodyHtml, footerHtml) {
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').innerHTML = bodyHtml;
+      document.getElementById('modal-footer').innerHTML = footerHtml || `<button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">إغلاق</button>`;
+      const mb = document.getElementById('modal-backdrop');
+      mb.classList.remove('hidden');
+      mb.classList.add('flex');
+      lucide.createIcons();
+    }
+
+    function closeModal() {
+      const mb = document.getElementById('modal-backdrop');
+      mb.classList.add('hidden');
+      mb.classList.remove('flex');
+    }
+
+    function openSearchModal() {
+      openModal(
+        'البحث الشامل في MI PRO',
+        `
+          <input type="text" id="global-search-input" oninput="filterGlobalSearch(this.value)" placeholder="اكتب رقم أمر، كود بند، أو دليل..." class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] text-xs" />
+          <div id="global-search-results" class="space-y-2 max-h-64 overflow-y-auto"></div>
+        `,
+        `<button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold">إغلاق</button>`
+      );
+      filterGlobalSearch('');
+    }
+
+    function filterGlobalSearch(q) {
+      const term = q.trim().toLowerCase();
+      const box = document.getElementById('global-search-results');
+      const matches = ORDERS.filter(o => !term || o.id.includes(term) || o.district.toLowerCase().includes(term) || o.typeLabel.toLowerCase().includes(term));
+      box.innerHTML = matches.map(o => `
+        <button onclick="closeModal();resumeInWizard('${o.id}',${o.stageStep})" class="w-full text-right p-3 rounded-xl border border-[var(--border-color)] hover:border-indigo-400 flex items-center justify-between text-xs">
+          <span><strong class="font-mono text-indigo-600">${o.id}</strong> — ${o.typeLabel} (${o.district})</span>
+          <span class="text-[var(--text-muted)]">فتح ←</span>
+        </button>
+      `).join('') || '<div class="text-center text-xs text-[var(--text-muted)] py-4">لا توجد نتائج مطابقة</div>';
+    }
+
+    function openNewOrderModal() {
+      openModal(
+        'إضافة أمر عمل جديد (المفتاح الثلاثي)',
+        `
+          <div class="space-y-3 text-xs">
+            <div>
+              <label class="block text-[var(--text-muted)] mb-1">رقم أمر العمل</label>
+              <input id="new-ord-id" type="text" placeholder="مثال: 262045110" class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] font-mono" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[var(--text-muted)] mb-1">نوع الأمر</label>
+                <select id="new-ord-type" class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]">
+                  <option value="802">802 — شبكات وحفريات</option>
+                  <option value="801">801 — تركيب عدادات</option>
+                  <option value="430">430 — جهد متوسط</option>
+                  <option value="490">490 — طوارئ MC-</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[var(--text-muted)] mb-1">العقد الموحد</label>
+                <select id="new-ord-contract" class="w-full px-3 py-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]">
+                  <option value="4400023690">2026 — 4400023690</option>
+                  <option value="4400014765">2021 — 4400014765</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        `,
+        `
+          <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold">إلغاء</button>
+          <button onclick="createNewOrder()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">إنشاء وفتح المعالج</button>
+        `
+      );
+    }
+
+    function createNewOrder() {
+      const id = (document.getElementById('new-ord-id').value || '').trim();
+      const type = document.getElementById('new-ord-type').value;
+      const contract = document.getElementById('new-ord-contract').value;
+      if (!id) { showToast('يرجى إدخال رقم أمر العمل', 'error'); return; }
+      if (ORDERS.some(o => o.id === id)) { showToast('تنبيه: هذا الأمر مسجل مسبقاً في النظام!', 'error'); return; }
+      ORDERS.unshift({
+        id, type, typeLabel: `أمر عمل (${type})`, contract,
+        contractYear: contract === '4400023690' ? '2026' : '2021',
+        district: 'جدة — جديد', status: 'جديد — بانتظار الحزمة', stageStep: 1, completeness: 15,
+        contractorTotal: 0, consultantTotal: 0, variancePct: 0, needsDecision: true,
+        isEmergency: type === '490', delayDays: 1, billingStage: 1, alMayalStamp: true,
+        missingExecuted: false, rejectMode: 'OK', prepDate211: '2026-12-10',
+        summaryNote: 'أمر عمل جديد؛ اسحب المرفقات لتصنيفها تلقائياً.'
+      });
+      closeModal();
+      resumeInWizard(id, 1);
+      showToast(`تم إنشاء الأمر ${id} بنجاح`, 'success');
+    }
+
+    function openTechReportModal() {
+      const o = getActiveOrder();
+      openModal(
+        `التقرير الفني المبرر للتجاوز (>30%) — أمر ${o.id}`,
+        `
+          <div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs space-y-2">
+            <div class="font-extrabold text-rose-700 dark:text-rose-300">نسبة التجاوز المرصودة: ${o.variancePct}% (الحد المسموح 30%)</div>
+            <p class="leading-relaxed">تم توليد المسودة تلقائياً استناداً إلى قراءة مخطط As-Built وصور الموقع: أظهرت أعمال الحفر في المقطع M1-M2 تداخل شبكة مياه قائمة مما استلزم توسيع عرض الكشط والإسفلت إلى 0.65م.</p>
+          </div>
+        `,
+        `
+          <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold">إغلاق</button>
+          <button onclick="closeModal();showToast('تم اعتماد إرفاق التقرير الفني مع بوابة 155','success')" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">اعتماد وإرفاق التقرير</button>
+        `
+      );
+    }
+
+    function openExportPreviewModal(kind) {
+      const o = getActiveOrder();
+      openModal(
+        `معاينة حزمة التصدير المدمجة (${kind.toUpperCase()}) — ${o.id}`,
+        `
+          <div class="space-y-3 text-xs">
+            <div class="p-4 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] space-y-1.5">
+              <div class="font-extrabold">هيكل الملف الموحد المرتب:</div>
+              <div>1. نموذج المقايسة وحساب الكميات (${fmtSAR(o.contractorTotal)})</div>
+              <div>2. نموذج موازنة المواد (صافي المستودع + استبعاد 5م)</div>
+              <div>3. صندوق التوقيعات المعتمد: مؤسسة السهلي للتجارة والمقاولات + PDC - عصف</div>
+            </div>
+          </div>
+        `,
+        `
+          <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[var(--border-color)] text-xs font-bold">إغلاق</button>
+          <button onclick="closeModal();showToast('تم تصدير الملف الموحد بالختم المعتمد','success')" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">تنزيل الملف الآن</button>
+        `
+      );
+    }
+
+    function openLibraryModal(docId) {
+      const doc = LIBRARY_DOCS.find(d => d.id === docId);
+      if (!doc) return;
+      openModal(doc.title, `<p class="text-xs leading-relaxed">${doc.desc}</p><div class="p-3 rounded-xl bg-[var(--bg-subtle)] text-xs font-mono">التصنيف: ${doc.type} • النطاق: ${doc.contract} • الحجم: ${doc.pages}</div>`);
+    }
+
+    function showToast(msg, type = 'info') {
+      const c = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-rose-600 text-white',
+        info: 'bg-slate-900 dark:bg-indigo-600 text-white'
+      };
+      const el = document.createElement('div');
+      el.className = `px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 fade-in ${colors[type] || colors.info}`;
+      el.textContent = msg;
+      c.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openSearchModal();
+      }
+    });
+
+    // Boot
+    initTheme();
+    renderSidebar();
+    renderOrderSwitcher();
+    renderHeader();
+    renderScreen();
+  </script>
+</body>
+</html>

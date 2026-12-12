@@ -35,14 +35,14 @@ $gatesOf = static function (string $batch, string $next) use ($ab): array {
     }
     return $out;
 };
-$live = [4 => '6173404.77 / 739076.25', 16 => '700208.40 / 84025.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
+$live = [4 => '6173404.77 / 739076.25', 16 => '719749.40 / 85966.00', 46 => '5603.45 / 371.29', 74 => '2505189.26 / 298943.31',
     172 => '1151528.74 / 77084.86', 173 => '3347334.05 / 401680.08', 21772 => '2586.00 / 310.32'];
 
 // J1
 $steps34 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'34\'\) \{(.*?)\} elseif \(\$Batch -eq \'33\'\).*$/s', '$1', $ab);
-$check(str_contains($ab, "'31', '32', '33', '34')]") && substr_count($steps34, "file = '") === 1 && str_contains($steps34, "scripts\\recalc_all.php")
+$check(str_contains($ab, "'31', '32', '33', '34', '35', '36')]") && substr_count($steps34, "file = '") === 1 && str_contains($steps34, "scripts\\recalc_all.php")
     && !str_contains($steps34, 'migrations') && str_contains($ab, "if (\$Batch -eq '34') { \$state.steps_source = ")
-    && $gatesOf('34', '33') === $live && str_contains($ab, "if (\$Batch -eq '32' -or \$Batch -eq '33' -or \$Batch -eq '34') {")
+    && $gatesOf('34', '33') === $live && str_contains($ab, "if (\$Batch -eq '32' -or \$Batch -eq '33' -or \$Batch -eq '34' -or \$Batch -eq '35' -or \$Batch -eq '36') {")
     && substr_count($ab, '@@BATCH-34-BEGIN') === 3 && substr_count($ab, '@@BATCH-34-END') === 3 && str_contains($ab, 'batch34_measure_golden.md')
     && preg_match('/[^\x00-\x7F]/', implode('', array_filter(explode("\n", $ab), static fn(string $l): bool => str_contains($l, "'34'") || str_contains($l, 'BATCH-34')))) !== 1,
     'J1 apply_batch -Batch 34 = recalc_all only; money gates at the live values after batch 33, none expected to move; readiness recorded; its lines ASCII (PowerShell 5.1 reads the file as ANSI) (' . json_encode($gatesOf('34', '33')) . ')');
@@ -51,7 +51,7 @@ $check(str_contains($ab, "'31', '32', '33', '34')]") && substr_count($steps34, "
 $b31Steps = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'31\'\) \{(.*?)\} elseif \(\$Batch -eq \'30\'\).*$/s', '$1', $ab);
 $steps33 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'33\'\) \{(.*?)\} elseif \(\$Batch -eq \'32\'\).*$/s', '$1', $ab);
 $check(str_contains($ab, "'29', '30', '31'") && substr_count($b31Steps, "file = '") === 1 && $gatesOf('31', '30')[21772] === '0.00 / 0.00'
-    && substr_count($steps33, "file = '") === 1 && str_contains($steps33, "scripts\\recalc_all.php") && $gatesOf('33', '32') === $live,
+    && substr_count($steps33, "file = '") === 1 && str_contains($steps33, "scripts\\recalc_all.php") && $gatesOf('33', '32') === array_replace($live, [16 => '700208.40 / 84025.00']),
     'J2 B31-R-M3 (prefix, 31\'s steps / gates) and batch 33 (recalc_all, gates) unchanged with \'34\'');
 
 // J3 the readiness gate

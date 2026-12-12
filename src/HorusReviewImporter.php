@@ -350,7 +350,7 @@ final class HorusReviewImporter
                     'use_paver'       => $fields['use_paver'],
                     'tile_width'      => $fields['tile_width'],
                     'tile_type'       => $fields['tile_type'],
-                    'notes'           => Helpers::strSub($notes, 0, 300),
+                    'notes'           => Helpers::strSub(TrenchCalcEngine::stripPaverMark($notes), 0, 300), // batch 35: no legacy paver mark from a file
                 ],
                 'source'    => [
                     'source_ref'      => self::SOURCE_PREFIX . ":rev{$rev}:{$id}" . ($ready ? '' : self::NOT_READY_MARK),
@@ -485,7 +485,7 @@ final class HorusReviewImporter
                     continue;
                 }
                 if ($old === null) {
-                    $this->trench->addTrenchRow($orderId, $p['data'], $p['source'] + ['calc_excluded' => $defaultExcluded]);
+                    $this->trench->addTrenchRow($orderId, $p['data'], $p['source'] + ['calc_excluded' => $defaultExcluded], ['source' => 'reader']); // migration 090
                     $res[$p['tier'] === 'A' ? 'inserted_a' : 'inserted_b']++;
                     $calcChanged = $calcChanged || $defaultExcluded === 0;
                     continue;
@@ -511,7 +511,7 @@ final class HorusReviewImporter
                     $res['unchanged']++;
                     continue;
                 }
-                $this->trench->updateTrenchRow($orderId, (int)$old['id'], $p['data'], $p['source'] + ['calc_excluded' => $excluded]);
+                $this->trench->updateTrenchRow($orderId, (int)$old['id'], $p['data'], $p['source'] + ['calc_excluded' => $excluded], ['source' => 'reader']); // migration 090
                 $res['updated']++;
                 $calcChanged = $calcChanged || ($excluded !== (int)TrenchCalcEngine::isCalcExcluded($old)) || ($geomChanged && $excluded === 0);
             }

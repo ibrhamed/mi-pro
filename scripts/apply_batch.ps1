@@ -356,7 +356,7 @@
 # gate failed (the recalculation rolled back, see the report); 5 = every data step and gate passed, only the
 # before / after report failed (no restore needed); 6 = applied (exit 0 or 5) but live did not start again; 7 = applied OK and live deliberately left STOPPED (its code lacks the batch - run Deploy-Live next); 1 = failure.
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26', '27', '27b', '28', '29', '30', '31', '32', '33', '34')]
+    [ValidateSet('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '24', '25', '26', '27', '27b', '28', '29', '30', '31', '32', '33', '34', '35', '36')]
     [string]$Batch,
     [ValidateSet('dryrun', 'apply')]
     [string]$Mode,
@@ -447,6 +447,12 @@ if ($Batch -eq '26') { $state.steps_source = 'Batch 26 steps (scripts\apply_batc
 if ($Batch -eq '27b') { $state.steps_source = 'Batch 27b steps (scripts\apply_batch.ps1, after batch 27): migration 084 (review M-3 of 22795da4: rule V-23 version 2 - the drawing table «تمديد» source (docs\drawing_symbols_guide_v2:55), blocks only from the order''s one active drawing, a V-23 decision older than v2 does not silence it; rules / rule_versions / decided_by only, no money), recalc_all (changed_orders = 0 expected; #46 stays 5,603.45 / 371.29, #16 700,208.40 / 84,025.00).' }
 # batch 27 (self-contained): its steps line
 if ($Batch -eq '27') { $state.steps_source = 'Batch 27 steps (scripts\apply_batch.ps1): migration 082 (the owner''s guide v2 p3 check 1, surface split: order #46 262027502 ONLY - the drawing table of doc #6 أسفلت 32 + صبة 3 = 35 = the marks, so the asphalt row stays 32 m and a CONC row 3 m is added (earth excavation + 301010308 + 306020009, no milling, no asphalt reinstatement); the engine re-syncs #46 (changed lines archived); rules V-60 / V-61 / S-14 registered; #46 5,292.80 / 338.56 -> 5,603.45 / 371.29; refuses a locked #46, another PDF or a table that is not 32 / 3 / 1), recalc_all (changed_orders = 0 expected; rules re-evaluated: V-60 on #173).' }
+# @@BATCH-36-BEGIN (steps source)
+if ($Batch -eq '36') { $state.steps_source = 'Batch 36 steps (scripts\apply_batch.ps1): no migration (coordinator 2026-12-11, option b): the employee chooses the marks sum or the table on a review surface; recalc_all only' }
+# @@BATCH-36-END
+# @@BATCH-35-BEGIN (steps source)
+if ($Batch -eq '35') { $state.steps_source = 'Batch 35 steps (scripts\apply_batch.ps1): migration 090 (coordinator 2026-12-11 after L-41, docs/design_b35_integration_spec_2026-12-11.md: wo_trench_rows.paver_source / paver_confirmed_by / paver_confirmed_at - schema + backfill: the old note mark -> user, the readers'' rows -> reader, owner_doc paver rows -> template, else NULL; notes / BOQ / totals untouched, its own gates), recalc_all (paver 306010003 on main / sub only with a sourced paver; measured on a private copy, docs/reports/batch35_measure.md: changed_orders = 0, no readiness move - the readiness gate; money 0).' }
+# @@BATCH-35-END
 # @@BATCH-34-BEGIN (steps source)
 if ($Batch -eq '34') { $state.steps_source = 'Batch 34 steps (scripts\apply_batch.ps1): no migration (coordinator 2026-12-11, docs/design_G5_G6_cable_count_2026-12-11_ultra-side.md + decisions 7-a): the scanned table reader (three extension cells), R-G5 / V-64 cable count, G6 per-surface table vs marks, sketch tile width = the trench width - a new sketch reading only; recalc_all (measured on a golden clone, docs/reports/batch34_measure_golden.md). Money gates #4 / #16 / #46 / #74 / #172 / #173 / #21772, scope gate on every other order (#172 status included), readiness gate: a move only as `$readyExpected34 names it (id, exact before -> after, measured; an empty placeholder until then = no move), listed' }
 # @@BATCH-34-END
@@ -658,6 +664,21 @@ try {
             @{ name = 'migration 081'; file = 'database\migrations\081_order4_submitted_statement.php'; args = @('--apply') },
             @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
         )
+    } elseif ($Batch -eq '36') {
+        # @@BATCH-36-BEGIN (steps): batch 36 = no migration; recalc_all only (no stored row is rewritten; a choice is the
+        # employee's own click afterwards). Money gates as batch 34, scope gate on every other order, no readiness move.
+        $steps = @(
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+        # @@BATCH-36-END
+    } elseif ($Batch -eq '35') {
+        # @@BATCH-35-BEGIN (steps): 090 (schema + paver source backfill; idempotent: state=already on a DB that ran it; takes
+        # the confirm - ApplyGuard) -> recalc_all (no order's money / status / readiness moves; the gates below)
+        $steps = @(
+            @{ name = 'migration 090'; file = 'database\migrations\090_trench_paver_source.php'; args = @('--apply', "--confirm=$confirmText") },
+            @{ name = 'recalc_all'; file = 'scripts\recalc_all.php'; args = $recalcArgs }
+        )
+        # @@BATCH-35-END
     } elseif ($Batch -eq '34') {
         # @@BATCH-34-BEGIN (steps): batch 34 = no migration; recalc_all only (no stored trench row is rewritten; money gates
         # #4 / #16 / #46 / #74 / #172 / #173 / #21772, scope gate on every other order, readiness gate with its listed moves)
@@ -926,8 +947,22 @@ try {
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
             @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
             @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' }) }
-        elseif ($Batch -eq '34') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-34 (money gates; the live totals after batch 33)
-            @{ id = 16; wo = '252113059'; totals = '700208.40 / 84025.00'; changedBy = ''; then = '' },
+        elseif ($Batch -eq '36') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-36 (money gates; the live totals after batch 34)
+            @{ id = 16; wo = '252113059'; totals = '719749.40 / 85966.00'; changedBy = ''; then = '' },
+            @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
+            @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
+            @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
+            @{ id = 21772; wo = '262003121'; totals = '2586.00 / 310.32'; changedBy = ''; then = '' }) }  # batch 36 moves no money
+        elseif ($Batch -eq '35') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-35 (money gates; the live totals after batch 33)
+            @{ id = 16; wo = '252113059'; totals = '719749.40 / 85966.00'; changedBy = ''; then = '' },   # 2026-12-12: the owner edited #16 by hand on live (audit_events 2336-2397: line re-counts, item edits, archived material rows; was 700208.40 / 84025.00 after batch 33) - owner-confirmed manual work, not the batch; the figures are the live ones at 03:11
+            @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
+            @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
+            @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
+            @{ id = 173; wo = '252107706'; totals = '3347334.05 / 401680.08'; changedBy = ''; then = '' },
+            @{ id = 21772; wo = '262003121'; totals = '2586.00 / 310.32'; changedBy = ''; then = '' }) }  # no money on any order (#4's main / sub paver rows = template; #74 / #173 protected unchanged)
+        elseif ($Batch -eq '34') { @(@{ id = 4; wo = '252042997'; totals = '6173404.77 / 739076.25'; changedBy = ''; then = '' },  # @@BATCH-34 (money gates; the live totals after batch 35 = the figures after batch 33 except #16)
+            @{ id = 16; wo = '252113059'; totals = '719749.40 / 85966.00'; changedBy = ''; then = '' },   # the owner's manual work on live (see batch 35); batch 34 moves no money
             @{ id = 46; wo = '262027502'; totals = '5603.45 / 371.29'; changedBy = ''; then = '' },
             @{ id = 74; wo = '252065378'; totals = '2505189.26 / 298943.31'; changedBy = ''; then = '' },
             @{ id = 172; wo = '262089911'; totals = '1151528.74 / 77084.86'; changedBy = ''; then = '' },
@@ -1058,13 +1093,15 @@ try {
         $gateMaxId = [long]$mx[0]
     }
     $readOthers = {
-        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '26') { '4' } elseif ($Batch -eq '27') { '46' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } elseif ($Batch -eq '33' -or $Batch -eq '34') { '172' } else { '0' })   # the order whose totals the money gate follows instead
+        $moneyGated = $(if ($Batch -eq '2' -or $Batch -eq '4') { '4' } elseif ($Batch -eq '3' -or $Batch -eq '7' -or $Batch -eq '8' -or $Batch -eq '18') { '74' } elseif ($Batch -eq '10') { '74, 173' } elseif ($Batch -eq '19') { '173' } elseif ($Batch -eq '26') { '4' } elseif ($Batch -eq '27') { '46' } elseif ($Batch -eq '20') { '22678' } elseif ($Batch -eq '22' -or $Batch -eq '24') { '0' } elseif ($Batch -eq '15') { '44, 47, 54, 56, 57, 58, 59, 63' } elseif ($Batch -eq '17') { '16, 44, 45, 46, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 22696' } elseif ($Batch -eq '36') { '172' } elseif ($Batch -eq '35' -or $Batch -eq '34') { '172' } elseif ($Batch -eq '33') { '172' } else { '0' })   # the order whose totals the money gate follows instead
         $newHeaderRows = $(if ($Batch -eq '15') { " AND NOT (id > $gateMaxId AND operational_stage = 'olap_header' AND contractor_total = 0 AND consultant_total = 0 AND wo_number IN ('262069331', '262076513', '262088399', '262091405'))" } else { '' })
         # batch 29: 085 moves #6 / #8 / #9 / #17 «ready» -> «review» (its own gate follows them); their totals stay gated here
         $statusGated = $(if ($Batch -eq '29') { '6, 8, 9, 17' } else { '0' })
         # @@BATCH-33 (review LOW): #172 is in the scope gate for its STATUS (the money gate reads totals only); its totals stay
         # with its money gate ('money-gate' above). Older batches keep «id <> 172».
-        $scopeIds = $(if ($Batch -eq '33' -or $Batch -eq '34') { '1 = 1' } else { 'id <> 172' })   # @@BATCH-34: as batch 33
+        $scopeIds = $(if ($Batch -eq '33') { '1 = 1' } else { 'id <> 172' })
+        if ($Batch -eq '35' -or $Batch -eq '34') { $scopeIds = '1 = 1' }   # @@BATCH-35 / 34: as 33 (#172's status in, its totals on the money gate)
+        if ($Batch -eq '36') { $scopeIds = '1 = 1' }   # @@BATCH-36: as 34 / 35
         $v = @(& "$mysqlBin\mysql.exe" @auth -N -B -e "SELECT id, IF(id IN ($statusGated), 'status-085', status), IF(id IN ($moneyGated), 'money-gate', contractor_total), IF(id IN ($moneyGated), 'money-gate', consultant_total) FROM work_orders WHERE $scopeIds$newHeaderRows ORDER BY id" $targetDb 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne '' })
         if ($LASTEXITCODE -ne 0 -or $v.Count -eq 0) { throw "Scope gate query failed: $($v -join ' ')" }
         return , $v
@@ -1096,6 +1133,9 @@ try {
             $b = $readyBefore[$id]
             $a = $(if ($after.ContainsKey($id)) { $after[$id].score } else { $b.score })
             if ($a -eq $b.score) { continue }
+            # @@BATCH-35: batch 35 moves no readiness (measured on a private copy, docs/reports/batch35_measure.md) - any move fails
+            if ($Batch -eq '35') { $bad += "#$id $($b.score)->$a (batch 35 moves no readiness)"; continue }
+            if ($Batch -eq '36') { $bad += "#$id $($b.score)->$a (batch 36 moves no readiness)"; continue }
             # @@BATCH-33: batch 33 moves no readiness (measured on a golden clone) - any move fails the gate, with ONE named
             # exception (coordinator decision 2026-12-11, option 1): #21772 262003121 exactly 64 -> 54 when D-18 «حدد نوع الشارع…»
             # is new on it. Its trench rows 680-682 were created on live at 15:05:36 by «نقل أطوال الكروكي» (audit 2322 / 2323),
@@ -1133,7 +1173,7 @@ try {
         }
         return @{ bad = $bad; plus10 = $plus10; plus14 = $plus14; other = $other; named = $named }
     }
-    if ($Batch -eq '32' -or $Batch -eq '33' -or $Batch -eq '34') {   # @@BATCH-33: batch 33 records readiness too (no order may move); @@BATCH-34 too (listed moves)
+    if ($Batch -eq '32' -or $Batch -eq '33' -or $Batch -eq '34' -or $Batch -eq '35' -or $Batch -eq '36') {   # @@BATCH-33 / 34 / 35: batches 33 and 35 record readiness too (no order may move; 34: its listed moves only)
         $readyBefore = & $readReady
         Write-Log "GATE readiness: $($readyBefore.Count) orders recorded before the steps ($(@($readyBefore.Values | Where-Object { $_.d02b }).Count) carry D-02B)"
     }
@@ -1234,7 +1274,9 @@ try {
     }
     if (-not $failedStep) {
         foreach ($mn in $moneyNeutral) { $state.notes += "- gate money #$($mn.id) ($($mn.wo)): as expected after every step, ends at $($mn.totals) (OK)" }
+        if ($Batch -eq '35' -and $null -ne $readyLast) { $state.notes += "- gate readiness (batch 35): no order's readiness moved after any step ($($readyBefore.Count) orders) (OK)" }
         if ($Batch -eq '34' -and $null -ne $readyLast) { $state.notes += "- gate readiness (batch 34): $(@($readyLast.named).Count) order(s) moved, each one expected (before -> after measured): $(if (@($readyLast.named).Count -gt 0) { @($readyLast.named) -join '; ' } else { 'none' }); every other order unchanged ($($readyBefore.Count) orders) (OK)" }
+        elseif ($Batch -eq '36' -and $null -ne $readyLast) { $state.notes += "- gate readiness (batch 36): no order's readiness moved after any step ($($readyBefore.Count) orders) (OK)" }
         elseif ($Batch -eq '33' -and $null -ne $readyLast) { $state.notes += "- gate readiness (batch 33): no order's readiness moved after any step ($($readyBefore.Count) orders)$(if (@($readyLast.named).Count -gt 0) { ' except the named exception: ' + (@($readyLast.named) -join '; ') }) (OK)" }
         elseif ($null -ne $readyBefore -and $null -ne $readyLast) { $state.notes += "- gate readiness: only orders that carried D-02B moved - +10 on $($readyLast.plus10), +14 (V-33 SAP only) on $($readyLast.plus14), clamped at 100 / from 0 on $($readyLast.other); every other order unchanged (OK)" }
         if ($null -ne $othersBefore) { $state.notes += "- gate scope: $($othersBefore.Count) orders other than #172 unchanged (totals + status; a money-gated order's totals follow its money gate) after every step (OK)" }

@@ -960,7 +960,7 @@ final class OcrService
      * @param array<int, array<string, string>> $choicesByDoc
      * @return list<array{doc_id:int, doc_name:string, page:int, surface:string, label:string, marks:float, table:float, diff:float, complete:bool}>
      */
-    public static function surfaceChoiceList(array $ocrResults, array $choicesByDoc = []): array
+    public static function surfaceChoiceList(array $ocrResults, array $choicesByDoc = [], ?array $readerResult = null): array
     {
         $latest = [];
         foreach ($ocrResults as $o) {
@@ -972,6 +972,9 @@ final class OcrService
         $names = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط'];
         $out = [];
         foreach ($latest as $d => $o) {
+            if (self::readerLengthTable($readerResult, (int)$d) !== null) {
+                continue; // the drawing reader's table is this document's base (trenchRowsFromOcr): the scan's is not used
+            }
             $text = (string)($o['extracted_text'] ?? '');
             $table = trim($text) !== '' ? self::scannedLengthTable($text, (array)($choicesByDoc[$d] ?? [])) : null;
             if ($table === null) {
