@@ -310,6 +310,7 @@ final class ApproveFlowService
             $ambiguous[] = ['kind' => 'site_question', 'title' => (string)$q['question_text'], 'detail' => (string)($q['source_hint'] ?? ''),
                 'action' => Helpers::url($base . '/site-questions/answer'), 'perm' => 'orders.edit', 'qty_field' => true,
                 'qty_value' => $q['suggested_qty'] !== null ? (string)$q['suggested_qty'] : '',
+                'package_evidence' => $q['package_evidence'] ?? null, // shown; the quantity is then required
                 'fields' => ['question_key' => (string)$q['q_id'], 'item_code' => (string)($q['item_code'] ?? '')],
                 'choices' => [['name' => 'answer', 'value' => 'yes', 'label' => 'نعم (بالكمية)'], ['name' => 'answer', 'value' => 'no', 'label' => 'لا']]];
         }

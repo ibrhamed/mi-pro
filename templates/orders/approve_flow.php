@@ -155,6 +155,9 @@ $stateTag = ['done' => ['تم', 'green'], 'current' => ['الخطوة الحال
                     <div class="mp-card mp-dec">
                         <div class="mp-row"><span class="mp-val"><?= Security::e(Helpers::plain($a['title'])) ?></span><span class="mp-tag mp-tag--amber">قرار</span></div>
                         <div class="mp-src"><?= Security::e(Helpers::plain($a['detail'])) ?></div>
+                        <?php if (!empty($a['package_evidence'])): ?>
+                            <div class="mp-src" data-package-evidence><?= Security::e((string)$a['package_evidence']) ?></div>
+                        <?php endif; ?>
                         <?php if ($a['kind'] === 'link'): ?>
                             <div class="mp-cycle"><a class="mp-btn mp-btn--ghost" href="<?= Security::e($a['link']) ?>">افتح المراجعة</a></div>
                         <?php elseif (!$s['locked'] && Auth::can($a['perm'])): ?>
@@ -162,14 +165,14 @@ $stateTag = ['done' => ['تم', 'green'], 'current' => ['الخطوة الحال
                                 <?= Security::csrfField() ?>
                                 <?php foreach ($a['fields'] as $fk => $fv): ?><input type="hidden" name="<?= Security::e($fk) ?>" value="<?= Security::e($fv) ?>"><?php endforeach; ?>
                                 <?php if (!empty($a['qty_field'])): ?>
-                                    <input class="mp-input" type="text" inputmode="decimal" dir="ltr" name="quantity" value="<?= Security::e($a['qty_value']) ?>" placeholder="الكمية" aria-label="الكمية">
+                                    <input class="mp-input" type="text" inputmode="decimal" dir="ltr" name="quantity" value="<?= Security::e($a['qty_value']) ?>" placeholder="الكمية" aria-label="الكمية"<?= empty($a['package_evidence']) ? '' : ' required' ?>>
                                 <?php endif; ?>
                                 <?php if (!empty($a['reason_field'])): ?>
                                     <input class="mp-input" type="text" name="reason" required placeholder="السبب والمرجع (إجباري)" aria-label="السبب">
                                 <?php endif; ?>
                                 <div class="mp-cycle" style="width:100%;">
                                     <?php foreach ($a['choices'] as $i => $ch): ?>
-                                        <button type="submit" class="mp-btn <?= $i === 0 ? 'mp-btn--choice' : 'mp-btn--choice2' ?>" name="<?= Security::e($ch['name']) ?>" value="<?= Security::e($ch['value']) ?>"><?= Security::e($ch['label']) ?></button>
+                                        <button type="submit" class="mp-btn <?= $i === 0 ? 'mp-btn--choice' : 'mp-btn--choice2' ?>" name="<?= Security::e($ch['name']) ?>" value="<?= Security::e($ch['value']) ?>"<?= !empty($a['package_evidence']) && $ch['value'] === 'no' ? ' formnovalidate' : '' ?>><?= Security::e($ch['label']) ?></button>
                                     <?php endforeach; ?>
                                 </div>
                             </form>

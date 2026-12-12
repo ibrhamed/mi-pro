@@ -198,7 +198,7 @@ final class PackageMaterialList
      * not in `rows` may still be on them).
      *
      * @param array<int, array<string, mixed>> $ocrRows
-     * @return array{found:bool, rows:array<string, array{code:string,group:string,unit:string,actual:float,planned:float,page:int,doc:int}>, conflicts:array<string, string>, sources:list<string>, unreadable:list<string>, unread:array<string, array{code:string,page:int,doc:int,why:string,where:string}>, partial:list<string>}
+     * @return array{found:bool, rows:array<string, array{code:string,group:string,unit:string,actual:float,planned:float,page:int,doc:int,where:string}>, conflicts:array<string, string>, sources:list<string>, unreadable:list<string>, unread:array<string, array{code:string,page:int,doc:int,why:string,where:string}>, partial:list<string>, conflict_copies:array<string, list<array{actual:?float,where:string}>>}
      */
     public static function fromOcrResults(array $ocrRows): array
     {
@@ -217,6 +217,7 @@ final class PackageMaterialList
         $unreadable = [];
         $unread = [];
         $partial = [];
+        $copies = []; // material => every row read of it («المنفذ» + where), kept for the conflicted ones
         foreach ($latest as $o) {
             $doc = (int)($o['document_id'] ?? 0);
             $parsed = self::parse((string)($o['extracted_text'] ?? ''));
@@ -237,6 +238,8 @@ final class PackageMaterialList
             }
             foreach ($parsed['rows'] as $r) {
                 $norm = $r['norm'];
+                $where = $file . 'ص' . $r['page'] . ($r['sn'] > 0 ? ' مسلسل ' . $r['sn'] : '');
+                $copies[$norm][] = ['actual' => $r['actual'], 'where' => $where];
                 if (isset($conflicts[$norm])) {
                     continue;
                 }
@@ -250,13 +253,17 @@ final class PackageMaterialList
                     continue;
                 }
                 $rows[$norm] = ['code' => $r['code'], 'group' => $r['group'], 'unit' => $r['unit'], 'actual' => $r['actual'],
-                    'planned' => $r['planned'], 'page' => $r['page'], 'doc' => $doc];
+                    'planned' => $r['planned'], 'page' => $r['page'], 'doc' => $doc, 'where' => $where];
             }
+        }
+        $conflictCopies = array_intersect_key($copies, $conflicts);
+        foreach (array_intersect_key($unread, $conflicts) as $norm => $u) {
+            $conflictCopies[$norm][] = ['actual' => null, 'where' => $u['where']]; // a copy whose «المنفذ» is not known
         }
         // a material another page / document gives (or holds in conflict) is not «unread»
         $unread = array_diff_key($unread, $rows, $conflicts);
         return ['found' => $sources !== [], 'rows' => $rows, 'conflicts' => $conflicts, 'sources' => $sources, 'unreadable' => $unreadable,
-            'unread' => $unread, 'partial' => $partial];
+            'unread' => $unread, 'partial' => $partial, 'conflict_copies' => $conflictCopies];
     }
 
     /** «8111007 (ص5: المنفذ 90)» — the provenance text of one as-built row. */

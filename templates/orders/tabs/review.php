@@ -298,6 +298,9 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <strong><?= Security::e(Helpers::plain((string)$sq['question_text'])) ?></strong>
                                 </div>
                                 <div class="form-hint"><?= Security::e(Helpers::plain((string)($sq['source_hint'] ?? ''))) ?></div>
+                                <?php if (!empty($sq['package_evidence'])): ?>
+                                    <div class="form-hint" data-package-evidence><?= Security::e((string)$sq['package_evidence']) ?></div>
+                                <?php endif; ?>
                                 <?= Helpers::techDetails(['السؤال' => (string)$sq['q_id'], 'المصدر' => (string)($sq['source_hint'] ?? '')]) ?>
                             </div>
                             <?php if (Auth::can('orders.edit')): ?>
@@ -305,10 +308,11 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <?= Security::csrfField() ?>
                                     <input type="hidden" name="question_key" value="<?= Security::e((string)$sq['q_id']) ?>">
                                     <input type="hidden" name="item_code" value="<?= Security::e((string)($sq['item_code'] ?? '')) ?>">
-                                    <input class="input input-compact num" type="text" inputmode="decimal" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '1' ?>" style="width:58px;" dir="ltr" aria-label="الكمية">
+                                    <?php // a package-list question: no number is filled in, the engineer types it ?>
+                                    <input class="input input-compact num" type="text" inputmode="decimal" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : (empty($sq['package_evidence']) ? '1' : '') ?>"<?= empty($sq['package_evidence']) ? '' : ' required' ?> style="width:58px;" dir="ltr" aria-label="الكمية">
                                     <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">نعم</button>
                                     <?php if (!empty($sq['allows_no'])): ?>
-                                        <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm">لا</button>
+                                        <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm" formnovalidate>لا</button>
                                     <?php endif; ?>
                                 </form>
                             <?php endif; ?>
@@ -323,6 +327,9 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                     <div class="rn040-alert-row is-question">
                                         <div class="rn040-alert-body">
                                             <strong><?= Security::e(Helpers::plain((string)$sq['question_text'])) ?></strong>
+                                            <?php if (!empty($sq['package_evidence'])): ?>
+                                                <div class="form-hint" data-package-evidence><?= Security::e((string)$sq['package_evidence']) ?></div>
+                                            <?php endif; ?>
                                             <?= Helpers::techDetails(['السؤال' => (string)$sq['q_id']]) ?>
                                         </div>
                                         <?php if (Auth::can('orders.edit')): ?>
@@ -330,9 +337,13 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                                                 <?= Security::csrfField() ?>
                                                 <input type="hidden" name="question_key" value="<?= Security::e((string)$sq['q_id']) ?>">
                                                 <input type="hidden" name="item_code" value="<?= Security::e((string)($sq['item_code'] ?? '')) ?>">
-                                                <input type="hidden" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '1' ?>">
+                                                <?php if (empty($sq['package_evidence'])): ?>
+                                                    <input type="hidden" name="quantity" value="<?= $sq['suggested_qty'] !== null ? Security::e((string)$sq['suggested_qty']) : '1' ?>">
+                                                <?php else: // a package-list question: an empty box the engineer fills ?>
+                                                    <input class="input input-compact num" type="text" inputmode="decimal" name="quantity" value="" required style="width:58px;" dir="ltr" aria-label="الكمية">
+                                                <?php endif; ?>
                                                 <button type="submit" name="answer" value="yes" class="btn btn-primary btn-sm">نعم</button>
-                                                <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm">لا</button>
+                                                <button type="submit" name="answer" value="no" class="btn btn-secondary btn-sm" formnovalidate>لا</button>
                                             </form>
                                         <?php endif; ?>
                                     </div>

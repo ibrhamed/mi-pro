@@ -196,7 +196,8 @@ final class SiteQuestionService
      *   q_id:string, question_text:string, item_code:string, unit:string, source_hint:string, allows_no:bool,
      *   suggested_qty:?float, suggested_tier:?string, suggested_basis:?string, already_in_boq:bool,
      *   answered:bool, answer:?string, quantity:?float, answered_by:?string, answered_at:?string, is_uds_dynamic:bool,
-     *   has_contract_item:bool, blocking:bool, year_unknown:bool, evidence:?string, pending_year:bool
+     *   has_contract_item:bool, blocking:bool, year_unknown:bool, evidence:?string, pending_year:bool,
+     *   package_evidence:?string
      * }> Canonical site-question shape consumed by templates (keys are q_id / suggested_basis / source_hint).
      * The item code comes from the contract's year only (CatalogRepository::contractPriceYear): unknown contract →
      * item_code '' and `year_unknown` (never a 2026 guess); a question with an item in either year then stays blocking,
@@ -283,6 +284,10 @@ final class SiteQuestionService
                 $lvCableM += $net;
             }
         }
+
+        // the package «قائمة المواد» ($ocrResults) as additional evidence for the equipment questions — never the BOQ; the
+        // SAP / UDS rows win per equipment kind; an approved order is left as it is
+        $packageEquipment = (string)($order['status'] ?? '') === 'approved' ? [] : $this->packageListEquipment($ocrResults, $order, $materials);
 
         $protAsphaltArea = 0.0;
         foreach ($trenchRows as $tr) {
@@ -456,6 +461,13 @@ final class SiteQuestionService
             if ((string)$q['default_source'] === 'panel_earthing' && $pillarsTotal > 0) {
                 $evidence = "الأمر فيه {$pillarsTotal} لوحة/كبينة توزيع (صرفية SAP / الكروكي)";
             }
+            // package list: only where the question has nothing from SAP, the sketch or the BOQ. Evidence text only, never a
+            // suggested quantity (the listed «المنفذ» can differ from what the approved statement bills): the engineer types it
+            $packageEvidence = null;
+            $fromList = $packageEquipment[(string)$q['default_source']] ?? null;
+            if ($fromList !== null && $evidence === null && $suggestedQty === null && ($boqCodes[$itemCode] ?? 0) <= 0) {
+                $packageEvidence = $evidence = $suggestedBasis = $fromList;
+            }
             $gated = in_array((string)$q['default_source'], self::EVIDENCE_GATED_SOURCES, true);
             if (in_array($woType, self::EQUIPMENT_EVIDENCE_WO_TYPES, true) && in_array((string)$q['default_source'], self::EQUIPMENT_SOURCES, true)) {
                 $gated = true;
@@ -500,6 +512,7 @@ final class SiteQuestionService
                 'blocking'        => $blocking,
                 'year_unknown'    => $priceYear === null,
                 'evidence'        => $evidence,
+                'package_evidence' => $packageEvidence, // the screen shows it (the engineer checks the printed row)
                 // «yes» on a question with an item while the contract year is unknown: no BOQ row yet → still blocking
                 'pending_year'    => $priceYear === null && $hasItem && $saved !== null && (string)$saved['answer'] === 'yes' && (float)$saved['quantity'] > 0,
             ];
@@ -540,6 +553,7 @@ final class SiteQuestionService
                 'blocking'        => true,
                 'year_unknown'    => $priceYear === null,
                 'evidence'        => null,
+                'package_evidence' => null,
                 'pending_year'    => false,
             ];
         }
@@ -548,11 +562,128 @@ final class SiteQuestionService
     }
 
     /**
-     * Convenience loader for a workOrderId directly.
+     * The equipment the package «قائمة المواد» shows, by question default_source (PackageMaterialList, the descriptions of
+     * the materials catalog) — the evidence TEXT only, never a quantity. A material counts when its «المنفذ» is > 0 (the
+     * text says the figure), or could not be confirmed (not read / two different figures: the text says so). «المنفذ» = 0
+     * (in every copy) gives nothing; «المخطط» is not used. A cabinet is a «PILLAR,…» material (the V-42 prefix) or a known fiberglass code:
+     * the pillar base / lock materials that also say «PILLAR» are not cabinets.
+     *
+     * @param array<int, array<string, mixed>> $ocrResults
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $materials the caller's material rows (screen or gate)
+     * @return array<string, string> default_source => evidence text; empty without a readable list
+     */
+    private function packageListEquipment(array $ocrResults, array $order, array $materials): array
+    {
+        $list = PackageMaterialList::fromOcrResults($ocrResults);
+        if (!$list['found']) {
+            return [];
+        }
+        $inSap = $this->equipmentKindsInSap($order, $materials);
+        $found = []; // material => what the list says about its «المنفذ» and where
+        foreach ($list['rows'] as $mc => $r) {
+            if ((float)$r['actual'] > 0) {
+                $found[$mc] = 'المنفذ ' . PackageMaterialList::fmt((float)$r['actual']) . ' — ' . $r['where'];
+            }
+        }
+        foreach ($list['unread'] as $mc => $u) {
+            $found[$mc] = '«المنفذ» ما اتقراش — ' . $u['where'];
+        }
+        foreach ($list['conflict_copies'] as $mc => $copies) {
+            if (array_filter($copies, static fn(array $c): bool => $c['actual'] === null || $c['actual'] > 0) === []) {
+                continue; // every «المنفذ» is 0 (only «المخطط» differs): not executed
+            }
+            $found[$mc] = 'المادة برقمين مختلفين: ' . implode(' ≠ ', array_map(static fn(array $c): string => ($c['actual'] === null
+                ? '«المنفذ» ما اتقراش' : 'المنفذ ' . PackageMaterialList::fmt($c['actual'])) . ' — ' . $c['where'], $copies));
+        }
+
+        $cabinets = [];
+        $kinds = ['rmu' => [], 'station' => [], 'station_large' => []];
+        foreach (array_keys($found) as $mc) {
+            $mc = (string)$mc;
+            $desc = strtoupper(MaterialCatalog::catalogDescription($mc));
+            if (str_starts_with($desc, 'PILLAR,') || in_array($mc, SmartSuggestionEngine::FIBER_PILLAR_CODES, true)) {
+                $cabinets[$mc] = $desc;
+            }
+            if (SmartSuggestionEngine::isRmuMaterial($desc)) {
+                $kinds['rmu'][] = $mc;
+            }
+            $station = self::stationKind($desc);
+            if ($station === self::STATION_UNIT_SMALL) {
+                $kinds['station'][] = $mc;
+            } elseif ($station === self::STATION_UNIT_LARGE) {
+                $kinds['station_large'][] = $mc;
+            }
+        }
+        $kinds += SmartSuggestionEngine::pillarKinds($cabinets); // steel / fiber
+
+        $labels = ['steel' => 'كبينة توزيع حديد', 'fiber' => 'كبينة توزيع ألياف زجاجية', 'rmu' => 'وحدة RMU',
+            'station' => 'محطة وحدة حتى 1000 ك.ف.أ', 'station_large' => 'محطة وحدة أكبر من 1000 ك.ف.أ'];
+        $partial = $list['partial'] !== [] ? ' — وفي القائمة صف مادته ما اتقرتش' : '';
+        $sources = []; // default_source => the kinds it takes
+        if (!$inSap['cabinet']) {
+            $sources += ['pillars' => ['steel'], 'pillars_fiber' => ['fiber'], 'panel_earthing' => ['steel', 'fiber']];
+        }
+        if (!$inSap['rmu']) {
+            $sources['rmu'] = ['rmu'];
+        }
+        if (!$inSap['station']) {
+            $sources += ['station' => ['station'], 'station_large' => ['station_large']];
+        }
+        if (!$inSap['rmu'] && !$inSap['station']) {
+            $sources['equipment_total'] = ['rmu', 'station', 'station_large']; // Q-12: the equipment standing on the order
+        }
+
+        $out = [];
+        foreach ($sources as $source => $takes) {
+            $parts = [];
+            foreach ($takes as $kind) {
+                foreach ($kinds[$kind] as $mc) {
+                    $parts[] = $labels[$kind] . ' (مادة ' . $mc . '): ' . $found[$mc];
+                }
+            }
+            if ($parts !== []) {
+                $out[$source] = 'قائمة مواد الحزمة: ' . implode(' · ', $parts) . $partial;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The equipment kinds the order's SAP / UDS rows show, for the package list only (they win over it). ONE answer for
+     * the screens and the gate: the screens pass wo_materials + the SAP movements of the order, listForOrderId passes
+     * wo_materials alone, so both sets are read here whatever the caller passed. A row shows its kind with a net
+     * quantity (a planned-only row by the planned estimate, a fully returned row not — as the suggestions count).
+     *
+     * @param array<string, mixed> $order
+     * @param array<int, array<string, mixed>> $materials
+     * @return array{cabinet:bool, rmu:bool, station:bool}
+     */
+    private function equipmentKindsInSap(array $order, array $materials): array
+    {
+        $st = $this->pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :id');
+        $st->execute([':id' => (int)($order['id'] ?? 0)]);
+        $rows = array_merge($materials, $st->fetchAll(), (new SapRepository($this->pdo))->listByWoNumber((string)($order['wo_number'] ?? '')));
+        $in = ['cabinet' => false, 'rmu' => false, 'station' => false];
+        foreach (ExcelParserService::withPlannedEstimate($rows) as $m) { // the suggestions' rule: a fully returned row is nothing
+            if ((float)($m['net_qty'] ?? 0) <= 0) {
+                continue;
+            }
+            $desc = strtoupper((string)($m['description'] ?? ''));
+            $in['cabinet'] = $in['cabinet'] || SmartSuggestionEngine::isPillarMaterial($desc);
+            $in['rmu'] = $in['rmu'] || SmartSuggestionEngine::isRmuMaterial($desc);
+            $in['station'] = $in['station'] || self::stationKind($desc) !== null;
+        }
+        return $in;
+    }
+
+    /**
+     * Convenience loader for a workOrderId directly. $withBoq false = as if no line were in the BOQ (saveAnswer: what the
+     * documents ask, whether or not the item is billed by now).
      *
      * @return array<int, array<string, mixed>>
      */
-    public function listForOrderId(int $workOrderId): array
+    public function listForOrderId(int $workOrderId, bool $withBoq = true): array
     {
         $woStmt = $this->pdo->prepare('SELECT * FROM work_orders WHERE id = :id LIMIT 1');
         $woStmt->execute([':id' => $workOrderId]);
@@ -560,7 +691,7 @@ final class SiteQuestionService
         if (!is_array($order)) {
             return [];
         }
-        $boqItems = $this->boqRepo->listByOrder($workOrderId);
+        $boqItems = $withBoq ? $this->boqRepo->listByOrder($workOrderId) : [];
         $matStmt = $this->pdo->prepare('SELECT * FROM wo_materials WHERE work_order_id = :id');
         $matStmt->execute([':id' => $workOrderId]);
         $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id');
@@ -630,7 +761,8 @@ final class SiteQuestionService
     /**
      * Records or updates an answer to a site question (logging every change in audit_events, with the BOQ row before /
      * after). Throws RuntimeException on an approved order (nothing saved). Returns TrenchCalcEngine::saveSiteAnswer's
-     * result (action + user message).
+     * result (action + user message). A «yes» without a quantity above 0 on a question the package material list points to
+     * throws too (nothing saved, the question stays open): the list gives no number, so the engineer must type one.
      *
      * @return array<string, mixed>
      */
@@ -643,6 +775,9 @@ final class SiteQuestionService
         int $userId,
         string $actorRole
     ): array {
+        if ($answer === 'yes' && round($quantity, 3) <= 0 && $this->askedFromPackageList($workOrderId, $qId)) {
+            throw new \RuntimeException(self::PACKAGE_LIST_NEEDS_QUANTITY);
+        }
         $trenchCalc = new TrenchCalcEngine($this->pdo, $this->catalogRepo, $this->boqRepo);
         $res = $trenchCalc->saveSiteAnswer($workOrderId, $qId, $itemCode, $answer, $quantity, $userId);
         $this->auditLogger->log(
@@ -658,6 +793,23 @@ final class SiteQuestionService
                 . (in_array($res['action'], ['unknown_year', 'unresolved', 'no_item'], true) ? ' — ' . $res['message'] : '')
         );
         return $res;
+    }
+
+    /** The message of a «yes» without a quantity on a package-list question (saveAnswer). */
+    public const PACKAGE_LIST_NEEDS_QUANTITY = 'السؤال ده من قائمة مواد الحزمة: «نعم» لازم معاها كمية أكبر من صفر. اكتب العدد المنفذ أو اختار «لا» — ما اتحفظش أي حاجة.';
+
+    private function askedFromPackageList(int $workOrderId, string $qId): bool
+    {
+        $question = $this->findQuestion($qId); // the id as the database matches it (the answer is stored the same way)
+        if ($question === null) {
+            return false;
+        }
+        foreach ($this->listForOrderId($workOrderId, false) as $q) {
+            if ($q['q_id'] === (string)$question['q_id']) {
+                return !empty($q['package_evidence']);
+            }
+        }
+        return false;
     }
 
     /**
@@ -728,7 +880,8 @@ final class SiteQuestionService
 
     /**
      * The questions «الباقي: لا» closes — ONE definition for the button (review tab) and bulkAnswerNo: unanswered, allowing
-     * «لا», and (by default) without a source-suggested quantity (tier A/B with qty > 0 stays for «اقبل»).
+     * «لا», and (by default) without a source-suggested quantity (tier A/B with qty > 0 stays for «اقبل»). A question the
+     * package material list points to is answered one by one — never closed «لا» in bulk (all remaining included).
      *
      * @param array<int,array<string,mixed>> $questions
      * @return array<int,array<string,mixed>>
@@ -736,7 +889,7 @@ final class SiteQuestionService
     public static function bulkNoTargets(array $questions, bool $onlyWithoutSuggestion = true): array
     {
         return array_values(array_filter($questions, static function (array $q) use ($onlyWithoutSuggestion): bool {
-            if (!empty($q['answered']) || !(bool)($q['allows_no'] ?? true)) {
+            if (!empty($q['answered']) || !(bool)($q['allows_no'] ?? true) || !empty($q['package_evidence'])) {
                 return false;
             }
             $hasStrongSuggestion = in_array($q['suggested_tier'] ?? '', ['A', 'B'], true) && (float)($q['suggested_qty'] ?? 0) > 0;
