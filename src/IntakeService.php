@@ -571,6 +571,9 @@ final class IntakeService
             if ($res['ok'] && $res['children'] !== [] && $this->rereadSketchSections($orderId, $res['children'], $userId, $actorRole)) {
                 $res['message'] .= ' وقسم الكروكي اتقرا تاني من ملفه (الجدول المطبوع وكل قراءة لوحدها).';
             }
+            if ($res['ok']) {
+                $this->readLabSections($orderId, $res['children']);
+            }
             return $res;
         } catch (Throwable $e) {
             if ($own && $this->pdo->inTransaction()) {
@@ -594,6 +597,23 @@ final class IntakeService
         } catch (Throwable $e) {
             error_log('[MI PRO] sketch section re-read after split / kind #' . $orderId . ': ' . $e->getMessage());
             return false;
+        }
+    }
+
+    /**
+     * The lab certificate sections read from their own files (OcrService::readLabSections) after the split / the kind
+     * change is committed — a failure never reports the split / the kind as failed: the old reading stays, logged.
+     *
+     * @param list<int> $docIds
+     */
+    private function readLabSections(int $orderId, array $docIds): void
+    {
+        try {
+            if ($docIds !== []) {
+                $this->ocrService->readLabSections($orderId, $this->docRepo, $docIds);
+            }
+        } catch (Throwable $e) {
+            error_log('[MI PRO] lab section reading #' . $orderId . ': ' . $e->getMessage());
         }
     }
 
@@ -643,6 +663,9 @@ final class IntakeService
             throw $e;
         }
         $msg = 'اتغير نوع القسم لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».';
+        if ($newType === 'lab_cert') {
+            $this->readLabSections($orderId, [$docId]);
+        }
         // batch 32 (G1): a section made «كروكي» whose reading is a stale bundle slice is read again from its own file
         if ($newType === 'sketch' && $this->rereadSketchSections($orderId, [$docId], $userId, $actorRole)) {
             $msg .= ' واتقرا تاني من ملفه (الجدول المطبوع وكل قراءة لوحدها).';
@@ -751,6 +774,9 @@ final class IntakeService
                         $split = $this->splitBundle($orderId, $doc, $userId, 'system', $ocr);
                         if ($split['ok'] && $split['summary'] !== '') {
                             $pageRange = $split['summary'];
+                        }
+                        if ($split['ok']) {
+                            $this->readLabSections($orderId, $split['children']);
                         }
                         if ($split['ok'] && $split['children'] !== []) {
                             $parseSummary = 'حزمة اتقسمت لـ ' . $split['sections'] . ' أقسام';

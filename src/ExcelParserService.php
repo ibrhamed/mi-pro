@@ -825,8 +825,17 @@ final class ExcelParserService
             $this->pdo->beginTransaction();
         }
         try {
-            $oldStmt = $this->pdo->prepare("SELECT id FROM wo_boq_items WHERE work_order_id = :wo AND source = 'calc_excel' AND verification_state = 'auto_extracted' ORDER BY id");
+            // a lab certificate read from the page images (proven or «راجع») governs the lab tests: the sheet's lab rows
+            // are a comparison only, and the lab lines already written stay as they are (never replaced or archived here)
+            $labState = OcrService::labCertificateState((new OcrService($this->pdo))->listByOrder($workOrderId))['state'];
+            $oldStmt = $this->pdo->prepare("SELECT id, item_code FROM wo_boq_items WHERE work_order_id = :wo AND source = 'calc_excel' AND verification_state = 'auto_extracted' ORDER BY id");
             $oldStmt->execute([':wo' => $workOrderId]);
+            $oldIds = [];
+            foreach ($oldStmt->fetchAll(PDO::FETCH_ASSOC) as $old) {
+                if ($labState === 'none' || !in_array((string)$old['item_code'], PricingService::LAB_CERTIFICATE_CODES, true)) {
+                    $oldIds[] = (int)$old['id'];
+                }
+            }
             $pricing = new PricingService($this->catalogRepo);
             $added = 0;
             $unmatched = 0;
@@ -835,7 +844,7 @@ final class ExcelParserService
             // (never a second line of the same work; D-05 shows both numbers). Listed in `comparison_only`.
             $trenchWins = TrenchCalcEngine::orderHasTrenchRuleLines($this->pdo, $workOrderId);
             $comparisonOnly = [];
-            $rep = $this->boqRepo->replaceRows($workOrderId, array_map('intval', $oldStmt->fetchAll(PDO::FETCH_COLUMN)), function () use ($qtyRows, $pricing, $order, $workOrderId, $userId, $trenchWins, &$added, &$unmatched, &$comparisonOnly): array {
+            $rep = $this->boqRepo->replaceRows($workOrderId, $oldIds, function () use ($qtyRows, $pricing, $order, $workOrderId, $userId, $trenchWins, $labState, &$added, &$unmatched, &$comparisonOnly): array {
                 $ids = [];
                 foreach ($qtyRows as $row) {
                     // [UDS] rows represent the planned estimate baseline (used by D-16/D-16B), never duplicate executed BOQ items
@@ -851,6 +860,11 @@ final class ExcelParserService
                     $resolved = $pricing->resolveItemForOrder($code, $order, (string)$row['description'], (string)$row['unit']);
                     if ($trenchWins && (TrenchCalcEngine::isTrenchRuleFamily($code) || TrenchCalcEngine::isTrenchRuleFamily((string)($resolved['target_code'] ?? '')))) {
                         $comparisonOnly[] = ['item_code' => (string)($resolved['target_code'] ?? $code), 'qty' => round($qty, 3)];
+                        continue;
+                    }
+                    if ($labState !== 'none' && in_array((string)($resolved['target_code'] ?? $code), PricingService::LAB_CERTIFICATE_CODES, true)) {
+                        $comparisonOnly[] = ['item_code' => (string)($resolved['target_code'] ?? $code), 'qty' => round($qty, 3),
+                            'reason' => $labState === 'review' ? 'شهادة المختبر «راجع» — ما اتكتبتش كمية' : 'العدد من شهادة المختبر — ما اتكتبتش كمية من نموذج الكميات'];
                         continue;
                     }
                     // batch 25 review M-1: a 306010006 row of the sheet (the old «2026» sheet still prints it) is stored for

@@ -1069,6 +1069,12 @@ final class RulesEngine
             }
         }
 
+        // the lab certificate read from the page images: «راجع» is said, and a lab line that differs from a proven count is
+        // named — the system changes no line because of it
+        foreach (self::labCertificateFindings($ocrResults, $boqItems) as $lf) {
+            $addFinding($lf['rule_code'], 'warning', $lf['title'], $lf['message'], 0);
+        }
+
         $score = max(0, min(100, $score));
 
         // Persist warnings and score (inside the caller's transaction when one is open, e.g. migration 011)
@@ -2504,6 +2510,50 @@ final class RulesEngine
      * permit parser reads from the attachments vs the order's contract; never a source of the contract / price year).
      */
     public const PERMIT_CHECKS_SILENCED = true;
+
+    /** The warnings of the lab certificate read from the page images (the review tab and the preparation summary). */
+    public const LAB_CERT_FINDING_CODES = ['D-19A', 'D-19B'];
+
+    /**
+     * «راجع» certificate → the lab tests were not written; proven certificate → every lab line of the statement whose
+     * quantity differs from the certificate's count (a blank row = 0). No certificate read from a page image = nothing.
+     *
+     * @param array<int, array<string, mixed>> $ocrResults wo_ocr_results rows of the order
+     * @param array<int, array<string, mixed>> $boqItems   the billed lines
+     * @return list<array{rule_code:string, title:string, message:string}>
+     */
+    public static function labCertificateFindings(array $ocrResults, array $boqItems): array
+    {
+        $lab = OcrService::labCertificateState($ocrResults);
+        if ($lab['state'] === 'none') {
+            return [];
+        }
+        $qty = [];
+        $name = [];
+        foreach ($boqItems as $b) {
+            $code = (string)($b['item_code'] ?? '');
+            if (in_array($code, PricingService::LAB_CERTIFICATE_CODES, true)) {
+                $qty[$code] = ($qty[$code] ?? 0.0) + (float)($b['quantity'] ?? 0);
+                $name[$code] = mb_strimwidth(trim((string)($b['description'] ?? '')), 0, 60, '…');
+            }
+        }
+        if ($lab['state'] === 'review') {
+            return [['rule_code' => 'D-19A', 'title' => 'شهادة المختبر «راجع»: بنود اختبارات المختبر ما اتكتبتش',
+                'message' => 'عدد الاختبارات في شهادة المختبر ما اتأكدش، فما اتكتبتش أي كمية لبنود اختبارات المختبر. «راجع» شهادة المختبر واكتب العدد منها.'
+                    . ($qty !== [] ? ' بنود المختبر الموجودة في بيان الأعمال ما اتغيرتش — طابقها على الشهادة.' : '')]];
+        }
+        $fmt = static fn(float $v): string => rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.');
+        $differs = [];
+        foreach ($qty as $code => $q) {
+            $cert = (float)($lab['items'][$code] ?? 0);
+            if (abs($q - $cert) > 0.001) {
+                $differs[] = '«' . $name[$code] . '» (' . $code . '): في بيان الأعمال ' . $fmt($q) . '، وفي شهادة المختبر '
+                    . ($cert > 0 ? $fmt($cert) : '0 (خانة العدد فاضية)');
+            }
+        }
+        return $differs === [] ? [] : [['rule_code' => 'D-19B', 'title' => 'بنود مختبر مختلفة عن شهادة المختبر',
+            'message' => implode(' · ', $differs) . '. البنود ما اتغيرتش — راجعها على الشهادة.']];
+    }
 
     /** The material-balance rules that are information under «المواد» before the settlement stage (RN-027 بند 2). */
     public const MATERIAL_INFO_CODES = ['D-12A', 'D-12B', 'V-31'];

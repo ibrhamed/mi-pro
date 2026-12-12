@@ -123,9 +123,11 @@ final class BoqPreparationService
      * @param list<array<string, mixed>> $suggestions
      * @return list<array<string, mixed>>
      */
-    public static function stageable(array $suggestions): array
+    public static function stageable(array $suggestions, bool $unattended = false): array
     {
+        // $unattended (autoPrepare: nobody sees a preview): a card marked needs_confirm stays a suggestion
         return array_values(array_filter($suggestions, static fn(array $s): bool => empty($s['suggest_only']) && empty($s['link_unconfirmed'])
+            && !($unattended && !empty($s['needs_confirm']))
             && (float)($s['quantity'] ?? 0) > 0
             && ((string)($s['confidence_tier'] ?? '') !== 'C' || (string)($s['rule_id'] ?? '') !== '')));
     }
@@ -168,7 +170,7 @@ final class BoqPreparationService
      */
     public function autoPrepare(int $workOrderId, int $userId, string $actorRole): array
     {
-        return $this->buildBoq($workOrderId, $userId, $actorRole, $this->parsePendingDocuments($workOrderId));
+        return $this->buildBoq($workOrderId, $userId, $actorRole, $this->parsePendingDocuments($workOrderId), true);
     }
 
     /**
@@ -354,7 +356,7 @@ final class BoqPreparationService
         return $lines;
     }
 
-    public function buildBoq(int $workOrderId, int $userId, string $actorRole, int $parsedDocs = 0): array
+    public function buildBoq(int $workOrderId, int $userId, string $actorRole, int $parsedDocs = 0, bool $unattended = false): array
     {
         // Lightning Step 1B: Auto-import materials from any YSMS0H9 OCR screenshots if not yet in wo_materials
         $ocrResults = $this->ocrService->listByOrder($workOrderId);
@@ -506,7 +508,7 @@ final class BoqPreparationService
             // Owner rule 2026-12-08 (order 74, migrations 021 / 028): a suggestion archived from this order was
             // rejected — the automatic run never stages it again (a person can still add it on purpose).
             [$suggList, $smartRejected] = self::withoutRejected($suggList, $this->boqRepo->rejectedSuggestionCodes($workOrderId));
-            $suggList = self::stageable($suggList);
+            $suggList = self::stageable($suggList, $unattended);
             if ($suggList !== []) {
                 $stRes = $this->smartEngine->applySuggestions(
                     $orderRow,
@@ -549,6 +551,9 @@ final class BoqPreparationService
             'trench_needs_choice' => $trenchChoice,
             // re-review LOW-1: only the rows left as they are — the «choose» line is trench_needs_choice, its own line
             'preview_notes'  => $trenchReplaced > 0 ? $trenchKept : [],
+            // the lab certificate warnings of this run (also on the review tab)
+            'lab_alerts'     => array_values(array_column(array_filter($eval['items'],
+                static fn(array $f): bool => in_array($f['rule_code'], RulesEngine::LAB_CERT_FINDING_CODES, true)), 'message')),
             'score'          => $eval['score'],
             'errors'         => $eval['errors'],
         ];

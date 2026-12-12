@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$ImagePath,
-    [string]$Lang = "ar-SA"
+    [string]$Lang = "ar-SA",
+    [switch]$Words   # scripts/lab_cert.py: every word with its box [[x, y, w, h, text], ...] (pixels) as JSON
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -39,6 +40,13 @@ if ($null -eq $engine) {
     exit 0
 }
 $result = Await-WinRT ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+if ($Words) {
+    $boxes = @(foreach ($ln in $result.Lines) { foreach ($w in $ln.Words) {
+        , @([math]::Round($w.BoundingRect.X, 1), [math]::Round($w.BoundingRect.Y, 1), [math]::Round($w.BoundingRect.Width, 1),
+            [math]::Round($w.BoundingRect.Height, 1), $w.Text) } })
+    [Console]::WriteLine((ConvertTo-Json -Compress -Depth 4 -InputObject $boxes))
+    exit 0
+}
 $lines = @()
 foreach ($ln in $result.Lines) {
     $lines += $ln.Text

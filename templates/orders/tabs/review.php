@@ -140,7 +140,7 @@ $warningFixTarget = static function (string $code) use ($orderId): array {
     if (in_array($code, ['D-12A', 'D-12B', 'V-21', 'V-22', 'V-31'], true)) {
         return ['label' => 'افتح المواد', 'url' => Helpers::url('/orders/' . $orderId . '?tab=materials')];
     }
-    if (in_array($code, ['D-02A', 'D-02B', 'D-11', 'D-11B', 'D-13', 'V-33', 'S1-DRAWING'], true)) {
+    if (in_array($code, ['D-02A', 'D-02B', 'D-11', 'D-11B', 'D-13', 'D-19A', 'V-33', 'S1-DRAWING'], true)) {
         return ['label' => 'افتح المستندات', 'url' => Helpers::url('/orders/' . $orderId . '?tab=documents')];
     }
     if (in_array($code, ['D-01', 'D-06', 'D-10', 'K-06', 'V-23', 'V-25', 'V-46'], true)) {

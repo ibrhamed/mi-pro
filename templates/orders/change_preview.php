@@ -24,7 +24,9 @@ use MiPro\Security;
  *      (BoqPreparationService::whyEmpty, computed by the route — [] = no card)
  * @var list<string> $previewNotes batch 32 (G1): rows the run leaves as they are («اتعدّل يدوي، ما اتغيرش»), [] = none
  * @var string $previewChoice batch 32 re-review LOW-1: the sketch reading waits for the employee's choice ('' = none)
+ * @var list<string> $labAlerts the lab certificate warnings of the run (RulesEngine::labCertificateFindings), [] = none
  */
+$labAlerts = isset($labAlerts) && is_array($labAlerts) ? $labAlerts : [];
 $previewNotes = isset($previewNotes) && is_array($previewNotes) ? $previewNotes : [];
 $previewChoice = isset($previewChoice) && is_string($previewChoice) ? trim($previewChoice) : '';
 $fmt = static fn(float $v): string => number_format($v, 2);
@@ -148,6 +150,10 @@ $renderCodes = static function (array $byCode) use ($kindLabel, $fmt, $fmtQ, $si
         <?php endif; ?>
     </div>
 </section>
+
+<?php foreach ($labAlerts as $labAlert): ?>
+<div class="alert alert-info" role="status" data-preview-lab>⚠ <?= Security::e($labAlert) ?></div>
+<?php endforeach; ?>
 
 <?php
 $tr = $diff['trench'];

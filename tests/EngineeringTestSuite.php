@@ -11627,8 +11627,8 @@ assertTrue($b24Real !== null && \MiPro\DrawingReader::hasPyMuPdf($b24Real) && in
 // B24-2: ONE resolver — OcrService has no python list of its own and asks DrawingReader::pythonPath
 $b24OcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
 assertTrue(!preg_match("/findBinary\(\[\s*'python'/", $b24OcrSrc) && !str_contains($b24OcrSrc, 'Python312') && substr_count($b24OcrSrc, ': DrawingReader::pythonPath();') === 1
-    && substr_count($b24OcrSrc, '$this->pythonPath()') === 2,
-    'B24-2: OcrService (extractWithPyMuPdf / warehouseGridText) resolves Python only through DrawingReader::pythonPath (no python list of its own)');
+    && substr_count($b24OcrSrc, '$this->pythonPath()') === 3,
+    'B24-2: OcrService (extractWithPyMuPdf / warehouseGridText / runLabReader) resolves Python only through DrawingReader::pythonPath (no python list of its own)');
 // a one-page vector PDF (text drawn with a base font) for the reading checks
 $b24Objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', null,
@@ -14410,13 +14410,14 @@ $b31rAbt = (string)file_get_contents($root . '/scripts/asbuilt_table.py');
 $b31rPml = \MiPro\PackageMaterialList::fromOcrResults([['id' => 1, 'document_id' => 77, 'original_name' => 'pkg.pdf', 'extracted_text' => "--- PAGE 4 (OCR:winrt-ar+tesseract) ---\nMaterial List\n" . \MiPro\PackageMaterialList::GRID_HEADER
     . "\nMLGRID|1|8111006|1010101006|M|30|52|-22\nMLGRID|2|8111007|1010101007|M|182|?|-4\n"]]);
 $b31rV48 = 'المنفذ من «قائمة المواد» في الحزمة بس. x [ADR-154 · مستند #77]';
-assertTrue(substr_count($b31rOcrSrc, "[\$py, '-I', '-B', \$script") === 2 && str_contains($b31rOcrSrc, 'self::EXTRACT_TIMEOUT_SECONDS') && str_contains($b31rOcrSrc, 'proc_terminate($proc)')
+assertTrue(substr_count($b31rOcrSrc, "[\$py, '-I', '-B', \$script") === 3 && str_contains($b31rOcrSrc, 'self::EXTRACT_TIMEOUT_SECONDS') && str_contains($b31rOcrSrc, 'proc_terminate($proc)')
+    && str_contains($b31rOcrSrc, 'self::LAB_GRID_TIMEOUT_SECONDS') // the third python call: the lab certificate reader
     && str_contains($b31rAbt, 'all(os.path.isfile(os.path.join(td, f"{lg}.traineddata")) for lg in lang.split("+")')
     && str_contains(\MiPro\DrawingSummaryCheck::NOTE, 'في الكروكي الممسوح')
     && ($b31rPml['unread']['8111007']['where'] ?? '') === '«pkg.pdf» ص4 مسلسل 2' && (int)$b31rPml['unread']['8111007']['doc'] === 77
     && !str_contains(\MiPro\Helpers::plain($b31rV48), 'ADR') && !str_contains(\MiPro\Helpers::plain($b31rV48), 'مستند #')
     && !str_contains((string)file_get_contents($root . '/src/RulesEngine.php'), 'بس (ADR-154)'),
-    'B31-R-L1..L4: -I -B + timeout on both extract_pdf calls; tessdata dir per language; NOTE for the scanned sketch; the unread row names the file, not «مستند #id»; V-48 keeps ADR-154 / the ids for «تفاصيل فنية» only (' . json_encode($b31rPml['unread'], JSON_UNESCAPED_UNICODE) . ')');
+    'B31-R-L1..L4: -I -B + timeout on both extract_pdf calls and the lab reader; tessdata dir per language; NOTE for the scanned sketch; the unread row names the file, not «مستند #id»; V-48 keeps ADR-154 / the ids for «تفاصيل فنية» only (' . json_encode($b31rPml['unread'], JSON_UNESCAPED_UNICODE) . ')');
 // R-M3: apply_batch -Batch 31 = recalc_all only (no migration) with the money gates #4 / #16 / #46 / #74 / #172 / #173 and
 // #21772 at 0.00 / 0.00 (the one order the measurement on a copy of live moved: rules only) — docs/reports/batch31_measure_mi_pro.md
 $b31rAb = str_replace("\r\n", "\n", (string)file_get_contents($root . '/scripts/apply_batch.ps1'));

@@ -132,7 +132,7 @@ def _wh_runs(flags, gap=1):
     return [(a, b) for a, b in out]
 
 
-def _wh_tsv(tess, img, psm, whitelist=None):
+def _wh_tsv(tess, img, psm, whitelist=None, timeout=60):
     fd, p = tempfile.mkstemp(suffix=".png", prefix="mipro_wh_")
     os.close(fd)
     try:
@@ -141,7 +141,7 @@ def _wh_tsv(tess, img, psm, whitelist=None):
         if whitelist:
             args += ["-c", "tessedit_char_whitelist=" + whitelist]
         args.append("tsv")
-        r = subprocess.run(args, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="ignore")
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="ignore")
         words = []
         for ln in (r.stdout or "").splitlines()[1:]:
             c = ln.split("\t")

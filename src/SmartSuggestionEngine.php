@@ -2051,6 +2051,7 @@ final class SmartSuggestionEngine
         $sldDocRow = [];
         $labCertItems = [];
         $labCertVisual = [];
+        $labCertGrid = [];
         foreach ($ocrResults as $o) {
             $items = json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [];
             // S-14 (batch 27b, review L-4): the newest reading of each document governs — taken before its items are looked
@@ -2072,6 +2073,7 @@ final class SmartSuggestionEngine
                     }
                 } elseif (preg_match('/^LAB_CERT:\s*(3070\d{5})=(\d+)/', $ctx, $m)) {
                     $labCertItems[$m[1]] = (float)$m[2];
+                    $labCertGrid[$m[1]] = str_ends_with($ctx, ' GRID');
                     if (str_ends_with($ctx, ' VISUAL')) {
                         $labCertVisual[$m[1]] = true;
                     }
@@ -2088,6 +2090,14 @@ final class SmartSuggestionEngine
                     $sldPerDoc[$sldDoc][$sldItem['code']]['src'][] = 'المستند ' . $sldDoc . ($sldBox['ref'] !== '' ? ' ' . $sldBox['ref'] : '') . ': ' . $sldItem['why'] . ' + علامة × (جديد)';
                 }
             }
+        }
+        // the certificate read from the page images governs every lab number: proven = its counts only (0 = blank),
+        // «راجع» = none from any source (an older text reading, the visual inspection — the cards are dropped below too)
+        $labState = OcrService::labCertificateState($ocrResults);
+        if ($labState['state'] !== 'none') {
+            $labCertItems = array_map('floatval', $labState['items']);
+            $labCertVisual = [];
+            $labCertGrid = array_fill_keys(array_keys($labState['items']), true);
         }
         // two documents of the order (two versions of one S.L.D) are never added up: per code, the document with the most boxes
         foreach ($sldPerDoc as $perCode) {
@@ -2437,10 +2447,27 @@ final class SmartSuggestionEngine
             ] + self::ruleFields($lbRule);
         }
 
+        // a page-image certificate on the order: no lab card from a guidance rule or history (S-05, S-04) for a test it
+        // does not prove — «راجع» drops every lab card
+        if ($labState['state'] !== 'none') {
+            $results = array_values(array_filter($results, static fn(array $c): bool =>
+                !in_array((string)$c['item_code'], PricingService::LAB_CERTIFICATE_CODES, true)
+                || ($labState['items'][(string)$c['item_code']] ?? 0) > 0));
+        }
+
         usort($results, static function (array $a, array $b): int {
             $cmp = ($b['priority_score'] <=> $a['priority_score']);
             return $cmp !== 0 ? $cmp : ($b['estimated_total'] <=> $a['estimated_total']);
         });
+
+        // coordinator 2026-12-12: a count the page-image lab reader produced is written only after a person sees it
+        // (the preview of the web run, or one click on the card) - never by an unattended run (autoPrepare)
+        foreach ($results as &$card) {
+            if (!empty($labCertGrid[(string)($card['item_code'] ?? '')])) {
+                $card['needs_confirm'] = true;
+            }
+        }
+        unset($card);
 
         return $results;
     }
@@ -2642,8 +2669,10 @@ final class SmartSuggestionEngine
         // only: the lab items are cancelled from the 2026 contract (decision ق1, CatalogRepository::isCancelledCodeForYear)
         // batch 25 B1: never when the order already carries its lab certificate (its lines from the certificate form / the
         // owner's document): the certificate gives every lab number, a code it leaves blank is 0
+        // nor when a certificate was read from the page images, proven or «راجع»
         $scenarioBoq = $this->boqRepo->listByOrder($orderId);
-        foreach (TrenchCalcEngine::labCertificateLines($scenarioBoq) !== [] ? [] : $scenarioLab['items'] as $labCode => $li) {
+        $labRead = OcrService::labCertificateState((new OcrService($this->pdo))->listByOrder($orderId))['state'] !== 'none';
+        foreach ($labRead || TrenchCalcEngine::labCertificateLines($scenarioBoq) !== [] ? [] : $scenarioLab['items'] as $labCode => $li) {
             if (CatalogRepository::isCancelledCodeForYear((string)$labCode, $priceYear)) {
                 continue;
             }

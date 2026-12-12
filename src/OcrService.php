@@ -301,6 +301,8 @@ final class OcrService
             }
         }
 
+        $text = $this->appendLabGrid($doc, $filePath, $text); // only a «شهادة مختبر» document of a 2021 order
+
         $warning = $this->pyMuPdfMissing ? self::PYMUPDF_MISSING : '';
         if ($warning !== '') {
             $engine .= ' · ' . $warning;
@@ -476,12 +478,22 @@ final class OcrService
 
         // Scanned SEC Lab Certificate Auto-Parser (شهادة إنجاز اختبارات المختبر):
         $labCert = self::parseLabCertificatePdf($norm);
+        $labReview = !empty($labCert['review']);
+        if ($labReview) {
+            // the certificate read from the page image did not prove itself (LABGRID unconfirmed): every lab test is
+            // «راجع», with no number — the context is not «LAB_CERT:», so no engine takes anything from it
+            foreach (PricingService::LAB_CERTIFICATE_CODES as $lcCode) {
+                $items[] = ['code' => 'مختبر (شهادة PDF) ' . $lcCode, 'qty' => 'راجع', 'context' => "LAB_REVIEW: {$lcCode}"];
+            }
+        }
         if ($labCert['items'] !== []) {
+            // a count read from the page image (LABGRID) is marked: an unattended run never writes it by itself
+            $gridMark = !empty($labCert['grid']) ? ' GRID' : '';
             foreach ($labCert['items'] as $lcCode => $lcQty) {
                 $items[] = [
                     'code'    => 'مختبر (شهادة PDF) ' . $lcCode,
                     'qty'     => (string)$lcQty,
-                    'context' => "LAB_CERT: {$lcCode}={$lcQty}",
+                    'context' => "LAB_CERT: {$lcCode}={$lcQty}{$gridMark}",
                 ];
             }
         }
@@ -490,7 +502,7 @@ final class OcrService
         // trench 307020003 = 1 (الاختبار النظري للمواقع الترابية) — the certificate wins over the S-05 estimate. A blank
         // quality form (no test row filled, no PASS / FAIL ticked) gives nothing: blank = 0.
         $visual = self::parseLabVisualInspection($norm);
-        if ($visual !== null && !isset($labCert['items']['307020003'])) {
+        if ($visual !== null && !$labReview && !isset($labCert['items']['307020003'])) {
             $items[] = [
                 'code'    => 'مختبر (الفحص البصري — ص ' . $visual['page'] . ') 307020003',
                 'qty'     => '1',
@@ -2002,8 +2014,11 @@ final class OcrService
      * with mathematical precision using the 17 official fixed SEC lab unit prices and extracted line totals!
      * Verified on real scanned PDF "نتائج المختبر 252065378" (6324/102=62, 756/54=14, 1666/119=14, 2043/227=9, 2826/314=9, 380/95=4 = 13,995.00 SAR).
      *
+     * A text carrying the LABGRID block of scripts/lab_cert.py (a lab certificate read from its page image, appendLabGrid)
+     * is read from that block only (parseLabGrid); without the block the text heuristic below is used as before.
+     *
      * @param ?array<string,float> $unitPrices Optional catalog-loaded lab unit prices from PricingService::labUnitPricesForOrder()
-     * @return array{items:array<string,int>,total_sar:float}
+     * @return array{items:array<string,int>,total_sar:float,review?:bool,grid?:bool}
      */
     public static function parseLabCertificatePdf(string $text, ?array $unitPrices = null): array
     {
@@ -2011,6 +2026,10 @@ final class OcrService
             '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
             '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
         ]);
+
+        if (str_contains($norm, self::LAB_GRID_HEADER)) {
+            return self::parseLabGrid($norm);
+        }
 
         // Must look like a SEC Lab Certificate (contains at least 3 of the 3070xxxxx lab codes)
         if (!preg_match_all('/\b3070[1-5]\d{4}\b/', $norm, $labHits) || count(array_unique($labHits[0])) < 3) {
@@ -2115,6 +2134,246 @@ final class OcrService
             'items'     => $matched,
             'total_sar' => $grandTotal > 0 ? $grandTotal : $computedSum,
         ];
+    }
+
+    /** The first line of the block scripts/lab_cert.py gives (its GRID_HEADER). */
+    public const LAB_GRID_HEADER = '--- LAB CERTIFICATE GRID ---';
+    /** scripts/lab_cert.py on a file that is not the certificate (test sheets, visual inspection): no block is added. */
+    public const LAB_GRID_NONE = 'NOT_A_CERTIFICATE';
+    /** The total time of scripts/lab_cert.py on one document (the live server is one php -S process); above its own 60 s. */
+    private const LAB_GRID_TIMEOUT_SECONDS = 75.0;
+    /** The time the lab sections of one request may take together: past it the rest stay «راجع». */
+    private const LAB_SECTIONS_BUDGET_SECONDS = 150.0;
+
+    /**
+     * The LABGRID block: «confirmed» (the printed total = the sum of the self-proven rows) gives those rows their count and
+     * every other lab test 0; anything else — «unconfirmed», a row that does not multiply out, a sum that is not the
+     * total, two blocks — gives no number at all (review).
+     *
+     * @return array{items:array<string,int>,total_sar:float,review:bool}
+     */
+    private static function parseLabGrid(string $text): array
+    {
+        $review = ['items' => [], 'total_sar' => 0.0, 'review' => true];
+        if (substr_count($text, self::LAB_GRID_HEADER) !== 1
+            || preg_match('/^LABGRID\|confirmed\|(\d+(?:\.\d+)?)\s*$/m', $text, $head) !== 1) {
+            return $review;
+        }
+        $items = array_fill_keys(PricingService::LAB_CERTIFICATE_CODES, 0);
+        $sum = 0.0;
+        preg_match_all('/^LABGRID\|(3070\d{5})\|(\d+)\|(\d+(?:\.\d+)?)\|(\d+(?:\.\d+)?)\|\d+\s*$/m', $text, $rows, PREG_SET_ORDER);
+        foreach ($rows as [, $code, $qty, $price, $total]) {
+            if (!isset($items[$code]) || $items[$code] !== 0 || (int)$qty < 1 || abs((int)$qty * (float)$price - (float)$total) > 0.05) {
+                return $review;
+            }
+            $items[$code] = (int)$qty;
+            $sum += (float)$total;
+        }
+        if ($rows === [] || abs($sum - (float)$head[1]) > 0.05) {
+            return $review;
+        }
+        return ['items' => $items, 'total_sar' => (float)$head[1], 'review' => false, 'grid' => true];
+    }
+
+    /**
+     * The 2021 contract unit price of each lab test, from contract_items only (no built-in figure): what
+     * scripts/lab_cert.py proves a row against.
+     *
+     * @return array<string, float>
+     */
+    public function labContractPrices(): array
+    {
+        $codes = PricingService::LAB_CERTIFICATE_CODES;
+        $st = $this->pdo->prepare('SELECT code_2021, price_2021 FROM contract_items WHERE price_2021 > 0 AND code_2021 IN ('
+            . implode(',', array_fill(0, count($codes), '?')) . ')');
+        $st->execute($codes);
+        $out = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string)$r['code_2021']] = (float)$r['price_2021'];
+        }
+        return $out;
+    }
+
+    /**
+     * The order's lab certificate as read from the page images, from the newest reading of each document (one document
+     * gives one certificate):
+     *   «confirmed» = no certificate is «راجع» and the proven ones agree on every code; items = its counts (0 = blank),
+     *   «review»    = any certificate is «راجع» (it may hold other tests, so no blank can be read as 0), or two proven
+     *                 ones differ: no lab quantity at all,
+     *   «none»      = no certificate was read from a page image (the older sources apply as before).
+     *
+     * @param array<int, array<string, mixed>> $ocrResults wo_ocr_results rows
+     * @return array{state:string, items:array<int|string, int>}
+     */
+    public static function labCertificateState(array $ocrResults): array
+    {
+        $newest = [];
+        foreach ($ocrResults as $o) {
+            $doc = (int)($o['document_id'] ?? 0);
+            if (!isset($newest[$doc]) || (int)($o['id'] ?? 0) > (int)($newest[$doc]['id'] ?? 0)) {
+                $newest[$doc] = $o;
+            }
+        }
+        $proven = [];
+        $review = false;
+        foreach ($newest as $o) {
+            $counts = [];
+            foreach (json_decode((string)($o['extracted_items_json'] ?? '[]'), true) ?: [] as $it) {
+                $ctx = (string)($it['context'] ?? '');
+                if (str_starts_with($ctx, 'LAB_REVIEW:')) {
+                    $review = true;
+                } elseif (preg_match('/^LAB_CERT:\s*(3070\d{5})=(\d+) GRID$/', $ctx, $m) === 1) {
+                    $counts[$m[1]] = (int)$m[2];
+                }
+            }
+            if ($counts !== []) {
+                ksort($counts);
+                $proven[serialize($counts)] = $counts;
+            }
+        }
+        if (!$review && count($proven) === 1) {
+            return ['state' => 'confirmed', 'items' => reset($proven)];
+        }
+        return ['state' => $review || $proven !== [] ? 'review' : 'none', 'items' => []];
+    }
+
+    /**
+     * Whether the page-image lab reader applies to a document: typed «شهادة مختبر», on a 2021 order (the 2026 contract
+     * has no 3070 tests).
+     *
+     * @param array<string, mixed> $doc wo_documents row
+     */
+    private function labGridApplies(array $doc): bool
+    {
+        if ((string)($doc['doc_type'] ?? '') !== 'lab_cert' || !empty($doc['deleted_at'])) {
+            return false;
+        }
+        $st = $this->pdo->prepare('SELECT price_year FROM work_orders WHERE id = :id');
+        $st->execute([':id' => (int)($doc['work_order_id'] ?? 0)]);
+        return (int)$st->fetchColumn() === 2021;
+    }
+
+    /** The text with its LABGRID block (if any) replaced by $block ('' = removed). */
+    private static function withLabBlock(string $text, string $block): string
+    {
+        $at = strpos($text, self::LAB_GRID_HEADER);
+        if ($at === false && $block === '') {
+            return $text;
+        }
+        $text = rtrim($at === false ? $text : substr($text, 0, $at));
+        return $block === '' ? $text : ($text === '' ? '' : $text . "\n") . $block;
+    }
+
+    private const LAB_GRID_UNREAD = self::LAB_GRID_HEADER . "\nLABGRID|unconfirmed|not_read";
+
+    /**
+     * A document typed «شهادة مختبر» on a 2021 order: its certificate is read from the page image (scripts/lab_cert.py)
+     * and the LABGRID block is appended to the text (an older block is replaced). Every other document — and a 2026 order
+     * — keeps the text as it is, and so does a file that holds no certificate page (LAB_GRID_NONE). A reader that fails or
+     * runs out of time gives the «unconfirmed» block: nothing is guessed from the text instead.
+     *
+     * @param array<string, mixed> $doc wo_documents row
+     * @param (\Closure(string, array<string, float>): string)|null $reader the block reader (tests only); default lab_cert.py
+     */
+    public function appendLabGrid(array $doc, string $filePath, string $text, ?\Closure $reader = null): string
+    {
+        if (!$this->labGridApplies($doc)) {
+            return $text;
+        }
+        $block = '';
+        try {
+            $prices = $this->labContractPrices();
+            if ($prices !== []) {
+                $block = trim($reader !== null ? $reader($filePath, $prices) : $this->runLabReader($filePath, $prices));
+            }
+        } catch (\Throwable $e) {
+            error_log('[MI PRO] lab certificate reader, document #' . (int)($doc['id'] ?? 0) . ': ' . $e->getMessage());
+        }
+        if ($block === self::LAB_GRID_NONE) {
+            return self::withLabBlock($text, '');
+        }
+        return self::withLabBlock($text, str_starts_with($block, self::LAB_GRID_HEADER) ? $block : self::LAB_GRID_UNREAD);
+    }
+
+    /** @param array<string, float> $prices */
+    private function runLabReader(string $filePath, array $prices): string
+    {
+        $script = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'scripts' . DIRECTORY_SEPARATOR . 'lab_cert.py';
+        $py = is_file($script) && is_file($filePath) ? $this->pythonPath() : null;
+        if ($py === null) {
+            return '';
+        }
+        $arg = implode(',', array_map(static fn(int|string $c, float $p): string => $c . '=' . number_format($p, 2, '.', ''),
+            array_keys($prices), $prices));
+        if ((int)ini_get('max_execution_time') !== 0) { // only raise a web request's limit, never put one on the CLI
+            @set_time_limit((int)self::LAB_GRID_TIMEOUT_SECONDS + 60);
+        }
+        // the page images go to a folder of this run: removed here even when the reader is killed
+        $tmp = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mipro_lab_' . bin2hex(random_bytes(6));
+        if (!@mkdir($tmp, 0700, true)) {
+            return '';
+        }
+        try {
+            $raw = $this->runCli([$py, '-I', '-B', $script, $filePath, '--prices', $arg, '--tmp', $tmp], self::LAB_GRID_TIMEOUT_SECONDS);
+        } finally {
+            foreach (glob($tmp . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+                @unlink($f);
+            }
+            @rmdir($tmp);
+        }
+        $decoded = json_decode(trim($raw), true);
+        return is_array($decoded) && !empty($decoded['ok']) ? (string)($decoded['text'] ?? '') : '';
+    }
+
+    /**
+     * The lab certificate sections of a split bundle get their reading from the bundle's text (never OCR'd again): after
+     * «أعد التقسيم», an upload that was split and «حدّد النوع» → شهادة مختبر, each is read from its own cut file for the
+     * LABGRID block (appendLabGrid) and saved the normal way (the old reading archived first). Each is first saved as
+     * «راجع», so a missing file, a failure or the time budget never leaves the bundle text's guessed numbers standing.
+     * Never a locked order, never a reading verified by hand.
+     *
+     * @param list<int> $docIds the sections to look at
+     * @param (\Closure(string, array<string, float>): string)|null $reader tests only
+     * @return list<int> the sections read from their file
+     */
+    public function readLabSections(int $workOrderId, DocumentRepository $docRepo, array $docIds, ?\Closure $reader = null): array
+    {
+        if (!DocumentRepository::splitReady($this->pdo) || WorkOrderRepository::lockedOrder($this->pdo, $workOrderId)) {
+            return [];
+        }
+        $sections = [];
+        foreach ($docIds as $docId) {
+            $doc = $docRepo->findById($workOrderId, (int)$docId);
+            if ($doc === null || ($doc['parent_doc_id'] ?? null) === null || !$this->labGridApplies($doc)) {
+                continue;
+            }
+            $old = $this->latestForDocument($workOrderId, (int)$docId);
+            $engine = (string)($old['engine'] ?? 'lab-reader');
+            if (str_starts_with($engine, 'manual-verified')) {
+                continue;
+            }
+            $text = (string)($old['extracted_text'] ?? '');
+            $confidence = (int)($old['confidence'] ?? 0);
+            if (!str_contains($text, self::LAB_GRID_HEADER)) {
+                $text = self::withLabBlock($text, self::LAB_GRID_UNREAD);
+                $this->saveResult($workOrderId, (int)$docId, $engine, $text, $confidence);
+            }
+            $sections[] = [$doc, $engine, $text, $confidence];
+        }
+        $done = [];
+        $until = microtime(true) + self::LAB_SECTIONS_BUDGET_SECONDS;
+        foreach ($sections as [$doc, $engine, $was, $confidence]) {
+            $path = $docRepo->getFilePath($doc);
+            if (!is_file($path) || microtime(true) >= $until) {
+                continue;
+            }
+            $text = $this->appendLabGrid($doc, $path, $was, $reader);
+            if ($text !== $was) {
+                $this->saveResult($workOrderId, (int)$doc['id'], $engine, $text, $confidence);
+            }
+            $done[] = (int)$doc['id'];
+        }
+        return $done;
     }
 
     /**
@@ -3824,6 +4083,10 @@ final class OcrService
                     usleep(100000);
                 }
                 if ($status['running']) {
+                    if (PHP_OS_FAMILY === 'Windows') {
+                        // the whole tree: proc_terminate alone leaves the reader's powershell / tesseract children running
+                        @exec('taskkill /F /T /PID ' . (int)$status['pid'] . ' 2>NUL');
+                    }
                     proc_terminate($proc);
                     proc_close($proc);
                     error_log('extract_pdf timed out after ' . $timeout . ' s on ' . basename((string)end($args)));

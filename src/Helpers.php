@@ -592,7 +592,7 @@ final class Helpers
     }
 
     /** Finding codes RulesEngine emits that are not RuleRegistry ids / aliases (the quoted codes in src/ outside RuleRegistry::knownCodes(), 2026-12-10). */
-    public const FINDING_CODES = ['D-02A', 'D-02B', 'D-02D', 'D-03A', 'D-03B', 'D-03C', 'D-08', 'D-17', 'D-17M', 'D-18', 'V-40', 'V-41', 'V-50', 'V-51', 'V-52'];
+    public const FINDING_CODES = ['D-02A', 'D-02B', 'D-02D', 'D-03A', 'D-03B', 'D-03C', 'D-08', 'D-17', 'D-17M', 'D-18', 'D-19A', 'D-19B', 'V-40', 'V-41', 'V-50', 'V-51', 'V-52'];
     /**
      * Plain-language text for the employee: the KNOWN rule / finding / question codes (knownCodes(), exact tokens — N-1,
      * C-01 or an item code stay), RN-0xx, § marks, hashes, the internal file names and import notes are taken out; OLAP →

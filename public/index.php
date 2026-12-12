@@ -391,7 +391,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
     // an order whose BOQ has no line says why, with the tab that fixes it (BoqPreparationService::whyEmpty; [] otherwise)
     $whyEmptyOf = static fn(bool $noop): array => $noop && in_array($actionKey, BoqPreparationService::WHY_EMPTY_ACTIONS, true)
         ? $prepService->whyEmpty($orderId) : [];
-    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null, array $notes = [], string $choice = '') use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
+    $show = static function (array $diff, ?array $projection, ?string $tok, ?string $error, ?array $whyEmpty = null, array $notes = [], string $choice = '', array $labAlerts = []) use ($renderPage, $woRepo, $orderId, $actionKey, $route, $back, $whyEmptyOf): void {
         $renderPage('orders/change_preview', [
             'pageTitle'   => 'معاينة قبل التنفيذ',
             'order'       => $woRepo->findById($orderId),
@@ -407,6 +407,7 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
             'whyEmpty'    => $whyEmpty ?? $whyEmptyOf($tok === null),
             'previewNotes' => $notes, // batch 32 (G1): rows the run leaves as they are («اتعدّل يدوي، ما اتغيرش»)
             'previewChoice' => $choice, // batch 32 re-review LOW-1: «اختار استبدال / مسار جديد» — its own line, not a kept row
+            'labAlerts'    => $labAlerts, // the lab certificate warnings of this run
         ], 'orders');
         exit;
     };
@@ -438,7 +439,8 @@ $guardedBoqAction = static function (string $actionKey, int $orderId, string $ba
         }
         $show($pv['diff'], $pv['projection'] ?? null, $pv['token'] ?? null, null, $whyEmpty,
             is_array($pv['result'] ?? null) ? array_map('strval', (array)($pv['result']['preview_notes'] ?? [])) : [],
-            is_array($pv['result'] ?? null) ? (string)($pv['result']['trench_needs_choice'] ?? '') : '');
+            is_array($pv['result'] ?? null) ? (string)($pv['result']['trench_needs_choice'] ?? '') : '',
+            is_array($pv['result'] ?? null) ? array_map('strval', (array)($pv['result']['lab_alerts'] ?? [])) : []);
     }
     try {
         $res = $boqGuard->confirm($token, $orderId, $actionKey, $route, $run, $userId, Auth::role(), $_POST, $lockMessage);
@@ -971,7 +973,12 @@ if ($routePath === '/orders/intake' && $method === 'POST') {
     try {
         $guardedBoqAction('auto-prepare', $orderId, '/orders/' . $orderId . '?tab=review', $autoPrepareRun($orderId),
             ['route' => '/orders/' . $orderId . '/auto-prepare', 'preview_only' => true, 'lock_message' => 'النسخة معتمدة ومقفلة: الملفات اترفعت، لكن المقايسة ما اتلمستش. افتح إصداراً جديداً لإعادة التجهيز.',
-                'on_noop' => static fn() => Helpers::redirect('/orders/' . $orderId)]);
+                'on_noop' => static function ($r) use ($orderId): void {
+                    if (!empty($r['lab_alerts'])) { // nothing to confirm, the lab certificate warning is still said
+                        Security::flash('warning', implode(' · ', (array)$r['lab_alerts']));
+                    }
+                    Helpers::redirect('/orders/' . $orderId);
+                }]);
     } catch (\InvalidArgumentException $e) { // batch 25 review M-1: a refused line is a message, never a 500 (nothing written)
         Security::flash('error', $e->getMessage() . ' — ما اتجهزتش المقايسة (ما اتغيرش أي بند).');
     }
@@ -1799,6 +1806,9 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/auto-prepare$#', $route
     }
     if (!empty($res['missing_sources'])) { // decision D5: stated, never a refusal
         $metaSuffix .= ' · مصادر ناقصة: ' . implode('، ', $res['missing_sources']);
+    }
+    foreach ((array)($res['lab_alerts'] ?? []) as $labAlert) {
+        $metaSuffix .= ' · ⚠ ' . $labAlert;
     }
     // batch 25 M3: no contract on the header nor in OLAP — «عقد غير معروف», the order stays unpriced (never a guessed contract)
     foreach (array_unique(array_merge((array)($res['meta_alerts'] ?? []), (array)($autoMeta['alerts'] ?? []))) as $metaAlert) {
@@ -4164,6 +4174,13 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/quantities/sync-boq$#',
     if ($millCmp !== []) {
         Security::flash('warning', 'سطر ' . implode('، ', array_unique(array_column($millCmp, 'item_code'))) . ' في نموذج الكميات اتسجل برّه الإجمالي — '
             . \MiPro\BoqRepository::MILLING_COMPARISON_ONLY . '.');
+    }
+
+    $labCmp = array_values(array_filter((array)($res['comparison_only'] ?? []),
+        static fn(array $c): bool => in_array((string)($c['item_code'] ?? ''), \MiPro\PricingService::LAB_CERTIFICATE_CODES, true)));
+    if ($labCmp !== []) {
+        Security::flash('warning', implode(' · ', array_unique(array_map(static fn(array $c): string => 'سطر ' . $c['item_code'] . ' في نموذج الكميات: '
+            . ($c['reason'] ?? ''), $labCmp))));
     }
 
     if (!empty($res['unchanged'])) {
