@@ -29,3 +29,5 @@ docs/reports/*mipro_test_g2*
 scripts/__pycache__/
 # batch 35 review: generated caches (ContractsHubRepository::cachedEngineStages) - never commit
 storage/cache/
+# tests/run_fast.ps1: the not-yet-live steps re-run on its private mipro_test_fast write their reports here - never commit
+docs/reports/*mipro_test_fast*
