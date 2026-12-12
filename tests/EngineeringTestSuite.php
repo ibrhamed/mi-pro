@@ -14338,10 +14338,11 @@ assertTrue(RulesEngine::SCANNED_TABLE_RULE === 'V-62' && RulesEngine::SCANNED_TA
     && (\MiPro\RuleRegistry::canonicalDefinition('V-63')['severity'] ?? '') === 'warning'
     && \MiPro\RuleRegistry::decidedBy('V-62')['decided_by'] === 'official' && \MiPro\RuleRegistry::decidedBy('V-63')['decided_by'] === 'official'
     && in_array('V-62', \MiPro\Helpers::knownCodes(), true) && in_array('V-63', \MiPro\Helpers::knownCodes(), true)
-    && !str_contains($b31rRe, "\$addFinding('V-55'") && substr_count($b31rOcrSrc, 'self::marksTableStatus(') === 4 && substr_count($b31rOcrSrc, "isset(\$bySurf['T'], \$bySurf['I'])") === 1
+    && !str_contains($b31rRe, "\$addFinding('V-55'") && substr_count($b31rOcrSrc, 'self::marksTableStatus(') === 5 && // batch 36: applySurfaceChoices reads the same comparison
+     substr_count($b31rOcrSrc, "isset(\$bySurf['T'], \$bySurf['I'])") === 1
     && OcrService::marksTableStatus(60.2, 60.6)['status'] === 'متطابق' && OcrService::marksTableStatus(61.2, 62.4)['status'] === 'ضمن السماح، المعتمد: الجدول'
     && OcrService::marksTableStatus(60.2, 63.2)['status'] === 'راجع',
-    'B31-R-M4a: V-62 (block_approve, guide v2 p3 lines 93–95 + design 2026-12-11) and V-63 (warning) registered and known; V-55 untouched; one comparison (marksTableStatus ×4 uses) and one tile rule');
+    'B31-R-M4a: V-62 (block_approve, guide v2 p3 lines 93–95 + design 2026-12-11) and V-63 (warning) registered and known; V-55 untouched; one comparison (marksTableStatus ×5 uses) and one tile rule');
 $b31rWoc = new WorkOrderRepository($pdo);
 $b31rAdmin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
 $b31rClean = static function () use ($pdo): void {
@@ -14392,7 +14393,8 @@ assertTrue($b31rM5L === ['2.5NG', '25.5AS', '3AS', '4.5AS', '7NG'] && OcrService
 $b31rL6 = OcrService::segmentCables("--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n12.5\nAS 3-300LT\n8.0NG\n2-500\n");
 $b31rOcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
 assertTrue(count($b31rL6) === 2 && $b31rL6[0]['length'] === 12.5 && $b31rL6[0]['lv'] === 3 && $b31rL6[0]['mv'] === 0 && $b31rL6[1]['lv'] === null && $b31rL6[1]['mv'] === null
-    && substr_count($b31rOcrSrc, '(CONC|AS|NG|CP|T|I)\\b/i') === 1 && substr_count($b31rOcrSrc, 'self::SEGMENT_LABEL_RE') === 2,
+    && substr_count($b31rOcrSrc, '(CONC|AS|NG|CP|T|I)\\b/i') === 1 && substr_count($b31rOcrSrc, 'self::SEGMENT_LABEL_RE') === 3, // batch 36: marksComplete uses the same label regex
+    
     'B31-R-L6: «12.5» / «AS 3-300LT» over two lines = one 12.5 AS segment with 3 LV; «8.0NG» then «2-500» on the next line = no mark; one shared label regex (' . json_encode($b31rL6, JSON_UNESCAPED_UNICODE) . ')');
 // R-L1..L4: extract_pdf runs with -I -B and a total timeout (as DrawingReader::runReader); --tessdata-dir only when it holds
 // every language of the call; the NOTE names the scanned sketch's grades; ADR-154 and «مستند #id» only in «تفاصيل فنية»
