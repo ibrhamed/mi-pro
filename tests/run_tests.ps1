@@ -18,12 +18,14 @@
 #    docs\reviewer\team\held_out_proposed.csv is not tracked -> SKIP).
 # Usage: powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 [-Suite engineering|acceptance|all]
 #        powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 -RefreshGolden -GoldenReason "after batch N (...)"
+#        powershell -ExecutionPolicy Bypass -File tests/run_tests.ps1 -NewStepsOnly   (opt-in, see «2d» below)
 param(
     [ValidateSet('all', 'engineering', 'acceptance')]
     [string]$Suite = 'all',
     [int]$Port = 8086,
     [switch]$RefreshGolden,
-    [string]$GoldenReason = ''
+    [string]$GoldenReason = '',
+    [switch]$NewStepsOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -448,11 +450,20 @@ $changeCounters = @('changed', 'inserted', 'refreshed', 'corrected', 'no-contrac
     'totals_fixed', 'rules_changed', 'review_carried', 'questions_updated', 'questions_added', 'rule_registered',
     'v38_flagged', 'orders_reevaluated', 'skipped', 'inherited', 'backfilled', 'recalculated')
 $firstReports = @{}
+# The signature left by the last step on a DB: nothing runs between two steps of a loop, so it IS the next step's
+# «before» (same meaning, one CHECKSUM of every table less per step - plan cycle-time item 3).
+$script:lastSigDb = ''
+$script:lastSig = $null
+function Get-CurrentSignature([string]$db) {
+    if ($script:lastSigDb -eq $db -and $null -ne $script:lastSig) { return $script:lastSig }
+    return Get-DataSignature $db
+}
 # One step on one DB: (when $firstApply) --dry-run must change no data, then the first real run; then the re-run must
 # change no data (per-table checksum before / after, change counters 0).
 function Test-StepIdempotent([string]$step, [string]$db, [bool]$firstApply) {
     if ($firstApply) {
-        $dry0 = Get-DataSignature $db
+        $dry0 = Get-CurrentSignature $db
+        $script:lastSig = $null
         $null = Invoke-Step "$step --dry-run" $db
         $dry1 = Get-DataSignature $db
         $dryDiff = @(@($dry0.Keys) + @($dry1.Keys) | Sort-Object -Unique | Where-Object { $dry0[$_] -ne $dry1[$_] })
@@ -465,9 +476,11 @@ function Test-StepIdempotent([string]$step, [string]$db, [bool]$firstApply) {
             if (Test-Path -LiteralPath $rp) { $firstReports[$rp] = [System.IO.File]::ReadAllBytes($rp) }
         }
     }
-    $before = Get-DataSignature $db
+    $before = if ($firstApply) { Get-DataSignature $db } else { Get-CurrentSignature $db }
+    $script:lastSig = $null
     $lines = Invoke-Step $step $db
     $after = Get-DataSignature $db
+    $script:lastSigDb = $db; $script:lastSig = $after
     foreach ($rp in @($firstReports.Keys)) {
         [System.IO.File]::WriteAllBytes($rp, $firstReports[$rp])
         Write-Log "KEPT first-apply report $rp (the idempotency re-run's report is in this log only)"
@@ -496,7 +509,38 @@ function Test-StepIdempotent([string]$step, [string]$db, [bool]$firstApply) {
     Write-Log "IDEMPOTENT on ${db}: $step changed no data ($($after.Count) tables checksummed, change counters 0)"
 }
 $runSteps = @($pendingSteps | Where-Object { $_ -notmatch '^tests[\\/]' -and $_ -notmatch '--dry-run' })
+# Default: every step re-runs (FULL chain). -NewStepsOnly (plan cycle-time item 3, opt-in) re-runs only the steps that are
+# not on live ($firstApplyOnClone, $notYetLive), recalc_all_step.php (the money check of today's engine) and the steps
+# whose reports a suite reads; it falls back to the full chain unless a full chain passed within the last 7 days on the
+# same golden dump with the same files of every skipped step (storage\logs\full_chain.json, written by such a run).
+$chainRecord = Join-Path $root 'storage\logs\full_chain.json'
+$goldenSha = [string](Get-Content -LiteralPath (Join-Path $root 'tests\golden\golden.json') -Raw -Encoding UTF8 | ConvertFrom-Json).golden_dump.sha256
+function Get-StepSha([string]$step) { return (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $root (($step -split ' ')[0]))).Hash.ToLower() }
+$skipOld = @()
+if ($NewStepsOnly) {
+    $suiteText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'EngineeringTestSuite.php') -Raw -Encoding UTF8
+    $asserted = @([regex]::Matches($suiteText, 'migration(\d{3})_mipro_(test|preapply)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    $old = @($runSteps | Where-Object {
+        $firstApplyOnClone -notcontains $_ -and $notYetLive -notcontains $_ -and $_ -notmatch 'recalc_all_step\.php' -and
+        -not ($_ -match 'migrations\\(\d{3})_' -and $asserted -contains $Matches[1])
+    })
+    $why = ''
+    if (-not (Test-Path -LiteralPath $chainRecord)) { $why = 'no full chain recorded on this checkout' }
+    else {
+        $rec = Get-Content -LiteralPath $chainRecord -Raw -Encoding UTF8 | ConvertFrom-Json
+        $age = ((Get-Date) - [datetime]$rec.passed_at).TotalDays
+        if ($age -gt 7) { $why = "the last full chain passed $([int]$age) days ago" }
+        elseif ("$($rec.golden_sha256)" -ne $goldenSha) { $why = 'the golden snapshot changed since the last full chain' }
+        else {
+            $moved = @($old | Where-Object { "$($rec.steps.$_)" -ne (Get-StepSha $_) })
+            if ($moved.Count -gt 0) { $why = "changed or unrecorded since the last full chain: $($moved -join ', ')" }
+        }
+    }
+    if ($why -eq '') { $skipOld = $old; Write-Log "CHAIN: new steps only - $($old.Count) step(s) already on live not re-run (full chain passed $($rec.passed_at))" }
+    else { Write-Log "CHAIN: -NewStepsOnly refused, FULL chain: $why" }
+}
 foreach ($step in $runSteps) {
+    if ($skipOld -contains $step) { continue }
     if ($notYetLive -contains $step) { Write-Log "SKIPPED on ${testDb}: $step (written for the live state after the snapshot - checked in 2e on the fixed live-state dump)"; continue }
     Test-StepIdempotent $step $testDb ($firstApplyOnClone -contains $step)
 }
@@ -588,6 +632,12 @@ try {
     Remove-Item Env:MIPRO_DB_NAME, Env:MIPRO_TEST_BASE_URL, Env:MIPRO_BACKUP_DIR, Env:MIPRO_TEST_XFAIL, Env:MIPRO_ENV, Env:MIPRO_UPLOADS_DIR -ErrorAction SilentlyContinue
 }
 if ($g2Failed) { $failed++ }
+if ($failed -eq 0 -and $Suite -eq 'all' -and $skipOld.Count -eq 0) {   # the record -NewStepsOnly is allowed by
+    $sha = [ordered]@{}
+    foreach ($step in $runSteps) { $sha[$step] = Get-StepSha $step }
+    $recordOut = [ordered]@{ passed_at = (Get-Date -Format s); golden_sha256 = $goldenSha; steps = $sha }
+    [System.IO.File]::WriteAllText($chainRecord, ($recordOut | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+}
 Write-Log "=== RUN EXIT $failed (FAIL lines: $failLinesTotal) ==="
 $logWriter.Dispose()
 exit $failed
