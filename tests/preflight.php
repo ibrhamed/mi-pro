@@ -81,6 +81,7 @@ $need("{$mysqlBin}\\mysql.exe", null, 'MySQL client');
 $need("{$mysqlBin}\\mysqldump.exe", null, 'golden clone');
 $need($apache, null, 'the suite asserts the Laragon vhost');
 $need("{$root}\\config\\config.php", null, 'not in git: copy it from D:\\mi-pro\\config');
+$need("{$root}\\storage\\reports\\daily_brief_latest.json", null, 'engineering suite U; not in git: copy it from D:\\mi-pro\\storage\\reports');
 $need('C:\\Program Files\\Tesseract-OCR\\tesseract.exe', null, 'image OCR fallback', 'warn');
 if ($need($python, null, 'the suite runs scripts\\extract_pdf.py with it')) {
     $out = [];
