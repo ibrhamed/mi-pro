@@ -2626,9 +2626,6 @@ final class SmartSuggestionEngine
             if ($onlyCode !== null && strtoupper($onlyCode) !== strtoupper((string)$s['item_code'])) {
                 continue;
             }
-            if ($onlyCode === null && !empty($s['link_unconfirmed'])) {
-                continue; // a «proposed» / «conflict» material link is applied from its own card only, never by «طبّق الكل»
-            }
             $code = (string)$s['item_code'];
             $suggestedQty = (float)$s['quantity'];
             $isEdited = ($onlyCode !== null && $customQty !== null && $customQty > 0 && abs($customQty - $suggestedQty) > 0.001);

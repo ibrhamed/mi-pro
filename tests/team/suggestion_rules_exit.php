@@ -319,24 +319,5 @@ foreach ($s04Marks as $m) {
 $pdo->prepare("UPDATE rules SET is_active = ?, current_version = ?, updated_by = ? WHERE rule_id = 'S-04'")
     ->execute([$s04Row['is_active'], $s04Row['current_version'], $s04Row['updated_by']]);
 
-// «طبّق الكل» never writes a card of an unconfirmed («proposed») material link; its own button does
-$linkCard = ['item_code' => '309010503', 'quantity' => 1.0, 'description' => 'breaker', 'unit' => 'EA', 'source_tag' => 'sap',
-    'category' => 't', 'reason' => 't', 'confidence_tier' => 'C', 'link_unconfirmed' => true];
-$lines = $pdo->prepare('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = ?');
-$count = static function () use ($lines, $o802): int {
-    $lines->execute([(int)$o802['id']]);
-    return (int)$lines->fetchColumn();
-};
-$pdo->beginTransaction();
-try {
-    $bulk = $engine->applySuggestions($o802, [$linkCard], null, $admin, 'admin');
-    $afterBulk = $count();
-    $one = $engine->applySuggestions($o802, [$linkCard], '309010503', $admin, 'admin');
-    $check($bulk['applied'] === 0 && $afterBulk === 0 && $one['applied'] === 1 && $count() === 1,
-        'SRE-28 «طبّق الكل» skips an unconfirmed link card; the card button applies it');
-} finally {
-    $pdo->rollBack();
-}
-
 echo $fails === 0 ? "=== suggestion_rules_exit: all PASS ===\n" : "=== suggestion_rules_exit: {$fails} FAIL ===\n";
 exit($fails === 0 ? 0 : 1);
