@@ -173,5 +173,11 @@ $slab = array_values(array_filter($read($t879), static fn(array $r): bool => str
 $check($c6 === ['262008879' => [true, [], true], '21772' => [true, [], true]] && count($slab) === 1 && (float)$slab[0]['length_m'] === 1.6,
     'C6 drawings with no «راجع» surface: nothing offered, an unrelated choice reads the same; 262008879 slab stays 1.6 with its note (' . json_encode([$c6, count($slab)], JSON_UNESCAPED_UNICODE) . ')');
 
+// ---- C7 (review M4): a choice is bound to the two numbers it was clicked on
+$m4 = static fn(array $ch): array => [$read($full, $ch) === $read($full), count(OcrService::surfaceChoiceList($ocr($full), [7 => $ch]))];
+$c7 = [$m4(['9:AS' => 'M@68@72.5']), $m4(['9:AS' => 'M@70@72.5']), \MiPro\TrenchCalcEngine::surfaceChoicesFromRows([['rule_code' => 'V62:7:9:AS:M',
+    'decision_note' => 'x' . \MiPro\TrenchCalcEngine::surfaceChoiceValues(70.0, 72.5)]])];
+$check($c7 === [[true, 1], [false, 0], [7 => ['9:AS' => 'M@70@72.5']]], 'C7 other numbers than the clicked ones: not taken, «راجع» again; the same numbers: taken (' . json_encode($c7, JSON_UNESCAPED_UNICODE) . ')');
+
 echo $fails === 0 ? "ALL B36 CHOICE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

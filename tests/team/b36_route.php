@@ -17,12 +17,16 @@ declare(strict_types=1);
  *  R4 one asphalt segment drawn without its length: only «خد الجدول (72.5)» on the page; a posted marks choice → refused,
  *     nothing written; «خد الجدول (72.5)» → the row stays 72.5 with «الموظف اختار الجدول (72.5) — فيه مقطع على الرسم من
  *     غير طول مكتوب» (the marks' partial sum is no number to quote; no «راجع»), V-62 gone, no row archived
+ *  R5 (review M1) no trench row of the drawing: a posted choice is refused, nothing written
+ *  R6 (review M2) the asphalt row's length typed 70: «الجدول (72.5)» refused, nothing written
+ *  R7 (review M3) the employee's soil on the row is on every segment after «العلامات», the street class still asked
+ *  R8 (review M5) /decisions/add with a «V62:» code is refused
  * Usage: MIPRO_DB_NAME=mipro_test_b36 php tests/team/b36_route.php
  */
 
 $root = dirname(__DIR__, 2);
 $dbName = (string)getenv('MIPRO_DB_NAME');
-if (!str_starts_with($dbName, 'mipro_test_')) {
+if ($dbName !== 'mipro_test' && !str_starts_with($dbName, 'mipro_test_')) { // mipro_test = the full run's clone
     fwrite(STDERR, "ABORT: MIPRO_DB_NAME must be a mipro_test_* database, not '" . ($dbName !== '' ? $dbName : '?') . "'.\n");
     exit(2);
 }
@@ -102,7 +106,7 @@ $keyAs = ['8.0' => [3, 'إسفلتي مصان', 4], '40.0' => [2, 'إسفلتي 
 $woc = new WorkOrderRepository($pdo);
 $trench = new TrenchCalcEngine($pdo, new CatalogRepository($pdo), new BoqRepository($pdo));
 $admin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
-$nums = ['2026555761', '2026555762', '2026555763'];
+$nums = ['2026555761', '2026555762', '2026555763', '2026555764'];
 $clean = static function () use ($pdo, $nums): void {
     $ids = array_map('intval', $pdo->query("SELECT id FROM work_orders WHERE wo_number IN ('" . implode("','", $nums) . "')")->fetchAll(PDO::FETCH_COLUMN));
     if ($ids !== []) {
@@ -117,7 +121,7 @@ $clean = static function () use ($pdo, $nums): void {
     }
     $pdo->exec("DELETE FROM users WHERE username = 'b36_fin'");
 };
-$make = static function (string $num, string $text) use ($pdo, $woc, $trench, $admin): array {
+$make = static function (string $num, string $text, bool $move = true) use ($pdo, $woc, $trench, $admin): array {
     $wo = $woc->create(['wo_number' => $num, 'wo_type' => '802', 'contract_no' => '4400023690', 'location' => 'اختبار B36 اختيار السطح'], $admin);
     $pdo->prepare("INSERT INTO wo_documents (work_order_id, doc_type, original_name, stored_name, mime_type, file_size, parse_status, uploaded_by) VALUES (:wo, 'sketch', 'L.T-262008615.pdf', 'b36.pdf', 'application/pdf', 1, 'ocr_done', :u)")
         ->execute([':wo' => $wo, ':u' => $admin]);
@@ -125,7 +129,9 @@ $make = static function (string $num, string $text) use ($pdo, $woc, $trench, $a
     $pdo->prepare("INSERT INTO wo_ocr_results (work_order_id, document_id, engine, extracted_text, extracted_items_json, confidence) VALUES (:wo, :d, 'test', :t, '[]', 80)")
         ->execute([':wo' => $wo, ':d' => $doc, ':t' => $text]);
     $rows = OcrService::trenchRowsFromOcr(['extracted_text' => $text, 'original_name' => 'L.T-262008615.pdf'], '802', 0, null, true)['rows'];
-    $trench->addExtractedRows($wo, $rows, $doc);
+    if ($move) {
+        $trench->addExtractedRows($wo, $rows, $doc);
+    }
     return [$wo, $doc];
 };
 $asOf = static fn(array $rows): array => array_values(array_filter($rows, static fn(array $r): bool => str_contains((string)$r['notes'], '(AS)')));
@@ -220,6 +226,36 @@ try {
     $res['R4'] = [str_contains($pg2['body'], 'خد مجموع علامات الرسم'), str_contains($pg2['body'], $btnT), str_contains($mFlash, 'من غير طول مكتوب'), $decM,
         array_column($decs($wo2), 'rule_code') === ['V62:' . $doc2 . ':9:AS:T'], count($as2), (float)($as2[0]['length_m'] ?? 0),
         str_contains((string)($as2[0]['notes'] ?? ''), 'الموظف اختار الجدول (72.5) — فيه مقطع على الرسم من غير طول مكتوب'), str_contains((string)($as2[0]['notes'] ?? ''), OcrService::TABLE_REVIEW_MARK), count($v62($wo2)), (int)$arch->fetchColumn()];
+    // R5 / R6 / R7 / R8 (independent review 2026-12-12)
+    $open = static function (int $wo, int $doc) use ($req, $base, $ck, $csrf, $confirm): callable {
+        $tok = $csrf($req($base . '/orders/' . $wo . '?tab=quantities', $ck)['body']);
+        return static function (string $choice) use ($req, $base, $ck, $confirm, $tok, $wo, $doc): string {
+            $confirm($base . '/orders/' . $wo . '/trench/surface-choice', $ck, ['_csrf_token' => $tok, 'doc_id' => (string)$doc, 'page' => '9', 'surface' => 'AS', 'choice' => $choice]);
+            return $req($base . '/orders/' . $wo . '?tab=quantities', $ck)['body'];
+        };
+    };
+    [$wo3, $doc3] = $make($nums[2], $page($marks), false);
+    $f5 = $open($wo3, $doc3)('M');
+    $res['R5'] = [str_contains($f5, 'مش في جدول الحفر'), count($decs($wo3)), count($trench->listTrenchRows($wo3))];
+    [$wo4, $doc4] = $make($nums[3], $page($marks));
+    $asId = (int)($asOf($trench->listTrenchRows($wo4))[0]['id'] ?? 0);
+    $logEdit = static function (array $cells) use ($pdo, $trench, $wo4, $asId, $admin): void {
+        $trench->editTrenchRows($wo4, [$asId], $cells, $admin);
+        (new \MiPro\AuditLogger($pdo))->log($wo4, TrenchCalcEngine::EDIT_AUDIT_EVENT, $admin, 'admin', null, ['rows' => [$asId => $cells]]);
+    };
+    $trench->editTrenchRows($wo4, [$asId], ['length_m' => '70'], $admin);
+    $rows6 = $trench->listTrenchRows($wo4);
+    $f6 = $open($wo4, $doc4)('T');
+    $res['R6'] = [str_contains($f6, 'مجموعها 70 م'), count($decs($wo4)), $trench->listTrenchRows($wo4) == $rows6];
+    $trench->editTrenchRows($wo4, [$asId], ['length_m' => '72.5'], $admin);
+    $logEdit(['soil_type' => 'صخرية']);
+    $open($wo4, $doc4)('M');
+    $as4 = $asOf($trench->listTrenchRows($wo4));
+    $res['R7'] = [count($as4), count(array_filter($as4, static fn(array $r): bool => (string)$r['soil_type'] === 'صخرية')),
+        count(array_filter($as4, static fn(array $r): bool => str_contains((string)$r['notes'], TrenchCalcEngine::STREET_CLASS_PENDING)))];
+    $tok8 = $csrf($req($base . '/orders/' . $wo3 . '?tab=quantities', $ck)['body']);
+    $req($base . '/orders/' . $wo3 . '/decisions/add', $ck, ['_csrf_token' => $tok8, 'rule_code' => 'V62:' . $doc3 . ':9:AS:T', 'decision_note' => 'x']);
+    $res['R8'] = [count($decs($wo3))];
 } catch (Throwable $e) {
     $res['error'] = $e->getMessage() . ' @' . $e->getFile() . ':' . $e->getLine();
     echo 'ERROR: ' . $res['error'] . "\n";
@@ -237,6 +273,11 @@ $check(($res['R3'] ?? null) === [302, ['V62:' . ($doc ?? 0) . ':9:AS:M'], true, 
     'R3 «' . $btnM . '»: the decision by the user, the old asphalt row archived, 6 segment rows «' . $noteM . '» → 9 questions, V-62 gone, audited, no button left, a second click refused; answered as the package → 301010107 = 70 (' . $j([$res['R3'] ?? null, $res['R3boq'] ?? null]) . ')');
 $check(($res['R4'] ?? null) === [false, true, true, 0, true, 1, 72.5, true, false, 0, 0],
     'R4 one segment without its length: only «' . $btnT . '»; a posted marks choice refused (nothing written); the table → 72.5 «الموظف اختار الجدول (72.5) — فيه مقطع على الرسم من غير طول مكتوب», no «راجع», V-62 gone, nothing archived (' . $j($res['R4'] ?? null) . ')');
+
+$check(($res['R5'] ?? null) === [true, 0, 0], 'R5 no trench row of the drawing: the choice is refused, nothing written (' . $j($res['R5'] ?? null) . ')');
+$check(($res['R6'] ?? null) === [true, 0, true], 'R6 the asphalt row typed 70: «الجدول (72.5)» refused, nothing written (' . $j($res['R6'] ?? null) . ')');
+$check(($res['R7'] ?? null) === [6, 6, 6], 'R7 the typed soil is on the 6 segments, each still asking its street class (' . $j($res['R7'] ?? null) . ')');
+$check(($res['R8'] ?? null) === [0], 'R8 /decisions/add refuses a «V62:» code (' . $j($res['R8'] ?? null) . ')');
 
 echo $fails === 0 ? "ALL B36 ROUTE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

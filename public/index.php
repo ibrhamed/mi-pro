@@ -3406,6 +3406,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/decisions/add$#', $rout
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
     $ruleCode = trim((string)($_POST['rule_code'] ?? ''));
     $note     = trim((string)($_POST['decision_note'] ?? ''));
+    if (str_starts_with(strtoupper($ruleCode), TrenchCalcEngine::SURFACE_CHOICE_PREFIX)) { // batch 36 review M5
+        Security::flash('error', 'القرار ما اتسجلش: اختيار السطح «راجع» من الزرار في تبويب الكميات بس.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if (str_starts_with(strtoupper($ruleCode), OrderFrameChecks::CODE_PREFIX)) {
         Security::flash('error', "القرار ما اتسجلش: علامات الفريم ({$ruleCode}) قرارها من خانة «علامات المراجعة على الفريمات» في بطاقة الاعتماد بس.");
         Helpers::redirect('/orders/' . $orderId . '?tab=review');

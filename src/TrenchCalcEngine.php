@@ -3377,9 +3377,37 @@ final class TrenchCalcEngine
      */
     public function surfaceChoices(int $workOrderId): array
     {
-        $st = $this->pdo->prepare('SELECT rule_code FROM wo_decisions WHERE work_order_id = :wo AND rule_code LIKE :p ORDER BY id ASC');
+        $st = $this->pdo->prepare('SELECT rule_code, decision_note FROM wo_decisions WHERE work_order_id = :wo AND rule_code LIKE :p ORDER BY id ASC');
         $st->execute([':wo' => $workOrderId, ':p' => self::SURFACE_CHOICE_PREFIX . '%']);
-        return self::surfaceChoicesFromCodes($st->fetchAll(PDO::FETCH_COLUMN));
+        return self::surfaceChoicesFromRows($st->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /** Batch 36 (review M4): the two numbers the employee saw, at the end of the decision note. */
+    public static function surfaceChoiceValues(float $marks, float $table): string
+    {
+        return ' · العلامات ' . round($marks, 3) . ' م · الجدول ' . round($table, 3) . ' م';
+    }
+
+    /**
+     * Batch 36: surfaceChoicesFromCodes, each choice bound to the numbers of its note («M@70@72.5»): a later reading with
+     * other numbers does not take the old click (OcrService::applySurfaceChoices) — the surface is «راجع» again.
+     *
+     * @param list<array<string, mixed>> $rows rule_code + decision_note, oldest first
+     * @return array<int, array<string, string>>
+     */
+    public static function surfaceChoicesFromRows(array $rows): array
+    {
+        $out = [];
+        foreach ($rows as $r) {
+            $bound = preg_match('/العلامات ([0-9.]+) م · الجدول ([0-9.]+) م$/u', (string)($r['decision_note'] ?? ''), $v) === 1
+                ? '@' . $v[1] . '@' . $v[2] : '';
+            foreach (self::surfaceChoicesFromCodes([(string)($r['rule_code'] ?? '')]) as $doc => $surfaces) {
+                foreach ($surfaces as $key => $choice) {
+                    $out[$doc][$key] = $choice . $bound;
+                }
+            }
+        }
+        return $out;
     }
 
     /**
@@ -3419,6 +3447,13 @@ final class TrenchCalcEngine
         if (!in_array($choice, [OcrService::SURFACE_CHOICE_MARKS, OcrService::SURFACE_CHOICE_TABLE], true)) {
             throw new \InvalidArgumentException('الاختيار لازم يكون «مجموع علامات الرسم» أو «الجدول».');
         }
+        if ($this->isApprovedOrDelivered($workOrderId)) {
+            throw new \RuntimeException(self::MOVE_LOCKED_MESSAGE);
+        }
+        $detailed = $this->detailedSegmentCount($workOrderId);
+        if ($detailed > 0) {
+            throw new \RuntimeException(self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId)));
+        }
         $ocr = (new OcrService($this->pdo))->listByOrder($workOrderId);
         $current = $this->surfaceChoices($workOrderId);
         $open = array_values(array_filter(OcrService::surfaceChoiceList($ocr, $current, $readerResult), static fn(array $c): bool
@@ -3442,10 +3477,20 @@ final class TrenchCalcEngine
         if (strlen($code) > 20) { // wo_decisions.rule_code = varchar(20): a cut code would be read as another choice
             throw new \RuntimeException('رقم المستند كبير على كود القرار — ما اتغيرش حاجة.');
         }
-        $record = function () use (&$out, $workOrderId, $code, $note, $userId): void {
-            $out['decision_id'] = $this->recordDecision($workOrderId, $code, $note, $userId);
+        $bound = $note . self::surfaceChoiceValues((float)$c['marks'], (float)$c['table']);
+        $record = function () use (&$out, $workOrderId, $code, $bound, $userId): void {
+            $out['decision_id'] = $this->recordDecision($workOrderId, $code, $bound, $userId);
         };
+        // review M1: with no auto row of this surface there is nothing a preview can show or the choice can change
+        if ($mine === []) {
+            throw new \RuntimeException('صفوف ' . $c['label'] . ' من الرسم ده مش في جدول الحفر (لسه ما اتنقلتش، أو مكتوبة يدوي) — انقل أطوال الرسم الأول. ما اتغيرش حاجة.');
+        }
         if ($choice === OcrService::SURFACE_CHOICE_TABLE) {
+            // review M2: «الجدول» is noted only on rows that carry the table's length
+            $sum = round(array_sum(array_map(static fn(array $r): float => self::isCalcExcluded($r) ? 0.0 : (float)$r['length_m'], $mine)), 3);
+            if (abs($sum - (float)$c['table']) > 0.05) {
+                throw new \RuntimeException('صفوف ' . $c['label'] . ' من الرسم ده مجموعها ' . $sum . ' م، مش ' . round((float)$c['table'], 3) . ' م بتاعة الجدول — عدّل الطول من الفريم الأول. ما اتغيرش حاجة.');
+            }
             $record();
             $upd = $this->pdo->prepare('UPDATE wo_trench_rows SET notes = :n WHERE id = :id AND work_order_id = :wo');
             foreach ($mine as $r) {
@@ -3457,10 +3502,6 @@ final class TrenchCalcEngine
                 $upd->execute([':n' => trim($body . ' ' . trim($tag)), ':id' => (int)$r['id'], ':wo' => $workOrderId]);
                 $out['noted']++;
             }
-            return $out;
-        }
-        if ($mine === []) { // the drawing not moved to the trench rows yet: its move reads the choice (OcrService::trenchRowsFromOcr)
-            $record();
             return $out;
         }
         $latest = null;
@@ -3489,8 +3530,11 @@ final class TrenchCalcEngine
         }
         // one old row = the employee's street class / soil / paved width carry over to every segment of it
         $carry = [];
-        if (count($mine) === 1 && !self::streetClassPending($mine[0])) {
-            $carry = array_intersect_key($mine[0], array_flip(['street_layer', 'soil_type', 'protected_width']));
+        if (count($mine) === 1) {
+            $fields = self::streetClassPending($mine[0])
+                ? array_keys(array_intersect_key((array)($edited[(int)$mine[0]['id']] ?? []), ['soil_type' => 1, 'protected_width' => 1]))
+                : ['street_layer', 'soil_type', 'protected_width'];
+            $carry = array_intersect_key($mine[0], array_flip($fields));
         }
         $record();
         $reason = Helpers::strSub($note . ' — اتقسم لمقاطع الرسم', 0, 500);
@@ -3502,12 +3546,12 @@ final class TrenchCalcEngine
         foreach ($new as $i => $row) {
             preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)$row['notes'], $sm);
             $tag = self::sourceTag($docId, $i + 1, $sm[1]);
-            if ($carry !== []) {
-                $row = $carry + $row;
+            $row = $carry + $row;
+            if (isset($carry['street_layer'])) {
                 $row['notes'] = trim(str_replace(self::STREET_CLASS_PENDING, '', (string)$row['notes']));
             }
             $row['notes'] = Helpers::strSub(trim((string)$row['notes']), 0, 299 - mb_strlen($tag)) . ' ' . $tag;
-            $this->addTrenchRow($workOrderId, $row);
+            $this->addTrenchRow($workOrderId, $row, [], ['source' => 'reader']); // migration 090: as a move of the drawing
             $out['added']++;
         }
         return $out;

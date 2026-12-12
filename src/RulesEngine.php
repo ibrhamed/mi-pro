@@ -1585,9 +1585,9 @@ final class RulesEngine
      */
     private function surfaceChoicesOf(int $workOrderId): array
     {
-        $st = $this->pdo->prepare('SELECT rule_code FROM wo_decisions WHERE work_order_id = :wo AND rule_code LIKE :p ORDER BY id ASC');
+        $st = $this->pdo->prepare('SELECT rule_code, decision_note FROM wo_decisions WHERE work_order_id = :wo AND rule_code LIKE :p ORDER BY id ASC');
         $st->execute([':wo' => $workOrderId, ':p' => TrenchCalcEngine::SURFACE_CHOICE_PREFIX . '%']);
-        return TrenchCalcEngine::surfaceChoicesFromCodes($st->fetchAll(PDO::FETCH_COLUMN));
+        return TrenchCalcEngine::surfaceChoicesFromRows($st->fetchAll(PDO::FETCH_ASSOC));
     }
 
     public static function cableCountCheck(array $tables, array $trenchRows): array

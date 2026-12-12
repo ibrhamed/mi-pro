@@ -912,7 +912,8 @@ final class OcrService
         $changed = false;
         foreach ((array)$t['excavation'] as $k => $e) {
             $s = (string)($e['surface'] ?? '');
-            $choice = $choices[(int)$t['page'] . ':' . $s] ?? null;
+            [$choice, $boundM, $boundT] = explode('@', (string)($choices[(int)$t['page'] . ':' . $s] ?? '')) + [1 => null, 2 => null];
+            $choice = $choice === '' ? null : $choice;
             if ($choice === null || !in_array($s, self::SURFACE_CHOICE_SURFACES, true) || ($e['status'] ?? '') !== 'ok' || !is_numeric($e['value'] ?? null)
                 || isset($e['copy_note']) || isset($e['assigned'])) {
                 continue;
@@ -920,6 +921,10 @@ final class OcrService
             $m = round(self::surfaceMarks($marks, $s), 3);
             $v = (float)$e['value'];
             if ($m <= 0 || self::marksTableStatus($m, $v)['status'] !== 'راجع') {
+                continue;
+            }
+            // review M4: the numbers read now are not the ones the employee clicked on: «راجع» again, nothing taken
+            if ($boundM !== null && $boundT !== null && (abs((float)$boundM - $m) > 0.001 || abs((float)$boundT - $v) > 0.001)) {
                 continue;
             }
             if ($choice === self::SURFACE_CHOICE_MARKS && !empty($complete[$s])) {
