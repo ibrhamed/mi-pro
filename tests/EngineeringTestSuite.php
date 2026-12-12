@@ -6154,10 +6154,18 @@ echo "PASS [Suite R - Real Raw SEC Source Parsers]: UDS Excel (5 mats + 12 works
 // -------------------------------------------------------------------------
 $hist801 = SmartSuggestionEngine::historicalRulesForType('801');
 assertTrue(is_array($hist801) && (int)$hist801['sample_orders'] >= 20, 'Historical learning rules loaded for WO 801 (22 real certificates)');
-$histSuggs801 = $smartM->buildSuggestions(
+// S-04 is off on an applied DB (migration 092): the mechanism is checked with the switch on, rolled back
+$histBuild801 = static fn(): array => $smartM->buildSuggestions(
     ['id' => 0, 'wo_type' => '801', 'contract_no' => '4400023690', 'price_year' => 2026],
     [], [], [], [], []
 );
+$pdo->beginTransaction();
+$pdo->exec("UPDATE rules SET is_active = 1 WHERE rule_id = 'S-04'");
+$histSuggs801 = $histBuild801();
+$pdo->exec("UPDATE rules SET is_active = 0 WHERE rule_id = 'S-04'");
+$histOff801 = $histBuild801();
+$pdo->rollBack();
+assertTrue(array_filter($histOff801, static fn(array $c): bool => $c['source_id'] === 'S-04') === [], 'Historical engine: S-04 switched off gives no history card (WO 801)');
 $histCodes801 = array_column($histSuggs801, 'item_code');
 assertTrue(
     in_array('506000007', $histCodes801, true)
@@ -14461,9 +14469,18 @@ $b33Cards = static function (string $pillar) use ($pdo, $b33Order, $b31Grid, $b3
     }
     return $out;
 };
-$b33Steel = $b33Fiber = null;
+$b33Steel = $b33Fiber = $b33Link = $b33LinkFiber = null;
 if (is_array($b33Order)) {
+    // as the order is after batch 37 (S-04 off): the steel cabinet's install card comes from the owner's material link
     $pdo->beginTransaction();
+    $pdo->exec("UPDATE rules SET is_active = 0 WHERE rule_id = 'S-04'");
+    $b33Link = $b33Cards('8312027');
+    $b33LinkFiber = $b33Cards('8312001');
+    $pdo->rollBack();
+    // the S-04 mechanism itself: switched on, and without the link row that now covers the steel item (rolled back)
+    $pdo->beginTransaction();
+    $pdo->exec("UPDATE rules SET is_active = 1 WHERE rule_id = 'S-04'");
+    $pdo->exec("UPDATE material_item_links SET status = 'retired' WHERE material_code = '8312027' AND relation = 'تركيب'");
     $pdo->exec("INSERT INTO type_stats (wo_type, item_code, sample_orders, occurrences, frequency_pct, avg_qty) VALUES ('802', '309010102', 11, 9999, 100.00, 1.000)
         ON DUPLICATE KEY UPDATE sample_orders = GREATEST(sample_orders, 11), occurrences = 9999, frequency_pct = 100.00");
     $b33Steel = $b33Cards('8312027');
@@ -14472,6 +14489,8 @@ if (is_array($b33Order)) {
 }
 assertTrue($b33Steel === ['309010101' => 'S-04/C'] && $b33Fiber === ['309010102' => 'S-04/C'],
     'B33-1: S-04 on the #21772 exit-test page: 8312027 STL (unread «المنفذ») → 309010101, the fibreglass 8312001 → 309010102; tier C, never staged (' . json_encode([$b33Steel, $b33Fiber]) . ')');
+assertTrue($b33Link === ['309010101' => 'S-01/C'] && $b33LinkFiber === [],
+    'B33-1L: S-04 off — 8312027 → 309010101 from the material link (S-01, never staged); the fibreglass 8312001 has no link row: no card (' . json_encode([$b33Link, $b33LinkFiber]) . ')');
 $b33Tpl = (string)file_get_contents($root . '/templates/dashboard/index.php');
 assertTrue(preg_match('#<span class="stat-label">الأخطاء الحرجة</span>\s*<span class="stat-value num" style="[^"]*">\s*<\?= Security::e\(\$summary\[\'blocking_errors\'\]\) \?>#u', $b33Tpl) === 1
     && !str_contains($b33Tpl, 'الأخطاء الحرجة / غير المؤكد'),

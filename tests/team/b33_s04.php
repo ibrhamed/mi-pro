@@ -9,7 +9,9 @@ declare(strict_types=1);
  * fibreglass only for 8312001 / GRP / GLASS / FIBER — isFiberPillar / FIBER_PILLAR_CODES).
  *  S1 pure: pillarKinds / historicalPillarCode (2021 + 2026 pairs, both kinds / none = unchanged); S1d (review LOW) the one
  *     cabinet test isPillarMaterial = the old inline «PILLAR / كابين» test, used by S-01, S-04 and Q-08
- *  S2 the #21772 exit-test page (its «المنفذ» of 8312027 unread) → S-04 card 309010101, never 309010102, tier C, not staged
+ *  S2 the #21772 exit-test page (its «المنفذ» of 8312027 unread) → 309010101 from the owner's material link (blank), never
+ *     309010102, tier C, not staged; S2b the S-04 mechanism itself (no link row): S-04 card 309010101
+ *  S3-S6 are about the S-04 mechanism: S-04 is switched on for them (migration 092 leaves it off), rolled back
  *  S3 the same page with the fibreglass 8312001 instead → S-04 card 309010102
  *  S5 (review LOW) a cabinet row whose «المنفذ» is read as 0 names no cabinet → S-04 keeps the historical 309010102
  *  S6 (review LOW) a historical steel base 308010101 on a fibreglass-only order → 308010102 with S-01's caveat (SO_FIBER_BASE,
@@ -112,18 +114,25 @@ $s04 = static function (string $pillar, string $actual = '?') use ($eng, $order,
     return [$out, array_column(BoqPreparationService::stageable($cards), 'item_code')];
 };
 $sum0 = (string)$pdo->query('SELECT CONCAT(contractor_total, "/", consultant_total, "/", status) FROM work_orders WHERE id = 21772')->fetchColumn();
+// S-04 on for the mechanism checks (a transaction rolled back after S6)
+$pdo->beginTransaction();
+$pdo->exec("UPDATE rules SET is_active = 1 WHERE rule_id = 'S-04'");
+[$lk, $lkStaged] = $s04('8312027');
+$check(isset($lk['309010101']) && !isset($lk['309010102']) && $lk['309010101']['src'] === 'S-01' && $lk['309010101']['tier'] === 'C'
+    && str_contains($lk['309010101']['reason'], '8312027') && !in_array('309010101', $lkStaged, true),
+    'S2 #21772 (8312027 STL, «المنفذ» unread): 309010101 from the material link, never 309010102; tier C, the reason names the material, never staged (' . json_encode($lk, JSON_UNESCAPED_UNICODE) . ')');
+$pdo->exec("UPDATE material_item_links SET status = 'retired' WHERE material_code = '8312027' AND relation = 'تركيب'");
 [$st, $stStaged] = $s04('8312027');
 $check(isset($st['309010101']) && !isset($st['309010102']) && $st['309010101']['src'] === 'S-04' && $st['309010101']['tier'] === 'C'
     && str_contains($st['309010101']['reason'], 'حديد (8312027)') && str_contains($st['309010101']['reason'], '309010101 بدل 309010102')
     && !in_array('309010101', $stStaged, true),
-    'S2 #21772 (8312027 STL, «المنفذ» unread): S-04 proposes 309010101, never 309010102; tier C, the reason names the cabinet, never staged (' . json_encode($st, JSON_UNESCAPED_UNICODE) . ')');
+    'S2b without a link row: S-04 proposes 309010101, never 309010102; tier C, the reason names the cabinet, never staged (' . json_encode($st, JSON_UNESCAPED_UNICODE) . ')');
 [$fi, $fiStaged] = $s04('8312001');
 $check(isset($fi['309010102']) && !isset($fi['309010101']) && $fi['309010102']['src'] === 'S-04' && !in_array('309010102', $fiStaged, true),
     'S3 the same page with the fibreglass 8312001: S-04 keeps 309010102 (' . json_encode($fi, JSON_UNESCAPED_UNICODE) . ')');
 [$z] = $s04('8312027', '0');
 $check(isset($z['309010102']) && !isset($z['309010101']) && !str_contains($z['309010102']['reason'], 'نوع الكبينة'),
     'S5 (review LOW) 8312027 read with «المنفذ» 0 (planned 1, balance 1): no cabinet on the order → S-04 keeps the historical 309010102 unswapped (' . json_encode($z, JSON_UNESCAPED_UNICODE) . ')');
-$pdo->beginTransaction();
 $pdo->exec("INSERT INTO type_stats (wo_type, item_code, sample_orders, occurrences, frequency_pct, avg_qty) VALUES ('802', '308010101', 11, 999, 100.00, 1.000)");
 [$fb] = $s04('8312001');
 [$sb] = $s04('8312027');

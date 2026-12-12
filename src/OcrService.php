@@ -2238,6 +2238,43 @@ final class OcrService
     }
 
     /**
+     * Whether the order has a lab certificate attached (a document typed «شهادة مختبر») that the current page-image reader
+     * has not read: no reading at all, a reading without its LABGRID block, or the block it starts with («not_read»). A
+     * reading verified by hand counts as read; so does a proven or «راجع» one (labCertificateState governs those).
+     * Limit: a file the reader finds to hold no certificate keeps no block and stays «not read».
+     *
+     * @param array<int, array<string, mixed>> $ocrResults wo_ocr_results rows
+     */
+    public function labCertificateUnread(int $workOrderId, array $ocrResults): bool
+    {
+        $unsplit = DocumentRepository::splitReady($this->pdo) ? " AND parse_status <> 'split'" : '';
+        $st = $this->pdo->prepare("SELECT id FROM wo_documents WHERE work_order_id = :wo AND doc_type = 'lab_cert' AND deleted_at IS NULL{$unsplit}");
+        $st->execute([':wo' => $workOrderId]);
+        $docIds = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+        if ($docIds === []) {
+            return false;
+        }
+        $newest = [];
+        foreach ($ocrResults as $o) {
+            $doc = (int)($o['document_id'] ?? 0);
+            if (!isset($newest[$doc]) || (int)($o['id'] ?? 0) > (int)($newest[$doc]['id'] ?? 0)) {
+                $newest[$doc] = $o;
+            }
+        }
+        foreach ($docIds as $docId) {
+            $o = $newest[$docId] ?? null;
+            if ($o !== null && str_starts_with((string)($o['engine'] ?? ''), 'manual-verified')) {
+                continue;
+            }
+            $text = (string)($o['extracted_text'] ?? '');
+            if (!str_contains($text, self::LAB_GRID_HEADER) || str_contains($text, self::LAB_GRID_UNREAD)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether the page-image lab reader applies to a document: typed «شهادة مختبر», on a 2021 order (the 2026 contract
      * has no 3070 tests).
      *

@@ -555,9 +555,38 @@ final class SmartSuggestionEngine
         if (in_array($materialCode, ['8111005', '8111006', '8111007'], true)) {
             return true;
         }
-        $isMv = str_contains($descUpper, '15KV') || str_contains($descUpper, '13.8') || str_contains($descUpper, '33KV');
-        return !$isMv && str_contains($descUpper, 'CABLE')
+        return !self::isMvDescription($descUpper) && str_contains($descUpper, 'CABLE')
             && (str_contains($descUpper, '1KV') || str_contains($descUpper, '600V') || str_contains($descUpper, '4X') || str_contains($descUpper, '4C'));
+    }
+
+    /** A material description (upper-case) that states a medium-voltage rating. */
+    public static function isMvDescription(string $descUpper): bool
+    {
+        return str_contains($descUpper, '15KV') || str_contains($descUpper, '13.8') || str_contains($descUpper, '33KV');
+    }
+
+    /**
+     * Medium-voltage work already on the order: a trench row with MV cables, or an MV line in the BOQ — cable laying
+     * (3040102*), joint / termination (30502*) or an MV cable test (the items RulesEngine reads as MV).
+     *
+     * @param array<int, array<string, mixed>> $trenchRows
+     * @param array<int|string, float> $boqCodes item code => quantity
+     */
+    public static function hasMvWork(array $trenchRows, array $boqCodes): bool
+    {
+        foreach ($trenchRows as $r) {
+            if ((int)($r['mv_cables'] ?? 0) > 0) {
+                return true;
+            }
+        }
+        foreach (array_keys($boqCodes) as $c) {
+            $c = (string)$c;
+            if (str_starts_with($c, '3040102') || str_starts_with($c, '30502')
+                || in_array($c, ['311000016', '311000018', '310000020', '310000023'], true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1037,6 +1066,10 @@ final class SmartSuggestionEngine
     public const SO_GIS_TYPE = 'الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)';
     public const SO_EARTHING = 'التأريض مستنتج من عدد المعدات — اتعمل تأريض جديد ولا موجود؟ (سؤال للموقع)';
     public const SO_SP = 'نقط SP على الكروكي مش عدد وصلات مؤكد — كام وصلة اتعملت؟ (سؤال للموقع)';
+    public const SO_PILLAR_INSTALL = 'تركيب اللوحة من ربط المادة — أكّد إن اللوحة اتركبت وعددها (سؤال للموقع)';
+    public const PILLAR_INSTALL_CATEGORY = 'تركيب اللوحة (ربط المادة)';
+    /** The lab card of an order whose attached certificate is not read by the current reader: no number at all. */
+    public const LAB_REREAD_REASON = 'أعد قراءة الشهادة: شهادة المختبر مرفقة على الأمر وما اتقرتش (تبويب المستندات ← «أعد القراءة») — كمية المختبر من الشهادة بس';
     public const SO_CROSSING = 'مواسير العبور من ملصقات NXmP على الكروكي — أكّد عدد المواسير وطولها من الموقع';
     public const SO_PERMITS = 'تصاريح بلدي المقروءة مش بالضرورة تصاريح عمل SEC اتقفلت — أكّد (Q-01)';
     public const SO_SLD = 'بند الصندوق من خانات صندوق الـ S.L.D على الرسم — أكّد نوع الصندوق وعدد العدادات من الموقع';
@@ -1372,6 +1405,13 @@ final class SmartSuggestionEngine
      * engine merges both sources: today one active link hides every other rule of that material.
      */
     public static bool $useMaterialLinks = false;
+
+    /** The switch of S-04 «items by work type»: is_active of its rules row (versioned). No row = on. */
+    private function historySuggestionsOn(): bool
+    {
+        $on = $this->pdo->query("SELECT is_active FROM rules WHERE rule_id = 'S-04'")->fetchColumn();
+        return $on === false || (int)$on === 1;
+    }
 
     public function __construct(
         private readonly PDO $pdo,
@@ -1742,6 +1782,7 @@ final class SmartSuggestionEngine
         $rmuNet = 0.0; // ground-equipment earthing: one quantity for the whole order, added after the loop
         $txNet = 0.0;
         $pillarDescs = []; // batch 33 (S-04): material => description of every row with a quantity (net / as-built > 0)
+        $mvEvidence = false; // K-03 (RuleRegistry «على المسار المتوسط»): SP points are MV joints only with MV evidence
 
         foreach ($allMats as $mc => $m) {
             $mcStr = (string)$mc;
@@ -1763,6 +1804,10 @@ final class SmartSuggestionEngine
             }
             // batch 33 review LOW: a row whose read quantity is 0 (not issued / not executed) names no cabinet for S-04
             $pillarDescs[$normCode] = $desc !== '' ? $desc : strtoupper($this->catalogDescription($normCode));
+            // K-03: MV evidence from the materials — a medium-voltage rating, or the two MV cable codes of the code map
+            if (self::isMvDescription($pillarDescs[$normCode]) || $normCode === '8114004' || $normCode === '8113005') {
+                $mvEvidence = true;
+            }
             if (str_contains($desc, '15KV') || str_contains($desc, '13.8') || $normCode === '8114004' || $normCode === '8113005') {
                 if (str_contains($desc, '500') || $normCode === '8114004') {
                     $detectedMvSizes['500'] = true;
@@ -2067,6 +2112,10 @@ final class SmartSuggestionEngine
                 $ctx = (string)($it['context'] ?? '');
                 if (preg_match('/^SP:\s*count=(\d+)/', $ctx, $m)) {
                     $spFromOcr = max($spFromOcr, (int)$m[1]);
+                    // SP points on an H.T drawing are on the MV path (drawingVoltage, decision D2)
+                    if ((int)$m[1] > 0 && OcrService::drawingVoltage((string)($o['original_name'] ?? ''), $oText, $woType)['voltage'] === 'MV') {
+                        $mvEvidence = true;
+                    }
                 } elseif (preg_match('/^CROSSING:\s*total_pipe_m=(\d+(?:\.\d+)?)/', $ctx, $m)) {
                     if (trim($oText) === '') {
                         $crossingPipeM += (float)$m[1];
@@ -2113,7 +2162,8 @@ final class SmartSuggestionEngine
             $addCandidate((string)$sldCode, (float)$sb['n'], 'صناديق العدادات من S.L.D (S-14 · دليل v2 ص2 §2)', 'صندوق جديد على الـ S.L.D — ' . implode(' · ', $sb['src']), 'ocr', 'S-14', 'C', '?tab=documents',
                 [], false, self::SO_SLD);
         }
-        if ($spFromOcr > 0) {
+        $mvEvidence = $mvEvidence || $hasMvCable || $hasMv3Core || $mvTermCountFromSap > 0 || self::hasMvWork($trenchRows, $boqQtyByCode);
+        if ($spFromOcr > 0 && $mvEvidence) {
             if (!$asbuiltList['found']) {
                 $addCandidate('305020102', (float)$spFromOcr, 'مشتق من الكروكي (K-03)', "رُصدت {$spFromOcr} نقطة لحام (SP) على الكروكي المتجه", 'ocr', 'S-01', 'C', '?tab=documents',
                     [], false, self::SO_SP);
@@ -2206,12 +2256,18 @@ final class SmartSuggestionEngine
         //    formula; spec §3). A lab certificate read from the documents (LAB_CERT:, class B above) wins over it.
         // -----------------------------------------------------------------
         // batch 25 B1: guidance only — nothing at all when the certificate is on the order ($labCertOnOrder above)
-        $labBlankCards = [];
+        // a certificate attached but not read by the current reader: these cards carry no number, only «أعد قراءة
+        // الشهادة» (owner rule: lab quantities from the certificate only; 2021 = the only contract with the lab items)
+        $certUnread = !$labCertOnOrder && $priceYear === 2021 && $orderId > 0
+            && (new OcrService($this->pdo))->labCertificateUnread($orderId, $ocrResults);
+        $trenchLabCodes = [];
+        $blankCards = []; // code => category, reason, source, hash key, rule fields, link — a card without a quantity
         if (!$labCertOnOrder) {
             foreach ($lab['items'] as $labCode => $li) {
                 if (isset($labCertItems[(string)$labCode])) {
                     continue;
                 }
+                $trenchLabCodes[(string)$labCode] = true;
                 $addCandidate((string)$labCode, (float)$li['qty'], "اختبارات المختبر من سطح الحفر (S-05 · {$li['rule']})", 'اختبار مختبر متوقع من أطوال الحفر (طابق مع شهادة المختبر)', 'rules', 'S-05',
                     $li['status'] === 'مقترحة' ? 'B' : 'C', '?tab=quantities', self::supplementaryRule((string)$li['rule'], (string)$li['status'], (string)$li['formula']));
             }
@@ -2220,7 +2276,16 @@ final class SmartSuggestionEngine
             foreach ($lab['blank'] as $lbCode => $lb) {
                 $lbCode = (string)$lbCode;
                 if (!isset($labCertItems[$lbCode]) && !isset($existingCodes[$lbCode]) && !CatalogRepository::isCancelledCodeForYear($lbCode, $priceYear)) {
-                    $labBlankCards[$lbCode] = $lb;
+                    $blankCards[$lbCode] = [
+                        'category'  => "اختبارات المختبر (S-05 · {$lb['rule']})",
+                        'reason'    => $certUnread ? self::LAB_REREAD_REASON : 'تقييم بلاط الأرصفة والبردورات: الكمية فاضية — العدد من شهادة المختبر · '
+                            . self::supplementaryRuleNote(self::supplementaryRule((string)$lb['rule'], (string)$lb['status'], (string)$lb['formula'])),
+                        'source_tag' => 'rules',
+                        'source_id' => 'S-05',
+                        'link'      => '?tab=documents',
+                        'rule'      => $certUnread ? [] : self::supplementaryRule((string)$lb['rule'], (string)$lb['status'], (string)$lb['formula']),
+                        'reread'    => $certUnread,
+                    ];
                 }
             }
         }
@@ -2228,9 +2293,12 @@ final class SmartSuggestionEngine
         // -----------------------------------------------------------------
         // 4B. S-04: Empirical Historical Co-Occurrence Rules (type_stats DB + 60-certificate JSON, Class C)
         // -----------------------------------------------------------------
+        // S-04 is switched by its row of the rules table (/admin/rules «مفعّلة», migration 092 switches it off): off = no
+        // history card at all. type_stats and historical_wo_rules.json stay (V-32, the B→C downgrades)
+        $historyOn = $this->historySuggestionsOn();
         $histItems = [];
         $sampleCnt = 0;
-        if ($typeStatsByCode !== []) {
+        if ($historyOn && $typeStatsByCode !== []) {
             foreach ($typeStatsByCode as $tsCode => $tsRow) {
                 $sampleCnt = max($sampleCnt, (int)$tsRow['sample_orders']);
                 if ((float)$tsRow['frequency_pct'] >= 70.0) {
@@ -2243,7 +2311,7 @@ final class SmartSuggestionEngine
                 }
             }
         }
-        if ($histItems === []) {
+        if ($historyOn && $histItems === []) {
             $histRule = self::historicalRulesForType($woType);
             if ($histRule !== null) {
                 $sampleCnt = (int)($histRule['sample_orders'] ?? 0);
@@ -2271,6 +2339,48 @@ final class SmartSuggestionEngine
             }
         }
         $pillarKinds = self::pillarKinds($pillarDescs);
+
+        // «تركيب اللوحة»: the install item of a cabinet material by its active «تركيب» row of material_item_links (the
+        // owner's link 8312027 → 309010101 / 2026 308010101). Quantity = the as-built «المنفذ» only — not read for any of
+        // the item's materials = a blank card. A suggestion only (never staged). With the links switch on, S-01 already
+        // gave the card above.
+        $installLinks = []; // item => ['qty' => ?float, 'materials' => list<string>]
+        foreach ($pillarDescs as $pNorm => $pDesc) {
+            $pNorm = (string)$pNorm;
+            if (!self::isPillarMaterial($pDesc, $pNorm)) {
+                continue;
+            }
+            foreach ($matLinkRepo->linkState($pNorm, $priceYear, $woType)['active'] as $pl) {
+                $item = strtoupper(trim((string)$pl['item_code']));
+                if (($pl['relation'] ?? '') !== 'تركيب' || $item === '' || $item === 'NONE' || isset($existingCodes[$item]) || isset($candidates[$item])) {
+                    continue;
+                }
+                $mult = (float)($pl['qty_multiplier'] ?? 1.0);
+                $actual = isset($asbuiltList['rows'][$pNorm]) ? (float)$asbuiltList['rows'][$pNorm]['actual'] * ($mult > 0 ? $mult : 1.0) : null;
+                $sum = array_key_exists($item, $installLinks) ? $installLinks[$item]['qty'] : 0.0;
+                $installLinks[$item]['qty'] = $actual === null || $sum === null ? null : $sum + $actual;
+                $installLinks[$item]['materials'][] = $pNorm;
+            }
+        }
+        foreach ($installLinks as $item => $il) {
+            $item = (string)$item;
+            $mats = implode('، ', $il['materials']);
+            if ($il['qty'] !== null) {
+                $addCandidate($item, (float)$il['qty'], self::PILLAR_INSTALL_CATEGORY, "مادة {$mats} (المنفذ {$il['qty']}) ← تركيب اللوحة {$item} بربط المادة", 'ocr', 'S-01', 'C', '?tab=materials',
+                    [], false, self::SO_PILLAR_INSTALL);
+            } else {
+                $blankCards[$item] = [
+                    'category'  => self::PILLAR_INSTALL_CATEGORY,
+                    'reason'    => "مادة {$mats} ← تركيب اللوحة {$item} بربط المادة: الكمية فاضية — «المنفذ» ما اتقراش · " . self::SO_PILLAR_INSTALL,
+                    'source_tag' => 'sap',
+                    'source_id' => 'S-01',
+                    'link'      => '?tab=materials',
+                    'rule'      => [],
+                    'reread'    => false,
+                ];
+            }
+        }
+
         $histAdded = 0;
         foreach ($histItems as $hi) {
             $hCode = (string)$hi['item_code'];
@@ -2295,23 +2405,29 @@ final class SmartSuggestionEngine
             if (in_array($woType, ['401', '801'], true) && $hCode === '304010101') {
                 continue;
             }
-            if (isset($existingCodes[$hCode]) || isset($candidates[$hCode])) {
+            // the install card of the material link covers this item: history gives nothing for it
+            $hCovered = isset($installLinks[$hCode]);
+            if (isset($existingCodes[$hCode]) || (!$hCovered && isset($candidates[$hCode]))) {
                 continue;
             }
             $smallSampleTxt = $hSamp < 5 ? ' · [عينة صغيرة]' : '';
-            $addCandidate(
-                $hCode,
-                (float)$hi['avg_qty'],
-                "تعلم تاريخي (S-04 · {$hSamp} معاملة نوع {$woType})" . $smallSampleTxt,
-                "بند متكرر بنسبة {$hPct}% في {$hSamp} معاملة مكتملة سابقة للنوع {$woType}{$smallSampleTxt}{$hPillarNote}",
-                'rules',
-                'S-04',
-                'C',
-                '?tab=review',
-                [],
-                false,
-                $hSoWhy
-            );
+            // owner rule: lab-test quantities come from the certificate only — history never proposes a lab item. A lab
+            // (or covered) item still takes its place among the four: the next items of the type's list never move up
+            if (!$hCovered && !in_array($hCode, PricingService::LAB_CERTIFICATE_CODES, true)) {
+                $addCandidate(
+                    $hCode,
+                    (float)$hi['avg_qty'],
+                    "تعلم تاريخي (S-04 · {$hSamp} معاملة نوع {$woType})" . $smallSampleTxt,
+                    "بند متكرر بنسبة {$hPct}% في {$hSamp} معاملة مكتملة سابقة للنوع {$woType}{$smallSampleTxt}{$hPillarNote}",
+                    'rules',
+                    'S-04',
+                    'C',
+                    '?tab=review',
+                    [],
+                    false,
+                    $hSoWhy
+                );
+            }
             $histAdded++;
             if ($histAdded >= 4) {
                 break;
@@ -2365,6 +2481,17 @@ final class SmartSuggestionEngine
                 'link_unconfirmed'      => !empty($cand['link_unconfirmed']),
             ] + self::ruleFields($cand['rule'] ?? []);
             $last = array_key_last($results);
+            if ($certUnread && isset($trenchLabCodes[$codeStr])) {
+                // the trench figure and its formula are not shown: the number is the certificate's (the hash stays, so a
+                // rejected card stays rejected)
+                foreach (array_keys(self::ruleFields($cand['rule'] ?? [])) as $ruleKey) {
+                    unset($results[$last][$ruleKey]);
+                }
+                $results[$last] = ['quantity' => 0.0, 'estimated_total' => 0.0, 'priority_score' => 0.0, 'quantity_blank' => true,
+                    'reason' => self::LAB_REREAD_REASON, 'source_ref_link' => '?tab=documents', 'reread_certificate' => true,
+                    'suggest_only' => true, 'suggest_only_why' => self::LAB_REREAD_REASON] + $results[$last];
+                continue;
+            }
             $soWhy = (string)($cand['suggest_only_why'] ?? '');
             // golden exam 2026-12-09 (23 approved 2021 certificates): the GIS survey items 102000003 (S-06, 8 meter orders)
             // and 102000002 (S-03 / S-06, 5 equipment orders) are on none of them — on a 2021 order they stay suggestions
@@ -2414,18 +2541,19 @@ final class SmartSuggestionEngine
         }
 
         // batch 25 B2 (L5): the lab card without a quantity — like the M2 cards: blank, never applied with 0 (applySuggestions
-        // skips it until the engineer types the certificate's count), never staged (suggest_only)
-        foreach ($labBlankCards as $lbCode => $lb) {
-            $lbCode = (string)$lbCode; // a numeric array key comes back as an int
-            $resolved = $pricing->resolveItemForOrder($lbCode, $order, "بند مقترح {$lbCode}", 'EA');
-            $targetCode = $resolved['target_code'] !== '' ? $resolved['target_code'] : $lbCode;
-            $lbRule = self::supplementaryRule((string)$lb['rule'], (string)$lb['status'], (string)$lb['formula']);
-            if (isset($existingCodes[$targetCode]) || isset($rejectedHashes[$targetCode . '|' . sha1('S-05|' . $targetCode . '|blank')])) {
+        // skips it until the engineer types the certificate's count), never staged (suggest_only). The cabinet install card
+        // without a read «المنفذ» is the same kind of card
+        foreach ($blankCards as $bCode => $bc) {
+            $bCode = (string)$bCode; // a numeric array key comes back as an int
+            $resolved = $pricing->resolveItemForOrder($bCode, $order, "بند مقترح {$bCode}", 'EA');
+            $targetCode = $resolved['target_code'] !== '' ? $resolved['target_code'] : $bCode;
+            $blankHash = sha1($bc['source_id'] . '|' . $targetCode . '|blank');
+            if (isset($existingCodes[$targetCode]) || isset($rejectedHashes[$targetCode . '|' . $blankHash])) {
                 continue;
             }
             $results[] = [
                 'key'                   => $targetCode,
-                'category'              => "اختبارات المختبر (S-05 · {$lb['rule']})",
+                'category'              => $bc['category'],
                 'item_code'             => $targetCode,
                 'description'           => $resolved['description'] ?? "بند مقترح {$targetCode}",
                 'unit'                  => $resolved['unit'] ?? 'EA',
@@ -2433,25 +2561,26 @@ final class SmartSuggestionEngine
                 'contractor_unit_price' => $resolved['contractor_price'],
                 'consultant_unit_price' => $resolved['consultant_price'],
                 'estimated_total'       => 0.0,
-                'reason'                => 'تقييم بلاط الأرصفة والبردورات: الكمية فاضية — العدد من شهادة المختبر · ' . self::supplementaryRuleNote($lbRule),
-                'source_tag'            => 'rules',
-                'source_id'             => 'S-05',
-                'merged_sources'        => ['S-05'],
+                'reason'                => $bc['reason'],
+                'source_tag'            => $bc['source_tag'],
+                'source_id'             => $bc['source_id'],
+                'merged_sources'        => [$bc['source_id']],
                 'confidence_tier'       => 'C',
                 'confidence_score'      => self::TIER_SCORES['C'],
                 'priority_score'        => 0.0,
-                'source_ref_link'       => '?tab=documents',
-                'source_hash'           => sha1('S-05|' . $targetCode . '|blank'),
+                'source_ref_link'       => $bc['link'],
+                'source_hash'           => $blankHash,
                 'small_sample_badge'    => false,
                 'quantity_blank'        => true,
-            ] + self::ruleFields($lbRule);
+                'reread_certificate'    => $bc['reread'],
+            ] + self::ruleFields($bc['rule']);
         }
 
         // a page-image certificate on the order: no lab card from a guidance rule or history (S-05, S-04) for a test it
-        // does not prove — «راجع» drops every lab card
+        // does not prove — «راجع» drops every lab card (the «أعد قراءة الشهادة» cards of an unread one carry no number)
         if ($labState['state'] !== 'none') {
-            $results = array_values(array_filter($results, static fn(array $c): bool =>
-                !in_array((string)$c['item_code'], PricingService::LAB_CERTIFICATE_CODES, true)
+            $results = array_values(array_filter($results, static fn(array $c): bool => !empty($c['reread_certificate'])
+                || !in_array((string)$c['item_code'], PricingService::LAB_CERTIFICATE_CODES, true)
                 || ($labState['items'][(string)$c['item_code']] ?? 0) > 0));
         }
 
@@ -2496,6 +2625,9 @@ final class SmartSuggestionEngine
         foreach ($suggestions as $s) {
             if ($onlyCode !== null && strtoupper($onlyCode) !== strtoupper((string)$s['item_code'])) {
                 continue;
+            }
+            if ($onlyCode === null && !empty($s['link_unconfirmed'])) {
+                continue; // a «proposed» / «conflict» material link is applied from its own card only, never by «طبّق الكل»
             }
             $code = (string)$s['item_code'];
             $suggestedQty = (float)$s['quantity'];
@@ -2671,7 +2803,11 @@ final class SmartSuggestionEngine
         // owner's document): the certificate gives every lab number, a code it leaves blank is 0
         // nor when a certificate was read from the page images, proven or «راجع»
         $scenarioBoq = $this->boqRepo->listByOrder($orderId);
-        $labRead = OcrService::labCertificateState((new OcrService($this->pdo))->listByOrder($orderId))['state'] !== 'none';
+        // nor when an attached certificate is not read yet: lab quantities come from the certificate only
+        $scenarioOcr = new OcrService($this->pdo);
+        $scenarioReadings = $scenarioOcr->listByOrder($orderId);
+        $labRead = OcrService::labCertificateState($scenarioReadings)['state'] !== 'none'
+            || ($priceYear === 2021 && $scenarioOcr->labCertificateUnread($orderId, $scenarioReadings));
         foreach ($labRead || TrenchCalcEngine::labCertificateLines($scenarioBoq) !== [] ? [] : $scenarioLab['items'] as $labCode => $li) {
             if (CatalogRepository::isCancelledCodeForYear((string)$labCode, $priceYear)) {
                 continue;

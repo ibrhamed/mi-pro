@@ -302,7 +302,11 @@ $labCards = static fn(array $cards): array => array_values(array_filter($cards,
     static fn(array $c): bool => in_array((string)$c['item_code'], PricingService::LAB_CERTIFICATE_CODES, true)));
 $trench = [['street_layer' => 'إسفلتي رئيسي / فرعي', 'length_m' => 80.0]];
 [$plain, $held, $differing, $proven] = $rolledBack(static function () use ($pdo, $engine, $o, $trench, $row, $oldText, $visualText, $unread, $two, $three): array {
-    // S-04: a lab test as the first historical item of the order's type
+    // S-04: a lab test as the first historical item of the order's type — switched on for this block (migration 092 leaves
+    // it off), with a non-lab item beside it so that history is seen to run
+    $pdo->exec("UPDATE rules SET is_active = 1 WHERE rule_id = 'S-04'");
+    $pdo->prepare("INSERT INTO type_stats (wo_type, item_code, sample_orders, occurrences, frequency_pct, avg_qty) VALUES (:t, '304010102', 50, 999998, 100, 3)
+        ON DUPLICATE KEY UPDATE sample_orders = 50, occurrences = 999998, frequency_pct = 100, avg_qty = 3")->execute([':t' => $o['wo_type']]);
     $pdo->prepare("INSERT INTO type_stats (wo_type, item_code, sample_orders, occurrences, frequency_pct, avg_qty) VALUES (:t, '307030001', 50, 999999, 100, 3)
         ON DUPLICATE KEY UPDATE sample_orders = 50, occurrences = 999999, frequency_pct = 100, avg_qty = 3")->execute([':t' => $o['wo_type']]);
     $others = [$row(1, 7, $oldText), $row(2, 8, $visualText)];
@@ -311,8 +315,9 @@ $trench = [['street_layer' => 'إسفلتي رئيسي / فرعي', 'length_m' =
         $build([$row(3, 9, $two), ...$others])];
 });
 $codesOf = static fn(array $cards): array => array_column($cards, 'item_code');
-$check(in_array('307010005', $codesOf($plain), true) && in_array('307030001', $codesOf($plain), true),
-    'LAB-14a control: with no certificate block the lab cards are suggested as before (' . json_encode($codesOf($labCards($plain))) . ')');
+$histCodes = array_column(array_filter($plain, static fn(array $c): bool => $c['source_id'] === 'S-04'), 'item_code');
+$check(in_array('307010005', $codesOf($plain), true) && in_array('304010102', $histCodes, true) && !in_array('307030001', $codesOf($plain), true),
+    'LAB-14a control: with no certificate block the lab card of the trench is suggested as before; history runs and never proposes its lab item 307030001 (' . json_encode([$codesOf($labCards($plain)), array_values($histCodes)]) . ')');
 $check($labCards($held) === [] && $labCards(BoqPreparationService::stageable($held)) === [],
     'LAB-14b H1: a «راجع» certificate = no lab card from any source, nothing lab stageable (' . json_encode($codesOf($labCards($held))) . ')');
 $check($labCards($differing) === [], 'LAB-14c H2: two proven certificates that differ = no lab card');
