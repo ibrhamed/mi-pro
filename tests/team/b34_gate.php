@@ -40,9 +40,9 @@ $live = [4 => '6173404.77 / 739076.25', 16 => '719749.40 / 85966.00', 46 => '560
 
 // J1
 $steps34 = (string)preg_replace('/^.*?\} elseif \(\$Batch -eq \'34\'\) \{(.*?)\} elseif \(\$Batch -eq \'33\'\).*$/s', '$1', $ab);
-$check(str_contains($ab, "'31', '32', '33', '34', '35')]") && substr_count($steps34, "file = '") === 1 && str_contains($steps34, "scripts\\recalc_all.php")
+$check(str_contains($ab, "'31', '32', '33', '34', '35', '36')]") && substr_count($steps34, "file = '") === 1 && str_contains($steps34, "scripts\\recalc_all.php")
     && !str_contains($steps34, 'migrations') && str_contains($ab, "if (\$Batch -eq '34') { \$state.steps_source = ")
-    && $gatesOf('34', '33') === $live && str_contains($ab, "if (\$Batch -eq '32' -or \$Batch -eq '33' -or \$Batch -eq '34' -or \$Batch -eq '35') {")
+    && $gatesOf('34', '33') === $live && str_contains($ab, "if (\$Batch -eq '32' -or \$Batch -eq '33' -or \$Batch -eq '34' -or \$Batch -eq '35' -or \$Batch -eq '36') {")
     && substr_count($ab, '@@BATCH-34-BEGIN') === 3 && substr_count($ab, '@@BATCH-34-END') === 3 && str_contains($ab, 'batch34_measure_golden.md')
     && preg_match('/[^\x00-\x7F]/', implode('', array_filter(explode("\n", $ab), static fn(string $l): bool => str_contains($l, "'34'") || str_contains($l, 'BATCH-34')))) !== 1,
     'J1 apply_batch -Batch 34 = recalc_all only; money gates at the live values after batch 33, none expected to move; readiness recorded; its lines ASCII (PowerShell 5.1 reads the file as ANSI) (' . json_encode($gatesOf('34', '33')) . ')');

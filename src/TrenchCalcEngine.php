@@ -3360,6 +3360,203 @@ final class TrenchCalcEngine
         return $stmt->fetchAll();
     }
 
+    /** Batch 36: the wo_decisions code of the employee's choice on a «راجع» surface — «V62:<doc>:<page>:<surface>:<M|T>». */
+    public const SURFACE_CHOICE_PREFIX = 'V62:';
+
+    public static function surfaceChoiceCode(int $docId, int $page, string $surface, string $choice): string
+    {
+        return self::SURFACE_CHOICE_PREFIX . $docId . ':' . $page . ':' . $surface . ':' . $choice;
+    }
+
+    /**
+     * Batch 36 (coordinator 2026-12-11, option b): the employee's choices on the order's «راجع» surfaces — document id =>
+     * «page:SURF» => M (the marks' sum) / T (the table); the latest choice of a surface holds. Read by RulesEngine (V-62),
+     * the transfer of a drawing to the trench rows and the frame's choice line (OcrService::surfaceChoiceList).
+     *
+     * @return array<int, array<string, string>>
+     */
+    public function surfaceChoices(int $workOrderId): array
+    {
+        $st = $this->pdo->prepare('SELECT rule_code, decision_note FROM wo_decisions WHERE work_order_id = :wo AND rule_code LIKE :p ORDER BY id ASC');
+        $st->execute([':wo' => $workOrderId, ':p' => self::SURFACE_CHOICE_PREFIX . '%']);
+        return self::surfaceChoicesFromRows($st->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /** Batch 36 (review M4): the two numbers the employee saw, at the end of the decision note. */
+    public static function surfaceChoiceValues(float $marks, float $table): string
+    {
+        return ' · العلامات ' . round($marks, 3) . ' م · الجدول ' . round($table, 3) . ' م';
+    }
+
+    /**
+     * Batch 36: surfaceChoicesFromCodes, each choice bound to the numbers of its note («M@70@72.5»): a later reading with
+     * other numbers does not take the old click (OcrService::applySurfaceChoices) — the surface is «راجع» again.
+     *
+     * @param list<array<string, mixed>> $rows rule_code + decision_note, oldest first
+     * @return array<int, array<string, string>>
+     */
+    public static function surfaceChoicesFromRows(array $rows): array
+    {
+        $out = [];
+        foreach ($rows as $r) {
+            $bound = preg_match('/العلامات ([0-9.]+) م · الجدول ([0-9.]+) م$/u', (string)($r['decision_note'] ?? ''), $v) === 1
+                ? '@' . $v[1] . '@' . $v[2] : '';
+            foreach (self::surfaceChoicesFromCodes([(string)($r['rule_code'] ?? '')]) as $doc => $surfaces) {
+                foreach ($surfaces as $key => $choice) {
+                    $out[$doc][$key] = $choice . $bound;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Batch 36: the choices of a list of wo_decisions codes, oldest first (the latest of a surface holds) — document id =>
+     * «page:SURF» => M / T; other codes are skipped.
+     *
+     * @param list<string> $codes
+     * @return array<int, array<string, string>>
+     */
+    public static function surfaceChoicesFromCodes(array $codes): array
+    {
+        $out = [];
+        foreach ($codes as $code) {
+            if (preg_match('/^V62:(\d+):(\d+):(AS|NG|T):(M|T)$/', (string)$code, $m) === 1) {
+                $out[(int)$m[1]][(int)$m[2] . ':' . $m[3]] = $m[4];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Batch 36 (coordinator 2026-12-11, option b — the guide v2 p3 stays: the table governs, above 2 % «راجع», V-62 as it
+     * is): the employee answers one «راجع» surface of a scanned sketch (OcrService::surfaceChoiceList, read again here: a
+     * choice no longer open is refused). M = the marks' sum (offered only when every segment of the surface has its written
+     * length): the surface's auto rows of that drawing are archived (with the reason) and the reading's rows of the surface
+     * written instead — one per segment, each asking its cable count — with «الموظف اختار مجموع علامات الرسم (70) بدل الجدول
+     * (72.5)»; a single old row's street class / soil / paved width (the employee's) carry over. T = the table: its rows
+     * stay, the «راجع» on their note becomes «الموظف اختار الجدول (72.5) بدل مجموع علامات الرسم (70)». Both = a wo_decisions
+     * row (who / when, surfaceChoiceCode) that V-62 reads. No row of another drawing / surface, no typed row, is touched.
+     * The caller holds the transaction, the order lock and the approved check (the frame-edit route).
+     *
+     * @return array{choice: string, note: string, archived: list<int>, added: int, noted: int, decision_id: int, rows_before: list<array<string, mixed>>}
+     */
+    public function applySurfaceChoice(int $workOrderId, int $docId, int $page, string $surface, string $choice, int $userId, string $woType,
+        ?array $readerResult = null): array
+    {
+        if (!in_array($choice, [OcrService::SURFACE_CHOICE_MARKS, OcrService::SURFACE_CHOICE_TABLE], true)) {
+            throw new \InvalidArgumentException('الاختيار لازم يكون «مجموع علامات الرسم» أو «الجدول».');
+        }
+        if ($this->isApprovedOrDelivered($workOrderId)) {
+            throw new \RuntimeException(self::MOVE_LOCKED_MESSAGE);
+        }
+        $detailed = $this->detailedSegmentCount($workOrderId);
+        if ($detailed > 0) {
+            throw new \RuntimeException(self::detailedSegmentsRefusal($detailed, $this->ownerDocSegmentCount($workOrderId)));
+        }
+        $ocr = (new OcrService($this->pdo))->listByOrder($workOrderId);
+        $current = $this->surfaceChoices($workOrderId);
+        $open = array_values(array_filter(OcrService::surfaceChoiceList($ocr, $current, $readerResult), static fn(array $c): bool
+            => $c['doc_id'] === $docId && $c['page'] === $page && $c['surface'] === $surface));
+        if ($open === []) {
+            throw new \RuntimeException('السطح ده مش «راجع» دلوقتي على الرسم ده (أو اتاختار قبل كده) — ما اتغيرش حاجة.');
+        }
+        $c = $open[0];
+        if ($choice === OcrService::SURFACE_CHOICE_MARKS && !$c['complete']) {
+            throw new \RuntimeException('فيه مقطع ' . $c['label'] . ' على الرسم من غير طول مكتوب — مجموع العلامات مش كامل، الجدول بس.');
+        }
+        $note = OcrService::surfaceChoiceNote($choice, (float)$c['marks'], (float)$c['table'], (bool)$c['complete']);
+        $codes = $surface === 'T' ? ['T', 'I'] : [$surface];
+        $mine = array_values(array_filter($this->listTrenchRows($workOrderId), static function (array $r) use ($docId, $codes): bool {
+            $n = (string)($r['notes'] ?? '');
+            return self::isAutoExtracted($r) && preg_match('/\[sketch:doc' . $docId . '#/u', $n) === 1
+                && preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', $n, $sm) === 1 && in_array($sm[1], $codes, true);
+        }));
+        $out = ['choice' => $choice, 'note' => $note, 'archived' => [], 'added' => 0, 'noted' => 0, 'decision_id' => 0, 'rows_before' => $mine];
+        $code = self::surfaceChoiceCode($docId, $page, $surface, $choice);
+        if (strlen($code) > 20) { // wo_decisions.rule_code = varchar(20): a cut code would be read as another choice
+            throw new \RuntimeException('رقم المستند كبير على كود القرار — ما اتغيرش حاجة.');
+        }
+        $bound = $note . self::surfaceChoiceValues((float)$c['marks'], (float)$c['table']);
+        $record = function () use (&$out, $workOrderId, $code, $bound, $userId): void {
+            $out['decision_id'] = $this->recordDecision($workOrderId, $code, $bound, $userId);
+        };
+        // review M1: with no auto row of this surface there is nothing a preview can show or the choice can change
+        if ($mine === []) {
+            throw new \RuntimeException('صفوف ' . $c['label'] . ' من الرسم ده مش في جدول الحفر (لسه ما اتنقلتش، أو مكتوبة يدوي) — انقل أطوال الرسم الأول. ما اتغيرش حاجة.');
+        }
+        $latest = null;
+        foreach ($ocr as $o) {
+            if ((int)$o['document_id'] === $docId && ($latest === null || (int)$o['id'] > (int)$latest['id'])) {
+                $latest = $o;
+            }
+        }
+        $choices = $current;
+        $choices[$docId][$page . ':' . $surface] = $choice;
+        $read = OcrService::trenchRowsFromOcr(((array)$latest) + ['surface_choices' => $choices[$docId]], $woType, 0, null, true)['rows'];
+        // the key of each new row = its place in the whole reading (as a move of this drawing writes it — addExtractedRows)
+        $new = array_filter(array_values($read), static fn(array $r): bool
+            => preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)($r['notes'] ?? ''), $sm) === 1 && in_array($sm[1], $codes, true));
+        if ($choice === OcrService::SURFACE_CHOICE_TABLE) {
+            // review M2 / H2: «الجدول» is noted only on rows that carry what the reading gives this surface (every page)
+            $total = static fn(array $list): float => round(array_sum(array_map(static fn(array $r): float => (float)($r['length_m'] ?? 0), $list)), 3);
+            if (abs($total($mine) - $total($new)) > 0.05) {
+                throw new \RuntimeException('صفوف ' . $c['label'] . ' من الرسم ده مجموعها ' . $total($mine) . ' م، وقراءة الجدول بتديها ' . $total($new) . ' م — راجع أطوال الصفوف في الفريم الأول. ما اتغيرش حاجة.');
+            }
+            $record();
+            $upd = $this->pdo->prepare('UPDATE wo_trench_rows SET notes = :n WHERE id = :id AND work_order_id = :wo');
+            foreach ($mine as $r) {
+                $n = (string)$r['notes'];
+                $tag = preg_match('/\s*\[sketch:[^\]]+\]\s*$/u', $n, $tm) === 1 ? $tm[0] : '';
+                $body = trim(substr($n, 0, strlen($n) - strlen($tag)));
+                $body = (string)preg_replace('/\s*·\s*' . preg_quote(OcrService::TABLE_REVIEW_MARK, '/') . '\s*\([^)]*\)/u', '', $body);
+                $body = Helpers::strSub(trim($body) . ' · ' . $note, 0, 299 - mb_strlen(trim($tag)));
+                $upd->execute([':n' => trim($body . ' ' . trim($tag)), ':id' => (int)$r['id'], ':wo' => $workOrderId]);
+                $out['noted']++;
+            }
+            return $out;
+        }
+        if ($new === []) {
+            throw new \RuntimeException('القراءة ما طلّعتش مقاطع ' . $c['label'] . ' من علامات الرسم — ما اتغيرش حاجة.');
+        }
+        // a row of this surface the employee changed on the frame beyond its street class / soil / paved width, or left out
+        // of the calculation, is the employee's: never archived by a choice (the frame first)
+        $edited = $this->userEditedFields($workOrderId);
+        foreach ($mine as $r) {
+            $own = array_diff(array_keys((array)($edited[(int)$r['id']] ?? [])), ['street_layer', 'soil_type', 'protected_width']);
+            if ($own !== [] || self::isCalcExcluded($r) || (isset($edited[(int)$r['id']]) && count($mine) > 1)) {
+                throw new \RuntimeException('صف ' . $c['label'] . ' من الرسم ده اتعدّل يدوي في الفريم — ما اتغيرش حاجة. رجّعه أو عدّله من الفريم الأول.');
+            }
+        }
+        // one old row = the employee's street class / soil / paved width carry over to every segment of it
+        $carry = [];
+        if (count($mine) === 1) {
+            $fields = self::streetClassPending($mine[0])
+                ? array_keys(array_intersect_key((array)($edited[(int)$mine[0]['id']] ?? []), ['soil_type' => 1, 'protected_width' => 1]))
+                : ['street_layer', 'soil_type', 'protected_width'];
+            $carry = array_intersect_key($mine[0], array_flip($fields));
+        }
+        $record();
+        $reason = Helpers::strSub($note . ' — اتقسم لمقاطع الرسم', 0, 500);
+        foreach ($mine as $r) {
+            if ($this->archiveTrenchRow($workOrderId, (int)$r['id'], $reason, $userId) !== null) {
+                $out['archived'][] = (int)$r['id'];
+            }
+        }
+        foreach ($new as $i => $row) {
+            preg_match('/\((AS|NG|T|I|CER|CONC|CP)\)/', (string)$row['notes'], $sm);
+            $tag = self::sourceTag($docId, $i + 1, $sm[1]);
+            $row = $carry + $row;
+            if (isset($carry['street_layer'])) {
+                $row['notes'] = trim(str_replace(self::STREET_CLASS_PENDING, '', (string)$row['notes']));
+            }
+            $row['notes'] = Helpers::strSub(trim((string)$row['notes']), 0, 299 - mb_strlen($tag)) . ' ' . $tag;
+            $this->addTrenchRow($workOrderId, $row, [], ['source' => 'reader']); // migration 090: as a move of the drawing
+            $out['added']++;
+        }
+        return $out;
+    }
+
     /** @return int the wo_decisions id (frame decisions bind their audit event to it — OrderFrameChecks, review H-1) */
     public function recordDecision(int $workOrderId, string $ruleCode, string $note, int $userId): int
     {

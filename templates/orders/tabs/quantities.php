@@ -114,6 +114,7 @@ require __DIR__ . '/quantities_context.php';
                 </form>
             </details>
 
+            <?php require dirname(__DIR__) . '/partials/surface_choice.php'; // batch 36: «راجع» surfaces — the employee's one click ?>
             <?php if (!empty($trenchEditMode)): // «✎ تعديل الجدول»: the editable grid (cells, segments, boxes, include / delete) ?>
                 <?php require dirname(__DIR__) . '/partials/trench_frame_edit.php'; ?>
             <?php else: // the official frame as it prints — no input until «✎ تعديل الجدول» (order wizard 2026-12-10, spec §3) ?>

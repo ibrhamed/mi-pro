@@ -7534,12 +7534,12 @@ foreach (preg_split('/^(?=if \((?:\$method === \'POST\' && preg_match\(\'#\^|\$r
     }
 }
 // ق-ز (one build button): /scenario/apply and the no-attachment branch of /auto-prepare share the $scenarioBuild closure,
-// which is the guarded call — so the scenario route has no engine call of its own (23 routes + the closure)
+// which is the guarded call — so the scenario route has no engine call of its own (25 routes; the closure is extra)
 $be13Scen = preg_match('/^\$scenarioBuild = static function.*?^};/ms', $be13Src, $be13SM) === 1 ? $be13SM[0] : '';
 $be13ScenOk = $be13Scen !== '' && str_contains($be13Scen, '$guardedBoqAction(') && str_contains($be13Scen, 'applyScenarioPreset(')
     && preg_match('/scenario\\/apply\$#.*?\$scenarioBuild\(/s', $be13Src) === 1;
-assertTrue(count($be13Guarded) === 24 && $be13ScenOk && $be13Open === ['/catalog/save', '/catalog/import'],
-    'BE-13 static coverage: the 24 BOQ-changing order routes (A1–A15, B1–B9, b21 /trench/box; /scenario/apply through the guarded $scenarioBuild closure) all go through $guardedBoqAction; only /catalog/save and /catalog/import (A16 / A17, spec phase 3) call an engine directly (' . json_encode([$be13Guarded, $be13Open]) . ')');
+assertTrue(count($be13Guarded) === 25 && $be13ScenOk && $be13Open === ['/catalog/save', '/catalog/import'],
+    'BE-13 static coverage: the 25 BOQ-changing order routes (A1–A15, B1–B9, b21 /trench/box, b36 /trench/surface-choice; /scenario/apply through the guarded $scenarioBuild closure) all go through $guardedBoqAction; only /catalog/save and /catalog/import (A16 / A17, spec phase 3) call an engine directly (' . json_encode([$be13Guarded, $be13Open]) . ')');
 
 foreach ([$be5Wo, $be6Wo, $be8Wo, $be15Wo, $be16Wo] as $beWo) {
     $beDrop($beWo);
@@ -14345,10 +14345,11 @@ assertTrue(RulesEngine::SCANNED_TABLE_RULE === 'V-62' && RulesEngine::SCANNED_TA
     && (\MiPro\RuleRegistry::canonicalDefinition('V-63')['severity'] ?? '') === 'warning'
     && \MiPro\RuleRegistry::decidedBy('V-62')['decided_by'] === 'official' && \MiPro\RuleRegistry::decidedBy('V-63')['decided_by'] === 'official'
     && in_array('V-62', \MiPro\Helpers::knownCodes(), true) && in_array('V-63', \MiPro\Helpers::knownCodes(), true)
-    && !str_contains($b31rRe, "\$addFinding('V-55'") && substr_count($b31rOcrSrc, 'self::marksTableStatus(') === 4 && substr_count($b31rOcrSrc, "isset(\$bySurf['T'], \$bySurf['I'])") === 1
+    && !str_contains($b31rRe, "\$addFinding('V-55'") && substr_count($b31rOcrSrc, 'self::marksTableStatus(') === 5 && // batch 36: applySurfaceChoices reads the same comparison
+     substr_count($b31rOcrSrc, "isset(\$bySurf['T'], \$bySurf['I'])") === 1
     && OcrService::marksTableStatus(60.2, 60.6)['status'] === 'متطابق' && OcrService::marksTableStatus(61.2, 62.4)['status'] === 'ضمن السماح، المعتمد: الجدول'
     && OcrService::marksTableStatus(60.2, 63.2)['status'] === 'راجع',
-    'B31-R-M4a: V-62 (block_approve, guide v2 p3 lines 93–95 + design 2026-12-11) and V-63 (warning) registered and known; V-55 untouched; one comparison (marksTableStatus ×4 uses) and one tile rule');
+    'B31-R-M4a: V-62 (block_approve, guide v2 p3 lines 93–95 + design 2026-12-11) and V-63 (warning) registered and known; V-55 untouched; one comparison (marksTableStatus ×5 uses) and one tile rule');
 $b31rWoc = new WorkOrderRepository($pdo);
 $b31rAdmin = (int)$pdo->query("SELECT id FROM users WHERE username = 'admin' LIMIT 1")->fetchColumn();
 $b31rClean = static function () use ($pdo): void {
@@ -14399,7 +14400,8 @@ assertTrue($b31rM5L === ['2.5NG', '25.5AS', '3AS', '4.5AS', '7NG'] && OcrService
 $b31rL6 = OcrService::segmentCables("--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n500 SQMM\n12.5\nAS 3-300LT\n8.0NG\n2-500\n");
 $b31rOcrSrc = (string)file_get_contents($root . '/src/OcrService.php');
 assertTrue(count($b31rL6) === 2 && $b31rL6[0]['length'] === 12.5 && $b31rL6[0]['lv'] === 3 && $b31rL6[0]['mv'] === 0 && $b31rL6[1]['lv'] === null && $b31rL6[1]['mv'] === null
-    && substr_count($b31rOcrSrc, '(CONC|AS|NG|CP|T|I)\\b/i') === 1 && substr_count($b31rOcrSrc, 'self::SEGMENT_LABEL_RE') === 2,
+    && substr_count($b31rOcrSrc, '(CONC|AS|NG|CP|T|I)\\b/i') === 1 && substr_count($b31rOcrSrc, 'self::SEGMENT_LABEL_RE') === 3, // batch 36: marksComplete uses the same label regex
+    
     'B31-R-L6: «12.5» / «AS 3-300LT» over two lines = one 12.5 AS segment with 3 LV; «8.0NG» then «2-500» on the next line = no mark; one shared label regex (' . json_encode($b31rL6, JSON_UNESCAPED_UNICODE) . ')');
 // R-L1..L4: extract_pdf runs with -I -B and a total timeout (as DrawingReader::runReader); --tessdata-dir only when it holds
 // every language of the call; the NOTE names the scanned sketch's grades; ADR-154 and «مستند #id» only in «تفاصيل فنية»
@@ -14568,6 +14570,20 @@ assertTrue(TrenchCalcEngine::cableCountSource(['lv_cables' => 3, 'mv_cables' => 
     'B34-4: the count typed on a row that asks = source user, the question gone; V-64 on #21772 answered as the package, the pull open = «سحب 9.5 م لسه عدد كابلاته مش متحدد» (no difference); the pull answered 2 = a warning «الفرق 1.5 م» (never a blocker), the pull row computes nothing; the sketch tile row 3 m → 306020003 = 1.2 (the trench width) (' . json_encode([$b34V64['pull_open'], $b34V64p['diff'], $b34Tile['306020003']['qty'] ?? null]) . ')');
 // @@SUITE-B34-END
 echo "PASS [Suite B34 - the extension cells, R-G5 one cable / a question per row, G6 per surface and the copies, V-64 a warning]\n";
+// SUITE B36 (batch 36, coordinator 2026-12-11 option b): the employee's one click on a «راجع» surface — the reading and the
+// real route (tests/team/b36_choice.php, b36_route.php; the route check creates and removes its own orders on the test DB).
+// -------------------------------------------------------------------------
+// @@SUITE-B36-BEGIN
+$b36Res = [];
+foreach (['b36_choice', 'b36_route'] as $b36S) {
+    $b36Out = [];
+    exec(escapeshellarg($phpBin) . ' ' . escapeshellarg($root . '/tests/team/' . $b36S . '.php') . ' 2>&1', $b36Out, $b36Rc);
+    $b36Res[$b36S] = $b36Rc === 0 && preg_grep('/^FAIL/', $b36Out) === [] ? 'ok' : 'exit ' . $b36Rc . ': ' . implode(' | ', preg_grep('/^FAIL/', $b36Out) ?: array_slice($b36Out, -2));
+}
+assertTrue(array_unique(array_values($b36Res)) === ['ok'], 'B36: the batch 36 team checks all pass (' . json_encode($b36Res, JSON_UNESCAPED_UNICODE) . ')');
+// @@SUITE-B36-END
+echo "PASS [Suite B36 - the «راجع» surface: the marks' sum or the table, the employee's one click]\n";
+// -------------------------------------------------------------------------
 // batch 33 d (coordinator 2026-12-11, full runs m54 / m57): the verdict of MIPRO_TEST_CONTINUE / KNOWN-FAIL runs here, after
 // the LAST suite, so the banner below is printed only when no assertion failed; tests\run_tests.ps1 also counts the «FAIL:»
 // lines of the output (tests\suite_verdict.ps1). Keep this block the last thing before the banner when a suite is added.

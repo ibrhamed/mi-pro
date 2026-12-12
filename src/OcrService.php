@@ -809,12 +809,16 @@ final class OcrService
      *
      * @return array<string, mixed>|null
      */
-    public static function scannedLengthTable(string $text): ?array
+    public static function scannedLengthTable(string $text, array $choices = []): ?array
     {
         $tables = [];
         $pageMarks = [];
+        $complete = [];
         foreach (self::sketchPages($text) as $pg) {
             $marks = self::dugMarks($pg['text']);
+            foreach (self::SURFACE_CHOICE_SURFACES as $cs) { // batch 36: every segment of the surface has its written length
+                $complete[(int)$pg['page']][$cs] = self::marksComplete((string)$pg['text'], $cs);
+            }
             if (array_sum($marks) > 0) {
                 $pageMarks[$pg['page']] = $marks;
             }
@@ -829,6 +833,15 @@ final class OcrService
         // batch 34 (G6, coordinator 7-أ-2): a page that is a second copy of another page's drawing is not a panel — its
         // cells are not summed; where the copies differ, the copy that agrees with its marks is taken, else a question
         [$tables, $copies] = self::resolveTableCopies($tables, $pageMarks);
+        // batch 36 (coordinator 2026-12-11, option b): a «راجع» cell the EMPLOYEE resolved — the marks' sum (complete marks
+        // only) or the table — never on its own (the guide v2 p3: the table governs, above 2 % «راجع»)
+        if ($choices !== []) {
+            foreach ($tables as $i => $t) {
+                if (!isset($copies[(int)$t['page']])) {
+                    $tables[$i] = self::applySurfaceChoices($t, (array)($pageMarks[(int)$t['page']] ?? []), (array)($complete[(int)$t['page']] ?? []), $choices);
+                }
+            }
+        }
         $many = count($tables) - count($copies) > 1;
         $exc = [];
         $warnings = [];
@@ -861,7 +874,142 @@ final class OcrService
         }
         return ['source' => 'scan', 'page' => $tables[0]['page'], 'excavation' => $exc, 'cables' => $cables,
             'excavation_dug_m' => $dugKnown ? round($dug, 3) : null, 'warnings' => $warnings, 'tables' => $tables, 'page_marks' => $pageMarks,
-            'copies' => $copies];
+            'copies' => $copies, 'complete' => $complete];
+    }
+
+    /** Batch 36: the surfaces whose marks are drawing codes («70.0AS»), so whether every segment has its length can be seen. */
+    public const SURFACE_CHOICE_SURFACES = ['AS', 'NG', 'T'];
+    /** Batch 36: the employee's two answers to a «راجع» surface — the marks' sum / the table. */
+    public const SURFACE_CHOICE_MARKS = 'M';
+    public const SURFACE_CHOICE_TABLE = 'T';
+    /** Batch 36: the status of a surface whose «راجع» the employee resolved (tableBaseCompare; not a «راجع»). */
+    public const TABLE_STATUS_CHOSEN = 'اختيار الموظف';
+
+    /** Batch 36: the plain note of the employee's choice on a «راجع» surface (the real numbers; marks not complete = said so). */
+    public static function surfaceChoiceNote(string $choice, float $marks, float $table, bool $complete = true): string
+    {
+        if ($choice === self::SURFACE_CHOICE_MARKS) {
+            return 'الموظف اختار مجموع علامات الرسم (' . self::fmtLen($marks) . ') بدل الجدول (' . self::fmtLen($table) . ')';
+        }
+        return 'الموظف اختار الجدول (' . self::fmtLen($table) . ') ' . ($marks <= 0
+            ? '— مفيش علامات بأطوال للسطح ده على الرسم'
+            : ($complete ? 'بدل مجموع علامات الرسم (' . self::fmtLen($marks) . ')' : '— فيه مقطع على الرسم من غير طول مكتوب'));
+    }
+
+    /**
+     * Batch 36 (coordinator 2026-12-11, option b): the employee's choices on one page's «راجع» cells (asphalt / earth /
+     * tiles: SURFACE_CHOICE_SURFACES), `$choices` = «page:SURF» => M (the marks' sum) / T (the table). Applied only while
+     * the cell is still «راجع» against the page's marks (marksTableStatus) — M only when every segment of that surface has
+     * its written length (marksComplete); the cell carries `chosen` and its plain note (choice_note). A cell resolved
+     * between copies (copy_note) or given its surface by the marks (assigned) is left as it is.
+     *
+     * @param array<string, float> $marks the page's dugMarks
+     * @param array<string, bool> $complete marksComplete per surface of the page
+     * @param array<string, string> $choices
+     */
+    private static function applySurfaceChoices(array $t, array $marks, array $complete, array $choices): array
+    {
+        $changed = false;
+        foreach ((array)$t['excavation'] as $k => $e) {
+            $s = (string)($e['surface'] ?? '');
+            [$choice, $boundM, $boundT] = explode('@', (string)($choices[(int)$t['page'] . ':' . $s] ?? '')) + [1 => null, 2 => null];
+            $choice = $choice === '' ? null : $choice;
+            if ($choice === null || !in_array($s, self::SURFACE_CHOICE_SURFACES, true) || ($e['status'] ?? '') !== 'ok' || !is_numeric($e['value'] ?? null)
+                || isset($e['copy_note']) || isset($e['assigned'])) {
+                continue;
+            }
+            $m = round(self::surfaceMarks($marks, $s), 3);
+            $v = (float)$e['value'];
+            if (self::marksTableStatus($m, $v)['status'] !== 'راجع') {
+                continue;
+            }
+            // review M4: the numbers read now are not the ones the employee clicked on: «راجع» again, nothing taken
+            if ($boundM !== null && $boundT !== null && (abs((float)$boundM - $m) > 0.001 || abs((float)$boundT - $v) > 0.001)) {
+                continue;
+            }
+            if ($choice === self::SURFACE_CHOICE_MARKS && !empty($complete[$s]) && $m > 0) {
+                $t['excavation'][$k] = ['value' => $m, 'chosen' => $choice, 'choice_note' => self::surfaceChoiceNote($choice, $m, $v)] + $e;
+                $changed = true;
+            } elseif ($choice === self::SURFACE_CHOICE_TABLE) {
+                $t['excavation'][$k] = ['chosen' => $choice, 'choice_note' => self::surfaceChoiceNote($choice, $m, $v, !empty($complete[$s]))] + $e;
+            }
+        }
+        if ($changed) {
+            $t['excavation_dug_m'] = self::pageDug($t['excavation']);
+        }
+        return $t;
+    }
+
+    /**
+     * Batch 36 (applySurfaceChoices): the marks of one surface on a sketch page are complete — the page's drawing (above its
+     * table block) has no code of that surface standing without its length (a bare «AS» / «NG» / «T»; «AS BUILT» is a
+     * title). A noisy reading with a stray code = not complete: no «خد مجموع علامات الرسم» (the safe side).
+     */
+    public static function marksComplete(string $pageText, string $surface): bool
+    {
+        $at = strpos($pageText, self::SCANNED_TABLE_HEADER);
+        $drawing = self::latinDigits($at === false ? $pageText : substr($pageText, 0, $at));
+        $drawing = (string)preg_replace(self::SEGMENT_LABEL_RE, ' ', $drawing);
+        $drawing = (string)preg_replace('/\bAS[\h\-_]*BUILT\b/i', ' ', $drawing);
+        $codes = $surface === 'T' ? 'T|I' : preg_quote($surface, '/');
+        return preg_match('/(?<![A-Za-z0-9.\-\/])(?:' . $codes . ')(?![A-Za-z0-9.\-\/])/', $drawing) !== 1;
+    }
+
+    /**
+     * Batch 36 (coordinator 2026-12-11, option b): the «راجع» surfaces of an order's scanned sketches still waiting for the
+     * employee (no choice yet), page by page — asphalt / earth / tiles, each with its two numbers and whether every segment
+     * of it has its written length (`complete`: only then «خد مجموع علامات الرسم (X)» is offered; else the table only).
+     * `$choicesByDoc` = document id => «page:SURF» => M / T (TrenchCalcEngine::surfaceChoices).
+     *
+     * @param array<int, array<string, mixed>> $ocrResults wo_ocr_results rows (+ original_name)
+     * @param array<int, array<string, string>> $choicesByDoc
+     * @return list<array{doc_id:int, doc_name:string, page:int, surface:string, label:string, marks:float, table:float, diff:float, complete:bool}>
+     */
+    public static function surfaceChoiceList(array $ocrResults, array $choicesByDoc = [], ?array $readerResult = null): array
+    {
+        $latest = [];
+        foreach ($ocrResults as $o) {
+            $d = (int)($o['document_id'] ?? 0);
+            if (!isset($latest[$d]) || (int)($o['id'] ?? 0) > (int)($latest[$d]['id'] ?? 0)) {
+                $latest[$d] = $o;
+            }
+        }
+        $names = ['AS' => 'أسفلت', 'NG' => 'ترابي', 'T' => 'بلاط'];
+        $out = [];
+        foreach ($latest as $d => $o) {
+            if (self::readerLengthTable($readerResult, (int)$d) !== null) {
+                continue; // the drawing reader's table is this document's base (trenchRowsFromOcr): the scan's is not used
+            }
+            $text = (string)($o['extracted_text'] ?? '');
+            $table = trim($text) !== '' ? self::scannedLengthTable($text, (array)($choicesByDoc[$d] ?? [])) : null;
+            if ($table === null) {
+                continue;
+            }
+            if (self::scannedTableBase(self::dugMarks($text), $table)['why'] !== '') {
+                continue; // a sheet without its table: the marks stay the base — no number of one page to choose
+            }
+            $copies = array_map('intval', array_keys((array)($table['copies'] ?? [])));
+            // T and I marks on one drawing: the table's tile cell governs neither (tileMarkOf), the rows stay on the marks
+            $noTile = self::tileMarkOf(self::dugMarks($text)) === null;
+            foreach ((array)$table['tables'] as $t) {
+                $p = (int)$t['page'];
+                if (in_array($p, $copies, true)) {
+                    continue;
+                }
+                $direct = array_column(array_filter((array)$t['excavation'], static fn(array $e): bool => ($e['status'] ?? '') === 'ok'), 'surface');
+                $pc = self::tableBaseCompare((array)($table['page_marks'][$p] ?? []), $t);
+                foreach ($pc['surfaces'] as $ts => $sc) {
+                    if ($sc['status'] !== 'راجع' || !in_array($ts, self::SURFACE_CHOICE_SURFACES, true) || (array_count_values($direct)[$ts] ?? 0) !== 1
+                        || ($ts === 'T' && ($noTile || in_array('CER', $direct, true)))) { // a tile group with the ceramic cell in it: not one cell
+                        continue;
+                    }
+                    $out[] = ['doc_id' => $d, 'doc_name' => (string)($o['original_name'] ?? ''), 'page' => $p, 'surface' => $ts, 'label' => $names[$ts],
+                        'marks' => (float)$sc['marks'], 'table' => (float)$sc['table'], 'diff' => (float)$sc['diff'],
+                        'complete' => !empty($table['complete'][$p][$ts]) && (float)$sc['marks'] > 0];
+                }
+            }
+        }
+        return $out;
     }
 
     /** Batch 34 (G6, coordinator 7-أ-2, 2026-12-11): the note of a table cell taken from the one copy of the drawing that
@@ -1190,7 +1338,11 @@ final class OcrService
     {
         $known = [];
         $open = [];
+        $chosen = [];
         foreach ((array)($table['excavation'] ?? []) as $e) {
+            if (isset($e['chosen'])) { // batch 36: the employee resolved this surface's «راجع»
+                $chosen[(string)$e['surface']] = true;
+            }
             if ($e['surface'] === 'UNKNOWN') {
                 foreach ((array)($e['may_be'] ?? []) as $s) {
                     $open[] = $s;
@@ -1222,6 +1374,9 @@ final class OcrService
             $m = self::surfaceMarks($marksBySurf, $ts);
             $marks += $m;
             $cmp = self::marksTableStatus($m, $tv);
+            if ($cmp['status'] === 'راجع' && isset($chosen[$ts])) { // batch 36: resolved by the employee's choice
+                $cmp['status'] = self::TABLE_STATUS_CHOSEN;
+            }
             $surfaces[$ts] = ['marks' => round($m, 3), 'table' => round($tv, 3), 'diff' => $cmp['diff'], 'status' => $cmp['status']];
             if (self::TABLE_STATUS_RANK[$cmp['status']] > self::TABLE_STATUS_RANK[$status]) {
                 $status = $cmp['status'];
@@ -1286,7 +1441,7 @@ final class OcrService
     }
 
     /** Review M1 / M6 (batch 31): the order of the comparison statuses, the worst one wins over the pages. */
-    private const TABLE_STATUS_RANK = ['متطابق' => 0, 'ضمن السماح، المعتمد: الجدول' => 1, 'راجع' => 2];
+    private const TABLE_STATUS_RANK = ['متطابق' => 0, 'ضمن السماح، المعتمد: الجدول' => 1, self::TABLE_STATUS_CHOSEN => 1, 'راجع' => 2];
 
     /**
      * Batch 31 (D + review M1 / M6): whether the scanned tables are the base of the trench rows, compared PAGE BY PAGE (each
@@ -1348,7 +1503,7 @@ final class OcrService
      * @param array<int, array<string, mixed>> $ocrResults wo_ocr_results rows (+ original_name)
      * @return array{review: list<string>, warnings: list<string>, tables: list<array<string, mixed>>}
      */
-    public static function scannedTableReview(array $ocrResults): array
+    public static function scannedTableReview(array $ocrResults, array $choicesByDoc = []): array
     {
         $latest = [];
         foreach ($ocrResults as $o) {
@@ -1360,7 +1515,8 @@ final class OcrService
         $out = ['review' => [], 'warnings' => [], 'tables' => []];
         foreach ($latest as $o) {
             $text = (string)($o['extracted_text'] ?? '');
-            $table = trim($text) !== '' ? self::scannedLengthTable($text) : null;
+            // batch 36: the employee's choices on this document's «راجع» surfaces (TrenchCalcEngine::surfaceChoices)
+            $table = trim($text) !== '' ? self::scannedLengthTable($text, (array)($choicesByDoc[(int)($o['document_id'] ?? 0)] ?? [])) : null;
             if ($table === null) {
                 continue;
             }
@@ -2894,7 +3050,8 @@ final class OcrService
         $volt = self::drawingVoltage((string)($ocrRow['original_name'] ?? ''), $text, $woType);
         // batch 31 (D): no drawing-reader table (a vector drawing's) → the table printed under a SCANNED sketch, when the page
         // reading carries it (scripts/asbuilt_table.py), is the base of the rows (guide v2 p1); the vector path is unchanged
-        $scan = $lengthTable === null && trim($text) !== '' ? self::scannedLengthTable($text) : null;
+        // batch 36: the employee's choices on this document's «راجع» surfaces (TrenchCalcEngine::surfaceChoices), when given
+        $scan = $lengthTable === null && trim($text) !== '' ? self::scannedLengthTable($text, (array)($ocrRow['surface_choices'] ?? [])) : null;
         $segments = $segmentMarks ? (trim($text) !== '' ? self::segmentCables($norm) : []) : null;
         $res = self::suggestTrenchRows($items, $volt['voltage'], $cables, $table, $volt['evidence'], self::tableSurfaceCells($lengthTable), $scan, $segments);
         return $res + ['voltage' => $volt['voltage'], 'voltage_evidence' => $volt['evidence'], 'table_asphalt' => $table, 'scanned_table' => $scan];
@@ -3402,7 +3559,7 @@ final class OcrService
         // batch 34 (G6): a cell taken from the copy that agrees with its marks / a column given its surface by the marks — said on the row
         $cellNotes = [];
         foreach ((array)($baseTable['excavation'] ?? []) as $e) {
-            foreach (['assigned', 'copy_note'] as $nk) {
+            foreach (['assigned', 'copy_note', 'choice_note'] as $nk) {
                 if (isset($e[$nk]) && $e['surface'] !== 'UNKNOWN') {
                     $cellNotes[$e['surface']] = ($cellNotes[$e['surface']] ?? '') . ' · ' . $e[$nk];
                 }

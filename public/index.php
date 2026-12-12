@@ -2896,6 +2896,71 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/save$#', $routeP
     Helpers::redirect($back);
 }
 
+// Batch 36 (coordinator 2026-12-11, option b): the employee answers a «راجع» surface of a scanned sketch (V-62 — the marks
+// and the table under the drawing differ above 2 %): «خد مجموع علامات الرسم (X)» (only when every segment of that surface
+// has its written length) or «خد الجدول (Y)». Same checks as /trench/save: orders.edit, CSRF, the preview guard, the
+// approved lock inside the transaction (order row FOR UPDATE); the choice = a wo_decisions row (who / when), the surface's
+// auto rows of that drawing replaced by the drawing's segments (marks) or noted (table), the audit trail; the BOQ is
+// recalculated the same way as after a frame edit (when the engine's trench lines were already generated).
+if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/trench/surface-choice$#', $routePath, $m)) {
+    Auth::requirePermission('orders.edit');
+    $orderId = (int)$m[1];
+    $back = '/orders/' . $orderId . '?tab=quantities&edit=1#rn061-excavation-table';
+    $requirePostCsrf($back);
+    $scDoc = (int)($_POST['doc_id'] ?? 0);
+    $scPage = (int)($_POST['page'] ?? 0);
+    $scSurface = (string)($_POST['surface'] ?? '');
+    $scChoice = (string)($_POST['choice'] ?? '');
+    if ($scDoc <= 0 || $scPage <= 0 || !in_array($scSurface, OcrService::SURFACE_CHOICE_SURFACES, true)
+        || !in_array($scChoice, [OcrService::SURFACE_CHOICE_MARKS, OcrService::SURFACE_CHOICE_TABLE], true)) {
+        Security::flash('error', 'الاختيار مش واضح — ما اتغيرش حاجة.');
+        Helpers::redirect($back);
+    }
+    $scOrder = $woRepo->findById($orderId);
+    $scReader = $scOrder !== null ? (new DrawingReader($docRepo, $rootDir))->latest($scOrder) : null;
+    try {
+        $scRes = $guardedBoqAction('trench.surface-choice', $orderId, $back, static function () use ($pdo, $trenchCalc, $rulesEngine, $auditLogger, $scReader, $orderId, $scDoc, $scPage, $scSurface, $scChoice, $currentUser): array {
+            $st = $pdo->prepare('SELECT status, wo_type FROM work_orders WHERE id = :id FOR UPDATE');
+            $st->execute([':id' => $orderId]);
+            $wo = $st->fetch();
+            if ($wo === false) {
+                throw new RuntimeException('أمر العمل مش موجود.');
+            }
+            if ((string)$wo['status'] === 'approved') {
+                throw new RuntimeException(TrenchCalcEngine::APPROVED_LOCK_MESSAGE);
+            }
+            $res = $trenchCalc->applySurfaceChoice($orderId, $scDoc, $scPage, $scSurface, $scChoice, (int)$currentUser['id'], (string)($wo['wo_type'] ?? ''), $scReader);
+            $res['generated'] = null;
+            $has = $pdo->prepare('SELECT COUNT(*) FROM wo_boq_items WHERE work_order_id = :id AND source_ref LIKE :ref');
+            $has->execute([':id' => $orderId, ':ref' => TrenchCalcEngine::TRENCH_ROWS_SOURCE_REF . '%']);
+            if ($res['added'] > 0 && (int)$has->fetchColumn() > 0) {
+                $res['generated'] = (int)$trenchCalc->calculateAndSyncBoq($orderId, $currentUser['id'])['generated'];
+            }
+            $rulesEngine->evaluate($orderId);
+            $auditLogger->log($orderId, 'data.trench_surface_choice', $currentUser['id'], Auth::role(),
+                ['rows' => array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'length_m' => (float)$r['length_m'], 'notes' => $r['notes']], $res['rows_before'])],
+                ['doc_id' => $scDoc, 'page' => $scPage, 'surface' => $scSurface, 'choice' => $scChoice, 'decision_id' => $res['decision_id'],
+                    'archived' => $res['archived'], 'added' => $res['added'], 'noted' => $res['noted']],
+                $res['note']);
+            unset($res['rows_before']);
+            return $res;
+        });
+        Security::flash('success', 'اتسجل اختيارك: ' . $scRes['note'] . ($scRes['added'] > 0 ? ' — اتقسم لـ ' . $scRes['added'] . ' مقطع (اكتب عدد كابلات كل مقطع)' : '')
+            . ($scRes['generated'] !== null ? " واتعاد حساب المقايسة ({$scRes['generated']} بند من صفوف الحفر)." : '.'));
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $flashDbError($e, 'orders/trench/surface-choice', 'ما اتسجلش الاختيار (ولا حاجة اتغيرت): ');
+    } catch (InvalidArgumentException | RuntimeException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        Security::flash('error', $e->getMessage());
+    }
+    Helpers::redirect($back);
+}
+
 // b21: the joint boxes «مربع اللحام» (wo_trench_boxes, migration 074; the official 2021 model rows 33–37) are entered in
 // the excavation frame: op = add / edit / archive (archive = RowArchive → wo_trench_boxes_archive, migration 076, never a
 // delete). Same checks as /trench/save: orders.edit, CSRF, the preview guard, the approved lock inside the transaction
@@ -3341,6 +3406,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/decisions/add$#', $rout
     $requirePostCsrf('/orders/' . $orderId . '?tab=review');
     $ruleCode = trim((string)($_POST['rule_code'] ?? ''));
     $note     = trim((string)($_POST['decision_note'] ?? ''));
+    if (str_starts_with(strtoupper($ruleCode), TrenchCalcEngine::SURFACE_CHOICE_PREFIX)) { // batch 36 review M5
+        Security::flash('error', 'القرار ما اتسجلش: اختيار السطح «راجع» من الزرار في تبويب الكميات بس.');
+        Helpers::redirect('/orders/' . $orderId . '?tab=review');
+    }
     if (str_starts_with(strtoupper($ruleCode), OrderFrameChecks::CODE_PREFIX)) {
         Security::flash('error', "القرار ما اتسجلش: علامات الفريم ({$ruleCode}) قرارها من خانة «علامات المراجعة على الفريمات» في بطاقة الاعتماد بس.");
         Helpers::redirect('/orders/' . $orderId . '?tab=review');
@@ -3820,6 +3889,8 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/([0-9]+)/ocr-
         // asphalt length, the voltage from the drawing name, never a default «1 MV cable»
         // batch 27 (guide v2 p3 check 1): the drawing reader's saved table of this document splits the surfaces
         // batch 31 (C): the employee's re-read — each row's cable count only from its segments' marks («3-300LT»), no default
+        // batch 36: the employee's choices on this drawing's «راجع» surfaces (none = the table, as before)
+        $ocrRow['surface_choices'] = $trenchCalc->surfaceChoices($orderId)[$docId] ?? [];
         $suggested = OcrService::trenchRowsFromOcr($ocrRow, (string)($order['wo_type'] ?? ''), 0,
             OcrService::readerLengthTable($order !== null ? (new DrawingReader($docRepo, $rootDir))->latest($order) : null, $docId), true);
         // batch 27b (coordinator 2026-12-10, «the user decides»): an order that already has trench rows never takes the
@@ -4351,6 +4422,8 @@ if ($method === 'GET' && preg_match('#^/orders/([0-9]+)$#', $routePath, $m)) {
         'warnings'              => $warnings,
         'decisions'             => $decisions,
         'ocrResults'            => $ocrResults,
+        // batch 36: the «راجع» surfaces of the scanned sketches still waiting for the employee's choice (quantities tab)
+        'surfaceChoices'        => $activeTab === 'quantities' && !$trenchCalc->isApprovedOrDelivered($orderId) && $trenchCalc->detailedSegmentCount($orderId) === 0 ? OcrService::surfaceChoiceList($ocrResults, $trenchCalc->surfaceChoices($orderId), $readerCacheData) : [],
         'versions'              => $versions,
         'drawingCounts'         => $drawingCounts,
         'contracts'             => $contracts,
