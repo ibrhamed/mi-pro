@@ -58,7 +58,7 @@ $dbName = (string)$config['db']['name'];
 const M075_EVENT = 'data.migration_075';
 const M075_WO = '92030727';
 const M075_CONTRACT = '0020841012';
-const M075_SRC_DIR = 'D:/Deskt/HORUS_LARAVEL_DATA/contract-sources/';
+const M075_SRC_DIR = 'D:/HORUS ACOS/HORUS_ASSETS_VAULT/02_CONTRACT_PRICES_BOQ/contract-sources/';
 const M075_SRC_FILE = '2026_حساب كميات عقد 2026 النهائي.xlsx';
 const M075_SRC_SHA = 'ea083baae6dd279860fed8b9a952d65647f1b7b6a0d884aa9789eaf05db02d73'; // SHA256SUMS.txt
 /** Orders whose totals are named in the report (every order is checked: unchanged). */

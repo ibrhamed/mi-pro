@@ -26,7 +26,7 @@ require_once $rootDir . '/src/bootstrap.php';
 use MiPro\AuditLogger;
 use MiPro\Database;
 
-const M008_SOURCE_FILE = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_عقد الكهرباء.xlsx';
+const M008_SOURCE_FILE = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2021_عقد الكهرباء.xlsx';
 const M008_SOURCE_SHA256 = '7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8';
 
 $config = require $rootDir . '/config/config.php';

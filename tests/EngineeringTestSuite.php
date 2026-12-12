@@ -9026,7 +9026,7 @@ assertTrue($bmNull === 0 && count($bmLabRows) === 17 && $bmLabBad === [] && arra
 // BM-3 the 17 corrected price_2021 rows = PriceList212.csv (Jeddah column) AND the 2021 contract file (Sheet1 column K),
 // their 2021 consultant price = 12 % of the corrected price (642 = 87.72, not its shifted 14.40; 795 = Cnslt21 128.28)
 $bmCsv = 'C:\\Users\\ibrha\\OneDrive\\horus-maqawelona-fresh\\csv_export\\PriceList212.csv';
-$bmXlsx = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_عقد الكهرباء.xlsx';
+$bmXlsx = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2021_عقد الكهرباء.xlsx';
 assertTrue(is_file($bmCsv) && hash_file('sha256', $bmCsv) === '3866beea46b65d43f4c5154abd307ec01fa608d89a799b298f507a31fcc8485a'
     && is_file($bmXlsx) && hash_file('sha256', $bmXlsx) === '7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8', 'BM-3: PriceList212.csv and the 2021 contract file present with their recorded SHA-256');
 $bmSrc = [];

@@ -62,7 +62,7 @@ $check(T::paverUnsourced($row($M, 'reader')) && T::paverUnsourced($row($M, null)
     && T::PAVER_UNSOURCED_NOTE === 'مش محسوبة في المقايسة لحد ما تأكدها.'
     && str_contains($tpl, '[use_paver]" value="1"><input type="hidden" name="rows[p<?= (int)$tfPid ?>][was_use_paver]" value="0">')
     && T::stripPaverMark('صف ' . T::LEGACY_PAVER_NOTE_MARK . ' من الرسم') === 'صف من الرسم' && T::stripPaverMark('صف عادي') === 'صف عادي'
-    && str_contains($eng, "\$note = self::stripPaverMark(\$note);") && str_contains($eng, "\$this->addTrenchRow(\$workOrderId, \$row, [], ['source' => 'reader']);")
+    && str_contains($eng, "\$note = self::stripPaverMark(\$note);") && str_contains($eng, "\$this->addTrenchRow(\$workOrderId, \$row, !empty(\$row['calc_excluded']) ? ['calc_excluded' => 1] : [], ['source' => 'reader']);")
     && preg_match("/TRENCH_FIELDS = \\[[^\\]]*'paver_source'\\]/", (string)file_get_contents($root . '/src/BoqChangeGuard.php')) === 1
     && str_contains($imp, 'TrenchCalcEngine::stripPaverMark($notes)') && substr_count($imp, "['source' => 'reader']") === 2
     && !preg_match('/notes[^;\n]*LEGACY_PAVER_NOTE_MARK|LEGACY_PAVER_NOTE_MARK[^;\n]*notes/', substr($eng, (int)strpos($eng, 'public function editTrenchRows'), 6000)),

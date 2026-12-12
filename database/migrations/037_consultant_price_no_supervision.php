@@ -68,7 +68,7 @@ const M037_SPEC = 'docs/audit_102000003_prices_2026-12-09.md';
 const M037_REASON = 'سعر الاستشاري نسبة من سعر المقاول حسب عقد الأمر (قرار المالك 2026-12-09) + أسعار مقاول 2021 المزاحة من المصادر المتفقة';
 const M037_PRICELIST = 'C:\\Users\\ibrha\\OneDrive\\horus-maqawelona-fresh\\csv_export\\PriceList212.csv';
 const M037_PRICELIST_SHA256 = '3866beea46b65d43f4c5154abd307ec01fa608d89a799b298f507a31fcc8485a';
-const M037_CONTRACT = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_عقد الكهرباء.xlsx';
+const M037_CONTRACT = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2021_عقد الكهرباء.xlsx';
 const M037_CONTRACT_SHA256 = '7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8';
 const M037_SRC_2021 = 'derived: 12% × contractor 2021 (owner rule; Cnslt21 = 12% on all 788 rows)';
 const M037_SRC_LAB = 'owner rule 2026-12-09: no supervision % on lab items; official form #N/A = 0';

@@ -40,9 +40,9 @@ $dryRun = in_array('--dry-run', $argv ?? [], true);
 $dbName = (string)$config['db']['name'];
 
 const M064_REASON = 'سعر 2021 للكابل الواحد (EA) مش للمتر (M): صف 2026 من غير سعر 2021، وبند 2021 بوحدته في صف «21/…» (القرارين ق3 / ق4)';
-const M064_CONTRACT = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2021_عقد الكهرباء.xlsx';
+const M064_CONTRACT = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2021_عقد الكهرباء.xlsx';
 const M064_CONTRACT_SHA256 = '7017f65bd0cad641488de60793b6fdeba09d5ff0709205436e1775a458d50df8';
-const M064_BOOK26 = 'D:\\Deskt\\HORUS_LARAVEL_DATA\\contract-sources\\2026_حساب كميات عقد 2026 النهائي.xlsx';
+const M064_BOOK26 = 'D:\\HORUS ACOS\\HORUS_ASSETS_VAULT\\02_CONTRACT_PRICES_BOQ\\contract-sources\\2026_حساب كميات عقد 2026 النهائي.xlsx';
 const M064_BOOK26_SHA256 = 'ea083baae6dd279860fed8b9a952d65647f1b7b6a0d884aa9789eaf05db02d73';
 /** ق4: the 2026 row whose 2021 price goes back to NULL — id => [item_code, code_2021, unit, old price_2021, old consultant_price_2021] */
 const M064_CLEAR = [141 => ['204010201', '204010201', 'M', 334.00, 40.08]];
