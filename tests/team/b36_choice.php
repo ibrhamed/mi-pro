@@ -196,5 +196,10 @@ $check($c9 === [], 'C9 tiles + reinstall in one table: no button for tiles (' . 
 $noTable = $full . "--- PAGE 10 (OCR:winrt-ar+tesseract) ---\n300 SQMM\n30.0AS\n";
 $check($list($noTable) === [], 'C10 a sheet without its table: nothing offered (' . json_encode($list($noTable)) . ')');
 
+// C11 (third review): T and I marks on one drawing — the tile cell governs neither, no tile button
+$ti = "--- PAGE 1 (OCR:winrt-ar+tesseract) ---\n300 SQMM\n25.5AS\n6.0T\n2.0I\n{$H}\nABEXC|asphalt|25.5|ok\nABEXC|tiles|10|ok\n";
+$c11 = array_values(array_filter($list($ti), static fn(array $x): bool => $x[1] === 'T'));
+$check($c11 === [], 'C11 T and I marks together: no button for tiles (' . json_encode($c11) . ')');
+
 echo $fails === 0 ? "ALL B36 CHOICE CHECKS PASSED\n" : "{$fails} FAILURE(S)\n";
 exit($fails === 0 ? 0 : 1);

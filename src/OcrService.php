@@ -989,6 +989,8 @@ final class OcrService
                 continue; // a sheet without its table: the marks stay the base — no number of one page to choose
             }
             $copies = array_map('intval', array_keys((array)($table['copies'] ?? [])));
+            // T and I marks on one drawing: the table's tile cell governs neither (tileMarkOf), the rows stay on the marks
+            $noTile = self::tileMarkOf(self::dugMarks($text)) === null;
             foreach ((array)$table['tables'] as $t) {
                 $p = (int)$t['page'];
                 if (in_array($p, $copies, true)) {
@@ -998,7 +1000,7 @@ final class OcrService
                 $pc = self::tableBaseCompare((array)($table['page_marks'][$p] ?? []), $t);
                 foreach ($pc['surfaces'] as $ts => $sc) {
                     if ($sc['status'] !== 'راجع' || !in_array($ts, self::SURFACE_CHOICE_SURFACES, true) || (array_count_values($direct)[$ts] ?? 0) !== 1
-                        || ($ts === 'T' && in_array('CER', $direct, true))) { // a tile group with the ceramic cell in it: not one cell
+                        || ($ts === 'T' && ($noTile || in_array('CER', $direct, true)))) { // a tile group with the ceramic cell in it: not one cell
                         continue;
                     }
                     $out[] = ['doc_id' => $d, 'doc_name' => (string)($o['original_name'] ?? ''), 'page' => $p, 'surface' => $ts, 'label' => $names[$ts],
