@@ -88,6 +88,13 @@ function Invoke-Logged([string]$exe, [string[]]$argList, $capture = $null) {
 # batch 33 d (full runs m54 / m57): a suite's verdict = its exit code AND its «FAIL:» lines (Get-SuiteVerdict)
 . (Join-Path $PSScriptRoot 'suite_verdict.ps1')
 
+# --- 0. pre-flight: every file from outside the code is there with its recorded SHA-256 (seconds), else stop now
+if ((Invoke-Logged $php @((Join-Path $PSScriptRoot 'preflight.php'))) -ne 0) {
+    Write-Log '=== ABORT: pre-flight failed (PREFLIGHT MISSING lines above) - nothing was run ==='
+    $logWriter.Dispose()
+    exit 2
+}
+
 # --- 1. the fixed snapshot: refreshed from live only with -RefreshGolden, verified on every run, then copied
 $goldenScript = Join-Path $root 'scripts\golden_snapshot.ps1'
 if ($RefreshGolden) {
