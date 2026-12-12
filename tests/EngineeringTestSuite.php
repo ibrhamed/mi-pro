@@ -33,13 +33,20 @@ function assertTrue(bool $cond, string $msg): void
 // -------------------------------------------------------------------------
 // SUITE A: Syntax Lint across ALL PHP files
 // -------------------------------------------------------------------------
-$it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root));
+// Only this tree's own code. These folders at the TOP of $root are not it and are not walked at all: _workspace (live,
+// worktrees), .claude (agent worktrees), mi-pro-backups, storage (uploads, backups, caches). Matched on the path inside
+// $root, so a run from a checkout that itself sits under .claude/ still lints everything.
+$lintSkipDirs = ['_workspace', '.claude', 'mi-pro-backups', 'storage'];
+$lintRootLen = strlen($root) + 1;
+$it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
+    new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+    static function (SplFileInfo $entry) use ($lintRootLen, $lintSkipDirs): bool {
+        return !$entry->isDir() || !in_array(strtolower(substr($entry->getPathname(), $lintRootLen)), $lintSkipDirs, true);
+    }
+));
 $phpFiles = [];
-// _workspace holds other copies of the app (live, worktrees, backups); they are not this tree's code.
-$workspacePrefix = str_replace('\\', '/', $root) . '/_workspace/';
 foreach ($it as $file) {
-    if ($file->isFile() && strtolower($file->getExtension()) === 'php'
-        && stripos(str_replace('\\', '/', $file->getPathname()), $workspacePrefix) !== 0) {
+    if ($file->isFile() && strtolower($file->getExtension()) === 'php') {
         $phpFiles[] = $file->getPathname();
     }
 }
