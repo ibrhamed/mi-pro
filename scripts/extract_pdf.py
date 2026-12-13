@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import warnings
 
 warnings.filterwarnings("ignore")
@@ -834,6 +835,104 @@ def matlist_grid_page(page) -> str:
             pass
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Office material list (digital PDF, «نموذج شهادة العدادات» / «(Material List) قائمة المواد»): the Arabic headers
+# «الكمية المخططة / الكمية المنفذة / الفارق», no «Actual Quantity», S/N that may skip numbers, unit «EA» or «(EA) قطعة».
+# The plain text layer prints the cells column by column and glues the unit to the planned figure, so the rows are put
+# together from the word positions: each cell = the words under its column header, each row = the words on the line of its
+# material code / S/N. A cell that is not exactly one value is «?» (never a guess). Output (PackageMaterialList::parse
+# checks every row: actual - planned = difference):
+#   MLROW|<sn>|<code>|<group>|<unit>|<planned>|<actual>|<difference>|<description>
+# ---------------------------------------------------------------------------------------------------------------------
+ML_ROWS_HEADER = "--- MATERIAL LIST ROWS (positions) ---"
+
+
+def matlist_rows_block(page) -> str:
+    """The positional row block of one digital PDF page in the office material-list form, or ""."""
+    matrix = page.rotation_matrix
+    words = []
+    for w in page.get_text("words"):
+        r = fitz.Rect(w[:4]) * matrix
+        # a minus sign can come out of the text layer as a soft hyphen or another dash: read it as "-"
+        text = re.sub("[­‐‑‒–−]", "-", unicodedata.normalize("NFKC", w[4])).strip()
+        words.append((r.x0, (r.y0 + r.y1) / 2.0, r.x1, text, r.y1))
+    texts = {w[3].lower() for w in words}
+    if not ({"المنفذة", "المخططة"} <= texts) or "actual" in texts or not any("material" in t for t in texts):
+        return ""
+
+    def find(value):
+        return next((w for w in words if w[3].upper() == value), None)
+
+    def span(head, second):
+        """Centre x of a header word, widened by its second word on the same line."""
+        x0, x1 = head[0], head[2]
+        for w in words:
+            if w[3] == second and abs(w[1] - head[1]) <= 3 and (0 <= w[0] - x1 <= 15 or 0 <= x0 - w[2] <= 15):
+                x0, x1 = min(x0, w[0]), max(x1, w[2])
+        return (x0 + x1) / 2.0
+
+    sn_w, item_w, unit_w = find("S/N"), find("ITEM"), find("UNIT")
+    planned_w, actual_w, diff_w = find("المخططة"), find("المنفذة"), find("الفارق")
+    if not (sn_w and item_w and unit_w and planned_w and actual_w and diff_w):
+        return ""
+    sn_x = (sn_w[0] + sn_w[2]) / 2.0
+    code_x = span(item_w, "NO.")
+    unit_x = (unit_w[0] + unit_w[2]) / 2.0
+    planned_x = span(planned_w, "الكمية")
+    actual_x = span(actual_w, "الكمية")
+    diff_x = (diff_w[0] + diff_w[2]) / 2.0
+    if not (diff_x < actual_x < planned_x < unit_x < code_x < sn_x):
+        return ""  # not the layout of this form
+    b_diff, b_actual, b_planned = (diff_x + actual_x) / 2.0, (actual_x + planned_x) / 2.0, (planned_x + unit_x) / 2.0
+    unit_right = unit_x + (unit_x - planned_x) / 2.0
+    code_left, code_right = code_x - (sn_x - code_x) / 2.0, (code_x + sn_x) / 2.0
+    header_bottom = max(w[4] for w in (sn_w, item_w, unit_w))
+
+    def mid(w):
+        return (w[0] + w[2]) / 2.0
+
+    body = [w for w in words if w[1] > header_bottom + 1 and w[3]]
+    codes = [w for w in body if code_left <= mid(w) <= code_right and re.fullmatch(r"\d{6,9}", w[3])]
+    serials = [w for w in body if code_right < mid(w) <= sn_x + (sn_x - code_right) and re.fullmatch(r"\d{1,4}", w[3])]
+    ys = sorted(w[1] for w in codes)
+    gaps = sorted(b - a for a, b in zip(ys, ys[1:]) if b - a > 4)
+    tol = max(4.0, 0.45 * gaps[len(gaps) // 2]) if gaps else 7.0
+    lines = []  # one y per printed row: its code, else (code not read) its S/N
+    for w in codes + serials:
+        if all(abs(w[1] - y) > tol for y in lines):
+            lines.append(w[1])
+    if not lines:
+        return ""
+    rows = [[] for _ in lines]
+    for w in body:
+        k = min(range(len(lines)), key=lambda i: abs(w[1] - lines[i]))
+        if abs(w[1] - lines[k]) <= tol:
+            rows[k].append(w)
+
+    def one(found, pattern):
+        return found[0] if len(found) == 1 and re.fullmatch(pattern, found[0]) else "?"
+
+    out = []
+    for _, row in sorted(zip(lines, rows)):
+        row.sort(key=lambda w: (round(w[1]), w[0]))
+        column = lambda lo, hi: [w[3] for w in row if lo <= mid(w) < hi]
+        groups = [w for w in row if unit_right <= mid(w) < code_left and re.fullmatch(r"[1-9]\d{9}", w[3])]
+        group = groups[0] if len(groups) == 1 else None
+        desc_right = group[0] if group else code_left
+        cells = [
+            one(column(code_right, 10**9), r"[1-9]\d{0,3}"),
+            one(column(code_left, code_right), r"0?[1-9]\d{6}"),
+            group[3] if group else "?",
+            " ".join(column(b_planned, unit_right)) or "?",
+            one(column(b_actual, b_planned), r"\d[\d,]*(\.\d+)?"),
+            one(column(b_diff, b_actual), r"\d[\d,]*(\.\d+)?"),
+            one(column(-10**9, b_diff), r"[+-]?\d[\d,]*(\.\d+)?"),
+            " ".join(w[3] for w in row if unit_right <= mid(w) and w[2] <= desc_right) or "?",
+        ]
+        out.append("MLROW|" + "|".join(c.replace("|", " ") for c in cells))
+    return ML_ROWS_HEADER + "\n" + "\n".join(out)
+
+
 def asbuilt_table_block(image, page=None) -> str:
     """Batch 31 (D): the excavation / extension table printed under a SCANNED sketch, as its cell block
     (scripts/asbuilt_table.py, ported from the owner's mq-whsource ingest_asbuilt.read_table), or "" when the page has no
@@ -932,6 +1031,13 @@ def main() -> None:
                         ab = ""
                     if ab:
                         txt = txt + "\n" + ab
+                else:
+                    try:
+                        mr = matlist_rows_block(page)
+                    except Exception:
+                        mr = ""
+                    if mr:
+                        txt = txt + "\n" + mr
                 pages_text.append(f"--- PAGE {idx + 1} ---\n{txt}")
             else:
                 scanned_pages += 1

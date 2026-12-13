@@ -25,6 +25,10 @@ namespace MiPro;
  *    («--- MATERIAL LIST GRID (cells) ---», gridRows: every row checked by Balance = Planned − Actual and the S/N run;
  *    docs/matlist_reader_cause_2026-12-10.md). Batch 31 (A2): a scanned list is accepted row by row, not page by page — a
  *    row that does not check, or whose «المنفذ» was not read, is «غير مقروء: أدخله» for its material only.
+ *  - the office material list (digital PDF, Arabic headers «الكمية المخططة / الكمية المنفذة», no «Actual Quantity»,
+ *    unit «EA» or «(EA) قطعة», S/N that may skip numbers) is read only from the positional row block extract_pdf.py adds
+ *    for it («--- MATERIAL LIST ROWS (positions) ---», takeRows): a row is accepted only when every cell was read and
+ *    actual − planned = difference, else it is «غير مقروء: أدخله» for its material.
  * Read-only: nothing is stored; the engine (SmartSuggestionEngine) and the rules (RulesEngine V-48 / V-49) read it.
  */
 final class PackageMaterialList
@@ -34,6 +38,9 @@ final class PackageMaterialList
 
     /** The cell-grid block of a scanned material list (scripts/extract_pdf.py ML_GRID_HEADER). */
     public const GRID_HEADER = '--- MATERIAL LIST GRID (cells) ---';
+
+    /** The positional row block of the office material list (scripts/extract_pdf.py ML_ROWS_HEADER). */
+    public const ROWS_HEADER = '--- MATERIAL LIST ROWS (positions) ---';
 
     /** A unit cell of the SEC form (M, EA, KIT, SET, PCS, M2 …). */
     private const UNIT_RE = '/^(?:[A-Z][A-Z0-9]{0,4}|م|عدد|طقم)$/u';
@@ -45,7 +52,9 @@ final class PackageMaterialList
      * «غير مقروء: أدخله», never a figure; `partial` = the scanned pages where a row's material was not read or a S/N was
      * skipped (gridRows).
      *
-     * @return array{rows:list<array{code:string,norm:string,group:string,unit:string,actual:float,planned:float,sn:int,page:int}>, pages:list<int>, unreadable:list<int>, unread:list<array{code:string,norm:string,group:string,unit:string,planned:?float,sn:?int,why:string,page:int}>, partial:list<int>}
+     * A row of the positional block carries its printed description too (`desc`).
+     *
+     * @return array{rows:list<array{code:string,norm:string,group:string,unit:string,actual:float,planned:float,sn:int,page:int,desc?:string}>, pages:list<int>, unreadable:list<int>, unread:list<array{code:string,norm:string,group:string,unit:string,planned:?float,sn:?int,why:string,page:int}>, partial:list<int>}
      */
     public static function parse(string $text): array
     {
@@ -71,6 +80,12 @@ final class PackageMaterialList
                 $grid = substr($pageText, $gridAt);
                 $pageText = substr($pageText, 0, $gridAt);
             }
+            $block = null;
+            $blockAt = strpos($pageText, self::ROWS_HEADER);
+            if ($blockAt !== false) {
+                $block = substr($pageText, $blockAt);
+                $pageText = substr($pageText, 0, $blockAt);
+            }
             $low = strtolower($pageText);
             $isList = true;
             foreach (self::MARKERS as $mk) {
@@ -80,7 +95,9 @@ final class PackageMaterialList
                 }
             }
             if (!$isList) {
-                if ($grid !== null) {
+                if ($block !== null) {
+                    self::takeRows($block, $pageNo, $rows, $pages, $unreadable, $unread, $partial);
+                } elseif ($grid !== null) {
                     self::takeGrid($grid, $pageNo, $prevGridLastSn, $rows, $pages, $unreadable, $gridPages, $gridUnreadable, $unread, $partial);
                     $prevGridPage = $pageNo;
                 }
@@ -190,6 +207,76 @@ final class PackageMaterialList
     }
 
     /**
+     * One page's positional row block («MLROW|sn|code|group|unit|planned|actual|difference|description», «?» = a cell
+     * not read) into the page's rows. Each row stands on its own: accepted when all its cells are read and actual − planned =
+     * difference; a row whose code was read but not the rest is `unread` (the material is known, its figures are not); a row
+     * whose code was not read makes the page `partial`. The S/N column may skip numbers: no S/N run is checked.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param list<int> $pages
+     * @param list<int> $unreadable
+     * @param list<array<string, mixed>> $unread
+     * @param list<int> $partial
+     */
+    private static function takeRows(string $block, int $pageNo, array &$rows, array &$pages, array &$unreadable, array &$unread,
+        array &$partial): void
+    {
+        $seen = false;
+        foreach (preg_split('/\R/u', $block) ?: [] as $line) {
+            $c = explode('|', self::plainArabic(trim($line)), 9);
+            if ($c[0] !== 'MLROW' || count($c) !== 9) {
+                continue;
+            }
+            $seen = true;
+            [, $snCell, $code, $group, $unitCell, $plannedCell, $actualCell, $diffCell, $desc] = array_map('trim', $c);
+            if (preg_match('/^0?[1-9]\d{6}$/', $code) !== 1) {
+                $partial[] = $pageNo;
+                continue;
+            }
+            $sn = preg_match('/^[1-9]\d{0,3}$/', $snCell) === 1 ? (int)$snCell : null;
+            $group = preg_match('/^[1-9]\d{9}$/', $group) === 1 ? $group : '';
+            $unit = self::unitOfCell($unitCell);
+            $planned = self::num($plannedCell);
+            $actual = self::num($actualCell);
+            $diff = preg_match('/^([+-]?)(\d[\d,]*(?:\.\d+)?)$/', $diffCell, $m) === 1
+                ? ($m[1] === '-' ? -1.0 : 1.0) * (float)str_replace(',', '', $m[2]) : null;
+            $desc = $desc === '?' ? '' : $desc;
+            $row = ['code' => $code, 'norm' => ltrim($code, '0'), 'group' => $group, 'unit' => $unit ?? '', 'desc' => $desc];
+            $whole = $sn !== null && $group !== '' && $unit !== null && $planned !== null && $desc !== '';
+            if ($actual === null || !$whole || $diff === null || abs(($actual - $planned) - $diff) > 0.0005) {
+                $unread[] = $row + ['planned' => $planned, 'sn' => $sn, 'why' => $actual === null ? 'actual' : 'check', 'page' => $pageNo];
+                continue;
+            }
+            $rows[] = $row + ['actual' => $actual, 'planned' => $planned, 'sn' => $sn, 'page' => $pageNo];
+        }
+        if ($seen) {
+            $pages[] = $pageNo;
+        } else {
+            $unreadable[] = $pageNo;
+        }
+    }
+
+    /** The unit of a positional cell: «EA», «(EA) قطعة», «قطعة» → EA, «متر» → M; null = not a unit. */
+    private static function unitOfCell(string $cell): ?string
+    {
+        if (preg_match('/\(\s*([A-Za-z][A-Za-z0-9]{0,4})\s*\)/', $cell, $m) === 1) {
+            return strtoupper($m[1]);
+        }
+        $cell = ['قطعة' => 'EA', 'متر' => 'M'][$cell] ?? $cell;
+        return preg_match(self::UNIT_RE, strtoupper($cell)) === 1 ? strtoupper($cell) : null;
+    }
+
+    /** Arabic presentation forms (the shaped glyphs a PDF text layer may carry) back to the plain letters. */
+    private static function plainArabic(string $s): string
+    {
+        if (!class_exists(\Normalizer::class)) {
+            return $s; // extract_pdf.py normalises the block already
+        }
+        $n = \Normalizer::normalize($s, \Normalizer::FORM_KC);
+        return is_string($n) ? $n : $s;
+    }
+
+    /**
      * The as-built of an order from its OCR rows (wo_ocr_results; the newest row of each document only).
      * `found` = at least one readable material-list page; `rows` by material code without leading zeros; a material with
      * two different figures is in `conflicts` (and not in `rows`). Batch 31 (A2): `unread` = a listed material whose row
@@ -234,7 +321,8 @@ final class PackageMaterialList
             }
             foreach ($parsed['unread'] as $r) {
                 $unread[$r['norm']] ??= ['code' => $r['code'], 'page' => $r['page'], 'doc' => $doc, 'why' => $r['why'],
-                    'where' => $file . 'ص' . $r['page'] . ($r['sn'] !== null ? ' مسلسل ' . $r['sn'] : '')];
+                    'where' => $file . 'ص' . $r['page'] . ($r['sn'] !== null ? ' مسلسل ' . $r['sn'] : ''),
+                    'group' => $r['group'], 'desc' => (string)($r['desc'] ?? '')];
             }
             foreach ($parsed['rows'] as $r) {
                 $norm = $r['norm'];
@@ -253,7 +341,7 @@ final class PackageMaterialList
                     continue;
                 }
                 $rows[$norm] = ['code' => $r['code'], 'group' => $r['group'], 'unit' => $r['unit'], 'actual' => $r['actual'],
-                    'planned' => $r['planned'], 'page' => $r['page'], 'doc' => $doc, 'where' => $where];
+                    'planned' => $r['planned'], 'page' => $r['page'], 'doc' => $doc, 'where' => $where, 'desc' => (string)($r['desc'] ?? '')];
             }
         }
         $conflictCopies = array_intersect_key($copies, $conflicts);

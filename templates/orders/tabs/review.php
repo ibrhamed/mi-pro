@@ -499,8 +499,8 @@ $allowTotalM = (float)($cableAllowances['total_allowance_m'] ?? 0);
                     <?php if (Auth::can('orders.edit')): ?>
                         <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/suggestions/apply')) ?>" style="margin-top:0.5rem;">
                             <?= Security::csrfField() ?>
-                            <?php // «طبّق الكل» leaves the cards of an unconfirmed material link: they are not counted here ?>
-                            <button type="submit" class="btn btn-secondary btn-sm">تطبيق الاقتراحات (<?= Security::e(count(array_filter($smartSuggestions, static fn(array $c): bool => empty($c['link_unconfirmed'])))) ?>)</button>
+                            <?php // «طبّق الكل» leaves the cards of an unconfirmed material link and the cards without a quantity: they are not counted here ?>
+                            <button type="submit" class="btn btn-secondary btn-sm">تطبيق الاقتراحات (<?= Security::e(count(array_filter($smartSuggestions, static fn(array $c): bool => empty($c['link_unconfirmed']) && (float)($c['quantity'] ?? 0) > 0))) ?>)</button>
                         </form>
                     <?php endif; ?>
                 </details>

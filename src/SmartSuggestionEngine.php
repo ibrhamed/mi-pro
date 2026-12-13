@@ -289,6 +289,178 @@ final class SmartSuggestionEngine
         return $boxes > 0 ? (float)ceil(round($boxes, 6) / 4) : 0.0;
     }
 
+    /**
+     * Meter orders (docs/design_meter_orders_2026-12-13.md, 2026 only): the «new installation» box items of the contract by
+     * box type (2026 quantities file rows 655-659). 501010004 = a four-meter box holding three meters.
+     */
+    public const METER_BOX_ITEMS = ['one' => '501010001', 'ct' => '501010002', 'two' => '501010003', 'four3' => '501010004', 'four' => '501010005'];
+
+    /** The category of the box cards read from the materials: their BOQ lines carry it in source_ref. */
+    public const METER_BOX_CATEGORY = 'صناديق العدادات من المواد (عقد 2026)';
+
+    /** A meter box card is read from the materials, never written by itself. */
+    public const SO_METER_BOX = 'نوع الصندوق من وصف المادة وعدد العدادات من مواد العدادات — أكّد من الموقع (سؤال للموقع)';
+
+    private const METER_BOX_NAMES = ['one' => 'صندوق عداد واحد', 'ct' => 'صندوق CT', 'two' => 'صندوق عدادين', 'four' => 'صندوق أربع عدادات', 'unknown' => 'صندوق نوعه مش واضح'];
+
+    /**
+     * A meter box material by its description («BOX,M,n CUST» is the SEC price-list spelling of the same box). The
+     * description begins with the box wording: an accessory («LOCK,METERBOX», «COVER,METER BOX») is not a box.
+     */
+    public static function isMeterBoxText(string $description): bool
+    {
+        $d = ltrim(strtoupper($description));
+        foreach (['METERBOX', 'BOX METER', 'METER BOX', 'BOX,M,', 'صندوق عداد'] as $k) {
+            if (str_starts_with($d, $k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The box type from its official descriptions, the governing one first: «ct» (checked first, in any of them) / «one» /
+     * «two» / «four», or null = the descriptions do not say (never guessed).
+     *
+     * @param list<string> $descriptions
+     */
+    public static function meterBoxType(array $descriptions): ?string
+    {
+        $all = array_map('strtoupper', $descriptions);
+        foreach ($all as $d) {
+            if (preg_match('/(?<![A-Z])CT(?![A-Z])/', $d) === 1) {
+                return 'ct';
+            }
+        }
+        foreach ($all as $d) {
+            if (str_contains($d, 'SINGLE')) {
+                return 'one';
+            }
+            if (str_contains($d, 'DOUBLE')) {
+                return 'two';
+            }
+            if (preg_match('/(?:BOX\s*METER\s*,|BOX\s*,\s*M\s*,)\s*(\d+)/', $d, $m) === 1 || preg_match('/(?<![\d\/])(\d+)\s*CUST(?!OMER)/', $d, $m) === 1) {
+                return [1 => 'one', 2 => 'two', 4 => 'four'][(int)$m[1]] ?? null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The box items of one order from its box counts by type and its executed meters (null = not known). CT boxes are
+     * billed by count and take one meter each. The other boxes: meters = their total capacity → per box type; meters =
+     * number of boxes → all 501010001 (one meter in each); one four-meter box only with 3 meters → 501010004; anything
+     * else → nothing billed, `ask` = the items the person has to count.
+     *
+     * @param array<string, int> $boxes keys one / ct / two / four / unknown
+     * @return array{items:array<string, int>, ask:list<string>}
+     */
+    public static function meterBoxPlan(array $boxes, ?float $meters): array
+    {
+        [$one, $ct, $two, $four, $unknown] = [$boxes['one'] ?? 0, $boxes['ct'] ?? 0, $boxes['two'] ?? 0, $boxes['four'] ?? 0, $boxes['unknown'] ?? 0];
+        $code = self::METER_BOX_ITEMS;
+        $items = $ct > 0 ? [$code['ct'] => $ct] : [];
+        $n = $one + $two + $four + $unknown;
+        if ($n === 0) {
+            return ['items' => $items, 'ask' => []];
+        }
+        $m = $meters === null ? null : round($meters - $ct, 3);
+        if ($m !== null && $unknown === 0) {
+            if ($m === (float)($one + 2 * $two + 4 * $four)) {
+                foreach (['one' => $one, 'two' => $two, 'four' => $four] as $type => $qty) {
+                    if ($qty > 0) {
+                        $items[$code[$type]] = $qty;
+                    }
+                }
+                return ['items' => $items, 'ask' => []];
+            }
+            if ($m === (float)$n) {
+                $items[$code['one']] = $n;
+                return ['items' => $items, 'ask' => []];
+            }
+            if ($n === 1 && $four === 1 && $ct === 0 && $m === 3.0) {
+                $items[$code['four3']] = 1;
+                return ['items' => $items, 'ask' => []];
+            }
+        }
+        $ask = [];
+        foreach (['one' => $one + $unknown, 'two' => $two, 'four' => $four] as $type => $qty) {
+            if ($qty > 0) {
+                $ask[] = $code[$type];
+            }
+        }
+        return ['items' => $items, 'ask' => $ask];
+    }
+
+    /**
+     * The meter boxes and meters of a 2026 order from its material rows (one per material code, with a quantity) and the
+     * package list rows that could not be read. `unreadTypes` = the box types of rows whose quantity is not known (not
+     * read / in conflict); `planned` = a box row is planned only; `meters` = null when a meter row (or a box row) is not
+     * known or planned only; `partial` = a list page not read whole (or not read at all). `boxIssued` / `meterIssued` = a
+     * figure comes from SAP / the warehouse («المصروف»), not from the package list's «المنفذ» (`meterListed`).
+     *
+     * @param array<string, array{description:string, group:string, qty:float, executed:bool, asbuilt:bool}> $mats
+     * @param array<string, mixed> $list PackageMaterialList::fromOcrResults
+     * @return array{boxes:array<string, int>, unreadTypes:list<string>, total:int, meters:?float, found:bool, partial:bool, planned:bool, asbuilt:bool, boxIssued:bool, meterIssued:bool, meterListed:bool, lines:list<string>}
+     */
+    private function meterOrderFigures(array $mats, array $list): array
+    {
+        $boxes = [];
+        $unreadTypes = [];
+        $total = 0;
+        $meters = 0.0;
+        $found = false;
+        $meterUnsure = false;
+        $asbuilt = false;
+        $planned = false;
+        $boxIssued = false;
+        $meterIssued = false;
+        $meterListed = false;
+        $lines = [];
+        $unsettled = $list['found'] ? $list['unread'] + $list['conflicts'] : [];
+        foreach (array_keys($mats + $unsettled) as $key) {
+            $norm = (string)$key;
+            $row = $mats[$norm] ?? null;
+            $listed = $list['rows'][$norm] ?? $list['unread'][$norm] ?? [];
+            // the official description first (the materials catalog, else the package list's printed one)
+            $texts = array_values(array_filter([$this->catalogDescription($norm), (string)($listed['desc'] ?? ''), (string)($row['description'] ?? '')],
+                static fn(string $t): bool => trim($t) !== ''));
+            $group = (string)($listed['group'] ?? '') !== '' ? (string)$listed['group'] : (string)($row['group'] ?? '');
+            $isBox = array_filter($texts, self::isMeterBoxText(...)) !== [];
+            $isMeter = !$isBox && (str_starts_with($group, '1030201')
+                || array_filter($texts, static fn(string $t): bool => str_starts_with(strtoupper(ltrim($t)), 'METER,')) !== []);
+            if (!$isBox && !$isMeter) {
+                continue;
+            }
+            $known = $row !== null && !isset($unsettled[$norm]) && abs($row['qty'] - round($row['qty'])) < 0.0005;
+            if ($isMeter) {
+                $meterUnsure = $meterUnsure || !$known || !$row['executed'];
+                $meters += $known ? $row['qty'] : 0.0;
+                $meterListed = $meterListed || ($known && $row['asbuilt']);
+                $meterIssued = $meterIssued || ($known && $row['executed'] && !$row['asbuilt']);
+                continue;
+            }
+            $found = true;
+            $type = self::meterBoxType($texts) ?? 'unknown';
+            if (!$known) {
+                $unreadTypes[] = $type;
+                $lines[] = "مادة {$norm} (" . self::METER_BOX_NAMES[$type] . '): ' . (isset($unsettled[$norm]) ? 'الكمية المنفذة غير مقروءة' : 'الكمية مش مقروءة كعدد');
+                continue;
+            }
+            $qty = (int)round($row['qty']);
+            $boxes[$type] = ($boxes[$type] ?? 0) + $qty;
+            $total += $qty;
+            $planned = $planned || !$row['executed']; // a planned-only box row does not say what was installed
+            $meterUnsure = $meterUnsure || !$row['executed'];
+            $asbuilt = $asbuilt || $row['asbuilt'];
+            $boxIssued = $boxIssued || ($row['executed'] && !$row['asbuilt']);
+            $lines[] = "مادة {$norm} × {$qty} (" . self::METER_BOX_NAMES[$type] . (!$row['executed'] ? '، مخطط بس' : ($row['asbuilt'] ? '' : '، مصروف')) . ')';
+        }
+        return ['boxes' => $boxes, 'unreadTypes' => $unreadTypes, 'total' => $total, 'meters' => $meterUnsure || $meters <= 0 ? null : $meters,
+            'found' => $found, 'partial' => $list['partial'] !== [] || $list['unreadable'] !== [], 'planned' => $planned, 'asbuilt' => $asbuilt,
+            'boxIssued' => $boxIssued, 'meterIssued' => $meterIssued, 'meterListed' => $meterListed, 'lines' => $lines];
+    }
+
     /** LV work-order types P1 applies to; MV-only types get no LV work permit (P1 = 0). 430 and others stay on Q-01. */
     public const P1_LV_TYPES = ['401', '402', '801', '802', '804', '806'];
     public const P1_MV_ONLY_TYPES = ['341', '444', '450', '460'];
@@ -1783,6 +1955,7 @@ final class SmartSuggestionEngine
         $txNet = 0.0;
         $pillarDescs = []; // batch 33 (S-04): material => description of every row with a quantity (net / as-built > 0)
         $mvEvidence = false; // K-03 (RuleRegistry «على المسار المتوسط»): SP points are MV joints only with MV evidence
+        $meterMats = []; // meter orders (2026): material code => its row with a quantity (boxes and meters are read after the loop)
 
         foreach ($allMats as $mc => $m) {
             $mcStr = (string)$mc;
@@ -1801,6 +1974,11 @@ final class SmartSuggestionEngine
             $billCat = static fn(array $b, string $cat): string => $b['status'] === 'asbuilt' ? self::ASBUILT_CATEGORY : $cat;
             if ($net <= 0) {
                 continue;
+            }
+            if ($priceYear === 2026 && !isset($meterMats[$normCode])) {
+                $groupIn = preg_match('/MAT_GROUP=(\d{10})/', (string)($m['notes'] ?? ''), $gm) === 1 ? $gm[1] : '';
+                $meterMats[$normCode] = ['description' => (string)($m['description'] ?? ''), 'group' => $groupIn, 'qty' => $net,
+                    'executed' => $listRow !== null || empty($m['from_estimate']), 'asbuilt' => $listRow !== null];
             }
             // batch 33 review LOW: a row whose read quantity is 0 (not issued / not executed) names no cabinet for S-04
             $pillarDescs[$normCode] = $desc !== '' ? $desc : strtoupper($this->catalogDescription($normCode));
@@ -2006,18 +2184,71 @@ final class SmartSuggestionEngine
                     [], false, self::SO_GIS);
             } elseif (str_contains($desc, 'METER BOX') || str_contains($desc, 'صندوق عداد')) {
                 // batch 29 b-6 (CONFLICTS_LEDGER L-07, coordinator on the owner's delegation 2026-12-10): 2026 = one earthing per
-                // box (MASTER_PROMPT.md:148 + the circulars 2026-02-15 / 2026-07-21); 2021 = one per 1–4 meters = ceil(boxes ÷ 4)
-                // (the 2021 annex). A suggestion only (SO_EARTHING), never staged
-                if ($priceYear === 2026) {
-                    $addCandidate('507000001', $net, 'قاعدة العدادات (4400023690)', "تأريض صناديق العدادات = عدد الصناديق ({$net})", 'rules', 'S-03', 'C', '?tab=materials',
-                        [], false, self::SO_EARTHING);
-                } elseif ($priceYear === 2021) {
+                // box (MASTER_PROMPT.md:148 + the circulars 2026-02-15 / 2026-07-21) — the SUM of the order's boxes, after this
+                // loop (meter orders); 2021 = one per 1–4 meters = ceil(boxes ÷ 4) (the 2021 annex). A suggestion only
+                // (SO_EARTHING), never staged
+                if ($priceYear === 2021) {
                     $earth21 = self::earthingQty2021($net);
                     $addCandidate('507000001', $earth21, 'قاعدة العدادات (ملحق 2021)', "تأريض العدادات 2021 = ⌈{$net} صندوق ÷ 4⌉ = {$earth21} (شبكة لكل 1–4 عدادات)", 'rules', 'S-03', 'C', '?tab=materials',
                         [], false, self::SO_EARTHING);
                 }
-                $addCandidate('102000003', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} عداد", 'rules', 'S-06', 'C', '?tab=materials',
-                    [], false, self::SO_GIS);
+                if ($woType !== '801') { // no GIS survey on an 801 order (meter orders design 2026-12-13)
+                    $addCandidate('102000003', $net, 'حزمة بنود متلازمة (S-06 / GIS)', "رفع مساحي GIS لـ {$net} عداد", 'rules', 'S-06', 'C', '?tab=materials',
+                        [], false, self::SO_GIS);
+                }
+            }
+        }
+
+        // meter orders (2026 only, docs/design_meter_orders_2026-12-13.md): earthing = the sum of the boxes; the box items
+        // from the box type and the executed meters. Every card is a suggestion only; a figure that cannot be derived is a
+        // card without a quantity that asks the person.
+        $meterAsk = []; // item code => blank card
+        // the BOQ already holds a meter box from another source: a box of the materials may be that same physical box. A
+        // line a material box card wrote itself is one of these boxes already, so the other box cards keep their quantities
+        $boqHasBox = false;
+        $boqCardBoxes = 0.0; // boxes on the BOQ written by the material box cards
+        foreach ($priceYear === 2026 ? $boqItems : [] as $b) {
+            if (!in_array(strtoupper(trim((string)$b['item_code'])), self::METER_BOX_ITEMS, true)) {
+                continue;
+            }
+            if (str_contains((string)($b['source_ref'] ?? ''), '(' . self::METER_BOX_CATEGORY)) {
+                $boqCardBoxes += (float)$b['quantity'];
+            } else {
+                $boqHasBox = true;
+            }
+        }
+        $meterFig = $priceYear === 2026 ? $this->meterOrderFigures($meterMats, $asbuiltList) : null;
+        if ($meterFig !== null && $meterFig['found']) {
+            $metersTxt = ($meterFig['meterIssued'] ? 'العدادات المصروفة ' : ($meterFig['meterListed'] ? 'العدادات المنفذة ' : 'العدادات '))
+                . ($meterFig['meters'] === null ? 'غير محددة' : (string)$meterFig['meters']);
+            $boxTxt = implode('، ', $meterFig['lines']) . ($meterFig['partial'] ? ' · صفحة من قائمة المواد ما اتقرتش كاملة' : '');
+            $askCard = static fn(string $category, string $reason): array => ['category' => $category, 'reason' => $reason, 'source_tag' => 'sap',
+                'source_id' => 'S-01', 'link' => '?tab=materials', 'rule' => [], 'reread' => false];
+            // the box figures are not complete (a row not read / planned only, a list not read whole): asked, never counted
+            $boxUnsure = $meterFig['unreadTypes'] !== [] || $meterFig['partial'] || $meterFig['planned'];
+            if (!$boxUnsure && $meterFig['total'] > 0) {
+                $addCandidate('507000001', (float)$meterFig['total'], 'قاعدة العدادات (4400023690)', "تأريض صناديق العدادات = عدد الصناديق ({$meterFig['total']})" . ($meterFig['boxIssued'] ? ' من المصروف' : ''), 'rules', 'S-03', 'C', '?tab=materials',
+                    [], false, self::SO_EARTHING);
+            } elseif (!isset($existingCodes['507000001'])) {
+                $meterAsk['507000001'] = $askCard('قاعدة العدادات (4400023690)', "تأريض صناديق العدادات: كام صندوق اتركب؟ الكمية فاضية — {$boxTxt}");
+            }
+            $plan = self::meterBoxPlan($meterFig['boxes'], $boxUnsure ? null : $meterFig['meters']);
+            if ($boxUnsure || $boqHasBox) { // every box card (the CT one too) is a question without a quantity
+                $unreadCodes = array_map(static fn(string $type): string => self::METER_BOX_ITEMS[$type] ?? self::METER_BOX_ITEMS['one'], $meterFig['unreadTypes']);
+                $plan = ['items' => [], 'ask' => array_values(array_unique(array_map('strval', array_merge($plan['ask'], array_keys($plan['items']), $unreadCodes))))];
+                if ($boqHasBox) {
+                    $boxTxt .= ' · البيان فيه صندوق عداد من قبل: اكتب اللي لسه مش في البيان بس';
+                }
+            }
+            foreach ($plan['items'] as $boxCode => $boxQty) {
+                $addCandidate((string)$boxCode, (float)$boxQty, self::METER_BOX_CATEGORY, "{$boxTxt} · {$metersTxt} ← {$boxCode} × {$boxQty}",
+                    $meterFig['asbuilt'] ? 'ocr' : 'sap', 'S-01', 'C', '?tab=materials', [], false, self::SO_METER_BOX);
+            }
+            foreach ($plan['ask'] as $boxCode) {
+                if (!isset($existingCodes[$boxCode])) {
+                    $meterAsk[$boxCode] = $askCard(self::METER_BOX_CATEGORY, "كام صندوق من البند {$boxCode}؟ الكمية فاضية، التوزيع مش محدد من المواد — {$boxTxt} · {$metersTxt}"
+                        . ' (501010001 خانة · 501010003 خانتين · 501010004 أربع خانات بثلاثة عدادات · 501010005 أربع خانات)');
+                }
             }
         }
 
@@ -2063,27 +2294,10 @@ final class SmartSuggestionEngine
                 [], false, self::SO_EARTHING);
         }
 
-        // Meter WO Type GIS auto-suggestion (S-06)
-        if (in_array($woType, ['401', '402', '801', '804'], true) && !isset($candidates['102000003'])) {
+        // Meter WO Type GIS auto-suggestion (S-06); not 801 (meter orders design 2026-12-13)
+        if (in_array($woType, ['401', '402', '804'], true) && !isset($candidates['102000003'])) {
             $addCandidate('102000003', 1.0, 'بند فني إضافي ملازم (S-06)', "رفع مساحي GIS للعداد لأمر النوع {$woType} (أكّد عدد العدادات)", 'rules', 'S-06', 'C', '?tab=boq',
                 [], false, self::SO_GIS_TYPE);
-        }
-
-        // S-13 / D1 (RN-019, spec §6): wall PVC duct 505020002 = new meter boxes + relocated boxes + loops — next to the
-        // meter bundle. Q-06 is the same item: answered «نعم» = the line is in the BOQ (excluded above); «لا» = no card.
-        $siteAnswers = [];
-        if ($orderId > 0) {
-            $saStmt = $this->pdo->prepare("SELECT question_key, answer, quantity FROM wo_site_answers WHERE work_order_id = :wo AND question_key IN ('Q-06', 'Q-14')");
-            $saStmt->execute([':wo' => $orderId]);
-            foreach ($saStmt->fetchAll() as $sa) {
-                $siteAnswers[(string)$sa['question_key']] = $sa;
-            }
-        }
-        $q14Reloc = ($siteAnswers['Q-14']['answer'] ?? '') === 'yes' ? (float)$siteAnswers['Q-14']['quantity'] : 0.0;
-        $duct = self::wallDuctExpected($boqQtyByCode, $q14Reloc);
-        if ($duct !== null && ($siteAnswers['Q-06']['answer'] ?? '') !== 'no') {
-            $addCandidate('505020002', $duct['qty'], 'ماسورة حماية الكابل على الجدار (S-13 · D1 / RN-019)', 'ماسورة PVC ≤3 بوصة على الجدار لكل صندوق عداد (سؤال الموقع Q-06)', 'rules', 'S-13',
-                $duct['status'] === 'مقترحة' ? 'B' : 'C', '?tab=boq', self::supplementaryRule('D1', $duct['status'], $duct['formula']));
         }
 
         // -----------------------------------------------------------------
@@ -2159,9 +2373,73 @@ final class SmartSuggestionEngine
         // batch 27 (S-14, guide v2 p2 §2): the S.L.D meter boxes — a suggestion only (tier C, a person applies it by a
         // click, auto-prepare never stages it), quantity = the boxes drawn, source = each box's cell on the drawing
         foreach ($sldBoxes as $sldCode => $sb) {
-            $addCandidate((string)$sldCode, (float)$sb['n'], 'صناديق العدادات من S.L.D (S-14 · دليل v2 ص2 §2)', 'صندوق جديد على الـ S.L.D — ' . implode(' · ', $sb['src']), 'ocr', 'S-14', 'C', '?tab=documents',
+            $sldCode = (string)$sldCode;
+            // meter orders (2026): the materials give the boxes — a drawn box is the same physical box seen again, so it is
+            // only a note beside the material cards / questions: never a second box card, never a larger quantity
+            if ($meterFig['found'] ?? false) {
+                $note = " · [للمقارنة بس: الـ S.L.D فيه {$sb['n']} صندوق بند {$sldCode} — " . implode(' · ', $sb['src']) . ']';
+                $boxCards = isset($candidates[$sldCode]) || isset($meterAsk[$sldCode]) ? [$sldCode] : array_values(self::METER_BOX_ITEMS);
+                $noted = false;
+                foreach ([$boxCards, ['507000001']] as $codes) { // no box card at all: beside the earthing
+                    foreach ($noted ? [] : $codes as $code) {
+                        if (isset($candidates[$code])) {
+                            $candidates[$code]['reason'] .= $note;
+                            $noted = true;
+                        } elseif (isset($meterAsk[$code])) {
+                            $meterAsk[$code]['reason'] .= $note;
+                            $noted = true;
+                        }
+                    }
+                }
+                continue;
+            }
+            $addCandidate($sldCode, (float)$sb['n'], 'صناديق العدادات من S.L.D (S-14 · دليل v2 ص2 §2)', 'صندوق جديد على الـ S.L.D — ' . implode(' · ', $sb['src']), 'ocr', 'S-14', 'C', '?tab=documents',
                 [], false, self::SO_SLD);
         }
+        // S-13 / D1 (RN-019, spec §6): wall PVC duct 505020002 = new meter boxes + relocated boxes + loops — next to the
+        // meter bundle (after the S-14 boxes, so every box card is counted). Q-06 is the same item: answered «نعم» = the line is in the BOQ (excluded above); «لا» = no card.
+        $siteAnswers = [];
+        if ($orderId > 0) {
+            $saStmt = $this->pdo->prepare("SELECT question_key, answer, quantity FROM wo_site_answers WHERE work_order_id = :wo AND question_key IN ('Q-06', 'Q-14')");
+            $saStmt->execute([':wo' => $orderId]);
+            foreach ($saStmt->fetchAll() as $sa) {
+                $siteAnswers[(string)$sa['question_key']] = $sa;
+            }
+        }
+        $q14Reloc = ($siteAnswers['Q-14']['answer'] ?? '') === 'yes' ? (float)$siteAnswers['Q-14']['quantity'] : 0.0;
+        // 2026 (meter orders design 2026-12-13): the box cards count too, so the duct card appears together with them. One
+        // physical box never counts twice: with a box of another source on the BOQ the cards add nothing; a rejected card
+        // (its hash, or its line removed from the order) does not count; the BOQ lines of the material cards plus the cards
+        // never count more boxes than the materials give (without materials: than the drawing with the most boxes, and
+        // nothing beside a line a material card wrote)
+        $ductCodes = $boqQtyByCode;
+        $ductFromCards = 0.0;
+        if ($priceYear === 2026 && !$boqHasBox) {
+            $removedCodes = $orderId > 0 ? $this->boqRepo->rejectedSuggestionCodes($orderId) : [];
+            foreach (self::METER_BOX_ITEMS as $boxCode) {
+                if (!isset($candidates[$boxCode])) {
+                    continue;
+                }
+                $target = $pricing->resolveItemForOrder($boxCode, $order, "بند مقترح {$boxCode}", 'EA')['target_code'] ?: $boxCode;
+                $hash = sha1((string)$candidates[$boxCode]['source_id'] . '|' . $target . '|' . number_format((float)$candidates[$boxCode]['qty'], 2, '.', ''));
+                if (isset($rejectedHashes[$target . '|' . $hash]) || isset($removedCodes[BoqRepository::normCode($target)])) {
+                    continue;
+                }
+                $ductFromCards += (float)$candidates[$boxCode]['qty'];
+            }
+            $boxCap = ($meterFig['found'] ?? false) ? max(0.0, (float)$meterFig['total'] - $boqCardBoxes)
+                : ($boqCardBoxes > 0 ? 0.0 : (float)max([0, ...array_values(array_map(static fn(array $perCode): int => array_sum(array_column($perCode, 'n')), $sldPerDoc))]));
+            $ductFromCards = min($ductFromCards, $boxCap);
+            if ($ductFromCards > 0) {
+                $ductCodes[self::METER_BOX_ITEMS['one']] = ($ductCodes[self::METER_BOX_ITEMS['one']] ?? 0.0) + $ductFromCards;
+            }
+        }
+        $duct = self::wallDuctExpected($ductCodes, $q14Reloc);
+        if ($duct !== null && ($siteAnswers['Q-06']['answer'] ?? '') !== 'no') {
+            $addCandidate('505020002', $duct['qty'], 'ماسورة حماية الكابل على الجدار (S-13 · D1 / RN-019)', 'ماسورة PVC ≤3 بوصة على الجدار لكل صندوق عداد (سؤال الموقع Q-06)' . ($ductFromCards > 0 ? " · منها {$ductFromCards} صندوق من المقترحات" : ''), 'rules', 'S-13',
+                $duct['status'] === 'مقترحة' ? 'B' : 'C', '?tab=boq', self::supplementaryRule('D1', $duct['status'], $duct['formula']));
+        }
+
         $mvEvidence = $mvEvidence || $hasMvCable || $hasMv3Core || $mvTermCountFromSap > 0 || self::hasMvWork($trenchRows, $boqQtyByCode);
         if ($spFromOcr > 0 && $mvEvidence) {
             if (!$asbuiltList['found']) {
@@ -2261,7 +2539,9 @@ final class SmartSuggestionEngine
         $certUnread = !$labCertOnOrder && $priceYear === 2021 && $orderId > 0
             && (new OcrService($this->pdo))->labCertificateUnread($orderId, $ocrResults);
         $trenchLabCodes = [];
-        $blankCards = []; // code => category, reason, source, hash key, rule fields, link — a card without a quantity
+        // code => category, reason, source, hash key, rule fields, link — a card without a quantity (first the meter-order
+        // questions whose item has no card with a quantity)
+        $blankCards = array_diff_key($meterAsk, $candidates);
         if (!$labCertOnOrder) {
             foreach ($lab['items'] as $labCode => $li) {
                 if (isset($labCertItems[(string)$labCode])) {
@@ -2405,8 +2685,13 @@ final class SmartSuggestionEngine
             if (in_array($woType, ['401', '801'], true) && $hCode === '304010101') {
                 continue;
             }
-            // the install card of the material link covers this item: history gives nothing for it
-            $hCovered = isset($installLinks[$hCode]);
+            if ($woType === '801' && $hCode === '102000003') {
+                continue; // no GIS survey on an 801 order, from history either
+            }
+            // the install card of the material link covers this item, and the meter boxes of the materials cover the box
+            // items and their earthing: history gives nothing for them
+            $hCovered = isset($installLinks[$hCode])
+                || (($meterFig['found'] ?? false) && ($hCode === '507000001' || in_array($hCode, self::METER_BOX_ITEMS, true)));
             if (isset($existingCodes[$hCode]) || (!$hCovered && isset($candidates[$hCode]))) {
                 continue;
             }
