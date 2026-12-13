@@ -2363,13 +2363,32 @@ final class OcrService
     }
 
     /**
+     * The certificate block of one document's reading removed (saved the normal way, the old reading archived), for a
+     * document that is no longer «شهادة مختبر»: its page-image counts no longer count. A reading verified by hand is the
+     * person's own and is never cut. What the text reading still infers is held by the needs_confirm of lab cards
+     * (DocumentRepository::hasCertificateLikeDocument).
+     */
+    public function dropLabGrid(int $workOrderId, int $docId): bool
+    {
+        $old = $this->latestForDocument($workOrderId, $docId);
+        $text = (string)($old['extracted_text'] ?? '');
+        $clean = self::withLabBlock($text, '');
+        if ($old === null || $clean === $text || str_starts_with((string)($old['engine'] ?? ''), 'manual-verified')) {
+            return false;
+        }
+        $this->saveResult($workOrderId, $docId, (string)$old['engine'], $clean, (int)$old['confidence']);
+        return true;
+    }
+
+    /**
      * The lab certificate sections of a split bundle get their reading from the bundle's text (never OCR'd again): after
      * «أعد التقسيم», an upload that was split and «حدّد النوع» → شهادة مختبر, each is read from its own cut file for the
      * LABGRID block (appendLabGrid) and saved the normal way (the old reading archived first). Each is first saved as
      * «راجع», so a missing file, a failure or the time budget never leaves the bundle text's guessed numbers standing.
+     * The same for a whole document that became «شهادة مختبر» (IntakeService::checkLabCertificate / changeSectionKind).
      * Never a locked order, never a reading verified by hand.
      *
-     * @param list<int> $docIds the sections to look at
+     * @param list<int> $docIds the documents to look at
      * @param (\Closure(string, array<string, float>): string)|null $reader tests only
      * @return list<int> the sections read from their file
      */
@@ -2381,7 +2400,7 @@ final class OcrService
         $sections = [];
         foreach ($docIds as $docId) {
             $doc = $docRepo->findById($workOrderId, (int)$docId);
-            if ($doc === null || ($doc['parent_doc_id'] ?? null) === null || !$this->labGridApplies($doc)) {
+            if ($doc === null || (string)($doc['parse_status'] ?? '') === 'split' || !$this->labGridApplies($doc)) {
                 continue;
             }
             $old = $this->latestForDocument($workOrderId, (int)$docId);

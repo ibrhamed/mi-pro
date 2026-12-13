@@ -142,26 +142,35 @@ use MiPro\TrenchCalcEngine;
                                         <?php endif; ?>
                                     </td>
                                     <td>
+                                        <?php
+                                        // a section, or a whole document the system typed / questioned (kind_why): its kind can be picked
+                                        $wholeKind = !$isSection && ($doc['parent_doc_id'] ?? null) === null && ($doc['kind_why'] ?? null) !== null && $doc['parse_status'] !== 'split';
+                                        $looksLab = $wholeKind && $doc['kind_why'] === DocumentRepository::KIND_LOOKS_LAB;
+                                        $kindUnset = $isSection && DocumentRepository::kindUnset($doc);
+                                        $kindOpen = $kindUnset || $looksLab;
+                                        ?>
                                         <?php if ($isSection): ?>
-                                            <?php $kindUnset = DocumentRepository::kindUnset($doc); ?>
                                             <span class="badge <?= $kindUnset ? 'badge-review' : 'badge-neutral' ?>"><?= Security::e(DocumentRepository::sectionKindLabel($doc)) ?></span>
-                                            <?php if ($canEditDocs): ?>
-                                                <?php $kindPick = $kindUnset ? (DocumentRepository::suggestedKind($doc) ?? 'other') : (string)$doc['doc_type']; ?>
-                                                <<?= $kindUnset ? 'div' : 'details' ?>>
-                                                    <?php if (!$kindUnset): ?><summary class="form-hint" style="cursor:pointer;">غيّر النوع</summary><?php endif; ?>
-                                                    <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/kind')) ?>" style="margin:0.3rem 0 0; display:flex; gap:0.3rem; flex-wrap:wrap;" data-doc-kind-form>
-                                                        <?= Security::csrfField() ?>
-                                                        <select class="select" name="doc_type" aria-label="نوع القسم">
-                                                            <?php foreach (DocumentRepository::SECTION_KINDS as $sk): ?>
-                                                                <option value="<?= Security::e($sk) ?>"<?= $sk === $kindPick ? ' selected' : '' ?>><?= Security::e(DocumentRepository::SECTION_KIND_LABELS[$sk]) ?></option>
-                                                            <?php endforeach; ?>
-                                                        </select>
-                                                        <button type="submit" class="btn btn-secondary btn-sm"><?= $kindUnset ? 'حدّد النوع' : 'احفظ النوع' ?></button>
-                                                    </form>
-                                                </<?= $kindUnset ? 'div' : 'details' ?>>
-                                            <?php endif; ?>
                                         <?php else: ?>
                                             <?= Security::e(DocumentRepository::docTypeLabel((string)$doc['doc_type'])) ?>
+                                            <?php if ($looksLab): ?><span class="badge badge-review"><?= Security::e(DocumentRepository::KIND_LOOKS_LAB) ?></span><?php endif; ?>
+                                        <?php endif; ?>
+                                        <?php if ($canEditDocs && ($isSection || $wholeKind)): ?>
+                                            <?php $kindPick = $kindUnset ? (DocumentRepository::suggestedKind($doc) ?? 'other') : ($looksLab ? 'lab_cert' : (string)$doc['doc_type']); ?>
+                                            <<?= $kindOpen ? 'div' : 'details' ?>>
+                                                <?php if (!$kindOpen): ?><summary class="form-hint" style="cursor:pointer;">غيّر النوع</summary><?php endif; ?>
+                                                <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/kind')) ?>" style="margin:0.3rem 0 0; display:flex; gap:0.3rem; flex-wrap:wrap;" data-doc-kind-form>
+                                                    <?= Security::csrfField() ?>
+                                                    <select class="select" name="doc_type" aria-label="<?= $isSection ? 'نوع القسم' : 'نوع المستند' ?>">
+                                                        <?php foreach (DocumentRepository::SECTION_KINDS as $sk): ?>
+                                                            <option value="<?= Security::e($sk) ?>"<?= $sk === $kindPick ? ' selected' : '' ?>><?= Security::e(DocumentRepository::SECTION_KIND_LABELS[$sk]) ?></option>
+                                                        <?php endforeach; ?>
+                                                    </select>
+                                                    <button type="submit" class="btn btn-secondary btn-sm"><?= $kindOpen ? 'حدّد النوع' : 'احفظ النوع' ?></button>
+                                                </form>
+                                            </<?= $kindOpen ? 'div' : 'details' ?>>
+                                        <?php endif; ?>
+                                        <?php if (!$isSection): ?>
                                             <?php if ($canEditDocs && isset($resplitIds[(int)$doc['id']])): ?>
                                                 <form method="post" action="<?= Security::e(Helpers::url('/orders/' . $orderId . '/documents/' . (int)$doc['id'] . '/resplit')) ?>" style="margin:0.3rem 0 0;" data-doc-resplit>
                                                     <?= Security::csrfField() ?>

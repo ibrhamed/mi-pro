@@ -2590,9 +2590,13 @@ final class SmartSuggestionEngine
         });
 
         // coordinator 2026-12-12: a count the page-image lab reader produced is written only after a person sees it
-        // (the preview of the web run, or one click on the card) - never by an unattended run (autoPrepare)
+        // (the preview of the web run, or one click on the card) - never by an unattended run (autoPrepare). The same for
+        // every lab code while a lone certificate-like document is on the order (converted, questioned or re-typed: a text
+        // reading of it counts too)
+        $certLike = DocumentRepository::hasCertificateLikeDocument($this->pdo, $orderId);
         foreach ($results as &$card) {
-            if (!empty($labCertGrid[(string)($card['item_code'] ?? '')])) {
+            if (!empty($labCertGrid[(string)($card['item_code'] ?? '')])
+                || ($certLike && in_array((string)($card['item_code'] ?? ''), PricingService::LAB_CERTIFICATE_CODES, true))) {
                 $card['needs_confirm'] = true;
             }
         }
@@ -2606,7 +2610,10 @@ final class SmartSuggestionEngine
      *
      * @param array<string, mixed> $order
      * @param array<int, array<string, mixed>> $suggestions
-     * @return array{applied:int,total_value:float}
+     * «طبّق الكل» ($onlyCode null) never applies a card of an unconfirmed material link (`link_unconfirmed`: «proposed» /
+     * «conflict»): counted in `skipped_unconfirmed` (cards with a quantity), each applied by its own button.
+     *
+     * @return array{applied:int,total_value:float,skipped_unconfirmed:int}
      */
     public function applySuggestions(
         array $order,
@@ -2620,6 +2627,7 @@ final class SmartSuggestionEngine
         $orderId = (int)$order['id'];
         $applied = 0;
         $totalVal = 0.0;
+        $skippedUnconfirmed = 0;
 
         $pricing = new PricingService($this->catalogRepo);
         foreach ($suggestions as $s) {
@@ -2632,6 +2640,10 @@ final class SmartSuggestionEngine
             $qty = ($onlyCode !== null && $customQty !== null && $customQty > 0) ? round($customQty, 3) : $suggestedQty;
             if ($qty <= 0) {
                 continue; // a card with a blank quantity (M2 site question) is applied only with a typed quantity
+            }
+            if ($onlyCode === null && !empty($s['link_unconfirmed'])) {
+                $skippedUnconfirmed++; // a person applies it from its card only
+                continue;
             }
             $resolved = $pricing->resolveItemForOrder($code, $order, (string)$s['description'], (string)$s['unit']);
             $cPrice = $resolved['contractor_price'];
@@ -2688,7 +2700,7 @@ final class SmartSuggestionEngine
             );
         }
 
-        return ['applied' => $applied, 'total_value' => $totalVal];
+        return ['applied' => $applied, 'total_value' => $totalVal, 'skipped_unconfirmed' => $skippedUnconfirmed];
     }
 
     /**

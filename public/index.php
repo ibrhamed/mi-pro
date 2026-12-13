@@ -1864,14 +1864,24 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     );
     // «تطبيق الكل» never brings back an item removed from this order
     [$suggestions, $skippedRejected] = \MiPro\BoqPreparationService::withoutRejected($suggestions, $rejectedCodes);
+    // «تطبيق الكل» leaves the cards of an unconfirmed material link: say how many, each is applied from its card
+    $leftUnconfirmed = static function (mixed $res): bool {
+        $n = is_array($res) ? (int)($res['skipped_unconfirmed'] ?? 0) : 0;
+        if ($n > 0) {
+            Security::flash('warning', "سيبنا {$n} كارت من ربط مادة لسه مش مؤكد (مقترح أو متعارض) — راجع كل واحد في تبويب المراجعة وطبّقه من كارته.");
+        }
+        return $n > 0;
+    };
     try {
         $res = $guardedBoqAction('suggestions.apply', $orderId, '/orders/' . $orderId . '?tab=review',
             static fn() => $smartEngine->applySuggestions($order, $suggestions, $onlyCode !== '' ? $onlyCode : null, $currentUser['id'], Auth::role(), $customQty),
-            ['on_noop' => static function () use ($orderId, $skippedRejected): void {
+            ['on_noop' => static function (mixed $noopRes) use ($orderId, $skippedRejected, $leftUnconfirmed): void {
                 if ($skippedRejected !== []) {
                     Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
                 }
-                Security::flash('info', 'كل المقترحات مطبّقة مسبقاً على بيان الأعمال.');
+                if (!$leftUnconfirmed($noopRes)) {
+                    Security::flash('info', 'كل المقترحات مطبّقة مسبقاً على بيان الأعمال.');
+                }
                 Helpers::redirect('/orders/' . $orderId . '?tab=review');
             }]);
     } catch (\InvalidArgumentException $e) { // batch 25 review M-1: a refused line is a message, never a 500 (nothing written)
@@ -1882,9 +1892,10 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/suggestions/apply$#', $
     if ($skippedRejected !== []) {
         Security::flash('warning', 'ما رجعتش بنود شلتها قبل كده من الأمر: ' . implode('، ', $skippedRejected) . ' (لو محتاجها ضيفها بالبند).');
     }
+    $hasLeft = $leftUnconfirmed($res);
     if ($res['applied'] > 0) {
         Security::flash('success', "تم تطبيق {$res['applied']} مقترحاً ذكياً بقيمة " . number_format($res['total_value'], 2) . " ر.س وتحديث بيان الأعمال والجاهزية.");
-    } else {
+    } elseif (!$hasLeft) {
         Security::flash('info', 'كل المقترحات مطبّقة مسبقاً على بيان الأعمال.');
     }
     Helpers::redirect('/orders/' . $orderId . '?tab=' . ($onlyCode !== '' ? 'review' : 'boq'));
@@ -3729,6 +3740,7 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload$#', $r
         $filePath = $docRepo->getFilePath($doc);
         $ext = strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION));
         $extraMsg = '';
+        $labWarning = '';
 
         // Auto-parse SAP or Quantity Calc Excel/CSV immediately on upload
         if ($docType === 'sap_excel' && in_array($ext, ['xlsx', 'csv'], true)) {
@@ -3747,10 +3759,16 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload$#', $r
                 . ($ocr['detected_wo_number'] ? 'أمر العمل ' . $ocr['detected_wo_number'] : 'لم يُلتقط رقم أمر العمل تلقائياً');
             $docRepo->updateParseStatus((int)$doc['id'], 'ocr_done', $summary);
             $extraMsg = ' تم تشغيل قراءة الكروكي تلقائياً.';
+            // the person picked «الكروكي»: a lab certificate is only warned about, the type stays
+            $lab = $intakeSvc->checkLabCertificate($orderId, $doc, (string)($ocr['extracted_text'] ?? ''), true, (int)$currentUser['id']);
+            $labWarning = $lab['action'] ?? '';
         }
 
         $rulesEngine->evaluate($orderId);
         Security::flash('success', 'تم رفع الملف «' . $doc['original_name'] . '» بنجاح.' . $extraMsg);
+        if ($labWarning !== '') {
+            Security::flash('warning', $labWarning);
+        }
     } catch (PDOException $e) {
         $flashDbError($e, 'orders/documents/upload');
     } catch (Throwable $e) {

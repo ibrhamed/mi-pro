@@ -372,7 +372,8 @@ final class IntakeService
      *
      * @param array<string, mixed> $doc the bundle (wo_documents row)
      * @param array<string, mixed>|null $reading its reading (engine, extracted_text, confidence); null = the stored one
-     * @return array{ok:bool, sections:int, children:list<int>, summary:string, undecided:int, message:string, tech:string}
+     * @return array{ok:bool, sections:int, children:list<int>, summary:string, undecided:int, message:string, tech:string,
+     *               sorted?:list<array<string, mixed>>} sorted = the sorter's sections when the file was not split (one section)
      */
     public function splitBundle(int $orderId, array $doc, int $userId, string $actorRole, ?array $reading = null): array
     {
@@ -419,7 +420,7 @@ final class IntakeService
             $summary = Helpers::strSub((string)($res['page_range_summary'] ?? ''), 0, 60);
             if (count($sections) < 2) {
                 $this->pdo->prepare('UPDATE wo_documents SET page_range = :pr WHERE id = :id')->execute([':pr' => $summary !== '' ? $summary : null, ':id' => $docId]);
-                return ['ok' => true, 'sections' => 1, 'children' => [], 'summary' => $summary, 'undecided' => 0, 'message' => 'المستند كله قسم واحد — ما اتقسمش.', 'tech' => ''];
+                return ['ok' => true, 'sections' => 1, 'children' => [], 'summary' => $summary, 'undecided' => 0, 'message' => 'المستند كله قسم واحد — ما اتقسمش.', 'tech' => '', 'sorted' => $sections];
             }
             $engine = (string)($reading['engine'] ?? 'ocr');
             $confidence = (int)($reading['confidence'] ?? 0);
@@ -601,6 +602,112 @@ final class IntakeService
     }
 
     /**
+     * A lone PDF must not stay «الكروكي» when it is a lab certificate. Only a whole (unsplit) PDF document typed sketch,
+     * and only when EVERY section of scripts/page_kinds.py is (or suggests) a lab certificate:
+     *  - typed by the system, every section «lab_cert» at KIND_ACCEPT or more and fewer than 3 sketch segment labels in the
+     *    text: the type becomes «شهادة مختبر» (kind_why KIND_AUTO_LAB, audit document.kind_changed by «system») and the
+     *    certificate is read from the page image (OcrService::readLabSections: 2021 orders, never a locked order or a
+     *    reading verified by hand);
+     *  - otherwise, or a «الكروكي» the person picked: the type is never changed, only the warning (KIND_LOOKS_LAB).
+     * A failure here never fails the upload: logged, the document stays as it was.
+     *
+     * @param array<string, mixed> $doc wo_documents row
+     * @param string $text the reading just made of it
+     * @param list<array<string, mixed>>|null $sections the sorter's sections when splitBundle already ran it; null = run it here
+     * @return array{converted:bool, note:string, action:string}|null null = not a lab certificate, nothing changed
+     */
+    public function checkLabCertificate(int $orderId, array $doc, string $text, bool $chosenByPerson, int $userId, ?array $sections = null): ?array
+    {
+        try {
+            if (!DocumentRepository::splitReady($this->pdo) || (string)($doc['doc_type'] ?? '') !== 'sketch' || ($doc['parent_doc_id'] ?? null) !== null
+                || strtolower(pathinfo((string)$doc['original_name'], PATHINFO_EXTENSION)) !== 'pdf' || trim($text) === '') {
+                return null;
+            }
+            $docId = (int)$doc['id'];
+            $sections ??= $this->sortedSections($this->docRepo->getFilePath($doc), $text);
+            if ($sections === []) {
+                return null;
+            }
+            $confidence = 1.0;
+            $sure = true;
+            foreach ($sections as $sec) {
+                $isLab = (string)($sec['doc_type'] ?? '') === 'lab_cert';
+                if (!$isLab && (string)($sec['suggested_doc_type'] ?? '') !== 'lab_cert') {
+                    return null;
+                }
+                $confidence = min($confidence, (float)($sec['confidence'] ?? 0));
+                $sure = $sure && $isLab && (float)($sec['confidence'] ?? 0) >= DocumentRepository::KIND_ACCEPT;
+            }
+            // a locked order (approved / a version / a collection) keeps its types: warned only, as a chosen type
+            $locked = WorkOrderRepository::lockedOrder($this->pdo, $orderId);
+            if ($locked || $chosenByPerson || !$sure || preg_match_all('/' . OcrService::SKETCH_LABEL_RE . '/', $text) >= 3) {
+                $action = $locked
+                    ? 'الملف شكله شهادة مختبر مش كروكي — أمر العمل مقفول (فيه إصدار أو تحصيل)، فنوعه ما اتغيرش'
+                    : 'الملف شكله شهادة مختبر مش كروكي — راجعه، ولو صح غيّر نوعه لشهادة مختبر من تبويب المستندات';
+                $this->pdo->prepare('UPDATE wo_documents SET kind_why = :w, action_required = :ar WHERE id = :id AND work_order_id = :wo')
+                    ->execute([':w' => DocumentRepository::KIND_LOOKS_LAB, ':ar' => $action, ':id' => $docId, ':wo' => $orderId]);
+                return ['converted' => false, 'note' => DocumentRepository::KIND_LOOKS_LAB, 'action' => $action];
+            }
+            $action = 'اتحوّل تلقائياً من الكروكي لشهادة مختبر — راجع القراءة، ولو غلط غيّر النوع من تبويب المستندات';
+            $confidence = round($confidence, 2);
+            $own = !$this->pdo->inTransaction(); // the change and its audit row together, or neither
+            if ($own) {
+                $this->pdo->beginTransaction();
+            }
+            try {
+                $this->pdo->prepare("UPDATE wo_documents SET doc_type = 'lab_cert', kind_confidence = :c, kind_why = :w, action_required = :ar WHERE id = :id AND work_order_id = :wo")
+                    ->execute([':c' => $confidence, ':w' => DocumentRepository::KIND_AUTO_LAB, ':ar' => $action, ':id' => $docId, ':wo' => $orderId]);
+                (new AuditLogger($this->pdo))->log($orderId, 'document.kind_changed', $userId, 'system',
+                    ['document_id' => $docId, 'doc_type' => (string)$doc['doc_type'], 'kind_confidence' => $doc['kind_confidence'] ?? null, 'kind_why' => $doc['kind_why'] ?? null],
+                    ['document_id' => $docId, 'doc_type' => 'lab_cert', 'kind_confidence' => $confidence, 'kind_why' => DocumentRepository::KIND_AUTO_LAB],
+                    'نوع المستند «' . (string)$doc['original_name'] . '»: الكروكي ← شهادة مختبر (تلقائي)');
+                if ($own) {
+                    $this->pdo->commit();
+                }
+            } catch (Throwable $e) {
+                if ($own && $this->pdo->inTransaction()) {
+                    $this->pdo->rollBack();
+                }
+                throw $e;
+            }
+            $this->readLabSections($orderId, [$docId]);
+            return ['converted' => true, 'note' => 'اتحوّل من الكروكي لشهادة مختبر', 'action' => $action];
+        } catch (Throwable $e) {
+            error_log('[MI PRO] lab certificate check, document #' . (int)($doc['id'] ?? 0) . ': ' . get_class($e) . ': ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * The page sorter's sections of a PDF without cutting it (scripts/page_kinds.py on the reading's pages; a text with no
+     * «--- PAGE n» block is page 1). [] = no answer (no Python / failed / time out).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function sortedSections(string $path, string $text): array
+    {
+        $byPage = [];
+        foreach (OcrService::pageBlocks($text) as $b) {
+            $byPage[$b['page']] = $b['text'];
+        }
+        $textsFile = is_file($path) ? tempnam(sys_get_temp_dir(), 'mipro_pk') : false;
+        if ($textsFile === false) {
+            return [];
+        }
+        try {
+            file_put_contents($textsFile, json_encode($byPage !== [] ? $byPage : [1 => $text], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_FORCE_OBJECT));
+            if ((int)ini_get('max_execution_time') !== 0) { // only raise a web request's limit, never put one on the CLI
+                @set_time_limit((int)self::PAGE_KINDS_TIMEOUT_SECONDS + 120);
+            }
+            $res = $this->runPythonJson('page_kinds.py', [$path, '--texts', $textsFile,
+                '--accept', (string)DocumentRepository::KIND_ACCEPT, '--label-re', OcrService::SKETCH_LABEL_RE], self::PAGE_KINDS_TIMEOUT_SECONDS);
+        } finally {
+            @unlink($textsFile);
+        }
+        return is_array($res) && !empty($res['ok']) && is_array($res['sections'] ?? null) ? $res['sections'] : [];
+    }
+
+    /**
      * The lab certificate sections read from their own files (OcrService::readLabSections) after the split / the kind
      * change is committed — a failure never reports the split / the kind as failed: the old reading stays, logged.
      *
@@ -620,21 +727,28 @@ final class IntakeService
     /**
      * Batch 30: the employee picks the kind of one section (POST /orders/{id}/documents/{docId}/kind): doc_type, confidence
      * 1.00, «اختيار الموظف»; audit document.kind_changed (who, when, from → to). OcrService::listByOrder then reads the
-     * section or not by its new kind. Only a section (parent_doc_id set); the route refuses an approved order.
+     * section or not by its new kind. A section (parent_doc_id set), or a whole document the system typed / questioned
+     * (kind_why set, checkLabCertificate) — a whole one leaving «شهادة مختبر» loses the certificate block of a machine reading,
+     * and is refused on a locked order. The route refuses an approved order.
      *
      * @return array{ok:bool, message:string}
      */
     public function changeSectionKind(int $orderId, int $docId, string $newType, int $userId, string $actorRole): array
     {
         $doc = $this->docRepo->findById($orderId, $docId);
-        if ($doc === null || !DocumentRepository::splitReady($this->pdo) || ($doc['parent_doc_id'] ?? null) === null) {
-            return ['ok' => false, 'message' => 'تغيير النوع بس لقسم من حزمة اتقسمت.'];
+        $isSection = $doc !== null && ($doc['parent_doc_id'] ?? null) !== null;
+        $isWhole = $doc !== null && !$isSection && ($doc['kind_why'] ?? null) !== null && (string)$doc['parse_status'] !== 'split';
+        if (!DocumentRepository::splitReady($this->pdo) || (!$isSection && !$isWhole)) {
+            return ['ok' => false, 'message' => 'تغيير النوع بس لقسم من حزمة اتقسمت، أو لملف النظام حدّد نوعه أو شكّ فيه.'];
         }
         if (!in_array($newType, DocumentRepository::SECTION_KINDS, true)) {
             return ['ok' => false, 'message' => 'نوع مش معروف.'];
         }
+        if ($isWhole && WorkOrderRepository::lockedOrder($this->pdo, $orderId)) {
+            return ['ok' => false, 'message' => 'أمر العمل مقفول (فيه إصدار أو تحصيل)، فنوع المستند ما بيتغيرش.'];
+        }
         $from = (string)$doc['doc_type'];
-        $parentId = (int)$doc['parent_doc_id'];
+        $parentId = (int)($doc['parent_doc_id'] ?? 0);
         $own = !$this->pdo->inTransaction(); // review L5: the change and its audit row together, or neither
         if ($own) {
             $this->pdo->beginTransaction();
@@ -644,15 +758,19 @@ final class IntakeService
                 ->execute([':t' => $newType, ':w' => DocumentRepository::KIND_BY_EMPLOYEE,
                     ':ar' => in_array($newType, DocumentRepository::READER_KINDS, true) ? 'راجع القراءة من تبويب المستندات' : 'مستند مرجعي مرفق — للتحقق ضمن قائمة 155',
                     ':id' => $docId, ':wo' => $orderId]);
-            // the bundle's «المطلوب منك»: «راجع أنواع الأقسام» while one of its sections is still undecided
-            $left = $this->pdo->prepare('SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = :p AND deleted_at IS NULL AND kind_confidence < :a');
-            $left->execute([':p' => $parentId, ':a' => DocumentRepository::KIND_ACCEPT]);
-            $this->pdo->prepare("UPDATE wo_documents SET action_required = :ar WHERE id = :p AND parse_status = 'split'")
-                ->execute([':ar' => (int)$left->fetchColumn() > 0 ? self::SPLIT_ACTION_REVIEW : self::SPLIT_ACTION_DONE, ':p' => $parentId]);
+            if ($isSection) {
+                // the bundle's «المطلوب منك»: «راجع أنواع الأقسام» while one of its sections is still undecided
+                $left = $this->pdo->prepare('SELECT COUNT(*) FROM wo_documents WHERE parent_doc_id = :p AND deleted_at IS NULL AND kind_confidence < :a');
+                $left->execute([':p' => $parentId, ':a' => DocumentRepository::KIND_ACCEPT]);
+                $this->pdo->prepare("UPDATE wo_documents SET action_required = :ar WHERE id = :p AND parse_status = 'split'")
+                    ->execute([':ar' => (int)$left->fetchColumn() > 0 ? self::SPLIT_ACTION_REVIEW : self::SPLIT_ACTION_DONE, ':p' => $parentId]);
+            } elseif ($from === 'lab_cert' && $newType !== 'lab_cert') {
+                $this->ocrService->dropLabGrid($orderId, $docId); // the machine-read certificate block no longer counts
+            }
             (new AuditLogger($this->pdo))->log($orderId, 'document.kind_changed', $userId, $actorRole,
                 ['document_id' => $docId, 'doc_type' => $from, 'kind_confidence' => $doc['kind_confidence'], 'kind_why' => $doc['kind_why']],
                 ['document_id' => $docId, 'doc_type' => $newType, 'kind_confidence' => 1.0, 'kind_why' => DocumentRepository::KIND_BY_EMPLOYEE],
-                'نوع القسم «' . (string)$doc['original_name'] . '»: ' . DocumentRepository::sectionKindLabel($doc) . ' ← ' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType));
+                ($isSection ? 'نوع القسم' : 'نوع المستند') . ' «' . (string)$doc['original_name'] . '»: ' . DocumentRepository::sectionKindLabel($doc) . ' ← ' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType));
             if ($own) {
                 $this->pdo->commit();
             }
@@ -662,7 +780,7 @@ final class IntakeService
             }
             throw $e;
         }
-        $msg = 'اتغير نوع القسم لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».';
+        $msg = 'اتغير نوع ' . ($isSection ? 'القسم' : 'المستند') . ' لـ «' . (DocumentRepository::SECTION_KIND_LABELS[$newType] ?? $newType) . '».';
         if ($newType === 'lab_cert') {
             $this->readLabSections($orderId, [$docId]);
         }
@@ -769,9 +887,14 @@ final class IntakeService
                 // «Not forced» (review M1) = $forcedType null = EVERY PDF that comes in through POST /orders/intake, the
                 // upload-batch of the documents tab and the folder import (ingestLocalFolder / scripts/import_wo_folder.php);
                 // only the single upload with a type the person picked (POST …/documents/upload) is never split here.
+                $sorted = null;      // the sorter's sections of an unsplit file ([] = it gave no answer)
+                $isSplit = false;
                 if ($forcedType === null && $ext === 'pdf' && $hasText && count(OcrService::pageBlocks((string)$ocr['extracted_text'])) >= 2) {
+                    $sorted = [];
                     try {
                         $split = $this->splitBundle($orderId, $doc, $userId, 'system', $ocr);
+                        $sorted = $split['sorted'] ?? [];
+                        $isSplit = $split['children'] !== [];
                         if ($split['ok'] && $split['summary'] !== '') {
                             $pageRange = $split['summary'];
                         }
@@ -784,6 +907,15 @@ final class IntakeService
                         }
                     } catch (Throwable $e) { // the bundle stays one readable document (as before the split existed)
                         error_log('[MI PRO] splitBundle doc #' . $docId . ': ' . get_class($e) . ': ' . $e->getMessage());
+                    }
+                }
+                // a lone lab certificate never stays «الكروكي» (a type the person picked is only warned about)
+                if ($ext === 'pdf' && $hasText && !$isSplit) {
+                    $lab = $this->checkLabCertificate($orderId, $doc, (string)$ocr['extracted_text'], $forcedType !== null, $userId, $sorted);
+                    if ($lab !== null) {
+                        $parseSummary .= ' — ' . $lab['note'];
+                        $this->docRepo->updateParseStatus($docId, $status, $parseSummary);
+                        $actionRequired = $lab['action'];
                     }
                 }
             } else {

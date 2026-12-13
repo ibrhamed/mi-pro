@@ -5668,7 +5668,20 @@ assertTrue(array_values(array_filter($suggCodes, static fn($c): bool => CatalogR
     'Smart engine proposes no 2021 lab test (cancelled from the 2026 contract) on a 2026-contract order');
 
 // 3. Apply all smart suggestions -> priced BOQ items added as user_reviewed
+// «طبّق الكل» skips the cards of an unconfirmed material link: in the test clone the links of material 8121144 (term kit →
+// 305020402) are «proposed», so the bulk applies the confirmed cards only and that card is applied by its own button
+$mWithQty = array_values(array_filter($suggsM, static fn(array $s): bool => (float)$s['quantity'] > 0));
+$mSure = array_column(array_filter($mWithQty, static fn(array $s): bool => empty($s['link_unconfirmed'])), 'item_code');
+$mHeld = array_column(array_filter($mWithQty, static fn(array $s): bool => !empty($s['link_unconfirmed'])), 'item_code');
 $applyRes = $smartM->applySuggestions($mOrderFresh, $suggsM, null, $adminId, 'admin');
+$mBulkCodes = array_column($boqRepo->listByOrder($mWoId), 'item_code');
+assertTrue($mHeld === ['305020402'] && $applyRes['applied'] === count($mSure) && $applyRes['skipped_unconfirmed'] === 1 && $applyRes['total_value'] > 0
+    && !in_array('305020402', $mBulkCodes, true) && array_diff($mSure, $mBulkCodes) === [],
+    'Bulk apply takes exactly the confirmed cards and leaves the «proposed» link card (' . json_encode([$applyRes, $mSure, $mHeld, $mBulkCodes]) . ')');
+$mOneRes = $smartM->applySuggestions($mOrderFresh, $suggsM, '305020402', $adminId, 'admin');
+assertTrue($mOneRes['applied'] === 1 && in_array('305020402', array_column($boqRepo->listByOrder($mWoId), 'item_code'), true),
+    'The «proposed» link card lands by its own button (' . json_encode($mOneRes) . ')');
+$applyRes = ['applied' => $applyRes['applied'] + $mOneRes['applied'], 'total_value' => $applyRes['total_value'] + $mOneRes['total_value']];
 assertTrue($applyRes['applied'] >= 3 && $applyRes['total_value'] > 0, "Applied {$applyRes['applied']} smart suggestions totaling {$applyRes['total_value']} SAR");
 
 // 4. Add one auto_extracted item and verify Live AJAX Guided Quick-Review endpoint

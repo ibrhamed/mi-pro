@@ -39,6 +39,10 @@ final class DocumentRepository
     public const KIND_ACCEPT = 0.70;
     /** kind_why of a kind the employee picked (kind_confidence 1.00). */
     public const KIND_BY_EMPLOYEE = 'اختيار الموظف';
+    /** kind_why of a lone PDF the system moved from «الكروكي» to «شهادة مختبر» (IntakeService::checkLabCertificate). */
+    public const KIND_AUTO_LAB = 'تحويل تلقائي من الكروكي: الملف شهادة مختبر';
+    /** kind_why of a PDF left as «الكروكي» although the page sorter reads it as a lab certificate (a warning only). */
+    public const KIND_LOOKS_LAB = 'شكله شهادة مختبر';
     public const KIND_FORM_LABEL = 'نموذج / استمارة';
     public const KIND_UNSET_LABEL = 'غير محدد — حدّد النوع';
 
@@ -369,6 +373,20 @@ final class DocumentRepository
     {
         $k = spl_object_hash($pdo);
         return self::$splitReady[$k] ??= (bool)$pdo->query("SHOW COLUMNS FROM wo_documents LIKE 'parent_doc_id'")->fetch();
+    }
+
+    /**
+     * The order has an active whole document the lone-certificate check touched (kind_why set: converted, questioned, or
+     * re-typed by a person afterwards) — its lab numbers are never written without a person.
+     */
+    public static function hasCertificateLikeDocument(PDO $pdo, int $workOrderId): bool
+    {
+        if ($workOrderId <= 0 || !self::splitReady($pdo)) {
+            return false;
+        }
+        $st = $pdo->prepare('SELECT 1 FROM wo_documents WHERE work_order_id = :wo AND deleted_at IS NULL AND parent_doc_id IS NULL AND kind_why IS NOT NULL LIMIT 1');
+        $st->execute([':wo' => $workOrderId]);
+        return $st->fetchColumn() !== false;
     }
 
     /** Batch 30: a section of a bundle whose kind is not decided (sorter below KIND_ACCEPT, not picked by the employee). */
