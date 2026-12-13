@@ -1,0 +1,345 @@
+{
+ "run": "B: diagnostic",
+ "saved_at": "2026-12-13 08:02:09",
+ "code": "0e364a8b (= live 27ae23c7 code)",
+ "db_copy": "mipro_test_blind6",
+ "input": "page 2 only",
+ "orders": [
+  {
+   "wo_number": "252043890",
+   "id": 20866,
+   "price_year": 2026,
+   "document": [
+    {
+     "doc_type": "sketch",
+     "parse_status": "ocr_done",
+     "page_range": "ص1 قائمة المواد"
+    }
+   ],
+   "boq": [],
+   "cards": [
+    {
+     "item_code": "102000003",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "رفع مساحي GIS للعداد لأمر النوع 801 (أكّد عدد العدادات) · [اقتراح بس: الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)]"
+    },
+    {
+     "item_code": "308010515",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01). الحد الأدنى تصريح واحد لكل معاملة؛ أكتر من 1 بدليل عمليات عزل بس (RN-033 / RN-030) · [P1 · مقترحة] نوع 801 من غير حفر ← 1 تصريح · المصدر: 19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4 — docs/supplementary_rules_derivation_2026-12-09.md"
+    }
+   ],
+   "site_questions": [
+    {
+     "q": "Q-03B",
+     "item_code": "310000022",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-06",
+     "item_code": "505020002",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-10C",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-13",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-14",
+     "item_code": "503010001",
+     "suggested_qty": null
+    }
+   ]
+  },
+  {
+   "wo_number": "262006349",
+   "id": 21830,
+   "price_year": 2026,
+   "document": [
+    {
+     "doc_type": "sketch",
+     "parse_status": "ocr_done",
+     "page_range": "ص1 غير محدد"
+    }
+   ],
+   "boq": [],
+   "cards": [
+    {
+     "item_code": "102000003",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "رفع مساحي GIS للعداد لأمر النوع 801 (أكّد عدد العدادات) · [اقتراح بس: الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)]"
+    },
+    {
+     "item_code": "308010515",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01). الحد الأدنى تصريح واحد لكل معاملة؛ أكتر من 1 بدليل عمليات عزل بس (RN-033 / RN-030) · [P1 · مقترحة] نوع 801 من غير حفر ← 1 تصريح · المصدر: 19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4 — docs/supplementary_rules_derivation_2026-12-09.md"
+    }
+   ],
+   "site_questions": [
+    {
+     "q": "Q-03B",
+     "item_code": "310000022",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-06",
+     "item_code": "505020002",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-10C",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-13",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-14",
+     "item_code": "503010001",
+     "suggested_qty": null
+    }
+   ]
+  },
+  {
+   "wo_number": "262006350",
+   "id": 21832,
+   "price_year": 2026,
+   "document": [
+    {
+     "doc_type": "sketch",
+     "parse_status": "ocr_done",
+     "page_range": "ص1 غير محدد"
+    }
+   ],
+   "boq": [],
+   "cards": [
+    {
+     "item_code": "102000003",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "رفع مساحي GIS للعداد لأمر النوع 801 (أكّد عدد العدادات) · [اقتراح بس: الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)]"
+    },
+    {
+     "item_code": "308010515",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01). الحد الأدنى تصريح واحد لكل معاملة؛ أكتر من 1 بدليل عمليات عزل بس (RN-033 / RN-030) · [P1 · مقترحة] نوع 801 من غير حفر ← 1 تصريح · المصدر: 19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4 — docs/supplementary_rules_derivation_2026-12-09.md"
+    }
+   ],
+   "site_questions": [
+    {
+     "q": "Q-03B",
+     "item_code": "310000022",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-06",
+     "item_code": "505020002",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-10C",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-13",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-14",
+     "item_code": "503010001",
+     "suggested_qty": null
+    }
+   ]
+  },
+  {
+   "wo_number": "262007615",
+   "id": 21867,
+   "price_year": 2026,
+   "document": [
+    {
+     "doc_type": "sketch",
+     "parse_status": "ocr_done",
+     "page_range": "ص1 غير محدد"
+    }
+   ],
+   "boq": [],
+   "cards": [
+    {
+     "item_code": "102000003",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "رفع مساحي GIS للعداد لأمر النوع 801 (أكّد عدد العدادات) · [اقتراح بس: الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)]"
+    },
+    {
+     "item_code": "308010515",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01). الحد الأدنى تصريح واحد لكل معاملة؛ أكتر من 1 بدليل عمليات عزل بس (RN-033 / RN-030) · [P1 · مقترحة] نوع 801 من غير حفر ← 1 تصريح · المصدر: 19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4 — docs/supplementary_rules_derivation_2026-12-09.md"
+    }
+   ],
+   "site_questions": [
+    {
+     "q": "Q-03B",
+     "item_code": "310000022",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-06",
+     "item_code": "505020002",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-10C",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-13",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-14",
+     "item_code": "503010001",
+     "suggested_qty": null
+    }
+   ]
+  },
+  {
+   "wo_number": "262009961",
+   "id": 21914,
+   "price_year": 2026,
+   "document": [
+    {
+     "doc_type": "sketch",
+     "parse_status": "ocr_done",
+     "page_range": "ص1 قائمة المواد"
+    }
+   ],
+   "boq": [],
+   "cards": [
+    {
+     "item_code": "102000003",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "رفع مساحي GIS للعداد لأمر النوع 801 (أكّد عدد العدادات) · [اقتراح بس: الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)]"
+    },
+    {
+     "item_code": "308010515",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01). الحد الأدنى تصريح واحد لكل معاملة؛ أكتر من 1 بدليل عمليات عزل بس (RN-033 / RN-030) · [P1 · مقترحة] نوع 801 من غير حفر ← 1 تصريح · المصدر: 19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4 — docs/supplementary_rules_derivation_2026-12-09.md"
+    }
+   ],
+   "site_questions": [
+    {
+     "q": "Q-03B",
+     "item_code": "310000022",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-06",
+     "item_code": "505020002",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-10C",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-13",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-14",
+     "item_code": "503010001",
+     "suggested_qty": null
+    }
+   ]
+  },
+  {
+   "wo_number": "262013333",
+   "id": 21977,
+   "price_year": 2026,
+   "document": [
+    {
+     "doc_type": "sketch",
+     "parse_status": "ocr_done",
+     "page_range": "ص1 قائمة المواد"
+    }
+   ],
+   "boq": [],
+   "cards": [
+    {
+     "item_code": "102000003",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "رفع مساحي GIS للعداد لأمر النوع 801 (أكّد عدد العدادات) · [اقتراح بس: الرفع المساحي مستنتج من نوع الأمر بس — كام عداد اترفع فعلاً؟ (سؤال للموقع)]"
+    },
+    {
+     "item_code": "308010515",
+     "qty": 1,
+     "needs_confirm": false,
+     "link_unconfirmed": false,
+     "reason": "تصاريح عمل جهد منخفض متوقعة من نوع الأمر وسطح الحفر — اقتراح استرشادي، الكمية = عمليات العزل وإطلاق التيار (أكّد — Q-01). الحد الأدنى تصريح واحد لكل معاملة؛ أكتر من 1 بدليل عمليات عزل بس (RN-033 / RN-030) · [P1 · مقترحة] نوع 801 من غير حفر ← 1 تصريح · المصدر: 19 شهادة معتمدة (n=19، ملاءمة 17/19، و18/19 بفرع 402) — §4 — docs/supplementary_rules_derivation_2026-12-09.md"
+    }
+   ],
+   "site_questions": [
+    {
+     "q": "Q-03B",
+     "item_code": "310000022",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-06",
+     "item_code": "505020002",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-10C",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-13",
+     "item_code": "",
+     "suggested_qty": null
+    },
+    {
+     "q": "Q-14",
+     "item_code": "503010001",
+     "suggested_qty": null
+    }
+   ]
+  }
+ ]
+}
