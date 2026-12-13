@@ -46,6 +46,24 @@ final class PackageMaterialList
     private const UNIT_RE = '/^(?:[A-Z][A-Z0-9]{0,4}|م|عدد|طقم)$/u';
 
     /**
+     * The reading of a document is the office material list and nothing else: every page carries its positional row block
+     * with a row, and no sketch segment label. A drawing, a certificate or any other page beside the list = false. Used by
+     * the documents tab to name the document only — its doc_type never changes.
+     */
+    public static function isOfficeListOnly(string $text): bool
+    {
+        $blocks = OcrService::pageBlocks($text);
+        $pages = $blocks !== [] ? array_column($blocks, 'text') : [$text];
+        foreach ($pages as $page) {
+            $at = strpos($page, self::ROWS_HEADER);
+            if ($at === false || !str_contains(substr($page, $at), 'MLROW|')) {
+                return false;
+            }
+        }
+        return preg_match('/' . OcrService::SKETCH_LABEL_RE . '/', $text) !== 1;
+    }
+
+    /**
      * The material-list rows of one OCR text.
      *
      * Batch 31 (A2): `unread` = the rows of a scanned list whose «المنفذ» (or whole row) was not confirmed, by material —

@@ -149,7 +149,10 @@ $plans = [
     [['one' => 1, 'two' => 1], 3.0, ['501010001' => 1, '501010003' => 1], []],
     [['one' => 2], 2.0, ['501010001' => 2], []],
     [['one' => 1, 'two' => 5], 11.0, ['501010001' => 1, '501010003' => 5], []],
-    [['two' => 2], 2.0, ['501010001' => 2], []],
+    [['two' => 2], 2.0, [], ['501010001', '501010003']],
+    [['one' => 1, 'two' => 1], 2.0, [], ['501010001', '501010003']],
+    [['four' => 1], 1.0, [], ['501010001', '501010005']],
+    [['ct' => 1, 'two' => 1], 2.0, ['501010002' => 1], ['501010001', '501010003']],
     [['four' => 1], 4.0, ['501010005' => 1], []],
     [['four' => 1], 3.0, ['501010004' => 1], []],
     [['four' => 1], 2.0, [], ['501010005']],
@@ -236,8 +239,8 @@ try {
     $cases = [
         'MO-7 one single + one double box, 3 meters' => [[$row(1, $single, 1, 1), $row(2, $double, 1, 1), $row(3, $meter, 3, 3)],
             ['501010001' => 1.0, '501010003' => 1.0, '507000001' => 2.0, '505020002' => 2.0]],
-        'MO-8 two double boxes with 2 meters = 2 one-meter boxes' => [[$row(1, $double, 2, 2), $row(2, $meter, 2, 2)],
-            ['501010001' => 2.0, '507000001' => 2.0, '505020002' => 2.0]],
+        'MO-8 two double boxes with 2 meters: the item is asked, the earthing and the pipe count both boxes' => [[$row(1, $double, 2, 2), $row(2, $meter, 2, 2)],
+            ['501010001' => '?', '501010003' => '?', '507000001' => 2.0, '505020002' => 2.0]],
         'MO-9 one four-meter box, 4 meters' => [[$row(1, $four, 1, 1), $row(2, $meter, 4, 4)], ['501010005' => 1.0, '507000001' => 1.0, '505020002' => 1.0]],
         'MO-10 one four-meter box holding 3 meters' => [[$row(1, $four, 1, 1), $row(2, $meter, 3, 3)], ['501010004' => 1.0, '507000001' => 1.0, '505020002' => 1.0]],
         'MO-11 two materials of one item are summed' => [[$row(1, $single, 1, 1), $row(2, $ssSingle, 1, 1), $row(3, $meter, 2, 2)],
@@ -286,6 +289,9 @@ try {
     $sldFour = $sld(['SLD_BOX: cells=4 meters=4 ct=0 mark=new ref=A1', 'SLD_BOX: cells=4 meters=4 ct=0 mark=new ref=A2']);
     $alone = $meterCards($cardsOf($o801, [], '', [], $sldFour));
     $check($alone === ['501010005' => 2.0, '505020002' => 2.0], 'MO-27 without material boxes the S.L.D card and its pipe are as before (' . $j($alone) . ')');
+    $why = [(string)$cardsOf($o801, [], '', [], $sldFour)['505020002']['reason'], (string)$cardsOf($o801, [], $textA)['505020002']['reason']];
+    $check(str_contains($why[0], 'صندوق من المقترحات') && !str_contains($why[0], 'من المواد') && str_contains($why[1], 'صندوق من المواد'),
+        'MO-50 the pipe reason says «من المواد» only when the materials gave the boxes (' . $j($why) . ')');
     $both = $cardsOf($o801, [], $textA, [], $sldFour);
     $got = $meterCards($both);
     ksort($got);
@@ -377,6 +383,55 @@ try {
         $pdo->exec('ROLLBACK TO SAVEPOINT mo_apply');
     }
 
+    // ------------------------------------------------------------- one meter in each of a larger box: asked, still counted
+    $openRows = [$row(1, $double, 2, 2), $row(2, $meter, 2, 2)];
+    $open = $listText($openRows);
+    $show = static function (array $extraBoq = []) use (&$cardsOf, &$meterCards, $o801, &$open, $boq, $wo26): array {
+        $got = $meterCards($cardsOf($o801, [], $open, array_merge($boq->listByOrder($wo26), $extraBoq)));
+        ksort($got);
+        return $got;
+    };
+    $answer = static function (string $code, float $qty) use ($engine, $cardsOf, $o801, &$open, $boq, $wo26, $admin): void {
+        $engine->applySuggestions($o801, array_values($cardsOf($o801, [], $open, $boq->listByOrder($wo26))), $code, $admin, 'admin', $qty);
+    };
+    $turnDown = static function (string $code) use ($engine, $cardsOf, $o801, &$open, $wo26, $admin): void {
+        $card = $cardsOf($o801, [], $open)[$code];
+        $engine->recordFeedback($wo26, '801', $code, (string)$card['source_id'], 'C', 'rejected', 'test', 0.0, null, (string)$card['source_hash'], $admin, 'admin');
+    };
+    $reason = (string)$cardsOf($o801, [], $open)['501010003']['reason'];
+    $check(str_contains($reason, 'عداد واحد في كل صندوق والصندوق يسع أكتر'), 'MO-42 the question says why the item is open');
+    $answer('501010001', 2.0);
+    $got = $show();
+    $check($got === ['505020002' => 2.0, '507000001' => 2.0] && $onOrder()['501010001'] === 2.0,
+        'MO-43 answered as 2 one-meter boxes: nothing left to ask, the pipe is 2 (' . $j($got) . ')');
+    $pdo->exec('ROLLBACK TO SAVEPOINT mo_apply');
+    $answer('501010001', 1.0);
+    $half = $show();
+    $answer('501010003', 1.0);
+    $full = $show();
+    $check($half === ['501010003' => '?', '505020002' => 2.0, '507000001' => 2.0] && $full === ['505020002' => 2.0, '507000001' => 2.0],
+        'MO-44 answered one by one: the other stays asked, each box counts once (' . $j([$half, $full]) . ')');
+    $pdo->exec('ROLLBACK TO SAVEPOINT mo_apply');
+    $turnDown('501010001');
+    $one = $show();
+    $turnDown('501010003');
+    $both = $show();
+    $check($one === ['501010003' => '?', '505020002' => 2.0, '507000001' => 2.0] && $both === ['507000001' => 2.0],
+        'MO-45 one question turned down: the boxes still count; both turned down: no pipe from them (' . $j([$one, $both]) . ')');
+    $pdo->exec('ROLLBACK TO SAVEPOINT mo_apply');
+    $foreign = $show([['item_code' => '501010003', 'quantity' => 1]]);
+    $check($foreign === ['501010001' => '?', '505020002' => 1.0, '507000001' => 2.0], 'MO-46 a box of another source on the BOQ: the pipe counts the BOQ box only (' . $j($foreign) . ')');
+    $open = $listText([$row(1, $ct, 1, 1), $row(2, $double, 1, 1), $row(3, $meter, 2, 2)]);
+    $first = $show();
+    $engine->applySuggestions($o801, array_values($cardsOf($o801, [], $open)), '501010002', $admin, 'admin');
+    $afterCt = $show();
+    $answer('501010003', 1.0);
+    $done = $show();
+    $check($first === ['501010001' => '?', '501010002' => 1.0, '501010003' => '?', '505020002' => 2.0, '507000001' => 2.0]
+        && $afterCt === ['501010001' => '?', '501010003' => '?', '505020002' => 2.0, '507000001' => 2.0] && $done === ['505020002' => 2.0, '507000001' => 2.0],
+        'MO-47 a CT box beside an open one: the pipe stays 2 while both are applied (' . $j([$first, $afterCt, $done]) . ')');
+    $pdo->exec('ROLLBACK TO SAVEPOINT mo_apply');
+
     // GIS: none on 801 (type rule and meter-box branch), other types as before
     $gis = static fn(array $o, array $m): ?float => isset($cardsOf($o, $m)['102000003']) ? (float)$cardsOf($o, $m)['102000003']['quantity'] : null;
     $boxMats = $mats('METER BOX', 5.0);
@@ -406,6 +461,39 @@ try {
         'MO-23 an uploaded list: the cards are there, auto-prepare writes none of them (BOQ ' . $j($lines) . ' · cards ' . $j($cards) . ')');
     $one = $engine->applySuggestions((array)$woRepo->findById($wo26), array_values($cardsOf((array)$woRepo->findById($wo26), [], $textA)), '501010003', $admin, 'admin');
     $check($one['applied'] === 1 && in_array('501010003', array_column($boq->listByOrder($wo26), 'item_code'), true), 'MO-24 a click applies a box card');
+
+    // ------------------------------------------------------------- the documents tab names the list; doc_type stays
+    $listReading = (string)($ocr->listByOrder($wo26)[0]['extracted_text'] ?? '');
+    $sketchPage = "--- PAGE 2 ---\n12.5AS\n3.0NG\n";
+    $got = [PackageMaterialList::isOfficeListOnly($listReading), PackageMaterialList::isOfficeListOnly($textA),
+        PackageMaterialList::isOfficeListOnly($listReading . "\n" . $sketchPage), PackageMaterialList::isOfficeListOnly($listReading . "\n--- PAGE 2 ---\n"),
+        PackageMaterialList::isOfficeListOnly($listReading . "\n12.5AS"), PackageMaterialList::isOfficeListOnly($sketchPage),
+        PackageMaterialList::isOfficeListOnly("--- PAGE 1 ---\nشهادة اختبارات المختبر"), PackageMaterialList::isOfficeListOnly('')];
+    $check($got === [true, true, false, false, false, false, false, false],
+        'MO-48 only a reading that is the office list and nothing else (another page, a sketch label, a certificate = no) (' . $j($got) . ')');
+    $tab = static function (array $documents, array $ocrResults) use ($root): array {
+        $orderId = 1;
+        $isLocked = true;
+        ob_start();
+        include $root . '/templates/orders/tabs/documents.php';
+        $html = (string)ob_get_clean();
+        $html = explode('</tbody>', (string)(explode('<th>إجراءات</th>', $html)[1] ?? ''))[0];
+        preg_match_all('/<tr[^>]*>(.*?)<\/tr>/s', $html, $rows);
+        return array_map(static function (string $row): string {
+            preg_match_all('/<td[^>]*>(.*?)<\/td>/s', $row, $cells);
+            return trim((string)preg_replace('/\s+/u', ' ', strip_tags((string)($cells[1][1] ?? ''))));
+        }, array_values(array_filter($rows[1], static fn(string $r): bool => str_contains($r, '<td'))));
+    };
+    $listDoc = $docs->listByOrder($wo26)[0];
+    $id = (int)$listDoc['id'];
+    $reading = static fn(int $doc, string $text): array => ['id' => $doc, 'document_id' => $doc, 'original_name' => 'list.pdf', 'extracted_text' => $text,
+        'extracted_items_json' => '[]', 'engine' => 'pymupdf', 'confidence' => 90, 'detected_wo_number' => null, 'created_at' => '2026-12-13 10:00:00', 'doc_type' => 'sketch', 'manual_verified' => 0];
+    $variants = [$listDoc, ['id' => $id + 1] + $listDoc, ['id' => $id + 2, 'parse_status' => 'split'] + $listDoc,
+        ['id' => $id + 3, 'kind_why' => DocumentRepository::KIND_BY_EMPLOYEE] + $listDoc, ['id' => $id + 4, 'doc_type' => 'other'] + $listDoc];
+    $labels = $tab($variants, [$reading($id, $listReading), $reading($id + 1, $sketchPage), $reading($id + 2, $listReading), $reading($id + 3, $listReading), $reading($id + 4, $listReading)]);
+    $sketchLabel = DocumentRepository::DOC_TYPES['sketch'];
+    $check((string)$listDoc['doc_type'] === 'sketch' && $labels === [DocumentRepository::DOC_TYPES['materials_list'], $sketchLabel, $sketchLabel, $sketchLabel, DocumentRepository::DOC_TYPES['other']],
+        'MO-49 the documents tab shows «قائمة المواد» for the lone list only; doc_type stays «sketch» (' . $j($labels) . ')');
 } finally {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

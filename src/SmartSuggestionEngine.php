@@ -348,12 +348,14 @@ final class SmartSuggestionEngine
 
     /**
      * The box items of one order from its box counts by type and its executed meters (null = not known). CT boxes are
-     * billed by count and take one meter each. The other boxes: meters = their total capacity → per box type; meters =
-     * number of boxes → all 501010001 (one meter in each); one four-meter box only with 3 meters → 501010004; anything
-     * else → nothing billed, `ask` = the items the person has to count.
+     * billed by count and take one meter each. The other boxes: meters = their total capacity → per box type; one
+     * four-meter box only with 3 meters → 501010004; anything else → nothing billed, `ask` = the items the person has to
+     * count. One meter in each box while the boxes can hold more is asked too, as a one-meter box or by type (two office
+     * statements disagree: a double box with one meter billed once as 501010001, once as 501010003); `open` = how many
+     * boxes that is — they are counted whatever their item.
      *
      * @param array<string, int> $boxes keys one / ct / two / four / unknown
-     * @return array{items:array<string, int>, ask:list<string>}
+     * @return array{items:array<string, int>, ask:list<string>, open:int}
      */
     public static function meterBoxPlan(array $boxes, ?float $meters): array
     {
@@ -362,9 +364,10 @@ final class SmartSuggestionEngine
         $items = $ct > 0 ? [$code['ct'] => $ct] : [];
         $n = $one + $two + $four + $unknown;
         if ($n === 0) {
-            return ['items' => $items, 'ask' => []];
+            return ['items' => $items, 'ask' => [], 'open' => 0];
         }
         $m = $meters === null ? null : round($meters - $ct, 3);
+        $open = 0;
         if ($m !== null && $unknown === 0) {
             if ($m === (float)($one + 2 * $two + 4 * $four)) {
                 foreach (['one' => $one, 'two' => $two, 'four' => $four] as $type => $qty) {
@@ -372,24 +375,21 @@ final class SmartSuggestionEngine
                         $items[$code[$type]] = $qty;
                     }
                 }
-                return ['items' => $items, 'ask' => []];
-            }
-            if ($m === (float)$n) {
-                $items[$code['one']] = $n;
-                return ['items' => $items, 'ask' => []];
+                return ['items' => $items, 'ask' => [], 'open' => 0];
             }
             if ($n === 1 && $four === 1 && $ct === 0 && $m === 3.0) {
                 $items[$code['four3']] = 1;
-                return ['items' => $items, 'ask' => []];
+                return ['items' => $items, 'ask' => [], 'open' => 0];
             }
+            $open = $m === (float)$n ? $n : 0;
         }
         $ask = [];
-        foreach (['one' => $one + $unknown, 'two' => $two, 'four' => $four] as $type => $qty) {
+        foreach (['one' => $one + $unknown + $open, 'two' => $two, 'four' => $four] as $type => $qty) {
             if ($qty > 0) {
                 $ask[] = $code[$type];
             }
         }
-        return ['items' => $items, 'ask' => $ask];
+        return ['items' => $items, 'ask' => $ask, 'open' => $open];
     }
 
     /**
@@ -2207,17 +2207,21 @@ final class SmartSuggestionEngine
         // line a material box card wrote itself is one of these boxes already, so the other box cards keep their quantities
         $boqHasBox = false;
         $boqCardBoxes = 0.0; // boxes on the BOQ written by the material box cards
+        $boqAnswered = 0.0;  // … of them, the ones that are not CT boxes
         foreach ($priceYear === 2026 ? $boqItems : [] as $b) {
             if (!in_array(strtoupper(trim((string)$b['item_code'])), self::METER_BOX_ITEMS, true)) {
                 continue;
             }
             if (str_contains((string)($b['source_ref'] ?? ''), '(' . self::METER_BOX_CATEGORY)) {
                 $boqCardBoxes += (float)$b['quantity'];
+                $boqAnswered += strtoupper(trim((string)$b['item_code'])) === self::METER_BOX_ITEMS['ct'] ? 0.0 : (float)$b['quantity'];
             } else {
                 $boqHasBox = true;
             }
         }
         $meterFig = $priceYear === 2026 ? $this->meterOrderFigures($meterMats, $asbuiltList) : null;
+        $openBoxes = 0;   // boxes of the materials whose item is open (one meter in each): counted all the same
+        $openCodes = [];  // the items their question offers
         if ($meterFig !== null && $meterFig['found']) {
             $metersTxt = ($meterFig['meterIssued'] ? 'العدادات المصروفة ' : ($meterFig['meterListed'] ? 'العدادات المنفذة ' : 'العدادات '))
                 . ($meterFig['meters'] === null ? 'غير محددة' : (string)$meterFig['meters']);
@@ -2235,10 +2239,17 @@ final class SmartSuggestionEngine
             $plan = self::meterBoxPlan($meterFig['boxes'], $boxUnsure ? null : $meterFig['meters']);
             if ($boxUnsure || $boqHasBox) { // every box card (the CT one too) is a question without a quantity
                 $unreadCodes = array_map(static fn(string $type): string => self::METER_BOX_ITEMS[$type] ?? self::METER_BOX_ITEMS['one'], $meterFig['unreadTypes']);
-                $plan = ['items' => [], 'ask' => array_values(array_unique(array_map('strval', array_merge($plan['ask'], array_keys($plan['items']), $unreadCodes))))];
+                $plan = ['items' => [], 'ask' => array_values(array_unique(array_map('strval', array_merge($plan['ask'], array_keys($plan['items']), $unreadCodes)))), 'open' => 0];
                 if ($boqHasBox) {
                     $boxTxt .= ' · البيان فيه صندوق عداد من قبل: اكتب اللي لسه مش في البيان بس';
                 }
+            }
+            if ($plan['open'] > 0) {
+                [$openBoxes, $openCodes] = [$plan['open'], $plan['ask']];
+                if ($boqAnswered >= $openBoxes) {
+                    $plan['ask'] = []; // every one of them is on the BOQ already (answered): nothing left to ask
+                }
+                $boxTxt .= ' · عداد واحد في كل صندوق والصندوق يسع أكتر: اكتب العدد قدام بند واحد بس (صندوق عداد واحد أو حسب نوع الصندوق)';
             }
             foreach ($plan['items'] as $boxCode => $boxQty) {
                 $addCandidate((string)$boxCode, (float)$boxQty, self::METER_BOX_CATEGORY, "{$boxTxt} · {$metersTxt} ← {$boxCode} × {$boxQty}",
@@ -2427,6 +2438,15 @@ final class SmartSuggestionEngine
                 }
                 $ductFromCards += (float)$candidates[$boxCode]['qty'];
             }
+            // the boxes whose item is asked are boxes all the same (less the ones an answer wrote already): they drop only
+            // when their question was turned down for every item it offers
+            foreach ($openCodes as $boxCode) {
+                $target = $pricing->resolveItemForOrder($boxCode, $order, "بند مقترح {$boxCode}", 'EA')['target_code'] ?: $boxCode;
+                if (!isset($rejectedHashes[$target . '|' . sha1('S-01|' . $target . '|blank')]) && !isset($removedCodes[BoqRepository::normCode($target)])) {
+                    $ductFromCards += max(0.0, $openBoxes - $boqAnswered);
+                    break;
+                }
+            }
             $boxCap = ($meterFig['found'] ?? false) ? max(0.0, (float)$meterFig['total'] - $boqCardBoxes)
                 : ($boqCardBoxes > 0 ? 0.0 : (float)max([0, ...array_values(array_map(static fn(array $perCode): int => array_sum(array_column($perCode, 'n')), $sldPerDoc))]));
             $ductFromCards = min($ductFromCards, $boxCap);
@@ -2436,7 +2456,10 @@ final class SmartSuggestionEngine
         }
         $duct = self::wallDuctExpected($ductCodes, $q14Reloc);
         if ($duct !== null && ($siteAnswers['Q-06']['answer'] ?? '') !== 'no') {
-            $addCandidate('505020002', $duct['qty'], 'ماسورة حماية الكابل على الجدار (S-13 · D1 / RN-019)', 'ماسورة PVC ≤3 بوصة على الجدار لكل صندوق عداد (سؤال الموقع Q-06)' . ($ductFromCards > 0 ? " · منها {$ductFromCards} صندوق من المقترحات" : ''), 'rules', 'S-13',
+            // the reason is saved in the BOQ line notes: «من المواد» only when the materials gave the box figures
+            $ductNote = $ductFromCards <= 0 ? '' : " · منها {$ductFromCards} صندوق من "
+                . (($meterFig['found'] ?? false) ? 'المواد لسه مش في البيان' : 'المقترحات');
+            $addCandidate('505020002', $duct['qty'], 'ماسورة حماية الكابل على الجدار (S-13 · D1 / RN-019)', 'ماسورة PVC ≤3 بوصة على الجدار لكل صندوق عداد (سؤال الموقع Q-06)' . $ductNote, 'rules', 'S-13',
                 $duct['status'] === 'مقترحة' ? 'B' : 'C', '?tab=boq', self::supplementaryRule('D1', $duct['status'], $duct['formula']));
         }
 

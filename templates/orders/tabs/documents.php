@@ -7,6 +7,7 @@ use MiPro\CatalogRepository;
 use MiPro\DocumentRepository;
 use MiPro\Helpers;
 use MiPro\LifecycleRepository;
+use MiPro\PackageMaterialList;
 use MiPro\Security;
 use MiPro\TrenchCalcEngine;
 ?>
@@ -126,6 +127,12 @@ use MiPro\TrenchCalcEngine;
                                 }
                             }
                             $resplitIds = array_flip($resplitDocIds ?? []);
+                            // the office material list is stored as «الكروكي» (a lone PDF): this table names it by its newest
+                            // reading (ocrResults come newest first) — the name only, doc_type and what depends on it unchanged
+                            $officeListDocs = [];
+                            foreach ($ocrResults ?? [] as $ocr) {
+                                $officeListDocs[(int)($ocr['document_id'] ?? 0)] ??= PackageMaterialList::isOfficeListOnly((string)($ocr['extracted_text'] ?? ''));
+                            }
                             $canEditDocs = !$isLocked && Auth::can('orders.edit');
                             ?>
                             <?php foreach ($docRows as [$doc, $isSection]): ?>
@@ -152,7 +159,10 @@ use MiPro\TrenchCalcEngine;
                                         <?php if ($isSection): ?>
                                             <span class="badge <?= $kindUnset ? 'badge-review' : 'badge-neutral' ?>"><?= Security::e(DocumentRepository::sectionKindLabel($doc)) ?></span>
                                         <?php else: ?>
-                                            <?= Security::e(DocumentRepository::docTypeLabel((string)$doc['doc_type'])) ?>
+                                            <?php // only a whole «الكروكي» the system typed: not a bundle, not a type questioned or picked (kind_why)
+                                            $isOfficeList = $doc['doc_type'] === 'sketch' && ($doc['parent_doc_id'] ?? null) === null && $doc['parse_status'] !== 'split'
+                                                && ($doc['kind_why'] ?? null) === null && !empty($officeListDocs[(int)$doc['id']]); ?>
+                                            <?= Security::e(DocumentRepository::docTypeLabel($isOfficeList ? 'materials_list' : (string)$doc['doc_type'])) ?>
                                             <?php if ($looksLab): ?><span class="badge badge-review"><?= Security::e(DocumentRepository::KIND_LOOKS_LAB) ?></span><?php endif; ?>
                                         <?php endif; ?>
                                         <?php if ($canEditDocs && ($isSection || $wholeKind)): ?>
