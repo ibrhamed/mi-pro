@@ -90,7 +90,7 @@ $hasDrawingRow = static function (string $key) use ($drawingCounts): bool {
 // is compare-only (owner 2026-12-08): its number is shown as the source, the input stays empty — nothing is saved from it
 $readerDrawing = \MiPro\DrawingCompare::readerCounts($order, $readerCacheData ?? null);
 // batch 32 (G3): a sketch on the order (an upload or a section of a bundle) IS the drawing the counts are typed from
-$orderHasSketch = (bool)array_filter($documents ?? [], static fn(array $d): bool => (string)($d['doc_type'] ?? '') === 'sketch');
+$orderHasSketch = \MiPro\PackageMaterialList::hasSketch($documents ?? []);
 $drawingRowMeta = static function (string $key, string $label, string $rule, string $activeSrc, string $activeTier) use ($drawingCounts, $hasDrawingRow, $readerDrawing, $orderHasSketch): array {
     $hasVal = $hasDrawingRow($key);
     $src = $hasVal ? $activeSrc : 'لم يُستورد المخطط بعد';

@@ -471,7 +471,7 @@ $autoPrepareRun = static function (int $orderId, int $parsedDocs = 0) use ($prep
         $res = $prepService->buildBoq($orderId, (int)$currentUser['id'], Auth::role(), $parsedDocs);
         $fresh = $woRepo->findById($orderId);
         $res['auto_meta'] = $fresh !== null
-            ? $smartEngine->autoFillOrderMetadata($fresh, $ocrService->listByOrder($orderId), $excelParser->listMaterials($orderId), $trenchCalc->listCalcTrenchRows($orderId))
+            ? $smartEngine->autoFillOrderMetadata($fresh, $prepService->automaticReadings($orderId, $ocrService->listByOrder($orderId)), $excelParser->listMaterials($orderId), $trenchCalc->listCalcTrenchRows($orderId))
             : ['updated_fields' => []];
         return $res;
     };
@@ -3753,14 +3753,14 @@ if ($method === 'POST' && preg_match('#^/orders/([0-9]+)/documents/upload$#', $r
             $summary = "تم استخراج {$res['imported']} بند من نموذج حساب الكميات.";
             $docRepo->updateParseStatus((int)$doc['id'], 'parsed', $summary);
             $extraMsg = ' ' . $summary;
-        } elseif ($docType === 'sketch' && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+        } elseif (($docType === 'sketch' || $docType === 'materials_list') && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
             $ocr = $ocrService->processDocument($orderId, $doc, $filePath);
             $summary = 'OCR (' . $ocr['engine'] . '): '
                 . ($ocr['detected_wo_number'] ? 'أمر العمل ' . $ocr['detected_wo_number'] : 'لم يُلتقط رقم أمر العمل تلقائياً');
             $docRepo->updateParseStatus((int)$doc['id'], 'ocr_done', $summary);
-            $extraMsg = ' تم تشغيل قراءة الكروكي تلقائياً.';
+            $extraMsg = ' تم تشغيل قراءة ' . ($docType === 'sketch' ? 'الكروكي' : 'قائمة المواد') . ' تلقائياً.';
             // the person picked «الكروكي»: a lab certificate is only warned about, the type stays
-            $lab = $intakeSvc->checkLabCertificate($orderId, $doc, (string)($ocr['extracted_text'] ?? ''), true, (int)$currentUser['id']);
+            $lab = $docType === 'sketch' ? $intakeSvc->checkLabCertificate($orderId, $doc, (string)($ocr['extracted_text'] ?? ''), true, (int)$currentUser['id']) : null;
             $labWarning = $lab['action'] ?? '';
         }
 

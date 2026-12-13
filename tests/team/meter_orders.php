@@ -70,16 +70,17 @@ file_put_contents($tmp . DIRECTORY_SEPARATOR . 'gen.py', implode("\n", [
     '    tw = fitz.TextWriter(page.rect)',
     '    tw.append((x, y), t, font=font, fontsize=6, right_to_left=any("\u0600" <= c <= "\u06ff" for c in t))',
     '    tw.write_text(page)',
+    'if len(sys.argv) > 3: doc.new_page(width=792, height=612)  # a second page with no text',
     'doc.save(sys.argv[2])',
 ]));
 $made = 0;
-$pdfOf = static function (array $words) use ($tmp, $python, &$made): string {
+$pdfOf = static function (array $words, bool $blankPage = false) use ($tmp, $python, &$made): string {
     $made++;
     $json = $tmp . DIRECTORY_SEPARATOR . "p{$made}.json";
     $out = $tmp . DIRECTORY_SEPARATOR . "p{$made}.pdf";
     file_put_contents($json, json_encode($words, JSON_UNESCAPED_UNICODE));
     shell_exec(escapeshellarg((string)$python) . ' -I -B ' . escapeshellarg($tmp . DIRECTORY_SEPARATOR . 'gen.py') . ' '
-        . escapeshellarg($json) . ' ' . escapeshellarg($out));
+        . escapeshellarg($json) . ' ' . escapeshellarg($out) . ($blankPage ? ' blank' : ''));
     return $out;
 };
 // the office form: rows of [sn, code, group, planned, actual, difference, description]; $arabic = the «(EA) قطعة» unit cell
@@ -225,7 +226,7 @@ try {
         return $out;
     };
     $listText = static function (array $rows): string {
-        $lines = ['--- PAGE 1 ---', '(Material List)', PackageMaterialList::ROWS_HEADER];
+        $lines = ['PDF_PAGES: 1', '--- PAGE 1 ---', '(Material List)', PackageMaterialList::ROWS_HEADER];
         foreach ($rows as [$sn, $code, $group, $planned, $actual, $diff, $desc]) {
             $lines[] = "MLROW|{$sn}|{$code}|{$group}|EA|{$planned}|{$actual}|{$diff}|{$desc}";
         }
@@ -468,9 +469,11 @@ try {
     $got = [PackageMaterialList::isOfficeListOnly($listReading), PackageMaterialList::isOfficeListOnly($textA),
         PackageMaterialList::isOfficeListOnly($listReading . "\n" . $sketchPage), PackageMaterialList::isOfficeListOnly($listReading . "\n--- PAGE 2 ---\n"),
         PackageMaterialList::isOfficeListOnly($listReading . "\n12.5AS"), PackageMaterialList::isOfficeListOnly($sketchPage),
-        PackageMaterialList::isOfficeListOnly("--- PAGE 1 ---\nشهادة اختبارات المختبر"), PackageMaterialList::isOfficeListOnly('')];
-    $check($got === [true, true, false, false, false, false, false, false],
-        'MO-48 only a reading that is the office list and nothing else (another page, a sketch label, a certificate = no) (' . $j($got) . ')');
+        PackageMaterialList::isOfficeListOnly("--- PAGE 1 ---\nشهادة اختبارات المختبر"), PackageMaterialList::isOfficeListOnly(''),
+        PackageMaterialList::isOfficeListOnly(str_replace('PDF_PAGES: 1', 'PDF_PAGES: 2', $listReading)),
+        PackageMaterialList::isOfficeListOnly(str_replace('PDF_PAGES: 1', '', $listReading))];
+    $check($got === [true, true, false, false, false, false, false, false, false, false],
+        'MO-48 only a reading that is the office list and nothing else (another page, a sketch label, a certificate, a page with no block, no page count = no) (' . $j($got) . ')');
     $tab = static function (array $documents, array $ocrResults) use ($root): array {
         $orderId = 1;
         $isLocked = true;
@@ -486,14 +489,116 @@ try {
     };
     $listDoc = $docs->listByOrder($wo26)[0];
     $id = (int)$listDoc['id'];
+    unset($listDoc['office_list_only']); // the variants below are marked from their own readings
     $reading = static fn(int $doc, string $text): array => ['id' => $doc, 'document_id' => $doc, 'original_name' => 'list.pdf', 'extracted_text' => $text,
         'extracted_items_json' => '[]', 'engine' => 'pymupdf', 'confidence' => 90, 'detected_wo_number' => null, 'created_at' => '2026-12-13 10:00:00', 'doc_type' => 'sketch', 'manual_verified' => 0];
     $variants = [$listDoc, ['id' => $id + 1] + $listDoc, ['id' => $id + 2, 'parse_status' => 'split'] + $listDoc,
         ['id' => $id + 3, 'kind_why' => DocumentRepository::KIND_BY_EMPLOYEE] + $listDoc, ['id' => $id + 4, 'doc_type' => 'other'] + $listDoc];
-    $labels = $tab($variants, [$reading($id, $listReading), $reading($id + 1, $sketchPage), $reading($id + 2, $listReading), $reading($id + 3, $listReading), $reading($id + 4, $listReading)]);
+    $readings = [$reading($id, $listReading), $reading($id + 1, $sketchPage), $reading($id + 2, $listReading), $reading($id + 3, $listReading), $reading($id + 4, $listReading)];
+    $labels = $tab(PackageMaterialList::markOfficeListOnly($variants, $readings), $readings);
     $sketchLabel = DocumentRepository::DOC_TYPES['sketch'];
     $check((string)$listDoc['doc_type'] === 'sketch' && $labels === [DocumentRepository::DOC_TYPES['materials_list'], $sketchLabel, $sketchLabel, $sketchLabel, DocumentRepository::DOC_TYPES['other']],
         'MO-49 the documents tab shows «قائمة المواد» for the lone list only; doc_type stays «sketch» (' . $j($labels) . ')');
+
+    // ------------------------------------------------- design materials_list_doc (a): uploaded as «قائمة المواد», read by prepare
+    $wo3 = $emptyOrder(2026);
+    $pdo->prepare("UPDATE work_orders SET wo_type = '801' WHERE id = ?")->execute([$wo3]);
+    $pdf = $pdfOf($officeWords([$row(1, $single, 1, 1), $row(2, $double, 1, 1), $row(3, $meter, 3, 3)], true));
+    $docs->storeUpload($wo3, 'materials_list', ['name' => 'mlist.pdf', 'tmp_name' => $pdf, 'size' => filesize($pdf), 'error' => UPLOAD_ERR_OK, 'type' => 'application/pdf'], $admin);
+    $res = $prep->autoPrepare($wo3, $admin, 'admin');
+    $doc = $docs->listByOrder($wo3)[0];
+    $text = (string)($ocr->listByOrder($wo3)[0]['extracted_text'] ?? '');
+    $cards = $meterCards($cardsOf((array)$woRepo->findById($wo3), [], $text));
+    $lines = array_column($boq->listByOrder($wo3), 'item_code');
+    $rows = (int)$pdo->query('SELECT COUNT(*) FROM wo_trench_rows WHERE work_order_id = ' . $wo3)->fetchColumn();
+    $check($res['parsed_docs'] === 1 && $doc['parse_status'] === 'ocr_done' && $doc['doc_type'] === 'materials_list' && $lines === [] && $rows === 0
+        && ($cards['501010001'] ?? null) === 1.0 && ($cards['501010003'] ?? null) === 1.0,
+        'MO-51 a «قائمة المواد» upload is read by prepare: cards only, no line and no trench row (' . $j([$res['parsed_docs'], $doc['parse_status'], $lines, $rows, $cards]) . ')');
+
+    // ------------------------------------------------- (b): a list alone stored as «الكروكي» is not a sketch
+    $state = static function (int $id) use ($pdo, $docs, $woRepo, $boq): array {
+        $o = (array)$woRepo->findById($id);
+        $list = $docs->listByOrder($id);
+        $gate = array_column(RulesEngine::buildReadinessGate($o, $list, $boq->listByOrder($id), [], []), 'status', 'name');
+        $rows155 = array_column(RulesEngine::buildPre155Checklist($o, $list, $boq->listByOrder($id), [], []), null, 'num');
+        $codes = array_column((new RulesEngine($pdo))->evaluate($id)['items'], 'rule_code');
+        return [PackageMaterialList::hasSketch($list), $gate['الأزبلت / الكروكي (Sketch)'] ?? null, $rows155[6]['ready'], in_array('D-02A', $codes, true)];
+    };
+    $alone = $state($wo26);
+    $sketch = $docs->storeUpload($wo26, 'sketch', ['name' => 'draw.pdf', 'tmp_name' => $pdf, 'size' => filesize($pdf) , 'error' => UPLOAD_ERR_OK, 'type' => 'application/pdf'], $admin);
+    $unread = $state($wo26);
+    $ocr->saveManualText($wo26, (int)$sketch['id'], "--- PAGE 1 ---\n12.5AS\n3.0NG\n");
+    $drawn = $state($wo26);
+    $check($alone === [false, 'ناقص', false, true] && $unread === [true, 'مكتملة', true, false] && $drawn === $unread,
+        'MO-52 a list alone is no sketch (D-02A, readiness, 155/6); a sketch with no reading or with labels is (' . $j([$alone, $unread, $drawn]) . ')');
+    $section = ['parent_doc_id' => 1] + array_column($docs->listByOrder($wo26), null, 'id')[$id];
+    unset($section['office_list_only']);
+    $check(PackageMaterialList::hasSketch(PackageMaterialList::markOfficeListOnly([$section], [$reading($id, $listReading)])),
+        'MO-53 a section of a split bundle counts as before');
+    $picked = ['kind_why' => DocumentRepository::KIND_BY_EMPLOYEE, 'parent_doc_id' => null] + $section;
+    $check(PackageMaterialList::hasSketch(PackageMaterialList::markOfficeListOnly([$picked], [$reading($id, $listReading)])),
+        'MO-54 a file the employee picked by hand as «الكروكي» counts as a sketch');
+    $blank = $readPdf($pdfOf($officeWords([$row(1, $single, 1, 1)], true), true));
+    $check(str_contains($blank, 'PDF_PAGES: 2') && count(OcrService::pageBlocks($blank)) === 1 && !PackageMaterialList::isOfficeListOnly($blank),
+        'MO-55 a list and a page with no text is not list-only (' . $j(OcrService::pageBlocks($blank) === [] ? $blank : count(OcrService::pageBlocks($blank))) . ')');
+
+    // ------------------------------------------------- a «قائمة المواد» file: nothing is written from it by prepare
+    $fresh = static function () use ($emptyOrder, $pdo): int {
+        $wo = $emptyOrder(2026);
+        $pdo->prepare("UPDATE work_orders SET wo_type = '401' WHERE id = ?")->execute([$wo]);
+        return $wo;
+    };
+    $put = static function (int $wo, string $type, string $pdf, string $name, ?string $text = null) use ($docs, $ocr, $admin): int {
+        $d = $docs->storeUpload($wo, $type, ['name' => $name, 'tmp_name' => $pdf, 'size' => filesize($pdf), 'error' => UPLOAD_ERR_OK, 'type' => 'application/pdf'], $admin);
+        if ($text !== null) {
+            $ocr->saveManualText($wo, (int)$d['id'], $text);
+            $docs->updateParseStatus((int)$d['id'], 'ocr_done', 'test');
+        }
+        return (int)$d['id'];
+    };
+    $written = static function (int $wo) use ($pdo, $boq): array {
+        $count = static fn(string $table): int => (int)$pdo->query("SELECT COUNT(*) FROM {$table} WHERE work_order_id = {$wo}")->fetchColumn();
+        return [array_column($boq->listByOrder($wo), 'item_code'), $count('wo_materials'), $count('wo_trench_rows')];
+    };
+    $mv = ['8114004', '1010100114', 'CABLE,PWR,15KV,AL,3X500/35MM2,XLPE/LLDPE'];
+    $mvPdf = $pdfOf($officeWords([$row(1, $mv, 3000, 2900)], true));
+    $wo4 = $fresh();
+    $put($wo4, 'materials_list', $mvPdf, 'mv.pdf');
+    $prep->autoPrepare($wo4, $admin, 'admin');
+    $text = (string)($ocr->listByOrder($wo4)[0]['extracted_text'] ?? '');
+    $card = $cardsOf((array)$woRepo->findById($wo4), [], $text)['304010202']['quantity'] ?? null;
+    $check($written($wo4) === [[], 0, 0] && (float)$card === 2900.0,
+        'MO-56 a list with a cable: no line, material or trench row by prepare; the card shows (' . $j([$written($wo4), $card]) . ')');
+
+    $screen = "--- PAGE 1 ---\nYSMS0H9\nالكمية المصروفة\n| 13050,00 |\n|\n| 1,00 |\n20,00\nالفعلية الكمية\nMAT GROUP\n08114004\n08121144\n08121150\n"
+        . "--- PAGE 2 ---\n31 0 1 32 TOTAL 8312027\n--- PAGE 3 ---\n12.5AS\n3.0NG\n";
+    $got = [];
+    foreach (['materials_list', 'other', 'section'] as $kind) {
+        $wo = $fresh();
+        $doc = $put($wo, $kind === 'other' ? 'other' : 'materials_list', $mvPdf, 'screen.pdf', $screen);
+        if ($kind === 'section') {
+            $bundle = $put($wo, 'other', $pdf, 'bundle.pdf');
+            $docs->updateParseStatus($bundle, 'split', 'test');
+            $pdo->prepare('UPDATE wo_documents SET parent_doc_id = ? WHERE id = ?')->execute([$bundle, $doc]);
+        }
+        $prep->autoPrepare($wo, $admin, 'admin');
+        $w = $written($wo);
+        $got[$kind] = [count($w[0]), $w[1], $w[2]];
+    }
+    $check($got['materials_list'] === [0, 0, 0] && $got['other'][1] > 0 && $got['other'][2] > 0 && $got['section'] === $got['other'],
+        'MO-57 a list file with a UDS / warehouse screen and sketch labels writes nothing; «مستند آخر» and a split section as before (' . $j($got) . ')');
+
+    // the empty header fields: the readings of prepare and of the web build's second fill (public/index.php $autoPrepareRun)
+    $wo5 = $fresh();
+    $pdo->prepare("UPDATE work_orders SET station_no = '' WHERE id = ?")->execute([$wo5]);
+    $put($wo5, 'materials_list', $mvPdf, 'station.pdf', "--- PAGE 1 ---\nS-4821\n");
+    $prep->autoPrepare($wo5, $admin, 'admin');
+    $station = static fn(): string => (string)($woRepo->findById($wo5)['station_no'] ?? '');
+    $fill = static fn(array $readings): array => $engine->autoFillOrderMetadata((array)$woRepo->findById($wo5), $readings, [], []);
+    $fill($prep->automaticReadings($wo5, $ocr->listByOrder($wo5)));
+    $kept = $station();
+    $fill($ocr->listByOrder($wo5));
+    $check($kept === '' && $station() === 'S-4821', 'MO-58 a list file fills no header field, at prepare or after it (' . $j([$kept, $station()]) . ')');
 } finally {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

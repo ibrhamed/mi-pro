@@ -188,6 +188,7 @@ final class RulesEngine
 
         // decision D5 (review M6): the OCR of the order's active documents only (a deleted document's reading counts in no rule)
         $ocrResults = (new OcrService($this->pdo))->listByOrder($workOrderId); // review L4: the one shared query
+        $docs = PackageMaterialList::markOfficeListOnly($docs, $ocrResults);
 
         $trenchStmt = $this->pdo->prepare('SELECT * FROM wo_trench_rows WHERE work_order_id = :id ORDER BY id ASC');
         $trenchStmt->execute([':id' => $workOrderId]);
@@ -248,7 +249,7 @@ final class RulesEngine
         // D-02: اكتمال مستندات المعاملة الأساسية
         // -----------------------------------------------------------------
         $docTypes = array_column($docs, 'doc_type');
-        $hasSketch = in_array('sketch', $docTypes, true);
+        $hasSketch = PackageMaterialList::hasSketch($docs);
         $hasSap = in_array('sap_excel', $docTypes, true);
 
         if (!$hasSketch) {
@@ -1233,7 +1234,7 @@ final class RulesEngine
         $docTypes = array_column($docs, 'doc_type');
         $hasContract = trim((string)($order['contract_no'] ?? '')) !== '';
         $hasLocation = trim((string)($order['location'] ?? '')) !== '';
-        $hasSketch   = in_array('sketch', $docTypes, true);
+        $hasSketch   = PackageMaterialList::hasSketch($docs);
         $hasSap      = in_array('sap_excel', $docTypes, true) || $materials !== [];
         $missingMat  = MaterialScreenFill::missingSource($materials); // D-02D: a material with no quantity source
         $hasQty      = in_array('qty_calc_excel', $docTypes, true) || $qtyRows !== [];
@@ -1501,7 +1502,7 @@ final class RulesEngine
             }
         }
 
-        $hasSketch  = in_array('sketch', $docTypes, true);
+        $hasSketch  = PackageMaterialList::hasSketch($docs);
         $hasQty     = $trenchRows !== [] || in_array('qty_calc_excel', $docTypes, true);
         $hasMats    = $materials !== [] || in_array('sap_excel', $docTypes, true);
         $hasBoq     = $boqItems !== [];

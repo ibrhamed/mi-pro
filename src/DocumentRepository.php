@@ -115,8 +115,12 @@ final class DocumentRepository
             ORDER BY d.created_at DESC, d.id DESC
         ");
         $stmt->execute([':work_order_id' => $workOrderId]);
+        $docs = $stmt->fetchAll();
 
-        return $stmt->fetchAll();
+        // the mark PackageMaterialList::hasSketch reads (a «الكروكي» that is the office material list only)
+        return in_array('sketch', array_column($docs, 'doc_type'), true)
+            ? PackageMaterialList::markOfficeListOnly($docs, (new OcrService($this->pdo))->listByOrder($workOrderId))
+            : $docs;
     }
 
     /**

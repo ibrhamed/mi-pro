@@ -243,13 +243,14 @@ try {
     check(!isset($rows[$oldAs]) && !isset($rows[$oldNg]) && (int)$res['trench_replaced'] === 2, 'G1-11 the old AS 111.4 / NG 4 auto rows left the table (2 replaced)');
     check((int)$pdo->query("SELECT COUNT(*) FROM wo_trench_rows_archive WHERE work_order_id = {$wo} AND original_id IN ({$oldAs}, {$oldNg}) AND reason LIKE '%الدفعة 32%'")->fetchColumn() === 2,
         'G1-12 both are archived (wo_trench_rows_archive, reason «الدفعة 32»), never a hard delete');
-    check(($bySurf['AS'] ?? []) === [60.2], 'G1-13 asphalt = 60.2 once (the table base), not 111.4');
-    check(($bySurf['NG'] ?? []) === [4.0], 'G1-14 earth = 4 from the new reading');
+    check(round(array_sum($bySurf['AS'] ?? []), 2) === 60.2, 'G1-13 asphalt = 60.2 once (the table base), not 111.4; one row per segment since batch 34');
+    check(round(array_sum($bySurf['NG'] ?? []), 2) === 4.0, 'G1-14 earth = 4 from the new reading');
     check(isset($rows[$editedT]) && (float)$rows[$editedT]['length_m'] === 5.0 && ($bySurf['T'] ?? []) === [5.0],
         'G1-15 the edited T row stays as it is and no new T row is added (never the same length twice)');
-    $newAs = array_values(array_filter($rows, static fn(array $r): bool => str_contains((string)$r['notes'], '(AS)')))[0];
-    check(str_contains((string)$newAs['notes'], TrenchCalcEngine::sourceTag($sec, 1, 'AS')) || str_contains((string)$newAs['notes'], '[sketch:doc' . $sec . '#'),
-        'G1-16 the new rows are tagged with the sketch section');
+    $newAs = array_values(array_filter($rows, static fn(array $r): bool => str_contains((string)$r['notes'], '(AS)')));
+    $untagged = array_filter($newAs, static fn(array $r): bool => !str_contains((string)$r['notes'], TrenchCalcEngine::sourceTag($sec, 1, 'AS'))
+        && !str_contains((string)$r['notes'], '[sketch:doc' . $sec . '#'));
+    check($newAs !== [] && $untagged === [], 'G1-16 the new rows are tagged with the sketch section');
     $notes = (array)$res['preview_notes'];
     check(count($notes) === 1 && str_contains($notes[0], TrenchCalcEngine::KEPT_EDITED_LABEL) && str_contains($notes[0], 'T'),
         'G1-17 the preview lists the kept row «اتعدّل يدوي، ما اتغيرش»');
@@ -347,6 +348,7 @@ try {
         }
     }
     ksort($got);
+    $got = array_map(static fn(array $v): array => [round(array_sum($v), 2)], $got); // one row per segment since batch 34
     check($got === ['AS' => [60.2], 'NG' => [4.0], 'T' => [3.0]], 'H1-9 … and brings the new reading: AS 60.2 / T 3 / NG 4 (' . json_encode($got) . ')');
     // re-review M-1: once the employee chose, the «choose» line never comes back
     check((string)$prep->buildBoq($wo, $uid, 'admin', 0)['trench_needs_choice'] === '', 'RM1-1 after «استبدال» a later «جهّز» asks nothing (trench_needs_choice empty)');
@@ -362,7 +364,7 @@ try {
     check((string)$prep->buildBoq($wo, $uid, 'admin', 0)['trench_needs_choice'] === BoqPreparationService::REREAD_CHOICE_NOTE, 'RM1-2 before the choice: the line is there');
     $cr = $trench->addExtractedRows($wo, $moveRows, $sec, TrenchCalcEngine::MOVE_ADD_ROUTE, 'مسار الكروكي ص6', $uid, '262003121 ص6.pdf', 'اختبار');
     $rb = $prep->buildBoq($wo, $uid, 'admin', 0);
-    check($cr['refused'] === null && (int)$cr['added'] === 3 && (string)$rb['trench_needs_choice'] === '' && (int)$rb['trench_replaced'] === 0
+    check($cr['refused'] === null && (int)$cr['added'] === count($moveRows) && (string)$rb['trench_needs_choice'] === '' && (int)$rb['trench_replaced'] === 0
         && !in_array(BoqPreparationService::REREAD_CHOICE_NOTE, (array)$rb['preview_notes'], true),
         'RM1-3 after «إضافة مسار جديد» (old untagged + a hand row stay) a later «جهّز» asks nothing and replaces nothing');
     $pdo->exec('ROLLBACK TO SAVEPOINT h1');
@@ -383,10 +385,18 @@ try {
     // hand never comes back (as HorusReviewImporter::userArchivedSegments)
     $surfLens = static function () use ($trench, $wo): array {
         $g = [];
+        $sum = []; // counted rows per surface (one row per segment since batch 34); excluded rows stay listed one by one
         foreach ($trench->listTrenchRows($wo) as $r) {
             if (preg_match('/\((AS|NG|T)\)/', (string)$r['notes'], $m) === 1) {
-                $g[$m[1]][] = round((float)$r['length_m'], 2) . ((int)($r['calc_excluded'] ?? 0) === 1 ? 'x' : '');
+                if ((int)($r['calc_excluded'] ?? 0) === 1) {
+                    $g[$m[1]][] = round((float)$r['length_m'], 2) . 'x';
+                } else {
+                    $sum[$m[1]] = round(($sum[$m[1]] ?? 0) + (float)$r['length_m'], 2);
+                }
             }
+        }
+        foreach ($sum as $surf => $len) {
+            $g[$surf][] = (string)$len;
         }
         ksort($g);
         return $g;

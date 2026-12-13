@@ -1076,6 +1076,10 @@ def main() -> None:
 
         title = (meta.get("title") or "").strip()
         full_text = "\n\n".join(pages_text)
+        # the file's page count beside an office material list (PackageMaterialList::isOfficeListOnly): a page with no
+        # text has no «--- PAGE n ---» block, so the blocks alone do not say that every page is the list
+        if any(ML_ROWS_HEADER in p for p in pages_text):
+            full_text = f"PDF_PAGES: {len(doc)}\n" + full_text
         if title:
             full_text = f"PDF_TITLE: {title}\n" + full_text
 

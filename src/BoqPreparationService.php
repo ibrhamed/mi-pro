@@ -207,7 +207,7 @@ final class BoqPreparationService
                         $this->docRepo->updateParseStatus((int)$doc['id'], 'parsed', ExcelParserService::sapImportSummary(['imported' => 0, 'skipped' => 0, 'uds' => $uds]));
                         $parsedDocs++;
                     }
-                } elseif (($doc['doc_type'] === 'sketch' || $doc['doc_type'] === 'other') && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
+                } elseif (in_array($doc['doc_type'], ['sketch', 'materials_list', 'other'], true) && in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp'], true)) {
                     $ocr = $this->ocrService->processDocument($workOrderId, $doc, $path);
                     $this->docRepo->updateParseStatus((int)$doc['id'], 'ocr_done', 'OCR (' . $ocr['engine'] . ')');
                     $parsedDocs++;
@@ -356,10 +356,30 @@ final class BoqPreparationService
         return $lines;
     }
 
+    /**
+     * The readings the automatic writers may use (design materials_list_doc (a)): a whole «قائمة المواد» file gives cards
+     * and checks only, so nothing that writes by itself (materials, header fields, trench rows, staged lines) reads it;
+     * a section of a split package as before.
+     *
+     * @param array<int, array<string, mixed>> $ocrResults OcrService::listByOrder
+     * @return list<array<string, mixed>>
+     */
+    public function automaticReadings(int $workOrderId, array $ocrResults): array
+    {
+        $listFiles = [];
+        foreach ($this->docRepo->listByOrder($workOrderId) as $d) {
+            if ((string)$d['doc_type'] === 'materials_list' && (int)($d['parent_doc_id'] ?? 0) === 0) {
+                $listFiles[(int)$d['id']] = true;
+            }
+        }
+        return array_values(array_filter($ocrResults, static fn(array $o): bool => !isset($listFiles[(int)($o['document_id'] ?? 0)])));
+    }
+
     public function buildBoq(int $workOrderId, int $userId, string $actorRole, int $parsedDocs = 0, bool $unattended = false): array
     {
         // Lightning Step 1B: Auto-import materials from any YSMS0H9 OCR screenshots if not yet in wo_materials
         $ocrResults = $this->ocrService->listByOrder($workOrderId);
+        $autoReadings = $this->automaticReadings($workOrderId, $ocrResults); // what writes by itself below reads these
         $materials  = $this->excelParser->listMaterials($workOrderId);
         $existingMatNorms = [];
         foreach ($materials as $em) {
@@ -369,7 +389,7 @@ final class BoqPreparationService
         // warehouse «المستخدم بالموقع» ONLY («لا ماياخدش المصروفه من uds لان العمود خاص بكمية المستودع»): a code without a
         // statement keeps ISSUED empty (0, shown «—»), the rules count its PLANNED. New codes are added; existing rows are
         // filled too (a value a person entered is never overwritten; a UDS value found in ISSUED is archived, then moved out)
-        $screenValues = MaterialScreenFill::valuesByCode(MaterialScreenFill::screensFromOcr($ocrResults));
+        $screenValues = MaterialScreenFill::valuesByCode(MaterialScreenFill::screensFromOcr($autoReadings));
         $ysmsImported = 0;
         foreach ($screenValues as $normMc => $sv) {
             if (isset($existingMatNorms[$normMc])) {
@@ -432,7 +452,7 @@ final class BoqPreparationService
         $metaAlerts = [];
         if ($this->smartEngine !== null && $orderRow !== []) {
             // batch 25 M3: the contract only from OLAP / the header; none = «عقد غير معروف» (stated in the summary)
-            $metaAlerts = $this->smartEngine->autoFillOrderMetadata($orderRow, $ocrResults, $materials, TrenchCalcEngine::calcRows($trenchRows))['alerts'];
+            $metaAlerts = $this->smartEngine->autoFillOrderMetadata($orderRow, $autoReadings, $materials, TrenchCalcEngine::calcRows($trenchRows))['alerts'];
             $woStmt->execute([':id' => $workOrderId]);
             $orderRow = $woStmt->fetch() ?: $orderRow;
         }
@@ -440,10 +460,10 @@ final class BoqPreparationService
         // Lightning Step 3: If no trench rows exist yet, auto-populate from OCR AutoCAD sketch lengths (AS/NG/T/I/CONC)
         $ocrTrenchesAdded = 0;
         $ocrTrenchesImplausible = [];
-        if ($trenchRows === [] && $ocrResults !== []) {
+        if ($trenchRows === [] && $autoReadings !== []) {
             // batch 27 (guide v2 p3 check 1): the drawing reader's saved table of the same document splits the surfaces
             $readerResult = $orderRow !== [] ? (new DrawingReader($this->docRepo, dirname(__DIR__)))->latest($orderRow) : null;
-            foreach ($ocrResults as $ocrRow) {
+            foreach ($autoReadings as $ocrRow) {
                 // Phase 1 (decisions D1 / D2): the stored text read again with the current rules — the drawing table governs
                 // the asphalt length, the voltage from the drawing name (L.T / H.T), never a default «1 MV cable»
                 // batch 31 (C): a new reading — each row's cable count only from its segments' marks («3-300LT»), no default
@@ -468,8 +488,8 @@ final class BoqPreparationService
         $trenchReplaced = 0;
         $trenchKept = [];
         $trenchChoice = '';
-        if ($trenchRows !== [] && $ocrResults !== []) {
-            $re = $this->replaceStaleAutoRows($workOrderId, $ocrResults, $orderRow, $userId);
+        if ($trenchRows !== [] && $autoReadings !== []) {
+            $re = $this->replaceStaleAutoRows($workOrderId, $autoReadings, $orderRow, $userId);
             $trenchReplaced = $re['archived'];
             $trenchKept = $re['kept'];
             $trenchChoice = $re['choice'];
@@ -503,7 +523,7 @@ final class BoqPreparationService
                 $materials,
                 [],
                 TrenchCalcEngine::calcRows($trenchRows), // migration 015: excluded rows count in nothing
-                $ocrResults
+                $autoReadings
             );
             // Owner rule 2026-12-08 (order 74, migrations 021 / 028): a suggestion archived from this order was
             // rejected — the automatic run never stages it again (a person can still add it on purpose).

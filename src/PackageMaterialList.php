@@ -46,21 +46,62 @@ final class PackageMaterialList
     private const UNIT_RE = '/^(?:[A-Z][A-Z0-9]{0,4}|م|عدد|طقم)$/u';
 
     /**
-     * The reading of a document is the office material list and nothing else: every page carries its positional row block
-     * with a row, and no sketch segment label. A drawing, a certificate or any other page beside the list = false. Used by
-     * the documents tab to name the document only — its doc_type never changes.
+     * The reading of a document is the office material list and nothing else: every page of the file («PDF_PAGES», written
+     * by scripts/extract_pdf.py) carries its positional row block with a row, and no sketch segment label. A drawing, a
+     * certificate, any other page or a page with no text beside the list = false; page count not in the reading = false.
      */
     public static function isOfficeListOnly(string $text): bool
     {
         $blocks = OcrService::pageBlocks($text);
-        $pages = $blocks !== [] ? array_column($blocks, 'text') : [$text];
-        foreach ($pages as $page) {
+        if (preg_match('/^PDF_PAGES: (\d+)\b/m', $text, $m) !== 1 || count($blocks) !== (int)$m[1]) {
+            return false;
+        }
+        foreach (array_column($blocks, 'text') as $page) {
             $at = strpos($page, self::ROWS_HEADER);
             if ($at === false || !str_contains(substr($page, $at), 'MLROW|')) {
                 return false;
             }
         }
         return preg_match('/' . OcrService::SKETCH_LABEL_RE . '/', $text) !== 1;
+    }
+
+    /**
+     * Marks (`office_list_only`) each «الكروكي» document whose newest reading is the office material list only. Only a
+     * whole document: a section of a split bundle, the bundle itself and a document with no stored reading stay unmarked,
+     * and so does a file the employee picked by hand as «الكروكي» (kind_why). The doc_type never changes.
+     *
+     * @param array<int, array<string, mixed>> $docs wo_documents rows
+     * @param array<int, array<string, mixed>> $ocrResults OcrService::listByOrder (newest first)
+     * @return array<int, array<string, mixed>>
+     */
+    public static function markOfficeListOnly(array $docs, array $ocrResults): array
+    {
+        $newest = [];
+        foreach ($ocrResults as $o) {
+            $newest[(int)($o['document_id'] ?? 0)] ??= (string)($o['extracted_text'] ?? '');
+        }
+        foreach ($docs as $i => $d) {
+            if (($d['doc_type'] ?? '') === 'sketch' && ($d['parent_doc_id'] ?? null) === null && ($d['parse_status'] ?? '') !== 'split'
+                && ($d['kind_why'] ?? null) !== DocumentRepository::KIND_BY_EMPLOYEE && self::isOfficeListOnly($newest[(int)($d['id'] ?? 0)] ?? '')) {
+                $docs[$i]['office_list_only'] = true;
+            }
+        }
+        return $docs;
+    }
+
+    /**
+     * «A sketch is on the order»: a «الكروكي» document that is not the office material list only (markOfficeListOnly).
+     *
+     * @param array<int, array<string, mixed>> $docs
+     */
+    public static function hasSketch(array $docs): bool
+    {
+        foreach ($docs as $d) {
+            if (($d['doc_type'] ?? '') === 'sketch' && empty($d['office_list_only'])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

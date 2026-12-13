@@ -24,7 +24,7 @@ require __DIR__ . '/quantities_context.php';
             // rows with nothing on either side say nothing: left out of the screen
             $dcShown = array_values(array_filter($drawingCompareRows, static fn(array $r): bool => $r['drawing'] !== null || $r['boq'] !== null || str_contains((string)$r['note'], 'مش واضح')));
             $dcSource = $readerCacheData['mipro'] ?? null;
-            $dcHasDrawing = array_filter($documents, static fn(array $d): bool => ($d['doc_type'] ?? '') === 'sketch') !== [];
+            $dcHasDrawing = \MiPro\PackageMaterialList::hasSketch($documents);
             ?>
             <?php if ($dcShown !== [] || ($dcHasDrawing && Auth::can('orders.edit'))): ?>
                 <div class="sub-card" id="drawing-compare" style="margin-bottom:1rem;">
