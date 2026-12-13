@@ -1,0 +1,269 @@
+MI PRO batch 36 - mode=apply target=mi_pro 2026-12-12 15:27:27
+=== stop the live server (scripts\Start-Live.ps1 -StopOnly, D:\mi-pro\_workspace\live) - batch commit a894c66e6a1d5c490c4bc8d26593db23ae405ef9, live now e2618b8d293ecc48c180a04022c61097458f370e ===
+Stopping pid 19808 : "C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe"  -S 127.0.0.1:8085 -t "D:\mi-pro\_workspace\live\public" "D:\mi-pro\_workspace\live\public\index.php" 
+LIVE STOPPED: nothing listens on 127.0.0.1:8085 (stopped 1 php.exe)
+=== pre-flight: the same batch in -Mode dryrun on a fresh copy of mi_pro (must exit 0) ===
+MI PRO batch 36 - mode=dryrun target=mipro_preapply 2026-12-12 15:27:30
+=== dump check: mysqldump mi_pro -> D:\mi-pro\storage\backups\mi_pro_batch36_dryrun_20261212_152730.sql, restore into mipro_restore_check, compare row counts ===
+Dump: 31,406,712 bytes, SHA-256 5a41468fd5e55fccf880e6aaec921d311c0769701f10569399ea83bfbf57ec54, 46 tables, 84332 rows
+dump check: OK - 46 tables / 84332 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time
+=== load mipro_preapply from D:\mi-pro\storage\backups\mi_pro_batch36_dryrun_20261212_152730.sql ===
+Loaded mipro_preapply from the verified dump (row counts equal)
+=== (1) backup of mipro_preapply (BackupService createBackup + verifyRestore) ===
+BACKUP_DB=mipro_preapply
+BACKUP_FILE=D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261212_152748.sql
+BACKUP_SHA256=2f3f9c01533c174ef49c36a6aaab5fe047f494fa5228d7941917cbb24a4c66bc
+BACKUP_TABLES=46 BACKUP_BYTES=66005311
+VERIFY_OK=1
+VERIFY_REPORT=نجاح اختبار الاستعادة الفعلي: تم استرجاع 46 جدولاً (84332 صفاً) والتحقق من بصمة SHA-256 بنجاح.
+BackupService backup OK: D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261212_152748.sql
+=== (2) snapshot BEFORE on mipro_preapply ===
+written D:\mi-pro\docs\reports\batch36_mipro_preapply_dryrun_before_snapshot.md {"orders":67,"blockers":243,"awaiting_docs":36,"d12b":0,"v31":0,"olap_mismatch":2}
+GATE scope: 22336 orders other than #172 recorded before the steps
+GATE readiness: 22335 orders recorded before the steps (65 carry D-02B)
+GATE money #4 252042997 before the steps: totals=6173404.77 / 739076.25 (expected 6173404.77 / 739076.25)
+GATE money #16 252113059 before the steps: totals=719749.40 / 85966.00 (expected 719749.40 / 85966.00)
+GATE money #46 262027502 before the steps: totals=5603.45 / 371.29 (expected 5603.45 / 371.29)
+GATE money #74 252065378 before the steps: totals=2505189.26 / 298943.31 (expected 2505189.26 / 298943.31)
+GATE money #172 262089911 before the steps: totals=1151528.74 / 77084.86 (expected 1151528.74 / 77084.86)
+GATE money #173 252107706 before the steps: totals=3347334.05 / 401680.08 (expected 3347334.05 / 401680.08)
+GATE money #21772 262003121 before the steps: totals=2586.00 / 310.32 (expected 2586.00 / 310.32)
+=== G-2 golden compare (scripts\g2_compare.ps1: fresh mipro_test_g2_<pid>, rolled back, dropped) ===
+G-2: cloned mipro_golden -> mipro_test_g2_2948; pending steps first applied on it: 17
+  APPLIED MIGRATION 042 on DB=mipro_test_g2_2948: state=already added=none (0s)
+  report: D:\mi-pro/docs/reports/migration042_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\042_v43_network_ends_rule.php
+  APPLIED MIGRATION 043 on DB=mipro_test_g2_2948: changed=0 state=already links=78 inserted=0 provenance=0 already=78 conflict=0 map_match=14 map_mi_pro_only=2 map_conflict=0 (0s)
+  report: D:\mi-pro/docs/reports/migration043_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\043_owner_formula_links.php
+  APPLIED MIGRATION 065 on DB=mipro_test_g2_2948: changed=0 resolved_by_scope=0 inserted=0 held_back=0 consultant_set=0 exceptions=0 rules_changed=0 state=already (0.3s)
+  report: D:\mi-pro/docs/reports/migration065_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\065_olap_header_by_scope.php
+  APPLIED MIGRATION 066 on DB=mipro_test_g2_2948: state=already changed=0 boq_archived=0 rules_changed=0 refused=0 total_before=0 total_after=0 consultant_before=0 consultant_after=0 (0.1s)
+  report: D:\mi-pro/docs/reports/migration066_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\066_r11_tile_curbs_soil.php
+  APPLIED MIGRATION 072 on DB=mipro_test_g2_2948: changed=0 orders=none
+  report: D:\mi-pro/docs/reports/migration072_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\072_phase1_engine_rederive.php
+  APPLIED MIGRATION 077 on DB=mipro_test_g2_2948: state=before changed=31 changed_orders=0 rules=4 lab_refs=17 decided=10 #172=1,151,528.74/77,084.86 (0.1s)
+  report: D:\mi-pro/docs/reports/migration077_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\077_batch22_permits_lab_decided.php --apply
+  APPLIED MIGRATION 079 on DB=mipro_test_g2_2948: state=before changed=1 changed_orders=0 engine=pymupdf+winrt-ar+tesseract v48=same #172=1,151,528.74/77,084.86 (28.7s)
+  report: D:\mi-pro/docs/reports/migration079_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\079_batch24_ocr_reread_179.php --apply
+  APPLIED MIGRATION 081 on DB=mipro_test_g2_2948: state=before changed=50 changed_orders=1 trench_added=10 trench_updated=0 boxes=2 archived=8 answer=1 replaced=2 added=13 engine=yes source_refs=0 engine_notes=13 total_before=4573114.02 total_after=6173404.77 consultant_before=548773.69 consultant_after=739076.25 (0.4s)
+  report: D:\mi-pro/docs/reports/migration081_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\081_order4_submitted_statement.php --apply
+  APPLIED MIGRATION 082 on DB=mipro_test_g2_2948: state=before changed=5 changed_orders=1 trench_updated=1 trench_added=1 engine=yes rule_registered=3 (V-60, V-61, S-14) present=none total_before=5292.80 total_after=5603.45 consultant_before=338.56 consultant_after=371.29 (1.9s)
+  report: D:\mi-pro/docs/reports/migration082_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\082_batch27_guide_v2.php --apply
+  APPLIED migration 083 DB=mipro_test_g2_2948: state=new insert=34160 update=0 changed=34160 jeddah_2026=920 jeddah_c2021=788 changed_orders=0
+  report: D:\mi-pro/docs/reports/migration083_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\083_region_prices_reference.php --apply
+  APPLIED MIGRATION 085 on DB=mipro_test_g2_2948: state=before changed=5 changed_orders=0 archived=22696 ready_to_review=6,8,9,17 #172=1,151,528.74/77,084.86 (0.2s)
+  report: D:\mi-pro/docs/reports/migration085_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\085_batch29_closeout.php --apply
+  APPLIED MIGRATION 086 on DB=mipro_test_g2_2948: state=before changed=4 changed_orders=0 rules=K-06,G-03,V-22,V-42 (0.1s)
+  report: D:\mi-pro/docs/reports/migration086_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\086_batch29_rule_decisions.php --apply
+  APPLIED MIGRATION 084 on DB=mipro_test_g2_2948: state=before changed=1 version=1->2 (0.1s)
+  report: D:\mi-pro/docs/reports/migration084_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\084_v23_v2_drawing_table.php --apply
+  APPLIED MIGRATION 087 on DB=mipro_test_g2_2948: state=before changed=8 docs=44 docs_changed=0 changed_orders=0 (0.3s)
+  report: D:\mi-pro/docs/reports/migration087_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\087_b30_bundle_sections.php --apply
+  APPLIED MIGRATION 088 on DB=mipro_test_g2_2948: state=before changed=3 changed_orders=0 rules=V-21,V-22,S-01 (0.1s)
+  report: D:\mi-pro/docs/reports/migration088_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\088_warehouse_recon_rule_titles.php --apply
+  APPLIED MIGRATION 089 on DB=mipro_test_g2_2948: state=before changed=1 changed_orders=0 rules=V-59 (0.1s)
+  report: D:\mi-pro/docs/reports/migration089_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\089_rule_rows_v59_v33.php --apply
+  RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_source ENUM('reader','drawing','template','user') NULL DEFAULT NULL COMMENT 'where use_paver came from (migration 090, TrenchCalcEngine::paverSourced)' AFTER use_paver
+  RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_by INT NULL DEFAULT NULL COMMENT 'the user who chose the paver (paver_source = user, migration 090)' AFTER paver_source
+  RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_at DATETIME NULL DEFAULT NULL COMMENT 'when the paver was chosen (migration 090)' AFTER paver_confirmed_by
+  APPLIED MIGRATION 090 on DB=mipro_test_g2_2948: state=before columns=added user=0 reader=238 template=22 (0.2s)
+  report: D:\mi-pro/docs/reports/migration090_mipro_test_g2_2948_apply.md
+G-2: step applied on mipro_test_g2_2948: database\migrations\090_trench_paver_source.php --apply
+252008244/802  lines 14 · engine 79,938.25 / expected 81,215.25
+252017451/444  lines 20 · engine 1,343,630.30 / expected 1,373,476.30
+252031455/801  lines 5 · engine 0.00 / expected 850.00
+252062016/402  lines 22 · engine 41,627.80 / expected 44,932.80
+252084100/801  lines 5 · engine 0.00 / expected 822.00
+252087748/802  lines 10 · engine 3,687.88 / expected 4,276.88
+252105378/801  lines 4 · engine 0.00 / expected 446.00
+252109093/402  lines 7 · engine 607.00 / expected 1,091.00
+252109136/402  lines 16 · engine 9,992.36 / expected 10,978.36
+252109352/806  lines 7 · engine 1,873.75 / expected 2,043.75
+252112159/401  lines 5 · engine 0.00 / expected 602.00
+252112714/402  lines 9 · engine 248.95 / expected 742.95
+252119001/802  lines 9 · engine 16,551.36 / expected 16,847.36
+262003121/802  lines 19 · engine 26,195.29 / expected 27,526.29
+262004163/802  lines 4 · engine 263.00 / expected 299.00
+262004489/802  lines 4 · engine 499.00 / expected 511.00
+262005318/802  lines 7 · engine 675.10 / expected 719.10
+262005827/802  lines 15 · engine 9,550.54 / expected 10,108.54
+262005849/802  lines 11 · engine 7,241.41 / expected 8,721.98
+262006330/802  lines 18 · engine 36,254.98 / expected 38,324.98
+262008615/802  lines 18 · engine 28,511.80 / expected 29,454.80
+262008879/802  lines 13 · engine 13,467.14 / expected 13,699.14
+262012833/802  lines 15 · engine 7,006.44 / expected 7,286.44
+checksum (46 tables) UNCHANGED
+G-2 compare vs baseline D:\mi-pro/docs/exam/golden_exam_2026-12-10.csv: baseline matched lines=61 regressions(matched->not)=0 improvements=0 wrong_lines_moved=0 skipped_orders=0 missing_golden=0
+G-2 OK: every baseline match still matches
+G-2: mipro_test_g2_2948 dropped
+G-2: 52 s (clone + steps + exam), TMP C:\Users\ibrha\AppData\Local\Temp\mipro_g2_mipro_test_g2_2948
+=== (3..6) steps on mipro_preapply ===
+--- step 1/1: recalc_all ---
+BACKUP reused (verified by the batch runner): D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261212_152748.sql sha256=2f3f9c01533c174ef49c36a6aaab5fe047f494fa5228d7941917cbb24a4c66bc
+RECALC APPLIED on DB=mipro_preapply label=batch36_mipro_preapply_dryrun: scope=66 excluded=20 synced=0 changed_orders=0 rules_changed=0 auto_confirmed=0 total_before=0 total_after=0 gate_approved=OK gate_30pct=OK gate_50k=OK gate_catalog=OK gate_item50k=OK g1_lines=0 g1_no_source=0 money=committed rules=committed
+report: D:\mi-pro/docs/reports/recalc_batch36_mipro_preapply_dryrun.md
+--- step 1 EXIT 0 (10.2s) report: D:\mi-pro\docs\reports\recalc_batch36_mipro_preapply_dryrun.md ---
+GATE money #4 252042997 after recalc_all: totals=6173404.77 / 739076.25 (expected 6173404.77 / 739076.25)
+GATE money #16 252113059 after recalc_all: totals=719749.40 / 85966.00 (expected 719749.40 / 85966.00)
+GATE money #46 262027502 after recalc_all: totals=5603.45 / 371.29 (expected 5603.45 / 371.29)
+GATE money #74 252065378 after recalc_all: totals=2505189.26 / 298943.31 (expected 2505189.26 / 298943.31)
+GATE money #172 262089911 after recalc_all: totals=1151528.74 / 77084.86 (expected 1151528.74 / 77084.86)
+GATE money #173 252107706 after recalc_all: totals=3347334.05 / 401680.08 (expected 3347334.05 / 401680.08)
+GATE money #21772 262003121 after recalc_all: totals=2586.00 / 310.32 (expected 2586.00 / 310.32)
+GATE scope after recalc_all: no order other than #172 changed
+GATE readiness after recalc_all: +10 on 0, +14 on 0, other clamped 0; every other order unchanged
+=== (7) snapshot AFTER on mipro_preapply ===
+written D:\mi-pro\docs\reports\batch36_mipro_preapply_dryrun_after_snapshot.md {"orders":67,"blockers":243,"awaiting_docs":36,"d12b":0,"v31":0,"olap_mismatch":2}
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 108 يوماً منذ تاريخ التسليم/الإسناد المسجل (2026-08-26) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=V-44 | warning | صفوف حفر من ملف مراجعة مش معتمد للمراجعة الهندسية أو مقاطع B برّه الحساب | 198 صف حفر (8,081 م) من ملف مراجعة مقاطع مش معتمد للمراجعة الهندسية (ready_for_engineering_review=false) · 24 مقطع B (116 م) مش داخل في الحساب (مكرر / مش Confirmed / القارئ شاكك فيه). راجع المقاطع في تبويب «الكميات» (دخّل مقطع B بضغطة لو هو صح).
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8111005 (البند 304010101): الكمية مؤقتاً 184 من صافي المواد · 8111006 (البند 304010101): الكمية مؤقتاً 591 من صافي المواد · 8111007 (البند 304010102): الكمية مؤقتاً 7977 من صافي المواد · 8113004 (البند 304010201): الكمية مؤقتاً 81 من صافي المواد · 8113005 (البند 304010203): الكمية مؤقتاً 48 من صافي المواد · 8114004 (البند 304010202): الكمية مؤقتاً 6771 من صافي المواد…. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=D-02B | info | صرفية SAP مش مرفقة (اختياري) | ملف صرفية SAP بيترفق لما ييجي وبيحدّث أرصدة المستودع. المواد بتتحسب من موازنة مواد UDS وبيان المستودع والحصر.
+WARNING_ROW=S1-DRAWING | info | ناقص: أعداد المخطط (مغذيات / كبائن / نهايات) — أدخلها من الكروكي | أعداد المخطط (مغذيات LV / كبائن / لحامات ونهايات MV) مش متدخلة، فـ V-22 / V-24 ما اتفحصوش. أدخلها من الكروكي في تبويب المراجعة. المخطط المتجهي (PDF / DWG) اختياري مع وجود الكروكي.
+WARNING_ROW=D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 13 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
+WARNING_ROW=D-02A | warning | الكروكي غير مرفق | لم يتم رفع ملف الكروكي (PDF أو صورة) ضمن مستندات أمر العمل.
+WARNING_ROW=D-05 | warning | فروقات بين حساب الكميات وبيان الأعمال | توجد فروقات كميات في البنود: 301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)، 301010214 (محسوب: 168 / بيان الأعمال: 1777.5)، 301010215 (محسوب: 676 / بيان الأعمال: 227)، 301010216 (محسوب: 504 / بيان الأعمال: 1337.5)، 301010304 (محسوب: 1948.8 / بيان الأعمال: 505.2)...
+WARNING_ROW=D-11 | warning | كشط شوارع مصانة بدون مرفق طلب الجهة الخدمية (بندا 22 و23) | يوجد كشط شوارع مصانة بعرض حتى 4.0م (10857.75 م²) ولم يُرصد مرفق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» ضمن المستندات.
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 375 يوماً منذ تاريخ التسليم/الإسناد المسجل (2025-12-02) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=D-16 | warning | بنود موجودة في مقايسة UDS التقديرية وغير مدرجة في بيان الأعمال | تحقق مما إذا كانت هذه البنود التقديرية قد نُفذت فعلياً (حتى لا تضيع قيمتها): 304040106 (توريد ودهان كابل ج.م بمادة مضادة · 260 M).
+WARNING_ROW=D-16B | warning | تعديل المقايسة يتجاوز 30% عن UDS (+54.6%) — يلزم تقرير فني | قيمة المنفذ (2505189.26 ر.س) تختلف بنسبة +54.6% عن تقديري UDS (1620661.00 ر.س). وفق إجراء (3-2-2): يلزم إعداد «تقرير فني» وصلاحية الاعتماد: نائب الرئيس التنفيذي للتوزيع (حتى 50 مليون ر.س).
+WARNING_ROW=V-33 | warning | مستندات أساسية ناقصة قبل التسليم 155 | المستندات التالية مطلوبة قبل تسليم نموذج 155: الأزبلت/الكروكي.
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8114004 (البند 304010202): الكمية مؤقتاً 15507 من صافي المواد · 8121144 (البند 305020402): الكمية مؤقتاً 22 من صافي المواد · 8121150 (البند 305020102): الكمية مؤقتاً 30 من صافي المواد · 8121152 (البند 305020402): الكمية مؤقتاً 10 من صافي المواد. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=S1-DRAWING | info | ما اتفحصتش: مفيش أعداد من المخطط | ما اتفحصتش: مفيش أعداد من المخطط (V-22 / V-24) — القاعدة محتاجة مدخلات
+WARNING_ROW=D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 18 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
+WARNING_ROW=V-25 | error | أطوال الخنادق لا تتسق مع إجمالي التمديد (فرق أكبر من 20%) — يمنع الاعتماد | متوسط: خنادق×كابلات=8725.0م مقابل تمديد=13262.0م (فرق 52%). راجع أطوال الحفر من الكروكي/المستند الأصلي واعتمد الرقم الصحيح.
+WARNING_ROW=D-01 | warning | بيانات أمر العمل غير مكتملة | الحقول التالية غير مدخلة: الموقع.
+WARNING_ROW=D-11 | warning | كشط شوارع مصانة بدون مرفق طلب الجهة الخدمية (بندا 22 و23) | يوجد كشط شوارع مصانة بعرض حتى 15.5م (21773.35 م²) ولم يُرصد مرفق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» ضمن المستندات.
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 361 يوماً منذ تاريخ التسليم/الإسناد المسجل (2025-12-16) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8114004 (البند 304010202): الكمية مؤقتاً 2982 من صافي المواد · 8121144 (البند 305020402): الكمية مؤقتاً 1 من صافي المواد · 8121150 (البند 305020102): الكمية مؤقتاً 10 من صافي المواد · 8121152 (البند 305020402): الكمية مؤقتاً 4 من صافي المواد. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=V-60 | warning | سحب CP ≥ 100 م: راجع (سحب بماسورة قائمة ولا ثقب أفقي؟) | مجموع علامات CP (سحب كابل في ماسورة قائمة، من غير حفر) على المخطط = 822 م (المستند 68 «252107706    450 تجريبي لاعداد المقايسة.pdf») ≥ 100 م — دليل المالك v2 ص1 §1: تنبيه مراجعة. CP مش حفر وما بيتحسبش حفر.
+WARNING_ROW=D-02B | info | صرفية SAP مش مرفقة (اختياري) | ملف صرفية SAP بيترفق لما ييجي وبيحدّث أرصدة المستودع. المواد بتتحسب من موازنة مواد UDS وبيان المستودع والحصر.
+WARNING_ROW=D-10 | info | ما اتفحصش: عدد مسارات الجهد المتوسط مش مدخل من الكروكي | اتفوتر 6 اختبار VLF/PD، وعدد المسارات المختبرة مش مدخل (K-07). نص النهايات (3 من 7) مش مرجع للعدد (M2: 0/4 على المقايسات المعتمدة)، فالعدد ما اتعلّمش كزيادة. طابقه مع محاضر الاختبار (Q-02 / Q-04).
+WARNING_ROW=S1-DRAWING | info | ناقص: أعداد المخطط (مغذيات / كبائن / نهايات) — أدخلها من الكروكي | أعداد المخطط (مغذيات LV / كبائن / لحامات ونهايات MV) مش متدخلة، فـ V-22 / V-24 ما اتفحصوش. أدخلها من الكروكي في تبويب المراجعة. المخطط المتجهي (PDF / DWG) اختياري مع وجود الكروكي.
+WARNING_ROW=D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 26 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
+WARNING_ROW=D-02A | warning | الكروكي غير مرفق | لم يتم رفع ملف الكروكي (PDF أو صورة) ضمن مستندات أمر العمل.
+WARNING_ROW=D-11 | warning | كشط شوارع مصانة بدون مرفق طلب الجهة الخدمية (بندا 22 و23) | يوجد كشط شوارع مصانة بعرض حتى 11.3م (57336.00 م²) ولم يُرصد مرفق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» ضمن المستندات.
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 457 يوماً منذ تاريخ التسليم/الإسناد المسجل (2025-09-11) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=V-29 | warning | بنود متلازمة ناقصة (حزم S-03) | نهايات جهد متوسط بدون اختبارات VLF/PD محسوبة
+WARNING_ROW=V-33 | warning | مستندات أساسية ناقصة قبل التسليم 155 | المستندات التالية مطلوبة قبل تسليم نموذج 155: الأزبلت/الكروكي.
+WARNING_ROW=V-37 | warning | إجمالي المقايسة أكبر بكثير من تكلفة العمالة في أولاب | إجمالي المقايسة 6,173,404.77 = 3.75× من تكلفة العمالة التقديرية في أولاب (1,646,513.00) — الحد الأعلى 3.00×. راجع الكميات المكررة أو الشاذة.
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8114004 (البند 304010202): الكمية مؤقتاً 6136 من صافي المواد · 8121150 (البند 305020102): الكمية مؤقتاً 8 من صافي المواد. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=D-02B | info | صرفية SAP مش مرفقة (اختياري) | ملف صرفية SAP بيترفق لما ييجي وبيحدّث أرصدة المستودع. المواد بتتحسب من موازنة مواد UDS وبيان المستودع والحصر.
+WARNING_ROW=S1-DRAWING | info | ما اتفحصتش: مفيش أعداد من المخطط | ما اتفحصتش: مفيش أعداد من المخطط (V-22 / V-24) — القاعدة محتاجة مدخلات
+=== (8) report ===
+written D:\mi-pro\docs\reports\batch36_mipro_preapply_dryrun.md changed_orders=0 blockers 243 -> 243 olap_mismatch 2 -> 2
+RESULT: OK - every step exited 0 and the recalc gates passed
+Dry-run DB mipro_preapply kept for inspection.
+=== EXIT 0 ===
+Pre-flight dry run: EXIT 0
+=== other clients of mi_pro (PROCESSLIST) and the UI server on :8087 ===
+No other client on mi_pro.
+=== (1) backup of mi_pro (BackupService createBackup + verifyRestore) ===
+BACKUP_DB=mi_pro
+BACKUP_FILE=D:\mi-pro\storage\backups\mi_pro_20261212_153142.sql
+BACKUP_SHA256=5f4df1a0cfadd69f45344e965ad51dbd0413cad9a70c6aba706d255aa44d71eb
+BACKUP_TABLES=46 BACKUP_BYTES=65999569
+VERIFY_OK=1
+VERIFY_REPORT=نجاح اختبار الاستعادة الفعلي: تم استرجاع 46 جدولاً (84332 صفاً) والتحقق من بصمة SHA-256 بنجاح.
+BackupService backup OK: D:\mi-pro\storage\backups\mi_pro_20261212_153142.sql
+=== dump check: mysqldump mi_pro -> D:\mi-pro\storage\backups\mi_pro_batch36_apply_20261212_153413.sql, restore into mipro_restore_check, compare row counts ===
+Dump: 31,407,505 bytes, SHA-256 63de40e1f09a26d5008d6895110ff4e13bafeeafcdce7ee4f0bd90b14ea282a3, 46 tables, 84334 rows
+dump check: OK - 46 tables / 84334 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time
+=== (2) snapshot BEFORE on mi_pro ===
+written D:\mi-pro\docs\reports\batch36_mi_pro_apply_before_snapshot.md {"orders":67,"blockers":243,"awaiting_docs":36,"d12b":0,"v31":0,"olap_mismatch":2}
+GATE scope: 22336 orders other than #172 recorded before the steps
+GATE readiness: 22335 orders recorded before the steps (65 carry D-02B)
+GATE money #4 252042997 before the steps: totals=6173404.77 / 739076.25 (expected 6173404.77 / 739076.25)
+GATE money #16 252113059 before the steps: totals=719749.40 / 85966.00 (expected 719749.40 / 85966.00)
+GATE money #46 262027502 before the steps: totals=5603.45 / 371.29 (expected 5603.45 / 371.29)
+GATE money #74 252065378 before the steps: totals=2505189.26 / 298943.31 (expected 2505189.26 / 298943.31)
+GATE money #172 262089911 before the steps: totals=1151528.74 / 77084.86 (expected 1151528.74 / 77084.86)
+GATE money #173 252107706 before the steps: totals=3347334.05 / 401680.08 (expected 3347334.05 / 401680.08)
+GATE money #21772 262003121 before the steps: totals=2586.00 / 310.32 (expected 2586.00 / 310.32)
+=== (3..6) steps on mi_pro ===
+--- step 1/1: recalc_all ---
+BACKUP reused (verified by the batch runner): D:\mi-pro\storage\backups\mi_pro_20261212_153142.sql sha256=5f4df1a0cfadd69f45344e965ad51dbd0413cad9a70c6aba706d255aa44d71eb
+RECALC APPLIED on DB=mi_pro label=batch36_mi_pro_apply: scope=66 excluded=20 synced=0 changed_orders=0 rules_changed=0 auto_confirmed=0 total_before=0 total_after=0 gate_approved=OK gate_30pct=OK gate_50k=OK gate_catalog=OK gate_item50k=OK g1_lines=0 g1_no_source=0 money=committed rules=committed
+report: D:\mi-pro/docs/reports/recalc_batch36_mi_pro_apply.md
+--- step 1 EXIT 0 (10s) report: D:\mi-pro\docs\reports\recalc_batch36_mi_pro_apply.md ---
+GATE money #4 252042997 after recalc_all: totals=6173404.77 / 739076.25 (expected 6173404.77 / 739076.25)
+GATE money #16 252113059 after recalc_all: totals=719749.40 / 85966.00 (expected 719749.40 / 85966.00)
+GATE money #46 262027502 after recalc_all: totals=5603.45 / 371.29 (expected 5603.45 / 371.29)
+GATE money #74 252065378 after recalc_all: totals=2505189.26 / 298943.31 (expected 2505189.26 / 298943.31)
+GATE money #172 262089911 after recalc_all: totals=1151528.74 / 77084.86 (expected 1151528.74 / 77084.86)
+GATE money #173 252107706 after recalc_all: totals=3347334.05 / 401680.08 (expected 3347334.05 / 401680.08)
+GATE money #21772 262003121 after recalc_all: totals=2586.00 / 310.32 (expected 2586.00 / 310.32)
+GATE scope after recalc_all: no order other than #172 changed
+GATE readiness after recalc_all: +10 on 0, +14 on 0, other clamped 0; every other order unchanged
+=== (7) snapshot AFTER on mi_pro ===
+written D:\mi-pro\docs\reports\batch36_mi_pro_apply_after_snapshot.md {"orders":67,"blockers":243,"awaiting_docs":36,"d12b":0,"v31":0,"olap_mismatch":2}
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 108 يوماً منذ تاريخ التسليم/الإسناد المسجل (2026-08-26) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=V-44 | warning | صفوف حفر من ملف مراجعة مش معتمد للمراجعة الهندسية أو مقاطع B برّه الحساب | 198 صف حفر (8,081 م) من ملف مراجعة مقاطع مش معتمد للمراجعة الهندسية (ready_for_engineering_review=false) · 24 مقطع B (116 م) مش داخل في الحساب (مكرر / مش Confirmed / القارئ شاكك فيه). راجع المقاطع في تبويب «الكميات» (دخّل مقطع B بضغطة لو هو صح).
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8111005 (البند 304010101): الكمية مؤقتاً 184 من صافي المواد · 8111006 (البند 304010101): الكمية مؤقتاً 591 من صافي المواد · 8111007 (البند 304010102): الكمية مؤقتاً 7977 من صافي المواد · 8113004 (البند 304010201): الكمية مؤقتاً 81 من صافي المواد · 8113005 (البند 304010203): الكمية مؤقتاً 48 من صافي المواد · 8114004 (البند 304010202): الكمية مؤقتاً 6771 من صافي المواد…. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=D-02B | info | صرفية SAP مش مرفقة (اختياري) | ملف صرفية SAP بيترفق لما ييجي وبيحدّث أرصدة المستودع. المواد بتتحسب من موازنة مواد UDS وبيان المستودع والحصر.
+WARNING_ROW=S1-DRAWING | info | ناقص: أعداد المخطط (مغذيات / كبائن / نهايات) — أدخلها من الكروكي | أعداد المخطط (مغذيات LV / كبائن / لحامات ونهايات MV) مش متدخلة، فـ V-22 / V-24 ما اتفحصوش. أدخلها من الكروكي في تبويب المراجعة. المخطط المتجهي (PDF / DWG) اختياري مع وجود الكروكي.
+WARNING_ROW=D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 13 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
+WARNING_ROW=D-02A | warning | الكروكي غير مرفق | لم يتم رفع ملف الكروكي (PDF أو صورة) ضمن مستندات أمر العمل.
+WARNING_ROW=D-05 | warning | فروقات بين حساب الكميات وبيان الأعمال | توجد فروقات كميات في البنود: 301010213 (محسوب: 2496 / بيان الأعمال: 2800.5)، 301010214 (محسوب: 168 / بيان الأعمال: 1777.5)، 301010215 (محسوب: 676 / بيان الأعمال: 227)، 301010216 (محسوب: 504 / بيان الأعمال: 1337.5)، 301010304 (محسوب: 1948.8 / بيان الأعمال: 505.2)...
+WARNING_ROW=D-11 | warning | كشط شوارع مصانة بدون مرفق طلب الجهة الخدمية (بندا 22 و23) | يوجد كشط شوارع مصانة بعرض حتى 4.0م (10857.75 م²) ولم يُرصد مرفق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» ضمن المستندات.
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 375 يوماً منذ تاريخ التسليم/الإسناد المسجل (2025-12-02) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=D-16 | warning | بنود موجودة في مقايسة UDS التقديرية وغير مدرجة في بيان الأعمال | تحقق مما إذا كانت هذه البنود التقديرية قد نُفذت فعلياً (حتى لا تضيع قيمتها): 304040106 (توريد ودهان كابل ج.م بمادة مضادة · 260 M).
+WARNING_ROW=D-16B | warning | تعديل المقايسة يتجاوز 30% عن UDS (+54.6%) — يلزم تقرير فني | قيمة المنفذ (2505189.26 ر.س) تختلف بنسبة +54.6% عن تقديري UDS (1620661.00 ر.س). وفق إجراء (3-2-2): يلزم إعداد «تقرير فني» وصلاحية الاعتماد: نائب الرئيس التنفيذي للتوزيع (حتى 50 مليون ر.س).
+WARNING_ROW=V-33 | warning | مستندات أساسية ناقصة قبل التسليم 155 | المستندات التالية مطلوبة قبل تسليم نموذج 155: الأزبلت/الكروكي.
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8114004 (البند 304010202): الكمية مؤقتاً 15507 من صافي المواد · 8121144 (البند 305020402): الكمية مؤقتاً 22 من صافي المواد · 8121150 (البند 305020102): الكمية مؤقتاً 30 من صافي المواد · 8121152 (البند 305020402): الكمية مؤقتاً 10 من صافي المواد. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=S1-DRAWING | info | ما اتفحصتش: مفيش أعداد من المخطط | ما اتفحصتش: مفيش أعداد من المخطط (V-22 / V-24) — القاعدة محتاجة مدخلات
+WARNING_ROW=D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 18 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
+WARNING_ROW=V-25 | error | أطوال الخنادق لا تتسق مع إجمالي التمديد (فرق أكبر من 20%) — يمنع الاعتماد | متوسط: خنادق×كابلات=8725.0م مقابل تمديد=13262.0م (فرق 52%). راجع أطوال الحفر من الكروكي/المستند الأصلي واعتمد الرقم الصحيح.
+WARNING_ROW=D-01 | warning | بيانات أمر العمل غير مكتملة | الحقول التالية غير مدخلة: الموقع.
+WARNING_ROW=D-11 | warning | كشط شوارع مصانة بدون مرفق طلب الجهة الخدمية (بندا 22 و23) | يوجد كشط شوارع مصانة بعرض حتى 15.5م (21773.35 م²) ولم يُرصد مرفق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» ضمن المستندات.
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 361 يوماً منذ تاريخ التسليم/الإسناد المسجل (2025-12-16) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8114004 (البند 304010202): الكمية مؤقتاً 2982 من صافي المواد · 8121144 (البند 305020402): الكمية مؤقتاً 1 من صافي المواد · 8121150 (البند 305020102): الكمية مؤقتاً 10 من صافي المواد · 8121152 (البند 305020402): الكمية مؤقتاً 4 من صافي المواد. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=V-60 | warning | سحب CP ≥ 100 م: راجع (سحب بماسورة قائمة ولا ثقب أفقي؟) | مجموع علامات CP (سحب كابل في ماسورة قائمة، من غير حفر) على المخطط = 822 م (المستند 68 «252107706    450 تجريبي لاعداد المقايسة.pdf») ≥ 100 م — دليل المالك v2 ص1 §1: تنبيه مراجعة. CP مش حفر وما بيتحسبش حفر.
+WARNING_ROW=D-02B | info | صرفية SAP مش مرفقة (اختياري) | ملف صرفية SAP بيترفق لما ييجي وبيحدّث أرصدة المستودع. المواد بتتحسب من موازنة مواد UDS وبيان المستودع والحصر.
+WARNING_ROW=D-10 | info | ما اتفحصش: عدد مسارات الجهد المتوسط مش مدخل من الكروكي | اتفوتر 6 اختبار VLF/PD، وعدد المسارات المختبرة مش مدخل (K-07). نص النهايات (3 من 7) مش مرجع للعدد (M2: 0/4 على المقايسات المعتمدة)، فالعدد ما اتعلّمش كزيادة. طابقه مع محاضر الاختبار (Q-02 / Q-04).
+WARNING_ROW=S1-DRAWING | info | ناقص: أعداد المخطط (مغذيات / كبائن / نهايات) — أدخلها من الكروكي | أعداد المخطط (مغذيات LV / كبائن / لحامات ونهايات MV) مش متدخلة، فـ V-22 / V-24 ما اتفحصوش. أدخلها من الكروكي في تبويب المراجعة. المخطط المتجهي (PDF / DWG) اختياري مع وجود الكروكي.
+WARNING_ROW=D-09 | error | بنود مستخرجة آلياً لم تُراجع وتُؤكّد بشرياً | يوجد 26 بند مستخرج آلياً (قواعد/Excel/OCR) بانتظار تأكيد المهندس في تبويب «بيان الأعمال». لا تتحول قراءة آلية غير مؤكدة إلى كمية معتمدة.
+WARNING_ROW=D-02A | warning | الكروكي غير مرفق | لم يتم رفع ملف الكروكي (PDF أو صورة) ضمن مستندات أمر العمل.
+WARNING_ROW=D-11 | warning | كشط شوارع مصانة بدون مرفق طلب الجهة الخدمية (بندا 22 و23) | يوجد كشط شوارع مصانة بعرض حتى 11.3م (57336.00 م²) ولم يُرصد مرفق «نموذج وإثبات طلب الجهة الخدمية للكشط والزفلتة» ضمن المستندات.
+WARNING_ROW=D-14 | warning | تنبيه مهلة التنفيذ (تجاوز 60 يوماً — احتمالية غرامة تأخير) | مرّ 457 يوماً منذ تاريخ التسليم/الإسناد المسجل (2025-09-11) دون اعتماد نهائي ونموذج 155. راجع أسباب التوقف وتوثيق التمديد تجنباً لغرامة التأخير (الدليل الإرشادي §17).
+WARNING_ROW=V-29 | warning | بنود متلازمة ناقصة (حزم S-03) | نهايات جهد متوسط بدون اختبارات VLF/PD محسوبة
+WARNING_ROW=V-33 | warning | مستندات أساسية ناقصة قبل التسليم 155 | المستندات التالية مطلوبة قبل تسليم نموذج 155: الأزبلت/الكروكي.
+WARNING_ROW=V-37 | warning | إجمالي المقايسة أكبر بكثير من تكلفة العمالة في أولاب | إجمالي المقايسة 6,173,404.77 = 3.75× من تكلفة العمالة التقديرية في أولاب (1,646,513.00) — الحد الأعلى 3.00×. راجع الكميات المكررة أو الشاذة.
+WARNING_ROW=V-48 | warning | مصدر المنفذ (قائمة مواد الحزمة) مش موجود | مفيش «قائمة المواد» (عمود الكمية المنفذة) في مستندات الأمر، فبنود تمديد الكابل والأطقم محسوبة مؤقتاً من صافي المواد (المصروف / المخطط) مش من المنفذ: 8114004 (البند 304010202): الكمية مؤقتاً 6136 من صافي المواد · 8121150 (البند 305020102): الكمية مؤقتاً 8 من صافي المواد. ارفع صفحة «قائمة المواد» من الحزمة المعتمدة أو راجع الكميات على المنفذ.
+WARNING_ROW=D-02B | info | صرفية SAP مش مرفقة (اختياري) | ملف صرفية SAP بيترفق لما ييجي وبيحدّث أرصدة المستودع. المواد بتتحسب من موازنة مواد UDS وبيان المستودع والحصر.
+WARNING_ROW=S1-DRAWING | info | ما اتفحصتش: مفيش أعداد من المخطط | ما اتفحصتش: مفيش أعداد من المخطط (V-22 / V-24) — القاعدة محتاجة مدخلات
+=== (8) report ===
+written D:\mi-pro\docs\reports\batch36_mi_pro_apply.md changed_orders=0 blockers 243 -> 243 olap_mismatch 2 -> 2
+RESULT: OK - every step exited 0 and the recalc gates passed
+
+Applied on mi_pro (exit 0). Backups taken before any step:
+  mysqldump (byte-exact, restore-checked): D:\mi-pro\storage\backups\mi_pro_batch36_apply_20261212_153413.sql
+  BackupService: D:\mi-pro\storage\backups\mi_pro_20261212_153142.sql
+FULL ROLLBACK (all four, in order - never the code alone):
+  1) stop live:      powershell -ExecutionPolicy Bypass -File "D:\mi-pro\scripts\Start-Live.ps1" -LiveRoot "D:\mi-pro\_workspace\live" -StopOnly
+  2) restore mi_pro (cmd.exe; recreates the DB from the byte-exact, restore-checked dump):
+       "C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysql.exe" -u root -e "DROP DATABASE `mi_pro`; CREATE DATABASE `mi_pro` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+       "C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysql.exe" -u root --default-character-set=utf8mb4 mi_pro < "D:\mi-pro\storage\backups\mi_pro_batch36_apply_20261212_153413.sql"
+     (BackupService copy of the same moment: D:\mi-pro\storage\backups\mi_pro_20261212_153142.sql)
+  3) live code back: git -C "D:\mi-pro\_workspace\live" checkout --detach e2618b8d293ecc48c180a04022c61097458f370e
+  4) start live:     powershell -ExecutionPolicy Bypass -File "D:\mi-pro\scripts\Start-Live.ps1" -LiveRoot "D:\mi-pro\_workspace\live"
+live واقف عمداً. الجاي: scripts\Deploy-Live.ps1 -Commit a894c66e6a1d5c490c4bc8d26593db23ae405ef9
+  (D:\mi-pro\_workspace\live is on e2618b8d293ecc48c180a04022c61097458f370e, which does not contain the batch commit a894c66e6a1d5c490c4bc8d26593db23ae405ef9: its old code must not serve the changed mi_pro.
+   powershell -ExecutionPolicy Bypass -File "D:\mi-pro\scripts\Deploy-Live.ps1" -Commit a894c66e6a1d5c490c4bc8d26593db23ae405ef9  -> checks out the commit and starts live, /login 200.
+   If the batch must be undone instead: the FULL ROLLBACK above.)
+LIVE STATE: nothing listens on 127.0.0.1:8085 now.
+=== EXIT 7 ===

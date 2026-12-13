@@ -1,0 +1,33 @@
+MI PRO batch 35 - mode=apply target=mi_pro 2026-12-12 00:42:01
+=== stop the live server (scripts\Start-Live.ps1 -StopOnly, D:\mi-pro\_workspace\live) - batch commit 39036d1ca9d149741b94d69eb6b2388b1b9956fc, live now fb8ecf31296035a9953be95adacc217c8e724e1c ===
+Stopping pid 4628 : "C:\laragon\bin\php\php-8.3.37-Win32-vs16-x64\php.exe"  -S 127.0.0.1:8085 -t "D:\mi-pro\_workspace\live\public" "D:\mi-pro\_workspace\live\public\index.php" 
+LIVE STOPPED: nothing listens on 127.0.0.1:8085 (stopped 1 php.exe)
+=== pre-flight: the same batch in -Mode dryrun on a fresh copy of mi_pro (must exit 0) ===
+MI PRO batch 35 - mode=dryrun target=mipro_preapply 2026-12-12 00:42:06
+=== dump check: mysqldump mi_pro -> D:\mi-pro\storage\backups\mi_pro_batch35_dryrun_20261212_004206.sql, restore into mipro_restore_check, compare row counts ===
+Dump: 31,374,269 bytes, SHA-256 e7f17d5fa2d01ed86dc2257be6f776cbf3c56114e281fc887b7dd8bfe93693eb, 46 tables, 84281 rows
+dump check: OK - 46 tables / 84281 rows restored into mipro_restore_check, every table's row count equal to mi_pro at dump time
+=== load mipro_preapply from D:\mi-pro\storage\backups\mi_pro_batch35_dryrun_20261212_004206.sql ===
+Loaded mipro_preapply from the verified dump (row counts equal)
+=== (1) backup of mipro_preapply (BackupService createBackup + verifyRestore) ===
+BACKUP_DB=mipro_preapply
+BACKUP_FILE=D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261212_004223.sql
+BACKUP_SHA256=537c73ac9e5974ad9bf22f42982442982de51c36e5272a945a2dd18f34dfb393
+BACKUP_TABLES=46 BACKUP_BYTES=65947946
+VERIFY_OK=1
+VERIFY_REPORT=نجاح اختبار الاستعادة الفعلي: تم استرجاع 46 جدولاً (84281 صفاً) والتحقق من بصمة SHA-256 بنجاح.
+BackupService backup OK: D:\mi-pro\storage\backups\batch_dryrun\mipro_preapply_20261212_004223.sql
+=== (2) snapshot BEFORE on mipro_preapply ===
+written D:\mi-pro\docs\reports\batch35_mipro_preapply_dryrun_before_snapshot.md {"orders":67,"blockers":250,"awaiting_docs":36,"d12b":0,"v31":0,"olap_mismatch":2}
+GATE scope: 22336 orders other than #172 recorded before the steps
+GATE readiness: 22335 orders recorded before the steps (65 carry D-02B)
+GATE money #4 252042997 before the steps: totals=6173404.77 / 739076.25 (expected 6173404.77 / 739076.25)
+GATE money #16 252113059 before the steps: totals=710224.40 / 84753.28 (expected 700208.40 / 84025.00)
+ERROR: Money gate: order #16 totals 710224.40 / 84753.28 <> expected 700208.40 / 84025.00. Nothing was applied.
+Dry-run DB mipro_preapply kept for inspection.
+=== EXIT 1 ===
+ERROR: Pre-flight dry run failed (exit 1, see storage\logs\batch35_dryrun.log). Nothing was applied on mi_pro.
+Nothing was written on mi_pro - the live server is started again on its own code (fb8ecf31296035a9953be95adacc217c8e724e1c).
+=== start the live server again (scripts\Start-Live.ps1, D:\mi-pro\_workspace\live) ===
+LIVE OK: http://127.0.0.1:8085/login 200 | pid 16340 | root D:\mi-pro\_workspace\live | commit fb8ecf31296035a9953be95adacc217c8e724e1c
+=== EXIT 1 ===

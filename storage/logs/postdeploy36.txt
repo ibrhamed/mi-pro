@@ -1,0 +1,6 @@
+Test admin password set on mipro_test_postdeploy (1 row)
+login on the copy -> 302
+pages checked=34 bad=0
+order 172 boq page shows 1,151,528.74 : True
+order 4 boq page shows 6,173,404.77 : True
+order 172 review no longer shows the V-42 blocker (batch 8 added 304010201): True

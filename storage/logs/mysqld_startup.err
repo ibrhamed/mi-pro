@@ -1,0 +1,13 @@
+mysqld: Can't open shared library 'C:\laragon\bin\mysql\mysql-8.4.3-winx64\lib\plugin\component_reference_cache.dll' (errno: 126 The specified module could not be found.)
+mysqld: Cannot load component from specified URN: 'file://component_reference_cache'.
+2026-12-08T18:36:46.487812Z 0 [System] [MY-015015] [Server] MySQL Server - start.
+2026-12-08T18:36:46.708233Z 0 [Warning] [MY-010097] [Server] Insecure configuration for --secure-file-priv: Current value does not restrict location of generated files. Consider setting it to a valid, non-empty path.
+2026-12-08T18:36:46.708512Z 0 [System] [MY-010116] [Server] C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysqld.exe (mysqld 8.4.3) starting as process 11044
+2026-12-08T18:36:46.778160Z 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.
+2026-12-08T18:36:46.781682Z 1 [ERROR] [MY-012271] [InnoDB] The innodb_system data file 'ibdata1' must be writable
+2026-12-08T18:36:46.782565Z 1 [ERROR] [MY-012278] [InnoDB] The innodb_system data file 'ibdata1' must be writable
+2026-12-08T18:36:46.783700Z 1 [ERROR] [MY-010334] [Server] Failed to initialize DD Storage Engine
+2026-12-08T18:36:46.785672Z 0 [ERROR] [MY-010020] [Server] Data Dictionary initialization failed.
+2026-12-08T18:36:46.786154Z 0 [ERROR] [MY-010119] [Server] Aborting
+2026-12-08T18:36:46.795664Z 0 [System] [MY-010910] [Server] C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysqld.exe: Shutdown complete (mysqld 8.4.3)  MySQL Community Server - GPL.
+2026-12-08T18:36:46.796075Z 0 [System] [MY-015016] [Server] MySQL Server - end.

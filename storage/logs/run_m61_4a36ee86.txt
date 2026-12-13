@@ -1,0 +1,619 @@
+﻿MI PRO tests 2026-12-11T19:46:04 suite=all
+RUN TMP: C:\Users\ibrha\AppData\Local\Temp\mipro_run_20261211_194604_8220
+MI PRO golden snapshot - mode=verify 2026-12-11 19:46:06
+GOLDEN VERIFY OK: mipro_golden signature 96b5ebd4e51bd8e558d7f858fee2b00cd3addea7772d317ed5960f78736164b4 (as of 2026-12-10 12:57:58, built 2026-12-10 12:58:18, refresh)
+Cloned mipro_golden -> mipro_test (fixed snapshot, tests\golden\GOLDEN.md; live mi_pro not read)
+Test admin password set on mipro_test (1 row)
+Test attachments in D:\mi-pro\storage\test_uploads: copied=0 present=44 missing_in_source=0
+Restored D:\mi-pro\storage\backups\keep\mi_pro_phase1_step9_20261206_181829.sql (SHA-256 5fc5f7c2aad6c2742c2e63122d9a3b57c968390388c31509d8e86121c89bf4a3) -> mipro_preapply
+CREATE olap_work_orders
+CREATE olap_wo_types
+type mappings in seed: 10
+rules V-36 / V-37 registered
+APPLIED MIGRATION 007 on DB=mipro_preapply
+status: header_row=0 columns_mapped=21 jobs=22335 rejected=0 exact_duplicates=0
+review: header_row=2 columns_mapped=35 jobs=1710 rejected=0 exact_duplicates=0
+merged jobs=22336 work-order numbers=18329 types=67 labor_cost conflicts between reports=0
+IMPORTED on DB=mipro_preapply: jobs upserted=22336, types upserted=67 | موقف_أوامر_عمل_مقاول.xlsx sha256:89b8823c8b1d1f74 + مراجعة_مقايسات_التوزيع.xlsx sha256:b2dbc7113425e4ba
+RUN: ALTER TABLE work_orders ADD UNIQUE KEY uq_work_orders_key (wo_number, wo_type, contract_no)
+RUN: ALTER TABLE work_orders DROP INDEX uq_work_orders_wo_number
+RUN: ALTER TABLE work_orders ADD KEY idx_work_orders_wo_number (wo_number)
+APPLIED MIGRATION 009 on DB=mipro_preapply: 3 statement(s)
+RUN: ALTER TABLE work_orders ADD COLUMN header_source ENUM('manual','olap') NOT NULL DEFAULT 'manual' AFTER price_list_ref, ADD COLUMN olap_synced_at DATETIME NULL AFTER header_source, ADD COLUMN office_name VARCHAR(200) NULL AFTER region, MODIFY COLUMN price_year SMALLINT UNSIGNED NULL DEFAULT NULL, ADD KEY idx_work_orders_scope (operational_stage, deleted_at, updated_at)
+APPLIED MIGRATION 010 on DB=mipro_preapply: existing changed=60 unchanged=0 exceptions=5 inserted=22266 held_back=10 refreshed=0 (2.55s)
+report: D:\mi-pro/docs/reports/migration010_mipro_preapply_apply.md
+APPLIED MIGRATION 005 on DB=mipro_preapply
+question codes corrected=5 | Q-13 no-contract-item=1 | demo deactivated=15 | answers re-coded=1
+BOQ:
+  order 172 row 1808: 310000001 → 308010515 (2026) × 1 @ 50 = 50
+  order 172 row 3218: 310000001 → 308010515 (2026) × 11 @ 50 = 550
+ORDER 172 BEFORE: {"contractor_total":"1378597.52","consultant_total":"92446.12","questions":14,"blocking_unanswered_questions":5,"rule_errors":3,"unverified_boq":0,"blockers_total":8}
+ORDER 172 AFTER (rule_errors re-evaluated only after apply): {"contractor_total":"1377109.52","consultant_total":"92352.52","questions":14,"blocking_unanswered_questions":4,"rule_errors":3,"unverified_boq":0,"blockers_total":7}
+APPLIED MIGRATION 008 on DB=mipro_preapply: {"add_2021_only":51,"fix_consultant_2021":106,"fix_price_2021":50,"link_code_2021":17} skipped=0
+RUN (session TEMPORARY, dry-run): CREATE TEMPORARY TABLE IF NOT EXISTS wo_boq_items_archive ( id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, original_id INT UNSIGNED NOT NULL, work_order_id INT UNSIGNED NOT NULL, item_code VARCHAR(40) NULL, quantity DECIMAL(14,3) NULL, row_json LONGTEXT NOT NULL, reason VARCHAR(500) NOT NULL, migration VARCHAR(20) NULL, archived_by INT UNSIGNED NULL, archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, KEY idx_wo_boq_items_archive_order (work_order_id), KEY idx_wo_boq_items_archive_original (original_id) ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+RUN (session TEMPORARY, dry-run): CREATE TEMPORARY TABLE IF NOT EXISTS wo_trench_rows_archive ( id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, original_id INT UNSIGNED NOT NULL, work_order_id INT UNSIGNED NOT NULL, length_m DECIMAL(12,2) NULL, row_json LONGTEXT NOT NULL, reason VARCHAR(500) NOT NULL, migration VARCHAR(20) NULL, archived_by INT UNSIGNED NULL, archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, KEY idx_wo_trench_rows_archive_order (work_order_id), KEY idx_wo_trench_rows_archive_original (original_id) ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+DRY-RUN (rolled back) MIGRATION 011 on DB=mipro_preapply: answers_moved=8 rows_synced=2 boq_archived=4 trench_archived=5 trench_boq_recalc=0/9 template_archived=4 totals_fixed=1 rules_changed=65/65 exceptions=0 review_carried=0 unreviewed_172=0 (3.3s)
+report: D:\mi-pro/docs/reports/migration011_mipro_preapply_dryrun.md
+PASS [011 dry-run on the pre-011 state]: {"exit_0":true,"nothing_persistent":true,"no_archive_table_left":true,"plans_answers":true,"plans_duplicate_archive":true,"plans_trench_archive":true,"report_written":true}
+RUN: CREATE TABLE IF NOT EXISTS wo_boq_items_archive ( id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, original_id INT UNSIGNED NOT NULL, work_order_id INT UNSIGNED NOT NULL, item_code VARCHAR(40) NULL, quantity DECIMAL(14,3) NULL, row_json LONGTEXT NOT NULL, reason VARCHAR(500) NOT NULL, migration VARCHAR(20) NULL, archived_by INT UNSIGNED NULL, archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, KEY idx_wo_boq_items_archive_order (work_order_id), KEY idx_wo_boq_items_archive_original (original_id) ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+RUN: CREATE TABLE IF NOT EXISTS wo_trench_rows_archive ( id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, original_id INT UNSIGNED NOT NULL, work_order_id INT UNSIGNED NOT NULL, length_m DECIMAL(12,2) NULL, row_json LONGTEXT NOT NULL, reason VARCHAR(500) NOT NULL, migration VARCHAR(20) NULL, archived_by INT UNSIGNED NULL, archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, KEY idx_wo_trench_rows_archive_order (work_order_id), KEY idx_wo_trench_rows_archive_original (original_id) ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+APPLIED MIGRATION 011 on DB=mipro_preapply: answers_moved=8 rows_synced=2 boq_archived=4 trench_archived=5 trench_boq_recalc=0/9 template_archived=4 totals_fixed=1 rules_changed=65/65 exceptions=0 review_carried=0 unreviewed_172=0 (1.8s)
+report: D:\mi-pro/docs/reports/migration011_mipro_preapply_apply.md
+DRY-RUN (rolled back) MIGRATION 012 on DB=mipro_preapply: questions_updated=2 questions_added=2 rule_registered=1 v38_flagged=0 orders_reevaluated=0 new_blocking_orders=1/65 (0.5s)
+report: D:\mi-pro/docs/reports/migration012_mipro_preapply_dryrun.md
+APPLIED MIGRATION 012 on DB=mipro_preapply: questions_updated=2 questions_added=2 rule_registered=1 v38_flagged=0 orders_reevaluated=0 new_blocking_orders=1/65 (0.6s)
+report: D:\mi-pro/docs/reports/migration012_mipro_preapply_apply.md
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_boq_items ADD COLUMN derived_from TEXT NULL COMMENT 'trench rows a generated row was computed from (JSON, TrenchCalcEngine::derivedFromJson, migration 013)' AFTER source_ref
+DRY-RUN (rolled back) MIGRATION 013 on DB=mipro_preapply: inherited=0 not_inherited=0 recalculated=0 backfilled=0 backfill_planned=75 totals_fixed=0 rules_changed=0 exceptions=0 blockers=408->408 (1.1s)
+report: D:\mi-pro/docs/reports/migration013_mipro_preapply_dryrun.md
+RUN: ALTER TABLE wo_boq_items ADD COLUMN derived_from TEXT NULL COMMENT 'trench rows a generated row was computed from (JSON, TrenchCalcEngine::derivedFromJson, migration 013)' AFTER source_ref
+APPLIED MIGRATION 013 on DB=mipro_preapply: inherited=0 not_inherited=0 recalculated=0 backfilled=75 backfill_planned=75 totals_fixed=0 rules_changed=0 exceptions=0 blockers=408->408 (1.3s)
+report: D:\mi-pro/docs/reports/migration013_mipro_preapply_apply.md
+DRY-RUN (rolled back) MIGRATION 014 on DB=mipro_preapply: rule_registered=1 v39_orders=0 orders_reevaluated=0 approved_skipped=0 (0s)
+report: D:\mi-pro/docs/reports/migration014_mipro_preapply_dryrun.md
+APPLIED MIGRATION 014 on DB=mipro_preapply: rule_registered=1 v39_orders=0 orders_reevaluated=0 approved_skipped=0 (0s)
+report: D:\mi-pro/docs/reports/migration014_mipro_preapply_apply.md
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN source_ref VARCHAR(190) NULL DEFAULT NULL COMMENT 'where the row came from, e.g. horus:rev2455:<entity id> (migration 015)' AFTER notes
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN confidence_tier CHAR(1) NULL DEFAULT NULL COMMENT 'A = ready (counted) / B = one click (counted after the user includes it)' AFTER source_ref
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN ext_key VARCHAR(64) NULL DEFAULT NULL COMMENT 'stable source key of the row on the order (migration 015)' AFTER confidence_tier
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN mv_size VARCHAR(20) NULL DEFAULT NULL COMMENT 'MV cable size of the segment' AFTER ext_key
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN lv_size VARCHAR(20) NULL DEFAULT NULL COMMENT 'LV cable size of the segment' AFTER mv_size
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN calc_excluded TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = counted in no quantity until the user includes it (migration 015)' AFTER lv_size
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN from_ref VARCHAR(64) NULL DEFAULT NULL COMMENT 'segment start as the source file names it, verbatim (RN-038)' AFTER calc_excluded
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN to_ref VARCHAR(64) NULL DEFAULT NULL COMMENT 'segment end as the source file names it, verbatim (RN-038)' AFTER from_ref
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN from_kind VARCHAR(20) NULL DEFAULT NULL COMMENT 'type of the segment start (RN-038 / RN-041): cabinet, substation, rmu, joint, subscriber_connected, subscriber_unconnected, source, unknown' AFTER to_ref
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN to_kind VARCHAR(20) NULL DEFAULT NULL COMMENT 'type of the segment end (RN-038 / RN-041), same values as from_kind' AFTER from_kind
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD UNIQUE KEY uq_wo_trench_ext (work_order_id, ext_key)
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows_archive ADD COLUMN ext_key VARCHAR(64) NULL DEFAULT NULL COMMENT 'ext_key of the archived trench row (migration 015, review 6530b48 M1)' AFTER length_m
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows_archive ADD KEY idx_wo_trench_rows_archive_ext (work_order_id, ext_key)
+DRY-RUN (nothing run) MIGRATION 015 on DB=mipro_preapply: planned=13 (0s)
+report: D:\mi-pro/docs/reports/migration015_mipro_preapply_dryrun.md
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN source_ref VARCHAR(190) NULL DEFAULT NULL COMMENT 'where the row came from, e.g. horus:rev2455:<entity id> (migration 015)' AFTER notes
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN confidence_tier CHAR(1) NULL DEFAULT NULL COMMENT 'A = ready (counted) / B = one click (counted after the user includes it)' AFTER source_ref
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN ext_key VARCHAR(64) NULL DEFAULT NULL COMMENT 'stable source key of the row on the order (migration 015)' AFTER confidence_tier
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN mv_size VARCHAR(20) NULL DEFAULT NULL COMMENT 'MV cable size of the segment' AFTER ext_key
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN lv_size VARCHAR(20) NULL DEFAULT NULL COMMENT 'LV cable size of the segment' AFTER mv_size
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN calc_excluded TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = counted in no quantity until the user includes it (migration 015)' AFTER lv_size
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN from_ref VARCHAR(64) NULL DEFAULT NULL COMMENT 'segment start as the source file names it, verbatim (RN-038)' AFTER calc_excluded
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN to_ref VARCHAR(64) NULL DEFAULT NULL COMMENT 'segment end as the source file names it, verbatim (RN-038)' AFTER from_ref
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN from_kind VARCHAR(20) NULL DEFAULT NULL COMMENT 'type of the segment start (RN-038 / RN-041): cabinet, substation, rmu, joint, subscriber_connected, subscriber_unconnected, source, unknown' AFTER to_ref
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN to_kind VARCHAR(20) NULL DEFAULT NULL COMMENT 'type of the segment end (RN-038 / RN-041), same values as from_kind' AFTER from_kind
+RUN: ALTER TABLE wo_trench_rows ADD UNIQUE KEY uq_wo_trench_ext (work_order_id, ext_key)
+RUN: ALTER TABLE wo_trench_rows_archive ADD COLUMN ext_key VARCHAR(64) NULL DEFAULT NULL COMMENT 'ext_key of the archived trench row (migration 015, review 6530b48 M1)' AFTER length_m
+RUN: ALTER TABLE wo_trench_rows_archive ADD KEY idx_wo_trench_rows_archive_ext (work_order_id, ext_key)
+APPLIED MIGRATION 015 on DB=mipro_preapply: changed=13 (0.2s)
+report: D:\mi-pro/docs/reports/migration015_mipro_preapply_apply.md
+DRY-RUN (rolled back) MIGRATION 016 on DB=mipro_preapply: changed=7 linked=2 already_linked=0 mismatched=0 price_2021=set rule_registered=4 orders_reevaluated=1 golden_74=OK(2,576,651.26) (0.1s)
+report: D:\mi-pro/docs/reports/migration016_mipro_preapply_dryrun.md
+PRE-APPLY checks on mipro_preapply: steps 1-17 of $pendingSteps passed (through the last --dry-run: database\migrations\016_rn037_link_external_rows.php --dry-run).
+CLOCK RULES on DB=mipro_test (2026-12-11 19:46 +03): orders=66 refreshed=66
+EXISTS olap_work_orders
+EXISTS olap_wo_types
+type mappings in seed: 10
+rules V-36 / V-37 registered
+APPLIED MIGRATION 007 on DB=mipro_test
+IDEMPOTENT on mipro_test: database\migrations\007_olap_staging.php changed no data (44 tables checksummed, change counters 0)
+status: header_row=0 columns_mapped=21 jobs=22335 rejected=0 exact_duplicates=0
+review: header_row=2 columns_mapped=35 jobs=1710 rejected=0 exact_duplicates=0
+merged jobs=22336 work-order numbers=18329 types=67 labor_cost conflicts between reports=0
+IMPORTED on DB=mipro_test: jobs upserted=22336, types upserted=67 | موقف_أوامر_عمل_مقاول.xlsx sha256:89b8823c8b1d1f74 + مراجعة_مقايسات_التوزيع.xlsx sha256:b2dbc7113425e4ba
+IDEMPOTENT on mipro_test: scripts\import_olap.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 009 on DB=mipro_test: already applied
+IDEMPOTENT on mipro_test: database\migrations\009_work_order_composite_key.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 010 on DB=mipro_test: existing changed=0 unchanged=64 exceptions=2 inserted=0 held_back=2 refreshed=0 (0.27s)
+report: D:\mi-pro/docs/reports/migration010_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\010_olap_work_order_headers.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 005 on DB=mipro_test
+question codes corrected=0 | Q-13 no-contract-item=0 | demo deactivated=0 | answers re-coded=0
+BOQ:
+  (none)
+ORDER 172 BEFORE: {"contractor_total":"1151528.74","consultant_total":"77084.86","questions":19,"blocking_unanswered_questions":0,"rule_errors":0,"unverified_boq":0,"blockers_total":0}
+ORDER 172 AFTER (rule_errors re-evaluated only after apply): {"contractor_total":"1151528.74","consultant_total":"77084.86","questions":19,"blocking_unanswered_questions":0,"rule_errors":0,"unverified_boq":0,"blockers_total":0}
+IDEMPOTENT on mipro_test: database\migrations\005_p02_question_codes_and_catalog.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 008 on DB=mipro_test: {"already":224} skipped=0
+IDEMPOTENT on mipro_test: database\migrations\008_catalog_2021_completion.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 011 on DB=mipro_test: answers_moved=0 rows_synced=0 boq_archived=0 trench_archived=0 trench_boq_recalc=0/0 template_archived=0 totals_fixed=0 rules_changed=0/66 exceptions=0 review_carried=0 unreviewed_172=0 (2.2s)
+report: D:\mi-pro/docs/reports/migration011_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\011_site_answer_rows.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 012 on DB=mipro_test: questions_updated=0 questions_added=0 rule_registered=0 v38_flagged=0 orders_reevaluated=0 new_blocking_orders=0/66 (0.7s)
+report: D:\mi-pro/docs/reports/migration012_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\012_site_question_split.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 013 on DB=mipro_test: inherited=0 not_inherited=34 recalculated=0 backfilled=0 backfill_planned=0 totals_fixed=0 rules_changed=0 exceptions=0 blockers=389->389 (1.2s)
+report: D:\mi-pro/docs/reports/migration013_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\013_trench_review_inheritance.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 014 on DB=mipro_test: rule_registered=0 v39_orders=0 orders_reevaluated=0 approved_skipped=0 (0s)
+report: D:\mi-pro/docs/reports/migration014_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\014_site_answer_trench_overlap_rule.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 015 on DB=mipro_test: changed=0 (0s)
+report: D:\mi-pro/docs/reports/migration015_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\015_trench_row_source.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 016 on DB=mipro_test: changed=0 linked=0 already_linked=0 mismatched=2 price_2021=already rule_registered=0 orders_reevaluated=0 golden_74=NOT-MET(2,505,189.26) (0s)
+report: D:\mi-pro/docs/reports/migration016_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\016_rn037_link_external_rows.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 017 on DB=mipro_test: changed=0 tables_created=0 state=already rows_edited=0 rows_archived=0 rows_added=0 decisions_recorded=0 order172_contractor=1,151,528.74 order172_consultant=77,084.86 (0s)
+report: D:\mi-pro/docs/reports/migration017_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\017_batch2_archive_tables_order172.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 018 on DB=mipro_test: changed=0 state=already order4_contractor=4,573,114.02 order4_consultant=548,773.69
+report: D:\mi-pro/docs/reports/migration018_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\018_archive_test_rows_order4.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 019 on DB=mipro_test: changed=0 schema=0 accounts_disabled=0
+report: D:\mi-pro/docs/reports/migration019_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\019_account_lock_login_throttle.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 020 on DB=mipro_test: changed=0 questions_added=0 questions_updated=0 state=already order172_contractor=1,151,528.74 order172_consultant=77,084.86 new_blocking_orders=0 (0.7s)
+report: D:\mi-pro/docs/reports/migration020_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\020_earthing_questions_order172.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 021 on DB=mipro_test: changed=0 state=already order74_contractor=2,505,189.26 order74_consultant=298,943.31
+report: D:\mi-pro/docs/reports/migration021_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\021_archive_unwanted_rows_order74.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 022 on DB=mipro_test: changed=0 table_created=0 baseline=16
+IDEMPOTENT on mipro_test: database\migrations\022_material_item_links.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 024 on DB=mipro_test: boq=0 answers=0 links=0 state=already order4_contractor=4,573,114.02 order4_consultant=548,773.69
+report: D:\mi-pro/docs/reports/migration024_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\024_revert_owner_test_2026_12_08.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 023 on DB=mipro_test: changed=0 rows=133 materials=61
+IDEMPOTENT on mipro_test: database\migrations\023_seed_material_links_csv.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 025 on DB=mipro_test: changed=0 state=already rule_registered=0 rows_added=0 rows_edited=0 rows_archived=0 order172_contractor=1,151,528.74 order172_consultant=77,084.86 open_v42=0 (0s)
+report: D:\mi-pro/docs/reports/migration025_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\025_b007_order172_missing_items.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 026 on DB=mipro_test: changed=0 state=already rows_edited=0 order172_contractor=1,151,528.74 order172_consultant=77,084.86 (0s)
+report: D:\mi-pro/docs/reports/migration026_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\026_order172_drawing_quantities.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 027 on DB=mipro_test: changed=0 state=already rules_updated=0 rule_registered=0 K-02=already K-08=already V-24=already (0s)
+report: D:\mi-pro/docs/reports/migration027_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\027_k02_connected_ends.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 028 on DB=mipro_test: changed=0 state=already order74_contractor=2,505,189.26 order74_consultant=298,943.31
+report: D:\mi-pro/docs/reports/migration028_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\028_rearchive_unwanted_rows_order74.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 029 on DB=mipro_test: changed=0
+report: D:\mi-pro/docs/reports/migration029_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\029_version_items_planned_qty.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 030 on DB=mipro_test: changed=0 state=already order74_contractor=2,505,189.26 order74_consultant=298,943.31
+report: D:\mi-pro/docs/reports/migration030_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\030_archive_readded_307020002_order74.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 031 on DB=mipro_test: changed=0 state=already trench_archived=0 review_restored=0 order172_contractor=1,151,528.74 order172_consultant=77,084.86
+report: D:\mi-pro/docs/reports/migration031_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\031_archive_sketch_push_order172.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 032 on DB=mipro_test: changed=0 state=already order172_contractor=1,151,528.74 order172_consultant=77,084.86
+report: D:\mi-pro/docs/reports/migration032_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\032_order172_recon_lines.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 033 on DB=mipro_test: changed=0 state=already restored_row=0 order172_contractor=1,151,528.74 order172_consultant=77,084.86
+report: D:\mi-pro/docs/reports/migration033_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\033_restore_drawing_counts_save_order172.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 034 on DB=mipro_test: changed=0 state=already column_added=0 matched=2667 set=2667 conflicts=0 not_found=19268 type_mismatch=376 contractor_sum=12,529,509.87 consultant_sum=1,426,613.38
+report: D:\mi-pro/docs/reports/migration034_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\034_work_order_consultant.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 035 on DB=mipro_test: state=already rows_changed=0 orders_changed=0 refused=0
+  order #4: contractor 4,573,114.02 → 4,573,114.02 · consultant 548,773.69 → 548,773.69
+  order #16: contractor 700,208.40 → 700,208.40 · consultant 84,025.00 → 84,025.00
+  order #74: contractor 2,505,189.26 → 2,505,189.26 · consultant 298,943.31 → 298,943.31
+  order #172: contractor 1,151,528.74 → 1,151,528.74 · consultant 77,084.86 → 77,084.86
+  order #173: contractor 3,347,334.05 → 3,347,334.05 · consultant 401,680.08 → 401,680.08
+report: D:\mi-pro/docs/reports/migration035_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\035_fill_planned_and_issued.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 037 on DB=mipro_test: changed=0 recalculated=0 state=already orders_seen=0 untouched_orders=0 rate_2026=0.08
+report: D:\mi-pro/docs/reports/migration037_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\037_consultant_price_no_supervision.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 038 on DB=mipro_test: changed=0 recalculated=0 state=already schema=0 orders_seen=0 untouched_orders=0
+report: D:\mi-pro/docs/reports/migration038_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\038_catalog_sweep_leftovers.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 039 on DB=mipro_test: changed=0 state=already questions_added=0 rule_registered=0 v47=already (0s)
+report: D:\mi-pro/docs/reports/migration039_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\039_b2_station_questions_rules.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 045 on DB=mipro_test: state=already column=present tile_rows_billed_today=13 flagged=already (0s)
+report: D:\mi-pro/docs/reports/migration045_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\045_trench_curbs_flag.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 046 on DB=mipro_test: state=already added=none present=V-53,V-54,V-55,V-56,V-57 (0s)
+report: D:\mi-pro/docs/reports/migration046_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\046_sketch_check_rules.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 050 on DB=mipro_test: changed=0 state=already inserted=0 already=8 rows=8 (0s)
+report: D:\mi-pro/docs/reports/migration050_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\050_material_exec_links.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 055 on DB=mipro_test: changed=0 state=already rules_registered=0 (0s)
+report: D:\mi-pro/docs/reports/migration055_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\055_asbuilt_source_rules.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 056 on DB=mipro_test: changed=0 state=already (0s)
+report: D:\mi-pro/docs/reports/migration056_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\056_equipment_questions_802_804.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 057 on DB=mipro_test: state=already changed=0 not_in_catalog=0 (0s)
+report: D:\mi-pro/docs/reports/migration057_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\057_material_catalog_descriptions.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 060 on DB=mipro_test: state=already changed=0 documents_reread=0 refused=0 refused_docs=0 totals_changed=0
+report: D:\mi-pro/docs/reports/migration060_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\060_batch12_reread_warehouse_statements.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 040 on DB=mipro_test: state=already tables_missing_before=0 created=0 (0s)
+report: D:\mi-pro/docs/reports/migration040_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\040_wo_network_nodes.php changed no data (44 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 042 on DB=mipro_test: state=already added=none (0s)
+report: D:\mi-pro/docs/reports/migration042_mipro_test_dryrun.md
+APPLIED MIGRATION 042 on DB=mipro_test: state=already added=none (0s)
+report: D:\mi-pro/docs/reports/migration042_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\042_v43_network_ends_rule.php (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 042 on DB=mipro_test: state=already added=none (0s)
+report: D:\mi-pro/docs/reports/migration042_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration042_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\042_v43_network_ends_rule.php changed no data (44 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 043 on DB=mipro_test: changed=0 state=already links=78 inserted=0 provenance=0 already=78 conflict=0 map_match=14 map_mi_pro_only=2 map_conflict=0 (0s)
+report: D:\mi-pro/docs/reports/migration043_mipro_test_dryrun.md
+APPLIED MIGRATION 043 on DB=mipro_test: changed=0 state=already links=78 inserted=0 provenance=0 already=78 conflict=0 map_match=14 map_mi_pro_only=2 map_conflict=0 (0s)
+report: D:\mi-pro/docs/reports/migration043_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\043_owner_formula_links.php (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 043 on DB=mipro_test: changed=0 state=already links=78 inserted=0 provenance=0 already=78 conflict=0 map_match=14 map_mi_pro_only=2 map_conflict=0 (0.1s)
+report: D:\mi-pro/docs/reports/migration043_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration043_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\043_owner_formula_links.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 061 on DB=mipro_test: changed=0 state=already schema=0 absent=0 orders_seen=0 untouched_orders=0 kept_lines=0
+report: D:\mi-pro/docs/reports/migration061_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\061_catalog_cancelled_2026.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 062 on DB=mipro_test: changed=0 registered=0 () present=V-58,V-59 state=already
+report: D:\mi-pro/docs/reports/migration062_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\062_register_price_rules.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 063 on DB=mipro_test: changed=0 state=already orders=none unknown_year=0 held=0
+report: D:\mi-pro/docs/reports/migration063_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\063_archive_cancelled_2021_lines_2026.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 070 on DB=mipro_test: changed=0 orders=none
+report: D:\mi-pro/docs/reports/migration070_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\070_drawing_proposal_duplicates.php changed no data (44 tables checksummed, change counters 0)
+APPLIED MIGRATION 064 on DB=mipro_test: changed=0 state=already cleared=0 inserted=0
+report: D:\mi-pro/docs/reports/migration064_mipro_test_apply.md
+IDEMPOTENT on mipro_test: database\migrations\064_catalog_2021_unit_rows.php changed no data (44 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 065 on DB=mipro_test: changed=0 resolved_by_scope=0 inserted=0 held_back=0 consultant_set=0 exceptions=0 rules_changed=0 state=already (0.2s)
+report: D:\mi-pro/docs/reports/migration065_mipro_test_dryrun.md
+APPLIED MIGRATION 065 on DB=mipro_test: changed=0 resolved_by_scope=0 inserted=0 held_back=0 consultant_set=0 exceptions=0 rules_changed=0 state=already (0.2s)
+report: D:\mi-pro/docs/reports/migration065_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\065_olap_header_by_scope.php (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 065 on DB=mipro_test: changed=0 resolved_by_scope=0 inserted=0 held_back=0 consultant_set=0 exceptions=0 rules_changed=0 state=already (0.2s)
+report: D:\mi-pro/docs/reports/migration065_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration065_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\065_olap_header_by_scope.php changed no data (44 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 066 on DB=mipro_test: state=already changed=0 boq_archived=0 rules_changed=0 refused=0 total_before=0 total_after=0 consultant_before=0 consultant_after=0 (0s)
+report: D:\mi-pro/docs/reports/migration066_mipro_test_dryrun.md
+APPLIED MIGRATION 066 on DB=mipro_test: state=already changed=0 boq_archived=0 rules_changed=0 refused=0 total_before=0 total_after=0 consultant_before=0 consultant_after=0 (0s)
+report: D:\mi-pro/docs/reports/migration066_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\066_r11_tile_curbs_soil.php (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 066 on DB=mipro_test: state=already changed=0 boq_archived=0 rules_changed=0 refused=0 total_before=0 total_after=0 consultant_before=0 consultant_after=0 (0s)
+report: D:\mi-pro/docs/reports/migration066_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration066_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\066_r11_tile_curbs_soil.php changed no data (44 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 072 on DB=mipro_test: changed=0 orders=none
+report: D:\mi-pro/docs/reports/migration072_mipro_test_dryrun.md
+APPLIED MIGRATION 072 on DB=mipro_test: changed=0 orders=none
+report: D:\mi-pro/docs/reports/migration072_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\072_phase1_engine_rederive.php (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 072 on DB=mipro_test: changed=0 orders=none
+report: D:\mi-pro/docs/reports/migration072_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration072_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\072_phase1_engine_rederive.php changed no data (44 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 077 on DB=mipro_test: state=before changed=31 changed_orders=0 rules=4 lab_refs=17 decided=10 #172=1,151,528.74/77,084.86 (0.1s)
+report: D:\mi-pro/docs/reports/migration077_mipro_test_dryrun.md
+APPLIED MIGRATION 077 on DB=mipro_test: state=before changed=31 changed_orders=0 rules=4 lab_refs=17 decided=10 #172=1,151,528.74/77,084.86 (0.1s)
+report: D:\mi-pro/docs/reports/migration077_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\077_batch22_permits_lab_decided.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 077 on DB=mipro_test: state=already changed=0 changed_orders=0 rules=0 lab_refs=0 decided=0 #172=1,151,528.74/77,084.86 (0.1s)
+report: D:\mi-pro/docs/reports/migration077_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration077_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\077_batch22_permits_lab_decided.php --apply changed no data (44 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 079 on DB=mipro_test: state=before changed=1 changed_orders=0 engine=pymupdf+winrt-ar+tesseract v48=same #172=1,151,528.74/77,084.86 (36.5s)
+report: D:\mi-pro/docs/reports/migration079_mipro_test_dryrun.md
+APPLIED MIGRATION 079 on DB=mipro_test: state=before changed=1 changed_orders=0 engine=pymupdf+winrt-ar+tesseract v48=same #172=1,151,528.74/77,084.86 (33.4s)
+report: D:\mi-pro/docs/reports/migration079_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\079_batch24_ocr_reread_179.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 079 on DB=mipro_test: state=already changed=0 changed_orders=0 engine=pymupdf+winrt-ar+tesseract v48=same #172=1,151,528.74/77,084.86 (0s)
+report: D:\mi-pro/docs/reports/migration079_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration079_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\079_batch24_ocr_reread_179.php --apply changed no data (45 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 081 on DB=mipro_test: state=before changed=50 changed_orders=1 trench_added=10 trench_updated=0 boxes=2 archived=8 answer=1 replaced=2 added=13 engine=yes source_refs=0 engine_notes=13 total_before=4573114.02 total_after=6173404.77 consultant_before=548773.69 consultant_after=739076.25 (0.4s)
+report: D:\mi-pro/docs/reports/migration081_mipro_test_dryrun.md
+APPLIED MIGRATION 081 on DB=mipro_test: state=before changed=50 changed_orders=1 trench_added=10 trench_updated=0 boxes=2 archived=8 answer=1 replaced=2 added=13 engine=yes source_refs=0 engine_notes=13 total_before=4573114.02 total_after=6173404.77 consultant_before=548773.69 consultant_after=739076.25 (0.4s)
+report: D:\mi-pro/docs/reports/migration081_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\081_order4_submitted_statement.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 081 on DB=mipro_test: state=already changed=0 changed_orders=0 trench_added=0 trench_updated=0 boxes=0 archived=0 answer=0 replaced=0 added=0 engine=no source_refs=0 engine_notes=0 total_before=6173404.77 total_after=6173404.77 consultant_before=739076.25 consultant_after=739076.25 (0.1s)
+report: D:\mi-pro/docs/reports/migration081_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration081_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\081_order4_submitted_statement.php --apply changed no data (45 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 082 on DB=mipro_test: state=before changed=5 changed_orders=1 trench_updated=1 trench_added=1 engine=yes rule_registered=3 (V-60, V-61, S-14) present=none total_before=5292.80 total_after=5603.45 consultant_before=338.56 consultant_after=371.29 (1.9s)
+report: D:\mi-pro/docs/reports/migration082_mipro_test_dryrun.md
+APPLIED MIGRATION 082 on DB=mipro_test: state=before changed=5 changed_orders=1 trench_updated=1 trench_added=1 engine=yes rule_registered=3 (V-60, V-61, S-14) present=none total_before=5292.80 total_after=5603.45 consultant_before=338.56 consultant_after=371.29 (1.6s)
+report: D:\mi-pro/docs/reports/migration082_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\082_batch27_guide_v2.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 082 on DB=mipro_test: state=already changed=0 changed_orders=0 trench_updated=0 trench_added=0 engine=no rule_registered=0 () present=V-60,V-61,S-14 total_before=5603.45 total_after=5603.45 consultant_before=371.29 consultant_after=371.29 (1.5s)
+report: D:\mi-pro/docs/reports/migration082_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration082_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\082_batch27_guide_v2.php --apply changed no data (45 tables checksummed, change counters 0)
+DRY-RUN migration 083 DB=mipro_test: state=new insert=34160 update=0 changed=0 jeddah_2026=920 jeddah_c2021=788 changed_orders=0
+report: D:\mi-pro/docs/reports/migration083_mipro_test_dryrun.md
+APPLIED migration 083 DB=mipro_test: state=new insert=34160 update=0 changed=34160 jeddah_2026=920 jeddah_c2021=788 changed_orders=0
+report: D:\mi-pro/docs/reports/migration083_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\083_region_prices_reference.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED migration 083 DB=mipro_test: state=already insert=0 update=0 changed=0 jeddah_2026=920 jeddah_c2021=788 changed_orders=0
+report: D:\mi-pro/docs/reports/migration083_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration083_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\083_region_prices_reference.php --apply changed no data (46 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 085 on DB=mipro_test: state=before changed=5 changed_orders=0 archived=22696 ready_to_review=6,8,9,17 #172=1,151,528.74/77,084.86 (0.2s)
+report: D:\mi-pro/docs/reports/migration085_mipro_test_dryrun.md
+APPLIED MIGRATION 085 on DB=mipro_test: state=before changed=5 changed_orders=0 archived=22696 ready_to_review=6,8,9,17 #172=1,151,528.74/77,084.86 (0.2s)
+report: D:\mi-pro/docs/reports/migration085_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\085_batch29_closeout.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 085 on DB=mipro_test: state=already changed=0 changed_orders=0 archived= ready_to_review= #172=1,151,528.74/77,084.86 (0.1s)
+report: D:\mi-pro/docs/reports/migration085_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration085_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\085_batch29_closeout.php --apply changed no data (46 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 086 on DB=mipro_test: state=before changed=4 changed_orders=0 rules=K-06,G-03,V-22,V-42 planned=1 (0.1s)
+report: D:\mi-pro/docs/reports/migration086_mipro_test_dryrun.md
+APPLIED MIGRATION 086 on DB=mipro_test: state=before changed=4 changed_orders=0 rules=K-06,G-03,V-22,V-42 (0.1s)
+report: D:\mi-pro/docs/reports/migration086_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\086_batch29_rule_decisions.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 086 on DB=mipro_test: state=already changed=0 changed_orders=0 rules= (0.1s)
+report: D:\mi-pro/docs/reports/migration086_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration086_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\086_batch29_rule_decisions.php --apply changed no data (46 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 084 on DB=mipro_test: state=before changed=1 version=1->2 (0.1s)
+report: D:\mi-pro/docs/reports/migration084_mipro_test_dryrun.md
+APPLIED MIGRATION 084 on DB=mipro_test: state=before changed=1 version=1->2 (0.1s)
+report: D:\mi-pro/docs/reports/migration084_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\084_v23_v2_drawing_table.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 084 on DB=mipro_test: state=already changed=0 version=v2-present (0.1s)
+report: D:\mi-pro/docs/reports/migration084_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration084_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\084_v23_v2_drawing_table.php --apply changed no data (46 tables checksummed, change counters 0)
+DRY-RUN MIGRATION 087 on DB=mipro_test: state=planned changed=0 planned=8 docs=44 docs_changed=0 changed_orders=0 (0.1s)
+report: D:\mi-pro/docs/reports/migration087_mipro_test_dryrun.md
+APPLIED MIGRATION 087 on DB=mipro_test: state=before changed=8 docs=44 docs_changed=0 changed_orders=0 (0.3s)
+report: D:\mi-pro/docs/reports/migration087_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\087_b30_bundle_sections.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 087 on DB=mipro_test: state=already changed=0 docs=44 docs_changed=0 changed_orders=0 (0.1s)
+report: D:\mi-pro/docs/reports/migration087_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration087_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\087_b30_bundle_sections.php --apply changed no data (46 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 088 on DB=mipro_test: state=before changed=3 changed_orders=0 rules=V-21,V-22,S-01 (0.1s)
+report: D:\mi-pro/docs/reports/migration088_mipro_test_dryrun.md
+APPLIED MIGRATION 088 on DB=mipro_test: state=before changed=3 changed_orders=0 rules=V-21,V-22,S-01 (0.2s)
+report: D:\mi-pro/docs/reports/migration088_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\088_warehouse_recon_rule_titles.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 088 on DB=mipro_test: state=already changed=0 changed_orders=0 rules= (0.1s)
+report: D:\mi-pro/docs/reports/migration088_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration088_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\088_warehouse_recon_rule_titles.php --apply changed no data (46 tables checksummed, change counters 0)
+DRY-RUN (rolled back) MIGRATION 089 on DB=mipro_test: state=before changed=1 changed_orders=0 rules=V-59 (0.2s)
+report: D:\mi-pro/docs/reports/migration089_mipro_test_dryrun.md
+APPLIED MIGRATION 089 on DB=mipro_test: state=before changed=1 changed_orders=0 rules=V-59 (0.2s)
+report: D:\mi-pro/docs/reports/migration089_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\089_rule_rows_v59_v33.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 089 on DB=mipro_test: state=already changed=0 changed_orders=0 rules= (0.1s)
+report: D:\mi-pro/docs/reports/migration089_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration089_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\089_rule_rows_v59_v33.php --apply changed no data (46 tables checksummed, change counters 0)
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN paver_source ENUM('reader','drawing','template','user') NULL DEFAULT NULL COMMENT 'where use_paver came from (migration 090, TrenchCalcEngine::paverSourced)' AFTER use_paver
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_by INT NULL DEFAULT NULL COMMENT 'the user who chose the paver (paver_source = user, migration 090)' AFTER paver_source
+PLANNED (dry-run: not run — DDL auto-commits): ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_at DATETIME NULL DEFAULT NULL COMMENT 'when the paver was chosen (migration 090)' AFTER paver_confirmed_by
+DRY-RUN MIGRATION 090 on DB=mipro_test: state=before columns=planned user=0 reader=238 template=22 (0s)
+report: D:\mi-pro/docs/reports/migration090_mipro_test_dryrun.md
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_source ENUM('reader','drawing','template','user') NULL DEFAULT NULL COMMENT 'where use_paver came from (migration 090, TrenchCalcEngine::paverSourced)' AFTER use_paver
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_by INT NULL DEFAULT NULL COMMENT 'the user who chose the paver (paver_source = user, migration 090)' AFTER paver_source
+RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_at DATETIME NULL DEFAULT NULL COMMENT 'when the paver was chosen (migration 090)' AFTER paver_confirmed_by
+APPLIED MIGRATION 090 on DB=mipro_test: state=before columns=added user=0 reader=238 template=22 (0.2s)
+report: D:\mi-pro/docs/reports/migration090_mipro_test_apply.md
+FIRST APPLY on mipro_test: database\migrations\090_trench_paver_source.php --apply (not on live yet; its --dry-run changed no data)
+APPLIED MIGRATION 090 on DB=mipro_test: state=already columns=present user=already reader=already template=already (0s)
+report: D:\mi-pro/docs/reports/migration090_mipro_test_apply.md
+KEPT first-apply report D:\mi-pro/docs/reports/migration090_mipro_test_apply.md (the idempotency re-run's report is in this log only)
+IDEMPOTENT on mipro_test: database\migrations\090_trench_paver_source.php --apply changed no data (46 tables checksummed, change counters 0)
+RECALC APPLIED on DB=mipro_test label=mipro_test_apply: scope=65 excluded=20 synced=0 changed_orders=0 rules_changed=0 auto_confirmed=0 total_before=0 total_after=0 gate_approved=OK gate_30pct=OK gate_50k=OK gate_catalog=OK gate_item50k=OK g1_lines=0 g1_no_source=0 money=committed rules=committed
+report: D:\mi-pro/docs/reports/recalc_mipro_test_apply.md
+APPLIED RECALC on DB=mipro_test: changed=0 state=already
+IDEMPOTENT on mipro_test: scripts\recalc_all_step.php changed no data (46 tables checksummed, change counters 0)
+=== G-2 golden compare (scripts\g2_compare.ps1 on mipro_test_g2_8220) ===
+G-2: cloned mipro_golden -> mipro_test_g2_8220; pending steps first applied on it: 17
+  APPLIED MIGRATION 042 on DB=mipro_test_g2_8220: state=already added=none (0s)
+  report: D:\mi-pro/docs/reports/migration042_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\042_v43_network_ends_rule.php
+  APPLIED MIGRATION 043 on DB=mipro_test_g2_8220: changed=0 state=already links=78 inserted=0 provenance=0 already=78 conflict=0 map_match=14 map_mi_pro_only=2 map_conflict=0 (0.1s)
+  report: D:\mi-pro/docs/reports/migration043_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\043_owner_formula_links.php
+  APPLIED MIGRATION 065 on DB=mipro_test_g2_8220: changed=0 resolved_by_scope=0 inserted=0 held_back=0 consultant_set=0 exceptions=0 rules_changed=0 state=already (0.5s)
+  report: D:\mi-pro/docs/reports/migration065_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\065_olap_header_by_scope.php
+  APPLIED MIGRATION 066 on DB=mipro_test_g2_8220: state=already changed=0 boq_archived=0 rules_changed=0 refused=0 total_before=0 total_after=0 consultant_before=0 consultant_after=0 (0.1s)
+  report: D:\mi-pro/docs/reports/migration066_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\066_r11_tile_curbs_soil.php
+  APPLIED MIGRATION 072 on DB=mipro_test_g2_8220: changed=0 orders=none
+  report: D:\mi-pro/docs/reports/migration072_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\072_phase1_engine_rederive.php
+  APPLIED MIGRATION 077 on DB=mipro_test_g2_8220: state=before changed=31 changed_orders=0 rules=4 lab_refs=17 decided=10 #172=1,151,528.74/77,084.86 (0.2s)
+  report: D:\mi-pro/docs/reports/migration077_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\077_batch22_permits_lab_decided.php --apply
+  APPLIED MIGRATION 079 on DB=mipro_test_g2_8220: state=before changed=1 changed_orders=0 engine=pymupdf+winrt-ar+tesseract v48=same #172=1,151,528.74/77,084.86 (42.8s)
+  report: D:\mi-pro/docs/reports/migration079_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\079_batch24_ocr_reread_179.php --apply
+  APPLIED MIGRATION 081 on DB=mipro_test_g2_8220: state=before changed=50 changed_orders=1 trench_added=10 trench_updated=0 boxes=2 archived=8 answer=1 replaced=2 added=13 engine=yes source_refs=0 engine_notes=13 total_before=4573114.02 total_after=6173404.77 consultant_before=548773.69 consultant_after=739076.25 (0.4s)
+  report: D:\mi-pro/docs/reports/migration081_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\081_order4_submitted_statement.php --apply
+  APPLIED MIGRATION 082 on DB=mipro_test_g2_8220: state=before changed=5 changed_orders=1 trench_updated=1 trench_added=1 engine=yes rule_registered=3 (V-60, V-61, S-14) present=none total_before=5292.80 total_after=5603.45 consultant_before=338.56 consultant_after=371.29 (1.5s)
+  report: D:\mi-pro/docs/reports/migration082_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\082_batch27_guide_v2.php --apply
+  APPLIED migration 083 DB=mipro_test_g2_8220: state=new insert=34160 update=0 changed=34160 jeddah_2026=920 jeddah_c2021=788 changed_orders=0
+  report: D:\mi-pro/docs/reports/migration083_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\083_region_prices_reference.php --apply
+  APPLIED MIGRATION 085 on DB=mipro_test_g2_8220: state=before changed=5 changed_orders=0 archived=22696 ready_to_review=6,8,9,17 #172=1,151,528.74/77,084.86 (0.1s)
+  report: D:\mi-pro/docs/reports/migration085_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\085_batch29_closeout.php --apply
+  APPLIED MIGRATION 086 on DB=mipro_test_g2_8220: state=before changed=4 changed_orders=0 rules=K-06,G-03,V-22,V-42 (0.1s)
+  report: D:\mi-pro/docs/reports/migration086_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\086_batch29_rule_decisions.php --apply
+  APPLIED MIGRATION 084 on DB=mipro_test_g2_8220: state=before changed=1 version=1->2 (0.1s)
+  report: D:\mi-pro/docs/reports/migration084_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\084_v23_v2_drawing_table.php --apply
+  APPLIED MIGRATION 087 on DB=mipro_test_g2_8220: state=before changed=8 docs=44 docs_changed=0 changed_orders=0 (0.3s)
+  report: D:\mi-pro/docs/reports/migration087_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\087_b30_bundle_sections.php --apply
+  APPLIED MIGRATION 088 on DB=mipro_test_g2_8220: state=before changed=3 changed_orders=0 rules=V-21,V-22,S-01 (0.2s)
+  report: D:\mi-pro/docs/reports/migration088_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\088_warehouse_recon_rule_titles.php --apply
+  APPLIED MIGRATION 089 on DB=mipro_test_g2_8220: state=before changed=1 changed_orders=0 rules=V-59 (0.1s)
+  report: D:\mi-pro/docs/reports/migration089_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\089_rule_rows_v59_v33.php --apply
+  RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_source ENUM('reader','drawing','template','user') NULL DEFAULT NULL COMMENT 'where use_paver came from (migration 090, TrenchCalcEngine::paverSourced)' AFTER use_paver
+  RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_by INT NULL DEFAULT NULL COMMENT 'the user who chose the paver (paver_source = user, migration 090)' AFTER paver_source
+  RUN: ALTER TABLE wo_trench_rows ADD COLUMN paver_confirmed_at DATETIME NULL DEFAULT NULL COMMENT 'when the paver was chosen (migration 090)' AFTER paver_confirmed_by
+  APPLIED MIGRATION 090 on DB=mipro_test_g2_8220: state=before columns=added user=0 reader=238 template=22 (0.2s)
+  report: D:\mi-pro/docs/reports/migration090_mipro_test_g2_8220_apply.md
+G-2: step applied on mipro_test_g2_8220: database\migrations\090_trench_paver_source.php --apply
+252008244/802  lines 14 · engine 79,938.25 / expected 81,215.25
+252017451/444  lines 20 · engine 1,343,630.30 / expected 1,373,476.30
+252031455/801  lines 5 · engine 0.00 / expected 850.00
+252062016/402  lines 22 · engine 41,627.80 / expected 44,932.80
+252084100/801  lines 5 · engine 0.00 / expected 822.00
+252087748/802  lines 10 · engine 3,687.88 / expected 4,276.88
+252105378/801  lines 4 · engine 0.00 / expected 446.00
+252109093/402  lines 7 · engine 607.00 / expected 1,091.00
+252109136/402  lines 16 · engine 9,992.36 / expected 10,978.36
+252109352/806  lines 7 · engine 1,873.75 / expected 2,043.75
+252112159/401  lines 5 · engine 0.00 / expected 602.00
+252112714/402  lines 9 · engine 248.95 / expected 742.95
+252119001/802  lines 9 · engine 16,551.36 / expected 16,847.36
+262003121/802  lines 19 · engine 26,195.29 / expected 27,526.29
+262004163/802  lines 4 · engine 263.00 / expected 299.00
+262004489/802  lines 4 · engine 499.00 / expected 511.00
+262005318/802  lines 7 · engine 675.10 / expected 719.10
+262005827/802  lines 15 · engine 9,550.54 / expected 10,108.54
+262005849/802  lines 11 · engine 7,241.41 / expected 8,721.98
+262006330/802  lines 18 · engine 36,254.98 / expected 38,324.98
+262008615/802  lines 18 · engine 28,511.80 / expected 29,454.80
+262008879/802  lines 13 · engine 13,467.14 / expected 13,699.14
+262012833/802  lines 15 · engine 7,006.44 / expected 7,286.44
+checksum (46 tables) UNCHANGED
+G-2 compare vs baseline D:\mi-pro/docs/exam/golden_exam_2026-12-10.csv: baseline matched lines=61 regressions(matched->not)=0 improvements=0 wrong_lines_moved=0 skipped_orders=0 missing_golden=0
+G-2 OK: every baseline match still matches
+G-2: mipro_test_g2_8220 dropped
+G-2: 66 s (clone + steps + exam), TMP C:\Users\ibrha\AppData\Local\Temp\mipro_run_20261211_194604_8220\mipro_g2_mipro_test_g2_8220
+=== G-2 EXIT 0 ===
+=== EngineeringTestSuite.php ===
+PASS [Suite A - Lint]: All 1425 PHP files have zero syntax errors.
+PASS [Suite AB - OLAP Work-Order Headers (migration 010, RN-001)]: 172 = 430 / 4400023690 / 2026 with 308010515 at 50/4, every matched order = OLAP, 22270 header-only rows outside the BOQ queues, idempotent, create reuses the OLAP row.
+PASS [Suite AC - One BOQ Row per Site Answer (migration 011, RN-007/RN-008)]: 172 = one row each for 7 answered questions (2026 codes, user qty), 4 duplicates + 5 R-04 trench rows + 4 template rows archived, trench rows recomputed, answers re-coded, dry-run clean, idempotent, exceptions untouched; saveSiteAnswer updates / adopts (archived copy) / archives, refuses approved orders and unknown years, 2021 codes; calculateAndSyncBoq archive-safe; number lookup prefers the BOQ order; log tab null-safe.
+PASS [Suite AD - Q-03 / Q-08 two options (migration 012, RN-015)]: Q-03 MV + Q-03B LV (310000022, 2026 only), Q-08 steel + Q-08B fiberglass (307010102 / 308010102) shown together, catalog = contract files, 172 stays on steel, dry-run = apply, idempotent, suggestions split by cabinet type, V-38 flags and clears wrong-item answers.
+PASS [Suite AE - Review inheritance (migration 013, RN-016 item 3), OR-32 paver, review note 1]: 172 rows 3227-3234 inherit 2359-2366 with «مؤكد بالمرجع», derived_from recorded, dry-run = 8; archived duplicate → inherited, new / unarchived trench row or a hand-edited quantity / price → unreviewed, inheritance audited; paver on protected asphalt only; a site answer never adopts a trench row.
+PASS [Suite AF - Step 1.12 UI fixes (B1/B2/B6/B7)]: same-origin PDF preview, no localized number/date controls, Western digits stored, one «تحتاج قرارك» count (66) for badge / headline / KPIs.
+PASS [Suite AG-QZ - ق-ز one build button]: one «جهّز المقايسة» on the order; with attachments it builds from them, without them it falls back to the scenario and says so; /scenario/apply stays an alias.
+PASS [Suite AG - Step 1.11 OLAP-sourced inputs (USER_INPUT_AUDIT «أ»)]: header / certificate / extract / stage owner from OLAP read-only, VAT optional (empty = rule, 0 kept), allowance by rule, scenario from the type dictionary, automatic repricing, number-only order creation, intake number on demand.
+PASS [Suite AH - Review of 1.11/1.12: catalog.edit, one number parser, real dates]: engineer 403 on catalog save/import/delete; parseUserNumber rejects letters / misplaced separators / negatives / fractions for counts in engines and routes with no partial save; parseUserDate = checkdate; nothing saved on a bad value.
+PASS [Suite AI - Segment review import (RN-023 / RN-031, migration 015)]: 172 = 172 A rows counted + 26 B (two, 454 and 458, included on live), 301010101 4,658 / 301010102 532 / 301010201 2,604 / 301010202 2,187 / 301010301 9.035, old sketch rows archived, dry-run changes nothing, re-run = 0, B include/exclude moves the totals, manual rows refused, new revision by ext_key, mi_pro guarded, schema / WO mismatch refused.
+PASS [Suite AJ - Delete = archive (RN-043 §3)]: no raw DELETE outside the two private helpers, ocr / calc_excel re-sync archive every replaced row + one data.row_archived event, no archive table = refused with nothing removed.
+PASS [Suite AK - Batch 1: review of 6530b48, migration 016 / V-45, recalc_all gates, RN-027/028/045 owner decisions]: endKind = reader, doubt / unused fields reported, user-archived segment never re-added, V-44, ApplyGuard + report, 862/863 linked + 21.25 + 74 golden, V-45 blocks, recalc dry-run / ±30 % reasons / approved out of scope, D-02C gone, D-08B info under OLAP, identical copies hidden, material balance information before settlement.
+
+Warning: Undefined array key "contract_item_id" in D:\mi-pro\src\BoqRepository.php on line 129
+
+Warning: Undefined array key "contract_item_id" in D:\mi-pro\src\BoqRepository.php on line 163
+PASS [Suite AL - Batch-1 gate review]: RN-059 §1 pre-git orders excluded + V-46, 50,000 SAR and catalog-conflict gates, approved = status / wo_versions / lifecycle, hand edit kept + V-47, rules committed apart from the money gate, backup reuse ≤ 30 min audited, the five review-tab features folded with no extra visible button.
+PASS [Suite G12 - engine-change gates]: G-1 changed lines + source_ref in the recalc report (report only, no exit / reason), G-1 changed-same-id / re-coded lines, G-2 matched -> not matched = regression (exit 5 from the CLI), improvements / totals report only, missing golden = SKIP, the baseline never overwritten, --texts refused with --compare.
+PASS [Suite AM - Batch 2: RN-061 frame checks + approval gate, M12 archive, migration 017 / order 172 owner decisions]: five checks with named thresholds and one code set, «not run» without a source, string keys on real orders, red / open amber block every approval path, amber decisions recorded, materials / quantity rows archived, 172 = 1,150,702.74 / 78,135.56 kept by every recalculation.
+PASS [Suite AN - Excavation form grouping]: 17 rows / 7,965.0 m on order 172 (incl. segments 454 and 458), no data or BOQ written.
+PASS [Suite AO - Session cookie and headers]: Secure behind the local tunnel, X-Powered-By removed.
+PASS [Suite AP - Carried review marker]: marker kept whole on a full note.
+PASS [Suite AQ - Earthing]: Q-12 / Q-12B, 172 earthing 9 / 32, CPT sets not counted as RMUs.
+PASS [Suite AR - Owner quick sign-in]: this machine only, POST + CSRF, audited; the public link gets no button and 403.
+PASS [Suite AS - Migration 021]: the two unwanted lines of order 74 are archived and its totals are back.
+PASS [Suite AT - Trial taken back + material links]: 024 archived the trial, earthing 9 not 18, links table off, /material-links guarded.
+PASS [Suite AU - B-007 + V-42]: issued equipment and cables must have their items, the held cable blocks until decided.
+PASS [Suite AV - drawing quantities]: order 172 carries the as-built lengths and 64 LV terminations, kept as the owner's figures.
+PASS [Suite AW - R2 connected ends + drawing vs BOQ (read only) + S1]: one LV termination formula (31 / 64 on 172, cabinets 5 → 10), comparison rows match / diff / no_boq / «ما اتقراش» with zero writes, S1 info only.
+PASS [Suite P7 - asphalt runs and milling width]: one-click runs (HORUS AsphaltRunsTest) and the copied milling model, proposals only.
+PASS [Suite P8 - drawing versions compared]: fitted on shared labels, then changed / moved / removed / added; nothing carried over.
+PASS [Suite P6a - feeder routes and segment links]: HORUS FeederRoutesTest, save / link / refuse / archive over HTTP, BOQ untouched.
+PASS [Suite P6b - devices, ports and connections]: HORUS EquipmentTopologyTest, archive instead of delete, UDS identity read only, BOQ untouched.
+PASS [Suite P8c - carry-over between drawing versions]: HORUS FeederCarryOverTest, plan read only, fingerprint, one transaction, BOQ untouched.
+PASS [Suite AW2 - drawing reader from the order page]: table lengths read on 172 and 16, compare only, no data change.
+PASS [Suite P2 - owner key marks in the new reader]: key order, pipes, HDD and the +1 joint allowance read as proposals only.
+PASS [Suite P3 - drawing summary table vs the drawing's own count]: HORUS fixtures read, NG trench and SP joints checked, cable sizes coverage only.
+PASS [Suite AX - rejected suggestions]: an archived smart suggestion is never re-staged by auto-prepare (74, 4, 172), trench re-sync archives do not count.
+PASS [Suite AY - batch 8: DB audit steps 1-4, 029-032, sketch push refused on drawing segments]: daily-only retention, one-transaction approval with its lines, removed lines never re-offered, re-imports archived and estimates planned, 172 back to the owner's trench figures plus the three owner lines.
+PASS [Suite B - Engineering/Financial]: NULL vs 0, VAT 15%, deduction, grand total, unpriced/unverified detection verified.
+PASS [Suite C - Governance & Lifecycle]: D-09 human-verification gate, lifecycle VAT/net/collection, and immutable audit trail verified.
+PASS [Suite D - RBAC]: Engineer allowed on /orders and strictly blocked (HTTP 403) on approve, delete, /admin/users, and /admin/backup; «عرض فقط» reads and every POST is 403; no session -> /login.
+PASS [Suite E - Parity]: DB, Web UI, 7-Sheet Excel, and Printable PDF match identically (Subtotal=6,173,404.77, Grand=7,099,415.49 SAR).
+PASS [Suite F - Backup & Restore]: نجاح اختبار الاستعادة الفعلي: تم استرجاع 46 جدولاً (84359 صفاً) والتحقق من بصمة SHA-256 بنجاح.
+PASS [Suite G - Non-Regression]: All real data preserved (work_orders=22339, contract_items=1005, wo_documents=45).
+PASS [Suite H - Contract Price Binding]: 2026 (1690.00) vs 2021 (1527.00) automatic price resolution verified.
+PASS [Suite I - Dashboard & Materials API]: /dashboard, /dashboard/export.xlsx (6610 bytes), and /api/materials/search verified.
+PASS [Suite J - Real SEC BOQ Preparation E2E]: Parsed real horus_master.csv (11 SEC items), auto-prepared BOQ, detected & resolved discrepancy, cleared D-09, and advanced 7-step workflow!
+PASS [Suite K - Lab Tests, Form 155, Certificate & Quick Modal]: Lab pricing (1,648.00 SAR), Form 155, Certificate parity (7,099,415.49 SAR), WO 252065378 (2,576,651.26 SAR), and Quick Create Modal verified.
+PASS [Suite K2 - cancelled 2021 lab items on 2026 orders]: addLabTestItems refuses them on a 2026 order; 063's plan leaves 2021 orders alone, refuses approved / locked, holds manual / owner_decision lines unless named.
+PASS [Suite L - Deep AutoCAD Parser, Offline Image OCR, Team RBAC & Production Setup]: 9X6P/4M/SP parser, PNG OCR (winrt-ar+tesseract), 4 RBAC accounts, scheduled backup, and Laragon vhost verified.
+PASS [Suite M - Proactive Smart Suggestions, Auto-Fill & Guided Quick-Review]: Auto-filled 4 metadata fields, inferred 3 SEC works (26,022.00 SAR), verified AJAX Guided Review & WO 252065378 SAP suggestions!
+PASS [Suite N - Official SEC Handbook Golden Proofs]: Page 8 exact parity (74,302.00 / 5,131.20 SAR), 801 exclusion, reverse SAP suggestions, 3+1AS/12CP/9X5P legend, allowances v4, 3-2-2 authority & 23-item Form 155 verified!
+PASS [Suite O - Real-World 81-Page Package Audit (WO 252065378)]: 15/15 Page 6 trench items exact (0.000 diff; 306010004 = 10,857.75 and 306020012 archived after batch 18), Balady permit parser, D-11 / D-14 audit rules (D-10 not raised after batch 18) & live 23-item Form 155 verified!
+PASS [Suite P - HORUS 12-Sheet Excel, 7-Form Printable Pack, 2021<->2026 Crosswalk & Smart Scenario Builder]: 842 crosswalk codes, 756 Cnslt21 rates, 12-sheet Excel, 7-form PDF pack, and One-Click Scenario Builder (8 items) verified!
+PASS [Suite Q - Lightning Auto-Prepare & Additional Technical Works Engine]: 1-click Auto-Prepare bound 2021 contract, built 0 trench items + 1 additional technical works (9X5P, Pillar, Transformer, GIS; VLF/PD and lab = suggestions only) under D-09 + 8/8 live endpoints HTTP 200!
+PASS [Suite R - Real Raw SEC Source Parsers]: UDS Excel (5 mats + 12 works), Scanned Lab PDF (6/6 exact = 13,995 SAR), YSMS0H9 JPEG (5/5 codes + MAT GROUPs) & live D-16/D-16B verified!
+PASS [Suite S - Historical Learning Engine & Executive Pipeline Strip]: 60-certificate empirical rules (801/401/402/441/442/467/802), 9-stage dark-emerald pipeline, Smart Brief & stage=alerts filter verified!
+PASS [Suite T - Warehouse OCR, Starred AJAX, Card View, CSV Export & Folder Importer]: Warehouse report decoded 8121156, Starred AJAX toggle, Card/Compact UI, UTF-8 CSV & Folder Importer verified!
+PASS [Suite U - Production Rollout, 3 Real Folder Imports, /health & Daily Executive Brief]: 252107706 (2.48M), 252113059 (409K), 262089911 (16.8K), /health JSON & /reports/daily-brief verified!
+PASS [Suite V - SAP Import by Header Name (P0-4)]: header skipped, no column shift, uds_actual->planned / site_used->issued (owner 2026-12-09), returned/cost mapped, invalid rows rejected, positional fallback removed.
+PASS [Suite W - Price Year by Contract (P1-8)]: contract decides 2021/2026, unknown contracts flagged, 46.00 vs 66.00, year-aware code collisions, 0 mismatched orders.
+PASS [Suite X - Trench Row Dedup & Extracted-Length Sanity (P0-1)]: duplicate sketch rows ignored, manual rows kept, 7971 m rejected, re-push idempotent, V-25 blocks.
+PASS [Suite Y - Question Codes, Demo Items & Q-13 (P0-2)]: demo rows unpriced/unsearchable, corrected codes per year, no-item questions non-blocking, 2021 price file traceable, 2021 importer keyed by code_2021.
+PASS [Suite Z - OLAP Importer (أولاب)]: header-name mapping, (number,type,contract) key, ambiguous jobs flagged, staging-only idempotent import.
+PASS [Suite AA - 2021 Catalog Complete & Strict Per-Contract Lookup (Phase 1)]: all 2021 file codes resolvable, shifted prices fixed, 2021-only rows never priced for 2026, search by 2021 code.
+PASS [Suite AZ - Tryout copy (PLAN_FINISH ب-1)]: Refresh-Tryout.ps1 refuses any target but mipro_tryout before touching anything, port fixed 8087; banner only with MIPRO_ENV_LABEL (none on :8086); attachments follow MIPRO_UPLOADS_DIR.
+PASS [Suite BA - batch 9: drawing-counts save]: on the snapshot 1157 is active (172 = 1,151,528.74 (1,159,951.74 before 063: −8,423.00, the three 2021 lab lines archived — decision ق1)) and a re-run of 033 is a no-op (state=already); the save replaces only the lines the drawing rules made (source_ref mark, G-1: a suggestion 'ocr' line on #173 / a test order is never touched); a zero save over counts / rule lines is refused without the confirmation (172 route, a test order); reviewed / owner-decision lines are never archived by the regeneration nor doubled.
+PASS [Suite BF - permission gaps G1 / G2]: boq/add and boq/{id}/update need orders.edit (finance / rule_owner 403, BOQ unchanged; engineer unchanged); /orders/intake keeps the upload for everyone (finance / rule_owner: new order + file, no auto-prepare) and never auto-prepares an approved order (file kept, BOQ / totals unchanged, no boq.auto_prepared); an engineer's intake on an open order still auto-prepares.
+PASS [Suite BG - AG-5 HIGH findings]: one material unit (SAP document, else catalog) on every table; UDS summary keeps materials and works apart; V-35 on BOQ lines only; YSMS0H9 «I,OO» = 1 with no row shift or loss; one blocker count for badge / alerts / readiness / «اعتمد» / status label (order 4 no longer «جاهزة للاعتماد»); §13 and the review drawing table read the same state as the excavation tab; no total changed.
+INFO [Suite BE]: shadow preview of the 19:22 incident on 172 took 0.06 s (alarm at 20 s)
+PASS [Suite BE - preview before the BOQ buttons]: the 19:22 incident runs in the shadow with nothing written (R-04: the reviewed 172 lines stay — was Δ +527,827.06); 172 / 74 / 173 agree with boqSyncPlan (noop); every preview leaves every table unchanged; confirmations need the one-time token (forged, reused, other order / user, changed state or result, approved order → refused) and run with the previewed inputs; approved_locked lines are never touched; quick review and uploads (ق-1) stop at the preview; 24 routes guarded (catalog = phase 3).
+PASS [Suite BH - radar + approve flow]: stats and every dot's urgency / colour = SQL recomputation (OLAP groups A+B without BOQ / C / D, work_orders, stage 155); approve-flow 172 totals = work_orders = BOQ line sum exactly, catalog prices from the contract year, the same approval gates; no hard-coded money / count literal in the templates / CSS; missing values render «غير موجود».
+PASS [Suite BJ - consultant name]: 034 on the clone — 2667 orders got their consultant from «سجل الإنشاءات» (= the sheet recomputed by wo_number + type), 262089911 = شركة تطوير المشاريع PDC, conflicts / type mismatches left empty, no total moved; shown on the order page, frames + excavation form, print / full pack / certificate / form 155 / xlsx, approve-flow, radar and the orders list («غير موجود» / «—» when missing); editable next to «اسم المشروع».
+PASS [Suite BI - derived supplementary-item rules]: L1 18/19 and P1 18/19 on the 19 approved certificates; L2 / L3 «استرشادية»; one lab formula for S-05 and the scenario bundle; P2 wins over P1; M2 = 3-core MV only, PD = VLF, K-07 path count or a blank card with «عدد مسارات الكابل المتوسط المختبرة؟»; V-10 no longer flags 32 on 52 terminations; D1 505020002 = boxes + relocations (Q-06 reused); T2 8121037 → 305020405 (migration 036 dry-run / apply / re-run); every rule a suggestion only; 4 / 16 / 46 / 74 / 172 / 173 unchanged.
+PASS [Suite BN - official SEC state from أولاب]: OlapRepository reads number + type (two types under one number stay apart; no OLAP → found=false), status / certificate amount / extract / penalty and the dated steps in SEC order with the days between them and their source report; the order-page card, the approve-flow line and the radar panel line show it; a certified job («منتهي» or certificate amount > 0) leaves the BOQ-prep queue (SQL = PHP on every OLAP row); the days late count from the OLAP stage date; nothing written to work_orders / wo_financial_lifecycle.
+PASS [Suite BL - draft-BOQ run engine / reader bugs]: «%» lines are a SAR base under V-35 (catalog unit before the check, updateItem too); trench rules write the 301 / 306 work and the quantity sheet's rows of it are comparison only (D-05 shows both, no V-27); both upload routes name every failed file; the type in the file name picks the 801 / 802 order; the package BOQ table is read (arithmetic-checked) as evidence only and shown next to the draft (D-17, warning); sketch quantities come only from the sketch / legend page.
+PASS [Suite BM - consultant price per contract + migrations 037 / 038]: a 2021 order never takes a 2026 price; consultant = the official list — Cnslt21, else 0 for the no-consultant groups, else 12 % × price_2021 (2021); Cnslt26 / «عقد الأستشاري» with its explicit zeros, else 0 for the groups, else 8 % (2026) — «القايمة الرسمية = صفر»; lab items 0 in both years; the 17 shifted price_2021 rows = PriceList212 = the 2021 contract; order 172 102000002 = 0; 038 (4 decimals, 92 cells) idempotent and refusing a wrong state; 037 idempotent, refuses a wrong state or rate, reprices only lines still on the old price (approved_locked and hand-set kept); D-04 only warns on a lab-only order; no consultant at all before the 2021 contract (4400008652 = 0, no D-04); every other total unchanged.
+PASS [Suite BK - UDS materials]: YSMS0H9 read column by column (5 columns, garbled cell null on its row, a short column placed through the table lines, never shifted; context + «الفعلية», old contexts parse); PLANNED ← UDS «الفعلية», ISSUED ← warehouse «المستخدم بالموقع» ONLY (no statement = empty «—», never the UDS «المصروفة»; UDS values found in ISSUED archived then moved out; materials-review uds_actual → PLANNED) on new and existing rows, a typed value never overwritten, re-run idempotent; EXEC from the survey through the material keys (no / ambiguous key = «—», our key-table gap: developer log only); VAR = EXEC − PLANNED as a signed number only («+12» / «−5» / «0»); a ratio between columns never drops a reading (only a statement row that does not add up); no D-12A / D-12B / V-31 / D-06A note; a material with no quantity source = D-02D «مستند ناقص»; a return with no «المستخدم بالموقع» never a negative net; print / Excel = two quantity columns, «كمية المستودع» on request; the tab's show / hide button; harvester matching; no total changed.
+PASS [Suite BO - plan B2 port (R-04 / ق-و / stations / links / LV ends)]: a reviewed trench line is never archived or rewritten by the recalculation (V-47 «متراجع», hand edits «يدوي», non-trench lines untouched); one station classifier (Q-10 / Q-10B / Q-10C, no item for PACKAGE SUB); links before the map — proposed / conflict tier C by a click only, K2 exclusions first; same-kit alternatives blocked + D-12D; meter-order LV ends 1 / 2.
+PASS [Suite BP - material descriptions from the catalog (057)]: no system-written description left or written, the catalog text on every screen.
+PASS [Suite BQ - RN-038 network ends / V-43]: connected ends only on the drawing's network (subscriber ends excluded, 300 ends on no equipment B), V-43 info beside the drawing comparison, nothing written.
+PASS [Suite B2N - batch 2 review notes]: 017 re-run after its mark, apply report never overwritten on mi_pro, finance 403 on the sign-in-only routes, «عملي اليوم» cards = their lists, RN061-4 on the empty BOQ tab, the moved figures = the template formulas on 172 / #4.
+NOTE [Suite BR]: migration 067 not applied (held for the owner's V-22 decision on 172) — the 172 drawing-counts data check skipped.
+PASS [Suite BR - type-A decisions from the references]: ق-هـ unknown contract unpriced + OLAP job by scope (065); ق-ط tile / curbs by soil (066) + one line per quick-add / lab item; ق-س drawing counts from the reader, compare mode (067).
+PASS [Suite P1E - Phase 1 engine]: crossing pipes / road widths / drawing table / voltage from the drawing name (D1, D2), no default cable, suggestion-only paths (§3a), lines out of the totals (D4), migration 072 data.
+PASS [Suite P1E-H - street class chosen in the excavation frame]: the pending segment is chosen through POST /trench/save; «مصان» asks for its width.
+PASS [Suite O74 - order #74 = the final submitted file (migration 073)]: R-07 from the owner_doc classes, every line = p3 (302010002 = 801), re-run changed=0.
+PASS [Suite O173 - order #173 = the signed statement (migration 074)]: engine lines from p5 + the joint box (306010004 = 21,773.35), every line = p3, re-run changed=0.
+PASS [Suite B21 - the 074 citation survives a resync; the joint box in the frame and the print]: citation kept on every regenerated line; box add / edit / archive through POST /trench/box; no box without a source; «عادية» = «عاديه».
+PASS [Suite B20 - batch 20, six confirmed fixes (migration 075)]: 0020841012 = 2021, Balady permits out of the calculation (P1 a guidance), #172 «خليها 11», Q-01 text, quantities first, price sources, decided_by, the consultant document line.
+PASS [Suite B22 - batch 22 (migration 077)]: V-33 / D-13 / D-08B silent on the Balady permits, the 17 lab items not in 2026, decided_by of five rules = ai «محتاج تأكيد المالك», ledger citations, S-07 source.
+PASS [Suite B24 - batch 24 (migration 079)]: one Python resolver (a Python without PyMuPDF skipped), «القارئ ناقص PyMuPDF» when none has it, the page reader on the normal path, OCR #179 read again (old row archived), #172 unchanged.
+PASS [Suite B24U - batch 24 OS look (4c2208bb)]: the studio has one «ملفات التسليم» link and no export link; the classic page gets nothing from the OS partials; ?ui=os writes no cookie.
+PASS [Suite B25 - batch 25 (no migration)]: lab tests from the certificate (the rule a guidance), 307020002 a blank card on tile / curb work and dropped where rejected (#74), contract from OLAP / the header only («عقد غير معروف»), one Python resolver with a timed probe, OCR reprocess archived, 306010006 manual with evidence only (no double milling; an imported one kept out of the totals, the engine's milling resynced at once, archived segments a D-17M warning), D-17M an information note, a site answer equal to the trench line adds nothing.
+PASS [Suite O4 - order #4 = the submitted statement p3 without D (migration 081)]: engine lines from p1 + the 2 joint boxes (306010004 = 57,336), every line = p3 minus D, 6,173,404.77 / 739,076.25, Q-05 = 57,336, re-run changed=0.
+PASS [Suite B27 - the owner's guide v2 (migration 082)]: surface split by the drawing table (#46 = asphalt 32 + CONC 3, 5,603.45 / 371.29), V-60 CP ≥ 100 m warning, V-23 drawing table «تمديد» vs the billed cable (3 %), S-14 S.L.D box codes (suggestion only), V-61 joint boxes > 3 warning
+PASS [Suite B29 - batch 29 (migrations 085 / 086) + review of 87a615f7]: intake hex/UUID / phone / timestamp guard over all names, «أكّد الكل» with a real source only, «رجّع غير مؤكد», «ready» refused on an empty statement, D-09 counted once, V-25 decision, «مستني المستندات», D-18 per segment, auto-source confirm, 2021 earthing ÷ 4, 085 / 086 idempotent
+PASS [Suite 28B - plain view for the employee, «تفاصيل فنية» for the owner]: no codes / sha / tiers / reader stamps / OLAP / «المحرك» on /orders/172 and /today for the employee; the owner keeps them in a closed «تفاصيل فنية»; total once; OLAP one line.
+PASS [Suite B30 - bundle PDF split into typed sections (migration 087) + «ليه مفيش بنود»]: page kinds / 0.7 threshold / continuation, vector drawing unsplit, 9 child documents each with its own reading, readers fed by reader kinds only, «حدّد النوع» with audit, «أعد التقسيم» from the stored reading, sections deleted with the bundle, why-empty card, 087 changes 0 rows
+PASS [Suite B31 A2 - material list accepted per row]: exit-test page 9 rows + 2 «أدخله», a row that does not check / off-order S/N rejected alone, the valid page unchanged, conflict rule kept
+PASS [Suite B31 D - the table under a scanned sketch is the base]: synthetic table read (two readers, extra + trench = total), unsure cell empty + warning, ±0.5 m / 2 % / «راجع», two OCR readings = one, milling never asphalt, vector path unchanged
+PASS [Suite B31 C - cable count per segment from its mark only]: «3-300LT» fills its segment, no mark = 0 + «عدد الكابلات للمقطع X», no default, no extension ÷ excavation, written rows untouched
+PASS [Suite B31 R - the review fixes of batch 31]
+PASS [Suite B33 - S-04 cabinet kind, the «الأخطاء الحرجة» label, the suite verdict]
+PASS [Suite B35 - paver on main / sub, classifyWorkOrder, the 46-line form, closure alerts, the 23-stage card, ops CSV]
+=== ALL 54 ZERO-COMPROMISE TEST SUITES PASSED 100% ===
+=== EngineeringTestSuite.php EXIT 0 (FAIL lines: 0) ===
+=== AcceptanceTestSuite.php ===
+PASS [AC-01]: items=6 | contractor=74302.00 (exp 74302.00) | consultant=5131.20 (exp 5131.20)
+PASS [AC-02]: General IntakeService on raw 252065378: attached=7, mats=6, S-11(305020201)=YES, Q-15(304040106)=YES, PDF_split=YES, D-16=YES
+PASS [AC-03]: R2 connected ends: 172-like LV_terms=(31,64) exp (31,64) · cabinets-only order (3,10) exp (3,10) · old 62 → V-24 «نهايات 305010301 = 62 بينما المتوقع (كابلات 70/185 × طرف واحد موصّل، RN-038) = 31» · SP=19 V-22=YES V-21=YES K-06(762/760)=«ضمن السماح، المعتمد: الجدول»
+PASS [AC-04]: K-07 MV test code 310000020=15 (exp 15) | V-10/D-10 false conflict=NONE
+PASS [AC-05]: WO 801: 304010101 excluded from suggestions AND V-30 blocks manual insertion
+PASS [AC-06]: 2026->2021: 301010213(99->69 / 6.20->8.28), 310000020->311000016(2939.00 / 352.68), 206000030->707000003 unpriced (missing_price=1 flagged by D-03B)
+PASS [AC-07]: 3 consecutive rejections ('غير منفَّذ') -> 305020201 downgraded B->'C', rule_owner audit alerts=1
+PASS [AC-08]: Published K-06 v3: open_order_proposals=1, approved_order_proposals=0 (untouched)
+PASS [AC-09]: Unanswered site question blocked approval naming [Q-01]; cleared cleanly after answering
+PASS [AC-10]: Engineer /admin/rules=403 (exp 403), approve=403 (exp 403) | rule_owner /admin/rules=200 (exp 200)
+PASS [SPEC-§9]: WO 460 reached READY-FOR-APPROVAL: errors=0, site_q_blocked=NO, interactions=22 (<40), elapsed=0.35s (<600s)
+PASS [AC-04-K08]: Allowances v4: LV_ends=126 (exp 126) | 5m=407.0m (exp 407.0) | outside billed BOQ | POST rate 6m -> HTTP 302, lv_allowance_m=5.00 (exp 5.00), audit=0 (exp 0), rule flash=YES
+PASS [AC-11]: external_supplier=YES | collected_without_SEC_evidence_blocked=YES | stage_with_evidence=collected
+PASS [AC-12]: V-35 strictly blocked code-as-quantity 305010953 on 8121008 in both CalculationEngine & BoqRepository
+PASS [AC-13]: /today=200+BrandV2+Clean | 5 Real Orders (5/5): 252065378(id=74):OK, 252107706(id=173):OK, 252113059(id=16):OK, 262089911(id=172):OK, 252042997(id=4):OK
+PASS [AC-14]: review tab clean on 6 orders [4,16,55,56,57,172] | display_errors prod=off dev=on: YES
+PASS [AC-15]: RN-043 §3 UI delete = archive: trench row archived (archived_by + reason + data.row_archived), BOQ item archived («حذف من الواجهة», totals 15.00), approved order refused rows kept, no CSRF / finance (no orders.edit) refused (302 / no button / 403), rows kept
+
+=== ACCEPTANCE SUITE SUMMARY: 17 PASSED / 0 FAILED ===
+=== AcceptanceTestSuite.php EXIT 0 (FAIL lines: 0) ===
+=== RUN EXIT 0 (FAIL lines: 0) ===
